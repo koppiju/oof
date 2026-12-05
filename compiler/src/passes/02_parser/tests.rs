@@ -26,7 +26,7 @@ fn ty_str(t: &Type) -> String {
         TypeKind::Tuple(elems) => format!("({})", elems.iter().map(ty_str).collect::<Vec<_>>().join(", ")),
         TypeKind::Raw { own: true, target, .. } => format!("#own {}", ty_str(target)),
         TypeKind::Raw { mutable, target, .. } => format!("#{}{}", if *mutable { "mut " } else { "" }, ty_str(target)),
-        TypeKind::Fn { caps, is_unsafe, ret, params, errset } => {
+        TypeKind::Fn { caps, is_unsafe, ret, params, error_ty } => {
             let mut s = format!(
                 "{}{}fn {} ({})",
                 caps.iter().map(|c| format!("@{} ", c.name)).collect::<String>(),
@@ -34,7 +34,7 @@ fn ty_str(t: &Type) -> String {
                 ty_str(ret),
                 params.iter().map(fn_type_param_str).collect::<Vec<_>>().join(", ")
             );
-            if let Some(e) = errset {
+            if let Some(e) = error_ty {
                 s += &format!(" !{}", ty_str(e));
             }
             s
@@ -1214,7 +1214,7 @@ fn functions() {
     assert_eq!(f.sig.params.len(), 2);
     assert!(!f.sig.params[0].is_mut && f.sig.params[1].is_mut);
     assert_eq!(ty_str(&f.sig.params[0].ty), "#u8");
-    assert_eq!(f.sig.errset.as_ref().map(ty_str).as_deref(), Some("IoErr | all"));
+    assert_eq!(f.sig.error_ty.as_ref().map(ty_str).as_deref(), Some("IoErr | all"));
     assert_eq!(block_sx(f.body.as_ref().unwrap()), "{tail (unsafe (deref p))}");
     assert!(f.sig.receiver.is_none());
 
@@ -2113,7 +2113,7 @@ fn empty_and_all_are_identifiers() {
     assert_eq!(e("List::empty()"), "(call List::empty)");
     assert_eq!(e("all + empty"), "(+ all empty)");
     let ItemKind::Fn(f) = only_item("u32 f() !all { 0 }").kind else { panic!() };
-    assert_eq!(f.sig.errset.as_ref().map(ty_str).as_deref(), Some("all"));
+    assert_eq!(f.sig.error_ty.as_ref().map(ty_str).as_deref(), Some("all"));
 }
 
 #[test]

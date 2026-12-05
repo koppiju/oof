@@ -10,7 +10,7 @@
 //!    command line;
 //! 2. references (`references`): the module ASTs are walked again; every name is resolved like the type checker
 //!    resolved it, by looking up the typed HIR expression created from the same AST node (locals, the chosen
-//!    overload, methods, fields) or the module namespaces (types, variants, modules, error ids).
+//!    overload, methods, fields) or the module namespaces (types, variants, modules).
 
 mod docs;
 mod references;

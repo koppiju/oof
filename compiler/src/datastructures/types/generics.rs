@@ -160,7 +160,7 @@ pub struct LangItems {
     /// `std.fmt::text_formatter` and `std.fmt::text_finish`, which `.to_str()` of an f-string calls
     pub text_formatter: Option<DefId>,
     pub text_finish: Option<DefId>,
-    /// `std.fmt::error_trace`, which `e.trace()` and `{e:trace}` of an error id call (D227)
+    /// `std.fmt::error_trace`, which `e.trace()` and `{e:trace}` of a caught error call (D227)
     pub error_trace: Option<DefId>,
     /// the numeric marker traits of `cix.num`
     pub num: NumMarkers,
@@ -303,8 +303,8 @@ impl Types {
             TyKind::Fn(fty) => {
                 let params = fty.params.iter().map(|p| m(self, *p)).collect();
                 let ret = m(self, fty.ret);
-                let errset = fty.errset.map(|e| m(self, e));
-                TyKind::Fn(super::ty::FnTy { params, ret, errset, ..fty })
+                let error_ty = fty.error_ty.map(|e| m(self, e));
+                TyKind::Fn(super::ty::FnTy { params, ret, error_ty, ..fty })
             }
             _ => return ty,
         };
@@ -368,7 +368,7 @@ impl Types {
             (TyKind::Fn(fp), TyKind::Fn(fa)) => {
                 fp.is_unsafe == fa.is_unsafe
                     && fp.caps == fa.caps
-                    && fp.errset == fa.errset
+                    && fp.error_ty == fa.error_ty
                     && fp.params.len() == fa.params.len()
                     && m(&fp.ret, &fa.ret)
                     && fp.params.iter().zip(&fa.params).all(|(p, a)| m(p, a))

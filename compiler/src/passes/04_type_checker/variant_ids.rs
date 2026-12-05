@@ -9,9 +9,9 @@ use crate::datastructures::types::ty::{EnumSetTy, TyId, TyKind};
 use crate::passes::resolver::Binding;
 
 /// The result of looking up a variant by a path through a set alias (`AppErr::Denied`).
-pub(super) enum UnionIdLookup {
+pub(super) enum SetAliasLookup {
     /// the prefix of the path does not name a set alias
-    NotAUnion,
+    NotASetAlias,
     Found(DefId),
     /// the set has no variant of that name, or several (the message says which)
     Invalid(String),
@@ -28,7 +28,7 @@ impl<'p> Checker<'p> {
             self.program.defs.iter().filter(|(id, d)| numbered(self, *id, d.kind)).map(|(id, _)| id).collect();
         let plain: Vec<DefId> = self.enum_items.keys().copied().filter(|e| self.is_plain_enum_item(*e)).collect();
         for e in plain {
-            self.types.intern(TyKind::EnumSet(EnumSetTy::Union(vec![e])));
+            self.types.intern(TyKind::EnumSet(EnumSetTy(vec![e])));
         }
     }
 
@@ -42,8 +42,8 @@ impl<'p> Checker<'p> {
 
     /// The variants of the enum set type `set` named `name` (every numbered variant of that name if `set` is no
     /// set type).
-    pub(super) fn ids_named(&mut self, set: TyId, name: &str) -> Vec<DefId> {
-        let candidates: Vec<DefId> = match self.errset_ids(set) {
+    pub(super) fn variants_named(&mut self, set: TyId, name: &str) -> Vec<DefId> {
+        let candidates: Vec<DefId> = match self.set_variants(set) {
             Some(ids) => ids.into_iter().collect(),
             None => self.variant_ids.ids.clone(),
         };
@@ -52,26 +52,26 @@ impl<'p> Checker<'p> {
 
     /// The variant named by `Set::V` where `Set` is an alias of an enum set type (`use A | B as U`, D228). Paths
     /// through an enum are resolved by the resolver.
-    pub(super) fn union_error_id(&mut self, path: &ast::Path) -> UnionIdLookup {
-        let Some((last, prefix)) = path.segments.split_last() else { return UnionIdLookup::NotAUnion };
+    pub(super) fn set_alias_variant(&mut self, path: &ast::Path) -> SetAliasLookup {
+        let Some((last, prefix)) = path.segments.split_last() else { return SetAliasLookup::NotASetAlias };
         if prefix.is_empty() {
-            return UnionIdLookup::NotAUnion;
+            return SetAliasLookup::NotASetAlias;
         }
         let prefix_path = ast::Path { segments: prefix.to_vec(), span: path.span };
         let set = match self.lookup_path(&prefix_path) {
             Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::TypeAlias => match self.alias_ty(d) {
-                t if matches!(self.kind_of(t), TyKind::EnumSet(EnumSetTy::Union(_))) => t,
-                _ => return UnionIdLookup::NotAUnion,
+                t if matches!(self.kind_of(t), TyKind::EnumSet(EnumSetTy(_))) => t,
+                _ => return SetAliasLookup::NotASetAlias,
             },
-            _ => return UnionIdLookup::NotAUnion,
+            _ => return SetAliasLookup::NotASetAlias,
         };
         let set_name = path_str(&prefix_path);
-        match self.ids_named(set, &last.name).as_slice() {
-            [id] => UnionIdLookup::Found(*id),
-            [] => UnionIdLookup::Invalid(format!("the enum set `{}` has no variant `{}`", set_name, last.name)),
+        match self.variants_named(set, &last.name).as_slice() {
+            [id] => SetAliasLookup::Found(*id),
+            [] => SetAliasLookup::Invalid(format!("the enum set `{}` has no variant `{}`", set_name, last.name)),
             ids => {
-                let names: Vec<String> = ids.iter().map(|d| format!("`{}`", self.error_id_str(*d))).collect();
-                UnionIdLookup::Invalid(format!(
+                let names: Vec<String> = ids.iter().map(|d| format!("`{}`", self.variant_str(*d))).collect();
+                SetAliasLookup::Invalid(format!(
                     "`{}` is ambiguous in the enum set `{}`: write one of {}",
                     path_str(path),
                     set_name,
@@ -83,21 +83,21 @@ impl<'p> Checker<'p> {
 
     /// The variant named by a path through a set alias in an expression or pattern. `Ok(None)` if the path names
     /// something else; `Err(msg)` for an invalid path through a set alias.
-    pub(super) fn error_id_by_path(&mut self, path: &ast::Path) -> Result<Option<DefId>, String> {
+    pub(super) fn variant_by_path(&mut self, path: &ast::Path) -> Result<Option<DefId>, String> {
         match self.lookup_path(path) {
             Some(_) => Ok(None),
-            None => match self.union_error_id(path) {
-                UnionIdLookup::Found(d) => Ok(Some(d)),
-                UnionIdLookup::Invalid(msg) => Err(msg),
-                UnionIdLookup::NotAUnion => Ok(None),
+            None => match self.set_alias_variant(path) {
+                SetAliasLookup::Found(d) => Ok(Some(d)),
+                SetAliasLookup::Invalid(msg) => Err(msg),
+                SetAliasLookup::NotASetAlias => Ok(None),
             },
         }
     }
 
     /// Reports that the variant `id` (named at `span`) is not in the enum set type `set` (`what` describes the set).
     pub(super) fn report_id_not_in_set(&mut self, id: DefId, set: TyId, what: &str, span: Span) {
-        let (id, set) = (self.error_id_str(id), self.ty_str(set));
-        let clause = if what.is_empty() { None } else { self.errset_clause_label() };
+        let (id, set) = (self.variant_str(id), self.ty_str(set));
+        let clause = if what.is_empty() { None } else { self.error_clause_label() };
         let d = self
             .err(span, format!("`{}` is not a variant of `{}`{}", id, set, what))
             .with_label_opt(clause)

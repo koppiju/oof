@@ -134,7 +134,7 @@ fn add_lifted_fn(
         ret,
         receiver: None,
         self_ty: None,
-        errset: None,
+        error_ty: None,
         result: ret,
         is_unsafe: false,
         is_extern: false,

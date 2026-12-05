@@ -6,7 +6,7 @@ use super::def::DefId;
 use super::ty::{EnumSetTy, FloatTy, TyId, TyKind};
 
 /// Renders `ty` in source syntax. `kind_of` yields the kind of a type (after resolving inference variables, if
-/// any); `name_of` the name of a struct, enum or error set as it should appear (plain or module-qualified).
+/// any); `name_of` the name of a struct or enum as it should appear (plain or module-qualified).
 pub fn render_ty(ty: TyId, kind_of: &mut dyn FnMut(TyId) -> TyKind, name_of: &dyn Fn(DefId) -> String) -> String {
     render_ty_aliased(ty, kind_of, name_of, &|_| None)
 }
@@ -43,9 +43,8 @@ pub fn render_ty_aliased(
             let args: Vec<String> = args.iter().map(|a| r(*a)).collect();
             format!("{}[{}]", name_of(def), args.join(", "))
         }
-        TyKind::EnumSet(EnumSetTy::All) => "all".into(),
-        TyKind::EnumSet(EnumSetTy::Union(sets)) if sets.is_empty() => "empty".into(),
-        TyKind::EnumSet(EnumSetTy::Union(sets)) => sets.iter().map(|d| name_of(*d)).collect::<Vec<_>>().join(" | "),
+        TyKind::EnumSet(EnumSetTy(sets)) if sets.is_empty() => "empty".into(),
+        TyKind::EnumSet(EnumSetTy(sets)) => sets.iter().map(|d| name_of(*d)).collect::<Vec<_>>().join(" | "),
         TyKind::Result { ok, err } => format!("Result[{}, {}]", r(ok), r(err)),
         TyKind::Array { elem, len } => format!("[{}; {}]", r(elem), len),
         TyKind::Tuple(elems) => format!("({})", elems.iter().map(|e| r(*e)).collect::<Vec<_>>().join(", ")),
@@ -73,10 +72,10 @@ pub fn render_ty_aliased(
                     }
                 }
             }
-            let errset = f.errset.map(|e| format!(" !{}", r(e))).unwrap_or_default();
+            let error_ty = f.error_ty.map(|e| format!(" !{}", r(e))).unwrap_or_default();
             let caps = if f.caps.is_empty() { String::new() } else { format!("{} ", f.caps) };
             let unsafe_ = if f.is_unsafe { "unsafe " } else { "" };
-            format!("{caps}{unsafe_}fn {} ({}){}", r(f.ret), params.join(", "), errset)
+            format!("{caps}{unsafe_}fn {} ({}){}", r(f.ret), params.join(", "), error_ty)
         }
         TyKind::Promise(t) => format!("Promise[{}]", r(t)),
         TyKind::Smu(t) => format!("smu {}", r(t)),

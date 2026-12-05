@@ -6,7 +6,7 @@
 //! Items are compared by their declarations as written, ignoring whitespace and comments:
 //!
 //! - functions (also the public functions of `impl` blocks) by their signatures, without bodies;
-//! - structs, enums, error sets and global variables by their whole declarations and attributes;
+//! - structs, enums and global variables by their whole declarations and attributes;
 //! - a field-less struct of the reference (`@linear pub struct File`) is opaque: the port supplies the fields, and
 //!   only the attributes (the kind: `@copy`, `@linear`) and the name must agree.
 //!
@@ -133,7 +133,7 @@ pub(super) fn check(module: &ModuleData, library: &Library) -> Vec<Diag> {
             let d = Diag::error(id, have.span, format!("`{name}` differs from the SAL interface of `{}`", module.name))
                 .label(id, have.span, "declared here")
                 .note(format!("the interface declares: {attrs}{what}"))
-                .hint("declare it exactly like the interface (same attributes, parameters, result and error set)");
+                .hint("declare it exactly like the interface (same attributes, parameters, result and error type)");
             out.push(d);
         }
     }

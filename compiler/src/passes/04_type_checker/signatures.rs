@@ -202,7 +202,7 @@ impl<'p> Checker<'p> {
 
     /// Lowers and checks the signature of function `def`. Also registers destructors (`u0 drop(Self self)`);
     /// constructors (`Self init(..)`) are checked by the caller.
-    /// Functions in `extern` blocks and destructors cannot have an error set clause (`docs/language-reference/src/errors.md`).
+    /// Functions in `extern` blocks and destructors cannot have an error clause (`docs/language-reference/src/errors.md`).
     fn fn_sig(&mut self, def: DefId) -> FnSig {
         let info = &self.fn_items[&def];
         let (module, item, f, self_def, self_ty, is_extern, impl_static) =
@@ -211,16 +211,16 @@ impl<'p> Checker<'p> {
         self.enter_fn(def);
         let sig = &f.sig;
         let params = self.param_sigs(sig, is_extern);
-        let (ret, errset) = match self.opaque_ret_param(def) {
-            Some(param) => (param, self.lower_error_type(sig.errset.as_ref())),
-            None => self.lower_return(&sig.ret, sig.errset.as_ref()),
+        let (ret, error_ty) = match self.opaque_ret_param(def) {
+            Some(param) => (param, self.lower_error_type(sig.error_ty.as_ref())),
+            None => self.lower_return(&sig.ret, sig.error_ty.as_ref()),
         };
         if is_extern {
-            if errset.is_some() {
+            if error_ty.is_some() {
                 let d = self
-                    .err(sig.span, "functions in an `extern` block cannot have an error set clause")
+                    .err(sig.span, "functions in an `extern` block cannot have an error clause")
                     .note("C functions report errors through their return values")
-                    .hint("remove the error set clause and check the result after the call");
+                    .hint("remove the error clause and check the result after the call");
                 self.emit(d);
             }
             for (p, ast_p) in params.iter().zip(&sig.params) {
@@ -266,7 +266,7 @@ impl<'p> Checker<'p> {
         self.check_destructor_attrs(&item.attrs, is_destructor || is_ctor || on_error_candidate);
         if let (Some(sd), Some(st), true) = (self_def, self_ty, is_destructor) {
             let well_formed = receiver.is_none() && params.len() == 1 && params[0].ty == st && ret == self.common.unit;
-            if self.check_destructor_sig(sig, well_formed, errset.is_some()) {
+            if self.check_destructor_sig(sig, well_formed, error_ty.is_some()) {
                 let kind = self.implicit_kind(&item.attrs);
                 let implicit = kind == Some(ImplicitKind::Always);
                 if implicit && params[0].mutable {
@@ -285,14 +285,14 @@ impl<'p> Checker<'p> {
         let static_mode = self.static_mode(&item.attrs).max(impl_static).max(module_static);
         let noescape = self.noescape_attr(&item.attrs, is_extern);
         let method_or_generic = self_ty.is_some() || !f.sig.generics.is_empty();
-        let entry_hook = self.check_entry_hook(def, (module, &item.attrs), (&params, ret, errset), method_or_generic);
+        let entry_hook = self.check_entry_hook(def, (module, &item.attrs), (&params, ret, error_ty), method_or_generic);
         FnSig {
             params,
             ret,
             receiver,
             self_ty,
-            errset,
-            result: self.fallible_ty(ret, errset),
+            error_ty,
+            result: self.fallible_ty(ret, error_ty),
             is_unsafe: sig.is_unsafe || is_extern,
             is_extern,
             noescape,
@@ -399,21 +399,21 @@ impl<'p> Checker<'p> {
 
     /// Reports a malformed destructor declaration (`docs/language-reference/src/ownership/lifecycle.md#destructors`); `well_formed`
     /// tells whether it is declared as `u0 drop(Self self)`. Returns whether it is a valid destructor.
-    fn check_destructor_sig(&mut self, sig: &ast::FnSig, well_formed: bool, has_errset: bool) -> bool {
+    fn check_destructor_sig(&mut self, sig: &ast::FnSig, well_formed: bool, has_error_clause: bool) -> bool {
         if !well_formed {
             let d = self
                 .err(sig.span, "a destructor must be declared as `u0 drop(Self self)`")
                 .note("a function named `drop` in an inherent impl is the destructor of the type")
                 .hint("declare it as `u0 drop(Self self)`, or rename the function");
             self.emit(d);
-        } else if has_errset {
+        } else if has_error_clause {
             let d = self
-                .err(sig.span, "a destructor cannot have an error set clause")
+                .err(sig.span, "a destructor cannot have an error clause")
                 .note("destructors are called implicitly, so there is no call site that could handle an error")
                 .hint("handle the errors inside the destructor (`catch`), or panic with `!!`");
             self.emit(d);
         }
-        well_formed && !has_errset
+        well_formed && !has_error_clause
     }
 
     fn param_sigs(&mut self, sig: &ast::FnSig, is_extern: bool) -> Vec<ParamSig> {

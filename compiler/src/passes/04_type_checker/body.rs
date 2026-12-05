@@ -65,8 +65,8 @@ pub(super) struct LambdaCx {
 pub(super) struct BodyCx {
     pub owner: Option<DefId>,
     pub ret: Option<TyId>,
-    /// the error set type of the function being checked (`None`: it cannot fail)
-    pub errset: Option<TyId>,
+    /// the error type of the function being checked (`None`: it cannot fail)
+    pub error_ty: Option<TyId>,
     pub locals: Vec<hir::LocalDecl>,
     pub local_info: Vec<LocalInfo>,
     pub exprs: Vec<hir::Expr>,

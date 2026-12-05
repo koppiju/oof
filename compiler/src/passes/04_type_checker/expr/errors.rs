@@ -1,10 +1,10 @@
 //! Error handling (`docs/language-reference/src/errors.md`): every call of a fallible function is handled at the call site, by
 //! `catch` (with or without binding the error), by forwarding with postfix `!` or by panicking with postfix `!!`;
-//! `oof` throws an error id (or panics with it, `oof::E!!`).
+//! `oof` throws a variant (or panics with it, `oof::E!!`).
 //!
 //! A call of a fallible function `T f(..) !E` has the type `Result { ok: T, err: E }` and is only accepted
 //! as the operand of a handler, which produces a `Handle` node of type `T` (`catch`: the join of `T` and the
-//! handler's type). Forwarding and throwing require the error to be in the error set of the current function.
+//! handler's type). Forwarding and throwing require the error to be in the error type of the current function.
 
 use super::methods::MemberCall;
 use super::{Expect, unparen};
@@ -23,8 +23,8 @@ struct FallibleCall {
     call: ExprId,
     /// the type of the success value
     value: TyId,
-    /// the error set type of the callee
-    errset: TyId,
+    /// the error type of the callee
+    error_ty: TyId,
 }
 
 impl<'p> Checker<'p> {
@@ -51,12 +51,12 @@ impl<'p> Checker<'p> {
     /// The fallible call `call` is not handled: reports it and returns an error expression. Other expressions are
     /// returned unchanged.
     pub(super) fn require_handled(&mut self, call: ExprId) -> ExprId {
-        let TyKind::Result { err: errset, .. } = self.kind_of(self.ety(call)) else { return call };
+        let TyKind::Result { err: error_ty, .. } = self.kind_of(self.ety(call)) else { return call };
         let (span, origin) = (self.ex(call).span, self.ex(call).origin);
-        let msg = format!("unhandled errors of `{}` from {}", self.ty_str(errset), self.callee_desc(call));
+        let msg = format!("unhandled errors of `{}` from {}", self.ty_str(error_ty), self.callee_desc(call));
         let d = self
             .err(span, msg)
-            .note("a call of a function with an error set either returns its value or fails with an error id")
+            .note("a call of a function with an error clause either returns its value or fails with an error")
             .hint("handle the errors with `catch { .. }`, forward them with `!`, or panic with `!!`");
         self.reject(d, origin)
     }
@@ -80,9 +80,9 @@ impl<'p> Checker<'p> {
             None => self.check_expr(e, Expect::None),
         };
         let ty = self.ety_default(call);
-        if let Some((value, errset)) = self.result_parts(ty) {
+        if let Some((value, error_ty)) = self.result_parts(ty) {
             // a stored result (D228)
-            return Some(FallibleCall { call, value, errset });
+            return Some(FallibleCall { call, value, error_ty });
         }
         // any other `Fallible` value is handled through its outcome, `X::into_result(x)` (D228)
         if let (Some(tr), Some(member)) = (self.lang.fallible, self.lang.into_result)
@@ -90,12 +90,12 @@ impl<'p> Checker<'p> {
             && self.implements(ty, tr)
         {
             let outcome = self.trait_call(member, (ty, tr), vec![call], e.span, e.id);
-            if let TyKind::Result { ok: value, err: errset } = self.kind_of(self.ety(outcome)) {
-                return Some(FallibleCall { call: outcome, value, errset });
+            if let TyKind::Result { ok: value, err: error_ty } = self.kind_of(self.ety(outcome)) {
+                return Some(FallibleCall { call: outcome, value, error_ty });
             }
         }
         match self.kind_of(ty) {
-            TyKind::Result { ok: value, err: errset } => Some(FallibleCall { call, value, errset }),
+            TyKind::Result { ok: value, err: error_ty } => Some(FallibleCall { call, value, error_ty }),
             TyKind::Error => None,
             kind => {
                 let ts = self.ty_str(ty);
@@ -106,7 +106,7 @@ impl<'p> Checker<'p> {
                     "{} can only be applied to a call of a fallible function, found a value of type `{}`{}",
                     what, ts, hint
                 );
-                let d = self.err(e.span, msg).note("only a call of a function with an error set clause (`!E`) can fail");
+                let d = self.err(e.span, msg).note("only a call of a function with an error clause (`!E`) can fail");
                 let d = match self.try_form_hint(d, call, e) {
                     Ok(explained) => {
                         self.emit(explained);
@@ -140,7 +140,7 @@ impl<'p> Checker<'p> {
         Ok(
             d.with_label(self.def_label(sibling, label))
                 .note(format!(
-                    "`{name}` has no error set: its failure is rare, so it panics with the error instead of returning \
+                    "`{name}` has no error clause: its failure is rare, so it panics with the error instead of returning \
                      it, and `{try_name}` returns it"
                 ))
                 .fix(Fix::replace(format!("call `{try_name}` to handle the error"), name_span, try_name)),
@@ -210,15 +210,15 @@ impl<'p> Checker<'p> {
         };
         let arity = |d: &DefId| self.fns.get(d).map(|sig| sig.params.len());
         let fallible: Vec<DefId> =
-            candidates.into_iter().filter(|d| self.fns.get(d).is_some_and(|sig| sig.errset.is_some())).collect();
+            candidates.into_iter().filter(|d| self.fns.get(d).is_some_and(|sig| sig.error_ty.is_some())).collect();
         fallible.iter().copied().find(|d| arity(d) == arity(&f)).or_else(|| fallible.first().copied())
     }
 
-    /// The function being checked may fail with the errors of the error set type `errset` (`verb`: "forward" with
-    /// `!`, "throw" with `oof`): it must have an error set clause that includes `errset`, and the code must not be
+    /// The function being checked may fail with the errors of the error type `error_ty` (`verb`: "forward" with
+    /// `!`, "throw" with `oof`): it must have an error clause that includes `error_ty`, and the code must not be
     /// inside a `context` block.
-    fn check_may_fail(&mut self, errset: TyId, verb: &str, span: Span) {
-        let set = self.ty_str(errset);
+    fn check_may_fail(&mut self, error_ty: TyId, verb: &str, span: Span) {
+        let set = self.ty_str(error_ty);
         let action = format!("cannot {} errors of `{}`", verb, set);
         if self.b.context_depth > 0 {
             self.error_because(
@@ -229,10 +229,10 @@ impl<'p> Checker<'p> {
             );
             return;
         }
-        let own = self.b.errset;
+        let own = self.b.error_ty;
         match own {
             // a lambda without an expected function type fails with what it forwards and raises (D228)
-            None if self.record_lambda_error(errset) => {}
+            None if self.record_lambda_error(error_ty) => {}
             None if self.b.lambda.is_some() => self.error_because(
                 span,
                 format!("{}: a lambda cannot fail where its function type has no error type", action),
@@ -242,16 +242,16 @@ impl<'p> Checker<'p> {
             None => {
                 let ret = self.return_type_label();
                 let d = self
-                    .err(span, format!("{}: this function has no error set clause", action))
+                    .err(span, format!("{}: this function has no error clause", action))
                     .with_label_opt(ret)
-                    .note("only a function declared with an error set clause (`!E`) can fail")
+                    .note("only a function declared with an error clause (`!E`) can fail")
                     .hint(format!("declare the errors of the function: `T f(..) !{}`", set));
                 self.emit(d);
             }
-            Some(own) if !self.error_fits(errset, own) => {
+            Some(own) if !self.error_fits(error_ty, own) => {
                 let own = self.ty_str(own);
-                let msg = format!("{}: `{}` is not a subset of `{}`, the error set of this function", action, set, own);
-                let clause = self.errset_clause_label();
+                let msg = format!("{}: `{}` is not a subset of `{}`, the error type of this function", action, set, own);
+                let clause = self.error_clause_label();
                 let d = self
                     .err(span, msg)
                     .with_label_opt(clause)
@@ -281,10 +281,10 @@ impl<'p> Checker<'p> {
     ) -> ExprId {
         let fc = self.check_fallible_call(expr, "`catch`", None);
         self.b.push_scope();
-        let errset = fc.as_ref().map(|c| c.errset).unwrap_or(self.common.error);
-        if binding.is_none() && !self.is_affine(errset) {
+        let error_ty = fc.as_ref().map(|c| c.error_ty).unwrap_or(self.common.error);
+        if binding.is_none() && !self.is_affine(error_ty) {
             // a linear error cannot be destroyed implicitly (D228)
-            let ts = self.ty_str(errset);
+            let ts = self.ty_str(error_ty);
             let d = self
                 .err(expr.span, format!("the error of type `{ts}` must be consumed, but `catch` drops it"))
                 .note(format!("`{ts}` is linear: its values must be consumed explicitly"))
@@ -292,7 +292,7 @@ impl<'p> Checker<'p> {
             self.emit(d);
         }
         let binding = binding.map(|b| {
-            let l = self.b.add_local(&b.name, errset, false, LocalKind::Binding, b.span);
+            let l = self.b.add_local(&b.name, error_ty, false, LocalKind::Binding, b.span);
             self.declare_local(&b.name, l, b.span);
             l
         });
@@ -329,12 +329,12 @@ impl<'p> Checker<'p> {
     pub(super) fn check_forward(&mut self, expr: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
         let operator = Span::new(span.hi.saturating_sub(1), span.hi);
         let Some(fc) = self.check_fallible_call(expr, "`!`", Some(operator)) else { return self.error_expr(span, origin) };
-        let returned = self.return_from_error(fc.errset, span, origin);
-        if let Some(handler) = returned.or_else(|| self.forward_conversion(fc.errset, span, origin)) {
+        let returned = self.return_from_error(fc.error_ty, span, origin);
+        if let Some(handler) = returned.or_else(|| self.forward_conversion(fc.error_ty, span, origin)) {
             self.leave_all_loops(span);
             return self.handled(fc, handler, span, origin);
         }
-        self.check_may_fail(fc.errset, "forward", span);
+        self.check_may_fail(fc.error_ty, "forward", span);
         self.leave_all_loops(span);
         self.handled(fc, Handler::Forward, span, origin)
     }
@@ -344,7 +344,7 @@ impl<'p> Checker<'p> {
     pub(super) fn check_abort(&mut self, e: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
         let operator = Span::new(span.hi.saturating_sub(2), span.hi);
         let Some(fc) = self.check_fallible_call(e, "`!!`", Some(operator)) else { return self.error_expr(span, origin) };
-        let handler = self.abort_text(fc.errset, span, origin).unwrap_or(Handler::Abort);
+        let handler = self.abort_text(fc.error_ty, span, origin).unwrap_or(Handler::Abort);
         self.handled(fc, handler, span, origin)
     }
 
@@ -352,7 +352,7 @@ impl<'p> Checker<'p> {
     /// `@implicit` constructor (D224, D228: `FsErr` → `AppError` by `AppError::init(FsErr e)`); `None` if the types
     /// fit without one, or none converts (then `check_may_fail` reports why).
     fn forward_conversion(&mut self, error_ty: TyId, span: Span, origin: ast::NodeId) -> Option<Handler> {
-        let own = self.b.errset?;
+        let own = self.b.error_ty?;
         if self.b.context_depth > 0 || self.b.lambda.is_some() || self.error_fits(error_ty, own) {
             return None;
         }
@@ -371,7 +371,7 @@ impl<'p> Checker<'p> {
     /// in other functions, or if `R` does not implement `FromError`.
     fn return_from_error(&mut self, error_ty: TyId, span: Span, origin: ast::NodeId) -> Option<Handler> {
         let (tr, member, ret) = (self.lang.from_error?, self.lang.from_error_fn?, self.b.ret?);
-        if self.b.errset.is_some() || self.b.context_depth > 0 || self.b.lambda.is_some() || !self.implements(ret, tr) {
+        if self.b.error_ty.is_some() || self.b.context_depth > 0 || self.b.lambda.is_some() || !self.implements(ret, tr) {
             return None;
         }
         let target = *self.trait_args_of(ret, tr)?.first()?;
@@ -427,7 +427,7 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
 
     /// `oof::E` / `oof e` (throw) and `oof::E!!` / `oof e!!` (panic) (`docs/language-reference/src/errors.md#throwing-errors`);
-    /// `oof::NAME!!` may name an id of no error set (D144).
+    /// `oof::NAME!!` may name an id of no error type (D144).
     pub(super) fn check_oof(
         &mut self,
         target: &ast::OofTarget,
@@ -438,13 +438,13 @@ impl<'p> Checker<'p> {
         let never = self.common.never;
         if let (ast::OofTarget::Id(path), true) = (target, abort)
             && let [name] = path.segments.as_slice()
-            && self.b.errset.is_none_or(|own| self.ids_named(own, &name.name).is_empty())
+            && self.b.error_ty.is_none_or(|own| self.variants_named(own, &name.name).is_empty())
         {
-            // D144: a panic may name an id that no error set declares; it only documents why the program stops
+            // D144: a panic may name an id that no error type declares; it only documents why the program stops
             return self.add_expr(ExprKind::PanicNamed(name.name.clone()), never, span, origin);
         }
         let error = match target {
-            ast::OofTarget::Id(path) if !abort && self.b.errset.is_some_and(|own| self.holds_error_values(own)) => {
+            ast::OofTarget::Id(path) if !abort && self.b.error_ty.is_some_and(|own| self.holds_error_values(own)) => {
                 self.oof_variant(path, None, abort, span, origin)
             }
             ast::OofTarget::Id(path) => self.oof_id(path, abort, span, origin),
@@ -459,19 +459,19 @@ impl<'p> Checker<'p> {
         self.add_expr(kind, never, span, origin)
     }
 
-    /// The error id of `oof::E`: an unqualified name is looked up in the error set of the function. A throw needs
+    /// The variant of `oof::E`: an unqualified name is looked up in the error type of the function. A throw needs
     /// an id of that set; a panic (`abort`) accepts any id.
     fn oof_id(&mut self, path: &ast::Path, abort: bool, span: Span, origin: ast::NodeId) -> Option<ExprId> {
         let id = if let [name] = path.segments.as_slice() {
             self.oof_unqualified(&name.name, span)?
         } else {
-            match self.error_id_by_path(path) {
+            match self.variant_by_path(path) {
                 Ok(Some(id)) => id,
                 Ok(None) if let Some(v) = self.numbered_variant(path) => v,
                 Ok(None) => {
                     self.error_hint(
                         path.span,
-                        format!("`{}` is not an error id", path_str(path)),
+                        format!("`{}` is not a variant of an enum", path_str(path)),
                         "name a variant of the error type through its enum: `oof::Enum::Variant`",
                     );
                     return None;
@@ -483,13 +483,13 @@ impl<'p> Checker<'p> {
                 }
             }
         };
-        let ty = self.error_id_ty(id);
+        let ty = self.variant_ty(id);
         if !abort {
-            let own = self.b.errset;
+            let own = self.b.error_ty;
             match own {
                 // the id is in the set iff its enumeration is a subset; name the id rather than its set
-                Some(own) if self.b.context_depth == 0 && !self.errset_subset(ty, own) => {
-                    self.report_id_not_in_set(id, own, ", the error set of this function", path.span);
+                Some(own) if self.b.context_depth == 0 && !self.set_subset(ty, own) => {
+                    self.report_id_not_in_set(id, own, ", the error type of this function", path.span);
                 }
                 _ => self.check_may_fail(ty, "throw", span),
             }
@@ -497,27 +497,27 @@ impl<'p> Checker<'p> {
         Some(self.add_expr(ExprKind::Const(id), ty, path.span, origin))
     }
 
-    /// The error id named `name` in the error set of the function (a throw; a panic with another name panics with
+    /// The variant named `name` in the error type of the function (a throw; a panic with another name panics with
     /// that name, D144).
     fn oof_unqualified(&mut self, name: &str, span: Span) -> Option<DefId> {
-        let Some(own) = self.b.errset else {
-            let note = format!("declare the errors of the function (`T f(..) !Set`), or panic with `oof::{name}!!`");
+        let Some(own) = self.b.error_ty else {
+            let note = format!("declare the errors of the function (`T f(..) !E`), or panic with `oof::{name}!!`");
             self.error_because(
                 span,
-                format!("cannot find error id `{}`: this function has no error set clause", name),
-                "an unqualified error id is looked up in the error set of the function",
+                format!("cannot find the variant `{}`: this function has no error clause", name),
+                "an unqualified variant is looked up in the error type of the function",
                 note,
             );
             return None;
         };
-        match self.ids_named(own, name).as_slice() {
+        match self.variants_named(own, name).as_slice() {
             [id] => Some(*id),
             [] => {
                 let set = self.ty_str(own);
-                let msg = format!("`{}` is not an error id of `{}`, the error set of this function", name, set);
-                let clause = self.errset_clause_label();
+                let msg = format!("`{}` is not a variant of `{}`, the error type of this function", name, set);
+                let clause = self.error_clause_label();
                 let hint = format!(
-                    "add `{name}` to an error set of the clause, qualify it (`oof::Set::{name}`), or panic with \
+                    "add `{name}` to an enum of the clause, qualify it (`oof::Enum::{name}`), or panic with \
                      `oof::{name}!!`"
                 );
                 let d = self.err(span, msg).with_label_opt(clause).hint(hint);
@@ -525,27 +525,27 @@ impl<'p> Checker<'p> {
                 None
             }
             ids => {
-                let names: Vec<String> = ids.iter().map(|d| format!("`oof::{}`", self.error_id_str(*d))).collect();
-                let msg = format!("the error id `{}` is ambiguous: write one of {}", name, names.join(", "));
+                let names: Vec<String> = ids.iter().map(|d| format!("`oof::{}`", self.variant_str(*d))).collect();
+                let msg = format!("the variant `{}` is ambiguous: write one of {}", name, names.join(", "));
                 let mut d = self.err(span, msg);
                 for id in ids {
-                    let full = self.error_id_str(*id);
+                    let full = self.variant_str(*id);
                     d = d.with_label(self.def_label(*id, format!("`{full}` is declared here")));
                 }
-                let d = d.hint("qualify the error id with its error set");
+                let d = d.hint("qualify the variant with its enum");
                 self.emit(d);
                 None
             }
         }
     }
 
-    /// The operand of `oof e`: a value of an error set type (a subset of the function's set for a throw).
+    /// The operand of `oof e`: a value of an error type (a subset of the function's set for a throw).
     fn oof_value(&mut self, e: &ast::Expr, abort: bool) -> Option<ExprId> {
         // an error held as a value (D228): `oof e` converts `e` to the function's error type
-        if let Some(own) = self.b.errset.filter(|own| !abort && self.holds_error_values(*own))
+        if let Some(own) = self.b.error_ty.filter(|own| !abort && self.holds_error_values(*own))
             && self.b.context_depth == 0
         {
-            let because = self.errset_clause_label();
+            let because = self.error_clause_label();
             return Some(self.check_coerce_because(e, own, because));
         }
         let v = self.check_expr(e, Expect::None);
@@ -560,18 +560,18 @@ impl<'p> Checker<'p> {
             TyKind::Error => None,
             // a panic names the value by its type
             _ if abort => Some(v),
-            _ if self.b.errset.is_none() && self.record_lambda_error(ty) => Some(v),
+            _ if self.b.error_ty.is_none() && self.record_lambda_error(ty) => Some(v),
             _ => {
-                match self.b.errset {
-                    // the function fails with error ids, not with values
+                match self.b.error_ty {
+                    // the function fails with variants, not with values
                     Some(own) if self.b.context_depth == 0 => {
                         let (ts, own) = (self.ty_str(ty), self.ty_str(own));
-                        let clause = self.errset_clause_label();
+                        let clause = self.error_clause_label();
                         let d = self
-                            .err(e.span, format!("`oof` needs an error id of `{own}`, found a value of type `{ts}`"))
+                            .err(e.span, format!("`oof` needs a variant of `{own}`, found a value of type `{ts}`"))
                             .with_label_opt(clause)
-                            .note(format!("the function fails with the error ids of `{own}`"))
-                            .hint(format!("raise one of them (`oof::ID`), or let the function fail with `{ts}`"));
+                            .note(format!("the function fails with the variants of `{own}`"))
+                            .hint(format!("raise one of them (`oof::V`), or let the function fail with `{ts}`"));
                         self.emit(d);
                     }
                     // reports why the function cannot fail at all
@@ -593,7 +593,7 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> Option<ExprId> {
-        let own = self.b.errset.filter(|_| !abort);
+        let own = self.b.error_ty.filter(|_| !abort);
         // the enums whose variants the function fails with: its error type, or the enums of its set
         let own_enums: Vec<DefId> = match own.map(|t| self.kind_of(t)) {
             Some(TyKind::Enum { def, .. }) => vec![def],
@@ -609,7 +609,7 @@ impl<'p> Checker<'p> {
                     [v] => Some(*v),
                     [] => None,
                     _ => {
-                        let names: Vec<String> = found.iter().map(|v| format!("`oof::{}`", self.error_id_str(*v))).collect();
+                        let names: Vec<String> = found.iter().map(|v| format!("`oof::{}`", self.variant_str(*v))).collect();
                         let d = self
                             .err(span, format!("the variant `{}` is ambiguous: write one of {}", name.name, names.join(", ")))
                             .hint("qualify the variant with its enum");
@@ -656,7 +656,7 @@ impl<'p> Checker<'p> {
     /// variant of that name.
     fn report_no_error_variant(&mut self, path: &ast::Path, own: Option<TyId>, own_enum: Option<DefId>, span: Span) {
         let own_str = own.map(|t| self.ty_str(t)).unwrap_or_default();
-        let clause = self.errset_clause_label();
+        let clause = self.error_clause_label();
         let d = match own_enum {
             None => self
                 .err(span, format!("`oof::{}` needs an enum as error type, this function fails with `{own_str}`", path_str(path)))

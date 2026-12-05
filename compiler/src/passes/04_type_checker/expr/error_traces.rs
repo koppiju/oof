@@ -1,5 +1,5 @@
 //! Reading error traces (D227, `docs/language-reference/src/errors.md#error-traces`): `e.trace()` and the hole
-//! `{e:trace}` of an error `e` (an error id or, D228, a variant of an enum without payloads) call the library
+//! `{e:trace}` of an error `e` (a variant of an enum without payloads or of an enum set, D228) call the library
 //! function `std.fmt::error_trace` with its variant id, which copies the trace of the running thread if it belongs
 //! to that error. The result, a `std.fmt::ErrorTrace`, is an ordinary value implementing `Fmt`.
 
@@ -10,7 +10,7 @@ use crate::datastructures::types::ty::{EnumSetTy, TyId, TyKind};
 use crate::passes::type_checker::Checker;
 
 impl Checker<'_> {
-    /// `error.trace(args)`, the method `trace` of an error id (`name` is the method's name): the trace of the error.
+    /// `error.trace(args)`, the method `trace` of a caught error (`name` is the method's name): the trace of the error.
     pub(super) fn error_trace_method(
         &mut self,
         error: ExprId,
@@ -23,7 +23,7 @@ impl Checker<'_> {
             let extra = Span::new(first.value.span.lo, args[args.len() - 1].value.span.hi);
             let d = self
                 .err(extra, "`trace` takes no arguments")
-                .local_label(name.span, "the error trace of this error id")
+                .local_label(name.span, "the error trace of this error")
                 .note("`e.trace()` returns where the error `e` was raised and forwarded on this thread")
                 .hint("write `e.trace()`");
             self.emit(d);
@@ -52,7 +52,7 @@ impl Checker<'_> {
         // the function takes the variant id of the error (`codegen`): an enum value is converted to it first
         let error = match self.kind_of(self.ety(error)) {
             TyKind::Enum { def, .. } => {
-                let word = self.types.intern(TyKind::EnumSet(EnumSetTy::Union(vec![def])));
+                let word = self.types.intern(TyKind::EnumSet(EnumSetTy(vec![def])));
                 self.add_derived_expr(ExprKind::Coerce { kind: Coercion::EnumToSet, expr: error }, word, error)
             }
             _ => error,

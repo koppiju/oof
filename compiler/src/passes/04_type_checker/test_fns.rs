@@ -32,7 +32,7 @@ impl<'p> Checker<'p> {
             Some("a test is a function of a module, not of an `impl` block, a trait or an `extern` block")
         } else if !sig.params.is_empty() || sig.ret != self.common.unit || !f.sig.generics.is_empty() {
             Some("a test takes no parameters and returns `u0`: the test runner calls it without arguments")
-        } else if sig.errset.is_some() {
+        } else if sig.error_ty.is_some() {
             Some("a test cannot fail with an error: it fails by panicking (handle the errors with `catch` or `!!`)")
         } else if item.is_pub || f.sig.is_unsafe {
             Some("a test is neither `pub` nor `unsafe`: only the test runner calls it")

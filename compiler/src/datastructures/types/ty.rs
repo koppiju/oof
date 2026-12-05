@@ -91,13 +91,13 @@ pub enum TyKind {
     /// a type created by `ext` (D150): a nominal type with the representation of another type
     /// ([`super::sigs::ExtSig`]). Only the type checker sees it: monomorphization replaces it by its representation.
     Ext { def: DefId, args: Vec<TyId> },
-    /// an *enum set type* (D228): a set of variants of enums without payloads and of error ids, written as an error
-    /// set, `A | B` or `A & B` (`docs/language-reference/src/items/enums.md#enum-sets`). A value is one of the
+    /// an *enum set type* (D228): a set of variants of enums, written as an enum,
+    /// `A | B` or `A & B` (`docs/language-reference/src/items/enums.md#enum-sets`). A value is one of the
     /// variants, represented by its variant id ([`super::sigs::VariantIds`])
     EnumSet(EnumSetTy),
     /// `Result[T, E]` (D228, the prelude enum `Result(Ok(T), Err(E))` as the compiler knows it): a success value of
     /// type `ok` or an error of type `err`. `T f(..) !E` is the same signature as `Result[T, E] f(..)`; the
-    /// function's signature holds `T` and `E` apart (`FnSig::errset`). This is the one-word *outcome* of a call:
+    /// function's signature holds `T` and `E` apart (`FnSig::error_ty`). This is the one-word *outcome* of a call:
     /// the calls (HIR) and the results of calls and return places of fallible functions (MIR) have it. A result
     /// stored as a value is the prelude enum (`TyKind::Enum`); `Coercion::StoreResult` converts an outcome into it.
     Result { ok: TyId, err: TyId },
@@ -144,8 +144,8 @@ pub struct FnTy {
     pub is_unsafe: bool,
     pub params: Vec<TyId>,
     pub ret: TyId,
-    /// the error set type of a fallible function (`fn R (A) !E`); `None` for infallible functions
-    pub errset: Option<TyId>,
+    /// the error type of a fallible function (`fn R (A) !E`); `None` for infallible functions
+    pub error_ty: Option<TyId>,
     /// the preconditions of the parameters (D86): empty if there are none, else one entry per parameter. Part of the
     /// type: a function without a precondition converts to a type with one, not the reverse (`coerce`)
     pub conds: Vec<Option<CondExpr>>,
@@ -158,8 +158,8 @@ pub struct FnTy {
 
 impl FnTy {
     /// A function type without conditions.
-    pub fn plain(is_unsafe: bool, params: Vec<TyId>, ret: TyId, errset: Option<TyId>) -> FnTy {
-        FnTy { is_unsafe, params, ret, errset, conds: Vec::new(), names: ParamNames::default(), caps: Caps::NONE }
+    pub fn plain(is_unsafe: bool, params: Vec<TyId>, ret: TyId, error_ty: Option<TyId>) -> FnTy {
+        FnTy { is_unsafe, params, ret, error_ty, conds: Vec::new(), names: ParamNames::default(), caps: Caps::NONE }
     }
 
     /// The conjuncts of all preconditions.
@@ -168,17 +168,12 @@ impl FnTy {
     }
 }
 
-/// An enum set type (`docs/language-reference/src/items/enums.md#enum-sets`, `items/errsets.md#error-sets-as-types`).
-/// Sets are named as written; two sets with the same variants are different types that convert into each other.
+/// An enum set type (`docs/language-reference/src/items/enums.md#enum-sets`): the union of its *atoms* (sorted,
+/// without duplicates), enums that are not generic. Sets are named as written; two sets with the same variants are
+/// different types that convert into each other. The type checker writes a single enum as the enum type itself; only
+/// the representation of the error of a failed call uses a set of one enum (MIR, `error_word_ty`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum EnumSetTy {
-    /// `all`: every error id and enum variant with a variant id
-    All,
-    /// the union of its *atoms* (sorted, without duplicates): error sets and enums without payloads that are not
-    /// generic; no atoms is `empty`. The type checker writes a single enum as the enum type itself; only the
-    /// representation of the error of a failed call uses a set of one enum (MIR, `error_word_ty`)
-    Union(Vec<DefId>),
-}
+pub struct EnumSetTy(pub Vec<DefId>);
 
 /// Interns types so that structurally equal types have equal ids.
 #[derive(Debug, Clone, Default)]
@@ -262,7 +257,7 @@ impl Types {
     pub fn error_word(&self, error: TyId) -> Option<TyId> {
         match self.kind(error) {
             TyKind::EnumSet(_) => Some(error),
-            TyKind::Enum { def, .. } => self.find(&TyKind::EnumSet(EnumSetTy::Union(vec![*def]))),
+            TyKind::Enum { def, .. } => self.find(&TyKind::EnumSet(EnumSetTy(vec![*def]))),
             _ => None,
         }
     }

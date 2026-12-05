@@ -233,9 +233,9 @@ impl Parser {
         let name = self.expect_ident()?;
         let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
         let params = self.params()?;
-        let errset = if self.eat(Punct::Bang) { Some(self.error_type()?) } else { None };
+        let error_ty = if self.eat(Punct::Bang) { Some(self.error_type()?) } else { None };
         let span = self.span_from(lo);
-        let sig = FnSig { is_override, is_unsafe, ret, receiver, name, generics, params, errset, span };
+        let sig = FnSig { is_override, is_unsafe, ret, receiver, name, generics, params, error_ty, span };
         // a function without body ends with `;` or at the end of the line
         let body = if self.at(Punct::LBrace) { Some(self.block()?) } else {
             self.end_stmt()?;
@@ -702,7 +702,7 @@ impl Parser {
             name: s.name,
             generics: vec![],
             params: vec![],
-            errset: None,
+            error_ty: None,
             span,
         };
         let body = Block { id: DUMMY_ID, stmts: vec![], span: s.value.span, tail: Some(Box::new(s.value)) };

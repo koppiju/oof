@@ -149,7 +149,7 @@ pub struct FnSig {
     pub params: Vec<(String, Ty, bool)>,
     /// `None` is `u0`
     pub ret: Option<Ty>,
-    /// may fail with an error of the program's error set
+    /// may fail with an error of the program's error type
     pub fallible: bool,
     pub receiver: Option<Receiver>,
 }

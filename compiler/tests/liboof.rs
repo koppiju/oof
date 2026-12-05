@@ -138,7 +138,7 @@ fn the_library_has_no_warnings() {
 const PORT_INTERNAL: [&str; 2] = ["sal.sys", "sal.codes"];
 
 /// Every public item of liboof has a `///` doc comment, which hover shows wherever the item is used: the types,
-/// traits, functions, methods, globals, enum variants and error ids of the `std`, `cix` and `sal` modules (of the
+/// traits, functions, methods, globals, and enum variants of the `std`, `cix` and `sal` modules (of the
 /// port), and the public declarations of the SAL interface (`liboof/sal-api/`).
 #[test]
 fn every_public_library_item_has_a_doc_comment() {
@@ -178,7 +178,7 @@ fn every_public_library_item_has_a_doc_comment() {
 }
 
 /// Whether the library symbol `s` is part of the public interface: a `pub` item or member, a member of a public
-/// trait, or a variant or error id of a public enum or error set. Fields and the members of trait implementations
+/// trait, or a variant of a public enum. Fields and the members of trait implementations
 /// are documented by their struct and their trait.
 fn is_public_api(table: &SymbolTable, s: &Symbol, source: &str) -> bool {
     let declared_pub = |s: &Symbol| source.get(s.span.lo..s.name_span.lo).is_some_and(|d| d.contains("pub "));

@@ -1,5 +1,5 @@
 //! Semantic information about items, computed by the type checker before bodies are checked:
-//! struct layouts, enum variants, error sets, function signatures and the types of globals.
+//! struct layouts, enum variants, function signatures and the types of globals.
 //!
 //! Together with the HIR bodies this is the output of the front end (`Typed`). Monomorphization replaces its generic
 //! items by their instances; the result is consumed by MIR construction and code generation.
@@ -119,10 +119,10 @@ pub struct FnSig {
     pub receiver: Option<bool>,
     /// the `Self` type of methods and associated functions
     pub self_ty: Option<TyId>,
-    /// the error set type of a fallible function (`T f(..) !E`, `docs/language-reference/src/errors.md`); `None` if the function
+    /// the error type of a fallible function (`T f(..) !E`, `docs/language-reference/src/errors.md`); `None` if the function
     /// cannot fail
-    pub errset: Option<TyId>,
-    /// the type of the value returned to the caller: `ret`, or `Result { ok: ret, err: errset }` for a fallible
+    pub error_ty: Option<TyId>,
+    /// the type of the value returned to the caller: `ret`, or `Result { ok: ret, err: error_ty }` for a fallible
     /// function
     pub result: TyId,
     pub is_unsafe: bool,
@@ -146,7 +146,7 @@ impl FnSig {
     /// The type of the function as a value (a function pointer), with its preconditions.
     pub fn fn_ty(&self) -> FnTy {
         let params = self.params.iter().map(|p| p.ty).collect();
-        let mut ty = FnTy::plain(self.is_unsafe, params, self.ret, self.errset);
+        let mut ty = FnTy::plain(self.is_unsafe, params, self.ret, self.error_ty);
         ty.caps = self.caps.caps;
         if self.params.iter().any(|p| p.cond.is_some()) {
             ty.conds = self.params.iter().map(|p| p.cond.as_ref().map(|c| c.expr.clone())).collect();
@@ -176,7 +176,7 @@ pub struct VariantIds {
 }
 
 impl VariantIds {
-    /// The variant id of the error id or payload-free enum variant `id` (stable for a program: its position in
+    /// The variant id of the payload-free enum variant `id` (stable for a program: its position in
     /// declaration order).
     pub fn code(&self, id: DefId) -> u32 {
         let i = self.ids.binary_search(&id).expect("not a numbered variant");

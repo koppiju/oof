@@ -1,7 +1,7 @@
 //@ panic: unhandled error RangeErr::TooBig from call to parse
 //@ stderr: errors_trace_enum_sets.oof:21:16 in check
 //@ stderr: errors_trace_enum_sets.oof:26:21 in parse
-// D227 with D228: an error of an enum without payloads leaves its traces like an error id. `oof::RangeErr::TooBig`
+// D227 with D228: an error of an enum without payloads leaves its traces like any other. `oof::RangeErr::TooBig`
 // raises it in `check` (error type `RangeErr`), `parse` forwards it into the set `NumErr`, and the panic of `!!`
 // prints both sites. A caught error of the single enum `ParseErr` reads its trace with `e.trace()`.
 use std.io

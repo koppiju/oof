@@ -34,12 +34,11 @@ pub fn ty_name(typed: &Typed, t: TyId) -> String {
         TyKind::Struct { def, .. } => format!("struct#{}", def.0),
         TyKind::Enum { def, .. } => format!("enum#{}", def.0),
         TyKind::Ext { def, .. } => format!("ext#{}", def.0),
-        TyKind::EnumSet(EnumSetTy::All) => "errset(all)".into(),
-        TyKind::EnumSet(EnumSetTy::Union(sets)) => {
-            let sets: Vec<String> = sets.iter().map(|d| format!("#{}", d.0)).collect();
-            format!("errset({})", sets.join(" | "))
+        TyKind::EnumSet(EnumSetTy(atoms)) => {
+            let atoms: Vec<String> = atoms.iter().map(|d| format!("enum#{}", d.0)).collect();
+            format!("set({})", atoms.join(" | "))
         }
-        TyKind::Result { ok, err } => format!("fallible({} !{})", n(*ok), n(*err)),
+        TyKind::Result { ok, err } => format!("result({} !{})", n(*ok), n(*err)),
         TyKind::Array { elem, len } => format!("[{}; {len}]", n(*elem)),
         TyKind::Tuple(elems) => format!("({})", elems.iter().map(|e| n(*e)).collect::<Vec<_>>().join(", ")),
         TyKind::Optional(i) => format!("?{}", n(*i)),

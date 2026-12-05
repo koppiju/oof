@@ -113,7 +113,7 @@ impl<'p> Checker<'p> {
         let try_form = match self.kind_of(ty) {
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
                 let fs = self.program.assoc_fns(def, &try_name);
-                fs.into_iter().find(|f| self.fns.get(f).is_some_and(|s| s.receiver.is_none() && s.errset.is_some()))
+                fs.into_iter().find(|f| self.fns.get(f).is_some_and(|s| s.receiver.is_none() && s.error_ty.is_some()))
             }
             _ => None,
         };

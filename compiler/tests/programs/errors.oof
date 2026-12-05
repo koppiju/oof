@@ -1,5 +1,5 @@
 //@ run
-// Error handling: throwing and catching (with and without binding the error), matching error ids, the value of
+// Error handling: throwing and catching (with and without binding the error), matching variants, the value of
 // `catch` typed like `if`/`else`, forwarding through several levels, rethrowing, function pointers and methods.
 use std.io
 

@@ -27,7 +27,7 @@ impl FileView<'_> {
         declaration.into_iter().chain(uses).filter_map(|(module, span)| self.files.location(module, span)).collect()
     }
 
-    /// The items of the file with their members (fields, variants, error ids, the functions of impls and traits),
+    /// The items of the file with their members (fields, variants, the functions of impls and traits),
     /// in source order.
     pub fn document_symbols(&self) -> Vec<DocumentSymbol> {
         let mut outline: Vec<(SymbolId, &Symbol)> =

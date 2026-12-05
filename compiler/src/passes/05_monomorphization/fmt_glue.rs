@@ -118,7 +118,7 @@ impl Mono<'_> {
         self.adt_origin.get(&def).map(|(d, _)| *d).unwrap_or(def)
     }
 
-    /// Writes the value at `place` of type `ty`: by the intrinsic if it is primitive, a string or an error id; an
+    /// Writes the value at `place` of type `ty`: by the intrinsic if it is primitive, a string or a variant; an
     /// optional as `none` or `some(..)`, an owner as its target, a link shallowly as `&Name` (D156), another sequence
     /// as `[a, b]` (D203); else by its `Fmt::fmt`.
     fn write_value(&mut self, b: &mut Builder, w: &mut FieldWriter, place: ExprId, ty: TyId) {
@@ -139,7 +139,7 @@ impl Mono<'_> {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::EnumSet(_) => Some(place),
             // its address: the target is never read
             TyKind::Raw { .. } => Some(place),
-            // a plain enum with the provided `Fmt` is written by its name, like an error id (D228)
+            // a plain enum with the provided `Fmt` is written by its name, like a variant (D228)
             TyKind::Enum { def, .. }
                 if self.generic.derived_fmt.contains(&def) && self.typed.has_variant_ids(def) =>
             {

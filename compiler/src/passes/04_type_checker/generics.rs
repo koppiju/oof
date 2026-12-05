@@ -434,7 +434,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether the language implements `Fmt` for `ty`: numbers, `u1`, `char`, raw pointers (their address), strings (`[]char`, `[N]char`,
-    /// `[char]`), arrays, slices and growable arrays of `Fmt` elements (D203), error sets (every one, D154),
+    /// `[char]`), arrays, slices and growable arrays of `Fmt` elements (D203), enums without payloads and enum sets (D154, D228),
     /// optionals and owners of `Fmt` types (D156), the structs and enums declared `@impl(Fmt)` whose fields are
     /// formattable members, and the tuples whose elements are formattable members (D153: a link element is written
     /// shallowly as `&T`, as in a derived `Fmt`).

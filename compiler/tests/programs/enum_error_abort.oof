@@ -1,6 +1,6 @@
 //@ panic: unhandled error Unit::Kelvin from call to convert
 // A function whose error type is an enum without payloads (D228) fails with one of its variants; `call!!` panics
-// with the variant qualified by its enum, like an error id.
+// with the variant qualified by its enum.
 @copy
 enum Unit(Celsius, Kelvin = 7)
 

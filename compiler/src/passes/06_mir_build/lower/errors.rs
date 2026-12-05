@@ -13,7 +13,7 @@
 //! converted from its discriminant), an error of any other type as the value itself, next to the error word 1
 //! (`Projection::ErrorValue`).
 //!
-//! A handled call stores the result into an unscoped temporary and switches on its error id. The temporary is never
+//! A handled call stores the result into an unscoped temporary and switches on its variant. The temporary is never
 //! destroyed: on success its value is moved out, on failure it holds no value. Its storage ends on both paths
 //! (`StorageDead`), which tells the analyses that it holds nothing afterwards.
 
@@ -225,31 +225,31 @@ impl Builder<'_, '_> {
         (v[0].def, v[1].def, v[1].fields[0])
     }
 
-    /// `oof::E` / `oof e`: the current function fails with the error id `error` — a new error (`oof::E`) or one held
+    /// `oof::E` / `oof e`: the current function fails with the error `error` — a new error (`oof::E`) or one held
     /// by a value.
     pub(super) fn throw(&mut self, error: ExprId) {
-        let exit = if self.names_error_id(error) { ErrorExit::Raise } else { ErrorExit::Rethrow };
+        let exit = if self.names_variant(error) { ErrorExit::Raise } else { ErrorExit::Rethrow };
         let op = self.raised_error(error);
         self.fail_with(op, exit);
     }
 
-    /// `oof e!!`: a panic naming the error id `error`. The trace of a held error is printed with it; `oof::E!!`
+    /// `oof e!!`: a panic naming the error `error`. The trace of a held error is printed with it; `oof::E!!`
     /// panics with a new error, which has none.
     pub(super) fn panic_with_error(&mut self, error: ExprId) {
-        let traced = !self.names_error_id(error);
+        let traced = !self.names_variant(error);
         let op = self.raised_error(error);
         self.terminate(TerminatorKind::PanicError { error: op, call: None, traced, text: None });
     }
 
-    /// Whether the error expression `error` is a new error rather than one held by a value: it names an error id
+    /// Whether the error expression `error` is a new error rather than one held by a value: it names a variant
     /// (`oof::E`), or it computes an error that is held as a value (D228: `oof "text"`, unlike `oof e` of a variable).
-    fn names_error_id(&self, error: ExprId) -> bool {
+    fn names_variant(&self, error: ExprId) -> bool {
         let e = self.hir.expr(error);
         match e.kind {
             ExprKind::Const(_) => true,
             _ if self.tcx.typed.types.error_word(e.ty).is_some() => false,
             ExprKind::Local(_) => false,
-            ExprKind::Coerce { expr, .. } => self.names_error_id(expr),
+            ExprKind::Coerce { expr, .. } => self.names_variant(expr),
             _ => true,
         }
     }
@@ -282,13 +282,13 @@ impl Builder<'_, '_> {
         self.origin = saved;
     }
 
-    /// The current function fails with the error id `error`, which leaves it by `exit`.
+    /// The current function fails with the error `error`, which leaves it by `exit`.
     fn fail_with(&mut self, error: Operand, exit: ErrorExit) {
         self.push_failure(error, exit);
         self.leave_failed();
     }
 
-    /// The return place becomes a failure with the error id `error`, which leaves the function by `exit`.
+    /// The return place becomes a failure with the error `error`, which leaves the function by `exit`.
     fn push_failure(&mut self, error: Operand, exit: ErrorExit) {
         self.push(StatementKind::Assign(Place::local(RETURN_PLACE), Rvalue::Failure(error, exit)));
     }

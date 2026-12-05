@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Diagnostics speak of variants, error types and error clauses instead of error ids and error sets (`` `Empty` is
+  not a variant of `RangeErr`, the error type of this function ``, `` `main` cannot have an error clause ``). The
+  internal "any error" type left over from `all` is gone: comparing two set values converts both to the set of their
+  enums. MIR dumps write set types as `set(enum#4 | enum#7)` and call outcomes as `result(u32 !enum#4)`.
 - The references describe errors as enum values (D228): the error set chapter is now an appendix that maps old code
   to the new forms (`errset E(..)` → `@copy enum E(..)`, unions → `use A | B as U`, `!all` → a type parameter),
   error handling speaks of variants and error types, and the prelude page documents `Result`, `Fallible` and

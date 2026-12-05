@@ -297,7 +297,7 @@ fn stream_traits_are_in_the_prelude() {
 }
 
 /// A type's own method wins over a trait method of the same name (Q97): `TcpStream::write_all` fails with
-/// `NetErr`, `Write::write_all` with `IoErr`, so the call is deterministic and keeps the precise error set.
+/// `NetErr`, `Write::write_all` with `IoErr`, so the call is deterministic and keeps the precise error type.
 #[test]
 fn inherent_methods_win_over_prelude_trait_methods() {
     let src = "use std.io\nstruct S(u32 n)\nimpl S {\n pub u0 mut.write_all([]u8 b) !io::ConsoleErr {}\n}\n\

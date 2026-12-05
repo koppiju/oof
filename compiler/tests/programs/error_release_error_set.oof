@@ -1,4 +1,4 @@
-//@ compile-fail: an error-path destructor cannot have an error set clause
+//@ compile-fail: an error-path destructor cannot have an error clause
 // D226: the release runs while an error leaves the function; nobody could handle a second error.
 @copy enum E(BAD)
 

@@ -352,9 +352,9 @@ impl<'p> Checker<'p> {
         if expected.is_unsafe != actual.is_unsafe {
             problems.push("`unsafe` differs");
         }
-        match (actual.errset, expected.errset) {
+        match (actual.error_ty, expected.error_ty) {
             (Some(a), Some(e)) if !self.error_fits(a, e) => problems.push("its error type does not fit the trait's"),
-            (Some(_), None) => problems.push("it has an error set clause but the trait's function cannot fail"),
+            (Some(_), None) => problems.push("it has an error clause but the trait's function cannot fail"),
             _ => {}
         }
         if !problems.is_empty() {
@@ -382,7 +382,7 @@ impl<'p> Checker<'p> {
             p.ty = self.types.subst(p.ty, &args);
         }
         sig.ret = self.types.subst(sig.ret, &args);
-        sig.errset = sig.errset.map(|e| self.types.subst(e, &args));
+        sig.error_ty = sig.error_ty.map(|e| self.types.subst(e, &args));
         sig.result = self.types.subst(sig.result, &args);
         sig.self_ty = Some(self_ty);
         sig

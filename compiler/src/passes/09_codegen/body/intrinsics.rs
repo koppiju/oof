@@ -150,7 +150,7 @@ impl Cx<'_> {
         s
     }
 
-    /// The statement writing the value `a` (a number, `u1`, `char`, `[]char` or an error id) to `out` as `spec`
+    /// The statement writing the value `a` (a number, `u1`, `char`, `[]char` or a variant) to `out` as `spec`
     /// says.
     fn format_operand(&mut self, f: &FnCx, out: &Sink, a: &Operand, spec: &FormatSpec) -> String {
         // a constant variant of an enum with variant ids (the operand has no type of its own)
@@ -197,7 +197,7 @@ impl Cx<'_> {
                 format!("oofrt_fmt_str({sink}, (const uint8_t *)({v}).ptr, ({v}).len, {spec_c}); ")
             }
             Some(TyKind::EnumSet(_)) => self.format_variant_name(out, v, spec),
-            // a plain enum with the provided `Fmt` like an error id, by its variant id (D228)
+            // a plain enum with the provided `Fmt` like a variant, by its variant id (D228)
             Some(TyKind::Enum { def, .. }) if self.typed.has_variant_ids(def) => {
                 let id = self.variant_id_of(def, v);
                 self.format_variant_name(out, &id, spec)
@@ -207,7 +207,7 @@ impl Cx<'_> {
         }
     }
 
-    /// The statement writing the error id or plain enum variant with the variant id `id` (a C expression) by its
+    /// The statement writing the plain enum variant with the variant id `id` (a C expression) by its
     /// name, `NotFound`, or in the alternate form (`#`, or a formatter in it: the payload of a derived `Fmt` under
     /// `#`) by its qualified name `FsErr::NotFound` (D154), padded like a string.
     fn format_variant_name(&mut self, out: &Sink, id: &str, spec: &FormatSpec) -> String {

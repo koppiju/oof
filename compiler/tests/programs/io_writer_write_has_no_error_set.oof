@@ -1,4 +1,4 @@
-//@ compile-fail: `write_line` has no error set: its failure is rare, so it panics with the error instead of returning it, and `try_write_line` returns it
+//@ compile-fail: `write_line` has no error clause: its failure is rare, so it panics with the error instead of returning it, and `try_write_line` returns it
 // Writing to the console rarely fails, so `Writer::write_line` panics (D218); handling its error needs
 // `try_write_line`, which the fix calls.
 use std.io

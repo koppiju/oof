@@ -19,7 +19,7 @@ impl<'p> Checker<'p> {
         &mut self,
         def: DefId,
         (module, attrs): (ModuleId, &[ast::Attribute]),
-        (params, ret, errset): (&[ParamSig], TyId, Option<TyId>),
+        (params, ret, error_ty): (&[ParamSig], TyId, Option<TyId>),
         method_or_generic: bool,
     ) -> bool {
         let Some(a) = attrs.iter().find(|a| a.name.name == "entry_hook") else { return false };
@@ -31,7 +31,7 @@ impl<'p> Checker<'p> {
             self.emit(d);
             return false;
         }
-        if method_or_generic || errset.is_some() || ret != self.common.unit || !self.entry_hook_params(params) {
+        if method_or_generic || error_ty.is_some() || ret != self.common.unit || !self.entry_hook_params(params) {
             let d = self
                 .err(a.span, "an entry hook takes no parameters or `(i32 argc, #mut #mut char argv)` and returns `u0`")
                 .note("it is called by the program's C `main`, which has nothing else to pass and no caller to fail to")

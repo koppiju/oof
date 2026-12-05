@@ -1,5 +1,5 @@
 //@ panic: error Mode::Strict
-// `oof e!!` panics with a variant of an enum without payloads (D228) like with an error id.
+// `oof e!!` panics with a variant of an enum without payloads (D228).
 @copy
 enum Mode(Lax, Strict)
 

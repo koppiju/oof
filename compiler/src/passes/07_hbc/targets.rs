@@ -66,7 +66,7 @@ const MAX_TARGETS: usize = 8;
 struct FnKey {
     params: Vec<TyId>,
     ret: TyId,
-    errset: Option<TyId>,
+    error_ty: Option<TyId>,
 }
 
 /// A class of places that can hold function pointers (see the module documentation).
@@ -436,7 +436,7 @@ impl<'r> Flow<'r> {
 }
 
 fn key_of(f: &crate::datastructures::types::ty::FnTy) -> FnKey {
-    FnKey { params: f.params.clone(), ret: f.ret, errset: f.errset }
+    FnKey { params: f.params.clone(), ret: f.ret, error_ty: f.error_ty }
 }
 
 /// Computes the target sets of all calls through function pointers and devirtualizes those with a known set of at

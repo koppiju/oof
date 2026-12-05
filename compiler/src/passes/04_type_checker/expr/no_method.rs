@@ -242,7 +242,7 @@ impl Checker<'_> {
         let module = self.program.def(method.unwrap_or(owner)).module;
         let module = self.program.module(module).display_name().to_string();
         let names: Vec<String> = makers.iter().map(|f| self.program.def(*f).name.clone()).collect();
-        let fallible = self.fns.get(&makers[0]).is_some_and(|sig| sig.errset.is_some());
+        let fallible = self.fns.get(&makers[0]).is_some_and(|sig| sig.error_ty.is_some());
         let first = format!("`mut f := {o}::{}(x){}`", names[0], if fallible { "!" } else { "" });
         let others = match &names[1..] {
             [] => String::new(),

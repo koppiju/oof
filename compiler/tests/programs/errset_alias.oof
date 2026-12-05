@@ -1,5 +1,5 @@
 //@ run
-// A type alias of an error set stands for the set: in error set clauses, `oof::` and paths to its ids.
+// A set alias stands for the set: in error clauses, `oof::` and paths to its variants.
 use std.io
 
 @copy enum Inner( BROKEN, LOST )

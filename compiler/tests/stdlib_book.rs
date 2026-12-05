@@ -150,7 +150,7 @@ fn page_of(module: &str) -> Option<String> {
     }
 }
 
-/// The names of the public items declared in `source` (`pub` functions, types, traits, error sets, globals and
+/// The names of the public items declared in `source` (`pub` functions, types, traits, globals and
 /// methods, also those of the SAL interface without bodies), without the re-exports.
 fn public_names(source: &str) -> Vec<String> {
     let mut names = Vec::new();
@@ -159,7 +159,7 @@ fn public_names(source: &str) -> Vec<String> {
         if decl.starts_with("use ") {
             continue;
         }
-        let words = ["struct ", "enum ", "trait ", "errset "];
+        let words = ["struct ", "enum ", "trait "];
         let name = if let Some(rest) = words.iter().find_map(|w| decl.strip_prefix(w)) {
             rest
         } else if let Some(rest) = decl.split_once(" = ").map(|(head, _)| head).filter(|h| !h.contains('(')) {

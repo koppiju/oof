@@ -69,7 +69,7 @@ pub struct Symbol {
 
 /// Where a declaration is in the AST of its module: the index of the top-level item, of the member of a trait, impl
 /// or `extern` block (members are functions and globals, which have no members of their own), and of the part of a
-/// type: a field of a struct, a variant of an enum, an error id of an error set.
+/// type: a field of a struct, a variant of an enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ItemPath {
     pub item: u32,

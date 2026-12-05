@@ -10,8 +10,8 @@
 //
 // `Read` and `Write` are implemented by files (here), the console's `Reader` and `Writer`, the buffered `BufReader`
 // and `BufWriter`, and the stream sockets of `std.net`. Their provided methods fail with `IoErr`, the union of the
-// error sets of all of them; the types' own methods of the same names (`File::read`, `TcpStream::write_all`) keep
-// their precise error sets.
+// error types of all of them; the types' own methods of the same names (`File::read`, `TcpStream::write_all`) keep
+// their precise error types.
 
 use sal.console
 use sal.fs::{ File, FsErr }

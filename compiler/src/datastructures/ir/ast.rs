@@ -190,7 +190,7 @@ pub struct FnSig {
     pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,
     /// the error type after `!` (`!E`, `!E1 | E2`)
-    pub errset: Option<Type>,
+    pub error_ty: Option<Type>,
     pub span: Span,
 }
 
@@ -302,7 +302,7 @@ pub enum TypeKind {
         is_unsafe: bool,
         ret: Box<Type>,
         params: Vec<FnTypeParam>,
-        errset: Option<Box<Type>>,
+        error_ty: Option<Box<Type>>,
     },
     /// `(A, B, ..)` with at least two elements (D153); `(T)` is `T` itself
     Tuple(Vec<Type>),
@@ -677,7 +677,7 @@ pub struct LockTarget {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum OofTarget {
-    /// `oof::E` — an error id
+    /// `oof::E` — a variant
     Id(Path),
     /// `oof e` — rethrow an error value
     Value(Box<Expr>),

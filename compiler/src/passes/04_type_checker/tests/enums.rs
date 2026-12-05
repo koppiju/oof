@@ -200,7 +200,7 @@ fn plain_enum_variants_have_program_wide_variant_ids() {
     let own = |d: &DefId| program.def(*d).module == program.root;
     let ids: Vec<DefId> = t.variant_ids.ids.iter().copied().filter(own).collect();
     let names: Vec<&str> = ids.iter().map(|d| program.def(*d).name.as_str()).collect();
-    // sum types and generic enums have none; error ids are numbered in the same sequence
+    // sum types and generic enums have none; variants are numbered in the same sequence
     assert_eq!(names, ["X", "Y", "Z", "U", "V"]);
     let codes: Vec<u32> = ids.iter().map(|d| t.variant_ids.code(*d)).collect();
     assert!(codes.windows(2).all(|w| w[1] == w[0] + 1), "not consecutive: {codes:?}");

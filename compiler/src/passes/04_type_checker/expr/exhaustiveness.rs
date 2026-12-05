@@ -6,8 +6,7 @@
 //! arms; a `match` is exhaustive if the wildcard is not useful with respect to all unguarded arms. The algorithm
 //! also produces a *witness*, a value that no arm matches, for the diagnostic.
 //!
-//! Values are classified by *constructors* ([`Ctor`]): `true`/`false`, the variants of an enum, the ids of a closed
-//! error set, `none`/`some`, the single constructor of a tuple type, and intervals of integers and characters. The intervals of a column are split at the
+//! Values are classified by *constructors* ([`Ctor`]): `true`/`false`, the variants of an enum or enum set, `none`/`some`, the single constructor of a tuple type, and intervals of integers and characters. The intervals of a column are split at the
 //! bounds of all literal and range patterns in it, so that every piece is either inside or outside of each
 //! pattern. Types whose values patterns cannot distinguish (structs, floating point numbers, links, ...) have no
 //! finite set of constructors: only wildcards and bindings cover them.
@@ -21,7 +20,7 @@ use crate::passes::type_checker::Checker;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ctor {
     Bool(bool),
-    /// an enum variant or an error id
+    /// an enum variant
     Def(DefId),
     None,
     Some,
@@ -225,7 +224,7 @@ impl<'p> Checker<'p> {
                 Some(self.enums.get(&def)?.variants.iter().map(|v| Ctor::Def(v.def)).collect())
             }
             // `all` is open: it needs a wildcard
-            TyKind::EnumSet(_) => Some(self.errset_ids(ty)?.into_iter().map(Ctor::Def).collect()),
+            TyKind::EnumSet(_) => Some(self.set_variants(ty)?.into_iter().map(Ctor::Def).collect()),
             TyKind::Optional(_) => Some(vec![Ctor::None, Ctor::Some]),
             TyKind::Tuple(_) => Some(vec![Ctor::Tuple]),
             TyKind::Int(it) => {
@@ -268,7 +267,7 @@ impl<'p> Checker<'p> {
                 let name = format!("{}::{}", parent, self.program.def(d).name);
                 if fields.is_empty() { name } else { format!("{}({})", name, fields.join(", ")) }
             }
-            Ctor::Def(d) => self.error_id_str(d),
+            Ctor::Def(d) => self.variant_str(d),
         }
     }
 }

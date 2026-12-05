@@ -77,7 +77,7 @@ fn enums_and_sets_as_error_types() {
         &with_enums("u32 digit(char c) !ParseErr { 1 }\nu32 f() !RangeErr { digit('1')! }\nu8 main() { 0 }"),
         "`ParseErr` is not a subset of `RangeErr`",
     );
-    err(&with_enums("u32 f() !RangeErr { oof::Empty }\nu8 main() { 0 }"), "`Empty` is not an error id of `RangeErr`");
+    err(&with_enums("u32 f() !RangeErr { oof::Empty }\nu8 main() { 0 }"), "`Empty` is not a variant of `RangeErr`");
     err(
         &with_enums("u32 f() !RangeErr { oof ParseErr::Empty }\nu8 main() { 0 }"),
         "`ParseErr` is not a subset of `RangeErr`",
@@ -93,7 +93,7 @@ fn same_named_variants_are_written_through_their_enums() {
     let both = "u32 f() !ParseErr | Twice { oof::Empty }\nu8 main() { 0 }";
     err_labeled(
         &with_enums(both),
-        "the error id `Empty` is ambiguous: write one of `oof::ParseErr::Empty`, `oof::Twice::Empty`",
+        "the variant `Empty` is ambiguous: write one of `oof::ParseErr::Empty`, `oof::Twice::Empty`",
         &["`ParseErr::Empty` is declared here", "`Twice::Empty` is declared here"],
     );
     ok(&with_enums("u32 f() !ParseErr | Twice { oof::Twice::Empty }\nu8 main() { 0 }"));

@@ -1,7 +1,7 @@
 //! Generator of random, type-correct oof programs that stress hybrid borrow checking.
 //!
 //! Programs are built by construction from a small typed grammar: [`items`] declares structs (owner, link, buffer
-//! and inline fields), an enum, an error set, functions and methods; [`stmt`] and [`expr`] fill the bodies with
+//! and inline fields), an enum, an error enum, functions and methods; [`stmt`] and [`expr`] fill the bodies with
 //! statements and expressions of the required types, consulting [`scope::Scope`] for the places in scope and their
 //! static move state, so that the compiler's static rules (use after move, moves through immutable links, ...) are
 //! respected; [`indexing`] adds reads with variable indices that may change through links, calls and destructors,

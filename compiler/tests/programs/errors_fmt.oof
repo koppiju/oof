@@ -1,6 +1,6 @@
 //@ run
-// Every error set implements `Fmt` (D154): a caught error is written as its id (`{e}`), qualified by the set that
-// declares it (`{e:#}`), padded like a string, through a generic `Fmt` bound and converted with `.to_str()`; the
+// Every enum without payloads implements `Fmt` (D154, D228): a caught error is written as its variant (`{e}`), qualified
+// by the enum that declares it (`{e:#}`), padded like a string, through a generic `Fmt` bound and converted with `.to_str()`; the
 // errors come from a combined set.
 use std.io
 

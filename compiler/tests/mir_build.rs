@@ -1025,7 +1025,7 @@ fn explicit_destructors_destroy_the_fields_of_self() {
 #[test]
 fn failing_destroys_the_locals_like_return() {
     // the call's result goes into an unscoped `Fallible` temporary; on failure, the return place becomes a failure
-    // with the same error id and the scopes are exited (the owner `p` is destroyed with its lifetime check); on
+    // with the same error and the scopes are exited (the owner `p` is destroyed with its lifetime check); on
     // success, the value is moved into the payload of the return place (`as some` prints any payload projection)
     snapshot(
         &format!(
@@ -1034,13 +1034,13 @@ fn failing_destroys_the_locals_like_return() {
         ),
         "f",
         r#"
-fn#7(_1: u32) -> fallible(u32 !enum#4) {
-    let _0: fallible(u32 !enum#4);
+fn#7(_1: u32) -> result(u32 !enum#4) {
+    let _0: result(u32 !enum#4);
     let _2: u0;
     let _3: *struct#0; // p
     let _4: struct#0;
-    let _5: fallible(u32 !enum#4);
-    let _6: errset(#4);
+    let _5: result(u32 !enum#4);
+    let _6: set(enum#4);
     bb0: {
         StorageLive(_3);
         StorageLive(_4);

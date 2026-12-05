@@ -2,7 +2,7 @@
 //!
 //! A lambda is checked as part of the enclosing body: its parameters and locals are locals of that body, and
 //! `mir_build::lambdas` lifts it into a function of its own before MIR construction. A lambda captures nothing:
-//! the locals of the enclosing code (including `this`) are out of reach, and so are its loops, its error set and its
+//! the locals of the enclosing code (including `this`) are out of reach, and so are its loops, its error type and its
 //! `unsafe` context. Parameter types and the return type come from the expected function type `fn R (A1, ..)` if
 //! there is one; otherwise the parameters need types and the return type is inferred from the body and the `return`
 //! operands. A lambda checked against a function type with preconditions has them too (D86): they are facts in its
@@ -23,7 +23,7 @@ use crate::passes::type_checker::plural;
 struct Enclosing {
     lambda: Option<LambdaCx>,
     loops: Vec<LoopCx>,
-    errset: Option<TyId>,
+    error_ty: Option<TyId>,
     lambda_errors: Vec<TyId>,
     unsafe_depth: u32,
     context_depth: u32,
@@ -53,9 +53,9 @@ impl<'p> Checker<'p> {
             .collect();
         let value = self.check_lambda_body(body);
         self.b.pop_scope();
-        let (ret, errset) = self.leave_lambda(enclosing, value, span);
+        let (ret, error_ty) = self.leave_lambda(enclosing, value, span);
         let params_tys = locals.iter().map(|l| self.b.local(*l).ty).collect();
-        let mut fn_ty = FnTy::plain(false, params_tys, ret, errset);
+        let mut fn_ty = FnTy::plain(false, params_tys, ret, error_ty);
         fn_ty.caps = caps;
         if !conds.is_empty() {
             fn_ty.names = ParamNames(params.iter().map(|p| Some(p.name.name.clone())).collect());
@@ -125,16 +125,16 @@ impl<'p> Checker<'p> {
     }
 
     /// Starts checking a lambda of the expected function type `expected` (`None`: the return and error types are
-    /// inferred) declaring the capabilities `caps`: hides the loops, the error set, the `unsafe` context and the
+    /// inferred) declaring the capabilities `caps`: hides the loops, the error type, the `unsafe` context and the
     /// `context` blocks of the enclosing code and returns them. The lambda fails with the expected type's errors.
     fn enter_lambda(&mut self, expected: Option<&FnTy>, caps: Caps) -> Enclosing {
         let ret = expected.map(|f| f.ret);
         let cx = LambdaCx { first_local: self.b.locals.len(), ret, caps, infers_errors: expected.is_none() };
-        let errset = std::mem::replace(&mut self.b.errset, expected.and_then(|f| f.errset));
+        let error_ty = std::mem::replace(&mut self.b.error_ty, expected.and_then(|f| f.error_ty));
         Enclosing {
             lambda: self.b.lambda.replace(cx),
             loops: std::mem::take(&mut self.b.loops),
-            errset,
+            error_ty,
             lambda_errors: std::mem::take(&mut self.b.lambda_errors),
             unsafe_depth: std::mem::replace(&mut self.b.unsafe_depth, 0),
             context_depth: std::mem::replace(&mut self.b.context_depth, 0),
@@ -161,19 +161,19 @@ impl<'p> Checker<'p> {
     fn leave_lambda(&mut self, enclosing: Enclosing, value: ExprId, span: Span) -> (TyId, Option<TyId>) {
         let cx = std::mem::replace(&mut self.b.lambda, enclosing.lambda).expect("inside a lambda");
         let errors = std::mem::replace(&mut self.b.lambda_errors, enclosing.lambda_errors);
-        let errset = match cx.infers_errors {
+        let error_ty = match cx.infers_errors {
             true => self.inferred_error_type(&errors, span),
-            false => self.b.errset,
+            false => self.b.error_ty,
         };
         self.b.loops = enclosing.loops;
-        self.b.errset = enclosing.errset;
+        self.b.error_ty = enclosing.error_ty;
         self.b.unsafe_depth = enclosing.unsafe_depth;
         self.b.context_depth = enclosing.context_depth;
         let ret = cx.ret.unwrap_or_else(|| {
             let ty = self.resolve(self.ety(value));
             if ty == self.common.never { self.common.unit } else { ty }
         });
-        (ret, errset)
+        (ret, error_ty)
     }
 
     /// The error type of a lambda that forwards and raises errors of the types `errors` (D228, without an expected
@@ -184,7 +184,7 @@ impl<'p> Checker<'p> {
             let mut atoms = Vec::new();
             for e in errors {
                 match self.kind_of(*e) {
-                    TyKind::EnumSet(EnumSetTy::Union(a)) => atoms.extend(a),
+                    TyKind::EnumSet(EnumSetTy(a)) => atoms.extend(a),
                     TyKind::Enum { def, .. } => atoms.push(def),
                     _ => {}
                 }
