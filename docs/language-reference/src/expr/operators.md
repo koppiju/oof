@@ -168,8 +168,8 @@ The postfix operators bind more tightly than `as`, so a conversion after them co
 after `!!` and `?!`). The prefix `unsafe` covers the whole following expression, the conversion included:
 
 ```oof
-#mut T p = unsafe grow(q, n) else { oof::OUT_OF_MEMORY!! } as #mut T     // grow: unsafe ?#mut u8 grow(..)
-// = unsafe ((grow(q, n) else { oof::OUT_OF_MEMORY!! }) as #mut T)
+#mut T p = unsafe grow(q, n) else { oof::OutOfMemory!! } as #mut T     // grow: unsafe ?#mut u8 grow(..)
+// = unsafe ((grow(q, n) else { oof::OutOfMemory!! }) as #mut T)
 ```
 
 ## Arithmetic operators

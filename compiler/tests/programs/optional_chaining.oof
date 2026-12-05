@@ -14,7 +14,7 @@ impl Bag {
     pub ?u32 .first() { if this.items.len > 0 { some(this.items[0]) } else { none } }
     pub u0 mut.add(u32 v) { this.items.push(v) }
     pub u32 .at(usize i) !num::ParseErr {
-        if i >= this.items.len { oof::INVALID_DIGIT }
+        if i >= this.items.len { oof::InvalidDigit }
         this.items[i]
     }
     pub [char] into_name(Self self) {
@@ -32,7 +32,7 @@ u32 noisy(u32 v) {
 ?Bag maybe(u1 yes, []char name) { if yes { some(Bag::make(name, 10)) } else { none } }
 
 ?Bag fallible(u1 fail, []char name) !num::ParseErr {
-    if fail { oof::INVALID_DIGIT }
+    if fail { oof::InvalidDigit }
     maybe(true, name)
 }
 

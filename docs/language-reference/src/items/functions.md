@@ -106,7 +106,7 @@ A function that can fail declares the errors it returns after the parameter list
 error sets, and the function may return any id of their union:
 
 ```oof
-errset MathErr ( DIV_ZERO, OVERFLOW )
+errset MathErr ( DIV_ZERO, Overflow )
 
 u32 div(u32 a, u32 b) !MathErr {
     if b == 0 { oof::DIV_ZERO }

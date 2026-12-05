@@ -11,7 +11,7 @@ Conventions:
 - Buffers are slices. Functions that take or fill a buffer are overloaded for text (`[]char`) and binary data
   (`[]u8`).
 - Failures are error ids of small *enumerating* error sets, one per module (`FsErr`, `ConsoleErr`, …). The port
-  maps the system's error codes to them; codes without a portable meaning become `OTHER`.
+  maps the system's error codes to them; codes without a portable meaning become `Other`.
 - Handles (`fs::File`, `fs::Dir`, `net::Socket`) are [linear](../items/structs.md#linear-structs): forgetting to
   close one is a compile error.
 - Functions that cannot be made safe at this level (`sal.heap`) are `unsafe`.

@@ -57,7 +57,7 @@ the writes of the text before them. Its value must be *formattable*:
 | `u1` | `true`, `false` |
 | `char` | the byte |
 | `[]char`, `[char; N]` (string literals `&[char; N]` are links to one), `[char]` | the bytes of the string |
-| error set types (*since 0.0.7, D154*) | the error id, `NOT_FOUND`; with `#` qualified by its set, `IoErr::NOT_FOUND` |
+| error set types (*since 0.0.7, D154*) | the error id, `NotFound`; with `#` qualified by its set, `IoErr::NotFound` |
 | raw pointers `#T`, `#mut T`, `#own T` (*preview*) | the address in lower-case hexadecimal with the prefix `0x`, `0x7ffc5a1e2b40`; null is `0x0` |
 | optionals `?T` of formattable `T` (*since 0.0.7, D156*) | `none`, or `some(..)` with the payload |
 | arrays `[T; N]`, slices `[]T` and growable arrays `[T]` of formattable `T` other than `char` (*since 0.0.14, D203*) | `[1, 2, 3]`, each element by its own formatting; nested sequences `[[1, 2], [3]]` |
@@ -120,7 +120,7 @@ radix       = "x" | "X" | "o" | "b" ;    // hexadecimal (lower, upper case), oct
   (`{255u8:#x}` is `0xff`, `{255u8:#X}` is `0xFF`, `{5:#b}` is `0b101`); `0` pads with zeros after the prefix and the
   width includes it (`{42:#06x}` is `0x002a`).
 - `#`, the alternate form, writes a name qualified by where it is declared: an error id by its error set (`{e:#}`
-  is `IoErr::NOT_FOUND` where `{e}` is `NOT_FOUND`), a variant of an enum with a derived `Fmt` by the enum
+  is `IoErr::NotFound` where `{e}` is `NotFound`), a variant of an enum with a derived `Fmt` by the enum
   (`{c:#}` is `Color::Red` where `{c}` is `Red`; a generic enum is named without its type arguments,
   `Option::Some(3)`). A derived `Fmt` writes the payload in the alternate form too, so it reaches nested values:
   `{v:#}` writes `Option::Some(Color::Red)`, also through the fields of a struct with a derived `Fmt`. An error id

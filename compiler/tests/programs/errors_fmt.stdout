@@ -1,7 +1,7 @@
 parsed: 7
-failed: EMPTY (ParseErr::EMPTY)
+failed: Empty (ParseErr::Empty)
 failed: BAD_DIGIT (ParseErr::BAD_DIGIT)
 failed: TOO_BIG (RangeErr::TOO_BIG)
-[   EMPTY] [ParseErr::EMPTY   ]
-<EMPTY>
+[   Empty] [ParseErr::Empty   ]
+<Empty>
 5

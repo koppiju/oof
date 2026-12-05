@@ -3,7 +3,7 @@ nodelay true, peer is the server: true
 client: echoed hello, echo
 server echoed 11 bytes
 read timeout set: true
-read with a timeout: TIMED_OUT
-zero timeout: INVALID
+read with a timeout: TimedOut
+zero timeout: Invalid
 write after the peer closed fails: true
-connect to a closed port: REFUSED
+connect to a closed port: Refused

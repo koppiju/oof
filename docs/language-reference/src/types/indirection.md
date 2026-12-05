@@ -187,7 +187,7 @@ A struct or enum with a field of type `#own T` is linear unless it declares a de
 the compiler-provided field-wise destructor cannot free the memory. `extern "C"` functions may take and return
 `#own T` (`#own u8 malloc(usize n)`, `u0 free(#own u8 p)`); it is a plain C pointer there. The heap of the system
 abstraction layer hands out its blocks this way (*since 0.0.9*), typed by their elements: `sal.heap`'s
-`alloc[T](usize count)` returns a block `#own T` for `count` values of `T` (or fails with `OUT_OF_MEMORY`),
+`alloc[T](usize count)` returns a block `#own T` for `count` values of `T` (or fails with `OutOfMemory`),
 `dealloc[T](#own T p)` gives it back, and `realloc[T](&mut #own T p, usize count)` resizes it in place through a
 link to the owning pointer, so a block in a field is resized without moving it out of its value (on an error `p`
 is unchanged). A block that is not consumed is an error whose hint names the visible functions that free one

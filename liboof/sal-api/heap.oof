@@ -2,19 +2,20 @@
 // declare exactly these public items with these signatures.
 
 /// Why the heap could not hand out a block.
-pub errset HeapErr (
+@copy
+pub enum HeapErr(
     /// No memory is left, or the size of the block (`count * sizeof(T)`) does not fit into a `usize`.
-    OUT_OF_MEMORY,
+    OutOfMemory,
 )
 
 /// A new uninitialized block for `count` values of type `T`, aligned for `T`. The caller owns the block (`#own T`,
 /// linear): it must give it back with `dealloc` (or hand it on), the compiler rejects a block that is forgotten. A
 /// block for no bytes (`count` 0, or a zero-sized `T`) is a real block too and is given back the same way.
-/// `OUT_OF_MEMORY` if no memory is left or `count * sizeof(T)` overflows.
+/// `OutOfMemory` if no memory is left or `count * sizeof(T)` overflows.
 pub unsafe #own T alloc[T](usize count) !HeapErr
 
 /// Resizes the block `p` (from `alloc`) in place to hold `count` values of type `T`, keeping its contents up to the
-/// smaller size; the block may move, `p` then owns the moved one. `OUT_OF_MEMORY` if no memory is left or
+/// smaller size; the block may move, `p` then owns the moved one. `OutOfMemory` if no memory is left or
 /// `count * sizeof(T)` overflows: `p` is unchanged then and still owns the old block.
 pub unsafe u0 realloc[T](&mut #own T p, usize count) !HeapErr
 

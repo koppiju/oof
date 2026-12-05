@@ -334,7 +334,7 @@ fn cat_copies_standard_input_and_files() {
     std::fs::write(&file, "from a file\n").unwrap();
     let out = Command::new(&exe).arg(&file).arg("/no/such/file").output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "from a file\n");
-    assert_eq!(String::from_utf8_lossy(&out.stderr), "cat: /no/such/file: NOT_FOUND\n");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "cat: /no/such/file: NotFound\n");
     assert_eq!(out.status.code(), Some(1));
 }
 

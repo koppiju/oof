@@ -3,12 +3,12 @@
 // `catch` typed like `if`/`else`, forwarding through several levels, rethrowing, function pointers and methods.
 use std.io
 
-errset ParseErr ( EMPTY, BAD_DIGIT )
+errset ParseErr ( Empty, BAD_DIGIT )
 errset RangeErr ( TOO_BIG )
 errset NumErr = ParseErr | RangeErr
 
 u32 parse([]char s) !ParseErr {
-    if s.len == 0 { oof::EMPTY }
+    if s.len == 0 { oof::Empty }
     mut u32 v = 0
     for i in 0..s.len {
         u8 c = s[i] as u8
@@ -28,11 +28,11 @@ u32 doubled([]char s) !NumErr | RangeErr {
     bounded(s, 100)! * 2
 }
 
-/// `EMPTY` counts as 0, every other error is rethrown
+/// `Empty` counts as 0, every other error is rethrown
 u32 or_zero([]char s) !NumErr {
     doubled(s) catch e {
         match e {
-            ParseErr::EMPTY => 0,
+            ParseErr::Empty => 0,
             _ => oof e,
         }
     }
@@ -40,7 +40,7 @@ u32 or_zero([]char s) !NumErr {
 
 []char describe(NumErr e) {
     match e {
-        ParseErr::EMPTY => "empty",
+        ParseErr::Empty => "empty",
         NumErr::BAD_DIGIT => "bad digit",
         RangeErr::TOO_BIG => "too big",
     }

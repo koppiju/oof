@@ -2,11 +2,12 @@
 // declare exactly these public items with these signatures.
 
 /// Why sleeping ended early.
-pub errset TimeErr (
+@copy
+pub enum TimeErr(
     /// A signal ended the sleep early.
-    INTERRUPTED,
+    Interrupted,
     /// Any other failure of the system.
-    OTHER,
+    Other,
 )
 
 /// Nanoseconds of the monotonic clock: it never goes backwards and is not changed by setting the system time; its
@@ -18,7 +19,7 @@ pub i64 monotonic_ns()
 @nowait @nopanic @noalloc
 pub i64 wall_ns()
 
-/// Sleeps for `ns` nanoseconds. `INTERRUPTED` if a signal ended the sleep early; `d.sleep()` of `std.time` continues
+/// Sleeps for `ns` nanoseconds. `Interrupted` if a signal ended the sleep early; `d.sleep()` of `std.time` continues
 /// sleeping in that case.
 @nopanic @noalloc
 pub u0 sleep_ns(u64 ns) !TimeErr

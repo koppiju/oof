@@ -17,7 +17,7 @@ a C-like enum that is not generic, or an [enum set](items/enums.md#enum-sets) su
 holds for them as well. A caught error of an error type that is a single enum is a value of that enum.
 
 ```oof
-errset MathErr ( DIV_ZERO, OVERFLOW )
+errset MathErr ( DIV_ZERO, Overflow )
 
 u32 div(u32 a, u32 b) !MathErr {
     if b == 0 { oof::DIV_ZERO }
@@ -131,7 +131,7 @@ oof_expr  = "oof" "::" path [ "(" arguments ")" ] [ "!!" ]   // path: an error i
 `oof::E` *throws* the error id `E`: the current function fails with `E`.
 
 1. `E` must be an id of the current function's error set. An unqualified name is looked up among the ids of that
-   set. If the set contains several ids of that name, the id must be qualified: `oof::IoErr::NOT_FOUND`.
+   set. If the set contains several ids of that name, the id must be qualified: `oof::IoErr::NotFound`.
 2. A function without an error set clause cannot throw: `oof::E` there is a compile error. Use `oof::E!!` to
    panic instead.
 3. Throwing behaves like `return`. The function's live locals and parameters are destroyed in the same order as on
@@ -147,10 +147,10 @@ operand of `return`, the operand of `oof e` extends as far to the right as possi
 the operand belongs to the `oof` expression and is not applied to the operand as a postfix operator.
 
 ```oof
-errset ParseErr ( EMPTY, BAD_DIGIT )
+errset ParseErr ( Empty, BAD_DIGIT )
 
 u32 parse([]char s) !ParseErr {
-    if s.len == 0 { oof::EMPTY }
+    if s.len == 0 { oof::Empty }
     mut u32 v = 0
     for i in 0..s.len {
         u8 c = s[i] as u8
@@ -201,7 +201,7 @@ errset AppErr = IoErr | ParseErr
 Config load_or_default([]char path) !AppErr {
     [char] text = read_file(path) catch e {
         match e {
-            IoErr::NOT_FOUND => return Config::default(),
+            IoErr::NotFound => return Config::default(),
             _                => oof e,       // rethrow all other I/O errors
         }
     }
@@ -216,7 +216,7 @@ always be printed: `{e}` writes its id, `{e:#}` the id qualified by the error se
 combined sets too; the qualification names the declaring set, not the union the error was caught as:
 
 ```oof
-errset ParseErr ( EMPTY, BAD_DIGIT )
+errset ParseErr ( Empty, BAD_DIGIT )
 errset RangeErr ( TOO_BIG )
 errset NumErr = ParseErr | RangeErr
 
@@ -232,8 +232,8 @@ its id as a `[char]`. The ids of `oof::NAME!!` (below) are no values; they appea
 ### Matching errors
 
 A [`match`](expr/match.md) on a value of an error set type `E` has arms whose patterns are error ids of `E`.
-They are written as paths, `IoErr::DENIED`, because a single identifier in a pattern always introduces a binding.
-The path may also go through a union that contains the id (`AppErr::DENIED`) if the name is unambiguous there.
+They are written as paths, `IoErr::Denied`, because a single identifier in a pattern always introduces a binding.
+The path may also go through a union that contains the id (`AppErr::Denied`) if the name is unambiguous there.
 Several ids can share an arm with `|`. The arms must cover every id of `E`, or end with a
 wildcard arm `_`. Since `all` contains every error of the program, matching on a value of type `all` always needs
 `_`.
@@ -241,8 +241,8 @@ wildcard arm `_`. Since `all` contains every error of the program, matching on a
 ```oof
 []char describe(IoErr e) {
     match e {
-        IoErr::NOT_FOUND                     => "no such file",
-        IoErr::DENIED | IoErr::BROKEN_PIPE   => "access failed",
+        IoErr::NotFound                     => "no such file",
+        IoErr::Denied | IoErr::BrokenPipe   => "access failed",
     }
 }
 ```

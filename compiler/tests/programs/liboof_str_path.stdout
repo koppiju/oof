@@ -9,9 +9,9 @@ foobar MIXED 1 mixed 1
 parse '42' = 42
 parse '-9223372036854775808' = -9223372036854775808
 parse '+7' = 7
-parse '9223372036854775808': OVERFLOW
-parse '': EMPTY
-parse '12x': INVALID_DIGIT
+parse '9223372036854775808': Overflow
+parse '': Empty
+parse '12x': InvalidDigit
 u64 max 18446744073709551615
 a/b/c.txt a/c /abs c
 'file.tar.gz'

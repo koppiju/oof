@@ -15,7 +15,7 @@ generator (xorshift64): fast and reproducible from its seed, but not suitable fo
 
 | Item | Description |
 |---|---|
-| `pub use sal.random::{ RandomErr }` | Why no random bytes could be obtained: `errset RandomErr ( UNSUPPORTED, OTHER )`. `UNSUPPORTED`: the system has no source of randomness. |
+| `pub use sal.random::{ RandomErr }` | Why no random bytes could be obtained: `@copy enum RandomErr(Unsupported, Other)`. `Unsupported`: the system has no source of randomness. |
 | `pub u0 fill([]mut u8 buf)` | Fills all of `buf` with random bytes of the operating system. Panics if the system provides none, which is rare (*since 0.0.9*, D218). |
 | `pub u64 u64_value()` | A random number of the operating system. Panics like `fill`. |
 | `pub u0 try_fill([]mut u8 buf) !RandomErr` | Like `fill`, returning the error. |

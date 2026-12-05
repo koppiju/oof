@@ -26,8 +26,8 @@ pub use sal.process::{ ExitStatus, ProcessErr }
 pub use sal.fs::{ FsErr }
 ```
 
-Starting and waiting fail with `ProcessErr`: `NOT_FOUND` (no such program, in `PATH` or at the given path),
-`DENIED` (not executable), `INTERRUPTED`, `INVALID`, `TOO_MANY` (too many processes or open files) or `OTHER`.
+Starting and waiting fail with `ProcessErr`: `NotFound` (no such program, in `PATH` or at the given path),
+`Denied` (not executable), `Interrupted`, `Invalid`, `TooMany` (too many processes or open files) or `Other`.
 Reading and writing pipes fail with [`FsErr`](fs.md#errors). A program that runs but fails is not an error: its
 `ExitStatus` says how it ended.
 
@@ -118,7 +118,7 @@ u8 main() {
 hello from a child
 echo: Exited(code: 0), success true
 Exited(code: 3): 4 bytes out, 4 bytes err
-cannot start: NOT_FOUND
+cannot start: NotFound
 Exited(code: 127) true
 ```
 

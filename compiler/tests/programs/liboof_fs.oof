@@ -23,7 +23,7 @@ u0 run(Path dir) !fs::FsErr {
     f.try_write_text("second line\n") catch e {
         f->drop()
         io::println(f"append failed: {e}")
-        oof fs::FsErr::OTHER
+        oof fs::FsErr::Other
     }
     f->try_close()!
     text := contents(a)!
@@ -151,7 +151,7 @@ u0 trees(Path dir) !fs::FsErr {
     f_name := deep.join("f")
     put(f_name, "x")!
     file_in_way := dir.join("x/secret.txt/sub")
-    (file_in_way as Path).create_dir_all() catch e { io::println(f"create_dir_all through a file: {e == fs::FsErr::NOT_DIR || e == fs::FsErr::EXISTS}") }
+    (file_in_way as Path).create_dir_all() catch e { io::println(f"create_dir_all through a file: {e == fs::FsErr::NotDir || e == fs::FsErr::Exists}") }
     real := dir.canonicalize()!
     Path real_path = real
     []char real_name = real_path.file_name() else ""

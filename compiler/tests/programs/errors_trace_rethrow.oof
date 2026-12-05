@@ -1,4 +1,4 @@
-//@ panic: error IoErr::DENIED
+//@ panic: error IoErr::Denied
 //@ stderr: errors_trace_rethrow.oof:12:5 in open
 //@ stderr: errors_trace_rethrow.oof:16:13 in load
 //@ stderr: errors_trace_rethrow.oof:20:24 in load_or_retry
@@ -6,10 +6,10 @@
 // with a new error and prints none (`errors_abort.oof`).
 use std.io
 
-errset IoErr ( NOT_FOUND, DENIED )
+errset IoErr ( NotFound, Denied )
 
 u32 open(u32 id) !IoErr {
-    oof::DENIED
+    oof::Denied
 }
 
 u32 load(u32 id) !IoErr {

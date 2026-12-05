@@ -4,7 +4,7 @@
 // the call, also after writes through the link and in a recursive call.
 use std.io
 
-errset ParseErr ( UNEXPECTED_END )
+errset ParseErr ( UnexpectedEnd )
 
 struct Tokens([u32] tokens, usize pointer)
 
@@ -13,7 +13,7 @@ u32 sum(&mut Tokens ts: ts.pointer < ts.tokens.len) !ParseErr {
     ts.pointer += 1
     if ts.pointer >= ts.tokens.len { return lhs }
     ts.pointer += 1
-    rhs := if ts.pointer < ts.tokens.len { sum(ts)! } else { oof::UNEXPECTED_END }
+    rhs := if ts.pointer < ts.tokens.len { sum(ts)! } else { oof::UnexpectedEnd }
     lhs + rhs
 }
 

@@ -14,13 +14,13 @@ A program that never uses the arguments gets no code for them: only a program th
 
 | Item | Description |
 |---|---|
-| `pub use sal.env::{ EnvErr }` | Why the current directory cannot be determined: `errset EnvErr ( NOT_FOUND, DENIED, INVALID, OTHER )`, see [`sal.env`](sal.md#salenv). |
+| `pub use sal.env::{ EnvErr }` | Why the current directory cannot be determined: `@copy enum EnvErr(NotFound, Denied, Invalid, Other)`, see [`sal.env`](sal.md#salenv). |
 | `pub [[char]] args()` | Copies of all command-line arguments, starting with the program name. The caller owns the array. |
 | `pub ?[char] arg(usize i)` | A copy of the command-line argument `i` (0: the program name as it was started), or `none` if there are fewer arguments. |
 | `pub usize arg_count()` | The number of command-line arguments, including the program name. |
 | `pub ?[char] var([]char name)` | A copy of the value of the environment variable `name`, or `none` if it is not set (or `name` is not a valid name). |
 | `pub [char] current_dir()` | The absolute path of the current working directory. Panics if it cannot be determined, which is rare (*since 0.0.9*, D218). |
-| `pub [char] try_current_dir() !EnvErr` | The same, returning the error: `NOT_FOUND` if the directory was removed, `DENIED` if a directory on its path cannot be read, `OTHER` otherwise. *Since 0.0.9*; `current_dir` returned it before. |
+| `pub [char] try_current_dir() !EnvErr` | The same, returning the error: `NotFound` if the directory was removed, `Denied` if a directory on its path cannot be read, `Other` otherwise. *Since 0.0.9*; `current_dir` returned it before. |
 
 ## Example
 

@@ -41,7 +41,7 @@ u8 main() {
     io::println(f"{big else (some_small else 0 as u64)}")
     // `unsafe` covers the whole expression, the conversion included
     mut u64 word = 0
-    #mut Pair pair = unsafe grow(&mut word, false) else { oof::OUT_OF_MEMORY!! } as #mut Pair
+    #mut Pair pair = unsafe grow(&mut word, false) else { oof::OutOfMemory!! } as #mut Pair
     unsafe {
         (*pair).lo = 1
         (*pair).hi = 2

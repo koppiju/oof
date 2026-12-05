@@ -32,11 +32,11 @@ methods of the prelude's traits: `s.write_all(bytes)` on a `TcpStream` is `TcpSt
 
 | Item | Description |
 |---|---|
-| `pub errset EndErr ( UNEXPECTED_END )` | Why a stream ended too early: `read_exact` reached the end before its buffer was full. |
-| `pub errset IoErr = FsErr \| NetErr \| ConsoleErr \| EndErr` | Why a stream operation failed: the union of the error sets of all streams. Ids with the same name in several sets (`INTERRUPTED`, `INVALID`, `OTHER`, ...) are named through their own set: `FsErr::INTERRUPTED`. |
+| `@copy pub enum EndErr(UnexpectedEnd)` | Why a stream ended too early: `read_exact` reached the end before its buffer was full. |
+| `pub use FsErr \| NetErr \| ConsoleErr \| EndErr as IoErr` | Why a stream operation failed: the union of the error enums of all streams. Ids with the same name in several sets (`Interrupted`, `Invalid`, `Other`, ...) are named through their own enum: `FsErr::Interrupted`. |
 | `pub trait Read` | A source of bytes. |
 | `usize mut.read([]mut u8 buf) !IoErr` | Required. Reads into the start of `buf`; returns the number of bytes read, 0 only at the end of the stream (or for an empty `buf`), possibly fewer than `buf.len` before the end. |
-| `u0 mut.read_exact([]mut u8 buf) !IoErr` | Fills all of `buf`, repeating partial reads; `UNEXPECTED_END` if the stream ends first. |
+| `u0 mut.read_exact([]mut u8 buf) !IoErr` | Fills all of `buf`, repeating partial reads; `UnexpectedEnd` if the stream ends first. |
 | `u0 mut.read_to_end(&mut [u8] out) !IoErr` | Reads to the end of the stream and appends the bytes to `out`, which keeps what was read before an error. |
 | `u0 mut.read_text_to_end(&mut [char] out) !IoErr` | The same, appending the bytes as text (not checked to be UTF-8). |
 | `pub trait Write` | A destination of bytes. |
@@ -175,14 +175,14 @@ forms (*since 0.0.9*, D218): the plain one panics with the error and the call, t
 
 | Item | Description |
 |---|---|
-| `pub use sal.console::{ ConsoleErr }` | Why console input or output failed: `errset ConsoleErr ( BROKEN_PIPE, INTERRUPTED, NO_SPACE, INVALID, OTHER )`, see [`sal.console`](sal.md#salconsole). |
+| `pub use sal.console::{ ConsoleErr }` | Why console input or output failed: `@copy enum ConsoleErr(BrokenPipe, Interrupted, NoSpace, Invalid, Other)`, see [`sal.console`](sal.md#salconsole). |
 | `@copy pub struct Writer(u1 to_err)` | A place text goes to: standard output or standard error. Implements `Write`; its own methods below write everything and need no mutable place. |
 | `pub Writer stdout()` | The writer of standard output (buffered, shared with `print`). |
 | `pub Writer stderr()` | The writer of standard error (unbuffered). |
 | `pub u0 .write([]char text)`, `.write([]u8 bytes)` | Writes all of `text` (or `bytes`), repeating partial writes. Panics if writing fails. |
 | `pub u0 .write_line([]char text)` | Writes `text` and a line break. Panics if writing fails. |
 | `pub u0 .flush()` | Writes the buffered output now; does nothing for standard error. Panics if writing fails. |
-| `pub u0 .try_write([]char text) !ConsoleErr`, `.try_write([]u8 bytes)` | Like `write`, returning the error: `BROKEN_PIPE` if the reader has gone, or another id of `ConsoleErr`. |
+| `pub u0 .try_write([]char text) !ConsoleErr`, `.try_write([]u8 bytes)` | Like `write`, returning the error: `BrokenPipe` if the reader has gone, or another id of `ConsoleErr`. |
 | `pub u0 .try_write_line([]char text) !ConsoleErr` | Like `write_line`, returning the error. |
 | `pub u0 .try_flush() !ConsoleErr` | Like `flush`, returning the error. |
 | `@copy pub struct Reader()` | The reader of standard input. Implements `Read`. |

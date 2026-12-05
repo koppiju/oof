@@ -4,11 +4,12 @@ use .codes
 use .sys
 
 /// Why sleeping ended early.
-pub errset TimeErr (
+@copy
+pub enum TimeErr(
     /// A signal ended the sleep early.
-    INTERRUPTED,
+    Interrupted,
     /// Any other failure of the system.
-    OTHER,
+    Other,
 )
 
 /// Nanoseconds of the monotonic clock: it never goes backwards and is not changed by setting the system time; its
@@ -20,11 +21,11 @@ pub i64 monotonic_ns() { unsafe sys::oofsal_clock(1) }
 @nowait @nopanic @noalloc
 pub i64 wall_ns() { unsafe sys::oofsal_clock(0) }
 
-/// Sleeps for `ns` nanoseconds. `INTERRUPTED` if a signal ended the sleep early; `d.sleep()` of `std.time` continues
+/// Sleeps for `ns` nanoseconds. `Interrupted` if a signal ended the sleep early; `d.sleep()` of `std.time` continues
 /// sleeping in that case.
 @nopanic @noalloc
 pub u0 sleep_ns(u64 ns) !TimeErr {
     r := unsafe sys::oofsal_sleep(ns)
-    if r == -codes::INTERRUPTED { oof::INTERRUPTED }
-    if r < 0 { oof::OTHER }
+    if r == -codes::INTERRUPTED { oof::Interrupted }
+    if r < 0 { oof::Other }
 }

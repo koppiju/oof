@@ -28,6 +28,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   cast, as a `#own T` already was where `#mut T` or `#T` is expected. The address is copied and an owning pointer
   stays owned. A pointer never becomes stronger implicitly: `#T` → `#mut T` and a plain pointer → `#own T` are
   errors that explain why and show the explicit conversion.
+- liboof declares its errors as enums (D228 migration): `@copy pub enum FsErr(NotFound, Denied, ..)` instead of
+  `errset`, and `pub use FsErr | NetErr | ConsoleErr | EndErr as IoErr`; the error ids are CamelCase like all other
+  enum variants (`FsErr::NotFound`, `ParseErr::InvalidDigit`, `HeapErr::OutOfMemory`). Programs that name a library
+  error id write it the new way; `{e}` prints `NotFound`.
 - Lambdas can fail (D228): where `fn T (..) !E` is expected, a lambda fails with `E`; without an expected type, its
   error type is inferred as the union of the enum sets it forwards and raises (or the one other error type).
 - Enum sets of enums with payloads (D228): `ParseErr | IoErr` with `ParseErr(Unexpected(char c, Pos at), End)` holds

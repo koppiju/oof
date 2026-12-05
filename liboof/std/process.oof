@@ -52,7 +52,7 @@ impl Command {
     pub u0 mut.pipe_stderr() { this.pipe_stderr = true }
 
     /// Starts the program and returns at once. The `Child` is linear: it must be waited for with `c->wait()`. Standard
-    /// output is flushed first. Errors: `NOT_FOUND` if the program does not exist, `DENIED`, `TOO_MANY`, `OTHER`.
+    /// output is flushed first. Errors: `NotFound` if the program does not exist, `Denied`, `TooMany`, `Other`.
     pub Child .spawn() !ProcessErr {
         mut [char] argv = this.program[..].to_array()
         argv.push('\0')
@@ -172,7 +172,7 @@ impl Child {
     pub ExitStatus wait(Self c) { c->try_wait()!! }
 
     /// Like `wait`: closes the pipes that were not taken, waits for the program to end and returns how it ended.
-    /// Consumes the child. Errors: `ProcessErr` (`INTERRUPTED` is retried, not reported).
+    /// Consumes the child. Errors: `ProcessErr` (`Interrupted` is retried, not reported).
     pub ExitStatus try_wait(Self c) !ProcessErr {
         child, stdin, stdout, stderr := c
         process::close(stdin)

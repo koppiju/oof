@@ -9,7 +9,7 @@ usize MAX = 0usize -% 1
 
 u8 main() {
     mut #own u64 p = unsafe heap::alloc[u64](MAX / 8 - 1) catch e {
-        io::println(f"too large: {e == heap::HeapErr::OUT_OF_MEMORY}")
+        io::println(f"too large: {e == heap::HeapErr::OutOfMemory}")
         unsafe heap::alloc[u64](2)!!
     }
     unsafe *p = 7

@@ -51,8 +51,8 @@ impl Path {
         m.kind == FileKind::Symlink
     }
 
-    /// The size, kind, permissions and modification time of the file, following symbolic links. Errors: `NOT_FOUND`,
-    /// `DENIED`, `NOT_DIR`, `INVALID`, `OTHER`.
+    /// The size, kind, permissions and modification time of the file, following symbolic links. Errors: `NotFound`,
+    /// `Denied`, `NotDir`, `Invalid`, `Other`.
     pub Metadata .metadata() !FsErr { metadata(*this)! }
 
     /// The metadata of the path itself: for a symbolic link, the link (`kind` is `Symlink`), not its target. Errors:
@@ -60,63 +60,63 @@ impl Path {
     pub Metadata .symlink_metadata() !FsErr { sal_fs::symlink_metadata(*this)! }
 
     /// Sets the permissions of the file or directory, following symbolic links, to `p`
-    /// (`Permissions::from_mode(0o644)`, or the `permissions` of its metadata, changed). Errors: `NOT_FOUND`, `DENIED`
-    /// (not the owner), `NOT_DIR`, `INVALID`, `OTHER`.
+    /// (`Permissions::from_mode(0o644)`, or the `permissions` of its metadata, changed). Errors: `NotFound`, `Denied`
+    /// (not the owner), `NotDir`, `Invalid`, `Other`.
     pub u0 .set_permissions(Permissions p) !FsErr { sal_fs::set_permissions(*this, p)! }
 
     /// The absolute form of the path, as a new string, with every symbolic link resolved and without `.` and `..`
-    /// components. The path must exist. Errors: `NOT_FOUND`, `DENIED`, `NOT_DIR`, `INVALID`, `OTHER`.
+    /// components. The path must exist. Errors: `NotFound`, `Denied`, `NotDir`, `Invalid`, `Other`.
     pub [char] .canonicalize() !FsErr { canonicalize(*this)! }
 
     /// Creates a symbolic link at this path pointing to `target`, which is stored as given: a relative target is
-    /// resolved from the link's directory when the link is followed, and it need not exist. Errors: `EXISTS`,
-    /// `NOT_FOUND` (missing parent directory), `DENIED`, `NOT_DIR`, `NO_SPACE`, `INVALID`, `UNSUPPORTED`, `OTHER`.
+    /// resolved from the link's directory when the link is followed, and it need not exist. Errors: `Exists`,
+    /// `NotFound` (missing parent directory), `Denied`, `NotDir`, `NoSpace`, `Invalid`, `Unsupported`, `Other`.
     pub u0 .symlink_to(Path target) !FsErr { sal_fs::symlink(target, *this)! }
 
     /// Creates a hard link at this path to the existing file `target`: a second name for the same file, whose
     /// contents stay until every name is removed. A symbolic link `target` is linked itself, not followed; a
-    /// directory cannot be linked. Errors: `EXISTS`, `NOT_FOUND`, `DENIED` (also for a directory), `NOT_DIR`,
-    /// `NO_SPACE`, `INVALID`, `UNSUPPORTED` (the file system has no hard links), `OTHER` (`target` on another file
+    /// directory cannot be linked. Errors: `Exists`, `NotFound`, `Denied` (also for a directory), `NotDir`,
+    /// `NoSpace`, `Invalid`, `Unsupported` (the file system has no hard links), `Other` (`target` on another file
     /// system).
     pub u0 .hard_link_to(Path target) !FsErr { sal_fs::hard_link(target, *this)! }
 
-    /// The target of the symbolic link, as it was stored, as a new string. `INVALID` if the path is no symbolic link.
-    /// Errors: `NOT_FOUND`, `DENIED`, `NOT_DIR`, `INVALID`, `OTHER`.
+    /// The target of the symbolic link, as it was stored, as a new string. `Invalid` if the path is no symbolic link.
+    /// Errors: `NotFound`, `Denied`, `NotDir`, `Invalid`, `Other`.
     pub [char] .read_link() !FsErr { read_link(*this)! }
 
-    /// Removes the file. A directory is an error (`IS_DIR`, `DENIED` on macOS): use `remove_dir`.
+    /// Removes the file. A directory is an error (`IsDir`, `Denied` on macOS): use `remove_dir`.
     pub u0 .remove_file() !FsErr { remove_file(*this)! }
 
-    /// Removes the empty directory; `NOT_EMPTY` if it has entries.
+    /// Removes the empty directory; `NotEmpty` if it has entries.
     pub u0 .remove_dir() !FsErr { remove_dir(*this)! }
 
     /// Renames the file or directory to `to`, replacing a file `to` if it exists. Both must be on the same file system.
     pub u0 .rename(Path to) !FsErr { rename(*this, to)! }
 
-    /// Creates the directory. Its parent must exist (`NOT_FOUND` otherwise); `EXISTS` if the path exists.
+    /// Creates the directory. Its parent must exist (`NotFound` otherwise); `Exists` if the path exists.
     pub u0 .create_dir() !FsErr { create_dir(*this)! }
 
     /// Creates the directory and every missing directory on the way to it (`mkdir -p`). Nothing to do if it exists
-    /// already; `EXISTS` if the path or a component of it names something other than a directory (`NOT_DIR` on
+    /// already; `Exists` if the path or a component of it names something other than a directory (`NotDir` on
     /// some systems).
     pub u0 .create_dir_all() !FsErr { create_dir_all(*this)! }
 
     /// Removes the directory with everything in it (`rm -r`). Symbolic links inside are removed, not followed; the
-    /// path itself may be a symbolic link, which is removed alone. `NOT_DIR` for a file. Stops at the first error,
+    /// path itself may be a symbolic link, which is removed alone. `NotDir` for a file. Stops at the first error,
     /// leaving what was not removed yet. Safe when another process changes the tree at the same time: a directory
     /// replaced by a symbolic link while it is removed is removed as a link, nothing outside the tree is touched.
-    /// Holds one open descriptor per directory level (`TOO_MANY` where the depth exceeds the limit of open files).
+    /// Holds one open descriptor per directory level (`TooMany` where the depth exceeds the limit of open files).
     pub u0 .remove_dir_all() !FsErr { remove_dir_all(*this)! }
 
     /// Copies the contents and the permission bits of the file to `to`, replacing a file `to` if it exists. Returns
     /// the number of bytes copied. The system copies the data itself where it can, without passing it through the
     /// program (`copy_file_range` on Linux, which may share the data between the files on Btrfs and XFS); elsewhere
-    /// it goes through a buffer. Errors: those of opening, reading and writing the files (`IS_DIR` for a directory).
+    /// it goes through a buffer. Errors: those of opening, reading and writing the files (`IsDir` for a directory).
     pub u64 .copy(Path to) !FsErr { copy(*this, to)! }
 
     /// The entries of the directory (without `.` and `..`), in the order the system lists them (not sorted), each
     /// with its name, its path and its kind: `for e in dir.read_dir()! { .. e.name() .. e.kind()! .. }`. Opens and
-    /// closes the directory itself. Errors: `NOT_FOUND`, `NOT_DIR`, `DENIED`, `TOO_MANY`, `OTHER`.
+    /// closes the directory itself. Errors: `NotFound`, `NotDir`, `Denied`, `TooMany`, `Other`.
     pub [DirEntry] .read_dir() !FsErr { read_dir(*this)! }
 }
 
@@ -146,7 +146,7 @@ impl DirEntry {
 
     /// The kind of the entry itself, not following a symbolic link (`Kind::Symlink` for a link). Most file systems
     /// report it in the listing, which costs nothing; elsewhere every call looks it up by the entry's path
-    /// (`symlink_metadata`), which fails like that (`NOT_FOUND` for an entry removed since the listing).
+    /// (`symlink_metadata`), which fails like that (`NotFound` for an entry removed since the listing).
     pub FileKind .kind() !FsErr {
         if some(kind) = this.listed { return kind }
         sal_fs::symlink_metadata(this.path)!.kind
@@ -290,20 +290,20 @@ u1 is_kind([]char p, FileKind kind) {
     if n <= buf.len { buf[..n].to_array() } else { new [char] }
 }
 
-/// The size, kind and modification time of `p`, following symbolic links. Errors: `NOT_FOUND`, `DENIED`, `NOT_DIR`,
-/// `INVALID`, `OTHER`.
+/// The size, kind and modification time of `p`, following symbolic links. Errors: `NotFound`, `Denied`, `NotDir`,
+/// `Invalid`, `Other`.
 Metadata metadata(Path p) !FsErr { sal_fs::metadata(p)! }
 
-/// Removes the file `p`. A directory is an error (`IS_DIR`, `DENIED` on macOS): use `remove_dir`.
+/// Removes the file `p`. A directory is an error (`IsDir`, `Denied` on macOS): use `remove_dir`.
 u0 remove_file(Path p) !FsErr { sal_fs::remove_file(p)! }
 
-/// Removes the empty directory `p`; `NOT_EMPTY` if it has entries.
+/// Removes the empty directory `p`; `NotEmpty` if it has entries.
 u0 remove_dir(Path p) !FsErr { sal_fs::remove_dir(p)! }
 
 /// Renames `from` to `to`, replacing a file `to` if it exists. Both must be on the same file system.
 u0 rename(Path from, Path to) !FsErr { sal_fs::rename(from, to)! }
 
-/// Creates the directory `p`. Its parent must exist (`NOT_FOUND` otherwise); `EXISTS` if `p` exists.
+/// Creates the directory `p`. Its parent must exist (`NotFound` otherwise); `Exists` if `p` exists.
 u0 create_dir(Path p) !FsErr { sal_fs::create_dir(p)! }
 
 /// Creates the directory `p` and the missing directories on the way to it. Tries `p` itself first: where the parent
@@ -312,7 +312,7 @@ u0 create_dir_all(Path p) !FsErr {
     q := without_trailing(p)
     if q.len == 0 { return }
     create_dir_unless_there(q) catch e {
-        if e != FsErr::NOT_FOUND { oof e }
+        if e != FsErr::NotFound { oof e }
         // a missing ancestor: create the directories from the first component on
         mut usize i = 1
         while i < q.len {
@@ -326,12 +326,12 @@ u0 create_dir_all(Path p) !FsErr {
 /// Creates the directory `p` unless there is one already.
 u0 create_dir_unless_there([]char p) !FsErr {
     sal_fs::create_dir(p) catch e {
-        if e == FsErr::EXISTS && is_kind(p, FileKind::Dir) { return }
+        if e == FsErr::Exists && is_kind(p, FileKind::Dir) { return }
         oof e
     }
 }
 
-/// Removes the directory `p` with its contents, or `p` alone if it is a symbolic link; `NOT_DIR` for anything else.
+/// Removes the directory `p` with its contents, or `p` alone if it is a symbolic link; `NotDir` for anything else.
 ///
 /// The walk is safe against other processes changing the tree at the same time (the race of CVE-2022-21658, where a
 /// directory examined by its path is replaced by a symbolic link before it is entered): every directory is opened
@@ -343,10 +343,10 @@ u0 create_dir_unless_there([]char p) !FsErr {
 /// no link and no directory with entries).
 u0 remove_dir_all(Path p) !FsErr {
     root := sal_fs::open_dir_handle(p) catch e {
-        if e != FsErr::NOT_DIR { oof e }
+        if e != FsErr::NotDir { oof e }
         // a symbolic link (removed alone) or no directory
         m := sal_fs::symlink_metadata(p)!
-        if m.kind != FileKind::Symlink { oof FsErr::NOT_DIR }
+        if m.kind != FileKind::Symlink { oof FsErr::NotDir }
         sal_fs::remove_file(p)!
         return
     }
@@ -371,7 +371,7 @@ struct Pending([char] name, [[char]] subdirs)
 
 /// Empties the directory `root` (closing its handle), depth first and without recursion: `dirs` holds the handles of
 /// the open directories from `root` down to the one being emptied, so the stack needed does not grow with the depth
-/// of the tree, but one descriptor stays open per level (`TOO_MANY` where the depth exceeds the process's limit of
+/// of the tree, but one descriptor stays open per level (`TooMany` where the depth exceeds the process's limit of
 /// open files). Every handle the walk still holds is in `dirs` when it returns, also on an error, for the caller to
 /// close.
 u0 empty_tree(sal_fs::DirHandle root, &mut [sal_fs::DirHandle] dirs) !FsErr {
@@ -420,7 +420,7 @@ u0 descend(sal_fs::DirHandle dir, [char] name, &mut [sal_fs::DirHandle] dirs, &m
 /// e.g. replaced by a symbolic link since it was listed).
 ?sal_fs::DirHandle open_or_remove(&mut sal_fs::DirHandle dir, []char name) !FsErr {
     child := dir.open_subdir(name) catch e {
-        if e != FsErr::NOT_DIR { oof e }
+        if e != FsErr::NotDir { oof e }
         dir.remove_file(name)!
         return none
     }
@@ -429,7 +429,7 @@ u0 descend(sal_fs::DirHandle dir, [char] name, &mut [sal_fs::DirHandle] dirs, &m
 
 /// Removes the entries of `dir` that are no directories and appends the names of the others to `subdirs`. The names
 /// are read completely before the first removal: removing entries while a listing is read may make it skip others
-/// (macOS). Every entry is first removed as a file: a directory refuses (`IS_DIR`), which needs no kind from the
+/// (macOS). Every entry is first removed as a file: a directory refuses (`IsDir`), which needs no kind from the
 /// listing (some file systems report none) and no second look at the entry that another process could change in
 /// between.
 u0 remove_files(&mut sal_fs::DirHandle dir, &mut [[char]] subdirs) !FsErr {
@@ -439,7 +439,7 @@ u0 remove_files(&mut sal_fs::DirHandle dir, &mut [[char]] subdirs) !FsErr {
     stream->try_close()!
     for name in names {
         dir.remove_file(name) catch e {
-            if e != FsErr::IS_DIR { oof e }
+            if e != FsErr::IsDir { oof e }
             subdirs.push(name)
         }
     }
@@ -479,7 +479,7 @@ u64 copy_offloaded(&mut File from, &mut File to) !FsErr {
     mut u64 total = 0
     loop {
         n := from.copy_range_to(to, OFFLOAD_CHUNK) catch e {
-            if e == FsErr::UNSUPPORTED { return total }
+            if e == FsErr::Unsupported { return total }
             oof e
         }
         if n == 0 { return total }

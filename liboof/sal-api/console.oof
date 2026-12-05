@@ -2,17 +2,18 @@
 // declare exactly these public items with these signatures.
 
 /// Why console input or output failed. `std.io` re-exports it as `io::ConsoleErr`.
-pub errset ConsoleErr (
+@copy
+pub enum ConsoleErr(
     /// The other end of the stream is closed (a pipe whose reader has exited).
-    BROKEN_PIPE,
+    BrokenPipe,
     /// A signal interrupted the operation before anything was transferred.
-    INTERRUPTED,
+    Interrupted,
     /// The device or file behind the stream is full.
-    NO_SPACE,
+    NoSpace,
     /// The stream is not open or does not allow the operation.
-    INVALID,
+    Invalid,
     /// Any other failure of the system.
-    OTHER,
+    Other,
 )
 
 /// Writes `bytes` to standard output (buffered, see `flush`). Returns the number of bytes written, which may be smaller

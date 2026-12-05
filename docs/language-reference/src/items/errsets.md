@@ -15,7 +15,7 @@ There are two forms:
 - An *enumeration* declares new error ids:
 
   ```oof
-  errset IoErr ( NOT_FOUND, DENIED, BROKEN_PIPE )
+  errset IoErr ( NotFound, Denied, BrokenPipe )
   errset ParseErr ( BAD_TOKEN, UNEXPECTED_EOF )
   ```
 
@@ -29,7 +29,7 @@ There are two forms:
   ```
 
 *Since 0.0.9-preview (D228)*, `errset` is sugar for the [enum sets](enums.md#enum-sets) that replace it: an
-enumeration `errset IoErr(NOT_FOUND, DENIED)` declares the copy enum `IoErr` without payloads whose variants are the
+enumeration `errset IoErr(NotFound, Denied)` declares the copy enum `IoErr` without payloads whose variants are the
 error ids, and a union declares a named set, the type alias of the set of its operands. The name of an error set
 stands for the set of its ids, so a value of `IoErr` is stored as a [variant id](enums.md#variant-ids) like a value
 of a union, and everything below holds as before. `errset` will be replaced by `@copy enum` and `use A | B as U`.
@@ -37,9 +37,9 @@ of a union, and everything below holds as before. `errset` will be replaced by `
 ## Error ids
 
 Each error id belongs to exactly one enumeration: the error set that declares it. Its full name is
-`Set::NAME`, for example `IoErr::NOT_FOUND`. Two enumerations that both declare `NOT_FOUND` declare two different
-error ids. Unions do not create ids. `AppErr` above contains the ids `IoErr::NOT_FOUND`, ..., `ParseErr::BAD_TOKEN`,
-and `AppErr::NOT_FOUND` names the same id as `IoErr::NOT_FOUND`.
+`Set::NAME`, for example `IoErr::NotFound`. Two enumerations that both declare `NotFound` declare two different
+error ids. Unions do not create ids. `AppErr` above contains the ids `IoErr::NotFound`, ..., `ParseErr::BAD_TOKEN`,
+and `AppErr::NotFound` names the same id as `IoErr::NotFound`.
 
 Error ids are written in upper case by convention. The compiler does not enforce this.
 
@@ -50,8 +50,8 @@ Error ids are written in upper case by convention. The compiler does not enforce
    compile error.
 3. A union must not name `all` or `empty` as an operand. `all` absorbs every other set, and `empty` has no effect.
 4. A union whose operands contain two *different* ids with the same name is allowed. The name is then ambiguous
-   inside the union: `AppErr::NOT_FOUND` is an error, and the id must be written through its enumeration
-   (`IoErr::NOT_FOUND`).
+   inside the union: `AppErr::NotFound` is an error, and the id must be written through its enumeration
+   (`IoErr::NotFound`).
 5. The ids of an error set have the visibility of the set. A union can be `pub` only if all its operands are
    public.
 
@@ -89,7 +89,7 @@ re-exports a set under another name; the ids stay those of `Inner`.
 ## Error sets as types
 
 The name of an error set can be used as a type. A value of type `E` is one error id of `E`. Values of error set
-types are created by naming an id (`IoErr::DENIED`, of the type of the enumeration that declares the id, also when it
+types are created by naming an id (`IoErr::Denied`, of the type of the enumeration that declares the id, also when it
 is named through a union) or by binding a caught error
 (see [Error handling](../errors.md#binding-the-error)).
 
@@ -103,12 +103,12 @@ is named through a union) or by binding a caught error
   and with C-like enums by `|` and `&` in any type (`!IoErr | ParseErr`, `IoErr & AppErr`), and an error id
   converts to a set containing it like an enum variant.
 - *Since 0.0.7 (D154)*, every error set type implements [`Fmt`](../../../stdlib-reference/book/fmt.html), combined
-  sets and `all` included: `{e}` writes the id (`DENIED`), `{e:#}` the id qualified by the set that declares it
-  (`IoErr::DENIED`, also for a value of type `AppErr`). `@impl(Fmt)` on an error set is redundant (a warning whose fix
+  sets and `all` included: `{e}` writes the id (`Denied`), `{e:#}` the id qualified by the set that declares it
+  (`IoErr::Denied`, also for a value of type `AppErr`). `@impl(Fmt)` on an error set is redundant (a warning whose fix
   removes it); `@impl` with other traits cannot be written on error sets.
 
 ```oof
-IoErr e = IoErr::DENIED
+IoErr e = IoErr::Denied
 AppErr a = e               // ok: IoErr ⊆ AppErr
 IoErr b = a                // error: AppErr is not a subset of IoErr
 ```

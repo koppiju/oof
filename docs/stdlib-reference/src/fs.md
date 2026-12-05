@@ -37,11 +37,11 @@ block that handles the error.
 
 Every fallible function and method fails with [`FsErr`](sal.md#salfs), re-exported here:
 
-`NOT_FOUND`, `DENIED`, `EXISTS`, `IS_DIR`, `NOT_DIR`, `NOT_EMPTY`, `NO_SPACE`, `BUSY`, `TOO_MANY`, `INTERRUPTED`,
-`INVALID`, `UNSUPPORTED`, `OTHER`.
+`NotFound`, `Denied`, `Exists`, `IsDir`, `NotDir`, `NotEmpty`, `NoSpace`, `Busy`, `TooMany`, `Interrupted`,
+`Invalid`, `Unsupported`, `Other`.
 
-The port maps the system's error codes to these ids; codes without a portable meaning become `OTHER`. A path longer
-than 4095 bytes or containing a zero byte is `INVALID`.
+The port maps the system's error codes to these ids; codes without a portable meaning become `Other`. A path longer
+than 4095 bytes or containing a zero byte is `Invalid`.
 
 ## Re-exported from `sal.fs`
 
@@ -74,7 +74,7 @@ The methods of `File` (from [`sal.fs`](sal.md#salfs)); every one fails with `FsE
 | `u0 f.sync_data()` | Like `sync`, but the metadata only as far as needed to read the data back; faster on Linux. *Since 0.0.9.* |
 | `Metadata f.metadata()` | The size, kind, permissions and modification time of the open file. *Since 0.0.9.* |
 | `u0 f.set_permissions(Permissions p)` | Sets the permissions of the open file, e.g. `Permissions::from_mode(0o600)`. *Since 0.0.9.* |
-| `File f.try_clone()` | A second handle to the same open file, which must be closed as well: both share the position and the open flags; the file stays open until both are closed. Errors: `TOO_MANY`, `OTHER`. `std.fs` adds `f.clone()` ([below](#duplicating)). *Since 0.0.9.* |
+| `File f.try_clone()` | A second handle to the same open file, which must be closed as well: both share the position and the open flags; the file stays open until both are closed. Errors: `TooMany`, `Other`. `std.fs` adds `f.clone()` ([below](#duplicating)). *Since 0.0.9.* |
 | `u0 f->try_close()` | Closes the file, consuming the handle; an error means that written data may be lost. `std.fs` adds `f->close()` ([below](#closing)). |
 
 ## Opening, reading and writing files
@@ -86,8 +86,8 @@ The associated functions of `File` that `std.fs` declares (*since 0.0.9*; they r
 
 | Function | Description |
 |---|---|
-| `pub File open(Path p) !FsErr` | Opens the existing file `p` for reading. The caller owns the file and must close it with `f->close()`. Errors: `NOT_FOUND`, `DENIED`, `IS_DIR`, `TOO_MANY`, `INVALID`, `OTHER`. |
-| `pub File create(Path p) !FsErr` | Opens the file `p` for writing: creates it if it does not exist and empties it if it does. The caller must close it with `f->close()`. Errors: `NOT_FOUND` (missing parent directory), `DENIED`, `IS_DIR`, `NO_SPACE`, `OTHER`. |
+| `pub File open(Path p) !FsErr` | Opens the existing file `p` for reading. The caller owns the file and must close it with `f->close()`. Errors: `NotFound`, `Denied`, `IsDir`, `TooMany`, `Invalid`, `Other`. |
+| `pub File create(Path p) !FsErr` | Opens the file `p` for writing: creates it if it does not exist and empties it if it does. The caller must close it with `f->close()`. Errors: `NotFound` (missing parent directory), `Denied`, `IsDir`, `NoSpace`, `Other`. |
 | `pub File append(Path p) !FsErr` | Opens the file `p` for appending: creates it if it does not exist; every write goes to its end. The caller must close it with `f->close()`. Errors: those of `create`. |
 
 Any other combination is built with `OpenOptions` (*since 0.0.9*): start from `OpenOptions()`, which asks for
@@ -106,9 +106,9 @@ mut f := fs::OpenOptions().read().write().create_new().mode(Permissions::from_mo
 | `pub OpenOptions .append()` | With writing allowed and every write going to the end of the file. |
 | `pub OpenOptions .truncate()` | With an existing file emptied when it is opened. Needs writing. |
 | `pub OpenOptions .create()` | With a missing file created. |
-| `pub OpenOptions .create_new()` | With the file created and `EXISTS` if it exists already, in one step (for lock files and temporary files). |
+| `pub OpenOptions .create_new()` | With the file created and `Exists` if it exists already, in one step (for lock files and temporary files). |
 | `pub OpenOptions .mode(Permissions p)` | With `p` as the permissions of a created file (e.g. `Permissions::from_mode(0o600)`), minus the umask. An existing file keeps its permissions. A bare `u32` is an error whose fix wraps it in `Permissions::from_mode`. |
-| `pub File .open(Path p) !FsErr` | Opens the file `p` with these options. Errors: `NOT_FOUND`, `DENIED`, `EXISTS` (`create_new`), `IS_DIR`, `NOT_DIR`, `TOO_MANY`, `NO_SPACE`, `INVALID`, `OTHER`. |
+| `pub File .open(Path p) !FsErr` | Opens the file `p` with these options. Errors: `NotFound`, `Denied`, `Exists` (`create_new`), `IsDir`, `NotDir`, `TooMany`, `NoSpace`, `Invalid`, `Other`. |
 
 ### Closing
 
@@ -125,7 +125,7 @@ A call of `close` with `!`, `!!` or `catch` is an error whose fix calls `try_clo
 | Function | Description |
 |---|---|
 | `pub File .clone()` | `g := f.clone()`: a second handle to the same open file, which must be closed as well; both share the position and the open flags, and the file stays open until both are closed. Panics if the process has no descriptor left, which rarely happens (D218). *Since 0.0.9.* |
-| `pub File .try_clone() !FsErr` | The same, returning the error (`TOO_MANY`, `OTHER`; from `sal.fs`). |
+| `pub File .try_clone() !FsErr` | The same, returning the error (`TooMany`, `Other`; from `sal.fs`). |
 
 `clone` is an ordinary method, not the `Clone` trait: `File` is linear and does not implement `Clone`, since the
 new handle shares the open file instead of being an independent copy, so generic code bounded by `T: Clone` does not
@@ -168,9 +168,9 @@ two
 | `pub [u8] mut.read_bytes()` | The rest of the file, from its position to its end. Panics if reading fails. |
 | `pub u0 mut.write_text([]char text)` | Writes all of `text` at the position (at the end in append mode), repeating partial writes. Panics if writing fails. |
 | `pub u0 mut.write_bytes([]u8 bytes)` | Writes all of `bytes`, like `write_text`. Panics if writing fails. |
-| `pub [char] mut.try_read_text() !FsErr` | Like `read_text`, returning the error (`IS_DIR`, `INVALID` for a file not open for reading, `OTHER`); the text read before it is lost. |
+| `pub [char] mut.try_read_text() !FsErr` | Like `read_text`, returning the error (`IsDir`, `Invalid` for a file not open for reading, `Other`); the text read before it is lost. |
 | `pub [u8] mut.try_read_bytes() !FsErr` | Like `read_bytes`, returning the error. |
-| `pub u0 mut.try_write_text([]char text) !FsErr` | Like `write_text`, returning the error (`NO_SPACE`, `INVALID` for a file not open for writing, `OTHER`); an unknown part has been written then. |
+| `pub u0 mut.try_write_text([]char text) !FsErr` | Like `write_text`, returning the error (`NoSpace`, `Invalid` for a file not open for writing, `Other`); an unknown part has been written then. |
 | `pub u0 mut.try_write_bytes([]u8 bytes) !FsErr` | Like `write_bytes`, returning the error. |
 
 ### Streams
@@ -275,21 +275,21 @@ part of a path (`parent`, `file_name`, `extension`) return a slice of it.
 | `pub u1 .is_file()` | Whether the path names a regular file, following symbolic links; `false` also when it cannot be examined. *Since 0.0.9.* |
 | `pub u1 .is_dir()` | Whether the path names a directory, following symbolic links; `false` also when it cannot be examined. *Since 0.0.9.* |
 | `pub u1 .is_symlink()` | Whether the path names a symbolic link (dangling or not). *Since 0.0.9.* |
-| `pub Metadata .metadata() !FsErr` | The size, kind, permissions and modification time of the file, following symbolic links. Errors: `NOT_FOUND`, `DENIED`, `NOT_DIR`, `INVALID`, `OTHER`. |
+| `pub Metadata .metadata() !FsErr` | The size, kind, permissions and modification time of the file, following symbolic links. Errors: `NotFound`, `Denied`, `NotDir`, `Invalid`, `Other`. |
 | `pub Metadata .symlink_metadata() !FsErr` | The metadata of the path itself: for a symbolic link, the link, not its target. *Since 0.0.9.* |
 | `pub u0 .set_permissions(Permissions p) !FsErr` | Sets the permissions, following symbolic links (e.g. `Permissions::from_mode(0o644)`). *Since 0.0.9.* |
 | `pub [char] .canonicalize() !FsErr` | The absolute form of the path with every symbolic link resolved and without `.` and `..`; the path must exist. *Since 0.0.9.* |
 | `pub u0 .symlink_to(Path target) !FsErr` | Creates a symbolic link at this path pointing to `target`, stored as given (a relative target is resolved from the link's directory). *Since 0.0.9.* |
-| `pub u0 .hard_link_to(Path target) !FsErr` | Creates a hard link at this path to the existing file `target`: a second name for the same file, whose contents stay until every name is removed. A symbolic link `target` is linked itself; a directory cannot be linked (`DENIED`); `OTHER` for another file system. *Since 0.0.9.* |
-| `pub [char] .read_link() !FsErr` | The target of the symbolic link as it was stored; `INVALID` if the path is no link. *Since 0.0.9.* |
-| `pub u0 .remove_file() !FsErr` | Removes the file. A directory is an error (`IS_DIR`, `DENIED` on macOS): use `remove_dir`. |
-| `pub u0 .remove_dir() !FsErr` | Removes the empty directory; `NOT_EMPTY` if it has entries. |
+| `pub u0 .hard_link_to(Path target) !FsErr` | Creates a hard link at this path to the existing file `target`: a second name for the same file, whose contents stay until every name is removed. A symbolic link `target` is linked itself; a directory cannot be linked (`Denied`); `Other` for another file system. *Since 0.0.9.* |
+| `pub [char] .read_link() !FsErr` | The target of the symbolic link as it was stored; `Invalid` if the path is no link. *Since 0.0.9.* |
+| `pub u0 .remove_file() !FsErr` | Removes the file. A directory is an error (`IsDir`, `Denied` on macOS): use `remove_dir`. |
+| `pub u0 .remove_dir() !FsErr` | Removes the empty directory; `NotEmpty` if it has entries. |
 | `pub u0 .rename(Path to) !FsErr` | Renames the file or directory to `to`, replacing a file `to` if it exists. Both must be on the same file system. |
-| `pub u0 .create_dir() !FsErr` | Creates the directory. Its parent must exist (`NOT_FOUND` otherwise); `EXISTS` if the path exists. |
+| `pub u0 .create_dir() !FsErr` | Creates the directory. Its parent must exist (`NotFound` otherwise); `Exists` if the path exists. |
 | `pub u0 .create_dir_all() !FsErr` | Creates the directory and every missing one on the way to it (`mkdir -p`); nothing to do if it exists. *Since 0.0.9.* |
-| `pub u0 .remove_dir_all() !FsErr` | Removes the directory with everything in it (`rm -r`); links inside are removed, not followed, and a link given as the path is removed alone. `NOT_DIR` for a file. Safe when another process changes the tree at the same time: each directory is opened relative to its parent's handle without following links, and each entry removed relative to its directory, so a directory replaced by a link meanwhile is removed as a link and nothing outside the tree is reached. Holds one open descriptor per directory level (`TOO_MANY` beyond the process's limit of open files). *Since 0.0.9.* |
+| `pub u0 .remove_dir_all() !FsErr` | Removes the directory with everything in it (`rm -r`); links inside are removed, not followed, and a link given as the path is removed alone. `NotDir` for a file. Safe when another process changes the tree at the same time: each directory is opened relative to its parent's handle without following links, and each entry removed relative to its directory, so a directory replaced by a link meanwhile is removed as a link and nothing outside the tree is reached. Holds one open descriptor per directory level (`TooMany` beyond the process's limit of open files). *Since 0.0.9.* |
 | `pub u64 .copy(Path to) !FsErr` | Copies the contents and permissions of the file to `to`, replacing it if it exists; returns the bytes copied. The system copies the data itself where it can, without passing it through the program (`copy_file_range` on Linux, which may share the data between the files on Btrfs and XFS); otherwise, and for the rest after the system stops, through a buffer. *Since 0.0.9.* |
-| `pub [DirEntry] .read_dir() !FsErr` | The entries of the directory (without `.` and `..`), in the order the system lists them (not sorted), each with its name, path and kind (below). Opens and closes the directory itself. Errors: `NOT_FOUND`, `NOT_DIR`, `DENIED`, `TOO_MANY`, `OTHER`. *Entries since 0.0.9; before, the names only.* |
+| `pub [DirEntry] .read_dir() !FsErr` | The entries of the directory (without `.` and `..`), in the order the system lists them (not sorted), each with its name, path and kind (below). Opens and closes the directory itself. Errors: `NotFound`, `NotDir`, `Denied`, `TooMany`, `Other`. *Entries since 0.0.9; before, the names only.* |
 
 ### Directory entries
 
@@ -306,7 +306,7 @@ for e in dir.read_dir()! {
 |---|---|
 | `pub Path .name()` | The name of the entry in its directory, e.g. `"notes.txt"`. |
 | `pub Path .path()` | The path of the directory, as given to `read_dir`, joined with the name. |
-| `pub Kind .kind() !FsErr` | The kind of the entry itself, not following a symbolic link (`Kind::Symlink` for a link). Most file systems report it in the listing, which costs nothing; where one does not, every call looks it up by the path (`symlink_metadata`) and can fail like that (`NOT_FOUND` for an entry removed since). |
+| `pub Kind .kind() !FsErr` | The kind of the entry itself, not following a symbolic link (`Kind::Symlink` for a link). Most file systems report it in the listing, which costs nothing; where one does not, every call looks it up by the path (`symlink_metadata`) and can fail like that (`NotFound` for an entry removed since). |
 | `pub Metadata .metadata() !FsErr` | The metadata of the file the entry names, following symbolic links, looked up by its path. |
 | `pub Metadata .symlink_metadata() !FsErr` | The metadata of the entry itself, not following a symbolic link. |
 
@@ -370,7 +370,7 @@ second line
 23 bytes, a file: true
 notes.txt in example-dir/notes, extension txt
 copied 23 bytes
-error: NOT_FOUND
+error: NotFound
 0
 false
 ```

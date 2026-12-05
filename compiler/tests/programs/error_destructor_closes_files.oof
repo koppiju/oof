@@ -8,7 +8,7 @@ u0 open_and_fail(Path p) !FsErr {
     mut f := File::open(p)!
     mut [u8; 4] buf = [0; 4]
     discard f.read(&mut buf)!
-    oof::INVALID                // gives up `f`: `File::drop` closes it
+    oof::Invalid                // gives up `f`: `File::drop` closes it
 }
 
 usize open_descriptors() {
@@ -25,7 +25,7 @@ u8 main() {
     mut failures := 0
     for _ in 0..100 {
         open_and_fail(p) catch e {
-            if e == FsErr::INVALID { failures += 1 }
+            if e == FsErr::Invalid { failures += 1 }
         }
     }
     p.remove_file()!!

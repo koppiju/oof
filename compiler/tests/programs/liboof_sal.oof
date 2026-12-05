@@ -56,7 +56,7 @@ u0 shared_position(&mut fs::File f) !fs::FsErr {
 }
 
 // Copies the file `from` (5 bytes) inside the system into new files: one that is written at its position (done
-// where the system can, `UNSUPPORTED` elsewhere) and one in append mode (`UNSUPPORTED` everywhere).
+// where the system can, `Unsupported` elsewhere) and one in append mode (`Unsupported` everywhere).
 u0 copies_inside([]char from) !fs::FsErr {
     plain := copy_inside(from, temp_path("copy"), fs::OpenFlags(false, true, true, true, false, false, fs::Permissions::from_mode(0o600)))!
     io::println(f"copied inside: {(plain else 5) == 5}")
@@ -74,7 +74,7 @@ u0 copies_inside([]char from) !fs::FsErr {
     }
     mut u1 unsupported = false
     copied := src.copy_range_to(&mut dst, 100) catch e {
-        if e != fs::FsErr::UNSUPPORTED {
+        if e != fs::FsErr::Unsupported {
             src->try_close() catch {}
             dst->try_close() catch {}
             oof e

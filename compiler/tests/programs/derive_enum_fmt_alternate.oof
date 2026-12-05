@@ -10,7 +10,7 @@ enum Color(Red, Green)
 @impl(Fmt)
 enum Option[T](Some(T), Nothing)
 
-errset IoErr ( NOT_FOUND )
+errset IoErr ( NotFound )
 
 @copy
 @impl(Fmt)
@@ -33,7 +33,7 @@ u8 main() {
     io::println(f"{c} {c:#}")
     s := Option::Some(Color::Green)
     io::println(f"{s} {s:#} {Option[u32]::Nothing:#}")
-    e := Option::Some(IoErr::NOT_FOUND)
+    e := Option::Some(IoErr::NotFound)
     io::println(f"{e} {e:#}")
     p := Pixel(3, Color::Green)
     io::println(f"{p} {p:#} {Option::Some(p):#}")

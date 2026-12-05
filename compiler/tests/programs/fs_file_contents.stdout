@@ -2,10 +2,10 @@ text: line one
 ok
 from byte 5: 7 bytes, last 10
 at the end: 0 chars, 0 bytes
-write to a file open for reading: INVALID
-bytes too: INVALID
+write to a file open for reading: Invalid
+bytes too: Invalid
 line one
 ok
 appended
 !
-read from a file open for writing: INVALID
+read from a file open for writing: Invalid

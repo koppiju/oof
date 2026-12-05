@@ -4,19 +4,20 @@
 use .fs
 
 /// Why starting or waiting for a program failed. `std.process` re-exports it.
-pub errset ProcessErr (
+@copy
+pub enum ProcessErr(
     /// The program was not found (in `PATH`, or at the given path).
-    NOT_FOUND,
+    NotFound,
     /// The program is not executable, or permission was denied.
-    DENIED,
+    Denied,
     /// A signal interrupted the operation.
-    INTERRUPTED,
+    Interrupted,
     /// An invalid argument, for example an argument list that is not zero-terminated.
-    INVALID,
+    Invalid,
     /// Too many processes or open files.
-    TOO_MANY,
+    TooMany,
     /// Any other failure of the system.
-    OTHER,
+    Other,
 )
 
 /// The id of the running process.
@@ -61,7 +62,7 @@ pub struct Pipes(pub u1 stdin, pub u1 stdout, pub u1 stderr)
 /// followed by a zero byte (`"ls\0-l\0"`, `argc` 2); `argv[0]` is also the program's name for itself. Standard output
 /// is flushed first. The pipes `pipes` asks for are created.
 ///
-/// Errors: `NOT_FOUND`, `DENIED`, `TOO_MANY`, `INVALID`, `OTHER`.
+/// Errors: `NotFound`, `Denied`, `TooMany`, `Invalid`, `Other`.
 pub Spawned spawn([]char argv, usize argc, Pipes pipes) !ProcessErr
 
 /// Closes `f` if there is one; errors are ignored (the descriptor is released anyway).
