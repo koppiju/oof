@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Setting `oof.inlayHints.implicitConversions` (default off), passed to the language server: shows the calls of
+  `@implicit` constructors as inlay hints around the converted value; without it, the hover names the conversion.
 - String literals with escaped quotes in the holes of f-strings (`f"{u32::parse(\"17\")!!}"`, as accepted by the
   compiler since 0.0.9) are coloured as strings and end at their closing `\"`; before, the string ran on to the end
   of the f-string.

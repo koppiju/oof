@@ -18,6 +18,7 @@ use crate::passes::resolver::Overlay;
 
 use super::analysis::{self, Analysis, BackEndResults, FileDiagnostics};
 use super::requests::{self, Documents, RequestError, to_value};
+use super::settings::Settings;
 use super::transport::{
     INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, Message, REQUEST_FAILED, Receiver,
     SERVER_NOT_INITIALIZED, Sender,
@@ -60,6 +61,8 @@ pub struct Server {
     checking: bool,
     /// whether the diagnostics of the last analysis are yet to be published
     unpublished: bool,
+    /// the settings given by the client
+    settings: Settings,
 }
 
 impl Default for Server {
@@ -74,6 +77,7 @@ impl Default for Server {
             generation: 0,
             checking: false,
             unpublished: false,
+            settings: Settings::default(),
         }
     }
 }
@@ -132,6 +136,9 @@ impl Server {
         match (self.state, method) {
             (State::Uninitialized, "initialize") => {
                 self.state = State::Running;
+                if let Some(options) = params.get("initializationOptions") {
+                    self.settings.update(options);
+                }
                 out.respond(id, to_value(initialize_result()))
             }
             (State::Uninitialized, _) => {
@@ -161,7 +168,8 @@ impl Server {
         params: Value,
     ) -> io::Result<()> {
         self.refresh(out)?;
-        let documents = Documents { analysis: &self.analysis, open: &self.open, sources: &self.overlay };
+        let documents =
+            Documents { analysis: &self.analysis, open: &self.open, sources: &self.overlay, settings: self.settings };
         match panic::catch_unwind(AssertUnwindSafe(|| documents.answer(method, params))) {
             Ok(Ok(result)) => out.respond(id, result),
             Ok(Err(RequestError::InvalidParams(message))) => out.respond_error(id, INVALID_PARAMS, &message),
@@ -196,6 +204,11 @@ impl Server {
             }
             // other modules of the program may have changed on disk
             "textDocument/didSave" => self.dirty = true,
+            "workspace/didChangeConfiguration" => {
+                if let Some(options) = params.pointer("/settings/oof") {
+                    self.settings.update(options);
+                }
+            }
             _ => {}
         }
     }

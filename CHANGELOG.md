@@ -16,12 +16,14 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   constructors, or one competing with a built-in conversion, are an error naming them with the fix `T(x)`; a
   mismatch with a type that has implicit constructors lists the types it converts from. The constructor must be
   visible (a private one converts in its module only), take one parameter other than `Self`, have no type
-  parameters of its own, no error set, no precondition and not be `unsafe`. The language server shows each implicit
-  call as an inlay hint around the value (`Celsius(` … `)`) and on hover. Collection literals use the mechanism:
-  liboof's `Map`, `Set`, `Deque` and `Heap` declare `@implicit init([T] elements)` (`[(K, V)]` for `Map`), so a
-  growable array value converts as well (`Set[u8] s = bytes`); a fixed array value needs `Set[u8](a)`. A tuple
-  element that is an untyped number takes the hinted type at once, so `(i, f"{i}")` collects into
-  `[(usize, [char])]`.
+  parameters of its own, no error set, no precondition and not be `unsafe`. Hovering a converted value, or the name
+  or `=` of its declaration, in the language server names the conversion ("converted to `Celsius` by
+  `@implicit init(f64)` of `Celsius`", linked to the constructor); the editor setting
+  `oof.inlayHints.implicitConversions` (default off) also shows the call as an inlay hint around the value.
+  Collection literals use the mechanism: liboof's `Map`, `Set`, `Deque` and `Heap` declare
+  `@implicit init([T] elements)` (`[(K, V)]` for `Map`), so a growable array value converts as well
+  (`Set[u8] s = bytes`); a fixed array value needs `Set[u8](a)`. A tuple element that is an untyped number takes the
+  hinted type at once, so `(i, f"{i}")` collects into `[(usize, [char])]`.
 - The instrumentation report lists a runtime check inside a library function at the program's own call that
   reaches it (`m.insert(n, r)` for the relocation check of `Map::insert`), with the library location as a secondary
   location; the JSON form has the fields `inside`, `called_at` and `links_from`. A relocation check labels where the

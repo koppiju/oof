@@ -53,6 +53,8 @@ override.
 
 - `oof.server.path` (default `oofc`): the compiler executable, started as `oofc lsp`. Set it to the full path if
   `oofc` is not on the `PATH`; leave it empty to disable the language server.
+- `oof.inlayHints.implicitConversions` (default off): show the calls of `@implicit` constructors as inlay hints
+  around the converted value (`Celsius(` … `)`). Hovering a converted value names the conversion in any case.
 
 ## Grammar
 

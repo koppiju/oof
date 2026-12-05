@@ -16,8 +16,9 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::analysis::Analysis;
-use crate::passes::resolver::Overlay;
 use super::features::{self, FileView};
+use super::settings::Settings;
+use crate::passes::resolver::Overlay;
 
 /// The requests about a document that the server answers (besides the lifecycle requests).
 const DOCUMENT_REQUESTS: [&str; 11] = [
@@ -92,6 +93,8 @@ pub struct Documents<'s> {
     pub open: &'s BTreeMap<PathBuf, Url>,
     /// the contents of the open documents (and the files on disk)
     pub sources: &'s Overlay,
+    /// the settings given by the client
+    pub settings: Settings,
 }
 
 impl Documents<'_> {
@@ -161,7 +164,7 @@ impl Documents<'_> {
             }
             "textDocument/inlayHint" => {
                 let p: InlayHintParams = request_params(params)?;
-                to_value(self.with_file(&p.text_document.uri, |file| file.inlay_hints(p.range)))
+                to_value(self.with_file(&p.text_document.uri, |file| file.inlay_hints(p.range, self.settings)))
             }
             _ => unreachable!("`{method}` is not a document request"),
         };

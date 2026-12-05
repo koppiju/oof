@@ -56,6 +56,11 @@ fn read_message(stdout: &mut BufReader<ChildStdout>) -> Option<Value> {
 impl Client {
     /// Starts the server and completes the `initialize` handshake.
     fn start() -> Client {
+        Client::start_with(Value::Null)
+    }
+
+    /// Starts the server and completes the `initialize` handshake, giving the settings `options`.
+    fn start_with(options: Value) -> Client {
         let mut child = Command::new(env!("CARGO_BIN_EXE_oofc"))
             .arg("lsp")
             // the server writes the copies of the library sources there, not into the user's cache
@@ -75,7 +80,7 @@ impl Client {
             }
         });
         let mut client = Client { child, stdin, messages, next_id: 0, capabilities: Value::Null };
-        let result = client.request("initialize", json!({ "capabilities": {} }));
+        let result = client.request("initialize", json!({ "capabilities": {}, "initializationOptions": options }));
         client.capabilities = result["capabilities"].clone();
         assert_eq!(result["capabilities"]["textDocumentSync"]["change"], json!(1), "full synchronization");
         assert_eq!(result["serverInfo"]["name"], json!("oofc"));
@@ -253,27 +258,56 @@ fn error_exits_show_what_their_error_path_destructors_give_up() {
     client.shutdown();
 }
 
-/// A value converted by an `@implicit` constructor gets inlay hints that spell out the hidden call around it
-/// (`Celsius(` and `)`) and a hover section naming the constructor (D224).
+impl Client {
+    /// The inlay hints of `uri` in its first `lines` lines.
+    fn inlay_hints(&mut self, uri: &str, lines: u32) -> Vec<Value> {
+        let range = json!({ "start": { "line": 0, "character": 0 }, "end": { "line": lines, "character": 0 } });
+        let hints = self.request("textDocument/inlayHint", json!({ "textDocument": { "uri": uri }, "range": range }));
+        hints.as_array().expect("inlay hints").clone()
+    }
+}
+
+const CELSIUS: &str = "@copy struct Celsius(f64 deg)\nimpl Celsius {\n    @implicit pub Self init(f64 d) { Self(d) }\n}\n\
+                       u8 main() {\n    Celsius _c = 21.5\n    _x := 2.0\n    0\n}\n";
+
+/// Hovering a value converted by an `@implicit` constructor, or the name or `=` of the declaration it initializes,
+/// names the constructor with a link to it; the call is no inlay hint unless the client enables
+/// `oof.inlayHints.implicitConversions` (D224).
 #[test]
-fn implicit_constructor_calls_show_as_inlay_hints_and_on_hover() {
+fn implicit_constructor_calls_show_on_hover() {
     let main = uri(&workspace("implicit_init").join("main.oof"));
     let mut client = Client::start();
-    let text = "@copy struct Celsius(f64 deg)\nimpl Celsius {\n    @implicit pub Self init(f64 d) { Self(d) }\n}\n\
-                u8 main() {\n    Celsius _c = 21.5\n    _x := 2.0\n    0\n}\n";
-    client.open(&main, text);
+    client.open(&main, CELSIUS);
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
-    let range = json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 9, "character": 0 } });
-    let hints = client.request("textDocument/inlayHint", json!({ "textDocument": { "uri": main }, "range": range }));
-    let hints = hints.as_array().expect("inlay hints");
+    assert_eq!(client.inlay_hints(&main, 9), Vec::<Value>::new(), "no inlay hints by default");
+    for (needle, what) in [("21.5", "the value"), ("_c", "the declared name"), ("= 21", "the `=`")] {
+        let hover = client.hover(&main, CELSIUS, needle, 0).unwrap_or_default();
+        assert!(hover.contains("converted to `Celsius` by [`@implicit init(f64)`]("), "{what}: {hover}");
+        assert!(hover.contains("main.oof#L3,24) of `Celsius`"), "{what}: link to the constructor: {hover}");
+    }
+    let hover = client.hover(&main, CELSIUS, "2.0", 0).unwrap_or_default();
+    assert!(!hover.contains("implicit conversion"), "{hover}");
+    client.shutdown();
+}
+
+/// With `oof.inlayHints.implicitConversions` (initialization option or configuration change), a converted value
+/// gets inlay hints that spell out the hidden call around it (`Celsius(` and `)`).
+#[test]
+fn implicit_constructor_calls_show_as_inlay_hints_if_enabled() {
+    let main = uri(&workspace("implicit_init_hints").join("main.oof"));
+    let mut client = Client::start_with(json!({ "inlayHints": { "implicitConversions": true } }));
+    client.open(&main, CELSIUS);
+    assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    let hints = client.inlay_hints(&main, 9);
     assert_eq!(hints.len(), 2, "only the converted value: {hints:#?}");
     assert_eq!(hints[0]["position"], json!({ "line": 5, "character": 17 }), "before `21.5`");
     assert_eq!(hints[0]["label"], json!("Celsius("));
     assert_eq!(hints[1]["position"], json!({ "line": 5, "character": 21 }), "after `21.5`");
     assert_eq!(hints[1]["label"], json!(")"));
-    assert!(hints[0]["tooltip"].as_str().unwrap().contains("calls `Celsius(f64 d)`"), "{hints:#?}");
-    let hover = client.hover(&main, text, "21.5", 0).unwrap();
-    assert!(hover.contains("**implicit conversion**") && hover.contains("`@implicit init`"), "{hover}");
+    assert!(hints[0]["tooltip"].as_str().unwrap().contains("converted to `Celsius`"), "{hints:#?}");
+    let off = json!({ "settings": { "oof": { "inlayHints": { "implicitConversions": false } } } });
+    client.notify("workspace/didChangeConfiguration", off);
+    assert_eq!(client.inlay_hints(&main, 9), Vec::<Value>::new(), "switched off");
     client.shutdown();
 }
 
