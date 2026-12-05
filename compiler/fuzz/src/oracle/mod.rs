@@ -38,13 +38,17 @@ pub struct Config {
     /// whether slots stay known to be `none` across the writes and calls that cannot reach them by type (the
     /// compiler's default)
     pub empty_slots: bool,
+    /// whether heap objects linked only as a whole stay out of the table's bitmaps, with typed count updates for
+    /// links to them (the compiler's default)
+    pub start_roots: bool,
 }
 
 impl Config {
     /// The configuration with the metadata of roots in the table (the default of the compiler).
     const fn table(hbc: HbcMode, repr: OwnershipRepr) -> Config {
-        let (fusion, pins, empty_slots, invariants) = (true, true, true, true);
-        Config { hbc, repr, metadata: Metadata::Table, fusion, mirrors: MirrorTier::Walk, pins, empty_slots, invariants }
+        let (fusion, pins, empty_slots, start_roots, invariants) = (true, true, true, true, true);
+        let mirrors = MirrorTier::Walk;
+        Config { hbc, repr, metadata: Metadata::Table, fusion, mirrors, pins, empty_slots, start_roots, invariants }
     }
 
     /// The configuration with ownership parents and the metadata of roots in headers.
@@ -75,6 +79,12 @@ impl Config {
         Config { empty_slots: false, ..Config::table(HbcMode::Optimized, OwnershipRepr::Parent) }
     }
 
+    /// The optimized configuration that registers every heap object with metadata in the table and looks every
+    /// counted link up (`--no-start-roots`).
+    const fn registered() -> Config {
+        Config { start_roots: false, ..Config::table(HbcMode::Optimized, OwnershipRepr::Parent) }
+    }
+
     /// The configuration with ownership parents, the table and the mirror tier `mirrors`.
     const fn mirrors(hbc: HbcMode, mirrors: MirrorTier) -> Config {
         Config { mirrors, ..Config::table(hbc, OwnershipRepr::Parent) }
@@ -82,7 +92,7 @@ impl Config {
 }
 
 /// Every configuration, the full instrumentation first.
-pub const CONFIGS: [Config; 15] = [
+pub const CONFIGS: [Config; 16] = [
     Config::table(HbcMode::Full, OwnershipRepr::Parent),
     Config::table(HbcMode::Full, OwnershipRepr::Label),
     Config::table(HbcMode::Full, OwnershipRepr::Descent),
@@ -97,6 +107,7 @@ pub const CONFIGS: [Config; 15] = [
     Config::mirrors(HbcMode::Optimized, MirrorTier::Off),
     Config::unpinned(HbcMode::Optimized),
     Config::forgetful(),
+    Config::registered(),
     Config::without_invariants(),
 ];
 
@@ -112,8 +123,9 @@ impl fmt::Display for Config {
         };
         let pins = if self.pins { "" } else { "/unpinned" };
         let empty_slots = if self.empty_slots { "" } else { "/forgetful" };
+        let start_roots = if self.start_roots { "" } else { "/registered" };
         let invariants = if self.invariants { "" } else { "/no-invariants" };
-        write!(f, "{hbc}/{repr}{metadata}{fusion}{mirrors}{pins}{empty_slots}{invariants}")
+        write!(f, "{hbc}/{repr}{metadata}{fusion}{mirrors}{pins}{empty_slots}{start_roots}{invariants}")
     }
 }
 
@@ -357,6 +369,7 @@ pub fn judge(outcomes: &[(Config, Outcome)]) -> Verdict {
         if hbc == HbcMode::Optimized {
             others.push((Config::unfused(), "fusion-divergence"));
             others.push((Config::forgetful(), "empty-slots-divergence"));
+            others.push((Config::registered(), "start-roots-divergence"));
         }
         for (other, kind) in others {
             if let (Some(Outcome::Ran(p)), Some(Outcome::Ran(o))) = (outcome(parent), outcome(other))
