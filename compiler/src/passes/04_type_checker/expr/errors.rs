@@ -231,10 +231,13 @@ impl<'p> Checker<'p> {
         }
         let own = self.b.errset;
         match own {
-            None if self.b.lambda.is_some() => self.error_hint(
+            // a lambda without an expected function type fails with what it forwards and raises (D228)
+            None if self.record_lambda_error(errset) => {}
+            None if self.b.lambda.is_some() => self.error_because(
                 span,
-                format!("{}: a lambda cannot fail", action),
-                "handle the errors in the lambda with `catch { .. }`",
+                format!("{}: a lambda cannot fail where its function type has no error type", action),
+                "the lambda is used as a function of the expected type, which cannot fail",
+                "handle the errors in the lambda with `catch { .. }`, or expect a type that can fail: `fn T (..) !E`",
             ),
             None => {
                 let ret = self.return_type_label();
@@ -556,6 +559,7 @@ impl<'p> Checker<'p> {
             TyKind::Error => None,
             // a panic names the value by its type
             _ if abort => Some(v),
+            _ if self.b.errset.is_none() && self.record_lambda_error(ty) => Some(v),
             _ => {
                 match self.b.errset {
                     // the function fails with error ids, not with values

@@ -28,6 +28,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   cast, as a `#own T` already was where `#mut T` or `#T` is expected. The address is copied and an owning pointer
   stays owned. A pointer never becomes stronger implicitly: `#T` → `#mut T` and a plain pointer → `#own T` are
   errors that explain why and show the explicit conversion.
+- Lambdas can fail (D228): where `fn T (..) !E` is expected, a lambda fails with `E`; without an expected type, its
+  error type is inferred as the union of the enum sets it forwards and raises (or the one other error type).
 - Enum sets of enums with payloads (D228): `ParseErr | IoErr` with `ParseErr(Unexpected(char c, Pos at), End)` holds
   a value of either enum. Errors are raised into it (`oof::Unexpected(c, p)`), forwarded into it (`next(i)!`), matched
   with their payloads (`ParseErr::Unexpected(c, at) => ..`), written by their `Fmt`, and widened to larger such sets.

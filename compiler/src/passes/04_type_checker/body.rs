@@ -55,6 +55,9 @@ pub(super) struct LambdaCx {
     pub ret: Option<TyId>,
     /// the capabilities of the expected function type (D170): the lambda declares them
     pub caps: Caps,
+    /// the lambda's error type is inferred from what it forwards and raises (D228): without an expected function
+    /// type. The error types are collected in `BodyCx::lambda_errors`
+    pub infers_errors: bool,
 }
 
 /// The state of the body (function or global initializer) being checked.
@@ -79,6 +82,8 @@ pub(super) struct BodyCx {
     pub this_local: Option<LocalId>,
     /// nesting depth of `context` blocks
     pub context_depth: u32,
+    /// the error types that the lambda being checked forwards and raises, if it infers its error type (D228)
+    pub lambda_errors: Vec<TyId>,
     /// set while the initializer of a variable without a declared type is checked: a call's outcome there is stored
     /// as a result (`r := f()`, D228). Only the outermost expression sees it
     pub store_outcome: bool,

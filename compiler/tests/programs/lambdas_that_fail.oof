@@ -1,0 +1,35 @@
+//@ run
+// Lambdas can fail (D228): with an expected function type they fail with its error type; without one, their
+// error type is the union of the enum sets they forward and raise, or the one other error type.
+use std.io
+
+@copy
+enum ParseErr(Empty, BadDigit)
+
+@copy
+enum RangeErr(TooBig)
+
+u32 digit(char c) !ParseErr {
+    if c < '0' || c > '9' { oof::BadDigit }
+    (c as u8 - '0' as u8) as u32
+}
+
+u32 apply(fn u32 (char) !ParseErr | RangeErr f, char c) !ParseErr | RangeErr { f(c)! }
+
+u8 main() {
+    // expected type: the lambda fails with its errors
+    u32 a = apply((char c) => digit(c)! * 2, '4') catch { 0 }
+    u32 b = apply((char c) => { v := digit(c)!; if v > 5 { oof::TooBig }; v }, '7') catch e { io::println(f"{e}"); 0 }
+    // inferred: the union of what it forwards and raises
+    checked := (char c) => {
+        v := digit(c)!
+        if v > 5 { oof RangeErr::TooBig }
+        v
+    }
+    u32 c = checked('3')!!
+    u32 d = checked('x') catch e { io::println(f"{e:#}"); 9 }
+    text := (u32 n) => { if n == 0 { oof "zero".to_str() }; n }
+    u32 t = text(0) catch e { io::println(e); 1 }
+    io::println(f"{a} {b} {c} {d} {t}")
+    0
+}
