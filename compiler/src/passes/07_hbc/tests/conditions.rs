@@ -376,3 +376,26 @@ fn callers_use_length_summaries() {
         "is not known to hold",
     );
 }
+
+/// A link parameter passed on to a callee is copied into a temporary and then ends: the facts about the places
+/// reached through it are kept through the copy, so the callee's precondition over them is proven.
+#[test]
+fn facts_through_link_parameters_reach_calls_that_pass_them_on() {
+    let ts = "struct Ts([u32] tokens, usize pointer)\nu32 next(&mut Ts ts: ts.pointer < ts.tokens.len) { 0 }\n";
+    let bump = "u0 bump(&mut Ts ts) { ts.pointer += 1 }\n";
+    let f = |body: &str| format!("{ts}{bump}u32 f(&mut Ts ts) {{\n{body}\n0 }}\nu8 main() {{ 0 }}");
+    proven(&f("assume ts.pointer < ts.tokens.len\ndiscard next(ts)"));
+    proven(&f("if ts.pointer < ts.tokens.len { discard next(ts) }"));
+    proven(&f("ts.pointer += 1\nif ts.pointer >= ts.tokens.len { return 0 }\ndiscard next(ts)"));
+    proven(&f("x := if ts.pointer < ts.tokens.len { next(ts) } else { 0 }\ndiscard x"));
+    // recursion: the callee is the function itself
+    proven(&format!(
+        "{ts}u32 rec(&mut Ts ts: ts.pointer < ts.tokens.len) {{\n ts.pointer += 1\n \
+         if ts.pointer < ts.tokens.len {{ rec(ts) }} else {{ 0 }} }}\nu8 main() {{ 0 }}"
+    ));
+    let unproven = "the precondition `ts.pointer < ts.tokens.len` of `next` is not known to hold here";
+    rejected(&f("if ts.pointer < ts.tokens.len { ts.pointer += 1\ndiscard next(ts) }"), unproven);
+    rejected(&f("if ts.pointer < ts.tokens.len { bump(ts)\ndiscard next(ts) }"), unproven);
+    // a write through a copy of the link
+    rejected(&f("if ts.pointer < ts.tokens.len { t := ts\nt.pointer += 1\ndiscard next(ts) }"), unproven);
+}

@@ -1,0 +1,33 @@
+//@ run
+// A precondition over the places reached through a link parameter (`ts.pointer < ts.tokens.len`) is proven at
+// a call that passes the link on, from a test (`if`, `if` as a value, an early `return`) or an `assume` of it before
+// the call, also after writes through the link and in a recursive call.
+use std.io
+
+errset ParseErr ( UNEXPECTED_END )
+
+struct Tokens([u32] tokens, usize pointer)
+
+u32 sum(&mut Tokens ts: ts.pointer < ts.tokens.len) !ParseErr {
+    lhs := ts.tokens[ts.pointer]
+    ts.pointer += 1
+    if ts.pointer >= ts.tokens.len { return lhs }
+    ts.pointer += 1
+    rhs := if ts.pointer < ts.tokens.len { sum(ts)! } else { oof::UNEXPECTED_END }
+    lhs + rhs
+}
+
+u32 first(&mut Tokens ts) {
+    if ts.pointer >= ts.tokens.len { return 0 }
+    assume ts.pointer < ts.tokens.len
+    sum(ts) catch { 0 }
+}
+
+u8 main() {
+    mut Tokens ts = Tokens([1, 0, 2, 0, 3], 0)
+    io::println(f"{first(&mut ts)}")
+    ts.pointer = 0
+    ts.tokens.push(0)
+    if ts.pointer < ts.tokens.len { io::println(f"{sum(&mut ts) catch { 99 }}") }
+    0
+}
