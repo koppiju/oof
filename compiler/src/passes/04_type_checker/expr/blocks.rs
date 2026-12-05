@@ -287,7 +287,8 @@ impl<'p> Checker<'p> {
             let field_idx = usize::try_from(field_idx).ok().filter(|i| *i < n_fields);
             if let ast::UnpackTarget::Binding { modifier, name } = target {
                 let fty = match (&fields, field_idx) {
-                    (Some(fs), Some(i)) => fs[i].ty,
+                    // the parts of a frozen value are frozen
+                    (Some(fs), Some(i)) => self.part_ty(v, fs[i].ty),
                     _ => self.common.error,
                 };
                 let l = self.add_var_local(name, fty, *modifier);

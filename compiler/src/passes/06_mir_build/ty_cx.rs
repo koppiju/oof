@@ -189,6 +189,45 @@ impl<'a> TyCx<'a> {
         self.reaches(ty, true, &|k| matches!(k, TyKind::Owner { .. } | TyKind::Buffer(_)))
     }
 
+    /// Whether a value of the type stores a mutable owner `*mut U` outside of read-only owners: inline or in the
+    /// elements of growable arrays. Such a value cannot be moved out of a frozen place, as the owner would become
+    /// mutable again (book: `types/indirection.md`, "Frozen values").
+    pub fn stores_mutable_owners(&self, ty: TyId) -> bool {
+        fn go(cx: &TyCx, ty: TyId, seen: &mut HashSet<TyId>) -> bool {
+            if !seen.insert(ty) {
+                return false;
+            }
+            match cx.kind(ty) {
+                TyKind::Owner { mutable, .. } => *mutable,
+                TyKind::Buffer(elem) => go(cx, *elem, seen),
+                _ => cx.children(ty, false).into_iter().any(|c| go(cx, c, seen)),
+            }
+        }
+        go(self, ty, &mut HashSet::new())
+    }
+
+    /// The read-only owner type `*T` that freezes `place` (book: `types/indirection.md`, "Frozen values"): the last
+    /// read-only owner dereferenced on its path after the last link. Links are not frozen by the places holding
+    /// them, so a link resets the frozenness; shared-mutable storage is never frozen.
+    pub fn freezing_owner(&self, locals: &[mir::LocalDecl], place: &Place) -> Option<TyId> {
+        let p = self.explicit_derefs(locals, place);
+        let mut t = PTy::Ty(self.base_ty(locals, &p));
+        let mut frozen = None;
+        for proj in &p.projection {
+            if let (Projection::Deref, PTy::Ty(ty)) = (proj, t) {
+                match self.kind(ty) {
+                    TyKind::Owner { mutable: false, target } if !matches!(self.kind(*target), TyKind::Smu(_)) => {
+                        frozen = Some(ty)
+                    }
+                    TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { .. } => frozen = None,
+                    _ => {}
+                }
+            }
+            t = self.project_ty(t, proj);
+        }
+        frozen
+    }
+
     /// Whether a value of the type stores a link (by value, not behind owners).
     pub fn has_link(&self, ty: TyId) -> bool {
         self.reaches(ty, false, &|k| matches!(k, TyKind::Link { .. } | TyKind::Slice { .. }))

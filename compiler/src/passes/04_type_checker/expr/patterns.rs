@@ -24,6 +24,8 @@ pub(super) struct PatCtx {
     pub mutable: bool,
     /// why move-type parts cannot be moved out of the scrutinee: it is an immutable place reached through a link
     pub immovable: Option<String>,
+    /// the scrutinee is frozen by a read-only owner: owners bound by value are frozen (`*mut U` binds as `*U`)
+    pub frozen: bool,
 }
 
 impl<'p> Checker<'p> {
@@ -41,7 +43,7 @@ impl<'p> Checker<'p> {
             && matches!(self.kind_of(target), TyKind::Optional(_))
         {
             let d = self.deref_expr(s, target);
-            return (d, PatCtx { binds_links: true, mutable, immovable: None }, target);
+            return (d, PatCtx { binds_links: true, mutable, immovable: None, frozen: false }, target);
         }
         let through_link = self.through_link(s);
         let place_mut = self.place_mut(s);
@@ -51,7 +53,8 @@ impl<'p> Checker<'p> {
             Some(PlaceMut::Immutable(why)) if through_link && optional => Some(why),
             _ => None,
         };
-        (s, PatCtx { binds_links: through_link && !optional, mutable, immovable }, t)
+        let frozen = self.frozen_by_owner(s);
+        (s, PatCtx { binds_links: through_link && !optional, mutable, immovable, frozen }, t)
     }
 
     /// Checks pattern `p` against a scrutinee of type `ty`; the names bound so far in the whole pattern are
@@ -235,8 +238,10 @@ impl<'p> Checker<'p> {
             return None;
         }
         let (target, cx) = match self.kind_of(ty) {
-            TyKind::Owner { target: t, .. } => (t, cx.clone()),
-            TyKind::Link { mutable, target } => (target, PatCtx { binds_links: true, mutable, immovable: None }),
+            TyKind::Owner { mutable, target: t } => (t, PatCtx { frozen: cx.frozen || !mutable, ..cx.clone() }),
+            TyKind::Link { mutable, target } => {
+                (target, PatCtx { binds_links: true, mutable, immovable: None, frozen: false })
+            }
             _ => return None,
         };
         matches!(self.kind_of(target), TyKind::Enum { .. }).then_some((target, cx))
@@ -309,7 +314,7 @@ impl<'p> Checker<'p> {
         if cx.binds_links {
             if let TyKind::Owner { mutable, target } = self.kind_of(ty) {
                 // the target of a read-only owner is only linked to for reading
-                let mutable = cx.mutable && mutable;
+                let mutable = cx.mutable && mutable && !cx.frozen;
                 let lt = self.types.link(mutable, target);
                 return (BindingMode::Link { mutable }, lt);
             }
@@ -328,6 +333,8 @@ impl<'p> Checker<'p> {
                 .hint("match a link to the optional instead (`if some(x) = &place`); it binds owners as links");
             self.emit(d);
         }
+        // parts moved out of a frozen value stay frozen
+        let ty = if cx.frozen { self.freeze_ty(ty) } else { ty };
         (BindingMode::Value, ty)
     }
 

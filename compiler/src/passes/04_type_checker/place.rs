@@ -5,7 +5,7 @@ use crate::datastructures::ir::ast::DeclModifier;
 use crate::datastructures::ir::hir::{ExprId, ExprKind, LocalKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::TyKind;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::Label;
 
 /// Mutability of a place expression.
@@ -231,6 +231,38 @@ impl<'p> Checker<'p> {
                 }
             }
             _ => None,
+        }
+    }
+
+    /// Whether the place `e` is frozen by a read-only owner `*T` (not only by an immutable link): parts moved out of
+    /// it stay frozen.
+    pub(super) fn frozen_by_owner(&mut self, e: ExprId) -> bool {
+        self.frozen(e).is_some_and(|at| {
+            let t = self.ety(at);
+            matches!(self.kind_of(t), TyKind::Owner { .. })
+        })
+    }
+
+    /// The type of a part of type `ty` (a field, element or payload) of the place `e`: if `e` is frozen by a
+    /// read-only owner, the part is frozen too ([`Checker::freeze_ty`]).
+    pub(super) fn part_ty(&mut self, e: ExprId, ty: TyId) -> TyId {
+        match self.frozen_by_owner(e) {
+            true => self.freeze_ty(ty),
+            false => ty,
+        }
+    }
+
+    /// The frozen form of `ty`: `*mut U` is `*U` and `?*mut U` is `?*U`. Other types are unchanged; if they store
+    /// mutable owners inline (a struct with a `*mut U` field, `[*mut U]`), a value of them cannot be moved out of a
+    /// frozen place (checked when moves are lowered), but each of their parts is frozen when it is accessed.
+    pub(super) fn freeze_ty(&mut self, ty: TyId) -> TyId {
+        match self.kind_of(ty) {
+            TyKind::Owner { mutable: true, target } => self.types.owner(false, target),
+            TyKind::Optional(inner) if matches!(self.kind_of(inner), TyKind::Owner { mutable: true, .. }) => {
+                let inner = self.freeze_ty(inner);
+                self.types.optional(inner)
+            }
+            _ => ty,
         }
     }
 

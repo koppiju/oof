@@ -220,7 +220,8 @@ impl<'p> Checker<'p> {
             None if self.is_copy(elem) && self.place_mut(seq).is_some() => {
                 (ForIter::Elements { seq, access: ElemAccess::Copy }, elem)
             }
-            None => (ForIter::Consume { seq }, elem),
+            // elements moved out of a frozen container stay frozen
+            None => (ForIter::Consume { seq }, self.part_ty(seq, elem)),
         }
     }
 

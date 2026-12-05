@@ -449,6 +449,30 @@ fn moving_through_an_immutable_link_is_an_error() {
     assert!(e.contains("out of `r.n.next`: it is reached through the immutable link `&Holder`"), "{e}");
 }
 
+/// Parts moved out of a value frozen by a read-only owner stay frozen; a value that stores mutable owners cannot be
+/// moved out of it as a whole (its type cannot say that it is frozen), and nothing is moved out of a frozen value
+/// reached through a link (taking an optional would change it).
+#[test]
+fn moving_out_of_frozen_values() {
+    let pair = "@affine struct Leaf(i32 v)
+@affine struct Pair(*mut Leaf a, ?*mut Leaf b)
+@affine struct Box(*Pair p)
+";
+    let e = single_error(&format!("{pair}u0 f(*Pair p) {{ Pair q = *p }}\nu8 main() {{ 0 }}"));
+    assert!(e.contains("cannot move the value of the move type `Pair` out of `*p`: it is frozen by the read-only owner `*Pair` but stores mutable owners"), "{e}");
+    assert!(e.contains("hint: move out its parts instead"), "{e}");
+    let e = single_error(&format!("{pair}u0 f(&mut Box x) {{ ?*Leaf b = x.p.b }}\nu8 main() {{ 0 }}"));
+    assert!(e.contains("out of `x.p.b`: it is reached through the read-only owner `*Pair`"), "{e}");
+    // the unique owner takes the frozen value apart: the parts come out frozen
+    let ok = build(&format!(
+        "{pair}u0 f(*Pair p) {{ a, b := *p }}\nu0 g(*Pair p) {{ *Leaf a = p.a\n ?*Leaf b = p.b }}\nu8 main() {{ 0 }}"
+    ));
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+    // a value without owners is an ordinary value once it is moved out
+    let ok = build(&format!("{pair}u0 f(*Leaf l) {{ mut Leaf m = *l\n m.v = 2 }}\nu8 main() {{ 0 }}"));
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+}
+
 /// D14: a non-optional value cannot be moved out through a link, not even a mutable one, and neither can a
 /// non-optional field (since 0.0.6, Q35); optionals are taken (leaving `none`).
 #[test]

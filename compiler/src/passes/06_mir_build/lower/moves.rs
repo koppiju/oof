@@ -78,6 +78,13 @@ const WHY_WHOLE_RECEIVER: &str = "the destruction that runs the destructor destr
                                   destructor again";
 const HINT_WHOLE_RECEIVER: &str = "use `self` in place: read its fields, link to it (`&self`, `match &self { .. }`), \
                                    or take its optional fields";
+const WHY_FROZEN_LINKED: &str = "everything reached through a read-only owner is read-only; moving a value out (or \
+                                 taking an optional, which leaves `none`) would change it";
+const HINT_FROZEN_LINKED: &str = "link to the value instead, or give the owner the type `*mut T`";
+const WHY_FROZEN_VALUE: &str = "the parts of a frozen value stay frozen when they are moved out, but a value that \
+                                stores a `*mut U` owner would make it mutable again";
+const HINT_FROZEN_VALUE: &str = "move out its parts instead (unpack it, or move its fields one by one: an owner \
+                                 `*mut U` comes out as `*U`), link to it, or declare the owners in it `*U`";
 const WHY_GLOBAL: &str = "a global variable lives for the whole program and always holds a value";
 const HINT_GLOBAL: &str = "empty an optional global with `replace`";
 
@@ -86,6 +93,12 @@ impl Builder<'_, '_> {
     /// value of a handled call is always moved: the call's result is not used afterwards (and never destroyed), so
     /// its links must transfer their contributions. Forbidden moves are reported (see the module documentation).
     pub(super) fn move_or_copy(&mut self, p: Place, ty: TyId) -> Operand {
+        self.transfer(p, ty, false)
+    }
+
+    /// [`Self::move_or_copy`]; `unpacking`: the value is moved to be taken apart, so a frozen value may store
+    /// mutable owners (its parts are frozen when they are bound).
+    fn transfer(&mut self, p: Place, ty: TyId, unpacking: bool) -> Operand {
         if self.is_call_value(&p) {
             return Operand::Move(p);
         }
@@ -93,7 +106,7 @@ impl Builder<'_, '_> {
             return Operand::Copy(p);
         }
         self.check_guard_access(&p, GuardAccess::Move);
-        match self.move_kind(&p, ty) {
+        match self.move_kind(&p, ty, unpacking) {
             Err(Forbidden { msg, why, hint, field }) => {
                 let d = self.error_here(msg).note(why).hint(hint);
                 let d = match self.receiver_unpacking(&p) {
@@ -146,7 +159,7 @@ impl Builder<'_, '_> {
     }
 
     /// How the value of the move type `ty` is moved out of `p`, or why it cannot be.
-    fn move_kind(&self, p: &Place, ty: TyId) -> Result<MoveOut, Forbidden> {
+    fn move_kind(&self, p: &Place, ty: TyId, unpacking: bool) -> Result<MoveOut, Forbidden> {
         let locals = &self.body.locals;
         let what = || format!("cannot move the value of the move type `{}` out of `{}`", self.tcx.ty_str(ty), self.desc(p));
         if let Some(g) = p.global {
@@ -160,6 +173,18 @@ impl Builder<'_, '_> {
         {
             let msg = format!("{}: it is reached through the immutable link `{}`", what(), self.tcx.ty_str(l));
             return Err(Forbidden::new(msg, WHY_IMMUTABLE, HINT_IMMUTABLE));
+        }
+        if let Some(owner) = self.tcx.freezing_owner(locals, p) {
+            let owner = self.tcx.ty_str(owner);
+            if link.is_some() {
+                let msg = format!("{}: it is reached through the read-only owner `{owner}`", what());
+                return Err(Forbidden::new(msg, WHY_FROZEN_LINKED, HINT_FROZEN_LINKED));
+            }
+            if !unpacking && self.tcx.stores_mutable_owners(ty) {
+                let msg =
+                    format!("{}: it is frozen by the read-only owner `{owner}` but stores mutable owners", what());
+                return Err(Forbidden::new(msg, WHY_FROZEN_VALUE, HINT_FROZEN_VALUE));
+            }
         }
         let optional = matches!(self.kind(ty), TyKind::Optional(_));
         if optional || matches!(p.projection.last(), Some(Projection::Payload)) {
@@ -207,7 +232,7 @@ impl Builder<'_, '_> {
     /// moved otherwise): code generation then marks the destroyed value consumed.
     pub(super) fn unpacked_temp(&mut self, whole: Place, ty: TyId) -> Local {
         let receiver = whole == Place::local(Local(1)) && self.is_implicit_destructor();
-        let op = if receiver { Operand::Move(whole) } else { self.move_or_copy(whole, ty) };
+        let op = if receiver { Operand::Move(whole) } else { self.transfer(whole, ty, true) };
         let t = self.temp_unscoped(ty);
         self.assign(Place::local(t), Rvalue::Use(op));
         self.body.unpacked.insert(t);

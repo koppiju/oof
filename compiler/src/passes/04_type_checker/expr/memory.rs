@@ -361,6 +361,7 @@ impl<'p> Checker<'p> {
                 };
                 let (fd, fty, is_pub) = (f.def, f.ty, f.is_pub);
                 let fty = self.types.subst(fty, &args);
+                let fty = self.part_ty(b, fty);
                 self.check_field_visible(def, &name.name, is_pub, name.span);
                 self.add_expr(ExprKind::Field { base: b, field: fd, index: idx as u32 }, fty, span, origin)
             }
@@ -426,9 +427,10 @@ impl<'p> Checker<'p> {
                         .hint("use an index smaller than the length");
                     self.emit(d);
                 }
-                elem
+                self.part_ty(b, elem)
             }
-            TyKind::Slice { elem, .. } | TyKind::Buffer(elem) => elem,
+            TyKind::Buffer(elem) => self.part_ty(b, elem),
+            TyKind::Slice { elem, .. } => elem,
             TyKind::Error => return self.error_expr(span, origin),
             _ => {
                 let ts = self.ty_str(bt);

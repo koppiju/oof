@@ -68,6 +68,25 @@ fn owners_behind_links_keep_their_type() {
 }
 
 #[test]
+fn parts_moved_out_of_a_frozen_value_stay_frozen() {
+    let list = "*Node l = new Node(1, some(new Node(2, none)))";
+    let t = ok(&format!("{NODE}u8 main() {{ {list}\n x := l.next\n 0 }}"));
+    assert_eq!(local_ty(&t, "x"), "?*struct");
+    let t = ok(&format!("{NODE}u8 main() {{ {list}\n v, n := *l\n 0 }}"));
+    assert_eq!(local_ty(&t, "n"), "?*struct");
+    let t = ok(&format!("{NODE}u8 main() {{ {list}\n if some(n) = l.next {{ }}\n 0 }}"));
+    assert_eq!(local_ty(&t, "n"), "*struct");
+    let t = ok(&format!(
+        "{NODE}@affine struct Bag([*mut Node] items)\nu8 main() {{ *Bag b = new Bag(new [*mut Node])\n for n in b.items {{ }}\n 0 }}"
+    ));
+    assert_eq!(local_ty(&t, "n"), "*struct");
+    err(&format!("{NODE}u8 main() {{ {list}\n x := l.next\n x?!.v = 2\n 0 }}"), "read-only owner `*Node`");
+    // the parts of a value that is not frozen keep their types
+    let t = ok(&format!("{NODE}u8 main() {{ l := new Node(1, none)\n x := l.next\n 0 }}"));
+    assert_eq!(local_ty(&t, "x"), "?*mut struct");
+}
+
+#[test]
 fn generic_calls_freeze_inferred_owner_arguments_for_the_expected_type() {
     let pair = "@affine struct Pair[A, B](A a, B b)\n";
     let t = ok(&format!("{pair}u8 main() {{ Pair[u8, *i32] p = Pair(7, new 40)\n q := Pair(7, new 40)\n 0 }}"));
