@@ -8,6 +8,8 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The collections of `std.collections` implement `Fmt` when their elements do: `io::println(m)` writes a map as
+  `{k: v, ..}`, a set as `{a, ..}`, a deque and a heap as `[a, ..]`.
 - `io::readln(prompt)` shows a prompt before reading a line: it writes `prompt` to standard output without a line
   break and flushes it, then reads like `io::readln()`, so `k := usize::parse(io::readln("num > "))!!` replaces an
   `io::print` before the read. A string literal or an f-string picks it; `io::try_readln(prompt)` returns the

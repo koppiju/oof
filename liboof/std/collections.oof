@@ -4,6 +4,7 @@
 // copy types). Every collection implements the iterator traits of the prelude (D225), so that `for` loops visit its
 // elements. Like all of liboof, every function is proven statically.
 
+use .fmt::{ Fmt, Formatter }
 use .hash::{ Hash }
 use cix.arith
 
@@ -701,4 +702,58 @@ pub struct HeapDrain[T](Heap[T] heap)
 
 impl Iterator[T] for HeapDrain[T: Ord] {
     ?T mut.next() { this.heap.pop() }
+}
+
+// Formatting: like the literals of the collections, `{k: v, ..}` for a map, `{a, ..}` for a set and `[a, ..]` for
+// a deque (front first) and a heap (in storage order, the largest element first).
+
+/// Writes `{k: v, ..}` in iteration order; `{}` when empty.
+impl Fmt for Map[K: Fmt, V: Fmt] {
+    u0 .fmt(&mut Formatter out) {
+        out.write("{")
+        mut first := true
+        for (k, v) in this {
+            if !first { out.write(", ") }
+            first = false
+            out.write(f"{k}: {v}")
+        }
+        out.write("}")
+    }
+}
+
+/// Writes `{a, ..}` in iteration order; `{}` when empty.
+impl Fmt for Set[T: Fmt] {
+    u0 .fmt(&mut Formatter out) {
+        out.write("{")
+        mut first := true
+        for x in this { write_element(out, &mut first, x) }
+        out.write("}")
+    }
+}
+
+/// Writes `[a, ..]`, front first.
+impl Fmt for Deque[T: Fmt] {
+    u0 .fmt(&mut Formatter out) {
+        out.write("[")
+        mut first := true
+        for x in this { write_element(out, &mut first, x) }
+        out.write("]")
+    }
+}
+
+/// Writes `[a, ..]` in storage order: the largest element first, the others in no particular order.
+impl Fmt for Heap[T: Fmt] {
+    u0 .fmt(&mut Formatter out) {
+        out.write("[")
+        mut first := true
+        for x in this { write_element(out, &mut first, x) }
+        out.write("]")
+    }
+}
+
+/// Writes the element `x` of a formatted collection, after `, ` unless it is the `first`.
+u0 write_element[T: Fmt](&mut Formatter out, &mut u1 first, &T x) {
+    if !*first { out.write(", ") }
+    *first = false
+    out.write(f"{x}")
 }

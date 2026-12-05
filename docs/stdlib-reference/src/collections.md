@@ -150,6 +150,22 @@ A priority queue: a binary heap in a growable array, `pop` removes the largest e
 | `HeapIter[T] .iter()` | An iterator over links to the elements in the order of the array, not sorted (`Iterable`): `for x in &h`. |
 | `HeapDrain[T] into_iter(Self h)` | Consumes the heap: an iterator over the elements, largest first (`IntoIterator`): `for x in h`. |
 
+## Formatting
+
+Every collection implements `Fmt` when its elements do (*since 0.0.9*), so `io::println(m)` and `f"{m}"` work:
+
+| Collection | Written as |
+|---|---|
+| `Map[K: Fmt, V: Fmt]` | `{k: v, ..}` in iteration order, `{}` when empty |
+| `Set[T: Fmt]` | `{a, ..}` in iteration order, `{}` when empty |
+| `Deque[T: Fmt]` | `[a, ..]`, front first |
+| `Heap[T: Fmt]` | `[a, ..]` in the order of the array: the largest element first, the others not sorted |
+
+```oof
+Map m := for i in 0 .. 3usize { (i, f"v{i}") }
+io::println(m)                                   // {0: v0, 1: v1, 2: v2}
+```
+
 ## Example
 
 ```oof
