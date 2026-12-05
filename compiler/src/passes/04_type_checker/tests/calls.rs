@@ -445,6 +445,12 @@ fn optional_patterns_on_a_plain_form_call_the_try_form() {
     let with_try = d.fixed(src);
     assert!(with_try.contains("while some(l) = io::try_readln()!! {"), "{with_try}");
     ok(&with_try);
+    // the overload with a prompt: the sibling with as many parameters is named
+    let src = "use std.io\nu8 main() {\n while some(l) = io::readln(\"> \") { io::println(l) }\n 0\n}\n";
+    let d = error_with(src, "expected `[char]`, found an optional pattern");
+    let with_try = d.fixed(src);
+    assert!(with_try.contains("while some(l) = io::try_readln(\"> \")!! {"), "{with_try}");
+    ok(&with_try);
 }
 
 /// `x->f()` for a type that has only `try_f` (the handles of `sal`, which have no panicking `close`) names it, and
