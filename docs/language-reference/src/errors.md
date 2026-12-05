@@ -64,7 +64,22 @@ check(12) catch e { io::println(f"failed: {e}") }    // e: [char], owned by the 
 ```
 
 1. Error sets, enums without payloads and enum sets are compared as sets: a function may forward or raise the
-   errors of a subset of its error type. For every other error type, the error types must be the same.
+   errors of a subset of its error type. For every other error type, the error types must be the same, or `!`
+   converts the error by one visible `@implicit` constructor of the function's error type (see
+   [Implicit constructors](types/conversions.md#implicit-constructors)):
+
+   ```oof
+   struct AppError([char] what)
+   impl AppError {
+       @implicit
+       pub Self init(FsErr e) { Self(f"file system: {e}".to_str()) }
+   }
+
+   Config load(Path p) !AppError {
+       text := fs::read_text(p)!        // FsErr → AppError by `AppError::init`
+       ..
+   }
+   ```
 2. `oof e` converts `e` to the function's error type like a value is converted where that type is expected (a
    string literal to `[char]`, an `@implicit` constructor). `oof::V` needs an enum as error type: for an enum
    with payloads, `oof::V(args)` constructs a variant like `E::V(args)` (positional or named arguments) and

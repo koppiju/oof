@@ -315,6 +315,10 @@ impl<'p> Checker<'p> {
     pub(super) fn check_forward(&mut self, expr: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
         let operator = Span::new(span.hi.saturating_sub(1), span.hi);
         let Some(fc) = self.check_fallible_call(expr, "`!`", Some(operator)) else { return self.error_expr(span, origin) };
+        if let Some(handler) = self.forward_conversion(fc.errset, span, origin) {
+            self.leave_all_loops(span);
+            return self.handled(fc, handler, span, origin);
+        }
         self.check_may_fail(fc.errset, "forward", span);
         self.leave_all_loops(span);
         self.handled(fc, Handler::Forward, span, origin)
@@ -327,6 +331,23 @@ impl<'p> Checker<'p> {
         let Some(fc) = self.check_fallible_call(e, "`!!`", Some(operator)) else { return self.error_expr(span, origin) };
         let handler = self.abort_text(fc.errset, span, origin).unwrap_or(Handler::Abort);
         self.handled(fc, handler, span, origin)
+    }
+
+    /// The handler of `call!` whose error of type `error_ty` converts to the function's error type by one visible
+    /// `@implicit` constructor (D224, D228: `FsErr` → `AppError` by `AppError::init(FsErr e)`); `None` if the types
+    /// fit without one, or none converts (then `check_may_fail` reports why).
+    fn forward_conversion(&mut self, error_ty: TyId, span: Span, origin: ast::NodeId) -> Option<Handler> {
+        let own = self.b.errset?;
+        if self.b.context_depth > 0 || self.b.lambda.is_some() || self.error_fits(error_ty, own) {
+            return None;
+        }
+        self.b.push_scope();
+        let binding = self.b.add_local("<error>", error_ty, false, LocalKind::Binding, span);
+        let value = self.local_expr(binding, span, origin);
+        let converts = !self.fitting_implicit_inits(value, own).is_empty();
+        let error = converts.then(|| self.coerce(value, own));
+        self.b.pop_scope();
+        Some(Handler::ForwardConverted { binding, error: error? })
     }
 
     /// The handler of `call!!` for an error held as a value whose type implements `Fmt` (D228): the panic prints the

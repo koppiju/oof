@@ -28,6 +28,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   cast, as a `#own T` already was where `#mut T` or `#T` is expected. The address is copied and an owning pointer
   stays owned. A pointer never becomes stronger implicitly: `#T` → `#mut T` and a plain pointer → `#own T` are
   errors that explain why and show the explicit conversion.
+- `!` converts an error to the function's error type by an `@implicit` constructor (D228, D224): `v :=
+  fs::read_text(p)!` in a function failing with `AppError` calls `AppError::init(FsErr e)`. The error trace keeps
+  the raise and records the forward.
 - `oof::V(args)` raises a variant with a payload of the function's error type (D228), positional or named
   (`oof::Unexpected(c, Pos(1, i))`, `oof::ParseErr::Unexpected(c: c, at: p)`), and `oof::V` a variant without payload
   of an enum that has payloads; a name that is no variant of the error type is an error that says so.

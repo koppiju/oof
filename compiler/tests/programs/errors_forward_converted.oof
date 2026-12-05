@@ -1,0 +1,35 @@
+//@ panic: unhandled error of type `AppError` from call to load: AppError(what: file system: NotFound)
+//@ stderr: errors_forward_converted.oof:24:17 in load
+// `!` converts the error of a call to the error type of the function by an `@implicit` constructor (D228, D224):
+// `FsErr` → `AppError`; the trace keeps the raise in `open` and the forward in `load`.
+use std.io
+
+@copy
+enum FsErr(NotFound, Denied)
+
+@impl(Fmt)
+struct AppError([char] what)
+
+impl AppError {
+    @implicit
+    pub Self init(FsErr e) { Self(f"file system: {e}".to_str()) }
+}
+
+u32 open(u32 n) !FsErr {
+    if n == 0 { oof::NotFound }
+    n
+}
+
+u32 load(u32 n) !AppError {
+    v := open(n)!
+    if v > 9 { oof AppError("too big".to_str()) }
+    v
+}
+
+u8 main() {
+    io::println(f"{load(3)!!}")
+    _ := load(0) catch e { io::println(f"{e}"); 0 }
+    _ := load(10) catch e { io::println(f"{e}"); 0 }
+    _ := load(0)!!
+    0
+}

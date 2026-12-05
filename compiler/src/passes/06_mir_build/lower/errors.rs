@@ -82,6 +82,15 @@ impl Builder<'_, '_> {
                 let panic = TerminatorKind::PanicError { error, call: Some(callee), traced: true, text: None };
                 self.at_operator(2, |b| b.terminate(panic));
             }
+            // the error moved into `binding`, converted to the function's error type, then forwarded
+            Handler::ForwardConverted { binding, error: converted } => {
+                let held = self.declare(binding);
+                let value = self.error_value(error, error_ty);
+                self.push(StatementKind::Assign(Place::local(held), Rvalue::Use(value)));
+                let carried = self.raised_error(converted);
+                self.at_operator(1, |b| b.push_failure(carried, ErrorExit::Forward));
+                self.leave_failed();
+            }
             // the error moved into `binding`, its text formatted, then the panic (which destroys nothing)
             Handler::AbortWithText { binding, text } => {
                 let callee = match self.hir.called_fn(call) {
