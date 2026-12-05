@@ -45,6 +45,16 @@ impl Ty {
         Ty::Slice(mutable, Box::new(t))
     }
 
+    /// The type of a part of a frozen value: its mutable links and slices only read.
+    pub fn frozen(self) -> Ty {
+        match self {
+            Ty::Link(_, t) => Ty::Link(false, t),
+            Ty::Slice(_, t) => Ty::Slice(false, t),
+            Ty::Opt(t) => Ty::opt(t.frozen()),
+            t => t,
+        }
+    }
+
     /// Copy types are duplicated by transfers; every other type is moved.
     pub fn is_copy(&self) -> bool {
         match self {

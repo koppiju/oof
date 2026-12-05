@@ -78,13 +78,14 @@ const WHY_WHOLE_RECEIVER: &str = "the destruction that runs the destructor destr
                                   destructor again";
 const HINT_WHOLE_RECEIVER: &str = "use `self` in place: read its fields, link to it (`&self`, `match &self { .. }`), \
                                    or take its optional fields";
-const WHY_FROZEN_LINKED: &str = "everything reached through a read-only owner is read-only; moving a value out (or \
-                                 taking an optional, which leaves `none`) would change it";
-const HINT_FROZEN_LINKED: &str = "link to the value instead, or give the owner the type `*mut T`";
-const WHY_FROZEN_VALUE: &str = "the parts of a frozen value stay frozen when they are moved out, but a value that \
-                                stores a `*mut U` owner would make it mutable again";
-const HINT_FROZEN_VALUE: &str = "move out its parts instead (unpack it, or move its fields one by one: an owner \
-                                 `*mut U` comes out as `*U`), link to it, or declare the owners in it `*U`";
+const WHY_FROZEN_LINKED: &str = "everything reached from a frozen value is read-only, also through its `&mut` links; \
+                                 moving a value out (or taking an optional, which leaves `none`) would change it";
+const HINT_FROZEN_LINKED: &str = "link to the value instead, or reach it through a `*mut T` owner and mutable links";
+const WHY_FROZEN_VALUE: &str = "the parts of a frozen value stay frozen when they leave it, but a value that stores \
+                                a `*mut U` owner or a `&mut U` link would give write access to what it reaches";
+const HINT_FROZEN_VALUE: &str = "take out its parts instead (unpack it, or one field at a time: an owner `*mut U` \
+                                 comes out as `*U`, a link `&mut U` as `&U`), link to it, or declare the owners and \
+                                 links in it read-only";
 const WHY_GLOBAL: &str = "a global variable lives for the whole program and always holds a value";
 const HINT_GLOBAL: &str = "empty an optional global with `replace`";
 
@@ -103,22 +104,15 @@ impl Builder<'_, '_> {
             return Operand::Move(p);
         }
         if self.tcx.is_copy(ty) {
+            if let Some(f) = self.frozen_copy(&p, ty) {
+                self.report_forbidden(&p, f);
+            }
             return Operand::Copy(p);
         }
         self.check_guard_access(&p, GuardAccess::Move);
         match self.move_kind(&p, ty, unpacking) {
-            Err(Forbidden { msg, why, hint, field }) => {
-                let d = self.error_here(msg).note(why).hint(hint);
-                let d = match self.receiver_unpacking(&p) {
-                    Some(unpack) => d.hint(format!("or take the receiver apart entirely: {unpack}")),
-                    None => d,
-                };
-                let d = self.with_local_declaration(d, p.local);
-                let d = match field {
-                    Some(field) => self.with_field_declaration(d, field),
-                    None => d,
-                };
-                self.emit(d);
+            Err(f) => {
+                self.report_forbidden(&p, f);
                 Operand::Move(p)
             }
             Ok(MoveOut::Plain) => {
@@ -136,6 +130,48 @@ impl Builder<'_, '_> {
                 Operand::Move(Place::local(t))
             }
         }
+    }
+
+    /// Reports the forbidden transfer out of `p`, with the declarations involved.
+    fn report_forbidden(&mut self, p: &Place, Forbidden { msg, why, hint, field }: Forbidden) {
+        let d = self.error_here(msg).note(why).hint(hint);
+        let d = match self.receiver_unpacking(p) {
+            Some(unpack) => d.hint(format!("or take the receiver apart entirely: {unpack}")),
+            None => d,
+        };
+        let d = self.with_local_declaration(d, p.local);
+        let d = match field {
+            Some(field) => self.with_field_declaration(d, field),
+            None => d,
+        };
+        self.emit(d);
+    }
+
+    /// Why the value of the copy type `ty` cannot be copied out of `p`: `p` is frozen and the value stores mutable
+    /// links, which would give write access to what the frozen value reaches.
+    fn frozen_copy(&self, p: &Place, ty: TyId) -> Option<Forbidden> {
+        let frozen = self.tcx.freezing_ty(&self.body.locals, p)?;
+        if !self.tcx.stores_mutable_handles(ty) {
+            return None;
+        }
+        let msg = format!(
+            "cannot copy the value of type `{}` out of `{}`: it is frozen by {} but stores mutable links",
+            self.tcx.ty_str(ty),
+            self.desc(p),
+            self.freezer(frozen)
+        );
+        Some(Forbidden::new(msg, WHY_FROZEN_VALUE, HINT_FROZEN_VALUE))
+    }
+
+    /// `the read-only owner `*T``, `the immutable link `&T``, ...: what freezes a place (see [`TyCx::freezing_ty`]).
+    fn freezer(&self, ty: TyId) -> String {
+        let what = match self.kind(ty) {
+            TyKind::Owner { .. } => "the read-only owner",
+            TyKind::Slice { .. } => "the immutable slice",
+            TyKind::Raw { .. } => "the immutable raw pointer",
+            _ => "the immutable link",
+        };
+        format!("{what} `{}`", self.tcx.ty_str(ty))
     }
 
     /// Reports a move out of a place overlapping a place locked by an enclosing `lock` block: the lock binding links
@@ -174,15 +210,14 @@ impl Builder<'_, '_> {
             let msg = format!("{}: it is reached through the immutable link `{}`", what(), self.tcx.ty_str(l));
             return Err(Forbidden::new(msg, WHY_IMMUTABLE, HINT_IMMUTABLE));
         }
-        if let Some(owner) = self.tcx.freezing_owner(locals, p) {
-            let owner = self.tcx.ty_str(owner);
+        if let Some(frozen) = self.tcx.freezing_ty(locals, p) {
+            let by = self.freezer(frozen);
             if link.is_some() {
-                let msg = format!("{}: it is reached through the read-only owner `{owner}`", what());
+                let msg = format!("{}: it is reached through a value frozen by {by}", what());
                 return Err(Forbidden::new(msg, WHY_FROZEN_LINKED, HINT_FROZEN_LINKED));
             }
-            if !unpacking && self.tcx.stores_mutable_owners(ty) {
-                let msg =
-                    format!("{}: it is frozen by the read-only owner `{owner}` but stores mutable owners", what());
+            if !unpacking && self.tcx.stores_mutable_handles(ty) {
+                let msg = format!("{}: it is frozen by {by} but stores mutable owners or links", what());
                 return Err(Forbidden::new(msg, WHY_FROZEN_VALUE, HINT_FROZEN_VALUE));
             }
         }

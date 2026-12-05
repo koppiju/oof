@@ -55,7 +55,8 @@ impl Builder<'_, '_> {
     fn adjust(&self, mut p: Place, want: TyId) -> Place {
         for _ in 0..MAX_PATTERN_DEREFS {
             match self.place_ty(&p) {
-                PTy::Ty(t) if t == want => break,
+                // a pattern on a part of a frozen value has its frozen type
+                PTy::Ty(t) if self.tcx.same_but_frozen(t, want) => break,
                 PTy::Ty(t) if matches!(self.kind(t), TyKind::Link { .. } | TyKind::Owner { .. }) => {
                     p = p.project(Projection::Deref)
                 }

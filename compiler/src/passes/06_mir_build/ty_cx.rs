@@ -189,16 +189,19 @@ impl<'a> TyCx<'a> {
         self.reaches(ty, true, &|k| matches!(k, TyKind::Owner { .. } | TyKind::Buffer(_)))
     }
 
-    /// Whether a value of the type stores a mutable owner `*mut U` outside of read-only owners: inline or in the
-    /// elements of growable arrays. Such a value cannot be moved out of a frozen place, as the owner would become
-    /// mutable again (book: `types/indirection.md`, "Frozen values").
-    pub fn stores_mutable_owners(&self, ty: TyId) -> bool {
+    /// Whether a value of the type stores, outside of read-only owners, a mutable owner `*mut U` or a mutable link
+    /// or slice (except links to shared-mutable storage): inline or in the elements of growable arrays. Such a
+    /// value cannot be moved or copied out of a frozen place, as it would give write access to what the frozen
+    /// value reaches (book: `types/indirection.md`, "Frozen values").
+    pub fn stores_mutable_handles(&self, ty: TyId) -> bool {
         fn go(cx: &TyCx, ty: TyId, seen: &mut HashSet<TyId>) -> bool {
             if !seen.insert(ty) {
                 return false;
             }
             match cx.kind(ty) {
                 TyKind::Owner { mutable, .. } => *mutable,
+                TyKind::Link { mutable, target } => *mutable && !matches!(cx.kind(*target), TyKind::Smu(_)),
+                TyKind::Slice { mutable, .. } => *mutable,
                 TyKind::Buffer(elem) => go(cx, *elem, seen),
                 _ => cx.children(ty, false).into_iter().any(|c| go(cx, c, seen)),
             }
@@ -206,20 +209,43 @@ impl<'a> TyCx<'a> {
         go(self, ty, &mut HashSet::new())
     }
 
-    /// The read-only owner type `*T` that freezes `place` (book: `types/indirection.md`, "Frozen values"): the last
-    /// read-only owner dereferenced on its path after the last link. Links are not frozen by the places holding
-    /// them, so a link resets the frozenness; shared-mutable storage is never frozen.
-    pub fn freezing_owner(&self, locals: &[mir::LocalDecl], place: &Place) -> Option<TyId> {
+    /// Whether `a` and `b` are equal except that owners, links or slices in `b` may be read-only where they are
+    /// mutable in `a` (the type checker gives the parts of frozen values their frozen types).
+    pub fn same_but_frozen(&self, a: TyId, b: TyId) -> bool {
+        if a == b {
+            return true;
+        }
+        match (self.kind(a), self.kind(b)) {
+            (TyKind::Owner { mutable: ma, target: x }, TyKind::Owner { mutable: mb, target: y })
+            | (TyKind::Link { mutable: ma, target: x }, TyKind::Link { mutable: mb, target: y })
+            | (TyKind::Slice { mutable: ma, elem: x }, TyKind::Slice { mutable: mb, elem: y }) => {
+                (ma == mb || *ma) && x == y
+            }
+            (TyKind::Optional(x), TyKind::Optional(y)) => self.same_but_frozen(*x, *y),
+            _ => false,
+        }
+    }
+
+    /// The read-only owner or immutable link (or slice, or raw pointer) type that freezes `place` (book:
+    /// `types/indirection.md`, "Frozen values"): the last one dereferenced on its path. Freezing is deep, also
+    /// through mutable links; only links to shared-mutable storage and mutable raw pointers (`unsafe`) end it.
+    pub fn freezing_ty(&self, locals: &[mir::LocalDecl], place: &Place) -> Option<TyId> {
         let p = self.explicit_derefs(locals, place);
         let mut t = PTy::Ty(self.base_ty(locals, &p));
         let mut frozen = None;
         for proj in &p.projection {
             if let (Projection::Deref, PTy::Ty(ty)) = (proj, t) {
                 match self.kind(ty) {
-                    TyKind::Owner { mutable: false, target } if !matches!(self.kind(*target), TyKind::Smu(_)) => {
-                        frozen = Some(ty)
+                    TyKind::Owner { target, .. } | TyKind::Link { target, .. }
+                        if matches!(self.kind(*target), TyKind::Smu(_)) =>
+                    {
+                        frozen = None
                     }
-                    TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { .. } => frozen = None,
+                    TyKind::Owner { mutable: false, .. }
+                    | TyKind::Link { mutable: false, .. }
+                    | TyKind::Slice { mutable: false, .. }
+                    | TyKind::Raw { mutable: false, .. } => frozen = Some(ty),
+                    TyKind::Raw { mutable: true, .. } => frozen = None,
                     _ => {}
                 }
             }

@@ -46,8 +46,9 @@ fn everything_reached_through_a_read_only_owner_is_frozen() {
     // links into a frozen value only read
     let t = ok(&format!("{NODE}u8 main() {{ {list}\n if some(n) = &l.next {{ }}\n &Node r = l.next?!\n 0 }}"));
     assert_eq!(local_ty(&t, "n"), "&struct");
-    // a mutable link reached through a frozen value still gives write access: the value does not own its target
-    ok("@affine struct C(&mut i32 r)\nu8 main() { mut x := 1\n *C c = new C(&mut x)\n *c.r = 2\n 0 }");
+    // the freeze is deep through links too: a `&mut` field of a frozen value only reads
+    let src = "@affine struct C(&mut i32 r)\nu8 main() { mut x := 1\n *C c = new C(&mut x)\n *c.r = 2\n 0 }";
+    err(src, "link field `r`");
     // the frozen owner can still be replaced as a whole, if its own place is mutable
     ok(&format!("{NODE}u8 main() {{ mut *Node l = new Node(1, none)\n l = new Node(2, none)\n 0 }}"));
 }
@@ -117,4 +118,41 @@ fn errors_on_frozen_places_label_the_read_only_owner() {
     let src = format!("{NODE}u8 main() {{\n *Node l = new Node(1, none)\n &mut Node r = l\n 0 }}");
     let d = error_with(&src, "mismatched types");
     assert!(d.notes.iter().any(|n| n.contains("a read-only owner `*T` gives only immutable links")), "{:?}", d.notes);
+}
+
+#[test]
+fn the_freeze_is_deep_through_mutable_links() {
+    let holder = "copy struct H(&mut i32 r, []mut i32 s)\n";
+    let f = |body: &str| format!("{holder}u0 f(&H h) {{ {body} }}\nu8 main() {{ 0 }}");
+    err(&f("*h.r = 1"), "it is reached through the link field `r`, which only reads in a frozen value");
+    err(&f("h.s[0] = 1"), "link field `s`");
+    err(&f("&mut i32 m = h.r"), "the link is read from a frozen value");
+    // a link copied out of a frozen value only reads
+    let new_h = "mut x := 1\n mut a := [1, 2]\n *H h = new H(&mut x, a[..])";
+    let t = ok(&format!("{holder}u8 main() {{ {new_h}\n l := h.r\n 0 }}"));
+    assert_eq!(local_ty(&t, "l"), "&i32");
+    let t = ok(&format!("{holder}u8 main() {{ {new_h}\n r, s := *h\n 0 }}"));
+    assert_eq!((local_ty(&t, "r"), local_ty(&t, "s")), ("&i32".to_string(), "[]i32".to_string()));
+    // also behind a mutable link reached from a frozen value
+    err(
+        "@affine struct N(i32 v)\n@affine struct L(&mut N n)\nu0 f(&L l) { l.n.v = 1 }\nu8 main() { 0 }",
+        "link field `n`",
+    );
+    // shared-mutable storage stays writable through its lock
+    ok("@affine struct A(i64 b)\n@affine struct S(&smu A a)\n\
+        u0 f(&S s) { lock *s.a as mut w { w.b += 1 } }\nu8 main() { 0 }");
+}
+
+#[test]
+fn writes_through_frozen_link_fields_label_the_field_and_the_freezing_value() {
+    let src = "copy struct H(&mut i32 r)\nu0 f(&H h) {\n *h.r = 1 }\nu8 main() { 0 }";
+    let d = error_with(src, "cannot assign to this place");
+    assert_eq!(
+        d.labels_by_line(src),
+        vec![
+            "1: the field `r` is declared here with a mutable link type",
+            "3: this freezes the value: it has the type `&H`"
+        ]
+    );
+    assert!(d.hints()[0].contains("also through its `&mut` fields"), "{:?}", d.hints());
 }

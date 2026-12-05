@@ -116,7 +116,7 @@ fn buffer_literal_takes_expected_element_type() {
 
 #[test]
 fn optional_link_weakening() {
-    let t = ok("copy struct N(i32 v, ?&mut N prev)\ni32 f(&N n) { ?&N p = n.prev; 0 }\nu8 main() { 0 }");
+    let t = ok("copy struct N(i32 v, ?&mut N prev)\ni32 f(&mut N n) { ?&N p = n.prev; 0 }\nu8 main() { 0 }");
     assert!(has_coercion(&t, Coercion::LinkWeaken));
 }
 

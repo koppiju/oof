@@ -89,7 +89,8 @@ impl Builder<'_, '_> {
                         None if !this.tcx.is_copy(fty) => this.temp(fty),
                         None => continue,
                     };
-                    let op = this.move_or_copy(fp, fty);
+                    // the variable's type: parts of a frozen value are frozen
+                    let op = this.move_or_copy(fp, this.body.locals[dest.0 as usize].ty);
                     this.assign(Place::local(dest), Rvalue::Use(op));
                 }
                 if p.projection.is_empty() && this.body.unpacked.contains(&p.local) {

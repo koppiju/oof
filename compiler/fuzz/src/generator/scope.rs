@@ -20,6 +20,8 @@ pub struct Var {
     pub loop_depth: usize,
     /// `false` for bindings that denote another place (lock bindings): nothing may be moved out of them
     pub movable: bool,
+    /// the binding of an immutable `lock` (a link `&T`): everything reached through it is frozen
+    pub frozen: bool,
 }
 
 /// A place expression reachable from a variable.
@@ -40,6 +42,9 @@ pub struct Place {
     pub is_target: bool,
     /// the place is (inside) an element of a growable array or slice: nothing can be moved out of it
     pub is_elem: bool,
+    /// the place is reached through an immutable link: everything it reaches is read-only (deep freeze), its
+    /// mutable links and slices only read (the owners in generated programs are always `*mut T`)
+    pub frozen: bool,
 }
 
 /// Saved move states of the variables in scope (for merging control-flow paths).
@@ -71,12 +76,16 @@ impl Scope {
     }
 
     pub fn declare(&mut self, name: String, ty: Ty, mutable: bool) {
-        self.vars.push(Var { name, ty, mutable, moved: Vec::new(), loop_depth: self.loop_depth, movable: true });
+        let loop_depth = self.loop_depth;
+        self.vars.push(Var { name, ty, mutable, moved: Vec::new(), loop_depth, movable: true, frozen: false });
     }
 
+    /// The binding of a `lock` block (`mutable`: `lock .. as mut v`), which denotes the locked place.
     pub fn declare_binding(&mut self, name: String, ty: Ty, mutable: bool) {
         self.declare(name, ty, mutable);
-        self.vars.last_mut().unwrap().movable = false;
+        let v = self.vars.last_mut().unwrap();
+        v.movable = false;
+        v.frozen = !mutable;
     }
 
     pub fn push_guard(&mut self, buffer_access: String, index: usize) {
@@ -177,6 +186,7 @@ impl Scope {
                 tracked: true,
                 is_target: false,
                 is_elem: false,
+                frozen: v.frozen,
             };
             self.expand(root, structs, 0, &mut out);
         }
@@ -192,7 +202,9 @@ impl Scope {
     }
 
     fn children(&self, p: &Place, structs: &[StructDef]) -> Vec<Place> {
+        let frozen = p.frozen;
         let child = |text: String, access: String, ty: Ty, mutable: bool, field: Option<usize>, through_link: bool| {
+            let ty = if frozen { ty.frozen() } else { ty };
             let mut path = p.path.clone();
             if let Some(f) = field
                 && p.tracked
@@ -210,6 +222,8 @@ impl Scope {
                 tracked: p.tracked && !through_link,
                 is_target: field.is_none(),
                 is_elem: p.is_elem,
+                // the target of an immutable link is frozen
+                frozen: frozen || through_link && !mutable && field.is_none(),
             }
         };
         match &p.ty {
@@ -222,14 +236,12 @@ impl Scope {
                     child(text.clone(), text, t.clone(), p.mutable, Some(i), false)
                 })
                 .collect(),
-            // the target of a `*mut T` is mutable unless the owner is frozen, which needs an immutable link on the
-            // path: a place reached without links is never frozen
+            // the target of a `*mut T` is mutable unless the owner is frozen
             Ty::Owner(t) => {
-                let mutable = p.mutable || p.tracked;
-                vec![child(format!("*{}", p.access), p.access.clone(), (**t).clone(), mutable, None, false)]
+                vec![child(format!("*{}", p.access), p.access.clone(), (**t).clone(), !frozen, None, false)]
             }
             Ty::Link(m, t) => {
-                vec![child(format!("*{}", p.access), p.access.clone(), (**t).clone(), *m, None, true)]
+                vec![child(format!("*{}", p.access), p.access.clone(), (**t).clone(), *m && !frozen, None, true)]
             }
             Ty::Buf(t) | Ty::Slice(_, t) => self
                 .guards
@@ -238,12 +250,15 @@ impl Scope {
                 .map(|(_, k)| {
                     let text = format!("{}[{k}]", p.access);
                     let mutable = match &p.ty {
-                        Ty::Slice(m, _) => *m,
+                        Ty::Slice(m, _) => *m && !frozen,
                         _ => p.mutable,
                     };
                     let mut c = child(text.clone(), text, (**t).clone(), mutable, None, true);
                     c.is_target = false;
                     c.is_elem = true;
+                    // the elements of a growable array are frozen only with the array, those of a slice also by an
+                    // immutable slice
+                    c.frozen = frozen || matches!(p.ty, Ty::Slice(false, _));
                     c
                 })
                 .collect(),

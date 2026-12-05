@@ -314,6 +314,12 @@ impl<'p> Checker<'p> {
                 TyKind::Array { .. } | TyKind::Buffer(_),
                 TyKind::Link { mutable: true, .. } | TyKind::Slice { mutable: true, .. },
             ) if !self.can_link_mut(e) => Some("a mutable link can only be created from a mutable place"),
+            (TyKind::Link { mutable: false, .. }, TyKind::Link { mutable: true, .. })
+                if self.frozen(e).is_some() || self.is_frozen_link_field(e) =>
+            {
+                Some("the link is read from a frozen value, where a `&mut` field only reads: everything reached from a \
+                      value frozen by a read-only owner `*T` or an immutable link is read-only")
+            }
             (TyKind::Link { mutable: false, .. }, TyKind::Link { mutable: true, .. }) => {
                 Some("an immutable link cannot be converted to a mutable one")
             }

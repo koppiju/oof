@@ -24,8 +24,10 @@ pub(super) struct PatCtx {
     pub mutable: bool,
     /// why move-type parts cannot be moved out of the scrutinee: it is an immutable place reached through a link
     pub immovable: Option<String>,
-    /// the scrutinee is frozen by a read-only owner: owners bound by value are frozen (`*mut U` binds as `*U`)
+    /// the scrutinee is frozen: mutable links bound by value only read (`&mut U` binds as `&U`)
     pub frozen: bool,
+    /// the scrutinee is frozen by a read-only owner: owners bound by value are frozen too (`*mut U` binds as `*U`)
+    pub frozen_owners: bool,
 }
 
 impl<'p> Checker<'p> {
@@ -43,7 +45,9 @@ impl<'p> Checker<'p> {
             && matches!(self.kind_of(target), TyKind::Optional(_))
         {
             let d = self.deref_expr(s, target);
-            return (d, PatCtx { binds_links: true, mutable, immovable: None, frozen: false }, target);
+            let frozen = self.frozen(d).is_some();
+            let cx = PatCtx { binds_links: true, mutable, immovable: None, frozen, frozen_owners: false };
+            return (d, cx, target);
         }
         let through_link = self.through_link(s);
         let place_mut = self.place_mut(s);
@@ -53,8 +57,8 @@ impl<'p> Checker<'p> {
             Some(PlaceMut::Immutable(why)) if through_link && optional => Some(why),
             _ => None,
         };
-        let frozen = self.frozen_by_owner(s);
-        (s, PatCtx { binds_links: through_link && !optional, mutable, immovable, frozen }, t)
+        let (frozen, frozen_owners) = (self.frozen(s).is_some(), self.frozen_by_owner(s));
+        (s, PatCtx { binds_links: through_link && !optional, mutable, immovable, frozen, frozen_owners }, t)
     }
 
     /// Checks pattern `p` against a scrutinee of type `ty`; the names bound so far in the whole pattern are
@@ -238,9 +242,14 @@ impl<'p> Checker<'p> {
             return None;
         }
         let (target, cx) = match self.kind_of(ty) {
-            TyKind::Owner { mutable, target: t } => (t, PatCtx { frozen: cx.frozen || !mutable, ..cx.clone() }),
+            TyKind::Owner { mutable, target: t } => {
+                let (frozen, frozen_owners) = (cx.frozen || !mutable, cx.frozen_owners || !mutable);
+                (t, PatCtx { frozen, frozen_owners, ..cx.clone() })
+            }
             TyKind::Link { mutable, target } => {
-                (target, PatCtx { binds_links: true, mutable, immovable: None, frozen: false })
+                let frozen = cx.frozen || !mutable;
+                let mutable = mutable && !cx.frozen;
+                (target, PatCtx { binds_links: true, mutable, immovable: None, frozen, frozen_owners: false })
             }
             _ => return None,
         };
@@ -309,6 +318,8 @@ impl<'p> Checker<'p> {
     /// How the binding `name` of a part of type `ty` obtains its value, and the type of the bound variable.
     fn binding_mode(&mut self, name: &ast::Ident, ty: TyId, cx: &PatCtx) -> (BindingMode, TyId) {
         if self.is_copy(ty) {
+            // a mutable link copied out of a frozen value only reads
+            let ty = if cx.frozen { self.freeze_ty(ty, false) } else { ty };
             return (BindingMode::Value, ty);
         }
         if cx.binds_links {
@@ -334,7 +345,7 @@ impl<'p> Checker<'p> {
             self.emit(d);
         }
         // parts moved out of a frozen value stay frozen
-        let ty = if cx.frozen { self.freeze_ty(ty) } else { ty };
+        let ty = if cx.frozen { self.freeze_ty(ty, cx.frozen_owners) } else { ty };
         (BindingMode::Value, ty)
     }
 

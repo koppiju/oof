@@ -8,6 +8,11 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::Label;
 
+/// Whether the kind is a mutable link or slice.
+fn is_mutable_link(k: &TyKind) -> bool {
+    matches!(k, TyKind::Link { mutable: true, .. } | TyKind::Slice { mutable: true, .. })
+}
+
 /// Mutability of a place expression.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PlaceMut {
@@ -57,18 +62,39 @@ impl<'p> Checker<'p> {
                         Some(at) => self.frozen_source(at),
                         None => self.read_only_owner_source(inner, "change its target"),
                     },
-                    _ => self.read_only_link_source(inner),
+                    _ => self.link_source(inner),
                 }
             }
             ExprKind::Field { base, .. } | ExprKind::Unwrap(base) => self.immutability_source(base),
             ExprKind::Index { base, .. } => {
                 let bty = self.ety(base);
                 match self.kind_of(bty) {
-                    TyKind::Slice { .. } => self.read_only_link_source(base),
+                    TyKind::Slice { .. } => self.link_source(base),
                     _ => self.immutability_source(base),
                 }
             }
             _ => (vec![], "change a mutable place instead".into()),
+        }
+    }
+
+    /// What makes the target of the link or slice `link` immutable: a link field read from a frozen place (labels at
+    /// the field's declaration and at what freezes it), a mutable link read from a frozen place, or an immutable
+    /// link.
+    fn link_source(&mut self, link: ExprId) -> (Vec<Label>, String) {
+        if let Some((field, at)) = self.frozen_link_field(link) {
+            let name = self.program.def(field).name.clone();
+            let ts = self.ty_str(self.ety(at));
+            let decl = self.def_label(field, format!("the field `{name}` is declared here with a mutable link type"));
+            let frozen = self.here(self.ex(at).span, format!("this freezes the value: it has the type `{ts}`"));
+            let hint = "reach the value through a `*mut T` owner and mutable links (everything reached from a frozen \
+                        value is read-only, also through its `&mut` fields)";
+            return (vec![decl, frozen], hint.into());
+        }
+        let ty = self.ety(link);
+        let mutable = is_mutable_link(&self.kind_of(ty));
+        match self.frozen(link) {
+            Some(at) if mutable => self.frozen_source(at),
+            _ => self.read_only_link_source(link),
         }
     }
 
@@ -153,11 +179,15 @@ impl<'p> Checker<'p> {
                 let ity = self.ety(inner);
                 Some(match self.kind_of(ity) {
                     TyKind::Owner { .. } => self.owner_target_mut(inner),
-                    TyKind::Link { mutable: true, .. } | TyKind::Raw { mutable: true, .. } => PlaceMut::Mutable,
-                    TyKind::Link { mutable: false, .. } => {
-                        let t = self.ty_str(ity);
-                        PlaceMut::Immutable(format!("it is reached through the immutable link `{}`", t))
-                    }
+                    TyKind::Link { mutable: true, .. } => self.frozen_link_mut(inner),
+                    TyKind::Raw { mutable: true, .. } => PlaceMut::Mutable,
+                    TyKind::Link { mutable: false, .. } => match self.frozen_link_field(inner) {
+                        Some((field, _)) => self.frozen_link_mut_reason(field),
+                        None => {
+                            let t = self.ty_str(ity);
+                            PlaceMut::Immutable(format!("it is reached through the immutable link `{}`", t))
+                        }
+                    },
                     TyKind::Raw { mutable: false, .. } => {
                         let t = self.ty_str(ity);
                         PlaceMut::Immutable(format!("it is reached through the immutable raw pointer `{}`", t))
@@ -169,11 +199,14 @@ impl<'p> Checker<'p> {
             ExprKind::Index { base, .. } => {
                 let bty = self.ety(base);
                 match self.kind_of(bty) {
-                    TyKind::Slice { mutable: true, .. } => Some(PlaceMut::Mutable),
-                    TyKind::Slice { mutable: false, .. } => {
-                        let t = self.ty_str(bty);
-                        Some(PlaceMut::Immutable(format!("it is reached through the immutable slice `{}`", t)))
-                    }
+                    TyKind::Slice { mutable: true, .. } => Some(self.frozen_link_mut(base)),
+                    TyKind::Slice { mutable: false, .. } => Some(match self.frozen_link_field(base) {
+                        Some((field, _)) => self.frozen_link_mut_reason(field),
+                        None => {
+                            let t = self.ty_str(bty);
+                            PlaceMut::Immutable(format!("it is reached through the immutable slice `{}`", t))
+                        }
+                    }),
                     _ => self.place_mut(base),
                 }
             }
@@ -204,11 +237,57 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// The mutability of the target of the mutable link or slice `link`: mutable unless `link` is read from a
+    /// frozen place (deep freeze).
+    fn frozen_link_mut(&mut self, link: ExprId) -> PlaceMut {
+        match self.frozen(link) {
+            Some(_) => {
+                let what = self.ty_str(self.ety(link));
+                let why = format!("it is reached through the link `{what}`, which is read from a frozen value");
+                PlaceMut::Immutable(why)
+            }
+            None => PlaceMut::Mutable,
+        }
+    }
+
+    /// Why the target of a link read from the mutable link field `field` of a frozen value is immutable.
+    fn frozen_link_mut_reason(&mut self, field: DefId) -> PlaceMut {
+        let name = self.program.def(field).name.clone();
+        let why = format!("it is reached through the link field `{name}`, which only reads in a frozen value");
+        PlaceMut::Immutable(why)
+    }
+
+    /// Whether `link` is a mutable link field read (as an immutable link) from a frozen place.
+    pub(super) fn is_frozen_link_field(&mut self, link: ExprId) -> bool {
+        self.frozen_link_field(link).is_some()
+    }
+
+    /// If `link` (a link or slice, possibly unwrapped from an optional) is a field declared with a mutable link type
+    /// and read from a frozen place, the field and the read-only owner or link that freezes it.
+    fn frozen_link_field(&mut self, link: ExprId) -> Option<(DefId, ExprId)> {
+        let mut e = link;
+        while let ExprKind::Unwrap(inner) = self.ex(e).kind {
+            e = inner;
+        }
+        let ExprKind::Field { base, field, index } = self.ex(e).kind else { return None };
+        let TyKind::Struct { def, .. } = self.kind_of(self.ety(base)) else { return None };
+        let declared = self.structs.get(&def)?.fields.get(index as usize)?.ty;
+        let declared = match self.kind_of(declared) {
+            TyKind::Optional(inner) => inner,
+            _ => declared,
+        };
+        if !is_mutable_link(&self.kind_of(declared)) {
+            return None;
+        }
+        self.frozen(base).map(|at| (field, at))
+    }
+
     /// Whether the place `e` is *frozen*: reached through a read-only owner `*T`, an immutable link `&T`, an
-    /// immutable slice `[]T` or an immutable raw pointer `#T`. The owners stored in a frozen place give read-only
-    /// access to their targets even if they have the type `*mut U` (deep freeze). Mutable links (`&mut T`) and
-    /// shared-mutable storage are not frozen by the place holding them. Returns the read-only owner or link
-    /// expression closest to `e`.
+    /// immutable slice `[]T` or an immutable raw pointer `#T`. Freezing is deep: the owners and the mutable links
+    /// (and slices) stored in a frozen place give read-only access to their targets even if they have the type
+    /// `*mut U` or `&mut U`. Only shared-mutable storage (written in `lock` blocks) and mutable raw pointers
+    /// (`unsafe`) are not frozen by the place holding them. Returns the read-only owner or link expression closest
+    /// to `e`.
     pub(super) fn frozen(&mut self, e: ExprId) -> Option<ExprId> {
         match self.ex(e).kind.clone() {
             ExprKind::Deref(inner) => {
@@ -216,7 +295,8 @@ impl<'p> Checker<'p> {
                 match self.kind_of(ity) {
                     TyKind::Owner { target, .. } if matches!(self.kind_of(target), TyKind::Smu(_)) => None,
                     TyKind::Owner { mutable: false, .. } => Some(inner),
-                    TyKind::Owner { mutable: true, .. } => self.frozen(inner),
+                    TyKind::Link { target, .. } if matches!(self.kind_of(target), TyKind::Smu(_)) => None,
+                    TyKind::Owner { mutable: true, .. } | TyKind::Link { mutable: true, .. } => self.frozen(inner),
                     TyKind::Link { mutable: false, .. } | TyKind::Raw { mutable: false, .. } => Some(inner),
                     _ => None,
                 }
@@ -226,7 +306,6 @@ impl<'p> Checker<'p> {
                 let bty = self.ety(base);
                 match self.kind_of(bty) {
                     TyKind::Slice { mutable: false, .. } => Some(base),
-                    TyKind::Slice { mutable: true, .. } => None,
                     _ => self.frozen(base),
                 }
             }
@@ -243,24 +322,34 @@ impl<'p> Checker<'p> {
         })
     }
 
-    /// The type of a part of type `ty` (a field, element or payload) of the place `e`: if `e` is frozen by a
-    /// read-only owner, the part is frozen too ([`Checker::freeze_ty`]).
+    /// The type of a part of type `ty` (a field, element or payload) of the place `e`: if `e` is frozen, the
+    /// mutable links in the part only read, and if it is frozen by a read-only owner, its owners too
+    /// ([`Checker::freeze_ty`]).
     pub(super) fn part_ty(&mut self, e: ExprId, ty: TyId) -> TyId {
-        match self.frozen_by_owner(e) {
-            true => self.freeze_ty(ty),
-            false => ty,
+        match self.frozen(e) {
+            Some(at) => {
+                let by_owner = matches!(self.kind_of(self.ety(at)), TyKind::Owner { .. });
+                self.freeze_ty(ty, by_owner)
+            }
+            None => ty,
         }
     }
 
-    /// The frozen form of `ty`: `*mut U` is `*U` and `?*mut U` is `?*U`. Other types are unchanged; if they store
-    /// mutable owners inline (a struct with a `*mut U` field, `[*mut U]`), a value of them cannot be moved out of a
-    /// frozen place (checked when moves are lowered), but each of their parts is frozen when it is accessed.
-    pub(super) fn freeze_ty(&mut self, ty: TyId) -> TyId {
+    /// The frozen form of `ty`: `&mut U` is `&U`, `[]mut U` is `[]U`, with `owners` also `*mut U` is `*U`, and the
+    /// same inside an optional (`?&mut U` is `?&U`). Other types are unchanged; if they store mutable owners or
+    /// links inline (a struct with a `*mut U` or `&mut U` field, `[*mut U]`), a value of them cannot be moved or
+    /// copied out of a frozen place (checked when transfers are lowered), but each of their parts is frozen when it
+    /// is accessed. Links to shared-mutable storage are not frozen.
+    pub(super) fn freeze_ty(&mut self, ty: TyId, owners: bool) -> TyId {
         match self.kind_of(ty) {
-            TyKind::Owner { mutable: true, target } => self.types.owner(false, target),
-            TyKind::Optional(inner) if matches!(self.kind_of(inner), TyKind::Owner { mutable: true, .. }) => {
-                let inner = self.freeze_ty(inner);
-                self.types.optional(inner)
+            TyKind::Owner { mutable: true, target } if owners => self.types.owner(false, target),
+            TyKind::Link { mutable: true, target } if !matches!(self.kind_of(target), TyKind::Smu(_)) => {
+                self.types.link(false, target)
+            }
+            TyKind::Slice { mutable: true, elem } => self.types.intern(TyKind::Slice { mutable: false, elem }),
+            TyKind::Optional(inner) => {
+                let frozen = self.freeze_ty(inner, owners);
+                if frozen == inner { ty } else { self.types.optional(frozen) }
             }
             _ => ty,
         }
