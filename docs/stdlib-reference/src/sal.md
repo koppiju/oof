@@ -52,12 +52,14 @@ The one module every port must provide.
 
 ```oof
 @copy
-pub enum ConsoleErr( BrokenPipe, Interrupted, NoSpace, Invalid, Other )
+pub enum ConsoleErr( BrokenPipe, Interrupted, NoSpace, Invalid, NotTerminal, Busy, Other )
 ```
 
 `ConsoleErr`: why console input or output failed. `BrokenPipe`: the other end of the stream is closed (a pipe
 whose reader has exited); `Interrupted`: a signal interrupted the operation; `NoSpace`: the device or file behind
-the stream is full; `Invalid`: the stream is not open or does not allow the operation; `Other`: any other failure.
+the stream is full; `Invalid`: the stream is not open or does not allow the operation; `NotTerminal`: terminal
+control needs a terminal, and standard input or output is none; `Busy`: the terminal is already in raw mode;
+`Other`: any other failure.
 
 | Function | Description |
 |---|---|
@@ -72,6 +74,23 @@ the stream is full; `Invalid`: the stream is not open or does not allow the oper
 Standard output is buffered in the C library's buffer, which `io::print` shares, so both keep their order. It is
 flushed when the program ends normally (also through `sal.rt::exit`), by `flush`, and before every `read`. A panic
 does not flush it.
+
+Terminal control (*preview*, D233; programs use it through [`std.term`](term.md)):
+
+| Item | Description |
+|---|---|
+| `pub u1 is_terminal()` | Whether standard input and standard output are both terminals. |
+| `pub (u16, u16) size() !ConsoleErr` | The size of the terminal in columns and rows; `NotTerminal` without one. |
+| `pub u0 enter_raw([]char leave) !ConsoleErr` | Switches the terminal to raw mode (bytes as typed, no echo, no line editing, no signal keys, no output processing). `leave`, at most `LEAVE_CAP` bytes, is written whenever raw mode ends, before the saved mode is restored. `NotTerminal`, `Busy`, `Invalid` (too long a `leave`). |
+| `pub u0 leave_raw()` | Writes the buffered output and `leave`, and restores the saved mode; nothing if raw mode is off. |
+| `pub usize LEAVE_CAP = 256` | The longest `leave` sequence. |
+| `pub u1 wait_input(i64 timeout_ns) !ConsoleErr` | Waits until standard input has bytes (or its end), at most `timeout_ns` (negative: no limit); false after the timeout or when a signal interrupted the wait. |
+| `pub u1 take_resized()` | Whether the terminal's size changed since the last call while raw mode was on; resets the flag. |
+
+The runtime restores a terminal in raw mode whenever the mode ends, not only through `leave_raw`: when the program
+exits, before a panic message is written (so that the message appears on the normal screen, readable), and when
+SIGHUP, SIGINT, SIGQUIT or SIGTERM end the program (if the program did not install a handler for them). While raw
+mode is on, SIGWINCH sets the flag of `take_resized` and interrupts `wait_input`.
 
 ## sal.fs
 

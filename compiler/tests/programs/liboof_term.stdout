@@ -1,0 +1,5 @@
+terminal: false, size known: false
+raw mode: some(NotTerminal)
+too long a reset: some(Invalid)
+input: true, resized: false
+Size(cols: 80, rows: 24)

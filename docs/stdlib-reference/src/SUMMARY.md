@@ -27,6 +27,7 @@
 - [std.slice](slice.md)
 - [std.str](str.md)
 - [std.string](string.md)
+- [std.term](term.md)
 - [std.time](time.md)
 
 # Extended standard library (`estd`)

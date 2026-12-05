@@ -12,6 +12,10 @@ pub enum ConsoleErr(
     NoSpace,
     /// The stream is not open or does not allow the operation.
     Invalid,
+    /// Standard input or output is not a terminal, so terminal control (raw mode, the size) is not available.
+    NotTerminal,
+    /// The terminal is already in raw mode.
+    Busy,
     /// Any other failure of the system.
     Other,
 )
@@ -43,3 +47,34 @@ pub usize read([]mut u8 buf) !ConsoleErr
 /// Reads text from standard input into the start of `buf`, like `read([]mut u8)`. Returns the number of bytes read, 0
 /// at the end of the input.
 pub usize read([]mut char buf) !ConsoleErr
+
+// Terminal control (D233): raw mode, the size of the terminal and waiting for input with a timeout. Raw mode is
+// restored by the runtime whenever it ends: by `leave_raw`, when the program exits, before a panic message is written
+// and when a terminating signal (SIGHUP, SIGINT, SIGQUIT, SIGTERM) ends the program.
+
+/// Whether standard input and standard output are both terminals.
+pub u1 is_terminal()
+
+/// The size of the terminal in columns and rows: `NotTerminal` if standard output and input are no terminals.
+pub (u16, u16) size() !ConsoleErr
+
+/// Switches the terminal to raw mode: input byte by byte without echo and line editing, keys like Ctrl-C as bytes,
+/// output without processing. `leave` (at most `LEAVE_CAP` bytes, else `Invalid`) is written to standard output when
+/// raw mode ends, before the saved mode is restored: the escape sequence that undoes what the program set up, such as
+/// an alternate screen. `NotTerminal` without a terminal, `Busy` if raw mode is already on.
+pub u0 enter_raw([]char leave) !ConsoleErr
+
+/// Writes the buffered output and the `leave` bytes of `enter_raw` and restores the mode saved by it; nothing if raw
+/// mode is off.
+pub u0 leave_raw()
+
+/// The largest number of `leave` bytes `enter_raw` accepts.
+pub usize LEAVE_CAP = 256
+
+/// Waits until standard input has bytes to read (or is at its end), at most `timeout_ns` nanoseconds (negative: no
+/// limit), after flushing standard output. False after the timeout, and when a signal interrupted the wait, such as a
+/// change of the terminal's size in raw mode (see `take_resized`).
+pub u1 wait_input(i64 timeout_ns) !ConsoleErr
+
+/// Whether the size of the terminal changed since the last call, while raw mode was on; resets the flag.
+pub u1 take_resized()

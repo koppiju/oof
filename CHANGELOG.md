@@ -20,6 +20,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   functions, so it is portable wherever `std` is; the compiler enforces this like the other layer rules, with a note
   that explains why. Its modules follow the rules of the whole library (no runtime checks, nothing that may panic, a
   doc comment and a reference page for every public item).
+- Terminal control (D233): `sal.console` gains `is_terminal`, `size`, raw mode (`enter_raw`, `leave_raw`), waiting
+  for input with a timeout and a resize flag, and the new module `std.term` offers them in the style of `std`
+  (`term::size()`, `RawMode::enter()` restored by its destructor, `term::wait_input(d)`, `term::size_changed()`). The
+  runtime restores a terminal in raw mode whenever the mode ends: at exit, before a panic message (which is therefore
+  readable on the normal screen) and on SIGHUP, SIGINT, SIGQUIT and SIGTERM; SIGWINCH interrupts a wait.
 - The collections of `std.collections` implement `Fmt` when their elements do: `io::println(m)` writes a map as
   `{k: v, ..}`, a set as `{a, ..}`, a deque and a heap as `[a, ..]`.
 - Raw pointers are formattable: `{p}` writes the address of a `#T`, `#mut T` or `#own T` in lower-case hex with
