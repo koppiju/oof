@@ -27,11 +27,20 @@ u0 memory() {
     pa := &mut a as #mut u8
     pb := &mut b as #mut u8
     unsafe {
-        mem::copy(pb, pa as #u8, 4)
-        mem::move(pa + 1, pa as #u8, 6)
+        // `#mut u8` lends itself where the source `#u8` is expected (D231)
+        mem::copy(pb, pa, 4)
+        mem::move(pa + 1, pa, 6)
         mem::set(pb + 6, 9, 2)
     }
     io::println(f"{a[0]}{a[1]}{a[2]}{a[3]}{a[4]}{a[5]}{a[6]}{a[7]} {b[0]}{b[1]}{b[2]}{b[3]}{b[4]}{b[5]}{b[6]}{b[7]}")
+    // counts are elements of the pointee type: 2 values of `u32` are 8 bytes
+    mut [u32; 4] c = [1, 2, 3, 4]
+    pc := &mut c as #mut u32
+    unsafe {
+        mem::copy(pc + 2, pc, 2)
+        mem::set(pc, 255, 1)
+    }
+    io::println(f"{c[0]} {c[1]} {c[2]} {c[3]}")
 }
 
 u0 atomics() {

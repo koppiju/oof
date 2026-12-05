@@ -19,6 +19,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   (`Box[S]` for `@impl(Fmt) struct Box[T](T x)` and an `S` without `Fmt`) is explained where it is used — in holes,
   `==`, `in`, trait bounds and method calls — by the field that does not implement `Tr`, instead of a hint to add
   the `@impl` that is already there.
+- `cix.mem` is typed like `sal.heap` (D231): `copy[T](#mut T dst, #T src, usize count)`, `move[T](..)` and
+  `set[T](#mut T dst, u8 byte, usize count)` count values of type `T`, not bytes. A count whose size
+  `count * sizeof(T)` does not fit into a `usize` panics before any memory is touched. With the weakening of raw
+  pointers, a vector copies its `#own T` buffer without casts (`unsafe mem::copy(buf, this.buf, this.len)`); a call
+  written for the byte-level functions that no longer fits explains the typed signature.
 - Raw pointers lend themselves as weaker ones (D231): where a `#T` is expected, a `#mut T` is accepted without a
   cast, as a `#own T` already was where `#mut T` or `#T` is expected. The address is copied and an owning pointer
   stays owned. A pointer never becomes stronger implicitly: `#T` → `#mut T` and a plain pointer → `#own T` are

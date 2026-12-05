@@ -124,15 +124,39 @@ add_overflow[T: int](T a, T b)`, `@intrinsic("wrapping.add")`, `@intrinsic("add.
 
 ## cix.mem
 
-Raw memory operations. They copy bytes, not values: copying a value that contains links skips their link counts,
-which is one of the obligations of [unsafe code](../../language-reference/book/unsafe.html). Safe code uses
-[`std.mem`](mem.md).
+Raw memory operations, typed by their elements like [`sal.heap`](sal.md) (*since 0.0.9*): `count` is a number of
+values of type `T`, not of bytes. They copy the bytes of the values, not the values: copying a value that contains
+links skips their link counts, which is one of the obligations of
+[unsafe code](../../language-reference/book/unsafe.html). Safe code uses [`std.mem`](mem.md).
+
+Raw pointers lend themselves as weaker ones, so no casts are needed: a block `#own T` from `sal.heap` is passed as
+`dst` or `src` and stays owned (the call only reads its address), a `#mut T` is passed as `src`. A count whose size
+`count * sizeof(T)` does not fit into a `usize` panics (`integer overflow`) before any memory is touched. For raw
+bytes, convert both pointers with `as #u8` (or `as #mut u8`).
 
 | Function | Description |
 |---|---|
-| `@intrinsic("llvm.memcpy") pub unsafe u0 copy(#mut u8 dst, #u8 src, usize n)` | Copies `n` bytes from `src` to `dst`. Both ranges must be valid and must not overlap. |
-| `@intrinsic("llvm.memmove") pub unsafe u0 move(#mut u8 dst, #u8 src, usize n)` | Copies `n` bytes from `src` to `dst`. Both ranges must be valid; they may overlap. |
-| `@intrinsic("llvm.memset") pub unsafe u0 set(#mut u8 dst, u8 value, usize n)` | Sets `n` bytes at `dst` to `value`. The range must be valid. |
+| `pub unsafe u0 copy[T](#mut T dst, #T src, usize count)` | Copies `count` values of type `T` from `src` to `dst`. Both ranges must be valid and must not overlap. |
+| `pub unsafe u0 move[T](#mut T dst, #T src, usize count)` | Copies `count` values of type `T` from `src` to `dst`. Both ranges must be valid; they may overlap. |
+| `pub unsafe u0 set[T](#mut T dst, u8 byte, usize count)` | Sets every byte of `count` values of type `T` at `dst` to `byte`. The range must be valid. |
+
+```oof
+use sal.heap
+use cix.mem
+
+pub struct Vector[T](#own T buf, usize cap, usize len)
+
+impl Vector[T: Copy] {
+    pub Self .clone() {
+        buf := unsafe heap::alloc[T](this.cap)!!
+        unsafe mem::copy(buf, this.buf, this.len)   // `buf` lends `#mut T`, `this.buf` lends `#T`
+        Self(buf, this.cap, this.len)               // `buf` is still owned: it moves into the clone
+    }
+}
+```
+
+Calls written for the byte-level functions of earlier versions (`copy(#mut u8 dst, #u8 src, usize n)`) that no longer
+fit are errors that explain the typed signature.
 
 ## cix.atomic
 

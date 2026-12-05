@@ -1,10 +1,26 @@
-// Raw memory operations (`docs/stdlib-reference/src/cix.md#cixmem`). They copy bytes, not values: copying a value that
-// contains links skips their link counts (obligation 7 of `docs/language-reference/src/unsafe.md`); safe code uses
-// `std.mem`.
+// Raw memory operations (`docs/stdlib-reference/src/cix.md#cixmem`), typed by their elements like `sal.heap`. They
+// copy bytes, not values: copying a value that contains links skips their link counts (obligation 7 of
+// `docs/language-reference/src/unsafe.md`); safe code uses `std.mem`.
 
-/// Copies `n` bytes from `src` to `dst`. Both ranges must be valid and must not overlap.
-@intrinsic("llvm.memcpy") pub unsafe u0 copy(#mut u8 dst, #u8 src, usize n)
-/// Copies `n` bytes from `src` to `dst`. Both ranges must be valid; they may overlap.
-@intrinsic("llvm.memmove") pub unsafe u0 move(#mut u8 dst, #u8 src, usize n)
-/// Sets `n` bytes at `dst` to `value`. The range must be valid.
-@intrinsic("llvm.memset") pub unsafe u0 set(#mut u8 dst, u8 value, usize n)
+/// Copies `count` values of type `T` from `src` to `dst`. Both ranges must be valid and must not overlap. Panics if
+/// `count * sizeof(T)` does not fit into a `usize`.
+pub unsafe u0 copy[T](#mut T dst, #T src, usize count) {
+    unsafe copy_bytes(dst as #mut u8, src as #u8, count * sizeof(T))
+}
+
+/// Copies `count` values of type `T` from `src` to `dst`. Both ranges must be valid; they may overlap. Panics if
+/// `count * sizeof(T)` does not fit into a `usize`.
+pub unsafe u0 move[T](#mut T dst, #T src, usize count) {
+    unsafe move_bytes(dst as #mut u8, src as #u8, count * sizeof(T))
+}
+
+/// Sets every byte of `count` values of type `T` at `dst` to `byte`. The range must be valid. Panics if
+/// `count * sizeof(T)` does not fit into a `usize`.
+pub unsafe u0 set[T](#mut T dst, u8 byte, usize count) {
+    unsafe set_bytes(dst as #mut u8, byte, count * sizeof(T))
+}
+
+// The byte-level intrinsics behind the typed functions: their sizes are byte counts.
+@intrinsic("llvm.memcpy") unsafe u0 copy_bytes(#mut u8 dst, #u8 src, usize n)
+@intrinsic("llvm.memmove") unsafe u0 move_bytes(#mut u8 dst, #u8 src, usize n)
+@intrinsic("llvm.memset") unsafe u0 set_bytes(#mut u8 dst, u8 value, usize n)
