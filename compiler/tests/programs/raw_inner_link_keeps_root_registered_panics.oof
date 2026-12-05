@@ -1,0 +1,28 @@
+//@ panic: L0001 in renew failed: the object is destroyed or relocated while links to it still exist
+// A link made from a raw pointer may point anywhere: here past the first granule of a `Slot`, where only the
+// metadata table finds the `Slot`'s count. `Slot` objects must therefore stay registered (`hbc::start_roots`: the
+// dereference of a raw pointer is an origin of links that may point inside any root).
+use std.io
+
+struct Cell(i64 v)
+
+struct Slot(i64 a, i64 b, i64 c, Cell cell)
+
+struct Pick(?&mut Cell at)
+
+u0 point(&mut Pick p, &mut Slot s) {
+    #mut i64 r = &mut s.c as #mut i64
+    p.at = some(unsafe &mut *(r as #mut Cell))
+}
+
+u0 renew(&mut [*mut Slot] slots, i64 v) { slots[0] = new Slot(v, v, v, Cell(v)) }
+
+u8 main() {
+    mut slots := new [*mut Slot]
+    slots.push(new Slot(1, 2, 3, Cell(4)))
+    p := new Pick(none)
+    point(&mut *p, &mut *slots[0])
+    renew(&mut slots, 5)
+    if some(c) = &p.at { io::println(c.v) }
+    0
+}

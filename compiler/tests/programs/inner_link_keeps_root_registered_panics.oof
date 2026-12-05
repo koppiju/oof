@@ -1,0 +1,25 @@
+//@ panic: L0001 in renew failed: the object is destroyed or relocated while links to it still exist
+// `Pick.at` is a counted link to the `Cell` inside a `Slot`, past the first granule of the `Slot` object: only
+// the metadata table can find the `Slot`'s count from that address, so `Slot` objects must stay registered (no
+// start roots, `hbc::start_roots`). `renew` destroys the `Slot` while the link exists.
+use std.io
+
+struct Cell(i64 v)
+
+struct Slot(i64 a, i64 b, i64 c, Cell cell)
+
+struct Pick(?&mut Cell at)
+
+u0 point(&mut Pick p, &mut Slot s) { p.at = some(&mut s.cell) }
+
+u0 renew(&mut [*mut Slot] slots, i64 v) { slots[0] = new Slot(v, v, v, Cell(v)) }
+
+u8 main() {
+    mut slots := new [*mut Slot]
+    slots.push(new Slot(1, 2, 3, Cell(4)))
+    p := new Pick(none)
+    point(&mut *p, &mut *slots[0])
+    renew(&mut slots, 5)
+    if some(c) = &p.at { io::println(c.v) }
+    0
+}

@@ -1,0 +1,36 @@
+//@ panic: L0001 in Guard::drop failed: the object is destroyed or relocated while links to it still exist
+// The destructor of `Guard` runs code the body does not see: it gives back the stored tail link (through another
+// name of the same list) and destroys the node. The copy `c` is then the only link left, and its count must still
+// be there when the node's count is tested (`hbc::fusion`, `uncount_reachable` before the destructors' tests).
+use std.io
+
+struct Node(i64 v, ?*mut Node next, ?&mut Node prev)
+
+struct List(?*mut Node head, ?&mut Node tail)
+
+struct Guard(&mut List l)
+
+impl Guard {
+    @implicit pub u0 drop(Self self) {
+        self.l.tail = none
+        self.l.head = none
+    }
+}
+
+i64 peek_guard(&mut List l, &mut List same) {
+    mut ?&mut Node c = l.tail
+    {
+        _g := Guard(same)
+    }
+    mut i64 k = 0
+    if some(n) = &mut c { k = n.v }
+    k
+}
+
+u8 main() {
+    mut x := List(none, none)
+    x.head = some(new Node(5, none, none))
+    if some(h) = &mut x.head { x.tail = some(&mut *h) }
+    io::println(peek_guard(&mut x, &mut x))
+    0
+}

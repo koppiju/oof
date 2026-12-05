@@ -1,0 +1,26 @@
+//@ panic: L0001 in renew failed: the object is destroyed or relocated while links to it still exist
+// The worklist `q` of `adopt` is moved into a node as a whole: its links live on in the heap, so it is no
+// uncounted container (`hbc::uncounted`, link containers used other than by push, pop and reads stay counted),
+// and the overwrite in `renew` finds the link that `ns[1].kids` holds to the destroyed node.
+use std.io
+
+struct Node(i64 v, [&Node] kids)
+
+u0 adopt(&mut [*mut Node] ns) {
+    mut q := new [&Node]
+    q.push(&*ns[0])
+    ns[1].kids = q
+}
+
+u0 renew(&mut [*mut Node] ns) { ns[0] = new Node(7, new [&Node]) }
+
+u8 main() {
+    mut ns := new [*mut Node]
+    for i in 0..3 { ns.push(new Node(i, new [&Node])) }
+    adopt(&mut ns)
+    renew(&mut ns)
+    mut i64 s = 0
+    for k in 0..ns[1].kids.len { s += ns[1].kids[k].v }
+    io::println(s)
+    0
+}
