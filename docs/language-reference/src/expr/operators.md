@@ -106,7 +106,7 @@ Links are not dereferenced automatically by operators: write `*r + 1`, not `r + 
 | Operator | Operand | Result | Meaning |
 |---|---|---|---|
 | `-e` | signed integer, float | same | negation; panics on `MIN` of a signed type |
-| `!e` | `bool` | `bool` | logical not |
+| `!e` | `u1` | `u1` | logical not |
 | `~e` | integer | same | bitwise complement |
 | `&e` | place of type `T` | `&T` | link to the place |
 | `&mut e` | mutable place of type `T` | `&mut T` | mutable link to the place |
@@ -170,14 +170,14 @@ If `n` is negative or not smaller than the bit width of `a`, the program panics.
 
 ## Bitwise operators
 
-`&`, `^`, `|` are defined for integer types (bitwise) and for `bool` (logical, both operands are always evaluated).
+`&`, `^`, `|` are defined for integer types (bitwise) and for `u1` (logical, both operands are always evaluated).
 
 ## Comparison operators
 
 `<`, `<=`, `>`, `>=` are defined for integer types, floating point types, `char`, raw pointers (address order) and
 for types implementing the `Ord` trait. `==` and `!=` are defined for all primitive types except `u0`, enums without
 payloads, raw pointers and function pointers (address equality), optionals whose payload type supports `==`
-(`none == none`), and types implementing the `Eq` trait. The result is `bool`. Any optional, whatever its payload
+(`none == none`), and types implementing the `Eq` trait. The result is `u1`. Any optional, whatever its payload
 type, can be compared with `none`: `e == none` (`e != none`) tests whether `e` is empty; it inspects `e` in place
 and does not move it.
 Floating point comparisons follow IEEE 754 (`NaN != NaN`).
@@ -192,7 +192,7 @@ Links and owners are not compared with `==`. Compare their targets with `*a == *
 
 ## Logical operators
 
-`a && b` and `a || b` take and produce `bool`. The right operand is evaluated only if the left operand does not
+`a && b` and `a || b` take and produce `u1`. The right operand is evaluated only if the left operand does not
 determine the result (`false` for `&&`, `true` for `||`).
 
 ## `??`

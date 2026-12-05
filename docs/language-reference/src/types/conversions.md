@@ -73,7 +73,7 @@ expression is ill-typed.
 
 - integer ↔ integer: truncation or extension (two's complement); never panics,
 - integer ↔ floating point: rounding toward zero, saturating at the bounds, `NaN` becomes `0`,
-- `char` ↔ `u8`, `bool` → integer (`false` = 0, `true` = 1),
+- `char` ↔ `u8`, `u1` → integer (`false` = 0, `true` = 1),
 - enum without payload → integer (its discriminant),
 - link → raw pointer of the same mutability, raw pointer ↔ `usize`,
 - between a type created with [`extend`](../items/extend.md) and its source type, if the extension allows it.

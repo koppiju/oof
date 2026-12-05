@@ -47,7 +47,7 @@ copy struct Point(u32 x, u32 y)
 u32 Point() { 0 }          // error: `Point` is already declared in this module
 ```
 
-The names of primitive types (`u32`, `bool`, ...) are predeclared in every module and cannot be redeclared.
+The names of primitive types (`u32`, `u1`, ...) are predeclared in every module and cannot be redeclared.
 
 Items of another module are referred to with a *path*. A path is a sequence of names separated by `::`.
 It starts with a name bound in the current module (an item, or a module bound by `use`):

@@ -8,7 +8,7 @@ condition = expression
           | pattern "=" expression ;
 ```
 
-A condition is either an expression of type `bool` (no implicit conversion to `bool` exists) or a *pattern
+A condition is either an expression of type `u1` (no implicit conversion to `u1` exists) or a *pattern
 condition* `p = e`. Because an assignment has type `u0` and can never be a condition, an `=` at the top level of a
 condition always introduces a pattern condition.
 
@@ -187,7 +187,7 @@ count equal to `N` (a compile error otherwise). The values are converted to the 
 ```
 
 **Array elements.** A loop collects into an array only *plain copy* values: copy types that hold no links or slices
-(numbers, `bool`, `char`, structs and enums of such values, arrays of them). The array is built in place, without
+(numbers, `u1`, `char`, structs and enums of such values, arrays of them). The array is built in place, without
 any runtime check. Values of move types (structs and enums without `copy`, owners, growable arrays) and values holding links are collected
 into a growable array; expecting an array of them is a compile error. Collecting into a growable array moves each
 value into it, like [`push`](../types/arrays.md#growable-arrays).

@@ -37,7 +37,7 @@ The C standard library is always linked. Other libraries are linked as configure
 
 | oof type | C type |
 |---|---|
-| `bool` | `_Bool` |
+| `u1` | `_Bool` |
 | `char` | `char` |
 | `u8`, `u16`, `u32`, `u64` | `uint8_t`, `uint16_t`, `uint32_t`, `uint64_t` |
 | `i8`, `i16`, `i32`, `i64` | `int8_t`, `int16_t`, `int32_t`, `int64_t` |

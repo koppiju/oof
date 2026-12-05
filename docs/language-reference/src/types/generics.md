@@ -10,7 +10,7 @@ generic_param  = identifier [ ":" path { "+" path } ] ;     // type parameter wi
 
 In an `impl`, the generic parameters follow the keyword: `impl[T] Pair[T, T] { ... }`. Type arguments are written
 in square brackets after the name of a type, function or variant, in types and in expressions alike
-(`Pair[u32, bool]`, `max[u32]`; since 0.0.2, 0.0.1 wrote `max::[u32]`).
+(`Pair[u32, u1]`, `max[u32]`; since 0.0.2, 0.0.1 wrote `max::[u32]`).
 
 ```oof
 struct Pair[A, B](A first, B second)
@@ -19,7 +19,7 @@ T max[T: Ord](T a, T b) {
     if a > b { a } else { b }
 }
 
-Pair[u32, bool] p = Pair(1, true)
+Pair[u32, u1] p = Pair(1, true)
 u32 m = max(3, 7)                // type arguments are inferred
 u32 n = max[u32](3, 7)           // or given explicitly
 ```
@@ -47,13 +47,13 @@ T sum[T](T a, T b) { a + b }     // error: `+` cannot be applied to values of ty
 
 ## Type arguments
 
-A generic struct or enum written as a type must be given one type argument per type parameter: `Pair[u8, bool]`.
+A generic struct or enum written as a type must be given one type argument per type parameter: `Pair[u8, u1]`.
 Every type argument must satisfy the bounds of its parameter.
 
 At a call of a generic function, constructor or associated function, the type arguments are given explicitly or
 inferred:
 
-- **Explicit:** `f[A, B](..)`, `Pair[u8, bool](..)`, `Maybe::Nothing[u32]`. For an associated function of a
+- **Explicit:** `f[A, B](..)`, `Pair[u8, u1](..)`, `Maybe::Nothing[u32]`. For an associated function of a
   generic type, `Stack::new[i32]()`, the list covers the type's parameters first, then the function's own.
 - **Inferred:** the parameter types of the callee are matched against the types of the arguments, from left to
   right. An argument whose parameter type is completely known when it is reached is converted to it (so that an
@@ -79,8 +79,8 @@ type argument that is itself a type parameter satisfies a bound only if it carri
 struct Point(i32 x, i32 y)
 p := max(Point(1, 2), Point(3, 4))   // error: the trait bound `Point: Ord` is not satisfied
 
-bool lt[T: Ord](&T a, &T b) { *a < *b }
-bool f[U](&U a) { lt(a, a) }         // error: the bound `U: Ord` is missing
+u1 lt[T: Ord](&T a, &T b) { *a < *b }
+u1 f[U](&U a) { lt(a, a) }         // error: the bound `U: Ord` is missing
 ```
 
 A generic function can be used as a value when its type arguments are given or follow from the expected function
@@ -110,7 +110,7 @@ copy struct Pair[A, B](A first, B second)
 @affine struct Couple[A, B](A first, B second)
 struct Duo[A, B](A first, B second)
 
-Pair[u8, bool] p = Pair(1, true)        // ok
+Pair[u8, u1] p = Pair(1, true)        // ok
 Pair[u8, *i32] q = Pair(1, new 2)       // error: the trait bound `*i32: Copy` is not satisfied
 Couple[u8, *i32] c = Couple(1, new 2)   // ok: an owner is affine
 Couple[u8, Promise[i32]] d = Couple(1, context { 2 })   // error: the trait bound `Promise[i32]: Affine` is not satisfied

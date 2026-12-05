@@ -18,7 +18,7 @@ assume workers.len == 0     // checked at run time; afterwards a fact for the co
 assume <condition>
 ```
 
-1. The condition is a `bool` expression **without side effects**. It is evaluated at run time.
+1. The condition is a `u1` expression **without side effects**. It is evaluated at run time.
 2. If it is false, the program panics, naming the condition:
    `panic: runtime check S0001 in main failed: the assumed condition `workers.len == 0` does not hold`.
 3. Afterwards the condition is a **fact** for the static analyses: they treat the code after the `assume` like the
@@ -55,7 +55,7 @@ hint: call the function before the `assume`, store its result in a variable and 
 
 ## Memory predicates
 
-Four built-in predicates ask whether a check of hybrid borrow checking would succeed *now*. They are ordinary `bool`
+Four built-in predicates ask whether a check of hybrid borrow checking would succeed *now*. They are ordinary `u1`
 expressions: they can be used in `assume`, in `if` and `while`, anywhere. Their arguments are **places** (variables,
 fields, elements, dereferences), which they inspect without moving or linking them.
 

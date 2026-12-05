@@ -55,7 +55,7 @@ literal_pat  = [ "-" ] int_literal | char_literal | "true" | "false" ;
 
 - A single identifier always introduces a binding; enum variants must be written as paths (`E::V`, also
   `Self::V` inside an `impl`). Constants cannot be used as patterns.
-- Literal and range patterns are allowed for integer types, `char` and `bool`, and their type must be that of the
+- Literal and range patterns are allowed for integer types, `char` and `u1`, and their type must be that of the
   matched value. Range patterns must not be empty.
 - A variant pattern must list exactly one sub-pattern per payload field, positionally (also for record variants).
 - A variant pattern matching an owner `*E` or a link `&E` matches the enum it points to; through a link, the
@@ -109,7 +109,7 @@ if some(n) = *h { keep(n) }                     // moves the owner out; list.hea
 
 ## Guards
 
-`p if g => e`: after `p` has matched, the guard `g` (of type `bool`) is evaluated. During the guard, the bindings of
+`p if g => e`: after `p` has matched, the guard `g` (of type `u1`) is evaluated. During the guard, the bindings of
 `p` are available but refer to the matched parts *in place*: they can be read, but not moved, assigned or linked
 mutably (doing so is a compile error). If `g` is `false`, matching continues with the next arm and nothing has been
 moved. Bindings by link (when matching through a link, see above) move nothing and are already links during the
@@ -130,7 +130,7 @@ least one arm without a guard. Arms with guards are ignored for this check. In p
 
 - an enum is covered if every variant is covered (with its payload patterns covering the payload types),
 - an optional is covered by `none` together with `some(p)` where `p` covers `T`,
-- `bool` is covered by `true` and `false`,
+- `u1` is covered by `true` and `false`,
 - integers and `char` are covered if the literals and ranges cover the whole value range of the type; in practice
   this usually requires `_` or a binding.
 

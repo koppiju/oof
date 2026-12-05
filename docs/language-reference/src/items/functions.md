@@ -67,7 +67,7 @@ i32 sign(i32 x) {
     if x > 0 { 1 } else { 0 }
 }
 
-u32 broken(bool c) {
+u32 broken(u1 c) {
     if c { return 1 }
 }                       // error: missing return value on the path where `c` is false
 ```

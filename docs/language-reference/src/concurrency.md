@@ -63,7 +63,7 @@ mut total := 0i64
 for w in workers { total += w->join() }        // consumes `workers`: every promise is joined
 ```
 
-Cancellation is cooperative: a cancelled context stops when it checks `context::cancelled()` (a `bool`, `false`
+Cancellation is cooperative: a cancelled context stops when it checks `context::cancelled()` (a `u1`, `false`
 outside of contexts and in contexts that have not been cancelled); `cancel` returns only after the context has
 finished, and destroys its value.
 

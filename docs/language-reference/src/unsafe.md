@@ -71,7 +71,7 @@ about what it does, before or after that point. Undefined behavior can be caused
   type `T` (or into the elements of an array or buffer of `T`),
 - writing through a raw pointer derived from an immutable link `&T`, from an immutable owner `*T`, or into the static
   storage of a string literal,
-- reading a value that is not valid for its type: uninitialized memory; a `bool` other than 0 or 1; an enum
+- reading a value that is not valid for its type: uninitialized memory; a `u1` other than 0 or 1; an enum
   discriminant that names no variant; a link, owner or function pointer that is null or does not point to a valid
   object of its type,
 - violating one of the obligations below,
@@ -135,13 +135,13 @@ u8 main() {
 
 - Foreign functions are implicitly `unsafe`. They have no body, use the C calling convention of the target, and their
   names are not mangled. The C standard library is always linked.
-- Their parameter and return types must be *C-compatible*: integer and floating point types, `bool`, `char`, raw
+- Their parameter and return types must be *C-compatible*: integer and floating point types, `u1`, `char`, raw
   pointers, and `u0` as return type. They correspond to C types as follows:
 
   | oof | C |
   |---|---|
   | `u0` (return type) | `void` |
-  | `bool` | `_Bool` |
+  | `u1` | `_Bool` |
   | `char` | `char` |
   | `u8` … `u64`, `i8` … `i64` | `uint8_t` … `uint64_t`, `int8_t` … `int64_t` |
   | `usize`, `isize` | `size_t`, `ptrdiff_t` |

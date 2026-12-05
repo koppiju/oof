@@ -128,7 +128,7 @@ A member without a body (ended by `;` or a line break) is a *required* function.
 pub trait Shape {
     f64 .area()                                    // required
     f64 .perimeter()                               // required
-    bool .larger_than(&Self other) {               // provided
+    u1 .larger_than(&Self other) {               // provided
         this.area() > other.area()
     }
     Self unit()                                    // required associated function
@@ -187,7 +187,7 @@ impl Shape for Square {
     f64 .area() { this.side * this.side }
     f64 .perimeter() { 4.0 * this.side }
     Self unit() { Square(1.0) }
-    override bool .larger_than(&Self other) { this.side > other.side }   // ok
+    override u1 .larger_than(&Self other) { this.side > other.side }   // ok
 }
 ```
 
@@ -318,16 +318,16 @@ The traits `Eq` and `Ord` of the module `std.cmp`, which are part of the prelude
 
 ```oof
 pub trait Eq {
-    bool .eq(&Self other)
-    bool .ne(&Self other) { !this.eq(other) }
+    u1 .eq(&Self other)
+    u1 .ne(&Self other) { !this.eq(other) }
 }
 
 pub trait Ord {
     Ordering .cmp(&Self other)
-    bool .lt(&Self other) { this.cmp(other) == Ordering::Less }
-    bool .le(&Self other) { this.cmp(other) != Ordering::Greater }
-    bool .gt(&Self other) { this.cmp(other) == Ordering::Greater }
-    bool .ge(&Self other) { this.cmp(other) != Ordering::Less }
+    u1 .lt(&Self other) { this.cmp(other) == Ordering::Less }
+    u1 .le(&Self other) { this.cmp(other) != Ordering::Greater }
+    u1 .gt(&Self other) { this.cmp(other) == Ordering::Greater }
+    u1 .ge(&Self other) { this.cmp(other) != Ordering::Less }
 }
 ```
 

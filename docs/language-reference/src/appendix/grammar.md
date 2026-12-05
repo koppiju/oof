@@ -265,6 +265,6 @@ type            = path [ type_args ]                       // named type, incl. 
                                                            // function pointer
                 | "smu" type ;                             // shared-mutable storage (Concurrency)
 type_args       = "[" type { "," type } [ "," ] "]" ;
-primitive_type  = "u0" | "bool" | "char" | "u8" | "u16" | "u32" | "u64" | "usize"
+primitive_type  = "u0" | "u1" | "char" | "u8" | "u16" | "u32" | "u64" | "usize"
                 | "i8" | "i16" | "i32" | "i64" | "isize" | "f32" | "f64" ;
 ```

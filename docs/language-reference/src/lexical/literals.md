@@ -42,7 +42,7 @@ An unsuffixed floating point literal takes a floating point type from its contex
 
 ## Boolean literals
 
-`true` and `false`, of type `bool`.
+`true` and `false`, of type `u1`.
 
 ## Character literals
 

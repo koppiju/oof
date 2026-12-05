@@ -33,7 +33,7 @@ error set is expected and are ordinary identifiers elsewhere (`List::empty()`). 
 (`smu x := 0`) and a qualifier in types (`&smu T`, `*smu T`, see [Concurrency](../concurrency.md)), and an ordinary
 identifier elsewhere.
 
-The names of the primitive types (`u0`, `bool`, `char`, `u8` … `u64`, `usize`, `i8` … `i64`, `isize`, `f32`, `f64`)
+The names of the primitive types (`u0`, `u1`, `char`, `u8` … `u64`, `usize`, `i8` … `i64`, `isize`, `f32`, `f64`)
 are not keywords but predeclared type names; they cannot be redeclared.
 
 ## No labels

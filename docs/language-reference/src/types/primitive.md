@@ -3,7 +3,7 @@
 | Type | Values | Size (bytes) |
 |---|---|---|
 | `u0` | the single value of the empty tuple; used as "no value" | 0 |
-| `bool` | `false`, `true` | 1 |
+| `u1` | `false`, `true` | 1 |
 | `char` | a byte, `0 ..= 255` | 1 |
 | `u8`, `u16`, `u32`, `u64` | unsigned integers of 8, 16, 32, 64 bits | 1, 2, 4, 8 |
 | `i8`, `i16`, `i32`, `i64` | two's complement signed integers | 1, 2, 4, 8 |
@@ -12,6 +12,10 @@
 
 `u0` is the return type of functions that return no value. It must not be the type of a variable, parameter, field or
 array element.
+
+`u1` is the boolean type: the type of `true` and `false`, of comparisons and of conditions (*since 0.0.6*; until 0.0.5
+it was spelled `bool`). It is not an integer type: arithmetic is not defined on it, and it converts to integers only
+explicitly (`b as u8`). `bool` is no longer a type name; using it is an error whose fix writes `u1`.
 
 `char` is a distinct type from `u8`: it represents a byte of text. Conversions between `char` and the integer types
 are explicit (`c as u8`, `65u8 as char`).

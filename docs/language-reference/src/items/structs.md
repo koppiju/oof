@@ -248,11 +248,11 @@ copy struct Point(i32 x, i32 y)
 
 impl Point {
     pub Self init(i32 xy) { Self(xy, xy) }                 // a point on the diagonal
-    pub Self init(bool unit) { if unit { Self(1, 1) } else { Self(0, 0) } }
+    pub Self init(u1 unit) { if unit { Self(1, 1) } else { Self(0, 0) } }
 }
 
 d := Point(7)          // calls init(i32)
-e := Point(true)       // calls init(bool)
+e := Point(true)       // calls init(u1)
 f := Point(1, 2)       // the field-wise constructor
 ```
 
