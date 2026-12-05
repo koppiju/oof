@@ -58,9 +58,14 @@ the writes of the text before them. Its value must be *formattable*:
 | `char` | the byte |
 | `[]char`, `[char; N]` (string literals `&[char; N]` are links to one), `[char]` | the bytes of the string |
 | error set types (*since 0.0.7, D154*) | the error id, `NOT_FOUND`; with `#` qualified by its set, `IoErr::NOT_FOUND` |
+| raw pointers `#T`, `#mut T`, `#own T` (*preview*) | the address in lower-case hexadecimal with the prefix `0x`, `0x7ffc5a1e2b40`; null is `0x0` |
 | optionals `?T` of formattable `T` (*since 0.0.7, D156*) | `none`, or `some(..)` with the payload |
 | arrays `[T; N]`, slices `[]T` and growable arrays `[T]` of formattable `T` other than `char` (*since 0.0.14, D203*) | `[1, 2, 3]`, each element by its own formatting; nested sequences `[[1, 2], [3]]` |
 | types implementing [`Fmt`](../../../stdlib-reference/book/fmt.html) | as their `fmt` writes them |
+
+A raw pointer is written as its address only: formatting never reads through it, so it needs no `unsafe` and no
+check, whatever the pointer points to (also an optional `?#T`: `none`, `some(0x55d0082b5310)`). Width, fill and
+alignment pad it like a number (`{p:>16}`); a radix and `#` do not apply to it.
 
 Links and owners are formatted as their targets (`{r}` with `r: &Point` formats the `Point`); a value is never
 moved or copied by a hole, it is read in place. Other types (optionals or sequences of types without `Fmt`, enums
@@ -81,6 +86,7 @@ for an enum, `Some(3)` (with `#` `Option::Some(3)`).
 - an optional `?T`: `none`, or `some(..)` with the payload written by the same rules;
 - an owner `*T` / `*mut T`: its target, completely, in the same form (`#` reaches it). Owned data is part of the
   value, and ownership forms a tree, so this always ends;
+- a raw pointer `#T` / `#mut T` / `#own T` (*preview*): its address, `0x55d0082b5310`, like in a hole;
 - a link `&T` / `&mut T` (also inside an optional): shallowly, as `&` and the name of the target's type, `&Node`,
   in either form. The target is not written: a back link (`prev`, `parent`) would otherwise recurse forever.
 
@@ -125,7 +131,8 @@ radix       = "x" | "X" | "o" | "b" ;    // hexadecimal (lower, upper case), oct
 the id, like `{e.trace()}`; it applies to error ids and (*since 0.0.9-preview*) to the
 variants of enum set types and of enums without payloads that declare no method `trace`.
 
-A specification applies to numbers, `u1`, `char`, strings, error ids and the variants of such enums. On a value
+A specification applies to numbers, `u1`, `char`, strings, raw pointers (no radix and no `#`), error ids and the
+variants of such enums. On a value
 written by its `fmt` only `#` applies (any other specification is an error); a radix on a value that is not an
 integer and `#` on a number without a radix, `u1`, `char` or string are errors too.
 

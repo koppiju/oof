@@ -415,8 +415,8 @@ declared `@linear`; `@affine` is a compile error with a fix that deletes it.
 `@impl(Trait, ...)` asks the compiler to implement the listed traits for the struct (see
 [Traits](traits.md#compiler-implemented-traits)). Currently the compiler can implement `Clone` and (*since 0.0.7*)
 `Fmt`, which formats the struct as `Point(x: 1, y: -2)` (see [Formatting](../expr/format.md)), and `Eq`, which
-compares the fields in order with `==`. For `Fmt` every field must be formattable, an optional or owner of a
-formattable type, or a link: owned objects are written completely, links only as `&Node` (*D156*), so a doubly
+compares the fields in order with `==`. For `Fmt` every field must be formattable (*preview*: raw pointers too, as
+their address), an optional or owner of a formattable type, or a link: owned objects are written completely, links only as `&Node` (*D156*), so a doubly
 linked `struct Node(u32 v, ?*mut Node next, ?&mut Node prev)` can declare `@impl(Fmt)` (see
 [Links and owners in a derived `Fmt`](../expr/format.md#links-and-owners-in-a-derived-fmt)). Enums take `@impl` as well ([Enums](enums.md#sum-types)).
 `@impl(Clone)` synthesizes a field-wise clone, `Self .clone()` returning `Self(f1.clone(), ..., fn.clone())`. It is
@@ -435,6 +435,26 @@ struct Pair(Handle a, Handle b)   // error: field `a` of type `Handle` does not 
 ```
 
 A struct that declares `@impl(Clone)` cannot also implement `Clone` with an `impl` block.
+
+**Generic structs.** On a generic struct, `@impl(Tr)` implements `Tr` for the instances whose fields implement it:
+`@impl(Fmt) struct Box[T](T x)` covers `Box[i32]`, but not `Box[S]` for an `S` without `Fmt`. Using such an instance
+where `Tr` is needed (`{b}`, `b == c`, `b.clone()`, a bound `T: Eq`, the key of a map) is an error that names the
+reason, `` `@impl(Fmt)` of `Box` covers only the instances whose fields implement `Fmt`; field `x` of `Box[S]` has
+type `S`, which does not ``, with labels at the `@impl` argument and the field; the fix is to implement `Tr` for `S`.
+A field whose type cannot implement `Tr` for *any* type arguments makes the request useless and is an error at the
+declaration (*preview*), labelling the field and the `@impl` argument: an owning raw pointer `#own T` is never
+`Clone` (a copy of the pointer would be a second owner), so `@impl(Clone)` on `struct Vector[T](#own T buf, ..)` is
+rejected, and the hint shows the impl to write by hand instead (see [Generic impls](../types/generics.md#generic-impls)):
+
+```oof
+@impl(Fmt) @linear                       // fine: a raw pointer is written as its address
+struct Vector[T](#own T buf, usize cap, usize len)
+// io::println(v) writes `Vector(buf: 0x55d0082b5310, cap: 8, len: 4)`
+
+impl Clone for Vector[T: Clone] {        // instead of `@impl(Clone)`: allocate a new buffer, clone the elements
+    Self .clone() { .. }
+}
+```
 
 *Since 0.0.7.* `@impl(Clone)` is an error for a struct with a field that holds a link or a slice (`&T`, `&mut T`,
 `[]T`), also inside an optional, an array or an inline struct or enum. A field-wise copy of a link still points into

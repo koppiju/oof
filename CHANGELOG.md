@@ -10,6 +10,15 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 
 - The collections of `std.collections` implement `Fmt` when their elements do: `io::println(m)` writes a map as
   `{k: v, ..}`, a set as `{a, ..}`, a deque and a heap as `[a, ..]`.
+- Raw pointers are formattable: `{p}` writes the address of a `#T`, `#mut T` or `#own T` in lower-case hex with
+  `0x` (`0x55d0082b5310`, null `0x0`), padded like a number; formatting never reads through the pointer, so it needs
+  no `unsafe` and no check. A derived `Fmt` writes raw pointer fields the same way, so
+  `@impl(Fmt) struct Vector[T](#own T buf, usize cap, usize len)` prints `Vector(buf: 0x55d0082b5310, cap: 8, len: 4)`.
+- `@impl(Tr)` on a generic type: a field that cannot implement `Tr` for any type arguments (`#own T` for `Clone`) is
+  an error at the declaration, with a hint showing the impl to write by hand; an instance the request does not cover
+  (`Box[S]` for `@impl(Fmt) struct Box[T](T x)` and an `S` without `Fmt`) is explained where it is used — in holes,
+  `==`, `in`, trait bounds and method calls — by the field that does not implement `Tr`, instead of a hint to add
+  the `@impl` that is already there.
 - `io::readln(prompt)` shows a prompt before reading a line: it writes `prompt` to standard output without a line
   break and flushes it, then reads like `io::readln()`, so `k := usize::parse(io::readln("num > "))!!` replaces an
   `io::print` before the read. A string literal or an f-string picks it; `io::try_readln(prompt)` returns the

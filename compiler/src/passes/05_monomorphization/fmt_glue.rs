@@ -1,5 +1,6 @@
-//! `Fmt::fmt` as the language provides it (D115): a number, `u1`, `char`, string, error id (D154) or value of a
-//! plain enum (D228: not generic, no payloads) is written by the formatting intrinsic `Print`; a struct declared
+//! `Fmt::fmt` as the language provides it (D115): a number, `u1`, `char`, raw pointer (its address), string, error
+//! id (D154) or value of a plain enum (D228: not generic, no payloads) is written by the formatting intrinsic
+//! `Print`; a struct declared
 //! `@impl(Fmt)` as `Name(field: value, ..)`, its fields by their `fmt`; a tuple as `(value, ..)` (D153); another
 //! enum declared `@impl(Fmt)` as its variant, `Some(1)` or `None` (D143), in the alternate form of the formatter
 //! qualified by the enum, `Option::Some(1)` (D154). The payload is written to the same formatter, so the
@@ -115,6 +116,8 @@ impl Mono<'_> {
                 return;
             }
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::EnumSet(_) => Some(place),
+            // its address: the target is never read
+            TyKind::Raw { .. } => Some(place),
             // a plain enum with the provided `Fmt` is written by its name, like an error id (D228)
             TyKind::Enum { def, .. }
                 if self.generic.derived_fmt.contains(&def) && self.typed.has_variant_ids(def) =>

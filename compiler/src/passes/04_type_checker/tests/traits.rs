@@ -187,6 +187,44 @@ fn derived_fmt_through_optionals_owners_and_links() {
     err("@impl(Fmt, Eq)\nstruct T(u32 v, ?*T left)\nu8 main() { 0 }", "field `left` of type `?*T` does not implement `Eq`");
 }
 
+/// `@impl(Tr)` on a generic type covers the instances whose fields implement `Tr`. A field that cannot implement it
+/// for any type arguments is an error at the declaration; an instance that is not covered is explained at its use,
+/// with labels at the request and the field, and never with a hint to add the `@impl` that is already there.
+#[test]
+fn derived_traits_of_generic_types() {
+    let io = "use std.io\n";
+    // the owner's `Vector`: a raw pointer is formatted as its address, so `@impl(Fmt)` covers every instance
+    let vector = "@impl(Fmt) @linear\nstruct Vector[T](#own T buf, usize cap, usize len)\n";
+    ok(&format!("{io}{vector}u8 main() {{ v := Vector[u32](unsafe 0usize as #own u32, 0, 0); io::println(v); buf, _, _ := v; ignore(buf); 0 }}"));
+    // an owning raw pointer is never cloned: `Clone` would cover no instance
+    let clone = "@impl(Clone) @linear\nstruct V[T](#own T buf)\nu8 main() { 0 }";
+    err_labeled(
+        clone,
+        "`@impl(Clone)` is not possible for `V`: field `buf` of type `#own T` does not implement `Clone` for any type \
+         arguments",
+        &["`Clone` is requested here"],
+    );
+    let d = error_with(clone, "does not implement `Clone` for any type arguments");
+    assert!(d.hints().iter().any(|h| h.contains("impl Clone for V[T: Clone] { Self .clone() { .. } }")), "{d:#?}");
+    // an instance that the request does not cover
+    let boxed = "@impl(Fmt, Eq, Clone)\nstruct Box[T](T x)\nstruct S(u32 v)\nu0 need_eq[T: Eq](T a) {}\n";
+    let covers = "`@impl(Fmt)` of `Box` covers only the instances whose fields implement `Fmt`; field `x` of `Box[S]` has \
+                  type `S`, which does not";
+    let fmt = format!("{io}{boxed}u8 main() {{ io::println(Box(S(1))); 0 }}");
+    err_labeled(&fmt, covers, &["`Box` asks for `Fmt` here", "field `x` is declared with type `T`"]);
+    let d = error_with(&fmt, "a value of type `Box[S]` cannot be formatted");
+    assert_eq!(d.hints(), ["implement `Fmt` for `S`"], "{d:#?}");
+    let eq_covers = "`@impl(Eq)` of `Box` covers only the instances whose fields implement `Eq`";
+    err(&format!("{boxed}u8 main() {{ b := Box(S(1)); c := b == b; 0 }}"), eq_covers);
+    err(&format!("{boxed}u8 main() {{ need_eq(Box(S(1))); 0 }}"), eq_covers);
+    err(&format!("{boxed}u8 main() {{ b := Box(S(1)); c := b.clone(); 0 }}"), "`@impl(Clone)` of `Box` covers only");
+    // the innermost type to fix
+    let nested = format!("{io}{boxed}u8 main() {{ io::println(Box(Box(S(1)))); 0 }}");
+    assert_eq!(error_with(&nested, "cannot be formatted").hints(), ["implement `Fmt` for `S`"]);
+    // the instances that are covered
+    ok(&format!("{io}{boxed}u8 main() {{ b := Box[i32](3); io::println(b); c := b == b.clone(); need_eq(b); 0 }}"));
+}
+
 #[test]
 fn replace_and_swap() {
     let t = ok("u8 main() { mut a := 1; mut b := 2; old := replace(&mut a, 5); swap(&mut a, &mut b); 0 }");

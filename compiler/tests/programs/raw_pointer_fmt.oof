@@ -1,0 +1,47 @@
+//@ run
+// Raw pointers are formatted as their address (`0x..`, null as `0x0`), also as fields of a derived `Fmt`: the
+// owner's `Vector` declared `@impl(Fmt)` with an owning raw pointer to its buffer.
+use std.io
+
+extern "C" {
+    #own u8 malloc(usize bytes)
+    u0 free(#own u8 p)
+}
+
+@impl(Fmt) @linear
+pub struct Vector[T](#own T buf, usize cap, usize len)
+
+impl Vector[T] {
+    Self with_capacity(usize cap) { Vector(unsafe malloc(cap * sizeof(T)) as #own T, cap, 0) }
+
+    u0 mut.push(T value) {
+        assume this.len < this.cap
+        #mut T slot = this.buf[this.len]
+        unsafe *slot = value
+        this.len += 1
+    }
+
+    u0 drop(Self self) {
+        buf, _, _ := self
+        unsafe free(buf as #own u8)
+    }
+}
+
+u8 main() {
+    mut v := Vector[u32]::with_capacity(8)
+    for i in 0..4 { v.push(i) }
+    [char] shown = f"{v}"
+    [char] expected = f"Vector(buf: 0x{v.buf as usize:x}, cap: 8, len: 4)"
+    io::println(shown == expected)
+    #u8 null = 0usize as #u8
+    io::println(f"[{null}] [{null:>5}]")
+    #mut u8 p = 0xff10usize as #mut u8
+    ?#mut u8 some_p = p
+    ?#u8 no_p = none
+    io::println(f"{p} {some_p} {no_p}")
+    v->drop()
+    empty := unsafe Vector[u32](0usize as #own u32, 0, 0)
+    io::println(empty)
+    empty->drop()
+    0
+}
