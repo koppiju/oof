@@ -1,0 +1,16 @@
+//@ panic: unhandled error Unit::Kelvin from call to convert
+// A function whose error type is an enum without payloads (D228) fails with one of its variants; `call!!` panics
+// with the variant qualified by its enum, like an error id.
+@copy
+enum Unit(Celsius, Kelvin = 7)
+
+f64 convert(f64 v, Unit u) !Unit {
+    if u == Unit::Kelvin { oof u }
+    v
+}
+
+u8 main() {
+    f64 ok = convert(1.5, Unit::Celsius)!!
+    f64 _bad = convert(ok, Unit::Kelvin)!!
+    0
+}

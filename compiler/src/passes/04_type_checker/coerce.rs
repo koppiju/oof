@@ -10,7 +10,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::passes::resolver::Binding;
 use crate::utils::diag::{Diag, Fix};
-use crate::datastructures::types::ty::{ErrsetTy, FloatTy, FnTy, IntTy, TyId, TyKind};
+use crate::datastructures::types::ty::{EnumSetTy, FloatTy, FnTy, IntTy, TyId, TyKind};
 use crate::datastructures::types::numeric::NumClass;
 
 /// identical types (including an untyped literal taking its default type)
@@ -345,11 +345,14 @@ impl<'p> Checker<'p> {
             {
                 return Some((mk(self, Coercion::Freeze, e), RANK_LINK));
             }
-            (TyKind::Errset(_), TyKind::Errset(_)) if self.errset_subset(from, to) => {
-                return Some((mk(self, Coercion::ErrsetSubset, e), RANK_WIDEN));
+            (TyKind::EnumSet(_), TyKind::EnumSet(_)) if self.errset_subset(from, to) => {
+                return Some((mk(self, Coercion::SetWiden, e), RANK_WIDEN));
+            }
+            (TyKind::Enum { .. }, TyKind::EnumSet(_)) if self.errset_subset(from, to) => {
+                return Some((mk(self, Coercion::EnumToSet, e), RANK_WIDEN));
             }
             (TyKind::Fn(f), TyKind::Fn(g)) if self.fn_errsets_widen(f, g, commit) => {
-                return Some((mk(self, Coercion::ErrsetSubset, e), RANK_WIDEN));
+                return Some((mk(self, Coercion::SetWiden, e), RANK_WIDEN));
             }
             (TyKind::Fn(f), TyKind::Fn(g)) if self.fn_conditions_weaken(f, g, commit) => {
                 return Some((mk(self, Coercion::Precondition, e), RANK_WIDEN));
@@ -719,9 +722,9 @@ impl<'p> Checker<'p> {
         if let Some(l2) = self.try_coerce_in_place(l, rt) {
             return Some((l2, r, rt));
         }
-        // values of any two error sets can be compared (`docs/language-reference/src/items/errsets.md#error-sets-as-types`)
-        if let (TyKind::Errset(_), TyKind::Errset(_)) = (self.kind_of(lt), self.kind_of(rt)) {
-            let all = self.types.intern(TyKind::Errset(ErrsetTy::All));
+        // values of any two enum set types can be compared (`docs/language-reference/src/items/enums.md#enum-sets`)
+        if self.is_set_like(lt) && self.is_set_like(rt) {
+            let all = self.types.intern(TyKind::EnumSet(EnumSetTy::All));
             return Some((self.coerce(l, all), self.coerce(r, all), all));
         }
         None

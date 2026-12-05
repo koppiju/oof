@@ -91,8 +91,10 @@ pub enum TyKind {
     /// a type created by `ext` (D150): a nominal type with the representation of another type
     /// ([`super::sigs::ExtSig`]). Only the type checker sees it: monomorphization replaces it by its representation.
     Ext { def: DefId, args: Vec<TyId> },
-    /// an error set used as a type: its values are the error ids of the set (`docs/language-reference/src/items/errsets.md`)
-    Errset(ErrsetTy),
+    /// an *enum set type* (D228): a set of variants of enums without payloads and of error ids, written as an error
+    /// set, `A | B` or `A & B` (`docs/language-reference/src/items/enums.md#enum-sets`). A value is one of the
+    /// variants, represented by its variant id ([`super::sigs::VariantIds`])
+    EnumSet(EnumSetTy),
     /// the outcome of a call of a fallible function `T f(..) !E`: a success value of type `value` or an error id of
     /// the error set type `errset`. Only the call expressions handled by `catch`, `!` and `!!` (HIR) and the results
     /// of calls and the return places of fallible functions (MIR) have this type; it is not a type of the language.
@@ -164,13 +166,15 @@ impl FnTy {
     }
 }
 
-/// An error set as a type (`docs/language-reference/src/items/errsets.md#error-sets-as-types`). Sets are named as written; two
-/// sets with the same ids are different types that convert into each other.
+/// An enum set type (`docs/language-reference/src/items/enums.md#enum-sets`, `items/errsets.md#error-sets-as-types`).
+/// Sets are named as written; two sets with the same variants are different types that convert into each other.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum ErrsetTy {
-    /// `all`: every error id of the program
+pub enum EnumSetTy {
+    /// `all`: every error id and enum variant with a variant id
     All,
-    /// the union of named error sets (sorted, without duplicates); no sets is `empty`
+    /// the union of its *atoms* (sorted, without duplicates): error sets and enums without payloads that are not
+    /// generic; no atoms is `empty`. The type checker writes a single enum as the enum type itself; only the
+    /// representation of the error of a failed call uses a set of one enum (MIR, `error_word_ty`)
     Union(Vec<DefId>),
 }
 
@@ -245,6 +249,23 @@ impl Types {
 
     /// `&[char; len]`, the type of a string literal of `len` bytes (D136): a link to static storage, which holds a
     /// NUL byte after the `len` bytes for C (not part of the type).
+    /// The id of an interned type, without interning it.
+    pub fn find(&self, kind: &TyKind) -> Option<TyId> {
+        self.map.get(kind).copied()
+    }
+
+    /// The type of the error of a failed call whose error type is `error` (D228): its variant id, of the set type
+    /// `error` itself or, for a single enum, of the set of that enum (interned with the variant ids, see
+    /// `VariantIds`).
+    pub fn error_word(&self, error: TyId) -> TyId {
+        match self.kind(error) {
+            TyKind::Enum { def, .. } => {
+                self.find(&TyKind::EnumSet(EnumSetTy::Union(vec![*def]))).expect("the set of an enum with variant ids")
+            }
+            _ => error,
+        }
+    }
+
     pub fn str_literal(&mut self, common: &Common, len: usize) -> TyId {
         let array = self.intern(TyKind::Array { elem: common.char, len: len as u64 });
         self.intern(TyKind::Link { mutable: false, target: array })

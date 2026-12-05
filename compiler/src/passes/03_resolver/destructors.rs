@@ -91,7 +91,7 @@ fn provided_destructor(name: &ast::Ident, generics: &[ast::GenericParam]) -> Ite
         name: ident(DROP),
         generics: vec![],
         params: vec![param],
-        errset: vec![],
+        errset: None,
         span,
     };
     let body = Block { id: UNNUMBERED, stmts: vec![], tail: None, span };

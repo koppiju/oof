@@ -105,9 +105,9 @@ impl<'p> Checker<'p> {
     pub(super) fn errset_clause_label(&mut self) -> Option<Label> {
         let set = self.ty_str(self.b.errset?);
         let info = self.fn_items.get(&self.b.owner?)?;
-        let (first, last) = (info.f.sig.errset.first()?, info.f.sig.errset.last()?);
+        let clause = info.f.sig.errset.as_ref()?;
         let msg = format!("the function may fail with the errors of `{set}`, declared here");
-        Some(Label { module: info.module, span: first.span.to(last.span), msg })
+        Some(Label { module: info.module, span: clause.span, msg })
     }
 
     /// The module and the bounds written at the declaration of the type parameter `name` of the function being

@@ -5,7 +5,7 @@ function_decl = [ "unsafe" ] type identifier [ generic_params ]
                 "(" [ params ] ")" [ error_clause ] block ;
 params        = param { "," param } [ "," ] ;
 param         = [ "mut" ] type identifier [ ":" condition ] ;
-error_clause  = "!" errset_ref { "|" errset_ref } ;
+error_clause  = "!" type ;     // an error set, an enum without payloads or an enum set: `!A | B` (D228)
 ```
 
 Attributes and `pub` precede the declaration as for every [item](index.md). The declaration starts with the

@@ -3,7 +3,7 @@
 
 use super::conditions::TermBase;
 use super::def::DefId;
-use super::ty::{ErrsetTy, FloatTy, TyId, TyKind};
+use super::ty::{EnumSetTy, FloatTy, TyId, TyKind};
 
 /// Renders `ty` in source syntax. `kind_of` yields the kind of a type (after resolving inference variables, if
 /// any); `name_of` the name of a struct, enum or error set as it should appear (plain or module-qualified).
@@ -43,9 +43,9 @@ pub fn render_ty_aliased(
             let args: Vec<String> = args.iter().map(|a| r(*a)).collect();
             format!("{}[{}]", name_of(def), args.join(", "))
         }
-        TyKind::Errset(ErrsetTy::All) => "all".into(),
-        TyKind::Errset(ErrsetTy::Union(sets)) if sets.is_empty() => "empty".into(),
-        TyKind::Errset(ErrsetTy::Union(sets)) => sets.iter().map(|d| name_of(*d)).collect::<Vec<_>>().join(" | "),
+        TyKind::EnumSet(EnumSetTy::All) => "all".into(),
+        TyKind::EnumSet(EnumSetTy::Union(sets)) if sets.is_empty() => "empty".into(),
+        TyKind::EnumSet(EnumSetTy::Union(sets)) => sets.iter().map(|d| name_of(*d)).collect::<Vec<_>>().join(" | "),
         TyKind::Fallible { value, errset } => format!("{} !{}", r(value), r(errset)),
         TyKind::Array { elem, len } => format!("[{}; {}]", r(elem), len),
         TyKind::Tuple(elems) => format!("({})", elems.iter().map(|e| r(*e)).collect::<Vec<_>>().join(", ")),

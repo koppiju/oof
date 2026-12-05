@@ -411,6 +411,10 @@ impl<'p> Checker<'p> {
             }
             K::SelfType => {}
             K::Tuple(elems) => elems.iter().for_each(|t| self.bounded_args(module, t, out)),
+            K::SetOp { lhs, rhs, .. } => {
+                self.bounded_args(module, lhs, out);
+                self.bounded_args(module, rhs, out);
+            }
             K::Array { elem: t, .. }
             | K::Slice { elem: t, .. }
             | K::Optional(t)

@@ -362,6 +362,7 @@ impl<'p> Checker<'p> {
         } else {
             match self.error_id_by_path(path) {
                 Ok(Some(id)) => id,
+                Ok(None) if let Some(v) = self.numbered_variant(path) => v,
                 Ok(None) => {
                     self.error_hint(
                         path.span,
@@ -437,7 +438,7 @@ impl<'p> Checker<'p> {
         let v = self.check_expr(e, Expect::None);
         let ty = self.ety_default(v);
         match self.kind_of(ty) {
-            TyKind::Errset(_) => {
+            _ if self.is_set_like(ty) => {
                 if !abort {
                     self.check_may_fail(ty, "throw", e.span);
                 }

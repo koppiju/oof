@@ -12,6 +12,7 @@ mod collections;
 mod conditions;
 mod concurrency;
 mod control_flow;
+mod enum_sets;
 mod enums;
 mod exts;
 mod errors;

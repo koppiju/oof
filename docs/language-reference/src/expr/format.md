@@ -122,7 +122,8 @@ radix       = "x" | "X" | "o" | "b" ;    // hexadecimal (lower, upper case), oct
   not generic (*since 0.0.9-preview*, D228: `{c:>8}`), unless `Fmt` is implemented for it by hand.
 
 `{e:trace}` (*preview, D227*) writes the [error trace](../errors.md#error-traces) of the error id `e` instead of
-the id, like `{e.trace()}`; it applies to error ids only.
+the id, like `{e.trace()}`; it applies to error ids and (*since 0.0.9-preview*) to the
+variants of enum set types and of enums without payloads that declare no method `trace`.
 
 A specification applies to numbers, `u1`, `char`, strings, error ids and the variants of such enums. On a value
 written by its `fmt` only `#` applies (any other specification is an error); a radix on a value that is not an

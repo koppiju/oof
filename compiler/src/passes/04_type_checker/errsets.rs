@@ -7,11 +7,11 @@ use super::{Checker, path_str};
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
-use crate::datastructures::types::ty::{ErrsetTy, TyId, TyKind};
+use crate::datastructures::types::ty::{EnumSetTy, TyId, TyKind};
 use crate::passes::resolver::{Binding, Program};
 
 /// What a name in an error set position (clause, union operand, type) refers to.
-enum ErrsetRef {
+pub(super) enum ErrsetRef {
     /// the predeclared `all`
     All,
     /// the predeclared `empty`
@@ -37,11 +37,11 @@ impl ErrsetRef {
         }
     }
 
-    fn ty(self) -> ErrsetTy {
+    fn ty(self) -> EnumSetTy {
         match self {
-            ErrsetRef::All => ErrsetTy::All,
-            ErrsetRef::Empty => ErrsetTy::Union(vec![]),
-            ErrsetRef::Named(d) => ErrsetTy::Union(vec![d]),
+            ErrsetRef::All => EnumSetTy::All,
+            ErrsetRef::Empty => EnumSetTy::Union(vec![]),
+            ErrsetRef::Named(d) => EnumSetTy::Union(vec![d]),
         }
     }
 }
@@ -70,6 +70,11 @@ impl<'p> Checker<'p> {
         };
         self.variant_ids.ids =
             self.program.defs.iter().filter(|(id, d)| numbered(self, *id, d.kind)).map(|(id, _)| id).collect();
+        // the set of each such enum: the type of its variant id as the error of a failed call (`Types::error_word`)
+        let plain: Vec<DefId> = self.enum_items.keys().copied().filter(|e| self.is_plain_enum_item(*e)).collect();
+        for e in plain {
+            self.types.intern(TyKind::EnumSet(EnumSetTy::Union(vec![e])));
+        }
         let defs: Vec<DefId> = self.errset_items.keys().copied().collect();
         for def in defs {
             self.errset_contents(def, &mut Vec::new());
@@ -173,7 +178,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Resolves a reference to an error set in the current module; reports paths that name something else.
-    fn errset_ref(&mut self, path: &ast::Path) -> Option<ErrsetRef> {
+    pub(super) fn errset_ref(&mut self, path: &ast::Path) -> Option<ErrsetRef> {
         let binding = self.lookup_path(path);
         if let Some(r) = ErrsetRef::of(path, binding.as_ref(), self.program) {
             return Some(r);
@@ -191,96 +196,11 @@ impl<'p> Checker<'p> {
         None
     }
 
-    // --------------------------------------------------------------------------------------------
-    // error set types
-    // --------------------------------------------------------------------------------------------
-
-    /// The error set type of a clause `!E1 | E2` (`docs/language-reference/src/items/functions.md#error-set-clause`); `None` if the
-    /// clause is absent or denotes `empty` (the function cannot fail).
-    pub(super) fn lower_errset_clause(&mut self, paths: &[ast::Path]) -> Option<TyId> {
-        let mut sets = Vec::new();
-        let mut all = false;
-        for p in paths {
-            match self.errset_ref(p) {
-                Some(ErrsetRef::All) => all = true,
-                Some(ErrsetRef::Named(d)) => sets.push(d),
-                Some(ErrsetRef::Empty) | None => {}
-            }
-        }
-        sets.sort();
-        sets.dedup();
-        let set = match (all, sets.is_empty()) {
-            (true, _) => ErrsetTy::All,
-            (false, true) => return None,
-            (false, false) => ErrsetTy::Union(sets),
-        };
-        Some(self.types.intern(TyKind::Errset(set)))
-    }
-
     /// The error set type named by a type path whose binding is `binding` (`None`: the name is not declared, which
     /// leaves the predeclared `all` and `empty`).
     pub(super) fn errset_type_of(&mut self, path: &ast::Path, binding: Option<&Binding>) -> Option<TyId> {
         let set = ErrsetRef::of(path, binding, self.program)?.ty();
-        Some(self.types.intern(TyKind::Errset(set)))
-    }
-
-    /// The type of the outcome of a call that returns `value` and can fail with `errset`: `Fallible` if it can fail.
-    pub(super) fn fallible_ty(&mut self, value: TyId, errset: Option<TyId>) -> TyId {
-        match errset {
-            Some(errset) => self.types.intern(TyKind::Fallible { value, errset }),
-            None => value,
-        }
-    }
-
-    /// The type of the values of an error id: its enumeration.
-    pub(super) fn error_id_ty(&mut self, id: DefId) -> TyId {
-        let set = self.program.def(id).parent.expect("an error id belongs to an enumeration");
-        self.types.intern(TyKind::Errset(ErrsetTy::Union(vec![set])))
-    }
-
-    /// The error ids of an error set type; `None` for `all` (and for types that are no error sets).
-    pub(super) fn errset_ids(&mut self, ty: TyId) -> Option<BTreeSet<DefId>> {
-        match self.kind_of(ty) {
-            TyKind::Errset(ErrsetTy::Union(sets)) => {
-                Some(sets.iter().flat_map(|s| self.variant_ids.sets.get(s).cloned().unwrap_or_default()).collect())
-            }
-            _ => None,
-        }
-    }
-
-    /// Whether every error id of the error set type `a` is an id of `b` (`docs/language-reference/src/items/errsets.md#set-semantics`).
-    pub(super) fn errset_subset(&mut self, a: TyId, b: TyId) -> bool {
-        if matches!(self.kind_of(b), TyKind::Errset(ErrsetTy::All)) {
-            return true;
-        }
-        match (self.errset_ids(a), self.errset_ids(b)) {
-            (Some(x), Some(y)) => x.is_subset(&y),
-            _ => false,
-        }
-    }
-
-    /// Whether a value of type `ty` is written by the name of its error id or variant (`NOT_FOUND`; `{e:#}`:
-    /// `IoErr::NOT_FOUND`) and padded like a string: a value of an error set type, or of a plain enum with the `Fmt`
-    /// the compiler provides (D228).
-    pub(super) fn writes_variant_name(&mut self, ty: TyId) -> bool {
-        match self.kind_of(ty) {
-            TyKind::Errset(_) => true,
-            TyKind::Enum { def, .. } => self.derived_fmt.contains(&def) && self.has_variant_ids(def),
-            _ => false,
-        }
-    }
-
-    /// Whether the variants of the enum `def` have variant ids (D228).
-    pub(super) fn has_variant_ids(&self, def: DefId) -> bool {
-        let first = self.program.children(def).first();
-        first.is_some_and(|v| self.variant_ids.ids.binary_search(v).is_ok())
-    }
-
-    /// `Set::ID` of an error id.
-    pub(super) fn error_id_str(&self, id: DefId) -> String {
-        let d = self.program.def(id);
-        let set = d.parent.map(|p| self.program.def(p).name.as_str()).unwrap_or("?");
-        format!("{}::{}", set, d.name)
+        Some(self.types.intern(TyKind::EnumSet(set)))
     }
 
     // --------------------------------------------------------------------------------------------
@@ -296,19 +216,25 @@ impl<'p> Checker<'p> {
         candidates.into_iter().filter(|d| self.program.def(*d).name == name).collect()
     }
 
-    /// The error id named by `Set::ID` where `Set` is a union (`docs/language-reference/src/items/errsets.md#error-ids`). Paths
-    /// through an enumeration are resolved by the resolver.
+    /// The error id or variant named by `Set::ID` where `Set` is a union of error sets
+    /// (`docs/language-reference/src/items/errsets.md#error-ids`) or an alias of an enum set type (`use A | B as U`,
+    /// D228). Paths through an enumeration or enum are resolved by the resolver.
     pub(super) fn union_error_id(&mut self, path: &ast::Path) -> UnionIdLookup {
         let Some((last, prefix)) = path.segments.split_last() else { return UnionIdLookup::NotAUnion };
         if prefix.is_empty() {
             return UnionIdLookup::NotAUnion;
         }
         let prefix_path = ast::Path { segments: prefix.to_vec(), span: path.span };
-        let union = match self.lookup_path(&prefix_path) {
-            Some(Binding::Def(d)) if self.program.errset_unions.contains_key(&d) => d,
+        let set = match self.lookup_path(&prefix_path) {
+            Some(Binding::Def(d)) if self.program.errset_unions.contains_key(&d) => {
+                self.types.intern(TyKind::EnumSet(EnumSetTy::Union(vec![d])))
+            }
+            Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::TypeAlias => match self.alias_ty(d) {
+                t if matches!(self.kind_of(t), TyKind::EnumSet(EnumSetTy::Union(_))) => t,
+                _ => return UnionIdLookup::NotAUnion,
+            },
             _ => return UnionIdLookup::NotAUnion,
         };
-        let set = self.types.intern(TyKind::Errset(ErrsetTy::Union(vec![union])));
         let set_name = path_str(&prefix_path);
         match self.ids_named(set, &last.name).as_slice() {
             [id] => UnionIdLookup::Found(*id),
@@ -339,12 +265,14 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Reports that error id `id` (named at `span`) is not in the error set type `set` (`what` describes the set).
+    /// Reports that error id or variant `id` (named at `span`) is not in the enum set type `set` (`what` describes
+    /// the set).
     pub(super) fn report_id_not_in_set(&mut self, id: DefId, set: TyId, what: &str, span: Span) {
+        let noun = if self.program.def(id).kind == DefKind::Variant { "a variant" } else { "an error id" };
         let (id, set) = (self.error_id_str(id), self.ty_str(set));
         let clause = if what.is_empty() { None } else { self.errset_clause_label() };
         let d = self
-            .err(span, format!("`{}` is not an error id of `{}`{}", id, set, what))
+            .err(span, format!("`{}` is not {} of `{}`{}", id, noun, set, what))
             .with_label_opt(clause)
             .hint(format!("add `{id}` to the error set `{set}`, or handle the error here"));
         self.emit(d);

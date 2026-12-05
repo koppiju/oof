@@ -99,6 +99,10 @@ impl Builder<'_, '_> {
                     binds = self.test_pat(*sub, place.project(Projection::Payload), fail);
                 }
             }
+            // an error id or variant matching a value of an enum set type: its variant id (D228)
+            PatKind::Const(def) if matches!(self.kind(pt.ty), TyKind::EnumSet(_)) => {
+                self.test_cmp(BinOp::Eq, Operand::Copy(place), Const::VariantId(*def), fail)
+            }
             PatKind::Const(def) => match self.variant_info(*def) {
                 Some((_, _, disc, repr)) => self.test_discriminant(place, disc, repr, fail),
                 None => self.test_cmp(BinOp::Eq, Operand::Copy(place), Const::Def(*def), fail),

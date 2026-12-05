@@ -8,6 +8,8 @@
 //!
 //! Every failure records how the error leaves the function ([`ErrorExit`]); with error traces (D227), code
 //! generation records the site of each exit in the trace of the running thread.
+//! The error of a failed result is the variant id of the error (D228): a value of an enum set type as it is, a value
+//! of a single enum converted from its discriminant (`Types::error_word`).
 //!
 //! A handled call stores the result into an unscoped temporary and switches on its error id. The temporary is never
 //! destroyed: on success its value is moved out, on failure it holds no value. Its storage ends on both paths
@@ -17,7 +19,7 @@ use super::Builder;
 use super::scopes::ScopeKind;
 use crate::datastructures::ir::hir::{ExprId, ExprKind, Handler};
 use crate::datastructures::ir::mir::{
-    ErrorExit, Operand, Place, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
+    Const, ErrorExit, Operand, Place, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::TyKind;
@@ -34,7 +36,8 @@ impl Builder<'_, '_> {
         };
         let result = self.temp_unscoped(result_ty);
         self.expr_into(&Place::local(result), call);
-        let error = Place::local(self.temp_unscoped(error_ty));
+        let word_ty = self.tcx.typed.types.error_word(error_ty);
+        let error = Place::local(self.temp_unscoped(word_ty));
         self.push(StatementKind::Assign(error.clone(), Rvalue::Discriminant(Place::local(result))));
         let succeeded = self.new_block();
         let failed = self.new_block();
@@ -61,7 +64,9 @@ impl Builder<'_, '_> {
                 self.push_scope(ScopeKind::Block);
                 if let Some(b) = binding {
                     let l = self.declare(b);
-                    self.push(StatementKind::Assign(Place::local(l), Rvalue::Use(error)));
+                    // the variant id of a single enum's error back to the enum value
+                    let value = if word_ty == error_ty { Rvalue::Use(error) } else { Rvalue::Cast(error, error_ty) };
+                    self.push(StatementKind::Assign(Place::local(l), value));
                 }
                 self.expr_into(dest, block);
                 self.pop_scope();
@@ -88,7 +93,7 @@ impl Builder<'_, '_> {
     /// by a value.
     pub(super) fn throw(&mut self, error: ExprId) {
         let exit = if self.names_error_id(error) { ErrorExit::Raise } else { ErrorExit::Rethrow };
-        let op = self.operand(error);
+        let op = self.error_word(error);
         self.fail_with(op, exit);
     }
 
@@ -96,13 +101,30 @@ impl Builder<'_, '_> {
     /// panics with a new error, which has none.
     pub(super) fn panic_with_error(&mut self, error: ExprId) {
         let traced = !self.names_error_id(error);
-        let op = self.operand(error);
+        let op = self.error_word(error);
         self.terminate(TerminatorKind::PanicError { error: op, call: None, traced });
     }
 
     /// Whether the error expression `error` names an error id (`oof::E`) rather than reading a value.
     fn names_error_id(&self, error: ExprId) -> bool {
         matches!(self.hir.expr(error).kind, ExprKind::Const(_))
+    }
+
+    /// The variant id of the error `error` (an error id or a variant of an enum set type or enum): a value of a
+    /// single enum is converted from its discriminant, a constant variant is its id.
+    fn error_word(&mut self, error: ExprId) -> Operand {
+        let ty = self.ty(error);
+        let word_ty = self.tcx.typed.types.error_word(ty);
+        if word_ty == ty {
+            return self.operand(error);
+        }
+        if let ExprKind::Const(d) = self.hir.expr(error).kind {
+            return Operand::Const(Const::VariantId(d));
+        }
+        let op = self.operand(error);
+        let word = self.temp(word_ty);
+        self.push(StatementKind::Assign(Place::local(word), Rvalue::Cast(op, word_ty)));
+        Operand::Move(Place::local(word))
     }
 
     /// Runs `emit` with the origin narrowed to the postfix operator of `len` bytes that ends the current expression

@@ -58,7 +58,7 @@ impl<'a> TyCx<'a> {
     pub fn is_copy(&self, ty: TyId) -> bool {
         match self.kind(ty) {
             TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
-            TyKind::Errset(_) => true,
+            TyKind::EnumSet(_) => true,
             TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { own: false, .. } | TyKind::Fn(_) => true,
             TyKind::Raw { own: true, .. } => false,
             TyKind::Array { elem, .. } => self.is_copy(*elem),

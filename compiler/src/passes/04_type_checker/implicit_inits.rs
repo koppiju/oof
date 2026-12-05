@@ -330,7 +330,7 @@ fn implicit_init_problem(sig: &ast::FnSig, attr: &ast::Attribute) -> Option<Init
             "declare the type parameter on the type (`struct Wrapper[T](..)`), or remove `@implicit`",
         );
     }
-    if let Some(e) = sig.errset.first() {
+    if let Some(e) = &sig.errset {
         return problem(
             e.span,
             "an `@implicit` constructor cannot fail",

@@ -1,11 +1,12 @@
 //! Reading error traces (D227, `docs/language-reference/src/errors.md#error-traces`): `e.trace()` and the hole
-//! `{e:trace}` of an error id `e` call the library function `std.fmt::error_trace` with the number of the id, which
-//! copies the trace of the running thread if it belongs to that error. The result, a `std.fmt::ErrorTrace`, is an
-//! ordinary value implementing `Fmt`.
+//! `{e:trace}` of an error `e` (an error id or, D228, a variant of an enum without payloads) call the library
+//! function `std.fmt::error_trace` with its variant id, which copies the trace of the running thread if it belongs
+//! to that error. The result, a `std.fmt::ErrorTrace`, is an ordinary value implementing `Fmt`.
 
 use crate::datastructures::ir::ast;
-use crate::datastructures::ir::hir::{ExprId, ExprKind};
+use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind};
 use crate::datastructures::span::Span;
+use crate::datastructures::types::ty::{EnumSetTy, TyId, TyKind};
 use crate::passes::type_checker::Checker;
 
 impl Checker<'_> {
@@ -31,12 +32,31 @@ impl Checker<'_> {
         self.error_trace_of(error, span, origin)
     }
 
-    /// The call of `std.fmt::error_trace` with the error id `error` (an expression of an error set type).
+    /// Whether a value of type `ty` has an error trace (`e.trace()`, `{e:trace}`): a value of an enum set type, or
+    /// of an enum without payloads that declares no method `trace` of its own (D228: such an enum can be an error
+    /// type).
+    pub(super) fn has_error_trace(&mut self, ty: TyId) -> bool {
+        match self.kind_of(ty) {
+            TyKind::EnumSet(_) => true,
+            TyKind::Enum { def, .. } => self.has_variant_ids(def) && self.program.assoc_fns(def, "trace").is_empty(),
+            _ => false,
+        }
+    }
+
+    /// The call of `std.fmt::error_trace` with the error `error` (an expression of an enum set type or an enum
+    /// without payloads).
     pub(super) fn error_trace_of(&mut self, error: ExprId, span: Span, origin: ast::NodeId) -> ExprId {
         let Some((f, result)) = self.lang.error_trace.and_then(|f| Some((f, self.fns.get(&f)?.result))) else {
             return self.error_expr(span, origin);
         };
-        // the function takes the number of the id: error ids are numbers at run time (`codegen`)
+        // the function takes the variant id of the error (`codegen`): an enum value is converted to it first
+        let error = match self.kind_of(self.ety(error)) {
+            TyKind::Enum { def, .. } => {
+                let word = self.types.intern(TyKind::EnumSet(EnumSetTy::Union(vec![def])));
+                self.add_derived_expr(ExprKind::Coerce { kind: Coercion::EnumToSet, expr: error }, word, error)
+            }
+            _ => error,
+        };
         let id = self.add_derived_expr(ExprKind::Cast(error), self.common.u32, error);
         self.add_expr(ExprKind::Call { callee: f, ty_args: vec![], args: vec![id] }, result, span, origin)
     }

@@ -35,6 +35,7 @@ exist; they are never chained.
 | `none` | `?T` | |
 | `P`, or a literal or collecting `for` that takes the type `P` | `T` | where `T` has a visible `@implicit` constructor `init(P p)`: calls it (*since 0.0.14*, see [Implicit constructors](#implicit-constructors)) |
 | `N` | `S`, and `S` → `N` | `N` an `@implicit` [`ext`](../items/ext.md) type of `S` (*since 0.0.7*); the bits are unchanged |
+| enum `A`, enum set `S` | enum set `S'` with `A ⊆ S'`, `S ⊆ S'` | [enum sets](../items/enums.md#enum-sets) (*since 0.0.9-preview*): the discriminant becomes the variant id; between sets nothing changes |
 
 Owner mutability converts only at the top of a type. Inside other types the owner types must match exactly
 (*invariance*): `[*mut T]` does not convert to `[*T]`, `&mut *mut T` not to `&mut *T`, `Box[*mut T]` not to

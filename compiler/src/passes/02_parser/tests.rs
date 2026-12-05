@@ -34,11 +34,12 @@ fn ty_str(t: &Type) -> String {
                 ty_str(ret),
                 params.iter().map(fn_type_param_str).collect::<Vec<_>>().join(", ")
             );
-            if !errset.is_empty() {
-                s += &format!(" !{}", errset.iter().map(path_str).collect::<Vec<_>>().join(" | "));
+            if let Some(e) = errset {
+                s += &format!(" !{}", ty_str(e));
             }
             s
         }
+        TypeKind::SetOp { op, lhs, rhs } => format!("{} {} {}", ty_str(lhs), op.symbol(), ty_str(rhs)),
     }
 }
 
@@ -1207,7 +1208,7 @@ fn functions() {
     assert_eq!(f.sig.params.len(), 2);
     assert!(!f.sig.params[0].is_mut && f.sig.params[1].is_mut);
     assert_eq!(ty_str(&f.sig.params[0].ty), "#u8");
-    assert_eq!(f.sig.errset.iter().map(path_str).collect::<Vec<_>>(), vec!["IoErr", "all"]);
+    assert_eq!(f.sig.errset.as_ref().map(ty_str).as_deref(), Some("IoErr | all"));
     assert_eq!(block_sx(f.body.as_ref().unwrap()), "{tail (unsafe (deref p))}");
     assert!(f.sig.receiver.is_none());
 
@@ -1585,6 +1586,38 @@ fn ext_declarations() {
     assert_eq!(ty_str(&n.target), "[T]");
     assert_eq!(n.generics[0].name.name, "T");
     assert_eq!(n.generics[0].bounds.len(), 1);
+}
+
+/// Enum set types (D228): `&` binds tighter than `|`, both are left-associative, prefixes bind tighter than
+/// both, parentheses group; after `as` a set type needs parentheses.
+#[test]
+fn enum_set_types() {
+    let shape = |src: &str| {
+        fn walk(t: &Type) -> String {
+            match &t.kind {
+                TypeKind::SetOp { op, lhs, rhs } => format!("({} {} {})", walk(lhs), op.symbol(), walk(rhs)),
+                _ => ty_str(t),
+            }
+        }
+        let (ty, errors) = parse_type(src);
+        assert!(errors.is_empty(), "errors in {src:?}: {errors:?}");
+        walk(&ty.unwrap())
+    };
+    assert_eq!(shape("A | B & C"), "(A | (B & C))");
+    assert_eq!(shape("A & B | C | D"), "(((A & B) | C) | D)");
+    assert_eq!(shape("(A | B) & C"), "((A | B) & C)");
+    assert_eq!(shape("?A | b::B"), "(?A | b::B)");
+    assert_eq!(shape("Result[u8, A | B]"), "Result[u8, A | B]");
+    assert_eq!(t("fn u32 (u32) !A & B"), "fn u32 (u32) !A & B");
+    // `as` takes no set type: these stay arithmetic
+    assert_eq!(e("x as u8 | y"), "(| (as x u8) y)");
+    assert_eq!(e("x as u32 & mask"), "(& (as x u32) mask)");
+    assert_eq!(e("x as (A | B)"), "(as x A | B)");
+    // a typed declaration, and an expression statement that only starts like one
+    let ItemKind::Fn(f) = only_item("u8 main() { A | B e = x; a | b; 0 }").kind else { panic!() };
+    assert_eq!(block_sx(f.body.as_ref().unwrap()), "{(local None A | B e x); (| a b); tail 0}");
+    let ItemKind::Alias(n) = only_item("pub use FsErr | NetErr as IoErr").kind else { panic!() };
+    assert_eq!((ty_str(&n.target).as_str(), n.name.name.as_str()), ("FsErr | NetErr", "IoErr"));
 }
 
 #[test]
@@ -2076,7 +2109,7 @@ fn empty_and_all_are_identifiers() {
     assert_eq!(e("List::empty()"), "(call List::empty)");
     assert_eq!(e("all + empty"), "(+ all empty)");
     let ItemKind::Fn(f) = only_item("u32 f() !all { 0 }").kind else { panic!() };
-    assert_eq!(path_str(&f.sig.errset[0]), "all");
+    assert_eq!(f.sig.errset.as_ref().map(ty_str).as_deref(), Some("all"));
 }
 
 #[test]

@@ -128,7 +128,7 @@ impl<'p> Checker<'p> {
                 TyKind::Struct { def, .. } if name.name == "alternate" && Some(def) == self.lang.formatter => {
                     return self.formatter_alternate(def, place, args, span, origin);
                 }
-                TyKind::Errset(_) if name.name == "trace" => {
+                _ if name.name == "trace" && self.has_error_trace(ty) => {
                     return self.error_trace_method(place, name, args, span, origin);
                 }
                 TyKind::Buffer(elem) if matches!(name.name.as_str(), "push" | "pop" | "swap_remove") => {

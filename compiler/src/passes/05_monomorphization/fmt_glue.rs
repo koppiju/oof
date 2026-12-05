@@ -114,7 +114,7 @@ impl Mono<'_> {
                 w.pieces.push(Piece::Text(format!("&{name}").into_bytes()));
                 return;
             }
-            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Errset(_) => Some(place),
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::EnumSet(_) => Some(place),
             // a plain enum with the provided `Fmt` is written by its name, like an error id (D228)
             TyKind::Enum { def, .. }
                 if self.generic.derived_fmt.contains(&def) && self.typed.has_variant_ids(def) =>

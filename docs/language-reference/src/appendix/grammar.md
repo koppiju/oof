@@ -114,7 +114,7 @@ function_decl   = [ "unsafe" ] type identifier [ generic_params ]
 params          = param { "," param } [ "," ] ;
 param           = [ "mut" ] type identifier [ condition ] ;
 condition       = ":" expression ;                                // no assignment; since 0.0.8, see Conditions
-error_clause    = "!" errset_ref { "|" errset_ref } ;
+error_clause    = "!" type ;                                          // error type (D228)
 generic_params  = "[" generic_param { "," generic_param } [ "," ] "]" ;
 generic_param   = identifier [ ":" path { "+" path } ] ;
 
@@ -168,7 +168,7 @@ assign_expr     = range_expr [ assign_op assign_expr ] ;              // non-ass
 assign_op       = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
                 | "+%=" | "-%=" | "*%=" | "+|=" | "-|=" ;
 range_expr      = [ coalesce ] ( ".." | "..=" ) [ coalesce ] | coalesce ;
-coalesce        = or_expr [ "else" coalesce ] { "as" type } ;    // fallback of an optional (since 0.0.9; was `??`);
+coalesce        = or_expr [ "else" coalesce ] { "as" unary_type } ;    // fallback of an optional (since 0.0.9; was `??`);
                                                                  // an `as` that ends the right operand of `else`
                                                                  // converts the whole `else` expression
 or_expr         = and_expr { "||" and_expr } ;
@@ -182,7 +182,7 @@ bitand          = shift { "&" shift } ;
 shift           = additive { ( "<<" | ">>" ) additive } ;
 additive        = mult { ( "+" | "-" | "+%" | "-%" | "+|" | "-|" ) mult } ;
 mult            = cast { ( "*" | "/" | "%" | "*%" ) cast } ;
-cast            = prefix { "as" type } ;
+cast            = prefix { "as" unary_type } ;
 prefix          = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "discard" ) prefix
                 | "unsafe" expression
                 | "new" "[" type "]"                                  // empty growable array
@@ -275,19 +275,22 @@ literal_pat     = [ "-" ] int_literal | char_literal | "true" | "false" ;
 See [Types](../types/index.md).
 
 ```text
-type            = path [ type_args ]                       // named type, incl. primitive types
+type            = intersection_ty { "|" intersection_ty } ; // enum set types (since 0.0.9-preview)
+intersection_ty = unary_type { "&" unary_type } ;
+unary_type      = path [ type_args ]                       // named type, incl. primitive types
                 | "Self"
                 | "[" type ";" const_expr "]"              // array
-                | "?" type                                 // optional
+                | "?" unary_type                           // optional
                 | "[" type "]"                             // growable array
                 | "[" "]" [ "mut" ] type                   // slice
-                | "*" [ "mut" ] type                       // owner
-                | "&" [ "mut" ] type                       // link
-                | "#" [ "mut" | "own" ] type               // raw pointer, owning raw pointer (since 0.0.7)
+                | "*" [ "mut" ] unary_type                 // owner
+                | "&" [ "mut" ] unary_type                 // link
+                | "#" [ "mut" | "own" ] unary_type         // raw pointer, owning raw pointer (since 0.0.7)
                 | [ "unsafe" ] "fn" [ type ] "(" [ fn_type_param { "," fn_type_param } [ "," ] ] ")" [ error_clause ]
                                                            // function pointer
                 | "(" type "," type { "," type } [ "," ] ")"   // tuple (since 0.0.9); "(" type ")" is the type
-                | "smu" type ;                             // shared-mutable storage (Concurrency)
+                | "smu" unary_type ;                       // shared-mutable storage (Concurrency)
+                                                           // the type after `as` is a unary type
 fn_type_param   = type [ identifier [ condition ] ] ;           // named, with a precondition (since 0.0.8)
 type_args       = "[" type { "," type } [ "," ] "]" ;
 primitive_type  = "u0" | "u1" | "char" | "u8" | "u16" | "u32" | "u64" | "usize"

@@ -12,6 +12,18 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   break and flushes it, then reads like `io::readln()`, so `k := usize::parse(io::readln("num > "))!!` replaces an
   `io::print` before the read. A string literal or an f-string picks it; `io::try_readln(prompt)` returns the
   errors instead of panicking (D218).
+- Enum set types (D228): `A | B` and `A & B` combine C-like enums that are not generic and error sets into a set
+  of variants, in any type position (`NumErr e = ..`, error clauses `T f() !ParseErr | RangeErr`,
+  type arguments) and as named sets (`pub use ParseErr | RangeErr as NumErr`). Sets compare by contents (`A | A` is
+  `A`, `(A | B) & (B | C)` is `B`); an empty intersection, `all`/`empty` as operands, enums with payloads and
+  generic enums are errors with a reason and a hint. A value converts implicitly to a superset (an enum to a set
+  containing it, a set to a larger set), also through function pointers and trait impls (an implementation may
+  fail with fewer errors); there is no implicit narrowing. A function may fail with an enum's variants
+  (`u32 digit(char c) !ParseErr { .. oof::BadDigit .. }`), forwards with `!` into larger sets, and `catch e` gives
+  a value of the enum; error traces record its raises and forwards, and `e.trace()` reads them. `match` on a set
+  names variants through their enums or the named set, `oof::Enum::V` raises a variant, and same-named variants
+  of two enums in one set are written through their enums. After `as`, a set type needs parentheses
+  (`x as (A | B)`); `x as u8 | y` stays arithmetic.
 - Every enum without payloads that is not generic implements `Fmt` (first step of D228): `{c}` writes the variant
   (`Red`), `{c:#}` qualifies it (`Color::Red`), and width and alignment pad it like a string (`{c:>8}`), as for error
   ids. `@impl(Fmt)` on such an enum is redundant (a warning with a fix that removes it); an `impl Fmt` written by

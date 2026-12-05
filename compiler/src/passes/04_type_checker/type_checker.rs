@@ -62,6 +62,7 @@ mod retired;
 mod sources;
 mod consts;
 mod ctors;
+mod enum_sets;
 mod errsets;
 mod expr;
 mod exts;
@@ -127,11 +128,12 @@ pub fn check_program(program: &Program, diags: &mut Diags) -> Typed {
 pub fn check_program_with(program: &Program, diags: &mut Diags, library: LibraryFns) -> Typed {
     let mut cx = Checker::new(program, diags);
     cx.collect_items();
+    // the variant ids and contents of error sets first: aliases may name set types (`use A | B as U`)
+    cx.errset_sigs();
     cx.alias_sigs();
     cx.ext_sigs();
     cx.collect_impls();
     cx.derive_plain_enum_fmt();
-    cx.errset_sigs();
     cx.struct_sigs();
     cx.enum_sigs();
     cx.fn_sigs();

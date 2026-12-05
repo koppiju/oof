@@ -103,9 +103,61 @@ Enums can have inherent impls and implement traits like structs (see [Traits](tr
 *Since 0.0.9-preview (D228).* Besides its discriminant, every variant of a C-like enum that is not generic has a
 *variant id*: a number that is unique in the whole program (the error ids of [error sets](errsets.md) are numbered
 in the same sequence). The ids of one enum are consecutive, in declaration order; 0 is no variant. A value of the
-enum itself is stored as its discriminant. Variant ids are how a failed call reports its error (see
-[Errors](../errors.md)), so the variants of different enums never collide in one error word. They are not visible
-to programs (`as` yields the discriminant) and may change whenever the program changes.
+enum itself is stored as its discriminant. A value of an [enum set](#enum-sets) and the error of a failed call
+are stored as variant ids, so the variants of different enums never collide in one value. Variant ids are not
+visible to programs (`as` yields the discriminant) and may change whenever the program changes.
+
+## Enum sets
+
+*Since 0.0.9-preview (D228).* An *enum set type* is a set of variants, combined from C-like enums that are not
+generic (and from [error sets](errsets.md)) with the set operators `|` (union) and `&` (intersection):
+
+```text
+set_type = intersection { "|" intersection } ;
+intersection = unary_type { "&" unary_type } ;      // unary_type: a type without set operators at its top level
+```
+
+```oof
+@copy
+enum ParseErr(Empty, BadDigit)
+@copy
+enum RangeErr(TooBig)
+pub use ParseErr | RangeErr as NumErr               // a named set: a type alias
+
+u32 parse([]char s) !NumErr { .. }                   // fails with a variant of either enum
+NumErr e = RangeErr::TooBig                          // implicit: RangeErr ⊆ NumErr
+RangeErr r = e                                       // error: NumErr is not a subset of RangeErr
+```
+
+1. The operands are C-like enums that are not generic, error sets and other set types. Every variant belongs to
+   exactly one enum and is identified by its enum and its name, never by its name alone. A set denotes the variants
+   of its operands; `A | B` contains the variants of both, `A & B` those of both `A` and `B`.
+2. Sets are compared by their contents: `|` and `&` are commutative, associative and idempotent, `A | A` is `A`
+   itself, and `(A | B) & (B | C)` is `B`. A set of the variants of one enum is that enum.
+3. `&` binds tighter than `|`; parentheses group. The operands are unary types: `?A | B` is `(?A) | B`, which is an
+   error since `?A` is no enum. After `as`, a set type is written in parentheses (`x as (A | B)`), since `x as u8 |
+   y` is an arithmetic expression.
+4. An intersection without variants (`A & B` of two different enums) is a compile error where it is written: the
+   type would have no values. `all` and `empty` cannot be operands. An enum whose variants carry payloads cannot be
+   an operand yet, nor can a generic enum or a type parameter.
+5. A value of a set type `S` converts implicitly to a set type `S'` if every variant of `S` is one of `S'`
+   (`S ⊆ S'`): from an enum to a set containing it, and from a set to a superset. There is no implicit narrowing;
+   a value is narrowed with `match`. Containers do not convert: `[A]` is not a `[A | B]`.
+6. Values of any two set types (enums included) can be compared with `==` and `!=`; variants are equal only if they
+   are the same variant of the same enum.
+7. A `match` on a value of a set type has arms whose patterns name variants through their enums (`ParseErr::Empty`)
+   or through a named set that contains them (`NumErr::TooBig`). The arms must cover every variant of the set, or
+   end with `_`.
+8. Two enums of a set may declare variants of the same name: both are members, and the name is ambiguous through
+   the set. `NumErr::X` or `oof::X` is then an error listing the variants, which are written through their enums.
+9. Every set type implements [`Fmt`](../expr/format.md): `{e}` writes the variant (`TooBig`), `{e:#}` the variant
+   qualified by its enum (`RangeErr::TooBig`), padded like a string.
+10. A set type is a copy type. Its values are stored as [variant ids](#variant-ids): converting an enum to a set
+    turns its discriminant into the variant id, converting a set to a superset changes nothing.
+
+The main use of sets is the [error type](../errors.md) of functions: `T f() !A | B` fails with a variant of `A` or
+of `B`, and forwarding a callee's errors needs the callee's error type to be a subset. `A & B` names the errors that
+two sets have in common, for example the error type of code that works with either of two subsystems.
 
 ## Sum types
 

@@ -225,6 +225,9 @@ impl<'p> Checker<'p> {
                     }
                     Ok(None) => {}
                 }
+                if let Some(v) = self.set_variant_by_path(path, ty) {
+                    return self.error_id_pat(v, ty, span, origin);
+                }
                 match self.pat_variant(path, ty, span) {
                     Some((_, v)) if !v.fields.is_empty() => {
                         let n = vec!["_"; v.fields.len()].join(", ");
@@ -444,16 +447,27 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The pattern of error id `id` matching a value of type `ty`, which must be an error set containing it
-    /// (`docs/language-reference/src/errors.md#matching-errors`).
+    /// The variant named by `path` in a pattern matching a value of the enum set type `ty` (D228): it is matched by
+    /// its variant id like an error id. `None` for other paths and scrutinee types.
+    fn set_variant_by_path(&mut self, path: &ast::Path, ty: TyId) -> Option<DefId> {
+        if !matches!(self.kind_of(ty), TyKind::EnumSet(_)) {
+            return None;
+        }
+        self.numbered_variant(path)
+    }
+
+    /// The pattern of error id or variant `id` matching a value of type `ty`, which must be an enum set type
+    /// containing it (`docs/language-reference/src/errors.md#matching-errors`).
     fn error_id_pat(&mut self, id: DefId, ty: TyId, span: Span, origin: ast::NodeId) -> PatId {
         let id_ty = self.error_id_ty(id);
         let kind = match self.kind_of(ty) {
-            TyKind::Errset(_) if !self.errset_subset(id_ty, ty) => {
+            TyKind::EnumSet(_) if !self.errset_subset(id_ty, ty) => {
                 self.report_id_not_in_set(id, ty, "", span);
                 PatKind::Wild
             }
-            TyKind::Errset(_) | TyKind::Error => PatKind::Const(id),
+            TyKind::EnumSet(_) | TyKind::Error => PatKind::Const(id),
+            // a variant named through an alias of a set (`U::X`) matching a value of its own enum
+            TyKind::Enum { def, .. } if self.program.def(id).parent == Some(def) => PatKind::Const(id),
             _ => {
                 let (ts, ids) = (self.ty_str(ty), self.error_id_str(id));
                 self.pattern_mismatch(span, &ts, &format!("the error id `{ids}`"));

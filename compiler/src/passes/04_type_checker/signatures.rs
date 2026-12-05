@@ -215,7 +215,7 @@ impl<'p> Checker<'p> {
             Some(param) => param,
             None => self.lower_ty(&sig.ret),
         };
-        let errset = self.lower_errset_clause(&sig.errset);
+        let errset = self.lower_error_type(sig.errset.as_ref());
         if is_extern {
             if errset.is_some() {
                 let d = self

@@ -86,7 +86,7 @@ impl<'a> Cx<'a> {
             TyKind::Float(FloatTy::F64) => "double".to_string(),
             TyKind::IntVar(_) => "int64_t".to_string(),
             TyKind::FloatVar(_) => "double".to_string(),
-            TyKind::Errset(_) => "uint32_t".to_string(),
+            TyKind::EnumSet(_) => "uint32_t".to_string(),
             TyKind::Fallible { value, .. } => {
                 let value = *value;
                 self.fallible_cty(value, define)

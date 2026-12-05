@@ -73,7 +73,7 @@ impl<'r> Lengths<'r> {
             parts.map(|t| self.overwrite_of(t, depth + 1)).max().unwrap_or(Overwrite::Nothing)
         };
         match self.rel.kind(ty) {
-            TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Errset(_) => {
+            TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::EnumSet(_) => {
                 Overwrite::Nothing
             }
             TyKind::Never | TyKind::Fn(_) => Overwrite::Nothing,

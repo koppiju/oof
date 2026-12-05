@@ -191,7 +191,7 @@ impl Cx<'_> {
             Some(TyKind::Slice { elem, .. }) if matches!(self.kind(elem), TyKind::Char) => {
                 format!("oofrt_fmt_str({sink}, (const uint8_t *)({v}).ptr, ({v}).len, {spec_c}); ")
             }
-            Some(TyKind::Errset(_)) => self.format_variant_name(out, v, spec),
+            Some(TyKind::EnumSet(_)) => self.format_variant_name(out, v, spec),
             // a plain enum with the provided `Fmt` like an error id, by its variant id (D228)
             Some(TyKind::Enum { def, .. }) if self.typed.has_variant_ids(def) => {
                 let id = self.variant_id_of(def, v);

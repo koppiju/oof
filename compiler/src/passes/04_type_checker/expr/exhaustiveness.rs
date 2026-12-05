@@ -225,7 +225,7 @@ impl<'p> Checker<'p> {
                 Some(self.enums.get(&def)?.variants.iter().map(|v| Ctor::Def(v.def)).collect())
             }
             // `all` is open: it needs a wildcard
-            TyKind::Errset(_) => Some(self.errset_ids(ty)?.into_iter().map(Ctor::Def).collect()),
+            TyKind::EnumSet(_) => Some(self.errset_ids(ty)?.into_iter().map(Ctor::Def).collect()),
             TyKind::Optional(_) => Some(vec![Ctor::None, Ctor::Some]),
             TyKind::Tuple(_) => Some(vec![Ctor::Tuple]),
             TyKind::Int(it) => {
