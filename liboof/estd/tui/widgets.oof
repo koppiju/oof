@@ -1,0 +1,308 @@
+// The widgets of `estd.tui`: `Block` (a border with a title), `Paragraph` (lines of styled text, optionally
+// wrapped), `List` (lines with one of them selected) and `Gauge` (a progress bar). Each is a value that draws itself
+// into a rectangle (`Widget`): build it, set its public fields, and draw it with `f.render(&w, area)`. Nothing is
+// kept between frames; a program keeps its state (the selected item, the progress) itself and builds the widgets
+// from it every frame.
+
+use .buffer::{ Buffer, Rect, Widget }
+use .style::{ Style }
+use .text::{ Align, Line }
+use .unicode
+
+/// The lines a `Block` draws its border with.
+@copy
+@impl(Eq)
+pub enum BorderType(
+    /// Thin lines with square corners: `┌─┐`.
+    Plain,
+    /// Thin lines with round corners: `╭─╮`.
+    Rounded,
+    /// Double lines: `╔═╗`.
+    Double,
+    /// Thick lines: `┏━┓`.
+    Thick,
+    /// No border: the block only draws its title (in its first row) and its background.
+    Hidden,
+)
+
+/// A border around an area, with a title in the top border: the frame of a panel. `inner(area)` is what is left
+/// inside for the content.
+///
+///     b := Block("Snake")
+///     f.render(&b, area)
+///     f.render(&board, b.inner(area))
+@impl(Fmt)
+pub struct Block(pub [char] title, pub BorderType kind, pub Style style, pub Style border_style, pub Align title_align)
+
+impl Block {
+    /// A plain border without a title.
+    pub Self init() { Block("") }
+
+    /// A plain border with the title `title` at the left of its top edge.
+    pub Self init([]char title) { Self(title.to_array(), BorderType::Plain, Style(), Style(), Align::Left) }
+
+    /// The area inside the border (inside the title row of a block without a border).
+    pub Rect .inner(Rect area) {
+        if this.kind != BorderType::Hidden { return area.inner(1) }
+        if this.title.len == 0 { return area }
+        Rect(area.x, area.y +| 1, area.w, area.h -| 1)
+    }
+}
+
+impl Widget for Block {
+    u0 .render(Rect area, &mut Buffer buf) {
+        buf.set_style(area, this.style)
+        if area.is_empty() { return }
+        if this.kind != BorderType::Hidden { draw_border(buf, area, this.kind, this.style.patch(this.border_style)) }
+        if this.title.len == 0 { return }
+        inset := if this.kind == BorderType::Hidden { 0u16 } else { 1u16 }
+        row := Rect(area.x +| inset, area.y, area.w -| (inset +| inset), 1)
+        Line::styled(this.title[..], this.style)->with_align(this.title_align).render_row(buf, row, Style())
+    }
+}
+
+/// The characters of a border of type `kind`: horizontal, vertical, and the corners top left, top right, bottom
+/// left, bottom right.
+(u32, u32, u32, u32, u32, u32) border_chars(BorderType kind) {
+    match kind {
+        Rounded => (0x2500, 0x2502, 0x256d, 0x256e, 0x2570, 0x256f),
+        Double => (0x2550, 0x2551, 0x2554, 0x2557, 0x255a, 0x255d),
+        Thick => (0x2501, 0x2503, 0x250f, 0x2513, 0x2517, 0x251b),
+        _ => (0x2500, 0x2502, 0x250c, 0x2510, 0x2514, 0x2518),
+    }
+}
+
+/// Draws a border of type `kind` in style `s` along the edges of `area`.
+u0 draw_border(&mut Buffer buf, Rect area, BorderType kind, Style s) {
+    h, v, tl, tr, bl, br := border_chars(kind)
+    right := area.right() -| 1
+    bottom := area.bottom() -| 1
+    for x in area.x..area.right() {
+        discard buf.set(x, area.y, h, s)
+        discard buf.set(x, bottom, h, s)
+    }
+    for y in area.y..area.bottom() {
+        discard buf.set(area.x, y, v, s)
+        discard buf.set(right, y, v, s)
+    }
+    discard buf.set(area.x, area.y, tl, s)
+    discard buf.set(right, area.y, tr, s)
+    discard buf.set(area.x, bottom, bl, s)
+    discard buf.set(right, bottom, br, s)
+}
+
+/// Lines of styled text in a rectangle, each aligned by its own `align`, in `style` (patched with the styles of the
+/// spans). With `wrap`, a line longer than the rectangle is broken at spaces (words longer than a row are broken
+/// anywhere); without, it is cut off. `scroll` rows of the wrapped text are skipped at the top.
+///
+///     mut p := Paragraph("Game over!\nPress r to restart")
+///     p.align(Align::Center)
+@impl(Fmt)
+pub struct Paragraph(pub [Line] lines, pub Style style, pub u1 wrap, pub u16 scroll)
+
+impl Paragraph {
+    /// An empty paragraph.
+    pub Self init() { Self(new [Line], Style(), false, 0) }
+
+    /// The text `content`, one line per line of the text (separated by `\n`), in the default style.
+    pub Self init([]char content) {
+        mut p := Paragraph()
+        for part in content.split('\n') { p.lines.push(Line(part[..])) }
+        p
+    }
+
+    /// Appends the line `l`.
+    pub u0 mut.push(Line l) { this.lines.push(l) }
+
+    /// Aligns every line by `a`.
+    pub u0 mut.align(Align a) {
+        for &mut l in this.lines { l.align = a }
+    }
+
+    /// The number of rows the paragraph takes when it is drawn `width` cells wide.
+    pub usize .height(u16 width) {
+        mut usize rows = 0
+        for &l in this.lines { rows +|= this.rows_of(l, width).len }
+        rows
+    }
+
+    /// The rows line `l` takes in `width` cells: the line itself, or its wrapped pieces.
+    [Line] .rows_of(&Line l, u16 width) {
+        if !this.wrap || width == 0 || l.width() <= width as usize { return new [l.clone()] }
+        wrap_line(l, width as usize)
+    }
+}
+
+impl Widget for Paragraph {
+    u0 .render(Rect area, &mut Buffer buf) {
+        buf.set_style(area, this.style)
+        mut usize skip = this.scroll as usize
+        mut u16 y = area.y
+        for &l in this.lines {
+            for &row in this.rows_of(l, area.w) {
+                if y >= area.bottom() { return }
+                if skip > 0 {
+                    skip -= 1
+                    continue
+                }
+                row.render_row(buf, Rect(area.x, y, area.w, 1), this.style)
+                y +|= 1
+            }
+        }
+    }
+}
+
+/// The pieces of `l` that fit into `width` cells each, broken after the last space that fits (anywhere if there is
+/// none). Runs of spaces become one space, and the spaces at a break are dropped.
+[Line] wrap_line(&Line l, usize width) {
+    mut [Line] rows = new [Line]
+    mut cur := Line()
+    cur.align = l.align
+    mut usize used = 0
+    // the style of a space seen after a word, written only if the next word stays in the row
+    mut ?Style space = none
+    for &s in l.spans {
+        mut usize i = 0
+        chars := s.text[..]
+        while i < chars.len {
+            word_end := next_break(chars, i)
+            // `next_break` ends the word within `chars`, after `i`
+            if word_end > chars.len || word_end <= i { break }
+            word := chars[i..word_end]
+            i = word_end
+            if word == " " {
+                if used > 0 { space = some(s.style) }
+                continue
+            }
+            gap := if space == none { 0usize } else { 1usize }
+            if used > 0 && used +| gap +| unicode::text_width(word) > width {
+                rows.push(replace(&mut cur, Line()))
+                cur.align = l.align
+                used = 0
+                space = none
+            }
+            if some(st) = space {
+                cur.push(" ", st)
+                used +|= 1
+                space = none
+            }
+            used +|= put_word(&mut cur, &mut rows, word, s.style, width, used, l.align)
+        }
+    }
+    rows.push(cur)
+    rows
+}
+
+/// The end of the word, or of the single space, starting at byte `i` of `chars`.
+usize next_break([]char chars, usize i) {
+    if i < chars.len && chars[i] == ' ' { return i +| 1 }
+    mut usize j = i
+    while j < chars.len && chars[j] != ' ' { j += 1 }
+    j
+}
+
+/// Appends `word` in style `s` to `cur`, which has `used` of `width` cells filled; a word longer than a row is broken
+/// over as many rows as it needs (the full ones are pushed to `rows`). Returns the cells of `cur` filled afterwards
+/// minus `used`.
+usize put_word(&mut Line cur, &mut [Line] rows, []char word, Style s, usize width, usize used, Align a) {
+    w := unicode::text_width(word)
+    if used +| w <= width {
+        cur.push(word, s)
+        return w
+    }
+    // longer than a row: piece by piece
+    mut usize filled = used
+    mut usize start = 0
+    mut usize i = 0
+    while i < word.len {
+        c, n := unicode::decode(word, i)
+        cw := unicode::width(c) as usize
+        if filled +| cw > width && filled > 0 {
+            if start <= i && i <= word.len { cur.push(word[start..i], s) }
+            rows.push(replace(cur, Line()))
+            cur.align = a
+            filled = 0
+            start = i
+        }
+        filled +|= cw
+        i +|= n
+    }
+    if start <= word.len { cur.push(word[start..], s) }
+    filled -| used
+}
+
+/// Lines with one of them selected, as in a menu: the selected line is drawn in `highlight` and marked with
+/// `marker`; the others are indented by the marker's width. The list scrolls so that the selected line is visible.
+///
+///     mut l := List(["New game", "High scores", "Quit"])
+///     l.selected = some(menu_index)
+@impl(Fmt)
+pub struct List(pub [Line] items, pub ?usize selected, pub Style style, pub Style highlight, pub [char] marker)
+
+impl List {
+    /// The lines `items`, none selected, the selected one reversed and marked with `> `.
+    pub Self init([Line] items) { Self(items, none, Style(), Style().reversed(), "> ".to_array()) }
+
+    /// The index of the first item shown in `height` rows: 0, or as far down as the selected item needs.
+    pub usize .offset(u16 height) {
+        sel := this.selected else return 0
+        if height == 0 || sel < height as usize { return 0 }
+        sel -| (height as usize -| 1)
+    }
+}
+
+impl Widget for List {
+    u0 .render(Rect area, &mut Buffer buf) {
+        buf.set_style(area, this.style)
+        indent := unicode::text_width(this.marker[..]).min(area.w as usize) as u16
+        first := this.offset(area.h)
+        mut u16 y = area.y
+        for i in first..this.items.len {
+            if y >= area.bottom() || i >= this.items.len { return }
+            row := area.row(y -| area.y)
+            text_area := Rect(row.x +| indent, y, row.w -| indent, 1)
+            if this.selected == some(i) {
+                s := this.style.patch(this.highlight)
+                buf.set_style(row, this.highlight)
+                discard buf.print_within(row.x, y, this.marker[..], s, text_area.x)
+                this.items[i].render_row(buf, text_area, s)
+            } else {
+                this.items[i].render_row(buf, text_area, this.style)
+            }
+            y +|= 1
+        }
+    }
+}
+
+/// A progress bar: `percent` (0 to 100, more counts as 100) of its width filled with blocks in `filled`, the rest in
+/// `style`, with `label` in the middle (the percentage if it is empty).
+///
+///     mut g := Gauge(75)
+///     g.filled = Style().fg(Color::Green)
+@impl(Fmt)
+pub struct Gauge(pub u8 percent, pub [char] label, pub Style style, pub Style filled)
+
+impl Gauge {
+    /// A gauge filled to `percent`, labelled with the percentage.
+    pub Self init(u8 percent) { Self(percent, new [char], Style(), Style()) }
+}
+
+impl Widget for Gauge {
+    u0 .render(Rect area, &mut Buffer buf) {
+        buf.set_style(area, this.style)
+        if area.is_empty() { return }
+        p := this.percent.min(100) as usize
+        // the filled width in eighths of a cell
+        eighths := (area.w as usize).saturating_mul(8).saturating_mul(p) / 100
+        full := (eighths / 8) as u16
+        filled := this.style.patch(this.filled)
+        for y in area.y..area.bottom() {
+            for x in area.x..area.x +| full { discard buf.set(x, y, 0x2588, filled) }
+            part := (eighths % 8) as u32
+            if part > 0 { discard buf.set(area.x +| full, y, 0x2590 -% part, filled) }
+        }
+        label := if this.label.len == 0 { f"{p}%".to_str() } else { this.label.copy() }
+        row := area.row(area.h / 2)
+        Line::styled(label[..], Style())->with_align(Align::Center).render_row(buf, row, this.style)
+    }
+}

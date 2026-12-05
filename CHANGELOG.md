@@ -31,6 +31,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `term.draw(f)` writes only the cells that changed since the last frame. `term.poll(timeout)` returns key events
   (`Key::Char('q')`, arrows, function keys, Ctrl and Alt) and `Resize`. Styles with named, 256 and RGB colours and
   attributes; wide characters take two cells. Frames drawn off screen give their text for tests.
+- `estd.tui` widgets and layout: `Block` (plain, rounded, double, thick or hidden borders with a title),
+  `Paragraph` (styled lines, aligned, optionally word-wrapped and scrolled), `List` (a menu with a selected,
+  scrolled-to item) and `Gauge`; `Line`s of styled `Span`s; `Layout::vertical([Length(3), Fill(1)]).split2(area)`
+  divides a rectangle by lengths, percentages, fill weights and minimums, with margins and spacing.
 - The collections of `std.collections` implement `Fmt` when their elements do: `io::println(m)` writes a map as
   `{k: v, ..}`, a set as `{a, ..}`, a deque and a heap as `[a, ..]`.
 - Raw pointers are formattable: `{p}` writes the address of a `#T`, `#mut T` or `#own T` in lower-case hex with

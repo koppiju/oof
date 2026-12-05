@@ -1,0 +1,31 @@
+0,0 20x3  0,3 20x6  0,9 20x1  
+0,0 5x10  5,0 10x10  15,0 5x10  
+0,0 4x10  4,0 16x10  
+1,1 18x2  1,4 18x5  
+0,0 20x3  0,3 20x3  0,6 20x4  
+
+Rect(x: 0, y: 0, w: 20, h: 4) Rect(x: 0, y: 0, w: 0, h: 0) Rect(x: 0, y: 0, w: 19, h: 10) Rect(x: 19, y: 0, w: 0, h: 10) Rect(x: 19, y: 0, w: 1, h: 10)
+score: 42 9 4 Style(fg: Red, bg: Reset, attrs: 0)
+score: 42   
+    mid     
+       right
+some(Cell(ch: 50, style: Style(fg: Reset, bg: Reset, attrs: 1)))
+╔═════════Snake╗
+║  Game over!  ║
+║   Press r    ║
+╚══════════════╝
+hidden          
+verylongwordthat
+breaks and more 
+words           
+                
+4 1 Rect(x: 1, y: 1, w: 14, h: 2) Rect(x: 0, y: 5, w: 16, h: 4)
+╭─╮ ┏━┓
+│ │ ┃ ┃
+╰─╯ ┗━┛
+  scores  
+  help    
+> quit    
+1 0 some(Cell(ch: 62, style: Style(fg: Reset, bg: Reset, attrs: 32)))
+███55%    
+███done███
