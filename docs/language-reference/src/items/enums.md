@@ -138,8 +138,8 @@ RangeErr r = e                                       // error: NumErr is not a s
    error since `?A` is no enum. After `as`, a set type is written in parentheses (`x as (A | B)`), since `x as u8 |
    y` is an arithmetic expression.
 4. An intersection without variants (`A & B` of two different enums) is a compile error where it is written: the
-   type would have no values. `all` and `empty` cannot be operands. An enum whose variants carry payloads cannot be
-   an operand yet, nor can a generic enum or a type parameter.
+   type would have no values. `all` and `empty` cannot be operands, nor can a generic enum, a type parameter or
+   (for now) a linear enum. An enum whose variants carry payloads can be an operand: see rule 11.
 5. A value of a set type `S` converts implicitly to a set type `S'` if every variant of `S` is one of `S'`
    (`S ⊆ S'`): from an enum to a set containing it, and from a set to a superset. There is no implicit narrowing;
    a value is narrowed with `match`. Containers do not convert: `[A]` is not a `[A | B]`.
@@ -152,8 +152,31 @@ RangeErr r = e                                       // error: NumErr is not a s
    the set. `NumErr::X` or `oof::X` is then an error listing the variants, which are written through their enums.
 9. Every set type implements [`Fmt`](../expr/format.md): `{e}` writes the variant (`TooBig`), `{e:#}` the variant
    qualified by its enum (`RangeErr::TooBig`), padded like a string.
-10. A set type is a copy type. Its values are stored as [variant ids](#variant-ids): converting an enum to a set
-    turns its discriminant into the variant id, converting a set to a superset changes nothing.
+10. A set of enums without payloads is a copy type. Its values are stored as [variant ids](#variant-ids): converting
+    an enum to a set turns its discriminant into the variant id, converting a set to a superset changes nothing.
+11. A set with an enum with payloads among its operands *holds values* (*since 0.0.9-preview*): a value is a value
+    of one of its enums, with its payload. `match` binds the payloads (`ParseErr::Unexpected(c, at) => ..`), `{e}`
+    writes the held value by its enum's `Fmt` (if every enum of the set implements it), and the set is a copy type
+    if all its enums are. Such a set does not support `==`, and a set of variant ids does not convert to a set that
+    holds values (yet). It is laid out like an enum with one variant per operand enum.
+
+```oof
+enum ParseErr(Unexpected(char c, Pos at), End)
+@copy
+enum IoErr(Closed)
+use ParseErr | IoErr as ReadErr
+
+char read(u32 i) !ReadErr {
+    if i == 9 { oof::Closed }
+    next(i)!                                // ParseErr → ReadErr
+}
+
+match e {                                   // e: ReadErr
+    ParseErr::Unexpected(c, at) => ..,
+    ParseErr::End => ..,
+    IoErr::Closed => ..,
+}
+```
 
 The main use of sets is the [error type](../errors.md) of functions: `T f() !A | B` fails with a variant of `A` or
 of `B`, and forwarding a callee's errors needs the callee's error type to be a subset. `A & B` names the errors that

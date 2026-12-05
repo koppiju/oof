@@ -465,6 +465,7 @@ impl<'p> Checker<'p> {
             TyKind::Error | TyKind::Never => None,
             TyKind::Struct { .. }
             | TyKind::Enum { .. }
+            | TyKind::EnumSet(_)
             | TyKind::Tuple(_)
             | TyKind::Param { .. }
             | TyKind::Ext { .. }

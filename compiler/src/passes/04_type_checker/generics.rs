@@ -441,7 +441,16 @@ impl<'p> Checker<'p> {
     pub(super) fn is_intrinsic_fmt(&mut self, ty: TyId) -> bool {
         let Some(fmt) = self.lang.fmt else { return false };
         match self.kind_of(ty) {
-            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::EnumSet(_) => true,
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
+            // a set holding values is written by the `Fmt` of its enums (D228)
+            TyKind::EnumSet(_) if self.set_holds_values(ty) => {
+                let atoms = self.set_atoms(ty);
+                atoms.into_iter().all(|a| {
+                    let t = self.types.intern(TyKind::Enum { def: a, args: vec![] });
+                    self.implements(t, fmt)
+                })
+            }
+            TyKind::EnumSet(_) => true,
             // its address, `0x7ffc..`: formatting never reads through a raw pointer
             TyKind::Raw { .. } => true,
             // text, or `[a, b, c]` (D203)

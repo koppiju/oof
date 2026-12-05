@@ -37,7 +37,7 @@ impl Checker<'_> {
     /// type).
     pub(super) fn has_error_trace(&mut self, ty: TyId) -> bool {
         match self.kind_of(ty) {
-            TyKind::EnumSet(_) => true,
+            TyKind::EnumSet(_) => !self.set_holds_values(ty),
             TyKind::Enum { def, .. } => self.has_variant_ids(def) && self.program.assoc_fns(def, "trace").is_empty(),
             _ => false,
         }

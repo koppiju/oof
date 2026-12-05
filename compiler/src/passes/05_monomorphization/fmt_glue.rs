@@ -49,6 +49,11 @@ impl Mono<'_> {
                 }
                 w.pieces.push(Piece::Text(b")".to_vec()));
             }
+            // a set holding values (D228): the value of the atom it holds
+            TyKind::Enum { def, .. } if self.wrapper_atoms.contains_key(&def) => {
+                let arms = self.fmt_wrapped(b, recv, self_ty);
+                w.stmts.push(Stmt::Expr(arms));
+            }
             TyKind::Enum { def, .. }
                 if self.generic.derived_fmt.contains(&self.generic_def(def)) && !self.typed.has_variant_ids(def) =>
             {
@@ -86,6 +91,22 @@ impl Mono<'_> {
             }
             if !links.is_empty() {
                 w.pieces.push(Piece::Text(b")".to_vec()));
+            }
+            this.flush(b, &mut w);
+            b.block(w.stmts, None, unit)
+        })
+    }
+
+    /// `match place { A(a) => a.fmt(out), .. }` for the value at `place` of the wrapper enum of a set that holds
+    /// values (D228): the wrapped value, written by its own `Fmt`.
+    fn fmt_wrapped(&mut self, b: &mut Builder, place: ExprId, wrapper_ty: TyId) -> ExprId {
+        let unit = self.typed.common.unit;
+        self.match_variants(b, place, wrapper_ty, unit, &mut |this, b, _, links| {
+            let mut w = FieldWriter { stmts: Vec::new(), pieces: Vec::new(), values: Vec::new() };
+            for (link, ty) in links {
+                let ty = this.linked_by_binding(ty);
+                let value = b.expr(ExprKind::Deref(link), ty);
+                this.write_value(b, &mut w, value, ty);
             }
             this.flush(b, &mut w);
             b.block(w.stmts, None, unit)

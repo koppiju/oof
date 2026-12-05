@@ -14,6 +14,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Binding;
+use crate::passes::type_checker::coerce::Allocating;
 use crate::passes::type_checker::{Checker, path_str};
 use crate::utils::diag::{Diag, Edit, Fix};
 
@@ -355,7 +356,8 @@ impl<'p> Checker<'p> {
         self.b.push_scope();
         let binding = self.b.add_local("<error>", error_ty, false, LocalKind::Binding, span);
         let value = self.local_expr(binding, span, origin);
-        let converts = !self.fitting_implicit_inits(value, own).is_empty();
+        let builtin = self.builtin_coercion(value, own, false, Allocating::Allowed).is_some();
+        let converts = builtin || !self.fitting_implicit_inits(value, own).is_empty();
         let error = converts.then(|| self.coerce(value, own));
         self.b.pop_scope();
         Some(Handler::ForwardConverted { binding, error: error? })
@@ -439,7 +441,7 @@ impl<'p> Checker<'p> {
             return self.add_expr(ExprKind::PanicNamed(name.name.clone()), never, span, origin);
         }
         let error = match target {
-            ast::OofTarget::Id(path) if !abort && self.b.errset.is_some_and(|own| !self.is_set_like(own)) => {
+            ast::OofTarget::Id(path) if !abort && self.b.errset.is_some_and(|own| self.holds_error_values(own)) => {
                 self.oof_variant(path, None, abort, span, origin)
             }
             ast::OofTarget::Id(path) => self.oof_id(path, abort, span, origin),
@@ -536,7 +538,7 @@ impl<'p> Checker<'p> {
     /// The operand of `oof e`: a value of an error set type (a subset of the function's set for a throw).
     fn oof_value(&mut self, e: &ast::Expr, abort: bool) -> Option<ExprId> {
         // an error held as a value (D228): `oof e` converts `e` to the function's error type
-        if let Some(own) = self.b.errset.filter(|own| !abort && !self.is_set_like(*own))
+        if let Some(own) = self.b.errset.filter(|own| !abort && self.holds_error_values(*own))
             && self.b.context_depth == 0
         {
             let because = self.errset_clause_label();
@@ -587,13 +589,30 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> Option<ExprId> {
         let own = self.b.errset.filter(|_| !abort);
-        let own_enum = own.and_then(|t| match self.kind_of(t) {
-            TyKind::Enum { def, .. } => Some(def),
-            _ => None,
-        });
-        let variant = match (path.segments.as_slice(), own_enum) {
-            ([name], Some(e)) => self.program.children(e).iter().copied().find(|v| self.program.def(*v).name == name.name),
-            ([_], None) => None,
+        // the enums whose variants the function fails with: its error type, or the enums of its set
+        let own_enums: Vec<DefId> = match own.map(|t| self.kind_of(t)) {
+            Some(TyKind::Enum { def, .. }) => vec![def],
+            Some(TyKind::EnumSet(_)) => own.map(|t| self.set_atoms(t)).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let own_enum = own_enums.first().copied();
+        let variant = match path.segments.as_slice() {
+            [name] => {
+                let named = |c: &Self, e: &DefId| c.program.children(*e).iter().copied().find(|v| c.program.def(*v).name == name.name);
+                let found: Vec<DefId> = own_enums.iter().filter_map(|e| named(self, e)).collect();
+                match found.as_slice() {
+                    [v] => Some(*v),
+                    [] => None,
+                    _ => {
+                        let names: Vec<String> = found.iter().map(|v| format!("`oof::{}`", self.error_id_str(*v))).collect();
+                        let d = self
+                            .err(span, format!("the variant `{}` is ambiguous: write one of {}", name.name, names.join(", ")))
+                            .hint("qualify the variant with its enum");
+                        self.emit(d);
+                        return None;
+                    }
+                }
+            }
             _ => match self.lookup_path(path) {
                 Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Variant => Some(d),
                 _ => None,

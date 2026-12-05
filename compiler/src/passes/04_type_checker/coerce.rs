@@ -346,7 +346,10 @@ impl<'p> Checker<'p> {
             {
                 return Some((mk(self, Coercion::Freeze, e), RANK_LINK));
             }
-            (TyKind::EnumSet(_), TyKind::EnumSet(_)) if self.errset_subset(from, to) => {
+            // a set of variant ids into a set that holds values is not supported yet (D228)
+            (TyKind::EnumSet(_), TyKind::EnumSet(_))
+                if self.errset_subset(from, to) && (self.set_holds_values(from) || !self.set_holds_values(to)) =>
+            {
                 return Some((mk(self, Coercion::SetWiden, e), RANK_WIDEN));
             }
             (TyKind::Enum { .. }, TyKind::EnumSet(_)) if self.errset_subset(from, to) => {

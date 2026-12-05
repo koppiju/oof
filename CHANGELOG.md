@@ -28,6 +28,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   cast, as a `#own T` already was where `#mut T` or `#T` is expected. The address is copied and an owning pointer
   stays owned. A pointer never becomes stronger implicitly: `#T` → `#mut T` and a plain pointer → `#own T` are
   errors that explain why and show the explicit conversion.
+- Enum sets of enums with payloads (D228): `ParseErr | IoErr` with `ParseErr(Unexpected(char c, Pos at), End)` holds
+  a value of either enum. Errors are raised into it (`oof::Unexpected(c, p)`), forwarded into it (`next(i)!`), matched
+  with their payloads (`ParseErr::Unexpected(c, at) => ..`), written by their `Fmt`, and widened to larger such sets.
+  The compiler lays such a set out as an enum with one variant per member enum. A set of variant ids does not
+  convert into one yet, and linear enums cannot be members yet.
 - `Fallible[T, E]` and `FromError[E]` (D228, prelude): `catch`, `!` and `!!` handle any value whose type implements
   `Fallible` (through `into_result`), and `x!` in a function that returns a `FromError` type instead of failing
   returns `R::from_error(e)`. A type parameter can be an error type now (`u32 twice[E](E e) !E`); monomorphization

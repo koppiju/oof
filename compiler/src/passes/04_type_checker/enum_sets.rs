@@ -57,16 +57,18 @@ impl<'p> Checker<'p> {
         let (msg, why, hint) = match self.kind_of(ty) {
             TyKind::EnumSet(EnumSetTy::Union(atoms)) if !atoms.is_empty() => return Some(atoms),
             TyKind::Enum { def, .. } if self.has_variant_ids(def) => return Some(vec![def]),
+            // an enum with payloads: its values are held by the set (D228)
+            TyKind::Enum { def, args } if args.is_empty() && self.is_affine(ty) => return Some(vec![def]),
             TyKind::Error => return None,
             TyKind::EnumSet(_) => (
                 format!("`{ts}` cannot be an operand of `{sym}`"),
                 "`all` absorbs every other set, and `empty` has no variants".to_string(),
                 "remove the operand (or use `all` on its own)".to_string(),
             ),
-            TyKind::Enum { def, .. } if self.is_sum_type(def) => (
-                format!("the enum `{ts}` cannot be an operand of `{sym}` yet: its variants carry payloads"),
-                "enum set types are implemented for enums without payloads so far".to_string(),
-                "wrap the payloads in a struct and name it in an enum without payloads, or match the values".to_string(),
+            TyKind::Enum { args, .. } if args.is_empty() => (
+                format!("the linear enum `{ts}` cannot be an operand of `{sym}` yet"),
+                "a set holding values of a linear enum is not supported yet".to_string(),
+                "match the values of the enum on their own".to_string(),
             ),
             TyKind::Enum { .. } => (
                 format!("the generic enum `{ts}` cannot be an operand of `{sym}`"),
@@ -140,12 +142,35 @@ impl<'p> Checker<'p> {
         first.is_some_and(|v| self.variant_ids.ids.binary_search(v).is_ok())
     }
 
+    /// Whether `ty` is an enum set type with an enum with payloads among its atoms: its values are held as values of
+    /// their enums (monomorphization makes the set an enum with one variant per atom), not as variant ids (D228).
+    pub(in crate::passes::type_checker) fn set_holds_values(&mut self, ty: TyId) -> bool {
+        match self.kind_of(ty) {
+            TyKind::EnumSet(EnumSetTy::Union(atoms)) => atoms.iter().any(|a| self.is_sum_type(*a)),
+            _ => false,
+        }
+    }
+
+    /// Whether errors of type `ty` are held as values (not as variant ids in the error word): every error type but
+    /// enum sets of enums without payloads and such enums themselves (D228).
+    pub(in crate::passes::type_checker) fn holds_error_values(&mut self, ty: TyId) -> bool {
+        !self.is_set_like(ty) || self.set_holds_values(ty)
+    }
+
+    /// The atoms of the enum set type `ty` (empty for other types).
+    pub(in crate::passes::type_checker) fn set_atoms(&mut self, ty: TyId) -> Vec<DefId> {
+        match self.kind_of(ty) {
+            TyKind::EnumSet(EnumSetTy::Union(atoms)) => atoms,
+            _ => Vec::new(),
+        }
+    }
+
     /// Whether a value of type `ty` is written by the name of its error id or variant (`NOT_FOUND`; `{e:#}`:
     /// `IoErr::NOT_FOUND`) and padded like a string: a value of an enum set type, or of an enum without payloads
     /// with the `Fmt` the compiler provides (D228).
     pub(super) fn writes_variant_name(&mut self, ty: TyId) -> bool {
         match self.kind_of(ty) {
-            TyKind::EnumSet(_) => true,
+            TyKind::EnumSet(_) => !self.set_holds_values(ty),
             TyKind::Enum { def, .. } => self.derived_fmt.contains(&def) && self.has_variant_ids(def),
             _ => false,
         }
@@ -157,6 +182,8 @@ impl<'p> Checker<'p> {
         match self.kind_of(ty) {
             TyKind::EnumSet(EnumSetTy::Union(atoms)) => Some(self.atom_members(&atoms)),
             TyKind::Enum { def, .. } if self.has_variant_ids(def) => Some(self.members_of_atom(def)),
+            // an enum with payloads, as a member of sets that hold values
+            TyKind::Enum { def, args } if args.is_empty() && self.is_sum_type(def) => Some(self.members_of_atom(def)),
             _ => None,
         }
     }
@@ -260,7 +287,8 @@ impl<'p> Checker<'p> {
     /// Whether an error of type `from` may leave as an error of type `to` (forwarded, raised, or converted with a
     /// function or result): the same type, or a subset of an enum set type.
     pub(super) fn error_fits(&mut self, from: TyId, to: TyId) -> bool {
-        self.resolve(from) == self.resolve(to) || self.errset_subset(from, to)
+        // a set holding values needs its values wrapped (`Coercion::EnumToSet`, `SetWiden`): converted, not fitting
+        self.resolve(from) == self.resolve(to) || (self.errset_subset(from, to) && !self.set_holds_values(to))
     }
 
     /// The value type and error type of a function returning `ret` with the error clause `clause` (D228):

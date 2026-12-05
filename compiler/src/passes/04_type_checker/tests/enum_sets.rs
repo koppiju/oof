@@ -46,9 +46,11 @@ fn set_operands_must_be_enums_without_payloads() {
         &["the variants of `RangeErr`", "the variants of `Twice`"],
     );
     err(&with_enums("@copy struct S(u8 x)\nu8 main() { S | ParseErr x = ParseErr::Empty; 0 }"), "`|` combines enums");
+    // an enum with payloads makes a set that holds values; a linear one is not supported yet
+    ok(&with_enums("@copy enum P(A(u8), B)\nu8 main() { P | ParseErr x = ParseErr::Empty; 0 }"));
     err(
-        &with_enums("@copy enum P(A(u8), B)\nu8 main() { P | ParseErr x = ParseErr::Empty; 0 }"),
-        "its variants carry payloads",
+        &with_enums("@linear enum L(A(u8))\nu8 main() { L | ParseErr x = ParseErr::Empty; 0 }"),
+        "the linear enum `L` cannot be an operand of `|` yet",
     );
     err(&with_enums("@copy enum G[T](A, B)\nu8 main() { G[u8] | ParseErr x = ParseErr::Empty; 0 }"), "generic enum");
     err(&with_enums("u8 main() { all | ParseErr x = ParseErr::Empty; 0 }"), "`all` cannot be an operand of `|`");
@@ -161,4 +163,17 @@ fn error_sets_are_enums_and_set_aliases() {
     assert_eq!(program.def(app).kind, DefKind::TypeAlias);
     // an error set's values are variant ids: its type is a set, not the enum
     assert!(matches!(t.types.kind(main_body(&t).locals[0].ty), TyKind::EnumSet(EnumSetTy::Union(s)) if s == &[io]));
+}
+
+/// Sets with an enum with payloads hold values (D228): variants are matched with their payloads, widening to a
+/// larger set works between such sets, not from a set of variant ids.
+#[test]
+fn sets_of_enums_with_payloads_hold_values() {
+    let src = format!("{ENUMS}@copy enum P(At(u32 n), End)\n@copy enum Q(Closed)\nuse P | Q as PQ\n");
+    ok(&format!("{src}u8 f(PQ e) {{ match e {{ P::At(n) => 1, P::End => 2, Q::Closed => 3 }} }}\n\
+                 u32 g(u32 x) !PQ {{ if x == 0 {{ oof::At(1) }}\n if x == 1 {{ oof::Closed }}\n x }}\n\
+                 u8 main() {{ PQ a = P::At(3)\n PQ | RangeErr b = a\n 0 }}"));
+    err(&format!("{src}u8 f(PQ e) {{ match e {{ P::At(n) => 1, Q::Closed => 3 }} }}\nu8 main() {{ 0 }}"), "`P::End` not covered");
+    err(&format!("{src}u8 f(PQ e) {{ match e {{ RangeErr::TooBig => 1, _ => 2 }} }}\nu8 main() {{ 0 }}"), "is not a variant of `PQ`");
+    err(&format!("{src}u8 main() {{ NumErr n = RangeErr::TooBig\n NumErr | P w = n\n 0 }}"), "mismatched types");
 }
