@@ -1,0 +1,106 @@
+//! The command line of `poof`: `poof <command> [--mode <mode>] [compiler options]` ([`parse`], [`USAGE`]).
+
+use oof::driver::Job;
+
+/// What `poof` is asked to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Build,
+    Check,
+    Report,
+    Help,
+}
+
+/// A parsed command line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invocation {
+    pub command: Command,
+    /// the mode named with `--mode` (or `--release`)
+    pub mode: Option<String>,
+    /// options of the compiler, in the syntax of `oofc` (checked by [`Job::apply_flag`]); they override poof.toml
+    pub compiler_flags: Vec<String>,
+}
+
+/// The synopsis of `poof help`, also printed on usage errors.
+pub const USAGE: &str = "\
+usage: poof <command> [options]
+
+commands:
+  build            compile the project into target/<mode>/<name>
+  check            check the project without producing an executable
+  report           check the project and print its instrumentation report
+  help             print this help
+
+options:
+  --mode <mode>    use the settings of <mode> (default `dev`; built in: `dev` and `release`)
+  --release        short for `--mode release`
+
+The options of `oofc` override the settings of poof.toml: --report[=text|json], --hbc=full|optimized,
+--strict, --static[=bounds], --no-cycle-checks, --ownership-repr=<repr>, --diagnostics=pretty|plain,
+--color=auto|always|never.";
+
+/// Parses the arguments after the program name; on a usage error, returns the message.
+pub fn parse(args: &[String]) -> Result<Invocation, String> {
+    let (name, rest) = args.split_first().ok_or_else(|| USAGE.to_string())?;
+    let command = match name.as_str() {
+        "build" => Command::Build,
+        "check" => Command::Check,
+        "report" => Command::Report,
+        "help" | "--help" | "-h" => Command::Help,
+        _ => return Err(format!("error: unknown command `{name}`\n\n{USAGE}")),
+    };
+    let mut inv = Invocation { command, mode: None, compiler_flags: Vec::new() };
+    // a scratch job that checks the values of the compiler options
+    let mut probe = Job::new(Default::default(), None);
+    let mut it = rest.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--mode" => {
+                let mode = it.next().ok_or_else(|| "error: `--mode` needs the name of a mode".to_string())?;
+                inv.mode = Some(mode.clone());
+            }
+            "--release" => inv.mode = Some("release".to_string()),
+            _ if let Some(mode) = arg.strip_prefix("--mode=") => inv.mode = Some(mode.to_string()),
+            _ if probe.apply_flag(arg)? => inv.compiler_flags.push(arg.clone()),
+            _ => return Err(format!("error: unexpected argument `{arg}` of `poof {name}`\n\n{USAGE}")),
+        }
+    }
+    Ok(inv)
+}
+
+/// Whether messages of poof itself on stderr are coloured: as chosen with `--color` (else `auto`).
+pub fn colors(inv: &Invocation) -> bool {
+    let mut job = Job::new(Default::default(), None);
+    for flag in &inv.compiler_flags {
+        let _ = job.apply_flag(flag);
+    }
+    job.color.colors(&std::io::stderr())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_args(args: &[&str]) -> Result<Invocation, String> {
+        parse(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn parses_modes_and_compiler_options() {
+        let inv = parse_args(&["build", "--mode", "debug", "--static"]).unwrap();
+        assert_eq!(inv.command, Command::Build);
+        assert_eq!(inv.mode.as_deref(), Some("debug"));
+        assert_eq!(inv.compiler_flags, ["--static"]);
+        assert_eq!(parse_args(&["build", "--release"]).unwrap().mode.as_deref(), Some("release"));
+        assert_eq!(parse_args(&["check", "--mode=fast"]).unwrap().mode.as_deref(), Some("fast"));
+    }
+
+    #[test]
+    fn usage_errors() {
+        assert!(parse_args(&[]).unwrap_err().starts_with("usage: poof"));
+        assert!(parse_args(&["bild"]).unwrap_err().starts_with("error: unknown command `bild`"));
+        assert!(parse_args(&["build", "--"]).unwrap_err().contains("unexpected argument `--`"));
+        assert!(parse_args(&["build", "--hbc=fast"]).unwrap_err().contains("--hbc=fast"));
+        assert!(parse_args(&["build", "--mode"]).unwrap_err().contains("needs the name"));
+    }
+}
