@@ -27,7 +27,7 @@ u0 built_then_moved() {
     io::println("took %", x.id)
 }
 
-u0 maybe_completed(bool complete) {
+u0 maybe_completed(u1 complete) {
     mut Pair p
     p.id = 2
     p.b = new Leaf(21)

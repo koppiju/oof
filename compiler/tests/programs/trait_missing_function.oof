@@ -2,7 +2,7 @@
 trait Shape {
     f64 .area()
     f64 .perimeter()
-    bool .is_large() { this.area() > 100.0 }
+    u1 .is_large() { this.area() > 100.0 }
 }
 
 copy struct Circle(f64 r)

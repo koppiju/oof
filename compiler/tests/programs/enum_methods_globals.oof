@@ -8,7 +8,7 @@ impl Shape {
 }
 copy struct Holder(Shape s, i32 n)
 Shape G = Shape::Circle(1.0)
-Shape pick(bool b) { if b { Shape::Circle(2.0) } else { Shape::Empty } }
+Shape pick(u1 b) { if b { Shape::Circle(2.0) } else { Shape::Empty } }
 u8 main() {
     h := Holder(Shape::unit(), 3)
     io::println("% % % %", h.s.area(), pick(true).area(), pick(false).area(), G.area())

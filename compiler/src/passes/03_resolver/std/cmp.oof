@@ -7,17 +7,17 @@ pub copy enum Ordering(Less, Equal, Greater)
 
 // Equality.
 pub trait Eq {
-    bool .eq(&Self other)
-    bool .ne(&Self other) { !this.eq(other) }
+    u1 .eq(&Self other)
+    u1 .ne(&Self other) { !this.eq(other) }
 }
 
 // A total order.
 pub trait Ord {
     Ordering .cmp(&Self other)
-    bool .lt(&Self other) { this.cmp(other) == Ordering::Less }
-    bool .le(&Self other) { this.cmp(other) != Ordering::Greater }
-    bool .gt(&Self other) { this.cmp(other) == Ordering::Greater }
-    bool .ge(&Self other) { this.cmp(other) != Ordering::Less }
+    u1 .lt(&Self other) { this.cmp(other) == Ordering::Less }
+    u1 .le(&Self other) { this.cmp(other) != Ordering::Greater }
+    u1 .gt(&Self other) { this.cmp(other) == Ordering::Greater }
+    u1 .ge(&Self other) { this.cmp(other) != Ordering::Less }
 }
 
 // The larger of two values (`b` if they are equal).

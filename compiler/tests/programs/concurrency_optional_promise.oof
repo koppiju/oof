@@ -4,7 +4,7 @@
 // linear value.
 use std.io
 
-?Promise[i64] start(bool really) {
+?Promise[i64] start(u1 really) {
     if really { some(context { 42i64 }) } else { none }
 }
 

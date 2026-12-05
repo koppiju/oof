@@ -17,7 +17,7 @@ u0 local_link() {
     io::println("local link % %", *r, x.v)
 }
 
-u0 cleared(&mut Holder h, bool fail) !E {
+u0 cleared(&mut Holder h, u1 fail) !E {
     s := S(3, new Node(4))
     h.r = some(&s.a)
     x := s.b
@@ -26,7 +26,7 @@ u0 cleared(&mut Holder h, bool fail) !E {
     if fail { oof::BAD }
 }
 
-u0 conditional(&mut Holder h, bool take) {
+u0 conditional(&mut Holder h, u1 take) {
     s := S(5, new Node(6))
     h.r = some(&s.a)
     if take {

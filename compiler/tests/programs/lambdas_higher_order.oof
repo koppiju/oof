@@ -11,7 +11,7 @@ i64 fold([]i64 xs, i64 init, fn i64 (i64, i64) f) {
     acc
 }
 
-u32 count([]i64 xs, fn bool (i64) keep) {
+u32 count([]i64 xs, fn u1 (i64) keep) {
     mut n := 0u32
     for x in xs {
         if keep(x) {
@@ -27,7 +27,7 @@ u0 each([]i64 xs, fn u0 (i64) f) {
     }
 }
 
-fn i64 (i64) pick(bool double) {
+fn i64 (i64) pick(u1 double) {
     if double { (x) => x * 2 } else { (x) => x + 100 }
 }
 

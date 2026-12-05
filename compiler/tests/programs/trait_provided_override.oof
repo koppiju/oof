@@ -6,7 +6,7 @@ use std.io
 trait Shape {
     f64 .area()
     Self unit()
-    bool .larger_than(&Self other) { this.area() > other.area() }
+    u1 .larger_than(&Self other) { this.area() > other.area() }
     f64 .unit_ratio() { this.area() / Self::unit().area() }
     u0 .describe() { io::println("a shape of area %", this.area()) }
 }

@@ -5,7 +5,7 @@ use std.io
 
 copy struct Node(i32 v)
 
-bool is_empty(&?*Node n) { *n == none }
+u1 is_empty(&?*Node n) { *n == none }
 
 u8 main() {
     mut ?*Node n = none

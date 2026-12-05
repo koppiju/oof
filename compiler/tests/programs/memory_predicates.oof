@@ -3,7 +3,7 @@
 //@ report: test            ownership
 // The memory predicates ask whether a check of hybrid borrow checking would succeed now (D104): `unlinked(p)` the
 // lifetime check of destroying `p`, `owns(p, q)` (negated) the ownership check of installing `p` into `q`,
-// `unviewed(p)` the access check of a write to `p`, `unlocked` the deadlock check. They are ordinary `bool`
+// `unviewed(p)` the access check of a write to `p`, `unlocked` the deadlock check. They are ordinary `u1`
 // expressions, so a failing check can be handled instead of panicking.
 use std.io
 

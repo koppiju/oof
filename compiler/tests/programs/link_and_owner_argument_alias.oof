@@ -4,7 +4,7 @@
 // those destructions checks the object that `view` links to: `view` (and the caller's argument) must stay counted.
 copy struct Leaf(i32 v)
 @affine struct Node(i32 v, ?*Leaf leaf, [i32] items)
-u0 take(&mut Node view, *Node keep, bool give) {
+u0 take(&mut Node view, *Node keep, u1 give) {
     if give {
         discard keep.items
     }

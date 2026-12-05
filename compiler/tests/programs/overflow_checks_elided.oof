@@ -21,7 +21,7 @@ u64 lcg(usize n) {
     seed
 }
 
-bool is_space(u8 c) { c == 32 }
+u1 is_space(u8 c) { c == 32 }
 
 // counters below a bound, a short-circuit loop condition and the difference of ordered indices
 usize longest_word([]u8 text) {
@@ -62,7 +62,7 @@ u8 count_to_max() {
     if i == last { i } else { 0 }
 }
 
-i32 scaled(u8 a, i8 b, bool c) {
+i32 scaled(u8 a, i8 b, u1 c) {
     a as i32 * 1000 - b as i32 * 1000 + c as i32
 }
 

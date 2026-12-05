@@ -3,11 +3,11 @@
 // a `lock` block. The error shows the calls down to the wait (`outer` calls `maybe`, which locks).
 smu i64 total = 0
 
-u0 maybe(bool add) {
+u0 maybe(u1 add) {
     if add { lock total as mut t { t += 1 } }
 }
 
-u0 outer(bool add) { maybe(add) }
+u0 outer(u1 add) { maybe(add) }
 
 u8 main() {
     smu i64 other = 0

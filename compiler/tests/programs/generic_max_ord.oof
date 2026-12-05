@@ -7,7 +7,7 @@ use std.cmp::{max, min}
 copy struct Version(u32 major, u32 minor)
 
 impl Eq for Version {
-    bool .eq(&Version o) { this.major == o.major && this.minor == o.minor }
+    u1 .eq(&Version o) { this.major == o.major && this.minor == o.minor }
 }
 
 impl Ord for Version {
@@ -33,7 +33,7 @@ impl Ord for Version {
     best
 }
 
-bool same[T: Eq](&T a, &T b) { *a == *b }
+u1 same[T: Eq](&T a, &T b) { *a == *b }
 
 u8 main() {
     a := Version(1, 2)

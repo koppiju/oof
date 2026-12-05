@@ -4,7 +4,7 @@ use std.io
 copy struct Point(i32 x, i32 y)
 @affine struct Node(i32 v, ?*Node next)
 
-&Point pick(&Point a, &Point b, bool first) { if first { a } else { b } }
+&Point pick(&Point a, &Point b, u1 first) { if first { a } else { b } }
 
 i32 search(&Node head, i32 want) {
     mut ?&Node cur = some(head)

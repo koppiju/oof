@@ -47,14 +47,14 @@ extern "C" {
 pub trait Shape2 {
     f64 .area();
     f64 .perimeter() !IoErr;
-    bool .larger_than(&Self other) { this.area() > other.area() }
+    u1 .larger_than(&Self other) { this.area() > other.area() }
 }
 
 @static
 impl Shape2 for Vec2 {
     f64 .area() { 0.0 }
     f64 .perimeter() { 0.0 }
-    override bool .larger_than(&Self other) { false }
+    override u1 .larger_than(&Self other) { false }
 }
 
 impl[T: Ord + Clone] Pair[T, T] {

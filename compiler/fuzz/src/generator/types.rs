@@ -78,7 +78,7 @@ impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Ty::Int => write!(f, "i32"),
-            Ty::Bool => write!(f, "bool"),
+            Ty::Bool => write!(f, "u1"),
             Ty::Struct(s) => write!(f, "{}", struct_name(*s)),
             Ty::Enum(e) => write!(f, "{}", enum_name(*e)),
             Ty::Owner(t) => write!(f, "*mut {t}"),

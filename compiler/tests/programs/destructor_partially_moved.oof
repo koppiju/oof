@@ -23,7 +23,7 @@ Leaf first(Pair p) {
     p.a
 }
 
-u0 maybe_take(bool take) {
+u0 maybe_take(u1 take) {
     p := Pair(3, Leaf(30), new Leaf(31))
     if take {
         x := p.a
@@ -32,7 +32,7 @@ u0 maybe_take(bool take) {
     io::println("end of maybe_take")
 }
 
-u0 fail_after_move(bool fail) !E {
+u0 fail_after_move(u1 fail) !E {
     p := Pair(5, Leaf(50), new Leaf(51))
     x := p.a
     io::println("took %", x.id)

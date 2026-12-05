@@ -29,7 +29,7 @@ impl Leaf {
 }
 
 // moves a part out on one path only (drop flags of a parameter's paths start initialized)
-u0 maybe_take(*Pair p, bool take) {
+u0 maybe_take(*Pair p, u1 take) {
     if take {
         x := p.b
         io::println("took %", x.id)

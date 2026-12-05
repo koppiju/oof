@@ -5,7 +5,7 @@
 // joins every worker (D94, D101), so `workers` needs no `mut`.
 use std.io
 
-bool VERBOSE = false
+u1 VERBOSE = false
 smu u32 x = 0
 
 Promise[u0] worker(u8 id) {

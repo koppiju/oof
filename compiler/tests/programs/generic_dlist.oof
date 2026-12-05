@@ -6,7 +6,7 @@ use std.io
 @affine struct Name(u8 code)
 
 impl Eq for Name {
-    bool .eq(&Name o) { this.code == o.code }
+    u1 .eq(&Name o) { this.code == o.code }
 }
 
 impl Name {
@@ -70,7 +70,7 @@ impl[T] List[T] {
 }
 
 impl[T: Eq] List[T] {
-    bool .contains(&T x) {
+    u1 .contains(&T x) {
         mut ?&Node[T] cur = this.head
         while some(n) = cur {
             if n.value == *x { return true }

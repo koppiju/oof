@@ -2,7 +2,7 @@
 errset IoErr { NOT_FOUND }
 errset ParseErr { BAD }
 
-u32 parse(bool ok) !ParseErr {
+u32 parse(u1 ok) !ParseErr {
     if !ok { oof::IoErr::NOT_FOUND }
     1
 }

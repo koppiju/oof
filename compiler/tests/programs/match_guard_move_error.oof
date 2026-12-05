@@ -4,7 +4,7 @@ copy struct Leaf(
     i32 id,
 )
 
-bool consume(*Leaf l) { l.id > 0 }
+u1 consume(*Leaf l) { l.id > 0 }
 
 i32 f(?*Leaf o) {
     match o {
