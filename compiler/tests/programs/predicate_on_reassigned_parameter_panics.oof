@@ -1,0 +1,32 @@
+//@ panic: L0001 in reset failed: the object is destroyed or relocated while links to it still exist
+// `empty_other` assigns its link parameter before the test, so its result says nothing about the argument
+// (`hbc::facts`: only link parameters that keep their argument give predicates); the store in `reset` keeps
+// its lifetime check.
+use std.io
+
+struct Node(i64 v, ?*mut Node left)
+
+struct Keep(?&Node l)
+
+u1 empty_other(mut &?*mut Node s, &?*mut Node other) {
+    s = other
+    if some(_x) = &*s { false } else { true }
+}
+
+u0 reset(&mut ?*mut Node slot, &?*mut Node other) {
+    if empty_other(&*slot, other) { *slot = some(new Node(2, none)) }
+}
+
+i64 peek(&Keep k) {
+    if some(c) = k.l { c.v } else { 0 }
+}
+
+u8 main() {
+    k := new Keep(none)
+    mut ?*mut Node n = some(new Node(1, none))
+    ?*mut Node e = none
+    if some(x) = &n { k.l = some(&*x) }
+    reset(&mut n, &e)
+    io::println(peek(&*k))
+    0
+}

@@ -1,0 +1,30 @@
+//@ panic: L0001 in regrow failed: the object is destroyed or relocated while links to it still exist
+// `empty` is a predicate: `*s` is `none` where it returns `true`. `regrow` overwrites the slot where it returned
+// `false`, so the store keeps its lifetime check (`hbc::facts`: the fact holds for one value of the result only).
+use std.io
+
+struct Node(i64 v, ?*mut Node left)
+
+struct Keep(?&Node l)
+
+u1 empty(&?*mut Node s) {
+    if some(_x) = &*s { false } else { true }
+}
+
+u0 regrow(&mut ?*mut Node slot) {
+    if empty(&*slot) { return }
+    *slot = some(new Node(2, none))
+}
+
+i64 peek(&Keep k) {
+    if some(c) = k.l { c.v } else { 0 }
+}
+
+u8 main() {
+    k := new Keep(none)
+    mut ?*mut Node n = some(new Node(1, none))
+    if some(x) = &n { k.l = some(&*x) }
+    regrow(&mut n)
+    io::println(peek(&*k))
+    0
+}

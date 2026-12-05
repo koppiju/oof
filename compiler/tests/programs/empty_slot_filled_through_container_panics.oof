@@ -1,0 +1,32 @@
+//@ panic: L0002 in store failed: the object is destroyed or relocated while links to it still exist
+// `store` knows that `s.head` is `none`, then writes `c.s.head`: `s` may link the `Shelf` stored inline in the
+// `Crate` behind `c` (it does: `main` passes both), so the write may fill `s.head` (`hbc::facts`, memory seats:
+// parts overlap when one object type is stored inline in the other). The store through `s` keeps its check.
+use std.io
+
+struct Node(i64 v, ?*mut Node left)
+
+struct Shelf(?*mut Node head)
+
+struct Crate(i64 k, Shelf s)
+
+struct Keep(?&Node l)
+
+u0 store(&mut Shelf s, &mut Crate c, &mut Keep k) {
+    if some(_h) = &s.head { return }
+    c.s.head = some(new Node(9, none))
+    if some(n) = &c.s.head { k.l = some(&*n) }
+    s.head = some(new Node(2, none))
+}
+
+i64 peek(&Keep k) {
+    if some(c) = k.l { c.v } else { 0 }
+}
+
+u8 main() {
+    k := new Keep(none)
+    c := new Crate(1, Shelf(none))
+    store(&mut c.s, &mut *c, &mut *k)
+    io::println(peek(&*k) + c.k)
+    0
+}
