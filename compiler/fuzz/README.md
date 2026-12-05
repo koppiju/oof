@@ -30,6 +30,7 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 | `--thread-local-percent P` | percentage of programs with thread-local scenarios: links and slices into the storage of `@tls` globals, held over calls and recursion that grow it (default 20) |
 | `--structure-percent P` | percentage of programs with structure scenarios: random operations on an intrusive doubly linked list and a search tree with parent links (default 20; e.g. 100 for a campaign on them) |
 | `--structure-break-percent P` | probability, in percent, that an operation of a structure scenario breaks an invariant of the structure (default 3; `0`: the structures stay intact, and no check inside them may fail) |
+| `--configs C1,C2,..` | compile every program only in these configurations, named as in the reports (e.g. `full/parent,optimized/parent` for quick runs of a modified compiler; default: all sixteen) |
 | `--max-per-signature K` | minimize and save at most `K` violations per signature (default 2; `0`: only report) |
 | `--reduce-budget N` | candidates tried per minimization (default 600) |
 | `--timeout-ms T` | timeout of one run of a compiled program (default 10000) |
