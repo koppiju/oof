@@ -1,0 +1,213 @@
+// snake: the classic game in the terminal, built on `estd.tui`. Steer with the arrow keys (or w a s d), eat the
+// food to grow, and do not run into the wall or yourself. p pauses, r restarts after a game over, q quits.
+//
+//     oofc build snake.oof -o snake && ./snake
+use estd.tui::{ Align, Block, BorderType, Color, Event, Frame, Key, Line, Paragraph, Rect, Style, Terminal }
+use estd.tui.event
+use std.collections::{ Deque }
+use std.io
+use std.random::{ Rng }
+use std.time::{ Duration, Instant }
+
+/// A cell of the board: column `x`, row `y`, from the top left.
+@copy
+@impl(Eq)
+struct Pos(i32 x, i32 y)
+
+/// Where the snake moves.
+@copy
+@impl(Eq)
+enum Heading(Up, Down, Left, Right)
+
+impl Heading {
+    /// The heading back: the snake cannot turn into itself.
+    Heading .opposite() {
+        match *this {
+            Up => Heading::Down,
+            Down => Heading::Up,
+            Left => Heading::Right,
+            Right => Heading::Left,
+        }
+    }
+
+    /// The cell next to `p` in this direction.
+    Pos .step(Pos p) {
+        match *this {
+            Up => Pos(p.x, p.y - 1),
+            Down => Pos(p.x, p.y + 1),
+            Left => Pos(p.x - 1, p.y),
+            Right => Pos(p.x + 1, p.y),
+        }
+    }
+}
+
+/// Whether the game runs, is paused, or is over.
+@copy
+@impl(Eq)
+enum Phase(Running, Paused, Over)
+
+/// The state of one game: the snake (its head at the front), the food, the heading (and the turn asked for since
+/// the last step), the score, and the size of the board in cells.
+struct Game(Deque[Pos] snake, Pos food, Heading heading, Heading turn, u32 score, Phase phase, i32 w, i32 h, Rng rng)
+
+/// The board's size in cells for the terminal area `area`: each cell is two columns wide (square on the screen),
+/// and the border takes a row or column on every side.
+(i32, i32) board_size(Rect area) {
+    w := ((area.w as i32 - 2) / 2).clamp(8, 40)
+    h := (area.h as i32 - 3).clamp(6, 20)
+    (w, h)
+}
+
+impl Game {
+    /// A new game on a board of `w` × `h` cells: a snake of three cells in the middle, heading right.
+    Game start(i32 w, i32 h, Rng rng) {
+        mut snake := Deque[Pos]()
+        for i in 0..3 { snake.push_front(Pos(w / 2 - 2 + i, h / 2)) }
+        mut g := Game(snake, Pos(0, 0), Heading::Right, Heading::Right, 0, Phase::Running, w, h, rng)
+        g.place_food()
+        g
+    }
+
+    /// Whether the snake covers `p`.
+    u1 .covers(Pos p) {
+        for &q in this.snake {
+            if *q == p { return true }
+        }
+        false
+    }
+
+    /// Puts the food on a random free cell.
+    u0 mut.place_food() {
+        loop {
+            p := Pos(this.rng.below(this.w as u64) as i32, this.rng.below(this.h as u64) as i32)
+            if !this.covers(p) {
+                this.food = p
+                return
+            }
+        }
+    }
+
+    /// Asks for a turn to `h`, taken at the next step unless it would reverse the snake.
+    u0 mut.steer(Heading h) {
+        if h != this.heading.opposite() { this.turn = h }
+    }
+
+    /// Moves the snake one cell: it grows when it eats, and the game is over when it hits a wall or itself.
+    u0 mut.step() {
+        this.heading = this.turn
+        head := this.snake.front_copy() else return
+        next := this.heading.step(head)
+        outside := next.x < 0 || next.y < 0 || next.x >= this.w || next.y >= this.h
+        if outside || this.covers(next) {
+            this.phase = Phase::Over
+            return
+        }
+        this.snake.push_front(next)
+        if next == this.food {
+            this.score += 1
+            this.place_food()
+        } else {
+            discard this.snake.pop_back()
+        }
+    }
+
+    /// The time between two steps: faster the longer the snake is.
+    Duration .tick() { Duration::from_millis(150 - (this.score.min(20) * 5) as u64) }
+
+    /// Handles a key; returns false to quit.
+    u1 mut.on_key(Event e) {
+        if e.is(Key::Char('q')) || e.is(Key::Esc) || e.is_with(Key::Char('c'), event::CTRL) { return false }
+        if this.phase == Phase::Over {
+            if e.is(Key::Char('r')) { *this = Game::start(this.w, this.h, Rng::from_entropy()) }
+            return true
+        }
+        match e {
+            Key(Up, _) | Key(Char('w'), _) => this.steer(Heading::Up),
+            Key(Down, _) | Key(Char('s'), _) => this.steer(Heading::Down),
+            Key(Left, _) | Key(Char('a'), _) => this.steer(Heading::Left),
+            Key(Right, _) | Key(Char('d'), _) => this.steer(Heading::Right),
+            Key(Char('p'), _) | Key(Char(' '), _) => this.phase = toggle_pause(this.phase),
+            _ => {}
+        }
+        true
+    }
+
+    /// Draws the board, the snake, the food and the score into `f`.
+    u0 .draw(&mut Frame f) {
+        board := f.area().centered((this.w * 2 + 2) as u16, (this.h + 2) as u16)
+        mut b := Block(f" Snake · score {this.score} ")
+        b.kind = BorderType::Rounded
+        b.border_style = Style().fg(Color::DarkGray)
+        f.render(&b, board)
+        inner := b.inner(board)
+        draw_cell(f, inner, this.food, Style().fg(Color::Red))
+        mut u1 head = true
+        for &p in this.snake {
+            color := if head { Color::LightGreen } else { Color::Green }
+            draw_cell(f, inner, *p, Style().fg(color))
+            head = false
+        }
+        help := "arrows: steer · p: pause · q: quit"
+        discard f.print(board.x, board.bottom(), help, Style().fg(Color::DarkGray))
+        if this.phase != Phase::Running { this.draw_message(f, inner) }
+    }
+
+    /// Draws the box with the message of a paused or finished game in the middle of the board.
+    u0 .draw_message(&mut Frame f, Rect inner) {
+        area := inner.centered(24, 4)
+        mut b := Block()
+        b.kind = BorderType::Double
+        f.fill(area, ' ', Style())
+        f.render(&b, area)
+        mut p := Paragraph()
+        if this.phase == Phase::Over {
+            p.push(Line::styled(f"Game over: {this.score}", Style().fg(Color::Yellow).bold()))
+            p.push(Line("r: again · q: quit"))
+        } else {
+            p.push(Line::styled("Paused", Style().bold()))
+            p.push(Line("p: go on"))
+        }
+        p.align(Align::Center)
+        f.render(&p, b.inner(area))
+    }
+}
+
+/// Draws the board cell `p` (two columns of full blocks) in style `s` into the board area `inner` of `f`.
+u0 draw_cell(&mut Frame f, Rect inner, Pos p, Style s) {
+    x := inner.x +| (p.x * 2) as u16
+    y := inner.y +| p.y as u16
+    f.set(x, y, 0x2588u32, s)
+    f.set(x +| 1, y, 0x2588u32, s)
+}
+
+/// Paused after running, running after paused.
+Phase toggle_pause(Phase p) {
+    match p {
+        Running => Phase::Paused,
+        Paused => Phase::Running,
+        Over => Phase::Over,
+    }
+}
+
+u8 main() {
+    mut term := Terminal::open() catch e {
+        io::eprintln(f"snake needs a terminal ({e})")
+        return 1
+    }
+    w, h := board_size(term.area())
+    mut game := Game::start(w, h, Rng::from_entropy())
+    mut next_step := Instant::now()
+    loop {
+        mut f := term.frame()
+        game.draw(&mut f)
+        term.draw(f)
+        wait := game.tick().minus(next_step.elapsed())
+        if some(e) = term.poll(wait) {
+            if !game.on_key(e) { break }
+            continue
+        }
+        next_step = Instant::now()
+        if game.phase == Phase::Running { game.step() }
+    }
+    0
+}

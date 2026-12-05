@@ -35,6 +35,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `Paragraph` (styled lines, aligned, optionally word-wrapped and scrolled), `List` (a menu with a selected,
   scrolled-to item) and `Gauge`; `Line`s of styled `Span`s; `Layout::vertical([Length(3), Fill(1)]).split2(area)`
   divides a rectangle by lengths, percentages, fill weights and minimums, with margins and spacing.
+- A snake game built on `estd.tui`, `compiler/examples/estd/snake.oof`: arrow keys, a growing snake, food, score,
+  pause and game over, about 200 lines without a single runtime check.
 - The collections of `std.collections` implement `Fmt` when their elements do: `io::println(m)` writes a map as
   `{k: v, ..}`, a set as `{a, ..}`, a deque and a heap as `[a, ..]`.
 - Raw pointers are formattable: `{p}` writes the address of a `#T`, `#mut T` or `#own T` in lower-case hex with

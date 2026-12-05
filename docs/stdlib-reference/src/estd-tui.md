@@ -68,6 +68,60 @@ with skin tones) are not drawn correctly; wide characters (East Asian, emoji) ta
 not drawn. No mouse, no bracketed paste, no layers. The escape sequences are those every terminal emulator in use
 understands (xterm, VTE, kitty, iTerm2, Windows Terminal, the Linux console); capabilities are not queried.
 
+## A game: snake
+
+The repository has a complete snake game in about 200 lines, `compiler/examples/estd/snake.oof`
+(`oofc build snake.oof -o snake && ./snake`): arrow keys steer, the snake grows when it eats, p pauses, q quits.
+Its main loop shows the pattern of a game: draw the state, then wait for a key at most until the next step is due.
+
+```oof
+    mut term := Terminal::open() catch e {
+        io::eprintln(f"snake needs a terminal ({e})")
+        return 1
+    }
+    w, h := board_size(term.area())
+    mut game := Game::start(w, h, Rng::from_entropy())
+    mut next_step := Instant::now()
+    loop {
+        mut f := term.frame()
+        game.draw(&mut f)                     // the board, the snake, the food, the score
+        term.draw(f)                          // writes only the cells that changed
+        wait := game.tick().minus(next_step.elapsed())
+        if some(e) = term.poll(wait) {        // a key before the step is due
+            if !game.on_key(e) { break }
+            continue
+        }
+        next_step = Instant::now()
+        if game.phase == Phase::Running { game.step() }
+    }
+```
+
+Drawing a cell of the board is two columns of full blocks (cells are about twice as high as wide):
+
+```oof
+u0 draw_cell(&mut Frame f, Rect inner, Pos p, Style s) {
+    x := inner.x +| (p.x * 2) as u16
+    y := inner.y +| p.y as u16
+    f.set(x, y, 0x2588u32, s)
+    f.set(x +| 1, y, 0x2588u32, s)
+}
+```
+
+and the keys are matched as events:
+
+```oof
+        match e {
+            Key(Up, _) | Key(Char('w'), _) => this.steer(Heading::Up),
+            Key(Down, _) | Key(Char('s'), _) => this.steer(Heading::Down),
+            Key(Left, _) | Key(Char('a'), _) => this.steer(Heading::Left),
+            Key(Right, _) | Key(Char('d'), _) => this.steer(Heading::Right),
+            Key(Char('p'), _) | Key(Char(' '), _) => this.phase = toggle_pause(this.phase),
+            _ => {}
+        }
+```
+
+The whole game compiles without a single runtime check.
+
 ## `Terminal`
 
 ```oof
