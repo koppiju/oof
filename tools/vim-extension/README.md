@@ -2,9 +2,11 @@
 
 Language support for oof (`.oof`) files:
 
-- filetype detection, syntax colouring (keywords, primitive types, the modifiers `mut` / `smu` / `copy`, attributes
-  `@affine`, literals, `//`, `///` doc and nested `/* */` comments, operators such as `->` and `?!`), works without
-  the compiler;
+- filetype detection, syntax colouring (keywords, primitive and user types, the modifiers `mut` / `smu` / `copy`,
+  attributes `@affine` / `@!strict`, function definitions and calls, the intrinsics `unlinked` / `unlocked` / ...,
+  error ids and constants in capitals, literals with escapes and `%` placeholders, `//`, `///` doc and nested
+  `/* */` comments, operators such as `->` and `?!`; `class`, `static`, invalid escapes and loop labels are shown as
+  errors), works without the compiler; it follows the VS Code grammar;
 - comment settings (`commentstring`, continuation of `//` and `///` comments) and four-space indentation that
   follows `{}`, `()` and `[]`;
 - the oof language server `oofc lsp` (diagnostics incl. the remaining runtime checks, hover, go to definition,

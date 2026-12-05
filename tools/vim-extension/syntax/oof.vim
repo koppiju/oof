@@ -1,6 +1,7 @@
 " Vim syntax file
 " Language: oof
-" The keyword lists follow the lexer (compiler/src/passes/01_lexer) and the contextual keywords of the parser.
+" The keyword lists follow the lexer (compiler/src/passes/01_lexer) and the contextual keywords of the parser; the
+" scopes mirror the TextMate grammar of the VS Code extension (tools/vsc-extension/scripts/build-grammar.js).
 
 if exists('b:current_syntax')
   finish
@@ -12,7 +13,7 @@ set cpo&vim
 syn case match
 
 " Operators come first: a comment starting at the same column (`//`, `/*`) is defined later and wins.
-syn match oofOperator display '[-+*/%&|^~!=<>?.:]'
+syn match oofOperator display '[-+*/%&|^~!=<>?.:#]'
 syn match oofArrow    display '->\|=>'
 syn match oofOperator display '?!\|??\|!!\|:=\|::\|\.\.=\|\.\.'
 
@@ -22,23 +23,46 @@ syn keyword oofRepeat      while for loop
 syn keyword oofStatement   return break continue discard assume
 syn keyword oofKeyword     as catch context lock in new oof unsafe use fn typeof sizeof
 syn keyword oofStructure   struct enum errset trait impl extend extern
-" `class` is gone (replaced by `struct`); the compiler rejects it, so it is shown as an error.
-syn keyword oofObsolete    class
-syn keyword oofModifier    mut smu pub static override
-" `copy` is contextual: a modifier only before `struct` and `enum`.
+" `class` (replaced by `struct`, 0.0.5) and `static` (0.0.2) are reserved without meaning: shown as errors.
+syn keyword oofObsolete    class static
+syn keyword oofModifier    mut pub override
+" Contextual modifiers: `copy` before `struct` and `enum`, `smu` before a declared type or name (`smu i64 x`, `&smu T`).
 syn match   oofModifier    '\<copy\ze\_s\+\%(struct\|enum\)\>'
+syn match   oofModifier    '\<smu\ze\s\+[[:alpha:]_?*&#[]'
+" `empty` and `all` are the builtin error sets in error clauses (`!all`) and error set declarations.
+syn match   oofErrsetBuiltin '\%(!\s*\)\@<=\<\%(empty\|all\)\>'
+syn match   oofErrsetBuiltin '\%(^\s*\%(pub\s\+\)\=errset\s.*\)\@<=\<\%(empty\|all\)\>'
 syn keyword oofSelf        this
 syn keyword oofSelfType    Self
 syn keyword oofBoolean     true false
 syn keyword oofConstant    none some
-syn keyword oofBuiltin     replace swap
+" The intrinsics of the prelude, incl. the memory predicates of `assume`
+syn keyword oofBuiltin     replace swap unlinked owns unviewed unlocked
 
 " Types: the primitive types and capitalized names (structs, enums, traits by convention)
 syn keyword oofPrimitive u0 u1 char u8 u16 u32 u64 usize i8 i16 i32 i64 isize f32 f64
 syn match   oofTypeName  display '\<\u\w*\>'
+" Error ids and constants are written in capitals: `EMPTY`, `BAD_DIGIT`
+syn match   oofConstName display '\<\%(\u\u\|\u[[:upper:][:digit:]]*_\)[[:upper:][:digit:]_]*\>'
 
-" Attributes: `@affine`, `@static`, `@tls`, `@impl(Clone, Fmt)`, ...
-syn match oofAttribute display '@\h\w*'
+" Attributes: `@affine`, `@static`, `@tls`, `@impl(Clone, Fmt)`, ..., and inner attributes such as `@!strict`
+syn match oofAttribute display '@!\=\h\w*'
+
+" Function calls `f(..)`, `f[T](..)`, methods `x.f(..)` and move calls `p->join()`
+syn match oofFunction display '\<[[:lower:]_]\w*\ze\s*\%(\[[^]]*\]\)\=\s*('
+" Function definitions: `[attributes] [pub] [override] [unsafe] T name(`, methods `T .name(` and `T mut.name(`.
+" The type before the name is a named type (with type arguments), `[]T`, `[T]`, a function pointer, or any of them
+" behind the prefixes `?`, `*`, `&`, `#` (optionally `mut`/`smu`); statements starting with a keyword never match.
+let s:type = '\%([?*&#]\s*\%(\%(mut\|smu\)\>\s*\)\=\|\[\s*\]\s*\%(mut\>\s*\)\=\|smu\s\+\)*'
+      \ . '\%(\[[^]]*\]\|\%(unsafe\s\+\)\=fn\>[^(]*([^)]*)\%(\s*!\s*\h\w*\%(\s*|\s*\h\w*\)*\)\='
+      \ . '\|\h\w*\%(::\h\w*\)*\%(\[[^]]*\]\)\=\)'
+let s:not_type = '\%(\<\%(return\|break\|continue\|discard\|assume\|oof\|new\|unsafe\|if\|else\|while\|for\|loop'
+      \ . '\|match\|lock\|context\|use\|extend\|struct\|enum\|trait\|impl\|errset\|extern\|mut\|smu\|pub\|as\|in'
+      \ . '\|catch\|some\|none\|true\|false\|this\|typeof\|sizeof\)\>\)\@!'
+let s:prefix = '\%(@!\=\h\w*\%(([^)]*)\)\=\s\+\|\%(pub\|override\|unsafe\)\s\+\)*'
+execute 'syn match oofFunctionDef display ''\%(^\s*' . s:prefix . s:not_type . s:type
+      \ . '\s\+\%(mut\s*\)\=\.\=\)\@<=\h\w*\ze\s*\%(\[[^]]*\]\)\=\s*('''
+unlet s:type s:not_type s:prefix
 
 " Numbers: decimal with `_` separators, `0x`/`0o`/`0b`, floats with exponent, optional type suffix
 syn match oofNumber display '\<\d[0-9_]*\%([iu]\%(8\|16\|32\|64\|size\)\)\=\>'
@@ -51,8 +75,11 @@ syn match oofFloat  display '\<\d[0-9_]*\%(f32\|f64\)\>'
 
 " Characters and strings with the escapes `\n \r \t \0 \\ \' \" \xHH`
 syn match  oofEscape    display contained '\\\%([nrt0\\'"]\|x\x\x\)'
+syn match  oofBadEscape display contained '\\\%([nrt0\\'"]\|x\x\x\)\@!.'
 syn match  oofCharacter display "'\%([^\\']\|\\\%([nrt0\\'\"]\|x\x\x\)\)'" contains=oofEscape
-syn region oofString    start='"' skip='\\\\\|\\"' end='"' contains=oofEscape,oofFormat,@Spell
+syn region oofString    start='"' skip='\\\\\|\\"' end='"\|$' contains=oofEscape,oofBadEscape,oofFormat,@Spell
+" oof has no loop labels: `'outer` is an error
+syn match  oofLabel     display "'\h\w*\>'\@!"
 " `%` in a format string is replaced by the next argument of `print`/`println`
 syn match  oofFormat    display contained '%'
 
@@ -69,6 +96,11 @@ hi def link oofStatement    Statement
 hi def link oofKeyword      Keyword
 hi def link oofStructure    Structure
 hi def link oofObsolete     Error
+hi def link oofErrsetBuiltin Type
+hi def link oofFunction     Function
+hi def link oofFunctionDef  Function
+hi def link oofBadEscape    Error
+hi def link oofLabel        Error
 hi def link oofModifier     StorageClass
 hi def link oofSelf         Special
 hi def link oofSelfType     Type
@@ -77,6 +109,7 @@ hi def link oofConstant     Constant
 hi def link oofBuiltin      Function
 hi def link oofPrimitive    Type
 hi def link oofTypeName     Type
+hi def link oofConstName    Constant
 hi def link oofAttribute    PreProc
 hi def link oofNumber       Number
 hi def link oofFloat        Float
