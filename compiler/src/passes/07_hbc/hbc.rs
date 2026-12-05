@@ -524,6 +524,22 @@ impl Hbc<'_, '_> {
                 stored.detail = format!("{}; on a path to this point, {hint} still points into the destroyed object", stored.detail);
             }
         }
+        // ... and the invariant that would have proven it, with the write that breaks it
+        let residual: Vec<InstrId> = self
+            .verdicts
+            .iter()
+            .filter(|(id, v)| id.kind == RtKind::LifetimeCheck && matches!(v, Verdict::Residual(_)))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in residual {
+            let Some(advice) = mir.bodies.get(&id.item).and_then(|body| invariants.advice(rel, body, id)) else { continue };
+            if let Some(Verdict::Residual(reasons)) = self.verdicts.get_mut(&id)
+                && let Some(stored) = reasons.iter_mut().find(|r| r.kind == ReasonKind::StoredLink)
+            {
+                stored.detail = format!("{}; {}", stored.detail, advice.detail);
+                stored.remedy = stored.remedy.take().or(advice.remedy);
+            }
+        }
         // a check that an earlier test proves never fails: the test fails first
         let mut refuted = HashSet::new();
         for (d, r) in refutations.into_iter().filter(|(_, r)| !by_facts.contains(&r.check)) {

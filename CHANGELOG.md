@@ -79,7 +79,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   no field outside the destroyed nodes can point into them and no caller holds a counted link. The counting only
   those checks read goes with them. On the structure corpus the lifetime checks of the positive programs go from 97
   to 15 and the link counts from 97 to 41 (a doubly linked list, a singly linked list with `reverse` and a search
-  tree with parent links keep no lifetime check). The inference rests on the whole program (a library checked alone gets an
+  tree with parent links keep no lifetime check). A remaining lifetime check names the invariant that would have
+  proven it and the write that breaks it, and for an overwritten slot offers the `assume` that states it is empty
+  (with a quick fix in the editor). The inference rests on the whole program (a library checked alone gets an
   optimistic report) and on raw pointers staying within the value they were taken of (language reference:
   "Object invariants", unsafe code obligation 7); it is off in programs with threads. `--no-object-invariants` turns
   it off.

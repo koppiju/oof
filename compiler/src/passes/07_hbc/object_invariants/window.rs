@@ -27,6 +27,7 @@ use crate::datastructures::ir::ast::UnOp;
 use crate::datastructures::ir::mir::{
     AggregateKind, Body, Callee, Const, InstrId, Local, Operand, PartialMember, Place, RETURN_PLACE, RtOpKind, Projection, Rvalue, StatementKind, TerminatorKind,
 };
+use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::dataflow::loop_heads;
 use crate::passes::hbc::facts::is_transparent;
@@ -88,6 +89,8 @@ enum Loc {
 pub(super) struct Outcome {
     /// the candidates the body does not re-establish at the end of some window, with the reason
     pub failed: Vec<(Candidate, String)>,
+    /// for candidates of `failed`: the last write of that window to a field they speak about
+    pub failed_at: Vec<(Candidate, Span)>,
     /// the destruction checks into whose group no stored link points, on every path, with what the proof leaves to
     /// others
     pub proven: Vec<(InstrId, Premises)>,
@@ -156,6 +159,7 @@ pub(super) fn check(rel: &TypeRel, body: &Body, inv: &Candidates) -> Outcome {
         body,
         inv,
         failed: BTreeMap::new(),
+        failed_at: BTreeMap::new(),
         proofs: BTreeMap::new(),
         failed_facts: BTreeSet::new(),
         viewed_facts: BTreeSet::new(),
@@ -170,6 +174,7 @@ pub(super) fn check(rel: &TypeRel, body: &Body, inv: &Candidates) -> Outcome {
     };
     let mut out = Outcome {
         failed: window.failed.into_iter().collect(),
+        failed_at: window.failed_at.into_iter().collect(),
         failed_facts: window.failed_facts.into_iter().collect(),
         viewed,
         ..Outcome::default()
@@ -189,6 +194,7 @@ struct Window<'r> {
     body: &'r Body,
     inv: &'r Candidates,
     failed: BTreeMap<Candidate, String>,
+    failed_at: BTreeMap<Candidate, Span>,
     /// the destruction checks executed so far: what every path has shown
     proofs: BTreeMap<InstrId, Proof>,
     /// the assumed facts about locals that some path does not establish
@@ -232,7 +238,7 @@ impl Window<'_> {
                     // with a view, they hold of the heap the view describes
                     let facts = self.inv.contracts.at_head(body.owner, b);
                     let view = self.inv.contracts.view_at(body.owner, b);
-                    let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None };
+                    let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
                     let entered = match view {
                         Some(v) => exec.enter_view(v),
                         None => Ok(true),
@@ -290,7 +296,7 @@ impl Window<'_> {
             let pending = !st.assume.is_empty() || !st.assume_none.is_empty() || !st.assume_fields.is_empty();
             if pending || st.assume_view.is_some() {
                 // what is assumed at the start of the window
-                let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None };
+                let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
                 match exec.assume() {
                     Ok(()) => work.push((b, i, false, exec.done().0)),
                     Err(Stop::Fork(states)) => work.extend(retry(states, false)),
@@ -307,7 +313,7 @@ impl Window<'_> {
                 if runs_destructors(self.rel, body, &stmt.kind) && !only_storage && st.synced_at != Some((b, i)) {
                     // (nothing runs where every destroyed value is known to be `none`)
                     let places = destroyed_places(&stmt.kind).map_or(&[][..], |(places, _)| places);
-                    let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None };
+                    let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
                     match exec.all_none(places) {
                         Ok(true) => {}
                         Ok(false) => {
@@ -323,7 +329,7 @@ impl Window<'_> {
                         Err(Stop::GiveUp(why)) => return Err(why),
                     }
                 }
-                let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None };
+                let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: Some(stmt.origin.span) };
                 let done = exec.statement(&stmt.kind).map(|()| exec.done());
                 done.map(|(next, proofs)| {
                     for (id, proof) in proofs {
@@ -415,7 +421,7 @@ impl Window<'_> {
                             .iter()
                             .map(|r| Some(Rel { below: arg(r.below)?, holder: arg(r.holder)? }))
                             .collect();
-                        let mut exec = Exec { w: self, pre: st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None };
+                        let mut exec = Exec { w: self, pre: st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
                         let known: Vec<Rel> = passed.iter().flatten().copied().collect();
                         let failed = exec.prove(&known)?;
                         let holders: Vec<(Local, Option<Local>)> = self
@@ -451,7 +457,7 @@ impl Window<'_> {
                     next.assume_none = after_none;
                     next
                 };
-                let mut exec = Exec { w: self, pre: &before, st: before.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None };
+                let mut exec = Exec { w: self, pre: &before, st: before.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
                 match destination.whole_local() {
                     // the window after the call starts with the result in the variable (like a parameter at the
                     // entry: an owner in it is owned by no object)
@@ -465,7 +471,7 @@ impl Window<'_> {
             TerminatorKind::Return => {
                 let promised = self.inv.contracts.at_return(self.body.owner);
                 let facts: Vec<Rel> = promised.iter().map(|p| Rel { below: RETURN_PLACE, holder: *p }).collect();
-                let mut exec = Exec { w: self, pre: st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None };
+                let mut exec = Exec { w: self, pre: st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
                 let failed = exec.prove(&facts)?;
                 let mut not_none = Vec::new();
                 for g in self.inv.contracts.none_at_return(self.body.owner) {
@@ -518,7 +524,17 @@ impl Window<'_> {
             }
             _ => {
                 for (c, why) in failed {
-                    self.failed.entry(c).or_insert(why);
+                    if !self.failed.contains_key(&c) {
+                        // the write that broke it: the last one to a field it speaks about
+                        let about = |f: &FieldRef| match f.field {
+                            u32::MAX => c.holder() == f.strukt,
+                            _ => self.inv.about(*f).contains(&c),
+                        };
+                        if let Some((_, at)) = st.writes.iter().rev().find(|(f, _)| about(f)) {
+                            self.failed_at.insert(c, *at);
+                        }
+                        self.failed.insert(c, why);
+                    }
                 }
             }
         }
@@ -539,6 +555,8 @@ struct Exec<'w, 'r> {
     wanted: std::cell::Cell<Option<Slot>>,
     /// the variable of the view that was entered ([`Exec::enter_view`])
     emptied: Option<Local>,
+    /// where the statement is in the source, if it is one of the body
+    at: Option<Span>,
 }
 
 impl<'r> Exec<'_, 'r> {
@@ -656,7 +674,10 @@ impl<'r> Exec<'_, 'r> {
         }
         if moved && let Loc::Slot(s) = loc {
             match s {
-                Slot::Field(q, i) => self.cut(q, i)?,
+                Slot::Field(q, i) => {
+                    self.cut(q, i)?;
+                    self.note_write(self.st.objs[q].ty, i);
+                }
                 Slot::Local(l) => {
                     self.st.holding.remove(&l);
                 }
@@ -732,6 +753,7 @@ impl<'r> Exec<'_, 'r> {
                 let values = ops.iter().map(|o| self.operand(o)).collect::<Res<Vec<V>>>()?;
                 match rel.place_ty(&self.w.body.locals, dest).filter(|t| matches!(rel.kind(*t), TyKind::Struct { .. })) {
                     Some(ty) => {
+                        self.note_write(ty, u32::MAX);
                         let o = self.st.add(ty, Kind::New);
                         self.st.objs[o].cur = values.into_iter().enumerate().map(|(i, v)| (i as u32, v)).collect();
                         V::Agg(o)
@@ -782,7 +804,10 @@ impl<'r> Exec<'_, 'r> {
                     self.st.objs[old].dead = true;
                 }
                 match s {
-                    Slot::Field(q, i) => self.cut(q, i)?,
+                    Slot::Field(q, i) => {
+                        self.cut(q, i)?;
+                        self.note_write(self.st.objs[q].ty, i);
+                    }
                     Slot::Local(l) if self.is_cell(l) => {}
                     Slot::Local(l) => {
                         self.st.holding.insert(l);

@@ -423,6 +423,8 @@ pub fn hints(kind: RtKind, reasons: &[Reason], bindings: &[String]) -> Vec<Strin
     let mut out: Vec<&str> = Vec::new();
     match kind {
         RtKind::LifetimeCheck => {
+            // what an invariant that does not hold everywhere would have shown can be stated at the check
+            out.extend(reasons.iter().filter_map(|r| Some(r.remedy.as_ref()?.hint.as_str())));
             if has(ReasonKind::StoredLink) {
                 out.push(
                     "clear the links into the object before it is destroyed (for example, set \

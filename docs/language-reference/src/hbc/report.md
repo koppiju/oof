@@ -269,6 +269,27 @@ be `none`), or the removal of a whole group (`dead` blocks collected in a local 
 its scope), keeps the kind *check* even where it states an invariant too. A check of kind *check (invariant)* is
 still an error in [static mode](static-mode.md).
 
+## Object invariants
+
+*Preview.* A lifetime check that an inferred [object invariant](runtime-checks.md#object-invariants) would have
+proven names it under *Why it can't be proven*: for an overwritten slot an invariant that shows the slot empty, for
+a destruction one that bounds the links into the destroyed object. If that invariant fell because another one it
+rests on fell first, both are named. The text says why the invariant does not hold and where: the write that breaks
+it, with its location and function.
+
+```text
+Why it can't be proven: the fields `Node.prev` and `List.tail` can hold links into a `Node`; the slot would be known
+to be empty if this held everywhere: the target of List.tail has Node.next == none which rests on: the target of
+List.tail is owned by its holder (it does not: the target of the link may not be owned by the object that holds it
+at a return of steal_tail; the write at list.oof:102:35 in `steal_tail` breaks it), ...
+How to remove it: if the slot is empty here on every path, state it: `assume t.next == none` before this statement
+```
+
+Fixing the write named there (here: `steal_tail` hands a node of one list to another) restores the invariant and
+removes the check together with every other check that rests on it. Where the slot is known to be empty for another
+reason, the hint offers the [`assume`](assume.md) that states it (in the editor as a quick fix, when the statement
+starts its line); it is checked at run time, so a wrong `assume` panics instead of corrupting memory.
+
 ## Lifetime checks of live link variables
 
 *Since 0.0.6.* A lifetime check that a link variable (or a local value of links) may make fail, while the variable is
