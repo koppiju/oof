@@ -1,0 +1,332 @@
+//! The compiler settings of a `poof.toml` ([`Settings`]): the keys of the `[settings]` table and of the
+//! `[mode.<name>]` tables. Settings are layered — a mode overrides `[settings]`, the command line overrides both —
+//! and finally applied to a compilation [`Job`] of the compiler.
+
+use std::ops::Range;
+
+use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr, StaticMode};
+use oof::driver::{DiagStyle, Job};
+use oof::passes::report;
+use oof::utils::diag::pretty::ColorChoice;
+use oof::utils::suggest::closest;
+use toml::Spanned;
+use toml::de::{DeString, DeTable, DeValue};
+
+use crate::diag::{Diag, one_of};
+
+/// Which instrumentation report a command prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReportSetting {
+    Off,
+    Text,
+    Json,
+}
+
+/// Compiler settings; a key that is `None` keeps the value of the layer below (in the end, the compiler's default).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Settings {
+    pub report: Option<ReportSetting>,
+    pub hbc: Option<HbcMode>,
+    pub static_mode: Option<StaticMode>,
+    pub ownership_repr: Option<OwnershipRepr>,
+    pub cycle_checks: Option<bool>,
+    pub diagnostics: Option<DiagStyle>,
+    pub color: Option<ColorChoice>,
+    /// the optimization level of the C compiler (`-O<n>`)
+    pub opt_level: Option<u8>,
+    /// whether the C compiler emits debug information (`-g`)
+    pub debug_info: Option<bool>,
+    /// further flags of the C compiler
+    pub cflags: Option<Vec<String>>,
+}
+
+/// A key of a settings table and what it sets (for the notes of diagnostics).
+struct Key {
+    name: &'static str,
+    about: &'static str,
+}
+
+/// The keys of a settings table.
+const KEYS: [Key; 10] = [
+    Key { name: "report", about: "which instrumentation report is printed (like `oofc --report`)" },
+    Key { name: "hbc", about: "how much instrumentation hybrid borrow checking removes (like `oofc --hbc`)" },
+    Key { name: "static", about: "which remaining runtime checks are errors (like `oofc --strict` / `--static`)" },
+    Key { name: "ownership-repr", about: "the runtime representation of the ownership forest" },
+    Key { name: "cycle-checks", about: "whether ownership cycle checks are kept (`false`: like `--no-cycle-checks`)" },
+    Key { name: "diagnostics", about: "how diagnostics are printed (like `oofc --diagnostics`)" },
+    Key { name: "color", about: "whether output is coloured (like `oofc --color`)" },
+    Key { name: "opt-level", about: "the optimization level of the C compiler (`-O<n>`)" },
+    Key { name: "debug-info", about: "whether the C compiler emits debug information (`-g`)" },
+    Key { name: "cflags", about: "further flags of the C compiler" },
+];
+
+/// The names of the keys of a settings table.
+pub fn key_names() -> impl Iterator<Item = &'static str> {
+    KEYS.iter().map(|k| k.name)
+}
+
+impl Settings {
+    /// The settings of `table`, which is called `table_name` in diagnostics (`[settings]`, `[mode.release]`).
+    /// Returns every error in the table, in the order of the file.
+    pub fn parse(table: &DeTable<'_>, table_name: &str) -> Result<Settings, Vec<Diag>> {
+        let mut settings = Settings::default();
+        let mut errors: Vec<Diag> =
+            table.iter().filter_map(|(key, value)| settings.set(key, value, table_name).err()).collect();
+        errors.sort_by_key(|d| d.span.start);
+        if errors.is_empty() { Ok(settings) } else { Err(errors) }
+    }
+
+    /// Sets the key `key` to `value`.
+    fn set(&mut self, key: &Spanned<DeString<'_>>, value: &Spanned<DeValue<'_>>, table_name: &str) -> Result<(), Diag> {
+        let Some(k) = KEYS.iter().find(|k| k.name == key.get_ref()) else {
+            return Err(unknown_key(key.get_ref(), key.span(), table_name));
+        };
+        let v = Value { key: k, value };
+        match k.name {
+            "report" => {
+                let names = [("off", ReportSetting::Off), ("text", ReportSetting::Text), ("json", ReportSetting::Json)];
+                self.report = Some(v.choice(&names)?);
+            }
+            "hbc" => self.hbc = Some(v.choice(&[("optimized", HbcMode::Optimized), ("full", HbcMode::Full)])?),
+            "static" => self.static_mode = Some(v.static_mode()?),
+            "ownership-repr" => {
+                let names: Vec<_> =
+                    OwnershipRepr::names().filter_map(|n| Some((n, OwnershipRepr::from_name(n)?))).collect();
+                self.ownership_repr = Some(v.choice(&names)?);
+            }
+            "cycle-checks" => self.cycle_checks = Some(v.boolean()?),
+            "diagnostics" => {
+                self.diagnostics = Some(v.choice(&[("pretty", DiagStyle::Pretty), ("plain", DiagStyle::Plain)])?);
+            }
+            "color" => {
+                let names =
+                    [("auto", ColorChoice::Auto), ("always", ColorChoice::Always), ("never", ColorChoice::Never)];
+                self.color = Some(v.choice(&names)?);
+            }
+            "opt-level" => self.opt_level = Some(v.opt_level()?),
+            "debug-info" => self.debug_info = Some(v.boolean()?),
+            "cflags" => self.cflags = Some(v.strings()?),
+            _ => unreachable!("every key of KEYS is handled"),
+        }
+        Ok(())
+    }
+
+    /// Replaces the values of `self` by those that `over` sets.
+    pub fn overlay(&mut self, over: &Settings) {
+        fn pick<T: Clone>(below: &mut Option<T>, above: &Option<T>) {
+            if above.is_some() {
+                below.clone_from(above);
+            }
+        }
+        pick(&mut self.report, &over.report);
+        pick(&mut self.hbc, &over.hbc);
+        pick(&mut self.static_mode, &over.static_mode);
+        pick(&mut self.ownership_repr, &over.ownership_repr);
+        pick(&mut self.cycle_checks, &over.cycle_checks);
+        pick(&mut self.diagnostics, &over.diagnostics);
+        pick(&mut self.color, &over.color);
+        pick(&mut self.opt_level, &over.opt_level);
+        pick(&mut self.debug_info, &over.debug_info);
+        pick(&mut self.cflags, &over.cflags);
+    }
+
+    /// Sets the options of `job` that these settings set. The flags of the C compiler are `-O<opt-level>`, `-g`
+    /// (with `debug-info`) and the `cflags`, in this order.
+    pub fn apply(&self, job: &mut Job) {
+        if let Some(r) = self.report {
+            job.report = match r {
+                ReportSetting::Off => None,
+                ReportSetting::Text => Some(report::Format::Text),
+                ReportSetting::Json => Some(report::Format::Json),
+            };
+        }
+        let options = &mut job.options;
+        options.hbc = self.hbc.unwrap_or(options.hbc);
+        options.static_mode = self.static_mode.unwrap_or(options.static_mode);
+        options.ownership_repr = self.ownership_repr.unwrap_or(options.ownership_repr);
+        if let Some(on) = self.cycle_checks {
+            options.no_cycle_checks = !on;
+        }
+        job.style = self.diagnostics.unwrap_or(job.style);
+        job.color = self.color.unwrap_or(job.color);
+        job.cflags.extend(self.opt_level.map(|n| format!("-O{n}")));
+        job.cflags.extend((self.debug_info == Some(true)).then(|| "-g".to_string()));
+        job.cflags.extend(self.cflags.iter().flatten().cloned());
+    }
+}
+
+/// The error of the key `key` at `span`, which is no setting.
+fn unknown_key(key: &str, span: Range<usize>, table_name: &str) -> Diag {
+    let hint = match key.strip_prefix("no-").filter(|rest| *rest == "cycle-checks" || *rest == "debug-info") {
+        Some(positive) => format!("write `{positive} = false`"),
+        None => match closest(key, key_names()) {
+            Some(similar) => format!("did you mean `{similar}`?"),
+            None => format!("the settings are {}", one_of(key_names())),
+        },
+    };
+    Diag::new(span, format!("unknown key `{key}` in `{table_name}`"), "not a compiler setting")
+        .note("poof rejects unknown keys, so that a misspelt setting is not ignored silently")
+        .hint(hint)
+}
+
+/// The value of a settings key, being parsed.
+struct Value<'v, 'i> {
+    key: &'static Key,
+    value: &'v Spanned<DeValue<'i>>,
+}
+
+impl Value<'_, '_> {
+    /// The error that the value (described as `found`) is not `expected`, without a hint.
+    fn invalid(&self, found: &str, expected: &str) -> Diag {
+        let msg = format!("invalid value {found} for `{}`", self.key.name);
+        Diag::new(self.value.span(), msg, format!("expected {expected}"))
+            .note(format!("`{}` sets {}", self.key.name, self.key.about))
+    }
+
+    /// The error that the value (described as `found`) is not `expected`, with the hint to write that.
+    fn mismatch(&self, found: &str, expected: &str) -> Diag {
+        self.invalid(found, expected).hint(format!("write {expected}"))
+    }
+
+    /// The type of the value, for messages.
+    fn found(&self) -> String {
+        match self.value.get_ref() {
+            DeValue::String(s) => format!("`\"{s}\"`"),
+            other => format!("of type {}", other.type_str()),
+        }
+    }
+
+    /// The value associated with the string naming it in `names`.
+    fn choice<T: Copy>(&self, names: &[(&str, T)]) -> Result<T, Diag> {
+        let expected = one_of(names.iter().map(|(n, _)| *n)).replace('`', "\"");
+        let Some(s) = self.value.get_ref().as_str() else {
+            return Err(self.mismatch(&self.found(), &expected));
+        };
+        if let Some((_, value)) = names.iter().find(|(n, _)| *n == s) {
+            return Ok(*value);
+        }
+        Err(match closest(s, names.iter().map(|(n, _)| *n)) {
+            Some(similar) => self.invalid(&self.found(), &expected).hint(format!("did you mean `\"{similar}\"`?")),
+            None => self.mismatch(&self.found(), &expected),
+        })
+    }
+
+    fn boolean(&self) -> Result<bool, Diag> {
+        self.value.get_ref().as_bool().ok_or_else(|| self.mismatch(&self.found(), "`true` or `false`"))
+    }
+
+    /// `static`: `"off"` / `false`, `"strict"`, `"on"` / `true` or `"bounds"`.
+    fn static_mode(&self) -> Result<StaticMode, Diag> {
+        match self.value.get_ref().as_bool() {
+            Some(on) => Ok(if on { StaticMode::Checks } else { StaticMode::Off }),
+            None => self.choice(&[
+                ("off", StaticMode::Off),
+                ("strict", StaticMode::Strict),
+                ("on", StaticMode::Checks),
+                ("bounds", StaticMode::ChecksAndBounds),
+            ]),
+        }
+    }
+
+    /// `opt-level`: an integer from 0 to 3.
+    fn opt_level(&self) -> Result<u8, Diag> {
+        let level = self.value.get_ref().as_integer().and_then(|i| u8::from_str_radix(i.as_str(), i.radix()).ok());
+        level.filter(|n| *n <= 3).ok_or_else(|| {
+            let found = match self.value.get_ref().as_integer() {
+                Some(i) => format!("`{}`", i.as_str()),
+                None => self.found(),
+            };
+            self.mismatch(&found, "an integer from 0 to 3")
+        })
+    }
+
+    /// An array of strings.
+    fn strings(&self) -> Result<Vec<String>, Diag> {
+        let mismatch = || self.mismatch(&self.found(), "an array of strings");
+        let array = self.value.get_ref().as_array().ok_or_else(mismatch)?;
+        array
+            .iter()
+            .map(|item| match item.get_ref().as_str() {
+                Some(s) => Ok(s.to_string()),
+                None => Err(Diag::new(item.span(), format!("invalid flag in `{}`", self.key.name), "not a string")
+                    .note(format!("`{}` sets {}, one string per flag", self.key.name, self.key.about))
+                    .hint("quote the flag, e.g. `\"-march=native\"`")),
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The settings of the table `src`, or the messages and hints of its errors.
+    fn parse(src: &str) -> Result<Settings, Vec<(String, Option<String>)>> {
+        let table = DeTable::parse(src).expect("valid TOML");
+        let hints = |ds: Vec<Diag>| ds.iter().map(|d| (d.msg.clone(), d.hint_text().map(String::from))).collect();
+        Settings::parse(table.get_ref(), "[settings]").map_err(hints)
+    }
+
+    #[test]
+    fn parses_every_key() {
+        let src = "report = \"json\"\nhbc = \"full\"\nstatic = \"bounds\"\nownership-repr = \"label\"\n\
+                   cycle-checks = false\ndiagnostics = \"plain\"\ncolor = \"never\"\nopt-level = 2\n\
+                   debug-info = true\ncflags = [\"-march=native\"]\n";
+        let s = parse(src).unwrap();
+        assert_eq!(s.report, Some(ReportSetting::Json));
+        assert_eq!(s.hbc, Some(HbcMode::Full));
+        assert_eq!(s.static_mode, Some(StaticMode::ChecksAndBounds));
+        assert_eq!(s.ownership_repr, Some(OwnershipRepr::Label));
+        assert_eq!(s.cycle_checks, Some(false));
+        assert_eq!(s.diagnostics, Some(DiagStyle::Plain));
+        assert_eq!(s.color, Some(ColorChoice::Never));
+        assert_eq!(s.opt_level, Some(2));
+        assert_eq!(s.debug_info, Some(true));
+        assert_eq!(s.cflags, Some(vec!["-march=native".to_string()]));
+        assert_eq!(parse("static = true").unwrap().static_mode, Some(StaticMode::Checks));
+        assert_eq!(parse("static = \"strict\"").unwrap().static_mode, Some(StaticMode::Strict));
+    }
+
+    #[test]
+    fn unknown_keys_suggest_similar_ones() {
+        let errs = parse("hcb = \"full\"\nno-cycle-checks = true\nfoo = 1\n").unwrap_err();
+        let all = format!("the settings are {}", one_of(key_names()));
+        assert_eq!(errs[0], ("unknown key `hcb` in `[settings]`".into(), Some("did you mean `hbc`?".into())));
+        let negated = Some("write `cycle-checks = false`".into());
+        assert_eq!(errs[1], ("unknown key `no-cycle-checks` in `[settings]`".into(), negated));
+        assert_eq!(errs[2], ("unknown key `foo` in `[settings]`".into(), Some(all)));
+    }
+
+    #[test]
+    fn invalid_values_name_the_expected_ones() {
+        let errs = parse("hbc = \"ful\"\nopt-level = 7\ncycle-checks = \"no\"\ncflags = [\"-g\", 1]\n").unwrap_err();
+        let msgs: Vec<&str> = errs.iter().map(|(m, _)| m.as_str()).collect();
+        assert_eq!(msgs, [
+            "invalid value `\"ful\"` for `hbc`",
+            "invalid value `7` for `opt-level`",
+            "invalid value `\"no\"` for `cycle-checks`",
+            "invalid flag in `cflags`",
+        ]);
+        assert_eq!(errs[0].1.as_deref(), Some("did you mean `\"full\"`?"));
+    }
+
+    #[test]
+    fn layers_override_the_keys_they_set() {
+        let mut s = parse("hbc = \"full\"\ncflags = [\"-a\"]\n").unwrap();
+        s.overlay(&parse("cflags = [\"-b\"]\nopt-level = 2\n").unwrap());
+        assert_eq!(s.hbc, Some(HbcMode::Full));
+        assert_eq!(s.cflags, Some(vec!["-b".to_string()]));
+        assert_eq!(s.opt_level, Some(2));
+    }
+
+    #[test]
+    fn settings_apply_to_a_job() {
+        let mut job = Job::new("main.oof".into(), None);
+        parse("report = \"text\"\ncycle-checks = false\nopt-level = 2\ndebug-info = true\ncflags = [\"-x\"]\n")
+            .unwrap()
+            .apply(&mut job);
+        assert_eq!(job.report, Some(report::Format::Text));
+        assert!(job.options.no_cycle_checks);
+        assert_eq!(job.cflags, ["-O2", "-g", "-x"]);
+    }
+}
