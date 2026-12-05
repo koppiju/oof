@@ -110,14 +110,8 @@ pub struct Program {
     pub defs: Defs,
     /// the definition created for an AST node (items, fields, variants, methods)
     pub node_defs: HashMap<(ModuleId, NodeId), DefId>,
-    /// struct → fields, enum → variants (also the error ids of an `errset` enumeration)
+    /// struct → fields, enum → variants
     pub children: HashMap<DefId, Vec<DefId>>,
-    /// the enums declared by an `errset` enumeration (D228: `errset E(A, B)` declares the enum `E` without payloads,
-    /// whose name denotes the set of its variants, the *error ids*)
-    pub errset_enums: HashSet<DefId>,
-    /// the type aliases declared by an `errset` union (`errset U = A | B`, D228) → the operands as written (resolved
-    /// by the type checker)
-    pub errset_unions: HashMap<DefId, Vec<ast::Path>>,
     pub impls: Vec<ImplInfo>,
     /// type alias or `ext` type → the type it is made from (D150; lowered by the type checker)
     pub type_targets: HashMap<DefId, TypeTarget>,
@@ -209,17 +203,6 @@ impl Program {
         &self.modules[id.0 as usize]
     }
 
-    /// Whether `def` is an error id: a variant of an enum declared by an `errset` enumeration (D228).
-    pub fn is_error_id(&self, def: DefId) -> bool {
-        let d = self.def(def);
-        d.kind == DefKind::Variant && d.parent.is_some_and(|set| self.errset_enums.contains(&set))
-    }
-
-    /// Whether `def` is declared by `errset`: an enumeration (an enum) or a union (a type alias), D228.
-    pub fn is_errset(&self, def: DefId) -> bool {
-        self.errset_enums.contains(&def) || self.errset_unions.contains_key(&def)
-    }
-
     /// Whether the root module could be loaded (a program whose root file is unreadable has only the prelude).
     pub fn has_root(&self) -> bool {
         self.modules.get(self.root.0 as usize).is_some_and(|m| Some(m.id) != self.prelude)
@@ -273,7 +256,7 @@ impl Program {
     }
 
     /// Resolves a path `a::b::c` relative to a module. Every segment but the last must name a module
-    /// or an item with children (enum → variant, errset → error id, struct/impl → associated function).
+    /// or an item with children (enum → variant, struct/impl → associated function).
     pub fn resolve_path(&self, module: ModuleId, path: &ast::Path) -> Option<Binding> {
         let mut bindings = self.resolve_path_prefixes(module, path);
         if bindings.len() == path.segments.len() { bindings.pop() } else { None }
@@ -348,10 +331,8 @@ impl Program {
                 TypeTarget::Entry { module, name } => self.module(self.module_named(module)?).names.get(name)?.clone(),
             };
             match target {
-                // an alias of a type alias names what that alias names; an error set union is a set type
-                Binding::Def(d) if self.def(d).kind == DefKind::TypeAlias && !self.errset_unions.contains_key(&d) => {
-                    current = d
-                }
+                // an alias of a type alias names what that alias names
+                Binding::Def(d) if self.def(d).kind == DefKind::TypeAlias => current = d,
                 target => return Some(target),
             }
         }
@@ -889,29 +870,6 @@ impl<'a> Loader<'a> {
                 self.declare(module, &e.name, d);
                 d
             }
-            // sugar (D228): an enumeration declares an enum whose variants are the error ids, a union a type alias
-            ItemKind::Errset(e) => {
-                let name = &e.name;
-                let d = match &e.body {
-                    ast::ErrsetBody::Enumeration(ids) => {
-                        let d = self.new_def(DefKind::Enum, &name.name, module, parent, item.is_pub, name.span);
-                        let ids = ids
-                            .iter()
-                            .map(|id| self.new_def(DefKind::Variant, &id.name, module, Some(d), item.is_pub, id.span))
-                            .collect();
-                        self.program.children.insert(d, ids);
-                        self.program.errset_enums.insert(d);
-                        d
-                    }
-                    ast::ErrsetBody::Union(paths) => {
-                        let d = self.new_def(DefKind::TypeAlias, &name.name, module, parent, item.is_pub, name.span);
-                        self.program.errset_unions.insert(d, paths.clone());
-                        d
-                    }
-                };
-                self.declare(module, name, d);
-                d
-            }
             ItemKind::Fn(f) => {
                 let kind = if parent.is_some() { DefKind::AssocFn } else { DefKind::Fn };
                 let d = self.new_def(kind, &f.sig.name.name, module, parent, item.is_pub, f.sig.name.span);
@@ -1110,7 +1068,7 @@ mod tests {
         let (p, d) = load(
             "@copy struct Point(i32 x, i32 y)\n\
              @copy enum Color(Red, Green)\n\
-             errset IoErr ( NOT_FOUND, DENIED )\n\
+             @copy enum IoErr( NotFound, Denied )\n\
              i32 add(i32 a, i32 b) { return a + b; }\n\
              i32 add(i32 a) { return a; }\n",
         );
@@ -1122,13 +1080,12 @@ mod tests {
         let path = ast::Path {
             segments: vec![
                 ast::Ident { name: "IoErr".into(), span: Span::default() },
-                ast::Ident { name: "DENIED".into(), span: Span::default() },
+                ast::Ident { name: "Denied".into(), span: Span::default() },
             ],
             span: Span::default(),
         };
         let Some(Binding::Def(denied)) = p.resolve_path(root, &path) else { panic!() };
         assert_eq!(p.def(denied).kind, DefKind::Variant);
-        assert!(p.def(denied).parent.is_some_and(|set| p.errset_enums.contains(&set)));
     }
 
     #[test]
@@ -1211,9 +1168,9 @@ mod tests {
 
     #[test]
     fn sal_modules_must_conform_to_the_interface() {
-        let interface = "@linear\npub struct Handle\npub errset E ( A, B )\npub Handle open([]char path) !E\n\
+        let interface = "@linear\npub struct Handle\n@copy pub enum E( A, B )\npub Handle open([]char path) !E\n\
                          impl Handle {\n    pub u0 close(Self h)\n}\n";
-        let port = "@linear\npub struct Handle(i32 fd)\npub errset E (\n    A, // first\n    B,\n)\n\
+        let port = "@linear\npub struct Handle(i32 fd)\n@copy pub enum E(\n    A, // first\n    B,\n)\n\
                     pub Handle open([]char  path) !E { Handle(1) }\nimpl Handle {\n    pub u0 close(Self h) { Handle::drop(h) }\n}\n\
                     u0 helper() {}\n";
         assert_eq!(conformance_errors(port, interface), Vec::<String>::new());

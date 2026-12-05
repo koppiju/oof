@@ -187,7 +187,6 @@ fn item_completion(item: &ast::Item) -> Option<CompletionItem> {
     let (name, kind, detail) = match &item.kind {
         ItemKind::Struct(s) => (&s.name, CompletionItemKind::STRUCT, "struct"),
         ItemKind::Enum(e) => (&e.name, CompletionItemKind::ENUM, "enum"),
-        ItemKind::Errset(e) => (&e.name, CompletionItemKind::ENUM, "errset"),
         ItemKind::Fn(f) => (&f.sig.name, CompletionItemKind::FUNCTION, "function"),
         ItemKind::Static(s) => (&s.name, CompletionItemKind::VARIABLE, "global variable"),
         ItemKind::Trait(t) => (&t.name, CompletionItemKind::INTERFACE, "trait"),

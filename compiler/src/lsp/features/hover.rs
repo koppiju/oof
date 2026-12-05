@@ -127,8 +127,6 @@ fn kind_name(kind: SymbolKind) -> &'static str {
         SymbolKind::Enum => "enum",
         SymbolKind::Variant => "variant",
         SymbolKind::Field => "field",
-        SymbolKind::Errset => "error set",
-        SymbolKind::ErrorId => "error id",
         SymbolKind::Function => "function",
         SymbolKind::Method => "method",
         SymbolKind::AssocFn => "associated function",

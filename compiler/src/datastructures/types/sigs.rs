@@ -4,7 +4,7 @@
 //! Together with the HIR bodies this is the output of the front end (`Typed`). Monomorphization replaces its generic
 //! items by their instances; the result is consumed by MIR construction and code generation.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use super::aliases::TypeAliases;
 use super::conditions::{Condition, ParamNames};
@@ -162,20 +162,17 @@ impl FnSig {
     }
 }
 
-/// The *variant ids* of the program (D228): every error id and every variant of a payload-free enum has one
-/// program-wide number, and the contents of the named error sets (`docs/language-reference/src/items/errsets.md`).
+/// The *variant ids* of the program (D228): every variant of a plain enum (not generic, no payloads) has one
+/// program-wide number.
 ///
-/// The numbering runs over the declarations in program order (= `DefId` order), so the variants of one enum (and
-/// the ids of one error set) are numbered contiguously: `id(E::V) = base(E) + index of V`. The number 0 is no
-/// variant: it stands for the success of a fallible call. A value of an error set type is its variant id at run
-/// time, and so is the error of a failed call (`docs/language-reference/src/items/enums.md#variant-ids`).
+/// The numbering runs over the declarations in program order (= `DefId` order), so the variants of one enum are
+/// numbered contiguously: `id(E::V) = base(E) + index of V`. The number 0 is no variant: it stands for the success
+/// of a fallible call. A value of an enum set type is its variant id at run time, and so is the error of a failed
+/// call whose error type is a plain enum or a set of them (`docs/language-reference/src/items/enums.md#variant-ids`).
 #[derive(Debug, Clone, Default)]
 pub struct VariantIds {
-    /// every numbered error id and enum variant, in declaration order; `ids[i]` has the number `i + 1`
+    /// every numbered enum variant, in declaration order; `ids[i]` has the number `i + 1`
     pub ids: Vec<DefId>,
-    /// the error ids of every named error set: the ids declared by an enumeration, the ids of all operands of a
-    /// union
-    pub sets: HashMap<DefId, BTreeSet<DefId>>,
 }
 
 impl VariantIds {

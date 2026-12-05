@@ -2,9 +2,6 @@
 //! without payloads, their aliases, widening, error types of functions, raising and matching through sets.
 
 use super::*;
-use crate::datastructures::types::def::DefKind;
-use crate::datastructures::types::ty::EnumSetTy;
-use crate::passes::resolver::Binding;
 
 /// Enums used by several tests: `NumErr` is the union of two of them, `Twice` shares a variant name with `ParseErr`.
 const ENUMS: &str = "@copy enum ParseErr(Empty, BadDigit)\n\
@@ -53,7 +50,6 @@ fn set_operands_must_be_enums_without_payloads() {
         "the linear enum `L` cannot be an operand of `|` yet",
     );
     err(&with_enums("@copy enum G[T](A, B)\nu8 main() { G[u8] | ParseErr x = ParseErr::Empty; 0 }"), "generic enum");
-    err(&with_enums("u8 main() { all | ParseErr x = ParseErr::Empty; 0 }"), "`all` cannot be an operand of `|`");
 }
 
 #[test]
@@ -106,7 +102,7 @@ fn same_named_variants_are_written_through_their_enums() {
     ok(&with_enums("u8 main() { NumErr e = NumErr::TooBig; 0 }"));
     err(
         &with_enums("use ParseErr | Twice as Both\nu8 main() { Both e = Both::Empty; 0 }"),
-        "`Both::Empty` is ambiguous in the union `Both`",
+        "`Both::Empty` is ambiguous in the enum set `Both`",
     );
 }
 
@@ -139,30 +135,6 @@ fn error_types_widen_through_function_pointers_and_trait_impls() {
         "trait Parse { u32 .get() !NumErr }\n@copy struct A(u32 v)\n\
          impl Parse for A { u32 .get() !RangeErr { oof::TooBig } }\nu8 main() { 0 }",
     ));
-}
-
-/// `errset` is sugar (D228): an enumeration declares a copy enum without payloads, a union a type alias; the name of
-/// either stands for the set of its error ids, which mixes with enums in set types.
-#[test]
-fn error_sets_are_enums_and_set_aliases() {
-    let src = "errset IoErr ( NOT_FOUND, DENIED )\nerrset Other ( X )\nerrset AppErr = IoErr | Other\n\
-               @copy enum Twice(Empty)\nu32 f() !AppErr | Twice { oof::DENIED }\n\
-               u8 main() { IoErr e = IoErr::DENIED; AppErr a = e; AppErr | Twice b = Twice::Empty; 0 }";
-    let mut diags = Diags::default();
-    let program = load_source(src, &mut diags);
-    let t = check_program(&program, &mut diags);
-    assert!(diags.errors().next().is_none(), "{:?}", diags.list);
-    let lookup = |name: &str| match program.lookup(program.root, name) {
-        Some(Binding::Def(d)) => d,
-        _ => panic!("no {name}"),
-    };
-    let (io, app) = (lookup("IoErr"), lookup("AppErr"));
-    assert_eq!(program.def(io).kind, DefKind::Enum);
-    assert!(t.enums[&io].is_copy && !t.enums[&io].is_sum_type());
-    assert!(program.children(io).iter().all(|id| program.is_error_id(*id)));
-    assert_eq!(program.def(app).kind, DefKind::TypeAlias);
-    // an error set's values are variant ids: its type is a set, not the enum
-    assert!(matches!(t.types.kind(main_body(&t).locals[0].ty), TyKind::EnumSet(EnumSetTy::Union(s)) if s == &[io]));
 }
 
 /// Sets with an enum with payloads hold values (D228): variants are matched with their payloads, widening to a

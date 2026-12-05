@@ -184,7 +184,6 @@ impl<'p> Checker<'p> {
             let mut atoms = Vec::new();
             for e in errors {
                 match self.kind_of(*e) {
-                    TyKind::EnumSet(EnumSetTy::All) => return Some(*e),
                     TyKind::EnumSet(EnumSetTy::Union(a)) => atoms.extend(a),
                     TyKind::Enum { def, .. } => atoms.push(def),
                     _ => {}

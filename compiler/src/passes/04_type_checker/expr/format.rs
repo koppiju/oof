@@ -11,8 +11,8 @@
 //! { mut f := <formatter>; Print(f, "x = {:>8}", x); Fmt::fmt(&p, &mut f); Println(f, "") }
 //! ```
 //!
-//! Numbers, `u1`, `char`, strings (`[]char`, `[N]char`, `[char]`) and error ids (`NOT_FOUND`, with the alternate
-//! form `{e:#}` `IoErr::NOT_FOUND`, D154) are written by the formatting intrinsics
+//! Numbers, `u1`, `char`, strings (`[]char`, `[N]char`, `[char]`) and variants of plain enums (`NotFound`, with the
+//! alternate form `{e:#}` `FsErr::NotFound`, D154) are written by the formatting intrinsics
 //! (consecutive ones by one `Print` with a template, see `utils::format_spec`); other values by their `Fmt::fmt`,
 //! a call the later passes see like any other. Holes are evaluated from left to right while the text is written.
 //!
@@ -539,8 +539,8 @@ impl<'p> Checker<'p> {
                 Some("`x`, `X`, `o` and `b` write integers in another radix")
             }
             _ if spec.alternate && !self.writes_variant_name(t) && !spec.has_radix() => Some(
-                "`#` writes an error id with its error set (`IoErr::NOT_FOUND`), an integer in another radix with its \
-                 prefix (`{b:#x}` is `0xff`), and a value implementing `Fmt` in its alternate form (an enum variant \
+                "`#` writes a variant of an enum without payloads with its enum (`FsErr::NotFound`), an integer in \
+                 another radix with its prefix (`{b:#x}` is `0xff`), and a value implementing `Fmt` in its alternate form (an enum variant \
                  with its enum, `Color::Red`)",
             ),
             _ => None,

@@ -166,15 +166,6 @@ pub const SYNTAX: &[SyntaxDoc] = &[
         "",
     ),
     doc(
-        "errset",
-        "errset Name(A, B) | errset Name = S | T",
-        "Declares an error set: a named, finite set of error ids, or the union of other sets. A function lists the \
-         errors it may fail with in its clause `!Name`.",
-        "errset MathErr(DIV_ZERO, OVERFLOW)",
-        "language-reference/src/items/errsets.md",
-        "",
-    ),
-    doc(
         "ext",
         "ext T as Name",
         "Creates a new type with the representation of an existing one: it inherits its functions and trait impls \
@@ -435,24 +426,6 @@ pub const SYNTAX: &[SyntaxDoc] = &[
         "smu i64 counter = 0\nlock counter as mut c { c += 1 }",
         "language-reference/src/concurrency.md#shared-mutable-variables",
         "preview since 0.0.1",
-    ),
-    doc(
-        "empty",
-        "!empty",
-        "The built-in error set without error ids: a function declared `!empty` cannot fail. Elsewhere `empty` is \
-         an ordinary identifier.",
-        "",
-        "language-reference/src/items/errsets.md#built-in-error-sets",
-        "",
-    ),
-    doc(
-        "all",
-        "!all",
-        "The built-in error set of every error id of the program, for functions that forward errors they do not \
-         know statically. Elsewhere `all` is an ordinary identifier.",
-        "u0 run(fn u0 () !all f) !all { f()! }",
-        "language-reference/src/items/errsets.md#built-in-error-sets",
-        "",
     ),
     // sigils of types and pointer operators
     doc(

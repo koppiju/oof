@@ -1337,12 +1337,12 @@ fn completion_offers_the_variants_of_the_expected_enum() {
     client.shutdown();
 }
 
-/// After `oof::`, the error ids of the enclosing function's error set are offered (qualified where a name occurs in
-/// several of its sets), documented with the declaration of their set.
+/// After `oof::`, the variants of the enclosing function's error type are offered (qualified where a name occurs in
+/// several of its enums), documented with the declaration of their enum.
 #[test]
 fn completion_offers_the_errors_a_function_may_raise() {
     let main = uri(&workspace("completion_errors").join("main.oof"));
-    let text = "/// Parsing failed.\nerrset ParseErr ( EMPTY, BAD )\nerrset IoErr ( BAD, GONE )\nerrset Other ( X )\n\
+    let text = "/// Parsing failed.\n@copy enum ParseErr( EMPTY, BAD )\n@copy enum IoErr( BAD, GONE )\n@copy enum Other( X )\n\
                 u32 parse([]char s) !ParseErr | IoErr {\n    if s.len == 0 { oof::EMPTY }\n    0\n}\nu8 main() { 0 }\n";
     let mut client = Client::start();
     client.open(&main, text);
@@ -1359,9 +1359,9 @@ fn completion_offers_the_errors_a_function_may_raise() {
     assert_eq!(labels, ["EMPTY", "GONE", "IoErr::BAD", "ParseErr::BAD"]);
     let empty = items.iter().find(|i| i["label"] == "EMPTY").unwrap();
     let docs = empty["documentation"]["value"].as_str().unwrap();
-    assert!(docs.contains("errset ParseErr") && docs.contains("Parsing failed."), "{docs}");
-    // D144: in a function without an error set, the ids of every visible set (for `oof::ID!!`)
-    let text = "errset ParseErr ( EMPTY, BAD )\nerrset Other ( X )\nu8 main() {\n    oof::\n}\n";
+    assert!(docs.contains("enum ParseErr") && docs.contains("Parsing failed."), "{docs}");
+    // D144: in a function without an error type, the variants of every visible plain enum (for `oof::V!!`)
+    let text = "@copy enum ParseErr( EMPTY, BAD )\n@copy enum Other( X )\nu8 main() {\n    oof::\n}\n";
     client.change(&main, 2, text);
     let offset = json!({ "line": 3, "character": 9 });
     let result = client.request("textDocument/completion", json!({ "textDocument": { "uri": main }, "position": offset }));

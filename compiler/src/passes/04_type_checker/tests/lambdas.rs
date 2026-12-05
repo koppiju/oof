@@ -60,8 +60,8 @@ fn lambdas_capture_nothing() {
 fn lambdas_hide_the_enclosing_control_flow() {
     err_main("loop { f := () => { break }; break }", "`break` outside of a loop");
     // a lambda fails with its expected function type's errors, or infers them (D228)
-    err("errset E ( A )\nu0 f() !E { fn u0 () g = () => oof::E::A }\nu8 main() { 0 }", "a lambda cannot fail");
-    ok("errset E ( A )\n@copy enum F(B)\nu0 f() !E | F { g := (u1 x) => { if x { oof::E::A }\n oof F::B }\n g(true)! }\n\
+    err("@copy enum E( A )\nu0 f() !E { fn u0 () g = () => oof::E::A }\nu8 main() { 0 }", "a lambda cannot fail");
+    ok("@copy enum E( A )\n@copy enum F(B)\nu0 f() !E | F { g := (u1 x) => { if x { oof::E::A }\n oof F::B }\n g(true)! }\n\
         u8 main() { 0 }");
     err("u0 f() { g := (u1 x) => { if x { oof 1u8 }\n oof \"text\" } }\nu8 main() { 0 }", "cannot infer the error type of this lambda");
     // `return` returns from the lambda, also in a context block

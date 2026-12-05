@@ -34,8 +34,8 @@ pub enum Radix {
 pub struct FormatSpec {
     pub fill: u8,
     pub align: Align,
-    /// `#`, the alternate form: an error id with its error set, `IoErr::NOT_FOUND` (D154); an integer in another
-    /// radix with its prefix, `0xff`
+    /// `#`, the alternate form: a variant of a plain enum with its enum, `FsErr::NotFound` (D154); an integer in
+    /// another radix with its prefix, `0xff`
     pub alternate: bool,
     /// `0`: numbers are padded with zeros after the sign
     pub zero: bool,

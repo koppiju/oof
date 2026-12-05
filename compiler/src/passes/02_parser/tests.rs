@@ -1357,27 +1357,25 @@ fn enum_variants_in_braces() {
     assert_eq!(module.items.len(), 2);
 }
 
-/// D118: the error ids are listed in parentheses; braces are an error with a fix, and the set is still parsed.
+/// `errset` declarations were removed (D228): an error with a fix that rewrites them, and the item is parsed as
+/// what replaces it, so that checking continues.
 #[test]
-fn errset_ids_in_braces() {
-    let src = "errset IoErr { NOT_FOUND, DENIED }\nu8 main() { 0 }";
+fn errset_declarations_are_removed() {
+    let src = "pub errset IoErr ( NotFound, Denied, )\nu8 main() { 0 }";
     let (module, errors) = parse_module(src);
-    assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0].msg, "error ids are listed in parentheses: `errset IoErr(NOT_FOUND, DENIED)`");
-    assert_eq!(errors[0].fixes[0].apply(src), "errset IoErr ( NOT_FOUND, DENIED )\nu8 main() { 0 }");
-    let ItemKind::Errset(es) = &module.items[0].kind else { panic!() };
-    assert!(matches!(&es.body, ErrsetBody::Enumeration(ids) if ids.len() == 2));
-}
-
-#[test]
-fn errsets() {
-    let ItemKind::Errset(es) = only_item("errset IoErr ( NOT_FOUND, DENIED, )").kind else { panic!() };
-    assert!(matches!(&es.body, ErrsetBody::Enumeration(ids) if ids.len() == 2));
-    let ItemKind::Errset(es) = only_item("pub errset App = IoErr | geo::ParseErr;").kind else { panic!() };
-    let ErrsetBody::Union(paths) = es.body else { panic!() };
-    assert_eq!(paths.iter().map(path_str).collect::<Vec<_>>(), vec!["IoErr", "geo::ParseErr"]);
-    let errs = module_errors("errset S = IoErr;");
-    assert_eq!(errs, vec![("an error set union needs at least two operands: `errset S = A | B`".into(), "IoErr".into())]);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].msg, "`errset` declarations were removed: declare an enum or a set alias");
+    assert_eq!(errors[0].fixes[0].apply(src), "@copy pub enum IoErr ( NotFound, Denied, )\nu8 main() { 0 }");
+    let ItemKind::Enum(e) = &module.items[0].kind else { panic!() };
+    assert!(module.items[0].is_pub && e.copy.is_some() && e.variants.len() == 2);
+    let src = "errset App = IoErr | geo::ParseErr;\nu8 main() { 0 }";
+    let (module, errors) = parse_module(src);
+    assert_eq!(errors[0].fixes[0].apply(src), "use IoErr | geo::ParseErr as App;\nu8 main() { 0 }");
+    let ItemKind::Alias(a) = &module.items[0].kind else { panic!() };
+    assert_eq!((a.name.name.as_str(), ty_str(&a.target).as_str()), ("App", "IoErr | geo::ParseErr"));
+    // `errset` is an ordinary name otherwise
+    let ItemKind::Fn(f) = only_item("u32 errset(u32 errset) { errset }").kind else { panic!() };
+    assert_eq!(f.sig.name.name, "errset");
 }
 
 #[test]
@@ -1993,7 +1991,7 @@ fn items_without_semicolons() {
 use std.io
 use std.io::{ println as say }
 ext u64 as Meters
-errset App = IoErr | ParseErr
+use IoErr | ParseErr as App
 i32 X = 3
 u32 Y = X
   + 1

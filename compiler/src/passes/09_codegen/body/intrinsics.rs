@@ -208,8 +208,8 @@ impl Cx<'_> {
     }
 
     /// The statement writing the error id or plain enum variant with the variant id `id` (a C expression) by its
-    /// name, `NOT_FOUND`, or in the alternate form (`#`, or a formatter in it: the payload of a derived `Fmt` under
-    /// `#`) by its qualified name `IoErr::NOT_FOUND` (D154), padded like a string.
+    /// name, `NotFound`, or in the alternate form (`#`, or a formatter in it: the payload of a derived `Fmt` under
+    /// `#`) by its qualified name `FsErr::NotFound` (D154), padded like a string.
     fn format_variant_name(&mut self, out: &Sink, id: &str, spec: &FormatSpec) -> String {
         let qualified = self.error_names(true);
         let names = if spec.alternate {

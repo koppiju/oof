@@ -96,7 +96,7 @@ fn constructors_are_only_called_through_their_type() {
 
 #[test]
 fn fallible_constructors_must_be_handled() {
-    let src = "errset E ( BAD )\n@copy struct P(i32 x)\nimpl P { Self init(u8 a) !E { Self(1) } }\n";
+    let src = "@copy enum E( BAD )\n@copy struct P(i32 x)\nimpl P { Self init(u8 a) !E { Self(1) } }\n";
     ok(&format!("{}u8 main() {{ p := P(1u8)!!; q := new P(2u8) catch {{ P(0) }}; 0 }}", src));
     // a constructor's outcome is handled where a value is expected (`p := P(1u8)` stores it as a result, D228)
     err(&format!("{}u8 main() {{ P p = P(1u8); 0 }}", src), "unhandled errors of `E` from call to the constructor `P(..)`");
@@ -277,7 +277,7 @@ fn test_functions() {
         ("@test\nu32 f() { 1 }", "takes no parameters and returns `u0`"),
         ("@test\nu0 f(u32 a) { }", "takes no parameters and returns `u0`"),
         ("@test\npub u0 f() { }", "neither `pub` nor `unsafe`"),
-        ("errset E(A)\n@test\nu0 f() !E { }", "cannot fail with an error"),
+        ("@copy enum E(A)\n@test\nu0 f() !E { }", "cannot fail with an error"),
         ("struct S(u32 a)\nimpl S { @test\n u0 f() { } }", "a function of a module"),
     ] {
         err(&format!("{decl}\nu8 main() {{ 0 }}"), why);

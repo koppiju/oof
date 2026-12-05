@@ -126,19 +126,6 @@ fn cond(c: Option<&Condition>) -> String {
     c.map(|c| format!(": {}", c.text)).unwrap_or_default()
 }
 
-/// `errset IoErr ( NOT_FOUND, DENIED )`, `errset Any = IoErr | ParseErr`.
-pub(super) fn errset(e: &ast::ErrsetItem) -> String {
-    match &e.body {
-        ast::ErrsetBody::Enumeration(ids) => {
-            let ids: Vec<&str> = ids.iter().map(|i| i.name.as_str()).collect();
-            format!("errset {} ( {} )", e.name.name, ids.join(", "))
-        }
-        ast::ErrsetBody::Union(paths) => {
-            format!("errset {} = {}", e.name.name, paths.iter().map(path_str).collect::<Vec<_>>().join(" | "))
-        }
-    }
-}
-
 /// `trait Ord`.
 pub(super) fn trait_(t: &ast::TraitItem) -> String {
     format!("trait {}{}", t.name.name, generics(&t.generics))

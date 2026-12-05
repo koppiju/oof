@@ -41,7 +41,6 @@ pub enum Keyword {
     Discard,
     Else,
     Enum,
-    Errset,
     Ext,
     Extern,
     False,
@@ -86,7 +85,6 @@ pub const KEYWORDS: &[(&str, Keyword)] = &[
     ("discard", Keyword::Discard),
     ("else", Keyword::Else),
     ("enum", Keyword::Enum),
-    ("errset", Keyword::Errset),
     ("ext", Keyword::Ext),
     ("extern", Keyword::Extern),
     ("false", Keyword::False),
@@ -120,8 +118,8 @@ pub const KEYWORDS: &[(&str, Keyword)] = &[
 ];
 
 /// The contextual keywords: identifiers that are keywords only in certain positions (`smu` as a modifier and type
-/// qualifier, `own` right after `#`, `empty` and `all` as error sets) and ordinary identifiers elsewhere.
-pub const CONTEXTUAL_KEYWORDS: &[&str] = &["smu", "own", "empty", "all"];
+/// qualifier, `own` right after `#`) and ordinary identifiers elsewhere.
+pub const CONTEXTUAL_KEYWORDS: &[&str] = &["smu", "own"];
 
 impl Keyword {
     /// The keyword spelled `s`, if `s` is one (contextual keywords are identifiers).

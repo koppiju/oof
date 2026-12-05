@@ -57,6 +57,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   cast, as a `#own T` already was where `#mut T` or `#T` is expected. The address is copied and an owning pointer
   stays owned. A pointer never becomes stronger implicitly: `#T` → `#mut T` and a plain pointer → `#own T` are
   errors that explain why and show the explicit conversion.
+- `errset`, `all` and `empty` are removed (D228): an `errset` declaration is a compile error whose fix rewrites it as
+  `@copy enum E(..)` or `use A | B as U` (the declaration is still read that way, so checking continues), and
+  `!all` / `!empty` are unknown error types with a hint what to write instead. The three words are ordinary
+  identifiers.
 - `errset` is deprecated (D228): a declaration gets a warning whose fix rewrites it as `@copy enum E(..)` (an
   enumeration) or `use A | B as U` (a union); the predeclared sets `all` and `empty` are deprecated as well.
 - liboof declares its errors as enums (D228 migration): `@copy pub enum FsErr(NotFound, Denied, ..)` instead of

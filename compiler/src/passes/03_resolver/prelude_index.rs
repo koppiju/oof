@@ -388,7 +388,7 @@ impl Scanner<'_> {
     fn top_level_keyword(&mut self, kw: Keyword, i: usize) {
         match kw {
             Keyword::Impl => self.opens = self.impl_header(i + 1),
-            Keyword::Trait | Keyword::Struct | Keyword::Enum | Keyword::Errset | Keyword::Class => {
+            Keyword::Trait | Keyword::Struct | Keyword::Enum | Keyword::Class => {
                 if kw == Keyword::Trait {
                     self.opens = Block::Trait;
                 }

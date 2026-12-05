@@ -9,7 +9,7 @@
 //   optimized/label: sanitizer: <work>/r-optimized-label.c.d/r-optimized-label.c:312:81: runtime error: member access within null pointer of type 'struct oof_S_8'
 // re-check: cargo run -p oof-fuzz --release -- check <this file>
 use std.io
-errset Err ( BAD, WORSE )
+@copy enum Err( BAD, WORSE )
 struct S0(i32 v, *S1 f1, ?*S1 f2, [*S0] f3)
 struct S1(i32 v, [i32] f1, ?*S0 f2, ?&S1 f3)
 impl S0 {

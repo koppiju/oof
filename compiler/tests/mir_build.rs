@@ -1029,17 +1029,17 @@ fn failing_destroys_the_locals_like_return() {
     // success, the value is moved into the payload of the return place (`as some` prints any payload projection)
     snapshot(
         &format!(
-            "{POINT}errset E ( BAD )\nu32 g(u32 x) !E {{\n if x == 0 {{ oof::BAD }}\n x\n}}\n\
+            "{POINT}@copy enum E( BAD )\nu32 g(u32 x) !E {{\n if x == 0 {{ oof::BAD }}\n x\n}}\n\
              u32 f(u32 x) !E {{\n p := new Point(1, 2)\n g(x)!\n}}\nu8 main() {{ 0 }}"
         ),
         "f",
         r#"
-fn#7(_1: u32) -> fallible(u32 !errset(#4)) {
-    let _0: fallible(u32 !errset(#4));
+fn#7(_1: u32) -> fallible(u32 !enum#4) {
+    let _0: fallible(u32 !enum#4);
     let _2: u0;
     let _3: *struct#0; // p
     let _4: struct#0;
-    let _5: fallible(u32 !errset(#4));
+    let _5: fallible(u32 !enum#4);
     let _6: errset(#4);
     bb0: {
         StorageLive(_3);

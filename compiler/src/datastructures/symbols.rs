@@ -24,8 +24,6 @@ pub enum SymbolKind {
     Enum,
     Variant,
     Field,
-    Errset,
-    ErrorId,
     Function,
     /// a function of an `impl` or `trait` with a receiver `this`
     Method,

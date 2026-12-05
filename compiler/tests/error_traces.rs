@@ -84,7 +84,7 @@ panic: unhandled error MathErr::DIV_ZERO from call to compute
 #[test]
 fn a_new_error_panics_without_a_trace() {
     let src = out_dir().join("panic_named.oof");
-    let program = "errset E ( A )\nu0 f() !E { oof::A }\nu8 main() {\n    f() catch {}\n    oof::E::A!!\n}\n";
+    let program = "@copy enum E( A )\nu0 f() !E { oof::A }\nu8 main() {\n    f() catch {}\n    oof::E::A!!\n}\n";
     std::fs::write(&src, program).unwrap();
     let stderr = panic_output(&src, &out_dir().join("panic_named"), &[]);
     assert!(stderr.starts_with("panic: error E::A\n"), "{stderr}");
@@ -97,7 +97,7 @@ fn a_new_error_panics_without_a_trace() {
 fn each_thread_has_its_own_trace() {
     let src = out_dir().join("context_rethrow.oof");
     let program = "\
-errset E ( A )
+@copy enum E( A )
 u32 f() !E { oof::A }
 u8 main() {
     mut E caught = E::A

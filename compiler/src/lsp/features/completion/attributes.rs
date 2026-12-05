@@ -187,7 +187,7 @@ impl FileView<'_> {
             "copy" | "linear" if next_word.starts_with("enum") => Target::Known(AttrTarget::Enum),
             "copy" | "linear" => Target::Known(AttrTarget::Struct),
             "impl" => Target::Known(AttrTarget::Impl),
-            "use" | "ext" | "errset" | "trait" | "extern" => Target::None,
+            "use" | "ext" | "trait" | "extern" => Target::None,
             // capabilities right before `fn` qualify the function type (the parser's `at_fn_caps`)
             "fn" => Target::FnType,
             "unsafe" if next_word.starts_with("fn") => Target::FnType,

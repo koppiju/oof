@@ -362,7 +362,7 @@ impl<'p> Checker<'p> {
                 return self.add_expr(ExprKind::Const(id), ty, span, origin);
             }
             Err(msg) => {
-                let d = self.err(span, msg).hint("name the error id with its error set: `Set::ID`");
+                let d = self.err(span, msg).hint("name the variant through its enum: `Enum::Variant`");
                 return self.reject(d, origin);
             }
             Ok(None) => {}
@@ -437,12 +437,6 @@ impl<'p> Checker<'p> {
                         Some(ext) => self.as_ext_value(ext, v),
                         None => v,
                     }
-                }
-                _ if self.program.is_errset(d) => {
-                    let d = self
-                        .err(span, format!("`{}` is an error set, not a value", name))
-                        .hint(format!("name one of its error ids: `{}::ID`", name));
-                    self.reject(d, origin)
                 }
                 DefKind::Struct | DefKind::Enum | DefKind::Primitive | DefKind::Extension => {
                     let d = self

@@ -64,7 +64,6 @@ fn public_items(source: &str, items: &[ast::Item]) -> BTreeMap<String, Declared>
                 add(s.name.name.clone(), Declared { text, attrs, span: s.name.span });
             }
             ItemKind::Enum(e) => add(e.name.name.clone(), whole(source, item, attrs, e.name.span)),
-            ItemKind::Errset(e) => add(e.name.name.clone(), whole(source, item, attrs, e.name.span)),
             ItemKind::Static(s) => add(s.name.name.clone(), whole(source, item, attrs, s.name.span)),
             _ => {}
         }
@@ -156,7 +155,7 @@ mod tests {
 
     #[test]
     fn declarations_are_compared_without_layout_and_comments() {
-        assert_eq!(normalize("pub errset E (\n    A, // first\n    B,\n)"), "pub errset E (A, B)");
+        assert_eq!(normalize("pub enum E (\n    A, // first\n    B,\n)"), "pub enum E (A, B)");
         assert_eq!(normalize("pub  usize  mut.read( []mut u8 buf )  !FsErr"), "pub usize mut.read([]mut u8 buf) !FsErr");
     }
 }
