@@ -33,12 +33,14 @@ pub struct Config {
     pub mirrors: MirrorTier,
     /// whether count updates are netted across chains of calls (pinned windows, the compiler's default)
     pub pins: bool,
+    /// whether the optimized analysis infers object invariants (the compiler's default)
+    pub invariants: bool,
 }
 
 impl Config {
     /// The configuration with the metadata of roots in the table (the default of the compiler).
     const fn table(hbc: HbcMode, repr: OwnershipRepr) -> Config {
-        Config { hbc, repr, metadata: Metadata::Table, fusion: true, mirrors: MirrorTier::Walk, pins: true }
+        Config { hbc, repr, metadata: Metadata::Table, fusion: true, mirrors: MirrorTier::Walk, pins: true, invariants: true }
     }
 
     /// The configuration with ownership parents and the metadata of roots in headers.
@@ -58,6 +60,11 @@ impl Config {
         Config { pins: false, ..Config::table(hbc, OwnershipRepr::Parent) }
     }
 
+    /// The optimized configuration without object invariants (`--no-object-invariants`).
+    const fn without_invariants() -> Config {
+        Config { invariants: false, ..Config::table(HbcMode::Optimized, OwnershipRepr::Parent) }
+    }
+
     /// The configuration with ownership parents, the table and the mirror tier `mirrors`.
     const fn mirrors(hbc: HbcMode, mirrors: MirrorTier) -> Config {
         Config { mirrors, ..Config::table(hbc, OwnershipRepr::Parent) }
@@ -65,7 +72,7 @@ impl Config {
 }
 
 /// Every configuration, the full instrumentation first.
-pub const CONFIGS: [Config; 13] = [
+pub const CONFIGS: [Config; 14] = [
     Config::table(HbcMode::Full, OwnershipRepr::Parent),
     Config::table(HbcMode::Full, OwnershipRepr::Label),
     Config::table(HbcMode::Full, OwnershipRepr::Descent),
@@ -79,6 +86,7 @@ pub const CONFIGS: [Config; 13] = [
     Config::unfused(),
     Config::mirrors(HbcMode::Optimized, MirrorTier::Off),
     Config::unpinned(HbcMode::Optimized),
+    Config::without_invariants(),
 ];
 
 impl fmt::Display for Config {
@@ -92,7 +100,8 @@ impl fmt::Display for Config {
             MirrorTier::Walk => "",
         };
         let pins = if self.pins { "" } else { "/unpinned" };
-        write!(f, "{hbc}/{repr}{metadata}{fusion}{mirrors}{pins}")
+        let invariants = if self.invariants { "" } else { "/no-invariants" };
+        write!(f, "{hbc}/{repr}{metadata}{fusion}{mirrors}{pins}{invariants}")
     }
 }
 
