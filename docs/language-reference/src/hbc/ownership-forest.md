@@ -20,6 +20,10 @@ would ever destroy them.
 
 The last line of the example violates the rule: the destination `r.next` lies in `b`, and `b` is owned by `a`.
 
+When the move overwrites a place, the old value is destroyed first and the rule is checked afterwards, against the
+ownership forest as the destructors of the old value left it (*since 0.0.5*; before, the check came first, and a
+destructor that moved owners through stored links could make the install close a cycle).
+
 The compiler proves the rule where it can. It always succeeds when
 
 - the type of X cannot own anything of the type of Y's root (for example, X is a leaf type with no owner fields), or

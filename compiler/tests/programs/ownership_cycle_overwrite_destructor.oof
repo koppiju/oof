@@ -2,7 +2,8 @@
 //@ hbc: full
 // The install `b.b = x` overwrites a slot whose old object has a destructor, which moves `b`'s object under `x`'s
 // object (through stored links). The old value is destroyed before the ownership check of the install, so the
-// check sees the cycle the install would close.
+// check sees the cycle the install would close (the install is beside the place `x` was taken from, but the
+// destructor may install anything, so it is not proven statically).
 use std.io
 
 @affine struct Node(i32 v, ?*Node a, ?*Node b, ?&mut Node into, ?&mut Node from)
