@@ -37,6 +37,11 @@ elements that implement it (`[1, 2, 3]`, nested sequences nested; `#` reaches th
 (written `Point(x: 1, y: -2)`, `Circle(r: 1.5)`; with `{v:#}` the variant is qualified by its enum,
 `Shape::Square(side: 2)`; link fields are written shallowly as `&Node`); and any type that implements it by hand.
 
+**Error traces** (*preview, D227*). `e.trace()` of an error id `e` returns a `pub struct ErrorTrace`, a copy of
+the [error trace](../../language-reference/book/errors.html#error-traces) of the running thread if it belongs to
+`e`. It implements `Fmt`: one site per line, oldest first (`raised at main.oof:9:29 in digit`), without a final line
+break; `{e:trace}` writes the same. Programs do not create one otherwise.
+
 **Format specifications.** `{x:>8}`, `{x:<8}`, `{x:.2}`, `{x:x}` and the like apply to numbers, `u1`, `char`,
 strings and error ids. A value written by its `fmt` takes only `#`, its alternate form, and formats itself as a
 whole. Inside `fmt`, the holes of `out.write(..)` choose their own form (`{x}` plain, `{x:#}` alternate);

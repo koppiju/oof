@@ -346,6 +346,28 @@ panic: unhandled error MathErr::DIV_ZERO from call to compute
     forwarded at main.oof:22:29 in compute
 ```
 
+In a `catch` block, `e.trace()` returns the trace of the caught error `e`, a `std.fmt::ErrorTrace`. It implements
+[`Fmt`](../../stdlib-reference/book/fmt.html): it is written one site per line, oldest first, without a final line
+break. `{e:trace}` in an f-string writes the same:
+
+```oof
+u32 n = number(text) catch e {
+    io::eprintln(f"cannot read the number: {e}\n{e:trace}")
+    0
+}
+```
+
+```text
+cannot read the number: BAD_CHAR
+raised at lexer.oof:9:29 in digit
+forwarded at lexer.oof:15:42 in number
+```
+
+`e.trace()` is a copy taken when it is called (136 bytes, no allocation), so it can be kept and printed later;
+`{e:trace}` reads the trace when the hole is written. If the thread's trace belongs to another error by then (one
+raised later), it writes `(no error trace: a later error replaced it)`; in a build without error traces, a note
+that the build records none.
+
 1. A forward is located at its `!`, a raise at `oof`. `oof::E!!` panics with a new error and prints no trace.
 2. A trace keeps 32 sites: the first one and the 31 latest; a longer one shows how many were left out in between
    (`... 12 more ...`).
@@ -449,3 +471,4 @@ declared in the trait.
 | `f() catch e { ... }` | the same, with the error bound to `e` |
 | `f()!` | on failure, fail the current function with the same error |
 | `f()!!` | on failure, panic |
+| `e.trace()`, `{e:trace}` | where the caught error `e` was raised and forwarded (preview) |

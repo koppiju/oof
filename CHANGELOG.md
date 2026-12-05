@@ -14,6 +14,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   file, line, column and function, so two `oof::INVALID_OPERATOR` in a parser are told apart. `oofc` and `poof`'s
   `dev` mode record traces; `--no-error-traces` and `poof`'s `release` mode generate no code for them (then the
   panic says so), `--error-traces` (or `error-traces = true` in `poof.toml`) keeps them in a release build.
+- A caught error reads its trace (D227): `e.trace()` in a `catch` block returns a copy of it, a
+  `std.fmt::ErrorTrace` that prints one site per line, and `{e:trace}` writes it into an f-string. If a later error
+  replaced the thread's trace, or the build records none, it says so.
 - The language server shows inferred types as inlay hints where they would be written: before the name of a
   variable declared without a type (`i32 x := 32`, `for` variables, lambda parameters, one hint per unpacked
   target) and after a generic type written without its type arguments (`Map[usize, [char]] m = for ..`,

@@ -99,7 +99,8 @@ a hand-written `fmt` may follow links explicitly (`this.prev` in a hole).
 ## Format specifications
 
 ```text
-format_spec = [ [ fill ] align ] [ "#" ] [ "0" ] [ width ] [ "." precision ] [ radix ] ;
+format_spec = [ [ fill ] align ] [ "#" ] [ "0" ] [ width ] [ "." precision ] [ radix ]
+            | "trace" ;                  // the error trace of an error id (preview, D227)
 align       = "<" | ">" | "^" ;          // left, right, centered
 radix       = "x" | "X" | "o" | "b" ;    // hexadecimal (lower, upper case), octal, binary
 ```
@@ -118,6 +119,9 @@ radix       = "x" | "X" | "o" | "b" ;    // hexadecimal (lower, upper case), oct
   `Option::Some(3)`). A derived `Fmt` writes the payload in the alternate form too, so it reaches nested values:
   `{v:#}` writes `Option::Some(Color::Red)`, also through the fields of a struct with a derived `Fmt`. An error id
   is padded and truncated like a string (`{e:<#20}`).
+
+`{e:trace}` (*preview, D227*) writes the [error trace](../errors.md#error-traces) of the error id `e` instead of
+the id, like `{e.trace()}`; it applies to error ids only.
 
 A specification applies to numbers, `u1`, `char`, strings and error ids. On a value written by its `fmt` only `#`
 applies (any other specification is an error); a radix on a value that is not an integer and `#` on a number
