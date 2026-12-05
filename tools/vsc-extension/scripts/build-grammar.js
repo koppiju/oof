@@ -38,6 +38,13 @@ const INT_SUFFIX = 'u8|u16|u32|u64|usize|i8|i16|i32|i64|isize';
 /** The intrinsic functions of the prelude (`unlocked` is also written without parentheses). */
 const BUILTINS = alt(['replace', 'swap', 'unlinked', 'owns', 'unviewed']);
 
+/**
+ * The scope of the modifiers `pub` and `copy`: a storage modifier that themes colour like enum members (light blue in
+ * Dark Modern), the innermost scope deciding the colour. The language server's `visibilityModifier` semantic
+ * tokens map to the same scope (package.json).
+ */
+const shownModifier = (word) => `storage.modifier.${word}.oof variable.other.enummember.oof`;
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Regex fragments
 
@@ -194,7 +201,7 @@ const repository = {
             {
                 match: `(?:\\b(copy)\\s+)?\\b(struct|enum|trait|errset)\\s+(${IDENT})`,
                 captures: {
-                    1: { name: 'storage.modifier.copy.oof' },
+                    1: { name: shownModifier('copy') },
                     2: { name: 'storage.type.$2.oof' },
                     3: { name: 'entity.name.type.$2.oof' },
                 },
@@ -301,9 +308,10 @@ const repository = {
             { name: 'keyword.other.discard.oof', match: '\\bdiscard\\b' },
             { name: 'storage.type.$0.oof', match: '\\b(?:struct|enum|trait|impl|errset|extern)\\b' },
             { name: 'storage.type.function.oof', match: '\\bfn\\b' },
-            { name: 'storage.modifier.$0.oof', match: '\\b(?:mut|pub|override|unsafe)\\b' },
+            { name: 'storage.modifier.$0.oof', match: '\\b(?:mut|override|unsafe)\\b' },
+            { name: shownModifier('pub'), match: '\\bpub\\b' },
             // contextual: `copy` before `struct`/`enum`, `smu` in declarations and types
-            { name: 'storage.modifier.copy.oof', match: '\\bcopy\\b(?=\\s+(?:struct|enum)\\b)' },
+            { name: shownModifier('copy'), match: '\\bcopy\\b(?=\\s+(?:struct|enum)\\b)' },
             { name: 'storage.modifier.smu.oof', match: '\\bsmu\\b(?=\\s+[A-Za-z_?*&#\\[])' },
             { name: 'keyword.operator.as.oof', match: '\\bas\\b' },
             { name: 'keyword.operator.new.oof', match: '\\bnew\\b' },

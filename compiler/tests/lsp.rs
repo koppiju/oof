@@ -444,7 +444,7 @@ fn semantic_tokens(client: &mut Client, uri: &str, text: &str) -> Vec<(String, S
 fn semantic_tokens_tell_types_from_values() {
     let main = uri(&workspace("semantic_tokens").join("main.oof"));
     let text = "copy struct Point(i32 x, i32 y)\n@affine struct Cell[T](T value)\nT first[T](T a) { a }\n\
-                u8 main() {\n    mut p := Point(1, 2)\n    p.x = first[i32](3)\n    return 0\n}\n";
+                pub u8 main() {\n    mut p := Point(1, 2)\n    p.x = first[i32](3)\n    o := none\n    return 0\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
     let tokens = semantic_tokens(&mut client, &main, text);
@@ -454,8 +454,12 @@ fn semantic_tokens_tell_types_from_values() {
         (ty.clone(), modifiers.clone())
     };
     let strings = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-    assert_eq!(find("copy", 0), ("modifier".into(), vec![]));
-    assert_eq!(find("struct", 0), ("keyword".into(), vec![]));
+    // keywords other than control flow have token types of their own, mapped to the grammar's scopes by the extension
+    assert_eq!(find("copy", 0), ("visibilityModifier".into(), vec![]));
+    assert_eq!(find("pub", 0), ("visibilityModifier".into(), vec![]));
+    assert_eq!(find("struct", 0), ("declarationKeyword".into(), vec![]));
+    assert_eq!(find("mut", 0), ("modifierKeyword".into(), vec![]));
+    assert_eq!(find("none", 0), ("constantKeyword".into(), vec![]));
     assert_eq!(find("Point", 0), ("struct".into(), strings(&["declaration"])));
     assert_eq!(find("i32", 0), ("type".into(), strings(&["defaultLibrary"])));
     assert_eq!(find("x", 0), ("property".into(), strings(&["declaration"])));

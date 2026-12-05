@@ -314,7 +314,7 @@
           "match": "(?:\\b(copy)\\s+)?\\b(struct|enum|trait|errset)\\s+([A-Za-z_]\\w*)",
           "captures": {
             "1": {
-              "name": "storage.modifier.copy.oof"
+              "name": "storage.modifier.copy.oof variable.other.enummember.oof"
             },
             "2": {
               "name": "storage.type.$2.oof"
@@ -533,10 +533,14 @@
         },
         {
           "name": "storage.modifier.$0.oof",
-          "match": "\\b(?:mut|pub|override|unsafe)\\b"
+          "match": "\\b(?:mut|override|unsafe)\\b"
         },
         {
-          "name": "storage.modifier.copy.oof",
+          "name": "storage.modifier.pub.oof variable.other.enummember.oof",
+          "match": "\\bpub\\b"
+        },
+        {
+          "name": "storage.modifier.copy.oof variable.other.enummember.oof",
           "match": "\\bcopy\\b(?=\\s+(?:struct|enum)\\b)"
         },
         {

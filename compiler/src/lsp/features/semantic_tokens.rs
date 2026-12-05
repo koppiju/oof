@@ -3,6 +3,12 @@
 //! plus keywords, the contextual modifier `copy` and attributes. Functions called with `->` are methods, like the ones
 //! called with `.`.
 //!
+//! Only the control-flow keywords are sent as `keyword` (which VS Code colours like `keyword.control`); the others have
+//! token types of their own (declaring, modifying and constant keywords, the modifiers `pub` and `copy`), which the VS
+//! Code extension maps to the TextMate scopes its grammar gives them, so both colour a word alike. The keywords that
+//! are operators (`as`, `new`, `typeof`, `sizeof`), `this`, `Self`, `discard` and the reserved words are left to the
+//! grammar.
+//!
 //! Names are classified by the symbol table (uses and declarations), primitive types and type parameters by their
 //! names; keywords and attributes come from the tokens of the file. A position keeps the first classification it
 //! gets in that order.
@@ -15,7 +21,7 @@ use lsp_types::{
 use crate::datastructures::ir::ast::{self, ItemKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{Symbol, SymbolKind};
-use crate::passes::lexer::{Punct, TokenKind, lex};
+use crate::passes::lexer::{Keyword, Punct, TokenKind, lex};
 use crate::passes::type_checker::is_primitive_type;
 
 use super::FileView;
@@ -36,11 +42,18 @@ enum TokenType {
     Variable,
     TypeParameter,
     Keyword,
-    Modifier,
     Decorator,
+    /// `struct`, `enum`, `trait`, `impl`, `errset`, `extern`, `fn`
+    DeclarationKeyword,
+    /// `mut`, `override`, `unsafe`
+    ModifierKeyword,
+    /// `pub` and `copy`
+    VisibilityModifier,
+    /// `true`, `false`, `none`, `some`
+    ConstantKeyword,
 }
 
-const TOKEN_TYPES: [SemanticTokenType; 15] = [
+const TOKEN_TYPES: [SemanticTokenType; 18] = [
     SemanticTokenType::NAMESPACE,
     SemanticTokenType::TYPE,
     SemanticTokenType::STRUCT,
@@ -54,8 +67,12 @@ const TOKEN_TYPES: [SemanticTokenType; 15] = [
     SemanticTokenType::VARIABLE,
     SemanticTokenType::TYPE_PARAMETER,
     SemanticTokenType::KEYWORD,
-    SemanticTokenType::MODIFIER,
     SemanticTokenType::DECORATOR,
+    // declared by the VS Code extension (`contributes.semanticTokenTypes`)
+    SemanticTokenType::new("declarationKeyword"),
+    SemanticTokenType::new("modifierKeyword"),
+    SemanticTokenType::new("visibilityModifier"),
+    SemanticTokenType::new("constantKeyword"),
 ];
 
 /// The modifiers of the legend, as bits.
@@ -215,7 +232,7 @@ fn copy_modifiers(items: &[ast::Item]) -> impl Iterator<Item = Token> + '_ {
         ItemKind::Enum(e) => e.copy,
         _ => None,
     });
-    spans.map(|span| Token { span, ty: TokenType::Modifier, modifiers: 0 })
+    spans.map(|span| Token { span, ty: TokenType::VisibilityModifier, modifiers: 0 })
 }
 
 /// The functions called with `->` (D101) are classified as methods, like the functions called with `.`: the
@@ -240,12 +257,32 @@ fn move_call_tokens(lexed: &[crate::passes::lexer::Token], tokens: &mut [Token])
     builtin
 }
 
+/// The token type of the keyword `k`; `None` for the keywords left to the grammar (see the module documentation).
+fn keyword_token_type(k: Keyword) -> Option<TokenType> {
+    use Keyword as K;
+    Some(match k {
+        K::If | K::Else | K::Match | K::While | K::For | K::Loop | K::In | K::Return | K::Break | K::Continue
+        | K::Oof | K::Catch | K::Assume | K::Context | K::Lock | K::Use | K::Extend => TokenType::Keyword,
+        K::Struct | K::Enum | K::Trait | K::Impl | K::Errset | K::Extern | K::Fn => TokenType::DeclarationKeyword,
+        K::Mut | K::Override | K::Unsafe => TokenType::ModifierKeyword,
+        K::Pub => TokenType::VisibilityModifier,
+        K::True | K::False | K::None | K::Some => TokenType::ConstantKeyword,
+        K::As | K::New | K::Typeof | K::Sizeof | K::This | K::SelfType | K::Discard | K::Class | K::Static => {
+            return None;
+        }
+    })
+}
+
 /// The keywords and the attributes (`@name`, `@!name`) among the tokens of the file.
 fn keyword_and_attribute_tokens(tokens: &[crate::passes::lexer::Token]) -> Vec<Token> {
     let mut out = Vec::new();
     for (i, t) in tokens.iter().enumerate() {
         match t.kind {
-            TokenKind::Keyword(_) => out.push(Token { span: t.loc, ty: TokenType::Keyword, modifiers: 0 }),
+            TokenKind::Keyword(k) => {
+                if let Some(ty) = keyword_token_type(k) {
+                    out.push(Token { span: t.loc, ty, modifiers: 0 });
+                }
+            }
             TokenKind::Punct(Punct::At) => {
                 let name = tokens[i + 1..].iter().find(|n| n.kind != TokenKind::Punct(Punct::Bang));
                 if let Some(name) = name.filter(|n| matches!(n.kind, TokenKind::Ident(_))) {

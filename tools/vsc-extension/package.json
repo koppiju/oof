@@ -39,6 +39,21 @@
       "extensions": [".oof"],
       "configuration": "./language-configuration.json"
     }],
+    "semanticTokenTypes": [
+      { "id": "declarationKeyword", "superType": "keyword", "description": "A keyword that declares an item: `struct`, `enum`, `trait`, `impl`, `errset`, `extern`, `fn`." },
+      { "id": "modifierKeyword", "superType": "keyword", "description": "A storage modifier: `mut`, `override`, `unsafe`." },
+      { "id": "visibilityModifier", "superType": "modifier", "description": "The modifiers `pub` and `copy`." },
+      { "id": "constantKeyword", "superType": "keyword", "description": "A keyword that denotes a value: `true`, `false`, `none`, `some`." }
+    ],
+    "semanticTokenScopes": [{
+      "language": "oof",
+      "scopes": {
+        "declarationKeyword": ["storage.type.oof"],
+        "modifierKeyword": ["storage.modifier.oof"],
+        "visibilityModifier": ["variable.other.enummember.oof"],
+        "constantKeyword": ["constant.language.oof"]
+      }
+    }],
     "grammars": [{
       "language": "oof",
       "scopeName": "source.oof",

@@ -20,6 +20,27 @@ Language support for oof (`.oof`) files:
   help, rename across the modules of a program, semantic colouring (types and values told apart, mutable variables
   marked) and quick fixes for diagnostics with a mechanical fix (e.g. `class` → `struct`).
 
+## Colours
+
+The grammar and the semantic tokens of the language server give every word the same scope, so the colours do not
+change when the server starts. In VS Code's default dark themes (Dark Modern, Dark+):
+
+| Words | Scope (grammar) | Semantic token type | Colour |
+|---|---|---|---|
+| `if` `else` `match` `while` `for` `loop` `in` `return` `break` `continue` `oof` `catch` `assume` `context` `lock` `use` `extend` | `keyword.control.*` | `keyword` | violet `#C586C0` |
+| `struct` `enum` `trait` `impl` `errset` `extern` `fn` | `storage.type.*` | `declarationKeyword` | dark blue `#569CD6` |
+| `mut` `smu` `override` `unsafe` | `storage.modifier.*` | `modifierKeyword` (`smu`: grammar only) | dark blue `#569CD6` |
+| `true` `false` `none` `some` | `constant.language.*` | `constantKeyword` | dark blue `#569CD6` |
+| `pub` `copy` | `storage.modifier.* variable.other.enummember.oof` | `visibilityModifier` | light blue `#4FC1FF` (like variants) |
+| `as` `new` `typeof` `sizeof`, `this`, `Self`, `discard` | `keyword.operator.*`, `variable.language.this`, `entity.name.type.self`, `keyword.other.discard` | none (grammar only) | as the theme colours these scopes |
+
+The colours come from the theme files of VS Code (`theme-defaults/themes/dark_vs.json`, included by
+`dark_plus.json` and `dark_modern.json`): `storage`, `storage.type`, `storage.modifier` and `constant.language` are
+`#569CD6`, `keyword.control` is `#C586C0`, `variable.other.enummember` is `#4FC1FF`. VS Code colours the standard
+semantic token type `keyword` like `keyword.control`, which is why only control-flow keywords use it; the custom
+types are declared in `package.json` (`contributes.semanticTokenTypes`) and mapped to the scopes above
+(`contributes.semanticTokenScopes`), so other themes colour them like the grammar's scopes as well.
+
 ## Settings
 
 - `oof.server.path` (default `oofc`): the compiler executable, started as `oofc lsp`. Set it to the full path if
