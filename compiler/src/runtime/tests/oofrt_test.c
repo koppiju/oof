@@ -9,6 +9,9 @@
 
 static const oofrt_site site = {"L0001", "test", "test.oof", 1, 1, NULL};
 
+/* the reserve of the stack checks, which every build links in (`oofrt.h`, "stack") */
+const size_t oofrt_stack_reserve = OOFRT_STACK_DEFAULT_RESERVE;
+
 /* VARIABLE(name, smu): `name` is the root of a local variable (shared-mutable if `smu`) */
 #ifdef OOFRT_HEADERS
 #define VARIABLE(name, smu) \

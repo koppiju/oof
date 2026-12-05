@@ -43,7 +43,7 @@ pub fn build_executable_with(c_source: &str, out_path: &Path, extra_flags: &[&st
 /// Like [`build_executable_with`]; also computes the stack bounds of the program with the functions `symbols`
 /// ([`stack_usage::analyze`]) and links them into the executable, where the runtime sizes the stacks of the contexts
 /// and the reserve of the stack checks by them. `None` if the C compiler does not report frames and calls (only GCC
-/// does, [`Family::reports_frames`]): the executable then runs with the defaults of the runtime.
+/// does, [`Family::reports_frames`]): the executable then links the defaults of the runtime.
 pub fn build_with_stack_bounds(
     c_source: &str,
     out_path: &Path,
@@ -87,11 +87,9 @@ pub fn build_with_stack_bounds(
     let frames = cc.compile(&units)?;
     let mut inputs: Vec<PathBuf> = units.iter().map(|u| u.with_extension("o")).collect();
     let stack = (!frames.is_empty()).then(|| stack_usage::analyze(&frames, symbols));
-    if let Some(stack) = &stack {
-        let bounds = dir.join("oof_stack.c");
-        write(&bounds, &stack_usage::definitions(stack, symbols))?;
-        inputs.push(bounds);
-    }
+    let bounds = dir.join("oof_stack.c");
+    write(&bounds, &stack_usage::definitions(stack.as_ref(), symbols))?;
+    inputs.push(bounds);
     let mut link = cc.command();
     // the math functions of `cix.math` (part of libc on macOS, where `-lm` is accepted as well)
     link.arg("-o").arg(out_path).args(&inputs).arg("-lm");
