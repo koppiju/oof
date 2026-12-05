@@ -28,6 +28,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   cast, as a `#own T` already was where `#mut T` or `#T` is expected. The address is copied and an owning pointer
   stays owned. A pointer never becomes stronger implicitly: `#T` → `#mut T` and a plain pointer → `#own T` are
   errors that explain why and show the explicit conversion.
+- `Result[T, E]` (D228): the prelude enum `Result(Ok(T value), Err(E error))`, which the compiler knows. A function
+  may write its signature as `Result[T, E] f()` instead of `T f() !E`; both are one signature, also in function
+  types and trait impls, so either form fits a pointer or trait function written in the other. Results are not
+  values yet: `Result[..]` elsewhere than as a return type is an error that says so, as is a return type `Result`
+  together with an error clause. Diagnostics show the outcome of a call as `Result[T, E]`.
 - `io::readln(prompt)` shows a prompt before reading a line: it writes `prompt` to standard output without a line
   break and flushes it, then reads like `io::readln()`, so `k := usize::parse(io::readln("num > "))!!` replaces an
   `io::print` before the read. A string literal or an f-string picks it; `io::try_readln(prompt)` returns the

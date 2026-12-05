@@ -1,0 +1,39 @@
+//@ run
+// `Result[T, E] f()` is the same signature as `T f() !E` (D228): both forms are called, forwarded and caught alike,
+// a function pointer of one form takes a function of the other, and a trait impl may use either form.
+use std.io
+
+@copy
+enum ParseErr(Empty, BadDigit)
+
+Result[u32, ParseErr] digit(char c) {
+    if c < '0' || c > '9' { oof::BadDigit }
+    (c as u8 - '0' as u8) as u32
+}
+
+u32 number([]char s) !ParseErr {
+    if s.len == 0 { oof::Empty }
+    mut u32 n = 0
+    for c in s { n = n * 10 + digit(c)! }
+    n
+}
+
+trait Source { Result[u32, ParseErr] .read() }
+
+@copy
+struct Text([]char s)
+
+impl Source for Text { u32 .read() !ParseErr { number(this.s)! } }
+
+u8 main() {
+    fn Result[u32, ParseErr] ([]char) parse = number
+    io::println(f"{parse("42")!!}")
+    u32 bad = parse("4x") catch e {
+        io::println(f"failed: {e}")
+        0
+    }
+    t := Text("")
+    u32 empty = t.read() catch e { io::println(f"failed: {e:#}"); bad }
+    io::println(f"{empty}")
+    0
+}

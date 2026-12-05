@@ -22,7 +22,7 @@ pub struct Local(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BlockId(pub u32);
 
-/// The return place of every body. In a fallible function (`T f(..) !E`) it has the type `Fallible { value: T, .. }`:
+/// The return place of every body. In a fallible function (`T f(..) !E`) it has the type `Result { ok: T, .. }`:
 /// it holds a success until a `Failure` is assigned to it, and the returned value is stored into its `Payload`.
 pub const RETURN_PLACE: Local = Local(0);
 
@@ -338,7 +338,7 @@ pub enum Projection {
     ConstIndex(u64),
     /// target of an owner, link or raw pointer
     Deref,
-    /// the payload of an optional known to be `some`, or the success value of a `Fallible` result known to be a
+    /// the payload of an optional known to be `some`, or the success value of a `Result` result known to be a
     /// success
     Payload,
     /// view an enum place as the given variant (by index); followed by `Field` for the payload fields
@@ -548,9 +548,9 @@ pub enum Rvalue {
     Len(Place),
     /// whether an optional place holds `some`
     IsSome(Place),
-    /// discriminant of an enum place; for a `Fallible` place: its error id (0 = success)
+    /// discriminant of an enum place; for a `Result` place: its error id (0 = success)
     Discriminant(Place),
-    /// a failed result (of type `Fallible`) with the error id of the operand; the exit says how the error got here
+    /// a failed result (of type `Result`) with the error id of the operand; the exit says how the error got here
     /// (`oof::E`, `oof e`, forwarding with `!`), which error traces record (D227)
     Failure(Operand, ErrorExit),
     /// `place[lo..hi]` / `place[lo..hi]` — a slice of part of an array, slice or buffer

@@ -25,6 +25,9 @@ u32 div(u32 a, u32 b) !MathErr {
 }
 ```
 
+*Since 0.0.9-preview*, `T f(...) !E` is the same signature as `Result[T, E] f(...)`, which may be written instead
+(see [Results](types/results.md)).
+
 A call of a fallible function `T f(...) !E` completes in one of two ways: it *succeeds* and yields a value of type
 `T`, or it *fails* and yields an error id of `E`. The two outcomes are not combined into one value that can be
 stored or passed around. The caller must decide what happens on failure at the call itself, with one of

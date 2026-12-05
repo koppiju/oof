@@ -46,7 +46,7 @@ pub fn render_ty_aliased(
         TyKind::EnumSet(EnumSetTy::All) => "all".into(),
         TyKind::EnumSet(EnumSetTy::Union(sets)) if sets.is_empty() => "empty".into(),
         TyKind::EnumSet(EnumSetTy::Union(sets)) => sets.iter().map(|d| name_of(*d)).collect::<Vec<_>>().join(" | "),
-        TyKind::Fallible { value, errset } => format!("{} !{}", r(value), r(errset)),
+        TyKind::Result { ok, err } => format!("Result[{}, {}]", r(ok), r(err)),
         TyKind::Array { elem, len } => format!("[{}; {}]", r(elem), len),
         TyKind::Tuple(elems) => format!("({})", elems.iter().map(|e| r(*e)).collect::<Vec<_>>().join(", ")),
         TyKind::Optional(t) => format!("?{}", r(t)),

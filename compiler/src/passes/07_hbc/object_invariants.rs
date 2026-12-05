@@ -552,7 +552,7 @@ impl LinkClasses {
                 }
                 TyKind::Array { elem: x, .. }
                 | TyKind::Buffer(x)
-                | TyKind::Fallible { value: x, .. }
+                | TyKind::Result { ok: x, .. }
                 | TyKind::Promise(x)
                 | TyKind::Smu(x) => vec![(None, *x)],
                 TyKind::Optional(x) if matches!(rel.kind(*x), TyKind::Optional(_)) => vec![(None, *x)],
@@ -1235,7 +1235,7 @@ fn holders_across_calls(rel: &TypeRel, body: &Body) -> Vec<(Option<DefId>, BTree
 /// The target type of a link type (possibly optional), the element type of a slice.
 fn link_target(rel: &TypeRel, t: TyId) -> Option<TyId> {
     match rel.kind(t) {
-        TyKind::Optional(inner) | TyKind::Fallible { value: inner, .. } => link_target(rel, *inner),
+        TyKind::Optional(inner) | TyKind::Result { ok: inner, .. } => link_target(rel, *inner),
         TyKind::Link { target, .. } => Some(*target),
         TyKind::Slice { elem, .. } => Some(*elem),
         _ => None,

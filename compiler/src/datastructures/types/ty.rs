@@ -95,10 +95,12 @@ pub enum TyKind {
     /// set, `A | B` or `A & B` (`docs/language-reference/src/items/enums.md#enum-sets`). A value is one of the
     /// variants, represented by its variant id ([`super::sigs::VariantIds`])
     EnumSet(EnumSetTy),
-    /// the outcome of a call of a fallible function `T f(..) !E`: a success value of type `value` or an error id of
-    /// the error set type `errset`. Only the call expressions handled by `catch`, `!` and `!!` (HIR) and the results
-    /// of calls and the return places of fallible functions (MIR) have this type; it is not a type of the language.
-    Fallible { value: TyId, errset: TyId },
+    /// `Result[T, E]` (D228, the prelude enum `Result(Ok(T), Err(E))` as the compiler knows it): a success value of
+    /// type `ok` or an error of type `err`. `T f(..) !E` is the same signature as `Result[T, E] f(..)`; the
+    /// function's signature holds `T` and `E` apart (`FnSig::errset`). So far only the call expressions handled by
+    /// `catch`, `!` and `!!` (HIR) and the results of calls and the return places of fallible functions (MIR) have
+    /// this type: results are no values of the language yet.
+    Result { ok: TyId, err: TyId },
     Array { elem: TyId, len: u64 },
     /// `(A, B, ..)` with at least two elements (D153): a structural product type, laid out like a struct of the
     /// elements. Only the type checker sees it: monomorphization replaces it by a struct of its own

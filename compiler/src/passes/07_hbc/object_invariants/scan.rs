@@ -33,9 +33,9 @@ fn mentioned(rel: &TypeRel, t: TyId, seen: &mut BTreeSet<TyId>) -> bool {
                 visit(*f, seen);
             }
         }
-        TyKind::Fallible { value, errset } => {
-            visit(*value, seen);
-            visit(*errset, seen);
+        TyKind::Result { ok, err } => {
+            visit(*ok, seen);
+            visit(*err, seen);
         }
         TyKind::Array { elem: x, .. }
         | TyKind::Optional(x)

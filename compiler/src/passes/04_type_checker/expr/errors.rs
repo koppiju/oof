@@ -2,7 +2,7 @@
 //! `catch` (with or without binding the error), by forwarding with postfix `!` or by panicking with postfix `!!`;
 //! `oof` throws an error id (or panics with it, `oof::E!!`).
 //!
-//! A call of a fallible function `T f(..) !E` has the type `Fallible { value: T, errset: E }` and is only accepted
+//! A call of a fallible function `T f(..) !E` has the type `Result { ok: T, err: E }` and is only accepted
 //! as the operand of a handler, which produces a `Handle` node of type `T` (`catch`: the join of `T` and the
 //! handler's type). Forwarding and throwing require the error to be in the error set of the current function.
 
@@ -50,7 +50,7 @@ impl<'p> Checker<'p> {
     /// The fallible call `call` is not handled: reports it and returns an error expression. Other expressions are
     /// returned unchanged.
     pub(super) fn require_handled(&mut self, call: ExprId) -> ExprId {
-        let TyKind::Fallible { errset, .. } = self.kind_of(self.ety(call)) else { return call };
+        let TyKind::Result { err: errset, .. } = self.kind_of(self.ety(call)) else { return call };
         let (span, origin) = (self.ex(call).span, self.ex(call).origin);
         let msg = format!("unhandled errors of `{}` from {}", self.ty_str(errset), self.callee_desc(call));
         let d = self
@@ -80,7 +80,7 @@ impl<'p> Checker<'p> {
         };
         let ty = self.ety_default(call);
         match self.kind_of(ty) {
-            TyKind::Fallible { value, errset } => Some(FallibleCall { call, value, errset }),
+            TyKind::Result { ok: value, err: errset } => Some(FallibleCall { call, value, errset }),
             TyKind::Error => None,
             kind => {
                 let ts = self.ty_str(ty);

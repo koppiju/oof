@@ -153,7 +153,7 @@ impl Unanalysed {
                     let variants = rel.tcx.typed.enums.get(def).into_iter().flat_map(|e| &e.variants);
                     reached.extend(variants.flat_map(|v| v.fields.iter().copied()));
                 }
-                TyKind::Fallible { value, .. } => reached.push(*value),
+                TyKind::Result { ok, .. } => reached.push(*ok),
                 TyKind::Array { elem: t, .. }
                 | TyKind::Optional(t)
                 | TyKind::Owner { target: t, .. }

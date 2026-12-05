@@ -177,7 +177,7 @@ pub(crate) struct Builder<'a, 'b> {
     unit_sink: Local,
     /// where the returned value is stored: the return place, or its payload in a fallible function
     ret_value: Place,
-    /// the results (of type `Fallible`) of the calls whose handler is being lowered, innermost last: the place of
+    /// the results (of type `Result`) of the calls whose handler is being lowered, innermost last: the place of
     /// `CallValue` is the payload of the last one
     call_results: Vec<Local>,
     /// while the condition of an `assume` is lowered: the tests of the memory predicates in it, which become part of
@@ -272,7 +272,7 @@ pub(crate) fn lower_body(
         }
     }
 
-    if let TyKind::Fallible { .. } = tcx.kind(ret) {
+    if let TyKind::Result { .. } = tcx.kind(ret) {
         b.ret_value = Place::local(RETURN_PLACE).project(Projection::Payload);
     }
     b.entry_facts();

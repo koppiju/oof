@@ -145,9 +145,8 @@ impl<'p> Checker<'p> {
             }
             K::SetOp { op, lhs, rhs } => self.lower_set_op(*op, lhs, rhs, t.span),
             K::Fn { caps, is_unsafe, ret, params, errset } => {
-                let ret = self.lower_ty(ret);
+                let (ret, errset) = self.lower_return(ret, errset.as_deref());
                 let tys: Vec<TyId> = params.iter().map(|p| self.lower_ty(&p.ty)).collect();
-                let errset = self.lower_error_type(errset.as_deref());
                 let (conds, names) = self.fn_type_conds(params, &tys);
                 // the parser accepts only the names of capabilities
                 let caps = caps.iter().filter_map(|c| Capability::from_name(&c.name)).collect();
@@ -211,6 +210,16 @@ impl<'p> Checker<'p> {
             }
         }
         let binding = self.program.resolve_path(self.module, path);
+        if let Some(Binding::Def(d)) = binding
+            && Some(d) == self.lang.result
+        {
+            let d = self
+                .err(t.span, "`Result[T, E]` can only be the return type of a function so far")
+                .note("a result is handled where the function is called; storing results as values is not supported yet")
+                .hint("handle the call with `catch { .. }`, `!` or `!!` and store its value");
+            self.emit(d);
+            return self.common.error;
+        }
         if let Some(set) = self.errset_type_of(path, binding.as_ref()) {
             if !args.is_empty() {
                 let hint = "write the error set without brackets";
@@ -308,7 +317,7 @@ impl<'p> Checker<'p> {
             TyKind::Raw { own: true, .. } => false,
             TyKind::Array { elem, .. } => self.is_copy(elem),
             TyKind::Tuple(elems) => elems.into_iter().all(|e| self.is_copy(e)),
-            TyKind::Optional(inner) | TyKind::Fallible { value: inner, .. } => self.is_copy(inner),
+            TyKind::Optional(inner) | TyKind::Result { ok: inner, .. } => self.is_copy(inner),
             // a copy type (its type arguments are bounded by `Copy`)
             TyKind::Struct { def, .. } => self.structs.get(&def).is_some_and(|s| s.is_copy),
             TyKind::Ext { .. } => self.ext_repr(ty).is_some_and(|r| self.is_copy(r)),
@@ -336,7 +345,7 @@ impl<'p> Checker<'p> {
         let stored: Vec<TyId> = match self.types.kind(ty).clone() {
             TyKind::Param { .. } => return self.param_num_class(ty).is_none(),
             TyKind::Link { .. } | TyKind::Slice { .. } => return true,
-            TyKind::Array { elem: t, .. } | TyKind::Optional(t) | TyKind::Fallible { value: t, .. } => vec![t],
+            TyKind::Array { elem: t, .. } | TyKind::Optional(t) | TyKind::Result { ok: t, .. } => vec![t],
             TyKind::Tuple(elems) => elems,
             TyKind::Ext { .. } => self.ext_repr(ty).into_iter().collect(),
             TyKind::Struct { def, args } => {

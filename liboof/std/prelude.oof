@@ -29,6 +29,16 @@ use std.slice
 use std.str
 use std.string
 
+/// The outcome of an operation that can fail (D228): `Ok` with its value, or `Err` with the error. A function that can
+/// fail returns it: `T f() !E` is the same signature as `Result[T, E] f()`. The callers handle the error at the call
+/// with `catch { .. }`, forward it with `!` or panic with `!!`.
+pub enum Result[T, E](
+    /// Success, with the value.
+    Ok(T value),
+    /// Failure, with the error.
+    Err(E error),
+)
+
 /// The values of the type are duplicated bit by bit on every transfer instead of being moved. The compiler implements
 /// it for the numbers, `u1`, `char`, links, and structs and enums declared `@copy`; it cannot be implemented by hand.
 pub trait Copy {}

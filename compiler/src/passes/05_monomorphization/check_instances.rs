@@ -140,7 +140,7 @@ impl Selector<'_> {
             | TyKind::Optional(t)
             | TyKind::Buffer(t)
             | TyKind::Owner { target: t, .. }
-            | TyKind::Fallible { value: t, .. } => self.may_be_linear(*t),
+            | TyKind::Result { ok: t, .. } => self.may_be_linear(*t),
             _ => false,
         };
         if !linear {

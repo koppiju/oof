@@ -115,6 +115,8 @@ pub struct TraitImpl {
 /// (`std.prelude`, `std.cmp`); `None` if a program does not load them (never in a complete program).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LangItems {
+    /// `Result[T, E]` (D228), which the compiler knows as `TyKind::Result`
+    pub result: Option<DefId>,
     pub copy: Option<DefId>,
     /// the marker of the types whose values may be destroyed implicitly everywhere (D82b)
     pub affine: Option<DefId>,
@@ -281,7 +283,7 @@ impl Types {
             TyKind::Struct { def, args } => TyKind::Struct { def, args: args.iter().map(|a| m(self, *a)).collect() },
             TyKind::Enum { def, args } => TyKind::Enum { def, args: args.iter().map(|a| m(self, *a)).collect() },
             TyKind::Ext { def, args } => TyKind::Ext { def, args: args.iter().map(|a| m(self, *a)).collect() },
-            TyKind::Fallible { value, errset } => TyKind::Fallible { value: m(self, value), errset },
+            TyKind::Result { ok, err } => TyKind::Result { ok: m(self, ok), err },
             TyKind::Array { elem, len } => TyKind::Array { elem: m(self, elem), len },
             TyKind::Tuple(elems) => TyKind::Tuple(elems.iter().map(|e| m(self, *e)).collect()),
             TyKind::Optional(t) => TyKind::Optional(m(self, t)),
@@ -376,7 +378,7 @@ impl Types {
             | TyKind::Enum { args, .. }
             | TyKind::Ext { args, .. }
             | TyKind::Tuple(args) => args.iter().for_each(|a| self.visit_ty(*a, f)),
-            TyKind::Fallible { value: t, .. }
+            TyKind::Result { ok: t, .. }
             | TyKind::Array { elem: t, .. }
             | TyKind::Optional(t)
             | TyKind::Owner { target: t, .. }

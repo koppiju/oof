@@ -122,7 +122,7 @@ pub struct FnSig {
     /// the error set type of a fallible function (`T f(..) !E`, `docs/language-reference/src/errors.md`); `None` if the function
     /// cannot fail
     pub errset: Option<TyId>,
-    /// the type of the value returned to the caller: `ret`, or `Fallible { value: ret, errset }` for a fallible
+    /// the type of the value returned to the caller: `ret`, or `Result { ok: ret, err: errset }` for a fallible
     /// function
     pub result: TyId,
     pub is_unsafe: bool,

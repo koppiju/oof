@@ -49,7 +49,7 @@ impl Mono<'_> {
             TyKind::Ext { def, args } => {
                 TyKind::Ext { def, args: args.iter().map(|a| self.instantiate_types(*a)).collect() }
             }
-            TyKind::Fallible { value, errset } => TyKind::Fallible { value: self.instantiate_types(value), errset },
+            TyKind::Result { ok, err } => TyKind::Result { ok: self.instantiate_types(ok), err },
             TyKind::Array { elem, len } => TyKind::Array { elem: self.instantiate_types(elem), len },
             TyKind::Tuple(elems) => {
                 let elems: Vec<TyId> = elems.iter().map(|e| self.instantiate_types(*e)).collect();
@@ -140,7 +140,7 @@ impl Mono<'_> {
             | TyKind::Link { target: t, .. }
             | TyKind::Slice { elem: t, .. }
             | TyKind::Raw { target: t, .. }
-            | TyKind::Fallible { value: t, .. } => inner(t),
+            | TyKind::Result { ok: t, .. } => inner(t),
             TyKind::Fn(f) => f.params.iter().chain(std::iter::once(&f.ret)).map(inner).max().unwrap_or(0),
             _ => 0,
         }
@@ -311,7 +311,7 @@ impl Mono<'_> {
             TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::EnumSet(_) => true,
             TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { own: false, .. } | TyKind::Fn(_) => true,
             TyKind::Raw { own: true, .. } => false,
-            TyKind::Array { elem: t, .. } | TyKind::Optional(t) | TyKind::Fallible { value: t, .. } => self.is_copy(*t),
+            TyKind::Array { elem: t, .. } | TyKind::Optional(t) | TyKind::Result { ok: t, .. } => self.is_copy(*t),
             TyKind::Struct { def, .. } => self.typed.structs.get(def).is_some_and(|s| s.is_copy),
             TyKind::Enum { def, .. } => self.typed.enums.get(def).is_none_or(|e| e.is_copy),
             TyKind::Owner { .. }

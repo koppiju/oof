@@ -62,7 +62,7 @@ impl<'a> TyCx<'a> {
             TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { own: false, .. } | TyKind::Fn(_) => true,
             TyKind::Raw { own: true, .. } => false,
             TyKind::Array { elem, .. } => self.is_copy(*elem),
-            TyKind::Optional(inner) | TyKind::Fallible { value: inner, .. } => self.is_copy(*inner),
+            TyKind::Optional(inner) | TyKind::Result { ok: inner, .. } => self.is_copy(*inner),
             TyKind::Struct { def, .. } => self.typed.structs.get(def).is_some_and(|s| s.is_copy),
             TyKind::Enum { def, .. } => self.typed.enums.get(def).is_none_or(|e| e.is_copy),
             TyKind::Owner { .. }
@@ -118,7 +118,7 @@ impl<'a> TyCx<'a> {
                 .map(|e| e.variants.iter().flat_map(|v| v.fields.iter().copied()).collect())
                 .unwrap_or_default(),
             TyKind::Array { elem, len } if *len > 0 => vec![*elem],
-            TyKind::Optional(t) | TyKind::Fallible { value: t, .. } | TyKind::Smu(t) => vec![*t],
+            TyKind::Optional(t) | TyKind::Result { ok: t, .. } | TyKind::Smu(t) => vec![*t],
             TyKind::Owner { target: t, .. } | TyKind::Buffer(t) if through_owners => vec![*t],
             _ => vec![],
         }
@@ -366,7 +366,7 @@ impl<'a> TyCx<'a> {
                 _ => err,
             },
             (Projection::Payload, PTy::Ty(ty)) => match self.kind(ty) {
-                TyKind::Optional(inner) | TyKind::Fallible { value: inner, .. } => PTy::Ty(*inner),
+                TyKind::Optional(inner) | TyKind::Result { ok: inner, .. } => PTy::Ty(*inner),
                 _ => err,
             },
             (Projection::Downcast(vi), PTy::Ty(ty)) => match self.kind(ty) {
@@ -560,7 +560,7 @@ impl<'a> TyCx<'a> {
                 Projection::Index(_) => s.push_str("[..]"),
                 Projection::ConstIndex(i) => s = format!("{s}[{i}]"),
                 // the success value of a fallible result is implicit
-                Projection::Payload if matches!(t, PTy::Ty(ty) if matches!(self.kind(ty), TyKind::Fallible { .. })) => {}
+                Projection::Payload if matches!(t, PTy::Ty(ty) if matches!(self.kind(ty), TyKind::Result { .. })) => {}
                 // the payload of an optional is unwrapped with `?!`
                 Projection::Payload => s.push_str("?!"),
             }

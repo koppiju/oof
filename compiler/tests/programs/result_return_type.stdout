@@ -1,0 +1,4 @@
+42
+failed: BadDigit
+failed: ParseErr::Empty
+0

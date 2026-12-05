@@ -123,7 +123,7 @@ impl<'a> TypeRel<'a> {
                         }
                     }
                     TyKind::Array { elem, len } if *len > 0 => stack.push(*elem),
-                    TyKind::Optional(x) | TyKind::Smu(x) | TyKind::Fallible { value: x, .. } => stack.push(*x),
+                    TyKind::Optional(x) | TyKind::Smu(x) | TyKind::Result { ok: x, .. } => stack.push(*x),
                     TyKind::Param { .. } => g = true,
                     _ => {}
                 }
@@ -463,7 +463,7 @@ impl<'a> TypeRel<'a> {
         match self.kind(t) {
             TyKind::Link { .. } | TyKind::Slice { .. } => true,
             TyKind::Optional(i) => matches!(self.kind(*i), TyKind::Link { .. } | TyKind::Slice { .. }),
-            TyKind::Fallible { value, .. } => self.is_linkish(*value),
+            TyKind::Result { ok, .. } => self.is_linkish(*ok),
             _ => false,
         }
     }
@@ -487,7 +487,7 @@ impl<'a> TypeRel<'a> {
                     | TyKind::Enum { .. }
                     | TyKind::Array { .. }
                     | TyKind::Optional(_)
-                    | TyKind::Fallible { .. }
+                    | TyKind::Result { .. }
                     | TyKind::Smu(_)
             )
         };

@@ -209,7 +209,7 @@ pub fn check_linearity(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
     diags
 }
 
-/// The bodies to lower, sorted by item: functions (with the type of their result, `Fallible` for fallible
+/// The bodies to lower, sorted by item: functions (with the type of their result, `Result` for fallible
 /// functions) and global initializers (with the global's type).
 fn items(typed: &Typed) -> Vec<(DefId, &hir::Body, TyId)> {
     let mut items: Vec<(DefId, &hir::Body, TyId)> = Vec::new();

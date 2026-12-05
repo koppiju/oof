@@ -216,6 +216,36 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// The value type and error type of a function returning `ret` with the error clause `clause` (D228):
+    /// `Result[T, E] f()` is the same signature as `T f() !E`, so a returned `Result[T, E]` is split into `T` and
+    /// the error type `E` (which must be an error type as after `!`). A function cannot have both.
+    pub(super) fn lower_return(&mut self, ret: &ast::Type, clause: Option<&ast::Type>) -> (TyId, Option<TyId>) {
+        let ast::TypeKind::Path { path, args } = &ret.kind else {
+            return (self.lower_ty(ret), self.lower_error_type(clause));
+        };
+        let is_result = matches!(self.lookup_path(path), Some(Binding::Def(d)) if Some(d) == self.lang.result);
+        if !is_result {
+            return (self.lower_ty(ret), self.lower_error_type(clause));
+        }
+        let [ok, err] = args.as_slice() else {
+            let d = self
+                .err(ret.span, format!("`Result` takes two type arguments, found {}", args.len()))
+                .note("`Result[T, E]` holds a value of type `T` or an error of type `E`")
+                .hint("write `Result[T, E]`, or `T f() !E`");
+            self.emit(d);
+            return (self.common.error, None);
+        };
+        if let Some(c) = clause {
+            let d = self
+                .err(c.span, "a function returning `Result[T, E]` cannot have an error clause as well")
+                .local_label(ret.span, "the error type is given here")
+                .note("`Result[T, E] f()` is the same as `T f() !E`")
+                .hint("remove the error clause, or return `T` with it");
+            self.emit(d);
+        }
+        (self.lower_ty(ok), self.lower_error_type(Some(err)))
+    }
+
     /// Reports a clause `!Name` whose name is not declared (as an unknown error set); whether it did.
     fn unknown_error_type(&mut self, path: &ast::Path) -> bool {
         let is_type = |name: &str| primitive(name).is_some() || name == "Self" || name == "all" || name == "empty";
@@ -227,10 +257,10 @@ impl<'p> Checker<'p> {
         !declared
     }
 
-    /// The type of the outcome of a call that returns `value` and can fail with `errset`: `Fallible` if it can fail.
+    /// The type of the outcome of a call that returns `value` and can fail with `errset`: `Result` if it can fail.
     pub(super) fn fallible_ty(&mut self, value: TyId, errset: Option<TyId>) -> TyId {
         match errset {
-            Some(errset) => self.types.intern(TyKind::Fallible { value, errset }),
+            Some(err) => self.types.intern(TyKind::Result { ok: value, err }),
             None => value,
         }
     }

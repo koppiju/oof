@@ -19,7 +19,7 @@
 //! | struct `S` | `struct oof_S_<def>` (fields `f<index>`) |
 //! | enum `E` | `struct oof_E_<def> { tag; union { struct {..} v<variant>; } u; }` |
 //! | error set | `uint32_t`: the number of the error id (`VariantIds::code`, 1-based) |
-//! | result of a fallible call (`Fallible`) | `struct oof_F_<value ty> { uint32_t err; T val; }` (`err` 0 = success) |
+//! | result of a fallible call (`Result`) | `struct oof_F_<value ty> { uint32_t err; T val; }` (`err` 0 = success) |
 //! | `[T; N]` | `struct oof_T_<ty> { T a[N]; }` (assignable) |
 //! | `*T` | `T*` pointing to the payload of an `oofrt_alloc`ed root (in front: the header `T` needs) |
 //! | `&T` | `T*`; with headers `oofrt_link { ptr, root }` if links of target type `T` are counted (`link_repr.rs`) |

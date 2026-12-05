@@ -113,6 +113,7 @@ impl<'p> Checker<'p> {
         let (iterator, iterable) = (find("std.prelude", "Iterator"), find("std.prelude", "Iterable"));
         let (iterable_mut, into_iterator) = (find("std.prelude", "IterableMut"), find("std.prelude", "IntoIterator"));
         self.lang = LangItems {
+            result: find("std.prelude", "Result"),
             copy,
             affine: find("std.prelude", "Affine"),
             clone,

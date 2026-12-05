@@ -103,7 +103,7 @@ impl<'p> Checker<'p> {
             | TyKind::Optional(t)
             | TyKind::Smu(t)
             | TyKind::Array { elem: t, .. }
-            | TyKind::Fallible { value: t, .. } => self.affinity(t),
+            | TyKind::Result { ok: t, .. } => self.affinity(t),
             // linear if an element is linear (D153)
             TyKind::Tuple(elems) => elems.into_iter().map(|e| self.affinity(e)).fold(Affinity::Everywhere, Affinity::meet),
             _ => Affinity::Everywhere,
