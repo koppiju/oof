@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Errors are enum values (D228): `errset` is no keyword any more, `empty` and `all` are no built-in types, and
+  `|` in a type is the set operator (`!ParseErr | RangeErr`). The prelude's `Result`, `Fallible` and `FromError` are
+  coloured like built-in types, `Ok(..)` and `Err(..)` like constants.
 - Setting `oof.inlayHints.types` (default on), passed to the language server: shows inferred types as inlay hints
   (`i32 x := 32`, `Map[usize, [char]] m = ..`); clicking a hint writes the type.
 - The hover of a remaining runtime check shows its details once: the diagnostic's message (which VS Code shows in

@@ -8,6 +8,8 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Editors (VS Code grammar, Vim syntax): `errset` is no keyword and `empty` / `all` no built-in types any more;
+  `Result`, `Fallible` and `FromError` are coloured like built-in types and `Ok(..)` / `Err(..)` like constants.
 - The language server explains the error syntax as D228 defines it: hover on `oof`, `!`, `!!`, `catch` and the error
   clause `!E` (which is `Result[T, E]`) speaks of variants, error types and stored results, and `|` / `&` between
   two type names shows what an enum set type is. Completion in a `match` on a stored result offers `Ok` and `Err`.

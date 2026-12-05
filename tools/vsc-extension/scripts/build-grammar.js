@@ -7,7 +7,7 @@
 //     node scripts/build-grammar.js
 //
 // The token set follows the compiler: the keywords of the lexer (compiler/src/passes/01_lexer), the contextual words
-// of the parser (`smu`, `empty`, `all`), and the productions in docs/language-reference/src/appendix/grammar.md.
+// of the parser (`smu`), and the productions in docs/language-reference/src/appendix/grammar.md.
 // The regular expressions use Oniguruma syntax (the engine of VS Code): `\g<ty>` calls the named group `ty`.
 
 'use strict';
@@ -23,8 +23,8 @@ const alt = (words) => words.join('|');
 
 /** All reserved words of the lexer. */
 const KEYWORDS = [
-    'as', 'assume', 'break', 'catch', 'class', 'context', 'continue', 'discard', 'else', 'enum', 'errset', 'ext',
-    'extern', 'false', 'fn', 'for', 'if', 'impl', 'in', 'lock', 'loop', 'match', 'mut', 'new', 'none', 'oof',
+    'as', 'assume', 'break', 'catch', 'class', 'context', 'continue', 'discard', 'else', 'enum', 'ext', 'extern',
+    'false', 'fn', 'for', 'if', 'impl', 'in', 'lock', 'loop', 'match', 'mut', 'new', 'none', 'oof',
     'override', 'pub', 'return', 'Self', 'sizeof', 'some', 'static', 'struct', 'this', 'trait', 'true', 'typeof',
     'unsafe', 'use', 'while',
 ];
@@ -53,8 +53,10 @@ const IDENT = '[A-Za-z_]\\w*';
 const NAME = `(?!(?:${NOT_A_NAME})\\b)${IDENT}`;
 /** A `::` path, e.g. `ParseErr::EMPTY` or `std::Thing`. */
 const PATH = `${IDENT}(?:\\s*::\\s*${IDENT})*`;
-/** A path naming an error set in an error clause (`!ParseErr | RangeErr`). */
-const ERRSET = `(?!(?:${NOT_A_NAME})\\b)${PATH}`;
+/** A path naming an error type in an error clause, also as an operand of an enum set (`!ParseErr | RangeErr`). */
+const ERROR_TYPE = `(?!(?:${NOT_A_NAME})\\b)${PATH}`;
+/** The prelude's types of error handling (D228), highlighted like built-in types. */
+const RESULT_TYPES = alt(['Result', 'Fallible', 'FromError']);
 
 /**
  * A type, as the named capture group `ty` (it calls itself for nested types). It covers named types with type
@@ -67,7 +69,7 @@ const TYPE = '(?<ty>'
     + '(?:'
     + '\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]'
     + `|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*|\\g<ty>\\s*(?=\\())?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)`
-    + `(?:\\s*!\\s*${ERRSET}(?:\\s*\\|\\s*${ERRSET})*)?`
+    + `(?:\\s*!\\s*${ERROR_TYPE}(?:\\s*\\|\\s*${ERROR_TYPE})*)?`
     + `|(?!(?:${NOT_A_NAME})\\b)${PATH}(?:\\[\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?\\s*\\])?`
     + '|\\(\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)+,?\\s*\\)'
     + '))';
@@ -228,17 +230,7 @@ const repository = {
     'type-declaration': {
         patterns: [
             {
-                // `errset NumErr = ParseErr | RangeErr`, also with the builtin sets `empty` and `all`
-                match: `\\b(errset)\\s+(${IDENT})\\s*(=)\\s*(${ERRSET}(?:\\s*\\|\\s*${ERRSET})*)`,
-                captures: {
-                    1: { name: 'storage.type.errset.oof' },
-                    2: { name: 'entity.name.type.errset.oof' },
-                    3: { name: 'keyword.operator.assignment.oof' },
-                    4: typeCapture,
-                },
-            },
-            {
-                match: `\\b(struct|enum|trait|errset)\\s+(${IDENT})`,
+                match: `\\b(struct|enum|trait)\\s+(${IDENT})`,
                 captures: {
                     1: { name: 'storage.type.$1.oof' },
                     2: { name: 'entity.name.type.$1.oof' },
@@ -259,7 +251,7 @@ const repository = {
 
     'error-clause': {
         // `!ParseErr | RangeErr` after the parameters of a function
-        match: `(?<=\\))\\s*(!)\\s*(${ERRSET}(?:\\s*\\|\\s*${ERRSET})*)`,
+        match: `(?<=\\))\\s*(!)\\s*(${ERROR_TYPE}(?:\\s*\\|\\s*${ERROR_TYPE})*)`,
         captures: {
             1: { name: 'keyword.operator.error.oof' },
             2: typeCapture,
@@ -347,7 +339,7 @@ const repository = {
             { name: 'keyword.control.discard.oof', match: '\\bdiscard\\b' },
             // `unsafe` has the colour of control flow (D126)
             { name: 'keyword.control.unsafe.oof', match: '\\bunsafe\\b' },
-            { name: 'storage.type.$0.oof', match: '\\b(?:struct|enum|trait|impl|errset|extern)\\b' },
+            { name: 'storage.type.$0.oof', match: '\\b(?:struct|enum|trait|impl|extern)\\b' },
             { name: 'storage.type.function.oof', match: '\\bfn\\b' },
             { name: 'storage.modifier.$0.oof', match: '\\b(?:mut|override)\\b' },
             { name: shownModifier('pub'), match: '\\bpub\\b' },
@@ -359,6 +351,8 @@ const repository = {
             { name: 'keyword.operator.$0.oof', match: '\\b(?:typeof|sizeof)\\b' },
             { name: 'constant.language.boolean.oof', match: '\\b(?:true|false)\\b' },
             { name: 'constant.language.$0.oof', match: '\\b(?:none|some)\\b' },
+            // the variants of the prelude's `Result` (D228), written without their enum
+            { name: 'support.constant.result.oof', match: '\\b(?:Ok|Err)\\b(?=\\s*\\()' },
             { name: 'variable.language.this.oof', match: '\\bthis\\b' },
             { name: 'entity.name.type.self.oof', match: '\\bSelf\\b' },
             // reserved without meaning: `class` (replaced by `struct`, 0.0.5) and `static` (0.0.2)
@@ -408,7 +402,8 @@ const repository = {
     'type-names': {
         patterns: [
             { name: 'support.type.primitive.oof', match: `\\b(?:${PRIMITIVES})\\b` },
-            // error ids and constants are written in capitals: `EMPTY`, `HITS`
+            { name: 'support.type.result.oof', match: `\\b(?:${RESULT_TYPES})\\b` },
+            // constants (and the variants of some error enums) are written in capitals: `EMPTY`, `HITS`
             { name: 'constant.other.oof', match: '\\b(?:[A-Z]{2}|[A-Z][A-Z0-9]*_)[A-Z0-9_]*\\b' },
             { name: 'entity.name.type.oof', match: '\\b[A-Z]\\w*\\b' },
         ],
@@ -424,7 +419,7 @@ const repository = {
             { name: 'storage.type.function.oof', match: '\\bfn\\b' },
             { name: 'entity.name.type.self.oof', match: '\\bSelf\\b' },
             { name: 'support.type.primitive.oof', match: `\\b(?:${PRIMITIVES})\\b` },
-            { name: 'support.type.errset.oof', match: '\\b(?:empty|all)\\b' },
+            { name: 'support.type.result.oof', match: `\\b(?:${RESULT_TYPES})\\b` },
             { name: 'entity.name.namespace.oof', match: `\\b${IDENT}(?=\\s*::)` },
             { name: 'entity.name.type.oof', match: `\\b${IDENT}\\b` },
             { include: '#numbers' },
@@ -433,7 +428,7 @@ const repository = {
             { name: 'keyword.operator.type.link.oof', match: '&' },
             { name: 'keyword.operator.type.pointer.oof', match: '#' },
             { name: 'keyword.operator.error.oof', match: '!' },
-            { name: 'keyword.operator.errset.oof', match: '\\|' },
+            { name: 'keyword.operator.set.oof', match: '\\|' },
             { name: 'keyword.operator.bound.oof', match: '\\+' },
             { name: 'punctuation.separator.namespace.oof', match: '::' },
             { name: 'punctuation.separator.bound.oof', match: ':' },
