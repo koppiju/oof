@@ -119,7 +119,7 @@ impl Rewrite<'_> {
             | Rvalue::Some(o)
             | Rvalue::New(o)
             | Rvalue::Repeat(o, _)
-            | Rvalue::Failure(o) => self.operand(o),
+            | Rvalue::Failure(o, _) => self.operand(o),
             Rvalue::Binary(_, a, b) | Rvalue::UncheckedBinary(_, a, b) | Rvalue::Overflows(_, a, b) => {
                 self.operand(a);
                 self.operand(b);
@@ -185,7 +185,7 @@ impl Rewrite<'_> {
         match t {
             TerminatorKind::If { cond: o, then: _, else_: _ }
             | TerminatorKind::Switch { value: o, targets: _, otherwise: _ }
-            | TerminatorKind::PanicError { error: o, call: _ } => self.operand(o),
+            | TerminatorKind::PanicError { error: o, .. } => self.operand(o),
             TerminatorKind::Call { callee, args, destination, target: _, lent } => {
                 match callee {
                     Callee::Indirect(o) => self.operand(o),
@@ -242,7 +242,7 @@ pub(super) fn retarget(body: &mut Body, from: BlockId, to: BlockId) {
             TerminatorKind::Call { callee: _, args: _, destination: _, target, lent: _ } => jump(target),
             TerminatorKind::Return
             | TerminatorKind::Panic(_)
-            | TerminatorKind::PanicError { error: _, call: _ }
+            | TerminatorKind::PanicError { .. }
             | TerminatorKind::Unreachable => {}
         }
     }

@@ -65,15 +65,117 @@ _Noreturn void oofrt_panic(const char *msg, const char *file, uint32_t line, uin
     oofrt_panic_out("panic: %s\n  at %s:%u:%u\n", msg, file, line, column);
 }
 
-_Noreturn void oofrt_panic_error(const char *error, const char *callee, const char *file, uint32_t line,
-                                 uint32_t column) {
-    char msg[512];
-    if (callee) {
-        snprintf(msg, sizeof msg, "unhandled error %s from call to %s", error, callee);
-    } else {
-        snprintf(msg, sizeof msg, "error %s", error);
+/* ---- error traces ---------------------------------------------------------------------------- */
+
+__attribute__((weak)) const oofrt_trace_table *oofrt_traces = NULL;
+OOFPORT_TLS oofrt_trace oofrt_trace_now;
+
+/* Where the lines of a trace go: the panic output, or the sink of formatted output `sink` (no function pointer, so
+ * that the stack bounds of the program stay computable). */
+typedef struct {
+    bool panic;
+    void *sink;
+} oofrt_trace_out;
+
+/* Formats one line with `fmt` and writes it to `out`. */
+static void oofrt_trace_line(const oofrt_trace_out *out, const char *fmt, ...) {
+    char text[512];
+    va_list args;
+    va_start(args, fmt);
+    int n = vsnprintf(text, sizeof text, fmt, args);
+    va_end(args);
+    if (n > 0) {
+        size_t len = (size_t)n < sizeof text ? (size_t)n : sizeof text - 1;
+        if (out->panic) {
+            oofport_panic_write(text, len);
+        } else {
+            oofrt_out(out->sink, text, len);
+        }
     }
-    oofrt_panic(msg, file, line, column);
+}
+
+/* Writes the sites `sites` (oldest first; `len` were recorded, those beyond OOFRT_TRACE_CAP are omitted in the middle)
+ * of a trace in the state `state` to `out`, each line starting with `indent` and the lines separated by `sep`. */
+static void oofrt_trace_lines(const oofrt_trace_out *out, const uint32_t *sites, uint32_t len, uint8_t state,
+                              const char *indent, const char *sep) {
+    static const char *const verbs[] = {"raised", "rethrown", "forwarded"};
+    const oofrt_trace_table *table = oofrt_traces;
+    switch (state) {
+    case OOFRT_TRACE_OFF:
+        oofrt_trace_line(out, "%s(no error trace: this build records none, see `--error-traces`)", indent);
+        return;
+    case OOFRT_TRACE_OTHER:
+        oofrt_trace_line(out, "%s(no error trace: a later error replaced it)", indent);
+        return;
+    case OOFRT_TRACE_PARTIAL:
+        oofrt_trace_line(out, "%s(the start of the trace is unknown: another error replaced it)%s", indent, sep);
+        break;
+    default:
+        break;
+    }
+    uint32_t kept = len < OOFRT_TRACE_CAP ? len : OOFRT_TRACE_CAP;
+    for (uint32_t i = 0; i < kept; i++) {
+        if (i == 1 && len > OOFRT_TRACE_CAP) {
+            oofrt_trace_line(out, "%s... %u more ...%s", indent, len - OOFRT_TRACE_CAP, sep);
+        }
+        const char *end = i + 1 < kept ? sep : "";
+        if (!table || sites[i] >= table->len) {
+            oofrt_trace_line(out, "%s(unknown site %u)%s", indent, sites[i], end);
+            continue;
+        }
+        const oofrt_trace_site *s = &table->sites[sites[i]];
+        const char *verb = s->kind < 3 ? verbs[s->kind] : "passed";
+        oofrt_trace_line(out, "%s%s at %s:%u:%u in %s%s", indent, verb, s->file, s->line, s->column, s->item, end);
+    }
+}
+
+uint32_t oofrt_trace_copy(uint32_t error, uint32_t *sites, uint32_t cap, uint8_t *state) {
+    const oofrt_trace *t = &oofrt_trace_now;
+    if (!oofrt_traces) {
+        *state = OOFRT_TRACE_OFF;
+        return 0;
+    }
+    if (t->len == 0 || t->error != error) {
+        *state = OOFRT_TRACE_OTHER;
+        return 0;
+    }
+    *state = t->partial ? OOFRT_TRACE_PARTIAL : OOFRT_TRACE_COMPLETE;
+    uint32_t kept = t->len < OOFRT_TRACE_CAP ? t->len : OOFRT_TRACE_CAP;
+    for (uint32_t i = 0; i < kept && i < cap; i++) {
+        /* the ring of the latest sites starts after the slot written last */
+        uint32_t slot = i == 0 || t->len <= OOFRT_TRACE_CAP ? i : 1 + (t->len - 1 + i - 1) % (OOFRT_TRACE_CAP - 1);
+        sites[i] = t->sites[slot];
+    }
+    return t->len;
+}
+
+void oofrt_trace_fmt(void *sink, const uint32_t *sites, uint32_t len, uint8_t state) {
+    oofrt_trace_out out = {false, sink};
+    oofrt_trace_lines(&out, sites, len, state, "", "\n");
+}
+
+_Noreturn void oofrt_panic_error(uint32_t traced, const char *name, const char *callee, const char *file,
+                                 uint32_t line, uint32_t column) {
+    fflush(stdout);
+    char msg[512];
+    int n = callee ? snprintf(msg, sizeof msg, "panic: unhandled error %s from call to %s\n  at %s:%u:%u\n", name,
+                              callee, file, line, column)
+                   : snprintf(msg, sizeof msg, "panic: error %s\n  at %s:%u:%u\n", name, file, line, column);
+    if (n > 0) {
+        oofport_panic_write(msg, (size_t)n < sizeof msg ? (size_t)n : sizeof msg - 1);
+    }
+    if (traced != 0) {
+        uint32_t sites[OOFRT_TRACE_CAP];
+        uint8_t state;
+        uint32_t len = oofrt_trace_copy(traced, sites, OOFRT_TRACE_CAP, &state);
+        oofrt_trace_out out = {true, NULL};
+        if (state != OOFRT_TRACE_OTHER) {
+            oofrt_trace_line(&out, "  error trace (oldest first):\n");
+            oofrt_trace_lines(&out, sites, len, state, "    ", "\n");
+            oofrt_trace_line(&out, "\n");
+        }
+    }
+    oofport_abort();
 }
 
 void oofrt_fail(const oofrt_site *site, const char *msg) {

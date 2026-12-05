@@ -170,7 +170,14 @@ fn rvalue(rv: &Rvalue, ty: &dyn Fn(TyId) -> String) -> String {
         Rvalue::Len(p) => format!("len({})", place(p)),
         Rvalue::IsSome(p) => format!("is_some({})", place(p)),
         Rvalue::Discriminant(p) => format!("discriminant({})", place(p)),
-        Rvalue::Failure(o) => format!("failure({})", op(o)),
+        Rvalue::Failure(o, exit) => {
+            let exit = match exit {
+                ErrorExit::Raise => "raise",
+                ErrorExit::Rethrow => "rethrow",
+                ErrorExit::Forward => "forward",
+            };
+            format!("failure({}, {exit})", op(o))
+        }
         Rvalue::SliceOf { mutable, place: p, lo, hi, checked } => format!(
             "&{}{}[{}..{}]{}",
             mut_prefix(*mutable),
@@ -299,7 +306,7 @@ fn terminator(t: &TerminatorKind, ty: &dyn Fn(TyId) -> String) -> String {
         }
         TerminatorKind::Return => "return".into(),
         TerminatorKind::Panic(m) => format!("panic({m:?})"),
-        TerminatorKind::PanicError { error, call } => match call {
+        TerminatorKind::PanicError { error, call, .. } => match call {
             Some(c) => format!("panic_error({}, call: {c:?})", operand(error, ty)),
             None => format!("panic_error({})", operand(error, ty)),
         },

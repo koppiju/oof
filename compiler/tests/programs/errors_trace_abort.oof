@@ -1,0 +1,30 @@
+//@ panic: unhandled error MathErr::DIV_ZERO from call to compute
+//@ stderr: error trace (oldest first):
+//@ stderr: errors_trace_abort.oof:13:17 in div
+//@ stderr: errors_trace_abort.oof:18:14 in half_of_ratio
+//@ stderr: errors_trace_abort.oof:22:29 in compute
+// D227: `call!!` on a failed call prints the error trace: where the error was raised and every function that
+// forwarded it with `!`, oldest first.
+use std.io
+
+errset MathErr ( DIV_ZERO, OVERFLOW )
+
+u32 div(u32 a, u32 b) !MathErr {
+    if b == 0 { oof::DIV_ZERO }
+    a / b
+}
+
+u32 half_of_ratio(u32 a, u32 b) !MathErr {
+    div(a, b)! / 2
+}
+
+u32 compute(u32 x) !MathErr {
+    v := half_of_ratio(x, 0)!
+    v + 1
+}
+
+u8 main() {
+    io::println(f"{compute(4) catch { 7 }}")
+    u32 _x = compute(4)!!
+    0
+}

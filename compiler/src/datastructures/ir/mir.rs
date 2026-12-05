@@ -500,6 +500,18 @@ pub enum FieldAvailability {
     Flags(Vec<Local>),
 }
 
+/// How an error leaves a function ([`Rvalue::Failure`]); error traces record each exit at its site (D227,
+/// `docs/language-reference/src/errors.md#error-traces`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorExit {
+    /// `oof::E`: a new error, whose trace starts here
+    Raise,
+    /// `oof e`: an error held by a value (usually a caught one) is thrown again
+    Rethrow,
+    /// `f()!`: the error of a failed call is passed on
+    Forward,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Rvalue {
     Use(Operand),
@@ -535,8 +547,9 @@ pub enum Rvalue {
     IsSome(Place),
     /// discriminant of an enum place; for a `Fallible` place: its error id (0 = success)
     Discriminant(Place),
-    /// a failed result (of type `Fallible`) with the error id of the operand (`oof`, forwarding with `!`)
-    Failure(Operand),
+    /// a failed result (of type `Fallible`) with the error id of the operand; the exit says how the error got here
+    /// (`oof::E`, `oof e`, forwarding with `!`), which error traces record (D227)
+    Failure(Operand, ErrorExit),
     /// `place[lo..hi]` / `place[lo..hi]` — a slice of part of an array, slice or buffer
     /// (`hi == None`: up to the end). With `checked`, the bounds are checked (lo <= hi <= len, panics otherwise);
     /// the bounds analysis clears it where it proves them (`passes::hbc::bounds::elide_slice_checks`)
@@ -556,7 +569,7 @@ impl Rvalue {
             | Rvalue::Some(o)
             | Rvalue::New(o)
             | Rvalue::Repeat(o, _)
-            | Rvalue::Failure(o) => vec![o],
+            | Rvalue::Failure(o, _) => vec![o],
             Rvalue::Binary(_, a, b) | Rvalue::UncheckedBinary(_, a, b) | Rvalue::Overflows(_, a, b) => vec![a, b],
             Rvalue::Aggregate(_, ops) => ops.iter().collect(),
             Rvalue::SliceOf { lo, hi, .. } => {
@@ -640,8 +653,9 @@ pub enum TerminatorKind {
     /// an unconditional panic
     Panic(String),
     /// a panic naming the error id `error` (`docs/language-reference/src/errors.md#panics`): "unhandled error `Set::ID` from call to
-    /// `call`" for a failed call handled by `!!`, "error `Set::ID`" for `oof e!!` (`call` is `None`)
-    PanicError { error: Operand, call: Option<String> },
+    /// `call`" for a failed call handled by `!!`, "error `Set::ID`" for `oof e!!` (`call` is `None`). `traced`: the
+    /// error may have a trace to print (D227) — not for `oof::E!!`, which panics with a new error
+    PanicError { error: Operand, call: Option<String>, traced: bool },
     /// statically unreachable
     Unreachable,
 }

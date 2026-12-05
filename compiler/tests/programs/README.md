@@ -7,6 +7,7 @@ Each `.oof` file is compiled and run by `tests/programs.rs`. Directives in comme
 | `//@ run` | compile and run; stdout must equal the `.stdout` file next to the program, exit status 0 |
 | `//@ exit: N` | expected exit status (default 0) |
 | `//@ panic: TEXT` | the program must abort, and stderr must contain TEXT |
+| `//@ stderr: TEXT` | stderr must contain TEXT (several directives: each one), e.g. a line of an error trace |
 | `//@ compile-fail: TEXT` | compilation must fail with a diagnostic containing TEXT |
 | `//@ stdin: TEXT` | the standard input of the program, with the escapes `\n`, `\r` and `\\` (several directives are concatenated); empty by default |
 | `//@ warning: TEXT` | compilation must report a warning containing TEXT; every warning must be expected by such a directive (the programs are free of warnings otherwise) |

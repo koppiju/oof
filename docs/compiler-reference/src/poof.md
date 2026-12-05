@@ -98,6 +98,7 @@ The keys of `[settings]` and of every `[mode.<name>]` table:
 | `ownership-repr` | `"parent"`, `"label"`, `"descent"`, `"interleaved"` | `--ownership-repr=...` | `"descent"` |
 | `metadata` | `"table"`, `"header"` | `--metadata=...` (*preview, D191*) | `"table"` |
 | `cycle-checks` | `true`, `false` | `false`: `--no-cycle-checks` | `true` |
+| `error-traces` | `true`, `false`: whether errors record where they come from ([error traces](../../language-reference/book/errors.html#error-traces), *preview, D227*) | `--error-traces`, `--no-error-traces` | `true` |
 | `diagnostics` | `"pretty"`, `"plain"` | `--diagnostics=...` | `"pretty"` |
 | `color` | `"auto"`, `"always"`, `"never"` | `--color=...` | `"auto"` |
 | `opt-level` | an integer from 0 to 3: the C compiler flag `-O<n>` | | the C compiler's `-O1` |
@@ -115,7 +116,7 @@ keys of them:
 | Mode | Settings |
 |---|---|
 | `dev` (the default) | `debug-info = true` |
-| `release` | `opt-level = 2` |
+| `release` | `opt-level = 2`, `error-traces = false` (*preview*; `poof build --release --error-traces` or `error-traces = true` in `[mode.release]` keeps them) |
 
 Every other `[mode.<name>]` table defines a mode of the project. The settings of a command are built in layers, each
 overriding the keys it sets:

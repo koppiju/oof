@@ -150,9 +150,10 @@ impl Cx<'_> {
                      s.ptr += lo; s.len = hi - lo; {dst} = s; }}"
                 )
             }
-            Rvalue::Failure(error) => {
+            Rvalue::Failure(error, exit) => {
                 let e = self.operand(f, error, None);
-                format!("{dst}.err = {e};")
+                let trace = self.trace_exit(*exit, &e, f.body.owner, f.module, origin);
+                format!("{dst}.err = {e};{trace}")
             }
             Rvalue::Discriminant(p) => {
                 let pc = self.place(f, p);

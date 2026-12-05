@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Error traces (D227): every site where an error leaves a function records itself in a fixed buffer of its thread
+  (`oof::E` as "raised", `oof e` as "rethrown", `f()!` as "forwarded"; nothing is recorded on success and nothing
+  allocated). A panic with an error (`call!!`, `oof e!!`) prints the trace after its message, oldest site first with
+  file, line, column and function, so two `oof::INVALID_OPERATOR` in a parser are told apart. `oofc` and `poof`'s
+  `dev` mode record traces; `--no-error-traces` and `poof`'s `release` mode generate no code for them (then the
+  panic says so), `--error-traces` (or `error-traces = true` in `poof.toml`) keeps them in a release build.
 - The language server shows inferred types as inlay hints where they would be written: before the name of a
   variable declared without a type (`i32 x := 32`, `for` variables, lambda parameters, one hint per unpacked
   target) and after a generic type written without its type arguments (`Map[usize, [char]] m = for ..`,
