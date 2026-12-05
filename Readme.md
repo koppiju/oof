@@ -12,7 +12,7 @@ use std.io
 
 @affine struct Node(
     i32 value,
-    ?*Node next,        // owner of the next node
+    ?*mut Node next,    // owner of the next node
     ?&mut Node prev,    // link back to the previous node — cycles of links are fine
 )
 
@@ -26,7 +26,8 @@ u8 main() {
 
 Highlights:
 
-- owners `*T`, freely aliasing links `&T` / `&mut T` (no lifetime annotations), optionals `?T`
+- owners `*mut T` / `*T` (read-only, deeply frozen), freely aliasing links `&T` / `&mut T` (no lifetime
+  annotations), optionals `?T`
 - an instrumentation report listing every runtime check with its reason and a hint how to remove it
 - safe concurrency with structured `context { }` blocks, shared-mutable (`smu`) variables and `lock` blocks
   (in design)

@@ -258,7 +258,7 @@ type            = path [ type_args ]                       // named type, incl. 
                 | "?" type                                 // optional
                 | "[" type "]"                             // growable array
                 | "[" "]" [ "mut" ] type                   // slice
-                | "*" type                                 // owner
+                | "*" [ "mut" ] type                       // owner
                 | "&" [ "mut" ] type                       // link
                 | "#" [ "mut" ] type                       // raw pointer
                 | [ "unsafe" ] "fn" [ type ] "(" [ type { "," type } [ "," ] ] ")" [ error_clause ]

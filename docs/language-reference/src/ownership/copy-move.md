@@ -26,11 +26,12 @@ reached from a local variable through fields and owners. The aggregate is then *
 be used until it is assigned again, and the aggregate as a whole cannot be used, but its other fields can.
 
 Moving out of the target of an owner (`T x = *o`, `T x = o.f`, or a `match *o` whose bindings move payload fields)
-works the same way: the target is (partially) moved-out, and so is the owner as a whole. When the owner is
-destroyed — at the end of its scope or when it is overwritten — the parts of the target that are still initialized
-are destroyed, and the allocation itself is freed. Freeing it is subject to the [lifetime check](../hbc/lifetime.md)
-like any destruction: a link into the allocation that is still alive at that point is an error (see
-[Destruction](../hbc/destruction.md#partially-moved-objects)).
+works the same way, also for a read-only owner `*T`, whose parts stay frozen when they are moved out (see
+[Frozen values](../types/indirection.md#frozen-values)): the target is (partially) moved-out, and so is the owner as a
+whole. When the owner is destroyed — at the end of its scope or when it is overwritten — the parts of the target that
+are still initialized are destroyed, and the allocation itself is freed. Freeing it is subject to the
+[lifetime check](../hbc/lifetime.md) like any destruction: a link into the allocation that is still alive at that
+point is an error (see [Destruction](../hbc/destruction.md#partially-moved-objects)).
 
 ### Moves out of linked places
 
@@ -65,8 +66,9 @@ Places reached through a link are not tracked statically, so moving out of them 
 
 - Nothing can be moved out of a place reached through an **immutable** link (`&T`, `[]T`), not even an optional:
   `?*Node t = *s` with `s: &?*Node` and `x := r.f` with `r: &T` and a move-type field `f` are compile errors. Link
-  to the value instead. Owners pass on the mutability of the place holding them, so this also applies to places
-  reached through owners behind an immutable link (`r.child.f`).
+  to the value instead. Everything reached through an immutable link is frozen, so this also applies to places
+  reached through owners behind an immutable link (`r.child.f`), and to places reached through a read-only owner
+  `*U` behind any link (`m.child.f` with `m: &mut T` and `child: *U`; *since 0.0.6*).
 - An **optional** place reached through a mutable link can be moved out of; it is left holding `none`.
 - A **whole non-optional value** cannot be moved out through a link at all (`T x = *r` with `r: &mut T`): the place
   would be left moved-out where the compiler cannot see it. Use `replace` or `swap` (below) to exchange it for a

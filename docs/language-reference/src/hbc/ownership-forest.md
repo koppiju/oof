@@ -38,20 +38,20 @@ The compiler proves the rule where it can. It always succeeds when
 
   ```oof
   // put back: the value returns to the place it came from
-  mut ?*Node l = n.next
+  mut ?*mut Node l = n.next
   if some(mut x) = l {
       x.count += 1
       n.next = some(x)
   }
 
   // ancestor: the value moves up, e.g. unlinking the node behind `p`
-  mut ?*Node victim = p.next
+  mut ?*mut Node victim = p.next
   if some(mut v) = victim {
       p.next = v.next
   }
 
   // sibling: the value moves to another field of the same object, or below it
-  mut ?*Tree l = t.left
+  mut ?*mut Tree l = t.left
   if some(x) = l {
       if some(r) = &mut t.right {
           r.left = some(x)

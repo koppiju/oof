@@ -138,9 +138,13 @@ item with its own copy of the code, checked for memory safety and compiled separ
 [instrumentation report](../hbc/report.md) therefore lists checks per instantiation, under a name that shows the
 type arguments, e.g. `max[i32]` or `Stack[*Item]::push`.
 
+`*T` and `*mut T` are different type arguments: `Stack[*Item]` and `Stack[*mut Item]` are different types and
+instances, and neither converts to the other (see [Conversions](conversions.md)).
+
 Errors that depend on the type arguments beyond their bounds, such as using a moved value of type `T` (a copy for
-some type arguments, a move for others), are reported for the first instantiation that exhibits them, at the
-location in the generic code.
+some type arguments, a move for others), or moving a `T` out of a place frozen by a read-only owner (an error if `T`
+stores mutable owners, see [Frozen values](indirection.md#frozen-values)), are reported for the first instantiation that
+exhibits them, at the location in the generic code.
 
 Instantiation must terminate. A generic function that, directly or indirectly, calls itself with type arguments
 that grow without bound (`f[T]` calling `f[*T]`) is an error.

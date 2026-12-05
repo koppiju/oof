@@ -30,7 +30,7 @@ use std.io
 
 @affine struct Node(
     i32 value,
-    ?*Node next,      // owner of the successor
+    ?*mut Node next,  // owner of the successor (`*Node` would make it read-only)
     ?&mut Node prev,  // link to the predecessor (non-owning)
 )
 

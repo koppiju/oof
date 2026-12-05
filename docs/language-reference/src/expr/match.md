@@ -87,9 +87,9 @@ selected — that is, after its guard has succeeded:
 - This holds for an optional place reached through a link as well (`*l`, `l.f`): moving out of it leaves `none`,
   which requires the place to be mutable (a `&mut` link); through an immutable link only copy types can be bound.
 - If the scrutinee is a *link to an optional* (`&?T` or `&mut ?T`), the optional it links to is matched without
-  moving: bindings of copy types receive copies; a binding of an owner type `*T` receives a link `&T` (`&mut T` for a
-  `&mut` link) to the owned object; a binding of any other move type is a compile error. The same holds for an enum
-  place reached through a link. Links into inline payloads are never created
+  moving: bindings of copy types receive copies; a binding of an owner type receives a link `&T` to the owned object
+  (`&mut T` for an owner `*mut T` through a `&mut` link that is not frozen); a binding of any other move type is a
+  compile error. The same holds for an enum place reached through a link. Links into inline payloads are never created
   (see [Optionals](../types/optionals.md#restrictions)).
 
 ```oof

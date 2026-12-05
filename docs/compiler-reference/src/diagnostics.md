@@ -45,6 +45,22 @@ columns converted to the editor's positions.
 
 Diagnostics found in several instances of a generic function are printed once.
 
+## Read-only owners
+
+*Since 0.0.6.* A change of a place that is frozen by a read-only owner `*T` (see
+[Frozen values](../../language-reference/book/types/indirection.html#frozen-values)) labels the read-only owner and
+the declaration of the variable or field holding it, and proposes the owner type `*mut T`:
+
+```text
+tests/programs/owner_frozen_write.oof:8:5: error: cannot assign to this place: it is owned by a value reached through the read-only owner `*Node`
+tests/programs/owner_frozen_write.oof:8:5: note: this owner has the read-only type `*Node`
+tests/programs/owner_frozen_write.oof:6:11: note: `l` is declared here
+  note: hint: give the owner the type `*mut Node` to change what it reaches (everything reached through `*T` is read-only)
+```
+
+A rejected conversion between owner types explains the rule: a `*T` never becomes `*mut T` again, and inside other
+types (`&mut *mut T`, `[*mut T]`, `Box[*mut T]`) the owner types must match exactly.
+
 ## Static obligations
 
 Some errors are *static obligations* of hybrid borrow checking: properties the compiler must prove, reported in

@@ -67,9 +67,9 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
 
 `src/generator/` builds programs by construction from a small typed grammar, so that nearly all of them type-check:
 
-- `items.rs`: two or three structs with `i32`, optional owner (`?*S`), owner (`*S`), inline struct, optional
-  link (`?&S`, `?&mut S`, `?&i32`) and buffer (`[i32]`, `[*S]`, `[&S]`) fields, destructors that print, an enum
-  `A(i32) | B(*S) | C`, an error set, and functions and methods with link, owner, optional, buffer-link and struct
+- `items.rs`: two or three structs with `i32`, optional owner (`?*mut S`), owner (`*mut S`), inline struct, optional
+  link (`?&S`, `?&mut S`, `?&i32`) and buffer (`[i32]`, `[*mut S]`, `[&S]`) fields, destructors that print, an enum
+  `A(i32) | B(*mut S) | C` (owners always have mutable targets), an error set, and functions and methods with link, owner, optional, buffer-link and struct
   parameters and returned links/owners (calls only go to earlier functions, so nothing recurses).
 - `stmt.rs`: declarations, overwrites (which destroy the old value), stores of links into heap objects, buffer
   `push`/`pop`/growth loops/element accesses (guarded by `if b.len > K`), loops over the elements of growable arrays

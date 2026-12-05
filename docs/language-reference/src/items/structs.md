@@ -194,8 +194,8 @@ value to [extern](extern.md) functions is not supported yet.
 
 ## Field access
 
-`e.f` denotes field `f` of the struct value `e`. If `e` is a link (`&T`, `&mut T`) or an owner (`*T`) to a struct,
-it is dereferenced automatically, repeatedly if necessary. `e.f` is a *place*:
+`e.f` denotes field `f` of the struct value `e`. If `e` is a link (`&T`, `&mut T`) or an owner (`*T`, `*mut T`) to a
+struct, it is dereferenced automatically, repeatedly if necessary. `e.f` is a *place*:
 
 - it can be read (copying a copy-type field, or moving a move-type field out of a tracked place, see
   [Copy, move and clone](../ownership/copy-move.md#transfers)),
@@ -203,7 +203,10 @@ it is dereferenced automatically, repeatedly if necessary. `e.f` is a *place*:
 - it can be linked to (`&e.f`, `&mut e.f`).
 
 A place is *mutable* if it is a variable declared `mut`, a field or element of a mutable place, the target of a
-`&mut` link, or the target of an owner stored in a mutable place.
+`&mut` link, or the target of an owner `*mut T` that is not frozen (see
+[Mutable places](../expr/index.md#mutable-places)).
+If `e` is frozen (reached through a read-only owner `*T` or an immutable link), an owner field `f` of type `*mut U`
+reads as `*U`.
 
 ```oof
 mut p := Point(1, 2)
@@ -225,7 +228,7 @@ arguments (see [Calls](../expr/calls.md)):
 ```oof
 a := Point(1, 2)
 b := Point(y: 2, x: 1)           // same value
-mut c := new Point(1, 2)         // *Point, constructed in a new heap allocation
+mut c := new Point(1, 2)         // *mut Point, constructed in a new heap allocation
 ```
 
 The field-wise constructor can be called inside the declaring module, and in other modules only if the type and all

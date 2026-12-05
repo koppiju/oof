@@ -22,9 +22,12 @@ This appendix lists the differences for readers who know mini-oof.
 | `&[T]` (slice) | `[]T`, `[]mut T` | `&[T]` is a link to a growable array; slices are created by range indexing `a[lo..hi]` |
 | `-3` (signed literal) | unary minus applied to `3` | `[-1; 3]` is valid in oof |
 
-The memory type constructors keep their mini-oof meaning: `*T` owner (with inherited mutability; mini-oof's `*mut T`
-is gone), `&T` / `&mut T` link, `#T` raw pointer, `[T]` growable array, `[T; N]` array. Slices are written `[]T` /
-`[]mut T` instead of `&[T]`. oof adds `#mut T`.
+The memory type constructors keep their mini-oof meaning: `*T` owner of a read-only target and `*mut T` owner of a
+mutable target (*since 0.0.6*; from 0.0.1 to 0.0.5 oof had only `*T`, whose target was mutable iff the place holding
+it was), `&T` / `&mut T` link, `#T` raw pointer, `[T]` growable array, `[T; N]` array. `new` creates a `*mut T`. In
+oof, freezing is deep and permanent: everything reached through a `*T` is read-only, and a `*T` never converts back
+to `*mut T` ([Frozen values](../types/indirection.md#frozen-values)). Slices are written `[]T` / `[]mut T` instead of
+`&[T]`. oof adds `#mut T`.
 
 ## Changed semantics
 

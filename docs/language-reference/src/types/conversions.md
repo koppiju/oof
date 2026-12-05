@@ -18,15 +18,26 @@ exist; they are never chained.
 | `f32` | `f64` | |
 | `&mut T` | `&T` | |
 | `?&mut T` | `?&T` | |
-| `*T` | `&T` | link to the owner's target |
-| mutable `*T` place | `&mut T` | |
+| `*mut T` | `*T` | freezes the target (*since 0.0.6*; see [Frozen values](indirection.md#frozen-values)) |
+| `?*mut T` | `?*T` | |
+| `*T`, `*mut T` | `&T` | link to the owner's target |
+| `*mut T` that is not frozen | `&mut T` | |
 | `[T; N]`, `[T]` | `[]T` (and `[]mut T` from mutable places) | slice of all elements |
 | `&[T; N]`, `&[T]` | `[]T` | slice of all elements of the linked array or buffer |
 | `&mut [T; N]`, `&mut [T]` | `[]mut T` (or `[]T`) | |
-| `?*T` place | `?&T` (`?&mut T` from mutable places) | optional link to the owner's target |
-| `T` | `?T` | wraps in `some` |
+| `?*T`, `?*mut T` | `?&T` (`?&mut T` from a `?*mut T` that is not frozen) | optional link to the owner's target |
+| `T` | `?T` | wraps in `some`; a `*mut T` may freeze on the way (`?*T x = new T(..)`) |
 | `none` | `?T` | |
 | `S` | `T` | where `T` has an `@implicit` constructor taking an `S` (planned, not supported yet) |
+
+Owner mutability converts only at the top of a type. Inside other types the owner types must match exactly
+(*invariance*): `[*mut T]` does not convert to `[*T]`, `&mut *mut T` not to `&mut *T`, `Box[*mut T]` not to
+`Box[*T]`. Through a mutable link it would be unsound: with `&mut *T r = &mut m` for `m: *mut T`, `*r = frozen` would
+make a frozen object mutable through `m`. Under an immutable link, or for a container value that is moved as a whole,
+it would be sound, but oof keeps the rule uniform (move the elements one by one to freeze them).
+
+When the type arguments of a generic call are inferred, an argument `*mut T` takes the type `*T` that the expected
+type asks for: `Pair[u8, *i32] p = Pair(7, new 40)` is a `Pair[u8, *i32]`.
 
 The conversions from an owner to a link and from an array or growable array to a slice link apply to places and to
 value expressions. A value expression is first stored in a temporary, which lives until the end of the enclosing

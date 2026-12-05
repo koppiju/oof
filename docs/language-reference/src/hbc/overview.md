@@ -4,8 +4,8 @@
 
 ## The model in brief
 
-1. **Every value has one owner.** Heap objects are owned through owners `*T`; ownership can be moved but never
-   duplicated, and an object can never own itself, directly or indirectly.
+1. **Every value has one owner.** Heap objects are owned through owners `*mut T` (or `*T`, read-only); ownership
+   can be moved but never duplicated, and an object can never own itself, directly or indirectly.
 2. **Links are free to alias.** A link `&T` / `&mut T` can be stored anywhere, copied freely, and links may form
    cycles. Any number of `&mut` links to the same object may exist.
 3. **Links never dangle.** An object cannot be destroyed or moved in memory while a link to it exists. The compiler
@@ -22,11 +22,11 @@
 ```oof
 @affine struct Node(
     i32 value,
-    ?*Node next,        // owner of the next node
+    ?*mut Node next,    // owner of the next node (which may be changed through it)
     ?&mut Node prev,    // link to the previous node
 )
 
-u0 push_front(&mut ?*Node head, i32 value) {
+u0 push_front(&mut ?*mut Node head, i32 value) {
     mut node := new Node(value, none, none)
     if some(mut old) = *head {        // moves the old first node out of head (head is none now)
         old.prev = some(&mut *node)   // stored link: counted

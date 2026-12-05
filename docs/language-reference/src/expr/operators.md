@@ -110,8 +110,8 @@ Links are not dereferenced automatically by operators: write `*r + 1`, not `r + 
 | `~e` | integer | same | bitwise complement |
 | `&e` | place of type `T` | `&T` | link to the place |
 | `&mut e` | mutable place of type `T` | `&mut T` | mutable link to the place |
-| `*e` | `*T`, `&T`, `&mut T`, `#T`, `#mut T` | place of type `T` | dereference |
-| `new e` | value of type `T` | `*T` | heap allocation |
+| `*e` | `*T`, `*mut T`, `&T`, `&mut T`, `#T`, `#mut T` | place of type `T` | dereference |
+| `new e` | value of type `T` | `*mut T` | heap allocation (*since 0.0.6*; converts to `*T` where expected) |
 | `unsafe e` | any | same as `e` | evaluates `e` in an unsafe context |
 | `discard e` | any | `u0` | evaluates `e` and destroys its value |
 
@@ -130,7 +130,7 @@ Links are not dereferenced automatically by operators: write `*r + 1`, not `r + 
   `new [T]`, where `T` is a type, creates an empty growable array of type `[T]`, and `new` applied directly to a
   list literal (`new [a, b, c]`, `new [e; n]`) creates a growable array `[T]` holding the elements; in
   `new [e; n]`, `n` may be any `usize` expression. To allocate a fixed-size array use parentheses: `new ([0u8; 64])`
-  has type `*[u8; 64]`. `new [X]` is read as an empty growable array if `X` is clearly a type: a primitive type
+  has type `*mut [u8; 64]`. `new [X]` is read as an empty growable array if `X` is clearly a type: a primitive type
   name, `Self`, a name starting with an upper-case letter, a type with type arguments or a function type, possibly
   under `*`, `&`, `?`, `#` or an array type. Otherwise it is a one-element list: `new [Point]` and `new [*u8]` are
   empty, `new [x]` and `new [*p]` hold one element. Allocation failure panics.
