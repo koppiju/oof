@@ -170,6 +170,25 @@ impl<'a> BodyAt<'a> {
         self.visible_locals(offset).into_iter().find(|l| self.body.local(*l).name == name)
     }
 
+    /// The scrutinee of the innermost `match` whose patterns `offset` lies among: inside the `match`, but not in its
+    /// scrutinee, a guard or the body of an arm.
+    pub fn scrutinee_at(&self, offset: usize) -> Option<ExprId> {
+        let contains = |e: ExprId| {
+            let span = self.body.expr(e).span;
+            span.lo <= offset && offset <= span.hi
+        };
+        let mut found: Option<(ExprId, Span)> = None;
+        for e in &self.body.exprs {
+            let hir::ExprKind::Match { scrutinee, arms } = &e.kind else { continue };
+            let in_arm = arms.iter().any(|a| contains(a.body) || a.guard.is_some_and(contains));
+            let inside = e.span.lo < offset && offset < e.span.hi && !contains(*scrutinee) && !in_arm;
+            if inside && found.is_none_or(|(_, span)| span.lo <= e.span.lo) {
+                found = Some((*scrutinee, e.span));
+            }
+        }
+        found.map(|(s, _)| s)
+    }
+
     /// The outermost expression that ends at `end` (the receiver before a `.`).
     pub fn expr_ending_at(&self, end: usize) -> Option<ExprId> {
         let mut found: Option<(ExprId, Span)> = None;

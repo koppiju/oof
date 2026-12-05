@@ -6,6 +6,8 @@
 //! Every item carries the declaration of what it names as detail (its signature, as hover shows it) and its doc
 //! comment. The client filters the items by the name being written.
 
+use std::collections::BTreeSet;
+
 use lsp_types::{CompletionItem, CompletionItemKind, Documentation, MarkupContent, MarkupKind, Position, TextEdit};
 
 use crate::datastructures::ir::ast;
@@ -13,7 +15,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind};
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::sigs::{FnSig, Typed};
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::ty::{ErrsetTy, TyId, TyKind};
 use crate::passes::resolver::{Binding, ImplInfo};
 
 use super::FileView;
@@ -71,6 +73,8 @@ impl FileView<'_> {
                 let ty = body.as_ref().and_then(|b| self.receiver_type(b, arrow));
                 ty.map(|ty| self.consuming_items(ty)).unwrap_or_default()
             }
+            // `oof::E` raises an error of the enclosing function
+            Trigger::Path(segments) if segments == ["oof"] => self.raised_error_items(body.as_ref()),
             Trigger::Path(segments) => self.path_items(&segments),
             Trigger::Name { statement } => self.scope_items(body.as_ref(), start, statement),
         }
@@ -80,6 +84,10 @@ impl FileView<'_> {
     fn scope_items(&self, body: Option<&BodyAt>, offset: usize, statement: bool) -> Vec<CompletionItem> {
         let mut items = Vec::new();
         if let Some(body) = body {
+            // in a pattern: the variants (or error ids) of the matched value, which bare names match (D116)
+            if let Some(scrutinee) = body.scrutinee_at(offset) {
+                items.extend(self.pattern_items(body.body.expr(scrutinee).ty));
+            }
             for local in body.visible_locals(offset) {
                 let entity = Entity::Local { owner: body.owner, local };
                 items.extend(self.table().of(entity).map(|id| self.symbol_item(id, Rank::Local)));
@@ -101,6 +109,61 @@ impl FileView<'_> {
         };
         let keyword = |k: &str| plain_item(k, CompletionItemKind::KEYWORD, "keyword", Rank::Keyword);
         items.extend(keywords.into_iter().map(keyword));
+        items
+    }
+
+    /// The variants of the enum, or the error ids of the error set, that a matched value of type `ty` holds (after
+    /// automatic dereferencing).
+    fn pattern_items(&self, ty: TyId) -> Vec<CompletionItem> {
+        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        let ty = dereferenced(typed, ty);
+        match typed.types.kind(ty) {
+            TyKind::Enum { def, .. } => {
+                let variants = self.analysis.program.children(*def).iter().copied();
+                self.def_items(variants.filter(|v| self.accessible(*v)), Rank::Local)
+            }
+            TyKind::Errset(_) => self.error_id_items(ty),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The error ids that `oof::` may raise in the function the position lies in: those of its error set.
+    fn raised_error_items(&self, body: Option<&BodyAt>) -> Vec<CompletionItem> {
+        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        let errset = body.and_then(|b| fn_sig(typed, b.owner)).and_then(|s| s.errset);
+        errset.map(|e| self.error_id_items(e)).unwrap_or_default()
+    }
+
+    /// The error ids of the error set type `ty`, each with the declaration of its set as documentation; an id whose
+    /// name occurs in several of the sets is offered qualified (`Set::ID`), as it must be written.
+    fn error_id_items(&self, ty: TyId) -> Vec<CompletionItem> {
+        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        let program = &self.analysis.program;
+        let ids: Vec<DefId> = match typed.types.kind(ty) {
+            TyKind::Errset(ErrsetTy::All) => typed.errors.ids.clone(),
+            TyKind::Errset(ErrsetTy::Union(sets)) => {
+                let ids = sets.iter().filter_map(|s| typed.errors.sets.get(s)).flatten().copied();
+                ids.collect::<BTreeSet<DefId>>().into_iter().collect()
+            }
+            _ => Vec::new(),
+        };
+        let name = |d: &DefId| program.def(*d).name.as_str();
+        let ambiguous = |d: &DefId| ids.iter().filter(|e| name(e) == name(d)).count() > 1;
+        let mut items = Vec::new();
+        for id in ids.iter().filter(|d| self.accessible(**d)) {
+            let Some(mut item) = self.def_items(std::iter::once(*id), Rank::Member).pop() else { continue };
+            let set = program.def(*id).parent.and_then(|s| self.table().of(Entity::Def(s)));
+            if let Some(set) = set.map(|s| self.table().symbol(s)) {
+                if ambiguous(id) {
+                    item.label = format!("{}::{}", set.name, item.label);
+                }
+                let docs = set.docs.as_deref().map(|d| format!("\n\n{d}")).unwrap_or_default();
+                let value = format!("```oof\n{}\n```{docs}", set.signature);
+                item.documentation =
+                    item.documentation.or(Some(Documentation::MarkupContent(MarkupContent { kind: MarkupKind::Markdown, value })));
+            }
+            items.push(item);
+        }
         items
     }
 

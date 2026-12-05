@@ -545,6 +545,49 @@ fn completion_offers_members_and_path_items_in_half_written_code() {
     client.shutdown();
 }
 
+/// D116: in a pattern, the variants of the matched enum are offered (they are written without their enum).
+#[test]
+fn completion_offers_the_variants_of_the_matched_enum_in_patterns() {
+    let main = uri(&workspace("completion_patterns").join("main.oof"));
+    let text = "copy enum Opt(Some(u32 v), Nothing)\nu32 f(&Opt o) {\n    match o {\n        Some(v) => v,\n        N => 0\n    }\n}\n\
+                u8 main() { 0 }\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let items = client.completions_after(&main, text, "        N", 0);
+    assert!(items.iter().any(|i| i.starts_with("Nothing: ")), "{items:#?}");
+    assert!(items.iter().any(|i| i.starts_with("Some: ")), "{items:#?}");
+    // not in the body of an arm
+    let items = client.completions_after(&main, text, "=> v", 0);
+    assert!(!items.iter().any(|i| i.starts_with("Nothing: ")), "{items:#?}");
+    client.shutdown();
+}
+
+/// After `oof::`, the error ids of the enclosing function's error set are offered (qualified where a name occurs in
+/// several of its sets), documented with the declaration of their set.
+#[test]
+fn completion_offers_the_errors_a_function_may_raise() {
+    let main = uri(&workspace("completion_errors").join("main.oof"));
+    let text = "/// Parsing failed.\nerrset ParseErr { EMPTY, BAD }\nerrset IoErr { BAD, GONE }\nerrset Other { X }\n\
+                u32 parse([]char s) !ParseErr | IoErr {\n    if s.len == 0 { oof::EMPTY }\n    0\n}\nu8 main() { 0 }\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let params = |needle: &str| {
+        let offset = text.find(needle).unwrap() + needle.len();
+        let line = text[..offset].matches('\n').count();
+        let character = text[..offset].rsplit('\n').next().unwrap().len();
+        json!({ "textDocument": { "uri": main }, "position": { "line": line, "character": character } })
+    };
+    let result = client.request("textDocument/completion", params("oof::"));
+    let items = result.as_array().unwrap();
+    let mut labels: Vec<&str> = items.iter().map(|i| i["label"].as_str().unwrap()).collect();
+    labels.sort();
+    assert_eq!(labels, ["EMPTY", "GONE", "IoErr::BAD", "ParseErr::BAD"]);
+    let empty = items.iter().find(|i| i["label"] == "EMPTY").unwrap();
+    let docs = empty["documentation"]["value"].as_str().unwrap();
+    assert!(docs.contains("errset ParseErr") && docs.contains("Parsing failed."), "{docs}");
+    client.shutdown();
+}
+
 const MOVE_PROGRAM: &str = "struct Tok(u32 n)\nimpl Tok {\n    u32 redeem(Self self, u32 bonus) { n := self.n\n self->drop()\n n + bonus }\n    \
     u32 .peek() { this.n }\n    u0 drop(Self self) {}\n}\ncopy struct P(u32 x)\nimpl P {\n    u32 twice(Self self) { self.x * 2 }\n}\n\
     u8 main() {\n    t := Tok(1)\n    l := &t\n    c := P(1)\n    w := context { 1 }\n";
