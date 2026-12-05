@@ -179,7 +179,7 @@ impl Analysis<'_, '_> {
                     }
                 }
             }
-            TyKind::Owner(_) => {
+            TyKind::Owner { .. } => {
                 // the only child of an owner is its target: destroy what remains of it, then free its storage if
                 // the owner itself (not only its target) holds a value
                 if let Some(c) = self.paths.child(p, &Projection::Deref) {

@@ -75,7 +75,7 @@ impl Rewriter<'_, '_, '_> {
         for proj in &p.projection {
             if *proj == Projection::Deref {
                 match tcx.place_kind(&self.locals, &prefix) {
-                    Some(TyKind::Owner(_)) => roots.push(prefix.project(Projection::Deref)),
+                    Some(TyKind::Owner { .. }) => roots.push(prefix.project(Projection::Deref)),
                     // reached through a link: not tracked statically
                     _ => return vec![],
                 }

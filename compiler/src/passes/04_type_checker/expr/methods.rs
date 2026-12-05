@@ -109,7 +109,7 @@ impl<'p> Checker<'p> {
                 MethodLookup::None => {}
             }
             match kind {
-                TyKind::Owner(target) | TyKind::Link { target, .. } => place = self.deref_expr(place, target),
+                TyKind::Owner { target, .. } | TyKind::Link { target, .. } => place = self.deref_expr(place, target),
                 k => {
                     let ts = self.ty_str(ty);
                     let msg = format!("no method `{}` on type `{}`", name.name, ts);

@@ -159,7 +159,7 @@ impl<'a> Cx<'a> {
             return false;
         }
         match self.kind(ty) {
-            TyKind::Owner(target) => scope.visits(*target) && !self.is_zst(*target),
+            TyKind::Owner { target, .. } => scope.visits(*target) && !self.is_zst(*target),
             TyKind::Buffer(elem) => scope.visits(ty) && !self.is_zst(*elem),
             TyKind::Optional(inner) => self.descends(scope, *inner, seen),
             TyKind::Array { elem, len } => *len > 0 && self.descends(scope, *elem, seen),

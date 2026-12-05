@@ -92,9 +92,9 @@ impl Cx<'_> {
             }
             Rvalue::New(op) => {
                 let target = match self.kind(dty).clone() {
-                    TyKind::Owner(t) => t,
+                    TyKind::Owner { target: t, .. } => t,
                     TyKind::Optional(i) => match self.kind(i) {
-                        TyKind::Owner(t) => *t,
+                        TyKind::Owner { target: t, .. } => *t,
                         _ => return "/* new into a non-owner */".to_string(),
                     },
                     _ => return "/* new into a non-owner */".to_string(),

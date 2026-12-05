@@ -431,7 +431,7 @@ fn owners_buffers_and_drop() {
     // @affine struct Node(i32 val, ?*Node next)
     let node_def = w.def(DefKind::Struct, "Node", None);
     let node = w.ty(TyKind::Struct { def: node_def, args: vec![] });
-    let own = w.typed.types.owner(node);
+    let own = w.typed.types.owner(true, node);
     let opt_own = w.typed.types.optional(own);
     let f0 = w.def(DefKind::Field, "val", Some(node_def));
     let f1 = w.def(DefKind::Field, "next", Some(node_def));
@@ -446,7 +446,7 @@ fn owners_buffers_and_drop() {
             destructor: None,
         },
     );
-    let own_i32 = w.typed.types.owner(c.i32);
+    let own_i32 = w.typed.types.owner(true, c.i32);
     let buf = w.ty(TyKind::Buffer(own_i32));
     let buf_link = w.typed.types.link(true, buf);
     let opt_own_i32 = w.typed.types.optional(own_i32);
@@ -529,7 +529,7 @@ fn missing_drop_is_detected_by_asan() {
     let mut w = World::new("");
     let main = main_def(&mut w);
     let c = w.typed.common;
-    let own = w.typed.types.owner(c.i64);
+    let own = w.typed.types.owner(true, c.i64);
     let mut b = B::new(main, c.u8, &[]);
     let o = b.local(own);
     b.set(o, Rvalue::New(int(1, c.i64)));
@@ -650,7 +650,7 @@ fn lifetime_check_on_heap_object() {
     let main = main_def(&mut w);
     let helper = w.def(DefKind::Fn, "drop_it", None);
     let c = w.typed.common;
-    let own = w.typed.types.owner(c.i32);
+    let own = w.typed.types.owner(true, c.i32);
     let link = w.typed.types.link(false, c.i32);
     let opt_link = w.typed.types.optional(link);
 
@@ -852,7 +852,7 @@ fn destroy_group_with_mutual_links() {
         let node = w.ty(TyKind::Struct { def: node_def, args: vec![] });
         let link = w.typed.types.link(true, node);
         let opt_link = w.typed.types.optional(link);
-        let own = w.typed.types.owner(node);
+        let own = w.typed.types.owner(true, node);
         let f0 = w.def(DefKind::Field, "val", Some(node_def));
         let f1 = w.def(DefKind::Field, "other", Some(node_def));
         w.typed.structs.insert(
@@ -1011,7 +1011,7 @@ fn ownership_check_of_attached_owner() {
             // @affine struct Node(i32 val, ?*Node next)
             let node_def = w.def(DefKind::Struct, "Node", None);
             let node = w.ty(TyKind::Struct { def: node_def, args: vec![] });
-            let own = w.typed.types.owner(node);
+            let own = w.typed.types.owner(true, node);
             let opt_own = w.typed.types.optional(own);
             let f0 = w.def(DefKind::Field, "val", Some(node_def));
             let f1 = w.def(DefKind::Field, "next", Some(node_def));

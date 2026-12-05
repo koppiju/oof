@@ -153,7 +153,7 @@ impl Types {
             TyKind::Fallible { value, errset } => TyKind::Fallible { value: m(self, value), errset },
             TyKind::Array { elem, len } => TyKind::Array { elem: m(self, elem), len },
             TyKind::Optional(t) => TyKind::Optional(m(self, t)),
-            TyKind::Owner(t) => TyKind::Owner(m(self, t)),
+            TyKind::Owner { mutable, target } => TyKind::Owner { mutable, target: m(self, target) },
             TyKind::Buffer(t) => TyKind::Buffer(m(self, t)),
             TyKind::Promise(t) => TyKind::Promise(m(self, t)),
             TyKind::Link { mutable, target } => TyKind::Link { mutable, target: m(self, target) },
@@ -178,7 +178,7 @@ impl Types {
             TyKind::Fallible { value: t, .. }
             | TyKind::Array { elem: t, .. }
             | TyKind::Optional(t)
-            | TyKind::Owner(t)
+            | TyKind::Owner { target: t, .. }
             | TyKind::Buffer(t)
             | TyKind::Promise(t)
             | TyKind::Link { target: t, .. }

@@ -208,7 +208,7 @@ impl Cx<'_> {
                 let tcty = self.cty(target);
                 self.print_value(&format!("(*({tcty} *)({e}).ptr)"), target, depth + 1)
             }
-            TyKind::Owner(target) => {
+            TyKind::Owner { target, .. } => {
                 if self.is_zst(target) {
                     return "oofrt_print_str(\"()\", 2); ".into();
                 }

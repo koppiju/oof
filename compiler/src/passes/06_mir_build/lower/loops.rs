@@ -63,7 +63,7 @@ impl Builder<'_, '_> {
             ForIter::Range { lo, hi, inclusive } => self.range_loop(binding, *lo, *hi, *inclusive, body, blocks),
             ForIter::Elements { seq, access } => {
                 let mut base = self.place(*seq);
-                if matches!(self.place_kind(&base), Some(TyKind::Link { .. } | TyKind::Owner(_))) {
+                if matches!(self.place_kind(&base), Some(TyKind::Link { .. } | TyKind::Owner { .. })) {
                     base = base.project(Projection::Deref);
                 }
                 let mode = match access {

@@ -46,7 +46,7 @@ impl<'a> Cx<'a> {
     /// Whether destroying a value of the type does anything (beyond releasing links).
     pub(crate) fn needs_drop(&self, ty: TyId) -> bool {
         match self.kind(ty) {
-            TyKind::Owner(_) | TyKind::Buffer(_) => true,
+            TyKind::Owner { .. } | TyKind::Buffer(_) => true,
             TyKind::Smu(inner) => self.needs_drop(*inner),
             TyKind::Struct { def, .. } => match self.typed.structs.get(def) {
                 Some(sig) => sig.destructor.is_some() || sig.fields.iter().any(|f| self.needs_drop(f.ty)),
@@ -83,7 +83,7 @@ impl<'a> Cx<'a> {
         let cty = self.cty(ty);
         let mut b = String::new();
         match self.kind(ty).clone() {
-            TyKind::Owner(target) => self.owner_glue(&mut b, target),
+            TyKind::Owner { target, .. } => self.owner_glue(&mut b, target),
             TyKind::Smu(inner) => {
                 let g = self.glue(inner);
                 let _ = writeln!(b, "    {g}(p, root);");
@@ -100,7 +100,7 @@ impl<'a> Cx<'a> {
             }
             TyKind::Optional(inner) => match self.opt_repr(inner) {
                 OptRepr::Ptr => {
-                    if let TyKind::Owner(target) = self.kind(inner).clone() {
+                    if let TyKind::Owner { target, .. } = self.kind(inner).clone() {
                         self.owner_glue(&mut b, target);
                     }
                 }
@@ -255,9 +255,9 @@ impl<'a> Cx<'a> {
         let mut b = String::new();
         let kind = self.kind(ty).clone();
         let owner_target = match &kind {
-            TyKind::Owner(t) => Some(*t),
+            TyKind::Owner { target: t, .. } => Some(*t),
             TyKind::Optional(i) => match self.kind(*i) {
-                TyKind::Owner(t) => Some(*t),
+                TyKind::Owner { target: t, .. } => Some(*t),
                 _ => None,
             },
             _ => None,

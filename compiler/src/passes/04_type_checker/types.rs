@@ -86,7 +86,7 @@ impl<'p> Checker<'p> {
             }
             K::Owner(inner) => {
                 let inner = self.lower_pointee(inner);
-                self.types.owner(inner)
+                self.types.owner(false, inner)
             }
             K::Buffer(inner) => {
                 let inner = self.lower_ty(inner);
@@ -280,7 +280,7 @@ impl<'p> Checker<'p> {
             TyKind::Param { index, .. } => self.lang.copy.is_some_and(|c| {
                 self.generics.params.get(index as usize).is_some_and(|p| p.bounds.contains(&c))
             }),
-            TyKind::Owner(_) | TyKind::Buffer(_) | TyKind::Promise(_) | TyKind::Smu(_) => false,
+            TyKind::Owner { .. } | TyKind::Buffer(_) | TyKind::Promise(_) | TyKind::Smu(_) => false,
             TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
         }
     }
@@ -406,7 +406,10 @@ impl<'p> Checker<'p> {
     pub(super) fn contains_never(&self, ty: TyId) -> bool {
         match self.types.kind(ty) {
             TyKind::Never => true,
-            TyKind::Optional(t) | TyKind::Owner(t) | TyKind::Buffer(t) | TyKind::Promise(t) => self.contains_never(*t),
+            TyKind::Optional(t)
+            | TyKind::Owner { target: t, .. }
+            | TyKind::Buffer(t)
+            | TyKind::Promise(t) => self.contains_never(*t),
             TyKind::Array { elem, .. } | TyKind::Slice { elem, .. } => self.contains_never(*elem),
             TyKind::Link { target, .. } | TyKind::Raw { target, .. } => self.contains_never(*target),
             _ => false,

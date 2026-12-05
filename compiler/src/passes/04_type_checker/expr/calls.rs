@@ -772,7 +772,7 @@ impl<'p> Checker<'p> {
             let d = self
                 .err(span, format!("a value of type `{}` cannot be printed", ts))
                 .note("printable are `bool`, `char`, integers, floating point numbers and `[]char`");
-            let d = if matches!(self.kind_of(t), TyKind::Link { .. } | TyKind::Owner(_)) {
+            let d = if matches!(self.kind_of(t), TyKind::Link { .. } | TyKind::Owner { .. }) {
                 d.hint("links and owners are not dereferenced automatically; print `*x`")
             } else {
                 d.hint("print the fields of the value one by one")

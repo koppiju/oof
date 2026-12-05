@@ -28,7 +28,7 @@ pub(crate) enum PTy {
 
 /// Whether values of the kind are dereferenced implicitly by field, index and downcast projections.
 fn is_pointer(k: &TyKind) -> bool {
-    matches!(k, TyKind::Link { .. } | TyKind::Owner(_) | TyKind::Raw { .. })
+    matches!(k, TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Raw { .. })
 }
 
 impl<'a> TyCx<'a> {
@@ -64,7 +64,11 @@ impl<'a> TyCx<'a> {
             TyKind::Optional(inner) | TyKind::Fallible { value: inner, .. } => self.is_copy(*inner),
             TyKind::Struct { def, .. } => self.typed.structs.get(def).is_some_and(|s| s.is_copy),
             TyKind::Enum { def, .. } => self.typed.enums.get(def).is_none_or(|e| e.is_copy),
-            TyKind::Owner(_) | TyKind::Buffer(_) | TyKind::Promise(_) | TyKind::Smu(_) | TyKind::Param { .. } => false,
+            TyKind::Owner { .. }
+            | TyKind::Buffer(_)
+            | TyKind::Promise(_)
+            | TyKind::Smu(_)
+            | TyKind::Param { .. } => false,
             TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
         }
     }
@@ -106,7 +110,7 @@ impl<'a> TyCx<'a> {
                 .unwrap_or_default(),
             TyKind::Array { elem, len } if *len > 0 => vec![*elem],
             TyKind::Optional(t) | TyKind::Fallible { value: t, .. } | TyKind::Smu(t) => vec![*t],
-            TyKind::Owner(t) | TyKind::Buffer(t) if through_owners => vec![*t],
+            TyKind::Owner { target: t, .. } | TyKind::Buffer(t) if through_owners => vec![*t],
             _ => vec![],
         }
     }
@@ -143,7 +147,11 @@ impl<'a> TyCx<'a> {
     /// implicit destruction).
     pub fn needs_destroy(&self, ty: TyId) -> bool {
         self.reaches(ty, true, &|k| match k {
-            TyKind::Owner(_) | TyKind::Buffer(_) | TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Promise(_) => {
+            TyKind::Owner { .. }
+            | TyKind::Buffer(_)
+            | TyKind::Link { .. }
+            | TyKind::Slice { .. }
+            | TyKind::Promise(_) => {
                 true
             }
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.typed.destructor(*def).is_some(),
@@ -178,7 +186,7 @@ impl<'a> TyCx<'a> {
 
     /// Whether destroying a value of the type destroys heap storage (which needs a lifetime check).
     pub fn needs_check(&self, ty: TyId) -> bool {
-        self.reaches(ty, true, &|k| matches!(k, TyKind::Owner(_) | TyKind::Buffer(_)))
+        self.reaches(ty, true, &|k| matches!(k, TyKind::Owner { .. } | TyKind::Buffer(_)))
     }
 
     /// Whether a value of the type stores a link (by value, not behind owners).
@@ -196,7 +204,7 @@ impl<'a> TyCx<'a> {
                 return false;
             }
             match cx.kind(ty) {
-                TyKind::Owner(_) => true,
+                TyKind::Owner { .. } => true,
                 TyKind::Buffer(elem) => {
                     cx.reaches(*elem, false, &|k| matches!(k, TyKind::Buffer(_))) || go(cx, *elem, seen)
                 }
@@ -263,7 +271,9 @@ impl<'a> TyCx<'a> {
             },
             (Projection::Index(_) | Projection::ConstIndex(_), PTy::Unsized { elem }) => PTy::Ty(elem),
             (Projection::Deref, PTy::Ty(ty)) => match self.kind(ty) {
-                TyKind::Owner(t) | TyKind::Link { target: t, .. } | TyKind::Raw { target: t, .. } => PTy::Ty(*t),
+                TyKind::Owner { target: t, .. }
+                | TyKind::Link { target: t, .. }
+                | TyKind::Raw { target: t, .. } => PTy::Ty(*t),
                 TyKind::Slice { elem, .. } | TyKind::Buffer(elem) => PTy::Unsized { elem: *elem },
                 TyKind::Optional(inner) => self.project_ty(PTy::Ty(*inner), p),
                 _ => err,
@@ -310,7 +320,7 @@ impl<'a> TyCx<'a> {
         for (i, p) in place.projection.iter().enumerate() {
             let tracked = match (p, t) {
                 (Projection::Field(_), PTy::Ty(ty)) => matches!(self.kind(ty), TyKind::Struct { .. }),
-                (Projection::Deref, PTy::Ty(ty)) => matches!(self.kind(ty), TyKind::Owner(_)),
+                (Projection::Deref, PTy::Ty(ty)) => matches!(self.kind(ty), TyKind::Owner { .. }),
                 _ => false,
             };
             if !tracked {
@@ -407,7 +417,7 @@ impl<'a> TyCx<'a> {
     /// Name of field `i` of a value of type `ty`: a struct, or a link or owner to one.
     fn field_name(&self, ty: TyId, i: u32) -> Option<String> {
         let ty = match self.kind(ty) {
-            TyKind::Link { target, .. } | TyKind::Owner(target) => *target,
+            TyKind::Link { target, .. } | TyKind::Owner { target, .. } => *target,
             _ => ty,
         };
         match self.kind(ty) {

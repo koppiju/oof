@@ -125,7 +125,7 @@ impl<'a> TypeRel<'a> {
         }
         let owned_buffers = (0..n)
             .filter_map(|i| match tcx.kind(TyId(i as u32)) {
-                TyKind::Owner(t) if matches!(tcx.kind(*t), TyKind::Buffer(_)) => Some(*t),
+                TyKind::Owner { target: t, .. } if matches!(tcx.kind(*t), TyKind::Buffer(_)) => Some(*t),
                 _ => None,
             })
             .collect();
@@ -208,7 +208,7 @@ impl<'a> TypeRel<'a> {
         let mut out = TySet { all: g, set: BTreeSet::new() };
         for x in set {
             match self.kind(x) {
-                TyKind::Owner(target) => {
+                TyKind::Owner { target, .. } => {
                     out.set.insert(*target);
                 }
                 TyKind::Buffer(_) => {
@@ -236,7 +236,7 @@ impl<'a> TypeRel<'a> {
             out.all |= g;
             for y in set {
                 match self.kind(y) {
-                    TyKind::Owner(target) => {
+                    TyKind::Owner { target, .. } => {
                         out.set.insert(*target);
                     }
                     TyKind::Buffer(e) => {
@@ -346,7 +346,7 @@ impl<'a> TypeRel<'a> {
                 };
                 let c = match (p, self.kind(ty)) {
                     (Projection::Payload, _) => None,
-                    (_, TyKind::Owner(target)) => Some(Crossing::Owner(*target)),
+                    (_, TyKind::Owner { target, .. }) => Some(Crossing::Owner(*target)),
                     (Projection::Deref | Projection::Index(_) | Projection::ConstIndex(_), TyKind::Buffer(_)) => {
                         Some(Crossing::Buffer(ty))
                     }

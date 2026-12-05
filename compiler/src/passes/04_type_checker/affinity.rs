@@ -77,7 +77,7 @@ impl<'p> Checker<'p> {
                 Some(d) if self.program.def(d.def).is_pub => Affinity::Everywhere,
                 Some(_) => Affinity::Module(self.program.def(def).module),
             },
-            TyKind::Owner(t)
+            TyKind::Owner { target: t, .. }
             | TyKind::Buffer(t)
             | TyKind::Optional(t)
             | TyKind::Smu(t)

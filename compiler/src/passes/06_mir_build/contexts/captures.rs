@@ -251,7 +251,7 @@ impl Classifier<'_, '_> {
         match &ex.kind {
             ExprKind::Local(l) => self.record(*l, u, span),
             ExprKind::Deref(inner) => match self.kind(self.ty(*inner)) {
-                TyKind::Owner(_) => self.walk(*inner, self.base_use(u, ty)),
+                TyKind::Owner { .. } => self.walk(*inner, self.base_use(u, ty)),
                 // the link (or raw pointer) itself is copied
                 _ => self.walk(*inner, Use::Value),
             },

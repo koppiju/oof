@@ -52,7 +52,7 @@ impl<'p> Checker<'p> {
             ExprKind::Deref(inner) => {
                 let ity = self.ety(inner);
                 match self.kind_of(ity) {
-                    TyKind::Owner(_) => self.immutability_source(inner),
+                    TyKind::Owner { .. } => self.immutability_source(inner),
                     _ => {
                         let ts = self.ty_str(ity);
                         let label = self.here(self.ex(inner).span, format!("this has the immutable type `{ts}`"));
@@ -100,7 +100,7 @@ impl<'p> Checker<'p> {
             ExprKind::Deref(inner) => {
                 let ity = self.ety(inner);
                 Some(match self.kind_of(ity) {
-                    TyKind::Owner(_) => match self.place_mut(inner) {
+                    TyKind::Owner { .. } => match self.place_mut(inner) {
                         Some(PlaceMut::Immutable(why)) => {
                             PlaceMut::Immutable(format!("it is the target of an owner in an immutable place ({})", why))
                         }
@@ -141,7 +141,7 @@ impl<'p> Checker<'p> {
             ExprKind::Deref(inner) => {
                 let ity = self.ety(inner);
                 match self.kind_of(ity) {
-                    TyKind::Owner(_) => self.through_link(inner),
+                    TyKind::Owner { .. } => self.through_link(inner),
                     _ => true,
                 }
             }

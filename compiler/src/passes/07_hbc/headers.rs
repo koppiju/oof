@@ -139,7 +139,7 @@ fn heap_root_types(rel: &TypeRel) -> HeapRootTypes {
     for i in 0..rel.tcx.typed.types.len() {
         let t = TyId(i as u32);
         match rel.kind(t) {
-            TyKind::Owner(target) if !matches!(rel.kind(*target), TyKind::Smu(_) | TyKind::Param { .. }) => {
+            TyKind::Owner { target, .. } if !matches!(rel.kind(*target), TyKind::Smu(_) | TyKind::Param { .. }) => {
                 if concrete(*target) {
                     out.objects.insert(*target);
                 }

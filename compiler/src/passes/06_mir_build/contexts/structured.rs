@@ -272,7 +272,7 @@ fn promise_holding(module: ModuleId, span: Span, msg: String) -> Diag {
 /// `T` for a link or owner type `&smu T` / `*smu T`.
 fn smu_target(tcx: &TyCx, ty: TyId) -> Option<TyId> {
     match tcx.kind(ty) {
-        TyKind::Link { target, .. } | TyKind::Owner(target) => match tcx.kind(*target) {
+        TyKind::Link { target, .. } | TyKind::Owner { target, .. } => match tcx.kind(*target) {
             TyKind::Smu(inner) => Some(*inner),
             _ => None,
         },

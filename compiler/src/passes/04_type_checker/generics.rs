@@ -171,11 +171,11 @@ impl<'p> Checker<'p> {
                 }
             }
             (TyKind::Optional(p), TyKind::Optional(a))
-            | (TyKind::Owner(p), TyKind::Owner(a))
+            | (TyKind::Owner { target: p, .. }, TyKind::Owner { target: a, .. })
             | (TyKind::Buffer(p), TyKind::Buffer(a))
             | (TyKind::Promise(p), TyKind::Promise(a))
             | (TyKind::Array { elem: p, .. }, TyKind::Array { elem: a, .. })
-            | (TyKind::Link { target: p, .. }, TyKind::Link { target: a, .. } | TyKind::Owner(a))
+            | (TyKind::Link { target: p, .. }, TyKind::Link { target: a, .. } | TyKind::Owner { target: a, .. })
             | (TyKind::Slice { elem: p, .. }, TyKind::Slice { elem: a, .. } | TyKind::Array { elem: a, .. })
             | (TyKind::Slice { elem: p, .. }, TyKind::Buffer(a))
             | (TyKind::Raw { target: p, .. }, TyKind::Raw { target: a, .. }) => self.match_ty(p, a, subst),
@@ -408,9 +408,11 @@ impl<'p> Checker<'p> {
         }
         let Some(clone) = self.lang.clone else { return false };
         match self.kind_of(ty) {
-            TyKind::Owner(t) | TyKind::Buffer(t) | TyKind::Array { elem: t, .. } => self.implements(t, clone),
+            TyKind::Owner { target: t, .. }
+            | TyKind::Buffer(t)
+            | TyKind::Array { elem: t, .. } => self.implements(t, clone),
             TyKind::Optional(t) => match self.kind_of(t) {
-                TyKind::Owner(target) => self.implements(target, clone),
+                TyKind::Owner { target, .. } => self.implements(target, clone),
                 _ => false,
             },
             TyKind::Struct { def, args } if self.derived_clone.contains(&def) => {

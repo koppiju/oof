@@ -179,7 +179,7 @@ impl<'p> Checker<'p> {
         let vt = self.ety_default(v);
         let kind = self.kind_of(vt);
         match kind {
-            TyKind::Owner(target) if container_elem(&self.kind_of(target)).is_some() => {
+            TyKind::Owner { target, .. } if container_elem(&self.kind_of(target)).is_some() => {
                 let seq = self.deref_expr(v, target);
                 self.owned_iter(f, seq, annot)
             }

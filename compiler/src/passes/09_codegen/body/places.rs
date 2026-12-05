@@ -55,7 +55,9 @@ impl Cx<'_> {
                     let fty = self.typed.structs.get(def).map(|s| s.fields[*i as usize].ty).unwrap_or(*ty);
                     PlaceC { expr: format!("{}.f{i}", pc.expr), ty: PlaceTy::Ty(fty), root: pc.root }
                 }
-                TyKind::Link { .. } | TyKind::Owner(_) | TyKind::Raw { .. } => self.project_through_deref(f, pc, proj),
+                TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Raw { .. } => {
+                    self.project_through_deref(f, pc, proj)
+                }
                 _ => unsupported(pc, "field projection on a non-struct type"),
             },
             (Projection::Index(_) | Projection::ConstIndex(_), PlaceTy::Ty(ty)) => match self.kind(*ty).clone() {
@@ -72,7 +74,9 @@ impl Cx<'_> {
                     let pc = PlaceC { expr: String::new(), ty: PlaceTy::BufferTarget { elem, buf }, root: pc.root };
                     self.project(f, pc, proj)
                 }
-                TyKind::Link { .. } | TyKind::Owner(_) | TyKind::Raw { .. } => self.project_through_deref(f, pc, proj),
+                TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Raw { .. } => {
+                    self.project_through_deref(f, pc, proj)
+                }
                 _ => unsupported(pc, "index projection on a non-sequence type"),
             },
             (Projection::Index(_) | Projection::ConstIndex(_), PlaceTy::SliceTarget { elem, fat }) => PlaceC {
@@ -89,7 +93,7 @@ impl Cx<'_> {
                 }
             }
             (Projection::Deref, PlaceTy::Ty(ty)) => match self.kind(*ty).clone() {
-                TyKind::Owner(t) => {
+                TyKind::Owner { target: t, .. } => {
                     let e = pc.expr;
                     let root = self.object_root(t, &e);
                     PlaceC { expr: format!("(*{e})"), ty: PlaceTy::Ty(t), root }
@@ -136,7 +140,9 @@ impl Cx<'_> {
                     self.adt_cty(def);
                     PlaceC { expr: pc.expr, ty: PlaceTy::Variant { def, vi: *vi }, root: pc.root }
                 }
-                TyKind::Link { .. } | TyKind::Owner(_) | TyKind::Raw { .. } => self.project_through_deref(f, pc, proj),
+                TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Raw { .. } => {
+                    self.project_through_deref(f, pc, proj)
+                }
                 _ => unsupported(pc, "downcast of a non-enum type"),
             },
             (Projection::Field(i), PlaceTy::Variant { def, vi }) => {
@@ -167,7 +173,9 @@ impl Cx<'_> {
     pub(super) fn autoderef(&mut self, f: &FnCx, mut pc: PlaceC) -> PlaceC {
         for _ in 0..8 {
             match pc.ty {
-                PlaceTy::Ty(t) if matches!(self.kind(t), TyKind::Link { .. } | TyKind::Owner(_) | TyKind::Raw { .. }) => {
+                PlaceTy::Ty(t)
+                    if matches!(self.kind(t), TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Raw { .. }) =>
+                {
                     pc = self.project(f, pc, &Projection::Deref);
                 }
                 _ => break,

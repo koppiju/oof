@@ -121,7 +121,7 @@ impl Builder<'_, '_> {
     /// may point into) or stores links.
     fn may_reach_others(&self, ty: TyId) -> bool {
         self.tcx.reaches(ty, true, &|k| {
-            matches!(k, TyKind::Owner(_) | TyKind::Buffer(_) | TyKind::Link { .. } | TyKind::Slice { .. })
+            matches!(k, TyKind::Owner { .. } | TyKind::Buffer(_) | TyKind::Link { .. } | TyKind::Slice { .. })
         })
     }
 }

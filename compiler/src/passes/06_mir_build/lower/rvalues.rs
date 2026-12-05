@@ -126,7 +126,7 @@ impl Builder<'_, '_> {
             TyKind::Bool | TyKind::Char => 1,
             TyKind::Float(FloatTy::F32) => 4,
             TyKind::Float(FloatTy::F64) => 8,
-            TyKind::Owner(_) | TyKind::Raw { .. } | TyKind::Fn(_) => 8,
+            TyKind::Owner { .. } | TyKind::Raw { .. } | TyKind::Fn(_) => 8,
             TyKind::Link { .. } => 16,
             TyKind::Slice { .. } | TyKind::Buffer(_) => 24,
             TyKind::Errset(_) => 4,

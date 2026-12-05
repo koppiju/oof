@@ -41,7 +41,7 @@ pub fn ty_name(typed: &Typed, t: TyId) -> String {
         TyKind::Fallible { value, errset } => format!("fallible({} !{})", n(*value), n(*errset)),
         TyKind::Array { elem, len } => format!("[{}; {len}]", n(*elem)),
         TyKind::Optional(i) => format!("?{}", n(*i)),
-        TyKind::Owner(i) => format!("*{}", n(*i)),
+        TyKind::Owner { target: i, .. } => format!("*{}", n(*i)),
         TyKind::Buffer(i) => format!("[{}]", n(*i)),
         TyKind::Link { mutable, target } => format!("&{}{}", mut_prefix(*mutable), n(*target)),
         TyKind::Slice { mutable, elem } => format!("[]{}{}", mut_prefix(*mutable), n(*elem)),

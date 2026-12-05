@@ -280,7 +280,7 @@ impl<'p> Checker<'p> {
         match (op, self.kind_of(t)) {
             (
                 BinOp::Eq | BinOp::Ne,
-                TyKind::Link { .. } | TyKind::Owner(_) | TyKind::Slice { .. } | TyKind::Buffer(_),
+                TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Slice { .. } | TyKind::Buffer(_),
             ) => {
                 let d = self
                     .err(span, format!("links and owners cannot be compared with `{}` (type `{}`)", binop_str(op), ts))

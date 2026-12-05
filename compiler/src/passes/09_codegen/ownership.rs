@@ -168,9 +168,9 @@ impl<'a> Cx<'a> {
     /// The pointee type if `ty` is an owner or an optional owner represented as a nullable pointer.
     pub(crate) fn owner_target(&self, ty: TyId) -> Option<TyId> {
         match self.kind(ty) {
-            TyKind::Owner(t) => Some(*t),
+            TyKind::Owner { target: t, .. } => Some(*t),
             TyKind::Optional(i) if matches!(self.opt_repr(*i), OptRepr::Ptr) => match self.kind(*i) {
-                TyKind::Owner(t) => Some(*t),
+                TyKind::Owner { target: t, .. } => Some(*t),
                 _ => None,
             },
             _ => None,

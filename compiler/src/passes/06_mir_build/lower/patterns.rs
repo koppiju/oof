@@ -56,7 +56,7 @@ impl Builder<'_, '_> {
         for _ in 0..MAX_PATTERN_DEREFS {
             match self.place_ty(&p) {
                 PTy::Ty(t) if t == want => break,
-                PTy::Ty(t) if matches!(self.kind(t), TyKind::Link { .. } | TyKind::Owner(_)) => {
+                PTy::Ty(t) if matches!(self.kind(t), TyKind::Link { .. } | TyKind::Owner { .. }) => {
                     p = p.project(Projection::Deref)
                 }
                 _ => break,
@@ -151,7 +151,7 @@ impl Builder<'_, '_> {
                 }
                 BindingMode::Link { mutable } => {
                     let mut p = b.place;
-                    if matches!(self.place_kind(&p), Some(TyKind::Owner(_))) {
+                    if matches!(self.place_kind(&p), Some(TyKind::Owner { .. })) {
                         p = p.project(Projection::Deref);
                     }
                     self.assign(Place::local(l), Rvalue::Link { mutable, place: p });

@@ -31,7 +31,7 @@ impl Mono<'_> {
             TyKind::Fallible { value, errset } => TyKind::Fallible { value: self.instantiate_types(value), errset },
             TyKind::Array { elem, len } => TyKind::Array { elem: self.instantiate_types(elem), len },
             TyKind::Optional(t) => TyKind::Optional(self.instantiate_types(t)),
-            TyKind::Owner(t) => TyKind::Owner(self.instantiate_types(t)),
+            TyKind::Owner { mutable, target } => TyKind::Owner { mutable, target: self.instantiate_types(target) },
             TyKind::Buffer(t) => TyKind::Buffer(self.instantiate_types(t)),
             TyKind::Promise(t) => TyKind::Promise(self.instantiate_types(t)),
             TyKind::Link { mutable, target } => TyKind::Link { mutable, target: self.instantiate_types(target) },
@@ -74,7 +74,7 @@ impl Mono<'_> {
             }
             TyKind::Array { elem: t, .. }
             | TyKind::Optional(t)
-            | TyKind::Owner(t)
+            | TyKind::Owner { target: t, .. }
             | TyKind::Buffer(t)
             | TyKind::Promise(t)
             | TyKind::Link { target: t, .. }
@@ -252,7 +252,11 @@ impl Mono<'_> {
             TyKind::Array { elem: t, .. } | TyKind::Optional(t) | TyKind::Fallible { value: t, .. } => self.is_copy(*t),
             TyKind::Struct { def, .. } => self.typed.structs.get(def).is_some_and(|s| s.is_copy),
             TyKind::Enum { def, .. } => self.typed.enums.get(def).is_none_or(|e| e.is_copy),
-            TyKind::Owner(_) | TyKind::Buffer(_) | TyKind::Promise(_) | TyKind::Smu(_) | TyKind::Param { .. } => false,
+            TyKind::Owner { .. }
+            | TyKind::Buffer(_)
+            | TyKind::Promise(_)
+            | TyKind::Smu(_)
+            | TyKind::Param { .. } => false,
             TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
         }
     }

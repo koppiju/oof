@@ -28,7 +28,7 @@ pub fn render_ty(ty: TyId, kind_of: &mut dyn FnMut(TyId) -> TyKind, name_of: &dy
         TyKind::Fallible { value, errset } => format!("{} !{}", r(value), r(errset)),
         TyKind::Array { elem, len } => format!("[{}; {}]", r(elem), len),
         TyKind::Optional(t) => format!("?{}", r(t)),
-        TyKind::Owner(t) => format!("*{}", r(t)),
+        TyKind::Owner { mutable, target } => format!("*{}{}", mutability(mutable), r(target)),
         TyKind::Buffer(t) => format!("[{}]", r(t)),
         TyKind::Link { mutable, target } => format!("&{}{}", mutability(mutable), r(target)),
         TyKind::Slice { mutable, elem } => format!("[]{}{}", mutability(mutable), r(elem)),

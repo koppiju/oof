@@ -24,7 +24,7 @@ impl<'p> Checker<'p> {
         let v = self.check_expr(operand, Expect::None);
         let t = self.ety(v);
         match self.kind_of(t) {
-            TyKind::Owner(target) | TyKind::Link { target, .. } => {
+            TyKind::Owner { target, .. } | TyKind::Link { target, .. } => {
                 self.check_smu_access(target, span);
                 self.add_expr(ExprKind::Deref(v), target, span, origin)
             }
@@ -71,7 +71,7 @@ impl<'p> Checker<'p> {
                 return v;
             }
             match k {
-                TyKind::Owner(target) | TyKind::Link { target, .. } => v = self.deref_expr(v, target),
+                TyKind::Owner { target, .. } | TyKind::Link { target, .. } => v = self.deref_expr(v, target),
                 _ => return v,
             }
         }
@@ -237,7 +237,7 @@ impl<'p> Checker<'p> {
             _ => {
                 // `new` expected to be a `*smu T` allocates shared-mutable storage (the new object is not linked yet)
                 let expected = ex.ty().and_then(|t| match self.kind_of(t) {
-                    TyKind::Owner(s) => Some(s),
+                    TyKind::Owner { target: s, .. } => Some(s),
                     _ => None,
                 });
                 let smu_inner = expected.and_then(|s| match self.kind_of(s) {
@@ -262,7 +262,7 @@ impl<'p> Checker<'p> {
                     (Some(c), Some(s)) if c == t => s,
                     _ => t,
                 };
-                let ty = self.types.owner(target);
+                let ty = self.types.owner(false, target);
                 self.add_expr(ExprKind::New(v), ty, span, origin)
             }
         }
@@ -337,7 +337,7 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> ExprId {
         let b = self.check_expr(base, Expect::None);
-        let b = self.autoderef(b, |k| !matches!(k, TyKind::Owner(_) | TyKind::Link { .. }));
+        let b = self.autoderef(b, |k| !matches!(k, TyKind::Owner { .. } | TyKind::Link { .. }));
         let bt = self.ety(b);
         match self.kind_of(bt) {
             TyKind::Struct { def, args } => {

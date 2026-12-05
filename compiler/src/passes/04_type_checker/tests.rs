@@ -139,7 +139,7 @@ fn ty_name(t: &Typed, ty: TyId) -> String {
         TyKind::Bool => "bool".into(),
         TyKind::Char => "char".into(),
         TyKind::Optional(i) => format!("?{}", ty_name(t, *i)),
-        TyKind::Owner(i) => format!("*{}", ty_name(t, *i)),
+        TyKind::Owner { mutable, target } => format!("*{}{}", if *mutable { "mut " } else { "" }, ty_name(t, *target)),
         TyKind::Buffer(i) => format!("[{}]", ty_name(t, *i)),
         TyKind::Link { mutable, target } => format!("&{}{}", if *mutable { "mut " } else { "" }, ty_name(t, *target)),
         TyKind::Slice { mutable, elem } => format!("[]{}{}", if *mutable { "mut " } else { "" }, ty_name(t, *elem)),

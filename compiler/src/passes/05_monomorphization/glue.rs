@@ -215,7 +215,7 @@ impl Mono<'_> {
             return recv;
         }
         match self.typed.types.kind(self_ty).clone() {
-            TyKind::Owner(t) => {
+            TyKind::Owner { target: t, .. } => {
                 let target = b.expr(ExprKind::Deref(recv), t);
                 let link = self.link(b, target, t, false);
                 let value = self.clone_call(b, t, link);
@@ -255,7 +255,7 @@ impl Mono<'_> {
 
     /// `match *this { some(v) => some(new clone(*v)), none => none }` for `?*T` (`v` links to the target).
     fn clone_optional_owner(&mut self, b: &mut Builder, recv: ExprId, owner: TyId, ret: TyId) -> ExprId {
-        let TyKind::Owner(target) = *self.typed.types.kind(owner) else { return recv };
+        let TyKind::Owner { target, .. } = *self.typed.types.kind(owner) else { return recv };
         let link_ty = self.typed.types.link(false, target);
         let v = b.local("v", link_ty, false, LocalKind::Binding);
         let binding = b.pat(PatKind::Binding { local: v, mode: BindingMode::Link { mutable: false } }, owner);

@@ -57,13 +57,13 @@ impl<'p> Checker<'p> {
             (TyKind::IntVar(x) | TyKind::FloatVar(x), _) => self.bind_var(x.0, b, commit),
             (_, TyKind::IntVar(y) | TyKind::FloatVar(y)) => self.bind_var(y.0, a, commit),
             (TyKind::Optional(x), TyKind::Optional(y))
-            | (TyKind::Owner(x), TyKind::Owner(y))
             | (TyKind::Buffer(x), TyKind::Buffer(y))
             | (TyKind::Promise(x), TyKind::Promise(y)) => self.eq_infer(*x, *y, commit),
             (TyKind::Array { elem: x, len: lx }, TyKind::Array { elem: y, len: ly }) if lx == ly => {
                 self.eq_infer(*x, *y, commit)
             }
-            (TyKind::Link { mutable: mx, target: x }, TyKind::Link { mutable: my, target: y })
+            (TyKind::Owner { mutable: mx, target: x }, TyKind::Owner { mutable: my, target: y })
+            | (TyKind::Link { mutable: mx, target: x }, TyKind::Link { mutable: my, target: y })
             | (TyKind::Slice { mutable: mx, elem: x }, TyKind::Slice { mutable: my, elem: y })
             | (TyKind::Raw { mutable: mx, target: x }, TyKind::Raw { mutable: my, target: y })
                 if mx == my =>
@@ -191,7 +191,7 @@ impl<'p> Checker<'p> {
                     {
                         return Some((mk(self, Coercion::LinkWeaken, e), RANK_LINK));
                     }
-                    (TyKind::Owner(a), TyKind::Link { mutable, target: b })
+                    (TyKind::Owner { target: a, .. }, TyKind::Link { mutable, target: b })
                         if (!mutable || self.can_link_mut(e)) && self.eq_infer(a, b, commit).is_some() =>
                     {
                         return Some((mk(self, Coercion::OptionalOwnerToLink, e), RANK_LINK));
@@ -199,7 +199,7 @@ impl<'p> Checker<'p> {
                     _ => {}
                 }
             }
-            (TyKind::Owner(x), TyKind::Link { mutable, target: y })
+            (TyKind::Owner { target: x, .. }, TyKind::Link { mutable, target: y })
                 if (!mutable || self.can_link_mut(e)) && self.eq_infer(*x, *y, commit).is_some() =>
             {
                 return Some((mk(self, Coercion::OwnerToLink, e), RANK_LINK));
@@ -274,7 +274,7 @@ impl<'p> Checker<'p> {
         let (fk, tk) = (self.kind_of(from), self.kind_of(to));
         let note = match (&fk, &tk) {
             (
-                TyKind::Owner(_) | TyKind::Array { .. } | TyKind::Buffer(_),
+                TyKind::Owner { .. } | TyKind::Array { .. } | TyKind::Buffer(_),
                 TyKind::Link { mutable: true, .. } | TyKind::Slice { mutable: true, .. },
             ) if !self.can_link_mut(e) => Some("a mutable link can only be created from a mutable place"),
             (TyKind::Link { mutable: false, .. }, TyKind::Link { mutable: true, .. }) => {

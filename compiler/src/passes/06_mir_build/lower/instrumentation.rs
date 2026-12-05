@@ -108,7 +108,7 @@ impl Builder<'_, '_> {
                 }
             }
             Rvalue::New(Operand::Copy(_)) => {
-                if let TyKind::Owner(t) = self.kind(dty) {
+                if let TyKind::Owner { target: t, .. } = self.kind(dty) {
                     retains.extend(links_in(&dest.project(Projection::Deref), *t));
                 }
             }
@@ -133,7 +133,7 @@ impl Builder<'_, '_> {
             _ => false,
         });
         let new_target = match (&rv, self.kind(dty)) {
-            (Rvalue::New(_), TyKind::Owner(t)) => Some(*t),
+            (Rvalue::New(_), TyKind::Owner { target: t, .. }) => Some(*t),
             _ => None,
         };
         self.push(StatementKind::Assign(dest.clone(), rv));

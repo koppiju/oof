@@ -261,7 +261,7 @@ impl<'p> Checker<'p> {
                 return d;
             }
             TyKind::Optional(t) => TyKind::Optional(self.resolve_inner(t, default)),
-            TyKind::Owner(t) => TyKind::Owner(self.resolve_inner(t, default)),
+            TyKind::Owner { mutable, target } => TyKind::Owner { mutable, target: self.resolve_inner(target, default) },
             TyKind::Buffer(t) => TyKind::Buffer(self.resolve_inner(t, default)),
             TyKind::Promise(t) => TyKind::Promise(self.resolve_inner(t, default)),
             TyKind::Array { elem, len } => TyKind::Array { elem: self.resolve_inner(elem, default), len },

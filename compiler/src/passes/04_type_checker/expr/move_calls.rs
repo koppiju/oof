@@ -114,7 +114,7 @@ impl<'p> Checker<'p> {
             let label =
                 self.def_label(*f, format!("`{}` is declared here; its first parameter is not `Self`", name.name));
             d.with_label(label).hint(format!("call it as `{}::{}(..)`", ts, name.name))
-        } else if matches!(self.kind_of(ty), TyKind::Link { .. } | TyKind::Owner(_) | TyKind::Slice { .. }) {
+        } else if matches!(self.kind_of(ty), TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Slice { .. }) {
             d.note("`->` does not dereference: it moves the value before it, here a link or an owner")
                 .hint(format!("call a function of `{ts}` itself, or use `.` to call a method of its target"))
         } else {

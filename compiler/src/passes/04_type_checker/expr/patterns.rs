@@ -235,7 +235,7 @@ impl<'p> Checker<'p> {
             return None;
         }
         let (target, cx) = match self.kind_of(ty) {
-            TyKind::Owner(t) => (t, cx.clone()),
+            TyKind::Owner { target: t, .. } => (t, cx.clone()),
             TyKind::Link { mutable, target } => (target, PatCtx { binds_links: true, mutable, immovable: None }),
             _ => return None,
         };
@@ -307,7 +307,7 @@ impl<'p> Checker<'p> {
             return (BindingMode::Value, ty);
         }
         if cx.binds_links {
-            if let TyKind::Owner(target) = self.kind_of(ty) {
+            if let TyKind::Owner { target, .. } = self.kind_of(ty) {
                 let lt = self.types.link(cx.mutable, target);
                 return (BindingMode::Link { mutable: cx.mutable }, lt);
             }

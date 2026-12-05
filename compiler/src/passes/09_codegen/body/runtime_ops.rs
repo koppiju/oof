@@ -75,7 +75,7 @@ impl Cx<'_> {
                 match member {
                     Member::Shell => {
                         let target = match self.kind(*ty) {
-                            TyKind::Owner(t) => *t,
+                            TyKind::Owner { target: t, .. } => *t,
                             _ => *ty,
                         };
                         self.shell_phase(&mut out, phase, target, &pc.expr, &site_arg)

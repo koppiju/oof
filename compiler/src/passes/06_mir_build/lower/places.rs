@@ -125,7 +125,13 @@ impl Builder<'_, '_> {
     pub(super) fn sequence_place(&self, mut p: Place) -> Place {
         while matches!(
             self.place_kind(&p),
-            Some(TyKind::Link { .. } | TyKind::Owner(_) | TyKind::Raw { .. } | TyKind::Slice { .. } | TyKind::Buffer(_))
+            Some(
+                TyKind::Link { .. }
+                    | TyKind::Owner { .. }
+                    | TyKind::Raw { .. }
+                    | TyKind::Slice { .. }
+                    | TyKind::Buffer(_)
+            )
         ) {
             p = p.project(Projection::Deref);
         }

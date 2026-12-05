@@ -185,7 +185,7 @@ pub(super) fn base_below(rel: &TypeRel, body: &Body, p: &Place) -> Option<(Local
         kind => kind,
     };
     match (crossing, pointer) {
-        (Crossing::Owner(_), TyKind::Owner(_)) => Some((p.local, Base::Owner)),
+        (Crossing::Owner(_), TyKind::Owner { .. }) => Some((p.local, Base::Owner)),
         (Crossing::Link(_), TyKind::Link { .. }) => Some((p.local, Base::Link)),
         _ => None,
     }

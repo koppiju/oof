@@ -196,7 +196,7 @@ fn bindings(body: &hir::Body, pat: PatId) -> Vec<LocalId> {
 
 /// The type after automatic dereferencing through owners, links and shared-mutable storage, as member access does.
 pub(super) fn dereferenced(typed: &Typed, mut ty: TyId) -> TyId {
-    while let TyKind::Owner(target) | TyKind::Link { target, .. } | TyKind::Smu(target) = typed.types.kind(ty) {
+    while let TyKind::Owner { target, .. } | TyKind::Link { target, .. } | TyKind::Smu(target) = typed.types.kind(ty) {
         ty = *target;
     }
     ty
@@ -250,7 +250,7 @@ impl<'a> FileView<'a> {
         let (first, fields) = chain.split_first()?;
         let mut ty = body.body.local(body.local_named(first, end)?).ty;
         for field in fields {
-            while let TyKind::Owner(target) = typed.types.kind(ty) {
+            while let TyKind::Owner { target, .. } = typed.types.kind(ty) {
                 ty = *target;
             }
             let TyKind::Struct { def, .. } = typed.types.kind(ty) else { return None };
