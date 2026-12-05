@@ -8,6 +8,14 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- **Errors are values (D228), in summary.** `Result[T, E]` is the single error mechanism: `T f() !E` is the same
+  signature as `Result[T, E] f()`, a call's outcome can be stored and handled later (`catch`, `!`, `!!`, or `match` on
+  `Ok` / `Err`), and any type can be an error type — usually an enum, or an enum set `!ParseErr | RangeErr` of
+  several. Variants carry payloads (`oof::Unexpected(c, at)`), `!` converts errors by `@implicit` constructors, and
+  `Fallible` / `FromError` connect other types to the operators. Error sets are gone: `errset E(A, B)` is now
+  `@copy enum E(A, B)`, a union `use A | B as U`, `!empty` no clause and `!all` a type parameter; the old forms are
+  errors with a fix that rewrites them. Payload-free error enums still travel in one word, so the common case costs
+  what error sets did. The entries below describe the steps.
 - Editors (VS Code grammar, Vim syntax): `errset` is no keyword and `empty` / `all` no built-in types any more;
   `Result`, `Fallible` and `FromError` are coloured like built-in types and `Ok(..)` / `Err(..)` like constants.
 - The language server explains the error syntax as D228 defines it: hover on `oof`, `!`, `!!`, `catch` and the error
