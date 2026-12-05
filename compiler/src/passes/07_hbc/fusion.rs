@@ -22,10 +22,25 @@
 //!   retain was left out, a *deficit*) or one higher (a release was left out, a *surplus*).
 //!
 //! A retain creates a deficit, a later release of a slot of the same class settles it; a release creates a
-//! surplus, a later retain of the same link settles it. A token that meets an observer of its root types, that
+//! surplus, a later retain of the same link settles it. A token that meets an observer of its root types (and is
+//! not covered, see below), that
 //! reaches the end of the function, or that exists on one path into a join and not on the other, is *invalid*:
 //! the count updates it stands for stay. A link known to be `none` (assigned, or tested by `is_some`) has no
 //! count, so its tokens vanish.
+//!
+//! **Covered links.** Most observers do not read a count, they only test whether it is zero: the lifetime check
+//! of a destruction group and the relocation check of an element buffer ([`observers::Observed`]). A token may
+//! pass such a test if its link is *covered*: a slot of its class other than its carriers holds a link that is
+//! counted here as in the fully instrumented program ([`state::State::counted`]). Then the root of the link has
+//! a count of at least one with the updates left out and of at least two without, and the test fails either way.
+//! Three kinds of slots are known to hold a counted link: a local whose retain stays, a parameter that arrives
+//! with its count, and a slot in memory when its link is read — every link stored in memory has its count in the
+//! fully instrumented program (the invariant behind the lifetime checks: the count of a root is the number of
+//! links to it outside uncounted holders), and counts are only left out for the carriers of tokens, so the slot
+//! must not be one of them under another name. A slot stops being counted when it is written, released, moved
+//! from or reachable by code that runs in between (a callee may give its link back before it tests the count).
+//! This is what makes a copy of a stored link free: `t := this.tail` needs no count while `this.tail` stays put,
+//! whatever is destroyed meanwhile (`CountFusion.Covered.covered_sound`).
 //!
 //! **Counts never go below zero.** A deficit names its *carriers*: the slots of which one holds the link whose
 //! retain was left out. In the fully instrumented program the root has at least that link, so a count that is one
@@ -59,7 +74,8 @@
 //!
 //! The lemma behind the rule — a run with updates left out observes what the full run observes if every observation
 //! of a root happens at debt zero, and no count goes below zero if kept releases never release a carrier — is
-//! proven in Lean (`CountFusion.fusion_sound`, `CountFusion.Carriers.carrier_bound`). That the analysis below
+//! proven in Lean (`CountFusion.fusion_sound`, `CountFusion.Carriers.carrier_bound`; with covered tests:
+//! `CountFusion.Covered.covered_sound`, `covered_of_cover`). That the analysis below
 //! establishes its premises is argued here and tested by the fuzzer (`fusion-divergence`).
 
 mod observers;

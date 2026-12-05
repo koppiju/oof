@@ -10,8 +10,11 @@
 //!
 //! Places through raw pointers, shared-mutable storage, enum variants, inline arrays and globals are no slots: the
 //! analysis does not follow the links stored there.
+//!
+//! A place reached through a *fixed pointer* is named by the pointer's target: `p = &mut this.tail` makes `*p` the
+//! slot `(*this).tail` ([`fixed_pointers`]), so that a link read through `p` is known to be the link stored there.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::datastructures::ir::mir::{Body, Local, Operand, Place, Projection, Rvalue, StatementKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -45,6 +48,8 @@ pub(crate) struct Slots<'a> {
     addressed: HashSet<Local>,
     /// the addressed locals whose address may be known outside the body's own statements: callees may change them
     escaped: HashSet<Local>,
+    /// the locals that hold one pointer for the whole body, with the place it points to ([`fixed_pointers`])
+    fixed: HashMap<Local, Place>,
 }
 
 impl<'a> Slots<'a> {
@@ -52,7 +57,19 @@ impl<'a> Slots<'a> {
         let pointers = pointers_into_locals(rel, body);
         let addressed: HashSet<Local> = pointers.iter().map(|(_, target)| *target).collect();
         let escaped = pointers.iter().filter(|(holder, _)| !confined(rel, body, *holder)).map(|(_, target)| *target);
-        Slots { rel, body, escaped: escaped.collect(), addressed }
+        let fixed = fixed_pointers(rel, body, &addressed);
+        Slots { rel, body, escaped: escaped.collect(), addressed, fixed }
+    }
+
+    /// The place with explicit dereferences, named through the target of a fixed pointer where it starts at one.
+    pub fn normal(&self, place: &Place) -> Place {
+        let place = self.rel.tcx.explicit_derefs(&self.body.locals, place);
+        match self.fixed.get(&place.local) {
+            Some(target) if place.global.is_none() && place.projection.first() == Some(&Projection::Deref) => {
+                target.project_all(&place.projection[1..])
+            }
+            _ => place,
+        }
     }
 
     pub fn ty(&self, place: &Place) -> Option<TyId> {
@@ -77,7 +94,7 @@ impl<'a> Slots<'a> {
             return None;
         }
         self.thin_link(self.ty(place)?)?;
-        let mut slot = self.rel.tcx.explicit_derefs(&self.body.locals, place);
+        let mut slot = self.normal(place);
         while slot.projection.last() == Some(&Projection::Payload) {
             slot.projection.pop();
         }
@@ -226,6 +243,26 @@ impl<'a> Slots<'a> {
         }
     }
 
+    /// Whether the memory slot may lie in a heap root of one of the types `roots`: some object on the way to it
+    /// (the target of one of its dereferences) can be stored in such a root.
+    pub fn may_lie_in_roots(&self, slot: &Slot, roots: &crate::passes::hbc::types::TySet) -> bool {
+        let tcx = self.rel.tcx;
+        let mut t = PTy::Ty(tcx.base_ty(&self.body.locals, slot));
+        for p in &slot.projection {
+            t = tcx.project_ty(t, p);
+            if matches!(p, Projection::Deref) {
+                let inside = match t {
+                    PTy::Ty(object) | PTy::Unsized { elem: object } => self.rel.containers(object).intersects(roots),
+                    PTy::Variant { .. } => true,
+                };
+                if inside {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     fn stored(&self, ty: Option<TyId>) -> Stored {
         let Some(ty) = ty else { return Stored::Aggregate };
         if self.thin_link(ty).is_some() {
@@ -244,7 +281,7 @@ impl<'a> Slots<'a> {
 
     /// The test "may a write to `dest` change the slot?": the link it holds, or where it lies.
     pub fn changed_by_write(&self, dest: &Place) -> impl Fn(&Slot) -> bool + '_ {
-        let written = self.rel.tcx.explicit_derefs(&self.body.locals, dest);
+        let written = self.normal(dest);
         let stored = self.stored(self.ty(dest));
         let direct = written.global.is_none() && !written.has_deref();
         // the write may change storage that other places name too
@@ -287,6 +324,56 @@ impl<'a> Slots<'a> {
         }
         false
     }
+}
+
+/// The locals that hold the same pointer whenever they are read, with the place it points to: a local assigned
+/// once, by `p = &place`, where `place` is a field (of a field ..) of the target of a link parameter that the body
+/// never assigns. The address of such a place does not depend on anything the body can change, so every
+/// execution of the assignment stores the same pointer.
+fn fixed_pointers(rel: &TypeRel, body: &Body, addressed: &HashSet<Local>) -> HashMap<Local, Place> {
+    let in_local = |place: &Place| place.global.is_none() && !rel.tcx.explicit_derefs(&body.locals, place).has_deref();
+    // the locals whose value changes other than by one assignment of a link to a place
+    let mut varying: HashSet<Local> = addressed.clone();
+    let mut links: HashMap<Local, Vec<&Place>> = HashMap::new();
+    for bb in &body.blocks {
+        for st in &bb.statements {
+            match &st.kind {
+                StatementKind::Assign(dest, rv) => match (dest.whole_local(), rv) {
+                    (Some(l), Rvalue::Link { place, .. }) => links.entry(l).or_default().push(place),
+                    _ if in_local(dest) => _ = varying.insert(dest.local),
+                    _ => {}
+                },
+                StatementKind::SetNone(place) if in_local(place) => _ = varying.insert(place.local),
+                StatementKind::Rt(op) => {
+                    varying.extend(op.test.iter().filter(|result| in_local(result)).map(|result| result.local));
+                }
+                _ => {}
+            }
+        }
+        if let crate::datastructures::ir::mir::TerminatorKind::Call { destination, .. } = &bb.terminator.kind
+            && in_local(destination)
+        {
+            varying.insert(destination.local);
+        }
+    }
+    let parameter = |l: Local| {
+        body.args().any(|a| a == l)
+            && !varying.contains(&l)
+            && !links.contains_key(&l)
+            && matches!(rel.kind(body.local(l).ty), TyKind::Link { .. })
+    };
+    let mut out = HashMap::new();
+    for (holder, places) in &links {
+        let holder = *holder;
+        let [place] = places.as_slice() else { continue };
+        let target = rel.tcx.explicit_derefs(&body.locals, place);
+        let fields = target.projection.iter().skip(1).all(|p| matches!(p, Projection::Field(_) | Projection::Payload));
+        let stable = target.global.is_none() && target.projection.first() == Some(&Projection::Deref) && fields;
+        if stable && parameter(target.local) && !varying.contains(&holder) && !body.args().any(|a| a == holder) {
+            out.insert(holder, target);
+        }
+    }
+    out
 }
 
 /// The pointers the body creates into its own locals: `(holder, target)` for every `holder = &target..` (a link, a

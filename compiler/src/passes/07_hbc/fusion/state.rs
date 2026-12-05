@@ -60,6 +60,15 @@ pub(crate) struct State {
     pub classes: Vec<Class>,
     /// slots known to hold `none`
     pub none: BTreeSet<Slot>,
+    /// slots known to hold a link that is counted here as in the fully instrumented program, and that is the
+    /// carrier of no token: a local whose retain stays, a parameter that arrives with its count, a slot in memory
+    /// whose link was read while no carrier could be the same storage. A token whose class has such a slot is
+    /// *covered*: the count of its root is not zero, with or without the updates left out
+    pub counted: BTreeSet<Slot>,
+    /// the counted slots whose retain stays only because the class had a deficit when it ran. Leaving out their
+    /// release would wait for a retain that is not to come; it stays as well, so that both can be fused once the
+    /// other deficit is known to be none
+    pub second: BTreeSet<Slot>,
     /// `u1` locals holding the result of `is_some` on a slot
     pub tests: BTreeMap<Local, Slot>,
 }
@@ -90,9 +99,18 @@ impl State {
     /// Forgets what the slot holds.
     pub fn forget(&mut self, slot: &Slot) {
         self.none.remove(slot);
+        self.counted.remove(slot);
+        self.second.remove(slot);
         for class in &mut self.classes {
             class.members.remove(slot);
         }
+    }
+
+    /// Whether the token of the class is covered: a slot of the class other than its carriers holds a counted link.
+    pub fn covered(&self, class: usize) -> bool {
+        let class = &self.classes[class];
+        let carrier = |slot: &Slot| class.token.as_ref().is_some_and(|t| t.carriers.contains(slot));
+        class.members.iter().any(|m| self.counted.contains(m) && !carrier(m))
     }
 
     /// The index of the class whose deficit token has the slot among its carriers.
@@ -161,6 +179,8 @@ impl State {
         vacuous(&self.classes, &other.none, &mut used_a);
         vacuous(&other.classes, &self.none, &mut used_b);
         out.none = self.none.intersection(&other.none).cloned().collect();
+        out.counted = self.counted.intersection(&other.counted).cloned().collect();
+        out.second = self.second.union(&other.second).filter(|s| out.counted.contains(*s)).cloned().collect();
         out.tests = self.tests.iter().filter(|(l, s)| other.tests.get(l) == Some(s)).map(|(l, s)| (*l, s.clone())).collect();
         let unused = |classes: &[Class], used: &[bool]| -> Vec<Token> {
             classes.iter().zip(used).filter(|(_, u)| !**u).filter_map(|(c, _)| c.token.clone()).collect()

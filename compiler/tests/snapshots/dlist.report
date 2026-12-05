@@ -7,7 +7,6 @@ List::push_back (dlist.oof:20)
          How to remove it: clear the links into the object before it is destroyed (for example, set the `prev` fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group.
          Needs: l0001  dlist.oof:21:21 counts the link stored in `prev` of the new `Node` in `node` so that the check in line 24 can see it
          Needs: l0002  dlist.oof:22:30 counts the link stored in `new_tail` so that the check in line 24 can see it
-         Needs: l0003  dlist.oof:23:22 counts the link stored in `t` so that the check in line 24 can see it
   L0002  check           lifetime        dlist.oof:26:13
          overwriting `this.head` destroys the `Node` it holds, and the compiler cannot prove that no link still points into it
          What is checked: before the value is destroyed, the program checks at run time that no link still points into it; if one does, it stops with a panic instead of leaving a dangling link.
@@ -16,7 +15,6 @@ List::push_back (dlist.oof:20)
          How to remove it: clear the links into the object before it is destroyed (for example, set the `prev` fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group.
          Needs: l0001  dlist.oof:21:21 counts the link stored in `prev` of the new `Node` in `node` so that the check in line 26 can see it
          Needs: l0002  dlist.oof:22:30 counts the link stored in `new_tail` so that the check in line 26 can see it
-         Needs: l0003  dlist.oof:23:22 counts the link stored in `t` so that the check in line 26 can see it
 
 main (dlist.oof:53)
   L0001  check           lifetime        dlist.oof:58:1
@@ -26,6 +24,5 @@ main (dlist.oof:53)
          How to remove it: clear the links into the object before it is destroyed (for example, set the `prev` fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group.
          Needs: l0001 in `List::push_back` dlist.oof:21:21 counts the link stored in `prev` of the new `Node` in `node` so that the check in line 58 can see it
          Needs: l0002 in `List::push_back` dlist.oof:22:30 counts the link stored in `new_tail` so that the check in line 58 can see it
-         Needs: l0003 in `List::push_back` dlist.oof:23:22 counts the link stored in `t` so that the check in line 58 can see it
 
-3 checks (3 lifetime), 3 bookkeeping operations, 0 unsafe contexts, in 2 functions; 15 of 21 runtime operations eliminated statically
+3 checks (3 lifetime), 2 bookkeeping operations, 0 unsafe contexts, in 2 functions; 16 of 21 runtime operations eliminated statically

@@ -161,3 +161,57 @@ fn a_carrier_of_one_path_does_not_settle_the_count_of_the_other() {
     let counted = o.verdicts("keys", RtKind::LinkCount).into_iter().filter(|v| *v != Verdict::Proven).count();
     assert_eq!(counted, 3);
 }
+
+/// A list whose tail link is stored in the list: `drop_all` holds a copy of it while the nodes are destroyed.
+const LIST: &str = "struct Node(i64 v, ?*mut Node next, ?&mut Node prev)\n\
+    struct List(?*mut Node head, ?&mut Node tail)\n";
+
+/// `main` for the functions over [`LIST`]: a list of one node whose tail is linked, handed to `drop_all`.
+fn list(drop_all: &str, call: &str) -> String {
+    format!(
+        "{LIST}{drop_all}\nu8 main() {{ mut x := List(none, none)\n x.head = some(new Node(1, none, none))\n\
+         if some(h) = &mut x.head {{ x.tail = some(&mut *h) }}\n {call}\n 0 }}"
+    )
+}
+
+#[test]
+fn a_copy_of_a_stored_link_is_covered_by_it() {
+    // `t` is a copy of `l.tail`, read through the pointer of the binding; `l.head = none` destroys the nodes while
+    // `l.tail` still holds the link, so the check fails with or without the count of `t`
+    let o = run(&list("u0 drop_all(&mut List l) { if some(t) = &mut l.tail { l.head = none\n t.v = 1 } }", "drop_all(&mut x)"));
+    assert!(o.ops("drop_all").iter().all(|op| !matches!(op, RtOpKind::Retain { .. })), "{:?}", o.ops("drop_all"));
+    assert!(o.verdicts("drop_all", RtKind::LifetimeCheck).iter().any(|v| *v != Verdict::Proven), "the check stays");
+}
+
+#[test]
+fn a_stored_link_that_may_be_given_back_covers_nothing() {
+    // `same` may be `l`: after `same.tail = none` the copy `t` may be the only link to the tail node
+    let o = run(&list(
+        "u0 drop_all(&mut List l, &mut List same) { if some(t) = &mut l.tail { same.tail = none\n l.head = none\n \
+         t.v = 1 } }",
+        "drop_all(&mut x, &mut x)",
+    ));
+    assert!(o.ops("drop_all").iter().any(|op| matches!(op, RtOpKind::Retain { .. })), "{:?}", o.ops("drop_all"));
+}
+
+#[test]
+fn a_callee_that_may_give_back_the_stored_link_covers_nothing() {
+    // `forget` may store `none` over `l.tail` before it destroys the nodes
+    let o = run(&list(
+        "u0 forget(&mut List l) { l.tail = none\n l.head = none }\n\
+         u0 drop_all(&mut List l) { if some(t) = &mut l.tail { forget(l)\n t.v = 1 } }",
+        "drop_all(&mut x)",
+    ));
+    assert!(o.ops("drop_all").iter().any(|op| matches!(op, RtOpKind::Retain { .. })), "{:?}", o.ops("drop_all"));
+}
+
+#[test]
+fn a_link_to_a_destroyed_object_alone_stays_counted() {
+    // `t` links to the node that `l.head = none` destroys and no stored link covers it
+    let o = run(&list(
+        "u0 drop_all(&mut List l) { mut ?&mut Node t = none\n if some(h) = &mut l.head { t = some(&mut *h) }\n \
+         l.tail = none\n l.head = none\n if some(n) = t { n.v = 1 } }",
+        "drop_all(&mut x)",
+    ));
+    assert!(o.ops("drop_all").iter().any(|op| matches!(op, RtOpKind::Retain { .. })), "{:?}", o.ops("drop_all"));
+}

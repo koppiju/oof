@@ -202,7 +202,7 @@ impl Planner<'_, '_> {
             Callee::Intrinsic { .. } => TySet::default(),
             Callee::Indirect(_) | Callee::Spawn(_) => return false,
         };
-        let observed = self.program.observers.of_call(self.rel, self.body, callee, args);
+        let observed = self.program.observers.of_call(self.rel, self.body, callee, args).any();
         !observed.intersects(roots) && !destroys.intersects(roots)
     }
 
@@ -216,7 +216,7 @@ impl Planner<'_, '_> {
             | StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
             | StatementKind::Nop => true,
-            StatementKind::Rt(op) => !self.program.observers.of_runtime_op(self.rel, self.body, &op.kind).intersects(roots),
+            StatementKind::Rt(op) => !self.program.observers.of_runtime_op(self.rel, self.body, &op.kind).any().intersects(roots),
             StatementKind::DestroyGroup { places, .. } => {
                 !group_inspected(self.rel, self.body, places).intersects(roots)
                     && !self.destructor_effects(places).intersects(roots)
@@ -231,7 +231,7 @@ impl Planner<'_, '_> {
         for p in places {
             let Some(t) = self.rel.place_ty(&self.body.locals, p) else { return TySet::all() };
             for d in self.rel.destructors(t) {
-                out.extend(&self.program.observers.of(d));
+                out.extend(&self.program.observers.of(d).any());
                 out.extend(&self.program.summaries.destroys(d));
             }
         }
