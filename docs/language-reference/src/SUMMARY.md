@@ -13,7 +13,6 @@
     - [Visibility](items/visibility.md)
     - [Structs](items/structs.md)
     - [Enums](items/enums.md)
-    - [Error sets](items/errsets.md)
     - [Functions](items/functions.md)
     - [Global variables](items/globals.md)
     - [Traits and implementations](items/traits.md)
@@ -68,3 +67,4 @@
 
 - [Appendix: Grammar](appendix/grammar.md)
 - [Appendix: Differences to mini-oof](appendix/mini-oof.md)
+- [Appendix: Former error sets](appendix/errsets.md)

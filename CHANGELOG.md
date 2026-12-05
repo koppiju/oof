@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The references describe errors as enum values (D228): the error set chapter is now an appendix that maps old code
+  to the new forms (`errset E(..)` → `@copy enum E(..)`, unions → `use A | B as U`, `!all` → a type parameter),
+  error handling speaks of variants and error types, and the prelude page documents `Result`, `Fallible` and
+  `FromError`.
 - Enums declare constructors like structs: `impl E { pub Self init(..) { Self::V(..) } }`, called as `E(args)` with
   the usual overload resolution (variants stay `E::V(..)`; `E(..)` of an enum without `init` is an error that suggests
   a variant). An `@implicit` one converts like that of a struct, which makes an error enum with one variant per

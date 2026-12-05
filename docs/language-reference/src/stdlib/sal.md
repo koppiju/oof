@@ -10,7 +10,7 @@ Conventions:
 
 - Buffers are slices. Functions that take or fill a buffer are overloaded for text (`[]char`) and binary data
   (`[]u8`).
-- Failures are error ids of small *enumerating* error sets, one per module (`FsErr`, `ConsoleErr`, …). The port
+- Failures are variants of small error enums without payloads, one per module (`FsErr`, `ConsoleErr`, …). The port
   maps the system's error codes to them; codes without a portable meaning become `Other`.
 - Handles (`fs::File`, `fs::Dir`, `net::Socket`) are [linear](../items/structs.md#linear-structs): forgetting to
   close one is a compile error.
@@ -21,7 +21,7 @@ Conventions:
 ## Modules
 
 `sal.rt`, `sal.console`, `sal.fs`, `sal.env`, `sal.time`, `sal.random`, `sal.heap`, `sal.process`, `sal.thread`,
-`sal.sync` and `sal.net` (sockets; preview, not in a released version yet). Their declarations, error sets and
+`sal.sync` and `sal.net` (sockets; preview, not in a released version yet). Their declarations, error enums and
 behaviour are listed in the
 [standard library reference](../../../stdlib-reference/book/sal.html).
 

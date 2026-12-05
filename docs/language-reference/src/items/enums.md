@@ -101,16 +101,15 @@ Enums can have inherent impls and implement traits like structs (see [Traits](tr
 ### Variant ids
 
 *Since 0.0.9-preview (D228).* Besides its discriminant, every variant of a C-like enum that is not generic has a
-*variant id*: a number that is unique in the whole program (the error ids of [error sets](errsets.md) are numbered
-in the same sequence). The ids of one enum are consecutive, in declaration order; 0 is no variant. A value of the
-enum itself is stored as its discriminant. A value of an [enum set](#enum-sets) and the error of a failed call
+*variant id*: a number that is unique in the whole program. The ids of one enum are consecutive, in declaration
+order; 0 is no variant. A value of the enum itself is stored as its discriminant. A value of an [enum set](#enum-sets) and the error of a failed call
 are stored as variant ids, so the variants of different enums never collide in one value. Variant ids are not
 visible to programs (`as` yields the discriminant) and may change whenever the program changes.
 
 ## Enum sets
 
 *Since 0.0.9-preview (D228).* An *enum set type* is a set of variants, combined from C-like enums that are not
-generic (and from [error sets](errsets.md)) with the set operators `|` (union) and `&` (intersection):
+generic with the set operators `|` (union) and `&` (intersection):
 
 ```text
 set_type = intersection { "|" intersection } ;
@@ -129,7 +128,7 @@ NumErr e = RangeErr::TooBig                          // implicit: RangeErr ⊆ N
 RangeErr r = e                                       // error: NumErr is not a subset of RangeErr
 ```
 
-1. The operands are C-like enums that are not generic, error sets and other set types. Every variant belongs to
+1. The operands are C-like enums that are not generic and other set types. Every variant belongs to
    exactly one enum and is identified by its enum and its name, never by its name alone. A set denotes the variants
    of its operands; `A | B` contains the variants of both, `A & B` those of both `A` and `B`.
 2. Sets are compared by their contents: `|` and `&` are commutative, associative and idempotent, `A | A` is `A`
@@ -138,8 +137,8 @@ RangeErr r = e                                       // error: NumErr is not a s
    error since `?A` is no enum. After `as`, a set type is written in parentheses (`x as (A | B)`), since `x as u8 |
    y` is an arithmetic expression.
 4. An intersection without variants (`A & B` of two different enums) is a compile error where it is written: the
-   type would have no values. `all` and `empty` cannot be operands, nor can a generic enum, a type parameter or
-   (for now) a linear enum. An enum whose variants carry payloads can be an operand: see rule 11.
+   type would have no values. A generic enum cannot be an operand, nor can a type parameter or (for now) a linear
+   enum. An enum whose variants carry payloads can be an operand: see rule 11.
 5. A value of a set type `S` converts implicitly to a set type `S'` if every variant of `S` is one of `S'`
    (`S ⊆ S'`): from an enum to a set containing it, and from a set to a superset. There is no implicit narrowing;
    a value is narrowed with `match`. Containers do not convert: `[A]` is not a `[A | B]`.
@@ -274,7 +273,7 @@ c := Level::Low        // variants are still constructed by their path
 2. Inside the impls of the enum, `Self(..)` also calls an `init` (there is no field-wise constructor it could
    denote), with the type arguments of `Self` for a generic enum. A call that would choose the constructor it is
    written in is warned about.
-3. The rules of struct constructors apply otherwise: one overload set with one visibility, an error set clause makes
+3. The rules of struct constructors apply otherwise: one overload set with one visibility, an error clause makes
    `E(..)` fallible, `E::init` cannot be named, a generic enum infers its type arguments from the arguments or the
    expected type, and an `ext` type of the enum has its constructors.
 4. A constructor with one parameter can be `@implicit` ([Implicit

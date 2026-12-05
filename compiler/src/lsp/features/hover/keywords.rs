@@ -580,7 +580,7 @@ pub const SYNTAX: &[SyntaxDoc] = &[
         "The error set clause: the function is fallible and may fail with the ids of `E`; every call must handle \
          that with `catch`, `!` or `!!`.",
         "u32 div(u32 a, u32 b) !MathErr { .. }",
-        "language-reference/src/items/functions.md#error-set-clause",
+        "language-reference/src/items/functions.md#error-clause",
         "",
     ),
     doc(

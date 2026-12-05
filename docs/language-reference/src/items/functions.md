@@ -5,7 +5,7 @@ function_decl = [ "unsafe" ] type identifier [ generic_params ]
                 "(" [ params ] ")" [ error_clause ] block ;
 params        = param { "," param } [ "," ] ;
 param         = [ "mut" ] type identifier [ ":" condition ] ;
-error_clause  = "!" type ;     // an error set, an enum without payloads or an enum set: `!A | B` (D228)
+error_clause  = "!" type ;     // the error type: usually an enum or an enum set, `!A | B` (D228)
 ```
 
 Attributes and `pub` precede the declaration as for every [item](index.md). The declaration starts with the
@@ -100,13 +100,14 @@ u32 broken(u1 c) {
 }                       // error: missing return value on the path where `c` is false
 ```
 
-## Error set clause
+## Error clause
 
-A function that can fail declares the errors it returns after the parameter list. The clause names one or more
-error sets, and the function may return any id of their union:
+A function that can fail declares the type of the errors it returns after the parameter list, usually an enum or
+an [enum set](enums.md#enum-sets) of several enums; the function may then fail with any of their variants:
 
 ```oof
-errset MathErr ( DIV_ZERO, Overflow )
+@copy
+enum MathErr(DIV_ZERO, Overflow)
 
 u32 div(u32 a, u32 b) !MathErr {
     if b == 0 { oof::DIV_ZERO }
@@ -116,9 +117,9 @@ u32 div(u32 a, u32 b) !MathErr {
 Config load([]char path) !IoErr | ParseErr { /* ... */ }
 ```
 
-A function without an error set clause (or with `!empty`) cannot return errors. It can still panic. Every call of
-a function with an error set clause must handle the error at the call site. The details are in
-[Error handling](../errors.md).
+A function without an error clause cannot return errors. It can still panic. Every call of
+a function with an error clause must handle the error at the call site. `T f() !E` is the same signature as
+`Result[T, E] f()` ([Results](../types/results.md)). The details are in [Error handling](../errors.md).
 
 The functions `main`, `init`, `drop`, and `clone`, and the functions in an `extern` block, must not have an error
 set clause.
@@ -127,7 +128,7 @@ set clause.
 
 Several functions in the same scope can have the same name if their *parameter type lists* differ. The scope is a
 module, or one type's set of associated functions and methods. The parameter type list is the sequence of parameter
-types. Parameter names, `mut` on parameters, the return type, and the error set clause are not part of it.
+types. Parameter names, `mut` on parameters, the return type, and the error clause are not part of it.
 
 ```oof
 u0 print(u32 v)     { /* ... */ }
@@ -228,7 +229,7 @@ main_decl = "u8" "main" "(" ")" block ;
 A program has exactly one function `main`. It is declared in the root module, takes no parameters, and returns
 `u8`. Its return value is the exit status of the process.
 
-1. `main` must not be `pub`, `unsafe`, or generic, and must not have an error set clause. Errors must be handled
+1. `main` must not be `pub`, `unsafe`, or generic, and must not have an error clause. Errors must be handled
    inside `main`, for example with `!!`, which panics.
 2. Before `main` runs, the program's global variables are initialized (see [Global variables](globals.md)).
 3. When `main` returns, its locals are destroyed, then the main thread's `@tls` variables. Then the process exits
@@ -249,7 +250,7 @@ u8 main() {
 ## Test functions
 
 *Since 0.0.12 (preview).* A function marked `@test` is a test. It is a function of a module (not of an `impl`
-block, a trait or an `extern` block), takes no parameters, returns `u0`, has no error set clause, and is neither
+block, a trait or an `extern` block), takes no parameters, returns `u0`, has no error clause, and is neither
 `pub` nor `unsafe`. A test passes if it returns and fails if it panics.
 
 ```oof

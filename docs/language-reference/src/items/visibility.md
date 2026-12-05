@@ -12,7 +12,7 @@ visibility = [ "pub" ] ;
 
 | Position | Effect of `pub` |
 |---|---|
-| item (`struct`, `enum`, `errset`, `trait`, function, global) | importers can name the item |
+| item (`struct`, `enum`, `trait`, function, global) | importers can name the item |
 | `use`, `ext` | re-exports the bound names ([Modules](modules.md#re-exports), [`ext`](ext.md)) |
 | struct field | importers can read, write, and link to the field |
 | function in an inherent `impl` | importers can call the method or associated function |
@@ -20,10 +20,10 @@ visibility = [ "pub" ] ;
 
 `pub` must not be written on:
 
-- `impl` blocks, `extern` blocks, enum variants, error ids, and members of traits and trait impls,
+- `impl` blocks, `extern` blocks, enum variants, and members of traits and trait impls,
 - the function `main` ([Functions](functions.md#main)).
 
-Enum variants and error ids have the visibility of their enum or error set. Trait members have the visibility of
+Enum variants have the visibility of their enum. Trait members have the visibility of
 their trait. A trait impl is usable wherever both the trait and the type can be named
 (see [Traits](traits.md#visibility-of-methods)).
 

@@ -47,7 +47,7 @@ methods of the prelude's traits: `s.write_all(bytes)` on a `TcpStream` is `TcpSt
 | `u0 mut.flush() !IoErr` | Passes buffered data on; by default nothing (`Writer` flushes standard output). |
 
 The provided methods fail with `IoErr`, because they are written once for every stream. The types' own methods
-come first in a call and keep their precise error sets: `File::read` fails with `FsErr`, `TcpStream::write_all` with
+come first in a call and keep their precise error types: `File::read` fails with `FsErr`, `TcpStream::write_all` with
 `NetErr`, `Writer::try_write_line` with `ConsoleErr` (its plain `write_line` panics instead, below). The trait methods add what a type does not have itself
 (`f.read_to_end(&mut out)` on a file) and serve generic code.
 

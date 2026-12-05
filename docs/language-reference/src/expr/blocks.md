@@ -80,7 +80,7 @@ were written `return e`:
 u32 square(u32 x) { x * x }
 ```
 
-Items at module level that end with a terminator (`use`, `ext`, `static`, error set unions, functions without a
+Items at module level that end with a terminator (`use`, `ext`, `static`, functions without a
 body) may also end with a line break instead of `;` (`use std.io`, `i32 LIMIT = 10`).
 
 A function whose return type is not `u0` must return a value on every path: its body must have a value of the
@@ -106,7 +106,7 @@ declaration, a lambda parameter — is an error if the name is already taken the
 
 - by a parameter of the function, or by a variable that is visible at that point (declared earlier in the same
   block or in an enclosing one);
-- by an item visible in the module: a global variable, a function, a type, a trait, an error set, an imported name
+- by an item visible in the module: a global variable, a function, a type, a trait, an imported name
   or a module alias (`io` after `use std.io`).
 
 Variables of sibling blocks may have the same name: the first is no longer visible where the second is declared.

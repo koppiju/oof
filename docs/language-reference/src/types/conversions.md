@@ -147,7 +147,7 @@ Rules:
 1. An implicit constructor is declared `@implicit Self init(P p)` in an inherent impl of a struct or (*preview*) an
    enum ([enum constructors](../items/enums.md#constructors)). It takes exactly
    one parameter that is not `Self`, has no type parameters of its own (the target type gives the impl's type
-   arguments, which determine `P`), cannot fail (no error set: there is no written call to handle errors at), is not
+   arguments, which determine `P`), cannot fail (no error clause: there is no written call to handle errors at), is not
    `unsafe` and has no precondition (the hidden call could not establish one). A trait member named `init` is an
    ordinary function and cannot be `@implicit`.
 2. It converts only where the target type is known (the table above), like the [conversion to growable

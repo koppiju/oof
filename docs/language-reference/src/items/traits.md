@@ -130,7 +130,7 @@ Writing `Point::LIMIT()` is an error (a constant is not a function), and so is a
 | clone | `Self .clone()`, in `impl Clone for T` | [Clone](#clone) |
 
 `init` and `drop` are declared in an inherent impl. They and `clone` are *intrinsic functions*: the compiler calls
-them implicitly (`drop` only if it is `@implicit`), so none of them may have an error set clause. `drop` cannot be
+them implicitly (`drop` only if it is `@implicit`), so none of them may have an error clause. `drop` cannot be
 overloaded. A struct or enum without `@copy` and without a written `drop` gets a provided one (see
 [Destructors](../ownership/lifecycle.md#destructors)).
 
@@ -192,7 +192,7 @@ pub trait Shape {
 1. Every required function of `Tr` must be defined, with the same kind (method, mutating method, or associated
    function), the same parameter types (with `Self` replaced by `T`), the same return type, and the same
    `unsafe`-ness.
-2. The error set clause of an implementing function must be a subset of the one declared in the trait. An
+2. The error clause of an implementing function must be a subset of the one declared in the trait. An
    implementation may fail with fewer errors, but not with more.
 3. Provided functions are inherited. To redefine one, the impl must define it with the modifier
    [`override`](#override).
@@ -312,7 +312,7 @@ trait Copy {}
 `Copy` is a marker trait without functions. A type implementing it is a *copy type*: every transfer of its values
 duplicates the bits instead of moving (see [Copy, move and clone](../ownership/copy-move.md)).
 
-1. Primitive types except `u0`, links, raw pointers, function pointers and error set types are `Copy`. So are
+1. Primitive types except `u0`, links, raw pointers, function pointers and sets of enums without payloads are `Copy`. So are
    arrays and optionals of copy types. The language provides these implementations.
 2. Every [struct](structs.md) and [enum](enums.md) declared `@copy` is `Copy`: its fields (payloads) must be copy
    types, it cannot have a destructor, and the type parameters of a generic one are bounded by `Copy`. A struct or
@@ -363,7 +363,7 @@ trait Clone {
    (field-wise, see [below](#compiler-implemented-traits)) or an explicit impl. An enum that is not a copy type
    implements `Clone` only through an explicit impl.
 4. `clone` must not mutate `this`, takes no parameters other than `this`, returns `Self` by value, and must not
-   have an error set clause. A clone that cannot complete must panic.
+   have an error clause. A clone that cannot complete must panic.
 
 The compiler calls `clone` implicitly for array repetition `[e; N]` when the element type is not `Copy`. In that
 case `e` is cloned `N - 1` times.
@@ -442,7 +442,7 @@ pub trait Ord {
 
 The language implements `Eq` for every type with a built-in `==` and `Ord` for every type with a built-in `<`
 (integers, floating point types, `char`, raw pointers); these implementations cannot be written by hand. It also
-implements `Fmt` for numbers, `u1`, `char`, text, error sets, optionals of `Fmt` types and, *since 0.0.14* (D203),
+implements `Fmt` for numbers, `u1`, `char`, text, enums without payloads and enum sets, optionals of `Fmt` types and, *since 0.0.14* (D203),
 arrays, slices and growable arrays of `Fmt` elements (`[1, 2, 3]`), so that `show[T: Fmt](T x)` accepts a `[u32]`
 (see [Formatting](../expr/format.md#holes)). `std.cmp`
 also provides the generic functions `max` and `min`.

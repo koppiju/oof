@@ -439,7 +439,7 @@ v[i] = make(&mut v)           // make runs before v[i] is located; it may resize
   argument.
   - Fixed sizes, the same for every representation the compiler may choose: `sizeof(u0)` is `0`; `u1` (boolean) and
     `char` are `1`; the integer types `u8` ... `u64`, `i8` ... `i64` are their width in bytes, `usize`/`isize` `8`;
-    `f32` is `4`, `f64` `8`; an error set is `4`; raw pointers (`#T`, `#mut T`, `#own T`) and function types are `8`
+    `f32` is `4`, `f64` `8`; an enum set of enums without payloads is `4`; raw pointers (`#T`, `#mut T`, `#own T`) and function types are `8`
     (all supported targets are 64-bit); an array `[T; N]` with `N > 0` of such a `T` with a nonzero size is
     `N * sizeof(T)`. Only these sizes are constant expressions usable in array lengths and enum discriminants.
   - Layout-dependent sizes: structs, enums, tuples, optionals, links, slices, owners, growable arrays, promises and

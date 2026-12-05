@@ -9,7 +9,8 @@ use std.cmp::{ Ordering }       // Eq, Ord and Ordering are also available throu
 
 `==` and `!=` on a type implementing `Eq` call `eq` and `ne`; `<`, `<=`, `>` and `>=` on a type implementing `Ord`
 call `lt`, `le`, `gt` and `ge` ([comparison operators](../../language-reference/book/expr/operators.html#comparison-operators)).
-The numbers, `u1`, `char` and error sets have these operators built in. Arrays, growable arrays and slices are
+The numbers, `u1` and `char` have these operators built in, and so do enums without payloads and enum sets
+(`==`, `!=`). Arrays, growable arrays and slices are
 compared element by element. `@impl(Eq)` lets the compiler implement `Eq` for a struct or enum, field by field.
 
 ## Items

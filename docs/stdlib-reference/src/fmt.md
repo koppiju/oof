@@ -30,21 +30,21 @@ pub trait Fmt {
 | `u0 .fmt(&mut Formatter out)` | Writes the value to `out`, usually with one `out.write(f"..")`. `this` is only borrowed. |
 | `[char] .to_str()` | The formatted value as a new string, owned by the caller: `Point(1, 2).to_str()`. |
 
-**Who implements `Fmt`.** The numbers, `u1`, `char` and the strings `[]char`, `[N]char` and `[char]`; every error
-set (written as the error id, `NotFound`; with `{e:#}` as `IoErr::NotFound`); every enum without payloads
-that is not generic (written as the variant, `Red`; with `{c:#}` as `Color::Red`; *since 0.0.9-preview*); every optional `?T` and owner `*T`
+**Who implements `Fmt`.** The numbers, `u1`, `char` and the strings `[]char`, `[N]char` and `[char]`; every enum
+without payloads that is not generic and every enum set (written as the variant, `NotFound`; with `{e:#}` as
+`IoErr::NotFound`; *since 0.0.9-preview*, before for error sets); every optional `?T` and owner `*T`
 whose `T` implements it (`none` / `some(..)`; an owner as its target); arrays, slices and growable arrays of
 elements that implement it (`[1, 2, 3]`, nested sequences nested; `#` reaches the elements, *since 0.0.14*); a struct or enum declared `@impl(Fmt)`
 (written `Point(x: 1, y: -2)`, `Circle(r: 1.5)`; with `{v:#}` the variant is qualified by its enum,
 `Shape::Square(side: 2)`; link fields are written shallowly as `&Node`); and any type that implements it by hand.
 
-**Error traces** (*preview, D227*). `e.trace()` of an error id `e` returns a `pub struct ErrorTrace`, a copy of
+**Error traces** (*preview, D227*). `e.trace()` of a caught error `e` (a variant of an enum without payloads or an enum set) returns a `pub struct ErrorTrace`, a copy of
 the [error trace](../../language-reference/book/errors.html#error-traces) of the running thread if it belongs to
 `e`. It implements `Fmt`: one site per line, oldest first (`raised at main.oof:9:29 in digit`), without a final line
 break; `{e:trace}` writes the same. Programs do not create one otherwise.
 
 **Format specifications.** `{x:>8}`, `{x:<8}`, `{x:.2}`, `{x:x}` and the like apply to numbers, `u1`, `char`,
-strings, error ids and the variants of enums without payloads. A value written by its `fmt` takes only `#`, its alternate form, and formats itself as a
+strings and the variants of enums without payloads and enum sets. A value written by its `fmt` takes only `#`, its alternate form, and formats itself as a
 whole. Inside `fmt`, the holes of `out.write(..)` choose their own form (`{x}` plain, `{x:#}` alternate);
 `this.x.fmt(out)` passes the formatter and its form on.
 
