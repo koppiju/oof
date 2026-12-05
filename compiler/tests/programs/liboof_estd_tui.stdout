@@ -1,0 +1,28 @@
+after: 12
+ ####    ...
+      héllo 
+ ####       
+@      日   
+some(Cell(ch: 64, style: Style(fg: Yellow, bg: Reset, attrs: 0)))
+true none
+[@       x   ]
+until: 6 8
+bcde##
+   xyz
+some(Cell(ch: 99, style: Style(fg: Reset, bg: Blue, attrs: 0))) some(Cell(ch: 101, style: Style(fg: Reset, bg: Reset, attrs: 0)))
+[      ] []
+Rect(x: 0, y: 0, w: 2, h: 1) [  
+]
+Rect(x: 3, y: 2, w: 8, h: 4) Rect(x: 5, y: 1, w: 4, h: 6) true Rect(x: 5, y: 3, w: 4, h: 2) Rect(x: 2, y: 3, w: 10, h: 1)
+Rect(x: 8, y: 1, w: 4, h: 2) 0 Rect(x: 2, y: 3, w: 10, h: 1) Rect(x: 2, y: 7, w: 10, h: 0)
+true false 12 7 60
+true false 47
+Style(fg: Blue, bg: Rgb(r: 1, g: 2, b: 3), attrs: 1)
+^[1;2H^[0;1;32mab^[1;6Hc^[2;3H^[0;48;2;10;20;30m日^[0;7;96;48;5;200mz^[m
+unchanged: []
+^[2J^[1;2H^[0;1;32mab^[1;6Hc^[2;3H^[0;48;2;10;20;30m日^[0;7;96;48;5;200mz^[m
+4000000000 ^[?1049h^[?25l^[0m ^[0m^[?25h^[?1049l
+e4 2 (128512, 4) (65533, 1) (0, 0)
+4 0 0 2
+3 fffd
+open: true

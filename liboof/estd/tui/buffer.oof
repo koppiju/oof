@@ -1,0 +1,241 @@
+// The drawing surface of `estd.tui`: rectangles of the screen (`Rect`), cells (`Cell`: a character and a `Style`)
+// and the `Buffer` of cells that a frame draws into, and the `Widget` trait of everything that draws itself into a
+// rectangle of a buffer. A buffer knows nothing about terminals: tests draw into one and look at its text.
+
+use .style::{ Style }
+use .unicode
+
+/// A rectangle of the screen in cells: the column `x` and row `y` of its top left corner (0-based, from the top left
+/// of the screen), its width `w` and height `h`. A copy type; it formats as `Rect(x: 0, y: 0, w: 80, h: 24)`.
+@copy
+@impl(Eq, Fmt)
+pub struct Rect(pub u16 x, pub u16 y, pub u16 w, pub u16 h)
+
+impl Rect {
+    /// The column just right of the rectangle.
+    pub u16 .right() { this.x +| this.w }
+
+    /// The row just below the rectangle.
+    pub u16 .bottom() { this.y +| this.h }
+
+    /// The number of cells.
+    pub usize .area() { this.w as usize * this.h as usize }
+
+    /// Whether the rectangle has no cells.
+    pub u1 .is_empty() { this.w == 0 || this.h == 0 }
+
+    /// Whether the cell at column `x`, row `y` lies inside.
+    pub u1 .contains(u16 x, u16 y) { x >= this.x && x < this.right() && y >= this.y && y < this.bottom() }
+
+    /// The rectangle shrunk by `margin` cells on every side (empty if it is too small).
+    pub Rect .inner(u16 margin) { this.shrink(margin, margin) }
+
+    /// The rectangle shrunk by `dx` cells on the left and right and by `dy` cells at the top and bottom.
+    pub Rect .shrink(u16 dx, u16 dy) {
+        Rect(this.x +| dx, this.y +| dy, this.w -| (dx +| dx), this.h -| (dy +| dy))
+    }
+
+    /// The part of the rectangle that also lies in `other` (empty if there is none).
+    pub Rect .intersect(Rect other) {
+        x := this.x.max(other.x)
+        y := this.y.max(other.y)
+        right := this.right().min(other.right())
+        bottom := this.bottom().min(other.bottom())
+        Rect(x, y, right -| x, bottom -| y)
+    }
+
+    /// A rectangle of width `w` and height `h` in the middle of this one (cut to fit).
+    pub Rect .centered(u16 w, u16 h) {
+        w2 := w.min(this.w)
+        h2 := h.min(this.h)
+        Rect(this.x +| (this.w -| w2) / 2, this.y +| (this.h -| h2) / 2, w2, h2)
+    }
+
+    /// The row `i` of the rectangle as a rectangle of height 1 (empty below the rectangle).
+    pub Rect .row(u16 i) {
+        if i >= this.h { return Rect(this.x, this.bottom(), this.w, 0) }
+        Rect(this.x, this.y +| i, this.w, 1)
+    }
+}
+
+/// One character cell of the screen: the code point `ch` and how it looks. The cell right of a wide character
+/// (`unicode::width` 2) holds the code point 0: the wide character covers it. A copy type.
+@copy
+@impl(Eq, Fmt)
+pub struct Cell(pub u32 ch, pub Style style)
+
+impl Cell {
+    /// An empty cell: a space in the default style.
+    pub Cell blank() { Cell(' ' as u8 as u32, Style()) }
+
+    /// Whether the cell is covered by the wide character left of it.
+    pub u1 .is_covered() { this.ch == 0 }
+}
+
+/// Something that draws itself into a rectangle of a buffer, such as a part of the program's screen. `render` must stay inside `area`; the buffer clips what lies outside of its own area anyway.
+pub trait Widget {
+    /// Draws the widget into `area` of `buf`.
+    u0 .render(Rect area, &mut Buffer buf)
+}
+
+/// A rectangle of cells to draw into: the frame of a terminal, or any area in a test. Drawing outside of the area is
+/// cut off silently, so widgets need no bounds checks of their own. Text is drawn from UTF-8, each code point into as
+/// many cells as `unicode::width` says.
+pub struct Buffer(Rect area, [Cell] cells)
+
+impl Buffer {
+    /// A buffer of blank cells covering `area`.
+    pub Self init(Rect area) {
+        mut [Cell] cells = new [Cell]
+        fill_blank(&mut cells, area.area())
+        Self(area, cells)
+    }
+
+    /// The rectangle the buffer covers.
+    pub Rect .area() { this.area }
+
+    /// Makes the buffer cover `area`, with every cell blank.
+    pub u0 mut.reset(Rect area) {
+        this.area = area
+        this.cells.clear()
+        fill_blank(&mut this.cells, area.area())
+    }
+
+    /// Makes every cell blank.
+    pub u0 mut.clear() { this.fill(this.area, ' ' as u8 as u32, Style()) }
+
+    /// The position of the cell at column `x`, row `y` in `cells`; `none` outside of the area.
+    ?usize .index(u16 x, u16 y) {
+        if !this.area.contains(x, y) { return none }
+        i := (y -| this.area.y) as usize * this.area.w as usize + (x -| this.area.x) as usize
+        if i >= this.cells.len { return none }
+        some(i)
+    }
+
+    /// The cell at column `x`, row `y`; `none` outside of the area.
+    pub ?Cell .get(u16 x, u16 y) {
+        i := this.index(x, y) else return none
+        if i < this.cells.len { some(this.cells[i]) } else { none }
+    }
+
+    /// Writes `cell` to the cell at position `i` (if it exists) as it is.
+    u0 mut.put(?usize i, Cell cell) {
+        k := i else return
+        if k < this.cells.len { this.cells[k] = cell }
+    }
+
+    /// Draws the code point `ch` in style `s` at column `x`, row `y`; returns the number of cells it took (0 outside
+    /// of the area, for a character `unicode::width` does not draw, and for a wide character that does not fit at the
+    /// right edge, where a blank is drawn instead). A wide character covers the cell to its right; a wide character
+    /// partly overwritten is replaced by blanks.
+    pub u16 mut.set(u16 x, u16 y, u32 ch, Style s) {
+        w := unicode::width(ch)
+        if w == 0 || !this.area.contains(x, y) { return 0 }
+        this.uncover(x, y)
+        if w == 1 {
+            this.put(this.index(x, y), Cell(ch, s))
+            return 1
+        }
+        right := x +| 1
+        if !this.area.contains(right, y) || right == x {
+            this.put(this.index(x, y), Cell(' ' as u8 as u32, s))
+            return 0
+        }
+        this.uncover(right, y)
+        this.put(this.index(x, y), Cell(ch, s))
+        this.put(this.index(right, y), Cell(0, s))
+        2
+    }
+
+    /// Before the cell at `x`, `y` is drawn: blanks the parts of a wide character it belongs to (the covered cell
+    /// to its right, or the wide character to its left).
+    u0 mut.uncover(u16 x, u16 y) {
+        old := this.get(x, y) else return
+        if old.is_covered() {
+            if x > this.area.x { this.put(this.index(x -| 1, y), Cell(' ' as u8 as u32, old.style)) }
+        } else if unicode::width(old.ch) == 2 {
+            next := x +| 1
+            if next != x { this.put(this.index(next, y), Cell(' ' as u8 as u32, old.style)) }
+        }
+    }
+
+    /// Draws the UTF-8 text `text` in style `s` from column `x` of row `y` to the right, cut off at the edges of the
+    /// area; returns the column after the last character that fits. Line breaks are not interpreted: draw each line
+    /// with its own call.
+    pub u16 mut.print(u16 x, u16 y, []char text, Style s) { this.print_within(x, y, text, s, this.area.right()) }
+
+    /// Like `print`, but cut off before the column `limit`.
+    pub u16 mut.print_within(u16 x, u16 y, []char text, Style s, u16 limit) {
+        mut u16 col = x
+        mut usize i = 0
+        while i < text.len {
+            c, n := unicode::decode(text, i)
+            i +|= n
+            w := unicode::width(c) as u16
+            if w == 0 { continue }
+            if col +| w > limit || col +| w > this.area.right() { break }
+            discard this.set(col, y, c, s)
+            col +|= w
+        }
+        col
+    }
+
+    /// Fills `r` (as far as it lies in the area) with the code point `ch` in style `s`.
+    pub u0 mut.fill(Rect r, u32 ch, Style s) {
+        part := r.intersect(this.area)
+        for y in part.y..part.bottom() {
+            mut u16 x = part.x
+            while x < part.right() {
+                drawn := this.set(x, y, ch, s)
+                x +|= if drawn == 0 { 1 } else { drawn }
+            }
+        }
+    }
+
+    /// Patches the style of every cell of `r` with `s` (`Style::patch`): the characters stay, colours and attributes
+    /// set in `s` replace theirs.
+    pub u0 mut.set_style(Rect r, Style s) {
+        part := r.intersect(this.area)
+        for y in part.y..part.bottom() {
+            for x in part.x..part.right() {
+                k := this.index(x, y) else continue
+                if k < this.cells.len { this.cells[k].style = this.cells[k].style.patch(s) }
+            }
+        }
+    }
+
+    /// Draws the widget `w` into `area`.
+    pub u0 mut.render[W: Widget](&W w, Rect area) { w.render(area, this) }
+
+    /// The characters of row `y` as text (covered cells left out, trailing spaces kept); empty outside of the area.
+    pub [char] .line(u16 y) {
+        mut [char] out = new [char]
+        this.line_into(y, &mut out)
+        out
+    }
+
+    /// Appends the characters of row `y` to `out`.
+    u0 .line_into(u16 y, &mut [char] out) {
+        if y < this.area.y || y >= this.area.bottom() { return }
+        for x in this.area.x..this.area.right() {
+            c := this.get(x, y) else continue
+            if !c.is_covered() { unicode::encode(c.ch, out) }
+        }
+    }
+
+    /// All rows as text, each followed by a line break: what the buffer shows, without styles. For tests and
+    /// debugging: `io::print(buf.to_text())`.
+    pub [char] .to_text() {
+        mut [char] out = new [char]
+        for y in this.area.y..this.area.bottom() {
+            this.line_into(y, &mut out)
+            out.push('\n')
+        }
+        out
+    }
+}
+
+/// Appends `n` blank cells to `cells`.
+u0 fill_blank(&mut [Cell] cells, usize n) {
+    for _ in 0..n { cells.push(Cell::blank()) }
+}

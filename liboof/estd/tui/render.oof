@@ -1,0 +1,172 @@
+// Turning buffers into what a terminal understands: the escape sequences of ECMA-48 / xterm that move the cursor
+// (`CSI row;col H`) and set colours and attributes (`CSI ... m`), followed by the characters as UTF-8. `diff` writes
+// only the cells that changed since the previous frame, which keeps the output of a typical frame small: a game that
+// moves one sprite writes a few dozen bytes, not the whole screen.
+//
+// The sequences are those every terminal emulator in use understands (xterm, VTE, kitty, iTerm2, Windows Terminal,
+// the Linux console); terminal capabilities are not queried.
+
+use .buffer::{ Buffer, Cell }
+use .style::{ Color, Style }
+use .style
+use .unicode
+
+/// The control sequence introducer `ESC [`.
+pub []char CSI = "\x1b["
+
+/// Switches to the alternate screen, hides the cursor and resets the style: what a full-screen program writes first.
+pub []char ENTER = "\x1b[?1049h\x1b[?25l\x1b[0m"
+
+/// Resets the style, shows the cursor and leaves the alternate screen: the counterpart of `ENTER`.
+pub []char LEAVE = "\x1b[0m\x1b[?25h\x1b[?1049l"
+
+/// The state of the terminal while a frame is written: where the cursor is and which style is set, if known.
+struct Pen(?(u16, u16) at, ?Style style)
+
+/// Appends to `out` what changes a screen showing `prev` into one showing `next`: the cells of `next` that differ
+/// from those of `prev`, each run of them after one cursor movement, with a style change only where the style
+/// changes. If the areas of both buffers differ (the terminal was resized), the screen is cleared and drawn anew
+/// (`full`). Ends with the style reset if a style was set.
+pub u0 diff(&Buffer prev, &Buffer next, &mut [char] out) {
+    if prev.area() != next.area() { return full(next, out) }
+    draw(some(prev), next, out)
+}
+
+/// Appends to `out` what clears the screen and draws `next` on it: the cells that are not blank.
+pub u0 full(&Buffer next, &mut [char] out) {
+    out.append(CSI)
+    out.append("2J")
+    draw(none, next, out)
+}
+
+/// Draws the cells of `next` that differ from those of `prev` (from blank cells without `prev`), which covers the
+/// same area.
+u0 draw(?&Buffer prev, &Buffer next, &mut [char] out) {
+    mut pen := Pen(none, none)
+    area := next.area()
+    for y in area.y..area.bottom() {
+        for x in area.x..area.right() {
+            cell := next.get(x, y) else continue
+            if cell.is_covered() || unchanged(prev, x, y, cell) { continue }
+            move_to(&mut pen, x, y, out)
+            set_style(&mut pen, cell.style, out)
+            unicode::encode(cell.ch, out)
+            pen.at = some((x +| unicode::width(cell.ch) as u16, y))
+        }
+    }
+    if pen.style != none {
+        out.append(CSI)
+        out.push('m')
+    }
+}
+
+/// Whether `prev` shows `cell` at `x`, `y` already; without `prev`, whether `cell` is blank (on a cleared screen).
+u1 unchanged(?&Buffer prev, u16 x, u16 y, Cell cell) {
+    p := prev else return cell == Cell::blank()
+    old := p.get(x, y) else return false
+    old == cell
+}
+
+/// Moves the cursor to `x`, `y` unless it is there already.
+u0 move_to(&mut Pen pen, u16 x, u16 y, &mut [char] out) {
+    if pen.at == some((x, y)) { return }
+    out.append(CSI)
+    push_number(out, y as u32 + 1)
+    out.push(';')
+    push_number(out, x as u32 + 1)
+    out.push('H')
+    pen.at = some((x, y))
+}
+
+/// Sets the style `s` unless it is set already: one sequence that resets everything and sets the attributes and
+/// colours of `s`.
+u0 set_style(&mut Pen pen, Style s, &mut [char] out) {
+    if pen.style == some(s) { return }
+    out.append(CSI)
+    out.push('0')
+    push_attrs(s.attrs, out)
+    push_color(s.fg, 30, out)
+    push_color(s.bg, 40, out)
+    out.push('m')
+    pen.style = some(s)
+}
+
+/// Appends the parameters of the attributes `attrs` (`;1` for bold, ...).
+u0 push_attrs(u8 attrs, &mut [char] out) {
+    if attrs & style::BOLD != 0 { out.append(";1") }
+    if attrs & style::DIM != 0 { out.append(";2") }
+    if attrs & style::ITALIC != 0 { out.append(";3") }
+    if attrs & style::UNDERLINED != 0 { out.append(";4") }
+    if attrs & style::BLINK != 0 { out.append(";5") }
+    if attrs & style::REVERSED != 0 { out.append(";7") }
+    if attrs & style::CROSSED_OUT != 0 { out.append(";9") }
+}
+
+/// Appends the parameters of the colour `c` as a foreground (`base` 30) or background (`base` 40) colour; nothing
+/// for `Reset`, which the leading `0` of the sequence has set already.
+u0 push_color(Color c, u32 base, &mut [char] out) {
+    match c {
+        Reset => return,
+        Indexed(n) => {
+            out.push(';')
+            push_number(out, base +| 8)
+            out.append(";5;")
+            push_number(out, n as u32)
+        }
+        Rgb(r, g, b) => {
+            out.push(';')
+            push_number(out, base +| 8)
+            out.append(";2;")
+            push_number(out, r as u32)
+            out.push(';')
+            push_number(out, g as u32)
+            out.push(';')
+            push_number(out, b as u32)
+        }
+        _ => {
+            out.push(';')
+            push_number(out, named_code(c, base))
+        }
+    }
+}
+
+/// The parameter of a named colour: `base` + 0..7 for the eight normal ones, `base` + 60 + 0..7 for the bright ones.
+u32 named_code(Color c, u32 base) {
+    n := match c {
+        Black => 0u32,
+        Red => 1,
+        Green => 2,
+        Yellow => 3,
+        Blue => 4,
+        Magenta => 5,
+        Cyan => 6,
+        Gray => 7,
+        DarkGray => 60,
+        LightRed => 61,
+        LightGreen => 62,
+        LightYellow => 63,
+        LightBlue => 64,
+        LightMagenta => 65,
+        LightCyan => 66,
+        White => 67,
+        _ => 9,
+    }
+    base +| n
+}
+
+/// Appends the decimal digits of `n`.
+pub u0 push_number(&mut [char] out, u32 n) {
+    mut [char; 10] digits = ['0'; 10]
+    mut usize len = 0
+    mut u32 rest = n
+    loop {
+        if len < digits.len { digits[len] = ('0' as u8 +% (rest % 10) as u8) as char }
+        len +|= 1
+        rest /= 10
+        if rest == 0 { break }
+    }
+    while len > 0 {
+        len -= 1
+        if len < digits.len { out.push(digits[len]) }
+    }
+}

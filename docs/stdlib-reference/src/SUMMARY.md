@@ -33,6 +33,7 @@
 # Extended standard library (`estd`)
 
 - [The extended standard library](estd.md)
+- [estd.tui](estd-tui.md)
 
 # Lower layers
 

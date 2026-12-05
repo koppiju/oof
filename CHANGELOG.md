@@ -25,6 +25,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   (`term::size()`, `RawMode::enter()` restored by its destructor, `term::wait_input(d)`, `term::size_changed()`). The
   runtime restores a terminal in raw mode whenever the mode ends: at exit, before a panic message (which is therefore
   readable on the normal screen) and on SIGHUP, SIGINT, SIGQUIT and SIGTERM; SIGWINCH interrupts a wait.
+- `estd.tui`, the first library of `estd` (D233): terminal user interfaces in the style of ratatui. A `Terminal`
+  (alternate screen, raw mode, hidden cursor, restored on drop, exit, panic and signals) hands out blank `Frame`s;
+  the program draws into one (`f.set(x, y, '@', style)`, `f.print(x, y, text, style)`, its own `Widget`s) and
+  `term.draw(f)` writes only the cells that changed since the last frame. `term.poll(timeout)` returns key events
+  (`Key::Char('q')`, arrows, function keys, Ctrl and Alt) and `Resize`. Styles with named, 256 and RGB colours and
+  attributes; wide characters take two cells. Frames drawn off screen give their text for tests.
 - The collections of `std.collections` implement `Fmt` when their elements do: `io::println(m)` writes a map as
   `{k: v, ..}`, a set as `{a, ..}`, a deque and a heap as `[a, ..]`.
 - Raw pointers are formattable: `{p}` writes the address of a `#T`, `#mut T` or `#own T` in lower-case hex with

@@ -1,0 +1,104 @@
+// Text as terminal cells: decoding UTF-8 into code points, how many cells a code point takes, and encoding it back.
+//
+// A cell holds one code point. Most take one cell; the East Asian wide and fullwidth characters and the emoji take
+// two; control characters and combining marks take none and are not drawn (so `e` followed by a combining accent
+// shows as `e`). Grapheme clusters of several code points (flags, emoji with modifiers) are not supported yet: each
+// of their code points is treated on its own.
+
+/// The code point that stands for bytes that are not valid UTF-8 (U+FFFD).
+pub u32 REPLACEMENT = 0xfffd
+
+/// The code point at byte `i` of the UTF-8 text `s` and the number of its bytes (at least 1, so that a loop
+/// advances): `(REPLACEMENT, 1)` for a byte that does not start a valid sequence, and `(0, 0)` if `i` is not in `s`.
+pub (u32, usize) decode([]char s, usize i) {
+    if i >= s.len { return (0, 0) }
+    b := s[i] as u8 as u32
+    if b < 0x80 { return (b, 1) }
+    // the number of continuation bytes and the bits of the first byte
+    n, first := if b >= 0xc2 && b < 0xe0 {
+        (1usize, b & 0x1f)
+    } else if b >= 0xe0 && b < 0xf0 {
+        (2usize, b & 0x0f)
+    } else if b >= 0xf0 && b < 0xf5 {
+        (3usize, b & 0x07)
+    } else {
+        return (REPLACEMENT, 1)
+    }
+    mut u32 c = first
+    end := n +| 1
+    for k in 1..end {
+        j := i +| k
+        if j >= s.len { return (REPLACEMENT, 1) }
+        next := s[j] as u8 as u32
+        if next & 0xc0 != 0x80 { return (REPLACEMENT, 1) }
+        c = (c << 6) | (next & 0x3f)
+    }
+    if is_overlong(c, n) || (c >= 0xd800 && c < 0xe000) || c > 0x10ffff { return (REPLACEMENT, 1) }
+    (c, end)
+}
+
+/// Whether `c`, decoded from a sequence with `n` continuation bytes, would have fit into a shorter one.
+u1 is_overlong(u32 c, usize n) { (n == 2 && c < 0x800) || (n == 3 && c < 0x10000) }
+
+/// Appends the UTF-8 encoding of the code point `c` to `out` (`REPLACEMENT` for a value that is no code point).
+pub u0 encode(u32 c, &mut [char] out) {
+    if c < 0x80 {
+        push(out, c)
+    } else if c < 0x800 {
+        push(out, 0xc0 | (c >> 6))
+        push(out, 0x80 | (c & 0x3f))
+    } else if c < 0x10000 && (c < 0xd800 || c >= 0xe000) {
+        push(out, 0xe0 | (c >> 12))
+        push(out, 0x80 | ((c >> 6) & 0x3f))
+        push(out, 0x80 | (c & 0x3f))
+    } else if c >= 0x10000 && c <= 0x10ffff {
+        push(out, 0xf0 | (c >> 18))
+        push(out, 0x80 | ((c >> 12) & 0x3f))
+        push(out, 0x80 | ((c >> 6) & 0x3f))
+        push(out, 0x80 | (c & 0x3f))
+    } else {
+        // REPLACEMENT
+        push(out, 0xef)
+        push(out, 0xbf)
+        push(out, 0xbd)
+    }
+}
+
+/// Appends the byte in the low bits of `b` to `out`.
+u0 push(&mut [char] out, u32 b) { out.push(b as u8 as char) }
+
+/// The number of cells the code point `c` takes: 0 for control characters and combining marks (which are not
+/// drawn), 2 for East Asian wide and fullwidth characters and emoji, 1 for all others.
+pub u8 width(u32 c) {
+    if c < 0x20 || (c >= 0x7f && c < 0xa0) || is_zero_width(c) { return 0 }
+    if is_wide(c) { return 2 }
+    1
+}
+
+/// The number of cells the UTF-8 text `s` takes.
+pub usize text_width([]char s) {
+    mut usize cells = 0
+    mut usize i = 0
+    while i < s.len {
+        c, n := decode(s, i)
+        cells +|= width(c) as usize
+        i +|= n
+    }
+    cells
+}
+
+/// Combining marks, zero-width spaces and joiners, and variation selectors.
+u1 is_zero_width(u32 c) {
+    (c >= 0x300 && c < 0x370) || (c >= 0x1ab0 && c < 0x1b00) || (c >= 0x1dc0 && c < 0x1e00)
+        || (c >= 0x200b && c < 0x2010) || (c >= 0x20d0 && c < 0x2100) || (c >= 0xfe00 && c < 0xfe10)
+        || (c >= 0xfe20 && c < 0xfe30)
+}
+
+/// The wide and fullwidth blocks of East Asian scripts and the main emoji blocks.
+u1 is_wide(u32 c) {
+    (c >= 0x1100 && c < 0x1160) || (c >= 0x2e80 && c < 0x303f) || (c >= 0x3041 && c < 0x3400)
+        || (c >= 0x3400 && c < 0x4dc0) || (c >= 0x4e00 && c < 0xa4d0) || (c >= 0xac00 && c < 0xd7a4)
+        || (c >= 0xf900 && c < 0xfb00) || (c >= 0xfe30 && c < 0xfe50) || (c >= 0xff00 && c < 0xff61)
+        || (c >= 0xffe0 && c < 0xffe7) || (c >= 0x1f300 && c < 0x1f650) || (c >= 0x1f900 && c < 0x1fa00)
+        || (c >= 0x20000 && c < 0x3fffe)
+}
