@@ -298,7 +298,12 @@ fn build_program(name: &str, source: &str) -> PathBuf {
 fn build_example(name: &str) -> PathBuf {
     disable_core_dumps();
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/liboof").join(format!("{name}.oof"));
-    let exe = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("liboof-{name}"));
+    // tests that build the same example run at the same time: each build gets a directory of its own
+    static BUILDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("example-build-{n}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join(format!("liboof-{name}"));
     compile(&src, Some(&exe), Options::default()).unwrap_or_else(|e| panic!("{name}: {}", e.join("\n")));
     exe
 }
