@@ -183,3 +183,59 @@ fn exhaustiveness_of_variant_patterns() {
     let (_, diags) = check(&g("O::A(_, _) => 1, O::A(true, none) => 2, O::B => 3"));
     assert!(diags.list.iter().any(|d| d.severity == Severity::Warning && d.msg.contains("unreachable match arm")));
 }
+
+// ------------------------------------------------------------------------------------------------
+// variant ids and the provided `Fmt` of plain enums (D228)
+// ------------------------------------------------------------------------------------------------
+
+#[test]
+fn plain_enum_variants_have_program_wide_variant_ids() {
+    let src = "@copy enum A(X, Y)\nenum S(P(u8), Q)\nerrset E ( Z )\n@copy enum B(U = 7, V)\nenum G[T](M, N)\n\
+               u8 main() { 0 }";
+    let mut diags = Diags::default();
+    let program = load_source(src, &mut diags);
+    let t = check_program(&program, &mut diags);
+    assert!(diags.errors().next().is_none());
+    let own = |d: &DefId| program.def(*d).module == program.root;
+    let ids: Vec<DefId> = t.variant_ids.ids.iter().copied().filter(own).collect();
+    let names: Vec<&str> = ids.iter().map(|d| program.def(*d).name.as_str()).collect();
+    // sum types and generic enums have none; error ids are numbered in the same sequence
+    assert_eq!(names, ["X", "Y", "Z", "U", "V"]);
+    let codes: Vec<u32> = ids.iter().map(|d| t.variant_ids.code(*d)).collect();
+    assert!(codes.windows(2).all(|w| w[1] == w[0] + 1), "not consecutive: {codes:?}");
+    assert!(codes[0] > 0);
+}
+
+#[test]
+fn plain_enums_implement_fmt() {
+    ok("use std.io\n@copy enum C(R, G)\nu0 show[T: Fmt](T v) { io::println(f\"{v}\") }\n\
+        u8 main() { show(C::R); io::println(f\"{C::G:#}\"); [char] s = C::G.to_str(); 0 }");
+    // a sum type and a generic enum still ask for it
+    err("@copy enum S(P(u8), Q)\nu0 show[T: Fmt](T v) {}\nu8 main() { show(S::Q); 0 }", "`S: Fmt`");
+    err("@copy enum G[T](M, N)\nu0 show[T: Fmt](T v) {}\nu8 main() { show(G[u8]::M); 0 }", "Fmt` is not satisfied");
+    // an `impl Fmt` written by hand replaces the provided one
+    ok("use std.io\n@copy enum C(R, G)\nimpl Fmt for C { u0 .fmt(&mut Formatter out) { out.write(\"c\") } }\n\
+        u8 main() { io::println(f\"{C::R}\"); 0 }");
+}
+
+#[test]
+fn impl_fmt_on_a_plain_enum_is_redundant() {
+    warn("@copy @impl(Fmt) enum C(R, G)\nu8 main() { 0 }", "`@impl(Fmt)` is redundant: an enum without payloads");
+    let fixed_by_warning = |src: &str| {
+        let (_, diags) = check(src);
+        let w = diags.list.iter().find(|d| d.msg.contains("`@impl(Fmt)` is redundant")).expect("warning");
+        w.fixed(src)
+    };
+    assert_eq!(fixed_by_warning("@copy @impl(Fmt) enum C(R)\nu8 main() { 0 }"), "@copy enum C(R)\nu8 main() { 0 }");
+    assert_eq!(
+        fixed_by_warning("@copy @impl(Fmt, Eq) enum C(R)\nu8 main() { 0 }"),
+        "@copy @impl(Eq) enum C(R)\nu8 main() { 0 }"
+    );
+    assert_eq!(
+        fixed_by_warning("@copy @impl(Eq, Fmt) enum C(R)\nu8 main() { 0 }"),
+        "@copy @impl(Eq) enum C(R)\nu8 main() { 0 }"
+    );
+    // not on a sum type
+    let (_, diags) = check("@copy @impl(Fmt) enum S(P(u8), Q)\nu8 main() { 0 }");
+    assert!(!diags.list.iter().any(|d| d.msg.contains("redundant")));
+}

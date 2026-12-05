@@ -230,16 +230,16 @@ impl FileView<'_> {
         let program = &self.analysis.program;
         let visible = |set: DefId| program.lookup(self.module, &program.def(set).name) == Some(Binding::Def(set));
         let in_visible_set = |id: &DefId| program.def(*id).parent.is_some_and(visible);
-        typed.errors.ids.iter().copied().filter(in_visible_set).collect()
+        typed.variant_ids.ids.iter().copied().filter(in_visible_set).collect()
     }
 
     /// The error ids of the error set type `ty` (see [`Self::ids_items`]).
     fn error_id_items(&self, ty: TyId) -> Vec<CompletionItem> {
         let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
         let ids: Vec<DefId> = match typed.types.kind(ty) {
-            TyKind::Errset(ErrsetTy::All) => typed.errors.ids.clone(),
+            TyKind::Errset(ErrsetTy::All) => typed.variant_ids.ids.clone(),
             TyKind::Errset(ErrsetTy::Union(sets)) => {
-                let ids = sets.iter().filter_map(|s| typed.errors.sets.get(s)).flatten().copied();
+                let ids = sets.iter().filter_map(|s| typed.variant_ids.sets.get(s)).flatten().copied();
                 ids.collect::<BTreeSet<DefId>>().into_iter().collect()
             }
             _ => Vec::new(),

@@ -62,7 +62,7 @@ pub struct Permissions
 
 /// A class of users that permissions apply to.
 @copy
-@impl(Fmt, Eq)
+@impl(Eq)
 pub enum Who(
     /// The owner of the file.
     Owner,
@@ -118,7 +118,7 @@ pub enum Seek(
 
 /// What a path names. `std.fs` re-exports it as `fs::Kind`.
 @copy
-@impl(Fmt, Eq)
+@impl(Eq)
 pub enum FileKind(
     /// A regular file.
     File,

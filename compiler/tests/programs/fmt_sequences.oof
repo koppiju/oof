@@ -1,7 +1,6 @@
 //@ run
 // Arrays, slices and growable arrays of formattable elements are written as `[a, b, c]` (D203); text stays text.
 use std.io
-@impl(Fmt)
 enum Color(Red, Green)
 @impl(Fmt)
 struct Bag([u32] items, ?u8 x)

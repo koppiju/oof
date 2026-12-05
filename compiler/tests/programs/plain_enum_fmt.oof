@@ -1,0 +1,36 @@
+//@ run
+// A C-like enum that is not generic implements `Fmt` without `@impl(Fmt)` (D228): `{c}` writes the variant,
+// `{c:#}` qualifies it by the enum, padded like a string, through a generic `Fmt` bound, converted with `.to_str()`
+// and as the payload of a derived `Fmt`; an `impl Fmt` written by hand replaces the provided one.
+use std.io
+
+@copy
+enum Color(Red, Green = 4, Blue)
+
+@copy
+@impl(Fmt)
+struct Pixel(u32 x, Color c)
+
+@copy
+enum Size(Small, Large)
+
+@copy
+enum Mode(Fast, Slow)
+
+impl Fmt for Mode {
+    u0 .fmt(&mut Formatter out) { out.write("mode") }
+}
+
+u0 show[T: Fmt](T value) { io::println(f"<{value}>") }
+
+u8 main() {
+    c := Color::Green
+    io::println(f"{c} {c:#} [{c:>7}] [{c:<#14}]")
+    show(Color::Blue)
+    [char] s = Color::Red.to_str()
+    io::println(f"{s} {s.len}")
+    p := Pixel(3, Color::Blue)
+    io::println(f"{p} {p:#}")
+    io::println(f"{Size::Large} {Mode::Fast}")
+    0
+}

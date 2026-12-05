@@ -71,8 +71,14 @@ pub enum HttpStatus(
    conversion). There is no conversion from integers to enums. A function that maps integers to variants with
    `match` can be written instead.
 
+8. *Since 0.0.9-preview (D228).* A C-like enum that is not generic implements [`Fmt`](../expr/format.md) without
+   `@impl(Fmt)`: `{c}` writes the variant, `Green`, and the alternate form `{c:#}` qualifies it, `Color::Green`.
+   `@impl(Fmt)` on such an enum is redundant (a warning with a fix that removes it); an `impl Fmt for Color`
+   written by hand is used instead of the provided one.
+
 ```oof
 c := Color::Green
+io::println(f"{c} {c:#}")       // Green Color::Green
 n := c as u8                    // 1
 s := HttpStatus::Teapot as u16
 d := 2 as Color                 // error: no conversion from integer to `Color`
@@ -91,6 +97,15 @@ Enums are inspected with [`match`](../expr/match.md), which must cover every var
 ```
 
 Enums can have inherent impls and implement traits like structs (see [Traits](traits.md)).
+
+### Variant ids
+
+*Since 0.0.9-preview (D228).* Besides its discriminant, every variant of a C-like enum that is not generic has a
+*variant id*: a number that is unique in the whole program (the error ids of [error sets](errsets.md) are numbered
+in the same sequence). The ids of one enum are consecutive, in declaration order; 0 is no variant. A value of the
+enum itself is stored as its discriminant. Variant ids are how a failed call reports its error (see
+[Errors](../errors.md)), so the variants of different enums never collide in one error word. They are not visible
+to programs (`as` yields the discriminant) and may change whenever the program changes.
 
 ## Sum types
 

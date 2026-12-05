@@ -153,6 +153,13 @@ impl Cx<'_> {
     /// The statement writing the value `a` (a number, `u1`, `char`, `[]char` or an error id) to `out` as `spec`
     /// says.
     fn format_operand(&mut self, f: &FnCx, out: &Sink, a: &Operand, spec: &FormatSpec) -> String {
+        // a constant variant of an enum with variant ids (the operand has no type of its own)
+        if let Operand::Const(Const::Def(d)) = a
+            && self.typed.variant_ids.ids.binary_search(d).is_ok()
+        {
+            let id = format!("((uint32_t){})", self.typed.variant_ids.code(*d));
+            return self.format_variant_name(out, &id, spec);
+        }
         let ty = self.operand_ty(f, a);
         let v = self.operand(f, a, ty);
         self.format_value(out, &v, ty, spec)
@@ -184,21 +191,29 @@ impl Cx<'_> {
             Some(TyKind::Slice { elem, .. }) if matches!(self.kind(elem), TyKind::Char) => {
                 format!("oofrt_fmt_str({sink}, (const uint8_t *)({v}).ptr, ({v}).len, {spec_c}); ")
             }
-            // its name, `NOT_FOUND`, or in the alternate form (`#`, or a formatter in it: the payload of a derived
-            // `Fmt` under `#`) its qualified name `IoErr::NOT_FOUND` (D154)
-            Some(TyKind::Errset(_)) => {
-                let qualified = self.error_names(true);
-                let names = if spec.alternate {
-                    qualified.to_string()
-                } else {
-                    format!("({} ? {qualified} : {})", out.alternate, self.error_names(false))
-                };
-                let padding = c_spec(&FormatSpec { alternate: false, ..*spec });
-                format!("oofrt_fmt_cstr({sink}, {names}[{v}], {padding}); ")
+            Some(TyKind::Errset(_)) => self.format_variant_name(out, v, spec),
+            // a plain enum with the provided `Fmt` like an error id, by its variant id (D228)
+            Some(TyKind::Enum { def, .. }) if self.typed.has_variant_ids(def) => {
+                let id = self.variant_id_of(def, v);
+                self.format_variant_name(out, &id, spec)
             }
             // the type checker admits no other values
             _ => format!("oofrt_fmt_i64({sink}, (int64_t)({v}), {spec_c}); "),
         }
+    }
+
+    /// The statement writing the error id or plain enum variant with the variant id `id` (a C expression) by its
+    /// name, `NOT_FOUND`, or in the alternate form (`#`, or a formatter in it: the payload of a derived `Fmt` under
+    /// `#`) by its qualified name `IoErr::NOT_FOUND` (D154), padded like a string.
+    fn format_variant_name(&mut self, out: &Sink, id: &str, spec: &FormatSpec) -> String {
+        let qualified = self.error_names(true);
+        let names = if spec.alternate {
+            qualified.to_string()
+        } else {
+            format!("({} ? {qualified} : {})", out.alternate, self.error_names(false))
+        };
+        let padding = c_spec(&FormatSpec { alternate: false, ..*spec });
+        format!("oofrt_fmt_cstr({}, {names}[{id}], {padding}); ", out.sink)
     }
 }
 

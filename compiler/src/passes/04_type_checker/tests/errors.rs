@@ -34,17 +34,17 @@ fn handlers(t: &Typed) -> Vec<Handler> {
 #[test]
 fn error_ids_are_numbered_in_declaration_order() {
     let (t, own) = ok_own(&with_sets("u8 main() { 0 }"));
-    let ids: Vec<DefId> = t.errors.ids.iter().copied().filter(|id| own.contains(id)).collect();
+    let ids: Vec<DefId> = t.variant_ids.ids.iter().copied().filter(|id| own.contains(id)).collect();
     assert_eq!(ids.len(), 6);
-    let codes: Vec<u32> = ids.iter().map(|id| t.errors.code(*id)).collect();
+    let codes: Vec<u32> = ids.iter().map(|id| t.variant_ids.code(*id)).collect();
     assert_eq!(codes, vec![1, 2, 3, 4, 5, 6]);
-    assert!(t.errors.ids.windows(2).all(|w| w[0] < w[1]));
+    assert!(t.variant_ids.ids.windows(2).all(|w| w[0] < w[1]));
 }
 
 #[test]
 fn unions_contain_the_ids_of_their_operands() {
     let (t, own) = ok_own(&with_sets("errset All3 = AppErr | MathErr\nu8 main() { 0 }"));
-    let size_of = |n: usize| t.errors.sets.iter().filter(|(set, ids)| own.contains(set) && ids.len() == n).count();
+    let size_of = |n: usize| t.variant_ids.sets.iter().filter(|(set, ids)| own.contains(set) && ids.len() == n).count();
     // MathErr, IoErr, ParseErr: 2 ids; AppErr: 4; All3: 6
     assert_eq!(size_of(2), 3);
     assert_eq!(size_of(4), 1);

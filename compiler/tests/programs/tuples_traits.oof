@@ -3,7 +3,7 @@
 // for tuple types in the module that declares the trait.
 use std.io
 
-@impl(Fmt, Clone)
+@impl(Clone)
 enum Color(Red, Green)
 
 @impl(Fmt, Clone)

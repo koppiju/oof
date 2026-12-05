@@ -140,7 +140,7 @@ impl Cx<'_> {
         let name = if qualified { "oof_error_names" } else { "oof_error_ids" };
         if !std::mem::replace(&mut self.error_names_done[usize::from(qualified)], true) {
             let mut names = vec![c_str(b"?")];
-            for id in &self.typed.errors.ids {
+            for id in &self.typed.variant_ids.ids {
                 let def = self.program.def(*id);
                 let text = match (qualified, def.parent) {
                     (true, Some(set)) => format!("{}::{}", self.program.def(set).name, def.name),

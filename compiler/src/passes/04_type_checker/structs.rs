@@ -9,6 +9,8 @@
 //! (`impl Pair[T] { .. }`) or in the signature of a function (`T first[T](Pair[T] p)`), so generic code over such
 //! types does not have to repeat them.
 
+use std::collections::HashSet;
+
 use super::Checker;
 use super::affinity::Member;
 use crate::datastructures::ir::ast;
@@ -179,10 +181,10 @@ impl<'p> Checker<'p> {
                 if a.args.is_empty() {
                     self.error_hint(a.span, "`@impl` needs the traits to implement", "write e.g. `@impl(Clone)`");
                 }
-                for arg in &a.args {
+                for (i, arg) in a.args.iter().enumerate() {
                     if let Some(tr) = self.requested_trait(arg) {
                         let ty = DeclaredType { def, name, copy, keyword };
-                        self.impl_request(&ty, tr, arg);
+                        self.impl_request(&ty, tr, a, i);
                     }
                 }
             }
@@ -212,6 +214,48 @@ impl<'p> Checker<'p> {
         self.emit(d);
     }
 
+    /// `@impl(.., Fmt, ..)` on the plain enum `ty` (its `index`-th argument of `attr`): a warning with a fix that
+    /// removes the argument, since every plain enum implements `Fmt` (D228).
+    fn redundant_plain_enum_fmt(&mut self, ty: &DeclaredType, attr: &ast::Attribute, index: usize) {
+        let args = &attr.args;
+        let span = match (args.len(), index) {
+            (1, _) => attr.span,
+            (_, i) if i + 1 < args.len() => Span::new(args[i].span.lo, args[i + 1].span.lo),
+            (_, i) => Span::new(args[i - 1].span.hi, args[i].span.hi),
+        };
+        let name = ty.name;
+        let first = self.enum_items.get(&ty.def).and_then(|(_, _, e)| e.variants.first());
+        let variant = first.map_or("A", |v| v.name.name.as_str());
+        let msg = "`@impl(Fmt)` is redundant: an enum without payloads implements `Fmt`";
+        let d = Diag::warning(self.module, args[index].span, msg)
+            .label(self.module, name.span, format!("no variant of `{}` has a payload", name.name))
+            .note(format!(
+                "a value is written as its variant with `{{v}}` (`{variant}`), qualified with `{{v:#}}` \
+                 (`{}::{variant}`)",
+                name.name
+            ))
+            .fix(self.removal("remove `Fmt` from `@impl`", span));
+        self.emit(d);
+    }
+
+    /// Lets every plain enum (D228: not generic, no payloads) implement `Fmt` like `@impl(Fmt)`, unless the
+    /// program implements `Fmt` for it with an `impl` block. Runs once the `impl` blocks are collected.
+    pub(super) fn derive_plain_enum_fmt(&mut self) {
+        let Some(fmt) = self.lang.fmt else { return };
+        let written: HashSet<DefId> = self
+            .trait_impls
+            .iter()
+            .filter(|i| i.trait_ == fmt)
+            .filter_map(|i| match self.types.kind(i.self_ty) {
+                TyKind::Enum { def, .. } => Some(*def),
+                _ => None,
+            })
+            .collect();
+        let plain: Vec<DefId> =
+            self.enum_items.keys().copied().filter(|d| self.is_plain_enum_item(*d) && !written.contains(d)).collect();
+        self.derived_fmt.extend(plain);
+    }
+
     /// The trait named by an argument of `@impl`.
     fn requested_trait(&mut self, arg: &ast::Expr) -> Option<DefId> {
         let path = match &arg.kind {
@@ -227,8 +271,9 @@ impl<'p> Checker<'p> {
         self.resolve_trait(path, arg.span)
     }
 
-    /// `@impl(tr)` on the struct or enum `ty`.
-    fn impl_request(&mut self, ty: &DeclaredType, tr: DefId, arg: &ast::Expr) {
+    /// `@impl(tr)` on the struct or enum `ty`: the `index`-th argument of the attribute `attr`.
+    fn impl_request(&mut self, ty: &DeclaredType, tr: DefId, attr: &ast::Attribute, index: usize) {
+        let arg = &attr.args[index];
         let (def, name, tn) = (ty.def, &ty.name.name, self.program.def(tr).name.clone());
         if let Some(copy) = ty.copy
             && (Some(tr) == self.lang.clone || Some(tr) == self.lang.copy)
@@ -249,6 +294,9 @@ impl<'p> Checker<'p> {
             self.derived_clone.insert(def);
             self.clone_requests.insert(def, arg.span);
         } else if Some(tr) == self.lang.fmt {
+            if self.is_plain_enum_item(def) {
+                self.redundant_plain_enum_fmt(ty, attr, index);
+            }
             self.derived_fmt.insert(def);
         } else if Some(tr) == self.lang.eq {
             self.derived_eq.insert(def);

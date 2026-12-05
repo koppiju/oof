@@ -143,6 +143,7 @@ impl<'p> Checker<'p> {
         cx.common = typed.common;
         cx.structs = typed.structs.clone();
         cx.enums = typed.enums.clone();
+        cx.variant_ids = typed.variant_ids.clone();
         cx.exts = typed.exts.clone();
         cx.fns = typed.fns.iter().chain(&generic.fns).map(|(f, sig)| (*f, sig.clone())).collect();
         cx.traits = generic.traits.clone();

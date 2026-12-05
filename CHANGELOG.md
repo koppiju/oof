@@ -12,6 +12,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   break and flushes it, then reads like `io::readln()`, so `k := usize::parse(io::readln("num > "))!!` replaces an
   `io::print` before the read. A string literal or an f-string picks it; `io::try_readln(prompt)` returns the
   errors instead of panicking (D218).
+- Every enum without payloads that is not generic implements `Fmt` (first step of D228): `{c}` writes the variant
+  (`Red`), `{c:#}` qualifies it (`Color::Red`), and width and alignment pad it like a string (`{c:>8}`), as for error
+  ids. `@impl(Fmt)` on such an enum is redundant (a warning with a fix that removes it); an `impl Fmt` written by
+  hand replaces the provided one. Internally, the variants of these enums are numbered in one sequence with the
+  error ids (*variant ids*), so that errors of different enums can share one result later; error ids keep their
+  representation, only their numbers change.
 - Error traces (D227): every site where an error leaves a function records itself in a fixed buffer of its thread
   (`oof::E` as "raised", `oof e` as "rethrown", `f()!` as "forwarded"; nothing is recorded on success and nothing
   allocated). A panic with an error (`call!!`, `oof e!!`) prints the trace after its message, oldest site first with

@@ -162,21 +162,27 @@ impl FnSig {
     }
 }
 
-/// The error ids of the program and the contents of the named error sets (`docs/language-reference/src/items/errsets.md`).
+/// The *variant ids* of the program (D228): every error id and every variant of a payload-free enum has one
+/// program-wide number, and the contents of the named error sets (`docs/language-reference/src/items/errsets.md`).
+///
+/// The numbering runs over the declarations in program order (= `DefId` order), so the variants of one enum (and
+/// the ids of one error set) are numbered contiguously: `id(E::V) = base(E) + index of V`. The number 0 is no
+/// variant: it stands for the success of a fallible call. A value of an error set type is its variant id at run
+/// time, and so is the error of a failed call (`docs/language-reference/src/items/enums.md#variant-ids`).
 #[derive(Debug, Clone, Default)]
-pub struct ErrorIds {
-    /// every error id of the program, in declaration order (= `DefId` order); at run time, `ids[i]` is represented
-    /// by the number `i + 1` (0 is the success of a fallible call)
+pub struct VariantIds {
+    /// every numbered error id and enum variant, in declaration order; `ids[i]` has the number `i + 1`
     pub ids: Vec<DefId>,
     /// the error ids of every named error set: the ids declared by an enumeration, the ids of all operands of a
     /// union
     pub sets: HashMap<DefId, BTreeSet<DefId>>,
 }
 
-impl ErrorIds {
-    /// The run-time representation of an error id (stable for a program: its position in declaration order).
+impl VariantIds {
+    /// The variant id of the error id or payload-free enum variant `id` (stable for a program: its position in
+    /// declaration order).
     pub fn code(&self, id: DefId) -> u32 {
-        let i = self.ids.binary_search(&id).expect("not an error id");
+        let i = self.ids.binary_search(&id).expect("not a numbered variant");
         i as u32 + 1
     }
 }
@@ -196,7 +202,7 @@ pub struct Typed {
     /// the types created by `ext` (erased by monomorphization)
     pub exts: HashMap<DefId, ExtSig>,
     pub fns: HashMap<DefId, FnSig>,
-    pub errors: ErrorIds,
+    pub variant_ids: VariantIds,
     /// type and initializer of global variables
     pub statics: HashMap<DefId, (TyId, hir::Body)>,
     /// the conditions of global variables (D148): every value of the global satisfies it
@@ -257,6 +263,12 @@ pub struct Typed {
 }
 
 impl Typed {
+    /// Whether the variants of the enum `def` have variant ids (it is a plain enum: not generic, no payloads).
+    pub fn has_variant_ids(&self, def: DefId) -> bool {
+        let first = self.enums.get(&def).and_then(|e| e.variants.first());
+        first.is_some_and(|v| self.variant_ids.ids.binary_search(&v.def).is_ok())
+    }
+
     /// The destructor of the struct or enum `def` (written or provided).
     pub fn destructor(&self, def: DefId) -> Option<Destructor> {
         match self.structs.get(&def) {

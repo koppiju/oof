@@ -108,7 +108,7 @@ impl Cx<'_> {
                         };
                         format!("(({cty}){{ .tag = ({repr})INT64_C({disc}) }})")
                     }
-                    DefKind::ErrorId => format!("((uint32_t){})", self.typed.errors.code(*d)),
+                    DefKind::ErrorId => format!("((uint32_t){})", self.typed.variant_ids.code(*d)),
                     _ => format!("((uint32_t){})", d.0),
                 }
             }

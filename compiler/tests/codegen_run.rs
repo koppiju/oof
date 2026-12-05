@@ -52,7 +52,7 @@ impl World {
             enums: HashMap::new(),
             exts: HashMap::new(),
             fns: HashMap::new(),
-            errors: Default::default(),
+            variant_ids: Default::default(),
             statics: HashMap::new(),
             static_conds: HashMap::new(),
             smu_statics: Default::default(),

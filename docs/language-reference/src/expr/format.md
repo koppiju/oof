@@ -118,14 +118,15 @@ radix       = "x" | "X" | "o" | "b" ;    // hexadecimal (lower, upper case), oct
   (`{c:#}` is `Color::Red` where `{c}` is `Red`; a generic enum is named without its type arguments,
   `Option::Some(3)`). A derived `Fmt` writes the payload in the alternate form too, so it reaches nested values:
   `{v:#}` writes `Option::Some(Color::Red)`, also through the fields of a struct with a derived `Fmt`. An error id
-  is padded and truncated like a string (`{e:<#20}`).
+  is padded and truncated like a string (`{e:<#20}`), and so is the variant of an enum without payloads that is
+  not generic (*since 0.0.9-preview*, D228: `{c:>8}`), unless `Fmt` is implemented for it by hand.
 
 `{e:trace}` (*preview, D227*) writes the [error trace](../errors.md#error-traces) of the error id `e` instead of
 the id, like `{e.trace()}`; it applies to error ids only.
 
-A specification applies to numbers, `u1`, `char`, strings and error ids. On a value written by its `fmt` only `#`
-applies (any other specification is an error); a radix on a value that is not an integer and `#` on a number
-without a radix, `u1`, `char` or string are errors too.
+A specification applies to numbers, `u1`, `char`, strings, error ids and the variants of such enums. On a value
+written by its `fmt` only `#` applies (any other specification is an error); a radix on a value that is not an
+integer and `#` on a number without a radix, `u1`, `char` or string are errors too.
 
 ## Implementing `Fmt`
 

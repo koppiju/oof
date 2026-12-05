@@ -451,10 +451,11 @@ impl<'p> Checker<'p> {
     /// How a value of type `t` is written; reports a type that cannot be formatted.
     fn hole_kind(&mut self, t: TyId, span: Span) -> Option<HoleKind> {
         let ch = self.common.char;
+        if self.writes_variant_name(t) {
+            return Some(HoleKind::Primitive);
+        }
         match self.kind_of(t) {
-            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Errset(_) => {
-                Some(HoleKind::Primitive)
-            }
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => Some(HoleKind::Primitive),
             TyKind::Slice { elem, .. } | TyKind::Array { elem, .. } | TyKind::Buffer(elem) if elem == ch => {
                 Some(HoleKind::Text)
             }
@@ -521,7 +522,7 @@ impl<'p> Checker<'p> {
             _ if spec.has_radix() && !matches!(self.kind_of(t), TyKind::Int(_)) => {
                 Some("`x`, `X`, `o` and `b` write integers in another radix")
             }
-            _ if spec.alternate && !matches!(self.kind_of(t), TyKind::Errset(_)) && !spec.has_radix() => Some(
+            _ if spec.alternate && !self.writes_variant_name(t) && !spec.has_radix() => Some(
                 "`#` writes an error id with its error set (`IoErr::NOT_FOUND`), an integer in another radix with its \
                  prefix (`{b:#x}` is `0xff`), and a value implementing `Fmt` in its alternate form (an enum variant \
                  with its enum, `Color::Red`)",

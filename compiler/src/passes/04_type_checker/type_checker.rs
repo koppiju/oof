@@ -112,7 +112,7 @@ use crate::datastructures::types::aliases::TypeAliases;
 use crate::datastructures::types::conditions::Condition;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::generics::{GenericItems, Generics, LangItems, TraitImpl, TraitSig};
-use crate::datastructures::types::sigs::{EnumSig, ErrorIds, ExtSig, FnSig, StructSig, Typed};
+use crate::datastructures::types::sigs::{EnumSig, VariantIds, ExtSig, FnSig, StructSig, Typed};
 use crate::datastructures::types::ty::{Common, TyId, Types};
 use crate::passes::resolver::{Binding, Program};
 use crate::utils::diag::{Diag, Diags, Edit, Fix};
@@ -130,6 +130,7 @@ pub fn check_program_with(program: &Program, diags: &mut Diags, library: Library
     cx.alias_sigs();
     cx.ext_sigs();
     cx.collect_impls();
+    cx.derive_plain_enum_fmt();
     cx.errset_sigs();
     cx.struct_sigs();
     cx.enum_sigs();
@@ -202,7 +203,7 @@ pub(super) struct Checker<'p> {
     /// of a collecting `for` is checked whose elements give the type arguments of the collection it initializes
     /// (`Map m = for i in 0..n { (i, f"{i}") }`, `expr/collections.rs`)
     fstrings_as_text: bool,
-    errors: ErrorIds,
+    variant_ids: VariantIds,
     static_tys: HashMap<DefId, TyId>,
     statics: HashMap<DefId, (TyId, hir::Body)>,
     /// see [`Typed::static_conds`]
@@ -303,7 +304,7 @@ impl<'p> Checker<'p> {
             fns: HashMap::new(),
             implicit_inits: HashMap::new(),
             fstrings_as_text: false,
-            errors: ErrorIds::default(),
+            variant_ids: VariantIds::default(),
             static_tys: HashMap::new(),
             statics: HashMap::new(),
             static_consts: HashMap::new(),
@@ -390,7 +391,7 @@ impl<'p> Checker<'p> {
             enums: self.enums,
             exts: self.exts,
             fns: self.fns,
-            errors: self.errors,
+            variant_ids: self.variant_ids,
             smu_statics: self
                 .static_items
                 .iter()
