@@ -1,0 +1,96 @@
+//@ run
+// Several deficits of one link, and links in objects that locals own (`hbc::fusion`).
+// `push_back`: the new node's `prev` takes the link that `this.tail` gives up at the end of the function, and `t`
+// is a second copy of the same link while the old `t.next` is overwritten (a check of the nodes that slot
+// owns). The stored tail link covers both copies, and the new node cannot be among the destroyed ones: `node`
+// owns it. Only the new tail link is counted. `append`: the same for a chain of nodes that was moved into a
+// local. `peek`: two copies of the tail link held across the destruction of a node.
+use std.io
+
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+
+struct List(?*mut Node head, ?&mut Node tail, i64 len)
+
+impl List {
+    u0 mut.push_back(i64 value) {
+        node := new Node(value, none, this.tail)
+        &mut Node new_tail = &mut *node
+        if some(t) = &mut this.tail {
+            t.next = some(node)
+        } else {
+            this.head = some(node)
+        }
+        this.tail = some(new_tail)
+        this.len += 1
+    }
+
+    // moves the nodes of `other` (all of them) to the end of this list
+    u0 mut.append(&mut List other) {
+        ?*mut Node chain = other.head
+        ?&mut Node last = other.tail
+        other.tail = none
+        if some(c) = chain {
+            c.prev = this.tail
+            if some(t) = &mut this.tail {
+                t.next = some(c)
+            } else {
+                this.head = some(c)
+            }
+            this.tail = last
+        }
+        this.len += other.len
+        other.len = 0
+    }
+
+    ?i64 mut.pop_front() {
+        ?*mut Node old_head = this.head
+        if some(first) = old_head {
+            v := first.value
+            ?*mut Node next = first.next
+            if some(rest) = next {
+                rest.prev = none
+                this.head = some(rest)
+            } else {
+                this.tail = none
+            }
+            this.len -= 1
+            return some(v)
+        }
+        none
+    }
+
+    // the last value twice, read through two copies of the tail link while the first node is replaced by a
+    // node without a successor (the old first node is destroyed, the rest of the list with it)
+    i64 mut.peek(u1 cut) {
+        mut ?&mut Node a = this.tail
+        mut ?&mut Node b = this.tail
+        mut i64 k = 0
+        if cut && this.len == 1 {
+            this.tail = none
+            a = none
+            b = none
+            this.head = none
+            this.len = 0
+        }
+        if some(n) = &mut a { k += n.value }
+        if some(n) = &mut b { k += n.value }
+        k
+    }
+}
+
+u8 main() {
+    mut a := List(none, none, 0)
+    mut b := List(none, none, 0)
+    for i in 0..20 {
+        a.push_back(i * 3)
+        if i % 4 == 0 { b.push_back(i) }
+    }
+    mut i64 sum = a.peek(false) + b.peek(false)
+    a.append(&mut b)
+    io::println(f"{sum} {a.len} {b.len}")
+    b.append(&mut a)
+    for j in 0..24 { sum += j * (b.pop_front() else 0) }
+    io::println(f"{sum} {a.len} {b.len} {b.peek(true)}")
+    io::println(f"{b.len} {b.peek(true)}")
+    0
+}

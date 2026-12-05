@@ -57,6 +57,12 @@
 //! join the carriers of a token are those of all paths, and a carrier of one path may hold another link on the
 //! others, whose release has nothing to do with the token.
 //!
+//! **Objects that locals own.** The destruction of a value frees the objects it owns and releases the links
+//! stored in them, so the slots that may lie in such objects are forgotten (and a deficit carried there is
+//! dropped: its link may be released by the glue). A slot in an object whose owner is held by *another* local is
+//! not among them: ownership is unique ([`owned`], `FusionTokens.Owned.not_freed`). This keeps the link a new
+//! list node stores in `prev` while the old `next` of its predecessor is overwritten.
+//!
 //! **Across calls.** A link parameter *arrives without its count* if every caller passes a link whose deficit it
 //! hands over, and the function settles the deficit it starts with ([`state::Item::Param`]). A function *returns
 //! a link without its count* if the result carries a deficit at every return and every caller settles the deficit
@@ -86,6 +92,7 @@
 //! establishes its premises is argued here and tested by the fuzzer (`fusion-divergence`).
 
 mod observers;
+mod owned;
 mod replace;
 mod slots;
 mod state;

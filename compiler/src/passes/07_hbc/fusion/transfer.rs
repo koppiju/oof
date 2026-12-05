@@ -344,6 +344,7 @@ impl<'a> Walker<'a> {
             StatementKind::ReleaseLocks { .. } => self.observe(&Observed { tests: TySet::default(), exact: TySet::all() }),
             StatementKind::EmptyObligation(_) | StatementKind::CondObligation(_) | StatementKind::Nop => {}
         }
+        self.state.owned.statement(self.slots, &st.kind);
         self.finish();
     }
 
@@ -551,11 +552,13 @@ impl<'a> Walker<'a> {
         // the objects the value owns are freed, and the links stored in them released
         let slots = self.slots;
         match self.slots.ty(place) {
-            // a value in a local: the slots in the heap storage it owns
+            // a value in a local: the slots in the heap storage it owns, which the objects that other locals own
+            // are no part of
             Some(ty) if !normalized.has_deref() => {
                 if self.rel().has_owners(ty) {
                     let freed = self.rel().heap_roots_of_value(ty);
-                    self.change(&|m| slots.may_lie_in_roots(m, &freed), None);
+                    let owned = self.state.owned.clone();
+                    self.change(&|m| slots.may_lie_in_roots(m, &freed) && !owned.keeps(m, normalized.local), None);
                 }
             }
             _ => self.change(&Slots::in_memory, None),
@@ -705,6 +708,7 @@ impl<'a> Walker<'a> {
         for (i, st) in block.statements.iter().enumerate() {
             self.statement(Loc { def: self.def, block: b as u32, stmt: i as u32 }, st);
         }
+        self.state.owned.terminator(&block.terminator);
         match &block.terminator.kind {
             TerminatorKind::Call { callee, args, destination, .. } => self.call(callee, args, destination),
             TerminatorKind::Return => self.ret(),

@@ -1,12 +1,10 @@
-Node::append (append_stops_early.oof:21)
-  L0001  check           lifetime        append_stops_early.oof:27:9
+Node::append (append_stops_early.oof:22)
+  L0001  check           lifetime        append_stops_early.oof:28:9
          overwriting `curr.next` destroys the `Node` it holds, and the compiler cannot prove that no link still points into it
          What is checked: before the value is destroyed, the program checks at run time that no link still points into it; if one does, it stops with a panic instead of leaving a dangling link.
          Why it can't be proven: the field `Node.prev` can hold links into a `Node`, and the compiler does not track which object a link points to once it is stored in another object or passed on.
          Why the old value may not be `none`: the compiler knows that `curr.next` is `none` only after a failed `some(..)` test, after `none` was assigned to it, or in a new object built with `none` there (each with no later write that may reach it), and none of these is the case here.
          How to remove it: clear the links into the object before it is destroyed (for example, set the `prev` fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group.
-         Needs: l0001  append_stops_early.oof:22:30 counts the link stored in `curr` so that the check in line 27 can see it
-         Needs: l0004  append_stops_early.oof:25:20 counts the link stored in `curr` so that the check in line 27 can see it
-         Needs: l0005  append_stops_early.oof:27:43 counts the link stored in the new `Node` in `curr.next` so that the check in line 27 can see it
+         Needs: l0005  append_stops_early.oof:28:43 counts the link stored in the new `Node` in `curr.next` so that the check in line 28 can see it
 
-1 check (1 lifetime), 3 bookkeeping operations, 0 unsafe contexts, in 1 function; 14 of 18 runtime operations eliminated statically
+1 check (1 lifetime), 1 bookkeeping operation, 0 unsafe contexts, in 1 function; 16 of 18 runtime operations eliminated statically

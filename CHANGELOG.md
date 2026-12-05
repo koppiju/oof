@@ -58,6 +58,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   divides a rectangle by lengths, percentages, fill weights and minimums, with margins and spacing.
 - A snake game built on `estd.tui`, `compiler/examples/estd/snake.oof`: arrow keys, a growing snake, food, score,
   pause and game over, about 200 lines without a single runtime check.
+- Count fusion follows every copy of a link whose count it leaves out (each with the slots that may hold it), and
+  a slot in an object that a variable still owns is no longer forgotten when another value is destroyed: the link
+  that the new node of a list append stores in `prev` takes over the count that the old tail link gives up.
 - A function returning `u1` that shows an optional behind a link parameter to be `none` (`u1 empty(&?*mut T s)`)
   tells its callers so: after `if empty(&tt) { .. }` the branch knows `tt` is empty, and a store into it needs no
   lifetime check. Only for parameters that keep their argument's link for the whole body.
