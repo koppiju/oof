@@ -24,6 +24,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `@implicit init([T] elements)` (`[(K, V)]` for `Map`), so a growable array value converts as well
   (`Set[u8] s = bytes`); a fixed array value needs `Set[u8](a)`. A tuple element that is an untyped number takes the
   hinted type at once, so `(i, f"{i}")` collects into `[(usize, [char])]`.
+- A local declaration that names a collection type without type arguments takes them from a collecting `for` too,
+  through the element type of the type's `@implicit init([E])`: `Map m = for i in 0..10usize { (i, f"{i}") }` is a
+  `Map[usize, [char]]`, `Set s = for x in xs { if x > 1 { x } }` a `Set` of the payload type. f-strings and text
+  literals are taken as `[char]`, an untyped number defaults to `i32` (`Set s = for i in 0..4 { i }`); elements
+  that do not have the form of `E`, a body without a value and a text literal inside an element (`(i, "x")`, which
+  needs the type arguments) are errors naming the constructor. A text literal in a tuple whose hinted element type
+  is `[char]` becomes owned text, so `Map[usize, [char]] m = for i in 0..3usize { (i, "x") }` checks.
 - The instrumentation report lists a runtime check inside a library function at the program's own call that
   reaches it (`m.insert(n, r)` for the relocation check of `Map::insert`), with the library location as a secondary
   location; the JSON form has the fields `inside`, `called_at` and `links_from`. A relocation check labels where the

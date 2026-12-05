@@ -42,3 +42,44 @@ fn omitted_type_arguments_must_be_inferable() {
     err(&format!("{BAG}usize n(Bag b) {{ 0 }}\nu8 main() {{ 0 }}"), "`Bag` takes 1 type argument but 0 given");
     err(&format!("{BAG}u8 main() {{ Bag b\n0 }}"), "`Bag` takes 1 type argument but 0 given");
 }
+
+/// A minimal map-like collection whose implicit constructor takes pairs.
+const PAIRS: &str = "struct Pairs[K, V]([(K, V)] items)\nimpl Pairs[K, V] {\n    \
+                     @implicit pub Self init([(K, V)] items) { Self(items) }\n}\n";
+
+#[test]
+fn omitted_type_arguments_come_from_the_elements_of_a_for() {
+    let t = ok(&format!(
+        "{BAG}{PAIRS}[u32] data() {{ [1, 2] }}\nu8 main() {{\n\
+         Pairs p = for i in 0..10usize {{ (i, f\"{{i}}\") }}\n\
+         Bag s = for x in data() {{ x * 2 }}\n\
+         Bag f = for x in data() {{ if x > 1 {{ x }} }}\n\
+         Bag g = for x in data() {{ f\"<{{x}}>\" }}\n\
+         Bag h = for x in data() {{ \"x\" }}\n\
+         Bag d = for i in 0..10 {{ i }}\n0 }}"
+    ));
+    assert_eq!(local_args(&t, "p"), ["usize", "[char]"], "f-strings become text");
+    assert_eq!(local_args(&t, "s"), ["u32"]);
+    assert_eq!(local_args(&t, "f"), ["u32"], "a filtering body gives its payload type");
+    assert_eq!(local_args(&t, "g"), ["[char]"]);
+    assert_eq!(local_args(&t, "h"), ["[char]"], "a text literal is owned text");
+    assert_eq!(local_args(&t, "d"), ["i32"], "an untyped number defaults to `i32`");
+}
+
+#[test]
+fn the_elements_of_a_for_must_determine_the_type_arguments() {
+    let pairs = |body: &str| format!("{BAG}{PAIRS}u8 main() {{\n{body}\n0 }}");
+    err_labeled(
+        &pairs("Pairs p = for i in 0..3usize { i }"),
+        "cannot infer the type arguments of `Pairs`",
+        &["its elements have type `usize`", "the `@implicit` constructor taking a `[(K, V)]`"],
+    );
+    err(&pairs("Pairs p = for i in 0..3usize { i }"), "the elements of a `Pairs` have the form `(K, V)`");
+    let unit = format!("{BAG}u0 note(i32 i) {{ }}\nu8 main() {{ Bag b = for i in 0..3 {{ note(i) }}\n0 }}");
+    err_labeled(&unit, "cannot infer the type arguments of `Bag`", &["this loop collects no values"]);
+    // a text literal inside an element stays a link to it, which a collection cannot own; with the type arguments
+    // given it becomes owned text
+    err(&pairs("Pairs p = for i in 0..3usize { (i, \"x\") }"), "these hold links to text literals");
+    let t = ok(&pairs("Pairs[usize, [char]] p = for i in 0..3usize { (i, \"x\") }"));
+    assert_eq!(local_args(&t, "p"), ["usize", "[char]"]);
+}

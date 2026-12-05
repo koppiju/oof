@@ -15,6 +15,7 @@
 //! `for (a, b) in ..` unpacks each element, a tuple, as `a, b := elem` would (D153); `for &(a, b) in ..` binds links
 //! to the elements of each element (D145).
 
+use super::collect::CollectInto;
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{self, ElemAccess, ExprId, ExprKind, ForIter, LocalKind};
@@ -43,8 +44,8 @@ fn container_elem(k: &TyKind) -> Option<TyId> {
 }
 
 impl<'p> Checker<'p> {
-    /// `for <binder> x in iter { body }`.
-    pub(super) fn check_for(&mut self, f: ForParts, ex: Expect, span: Span, origin: ast::NodeId) -> ExprId {
+    /// `for <binder> x in iter { body }`, collecting `into` if the body has a value.
+    pub(super) fn check_for(&mut self, f: ForParts, into: CollectInto, span: Span, origin: ast::NodeId) -> ExprId {
         let annot = f.ty.map(|t| (self.lower_ty(t), t.span));
         let (it, elem) = match &unparen(f.iter).kind {
             ast::ExprKind::Range { lo, hi, inclusive } => {
@@ -98,7 +99,7 @@ impl<'p> Checker<'p> {
                 (l, self.unpack_value(targets, v, *tspan))
             }
         };
-        let body_ex = self.for_body_expect(ex);
+        let body_ex = self.for_body_expect(into);
         let body_id = self.check_block(f.body, body_ex);
         self.prepend_stmts(body_id, unpacking);
         self.b.pop_scope();
@@ -107,7 +108,7 @@ impl<'p> Checker<'p> {
             self.check_early_exits(&lp, f.iter.span, elem);
         }
         let count = if lp.has_break || lp.has_continue { None } else { self.iteration_count(f.iter, &it) };
-        let (body_id, collect, ty) = self.collect_for(body_id, f.body.span, ex, count);
+        let (body_id, collect, ty) = self.collect_for(body_id, f.body.span, into, count);
         self.add_expr(ExprKind::For { binding: l, iter: it, body: body_id, collect }, ty, span, origin)
     }
 

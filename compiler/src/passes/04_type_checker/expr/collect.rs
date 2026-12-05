@@ -9,11 +9,25 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
 
+/// What a collecting `for` loop collects into.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum CollectInto {
+    /// what the context expects: an array type, a growable array type, or else what the loop's own iteration count
+    /// decides
+    Expected(Expect),
+    /// a growable array of owned values whose element type the body determines (a text literal is taken as an
+    /// owned `[char]`): the elements give the type arguments of the collection the loop initializes
+    /// (`Set s = for x in xs { x * 2 }`, `collections.rs`)
+    Owned,
+}
+
 /// The collection the context of a `for` loop expects.
 #[derive(Debug, Clone, Copy)]
 enum Expected {
     /// no collection type (the loop's own iteration count decides)
     Any,
+    /// a growable array of owned values of the body's type ([`CollectInto::Owned`])
+    Owned,
     /// a growable array with this element type
     Buffer(TyId),
     /// an array type `ty` = `[elem; len]`
@@ -23,7 +37,7 @@ enum Expected {
 impl Expected {
     fn elem(self) -> Option<TyId> {
         match self {
-            Expected::Any => None,
+            Expected::Any | Expected::Owned => None,
             Expected::Buffer(elem) | Expected::Array { elem, .. } => Some(elem),
         }
     }
@@ -39,8 +53,8 @@ struct Elements {
 impl<'p> Checker<'p> {
     /// The expectation for the body of a `for` loop: the element type of an expected collection, as a hint only (a
     /// body of type `?T` may still be filtered).
-    pub(super) fn for_body_expect(&mut self, ex: Expect) -> Expect {
-        match self.expected_collection(ex).elem() {
+    pub(super) fn for_body_expect(&mut self, into: CollectInto) -> Expect {
+        match self.expected_collection(into).elem() {
             Some(elem) => Expect::Hint(elem),
             None => Expect::None,
         }
@@ -54,7 +68,7 @@ impl<'p> Checker<'p> {
         &mut self,
         body: ExprId,
         body_span: Span,
-        ex: Expect,
+        into: CollectInto,
         count: Option<u64>,
     ) -> (ExprId, Option<Collect>, TyId) {
         let t = self.resolve(self.ety(body));
@@ -64,13 +78,13 @@ impl<'p> Checker<'p> {
             _ if self.is_unit_like(t) => return (body, None, self.common.unit),
             _ => {}
         }
-        let expected = self.expected_collection(ex);
-        let (body, elems) = self.collected_elements(body, t, expected.elem());
+        let expected = self.expected_collection(into);
+        let (body, elems) = self.collected_elements(body, t, expected);
         // filtering may skip elements
         let count = if elems.filter { None } else { count };
         let buffer = Collect::Buffer { filter: elems.filter };
         let collect = match expected {
-            Expected::Buffer(_) => buffer,
+            Expected::Buffer(_) | Expected::Owned => buffer,
             // a loop that never runs yields an empty growable array (`[T; 0]` cannot be the type of a variable)
             Expected::Any if count.is_some_and(|n| n > 0) && self.is_plain_copy(elems.ty) => Collect::Array,
             Expected::Any => buffer,
@@ -88,8 +102,12 @@ impl<'p> Checker<'p> {
         (body, Some(collect), ty)
     }
 
-    /// The collection type the expectation `ex` names, if any.
-    fn expected_collection(&mut self, ex: Expect) -> Expected {
+    /// The collection type that `into` names, if any.
+    fn expected_collection(&mut self, into: CollectInto) -> Expected {
+        let ex = match into {
+            CollectInto::Expected(ex) => ex,
+            CollectInto::Owned => return Expected::Owned,
+        };
         let Some(t) = ex.ty() else { return Expected::Any };
         let t = self.resolve(t);
         match self.kind_of(t) {
@@ -102,12 +120,14 @@ impl<'p> Checker<'p> {
     /// The elements stored for a body of type `t`: a body of type `?T` is filtered (only the payloads of `some` are
     /// stored) unless optional elements are expected. The body is converted to the expected element type (or its
     /// optional when filtering) if possible; otherwise the loop keeps its own type and the context reports the
-    /// mismatch.
-    fn collected_elements(&mut self, body: ExprId, t: TyId, expected_elem: Option<TyId>) -> (ExprId, Elements) {
+    /// mismatch. Where owned values are collected, a text literal is converted to a `[char]` if it can be.
+    fn collected_elements(&mut self, body: ExprId, t: TyId, expected: Expected) -> (ExprId, Elements) {
+        let expected_elem = expected.elem();
         let expects_optional = expected_elem.is_some_and(|e| matches!(self.kind_of(e), TyKind::Optional(_)));
         let filter = !expects_optional && matches!(self.kind_of(t), TyKind::Optional(_));
         let target = match expected_elem {
             Some(e) if filter => Some(self.types.optional(e)),
+            None if matches!(expected, Expected::Owned) && !filter => Some(self.owned_text(t)).filter(|o| *o != t),
             other => other,
         };
         let body = target.and_then(|to| self.try_coerce(body, to)).unwrap_or(body);

@@ -194,6 +194,10 @@ pub(super) struct Checker<'p> {
     fns: HashMap<DefId, FnSig>,
     /// the `@implicit` constructors of each struct (D224, `implicit_inits.rs`)
     implicit_inits: HashMap<DefId, Vec<DefId>>,
+    /// whether an f-string used as a value without an expected type becomes its text, a new `[char]`: while the body
+    /// of a collecting `for` is checked whose elements give the type arguments of the collection it initializes
+    /// (`Map m = for i in 0..n { (i, f"{i}") }`, `expr/collections.rs`)
+    fstrings_as_text: bool,
     errors: ErrorIds,
     static_tys: HashMap<DefId, TyId>,
     statics: HashMap<DefId, (TyId, hir::Body)>,
@@ -291,6 +295,7 @@ impl<'p> Checker<'p> {
             enums: HashMap::new(),
             fns: HashMap::new(),
             implicit_inits: HashMap::new(),
+            fstrings_as_text: false,
             errors: ErrorIds::default(),
             static_tys: HashMap::new(),
             statics: HashMap::new(),

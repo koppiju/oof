@@ -129,7 +129,9 @@ usize n = count([7, 8])                  // a parameter `Set[u8] s`
   fixed array *value* `[E; N]` does not: that would be two conversions; write `Set[u8](a)`.
 - In a local variable declaration the type arguments may be left out (`Set s = [..]`): they are taken from the
   elements, the first one deciding, with text literals taken as `[char]` and integer literals as `i32` unless the
-  declaration names the type (`Set[u8] s = [1, 2]`). An empty literal needs the type arguments.
+  declaration names the type (`Set[u8] s = [1, 2]`). An empty literal needs the type arguments. A collecting `for`
+  gives them by the type of the values it collects (`Map m = for i in 0..10usize { (i, f"{i}") }` is a
+  `Map[usize, [char]]`, see [Collecting loops](../expr/control-flow.md#collecting-loops)).
 - The literal allocates (the collection and the growable array with the elements): in a `@noalloc` function it is
   an error at the literal, and `--report=allocs` lists it.
 

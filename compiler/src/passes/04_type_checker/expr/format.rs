@@ -158,8 +158,9 @@ impl<'p> Checker<'p> {
     }
 
     /// An f-string used as a value: where text is expected (see [`TextConversion`]) its text becomes a new
-    /// `[char]` as with `.to_str()`, a temporary if only a slice or a link of it is taken. Elsewhere it is an error:
-    /// an f-string can only be written or converted.
+    /// `[char]` as with `.to_str()`, a temporary if only a slice or a link of it is taken; so it does without an
+    /// expected type in the elements of a `for` that give the type arguments of a collection
+    /// ([`Checker::fstrings_as_text`]). Elsewhere it is an error: an f-string can only be written or converted.
     pub(super) fn check_fstring_value(
         &mut self,
         parts: &[ast::FStrPart],
@@ -169,7 +170,8 @@ impl<'p> Checker<'p> {
     ) -> ExprId {
         // the holes are checked in any case
         let text = self.fstring_to_str(parts, span, origin);
-        let Some(ty) = ex.ty() else {
+        let owned_text = self.fstrings_as_text.then(|| self.types.intern(TyKind::Buffer(self.common.char)));
+        let Some(ty) = ex.ty().or(owned_text) else {
             self.report_fstring_without_text_type(span);
             return self.error_expr(span, origin);
         };

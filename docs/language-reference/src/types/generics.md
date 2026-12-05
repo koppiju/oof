@@ -55,8 +55,9 @@ Every type argument must satisfy the bounds of its parameter.
 
 *Since 0.0.14*, the type of a local variable declared with an initializer may name a generic type without any type
 arguments: `Set s = [1, 2]`, `Map m = make_map()`. The arguments are then taken from the initializer, as `x := e`
-takes the whole type: from the elements of a [collection literal](arrays.md#collection-literals) for the type's
-implicit constructor taking an `[E]`, otherwise from the initializer's type, which must be the same generic type. Either all type arguments are given or none; fields,
+takes the whole type: from the elements of a [collection literal](arrays.md#collection-literals) or the values of a
+[collecting `for`](../expr/control-flow.md#collecting-loops) for the type's implicit constructor taking an `[E]`,
+otherwise from the initializer's type, which must be the same generic type. Either all type arguments are given or none; fields,
 parameters, return types and declarations without initializer need them all. When the initializer does not
 determine them (an empty literal `Set s = []`), the error explains why and proposes `Set[T]`.
 

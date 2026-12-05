@@ -21,14 +21,9 @@ impl<'p> Checker<'p> {
         let mut tys = Vec::new();
         for (i, e) in elems.iter().enumerate() {
             let elem_ex = expected.as_ref().map_or(Expect::None, |tys| ex.with(tys[i]));
-            let v = self.check_expr(e, elem_ex);
-            // an untyped number takes the hinted type right away, before later elements use it: in
-            // `for i in 0..n { (i, f"{i}") }` collected into `[(usize, [char])]`, the f-string would fix `i` as `i32`
+            let mut v = self.check_expr(e, elem_ex);
             if let (Expect::Hint(_), Some(tys)) = (ex, &expected) {
-                let t = self.ety(v);
-                if self.is_literal_var(t) && self.eq_infer(t, tys[i], false).is_some() {
-                    self.eq_infer(t, tys[i], true);
-                }
+                v = self.take_tuple_hint(v, tys[i]);
             }
             // a converted element has the expected type (a failed conversion is reported for the element alone)
             let t = match (&expected, ex) {
@@ -41,6 +36,22 @@ impl<'p> Checker<'p> {
         }
         let ty = self.types.intern(TyKind::Tuple(tys));
         self.add_expr(ExprKind::Tuple(ids), ty, span, origin)
+    }
+
+    /// The tuple element `v` checked with the hint `hint`: an untyped number takes the hinted type right away, before
+    /// later elements use it (in `for i in 0..n { (i, f"{i}") }` collected into `[(usize, [char])]`, the f-string
+    /// would fix `i` as `i32`), and a text literal becomes the hinted owned text `[char]` (a tuple is converted where
+    /// it is built, so `for i in xs { (i, "x") }` collects into `[(u32, [char])]` only this way).
+    fn take_tuple_hint(&mut self, v: ExprId, hint: TyId) -> ExprId {
+        let t = self.ety(v);
+        if self.is_literal_var(t) && self.eq_infer(t, hint, false).is_some() {
+            self.eq_infer(t, hint, true);
+        }
+        let owned_text = matches!(self.kind_of(hint), TyKind::Buffer(c) if c == self.common.char);
+        if owned_text && matches!(self.ex(v).kind, ExprKind::Str(_)) {
+            return self.try_coerce(v, hint).unwrap_or(v);
+        }
+        v
     }
 
     /// `t.0` on the tuple `b` (of the element types `elems`): the element with the index `name`.

@@ -10,10 +10,13 @@
 //! converts as well.
 //!
 //! In a local variable declaration with an initializer, a generic type may be written without its type arguments
-//! (`Set s = [1, 2]`, `Map m = make()`): they are taken from the initializer, from the elements of a list literal
-//! through the element type `E` of the type's implicit constructor taking an `[E]`, or else from the initializer's
-//! type.
+//! (`Set s = [1, 2]`, `Map m = make()`): they are taken from the initializer, from the elements of a list literal or
+//! a collecting `for` through the element type `E` of the type's implicit constructor taking an `[E]`, or else from
+//! the initializer's type. The elements are typed on their own then, as owned values: a text literal is a `[char]`,
+//! and so is an f-string (`Map m = for i in 0..10usize { (i, f"{i}") }` is a `Map[usize, [char]]`); an untyped
+//! number gets its type by the usual defaulting (`Set s = for i in 0..10 { i }` is a `Set[i32]`).
 
+use super::collect::CollectInto;
 use super::for_loops::ForParts;
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
@@ -82,7 +85,7 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> Option<ExprId> {
         let init = self.sole_implicit_init(ty, |k| matches!(k, TyKind::Buffer(_)))?;
-        let arg = self.check_for(parts, Expect::Coerce(init.param), span, origin);
+        let arg = self.check_for(parts, CollectInto::Expected(Expect::Coerce(init.param)), span, origin);
         let arg = self.coerce(arg, init.param);
         Some(self.implicit_init_call(&init, arg, ty))
     }
@@ -108,10 +111,16 @@ impl<'p> Checker<'p> {
     /// The initializer `init` of a variable declared with the generic type `def` without type arguments (written
     /// `t`): the type arguments are taken from it. Returns the checked initializer and the variable's type.
     pub(super) fn check_init_inferring_args(&mut self, def: DefId, t: &ast::Type, init: &ast::Expr) -> (ExprId, TyId) {
-        if let ast::ExprKind::List(xs) = &unparen(init).kind
-            && let Some((func, elem, self_ty)) = self.literal_init_fn(def)
-        {
-            return self.infer_list_literal_args(def, (func, elem, self_ty), xs, t, init);
+        let literal_init = self.literal_init_fn(def);
+        match (&unparen(init).kind, literal_init) {
+            (ast::ExprKind::List(xs), Some(literal_init)) => {
+                return self.infer_list_literal_args(def, literal_init, xs, t, init);
+            }
+            (ast::ExprKind::For { binder, ty, binding, iter, body }, Some(literal_init)) => {
+                let parts = ForParts { binder: *binder, ty: ty.as_ref(), binding, iter, body };
+                return self.infer_for_args(def, literal_init, parts, t, init);
+            }
+            _ => {}
         }
         let id = self.check_expr(init, Expect::None);
         let found = self.resolve(self.ety(id));
@@ -126,7 +135,7 @@ impl<'p> Checker<'p> {
                     .local_label(init.span, format!("this has type `{fs}`"))
                     .note(format!(
                         "a generic type written without type arguments takes them from the initializer, which must be \
-                         a `{name}` or a list literal for its implicit constructor"
+                         a `{name}`, or a list literal or collecting `for` for its implicit constructor"
                     ))
                     .hint(format!("give the type arguments: `{}`", self.generic_spelling(def)));
                 self.emit(d);
@@ -142,7 +151,7 @@ impl<'p> Checker<'p> {
     fn infer_list_literal_args(
         &mut self,
         def: DefId,
-        (func, elem, self_ty): (DefId, TyId, TyId),
+        literal_init: (DefId, TyId, TyId),
         xs: &[ast::Expr],
         t: &ast::Type,
         init: &ast::Expr,
@@ -153,22 +162,11 @@ impl<'p> Checker<'p> {
             let t = self.resolve(self.ety(*first));
             self.owned_text(t)
         });
-        let mut subst = vec![None; self.generics_of(func).len()];
-        if let Some(found) = found {
-            self.match_ty(elem, found, &mut subst);
+        if found == Some(error) {
+            return (self.error_expr(init.span, init.id), error);
         }
-        let TyKind::Struct { args, .. } = self.kind_of(self_ty) else {
-            return (self.error_expr(init.span, init.id), error);
-        };
-        let args: Option<Vec<TyId>> = args.iter().map(|a| self.subst_known(*a, &subst)).collect();
-        let Some(args) = args.filter(|_| found != Some(error)) else {
-            if found != Some(error) {
-                self.report_uninferable_literal(def, t, init, xs.is_empty());
-            }
-            return (self.error_expr(init.span, init.id), error);
-        };
-        let ty = self.types.intern(TyKind::Struct { def, args });
-        let Some(ii) = self.instantiate_implicit_init(func, ty) else {
+        let Some((ii, ty)) = self.init_for_elements(def, literal_init, found) else {
+            self.report_uninferable_literal(def, t, init, xs.is_empty());
             return (self.error_expr(init.span, init.id), error);
         };
         let TyKind::Buffer(elem) = self.kind_of(ii.param) else { return (self.error_expr(init.span, init.id), error) };
@@ -177,8 +175,58 @@ impl<'p> Checker<'p> {
         (self.implicit_init_call(&ii, arg, ty), ty)
     }
 
+    /// `C x = for .. { .. }` for a type `C` written without type arguments whose implicit constructor takes an
+    /// `[E]`: the loop collects owned values of its body's type into a growable array (an f-string is taken as its
+    /// text), and the type arguments are those that make `E` that type; the array is passed to the constructor.
+    fn infer_for_args(
+        &mut self,
+        def: DefId,
+        literal_init: (DefId, TyId, TyId),
+        parts: ForParts,
+        t: &ast::Type,
+        init: &ast::Expr,
+    ) -> (ExprId, TyId) {
+        let outer = std::mem::replace(&mut self.fstrings_as_text, true);
+        let id = self.check_for(parts, CollectInto::Owned, init.span, init.id);
+        self.fstrings_as_text = outer;
+        let error = self.common.error;
+        let found = self.resolve(self.ety(id));
+        let elem = match self.kind_of(found) {
+            TyKind::Error => return (id, error),
+            TyKind::Buffer(elem) => Some(self.resolve(elem)),
+            _ => None,
+        };
+        let Some((ii, ty)) = self.init_for_elements(def, literal_init, elem).filter(|_| {
+            // a link to a text literal inside an element (`(i, "x")`) cannot be stored as owned text
+            elem.is_some_and(|e| self.owned_text(e) == e)
+        }) else {
+            self.report_uninferable_for(def, (literal_init.0, literal_init.1), elem, t, init);
+            return (self.error_expr(init.span, init.id), error);
+        };
+        let arg = self.coerce(id, ii.param);
+        (self.implicit_init_call(&ii, arg, ty), ty)
+    }
+
+    /// The implicit constructor `func` of the generic struct `def` (taking an `[E]`, `Self` = `self_ty`) and the
+    /// type of `def` it builds, for the type arguments that make `E` the element type `found`; `None` if there is no
+    /// element type or it does not determine every type argument.
+    fn init_for_elements(
+        &mut self,
+        def: DefId,
+        (func, elem, self_ty): (DefId, TyId, TyId),
+        found: Option<TyId>,
+    ) -> Option<(ImplicitInit, TyId)> {
+        let mut subst = vec![None; self.generics_of(func).len()];
+        self.match_ty(elem, found?, &mut subst);
+        let TyKind::Struct { args, .. } = self.kind_of(self_ty) else { return None };
+        let args = args.iter().map(|a| self.subst_known(*a, &subst)).collect::<Option<Vec<TyId>>>()?;
+        let ty = self.types.intern(TyKind::Struct { def, args });
+        let ii = self.instantiate_implicit_init(func, ty)?;
+        Some((ii, ty))
+    }
+
     /// The type `ty` of an element with text literals (`&[char; N]`, also inside tuples) taken as owned text `[char]`.
-    fn owned_text(&mut self, ty: TyId) -> TyId {
+    pub(super) fn owned_text(&mut self, ty: TyId) -> TyId {
         match self.kind_of(ty) {
             TyKind::Link { target, .. } if self.is_text_array(target) => {
                 self.types.intern(TyKind::Buffer(self.common.char))
@@ -206,6 +254,38 @@ impl<'p> Checker<'p> {
         let d = self
             .err(t.span, format!("cannot infer the type arguments of `{name}`"))
             .local_label(init.span, "the type arguments are taken from this literal")
+            .note(why)
+            .hint(format!("give the type arguments: `{}`", self.generic_spelling(def)));
+        self.emit(d);
+    }
+
+    /// Reports a collecting `for` whose elements (of type `found`; `None` if it collects nothing) do not determine
+    /// the type arguments of `def`, whose implicit constructor `func` takes an `[elem]`.
+    fn report_uninferable_for(
+        &mut self,
+        def: DefId,
+        (func, elem): (DefId, TyId),
+        found: Option<TyId>,
+        t: &ast::Type,
+        init: &ast::Expr,
+    ) {
+        let (name, es) = (self.program.def(def).name.clone(), self.ty_str(elem));
+        let label = match found {
+            Some(f) => format!("its elements have type `{}`", self.ty_str(f)),
+            None => "this loop collects no values: its body has no value".to_string(),
+        };
+        let why = match found {
+            Some(f) if self.owned_text(f) != f => format!(
+                "a `{name}` owns its elements, but these hold links to text literals, which the inferred type \
+                 arguments would keep"
+            ),
+            Some(f) => format!("the elements of a `{name}` have the form `{es}`, which `{}` does not have", self.ty_str(f)),
+            None => format!("`{name}` takes its type arguments from the type of the loop's elements"),
+        };
+        let d = self
+            .err(t.span, format!("cannot infer the type arguments of `{name}`"))
+            .local_label(init.span, label)
+            .with_label(self.def_label(func, format!("the `@implicit` constructor taking a `[{es}]`")))
             .note(why)
             .hint(format!("give the type arguments: `{}`", self.generic_spelling(def)));
         self.emit(d);

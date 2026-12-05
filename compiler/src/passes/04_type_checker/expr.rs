@@ -192,7 +192,7 @@ impl<'p> Checker<'p> {
                 {
                     return id;
                 }
-                self.check_for(parts, ex, span, origin)
+                self.check_for(parts, collect::CollectInto::Expected(ex), span, origin)
             }
             K::Match { scrutinee, arms } => self.check_match(scrutinee, arms, ex, span, origin),
             K::Lock { targets, body } => self.check_lock(targets, body, ex, span, origin),
