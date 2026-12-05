@@ -8,6 +8,9 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The language server explains the error syntax as D228 defines it: hover on `oof`, `!`, `!!`, `catch` and the error
+  clause `!E` (which is `Result[T, E]`) speaks of variants, error types and stored results, and `|` / `&` between
+  two type names shows what an enum set type is. Completion in a `match` on a stored result offers `Ok` and `Err`.
 - Diagnostics speak of variants, error types and error clauses instead of error ids and error sets (`` `Empty` is
   not a variant of `RangeErr`, the error type of this function ``, `` `main` cannot have an error clause ``). The
   internal "any error" type left over from `all` is gone: comparing two set values converts both to the set of their

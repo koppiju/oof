@@ -135,6 +135,7 @@ fn punct_key(tokens: &[Token], i: usize, p: Punct, next: Option<&TokenKind>) -> 
     let next_is_mut = next == Some(&TokenKind::Keyword(Keyword::Mut));
     let binary = after_operand(tokens, i);
     let name_follows = tokens.get(i + 1).is_some_and(|n| !n.newline_before && matches!(n.kind, TokenKind::Ident(_)));
+    let set_operator = binary && type_name_at(tokens, i.wrapping_sub(1)) && type_name_at(tokens, i + 1);
     Some(match p {
         // after an operand, `?` is an error (D222); elsewhere it starts an optional type
         P::Question if binary => return None,
@@ -154,6 +155,8 @@ fn punct_key(tokens: &[Token], i: usize, p: Punct, next: Option<&TokenKind>) -> 
         P::Hash if matches!(next, Some(TokenKind::Ident(n)) if n == "own") => ("#own", true),
         P::Hash if next_is_mut => ("#mut", true),
         P::Hash => ("#", false),
+        // `ParseErr | RangeErr`: between two type names, an enum set type
+        P::Or | P::And if set_operator => ("A | B", false),
         P::Star | P::And if binary => return None,
         P::Star if next_is_mut => ("*mut", true),
         P::Star => ("*", false),
@@ -168,6 +171,17 @@ fn punct_key(tokens: &[Token], i: usize, p: Punct, next: Option<&TokenKind>) -> 
         P::Bang if binary => ("!", false),
         _ => return None,
     })
+}
+
+/// Whether `tokens[i]` is a name written like a type: capitalized and not all capitals (`ParseErr`, not the constant
+/// `MAX` or the variable `flags`), so that `|` and `&` between two of them form an enum set type.
+fn type_name_at(tokens: &[Token], i: usize) -> bool {
+    match tokens.get(i).map(|t| &t.kind) {
+        Some(TokenKind::Ident(name)) => {
+            name.starts_with(|c: char| c.is_ascii_uppercase()) && name.chars().any(|c| c.is_ascii_lowercase())
+        }
+        _ => false,
+    }
 }
 
 /// Whether `tokens[i]` follows an operand on the same line, so that it is a binary or postfix operator (`a * b`,
@@ -259,6 +273,10 @@ mod tests {
         assert_eq!(key(src, ":=", 0).as_deref(), Some(":="));
         assert_eq!(key(src, "* b", 0), None);
         assert_eq!(key(src, "& c", 0), None);
+        let sets = "u32 f() !ParseErr | RangeErr { a | b }\nuse ParseErr & AppErr as Both";
+        assert_eq!(key(sets, "| RangeErr", 0).as_deref(), Some("A | B"));
+        assert_eq!(key(sets, "& AppErr", 0).as_deref(), Some("A | B"));
+        assert_eq!(key(sets, "| b", 0), None);
         assert_eq!(key(src, "!\n", 0).as_deref(), Some("!"));
         assert_eq!(key(src, "!!", 0).as_deref(), Some("!!"));
         assert_eq!(key(src, "?!", 0).as_deref(), Some("?!"));
