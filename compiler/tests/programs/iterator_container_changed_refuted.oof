@@ -1,0 +1,31 @@
+//@ compile-fail: overwriting `b.items` destroys its old value, but `x` may still link into it and is used afterwards
+// An iterator of links holds an ordinary link (D225): replacing the storage its values link into while one of them
+// is still used is rejected where the compiler sees it.
+use std.io
+
+struct Bag([u32] items)
+
+struct BagIter(&Bag bag, usize i)
+
+impl Iterator[&u32] for BagIter {
+    ?&u32 mut.next() {
+        []u32 s = this.bag.items[..]
+        i := this.i
+        if i >= s.len { return none }
+        this.i = i + 1
+        &s[i]
+    }
+}
+
+impl Iterable[&u32] for Bag {
+    BagIter .iter() { BagIter(this, 0) }
+}
+
+u8 main() {
+    mut b := Bag([1, 2, 3])
+    for x in &b {
+        b.items = [7]
+        io::println(*x)
+    }
+    0
+}

@@ -22,7 +22,7 @@ impl<'p> Checker<'p> {
     }
 
     /// The source text of `span` in the current module.
-    fn source_text(&self, span: Span) -> String {
+    pub(super) fn source_text(&self, span: Span) -> String {
         let source = &self.program.module(self.module).source;
         source.get(span.lo..span.hi).unwrap_or_default().to_string()
     }

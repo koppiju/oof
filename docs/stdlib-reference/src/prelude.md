@@ -32,6 +32,64 @@ pub trait Clone {
 | `pub trait Clone` | An independent duplicate of a value, including the resources it owns. `@impl(Clone)` lets the compiler implement it for a struct or enum whose fields all implement it. |
 | `Self .clone()` | A deep copy of the value: the copy owns duplicates of everything the original owns. `this` is only borrowed. |
 
+### Iterators
+
+*Since 0.0.9-preview (D225).* The iterator traits are [generic traits](../../language-reference/book/items/traits.html#generic-traits)
+that `for` loops use for every type that is not a range or a built-in sequence
+([Iterators](../../language-reference/book/expr/control-flow.html#iterators)):
+
+```oof
+pub trait Iterator[T] {
+    ?T mut.next()
+}
+pub trait Iterable[T] {
+    Iterator[T] .iter()
+}
+pub trait IterableMut[T] {
+    Iterator[T] mut.iter_mut()
+}
+pub trait IntoIterator[T] {
+    Iterator[T] into_iter(Self c)
+}
+```
+
+| Item | Description |
+|---|---|
+| `pub trait Iterator[T]` | A source of values that a `for` loop takes one by one: `for x in it` calls `it.next()` until it returns `none`. |
+| `?T mut.next()` | The next value, `none` once there are no more. |
+| `pub trait Iterable[T]` | A container whose elements a `for` loop links to: `for x in &c` (also `for &x in c`) iterates over `c.iter()`. |
+| `Iterator[T] .iter()` | An iterator over links to the elements (some type implementing `Iterator[T]`, chosen by the impl); it links to `this`. |
+| `pub trait IterableMut[T]` | A container whose elements a `for` loop links to mutably: `for x in &mut c` (also `for &mut x in c`). |
+| `Iterator[T] mut.iter_mut()` | An iterator over mutable links to the elements; it links to `this`. |
+| `pub trait IntoIterator[T]` | A container that a `for` loop consumes: `for x in c` moves `c` into `C::into_iter(c)` (also `c->into_iter()`). |
+| `Iterator[T] into_iter(Self c)` | An iterator that owns the elements of `c` and hands them out one by one. |
+
+```oof
+use std.io
+
+struct Countdown(u32 n)
+
+impl Iterator[u32] for Countdown {
+    ?u32 mut.next() {
+        if this.n == 0 { return none }
+        this.n -= 1
+        this.n + 1
+    }
+}
+
+u8 main() {
+    for i in Countdown(3) { io::print(f"{i} ") }
+    io::println("")
+    0
+}
+```
+
+```text
+3 2 1 
+```
+
+The collections of [`std.collections`](collections.md) implement them.
+
 ## Functions
 
 The prelude's functions are implemented by the compiler.

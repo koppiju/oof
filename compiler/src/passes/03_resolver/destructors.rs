@@ -101,6 +101,7 @@ fn provided_destructor(name: &ast::Ident, generics: &[ast::GenericParam]) -> Ite
         generics: generics.to_vec(),
         header_bounds: vec![],
         trait_: None,
+        trait_args: vec![],
         self_ty: path_ty(name, args),
         items: vec![drop],
     };

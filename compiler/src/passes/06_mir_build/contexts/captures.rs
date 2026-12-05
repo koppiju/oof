@@ -350,6 +350,7 @@ impl Classifier<'_, '_> {
                         self.walk(*seq, su)
                     }
                     ForIter::Consume { seq } => self.walk(*seq, Use::Value),
+                    ForIter::Next { init, next, .. } => self.walk_all(&[*init, *next], Use::Value),
                 }
                 self.walk(*body, Use::Value)
             }

@@ -89,7 +89,7 @@ impl<'p> Checker<'p> {
     /// arguments of `ty` (or `ty` itself, the `Self` of a trait member) and the explicit ones are known.
     fn self_cand(&mut self, f: DefId, ty: TyId, explicit: &[TyId], ex: Expect) -> Cand {
         let in_trait = self.program.def(f).parent.is_some_and(|p| self.traits.contains_key(&p));
-        let mut known = if in_trait { vec![ty] } else { self.type_args_of(ty) };
+        let mut known = if in_trait { self.trait_member_args(f, ty) } else { self.type_args_of(ty) };
         known.extend(explicit.iter().copied());
         self.cand_of(f, false, &known, ex)
     }

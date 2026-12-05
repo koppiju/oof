@@ -13,6 +13,7 @@ mod errors;
 mod exhaustiveness;
 pub(super) mod for_loops;
 mod format;
+mod iterators;
 mod lambdas;
 mod membership;
 mod memory;

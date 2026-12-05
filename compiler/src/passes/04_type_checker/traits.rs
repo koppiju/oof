@@ -13,7 +13,7 @@ use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
-use crate::datastructures::types::generics::{GenericParam, Generics, LangItems, TraitImpl, TraitSig};
+use crate::datastructures::types::generics::{IterItems, LangItems, OpaqueRet, TraitImpl, TraitSig};
 use crate::datastructures::types::numeric::NumMarkers;
 use crate::passes::resolver::NUM_MODULE;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -25,16 +25,14 @@ impl<'p> Checker<'p> {
     // declarations
     // --------------------------------------------------------------------------------------------
 
-    /// Collects a trait and its members. Inside the trait, `Self` is the type parameter 0 bounded by the trait.
+    /// Collects a trait and its members. Inside the trait, `Self` is the type parameter 0 bounded by the trait; the
+    /// parameters of a generic trait follow, then its hidden parameters (`generic_traits.rs`).
     pub(super) fn collect_trait(&mut self, module: ModuleId, item: &'p ast::Item, t: &'p ast::TraitItem) {
         let Some(def) = self.def_of(module, item.id) else { return };
-        if !t.generics.is_empty() {
-            self.unsupported(t.name.span, "generic traits are");
-        }
-        let self_generics =
-            Generics { params: vec![GenericParam { name: "Self".into(), bounds: vec![def] }], inherited: 0 };
+        let self_generics = self.trait_generics(module, def, t);
         let self_ty = self.types.intern(TyKind::Param { index: 0, name: "Self".into() });
-        let mut sig = TraitSig { members: Vec::new(), provided: HashSet::new() };
+        let params = t.generics.len();
+        let mut sig = TraitSig { members: Vec::new(), provided: HashSet::new(), params, opaque: vec![] };
         let mut names: HashMap<&str, Span> = HashMap::new();
         for member in &t.items {
             self.check_item_attrs(member);
@@ -64,9 +62,13 @@ impl<'p> Checker<'p> {
             if !f.sig.generics.is_empty() {
                 self.unsupported(f.sig.name.span, "type parameters of trait functions are");
             }
-            let mut g = self_generics.clone();
-            g.inherited = 1;
-            self.item_generics.insert(d, g);
+            self.item_generics.insert(d, self_generics.clone());
+            if let Some(named) = self.opaque_trait(module, &f.sig.ret) {
+                // the hidden parameters follow `Self` and the declared ones, in the order of the members
+                let index = 1 + sig.params + sig.opaque.len();
+                self.opaque_rets.insert(d, &f.sig.ret);
+                sig.opaque.push(OpaqueRet { member: d, index, trait_: named, args: vec![] });
+            }
             if f.body.is_some() {
                 sig.provided.insert(d);
             }
@@ -108,6 +110,8 @@ impl<'p> Checker<'p> {
         let fmt = find("std.fmt", "Fmt");
         let hash = find("std.hash", "Hash");
         let hasher = find("std.hash", "Hasher");
+        let (iterator, iterable) = (find("std.prelude", "Iterator"), find("std.prelude", "Iterable"));
+        let (iterable_mut, into_iterator) = (find("std.prelude", "IterableMut"), find("std.prelude", "IntoIterator"));
         self.lang = LangItems {
             copy,
             affine: find("std.prelude", "Affine"),
@@ -137,6 +141,16 @@ impl<'p> Checker<'p> {
                 signed: find(NUM_MODULE, "signed"),
                 unsigned: find(NUM_MODULE, "unsigned"),
                 float: find(NUM_MODULE, "float"),
+            },
+            iter: IterItems {
+                iterator,
+                next: member(iterator, "next"),
+                iterable,
+                iter: member(iterable, "iter"),
+                iterable_mut,
+                iter_mut: member(iterable_mut, "iter_mut"),
+                into_iterator,
+                into_iter: member(into_iterator, "into_iter"),
             },
         };
     }
@@ -172,12 +186,19 @@ impl<'p> Checker<'p> {
         None
     }
 
-    /// Records `impl tr for self_ty` (the impl `def` in `module`), checking the orphan rule
+    /// Records `impl tr[trait_args] for self_ty` (the impl `def` in `module`), checking the orphan rule
     /// (`docs/language-reference/src/items/traits.md#the-orphan-rule`): the impl must be in the module that declares the trait or
     /// in the module that declares the (nominal) type. liboof may implement its traits for built-in types in any of
     /// its modules (`std.collections` implements `Eq` for text), so that only the programs using such a module
     /// compile the impl.
-    pub(super) fn add_trait_impl(&mut self, module: ModuleId, def: DefId, tr: DefId, self_ty: TyId) {
+    pub(super) fn add_trait_impl(
+        &mut self,
+        module: ModuleId,
+        def: DefId,
+        tr: DefId,
+        self_ty: TyId,
+        trait_args: Vec<TyId>,
+    ) {
         let trait_module = self.program.def(tr).module;
         let type_module = match self.kind_of(self_ty) {
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } | TyKind::Ext { def, .. } => {
@@ -207,7 +228,8 @@ impl<'p> Checker<'p> {
             self.emit(d);
         }
         let generics = self.generics.clone();
-        self.trait_impls.push(TraitImpl { def, module, trait_: tr, generics, self_ty, members: HashMap::new() });
+        let members = HashMap::new();
+        self.trait_impls.push(TraitImpl { def, module, trait_: tr, generics, self_ty, trait_args, members });
     }
 
     // --------------------------------------------------------------------------------------------
@@ -217,6 +239,7 @@ impl<'p> Checker<'p> {
     /// Checks every trait impl against its trait (`docs/language-reference/src/items/traits.md#trait-impls`) and records which
     /// function implements which member; then reports conflicting impls.
     pub(super) fn trait_impl_rules(&mut self) {
+        self.lower_opaque_rets();
         for i in 0..self.trait_impls.len() {
             let (def, module, tr, self_ty) = {
                 let imp = &self.trait_impls[i];
@@ -224,9 +247,11 @@ impl<'p> Checker<'p> {
             };
             self.enter_generic_item(module, def);
             let fns: Vec<DefId> = self.program.impls.iter().find(|x| x.def == def).map(|x| x.fns.clone()).unwrap_or_default();
+            self.bind_opaque_args(i, &fns);
+            let trait_args = self.trait_impls[i].trait_args.clone();
             let mut members = HashMap::new();
             for f in fns {
-                if let Some(m) = self.check_impl_member(tr, self_ty, f)
+                if let Some(m) = self.check_impl_member(tr, (self_ty, &trait_args), f)
                     && members.insert(m, f).is_some()
                 {
                     let span = self.program.def(f).span;
@@ -238,16 +263,17 @@ impl<'p> Checker<'p> {
                     self.emit(d);
                 }
             }
-            self.report_missing_members(def, tr, self_ty, &members);
+            self.report_missing_members(def, tr, (self_ty, &trait_args), &members);
             self.check_intrinsic_conflict(def, tr, self_ty);
             self.trait_impls[i].members = members;
         }
         self.report_conflicting_impls();
+        self.check_opaque_impls();
     }
 
-    /// Checks the impl function `f` (in `impl tr for self_ty`) against the trait member of the same name; returns
-    /// that member.
-    fn check_impl_member(&mut self, tr: DefId, self_ty: TyId, f: DefId) -> Option<DefId> {
+    /// Checks the impl function `f` (in `impl tr[trait_args] for self_ty`) against the trait member of the same
+    /// name; returns that member.
+    fn check_impl_member(&mut self, tr: DefId, (self_ty, trait_args): (TyId, &[TyId]), f: DefId) -> Option<DefId> {
         let info = &self.fn_items[&f];
         let (item, sig) = (info.item, &info.f.sig);
         let name = sig.name.name.clone();
@@ -303,7 +329,7 @@ impl<'p> Checker<'p> {
             }
             _ => {}
         }
-        let expected = self.member_sig_for(member, self_ty);
+        let expected = self.member_sig_for(member, self_ty, trait_args);
         let actual = self.fns[&f].clone();
         let mut problems = Vec::new();
         if expected.receiver != actual.receiver {
@@ -335,14 +361,22 @@ impl<'p> Checker<'p> {
         Some(member)
     }
 
-    /// The signature of the trait member `member` for the implementing type `self_ty`.
-    pub(super) fn member_sig_for(&mut self, member: DefId, self_ty: TyId) -> crate::datastructures::types::sigs::FnSig {
+    /// The signature of the trait member `member` for the implementing type `self_ty` and the trait arguments
+    /// `trait_args` (of a generic trait).
+    pub(super) fn member_sig_for(
+        &mut self,
+        member: DefId,
+        self_ty: TyId,
+        trait_args: &[TyId],
+    ) -> crate::datastructures::types::sigs::FnSig {
         let mut sig = self.fns[&member].clone();
+        let mut args = vec![self_ty];
+        args.extend_from_slice(trait_args);
         for p in &mut sig.params {
-            p.ty = self.types.subst(p.ty, &[self_ty]);
+            p.ty = self.types.subst(p.ty, &args);
         }
-        sig.ret = self.types.subst(sig.ret, &[self_ty]);
-        sig.result = self.types.subst(sig.result, &[self_ty]);
+        sig.ret = self.types.subst(sig.ret, &args);
+        sig.result = self.types.subst(sig.result, &args);
         sig.self_ty = Some(self_ty);
         sig
     }
@@ -359,7 +393,13 @@ impl<'p> Checker<'p> {
     }
 
     /// Every required function of the trait must be defined by the impl.
-    fn report_missing_members(&mut self, def: DefId, tr: DefId, self_ty: TyId, members: &HashMap<DefId, DefId>) {
+    fn report_missing_members(
+        &mut self,
+        def: DefId,
+        tr: DefId,
+        (self_ty, trait_args): (TyId, &[TyId]),
+        members: &HashMap<DefId, DefId>,
+    ) {
         let sig = self.traits[&tr].clone();
         let missing: Vec<DefId> =
             sig.members.iter().copied().filter(|m| !sig.provided.contains(m) && !members.contains_key(m)).collect();
@@ -371,7 +411,7 @@ impl<'p> Checker<'p> {
         let mut d = Diag::error(self.module, self.program.def(def).span, msg);
         for m in missing {
             let name = self.program.def(m).name.clone();
-            let msig = self.member_sig_for(m, self_ty);
+            let msig = self.member_sig_for(m, self_ty, trait_args);
             let shown = self.sig_display(&name, &msig);
             let label = self.def_label(m, format!("`{shown}` is declared here"));
             d = d.note(format!("missing `{}`", shown)).with_label(label);

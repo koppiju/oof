@@ -26,6 +26,21 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   up in error mode, as before. The editor's hint at an error exit names the calls it makes (`on error:
   stream->drop()`, `tx->abort()`), the hover names the method, and each `error_releases` entry of
   `--report=json` adds the call (`"call": "tx->abort()"`).
+- Iterators (D225): `for` loops over any type through the iterator traits of the prelude, which programs implement
+  for their own types: `Iterator[T]` (`?T mut.next()`; `for x in it` moves the iterator into the loop, `for x in
+  &mut it` iterates it in place), `Iterable[T]` (`for x in &c` and `for &x in c` call `c.iter()`), `IterableMut[T]`
+  (`for x in &mut c`, `c.iter_mut()`) and `IntoIterator[T]` (`for x in c` consumes `c` through `C::into_iter(c)`).
+  Ranges, arrays, growable arrays and slices keep their direct code. Unpacking (`for (k, v) in &m`) and collecting
+  loops work as before, including the conversion into collections (`Set[[char]] names = for (n, _) in &ages {
+  n.copy() }`). A container that can only be linked to gets the error "cannot consume" with the fix `for x in &c`.
+  The iterator of a container holds an ordinary link to it: a loop that only reads needs no runtime check, and
+  changing the container while a link from the iterator is used gets the usual relocation or lifetime check (a
+  compile error where it would always fail).
+- Generic traits, the part iterators need (D225, first part of D162): `trait Iterator[T] { .. }`, impls naming the
+  arguments (`impl Iterator[u32] for Counter`), and members returning some type that implements a trait
+  (`Iterator[T] .iter()`), which each impl chooses. A type implements a trait at most once, so calls on a known type
+  take the arguments from its impl (`c.next()` has type `?u32`). Bounds with generic traits, calls through type
+  parameters and several impls per type with different arguments are not supported yet (errors that say so).
 - Moving out of the target of an optional owner (`T x = *o?!`, `a, _ := *o?!`, `x := (*o?!).f`) takes the owner
   out of the optional, leaving `none`, and frees the allocation once the moved-out parts are gone. The target was
   moved out while the optional kept pointing to it, so it was destroyed again with the optional: the links in it

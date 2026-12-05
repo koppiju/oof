@@ -129,16 +129,19 @@ impl Mono<'_> {
         inst
     }
 
-    /// `f` (implementing the member `member` of the trait `tr` for `self_ty`), or an adapter with the member's
-    /// signature if `f`'s result type differs (a smaller error set).
-    pub(super) fn adapt_errset(&mut self, tr: DefId, member: DefId, self_ty: TyId, f: DefId) -> DefId {
+    /// `f` (implementing the member `member` of the trait `tr` for the type arguments `args`, `Self` first), or an
+    /// adapter with the member's signature if `f`'s result type differs (a smaller error set).
+    pub(super) fn adapt_errset(&mut self, tr: DefId, member: DefId, args: &[TyId], f: DefId) -> DefId {
         let Some(generic_sig) = self.generic.fns.get(&member).cloned() else { return f };
-        let sig = self.concrete_sig(&generic_sig, &[self_ty]);
+        let self_ty = args[0];
+        let sig = self.concrete_sig(&generic_sig, args);
         let f_result = self.typed.fns.get(&f).map(|s| s.result);
         if f_result == Some(sig.result) {
             return f;
         }
-        let key = (member, vec![self_ty, f_result.unwrap_or(sig.result)]);
+        let mut key_args = args.to_vec();
+        key_args.push(f_result.unwrap_or(sig.result));
+        let key = (member, key_args);
         if let Some(d) = self.fn_instances.get(&key) {
             return *d;
         }

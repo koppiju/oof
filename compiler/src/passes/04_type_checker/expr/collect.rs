@@ -188,6 +188,7 @@ impl<'p> Checker<'p> {
                 TyKind::Array { len, .. } => Some(len),
                 _ => None,
             },
+            ForIter::Next { .. } => None,
         }
     }
 

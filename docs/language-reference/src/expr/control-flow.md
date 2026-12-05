@@ -121,8 +121,9 @@ The iterand must be one of the following:
 | *owning container*: array `[T; N]`, growable array `[T]`, or an owner `*[T; N]` / `*[T]` of one (value or place) | copy `T`: a copy of each element, a place stays usable; move `T`: *consuming*, each element is moved into `x` | links to each element |
 | slice `[]T`, `[]mut T`, or a link to an array or growable array (`&[T]`, `&mut [T; N]`, ..) | copy `T`: a copy of each element; move `T`: error (hint: `for &x in e`) | links to each element; `&mut` needs `[]mut T` / `&mut` |
 | `&a`, `&mut a` written as the iterand | links to each element (`&T`, `&mut T`): `for x in &a` is `for &x in a` | error: the iterand already links |
+| any other type: an iterator or a container implementing the [iterator traits](#iterators) | the values of the iterator: `c` consumed, `&c` / `&mut c` linked | as `for x in &c` / `for x in &mut c` |
 
-Elements are visited in increasing index order. The bounds of a range and the length of a slice are determined once,
+Elements of arrays and slices are visited in increasing index order. The bounds of a range and the length of a slice are determined once,
 when the iterand is evaluated; so is the length of a container whose elements are copied, and each access checks the
 current length (bounds check `B`, proven when the container does not change in the body).
 
@@ -157,6 +158,66 @@ for &mut n in nodes { n.value = 0 }   // also: for &mut *Node n in nodes, for n 
 workers := for i in 0..4 { context { work(i) } }
 for w in workers { total += w->join() }   // consumes `workers`, which need not be `mut`
 ```
+
+### Iterators
+
+*Since 0.0.9-preview (D225).* A `for` loop over a value of any other type uses the iterator traits of the prelude,
+which a type of your own can implement:
+
+```oof
+pub trait Iterator[T] { ?T mut.next() }                    // the next value, `none` at the end
+pub trait Iterable[T] { Iterator[T] .iter() }              // links to the elements: `for x in &c`
+pub trait IterableMut[T] { Iterator[T] mut.iter_mut() }    // mutable links: `for x in &mut c`
+pub trait IntoIterator[T] { Iterator[T] into_iter(Self c) } // consumes: `for x in c`
+```
+
+They are [generic traits](../items/traits.md#generic-traits) whose argument `T` is the type of the loop variable;
+`Iterator[T] .iter()` returns some type implementing `Iterator[T]` that each impl chooses. After the built-in forms
+above (ranges, arrays, growable arrays, slices, which keep their direct code and their analyses), the iterand is
+resolved in this order:
+
+| Iterand | The loop | Loop variable |
+|---|---|---|
+| `&c`, or `c` with the binder `&x` | over `c.iter()` (`Iterable[T]`) | `T`, usually links |
+| `&mut c`, or `c` with the binder `&mut x`; `c` a mutable place | over `c.iter_mut()` (`IterableMut[T]`) | `T`, usually mutable links |
+| `&mut it` of an `Iterator[T]` | over `it` in place: the iterator stays usable after the loop | `T` |
+| a link `l` to a container | as `&*l` (`&mut *l` with the binder `&mut x`) | as above |
+| `it` of an `Iterator[T]` (value or place) | over `it`, which is moved into the loop | `T` |
+| `c` of an `IntoIterator[T]` | over `C::into_iter(c)`: `c` is consumed | `T`, owned |
+
+An owner `*C` is iterated like `C`. A container that implements `Iterable` but not `IntoIterator` cannot be
+consumed: `for x in c` is an error with the fix `for x in &c`. The loop keeps the iterator in a hidden variable
+and calls `next` until it returns `none`; leaving the loop early destroys the iterator (with the elements an owning
+iterator has not handed out). Unpacking and [collecting](#collecting-loops) work as for the built-in forms:
+
+```oof
+struct Countdown(u32 n)
+
+impl Iterator[u32] for Countdown {
+    ?u32 mut.next() {
+        if this.n == 0 { return none }
+        this.n -= 1
+        this.n + 1
+    }
+}
+
+for i in Countdown(3) { io::print(f"{i} ") }     // 3 2 1
+Map[[char], u32] ages = [("ada", 36), ("alan", 41)]
+for (name, age) in &ages { io::println(f"{name}: {age}") }   // (&[char], &u32)
+for (_, age) in &mut ages { *age += 1 }                       // (&[char], &mut u32)
+Set names = for (name, _) in &ages { name.copy() }           // collects into a `Set[[char]]`
+```
+
+The collections of [`std.collections`](../stdlib/index.md) implement the traits: a `Map[K, V]` yields its entries
+`(&K, &V)` / `(&K, &mut V)` / `(K, V)`, a `Set[T]` its elements `&T` / `T`, a `Deque[T]` its elements from front to
+back (`&T`, `&mut T`, `T`) and a `Heap[T]` its elements by link in no particular order, or consumed, largest first.
+
+**Iterators and memory safety.** An iterator over links into a container holds a link to the container (`MapIter`
+holds `&Map[K, V]`), and the values it returns link into the container's storage. For hybrid borrow checking these
+are ordinary links: a loop that only reads needs no runtime check, and a body that changes the container (an
+`insert` that may relocate the entries, a `clear`) while a link from the iterator is still used gets the same
+relocation or lifetime check as an index loop that keeps a link from `get` (reported, and an error in
+[static mode](../hbc/static-mode.md)), or a compile error where the check would always fail.
 
 ### Collecting loops
 

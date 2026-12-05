@@ -266,6 +266,8 @@ pub struct ImplItem {
     /// the bounds written in the header at a parameter's occurrence (`impl Vector[T: Copy + Fmt]`)
     pub header_bounds: Vec<GenericParam>,
     pub trait_: Option<Path>,
+    /// the type arguments of a generic trait: `impl Iterator[u32] for Counter`
+    pub trait_args: Vec<Type>,
     pub self_ty: Type,
     pub items: Vec<Item>,
 }

@@ -455,6 +455,11 @@ impl ExprKind {
                         e(hi)
                     }
                     ForIter::Elements { seq, .. } | ForIter::Consume { seq } => e(seq),
+                    ForIter::Next { init, next, pat, .. } => {
+                        e(init);
+                        e(next);
+                        p(pat)
+                    }
                 }
                 e(body)
             }
@@ -498,6 +503,7 @@ impl ExprKind {
     /// [`PatKind::bound_local`]).
     pub fn declared_locals(&self) -> Vec<LocalId> {
         match self {
+            ExprKind::For { binding, iter: ForIter::Next { state, .. }, .. } => vec![*state, *binding],
             ExprKind::For { binding, .. } | ExprKind::With { binding, .. } => vec![*binding],
             ExprKind::Lock { targets, .. } => targets.iter().map(|t| t.binding).collect(),
             ExprKind::Lambda { params, .. } => params.clone(),
@@ -697,6 +703,11 @@ pub enum ForIter {
     Elements { seq: ExprId, access: ElemAccess },
     /// `for x in a` consuming an array or growable array: its elements are moved into `x` (D94)
     Consume { seq: ExprId },
+    /// over the values of an iterator (D225): `init` (the iterator, e.g. `c.iter()`) is stored in the mutable local
+    /// `state` (an iterator, or a mutable link to one that is iterated in place), and each iteration evaluates
+    /// `next` (`state.next()`, of type `?T`) and matches it against `pat` (`some(x)`, binding the loop's variable);
+    /// the loop ends at the first `none`
+    Next { state: LocalId, init: ExprId, next: ExprId, pat: PatId },
 }
 
 /// How the variable of a `for` loop over the elements of a place gets each element.

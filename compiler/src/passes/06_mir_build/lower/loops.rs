@@ -5,7 +5,7 @@ use super::Builder;
 use super::collect::ForBody;
 use super::scopes::{ConsumedSeq, LoopCx, ScopeKind};
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::hir::{Collect, ElemAccess, ExprId, ForIter, Intrinsic, LocalId};
+use crate::datastructures::ir::hir::{Collect, ElemAccess, ExprId, ForIter, Intrinsic, LocalId, PatId};
 use crate::datastructures::ir::mir::{
     BlockId, Callee, Const, Local, Operand, Place, Projection, Rvalue, StatementKind,
 };
@@ -87,6 +87,7 @@ impl Builder<'_, '_> {
                     self.push(StatementKind::StorageDead(s));
                 }
             }
+            ForIter::Next { state, init, next, pat } => self.iterator_loop(*state, (*init, *next, *pat), body, blocks),
         }
         self.cur = blocks.exit;
         self.finish_collection(dest, body.collector.as_ref());
@@ -137,6 +138,31 @@ impl Builder<'_, '_> {
             _ => Const::Int { value: 1, ty: bty },
         };
         self.increment(i, Operand::Const(one));
+        self.goto(blocks.header);
+    }
+
+    /// `for x in it` over an iterator (D225): the iterator `init` is stored in `state` (destroyed with the loop's
+    /// scope); each iteration matches `next` (`state.next()`) against `pat` (`some(x)`), the first `none` ends the
+    /// loop, like `while some(x) = state.next() { .. }`.
+    fn iterator_loop(
+        &mut self,
+        state: LocalId,
+        (init, next, pat): (ExprId, ExprId, PatId),
+        body: &ForBody,
+        blocks: LoopBlocks,
+    ) {
+        let s = self.declare(state);
+        self.temp_scope(|this| this.expr_into(&Place::local(s), init));
+        self.goto(blocks.header);
+        self.cur = blocks.header;
+        let (depth, fail) = self.enter_pattern(pat, next);
+        let lp = LoopCx { break_bb: blocks.exit, continue_bb: blocks.latch, dest: None, depth };
+        self.in_loop(lp, |this| this.for_body(body));
+        self.cleanup(depth);
+        self.goto(blocks.latch);
+        self.leave_failed_pattern(depth, fail);
+        self.goto(blocks.exit);
+        self.cur = blocks.latch;
         self.goto(blocks.header);
     }
 

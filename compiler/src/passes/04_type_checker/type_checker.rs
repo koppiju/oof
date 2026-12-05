@@ -64,6 +64,7 @@ mod ctors;
 mod errsets;
 mod expr;
 mod exts;
+mod generic_traits;
 mod generics;
 mod growable;
 mod impl_headers;
@@ -241,6 +242,9 @@ pub(super) struct Checker<'p> {
     exts: HashMap<DefId, ExtSig>,
     impl_items: Vec<ImplInfo<'p>>,
     traits: HashMap<DefId, TraitSig>,
+    /// the return types `Tr[args]` of the trait members that return an opaque type (see [`TraitSig`]), lowered
+    /// with the signatures
+    opaque_rets: HashMap<DefId, &'p ast::Type>,
     /// the `impl Trait for T` blocks
     trait_impls: Vec<TraitImpl>,
     /// the static mode declared for each module (`@!static`)
@@ -323,6 +327,7 @@ impl<'p> Checker<'p> {
             exts: HashMap::new(),
             impl_items: Vec::new(),
             traits: HashMap::new(),
+            opaque_rets: HashMap::new(),
             module_static: HashMap::new(),
             trait_impls: Vec::new(),
             derived_clone: HashSet::new(),
