@@ -12,7 +12,8 @@
 //! match arm, [`destructors`] explicit and error-path destructors run by named calls, error exits and function
 //! pointers, [`thread_locals`] links into the storage of `@tls` globals held over calls that grow it, and
 //! [`structures`] intrusive lists and trees used through their operations, with rare writes that break their
-//! invariants.
+//! invariants, and [`counting`] the structures the counting rules are made for (intrusive lists, parent links, local
+//! worklists, objects owned by locals).
 //! Dynamic violations (dangling links, relocation while linked, ownership cycles, out-of-bounds indices, ...) are
 //! *not* avoided: they are what the runtime checks have to catch.
 //!
@@ -21,6 +22,7 @@
 
 mod concurrency;
 mod conditions;
+mod counting;
 mod destructors;
 mod exchange;
 mod expr;
@@ -75,6 +77,8 @@ pub struct Limits {
     pub structure_percent: usize,
     /// the probability, in percent, that an operation of a structure scenario breaks an invariant
     pub structure_break_percent: usize,
+    /// the percentage of programs with counting scenarios ([`counting`])
+    pub count_percent: usize,
 }
 
 impl Default for Limits {
@@ -93,6 +97,7 @@ impl Default for Limits {
             thread_local_percent: 20,
             structure_percent: 20,
             structure_break_percent: 3,
+            count_percent: 30,
         }
     }
 }
@@ -281,6 +286,11 @@ mod tests {
             ".push_back(",
             "t.rotate_at(",
             ".bk_",
+            "ct_push_back(&mut l",
+            "ct_keys3(&mut l",
+            "ct_take_relink(&mut l",
+            "ct_bfs(&*gs[",
+            "ct_local_node(&mut *bs[",
         ] {
             assert!(sample.contains(construct), "no `{construct}` in the sample");
         }

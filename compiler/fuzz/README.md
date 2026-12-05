@@ -30,6 +30,7 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 | `--thread-local-percent P` | percentage of programs with thread-local scenarios: links and slices into the storage of `@tls` globals, held over calls and recursion that grow it (default 20) |
 | `--structure-percent P` | percentage of programs with structure scenarios: random operations on an intrusive doubly linked list and a search tree with parent links (default 20; e.g. 100 for a campaign on them) |
 | `--structure-break-percent P` | probability, in percent, that an operation of a structure scenario breaks an invariant of the structure (default 3; `0`: the structures stay intact, and no check inside them may fail) |
+| `--count-percent P` | percentage of programs with counting scenarios: intrusive lists, parent links, local worklists, objects owned by locals (default 30; with `--context-weight 0` the node types of most of them get typed count updates) |
 | `--configs C1,C2,..` | compile every program only in these configurations, named as in the reports (e.g. `full/parent,optimized/parent` for quick runs of a modified compiler; default: all sixteen) |
 | `--max-per-signature K` | minimize and save at most `K` violations per signature (default 2; `0`: only report) |
 | `--reduce-budget N` | candidates tried per minimization (default 600) |
@@ -203,6 +204,16 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   takes the other list's tail on its `head == none` path (`bk_sneak`), a child hoisted through the owner slot
   with its parent link left behind (`bk_hoist`), a subtree overwritten through the slot while a parent link
   points into it (`bk_overwrite`), and the self-linked values moved with the link in place (`clear = false`).
+- `counting.rs`: the structures the counting rules are made for, each scenario a function `ct_runN()` on heap
+  objects of types of their own (`Ct*`): intrusive lists `CtL` of nodes `CtN` with the idioms of a doubly linked
+  list (push and pop at both ends, append, splice with a cursor, copies of the tail link held across destructions
+  with and without the stored link that covers them, a copy held by different variables on different paths,
+  new nodes owned by a local across other destructions or moved away and destroyed after all), trees with parent
+  links (rotations, adoption, a predicate `ct_empty`, a callee that fills a taken slot again), local worklists of
+  links (breadth first by index, depth first by `pop`, held across a destruction, passed to a function), boxes
+  whose links are written while slots of other types are known to be `none`, and in an eighth of the programs each
+  links to a node that is a local value or lies inside another object (either takes the node type out of the typed
+  count updates).
 - global variables: an immutable `i32 FZ_K` (links to it never dangle), a shared-mutable `smu i64 fz_shared`, and a
   thread-local `@tls mut ?*S fz_slot`, which owns heap storage that no local owns.
 - `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves
