@@ -58,6 +58,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   divides a rectangle by lengths, percentages, fill weights and minimums, with margins and spacing.
 - A snake game built on `estd.tui`, `compiler/examples/estd/snake.oof`: arrow keys, a growing snake, food, score,
   pause and game over, about 200 lines without a single runtime check.
+- What is known about an empty optional (`if some(_) = &n.left { return }` before a store into `n.left`) now
+  outlives the writes and calls that cannot reach it by type: a write through a link ends it only if the written
+  part may hold the optional, and a call only if the callee (or a function it calls) writes such a part, by
+  field-write summaries over the call graph. A rotation that empties `y.right`, repairs parent links in a callee
+  and stores into `y.right` needs no lifetime check (`--no-empty-slots` turns the rule off, for measuring).
 - A copy of a stored link needs no count of its own while the stored link stays put and counted, even across a
   lifetime or relocation check: such a check only tests whether the count is zero, and the stored link keeps it
   above zero either way (*covered* links). `t := this.tail` in `push_back` of a doubly linked list costs nothing.

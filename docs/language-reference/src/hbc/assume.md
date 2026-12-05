@@ -176,6 +176,35 @@ t.right = some(r)                             // so is `t.right`
 The fact ends as soon as a link to the object exists (`&mut *t`, a method call on `t`), or when the object is moved
 out of the variable.
 
+*Preview (not in a released version yet)*: types tell storage apart as well, so a fact also outlives the writes and
+calls that cannot reach its optional *by type*:
+
+- a write through a link changes a part of an object of the link's target type. It ends the fact about `p` only if
+  `p` may lie in that part: the written object and the object of `p` have the same type and the two paths do not
+  part at different fields, or one of the types can be stored inline in the other. Writing `rest.prev` (a field of
+  a `Node`) or `this.tail` therefore keeps what is known about `this.head`;
+- a call ends the fact only if the called function, or a function it calls, may write such a part. For every
+  function the compiler collects the parts it writes through links and the parts it writes in objects it owns
+  itself (a *field-write summary*, transitive over calls, recursion included). An optional in a variable, or in the
+  object that a variable owns (`n.left` for an owner `n`), is changed only by the writes through links: owners are
+  unique, so what a callee owns is not the caller's object. An optional found through a link may lie in an object
+  that the callee owns, so both kinds count for it;
+- a function without a body, a call through a function pointer whose targets are not known, a context start, a
+  `lock` and a write through a raw pointer end every such fact, as before.
+
+A rotation that empties `y.right`, lets a callee repair the parent links, and then stores into `y.right` thus needs
+no check, and neither does a recursive insertion that takes a child out of its node and stores the result back:
+
+```oof
+x.left = y.right                              // `y.right` is `none` from here on
+adopt_left(&mut *x)                           // writes only `parent` fields, through its link
+y.right = some(x)                             // nothing is destroyed
+
+n.left = some(insert(n.left, key, p))         // `insert` writes `left` only in nodes it owns: `n.left` stays `none`
+```
+
+`--no-empty-slots` (compiler reference) turns the type rule off, for measurements.
+
 The check behind the predicate runs once, at the `assume`; the later checks it proves disappear from the report (and
 the `assume` itself is listed only with `--report=all`). An
 `assume` moved before a loop thus replaces one check per iteration by one check per loop.

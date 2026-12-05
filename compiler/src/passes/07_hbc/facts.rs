@@ -43,7 +43,7 @@
 //! | `Unlinked(P)` | a link creation or `l` retain (anywhere), a call other than printing or a length, a destruction that may run a destructor, an assignment to, move out of or the end of `P`'s local, a write through a dereference, a lock acquisition or release |
 //! | `Unlocked` | a lock acquisition on shared-mutable storage |
 //! | `Unviewed(P)` | a view registration, a lock acquisition or release, a call other than printing or a length, a destruction that may run a destructor, an assignment to, move out of or the end of `P`'s local; for `P` reached through a link also a write through a dereference or to a local that a link may point into (it may redirect the link) |
-//! | `IsNone(P)` | an assignment to, move out of or the end of `P`'s local (or of an index local of `P`), a write through a dereference (it may reach `P`), a write to a local that a link may point into (for `P` found through a link), a call other than printing or a length, a destruction that may run a destructor, a lock acquisition or release; except (D188 E) writes the place cannot see and code that cannot reach it (below) |
+//! | `IsNone(P)` | an assignment to, move out of or the end of `P`'s local (or of an index local of `P`), a write through a dereference (it may reach `P`), a write to a local that a link may point into (for `P` found through a link), a call other than printing or a length, a destruction that may run a destructor, a lock acquisition or release; except (D188 E) writes the place cannot see and code that cannot reach it, and writes and calls that cannot change it by type (below) |
 //! | `Fresh(x)` | a link creation naming a place of `x`, a copy of `x`, a whole assignment to, move out of or the end of `x`, a lock acquisition or release |
 //! | `Points(l, P)`, `Const(c, v)` | the same as `IsNone`, for `l` / `c` and the locals `P` depends on |
 //!
@@ -68,6 +68,15 @@
 //! after the `new` (which kills `Fresh`), so calls, destructors and writes through links keep its `IsNone` fact, and
 //! a move of the object out of the local is a write of the local.
 //!
+//! *Writes and calls that cannot change `P` by type* ([`Aliasing::kept`], [`writes`]; off with `--no-empty-slots`).
+//! A write through a dereference changes a part of an object of a known type; it changes `P` only if `P`, or a
+//! pointer in memory on the way to `P`, may lie in that part. A call of a function with a body changes `P` only if
+//! the function's field-write summary holds such a part: for a `P` in a storage root of the body (a local, or the
+//! object a local owns) only among the parts written through links, for a `P` found through a link among all of
+//! them. The key step — parts that do not overlap by type are disjoint storage, and a root is changed only by
+//! writes at its own type — is mechanized (`EmptySlots.lean` of the research proofs); that the analysis names
+//! every write is argued in [`writes`].
+//!
 //! *Termination.* The facts that can occur in a body form a finite universe: their places are places named by the
 //! body's statements, or such places extended by the projections of a place named by an `is_some` (through a
 //! `Points` fact, whose place comes from a link creation of the body), and conditions are `u1` locals of the body.
@@ -79,6 +88,7 @@
 //! result is sound either way; the bound only costs precision in bodies whose joins keep changing.
 
 mod aliasing;
+mod writes;
 
 use std::collections::{HashMap, HashSet};
 
@@ -139,12 +149,22 @@ fn entails(s: &State, e: &(Option<Cond>, Fact)) -> bool {
 }
 
 /// The checks (and tests) of all bodies proven by facts.
-pub(crate) fn proven(rel: &TypeRel, bodies: &HashMap<DefId, Body>, invariants: &Invariants) -> HashSet<InstrId> {
+///
+/// `empty_slots`: whether `none` facts are kept across writes and calls that cannot change their place by type
+/// ([`Aliasing::kept`], [`writes`]).
+pub(crate) fn proven(
+    rel: &TypeRel,
+    bodies: &HashMap<DefId, Body>,
+    invariants: &Invariants,
+    empty_slots: bool,
+) -> HashSet<InstrId> {
     let mut returns = HashMap::new();
     let mut out = HashSet::new();
+    let writes = empty_slots.then(|| writes::summaries(rel, bodies));
     for def in callees_first(bodies) {
         let body = &bodies[&def];
-        let facts = Facts { rel, body, aliasing: Aliasing::new(rel, body), returns: &returns, invariants };
+        let aliasing = Aliasing::new(rel, body);
+        let facts = Facts { rel, body, aliasing, returns: &returns, invariants, writes: writes.as_ref() };
         let (proven, returned) = facts.run();
         out.extend(proven);
         if let Some(returned) = returned {
@@ -312,6 +332,8 @@ struct Facts<'r> {
     returns: &'r HashMap<DefId, Returned>,
     /// the object invariants of the program
     invariants: &'r Invariants,
+    /// what every function may write in memory; `None`: writes and calls are not told apart by type
+    writes: Option<&'r writes::Summaries>,
 }
 
 impl Facts<'_> {
@@ -465,31 +487,35 @@ impl Facts<'_> {
             self.write(s, p, false);
         }
         if runs_destructors(self.rel, self.body, st) {
-            self.unknown_code(s);
+            self.outside_code(s, None);
         }
     }
 
     /// The effect of writing the place `dest` (an assignment, a move out of it, its destruction) on the facts:
     /// those about its local or depending on it end, except the `none` facts of places the write cannot change
-    /// ([`Aliasing::independent`]) and, for a part of the local, the freshness of its target. `through_links`: the
-    /// write may reach places of other locals (it goes through a dereference, or into a global), so the facts about
-    /// values end too, with the same exception. A write to a local that a link may point into changes what is found
-    /// through that link without naming it: it ends the facts about values found through links
-    /// ([`Facts::behind_link`]).
+    /// ([`Aliasing::independent`], [`Facts::kept_by_write`]) and, for a part of the local, the freshness of its
+    /// target. `through_links`: the write may reach places of other locals (it goes through a dereference, or into a
+    /// global), so the facts about values end too, with the same exception. A write to a local that a link may point
+    /// into changes what is found through that link without naming it: it ends the facts about values found through
+    /// links ([`Facts::behind_link`]).
     fn write(&self, s: &mut State, dest: &Place, through_links: bool) {
         let fresh = fresh_locals(s);
         let partial = dest.whole_local().is_none();
         let linked_local = dest.global.is_none() && self.aliasing.slot_linked(dest.local);
+        let written = self.writes.map(|_| writes::written(self.rel, self.body, &self.aliasing, dest));
         s.retain(|(c, f)| {
-            let in_local =
-                dest.global.is_none() && (f.uses_local(dest.local) || c.is_some_and(|(x, _)| x == dest.local));
+            let conditional = dest.global.is_none() && c.is_some_and(|(x, _)| x == dest.local);
+            let in_local = dest.global.is_none() && f.uses_local(dest.local);
             let elsewhere = about_values(f) && (through_links || (linked_local && self.behind_link(f)));
-            if !in_local && !elsewhere {
+            if !in_local && !elsewhere && !conditional {
                 return true;
             }
             match f {
-                Fact::IsNone(q) => partial && self.aliasing.independent(&fresh, dest, q),
-                Fact::Fresh(_) => partial,
+                Fact::IsNone(q) if !conditional => {
+                    (partial && self.aliasing.independent(&fresh, dest, q))
+                        || self.kept_by_write(written.as_ref(), dest, q, in_local)
+                }
+                Fact::Fresh(_) => partial && !conditional,
                 _ => false,
             }
         });
@@ -500,6 +526,17 @@ impl Facts<'_> {
         match f {
             Fact::IsNone(p) | Fact::Unviewed(p) | Fact::Points(_, p) => self.aliasing.behind_link(p),
             Fact::Unlinked(_) | Fact::Unlocked | Fact::Const(..) | Fact::Fresh(_) | Fact::Clean => false,
+        }
+    }
+
+    /// Whether the write to `dest`, which changes `written`, leaves the value at `q` what it is, by type
+    /// ([`Aliasing::kept`]). `in_local`: `q` is found through the local of `dest`; a write to the frame is then
+    /// told apart by the places alone.
+    fn kept_by_write(&self, written: Option<&writes::Written>, dest: &Place, q: &Place, in_local: bool) -> bool {
+        match written {
+            Some(writes::Written::Memory { part, .. }) => self.aliasing.kept(q, [part].into_iter(), [].into_iter()),
+            Some(writes::Written::Frame) if !in_local => self.aliasing.kept_by_frame_write(q, dest),
+            Some(writes::Written::Frame | writes::Written::Anything) | None => false,
         }
     }
 
@@ -517,24 +554,37 @@ impl Facts<'_> {
         }
     }
 
-    /// The effect of code the analysis does not see (a callee, a destructor): it may do anything but keep a lock or
-    /// reach a place only its local reaches ([`Aliasing::protected`]).
-    fn unknown_code(&self, s: &mut State) {
+    /// The effect of code outside the body (a callee, a destructor) on the facts. Code the analysis does not see
+    /// (`writes` is `None`) may do anything but keep a lock or reach a place only its local reaches
+    /// ([`Aliasing::protected`]); a callee with a summary also leaves the `none` facts of the places it does not
+    /// write, by type ([`Aliasing::kept`]). The other facts end in both cases: a summary says nothing about links,
+    /// views and counts.
+    fn outside_code(&self, s: &mut State, writes: Option<&writes::Writes>) {
         let fresh = fresh_locals(s);
+        let unwritten =
+            |q: &Place| writes.is_some_and(|w| self.aliasing.kept(q, w.linked.iter(), w.owned.iter()));
         s.retain(|(c, f)| match f {
             Fact::Unlocked => true,
             Fact::Fresh(_) => c.is_none(),
-            Fact::IsNone(q) => c.is_none() && self.aliasing.protected(&fresh, q),
+            Fact::IsNone(q) => c.is_none() && (self.aliasing.protected(&fresh, q) || unwritten(q)),
             _ => false,
         });
     }
 
+    /// The summary of what a call of `callee` may write, if it is known.
+    fn call_writes(&self, callee: &Callee) -> Option<&writes::Writes> {
+        match callee {
+            Callee::Fn(f) => self.writes?.get(f)?.as_ref(),
+            _ => None,
+        }
+    }
+
     /// The effect of a call terminator: every call but printing and lengths may invalidate the facts about links and
-    /// views ([`Facts::unknown_code`]); the values moved into it are gone and its destination is written.
+    /// views ([`Facts::outside_code`]); the values moved into it are gone and its destination is written.
     fn terminator(&self, s: &mut State, t: &TerminatorKind) {
         let TerminatorKind::Call { callee, args, destination, .. } = t else { return };
         if !is_transparent(callee) {
-            self.unknown_code(s);
+            self.outside_code(s, self.call_writes(callee));
         }
         for a in args {
             self.read(s, a);

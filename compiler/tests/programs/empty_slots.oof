@@ -1,0 +1,119 @@
+//@ run
+//@ report: 2 checks (2 stack), 0 bookkeeping operations, 0 unsafe contexts, in 2 functions
+// Slots known to be `none` (`hbc::facts`): a slot that was emptied, or tested empty, stays `none` across the writes
+// and calls that cannot reach it by type, so overwriting it destroys nothing and needs no lifetime check.
+// `rotate_right` empties `y.right` and calls `adopt_left`, which writes only `parent` fields through its link;
+// `insert` empties `n.left` and calls itself, which writes `left` and `right` only in nodes it owns; `push_front`
+// empties `this.head` and then writes `prev` and `next` of nodes and `this.tail`. No lifetime check is left; the two
+// checks of the report are the stack probes of the recursive functions.
+use std.io
+
+struct Node(i64 key, u64 prio, ?*mut Node left, ?*mut Node right, ?&mut Node parent)
+
+u64 prio(&?*mut Node s) {
+    if some(x) = &*s { x.prio } else { 0 }
+}
+
+u0 adopt_left(&mut Node n) {
+    mut ?&mut Node c = n.left
+    if some(cc) = &mut c { cc.parent = some(n) }
+}
+
+u0 adopt_right(&mut Node n) {
+    mut ?&mut Node c = n.right
+    if some(cc) = &mut c { cc.parent = some(n) }
+}
+
+*mut Node rotate_right(*mut Node x) {
+    ?*mut Node yo = x.left
+    y := yo?!
+    x.left = y.right
+    adopt_left(&mut *x)
+    y.parent = x.parent
+    x.parent = some(&mut *y)
+    y.right = some(x)
+    y
+}
+
+*mut Node rotate_left(*mut Node x) {
+    ?*mut Node yo = x.right
+    y := yo?!
+    x.right = y.left
+    adopt_right(&mut *x)
+    y.parent = x.parent
+    x.parent = some(&mut *y)
+    y.left = some(x)
+    y
+}
+
+*mut Node insert(?*mut Node t, i64 key, u64 p) {
+    ?*mut Node tt = t
+    if some(_x) = &tt { } else {
+        return new Node(key, p, none, none, none)
+    }
+    mut n := tt?!
+    if key < n.key {
+        n.left = some(insert(n.left, key, p))
+        adopt_left(&mut *n)
+        if prio(&n.left) > n.prio { n = rotate_right(n) }
+    } else if key > n.key {
+        n.right = some(insert(n.right, key, p))
+        adopt_right(&mut *n)
+        if prio(&n.right) > n.prio { n = rotate_left(n) }
+    }
+    n
+}
+
+i64 depth_sum(&?*mut Node s, i64 depth) {
+    if some(n) = &*s {
+        mut i64 up = 0
+        if some(p) = &n.parent { up = p.key }
+        return depth * n.key + up + depth_sum(&n.left, depth + 1) + depth_sum(&n.right, depth + 1)
+    }
+    0
+}
+
+struct Item(i64 value, ?*mut Item next, ?&mut Item prev)
+
+struct List(?*mut Item head, ?&mut Item tail, i64 len)
+
+impl List {
+    u0 mut.push_front(i64 value) {
+        node := new Item(value, none, none)
+        ?*mut Item old_head = this.head
+        if some(old) = old_head {
+            old.prev = some(&mut *node)
+            node.next = some(old)
+        } else {
+            this.tail = some(&mut *node)
+        }
+        this.head = some(node)
+        this.len += 1
+    }
+
+    i64 .back_sum() {
+        mut i64 sum = 0
+        mut ?&Item cur = this.tail
+        while some(n) = cur {
+            sum = sum * 3 + n.value
+            cur = n.prev
+        }
+        sum
+    }
+}
+
+u8 main() {
+    mut ?*mut Node root = none
+    mut u64 seed = 7
+    for _ in 0..200 {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        root = some(insert(root, (seed % 97) as i64, (seed >> 4) + 1))
+        mut ?&mut Node r = root
+        if some(rr) = &mut r { rr.parent = none }
+    }
+    io::println(depth_sum(&root, 1))
+    mut list := List(none, none, 0)
+    for i in 0..20 { list.push_front(i) }
+    io::println(list.back_sum() + list.len)
+    0
+}

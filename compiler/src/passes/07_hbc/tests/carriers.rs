@@ -100,9 +100,11 @@ fn a_link_variable_that_other_code_can_write_is_not_trusted() {
     assert!(overwrite.iter().any(|v| matches!(v, Verdict::Residual(_))), "{overwrite:?}");
 }
 
-/// A list with a recursive `append`; `touch` ends the fact that `n.next` is `none` in the `else` branch (D132), so the
-/// store destroys a value the analysis does not know, and the regions decide its check.
-const LIST: &str = "struct Node(i32 v, ?*mut Node next)\nu0 touch() { }\n\
+/// A list with a recursive `append`; `touch` writes the `next` of some node through a link, which ends the fact that
+/// `n.next` is `none` in the `else` branch (D132), so the store destroys a value the analysis does not know, and the
+/// regions decide its check.
+const LIST: &str = "struct Node(i32 v, ?*mut Node next)\n\
+                    u0 touch() { mut t := new Node(0, none)\n &mut Node l = &mut *t\n l.next = none }\n\
                     u0 append(&mut Node n, *mut Node tail) { if some(nx) = &mut n.next { append(nx, tail) } \
                     else { touch()\n n.next = some(tail) } }\n";
 

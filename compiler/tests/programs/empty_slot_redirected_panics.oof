@@ -1,0 +1,36 @@
+//@ panic: L0001 in put failed: the object is destroyed or relocated while links to it still exist
+// What a predicate shows about the optional behind its link holds for the place the argument was taken of only
+// if the call leaves that place where it is. `redirect` finds the head of `a`'s shelf empty and then exchanges the
+// shelves of `a` and `b`: `(a.inner?!).head` is another optional afterwards, and the store destroys a linked node.
+use std.io
+
+struct Node(i32 v, ?*mut Node left, ?&mut Node parent)
+struct Shelf(?*mut Node head, ?&mut Node last)
+struct Outer(?*mut Shelf inner)
+
+extern "C" {
+ i64 tick()
+}
+
+*mut Node leaf(i32 v) { new Node(v, none, none) }
+
+u1 redirect(&?*mut Node h, &mut Outer a, &mut Outer b) {
+    if some(_x) = &*h { return false }
+    ?*mut Shelf x = a.inner
+    a.inner = b.inner
+    b.inner = x
+    true
+}
+
+u0 put(&mut Outer a, &mut Outer b) {
+    if redirect(&(a.inner?!).head, a, b) { (a.inner?!).head = some(leaf(1)) }
+}
+
+u8 main() {
+    mut a := Outer(some(new Shelf(none, none)))
+    mut b := Outer(some(new Shelf(some(leaf(5)), none)))
+    if some(s) = &mut b.inner { if some(x) = &mut s.head { s.last = some(&mut *x) } }
+    put(&mut a, &mut b)
+    if some(s) = &mut a.inner { if some(l) = s.last { io::println(l.v) } }
+    0
+}

@@ -1,0 +1,31 @@
+//@ panic: L0002 in rebuild failed: the object is destroyed or relocated while links to it still exist
+// A slot that was emptied stays `none` only until something writes it. Here a callee fills it again through a
+// link to the node and stores a link to the new child, so the store that follows destroys a linked object.
+use std.io
+
+struct Node(i64 v, ?*mut Node left, ?&mut Node up)
+
+struct Keep(?&Node l)
+
+u0 refill(&mut Node n, &mut Keep k) {
+    n.left = some(new Node(9, none, none))
+    if some(c) = &n.left { k.l = some(&*c) }
+}
+
+i64 peek(&Keep k) {
+    if some(c) = k.l { c.v } else { 0 }
+}
+
+*mut Node rebuild(*mut Node n, &mut Keep k) {
+    ?*mut Node _old = n.left
+    refill(&mut *n, k)
+    n.left = some(new Node(2, none, none))
+    n
+}
+
+u8 main() {
+    mut k := Keep(none)
+    n := rebuild(new Node(1, none, none), &mut k)
+    io::println(peek(&k) + n.v)
+    0
+}

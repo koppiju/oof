@@ -174,6 +174,9 @@ pub struct Settings {
     /// whether heap objects whose count is found without registering them stay out of the table's bitmaps
     /// ([`start_roots`]; `--no-start-roots` turns it off)
     pub start_roots: bool,
+    /// whether `none` facts survive the writes and calls that cannot change their place by type ([`facts`];
+    /// `--no-empty-slots` turns it off)
+    pub empty_slots: bool,
 }
 
 impl Default for Settings {
@@ -191,6 +194,7 @@ impl Default for Settings {
             untaken_counts: true,
             object_invariants: true,
             start_roots: true,
+            empty_slots: true,
         }
     }
 }
@@ -438,7 +442,7 @@ impl Hbc<'_, '_> {
             true => object_invariants::infer(rel, &mir.bodies),
             false => object_invariants::Invariants::default(),
         };
-        let by_facts = facts::proven(rel, &mir.bodies, &invariants);
+        let by_facts = facts::proven(rel, &mir.bodies, &invariants, settings.empty_slots);
         let subsumed = subsumption::subsumed(rel, &mir.bodies);
 
         // 1. checks other than lifetime and relocation
