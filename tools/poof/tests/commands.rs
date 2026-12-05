@@ -46,16 +46,25 @@ fn help_and_usage_errors() {
 }
 
 #[test]
-fn build_in_the_default_and_the_release_mode() {
+fn build_and_run_in_the_default_and_the_release_mode() {
     let dir = project("hello", "[package]\nname = \"hello\"\n", HELLO);
-    let out = poof(&dir, &["build"]);
+    let out = poof(&dir, &["run"]);
     assert!(out.status.success(), "{}", stderr(&out));
-    let run = Command::new(dir.join("target/dev/hello")).output().unwrap();
-    assert_eq!(stdout(&run), "Hello, world!\n");
+    assert_eq!(stdout(&out), "Hello, world!\n");
+    assert!(dir.join("target/dev/hello").is_file());
     let out = poof(&dir, &["build", "--release"]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(stderr(&out).contains("built `target/release/hello` (mode `release`)"), "{}", stderr(&out));
     assert!(dir.join("target/release/hello").is_file());
+}
+
+#[test]
+fn run_passes_the_exit_code_and_works_from_subdirectories() {
+    let dir = project("exit", "[package]\nname = \"exit\"\n", "u8 main() { 3 }\n");
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    let out = poof(&dir.join("sub"), &["run", "--", "ignored"]);
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    assert!(dir.join("target/dev/exit").is_file());
 }
 
 #[test]
@@ -104,4 +113,16 @@ fn errors_in_poof_toml_point_into_the_file() {
     assert!(err.contains("the root file `src/b.oof` does not exist") && err.contains("poof.toml:3:8"), "{err}");
     let err = stderr(&poof(&scratch("no-project"), &["build"]));
     assert!(err.contains("no `poof.toml` in the current directory"), "{err}");
+}
+
+#[test]
+fn clean_removes_the_build_output() {
+    let dir = project("clean", "[package]\nname = \"c\"\n", HELLO);
+    assert!(poof(&dir, &["build"]).status.success());
+    assert!(poof(&dir, &["build", "--release"]).status.success());
+    assert!(poof(&dir, &["clean", "--mode", "dev"]).status.success());
+    assert!(!dir.join("target/dev").exists() && dir.join("target/release").exists());
+    assert!(poof(&dir, &["clean"]).status.success());
+    assert!(!dir.join("target").exists());
+    assert!(poof(&dir, &["clean"]).status.success(), "cleaning twice is fine");
 }

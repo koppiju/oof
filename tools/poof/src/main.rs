@@ -9,8 +9,10 @@ fn main() -> ExitCode {
     let code = match cli::parse(&args) {
         Ok(inv) => match inv.command {
             Command::Build => commands::build(&inv),
+            Command::Run => commands::run(&inv),
             Command::Check => commands::check(&inv),
             Command::Report => commands::report(&inv),
+            Command::Clean => commands::clean(&inv),
             Command::Help => {
                 println!("{USAGE}");
                 0

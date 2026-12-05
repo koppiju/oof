@@ -1,5 +1,7 @@
-//! The commands working on a project: `build`, `check` and `report`. Each returns the exit code of `poof`: 0 on
-//! success, 1 if the project or the program has errors.
+//! The commands working on a project: `build`, `run`, `check`, `report` and `clean`. Each returns the exit code of
+//! `poof`: 0 on success, 1 if the project or the program has errors, else the exit code of the program (`run`).
+
+use std::path::Path;
 
 use oof::driver::{self, Job};
 use oof::passes::report;
@@ -77,6 +79,38 @@ fn build_in(cx: &Context, inv: &Invocation) -> i32 {
     code
 }
 
+/// `poof run`: builds the project and runs it with the arguments after `--`; returns the exit code of the program.
+pub fn run(inv: &Invocation) -> i32 {
+    let Some(cx) = Context::load(inv) else { return 1 };
+    let code = build_in(&cx, inv);
+    if code != 0 {
+        return code;
+    }
+    let exe = cx.project.executable(&cx.mode);
+    match std::process::Command::new(&exe).args(&inv.run_args).status() {
+        Ok(status) => exit_code(&exe, status),
+        Err(e) => {
+            eprintln!("error: cannot run `{}`: {e}", exe.display());
+            1
+        }
+    }
+}
+
+/// The exit code of `poof run` for the program `exe` that exited with `status`: its exit code, or 128 plus the
+/// signal that terminated it (as shells report it).
+fn exit_code(exe: &Path, status: std::process::ExitStatus) -> i32 {
+    if let Some(code) = status.code() {
+        return code;
+    }
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        eprintln!("error: `{}` was terminated by signal {signal}", exe.display());
+        return 128 + signal;
+    }
+    eprintln!("error: `{}` was terminated abnormally", exe.display());
+    1
+}
+
 /// `poof check`: checks the project without producing an executable.
 pub fn check(inv: &Invocation) -> i32 {
     match Context::load(inv) {
@@ -92,4 +126,24 @@ pub fn report(inv: &Invocation) -> i32 {
     let mut job = cx.job(inv, false);
     job.report.get_or_insert(report::Format::Text);
     driver::run(&job)
+}
+
+/// `poof clean`: removes the build output: `target/`, or with `--mode` only `target/<mode>/`.
+pub fn clean(inv: &Invocation) -> i32 {
+    let Some(cx) = Context::load(inv) else { return 1 };
+    let dir = match inv.mode {
+        Some(_) => cx.project.mode_dir(&cx.mode),
+        None => cx.project.target_dir(),
+    };
+    match std::fs::remove_dir_all(&dir) {
+        Ok(()) => {
+            eprintln!("removed `{}`", dir.display());
+            0
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(e) => {
+            eprintln!("error: cannot remove `{}`: {e}", dir.display());
+            1
+        }
+    }
 }
