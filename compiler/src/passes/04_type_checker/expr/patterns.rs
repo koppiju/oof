@@ -11,7 +11,7 @@ use crate::passes::resolver::Binding;
 use crate::passes::type_checker::place::PlaceMut;
 use crate::passes::type_checker::types::int_suffix_ty;
 use crate::passes::type_checker::{Checker, path_str, plural};
-use crate::utils::diag::{Diag, Label};
+use crate::utils::diag::{Diag, Fix, Label};
 
 /// How the scrutinee of a pattern is reached; determines the binding modes
 /// (`docs/language-reference/src/expr/match.md#bindings`).
@@ -71,6 +71,19 @@ impl<'p> Checker<'p> {
         }
         let kind = self.kind_of(ty);
         let is_err = kind == TyKind::Error;
+        if let ast::PatKind::Binding { is_mut, name } = &p.kind
+            && self.scrutinee_variant(&name.name, ty).is_some()
+        {
+            if *is_mut {
+                let d = self
+                    .err(p.span, format!("`mut` cannot be applied to the variant `{}`", name.name))
+                    .note(format!("`{}` names a variant of the matched enum, not a new variable", name.name))
+                    .fix(Fix::replace("remove `mut`", Span::new(p.span.lo, name.span.lo), ""));
+                self.emit(d);
+            }
+            let path = ast::Path { segments: vec![name.clone()], span: name.span };
+            return self.check_pat(&ast::Pat { kind: ast::PatKind::Path(path), ..p.clone() }, ty, cx, bound);
+        }
         let pk = match &p.kind {
             ast::PatKind::Wild => PatKind::Wild,
             ast::PatKind::Binding { is_mut, name } => {
@@ -167,7 +180,7 @@ impl<'p> Checker<'p> {
                         let n = vec!["_"; v.fields.len()].join(", ");
                         let d = self
                             .err(span, format!("the variant `{}` has a payload", name))
-                            .with_label_opt(self.variant_label(path))
+                            .with_label_opt(self.variant_label(path, ty))
                             .note("a variant with a payload is matched with one pattern per payload field")
                             .hint(format!("list one pattern per payload field: `{}({})`", name, n));
                         self.emit(d);
@@ -182,7 +195,7 @@ impl<'p> Checker<'p> {
                     if v.fields.is_empty() {
                         let d = self
                             .err(span, format!("the variant `{}` has no payload", path_str(path)))
-                            .with_label_opt(self.variant_label(path))
+                            .with_label_opt(self.variant_label(path, ty))
                             .hint(format!("match it without parentheses: `{}`", path_str(path)));
                         self.emit(d);
                     } else if v.fields.len() != fields.len() {
@@ -194,7 +207,7 @@ impl<'p> Checker<'p> {
                         );
                         let d = self
                             .err(span, msg)
-                            .with_label_opt(self.variant_label(path))
+                            .with_label_opt(self.variant_label(path, ty))
                             .hint("write one sub-pattern per payload field (`_` for the fields you do not need)");
                         self.emit(d);
                     }
@@ -234,6 +247,27 @@ impl<'p> Checker<'p> {
         self.add_pat(pk, ty, span, origin)
     }
 
+    /// The variant named `name` of the enum that a scrutinee of type `ty` holds (directly, or through an owner or a
+    /// link): a bare name in a pattern names it (D116).
+    fn scrutinee_variant(&mut self, name: &str, ty: TyId) -> Option<DefId> {
+        let target = match self.kind_of(ty) {
+            TyKind::Owner { target, .. } | TyKind::Link { target, .. } => target,
+            _ => ty,
+        };
+        let TyKind::Enum { def, .. } = self.kind_of(target) else { return None };
+        self.enums.get(&def)?.variants.iter().map(|v| v.def).find(|v| self.program.def(*v).name == name)
+    }
+
+    /// The variant named by `path` in a pattern matching a value of type `ty`: a single name is looked up among the
+    /// variants of the scrutinee first (D116), then in scope like any other path.
+    fn pat_path_target(&mut self, path: &ast::Path, ty: TyId) -> Option<Binding> {
+        let bare = match path.segments.as_slice() {
+            [name] => self.scrutinee_variant(&name.name, ty),
+            _ => None,
+        };
+        bare.map(Binding::Def).or_else(|| self.lookup_path(path))
+    }
+
     /// A variant pattern matching an owner or a link to an enum (a nested pattern on a payload such as `*Expr`)
     /// matches the enum it points to: its type and the context for its sub-patterns. Through a link, owners are
     /// bound as links and other move types cannot be bound (D12).
@@ -260,7 +294,7 @@ impl<'p> Checker<'p> {
     /// `None` after reporting why the path is not a variant of that type.
     fn pat_variant(&mut self, path: &ast::Path, ty: TyId, span: Span) -> Option<(DefId, VariantSig)> {
         let name = path_str(path);
-        let d = match self.lookup_path(path) {
+        let d = match self.pat_path_target(path, ty) {
             Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Variant => d,
             Some(_) => {
                 let d = self
@@ -364,8 +398,8 @@ impl<'p> Checker<'p> {
     }
 
     /// A label at the declaration of the variant `path` names, if it names one.
-    fn variant_label(&mut self, path: &ast::Path) -> Option<Label> {
-        let Some(Binding::Def(d)) = self.lookup_path(path) else { return None };
+    fn variant_label(&mut self, path: &ast::Path, ty: TyId) -> Option<Label> {
+        let Some(Binding::Def(d)) = self.pat_path_target(path, ty) else { return None };
         let n = self.variant_sig(d)?.1.fields.len();
         Some(self.def_label(d, format!("`{}` is declared here with {}", path_str(path), plural(n, "payload field"))))
     }

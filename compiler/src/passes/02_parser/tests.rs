@@ -690,17 +690,17 @@ fn match_expressions_and_patterns() {
     assert_eq!(e("match v { Self::V(_, mut y) => y }"), "(match v (Self::V(_, mut y) => y))");
     assert_eq!(e("match v { some(some(x)) => x }"), "(match v (some(some(x)) => x))");
     assert_eq!(e("match v { }"), "(match v )");
+    // a variant named without its enum (D116)
+    assert_eq!(e("match v { Some(x) => x, None => 0 }"), "(match v (Some(x) => x) (None => 0))");
     assert_eq!(e("match v { _ => return, }"), "(match v (_ => (return _)))");
 }
 
 #[test]
 fn pattern_errors() {
-    let errs = expr_errors("match v { Foo(x) => 1 }");
-    assert_eq!(errs, vec![("a variant pattern must be a path with `::` (a single name is a binding)".into(), "Foo".into())]);
     assert_eq!(expr_errors("match v { 1.5 => 1 }")[0].0, "expected pattern, found floating point literal");
     assert_eq!(expr_errors("match v { -'a' => 1 }")[0].0, "expected integer literal, found character literal");
     // after an error in one arm, the following arms are still parsed
-    let (expr, errors) = parse_expr("match v { Foo(x) => 1, y => 2 }");
+    let (expr, errors) = parse_expr("match v { 1.5 => 1, y => 2 }");
     assert_eq!(errors.len(), 1);
     let ExprKind::Match { arms, .. } = expr.unwrap().kind else { panic!() };
     assert_eq!(arms.len(), 1);

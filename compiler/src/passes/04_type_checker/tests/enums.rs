@@ -101,6 +101,24 @@ fn variant_pattern_errors() {
     err(&f("Shape::Circle(true) => 1, _ => 0"), "mismatched types");
 }
 
+/// D116: a bare name that is a variant of the scrutinee's enum matches that variant.
+#[test]
+fn bare_variant_names_in_patterns_match_the_variants() {
+    let opt = "copy enum Opt[T](Some(T x), None)\nenum Other(None, Some(u32))\n";
+    let f = |param: &str, arms: &str| format!("{opt}u32 f({param} o) {{ match o {{ {arms} }} }}\nu8 main() {{ 0 }}");
+    let t = ok(&f("Opt[u32]", "Some(a) => a, None => 0"));
+    assert!(t.bodies.values().any(|b| b.pats.iter().any(|p| matches!(p.kind, PatKind::Const(_)))), "`None` matches");
+    assert!(!t.bodies.values().any(|b| b.locals.iter().any(|l| l.name == "None")), "`None` binds nothing");
+    // exhaustive without a catch-all, and through a link
+    ok(&f("&Opt[u32]", "Some(a) => a, None => 0"));
+    // the qualified form keeps working; other names stay bindings
+    ok(&f("Opt[u32]", "Opt::Some(a) => a, other => 0"));
+    err(&f("Opt[u32]", "Some => 1, None => 0"), "the variant `Some` has a payload");
+    err(&f("Opt[u32]", "Some(a) => a, mut None => 0"), "`mut` cannot be applied to the variant `None`");
+    // a bare name of a variant of another enum is not looked up
+    err(&f("Opt[u32]", "Some(a) => a, Gone(x) => 0"), "cannot find enum variant `Gone`");
+}
+
 #[test]
 fn exhaustiveness_of_variant_patterns() {
     let f = |arms: &str| format!("{SHAPE}u8 f(Shape s) {{ match s {{ {arms} }} }}\nu8 main() {{ 0 }}");

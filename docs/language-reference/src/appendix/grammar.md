@@ -242,7 +242,7 @@ alternative     = "_"
                 | literal_pat [ ( ".." | "..=" ) literal_pat ]        // constant or range
                 | "none"
                 | "some" "(" pattern ")"
-                | path [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]   // variant; path has at least one "::"
+                | path [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]   // variant (a single name: of the matched enum)
                 | "(" pattern ")" ;
 literal_pat     = [ "-" ] int_literal | char_literal | "true" | "false" ;
 ```

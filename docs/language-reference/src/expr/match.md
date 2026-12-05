@@ -27,6 +27,19 @@ f32 area(&Shape s) {
 }
 ```
 
+Variants of the matched enum can also be named without their enum (*since 0.0.6*):
+
+```oof
+enum Option[T](Some(T v), None)
+
+u32 or_zero(Option[u32] o) {
+    match o {
+        Some(v) => v,
+        None    => 0,      // the variant `Option::None`, not a new variable
+    }
+}
+```
+
 ## Patterns
 
 ```text
@@ -36,7 +49,7 @@ alternative  = "_"
              | literal_pat [ ( ".." | "..=" ) literal_pat ]  // constant or range
              | "none"
              | "some" "(" pattern ")"
-             | path [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]   // enum variant, path has at least one "::"
+             | path [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]   // enum variant
              | "(" pattern ")" ;
 literal_pat  = [ "-" ] int_literal | char_literal | "true" | "false" ;
 ```
@@ -44,17 +57,20 @@ literal_pat  = [ "-" ] int_literal | char_literal | "true" | "false" ;
 | Pattern | Matches |
 |---|---|
 | `_` | every value; binds nothing |
-| `x`, `mut x` | every value; binds it to a new variable `x` |
+| `x`, `mut x` | every value; binds it to a new variable `x` (unless `x` is a variant of the matched enum) |
 | `5`, `-1`, `'a'`, `true` | a value equal to the literal |
 | `1..10`, `'a'..='z'` | a value in the range (both bounds required) |
 | `none` | the empty optional |
 | `some(p)` | a non-empty optional whose payload matches `p` |
-| `E::V` | the payload-free variant `V` of enum `E` |
-| `E::V(p1, …, pn)` | the variant `V` whose payload values match `p1 … pn` |
+| `E::V`, `V` | the payload-free variant `V` of enum `E` |
+| `E::V(p1, …, pn)`, `V(p1, …, pn)` | the variant `V` whose payload values match `p1 … pn` |
 | `p1 \| p2` | a value matching `p1` or `p2` |
 
-- A single identifier always introduces a binding; enum variants must be written as paths (`E::V`, also
-  `Self::V` inside an `impl`). Constants cannot be used as patterns.
+- A single identifier that is the name of a variant of the matched enum (also through an owner or a link) names
+  that variant (*since 0.0.6*): `None`, `Some(v)` for an `Option[T]` value. The enum need not be imported or named;
+  the variants of other enums are written as paths (`E::V`, also `Self::V` inside an `impl`). Any other single
+  identifier introduces a binding, so a binding can never shadow a variant of the matched enum. `mut` before a
+  variant name is an error. Constants cannot be used as patterns.
 - Literal and range patterns are allowed for integer types, `char` and `u1`, and their type must be that of the
   matched value. Range patterns must not be empty.
 - A variant pattern must list exactly one sub-pattern per payload field, positionally (also for record variants).
