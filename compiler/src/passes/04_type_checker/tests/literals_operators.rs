@@ -95,10 +95,21 @@ fn shifts_keep_left_type() {
     assert_eq!(local_ty(&t, "b"), "u8");
 }
 
-/// The boolean type is spelled `u1`.
+/// The boolean type is spelled `u1`; `bool` is an unknown name with an explanation and a fix.
 #[test]
 fn the_boolean_type_is_u1() {
     let t = ok_main("u1 b = true\nc := 1 < 2");
     assert_eq!((local_ty(&t, "b"), local_ty(&t, "c")), ("u1".to_string(), "u1".to_string()));
     err_main("u32 x = true", "mismatched types: expected `u32`, found `u1`");
+    for (src, msg) in [
+        ("u8 main() { bool b = true\n 0 }", "cannot find type `bool`"),
+        ("u8 main() { ?bool b = none\n 0 }", "cannot find type `bool`"),
+        ("u8 main() { x := 1 as bool\n 0 }", "cannot find type `bool`"),
+        ("u8 main() { x := bool(1)\n 0 }", "cannot find function `bool`"),
+    ] {
+        let d = error_with(src, msg);
+        assert!(d.notes.iter().any(|n| n.contains("the boolean type is spelled `u1` since 0.0.6")), "{src}: {d:?}");
+        assert_eq!(d.hints(), vec!["write `u1`"], "{src}");
+        assert_eq!(d.fixed(src), src.replace("bool", "u1"), "{src}");
+    }
 }

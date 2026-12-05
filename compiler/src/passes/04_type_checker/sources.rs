@@ -13,8 +13,18 @@ use crate::datastructures::ir::hir::ExprId;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyId;
-use crate::utils::diag::{Diag, Label};
+use crate::utils::diag::{Diag, Fix, Label};
 use crate::utils::suggest::closest;
+
+/// `d`, an error about the unknown name `bool` at its primary location, explaining that the boolean type is spelled
+/// `u1` (`docs/language-reference/src/types/primitive.md`), with the fix.
+fn renamed_bool(d: Diag) -> Diag {
+    let span = d.span;
+    let why = "the boolean type is spelled `u1` since 0.0.6 (the one-bit type next to `u0`); `bool` is no longer a type \
+               name";
+    d.note(why)
+        .fix(Fix::replace("write `u1`", span, "u1"))
+}
 
 impl<'p> Checker<'p> {
     /// A label at the declaration of `def`.
@@ -99,6 +109,9 @@ impl<'p> Checker<'p> {
     /// `d` with a hint for the unknown name `name`: a similar name visible here (a local variable or a name of the
     /// module) if there is one, else `otherwise`.
     pub(super) fn unknown_name_hint(&self, d: Diag, name: &str, otherwise: &str) -> Diag {
+        if name == "bool" {
+            return renamed_bool(d);
+        }
         let locals = self.b.scopes.iter().flat_map(|s| s.keys().map(String::as_str));
         let names: Vec<&str> = locals.chain(self.program.visible_names(self.module)).collect();
         self.suggestion_hint(d, name, names, otherwise)

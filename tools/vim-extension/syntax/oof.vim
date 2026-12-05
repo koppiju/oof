@@ -34,7 +34,7 @@ syn keyword oofConstant    none some
 syn keyword oofBuiltin     replace swap
 
 " Types: the primitive types and capitalized names (structs, enums, traits by convention)
-syn keyword oofPrimitive u0 bool char u8 u16 u32 u64 usize i8 i16 i32 i64 isize f32 f64
+syn keyword oofPrimitive u0 u1 char u8 u16 u32 u64 usize i8 i16 i32 i64 isize f32 f64
 syn match   oofTypeName  display '\<\u\w*\>'
 
 " Attributes: `@affine`, `@static`, `@tls`, `@impl(Clone, Fmt)`, ...

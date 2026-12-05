@@ -65,7 +65,7 @@
 		"primitive_types": {
 			"patterns": [{
 				"name": "entity.name.type.struct.oof",
-				"match": "\\b(void|int|bool|char|float)\\b"
+				"match": "\\b(u0|u1|char|u8|u16|u32|u64|usize|i8|i16|i32|i64|isize|f32|f64)\\b"
 			}]
 		},
 		"identifiers": {
