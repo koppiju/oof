@@ -58,6 +58,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   divides a rectangle by lengths, percentages, fill weights and minimums, with margins and spacing.
 - A snake game built on `estd.tui`, `compiler/examples/estd/snake.oof`: arrow keys, a growing snake, food, score,
   pause and game over, about 200 lines without a single runtime check.
+- A copy of a stored link needs no count of its own while the stored link stays put and counted, even across a
+  lifetime or relocation check: such a check only tests whether the count is zero, and the stored link keeps it
+  above zero either way (*covered* links). `t := this.tail` in `push_back` of a doubly linked list costs nothing.
+  Heap objects that counted links only ever point to as a whole (never to a field inside) are not registered in the
+  bitmaps of the metadata table: allocating and freeing writes one count byte (`--no-start-roots` registers them).
 - The collections of `std.collections` implement `Fmt` when their elements do: `io::println(m)` writes a map as
   `{k: v, ..}`, a set as `{a, ..}`, a deque and a heap as `[a, ..]`.
 - Raw pointers are formattable: `{p}` writes the address of a `#T`, `#mut T` or `#own T` in lower-case hex with

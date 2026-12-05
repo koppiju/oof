@@ -132,6 +132,15 @@ generated for links `&T` / `&mut T` at all, and destroying a value releases noth
 only such links have no destruction-time walk over them (*since 0.0.7*). Links of a type are always treated as
 counted if they cross into C (`extern` functions) or the program starts a context.
 
+With the metadata in the table, a heap object that needs nothing but its link count is not registered there if
+every counted link to objects of its type points to the object itself and never to a field or element inside it
+(*preview*): the count of a link's target is then the count byte of the link's own address, and the bitmaps that
+map inner addresses to roots are not needed for it. Allocating and freeing such an object writes one byte of the
+table. This is decided per type from the places the program takes links of (`&mut *owner` is the object,
+`&mut owner.field` is inside it) and the link types whose counting remains; links from `extern` functions, from
+calls through function pointers and from casts may point anywhere. `--no-start-roots` (compiler reference)
+registers these objects like every other root.
+
 Shared-mutable objects always have metadata (their access state is the lock). In a program that starts a context
 every heap root has all of it, and so does every root under `--hbc=full`.
 
@@ -268,6 +277,26 @@ one field to another. The two ends of such a pair may lie on different paths and
 removed only if every path through one end reaches the other end (or finds the link to be `none`) before a check
 of the link's root. A store of a link over a link (`x.parent = p`) that keeps its counting compares the two links
 first and counts nothing if they are the same.
+
+A lifetime check and a relocation check do not read the count, they only test whether it is zero. So a copy of a
+link needs no count either while the link it was copied from stays stored and counted, even across such a check:
+the check fails if it concerns the link's target, with or without the count of the copy (a *covered* link).
+
+```oof
+u0 mut.push_back(i64 value) {
+    node := new Node(value, none, this.tail)
+    if some(t) = &mut this.tail {
+        t.next = some(node)                   // `t` is not counted: `this.tail` holds the same link, counted,
+    } else {                                  // while the old `t.next` is checked and destroyed
+        this.head = some(node)
+    }
+    ..
+}
+```
+
+The stored link covers the copy only as long as nothing can change it: a write that may reach it, or a call of a
+function that could, ends the cover, and the copy is counted as before. A test of `unlinked` reads the count
+itself, so it is never passed with a count left out.
 
 Counting that is removed this way disappears from the instrumentation report. Links into storage that several
 threads can reach at the same time (shared-mutable storage and the variables contexts use) are always counted.
