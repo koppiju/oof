@@ -6,7 +6,7 @@
 // with a new error and prints none (`errors_abort.oof`).
 use std.io
 
-errset IoErr ( NotFound, Denied )
+@copy enum IoErr( NotFound, Denied )
 
 u32 open(u32 id) !IoErr {
     oof::Denied

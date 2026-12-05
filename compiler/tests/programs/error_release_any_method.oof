@@ -5,7 +5,7 @@
 // its field up in error mode by that field's release, also through a generic wrapper.
 use std.io
 
-errset E(BAD)
+@copy enum E(BAD)
 
 @linear
 struct Tx(i32 id)

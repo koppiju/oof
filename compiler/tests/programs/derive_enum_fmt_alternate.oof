@@ -10,7 +10,7 @@ enum Color(Red, Green)
 @impl(Fmt)
 enum Option[T](Some(T), Nothing)
 
-errset IoErr ( NotFound )
+@copy enum IoErr( NotFound )
 
 @copy
 @impl(Fmt)

@@ -5,7 +5,7 @@
 // reads is a compile error).
 use std.io
 
-errset E ( BAD )
+@copy enum E( BAD )
 
 struct Leaf(i32 id)
 

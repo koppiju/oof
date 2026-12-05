@@ -3,7 +3,7 @@
 // them: `work` stores a link into the handle's object before it fails, so the error-path destructor of the wrapper
 // gives the handle up while the link exists. The lifetime check in `Res::drop` stays and catches it.
 use std.io
-errset E(BAD)
+@copy enum E(BAD)
 @copy struct N(i32 v)
 @copy struct Keep(?&N l)
 u0 stored(&mut Keep k) {

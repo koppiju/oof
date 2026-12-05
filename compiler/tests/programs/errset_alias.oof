@@ -2,7 +2,7 @@
 // A type alias of an error set stands for the set: in error set clauses, `oof::` and paths to its ids.
 use std.io
 
-errset Inner ( BROKEN, LOST )
+@copy enum Inner( BROKEN, LOST )
 use Inner as Failure
 
 u32 f(u1 bad) !Failure {

@@ -4,7 +4,7 @@
 // the error path while the caller's holder still links to it.
 use std.io
 
-errset E ( FAIL )
+@copy enum E( FAIL )
 
 @copy
 struct Node(i32 v)

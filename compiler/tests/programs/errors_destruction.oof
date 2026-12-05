@@ -3,7 +3,7 @@
 // of the current expression, including operands that were already evaluated.
 use std.io
 
-errset E ( BAD )
+@copy enum E( BAD )
 
 struct Noisy(i32 id)
 

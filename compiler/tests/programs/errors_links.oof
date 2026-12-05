@@ -3,7 +3,7 @@
 // and the lifetime checks of the error paths (forwarding while a link to a heap object is live) pass.
 use std.io
 
-errset E ( MISSING )
+@copy enum E( MISSING )
 
 @copy
 struct Item(i32 v)

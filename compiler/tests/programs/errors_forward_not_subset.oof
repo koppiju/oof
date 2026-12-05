@@ -1,6 +1,6 @@
 //@ compile-fail: cannot forward errors of `IoErr`: `IoErr` is not a subset of `ParseErr`
-errset IoErr ( NotFound )
-errset ParseErr ( BAD )
+@copy enum IoErr( NotFound )
+@copy enum ParseErr( BAD )
 
 u32 read(u1 ok) !IoErr {
     if !ok { oof::NotFound }

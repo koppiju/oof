@@ -3,9 +3,9 @@
 // `catch` typed like `if`/`else`, forwarding through several levels, rethrowing, function pointers and methods.
 use std.io
 
-errset ParseErr ( Empty, BAD_DIGIT )
-errset RangeErr ( TOO_BIG )
-errset NumErr = ParseErr | RangeErr
+@copy enum ParseErr( Empty, BAD_DIGIT )
+@copy enum RangeErr( TOO_BIG )
+use ParseErr | RangeErr as NumErr
 
 u32 parse([]char s) !ParseErr {
     if s.len == 0 { oof::Empty }
