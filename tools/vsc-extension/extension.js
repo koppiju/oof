@@ -23,7 +23,12 @@ function activate(context) {
     { run: server, debug: server },
     {
       documentSelector: [{ scheme: "file", language: "oof" }],
-      initializationOptions: { inlayHints: { implicitConversions: settings.get("inlayHints.implicitConversions", false) } },
+      initializationOptions: {
+        inlayHints: {
+          types: settings.get("inlayHints.types", true),
+          implicitConversions: settings.get("inlayHints.implicitConversions", false),
+        },
+      },
       synchronize: { configurationSection: "oof" },
     },
   );

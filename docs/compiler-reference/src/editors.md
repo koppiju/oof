@@ -77,6 +77,18 @@ functions and of their instances refer to the generic definitions.
 - **Inlay hints** show after an error exit the values its error-path destructors give up (`on error: drops f, s`)
   and, if the client enables them (setting `inlayHints.implicitConversions`, see below), the calls of `@implicit`
   constructors around the converted value (`Celsius(` … `)`).
+- **Type hints** (inlay hints, setting `inlayHints.types`, on by default) show the types the type checker infers
+  where they would be written, so `x := 32` reads `i32 x := 32`; clicking a hint writes the type there (an
+  inlay hint text edit). A variable declared without a type gets its type before the name: `x := e`, `mut x := e`,
+  a `for` variable (`for i32 i in 0..n`; `for &x` gets the linked type, as in `for &T x`), a lambda parameter
+  without a type. The targets of `a, b := e` and `for (a, b) in ..` get one hint each, which cannot be clicked:
+  unpacking takes no types. A generic type written without its type arguments gets the inferred ones after its
+  name: `Map m = for i in 0..10usize { (i, f"{i}") }` shows `[usize, [char]]` after `Map`. Types are spelled as in
+  the source (`[char]`, `?&T`, `Map[K, V]`, under the module's type aliases); a label longer than 30 characters is
+  cut off with `…`, the tooltip and the inserted text have the whole type. To keep the hints few and short, there
+  are none where the initializer names the type (`p := Point(1, 2)`, `s := Shape::Circle(1.0)`,
+  `m := Map::new()`), none for pattern bindings (`if some(x) = ..`, match arms), `catch e` and `lock .. as v` (the
+  pattern or place shows what they bind, hover shows their types) and none for a type that is not fully inferred.
 - **Go to definition** jumps to the declaration of a local, parameter, item, field, method, variant, error id, or
   to the file of a module (`util::` or `use .util`).
 - **Find references** lists the uses of the name in all modules of the program (with the declaration if the editor
@@ -179,11 +191,12 @@ relative to its own directory, which may report missing modules that the complet
 
 The extension in `tools/vsc-extension` colours `.oof` files and starts the language server. The setting
 `oof.server.path` (default `oofc`) names the compiler executable; leave it empty to use only the colouring.
-`oof.inlayHints.implicitConversions` (default off) shows the implicit constructor calls as inlay hints.
+`oof.inlayHints.types` (default on) shows the type hints; `oof.inlayHints.implicitConversions` (default off) shows
+the implicit constructor calls as inlay hints.
 
 The server takes its settings from the `initializationOptions` of `initialize` and from the `oof` section of
-`workspace/didChangeConfiguration`, in the form `{ "inlayHints": { "implicitConversions": true } }`; other clients
-pass them the same way.
+`workspace/didChangeConfiguration`, in the form `{ "inlayHints": { "types": true, "implicitConversions": false } }`;
+other clients pass them the same way.
 
 ## Vim and Neovim
 
@@ -197,5 +210,5 @@ them, sets the comment string and indents by the nesting of brackets. It starts 
 
 ## Planned
 
-Not yet supported: workspace symbols, formatting, inlay hints of inferred types, a check of the new name of a
+Not yet supported: workspace symbols, formatting, a check of the new name of a
 rename against the names in scope, and completion of the methods of a type parameter's trait bounds.

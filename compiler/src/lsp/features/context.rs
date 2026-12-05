@@ -287,7 +287,6 @@ impl<'a> FileView<'a> {
     /// The checked body of the function or global that `offset` lies in. Half-written code may cut an item short,
     /// so an item whose braces are not balanced extends up to the next item.
     pub(super) fn body_at(&self, offset: usize) -> Option<BodyAt<'a>> {
-        let typed = self.analysis.typed.as_ref()?;
         let module = self.analysis.program.module(self.module);
         let mut items: Vec<&ast::Item> = Vec::new();
         flatten_items(&module.ast.items, &mut items);
@@ -300,9 +299,7 @@ impl<'a> FileView<'a> {
             return None;
         }
         let owner = *self.analysis.program.node_defs.get(&(self.module, item.id))?;
-        let body = typed.bodies.get(&owner).or_else(|| typed.generic.bodies.get(&owner));
-        let body = body.or_else(|| typed.statics.get(&owner).map(|(_, b)| b))?;
-        Some(BodyAt::new(owner, body))
+        Some(BodyAt::new(owner, self.typed_body(owner)?))
     }
 
     /// The type of the receiver that ends at `end` (before a `.`), in `body`: the type of the expression there, or

@@ -12,11 +12,14 @@
 //! - [`semantic_tokens`]: the classification of the names, keywords and attributes
 //! - [`error_releases`]: the values given up by error-path destructors at error exits (inlay hints and hover)
 //! - [`implicit_calls`]: the calls of `@implicit` constructors (hover, and inlay hints if enabled)
+//! - [`type_hints`]: the inferred types of variables declared without one, and inferred type arguments (inlay hints
+//!   if enabled; [`declarations`]: the variables as written)
 
 mod code_actions;
 mod completion;
 mod constants;
 mod context;
+mod declarations;
 mod error_releases;
 mod hover;
 mod implicit_calls;
@@ -24,14 +27,16 @@ mod navigation;
 mod rename;
 mod semantic_tokens;
 mod signature_help;
+mod type_hints;
 
 pub use semantic_tokens::legend as semantic_tokens_legend;
 
 use lsp_types::{InlayHint, Position, Range};
 
+use crate::datastructures::ir::hir::Body;
 use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{SymbolId, SymbolTable};
-use crate::datastructures::types::def::ModuleId;
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::display::render_ty_aliased;
 use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::SourceProvider;
@@ -91,10 +96,20 @@ impl<'a> FileView<'a> {
         Some(SymbolDocs::new(&self.analysis.program, self.analysis.typed.as_ref()?, self.table()))
     }
 
+    /// The typed body of the function or global `owner` (generic or not).
+    fn typed_body(&self, owner: DefId) -> Option<&'a Body> {
+        let typed = self.analysis.typed.as_ref()?;
+        let body = typed.bodies.get(&owner).or_else(|| typed.generic.bodies.get(&owner));
+        body.or_else(|| typed.statics.get(&owner).map(|(_, b)| b))
+    }
+
     /// The inlay hints of this file in `range`, in source order: the values given up at error exits and, if the
-    /// `settings` ask for them, the implicit constructor calls.
+    /// `settings` ask for them, the inferred types and the implicit constructor calls.
     pub fn inlay_hints(&self, range: Range, settings: Settings) -> Vec<InlayHint> {
         let mut hints = self.error_release_hints(range);
+        if settings.type_hints {
+            hints.extend(self.type_hints(range));
+        }
         if settings.implicit_conversion_hints {
             hints.extend(self.implicit_call_hints(range));
         }

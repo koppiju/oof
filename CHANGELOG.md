@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The language server shows inferred types as inlay hints where they would be written: before the name of a
+  variable declared without a type (`i32 x := 32`, `for` variables, lambda parameters, one hint per unpacked
+  target) and after a generic type written without its type arguments (`Map[usize, [char]] m = for ..`,
+  `Set[i32] s = [1, 2]`). Clicking a hint writes the type; long types are cut off with `…` in the hint only. There
+  are none where the initializer names the type (`p := Point(1, 2)`) and none for pattern bindings. The editor
+  setting `oof.inlayHints.types` (default on) switches them off.
 - Moving out of the target of an optional owner (`T x = *o?!`, `a, _ := *o?!`, `x := (*o?!).f`) takes the owner
   out of the optional, leaving `none`, and frees the allocation once the moved-out parts are gone. The target was
   moved out while the optional kept pointing to it, so it was destroyed again with the optional: the links in it

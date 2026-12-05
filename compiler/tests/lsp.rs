@@ -276,10 +276,10 @@ const CELSIUS: &str = "@copy struct Celsius(f64 deg)\nimpl Celsius {\n    @impli
 #[test]
 fn implicit_constructor_calls_show_on_hover() {
     let main = uri(&workspace("implicit_init").join("main.oof"));
-    let mut client = Client::start();
+    let mut client = Client::start_with(json!({ "inlayHints": { "types": false } }));
     client.open(&main, CELSIUS);
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
-    assert_eq!(client.inlay_hints(&main, 9), Vec::<Value>::new(), "no inlay hints by default");
+    assert_eq!(client.inlay_hints(&main, 9), Vec::<Value>::new(), "no conversion hints by default");
     for (needle, what) in [("21.5", "the value"), ("_c", "the declared name"), ("= 21", "the `=`")] {
         let hover = client.hover(&main, CELSIUS, needle, 0).unwrap_or_default();
         assert!(hover.contains("converted to `Celsius` by [`@implicit init(f64)`]("), "{what}: {hover}");
@@ -310,7 +310,7 @@ fn hover_shows_type_arguments_inferred_from_a_for() {
 #[test]
 fn implicit_constructor_calls_show_as_inlay_hints_if_enabled() {
     let main = uri(&workspace("implicit_init_hints").join("main.oof"));
-    let mut client = Client::start_with(json!({ "inlayHints": { "implicitConversions": true } }));
+    let mut client = Client::start_with(json!({ "inlayHints": { "implicitConversions": true, "types": false } }));
     client.open(&main, CELSIUS);
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
     let hints = client.inlay_hints(&main, 9);
@@ -323,6 +323,123 @@ fn implicit_constructor_calls_show_as_inlay_hints_if_enabled() {
     let off = json!({ "settings": { "oof": { "inlayHints": { "implicitConversions": false } } } });
     client.notify("workspace/didChangeConfiguration", off);
     assert_eq!(client.inlay_hints(&main, 9), Vec::<Value>::new(), "switched off");
+    client.shutdown();
+}
+
+/// The label, position and inserted text of a type hint.
+fn type_hint(hint: &Value) -> (String, (u64, u64), Option<String>) {
+    let position = (hint["position"]["line"].as_u64().unwrap(), hint["position"]["character"].as_u64().unwrap());
+    let edit = hint["textEdits"].as_array().map(|edits| {
+        assert_eq!(edits.len(), 1, "{hint}");
+        assert_eq!(edits[0]["range"]["start"], hint["position"], "inserted at the hint: {hint}");
+        assert_eq!(edits[0]["range"]["end"], hint["position"], "nothing replaced: {hint}");
+        edits[0]["newText"].as_str().unwrap().to_string()
+    });
+    (hint["label"].as_str().unwrap().to_string(), position, edit)
+}
+
+/// A variable declared without a type shows the inferred type before its name (`i32 x := 32`), and clicking the
+/// hint writes the type there; unpacked variables get a hint each that cannot be clicked, and there is none where
+/// the initializer names the type.
+#[test]
+fn inferred_types_show_before_the_names() {
+    let main = uri(&workspace("type_hints").join("main.oof"));
+    let mut client = Client::start();
+    let text = "struct Point(i32 x, i32 y)\nu8 main() {\n    x := 32\n    mut y := 2.5\n    p := Point(1, 2)\n    \
+                a, b := (1u8, true)\n    for i in 0..3 { if i > 1 { y += 1.0 } }\n    \
+                fn i32 (i32) twice = (n) => n * 2\n    \
+                (x + p.x + twice(a as i32) + b as i32) as u8\n}\n";
+    client.open(&main, text);
+    assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    let hints: Vec<_> = client.inlay_hints(&main, 10).iter().map(type_hint).collect();
+    let expected = [
+        ("i32", (2, 4), Some("i32 ")),
+        ("f64", (3, 8), Some("f64 ")),
+        ("u8", (5, 4), None),
+        ("u1", (5, 7), None),
+        ("i32", (6, 8), Some("i32 ")),
+        ("i32", (7, 26), Some("i32 ")),
+    ];
+    let expected: Vec<_> = expected.iter().map(|(l, p, e)| (l.to_string(), *p, e.map(str::to_string))).collect();
+    assert_eq!(hints, expected);
+    let hint = &client.inlay_hints(&main, 3)[0];
+    assert_eq!(hint["kind"], json!(1), "a type hint: {hint}");
+    assert_eq!(hint["paddingRight"], json!(true), "separated from the name: {hint}");
+    client.shutdown();
+}
+
+/// A written generic type without its type arguments shows the inferred ones after the type name, clickable to
+/// write them; long types are cut off in the label but written in full.
+#[test]
+fn inferred_type_arguments_show_after_the_type() {
+    let main = uri(&workspace("type_argument_hints").join("main.oof"));
+    let mut client = Client::start();
+    let text = "use std.collections::{Map, Set}\nu8 main() {\n    Map m = for i in 0..10usize { (i, f\"{i}\") }\n    \
+                Set s = [1, 2]\n    Map deep = for i in 0..2usize { (f\"{i}\", [[i]]) }\n    \
+                (m.len() + s.len() + deep.len()) as u8\n}\n";
+    client.open(&main, text);
+    assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    let hints = client.inlay_hints(&main, 7);
+    let found: Vec<_> = hints.iter().map(type_hint).collect();
+    let hint = |label: &str, at, edit: &str| (label.to_string(), at, Some(edit.to_string()));
+    let deep = "[[char], [[usize; 1]; 1]]";
+    let expected = vec![
+        hint("[usize, [char]]", (2, 7), "[usize, [char]]"),
+        hint("usize", (2, 16), "usize "),
+        hint("[i32]", (3, 7), "[i32]"),
+        hint(deep, (4, 7), deep),
+        hint("usize", (4, 19), "usize "),
+    ];
+    assert_eq!(found, expected, "the `for` variables get their types too");
+    assert_eq!(hints[0]["paddingRight"], Value::Null, "attached to the type name: {hints:#?}");
+    client.shutdown();
+}
+
+/// Long types are cut off with `…` in the label; clicking still writes the whole type, which the tooltip names.
+#[test]
+fn long_type_hints_are_cut_off() {
+    let main = uri(&workspace("type_hints_long").join("main.oof"));
+    let mut client = Client::start();
+    let text = "u8 main() {\n    rows := [(1u64, [true], 'c', 2.5f32, -1i16)]\n    rows.len as u8\n}\n";
+    client.open(&main, text);
+    assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    let hints = client.inlay_hints(&main, 4);
+    let (label, _, edit) = type_hint(&hints[0]);
+    let full = "[(u64, [u1; 1], char, f32, i16); 1]";
+    assert_eq!(label, "[(u64, [u1; 1], char, f32, i1…", "{hints:#?}");
+    assert_eq!(edit, Some(format!("{full} ")), "written in full");
+    assert!(hints[0]["tooltip"].as_str().unwrap().contains(full), "{hints:#?}");
+    client.shutdown();
+}
+
+/// A `for &x` variable shows the linked element type after the `&`, so that it reads (and clicking writes) the
+/// equivalent `for &T x`.
+#[test]
+fn link_loop_variables_show_the_linked_type() {
+    let main = uri(&workspace("type_hints_for_link").join("main.oof"));
+    let mut client = Client::start();
+    let text = "u8 main() {\n    mut n := 0u8\n    for &e in [1u8, 2] { n += *e }\n    n\n}\n";
+    client.open(&main, text);
+    assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    let hints: Vec<_> = client.inlay_hints(&main, 5).iter().map(type_hint).collect();
+    let expected = [("u8", (1, 8), "u8 "), ("u8", (2, 9), "u8 ")];
+    let expected: Vec<_> = expected.iter().map(|(l, p, e)| (l.to_string(), *p, Some(e.to_string()))).collect();
+    assert_eq!(hints, expected);
+    client.shutdown();
+}
+
+/// `oof.inlayHints.types` switches the type hints off (initialization option or configuration change).
+#[test]
+fn type_hints_can_be_switched_off() {
+    let main = uri(&workspace("type_hints_off").join("main.oof"));
+    let mut client = Client::start_with(json!({ "inlayHints": { "types": false } }));
+    let text = "u8 main() {\n    x := 32u8\n    x\n}\n";
+    client.open(&main, text);
+    assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    assert_eq!(client.inlay_hints(&main, 4), Vec::<Value>::new(), "off from the start");
+    let on = json!({ "settings": { "oof": { "inlayHints": { "types": true } } } });
+    client.notify("workspace/didChangeConfiguration", on);
+    assert_eq!(client.inlay_hints(&main, 4).iter().map(type_hint).next().unwrap().0, "u8", "switched on");
     client.shutdown();
 }
 
