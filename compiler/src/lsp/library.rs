@@ -1,7 +1,7 @@
 //! liboof on disk for the editor: the library is embedded in the compiler and its modules have no files
 //! (`<std.io>`), so the server writes read-only copies of the embedded sources into the user's cache directory and
-//! locates the library's declarations there. Go to definition into `std`, `sal` or `cix` then opens a real file,
-//! which works in every editor, and the requests inside it are answered by the program that uses the module.
+//! locates the library's declarations there. Go to definition into `estd`, `std`, `sal` or `cix` then opens a real
+//! file, which works in every editor, and the requests inside it are answered by the program that uses the module.
 //!
 //! The copies live in `<cache>/oof/liboof-<version>-<fingerprint>/`, laid out like `liboof/` in the repository
 //! (`std/io.oof`, `sal/posix/fs.oof`, `sal-api/fs.oof`, ..). The fingerprint is a hash of the embedded files, so

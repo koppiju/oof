@@ -4,11 +4,12 @@
 > version. Planned parts are marked as such.
 
 The compiler ships with *liboof*, the library every oof program can use without installing anything. It is
-embedded in the compiler: an installed `oofc` needs no other files. It is organized into three layers, each named
+embedded in the compiler: an installed `oofc` needs no other files. It is organized into four layers, each named
 by a path root of [`use`](../items/modules.md#module-paths):
 
 | Root | Layer | Contents |
 |---|---|---|
+| `estd` | the extended standard library (*preview*, D233) | larger, opinionated libraries built on `std` that do not belong into it: `estd.tui`, … |
 | `std` | the standard library | portable, safe modules written once for every target: `std.io`, `std.cmp`, `std.fmt`, … |
 | `sal` | the system abstraction layer | the minimal interface to the operating system or board (`sal.rt`, `sal.fs`, …), implemented by one *port* per target |
 | `cix` | the compiler intrinsics | machine-level operations the compiler lowers directly (bit operations, overflow-aware arithmetic, …) |
@@ -37,6 +38,7 @@ The modules, their items and examples are documented in the
 | `std.mem`, `std.slice`, `std.atomic` | copying and filling slices, searching and sorting, atomic integers | preview, since 0.0.8 |
 | [`sal.*`](sal.md) | the system abstraction layer: `rt`, `console`, `fs`, `env`, `time`, `random`, `heap`, `process`, `thread`, `sync`; `net` (not in a released version yet) | preview, since 0.0.8 |
 | [`cix.*`](cix.md) | compiler intrinsics: bit operations, overflow-aware arithmetic, math, atomics, volatile accesses, hints | preview, since 0.0.8 |
+| `estd.*` | the extended standard library (see [below](#the-extended-standard-library)) | preview (not in a released version yet) |
 
 ## Static by construction
 
@@ -67,12 +69,28 @@ The layers build on each other only downwards. The compiler enforces these rules
 |---|---|---|
 | `cix` | other `cix` modules | `sal`, `std`, `extern` blocks |
 | `sal` | `cix`, other `sal` modules, `extern "C"` | `std` |
-| `std` | `cix`, `sal`, other `std` modules | `extern "C"`, except functions of the language runtime (`oofrt_…`) |
+| `std` | `cix`, `sal`, other `std` modules | `estd`, `extern "C"`, except functions of the language runtime (`oofrt_…`) |
+| `estd` | `cix`, `std`, other `estd` modules | `sal`, `extern` blocks |
 | user code | everything | — |
 
 `std` reaches the operating system only through `sal`, so that it is written and tested once for all targets.
 The language runtime that the compiler links into every program is part of the compiler, not of the operating
-system, so `std` may call it directly (the formatting machinery of `std.fmt` does).
+system, so `std` may call it directly (the formatting machinery of `std.fmt` does). `estd` skips `sal` on purpose:
+`std` is its portable base, so an `estd` library never depends on the interface of one port, and whatever it needs
+from the system first becomes part of `std` (D233).
+
+## The extended standard library
+
+*Preview (D233).* `std` stays small: the building blocks every program needs, with an API that changes rarely. Larger
+libraries with opinions of their own, such as a terminal user interface, live one layer up, in `estd`. They are
+shipped with the compiler like `std`, need no installation, and follow the same rules: no runtime checks, no
+operations that may panic, a doc comment on every public item, a page in the library reference. The difference is
+the contract: an `estd` library may grow and change faster than `std`, and a program that does not `use` it pays
+nothing for it.
+
+| Module | Contents | Status |
+|---|---|---|
+| `estd.tui` | terminal user interfaces: a cell buffer drawn with as few writes as possible, widgets, layout, key events | preview |
 
 ## Ports
 
@@ -101,4 +119,5 @@ generic functions.
 ## Source layout
 
 liboof lives in the directory `liboof/` of the compiler repository: `liboof/std/a/b.oof` is the module `std.a.b`,
-`liboof/sal/<port>/a.oof` the module `sal.a` of the port `<port>`, and `liboof/cix/a.oof` the module `cix.a`.
+`liboof/estd/a.oof` the module `estd.a`, `liboof/sal/<port>/a.oof` the module `sal.a` of the port `<port>`, and
+`liboof/cix/a.oof` the module `cix.a`.

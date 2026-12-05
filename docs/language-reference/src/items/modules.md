@@ -20,7 +20,7 @@ once through `src`), it is the same module, and it is compiled once.
 ```text
 module_path = root "." identifier { "." identifier }
             | "." identifier { "." identifier } ;
-root        = "src" | "std" | "sal" | "cix" | "dep" ;
+root        = "src" | "std" | "estd" | "sal" | "cix" | "dep" ;
 ```
 
 The first component selects the directory in which the path is resolved:
@@ -30,6 +30,7 @@ The first component selects the directory in which the path is resolved:
 | `.` | the directory containing the current module |
 | `src` | the source root (the directory of the root module) |
 | `std` | the standard library, embedded in the compiler ([liboof](../stdlib/index.md)) |
+| `estd` | the extended standard library, embedded in the compiler (*preview*, [liboof](../stdlib/index.md#the-extended-standard-library)) |
 | `sal` | the system abstraction layer of the target's port (*since 0.0.8*) |
 | `cix` | the compiler intrinsics (*since 0.0.8*) |
 | `dep` | reserved for the dependencies of a package; an error until `poof` manages packages (*since 0.0.8*) |
@@ -43,6 +44,7 @@ appended to it:
 | `use .util.base64` | `src/net/util/base64.oof` |
 | `use src.app.config` | `src/app/config.oof` |
 | `use std.io` | `liboof/std/io.oof` of the compiler |
+| `use estd.tui` | `liboof/estd/tui.oof` of the compiler |
 | `use sal.fs` | `liboof/sal/posix/fs.oof` of the compiler (port `posix`) |
 
 There is no way to name a parent directory relative to the current module; use a `src` path instead. The roots

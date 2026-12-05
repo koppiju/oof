@@ -454,7 +454,7 @@ impl<'p> Checker<'p> {
             .local_label(first.span, format!("`{name}` names no module, type or item of this module"))
             .note(format!("a call `{name}::f(..)` names a function of the module `{name}`, which a `use` item imports"));
         let library = Library::embedded();
-        // the standard library first, then the lower layers
+        // the libraries first (`estd`, then `std`), then the lower layers
         let mut modules = Layer::ALL.into_iter().rev().map(|l| format!("{}.{name}", l.root()));
         let d = match modules.find(|m| library.source(m).is_some()) {
             Some(m) => {

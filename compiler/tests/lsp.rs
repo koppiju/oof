@@ -1403,7 +1403,7 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     ];
     assert_eq!(labels(&mut client, text, "use std."), std);
     let text = "use \nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "use "), ["cix", "sal", "src", "std"]);
+    assert_eq!(labels(&mut client, text, "use "), ["cix", "estd", "sal", "src", "std"]);
     // items: of a module that the program does not load yet, and of a loaded one
     let text = "use .util::\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "use .util::"), ["answer"]);

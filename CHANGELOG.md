@@ -15,6 +15,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `@implicit pub Self init(FsErr e) { Self::Fs(e) }`, `File::open(p)!` in a `!AppErr` function forwards
   `AppErr::Fs(e)`, and `catch e { match e { .. } }` sees the original error. Signature help shows the constructors
   of structs and enums.
+- A fourth library layer, `estd`, the extended standard library (D233): larger, opinionated libraries shipped with
+  the compiler (`liboof/estd/a.oof` is `estd.a`). It builds on `std` and `cix` only, not on `sal` and not on foreign
+  functions, so it is portable wherever `std` is; the compiler enforces this like the other layer rules, with a note
+  that explains why. Its modules follow the rules of the whole library (no runtime checks, nothing that may panic, a
+  doc comment and a reference page for every public item).
 - The collections of `std.collections` implement `Fmt` when their elements do: `io::println(m)` writes a map as
   `{k: v, ..}`, a set as `{a, ..}`, a deque and a heap as `[a, ..]`.
 - Raw pointers are formattable: `{p}` writes the address of a `#T`, `#mut T` or `#own T` in lower-case hex with
