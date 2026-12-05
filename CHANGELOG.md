@@ -58,6 +58,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   divides a rectangle by lengths, percentages, fill weights and minimums, with margins and spacing.
 - A snake game built on `estd.tui`, `compiler/examples/estd/snake.oof`: arrow keys, a growing snake, food, score,
   pause and game over, about 200 lines without a single runtime check.
+- Count updates of links whose target type is a start root type, and that only ever come from `&*owner` or `&*link`,
+  go straight to the count byte of the link's address: no root lookup in the table (dlist −2.8 %, lru −4.4 %,
+  graphdel −9 % instructions). `--runtime-asserts` builds the runtime with its internal assertions, under which
+  every such update checks that it hits the first byte of a live start root; the program tests and the fuzzer use it.
 - Count fusion follows every copy of a link whose count it leaves out (each with the slots that may hold it), and
   a slot in an object that a variable still owns is no longer forgotten when another value is destroyed: the link
   that the new node of a list append stores in `prev` takes over the count that the old tail link gives up.

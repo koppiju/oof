@@ -1,0 +1,52 @@
+//@ panic: L0001 in drop_nodes failed: the object is destroyed or relocated while links to it still exist
+// Typed count updates (`hbc::start_roots`): the nodes are only ever linked as whole objects, so their counted links
+// skip the lookup in the table. The lifetime check still sees every link: destroying the nodes while `q.tail` and its
+// copy `t` link the last one fails.
+use std.io
+
+struct Node(i64 v, ?*mut Node next)
+
+struct Queue(?*mut Node head, ?&mut Node tail, i64 len)
+
+u0 push(&mut Queue q, i64 v) {
+    n := new Node(v, none)
+    if some(t) = &mut q.tail {
+        t.next = some(n)
+        if some(m) = &mut t.next { q.tail = some(&mut *m) }
+    } else {
+        q.head = some(n)
+        if some(h) = &mut q.head { q.tail = some(&mut *h) }
+    }
+    q.len += 1
+}
+
+i64 pop(&mut Queue q) {
+    mut i64 out = -1
+    if some(h) = replace(&mut q.head, none) {
+        out = h.v
+        q.head = replace(&mut h.next, none)
+        q.len -= 1
+        if q.len == 0 { q.tail = none }
+    }
+    out
+}
+
+// the nodes are destroyed while the copy `t` of the tail link (and `q.tail`) still link the last one
+u0 drop_nodes(&mut Queue q, i64 k) {
+    if some(t) = &mut q.tail {
+        if k > 10 { q.head = none }
+        t.v = k
+    }
+}
+
+u8 main() {
+    mut q := Queue(none, none, 0)
+    mut i64 sum = 0
+    for i in 0..100 {
+        push(&mut q, i)
+        if i % 3 == 0 { sum += pop(&mut q) }
+    }
+    io::println(f"{sum}")
+    drop_nodes(&mut q, sum)
+    0
+}

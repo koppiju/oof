@@ -343,6 +343,36 @@ static inline void oofrt_count_at(const void *addr, int change, bool atomic) {
     }
 }
 
+/* Whether `addr` is the first byte of a live start root (or of a registered root, whose count byte looks the same).
+ * Reads nothing that may not exist. */
+static inline bool oofrt_is_start(const void *addr) {
+    if ((uintptr_t)addr >> OOFRT_ADDRESS_BITS || (uintptr_t)addr % OOFRT_GRANULE) {
+        return false;
+    }
+    const oofrt_leaf *leaf = oofrt_leaf_of(addr);
+    return leaf && (leaf->counts[oofrt_granule_of(addr)] & OOFRT_ROOT_START);
+}
+
+/* Adds `change` (1 or -1) to the count of the start root at `addr`, which the compiler has proven to be the first
+ * byte of a live start root (typed count updates, `hbc::start_roots`): its leaf exists and the byte of the address
+ * is the count, so neither is tested — the update `oofrt_count_at` makes there. Built with `OOFRT_ASSERTS`
+ * (`--runtime-asserts`), the precondition is checked. Not for roots that several threads may access. */
+static inline __attribute__((always_inline)) void oofrt_count_start(const void *addr, int change) {
+#ifdef OOFRT_ASSERTS
+    if (!oofrt_is_start(addr)) {
+        oofrt_panic("runtime assertion: typed count update of an address that is no start root", "<runtime>", 0, 0);
+    }
+#endif
+    uint8_t *cell = &oofrt_leaf_of(addr)->counts[oofrt_granule_of(addr)];
+    uint8_t old = *cell;
+    OOFRT_LINK_COUNT();
+    if (oofrt_count_stays(old, change)) {
+        *cell = (uint8_t)(old + change);
+    } else {
+        oofrt_count_widen((oofrt_header *)addr, change, false);
+    }
+}
+
 /* Applies `delta` updates to the count of the root containing `addr` (raises or lowers, never both). Most windows
  * end with nothing pending; the test keeps that case a compare where the window begins and ends. */
 static inline void oofrt_pin_apply(const void *addr, int delta) {

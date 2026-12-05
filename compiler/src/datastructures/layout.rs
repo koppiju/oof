@@ -97,6 +97,9 @@ pub struct RootHeaders {
     /// the target types of heap objects that are not registered in the table: their header is the count alone and
     /// every counted link to them points to their first byte (`passes::hbc::start_roots`)
     start_roots: BTreeSet<TyId>,
+    /// the start root types every link to which points to the first byte of a live object of the type: their
+    /// count updates skip the lookup in the table (`passes::hbc::start_roots`, typed count updates)
+    start_links: BTreeSet<TyId>,
 }
 
 impl RootHeaders {
@@ -120,9 +123,23 @@ impl RootHeaders {
         set(&mut self.buffer_elems, elem, layout);
     }
 
-    /// Heap objects of the types `targets` are start roots.
-    pub fn set_start_roots(&mut self, targets: BTreeSet<TyId>) {
+    /// Heap objects of the types `targets` are start roots, and every link to a type of `links` (a subset) points
+    /// to the first byte of such an object.
+    pub fn set_start_roots(&mut self, targets: BTreeSet<TyId>, links: BTreeSet<TyId>) {
+        debug_assert!(links.is_subset(&targets));
         self.start_roots = targets;
+        self.start_links = links;
+    }
+
+    /// Whether every link to a `target` points to the first byte of a live start root, so that its count update
+    /// needs no lookup in the table.
+    pub fn start_link(&self, target: TyId) -> bool {
+        self.start_root(target) && self.start_links.contains(&target)
+    }
+
+    /// The start link types ([`Self::start_link`]), in id order.
+    pub fn start_links(&self) -> impl Iterator<Item = TyId> + '_ {
+        self.start_links.iter().copied().filter(|t| self.start_link(*t))
     }
 
     /// Whether heap objects of type `target` keep their count in the table without being registered there.

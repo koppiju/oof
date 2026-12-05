@@ -1,0 +1,56 @@
+//@ run
+// Typed count updates (`hbc::start_roots`): the nodes of `Queue` are only ever linked as whole objects, so their
+// counted links skip the lookup in the table; `Slot.cell` is linked as a value inside a `Slot`, so links to a `Cell`
+// do not.
+use std.io
+
+struct Node(i64 v, ?*mut Node next)
+
+struct Queue(?*mut Node head, ?&mut Node tail, i64 len)
+
+u0 push(&mut Queue q, i64 v) {
+    n := new Node(v, none)
+    if some(t) = &mut q.tail {
+        t.next = some(n)
+        if some(m) = &mut t.next { q.tail = some(&mut *m) }
+    } else {
+        q.head = some(n)
+        if some(h) = &mut q.head { q.tail = some(&mut *h) }
+    }
+    q.len += 1
+}
+
+i64 pop(&mut Queue q) {
+    mut i64 out = -1
+    if some(h) = replace(&mut q.head, none) {
+        out = h.v
+        q.head = replace(&mut h.next, none)
+        q.len -= 1
+        if q.len == 0 { q.tail = none }
+    }
+    out
+}
+
+struct Cell(i64 v)
+
+struct Slot(Cell cell, i64 k)
+
+struct Pick(?&mut Cell at)
+
+u8 main() {
+    mut q := Queue(none, none, 0)
+    mut i64 sum = 0
+    for i in 0..1000 {
+        push(&mut q, i)
+        if i % 3 == 0 { sum += pop(&mut q) }
+    }
+    while q.len > 0 { sum += pop(&mut q) }
+    io::println(f"{sum}")
+    s := new Slot(Cell(5), 1)
+    mut p := Pick(none)
+    p.at = some(&mut s.cell)
+    if some(c) = &mut p.at { c.v += 1 }
+    p.at = none
+    io::println(f"{s.cell.v}")
+    0
+}

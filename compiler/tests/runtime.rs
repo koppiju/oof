@@ -44,6 +44,12 @@ fn runtime_c_tests() {
     run_c_tests("table", &[], None);
 }
 
+/// The metadata of roots in the table, with the runtime's internal assertions (`--runtime-asserts`).
+#[test]
+fn runtime_c_tests_with_asserts() {
+    run_c_tests("asserts", &["-DOOFRT_ASSERTS"], None);
+}
+
 /// The metadata of roots in headers.
 #[test]
 fn runtime_c_tests_with_headers() {

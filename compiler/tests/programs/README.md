@@ -18,6 +18,9 @@ Each `.oof` file is compiled and run by `tests/programs.rs`. Directives in comme
 | `//@ no-atomic-locks` | compile with `--no-atomic-locks` (contended `lock` blocks that are one access to a one-word global keep their lock instead of becoming atomic accesses) |
 | `//@ hbc: optimized` | compile with optimized instrumentation only, without the differential run below; used for programs whose fully instrumented build would be too slow at the size they need (e.g. destroying structures millions of nodes deep) |
 
+Every program is built with `--runtime-asserts`: the count updates that skip the lookup in the table (typed count
+updates, `hbc::start_roots`) check that they update the first byte of a live start root.
+
 Programs without `//@ hbc: full` are compiled twice — with optimized hybrid borrow checking (default) and with full
 instrumentation — and both executables must behave identically (stdout, exit status, panic text). Programs whose
 violation the optimized analysis refutes at compile time keep `//@ hbc: full` (so the runtime check is exercised) and

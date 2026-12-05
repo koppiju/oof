@@ -379,6 +379,38 @@ static void handover_tests(void) {
     assert(*(int *)oofrt_task_result(task) == 1);
     oofrt_task_free(task);
 }
+
+/* start roots: counted by the byte of their first address, also by the typed updates that skip the lookup */
+static void start_root_tests(void) {
+    long *a = oofrt_alloc_start(4 * sizeof(long), _Alignof(long));
+    long *r = oofrt_alloc(4 * sizeof(long), _Alignof(long), 1);
+    long *plain = oofrt_alloc(4 * sizeof(long), _Alignof(long), 0);
+    oofrt_header *ha = (oofrt_header *)a;
+    /* only the first byte of a live root is a start: not an inner address, storage without metadata, static data */
+    assert(oofrt_is_start(a) && oofrt_is_start(r) && !oofrt_is_start(&a[1]) && !oofrt_is_start(plain));
+    assert(!oofrt_is_start(&site) && !oofrt_is_start(NULL) && !oofrt_is_start((void *)UINTPTR_MAX));
+    /* an inner address of a start root has no root */
+    assert(oofrt_root_at(a) == ha && oofrt_root_at(&a[2]) == NULL);
+    oofrt_retain_start(a);
+    oofrt_retain_start(NULL);
+    oofrt_retain_at(a);
+    assert(oofrt_count(ha) == 2);
+    /* a count that outgrows its byte moves into the column and comes back down through it */
+    for (int i = 0; i < 300; i++) {
+        oofrt_retain_start(a);
+    }
+    assert(oofrt_count(ha) == 302);
+    for (int i = 0; i < 300; i++) {
+        oofrt_release_start(a);
+    }
+    oofrt_release_start(a);
+    oofrt_release_at(a);
+    oofrt_check_unlinked(ha, &site);
+    oofrt_free_start(a);
+    assert(!oofrt_is_start(a));
+    oofrt_free(r, 1);
+    oofrt_free(plain, 0);
+}
 #endif
 
 /* contexts, shared-mutable locks, context views and isolation */
@@ -681,6 +713,9 @@ int main(void) {
     oofrt_free(c, OOFRT_HEADER_WORDS);
     oofrt_free(p, OOFRT_HEADER_WORDS);
     root_lookup_tests();
+#ifndef OOFRT_HEADERS
+    start_root_tests();
+#endif
     concurrency_tests();
 #ifndef OOFRT_HEADERS
     handover_tests();

@@ -42,6 +42,21 @@
 //! erasure — no check of `o` could tell from the count without it. The checks of `o` read the count by the address
 //! of `o`. The roots of other types keep their registration, and the granules of `o` belong to none of them. A
 //! type with any other header field is no start root type, so nothing else looks `o` up.
+//!
+//! # Typed count updates
+//!
+//! The rule above is about the links that point *into* a `T` root, whatever their target type. Code generation
+//! knows the other side: the target type of the link it updates the count of. A start root type `T` is a **start
+//! link type** if, in addition, some remaining retain counts links to `T`, and every origin of a link whose target
+//! type is `T` (or whose target type is not known) is `&*owner` or `&*link` — no `&place` of a variable, a field,
+//! an element or a payload, no slice, no value from code without a body. Then every link to a `T` points to the
+//! first byte of a heap object of type `T`: an owner `*T` only ever holds such an object (allocated as a start root
+//! by `new`), and `&*link` keeps the address and the target type of a link that already does. The count update of
+//! a link to a `T` can therefore skip the lookup (`oofrt_retain_start`, `oofrt_release_start`): the leaf exists
+//! (the allocation created it) and the byte of the address is the count of the object, so the update is the one
+//! the general update (`oofrt_retain_at`) makes there. The precondition is that the object is still alive at the
+//! update, which the lifetime checks guarantee for every link whose count is applied; the runtime asserts the whole
+//! precondition when the program is built with `--runtime-asserts` (`OOFRT_ASSERTS`).
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -56,24 +71,35 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
 
-/// Where links that may point inside a root come from: the target type of the links (`None`: not known) and the
-/// root types they may point into.
+/// Where links that may point elsewhere than to the first byte of a heap object come from: the target type of the
+/// links (`None`: not known) and the root types they may point into (none for a link to a variable).
 struct Origin {
     target: Option<TyId>,
     roots: TySet,
 }
 
-/// The start root types of the program consisting of `bodies` (as code generation will translate them), whose
-/// heap roots have the headers `headers`. See the module documentation.
-pub(crate) fn of_headers(rel: &TypeRel, bodies: &HashMap<DefId, Body>, headers: &RootHeaders) -> BTreeSet<TyId> {
+/// What the rule decides for a program: the start root types and, among them, the start link types (see the
+/// module documentation).
+#[derive(Debug, Default)]
+pub(crate) struct StartRoots {
+    /// the heap object types that are not registered in the table
+    pub types: BTreeSet<TyId>,
+    /// the start root types every link to which points to the first byte of a live object of the type
+    pub links: BTreeSet<TyId>,
+}
+
+/// The start root types and start link types of the program consisting of `bodies` (as code generation will
+/// translate them), whose heap roots have the headers `headers`. See the module documentation.
+pub(crate) fn of_headers(rel: &TypeRel, bodies: &HashMap<DefId, Body>, headers: &RootHeaders) -> StartRoots {
     let count_only: Vec<TyId> = headers.objects().filter(|(_, l)| *l == HeaderLayout::Count).map(|(t, _)| t).collect();
     start_roots(rel, bodies, &count_only)
 }
 
-/// The start root types among `candidates` (heap object types whose header is the count alone).
-fn start_roots(rel: &TypeRel, bodies: &HashMap<DefId, Body>, candidates: &[TyId]) -> BTreeSet<TyId> {
+/// The start root types and start link types among `candidates` (heap object types whose header is the count
+/// alone).
+fn start_roots(rel: &TypeRel, bodies: &HashMap<DefId, Body>, candidates: &[TyId]) -> StartRoots {
     if candidates.is_empty() {
-        return BTreeSet::new();
+        return StartRoots::default();
     }
     let counted = counted_targets(rel, bodies);
     let origins = origins(rel, bodies);
@@ -88,7 +114,11 @@ fn start_roots(rel: &TypeRel, bodies: &HashMap<DefId, Body>, candidates: &[TyId]
     };
     // the root type `[E]` of an owned growable array also names its element storage, which elements are linked in
     let object_only = |t: TyId| !matches!(rel.kind(t), TyKind::Buffer(_));
-    candidates.iter().copied().filter(|t| object_only(*t) && !harmful(*t)).collect()
+    let types: BTreeSet<TyId> = candidates.iter().copied().filter(|t| object_only(*t) && !harmful(*t)).collect();
+    // a link to a `T` that does not come from `&*owner` or `&*link` may point anywhere but to the start of a `T`
+    let elsewhere = |t: TyId| origins.iter().any(|o| o.target.is_none_or(|x| x == t));
+    let links = types.iter().copied().filter(|t| (counted.all || counted.set.contains(t)) && !elsewhere(*t)).collect();
+    StartRoots { types, links }
 }
 
 /// The target types of the links that the remaining retains count (all types if one of them is not known).
@@ -111,7 +141,7 @@ fn counted_targets(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> TySet {
     out
 }
 
-/// The origins of the links that may point inside a root.
+/// The origins of the links that may point elsewhere than to the first byte of a heap object.
 fn origins(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Vec<Origin> {
     let mut out = Vec::new();
     // links in a value of the type that come from code the analysis does not see
@@ -132,11 +162,11 @@ fn origins(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Vec<Origin> {
                 match rv {
                     Rvalue::Link { place, .. } if !points_to_start(rel, body, place) => {
                         let target = rel.place_ty(&body.locals, place);
-                        out.extend(inside(rel, body, place).map(|roots| Origin { target, roots }));
+                        out.push(Origin { target, roots: inside(rel, body, place).unwrap_or_default() });
                     }
                     Rvalue::SliceOf { place, .. } => {
                         let target = rel.place_ty(&body.locals, dest).and_then(|t| link_target(rel, t));
-                        out.extend(inside(rel, body, place).map(|roots| Origin { target, roots }));
+                        out.push(Origin { target, roots: inside(rel, body, place).unwrap_or_default() });
                     }
                     Rvalue::Cast(_, ty) if rel.carried_link_targets(*ty).is_none_or(|targets| !targets.is_empty()) => {
                         foreign(Some(*ty), &mut out)
