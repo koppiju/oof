@@ -74,7 +74,7 @@ The methods of `File` (from [`sal.fs`](sal.md#salfs)); every one fails with `FsE
 | `u0 f.sync_data()` | Like `sync`, but the metadata only as far as needed to read the data back; faster on Linux. *Since 0.0.9.* |
 | `Metadata f.metadata()` | The size, kind, permissions and modification time of the open file. *Since 0.0.9.* |
 | `u0 f.set_permissions(Permissions p)` | Sets the permissions of the open file, e.g. `Permissions::from_mode(0o600)`. *Since 0.0.9.* |
-| `File f.try_clone()` | A second handle to the same open file, which must be closed as well: both share the position and the open flags; the file stays open until both are closed. *Since 0.0.9.* |
+| `File f.try_clone()` | A second handle to the same open file, which must be closed as well: both share the position and the open flags; the file stays open until both are closed. Errors: `TOO_MANY`, `OTHER`. `std.fs` adds `f.clone()` ([below](#duplicating)). *Since 0.0.9.* |
 | `u0 f->try_close()` | Closes the file, consuming the handle; an error means that written data may be lost. `std.fs` adds `f->close()` ([below](#closing)). |
 
 ## Opening, reading and writing files
@@ -119,6 +119,17 @@ mut f := fs::OpenOptions().read().write().create_new().mode(Permissions::from_mo
 | `@implicit(on_error) pub u0 drop(Self self)` | `f->drop()`: closes the file and ignores a failure; runs by itself where an error leaves a function. |
 
 A call of `close` with `!`, `!!` or `catch` is an error whose fix calls `try_close`.
+
+### Duplicating
+
+| Function | Description |
+|---|---|
+| `pub File .clone()` | `g := f.clone()`: a second handle to the same open file, which must be closed as well; both share the position and the open flags, and the file stays open until both are closed. Panics if the process has no descriptor left, which rarely happens (D218). *Since 0.0.9.* |
+| `pub File .try_clone() !FsErr` | The same, returning the error (`TOO_MANY`, `OTHER`; from `sal.fs`). |
+
+`clone` is an ordinary method, not the `Clone` trait: `File` is linear and does not implement `Clone`, since the
+new handle shares the open file instead of being an independent copy, so generic code bounded by `T: Clone` does not
+accept a `File`.
 
 ### Whole contents
 

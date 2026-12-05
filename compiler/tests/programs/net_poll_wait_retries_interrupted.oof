@@ -1,0 +1,43 @@
+//@ run
+// `PollSet::wait` continues a wait that a signal interrupts with the rest of its timeout, measured on the monotonic
+// clock: a timer signal arrives after 20 ms of a 150 ms wait on a socket nothing writes to, and the wait still
+// returns 0 entries after the whole timeout instead of failing with `INTERRUPTED`. The handler of the signal is a
+// harmless C function (`srand`), installed through the C library since oof has no signal API.
+use std.io
+use std.net
+use std.net::{ Interest, Ipv4Addr, NetErr, SocketAddr, UdpSocket }
+use std.time::{ Duration, Instant }
+
+extern "C" {
+    #u8 dlsym(#u8 handle, #char name)
+    #u8 signal(i32 sig, #u8 handler)
+    u32 ualarm(u32 usecs, u32 interval)
+}
+
+/// The number of `SIGALRM` on Linux and the BSDs.
+i32 SIGALRM = 14
+
+u0 wait_through_signal() !NetErr {
+    s := UdpSocket::bind(SocketAddr(Ipv4Addr::localhost(), 0))!
+    mut set := net::PollSet()
+    discard set.add(&s, Interest::Read)
+    start := Instant::now()
+    discard unsafe ualarm(20000, 0)
+    n := set.wait(Duration::from_millis(150)) catch e {
+        s->drop()
+        oof e
+    }
+    waited := start.elapsed().as_millis()
+    io::println(f"ready: {n}, waited the whole timeout: {waited >= 150}")
+    s->try_close()!
+}
+
+u8 main() {
+    handler := unsafe dlsym(0usize as #u8, "srand" as #char)
+    discard unsafe signal(SIGALRM, handler)
+    wait_through_signal() catch e {
+        io::println(f"wait failed: {e}")
+        return 1
+    }
+    0
+}

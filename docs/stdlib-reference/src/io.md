@@ -91,18 +91,24 @@ The `%` form of 0.0.1 to 0.0.6 (`io::println("x = %", x)`) is an error whose fix
 ## Reading standard input
 
 *Since 0.0.9.* The simplest way to read input: `io::readln()` returns the next line as text, without its line break;
-`io::read()` returns the rest of the input at once. At a terminal, the user ends a line with Enter. Both return empty
-text at the end of the input, so an empty result from `readln` is either an empty line or the end; code that must
-tell them apart, such as a loop over the lines of a piped file, uses `io::try_readln()`, which returns `none` at the
-end. Reading standard input rarely fails, so `readln` and `read` panic if it does; `io::try_readln()` and
-`io::try_read()` return the error instead.
+`io::read()` returns all of the rest of the input at once: it reads until the end of the input (EOF), not just one
+line. At a terminal, the user ends a line with Enter and the input with Ctrl+D (at the start of a line); piped or
+redirected input ends with the pipe or file. Both return empty text at the end of the input, so an empty result
+from `readln` is either an empty line or the end; code that must tell them apart, such as a loop over the lines of a
+piped file, uses `io::try_readln()`, which returns `none` at the end. Reading standard input rarely fails, so
+`readln` and `read` panic if it does; `io::try_readln()` and `io::try_read()` return the error instead.
+
+```oof
+name := io::readln()    // one line: waits for Enter
+text := io::read()      // everything: waits for Ctrl+D at a terminal, or the end of `prog < notes.txt`
+```
 
 | Function | Description |
 |---|---|
 | `pub [char] readln()` | The next line of standard input without its line break (`\n` or `\r\n`); a last line without a line break is read too; empty at the end of the input (like an empty line). Panics if reading fails. |
-| `pub [char] read()` | The rest of standard input to its end, as text; empty at the end of the input. Panics if reading fails. |
+| `pub [char] read()` | All of the rest of standard input, as text: reads until the end of the input (EOF), not one line; at a terminal until the user presses Ctrl+D, with piped input until the pipe or file ends. Empty if the input has ended already. For one line use `readln`. Panics if reading fails. |
 | `pub ?[char] try_readln() !IoErr` | Like `readln`, but `none` at the end of the input (an empty line is `some("")`), and failing with the error of the console instead of panicking. |
-| `pub [char] try_read() !IoErr` | Like `read`, failing with the error of the console instead of panicking. |
+| `pub [char] try_read() !IoErr` | Like `read` (all of the input until its end, Ctrl+D at a terminal), failing with the error of the console instead of panicking. |
 
 The four share one buffer: standard input is read in chunks of `BUFFER_SIZE` bytes, so many lines cost few system
 calls. The buffer is per thread (a thread-local fixed array, so the functions need no lock and no runtime check): a

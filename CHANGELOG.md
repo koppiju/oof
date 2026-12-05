@@ -122,6 +122,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   call; `try_write`, `try_write_line`, `try_flush`, `try_read`, `try_read_line`, `try_current_dir`, `try_fill`,
   `try_u64_value`, `try_from_entropy` and `try_wait` return the error. Operations that often fail (opening files,
   path and directory operations, parsing, network operations, starting programs) keep only their error set.
+- `f.clone()` of a `File` (added by `std.fs`) returns a second handle to the open file and panics if the process
+  has no descriptor left; `try_clone` returns that error (D218). It is an ordinary method: `File` is linear and does
+  not implement the `Clone` trait, whose copies are independent.
+- `PollSet::wait` of `std.net` continues a wait that a signal interrupts, with the rest of the timeout measured on
+  the monotonic clock (no limit stays no limit), so it never fails with `INTERRUPTED`.
 - Closing rarely fails, so `close` panics with the error and `try_close` returns it (D218): `f->close()` of a
   `File` (added by `std.fs`) and of the sockets of `std.net` (`TcpStream`, `TcpListener`, `UdpSocket`,
   `UnixStream`, `UnixListener`), and `f->try_close()!` where the error is handled. Both forms consume the handle,

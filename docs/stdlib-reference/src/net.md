@@ -39,7 +39,7 @@ u0 fetch() !NetErr {
   | `NOT_CONNECTED` | the socket has no peer |
   | `BROKEN_PIPE` | writing after the peer closed; the process never receives SIGPIPE |
   | `WOULD_BLOCK` | a non-blocking socket has nothing to do now |
-  | `INTERRUPTED` | a signal ended the wait |
+  | `INTERRUPTED` | a signal ended a blocking call (`PollSet::wait` continues instead) |
   | `NOT_FOUND` | a host name does not resolve, or a Unix socket path does not exist |
   | `DENIED` | not permitted (a port below 1024, a broadcast without `set_broadcast(true)`) |
   | `TOO_MANY` | too many open descriptors |
@@ -197,7 +197,7 @@ if set.readiness(li).readable { s, peer := listener.accept()! ... }
 | `.set_interest(usize, Interest)` | `Interest::Read`, `Write` or `ReadWrite` |
 | `.remove(usize)` | stops watching the entry; the indices of the others stay |
 | `.clear()`, `.len()` | |
-| `.wait(?Duration)` | the number of ready entries (`none`: no limit); `INTERRUPTED` if a signal ended the wait |
+| `.wait(?Duration)` | the number of ready entries (`none`: no limit); a wait that a signal interrupts continues with the rest of the timeout (measured on the monotonic clock; no limit stays no limit), so it never fails with `INTERRUPTED` (*since 0.0.9*) |
 | `.readiness(usize)` | `Readiness(readable, writable, hangup, error)` of the last `wait` |
 
 `readable` means that a read or accept will not wait (it may return 0 at the end of the stream); `writable` that a

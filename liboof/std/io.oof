@@ -448,10 +448,13 @@ u0 strip_cr(&mut [char] line) {
 /// so many calls cost few system calls. The reads of `stdin()` bypass that buffer: do not mix them.
 pub [char] readln() { try_readln()!! else new [char] }
 
-/// The rest of standard input as text, to its end (empty at the end of the input). Panics if reading fails
-/// (`try_read` returns the error instead). Shares its buffer with `readln`.
+/// All of the rest of standard input as text: reads until the end of the input (EOF), not just one line, and
+/// returns empty text if the input has ended already. At a terminal the input ends when the user presses Ctrl+D (at
+/// the start of a line); with piped or redirected input it ends with the pipe or file. To read one line, use
+/// `io::readln()`. Panics if reading fails (`try_read` returns the error instead). Shares its buffer with `readln`.
 ///
-///     text := io::read()
+///     text := io::read()      // everything, e.g. from `prog < notes.txt`
+///     name := io::readln()    // one line
 pub [char] read() { try_read()!! }
 
 /// Like `readln`: the next line of standard input without its line break, but `none` at the end of the input, so
@@ -459,8 +462,9 @@ pub [char] read() { try_read()!! }
 /// `ConsoleErr`); the part of the line read before the error is lost.
 pub ?[char] try_readln() !IoErr { STDIN_AHEAD.line()! }
 
-/// Like `read`: the rest of standard input to its end, empty at the end of the input. Errors: `IoErr` (those of
-/// the console, `ConsoleErr`); the text read before the error is lost.
+/// Like `read`: all of the rest of standard input, until the end of the input (Ctrl+D at a terminal, the end of the
+/// pipe or file otherwise), empty if it has ended already; `try_readln` reads one line. Errors: `IoErr` (those of the
+/// console, `ConsoleErr`); the text read before the error is lost.
 pub [char] try_read() !IoErr { STDIN_AHEAD.rest()! }
 
 /// The bytes of standard input that `readln` and `read` have read ahead but not handed out yet. One buffer per

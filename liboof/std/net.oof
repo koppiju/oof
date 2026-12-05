@@ -18,7 +18,7 @@ use sal.net
 use std.fmt::{ Fmt, Formatter }
 use std.hash::{ Hash }
 use std.io::{ Read, Write }
-use std.time::{ Duration }
+use std.time::{ Duration, Instant }
 
 /// Why a network operation failed: `REFUSED`, `RESET`, `ABORTED`, `TIMED_OUT`, `ADDR_IN_USE`, `ADDR_NOT_AVAILABLE`,
 /// `UNREACHABLE`, `NOT_CONNECTED`, `BROKEN_PIPE`, `WOULD_BLOCK`, `INTERRUPTED`, `NOT_FOUND`, `DENIED`, `TOO_MANY`,
@@ -1155,11 +1155,17 @@ impl PollSet {
     pub usize .len() { this.fds.len }
 
     /// Waits until an entry is ready, at most `timeout` (`none`: no limit; a zero duration only checks); returns
-    /// the number of ready entries, 0 after the timeout. `INTERRUPTED` if a signal ended the wait.
+    /// the number of ready entries, 0 after the timeout. A wait that a signal interrupts continues with the rest of
+    /// the timeout, measured on the monotonic clock, so `wait` never fails with `INTERRUPTED`.
     pub usize mut.wait(?Duration timeout) !NetErr {
-        mut i64 ns = -1
-        if some(d) = timeout { ns = nanos(d) }
-        net::poll(this.fds[..], this.interest[..], &mut this.ready, ns)!
+        start := Instant::now()
+        loop {
+            ns := poll_timeout(timeout, start.elapsed())
+            return net::poll(this.fds[..], this.interest[..], &mut this.ready, ns) catch e {
+                if e == NetErr::INTERRUPTED { continue }
+                oof e
+            }
+        }
     }
 
     /// What the entry `index` was ready for in the last `wait` (nothing for an index not in the set).
@@ -1168,6 +1174,13 @@ impl PollSet {
         r := this.ready[index]
         Readiness(r & net::READABLE != 0, r & net::WRITABLE != 0, r & net::HANGUP != 0, r & net::ERROR != 0)
     }
+}
+
+// The timeout in nanoseconds for `sal.net::poll` when `elapsed` of a wait of at most `timeout` has passed: -1 (no
+// limit) for `none`, else what is left of `timeout`, 0 once it is over.
+i64 poll_timeout(?Duration timeout, Duration elapsed) {
+    if some(d) = timeout { return nanos(d.minus(elapsed)) }
+    -1
 }
 
 // The interest bits of `sal.net::poll` for `i`.
