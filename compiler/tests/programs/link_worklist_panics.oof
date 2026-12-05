@@ -1,0 +1,19 @@
+//@ panic: L0002 in trim failed: the object is destroyed or relocated while links to it still exist
+// A local worklist of links that holds a link to a node when the node is destroyed: its links stay counted
+// (`hbc::uncounted`, containers), and the lifetime check sees the link in it.
+use std.io
+
+struct Tree(i64 v, ?*mut Tree l, ?*mut Tree r)
+
+i64 trim(&mut Tree t, i64 k) {
+    mut seen := new [&Tree]
+    if some(a) = &t.l { seen.push(&*a) }
+    if k > 0 { t.l = none }
+    seen.len as i64
+}
+
+u8 main() {
+    t := new Tree(1, some(new Tree(2, none, none)), none)
+    io::println(f"{trim(&mut *t, t.v)}")
+    0
+}

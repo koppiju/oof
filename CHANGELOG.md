@@ -58,6 +58,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   divides a rectangle by lengths, percentages, fill weights and minimums, with margins and spacing.
 - A snake game built on `estd.tui`, `compiler/examples/estd/snake.oof`: arrow keys, a growing snake, food, score,
   pause and game over, about 200 lines without a single runtime check.
+- A local growable array of links that is only pushed, popped, indexed and destroyed (the queue of a breadth-first
+  search) holds its links uncounted, like a variable: the retains of the links pushed into it and the release walk
+  when it is destroyed go.
 - Count updates of links whose target type is a start root type, and that only ever come from `&*owner` or `&*link`,
   go straight to the count byte of the link's address: no root lookup in the table (dlist −2.8 %, lru −4.4 %,
   graphdel −9 % instructions). `--runtime-asserts` builds the runtime with its internal assertions, under which

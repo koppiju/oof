@@ -64,3 +64,65 @@ fn links_held_across_noescape_calls_are_uncounted() {
     let o = run(&src(""));
     assert!(!o.mir.bodies[&o.def("f")].uncounted_links.contains(&crate::datastructures::ir::mir::Local(1)));
 }
+
+/// Whether the local named `name` of the function `f` is an uncounted holder or container.
+fn uncounted_local(o: &Out, f: &str, name: &str) -> bool {
+    let body = &o.mir.bodies[&o.def(f)];
+    let l = body.locals.iter().position(|d| d.name.as_deref() == Some(name)).expect("local");
+    body.uncounted_links.contains(&crate::datastructures::ir::mir::Local(l as u32))
+}
+
+/// A worklist of links (`visit`): pushed, read by index and popped, never moved or linked, and nothing destroys a
+/// `Node` while it holds links.
+const WORKLIST: &str = "i32 visit(&Node n) {\n mut q := new [&Node]\n q.push(n)\n mut s := 0\n mut i := 0usize\n \
+     while i < q.len {{ x := q[i]\n i += 1\n s += x.v\n if some(m) = &x.next {{ q.push(&*m) }} }}\n \
+     while some(y) = q.pop() {{ s += y.v }}\n s }\n";
+
+#[test]
+fn a_local_worklist_of_links_is_uncounted() {
+    let o = run(&format!(
+        "{NODE}{WORKLIST}u8 main() {{ mut a := new Node(1, some(new Node(2, none)))\n discard visit(&*a)\n a.next = none\n 0 }}"
+    ));
+    assert!(uncounted_local(&o, "visit", "q"), "the worklist is an uncounted container");
+    assert!(uncounted_local(&o, "visit", "y"), "what `pop` takes out of it is uncounted with it");
+    assert!(o.all_proven("visit", RtKind::LinkCount));
+}
+
+#[test]
+fn a_worklist_held_across_a_destruction_is_counted() {
+    // the call of `cut` destroys a `Node` while `q` holds links to nodes
+    let o = run(&format!(
+        "{NODE}u0 cut(&mut Node n) {{ n.next = none }}\n\
+         i32 f(&mut Node n, &Node m) {{ mut q := new [&Node]\n q.push(m)\n cut(n)\n q[0].v }}\n\
+         u8 main() {{ mut a := new Node(1, some(new Node(2, none)))\n b := new Node(3, none)\n discard f(&mut *a, &*b)\n 0 }}"
+    ));
+    assert!(!uncounted_local(&o, "f", "q"));
+}
+
+#[test]
+fn a_destruction_before_the_first_push_leaves_the_worklist_uncounted() {
+    let o = run(&format!(
+        "{NODE}u0 cut(&mut Node n) {{ n.next = none }}\n\
+         i32 f(&mut Node n, &Node m) {{ mut q := new [&Node]\n cut(n)\n q.push(m)\n q[0].v }}\n\
+         u8 main() {{ mut a := new Node(1, some(new Node(2, none)))\n b := new Node(3, none)\n discard f(&mut *a, &*b)\n 0 }}"
+    ));
+    assert!(uncounted_local(&o, "f", "q"));
+}
+
+#[test]
+fn a_worklist_used_as_a_whole_is_counted() {
+    let uses = [
+        // moved into a call
+        "u0 take([&Node] q) {}\ni32 f(&Node m) { mut q := new [&Node]\n q.push(m)\n take(q)\n 0 }\n",
+        // linked
+        "u0 look(&[&Node] q) {}\ni32 f(&Node m) { mut q := new [&Node]\n q.push(m)\n look(&q)\n 0 }\n",
+        // an element written
+        "i32 f(&Node m) { mut q := new [&Node]\n q.push(m)\n q[0] = m\n 0 }\n",
+        // sliced
+        "i32 f(&Node m) { mut q := new [&Node]\n q.push(m)\n s := q[..]\n s.len as i32 }\n",
+    ];
+    for f in uses {
+        let o = run(&format!("{NODE}{f}u8 main() {{ a := new Node(1, none)\n discard f(&*a)\n 0 }}"));
+        assert!(!uncounted_local(&o, "f", "q"), "{f}");
+    }
+}
