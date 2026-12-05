@@ -428,6 +428,37 @@ impl<'a> TypeRel<'a> {
         }
     }
 
+    /// The type of the object the (explicitly dereferenced) place lies in after its last dereference, and the
+    /// projections from there; `None` if the place has no dereference or the object is an enum variant.
+    pub fn object_of<'p>(&self, locals: &[LocalDecl], place: &'p Place) -> Option<(TyId, &'p [Projection])> {
+        let last = place.projection.iter().rposition(|p| matches!(p, Projection::Deref))?;
+        let pointer = Place { local: place.local, projection: place.projection[..=last].to_vec(), global: place.global };
+        let mut rest = &place.projection[last + 1..];
+        match self.tcx.place_ty(locals, &pointer) {
+            PTy::Ty(t) => Some((t, rest)),
+            // element storage: the object is the element
+            PTy::Unsized { elem } => {
+                if matches!(rest.first(), Some(Projection::Index(_) | Projection::ConstIndex(_))) {
+                    rest = &rest[1..];
+                }
+                Some((elem, rest))
+            }
+            PTy::Variant { .. } => None,
+        }
+    }
+
+    /// Whether the place dereferences a raw pointer.
+    pub fn through_raw(&self, locals: &[LocalDecl], place: &Place) -> bool {
+        let mut t = PTy::Ty(self.tcx.base_ty(locals, place));
+        for p in &place.projection {
+            if matches!((p, t), (Projection::Deref, PTy::Ty(ty)) if matches!(self.kind(ty), TyKind::Raw { .. })) {
+                return true;
+            }
+            t = self.tcx.project_ty(t, p);
+        }
+        false
+    }
+
     /// Type of a place, if sized.
     pub fn place_ty(&self, locals: &[LocalDecl], place: &Place) -> Option<TyId> {
         self.tcx.place_ty_id(locals, place)
@@ -537,4 +568,10 @@ impl<'a> TypeRel<'a> {
     pub fn name(&self, t: TyId) -> String {
         self.tcx.ty_str(t)
     }
+}
+
+/// Whether two paths in objects of the same type part at two different fields: the parts they lead to are then
+/// disjoint.
+pub(crate) fn part_at_fields(a: &[Projection], b: &[Projection]) -> bool {
+    a.iter().zip(b).any(|(x, y)| matches!((x, y), (Projection::Field(i), Projection::Field(j)) if i != j))
 }
