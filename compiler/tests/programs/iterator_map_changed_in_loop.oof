@@ -1,0 +1,17 @@
+//@ run
+//@ report: R0001
+//@ report: 2 relocation
+// Changing a map inside a loop over its entries (D225): `insert` may relocate the entries that the loop's links
+// point into, so it gets the relocation check of every link into the map, reported with the iterator's links.
+// Here the keys exist already, so nothing moves and the check passes.
+use std.collections::{ Map }
+use std.io
+
+u8 main() {
+    mut Map[u32, u32] m = [(1, 10), (2, 20)]
+    for (k, v) in &m {
+        discard m.insert(*k, *v + 1)
+        io::println(*v)
+    }
+    0
+}

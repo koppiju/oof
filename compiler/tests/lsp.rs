@@ -1085,6 +1085,35 @@ fn completion_after_optional_chaining() {
     client.shutdown();
 }
 
+/// D225: after `.`, the members of the iterator traits a type implements are offered, for a collection of liboof
+/// and for an iterator of the program's own.
+#[test]
+fn completion_offers_the_iterator_methods() {
+    let main = uri(&workspace("completion_iterators").join("main.oof"));
+    let mut client = Client::start();
+    let text = "use std.collections::{ Map }
+struct Counter(u32 n)
+                impl Iterator[u32] for Counter {
+    ?u32 mut.next() { none }
+}
+                u8 main() {
+    mut Map[u32, u32] m = [(1, 2)]
+    m.
+    mut c := Counter(0)
+    c.
+    0
+}
+";
+    client.open(&main, text);
+    let items = client.completions_after(&main, text, "m.", 0);
+    for member in ["iter: Iterator[T] .iter()", "iter_mut: Iterator[T] mut.iter_mut()", "len: usize .len()"] {
+        assert!(items.iter().any(|i| i == member), "{member}: {items:#?}");
+    }
+    let items = client.completions_after(&main, text, "c.", 0);
+    assert!(items.iter().any(|i| i == "next: ?T mut.next()"), "{items:#?}");
+    client.shutdown();
+}
+
 impl Client {
     /// The completion items at the end of the `n`-th occurrence of `needle` in the document `uri` with contents
     /// `text`, as `label: detail`.

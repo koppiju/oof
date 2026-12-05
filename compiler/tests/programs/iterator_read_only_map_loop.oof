@@ -1,0 +1,20 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// A loop that only reads a map through its iterator needs no runtime check (D225), like the index loop over
+// `key_at` and `value_at`.
+use std.collections::{ Map }
+use std.io
+
+u8 main() {
+    mut m := Map[u32, u32]()
+    for i in 0..100u32 { discard m.insert(i, i) }
+    mut u32 a = 0
+    for (k, v) in &m { a += *k + *v }
+    for i in 0..m.len() {
+        if some(k) = m.key_at(i) {
+            if some(v) = m.value_at(i) { a += *k + *v }
+        }
+    }
+    io::println(a)
+    0
+}

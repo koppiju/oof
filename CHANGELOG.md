@@ -41,6 +41,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   (`Iterator[T] .iter()`), which each impl chooses. A type implements a trait at most once, so calls on a known type
   take the arguments from its impl (`c.next()` has type `?u32`). Bounds with generic traits, calls through type
   parameters and several impls per type with different arguments are not supported yet (errors that say so).
+- `std.collections` implements the iterator traits: `Map` yields `(&K, &V)`, `(&K, &mut V)` or, consumed, `(K, V)`
+  in the order of the entries; `Set` `&T` or `T`; `Deque` `&T`, `&mut T` or `T` from front to back; `Heap` `&T`
+  (array order) or, consumed, `T` largest first. The iterator types (`MapIter`, `SetDrain`, ..) are public. `Deque`
+  is now two stacks back to back instead of a ring buffer of optionals, so that iterators can link to its elements
+  (same operations and amortized costs). All of it stays proven statically.
 - Moving out of the target of an optional owner (`T x = *o?!`, `a, _ := *o?!`, `x := (*o?!).f`) takes the owner
   out of the optional, leaving `none`, and frees the allocation once the moved-out parts are gone. The target was
   moved out while the optional kept pointing to it, so it was destroyed again with the optional: the links in it

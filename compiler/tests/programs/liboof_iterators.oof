@@ -1,0 +1,73 @@
+//@ run
+// `for` loops over the collections of `std.collections` (D225) in every binder form: maps yield entries, sets
+// their elements, queues their elements from front to back, heaps their elements (largest first when consumed).
+// Collecting loops convert into collections (D224). All of it is proven statically.
+use std.collections::{ Deque, Heap, Map, Set }
+use std.io
+
+u0 maps() {
+    mut Map[[char], u32] ages = [("ada", 36), ("alan", 41), ("grace", 45)]
+    for (name, age) in &ages { io::print(f"{name}={age} ") }
+    io::println("")
+    for &(name, age) in ages { io::print(f"{name}:{*age} ") }
+    io::println("")
+    for (_, age) in &mut ages { *age += 1 }
+    for &mut (_, age) in ages { *age *= 2 }
+    total := for (_, age) in &ages { *age }
+    io::println(f"doubled {total}")
+    Set[[char]] names = for (name, _) in &ages { name.copy() }
+    io::println(f"{names.len()} names, ada: {names.contains(&"ada".copy())}")
+    Map[u32, [char]] by_age = for (name, age) in &ages { (*age, name.copy()) }
+    if some(name) = by_age.get(&74) { io::println(f"74: {name}") }
+    for (name, age) in ages { io::print(f"{name}/{age} ") }
+    io::println("")
+}
+
+u0 sets() {
+    Set[u32] s = [3, 1, 4, 1, 5]
+    mut u32 sum = 0
+    for x in &s { sum += *x }
+    for &x in s { sum += *x }
+    io::println(f"set {s.len()} {sum}")
+    big := for x in &s { if *x > 2 { *x } }
+    io::println(f"big {big}")
+    Set[u32] doubled = for x in s { x * 2 }
+    io::println(f"{doubled.contains(&8)} {doubled.len()}")
+}
+
+u0 queues() {
+    mut Deque[i32] q = [2, 3]
+    q.push_front(1)
+    q.push_back(4)
+    q.push_front(0)
+    for x in &q { io::print(f"{x} ") }
+    io::println("")
+    for x in &mut q { *x *= 10 }
+    first := q.pop_front() else -1
+    last := q.pop_back() else -1
+    io::println(f"{first} {last} {q.get_copy(0) else -1} {q.back_copy() else -1}")
+    rest := for x in q { x }
+    io::println(f"rest {rest}")
+    mut Deque[[char]] words = ["b".copy(), "c".copy()]
+    words.push_front("a".copy())
+    for &w in words { io::print(f"{w} ") }
+    while some(w) = words.pop_back() { io::print(f"<{w}> ") }
+    io::println("")
+}
+
+u0 heaps() {
+    Heap[u32] h = [5, 1, 9, 3, 7]
+    mut u32 sum = 0
+    for x in &h { sum += *x }
+    io::println(f"heap {h.len()} {sum}")
+    sorted := for x in h { x }
+    io::println(f"largest first {sorted}")
+}
+
+u8 main() {
+    maps()
+    sets()
+    queues()
+    heaps()
+    0
+}
