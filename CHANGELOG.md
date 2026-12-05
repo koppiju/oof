@@ -14,6 +14,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `Set[i32] s = [1, 2]`). Clicking a hint writes the type; long types are cut off with `…` in the hint only. There
   are none where the initializer names the type (`p := Point(1, 2)`) and none for pattern bindings. The editor
   setting `oof.inlayHints.types` (default on) switches them off.
+- Language server: the message of a remaining runtime check is its headline only, and the hover at the operation
+  lists what is checked, why it can't be proven and how to remove it without repeating the headline; editors show
+  the message in the hover too, so the details were shown twice. Errors and warnings keep their notes in the message
+  (the hover does not show them).
 - Moving out of the target of an optional owner (`T x = *o?!`, `a, _ := *o?!`, `x := (*o?!).f`) takes the owner
   out of the optional, leaving `none`, and frees the allocation once the moved-out parts are gone. The target was
   moved out while the optional kept pointing to it, so it was destroyed again with the optional: the links in it
