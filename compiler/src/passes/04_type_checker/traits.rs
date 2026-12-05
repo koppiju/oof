@@ -349,7 +349,7 @@ impl<'p> Checker<'p> {
             problems.push("`unsafe` differs");
         }
         match (actual.errset, expected.errset) {
-            (Some(a), Some(e)) if !self.errset_subset(a, e) => problems.push("its error set is not a subset of the trait's"),
+            (Some(a), Some(e)) if !self.error_fits(a, e) => problems.push("its error type does not fit the trait's"),
             (Some(_), None) => problems.push("it has an error set clause but the trait's function cannot fail"),
             _ => {}
         }

@@ -66,13 +66,13 @@ impl Checker<'_> {
         };
         if let Some((ok, err)) = self.result_parts(to) {
             match self.kind_of(from) {
-                TyKind::Result { ok: o, err: x } if self.eq_infer(o, ok, commit).is_some() && self.errset_subset(x, err) => {
+                TyKind::Result { ok: o, err: x } if self.eq_infer(o, ok, commit).is_some() && self.error_fits(x, err) => {
                     return Some((mk(self, Coercion::StoreResult), RANK_WIDEN));
                 }
                 _ => {}
             }
             if let Some((o, x)) = self.result_parts(from) {
-                let widens = self.eq_infer(o, ok, commit).is_some() && self.errset_subset(x, err);
+                let widens = self.eq_infer(o, ok, commit).is_some() && self.error_fits(x, err);
                 return widens.then(|| (mk(self, Coercion::ResultWiden), RANK_WIDEN));
             }
             if !matches!(self.kind_of(from), TyKind::Result { .. }) && self.eq_infer(from, ok, commit).is_some() {
@@ -92,7 +92,7 @@ impl Checker<'_> {
         let own = self.b.errset?;
         let span = self.ex(e).span;
         let returned = self.b.lambda.is_none() && self.b.context_depth == 0 && self.expects_return_value(span);
-        if !returned || !self.errset_subset(err, own) || self.eq_infer(ok, to, commit).is_none() {
+        if !returned || !self.error_fits(err, own) || self.eq_infer(ok, to, commit).is_none() {
             return None;
         }
         if !commit {

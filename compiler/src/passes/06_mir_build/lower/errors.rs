@@ -8,8 +8,10 @@
 //!
 //! Every failure records how the error leaves the function ([`ErrorExit`]); with error traces (D227), code
 //! generation records the site of each exit in the trace of the running thread.
-//! The error of a failed result is the variant id of the error (D228): a value of an enum set type as it is, a value
-//! of a single enum converted from its discriminant (`Types::error_word`).
+//! The error of a failed outcome is *carried* by the outcome (D228): an error of an enum set type or of an enum
+//! without payloads as its variant id in the error word (`Types::error_word`; a value of a single enum is
+//! converted from its discriminant), an error of any other type as the value itself, next to the error word 1
+//! (`Projection::ErrorValue`).
 //!
 //! A handled call stores the result into an unscoped temporary and switches on its error id. The temporary is never
 //! destroyed: on success its value is moved out, on failure it holds no value. Its storage ends on both paths
@@ -45,17 +47,23 @@ impl Builder<'_, '_> {
         self.goto(join);
 
         self.cur = split.failed;
-        let (error_ty, word_ty) = (split.error_ty, self.tcx.typed.types.error_word(split.error_ty));
-        let error = self.error_word_of(result, &split);
+        let error_ty = split.error_ty;
+        let error = self.carried_error(result, &split);
         self.push(StatementKind::StorageDead(result));
         match *handler {
             Handler::Catch { binding, block } => {
                 self.push_scope(ScopeKind::Block);
-                if let Some(b) = binding {
-                    let l = self.declare(b);
-                    // the variant id of a single enum's error back to the enum value
-                    let value = if word_ty == error_ty { Rvalue::Use(error) } else { Rvalue::Cast(error, error_ty) };
-                    self.push(StatementKind::Assign(Place::local(l), value));
+                // the error as a value: bound, or (a value that is not a variant id) held by a temporary that the
+                // block's scope destroys
+                let carried_as_word = self.tcx.typed.types.error_word(error_ty).is_some();
+                let held = match binding {
+                    Some(b) => Some(self.declare(b)),
+                    None if carried_as_word => None,
+                    None => Some(self.temp(error_ty)),
+                };
+                if let Some(held) = held {
+                    let value = self.error_value(error, error_ty);
+                    self.push(StatementKind::Assign(Place::local(held), Rvalue::Use(value)));
                 }
                 self.expr_into(dest, block);
                 self.pop_scope();
@@ -95,9 +103,8 @@ impl Builder<'_, '_> {
         self.goto(join);
 
         self.cur = split.failed;
-        let word = self.error_word_of(source, &split);
-        let word_ty = self.tcx.typed.types.error_word(dest_error_ty);
-        let error = self.converted_error(word, word_ty, dest_error_ty);
+        let carried = self.carried_error(source, &split);
+        let error = self.error_value(carried, dest_error_ty);
         self.assign(dest.clone(), Rvalue::Aggregate(AggregateKind::Variant(err_variant), vec![error]));
         self.push(StatementKind::StorageDead(source));
         self.goto(join);
@@ -109,7 +116,10 @@ impl Builder<'_, '_> {
     fn split_result(&mut self, result: Local) -> ResultSplit {
         let ty = self.place_ty_id(&Place::local(result));
         let (error_ty, test_ty, stored) = match self.kind(ty) {
-            TyKind::Result { err, .. } => (*err, self.tcx.typed.types.error_word(*err), false),
+            TyKind::Result { err, .. } => {
+                let word = self.tcx.typed.types.error_word(*err).unwrap_or(self.tcx.typed.common.u32);
+                (*err, word, false)
+            }
             TyKind::Enum { def, .. } => {
                 let sig = &self.tcx.typed.enums[def];
                 (sig.variants[1].fields[0], sig.repr, true)
@@ -125,14 +135,30 @@ impl Builder<'_, '_> {
         ResultSplit { succeeded, failed, error_ty, test, stored }
     }
 
-    /// The error of the failed result in `result` as its variant id (the error word of a call's outcome).
-    fn error_word_of(&mut self, result: Local, split: &ResultSplit) -> Operand {
-        if !split.stored {
-            return Operand::Copy(split.test.clone());
-        }
-        let payload = Place::local(result).project(Projection::Downcast(1)).project(Projection::Field(0));
+    /// The error of the failed result in `result` as a call's outcome carries it: the variant id of an error of a
+    /// set type or enum without payloads, the error value itself otherwise (moved out of the result).
+    fn carried_error(&mut self, result: Local, split: &ResultSplit) -> Operand {
         let word_ty = self.tcx.typed.types.error_word(split.error_ty);
-        self.converted_error(Operand::Copy(payload), split.error_ty, word_ty)
+        match (split.stored, word_ty) {
+            (false, Some(_)) => Operand::Copy(split.test.clone()),
+            (false, None) => Operand::Move(Place::local(result).project(Projection::ErrorValue)),
+            (true, word_ty) => {
+                let payload = Place::local(result).project(Projection::Downcast(1)).project(Projection::Field(0));
+                match word_ty {
+                    Some(word_ty) => self.converted_error(Operand::Copy(payload), split.error_ty, word_ty),
+                    None => Operand::Move(payload),
+                }
+            }
+        }
+    }
+
+    /// The carried error `error` (see [`Self::carried_error`]) as a value of the error type `ty`: a variant id
+    /// converted to it, any other error unchanged.
+    fn error_value(&mut self, error: Operand, ty: TyId) -> Operand {
+        match self.tcx.typed.types.error_word(ty) {
+            Some(word_ty) => self.converted_error(error, word_ty, ty),
+            None => error,
+        }
     }
 
     /// The error `error` of type `from` as a value of `to` (both error types of the same set, or one the error word
@@ -167,7 +193,7 @@ impl Builder<'_, '_> {
     /// by a value.
     pub(super) fn throw(&mut self, error: ExprId) {
         let exit = if self.names_error_id(error) { ErrorExit::Raise } else { ErrorExit::Rethrow };
-        let op = self.error_word(error);
+        let op = self.raised_error(error);
         self.fail_with(op, exit);
     }
 
@@ -175,20 +201,29 @@ impl Builder<'_, '_> {
     /// panics with a new error, which has none.
     pub(super) fn panic_with_error(&mut self, error: ExprId) {
         let traced = !self.names_error_id(error);
-        let op = self.error_word(error);
+        let op = self.raised_error(error);
         self.terminate(TerminatorKind::PanicError { error: op, call: None, traced });
     }
 
-    /// Whether the error expression `error` names an error id (`oof::E`) rather than reading a value.
+    /// Whether the error expression `error` is a new error rather than one held by a value: it names an error id
+    /// (`oof::E`), or it computes an error that is held as a value (D228: `oof "text"`, unlike `oof e` of a variable).
     fn names_error_id(&self, error: ExprId) -> bool {
-        matches!(self.hir.expr(error).kind, ExprKind::Const(_))
+        let e = self.hir.expr(error);
+        match e.kind {
+            ExprKind::Const(_) => true,
+            _ if self.tcx.typed.types.error_word(e.ty).is_some() => false,
+            ExprKind::Local(_) => false,
+            ExprKind::Coerce { expr, .. } => self.names_error_id(expr),
+            _ => true,
+        }
     }
 
-    /// The variant id of the error `error` (an error id or a variant of an enum set type or enum): a value of a
-    /// single enum is converted from its discriminant, a constant variant is its id.
-    fn error_word(&mut self, error: ExprId) -> Operand {
+    /// The raised error `error` as an outcome carries it (see [`Self::carried_error`]): the variant id of an error
+    /// id or a variant of an enum set type or enum (a value of a single enum is converted from its discriminant, a
+    /// constant variant is its id), any other error as the value.
+    fn raised_error(&mut self, error: ExprId) -> Operand {
         let ty = self.ty(error);
-        let word_ty = self.tcx.typed.types.error_word(ty);
+        let Some(word_ty) = self.tcx.typed.types.error_word(ty) else { return self.operand(error) };
         if word_ty == ty {
             return self.operand(error);
         }

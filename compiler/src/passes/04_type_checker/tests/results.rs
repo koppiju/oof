@@ -42,7 +42,7 @@ fn trait_impls_may_use_either_form() {
 fn result_return_types_are_checked() {
     err(&with_enums("Result[u32, ParseErr] f() !RangeErr { 1 }\nu8 main() { 0 }"), "cannot have an error clause as well");
     err(&with_enums("Result[u32] f() { 1 }\nu8 main() { 0 }"), "`Result` takes two type arguments, found 1");
-    err(&with_enums("@copy struct S(u8 x)\nResult[u32, S] f() { 1 }\nu8 main() { 0 }"), "cannot be the error type");
+    err(&with_enums("Result[u32, u0] f() { 1 }\nu8 main() { 0 }"), "cannot be the error type");
     // a call of either form must be handled
     err(&with_enums("Result[u32, ParseErr] f() { 1 }\nu8 main() { u32 x = f(); 0 }"), "unhandled errors of `ParseErr`");
 }
@@ -102,4 +102,42 @@ fn stored_results_are_returned_as_outcomes() {
 #[test]
 fn results_of_copy_types_are_copied() {
     ok(&with_digit("u8 main() {\n r := digit('1')\n s := r\n u32 a = r!!\n u32 b = s!!\n 0\n}"));
+}
+
+// ------------------------------------------------------------------------------------------------
+// any error type
+// ------------------------------------------------------------------------------------------------
+
+#[test]
+fn any_type_can_be_an_error_type() {
+    ok("use std.io\nu0 check(u32 n) ![char] { if n > 9 { oof \"too big\" } }\n\
+        u32 twice(u32 n) ![char] { check(n)!\n n * 2 }\n\
+        u8 main() {\n check(3) catch e { io::println(e) }\n u32 v = twice(4) catch e { 0 }\n r := twice(5)\n \
+        u32 w = r catch { 1 }\n 0\n}");
+    // a struct error raised by value, a sum type
+    ok("@copy struct Pos(u32 line)\nenum Err(At(Pos p), End)\n\
+        u8 f(u8 x) !Err { if x == 0 { oof Err::End }\n if x == 1 { oof Err::At(Pos(1)) }\n x }\nu8 main() { 0 }");
+}
+
+#[test]
+fn error_values_must_fit_the_error_type() {
+    let text = "u0 check(u32 n) ![char] { if n > 9 { oof \"too big\" } }\n";
+    // forwarding needs the same type, raising converts to it
+    err(&format!("{text}u32 f(u32 n) ![]char {{ check(n)!\n 1 }}\nu8 main() {{ 0 }}"), "cannot be the error type");
+    err(&format!("{text}@copy enum E(A)\nu32 f(u32 n) !E {{ check(n)!\n 1 }}\nu8 main() {{ 0 }}"), "cannot forward errors of `[char]`");
+    err(&format!("{text}u0 g() ![char] {{ oof 5 }}\nu8 main() {{ 0 }}"), "mismatched types");
+    err_labeled(
+        &format!("{text}u0 g() ![char] {{ oof::Bad }}\nu8 main() {{ 0 }}"),
+        "`oof::Bad` needs an enum as error type, this function fails with `[char]`",
+        &["declared here"],
+    );
+    err("u0 g() !u0 { }\nu8 main() { 0 }", "`u0` cannot be the error type of a function");
+    err("u0 g() !&u8 { }\nu8 main() { 0 }", "it holds the link `&u8`");
+    err("u0 g[T]() !T { }\nu8 main() { 0 }", "type parameters are not supported yet");
+}
+
+#[test]
+fn a_linear_error_is_bound_to_be_consumed() {
+    let src = "@linear struct L(u8 x)\nu0 f() !L { oof L(1) }\n";
+    err(&format!("{src}u8 main() {{ f() catch {{ }}\n 0 }}"), "must be consumed, but `catch` drops it");
 }

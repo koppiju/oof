@@ -28,6 +28,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   cast, as a `#own T` already was where `#mut T` or `#T` is expected. The address is copied and an owning pointer
   stays owned. A pointer never becomes stronger implicitly: `#T` → `#mut T` and a plain pointer → `#own T` are
   errors that explain why and show the explicit conversion.
+- Any type can be an error type (D228): `u0 check(u32 n) ![char]` fails with text, `!ParseErr` may be an enum
+  with payloads or a struct. `oof e` converts `e` to the error type (`oof "zero"`), `catch e` binds the error as
+  an owned value, `catch { .. }` destroys it (an error for a linear error type), `!` forwards into the same error
+  type, `!!` names the type in the panic, and traces record raises (`oof value`) and rethrows (`oof e`). Error
+  types that are `u0`, generic or hold links are errors that say why. Enum sets keep their one-word error; other
+  errors are held next to the error word.
 - Results are values (D228): a call's outcome is stored where a result is expected (`r := f()`,
   `Result[u32, E] r = f()`, arguments and fields of a `Result` type) and handled later: `catch`, `!` and `!!`
   apply to any result, and `match` tells `Ok(v)` from `Err(e)`. A value converts to a result as `Ok`

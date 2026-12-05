@@ -24,8 +24,7 @@ u32 d = digit('7')!                            // handled like any call that can
 
 Rules:
 
-1. `E` is an error type as after `!`: an error set, an enum without payloads or an enum set. `Result[T, empty]`
-   cannot fail.
+1. `E` is an error type as after `!` (see [Error types](../errors.md#error-types)). `Result[T, empty]` cannot fail.
 2. A function returning `Result[T, E]` cannot have an error clause as well.
 3. Diagnostics show the outcome of a call as `Result[T, E]` and signatures in the `T f() !E` form.
 
@@ -59,5 +58,5 @@ Result[u32, ParseErr] none = Err(ParseErr::Empty)
 6. A result is copied if `T` and `E` are copy types, and linear if one of them is linear (it must then be consumed
    by a handler or a `match`); otherwise it is moved and destroyed like an enum.
 7. Stored results are laid out like any enum (a tag and the payload of the variant). The outcome of a call keeps
-   its one-word error; converting it into a stored result, and back where it is handled or returned, costs a
-   branch.
+   its compact form (see [Error types](../errors.md#error-types)); converting it into a stored result, and back
+   where it is handled or returned, costs a branch.

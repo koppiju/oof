@@ -373,6 +373,10 @@ impl<'a> TyCx<'a> {
                 TyKind::Enum { def, .. } => PTy::Variant { def: *def, vi: *vi },
                 _ => through_pointer(ty),
             },
+            (Projection::ErrorValue, PTy::Ty(ty)) => match self.kind(ty) {
+                TyKind::Result { err: error, .. } => PTy::Ty(*error),
+                _ => err,
+            },
             _ => err,
         }
     }
@@ -563,6 +567,7 @@ impl<'a> TyCx<'a> {
                 Projection::Payload if matches!(t, PTy::Ty(ty) if matches!(self.kind(ty), TyKind::Result { .. })) => {}
                 // the payload of an optional is unwrapped with `?!`
                 Projection::Payload => s.push_str("?!"),
+                Projection::ErrorValue => s.push_str(".error"),
             }
             t = self.project_ty(t, p);
         }

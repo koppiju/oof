@@ -256,15 +256,14 @@ impl Types {
         self.map.get(kind).copied()
     }
 
-    /// The type of the error of a failed call whose error type is `error` (D228): its variant id, of the set type
-    /// `error` itself or, for a single enum, of the set of that enum (interned with the variant ids, see
-    /// `VariantIds`).
-    pub fn error_word(&self, error: TyId) -> TyId {
+    /// The type of the error word of a failed call whose error type is `error` (D228), if the word carries the error
+    /// as its variant id: the set type `error` itself or, for an enum without payloads, the set of that enum (interned
+    /// with the variant ids, see `VariantIds`). `None` for the other error types, which the outcome holds as values.
+    pub fn error_word(&self, error: TyId) -> Option<TyId> {
         match self.kind(error) {
-            TyKind::Enum { def, .. } => {
-                self.find(&TyKind::EnumSet(EnumSetTy::Union(vec![*def]))).expect("the set of an enum with variant ids")
-            }
-            _ => error,
+            TyKind::EnumSet(_) => Some(error),
+            TyKind::Enum { def, .. } => self.find(&TyKind::EnumSet(EnumSetTy::Union(vec![*def]))),
+            _ => None,
         }
     }
 

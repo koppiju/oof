@@ -183,8 +183,9 @@ pub(crate) struct Cx<'a> {
     in_progress: HashSet<String>,
     /// types used behind pointers whose definitions are still to be emitted
     pending_types: Vec<TyId>,
-    /// value types of fallible results used in function pointer types whose definitions are still to be emitted
-    pending_fallible: Vec<TyId>,
+    /// value and error types of fallible results used in function pointer types whose definitions are still to be
+    /// emitted
+    pending_fallible: Vec<(TyId, TyId)>,
 
     /// destroy glue
     glue_protos: String,
@@ -454,8 +455,8 @@ impl<'a> Cx<'a> {
                 self.cty(ty);
                 continue;
             }
-            if let Some(value) = self.pending_fallible.pop() {
-                self.fallible_cty(value, true);
+            if let Some((value, error)) = self.pending_fallible.pop() {
+                self.fallible_cty(value, error, true);
                 continue;
             }
             break;

@@ -190,8 +190,8 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
 
     /// The error type of a function after `!` (`docs/language-reference/src/items/functions.md#error-set-clause`):
-    /// an enum set type or an enum without payloads. `None` if the clause is absent or denotes `empty` (the function
-    /// cannot fail), or after an error.
+    /// any type (D228) that stores no links and has no type parameters (both not yet supported). `None` if the clause
+    /// is absent or denotes `empty` (the function cannot fail), or after an error.
     pub(super) fn lower_error_type(&mut self, clause: Option<&ast::Type>) -> Option<TyId> {
         let t = clause?;
         if let ast::TypeKind::Path { path, .. } = &t.kind
@@ -204,16 +204,65 @@ impl<'p> Checker<'p> {
             TyKind::EnumSet(EnumSetTy::Union(atoms)) if atoms.is_empty() => None,
             TyKind::Error => None,
             _ if self.is_set_like(ty) => Some(ty),
-            _ => {
-                let ts = self.ty_str(ty);
-                let d = self
-                    .err(t.span, format!("`{ts}` cannot be the error type of a function"))
-                    .note("a function fails with an error id or a variant of an enum without payloads")
-                    .hint("declare an error set or an enum without payloads and name it after `!`");
-                self.emit(d);
-                None
-            }
+            _ => self.check_error_value_type(ty, t.span).then_some(ty),
         }
+    }
+
+    /// Whether `ty` can be an error type held as a value (D228): not `u0` or `never`, without type parameters, and
+    /// (for now) without links or slices, so that an error never outlives what it links. Reports why not.
+    fn check_error_value_type(&mut self, ty: TyId, span: Span) -> bool {
+        let ts = self.ty_str(ty);
+        let (why, hint) = if matches!(self.kind_of(ty), TyKind::Unit | TyKind::Never) {
+            ("an error must be a value that tells what went wrong", "name an enum, a struct or text, e.g. `![char]`")
+        } else if self.types.has_params(ty) {
+            ("error types with type parameters are not supported yet", "name a concrete type")
+        } else if let Some(link) = self.link_in(ty, &mut Vec::new()) {
+            let ls = self.ty_str(link);
+            let d = self
+                .err(span, format!("`{ts}` cannot be the error type of a function yet: it holds the link `{ls}`"))
+                .note("an error leaves the function that raised it; error values that hold links are not supported yet")
+                .hint("store owned data in the error, e.g. `[char]` instead of `[]char`");
+            self.emit(d);
+            return false;
+        } else {
+            return true;
+        };
+        let d = self.err(span, format!("`{ts}` cannot be the error type of a function")).note(why).hint(hint);
+        self.emit(d);
+        false
+    }
+
+    /// A link or slice type stored anywhere in a value of type `ty`: inline, behind owners, in growable arrays and in
+    /// the fields and payloads of structs and enums. `visiting` holds the types being visited.
+    fn link_in(&mut self, ty: TyId, visiting: &mut Vec<TyId>) -> Option<TyId> {
+        if visiting.contains(&ty) {
+            return None;
+        }
+        visiting.push(ty);
+        let parts: Vec<TyId> = match self.kind_of(ty) {
+            TyKind::Link { .. } | TyKind::Slice { .. } => return Some(ty),
+            TyKind::Optional(t) | TyKind::Array { elem: t, .. } | TyKind::Buffer(t) | TyKind::Owner { target: t, .. } => {
+                vec![t]
+            }
+            TyKind::Tuple(elems) => elems,
+            TyKind::Struct { def, args } => {
+                let fields: Vec<TyId> = self.structs.get(&def).iter().flat_map(|s| s.fields.iter().map(|f| f.ty)).collect();
+                fields.into_iter().map(|f| self.types.subst(f, &args)).collect()
+            }
+            TyKind::Enum { def, args } => {
+                let variants = self.enums.get(&def).into_iter().flat_map(|e| e.variants.iter());
+                let payloads: Vec<TyId> = variants.flat_map(|v| v.fields.iter().copied()).collect();
+                payloads.into_iter().map(|f| self.types.subst(f, &args)).collect()
+            }
+            _ => return None,
+        };
+        parts.into_iter().find_map(|p| self.link_in(p, visiting))
+    }
+
+    /// Whether an error of type `from` may leave as an error of type `to` (forwarded, raised, or converted with a
+    /// function or result): the same type, or a subset of an enum set type.
+    pub(super) fn error_fits(&mut self, from: TyId, to: TyId) -> bool {
+        self.resolve(from) == self.resolve(to) || self.errset_subset(from, to)
     }
 
     /// The value type and error type of a function returning `ret` with the error clause `clause` (D228):

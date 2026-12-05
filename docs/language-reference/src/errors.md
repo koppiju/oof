@@ -49,6 +49,34 @@ first, and the result is a `?Record`. The operators for `none` mirror those for 
 This requirement applies to every kind of call to a fallible function: calls of functions, methods, associated
 functions, and calls through [function pointers](#function-pointers).
 
+## Error types
+
+*Since 0.0.9-preview (D228).* Any type can be an error type: `u0 check(u32 n) ![char]` fails with text,
+`char next() !ParseErr` with a value of an enum whose variants carry payloads, `u8 f() !Failed` with a struct.
+
+```oof
+u0 check(u32 n) ![char] {
+    if n > 9 { oof f"{n} is too big".to_str() }
+    if n == 0 { oof "zero" }                    // converted to `[char]`
+}
+
+check(12) catch e { io::println(f"failed: {e}") }    // e: [char], owned by the block
+```
+
+1. Error sets, enums without payloads and enum sets are compared as sets: a function may forward or raise the
+   errors of a subset of its error type. For every other error type, the error types must be the same.
+2. `oof e` converts `e` to the function's error type like a value is converted where that type is expected (a
+   string literal to `[char]`, an `@implicit` constructor). `oof::V` needs an enum as error type.
+3. `catch e { .. }` binds the error as an owned value of the error type; `catch { .. }` destroys it, which a linear
+   error type does not allow (bind and consume it). `!!` names an error that is no variant by its type in the
+   panic message: "unhandled error of type `[char]`".
+4. Error types must not be `u0`, have type parameters, or (for now) hold links or slices: an error leaves the
+   function that raised it.
+5. A failed call holds an error of an enum set or enum without payloads as its variant id in one word, as before;
+   any other error is held next to that word, sharing its storage with the value of a success. A large error type
+   enlarges every result that carries it, on the success path too, so keep errors small and put large details
+   behind an owner.
+
 ## Throwing errors
 
 ```text
