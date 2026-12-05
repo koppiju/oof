@@ -14,6 +14,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   were released twice (a lifetime check failed later at a safe destruction of their target, with full
   instrumentation only) and owners in it were freed twice. Through a mutable link (`*(*slot)?!` with
   `slot: &mut ?*mut T`) the move is now allowed and leaves `none`, like taking any optional there.
+- A lifetime or relocation check whose link counts no remaining operation adds to is proven after count fusion:
+  when every link that could point into the checked storage is either never counted or counted and released again
+  by a fused pair, the count the check reads is zero whenever it runs. It is removed together with the counting only
+  it read (`--no-untaken-counts` keeps such checks, for measuring).
 - Implicit constructors (D224): `@implicit pub Self init(P p)` lets a `P` convert to the struct where the target
   type is known — a declaration with a type, an assignment, an argument, a return value, a field or element
   initializer (`Celsius c = 21.5`). Never in `x := e`, for the operands of an operator or to infer type arguments,

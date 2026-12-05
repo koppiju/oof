@@ -1,12 +1,12 @@
 //@ run
-//@ report: 1 check (1 relocation), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 45 of 46 runtime operations eliminated statically
-//@ report: R0001  check           relocation      report_library_check_at_call.oof:17:50
-//@ report: Inside: `collections::Map[usize, usize]::insert` at <std.collections>:
-//@ report: Link from: report_library_check_at_call.oof:16:23 `m.get(&n)`: returns a link that may point into the elements (R0001)
-//@ report: call `m.get_copy(&n)` instead of `m.get(&n)`
-// A check inside a library function is reported at the program's call that reaches it (`m.insert(n, r)`), and the
-// relocation check names where the links into the elements come from in the program (`m.get(&n)`). The summary
-// counts the stack check among the runtime operations like the others. (`fib(100)` would overflow `usize`.)
+//@ report: 0 checks, 0 bookkeeping operations, 0 unsafe contexts, in 0 functions
+// The program of the report of library checks at the calls that reach them: `tests/report.rs` compiles it with
+// `--no-untaken-counts`, which keeps the relocation check of `Map::insert`, reported at the call `m.insert(n, r)`
+// with the links from `m.get(&n)`. With every analysis the check is proven: count fusion removes the counting of
+// the link `get` returns, the only link into the entries of a map of this type, so nothing adds to the count the
+// check reads and it is zero whenever the check runs.
+// The line numbers matter: the report test names the locations of the call and of the link.
+// (`fib(100)` would overflow `usize`.)
 use std.io
 use std.collections::Map
 @tls

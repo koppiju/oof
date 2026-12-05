@@ -60,7 +60,14 @@ fn run(src: &str) -> Out {
 
 /// Compiles `src` and runs hybrid borrow checking in the given mode.
 fn run_in_mode(src: &str, mode: HbcMode) -> Out {
-    run_pipeline(src, mode.into(), true)
+    run_pipeline(src, per_analysis(mode), true)
+}
+
+/// The settings of the tests for `mode`: each test looks at the verdict of one analysis, so the checks that only
+/// stay because the program counts some link are not proven afterwards from the counting being gone
+/// (`untaken_counts`; the tests of that rule turn it on).
+fn per_analysis(mode: HbcMode) -> super::Settings {
+    super::Settings { untaken_counts: false, ..mode.into() }
 }
 
 /// Compiles `src` and runs hybrid borrow checking with the given settings.
@@ -71,7 +78,7 @@ fn run_with(src: &str, settings: super::Settings) -> Out {
 /// Like [`run`], without monomorphization: the instances of a generic struct are one type, which share the
 /// invariants of their fields; the library's functions are all analysed with the program.
 fn run_unmonomorphized(src: &str) -> Out {
-    run_pipeline(src, HbcMode::Optimized.into(), false)
+    run_pipeline(src, per_analysis(HbcMode::Optimized), false)
 }
 
 fn run_pipeline(src: &str, settings: super::Settings, monomorphize: bool) -> Out {

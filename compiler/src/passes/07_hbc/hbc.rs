@@ -159,6 +159,9 @@ pub struct Settings {
     pub mirror_tier: MirrorTier,
     /// whether the count updates of a root are netted across chains of calls ([`pins`]; `--no-pins` turns it off)
     pub pins: bool,
+    /// whether the checks whose link counts no remaining operation takes are proven after the erasure of link
+    /// counts (`lifetime::verdicts`; `--no-untaken-counts` turns it off)
+    pub untaken_counts: bool,
 }
 
 impl Default for Settings {
@@ -172,6 +175,7 @@ impl Default for Settings {
             count_fusion: true,
             mirror_tier: MirrorTier::default(),
             pins: true,
+            untaken_counts: true,
         }
     }
 }
@@ -513,6 +517,13 @@ impl Hbc<'_, '_> {
                 self.verdicts.insert(id, Verdict::Proven);
                 self.observers.remove(&id);
             }
+        }
+
+        // 4b. the checks whose link counts no operation left takes, and the counting only they observed
+        if settings.untaken_counts && self.checks_of_untaken_counts(mir, &links) {
+            self.erase(mir);
+            self.link_counts(mir, &Retains::classify(rel, &mir.bodies, &links));
+            self.erase(mir);
         }
 
         // 5. assumptions (after the tests of memory predicates they may use have been decided)

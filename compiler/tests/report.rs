@@ -7,8 +7,13 @@ use oof::driver::{compile, Options};
 use oof::passes::report;
 
 fn snapshot(program: &str, snapshot: &str, mode: HbcMode) {
+    snapshot_with(program, snapshot, Options { hbc: mode, ..Options::default() });
+}
+
+/// Like [`snapshot`], compiling with `options`.
+fn snapshot_with(program: &str, snapshot: &str, options: Options) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let compiled = compile(&root.join("tests/programs").join(program), None, Options { hbc: mode, ..Options::default() })
+    let compiled = compile(&root.join("tests/programs").join(program), None, options)
         .unwrap_or_else(|e| panic!("compilation failed: {e:#?}"));
     compare(snapshot, &report::text::render(&compiled.report));
 }
@@ -367,15 +372,20 @@ fn site_report_lists_implicit_conversions_to_growable_arrays() {
 /// A check inside a library function is listed at the program's call that reaches it, with the library location as
 /// a secondary location; a relocation check also labels where the links into the elements come from in the
 /// program (`m.get(&n)`), says when it fails and names the call returning a copy that removes it.
+///
+/// The analyses prove the check of the program (count fusion removes the counting of the links `get` returns, so
+/// nothing adds to the count it reads); the test turns that step off to keep it.
 #[test]
 fn library_checks_are_reported_at_the_calls_of_the_program() {
-    snapshot("report_library_check_at_call.oof", "report_library_check_at_call.report", HbcMode::Optimized);
-    let (advice, summary) = check_output("report_library_check_at_call.oof", &["--report"]);
+    let kept = || Options { no_untaken_counts: true, ..Options::default() };
+    let flag = "--no-untaken-counts";
+    snapshot_with("report_library_check_at_call.oof", "report_library_check_at_call.report", kept());
+    let (advice, summary) = check_output("report_library_check_at_call.oof", &["--report", flag]);
     compare("report_library_check_at_call.advice", &advice);
     // the text report ends with the summary: it is not printed again
     assert!(!summary.contains("hbc:"), "{summary}");
 
-    let (stdout, summary) = check_output("report_library_check_at_call.oof", &["--report=json"]);
+    let (stdout, summary) = check_output("report_library_check_at_call.oof", &["--report=json", flag]);
     assert!(summary.contains("hbc: 1 check (1 relocation)"), "{summary}");
     let json: serde_json::Value = serde_json::from_str(&stdout).expect("JSON");
     assert_eq!(json["summary"]["by_category"], serde_json::json!({ "relocation": 1 }));
@@ -393,8 +403,8 @@ fn library_checks_are_reported_at_the_calls_of_the_program() {
 
     // the editor shows the advice in the program's file, at the call, with the link source and the library location
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let compiled = compile(&root.join("tests/programs/report_library_check_at_call.oof"), None, Options::default())
-        .expect("compiles");
+    let compiled =
+        compile(&root.join("tests/programs/report_library_check_at_call.oof"), None, kept()).expect("compiles");
     let diags = report::residual_diags(&compiled.report);
     let advice = diags.iter().find(|d| d.msg.contains("R0001")).expect("an advice for R0001");
     let entry = &compiled.report.items[0].entries.iter().find(|e| e.id == "R0001").expect("R0001");

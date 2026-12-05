@@ -272,6 +272,11 @@ first and counts nothing if they are the same.
 Counting that is removed this way disappears from the instrumentation report. Links into storage that several
 threads can reach at the same time (shared-mutable storage and the variables contexts use) are always counted.
 
+*Preview.* Fusion can leave a lifetime or relocation check behind whose counts nothing adds to any more: every
+link that could point into the checked storage is either never counted or counted and released again by a fused
+pair. Such a check reads a count that is zero whenever it runs, so it is proven and removed as well, together with
+the counting that only it read. `--no-untaken-counts` keeps these checks (for measuring what the step proves).
+
 ### Mirrored links
 
 Some links can be found from their target. A link stored in a field, `x.f = n`, is *mirrored* while an owner field
