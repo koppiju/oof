@@ -145,7 +145,19 @@ Modules of the program outside the workspace are files on disk and are opened di
   value of a copy type, which stays usable); accepting one writes the name and replaces the `.` by `->` (a
   [move call](../../language-reference/book/expr/calls.html#move-calls)). Only the functions of impls covering the
   receiver's instance are offered (`impl Box[u32]` not for a `Box[i64]`). After `->`, only those functions are
-  offered (`join` and `cancel` for a promise); `>` triggers completion. In a pattern of a `match`, the variants of
+  offered (`join` and `cancel` for a promise); `>` triggers completion. *Since 0.0.9*, completion also offers
+  postfix calls of the free functions visible here (those bound by name in the module, its imports and the prelude,
+  and the public functions of the modules imported by name, such as `heap::free`), ranked after the members: after
+  `x->` the functions whose first parameter takes `x` by value, after `x.` those taking a link to it. Each is
+  labelled with the function's name and shows the call beside it; accepting one replaces the receiver by the call:
+  `x->sink` becomes `sink(x)`, `p.show` becomes `show(&p)` (`show(&mut p)` for a `&mut` parameter, `show(l)` for a
+  link `l`). A first parameter of a bare type parameter (`T value`) takes anything and is not offered. After
+  `p->` for an owning raw pointer `#own T`, which has no consuming functions of its own, the items are
+  `ignore` (`ignore(p)`, leaking the memory deliberately) and the visible functions that free it, the same ones the
+  hint at a forgotten pointer names, with `unsafe` and the conversion where the function needs them: `buf->`
+  offers `heap::free`, which writes `unsafe heap::free(buf as #own u8)`. After the `.` of a module (`heap.`, in
+  an expression, unless a local has that name), the items of the module are offered as after `heap::`, labelled
+  `::alloc`, and accepting one replaces the `.` by `::`. In a pattern of a `match`, the variants of
   the matched enum (or the ids of a matched error set) come first; they are written without their enum. After
   `oof::`, the error ids of the enclosing function's error set are offered (qualified where two of its sets share
   a name), each with the declaration of its set. In a `use` or `ext` item, completion offers the roots `std`

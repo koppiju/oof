@@ -17,6 +17,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - A caught error reads its trace (D227): `e.trace()` in a `catch` block returns a copy of it, a
   `std.fmt::ErrorTrace` that prints one site per line, and `{e:trace}` writes it into an f-string. If a later error
   replaced the thread's trace, or the build records none, it says so.
+- Language server: postfix completion. After `x->` and `x.`, the free functions visible here (bound by name in the
+  module, its imports and the prelude, or public in a module imported by name) whose first parameter takes `x` by
+  value (`->`) or by link (`.`) are offered after the members; accepting one rewrites the receiver into the call
+  (`p.show` becomes `show(&p)`). An owning raw pointer gets `ignore` and the functions that free it, with `unsafe`
+  and the conversion they need: in a destructor, `buf->` offers `heap::free`, which writes `unsafe heap::free(buf as
+  #own u8)`. After the `.` of a module (`heap.`), its items are offered as after `heap::`, and accepting one writes
+  `heap::alloc`.
 - The language server shows inferred types as inlay hints where they would be written: before the name of a
   variable declared without a type (`i32 x := 32`, `for` variables, lambda parameters, one hint per unpacked
   target) and after a generic type written without its type arguments (`Map[usize, [char]] m = for ..`,

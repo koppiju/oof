@@ -1,8 +1,9 @@
 //! Completion: the names in scope at the position (visible locals, the items of the module, its imports and the
 //! prelude, primitive types and the keywords that may start a statement or item there), the fields and methods of the
 //! receiver after `.`, the functions taking the receiver by value after `->` (also offered after the `.` of a receiver
-//! that `->` may pass by value, as `->name`, D101), the items of the module, enum, struct or error set before `::`,
-//! and the attributes after `@` / `@!` ([`attributes`]).
+//! that `->` may pass by value, as `->name`, D101), the free functions taking the receiver as postfix calls after `->`
+//! and `.` ([`postfix`]), the items of the module, enum, struct or error set before `::` (also after the `.` of a
+//! module, as `::name`), and the attributes after `@` / `@!` ([`attributes`]).
 //!
 //! Every item carries the declaration of what it names as detail (its signature, as hover shows it) and its doc
 //! comment. The client filters the items by the name being written.
@@ -24,9 +25,11 @@ use crate::passes::resolver::{Binding, ImplInfo};
 use crate::passes::type_checker::{QueryReceiver, QueryScope, primitive_assoc_fns, receiver_methods};
 
 use super::FileView;
-use super::context::{BodyAt, PassedReceiver, ReceiverAt, Trigger, dereferenced, trigger};
+use super::context::{BodyAt, PassedReceiver, ReceiverAt, Trigger, dereferenced, name_chain, trigger};
+use postfix::{Passing, Postfix};
 
 mod attributes;
+mod postfix;
 mod use_paths;
 
 /// The keywords that start a statement (besides expressions).
@@ -67,13 +70,14 @@ const PROMISE_FNS: [(&str, &str); 2] =
 enum Rank {
     Local,
     Member,
+    /// a free function called with the receiver ([`postfix`])
+    Postfix,
     Item,
     Primitive,
     Keyword,
 }
 
 impl FileView<'_> {
-    /// The completions at `position`.
     /// The completions at `position`; `typed` is the character that triggered the request, if one did. `(` and `,`
     /// trigger completion only inside the arguments of an attribute (`@impl(`).
     pub fn completion(&self, position: Position, typed: Option<&str>) -> Vec<CompletionItem> {
@@ -92,25 +96,58 @@ impl FileView<'_> {
         }
         let body = self.body_at(start);
         match trigger {
-            Trigger::Member { dot } => {
+            Trigger::Member { dot: end } => {
+                let dot = end + source[end..start].find('.').expect("the `.` of the trigger");
+                let dot = Span::new(dot, dot + 1);
+                if let Some(items) = self.module_member_items(body.as_ref(), end, dot) {
+                    return items;
+                }
                 let Some(body) = body else { return Vec::new() };
-                let receiver = self.receiver_at(&body, dot);
-                let mut items = receiver.map(|r| self.member_items(&body, &r)).unwrap_or_default();
-                if let Some(receiver) = self.passed_receiver(&body, dot) {
-                    let dot = dot + source[dot..start].find('.').expect("the `.` of the trigger");
-                    items.extend(self.move_items(&receiver, Span::new(dot, dot + 1)));
+                let receiver = self.receiver_at(&body, end);
+                let mut items = receiver.as_ref().map(|r| self.member_items(&body, r)).unwrap_or_default();
+                if let Some(receiver) = self.passed_receiver(&body, end) {
+                    items.extend(self.move_items(&receiver, dot));
+                }
+                if let Some(ReceiverAt::Typed(ty)) = receiver {
+                    items.extend(self.postfix_at(&body, end, ty, Passing::Link, Span::new(start, offset)));
                 }
                 items
             }
             Trigger::Move { arrow } => {
-                let ty = body.as_ref().and_then(|b| self.receiver_type(b, arrow));
-                ty.map(|ty| self.consuming_items(ty)).unwrap_or_default()
+                let Some(body) = body else { return Vec::new() };
+                let Some(ty) = self.receiver_type(&body, arrow) else { return Vec::new() };
+                let mut items = self.consuming_items(ty);
+                items.extend(self.postfix_at(&body, arrow, ty, Passing::Value, Span::new(start, offset)));
+                items
             }
             // `oof::E` raises an error of the enclosing function
             Trigger::Path(segments) if segments == ["oof"] => self.raised_error_items(body.as_ref()),
             Trigger::Path(segments) => self.path_items(&segments),
             Trigger::Name { statement } => self.scope_items(body.as_ref(), start, statement),
         }
+    }
+
+    /// The postfix items (see [`postfix`]) for the receiver of type `ty` that ends at `end` in `body`, passed as
+    /// `passing`, with the name being written at `name`.
+    fn postfix_at(&self, body: &BodyAt, end: usize, ty: TyId, passing: Passing, name: Span) -> Vec<CompletionItem> {
+        let Some(start) = self.receiver_start(body, end) else { return Vec::new() };
+        let text = &self.analysis.program.module(self.module).source[start..end];
+        self.postfix_items(&Postfix { start, text, ty, passing }, name)
+    }
+
+    /// After `m.` for a module `m` bound here (`heap.`, a chain of names that no local starts): the items offered
+    /// after `m::`, labelled `::name`; accepting one replaces the `.` (at `dot`) by `::`. `None` for any other
+    /// receiver.
+    fn module_member_items(&self, body: Option<&BodyAt>, end: usize, dot: Span) -> Option<Vec<CompletionItem>> {
+        let source = &self.analysis.program.module(self.module).source;
+        let chain = name_chain(source, end);
+        let first = chain.first()?;
+        if body.is_some_and(|b| b.local_named(first, end).is_some()) {
+            return None;
+        }
+        let path = path_of(chain.iter().copied());
+        let Some(Binding::Module(m)) = self.analysis.program.resolve_path(self.module, &path) else { return None };
+        Some(self.with_separator(self.module_items(m), dot, "::"))
     }
 
     /// The names in scope at `offset` (in `body`, if it lies in one) and the keywords that may follow.
@@ -413,9 +450,7 @@ impl FileView<'_> {
             }
         }
         let program = &self.analysis.program;
-        let idents = segments.iter().map(|s| ast::Ident { name: s.to_string(), span: Span::new(0, 0) }).collect();
-        let path = ast::Path { segments: idents, span: Span::new(0, 0) };
-        match program.resolve_path(self.module, &path) {
+        match program.resolve_path(self.module, &path_of(segments.iter().copied())) {
             Some(Binding::Module(m)) => self.module_items(m),
             Some(Binding::Def(d)) => {
                 // the fields of a struct are not named by paths
@@ -504,6 +539,12 @@ impl FileView<'_> {
             self.docs(id).map(|value| Documentation::MarkupContent(MarkupContent { kind: MarkupKind::Markdown, value }));
         CompletionItem { documentation, ..plain_item(&s.name, completion_kind(s.kind), &self.signature(id), rank) }
     }
+}
+
+/// The path `a::b::c` of the names `segments`, to resolve (without source positions).
+fn path_of<'s>(segments: impl Iterator<Item = &'s str>) -> ast::Path {
+    let idents = segments.map(|s| ast::Ident { name: s.to_string(), span: Span::new(0, 0) }).collect();
+    ast::Path { segments: idents, span: Span::new(0, 0) }
 }
 
 /// The signature of the function `f`, generic or not.
