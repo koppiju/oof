@@ -117,6 +117,13 @@ pub struct TraitImpl {
 pub struct LangItems {
     /// `Result[T, E]` (D228), which the compiler knows as `TyKind::Result`
     pub result: Option<DefId>,
+    /// `Fallible[T, E]` and its `Result[T, E] into_result(Self self)`: what `catch`, `!` and `!!` handle (D228)
+    pub fallible: Option<DefId>,
+    pub into_result: Option<DefId>,
+    /// `FromError[E]` and its `Self from_error(E error)`: what `!` returns through in a function that returns no
+    /// `Result` (D228)
+    pub from_error: Option<DefId>,
+    pub from_error_fn: Option<DefId>,
     pub copy: Option<DefId>,
     /// the marker of the types whose values may be destroyed implicitly everywhere (D82b)
     pub affine: Option<DefId>,
@@ -283,7 +290,7 @@ impl Types {
             TyKind::Struct { def, args } => TyKind::Struct { def, args: args.iter().map(|a| m(self, *a)).collect() },
             TyKind::Enum { def, args } => TyKind::Enum { def, args: args.iter().map(|a| m(self, *a)).collect() },
             TyKind::Ext { def, args } => TyKind::Ext { def, args: args.iter().map(|a| m(self, *a)).collect() },
-            TyKind::Result { ok, err } => TyKind::Result { ok: m(self, ok), err },
+            TyKind::Result { ok, err } => TyKind::Result { ok: m(self, ok), err: m(self, err) },
             TyKind::Array { elem, len } => TyKind::Array { elem: m(self, elem), len },
             TyKind::Tuple(elems) => TyKind::Tuple(elems.iter().map(|e| m(self, *e)).collect()),
             TyKind::Optional(t) => TyKind::Optional(m(self, t)),
@@ -296,7 +303,8 @@ impl Types {
             TyKind::Fn(fty) => {
                 let params = fty.params.iter().map(|p| m(self, *p)).collect();
                 let ret = m(self, fty.ret);
-                TyKind::Fn(super::ty::FnTy { params, ret, ..fty })
+                let errset = fty.errset.map(|e| m(self, e));
+                TyKind::Fn(super::ty::FnTy { params, ret, errset, ..fty })
             }
             _ => return ty,
         };

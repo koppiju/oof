@@ -88,12 +88,38 @@ check(12) catch e { io::println(f"failed: {e}") }    // e: [char], owned by the 
    error type does not allow (bind and consume it). `!!` names an error that is no variant by its type in the
    panic message and, if the type implements `Fmt`, writes its value after it: "unhandled error of type `[char]`
    from call to check: zero".
-4. Error types must not be `u0`, have type parameters, or (for now) hold links or slices: an error leaves the
-   function that raised it.
+4. Error types must not be `u0`, or (for now) hold links or slices: an error leaves the function that raised it. A
+   type parameter can be an error type (`u32 retry[E](fn u32 () !E f) !E`); each instance holds its errors as its
+   type needs.
 5. A failed call holds an error of an enum set or enum without payloads as its variant id in one word, as before;
    any other error is held next to that word, sharing its storage with the value of a success. A large error type
    enlarges every result that carries it, on the success path too, so keep errors small and put large details
    behind an owner.
+
+## `Fallible` and `FromError`
+
+*Since 0.0.9-preview (D228).* The prelude traits connect other types to error handling:
+
+```oof
+pub trait Fallible[T, E] { Result[T, E] into_result(Self self) }
+pub trait FromError[E] { Self from_error(E error) }
+```
+
+- `catch`, `!` and `!!` handle a value of any type implementing `Fallible[T, E]`: they call `into_result` and
+  handle its outcome. `Result` implements it.
+- `x!` in a function that cannot fail but returns a type `R` implementing `FromError[E]` returns
+  `R::from_error(e)` when `x` fails with `e` (converted to `E` as for forwarding), instead of failing:
+
+```oof
+impl FromError[FsErr] for Response {
+    Self from_error(FsErr error) { Response(404) }
+}
+
+Response serve(Path p) {
+    text := fs::read_text(p)!          // on an error: return Response::from_error(e)
+    Response(200, text)
+}
+```
 
 ## Throwing errors
 

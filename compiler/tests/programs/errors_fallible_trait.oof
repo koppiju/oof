@@ -1,0 +1,26 @@
+//@ run
+// `catch`, `!` and `!!` handle any value whose type implements `Fallible[T, E]` (D228) through its
+// `into_result`.
+use std.io
+
+@copy
+enum ParseErr(Bad)
+
+/// A parse result with the position where it stopped.
+struct Parsed(u32 value, u32 at, u1 ok)
+
+impl Fallible[u32, ParseErr] for Parsed {
+    Result[u32, ParseErr] into_result(Self self) {
+        if !self.ok { oof::Bad }
+        self.value
+    }
+}
+
+Parsed parse(u32 x) { Parsed(x, 3, x < 10) }
+
+u32 sum() !ParseErr { parse(4)! + parse(5)! }
+
+u8 main() {
+    io::println(f"{sum()!!} {parse(20) catch e { io::println(f"{e}"); 0 }}")
+    0
+}

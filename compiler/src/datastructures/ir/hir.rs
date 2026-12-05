@@ -495,7 +495,9 @@ impl ExprKind {
                 e(ok);
                 match handler {
                     Handler::Catch { block, .. } => e(block),
-                    Handler::AbortWithText { text: x, .. } | Handler::ForwardConverted { error: x, .. } => e(x),
+                    Handler::AbortWithText { text: x, .. }
+                    | Handler::ForwardConverted { error: x, .. }
+                    | Handler::ReturnFromError { value: x, .. } => e(x),
                     Handler::Forward | Handler::Abort => {}
                 }
             }
@@ -520,7 +522,11 @@ impl ExprKind {
             ExprKind::Lambda { params, .. } => params.clone(),
             ExprKind::Handle { handler: Handler::Catch { binding: Some(b), .. }, .. } => vec![*b],
             ExprKind::Handle {
-                handler: Handler::AbortWithText { binding, .. } | Handler::ForwardConverted { binding, .. }, ..
+                handler:
+                    Handler::AbortWithText { binding, .. }
+                    | Handler::ForwardConverted { binding, .. }
+                    | Handler::ReturnFromError { binding, .. },
+                ..
             } => vec![*binding],
             ExprKind::Block(b) => b
                 .stmts
@@ -583,6 +589,9 @@ pub enum Handler {
     /// `call!` whose error converts to the function's error type by an `@implicit` constructor (D228): the error is
     /// moved into `binding`, and the function fails with `error` (the conversion of `binding`)
     ForwardConverted { binding: LocalId, error: ExprId },
+    /// `call!` in a function that returns a `FromError` type instead of failing (D228): the error is moved into
+    /// `binding`, and the function returns `value` (`R::from_error(binding)`, with the error converted)
+    ReturnFromError { binding: LocalId, value: ExprId },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

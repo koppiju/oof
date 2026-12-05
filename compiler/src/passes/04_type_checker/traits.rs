@@ -114,6 +114,10 @@ impl<'p> Checker<'p> {
         let (iterable_mut, into_iterator) = (find("std.prelude", "IterableMut"), find("std.prelude", "IntoIterator"));
         self.lang = LangItems {
             result: find("std.prelude", "Result"),
+            fallible: find("std.prelude", "Fallible"),
+            into_result: member(find("std.prelude", "Fallible"), "into_result"),
+            from_error: find("std.prelude", "FromError"),
+            from_error_fn: member(find("std.prelude", "FromError"), "from_error"),
             copy,
             affine: find("std.prelude", "Affine"),
             clone,
@@ -378,6 +382,7 @@ impl<'p> Checker<'p> {
             p.ty = self.types.subst(p.ty, &args);
         }
         sig.ret = self.types.subst(sig.ret, &args);
+        sig.errset = sig.errset.map(|e| self.types.subst(e, &args));
         sig.result = self.types.subst(sig.result, &args);
         sig.self_ty = Some(self_ty);
         sig

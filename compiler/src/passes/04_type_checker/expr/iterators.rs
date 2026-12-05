@@ -126,7 +126,7 @@ impl<'p> Checker<'p> {
 
     /// A call of the member `member` of the generic trait `tr` (`iter`, `iter_mut`, `into_iter`), implemented by
     /// `self_ty`, with the arguments `args`.
-    fn trait_call(
+    pub(super) fn trait_call(
         &mut self,
         member: DefId,
         (self_ty, tr): (TyId, DefId),

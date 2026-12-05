@@ -41,6 +41,28 @@ pub enum Result[T, E](
     Err(E error),
 )
 
+/// A value that holds the outcome of an operation that can fail, like a `Result` (D228): `catch`, `!` and `!!` handle
+/// it through `into_result`.
+pub trait Fallible[T, E] {
+    /// The outcome: the value, or the error.
+    Result[T, E] into_result(Self self)
+}
+
+/// A type that a function returning it can return an error as (D228): `x!` in a function returning `Self` returns
+/// `Self::from_error(e)` when `x` fails with `e`.
+pub trait FromError[E] {
+    /// The value standing for the error `error`.
+    Self from_error(E error)
+}
+
+impl Fallible[T, E] for Result[T, E] {
+    Result[T, E] into_result(Self self) { self }
+}
+
+impl FromError[E] for Result[T, E] {
+    Self from_error(E error) { Err(error) }
+}
+
 /// The values of the type are duplicated bit by bit on every transfer instead of being moved. The compiler implements
 /// it for the numbers, `u1`, `char`, links, and structs and enums declared `@copy`; it cannot be implemented by hand.
 pub trait Copy {}
