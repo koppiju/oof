@@ -19,7 +19,8 @@
 //!   of copied structs, a reborrow `&*l`; a slot leaves its class when it, or storage it may share, is written
 //!   (unless the link written is the one it holds);
 //! - *tokens* ([`state::Token`]): a link whose count is one lower than in the fully instrumented program (a
-//!   retain was left out, a *deficit*) or one higher (a release was left out, a *surplus*).
+//!   retain was left out, a *deficit*) or one higher (a release was left out, a *surplus*). A link can have
+//!   several deficits at once, one per copy whose retain was left out.
 //!
 //! A retain creates a deficit, a later release of a slot of the same class settles it; a release creates a
 //! surplus, a later retain of the same link settles it. A token that meets an observer of its root types (and is
@@ -40,12 +41,17 @@
 //! must not be one of them under another name. A slot stops being counted when it is written, released, moved
 //! from or reachable by code that runs in between (a callee may give its link back before it tests the count).
 //! This is what makes a copy of a stored link free: `t := this.tail` needs no count while `this.tail` stays put,
-//! whatever is destroyed meanwhile (`CountFusion.Covered.covered_sound`).
+//! whatever is destroyed meanwhile (`CountFusion.Covered.covered_sound`). One counted link covers all the
+//! deficits of its class: with `n` of them the root has at least `n + 1` links in the fully instrumented program
+//! (`FusionTokens.covered`). Where the deficits of a class have no cover, a later retain of the class stays, and
+//! where several of them meet a test uncovered, one gives up and its link covers the others
+//! (`Walker::cover_by_one`).
 //!
 //! **Counts never go below zero.** A deficit names its *carriers*: the slots of which one holds the link whose
-//! retain was left out. In the fully instrumented program the root has at least that link, so a count that is one
-//! lower is still not negative. When a carrier is released by a release that stays, overwritten, or moved to
-//! where the analysis does not follow it, the token is invalid. A release that settles a deficit may be the
+//! retain was left out. The carriers of different deficits are different slots, so in the fully instrumented
+//! program the root has at least as many links as deficits, and a count that is lower by their number is still
+//! not negative (`FusionTokens.backed_le`). When a carrier is released by a release that stays, overwritten, or
+//! moved to where the analysis does not follow it, the token is invalid. A release that settles a deficit may be the
 //! release of another slot of the class: then the carrier's link stays counted from here on and the other one
 //! goes uncounted, which is the same number. It must be the release of a slot *of the class*, though: after a
 //! join the carriers of a token are those of all paths, and a carrier of one path may hold another link on the
@@ -75,7 +81,8 @@
 //! The lemma behind the rule — a run with updates left out observes what the full run observes if every observation
 //! of a root happens at debt zero, and no count goes below zero if kept releases never release a carrier — is
 //! proven in Lean (`CountFusion.fusion_sound`, `CountFusion.Carriers.carrier_bound`; with covered tests:
-//! `CountFusion.Covered.covered_sound`, `covered_of_cover`). That the analysis below
+//! `CountFusion.Covered.covered_sound`, `covered_of_cover`; for several deficits of one link and their joins:
+//! `FusionTokens.settle_carrier`, `settle_other`, `join`). That the analysis below
 //! establishes its premises is argued here and tested by the fuzzer (`fusion-divergence`).
 
 mod observers;

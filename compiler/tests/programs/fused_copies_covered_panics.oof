@@ -1,0 +1,23 @@
+//@ panic: L0002 in drop_all failed: the object is destroyed or relocated while links to it still exist
+// Two copies of the stored tail link, neither with a count of its own: the list still stores the link when the
+// nodes are destroyed, so the check fails whatever the copies count.
+struct Node(i64 v, ?*mut Node next, ?&mut Node prev)
+
+struct List(?*mut Node head, ?&mut Node tail)
+
+i64 drop_all(&mut List l) {
+    mut ?&mut Node a = l.tail
+    mut ?&mut Node b = l.tail
+    l.head = none
+    mut i64 k = 0
+    if some(n) = &mut a { k += n.v }
+    if some(n) = &mut b { k += n.v }
+    k
+}
+
+u8 main() {
+    mut x := List(none, none)
+    x.head = some(new Node(1, none, none))
+    if some(h) = &mut x.head { x.tail = some(&mut *h) }
+    (drop_all(&mut x) % 2) as u8
+}

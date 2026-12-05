@@ -110,18 +110,15 @@ impl<'a> Walker<'a> {
 
     /// Drops the tokens satisfying `pred`: their count updates stay.
     fn drop_tokens(&mut self, pred: impl Fn(&Token) -> bool) {
-        for i in 0..self.state.classes.len() {
-            if self.state.classes[i].token.as_ref().is_some_and(&pred) {
-                let token = self.state.classes[i].token.take().expect("token");
-                self.invalid(token);
-            }
+        for token in self.state.take_tokens(pred) {
+            self.invalid(token);
         }
     }
 
     /// Operations may read the counts of roots of the given types. Where they need the exact count, the tokens of
-    /// links into such roots are dropped. Where they only test whether the count is zero, a covered token stays:
-    /// its root has a counted link besides the carriers, so the count is not zero with or without the updates
-    /// left out.
+    /// links into such roots are dropped. Where they only test whether the count is zero, covered tokens stay:
+    /// their root has a counted link besides the carriers of all its deficits, so the count is not zero with or
+    /// without the updates left out.
     fn observe(&mut self, observed: &Observed) {
         if !observed.exact.is_empty() {
             self.drop_tokens(|t| t.roots.intersects(&observed.exact));
@@ -129,13 +126,33 @@ impl<'a> Walker<'a> {
         if observed.tests.is_empty() {
             return;
         }
-        for i in 0..self.state.classes.len() {
-            let tested = self.state.classes[i].token.as_ref().is_some_and(|t| t.roots.intersects(&observed.tests));
-            if tested && !self.state.covered(i) {
-                let token = self.state.classes[i].token.take().expect("token");
-                self.invalid(token);
+        for class in 0..self.state.classes.len() {
+            if !self.state.covered(class) {
+                let mut tested = self.state.take_class_tokens(class, |t| t.roots.intersects(&observed.tests));
+                self.cover_by_one(class, &mut tested);
+                for token in tested {
+                    self.invalid(token);
+                }
             }
         }
+    }
+
+    /// Several deficits of `class` meet a zero test that nothing covers. One of them is enough to give up: with
+    /// its retain kept, the link of its carrier is counted and covers the others. That token is left in
+    /// `tested` (to be dropped), the others go back to the class, and the carrier counts as counted from here
+    /// on. This anticipates the next analysis of the body, which the dropped token makes necessary and in which
+    /// the kept retain is what marks the slot.
+    fn cover_by_one(&mut self, class: usize, tested: &mut Vec<Token>) {
+        let members = &self.state.classes[class].members;
+        let covers = |t: &Token| t.carriers.len() == 1 && t.carriers.is_subset(members);
+        if tested.len() < 2 {
+            return;
+        }
+        let Some(cover) = tested.iter().rposition(covers) else { return };
+        let cover = tested.remove(cover);
+        self.state.counted.extend(cover.carriers.iter().cloned());
+        self.state.classes[class].tokens.append(tested);
+        tested.push(cover);
     }
 
     /// Code outside the body is about to run: it may release the links in the slots it can reach.
@@ -152,8 +169,8 @@ impl<'a> Walker<'a> {
             return;
         }
         let slots = self.slots;
-        let carriers = self.state.classes.iter().filter_map(|c| c.token.as_ref()).flat_map(|t| &t.carriers);
-        if !carriers.into_iter().any(|c| c == slot || slots.may_alias(slot, c) || slots.may_alias(c, slot)) {
+        let same_storage = |c: &Slot| c == slot || slots.may_alias(slot, c) || slots.may_alias(c, slot);
+        if !self.state.tokens().flat_map(|t| &t.carriers).any(same_storage) {
             self.state.counted.insert(slot.clone());
         }
     }
@@ -207,6 +224,12 @@ impl<'a> Walker<'a> {
         link_target_roots(self.rel(), self.slots.ty(slot))
     }
 
+    /// A new token for the link in the slot: a deficit carried by the slot, or a surplus.
+    fn token(&self, deficit: bool, slot: &Slot, item: Item) -> Token {
+        let carriers = if deficit { BTreeSet::from([slot.clone()]) } else { BTreeSet::new() };
+        Token { deficit, carriers, items: BTreeSet::from([item]), roots: self.roots(slot) }
+    }
+
     fn retain(&mut self, loc: Loc, link: &Place) {
         let Some(slot) = self.slots.slot(link) else { return };
         let item = Item::Retain(loc);
@@ -218,28 +241,32 @@ impl<'a> Walker<'a> {
             self.state.counted.insert(slot);
             return;
         }
+        if self.state.carried_by(&slot).is_some() {
+            // a slot carries one deficit at most
+            self.drop_tokens(|t| t.carriers.contains(&slot));
+            self.invalid_item(item);
+            return;
+        }
         let class = self.state.class_for(&slot);
-        match self.state.classes[class].token.take() {
+        let tokens = &mut self.state.classes[class].tokens;
+        match tokens.iter().position(|t| !t.deficit) {
             // the retain makes up for a release left out before: the link in the slot has the count that release
             // did not take
-            Some(surplus) if !surplus.deficit => {
+            Some(surplus) => {
+                let surplus = tokens.remove(surplus);
                 self.settle(surplus, item);
                 self.state.counted.insert(slot);
             }
-            Some(deficit) => {
-                self.state.classes[class].token = Some(deficit);
+            // deficits that nothing covers: the retain stays, and its link covers them
+            None if !tokens.is_empty() && !self.state.covered(class) => {
                 self.state.counted.insert(slot.clone());
                 self.state.second.insert(slot);
             }
+            // a deficit of the link (one more, if a counted link covers them all), carried by this slot
             None => {
                 self.state.counted.remove(&slot);
-                let token = Token {
-                    deficit: true,
-                    carriers: BTreeSet::from([slot.clone()]),
-                    items: BTreeSet::from([item]),
-                    roots: self.roots(&slot),
-                };
-                self.state.classes[class].token = Some(token);
+                let token = self.token(true, &slot, item);
+                self.state.classes[class].tokens.push(token);
                 self.emit(Event::Fused(item));
             }
         }
@@ -251,38 +278,44 @@ impl<'a> Walker<'a> {
             return;
         }
         let open = self.program.open(&item) && self.fusible(slot);
-        let carried = self.state.carried_by(slot);
-        // a carrier outside the class of its token holds another link on some paths (see `State::meet`)
-        let stray = carried.is_some_and(|c| !self.state.classes[c].members.contains(slot));
-        let class = carried.or_else(|| self.state.class_of(slot));
-        let token = class.and_then(|c| self.state.classes[c].token.take());
         // whatever happens to the count, the link of this slot is gone
         self.state.counted.remove(slot);
         let second = self.state.second.remove(slot);
-        match (token, class) {
-            // on the paths where the slot holds another link, this release has nothing to do with the token
-            (Some(token), _) if stray => self.invalid(token),
-            // the release makes up for the retain left out before; if another slot was the one carrier, its link
-            // has the count this release did not take
-            (Some(deficit), Some(c)) if deficit.deficit && open => {
-                let mut carriers = deficit.carriers.iter().filter(|carrier| *carrier != slot);
-                if let (false, Some(carrier), None) = (deficit.carriers.contains(slot), carriers.next(), carriers.next())
-                    && self.state.classes[c].members.contains(carrier)
-                {
-                    self.state.counted.insert(carrier.clone());
-                }
-                self.settle(deficit, item);
+        if let Some((class, index)) = self.state.carried_by(slot) {
+            self.release_carrier(item, slot, open, class, index);
+        } else if let Some(class) = self.state.class_of(slot).filter(|_| open) {
+            self.release_counted(item, slot, class, second);
+        }
+    }
+
+    /// The release of a slot that may carry the deficit `index` of `class`. It makes up for the retain left out
+    /// if it is left out as well and the slot holds the link of the class: a carrier outside the class of its
+    /// token holds another link on some paths (`State::meet`), where this release has nothing to do with the
+    /// token. A release that stays may leave the token's link without a count.
+    fn release_carrier(&mut self, item: Item, slot: &Slot, open: bool, class: usize, index: usize) {
+        let token = self.state.classes[class].tokens.remove(index);
+        match open && self.state.classes[class].members.contains(slot) {
+            true => self.settle(token, item),
+            false => self.invalid(token),
+        }
+    }
+
+    /// The release of a slot of `class` that carries no deficit, where the release may be left out. It makes up
+    /// for a deficit of the class: the link of its carrier has the count from here on that this release did not
+    /// take. Without a deficit, the release leaves a surplus for a retain of another slot of the class — unless
+    /// the retain of the slot stayed only as a cover (`second`): no retain is to come for it.
+    fn release_counted(&mut self, item: Item, slot: &Slot, class: usize, second: bool) {
+        let tokens = &mut self.state.classes[class].tokens;
+        if tokens.first().is_some_and(|t| t.deficit) {
+            let deficit = tokens.remove(0);
+            if deficit.carriers.len() == 1 && deficit.carriers.is_subset(&self.state.classes[class].members) {
+                self.state.counted.extend(deficit.carriers.iter().cloned());
             }
-            // a counted release of what may be the carrier: the token's link may have no count left
-            (Some(token), _) if carried.is_some() => self.invalid(token),
-            (Some(token), Some(c)) => self.state.classes[c].token = Some(token),
-            (None, Some(c)) if open && !second && self.state.classes[c].members.len() > 1 => {
-                let token =
-                    Token { deficit: false, carriers: BTreeSet::new(), items: BTreeSet::from([item]), roots: self.roots(slot) };
-                self.state.classes[c].token = Some(token);
-                self.emit(Event::Fused(item));
-            }
-            _ => {}
+            self.settle(deficit, item);
+        } else if tokens.is_empty() && !second && self.state.classes[class].members.len() > 1 {
+            let token = self.token(false, slot, item);
+            self.state.classes[class].tokens.push(token);
+            self.emit(Event::Fused(item));
         }
     }
 
@@ -335,8 +368,14 @@ impl<'a> Walker<'a> {
 
     /// A write to `dest`: the slots it may change leave their classes, except those of `keep`.
     fn write(&mut self, dest: &Place, keep: Option<usize>) {
+        self.write_around(dest, keep, &BTreeSet::new());
+    }
+
+    /// A write to `dest` that completes a move: the slots in `arrived` carry the tokens of the links moved into
+    /// them, which the write does not drop.
+    fn write_around(&mut self, dest: &Place, keep: Option<usize>, arrived: &BTreeSet<Slot>) {
         let changed = self.slots.changed_by_write(dest);
-        self.change(&changed, keep);
+        self.change(&|m| changed(m) && !arrived.contains(m), keep);
         if let Some(l) = dest.whole_local() {
             self.state.tests.remove(&l);
         }
@@ -374,50 +413,51 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// A value is moved out of `place`. The links that `flows` follow keep their tokens; a token whose carrier
-    /// leaves otherwise is dropped. A token's carrier may also be the moved slot under another name: then the
-    /// destination becomes a possible carrier if it holds the token's link, and the token is dropped if not.
-    /// Returns the new carriers by class, to be added once the destination has been written
-    /// ([`Self::add_carriers`]).
-    fn move_out(&mut self, place: &Place, flows: &[Flow]) -> Vec<(usize, Slot)> {
-        let slots = self.slots;
-        let moved = self.slots.normal(place);
+    /// What moving a value out of `moved` does to the carriers of a token of `class`: the carriers that leave and
+    /// the slots that become carriers. The links that `flows` follow take their tokens along. A carrier may also
+    /// be the moved slot under another name: then the destination becomes a possible carrier if it holds the
+    /// token's link. `None`: a carrier leaves to where the analysis does not follow it.
+    fn moved_carriers(&self, class: usize, token: &Token, moved: &Place, flows: &[Flow]) -> Option<(Vec<Slot>, Vec<Slot>)> {
         let followed = |slot: &Slot| flows.iter().find(|f| f.moved && f.source.as_ref() == Some(slot));
-        let mut arriving = Vec::new();
-        for i in 0..self.state.classes.len() {
-            let Some(mut token) = self.state.classes[i].token.take() else { continue };
-            let mut valid = true;
-            for carrier in token.carriers.clone() {
-                if let Some(flow) = followed(&carrier) {
-                    token.carriers.remove(&carrier);
-                    arriving.push((i, flow.dest.clone()));
-                } else if Slots::lies_in(&carrier, &moved) {
-                    valid = false;
-                } else if slots.may_alias(&moved, &carrier) {
-                    // the same storage under another name only if it holds the same link
-                    let same = flows.iter().find(|f| {
-                        f.moved && f.source.as_ref().is_some_and(|s| self.state.classes[i].members.contains(s))
-                    });
-                    match same {
-                        Some(flow) => arriving.push((i, flow.dest.clone())),
-                        None => valid = false,
-                    }
-                }
-            }
-            match valid {
-                true => self.state.classes[i].token = Some(token),
-                false => self.invalid(token),
+        let holds_link = |f: &&Flow| f.moved && f.source.as_ref().is_some_and(|s| self.state.classes[class].members.contains(s));
+        let (mut leaving, mut arriving) = (Vec::new(), Vec::new());
+        for carrier in &token.carriers {
+            if let Some(flow) = followed(carrier) {
+                leaving.push(carrier.clone());
+                arriving.push(flow.dest.clone());
+            } else if Slots::lies_in(carrier, moved) {
+                return None;
+            } else if self.slots.may_alias(moved, carrier) {
+                // the same storage under another name only if it holds the same link
+                arriving.push(flows.iter().find(holds_link)?.dest.clone());
             }
         }
-        arriving
+        Some((leaving, arriving))
     }
 
-    fn add_carriers(&mut self, arriving: Vec<(usize, Slot)>) {
-        for (class, slot) in arriving {
-            if let Some(token) = &mut self.state.classes[class].token {
-                token.carriers.insert(slot);
+    /// A value is moved out of `place`: the carriers in it follow the value ([`Self::moved_carriers`]), and a
+    /// token whose carrier is lost is dropped. Returns the slots that became carriers; the write that completes
+    /// the move must leave their tokens alone.
+    fn move_out(&mut self, place: &Place, flows: &[Flow]) -> BTreeSet<Slot> {
+        let moved = self.slots.normal(place);
+        let mut arrived = BTreeSet::new();
+        for class in 0..self.state.classes.len() {
+            for mut token in std::mem::take(&mut self.state.classes[class].tokens) {
+                let Some((leaving, arriving)) = self.moved_carriers(class, &token, &moved, flows) else {
+                    self.invalid(token);
+                    continue;
+                };
+                token.carriers.retain(|c| !leaving.contains(c));
+                token.carriers.extend(arriving.iter().cloned());
+                arrived.extend(arriving);
+                self.state.classes[class].tokens.push(token);
             }
         }
+        // a slot that arrives at two tokens, or at a slot that carries another one, tells them apart no longer
+        for token in self.state.take_overlapping() {
+            self.invalid(token);
+        }
+        arrived
     }
 
     fn assign(&mut self, dest: &Place, rv: &Rvalue) {
@@ -426,7 +466,7 @@ impl<'a> Walker<'a> {
             Operand::Move(place) => Some(place),
             _ => None,
         }).collect();
-        let arriving: Vec<(usize, Slot)> = moved.iter().flat_map(|place| self.move_out(place, &flows)).collect();
+        let arrived: BTreeSet<Slot> = moved.iter().flat_map(|place| self.move_out(place, &flows)).collect();
         // storing the link a slot already holds does not change the slot
         let keep = match flows.as_slice() {
             [Flow { source: Some(source), .. }] => self.state.class_of(source),
@@ -440,8 +480,7 @@ impl<'a> Walker<'a> {
         let arriving_counted: Vec<Slot> = flows.iter().filter(counted).map(|f| f.dest.clone()).collect();
         let second = |f: &&Flow| f.moved && f.source.as_ref().is_some_and(|s| self.state.second.contains(s));
         let arriving_second: Vec<Slot> = flows.iter().filter(second).map(|f| f.dest.clone()).collect();
-        self.write(dest, keep);
-        self.add_carriers(arriving);
+        self.write_around(dest, keep, &arrived);
         for flow in &flows {
             // the slot written holds the stored link, whatever it was known to hold
             self.state.forget(&flow.dest);
@@ -566,9 +605,9 @@ impl<'a> Walker<'a> {
     /// The token of the link moved out of `slot` into a parameter, if exactly this slot carries it and holds the
     /// token's link on every path.
     fn take_carried(&mut self, slot: &Slot) -> Option<Token> {
-        let class = self.state.carried_by(slot)?;
-        let token = self.state.classes[class].token.take()?;
-        if token.deficit && token.carriers.len() == 1 && self.state.classes[class].members.contains(slot) {
+        let (class, index) = self.state.carried_by(slot)?;
+        let token = self.state.classes[class].tokens.remove(index);
+        if token.carriers.len() == 1 && self.state.classes[class].members.contains(slot) {
             return Some(token);
         }
         self.invalid(token);
@@ -619,14 +658,9 @@ impl<'a> Walker<'a> {
             match self.slots.slot(destination).filter(|slot| self.fusible(slot)) {
                 // the caller owes the count of the returned link
                 Some(slot) => {
-                    let token = Token {
-                        deficit: true,
-                        carriers: BTreeSet::from([slot.clone()]),
-                        items: BTreeSet::from([result]),
-                        roots: self.roots(&slot),
-                    };
+                    let token = self.token(true, &slot, result);
                     self.state.forget(&slot);
-                    self.state.classes.push(Class { members: BTreeSet::from([slot]), token: Some(token) });
+                    self.state.classes.push(Class { members: BTreeSet::from([slot]), tokens: vec![token] });
                 }
                 None => self.invalid_item(result),
             }
@@ -655,13 +689,8 @@ impl<'a> Walker<'a> {
             let slot = self.slots.slot(&Place::local(param)).filter(|slot| self.fusible(slot));
             match slot {
                 Some(slot) if self.program.open(&item) => {
-                    let token = Token {
-                        deficit: true,
-                        carriers: BTreeSet::from([slot.clone()]),
-                        items: BTreeSet::from([item]),
-                        roots: self.roots(&slot),
-                    };
-                    self.state.classes.push(Class { members: BTreeSet::from([slot]), token: Some(token) });
+                    let token = self.token(true, &slot, item);
+                    self.state.classes.push(Class { members: BTreeSet::from([slot]), tokens: vec![token] });
                 }
                 // every caller hands over a counted link
                 Some(slot) if self.program.eligible.contains(&item) => _ = self.state.counted.insert(slot),

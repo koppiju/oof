@@ -27,6 +27,11 @@ impl Out {
         let statements = self.mir.bodies[&self.def(f)].blocks.iter().flat_map(|b| &b.statements);
         statements.filter_map(|st| if let StatementKind::Rt(op) = &st.kind { Some(&op.kind) } else { None }).collect()
     }
+
+    /// The number of retains left in the body of a function.
+    fn retains(&self, f: &str) -> usize {
+        self.ops(f).iter().filter(|op| matches!(op, RtOpKind::Retain { .. })).count()
+    }
 }
 
 #[test]
@@ -100,11 +105,10 @@ fn links_held_across_calls_are_fused() {
     // `main` retains the links it holds in `cur` while it calls `get`; the checks of the program (in `evict`) read the
     // count of an `Entry` only after the loop, so the retains and their releases go. (The receivers of `get` and
     // `evict` are uncounted link holders: their links need no count to begin with.)
-    let retains = |o: &Out, f: &str| o.ops(f).iter().filter(|op| matches!(op, RtOpKind::Retain { .. })).count();
     let unfused = run_with(CACHE, super::super::Settings { count_fusion: false, ..HbcMode::Optimized.into() });
-    assert!(retains(&unfused, "main") >= 2, "the links in `cur` are retained without fusion");
+    assert!(unfused.retains("main") >= 2, "the links in `cur` are retained without fusion");
     let o = run(CACHE);
-    assert_eq!(retains(&o, "main"), 0);
+    assert_eq!(o.retains("main"), 0);
     for f in ["get", "evict"] {
         let body = &o.mir.bodies[&o.def(f)];
         assert!(body.uncounted_links.contains(&Local(1)), "the receiver of `{f}` is an uncounted link holder");
@@ -214,4 +218,21 @@ fn a_link_to_a_destroyed_object_alone_stays_counted() {
         "drop_all(&mut x)",
     ));
     assert!(o.ops("drop_all").iter().any(|op| matches!(op, RtOpKind::Retain { .. })), "{:?}", o.ops("drop_all"));
+}
+
+#[test]
+fn copies_of_a_stored_link_are_covered_together() {
+    // `a` and `b` both copy `l.tail`, which stays stored while the nodes are destroyed: two deficits of one link,
+    // each settled by the release of its own variable
+    let two = |clear: &str| {
+        format!(
+            "i64 two(&mut List l, &mut List same) {{ mut ?&mut Node a = l.tail\n mut ?&mut Node b = l.tail\n {clear}\n \
+             l.head = none\n mut i64 k = 0\n if some(n) = &mut a {{ k += n.v }}\n if some(n) = &mut b {{ k += n.v }}\n k }}"
+        )
+    };
+    let o = run(&list(&two(""), "discard two(&mut x, &mut x)"));
+    assert_eq!(o.retains("two"), 0, "{:?}", o.ops("two"));
+    // `same` may be `l`: with the stored link gone, one of the copies keeps its count and covers the other
+    let o = run(&list(&two("same.tail = none"), "discard two(&mut x, &mut x)"));
+    assert_eq!(o.retains("two"), 1, "{:?}", o.ops("two"));
 }

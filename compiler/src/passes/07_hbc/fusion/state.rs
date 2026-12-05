@@ -47,11 +47,21 @@ pub(crate) struct Token {
     pub roots: TySet,
 }
 
-/// Slots that hold the same link, with the token of that link.
+/// Slots that hold the same link, with the tokens of that link: any number of deficits, or one surplus.
+///
+/// The carriers of the deficits of a state are pairwise disjoint, and on every path that reaches the state each
+/// deficit has a carrier of its own that holds the link without its count. So a link with `n` deficits has at
+/// least `n` links more in the fully instrumented program, and its count here is not negative.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Class {
     pub members: BTreeSet<Slot>,
-    pub token: Option<Token>,
+    pub tokens: Vec<Token>,
+}
+
+impl Class {
+    fn carries(&self, slot: &Slot) -> bool {
+        self.tokens.iter().any(|t| t.carriers.contains(slot))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -65,12 +75,19 @@ pub(crate) struct State {
     /// whose link was read while no carrier could be the same storage. A token whose class has such a slot is
     /// *covered*: the count of its root is not zero, with or without the updates left out
     pub counted: BTreeSet<Slot>,
-    /// the counted slots whose retain stays only because the class had a deficit when it ran. Leaving out their
-    /// release would wait for a retain that is not to come; it stays as well, so that both can be fused once the
-    /// other deficit is known to be none
+    /// the counted slots whose retain stays only to cover the deficits its class had when it ran. Leaving out
+    /// their release would wait for a retain that is not to come; it stays as well, so that both can be fused
+    /// once the other deficits are known to be none
     pub second: BTreeSet<Slot>,
     /// `u1` locals holding the result of `is_some` on a slot
     pub tests: BTreeMap<Local, Slot>,
+}
+
+/// Takes the tokens satisfying `pred` out of the list.
+fn take_where(tokens: &mut Vec<Token>, pred: impl Fn(&Token) -> bool) -> Vec<Token> {
+    let (taken, kept) = std::mem::take(tokens).into_iter().partition(pred);
+    *tokens = kept;
+    taken
 }
 
 impl State {
@@ -81,7 +98,7 @@ impl State {
     /// The class of the slot, created if the slot is in none.
     pub fn class_for(&mut self, slot: &Slot) -> usize {
         self.class_of(slot).unwrap_or_else(|| {
-            self.classes.push(Class { members: BTreeSet::from([slot.clone()]), token: None });
+            self.classes.push(Class { members: BTreeSet::from([slot.clone()]), tokens: Vec::new() });
             self.classes.len() - 1
         })
     }
@@ -106,16 +123,46 @@ impl State {
         }
     }
 
-    /// Whether the token of the class is covered: a slot of the class other than its carriers holds a counted link.
-    pub fn covered(&self, class: usize) -> bool {
-        let class = &self.classes[class];
-        let carrier = |slot: &Slot| class.token.as_ref().is_some_and(|t| t.carriers.contains(slot));
-        class.members.iter().any(|m| self.counted.contains(m) && !carrier(m))
+    /// The tokens of all classes.
+    pub fn tokens(&self) -> impl Iterator<Item = &Token> {
+        self.classes.iter().flat_map(|c| &c.tokens)
     }
 
-    /// The index of the class whose deficit token has the slot among its carriers.
-    pub fn carried_by(&self, slot: &Slot) -> Option<usize> {
-        self.classes.iter().position(|c| c.token.as_ref().is_some_and(|t| t.carriers.contains(slot)))
+    /// Whether the tokens of the class are covered: a slot of the class that carries none of them holds a counted
+    /// link.
+    pub fn covered(&self, class: usize) -> bool {
+        let class = &self.classes[class];
+        class.members.iter().any(|m| self.counted.contains(m) && !class.carries(m))
+    }
+
+    /// The deficit that has the slot among its carriers: the indices of its class and of the token in it.
+    pub fn carried_by(&self, slot: &Slot) -> Option<(usize, usize)> {
+        let carried = |c: &Class| c.tokens.iter().position(|t| t.carriers.contains(slot));
+        self.classes.iter().enumerate().find_map(|(i, c)| Some((i, carried(c)?)))
+    }
+
+    /// Takes out the tokens satisfying `pred`.
+    pub fn take_tokens(&mut self, pred: impl Fn(&Token) -> bool) -> Vec<Token> {
+        self.classes.iter_mut().flat_map(|c| take_where(&mut c.tokens, &pred)).collect()
+    }
+
+    /// Takes out the tokens of one class that satisfy `pred`.
+    pub fn take_class_tokens(&mut self, class: usize, pred: impl Fn(&Token) -> bool) -> Vec<Token> {
+        take_where(&mut self.classes[class].tokens, pred)
+    }
+
+    /// Takes out the deficits that share a carrier with another one: which of them the slot carries is not known.
+    pub fn take_overlapping(&mut self) -> Vec<Token> {
+        let (mut seen, mut twice) = (BTreeSet::new(), BTreeSet::new());
+        for carrier in self.tokens().flat_map(|t| &t.carriers) {
+            if !seen.insert(carrier) {
+                twice.insert(carrier.clone());
+            }
+        }
+        if twice.is_empty() {
+            return Vec::new();
+        }
+        self.take_tokens(|t| !t.carriers.is_disjoint(&twice))
     }
 
     /// Drops the classes that say nothing (fewer than two members and no token) and sorts the rest. Returns the
@@ -124,70 +171,112 @@ impl State {
         let mut lost = Vec::new();
         self.classes.retain_mut(|c| {
             if c.members.is_empty() {
-                lost.extend(c.token.take());
+                lost.append(&mut c.tokens);
             }
-            c.members.len() > 1 || c.token.is_some()
+            c.tokens.sort_by(|a, b| (&a.carriers, &a.items).cmp(&(&b.carriers, &b.items)));
+            c.members.len() > 1 || !c.tokens.is_empty()
         });
         self.classes.sort_by(|a, b| a.members.cmp(&b.members));
         lost
     }
 
     /// The state that holds on both `self` and `other` (a join of control flow). Slots stay in a class if they
-    /// hold the same link on both sides; a token stays if both sides have one for that link, or if the link is
-    /// `none` on the other side (where no count was left out, because `none` has none). Returns the state and the
-    /// tokens of either side that did not stay.
+    /// hold the same link on both sides. A token stays if both sides have one for that link ([`merged`]), or if
+    /// the link is `none` on the other side (where no count was left out, because `none` has none). Returns the
+    /// state and the tokens of either side that did not stay.
     ///
-    /// The carriers of a token that stays are those of both sides: a carrier of one side need not hold the
-    /// token's link on the paths of the other, where it may hold any link. The slots of the class hold the link
-    /// on every path. So only the release of a slot of the class can settle a deficit (`Walker::release`).
+    /// The carriers of a merged token are those of both sides, so a carrier need not hold the token's link on
+    /// every path. The slots of the class do; this is why only the release of a slot of the class can settle a
+    /// deficit (`Walker::release`).
     pub fn meet(&self, other: &State) -> (State, Vec<Token>) {
         let mut out = State::default();
-        let (mut used_a, mut used_b) = (vec![false; self.classes.len()], vec![false; other.classes.len()]);
+        let unused = |classes: &[Class]| -> Vec<Vec<bool>> { classes.iter().map(|c| vec![false; c.tokens.len()]).collect() };
+        let (mut used_a, mut used_b) = (unused(&self.classes), unused(&other.classes));
         for (i, a) in self.classes.iter().enumerate() {
             for (j, b) in other.classes.iter().enumerate() {
                 let members: BTreeSet<Slot> = a.members.intersection(&b.members).cloned().collect();
-                if members.is_empty() {
-                    continue;
+                if !members.is_empty() {
+                    let tokens = merged(&a.tokens, &b.tokens, &mut used_a[i], &mut used_b[j]);
+                    out.classes.push(Class { members, tokens });
                 }
-                let token = match (&a.token, &b.token) {
-                    (Some(t), Some(u)) if t.deficit == u.deficit && !used_a[i] && !used_b[j] => {
-                        (used_a[i], used_b[j]) = (true, true);
-                        let mut roots = t.roots.clone();
-                        roots.extend(&u.roots);
-                        Some(Token {
-                            deficit: t.deficit,
-                            carriers: t.carriers.union(&u.carriers).cloned().collect(),
-                            items: t.items.union(&u.items).copied().collect(),
-                            roots,
-                        })
-                    }
-                    _ => None,
-                };
-                out.classes.push(Class { members, token });
             }
         }
-        // a link that is `none` on one side: its class and token on the other side stay
-        let mut vacuous = |classes: &[Class], none: &BTreeSet<Slot>, used: &mut [bool]| {
-            for (i, c) in classes.iter().enumerate() {
-                let members: BTreeSet<Slot> = c.members.intersection(none).cloned().collect();
-                if !members.is_empty() {
-                    let token = c.token.clone().filter(|_| !std::mem::replace(&mut used[i], true));
-                    out.classes.push(Class { members, token });
-                }
-            }
-        };
-        vacuous(&self.classes, &other.none, &mut used_a);
-        vacuous(&other.classes, &self.none, &mut used_b);
+        out.classes.extend(vacuous(&self.classes, &other.none, &mut used_a));
+        out.classes.extend(vacuous(&other.classes, &self.none, &mut used_b));
         out.none = self.none.intersection(&other.none).cloned().collect();
         out.counted = self.counted.intersection(&other.counted).cloned().collect();
         out.second = self.second.union(&other.second).filter(|s| out.counted.contains(*s)).cloned().collect();
         out.tests = self.tests.iter().filter(|(l, s)| other.tests.get(l) == Some(s)).map(|(l, s)| (*l, s.clone())).collect();
-        let unused = |classes: &[Class], used: &[bool]| -> Vec<Token> {
-            classes.iter().zip(used).filter(|(_, u)| !**u).filter_map(|(c, _)| c.token.clone()).collect()
-        };
-        let mut lost = unused(&self.classes, &used_a);
-        lost.extend(unused(&other.classes, &used_b));
+        let mut lost = left_over(&self.classes, &used_a);
+        lost.extend(left_over(&other.classes, &used_b));
+        lost.extend(out.take_overlapping());
         lost.extend(out.normalize());
         (out, lost)
     }
+}
+
+/// The tokens that no class of the joined state took.
+fn left_over(classes: &[Class], used: &[Vec<bool>]) -> Vec<Token> {
+    let free = |(c, used): (&Class, &Vec<bool>)| -> Vec<Token> {
+        c.tokens.iter().zip(used).filter(|(_, u)| !**u).map(|(t, _)| t.clone()).collect()
+    };
+    classes.iter().zip(used).flat_map(free).collect()
+}
+
+/// The classes of the links of one side of a join that are `none` on the other side, with the tokens of that side
+/// that are still free: a link that is `none` has no count, so nothing was left out for it there.
+fn vacuous(classes: &[Class], none: &BTreeSet<Slot>, used: &mut [Vec<bool>]) -> Vec<Class> {
+    let mut out = Vec::new();
+    for (c, used) in classes.iter().zip(used) {
+        let members: BTreeSet<Slot> = c.members.intersection(none).cloned().collect();
+        if !members.is_empty() {
+            let free = c.tokens.iter().zip(used.iter_mut()).filter_map(|(t, u)| (!std::mem::replace(u, true)).then(|| t.clone()));
+            out.push(Class { members, tokens: free.collect() });
+        }
+    }
+    out
+}
+
+/// One token for the count that `t` stands for on one side of a join and `u` on the other.
+fn union(t: &Token, u: &Token) -> Token {
+    let mut roots = t.roots.clone();
+    roots.extend(&u.roots);
+    Token {
+        deficit: t.deficit,
+        carriers: t.carriers.union(&u.carriers).cloned().collect(),
+        items: t.items.union(&u.items).copied().collect(),
+        roots,
+    }
+}
+
+/// The tokens that the classes of one link have on both sides of a join (`a` on one side, `b` on the other;
+/// `used` marks the tokens already taken). Two tokens of the same kind are one token after the join if they share
+/// a carrier and neither shares one with a third token, or if they are the only tokens left on their sides. Which
+/// tokens are paired does not matter for the counts (each side has as many deficits after the join as were
+/// paired); it matters for the carriers, which must stay apart ([`State::take_overlapping`] drops what does not).
+fn merged(a: &[Token], b: &[Token], used_a: &mut [bool], used_b: &mut [bool]) -> Vec<Token> {
+    let shares = |t: &Token, u: &Token| t.deficit == u.deficit && !t.carriers.is_disjoint(&u.carriers);
+    let mut out = Vec::new();
+    let mut pair = |p: usize, q: usize, used_a: &mut [bool], used_b: &mut [bool]| {
+        (used_a[p], used_b[q]) = (true, true);
+        out.push(union(&a[p], &b[q]));
+    };
+    for p in (0..a.len()).filter(|p| !used_a[*p]).collect::<Vec<_>>() {
+        let partners: Vec<usize> = (0..b.len()).filter(|q| !used_b[*q] && shares(&a[p], &b[*q])).collect();
+        let [q] = partners.as_slice() else { continue };
+        let rivals = (0..a.len()).filter(|r| !used_a[*r] && shares(&a[*r], &b[*q])).count();
+        if rivals == 1 {
+            pair(p, *q, used_a, used_b);
+        }
+    }
+    let only = |used: &[bool]| {
+        let mut free = (0..used.len()).filter(|k| !used[*k]);
+        free.next().filter(|_| free.next().is_none())
+    };
+    if let (Some(p), Some(q)) = (only(used_a), only(used_b))
+        && a[p].deficit == b[q].deficit
+    {
+        pair(p, q, used_a, used_b);
+    }
+    out
 }
