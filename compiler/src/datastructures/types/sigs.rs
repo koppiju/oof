@@ -167,6 +167,9 @@ pub struct Typed {
     /// generic items, traits and implementations; emptied by monomorphization, after which `structs`, `enums`,
     /// `fns` and `bodies` describe concrete items only
     pub generic: GenericItems,
+    /// the instances of generic structs and enums → their generic declarations (`Pair[u32, u1]` → `Pair`), filled by
+    /// monomorphization: messages that ask to change a declaration name the declaration, not the instance
+    pub generic_of: HashMap<DefId, DefId>,
 }
 
 impl Typed {

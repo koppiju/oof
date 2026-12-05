@@ -535,6 +535,18 @@ fn implicit_destruction_of_linear_values_is_an_error() {
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
 }
 
+/// The error for an instance of a generic linear type names the generic declaration where a fix changes it, and the
+/// variable to consume.
+#[test]
+fn linear_instance_errors_name_the_declaration_and_the_variable() {
+    let src = "@affine struct P(i32 x)\nenum Opt[T](Some(T v), Nothing)\nu8 main() {\n v := Opt::Some(P(1))\n 0\n}\n";
+    let e = single_error(src);
+    assert!(e.starts_with("value of linear type `Opt[P]` must be consumed: call `Opt::drop`"), "{e}");
+    let (labels, hints) = labels_and_hints(src);
+    assert_eq!(labels, ["2: `Opt` is declared here"]);
+    assert_eq!(hints, ["consume `v` (e.g. `v->drop()`), or declare `Opt` `@affine` to destroy its values implicitly"]);
+}
+
 /// Growable arrays of linear elements may be destroyed: their destruction is preceded by an emptiness obligation
 /// (D100), which hybrid borrow checking proves or rejects.
 /// Optionals whose payload a pattern took out (or that are `none` on the failing branch) hold no linear value.

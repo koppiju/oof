@@ -150,7 +150,8 @@ impl<'a> Mono<'a> {
         }
     }
 
-    fn finish(self) -> (Typed, Vec<Diag>) {
+    fn finish(mut self) -> (Typed, Vec<Diag>) {
+        self.typed.generic_of = self.adt_origin.into_iter().map(|(inst, (generic, _))| (inst, generic)).collect();
         (self.typed, self.diags)
     }
 }

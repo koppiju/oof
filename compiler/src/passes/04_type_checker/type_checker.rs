@@ -294,6 +294,7 @@ impl<'p> Checker<'p> {
             linear_globals: self.linear_globals,
             init_order: self.init_order,
             runtime_inits: self.runtime_inits,
+            generic_of: HashMap::new(),
             bodies: self.bodies,
             main,
             generic,
