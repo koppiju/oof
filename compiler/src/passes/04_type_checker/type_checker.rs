@@ -25,6 +25,7 @@
 //! - `structs.rs`: copy types versus move types: copy fields, implicit bounds of type parameters, `@impl(...)`
 //!   requests,
 //! - `affinity.rs`: affine and `linear` move types, provided and `@implicit` destructors, `Affine`,
+//! - `on_error.rs`: error-path destructors, the methods of linear types marked `@implicit(on_error)`,
 //! - `ctors.rs`: user-defined constructors (`Self init(..)`): their signatures and how they are found,
 //! - `errsets.rs`: error sets, error set types and clauses, error ids,
 //! - `consts.rs`: constant evaluation (array lengths, discriminants) and constant initializers of globals,
@@ -56,6 +57,7 @@ mod coerce;
 mod conditions;
 mod numeric;
 mod numeric_notes;
+mod on_error;
 mod sources;
 mod consts;
 mod ctors;

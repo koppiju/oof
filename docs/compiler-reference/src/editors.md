@@ -82,7 +82,8 @@ functions and of their instances refer to the generic definitions.
   At a value converted by an `@implicit` constructor, or the name or `=` of the declaration it initializes, the
   hover names the conversion and links to the constructor ("converted to `Map[usize, [char]]` by
   `@implicit init([(K, V)])` of `Map`").
-- **Inlay hints** show after an error exit the values its error-path destructors give up (`on error: drops f, s`)
+- **Inlay hints** show after an error exit the calls by which its error-path destructors (`@implicit(on_error)`)
+  give values up (`on error: f->drop(), tx->abort()`)
   and, if the client enables them (setting `inlayHints.implicitConversions`, see below), the calls of `@implicit`
   constructors around the converted value (`Celsius(` … `)`).
 - **Type hints** (inlay hints, setting `inlayHints.types`, on by default) show the types the type checker infers

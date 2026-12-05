@@ -1,0 +1,13 @@
+//@ compile-fail: an error-path destructor must be declared as `u0 abort(Self self)`
+// D226: an error exit calls the release with the value alone and receives nothing.
+@linear
+struct Tx(i32 id)
+
+impl Tx {
+    @implicit(on_error) i32 abort(Self self, i32 code) {
+        _, .. := self
+        code
+    }
+}
+
+u8 main() { 0 }

@@ -205,8 +205,8 @@ error exit — the failure of a forwarded call `f()!`, or a throw `oof::E` / `oo
 destroys the live values of the function (rule 3 above). Without more, every `!` while a file or socket is open is
 an error, and the code has to catch the error, give the handle up and throw again.
 
-The author of a linear type can mark its destructor `@implicit(on_error)`: it then runs where an error exit gives a
-value up, and nowhere else. On every other path the type stays linear: a function that succeeds must still consume
+The author of a linear type can mark its destructor, or another method that consumes the value, `@implicit(on_error)`:
+it then runs where an error exit gives a value up, and nowhere else. On every other path the type stays linear: a function that succeeds must still consume
 the value explicitly (`f->try_close()!`, which reports a failed close, or `f->close()`, which panics on it), and
 forgetting that is still a compile error.
 
@@ -228,9 +228,13 @@ u0 greet(SocketAddr a) !NetErr {
 }
 ```
 
-1. `@implicit(on_error)` may be written only on a destructor `u0 drop(Self self)`. Such a destructor is explicit:
-   the type is linear, and the destructor can be called where it is visible (`c->drop()` gives a value up on
-   purpose, ignoring what `try_close` would report).
+1. `@implicit(on_error)` may be written on a method `u0 name(Self self)` of a linear type (*since 0.0.9*: any name,
+   not only the destructor `drop`): exactly one parameter, `Self` by value, the result `u0`, no error set and no type
+   parameters of its own, since the exit calls it with the value alone and nothing could receive a result or an
+   error. A type has at most one such method; marking two is an error that names both. The method stays an
+   ordinary, explicit one: the type is linear, and the method can be called where it is visible (`c->drop()` gives
+   a value up on purpose, ignoring what `try_close` would report). The rules below call it the error-path
+   destructor, whatever its name.
 2. It acts where it is visible, like `@implicit`: everywhere for a `pub` one, inside the declaring module for a
    private one. Elsewhere error exits treat the type as linear (the error names the functions that consume it).
 3. At an error exit, every live value (variables, parameters, temporaries of the expression) is destroyed in the
@@ -240,7 +244,9 @@ u0 greet(SocketAddr a) !NetErr {
 4. An error-path destructor with an empty body (`@implicit(on_error) pub u0 drop(Self self) {}`) gives up the fields
    of `self` in error mode: each field with a visible error-path destructor is given up by it, the others are
    destroyed as usual. In general, the fields left at the end of an error-path destructor's body may hold such
-   values. That is how a wrapper (`TcpStream` around `net::Socket`) gets one in one line.
+   values. That is how a wrapper (`TcpStream` around `net::Socket`) gets one in one line. Like a destructor's, the
+   body of a method marked `@implicit(on_error)` destroys `self` field by field, so `abort` below can take its fields
+   apart.
 5. A destructor has no error set, so a failure inside it is handled there; a failed close on an error exit is
    discarded. The function fails with its own error anyway, and the descriptor is released either way.
 6. Only exits that pass an error on run error-path destructors. A `catch` block that handles the error and goes on,
@@ -250,13 +256,35 @@ u0 greet(SocketAddr a) !NetErr {
    values of such types inside other structs and enums are given up only through those types' own error-path
    destructors, and generic code has no bound for "can be given up on an error exit".
 
+A method with another name says what giving a value up means. A transaction rolls back where an error leaves a
+function that still holds it, and must be committed on every other path:
+
+```oof
+@linear
+pub struct Tx(Conn conn)
+
+impl Tx {
+    pub u0 commit(Self tx) !DbErr { .. }
+
+    /// Rolls the transaction back.
+    @implicit(on_error) pub u0 abort(Self self) { conn, .. := self; conn.send("ROLLBACK") catch {}; conn->drop() }
+}
+
+u0 transfer(&mut Db db, u64 amount) !DbErr {
+    tx := db.begin()!
+    tx.debit(amount)!           // if this fails, `tx` is given up by `tx->abort()`
+    tx->commit()!
+}
+```
+
 The standard library's handles have error-path destructors: `File`, `Dir`, `DirHandle` (`std.fs`), the sockets of
 `std.net` and `sal.net` and `Lookup`. They close the handle and ignore a failure. `Child` and `Promise` have none:
 giving them up would have to wait for another process or thread.
 
 An error-path destructor is a hidden call, though no runtime check: it does not appear in the text report. The
-editor shows an inlay hint after every exit that gives something up (`on error: drops f, s`; the hover lists the
-destructors), `--report=json` lists the exits under `error_releases`, and `--report=waits|panics|allocs` attribute
+editor shows an inlay hint after every exit that gives something up with the calls it makes (`on error: f->drop(),
+tx->abort()`; the hover lists the methods), `--report=json` lists the exits under `error_releases` (each entry with
+the method, `"destructor": "Tx::abort"`, and the call, `"call": "tx->abort()"`), and `--report=waits|panics|allocs` attribute
 what the destructor does to the exit.
 
 ## Aborting on errors

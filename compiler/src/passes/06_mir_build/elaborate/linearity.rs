@@ -22,11 +22,12 @@
 //! checked like any other drop site.
 //!
 //! Error exits (the failure edge of `f()!`, `oof`) are drop sites too. There, a linear value whose type has an
-//! error-path destructor (`@implicit(on_error)`, book: `errors.md`, "Error-path destructors") visible here is not an
-//! error: it is given up by calling that destructor (an [`Role::ErrorDrop`] action, which rewriting turns into a
-//! call). Plain structs and tuples holding such values, and optionals of them, are given up part by part. The same
-//! holds for the fields of `self` left at the end of an error-path destructor's own body (an empty body gives the
-//! fields up in error mode). Every release is recorded as an [`ErrorRelease`].
+//! error-path destructor (the method marked `@implicit(on_error)`: the destructor or another consuming method like
+//! `abort`, book: `errors.md`, "Error-path destructors", D226) visible here is not an error: it is given up by
+//! calling that method (an [`Role::ErrorDrop`] action, which rewriting turns into a call). Plain structs and tuples
+//! holding such values, and optionals of them, are given up part by part. The same holds for the fields of `self`
+//! left at the end of the error-path destructor's own body (an empty body gives the fields up in error mode); like an
+//! explicit destructor, that body destroys `self` field by field. Every release is recorded as an [`ErrorRelease`].
 //!
 //! The exception are growable arrays of linear elements (`[Promise[T]]`): destroying an empty one destroys no
 //! element, and whether it is empty is generally known only at run time (e.g. after spawning N contexts and joining
@@ -113,10 +114,11 @@ pub(super) struct LinearityChecker<'t, 'a> {
     pub releases: Vec<ErrorRelease>,
 }
 
-/// The struct or enum whose explicit destructor the body of `owner` is, if any: destroying the body's parameter
-/// `self` destroys only its fields or payload.
+/// The struct or enum whose explicit destructor or error-path destructor the body of `owner` is, if any: destroying
+/// the body's parameter `self` destroys only its fields or payload.
 pub(super) fn explicit_destructor_of(tcx: &TyCx, owner: DefId) -> Option<DefId> {
-    tcx.typed.destructor_owner(owner).filter(|(_, d)| !d.implicit).map(|(owner, _)| owner)
+    let destructor = tcx.typed.destructor_owner(owner).filter(|(_, d)| !d.implicit).map(|(owner, _)| owner);
+    destructor.or_else(|| tcx.typed.on_error_owner(owner))
 }
 
 impl<'t, 'a> LinearityChecker<'t, 'a> {
@@ -128,7 +130,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             implicit_destructor_of: tcx.typed.implicit_destructor_owner(body.owner),
             reported: HashSet::new(),
             reported_members: HashSet::new(),
-            in_on_error_destructor: tcx.typed.destructor_owner(body.owner).is_some_and(|(_, d)| d.on_error),
+            in_on_error_destructor: tcx.typed.on_error_owner(body.owner).is_some(),
             diags: Vec::new(),
             releases: Vec::new(),
         }
@@ -194,7 +196,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
 
     /// Whether a destruction of the value at `place` at a site is in error mode, where error-path destructors give
     /// values up: the site is an error exit (`failing`), or it destroys what is left of `self` in an error-path
-    /// destructor's body.
+    /// release's body.
     fn error_mode(&self, failing: bool, place: &Place) -> bool {
         failing || (self.in_on_error_destructor && place.local == Local(1) && place.global.is_none())
     }
@@ -203,8 +205,8 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
     /// this module.
     fn error_destructor(&self, def: DefId) -> Option<DefId> {
         let tcx = self.tcx;
-        let dtor = tcx.typed.destructor(def).filter(|d| d.on_error)?;
-        (tcx.program.def(dtor.def).is_pub || tcx.def_module(def) == self.module).then_some(dtor.def)
+        let release = tcx.typed.on_error_release(def)?;
+        (tcx.program.def(release).is_pub || tcx.def_module(def) == self.module).then_some(release)
     }
 
     /// The actions destroying the value of type `ty` at `place` in error mode (under the drop flag of `flag`), pushed
@@ -265,8 +267,8 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             _ => ts.clone(),
         };
         d.note(format!(
-            "hint: give `{ls}` an error-path destructor (`@implicit(on_error) u0 drop(Self self) {{ .. }}`), or use \
-             `{outer}` only with types that have one"
+            "hint: give `{ls}` an error-path destructor (`@implicit(on_error) u0 drop(Self self) {{ .. }}`, or another \
+             consuming method of that form), or use `{outer}` only with types that have one"
         ))
     }
 
@@ -275,14 +277,15 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         let tcx = self.tcx;
         for a in parts {
             let Role::ErrorDrop { dtor, .. } = a.role else { continue };
-            let owner = tcx.typed.destructor_owner(dtor).map(|(o, _)| o);
-            let ty = owner.map_or_else(|| tcx.program.def(dtor).name.clone(), |o| self.decl_name(o).to_string());
+            let method = tcx.program.def(dtor).name.clone();
+            let ty = tcx.typed.on_error_owner(dtor).map_or_else(|| method.clone(), |o| self.decl_name(o).to_string());
             self.releases.push(ErrorRelease {
                 item: body.owner,
                 module: self.module,
                 span: origin.span,
                 value: tcx.place_ref(&body.locals, &a.place),
-                destructor: format!("{ty}::drop"),
+                destructor: format!("{ty}::{method}"),
+                method,
             });
         }
     }
@@ -528,15 +531,16 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             return None;
         }
         let n = self.decl_name(*s);
-        match self.tcx.typed.destructor(*s) {
-            Some(d) if d.on_error => Some(format!(
-                "or make the error-path destructor of `{n}` `pub`, so that it gives values of `{n}` up on error exits \
-                 here too"
+        match self.tcx.typed.on_error_release(*s) {
+            Some(m) => Some(format!(
+                "or make the error-path destructor `{n}::{}` `pub`, so that it gives values of `{n}` up on error exits \
+                 here too",
+                self.tcx.program.def(m).name
             )),
-            _ => Some(format!(
-                "or give `{n}` an error-path destructor, `@implicit(on_error) u0 drop(Self self) {{ .. }}`: it gives \
-                 the values of `{n}` up wherever an error leaves a function, while every other path still consumes \
-                 them explicitly"
+            None => Some(format!(
+                "or give `{n}` an error-path destructor, `@implicit(on_error) u0 drop(Self self) {{ .. }}` (or another \
+                 method `u0 name(Self self)` marked so): it gives the values of `{n}` up wherever an error leaves a \
+                 function, while every other path still consumes them explicitly"
             )),
         }
     }
@@ -779,13 +783,14 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             false => format!("; the destructor `{n}::drop` is private to module `{m}` and cannot be called here"),
         };
         match rule {
+            Rule::Explicit(_) if let Some(m) = tcx.typed.on_error_release(s) => format!(
+                "`{n}::{}` is `@implicit(on_error)`: it runs implicitly only where an error leaves a function; \
+                 elsewhere {consumed}{private}",
+                tcx.program.def(m).name
+            ),
             Rule::Explicit(_) if tcx.typed.destructor(s).is_some_and(|d| d.provided) => {
                 format!("`{n}` is declared `@linear`: {consumed}{private}")
             }
-            Rule::Explicit(_) if tcx.typed.destructor(s).is_some_and(|d| d.on_error) => format!(
-                "the destructor of `{n}` is `@implicit(on_error)`: it runs implicitly only where an error leaves a \
-                 function; elsewhere {consumed}{private}"
-            ),
             Rule::Explicit(_) => format!("the destructor of `{n}` is explicit (not `@implicit`): {consumed}{private}"),
             _ => format!(
                 "the destructor of `{n}` is private to module `{m}`: outside of it, values of `{n}` cannot be \

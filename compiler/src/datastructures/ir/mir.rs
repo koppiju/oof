@@ -26,9 +26,9 @@ pub struct BlockId(pub u32);
 /// it holds a success until a `Failure` is assigned to it, and the returned value is stored into its `Payload`.
 pub const RETURN_PLACE: Local = Local(0);
 
-/// A value given up by the error-path destructor of its type (`@implicit(on_error)`, book: `errors.md`,
-/// "Error-path destructors") where an error exit (`!`, `oof`) leaves a function. Not a runtime check: the language
-/// server shows it as a hint at the exit, and `--report=json` lists it under `error_releases`.
+/// A value given up by the error-path destructor of its type (the method marked `@implicit(on_error)`, book:
+/// `errors.md`, "Error-path destructors") where an error exit (`!`, `oof`) leaves a function. Not a runtime check: the
+/// language server shows it as a hint at the exit, and `--report=json` lists it under `error_releases`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErrorRelease {
     /// the function the exit is in
@@ -38,8 +38,21 @@ pub struct ErrorRelease {
     pub span: Span,
     /// the value given up, e.g. `` `f` `` or "a temporary value"
     pub value: String,
-    /// the destructor that gives it up, e.g. `File::drop`
+    /// the method that gives it up, e.g. `File::drop` or `Tx::abort`
     pub destructor: String,
+    /// the name of that method, e.g. `drop` or `abort`
+    pub method: String,
+}
+
+impl ErrorRelease {
+    /// The call the exit makes, as the program would write it: `f->drop()` for a named value, `File::drop(a temporary
+    /// value)` otherwise.
+    pub fn call(&self) -> String {
+        match self.value.strip_prefix('`').and_then(|v| v.strip_suffix('`')).filter(|v| !v.contains('`')) {
+            Some(place) => format!("{place}->{}()", self.method),
+            None => format!("{}({})", self.destructor, self.value),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

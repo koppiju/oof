@@ -1,0 +1,10 @@
+//@ compile-fail: an error-path destructor cannot have type parameters of its own
+// D226: an error exit calls the release without type arguments.
+@linear
+struct Tx(i32 id)
+
+impl Tx {
+    @implicit(on_error) u0 abort[T](Self self) { _, .. := self }
+}
+
+u8 main() { 0 }

@@ -1,0 +1,79 @@
+//@ run
+// D226: the error-path destructor of a linear type can be any consuming method `u0 name(Self self)`, not only its
+// destructor. `Tx::abort` rolls a transaction back where an error leaves a function that still holds it; on the
+// success path the transaction is consumed explicitly (`commit`). A wrapper whose release has an empty body gives
+// its field up in error mode by that field's release, also through a generic wrapper.
+use std.io
+
+errset E(BAD)
+
+@linear
+struct Tx(i32 id)
+
+impl Tx {
+    u0 commit(Self t) !E {
+        id, .. := t
+        io::println(f"commit {id}")
+    }
+
+    @implicit(on_error) u0 abort(Self self) {
+        io::println(f"abort {self.id}")
+        _, .. := self
+    }
+}
+
+// its empty release gives `tx` up field-wise in error mode, by `Tx::abort`
+@linear
+struct Batch(Tx tx, i32 n)
+
+impl Batch {
+    u0 drop(Self self) {
+        tx, _ := self
+        tx->abort()
+    }
+
+    u0 finish(Self self) !E {
+        tx, _ := self
+        tx->commit()!
+    }
+
+    @implicit(on_error) u0 rollback(Self self) {}
+}
+
+// a generic wrapper gives its field up by the field's own release
+@linear
+struct Guard[T](T inner, i32 tag)
+
+impl Guard[T] {
+    T into_inner(Self self) {
+        inner, _ := self
+        inner
+    }
+
+    @implicit(on_error) u0 drop(Self self) {}
+}
+
+u0 may_fail(u1 fail) !E { if fail { oof::BAD } }
+
+u0 work(u1 fail) !E {
+    t := Tx(1)
+    b := Batch(Tx(2), 3)
+    g := Guard(Tx(3), 0)
+    may_fail(fail)!
+    t->commit()!
+    b->finish()!
+    g->into_inner()->commit()!
+}
+
+// the release stays an ordinary method: it can be called to give a value up on purpose
+u0 give_up() {
+    t := Tx(4)
+    t->abort()
+}
+
+u8 main() {
+    work(false) catch {}
+    work(true) catch { io::println("failed") }
+    give_up()
+    0
+}

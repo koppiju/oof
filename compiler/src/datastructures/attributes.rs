@@ -96,8 +96,9 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
         args: &["on_error"],
         optional_args: true,
         doc: "on a destructor `u0 drop(Self self)`: it runs implicitly where a value goes out of scope (destructors \
-              are explicit otherwise); with `on_error`: only where an error exit (`!`, `oof`) gives a value up, the \
-              type stays linear on every other path; on a constructor `Self init(P p)`: a `P` converts implicitly \
+              are explicit otherwise); with `on_error`, on the destructor or another consuming method \
+              `u0 name(Self self)` of a linear type (at most one per type): it runs only where an error exit (`!`, \
+              `oof`) gives a value up, the type stays linear on every other path; on a constructor `Self init(P p)`: a `P` converts implicitly \
               where a `Self` is expected (`Celsius c = 21.5`); on an `ext` entry: the conversion is implicit",
     },
     AttrSpec {

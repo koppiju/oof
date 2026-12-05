@@ -217,15 +217,32 @@ fn destructors_are_called_explicitly_only_if_explicit() {
 #[test]
 fn error_path_destructors_stay_explicit() {
     let t = ok("@linear struct F(i32 fd)\nimpl F {\n @implicit(on_error) u0 drop(Self self) { }\n}\nu8 main() { F(1)->drop()\n 0 }");
-    assert!(t.structs.values().any(|s| s.destructor.is_some_and(|d| d.on_error && !d.implicit && !d.provided)));
+    assert!(t.structs.values().any(|s| s.destructor.is_some_and(|d| d.on_error == Some(d.def) && !d.implicit && !d.provided)));
     let bad = "@linear struct F(i32 fd)\nimpl F {\n @implicit(always) u0 drop(Self self) { }\n}\nu8 main() { 0 }";
-    err_labeled(bad, "the only argument of `@implicit` is `on_error`", &["the destructor is declared implicit here"]);
+    err_labeled(bad, "the only argument of `@implicit` is `on_error`", &["in this attribute"]);
     let both = "@linear struct F(i32 fd)\nimpl F {\n @implicit @implicit(on_error) u0 drop(Self self) { }\n}\nu8 main() { 0 }";
     err(both, "exclude each other [`@implicit` makes the type affine (destroyed implicitly everywhere)");
     err(
         "@copy struct F(i32 fd)\nimpl F {\n @implicit(on_error)\n u0 close(Self self) { }\n}\nu8 main() { 0 }",
+        "`F::close` is marked `@implicit(on_error)`, but `F` is not linear [values of `F` may be destroyed implicitly",
+    );
+    err(
+        "u0 f(i32 x) {}\n@implicit(on_error) u0 g(i32 x) {}\nu8 main() { 0 }",
         "`@implicit` can only be used on destructors",
     );
+}
+
+/// D226: `@implicit(on_error)` may mark another consuming method of a linear type; it becomes the type's error-path
+/// release, next to the destructor (here the provided one).
+#[test]
+fn error_path_releases_may_be_any_consuming_method() {
+    let t = ok("@linear struct F(i32 fd)\nimpl F {\n @implicit(on_error) u0 abort(Self self) { }\n}\nu8 main() { F(1)->abort()\n 0 }");
+    let d = t.structs.values().find_map(|s| s.destructor).expect("a destructor");
+    assert!(d.provided && !d.implicit && d.on_error.is_some_and(|m| m != d.def), "{d:?}");
+    let bad = "@linear struct F(i32 fd)\nimpl F {\n @implicit(on_err) u0 abort(Self self) { }\n}\nu8 main() { 0 }";
+    err_labeled(bad, "the only argument of `@implicit` is `on_error`", &["in this attribute"]);
+    let mutable = "@linear struct F(i32 fd)\nimpl F {\n @implicit(on_error) u0 abort(&mut Self self) { }\n}\nu8 main() { 0 }";
+    err_labeled(mutable, "an error-path destructor must be declared as `u0 abort(Self self)`", &["marked as the error-path destructor here"]);
 }
 
 #[test]

@@ -101,7 +101,7 @@ fn linear_errors_suggest_only_visible_consumers() {
     let msg = "error: value of linear type `File` must be consumed: call `File::close`, `File::drop` or `File::try_close`\n";
     assert!(stderr.contains(msg), "{stderr}");
     assert!(stderr.contains("note: `File::close` consumes values of `File`\n"), "{stderr}");
-    assert!(stderr.contains("the destructor of `File` is `@implicit(on_error)`: it runs implicitly only where"), "{stderr}");
+    assert!(stderr.contains("`File::drop` is `@implicit(on_error)`: it runs implicitly only where"), "{stderr}");
     assert!(stderr.contains("  note: hint: consume `f` with `f->close()`\n"), "{stderr}");
     assert!(!stderr.contains("@linear` from") && !stderr.contains("error-path destructor,"), "{stderr}");
 

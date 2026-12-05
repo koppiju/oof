@@ -1,0 +1,11 @@
+//@ compile-fail: `Tx` has two error-path destructors, `Tx::abort` and `Tx::drop`
+// D226: a type has at most one error-path destructor; the error labels both marks.
+@linear
+struct Tx(i32 id)
+
+impl Tx {
+    @implicit(on_error) u0 abort(Self self) { _, .. := self }
+    @implicit(on_error) u0 drop(Self self) { _, .. := self }
+}
+
+u8 main() { 0 }

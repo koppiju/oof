@@ -18,6 +18,14 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   lists what is checked, why it can't be proven and how to remove it without repeating the headline; editors show
   the message in the hover too, so the details were shown twice. Errors and warnings keep their notes in the message
   (the hover does not show them).
+- `@implicit(on_error)` may mark any consuming method `u0 name(Self self)` of a linear type, not only its
+  destructor (D226): `@implicit(on_error) u0 abort(Self self)` rolls a transaction back where an error leaves a
+  function that holds it, while `commit` stays the explicit consumer on every other path. The method takes `Self`
+  by value and nothing else, returns `u0`, has no error set and no type parameters of its own; a type has at most
+  one (marking two names both). Its body takes `self` apart like a destructor's, and an empty body gives the fields
+  up in error mode, as before. The editor's hint at an error exit names the calls it makes (`on error:
+  stream->drop()`, `tx->abort()`), the hover names the method, and each `error_releases` entry of
+  `--report=json` adds the call (`"call": "tx->abort()"`).
 - Moving out of the target of an optional owner (`T x = *o?!`, `a, _ := *o?!`, `x := (*o?!).f`) takes the owner
   out of the optional, leaving `none`, and frees the allocation once the moved-out parts are gone. The target was
   moved out while the optional kept pointing to it, so it was destroyed again with the optional: the links in it

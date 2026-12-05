@@ -320,6 +320,7 @@ pub fn error_releases(program: &Program, releases: &[ErrorRelease]) -> Vec<Repor
             location: format!("{file}:{line}:{col}"),
             value: r.value.clone(),
             destructor: r.destructor.clone(),
+            call: r.call(),
         }
     };
     releases.iter().map(entry).collect()

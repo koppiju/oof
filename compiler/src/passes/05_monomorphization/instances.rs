@@ -228,17 +228,18 @@ impl Mono<'_> {
     }
 
     /// The destructor `d` of a generic struct or enum for the instance with the type arguments `args`. An implicit
-    /// or error-path destructor is instantiated right away (destruction, or an error exit, runs it). An explicit one is instantiated only when it is
-    /// called ([`Self::fn_instance`] records the instance then, see [`Self::record_destructor_instance`]): an instance
-    /// whose explicit destructor would be rejected (e.g. the provided field-wise one of a linear struct with a linear
-    /// type argument) is fine as long as its values are consumed otherwise. Until then, the destructor names the
-    /// generic function.
+    /// destructor and the error-path destructor are instantiated right away (destruction, or an error exit, runs them).
+    /// An explicit destructor is instantiated only when it is called ([`Self::fn_instance`] records the instance then,
+    /// see [`Self::record_destructor_instance`]): an instance whose explicit destructor would be rejected (e.g. the
+    /// provided field-wise one of a linear struct with a linear type argument) is fine as long as its values are
+    /// consumed otherwise. Until then, the destructor names the generic function.
     fn destructor_instance(&mut self, d: Destructor, args: &[TyId]) -> Destructor {
-        let def = match d.implicit || d.on_error {
+        let on_error = d.on_error.map(|m| self.fn_instance(m, args));
+        let def = match d.implicit || d.on_error == Some(d.def) {
             true => self.fn_instance(d.def, args),
             false => self.fn_instances.get(&(d.def, args.to_vec())).copied().unwrap_or(d.def),
         };
-        Destructor { def, ..d }
+        Destructor { def, on_error, ..d }
     }
 
     /// Records `inst`, the instance of `generic` for `args`, as the destructor of the instance of its struct or enum
@@ -247,7 +248,7 @@ impl Mono<'_> {
         let structs = self.generic_structs.iter().map(|(a, s)| (*a, s.destructor));
         let owner = structs
             .chain(self.generic_enums.iter().map(|(a, e)| (*a, e.destructor)))
-            .find_map(|(adt, d)| d.filter(|d| d.def == generic && !d.implicit && !d.on_error).map(|_| adt));
+            .find_map(|(adt, d)| d.filter(|d| d.def == generic && !d.implicit && d.on_error != Some(d.def)).map(|_| adt));
         let Some(adt_inst) = owner.and_then(|adt| self.adt_instances.get(&(adt, args.to_vec())).copied()) else {
             return;
         };

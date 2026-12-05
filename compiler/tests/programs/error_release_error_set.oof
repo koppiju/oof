@@ -1,0 +1,12 @@
+//@ compile-fail: an error-path destructor cannot have an error set clause
+// D226: the release runs while an error leaves the function; nobody could handle a second error.
+errset E(BAD)
+
+@linear
+struct Tx(i32 id)
+
+impl Tx {
+    @implicit(on_error) u0 abort(Self self) !E { _, .. := self }
+}
+
+u8 main() { 0 }
