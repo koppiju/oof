@@ -1,0 +1,108 @@
+//@ run
+// Moving out of the target of an optional owner takes the owner out of the optional (leaving `none`): the target's
+// links are released once and its owners destroyed once, in every form (unpacking with `_`, binding the link, moving
+// the whole value or a field, an optional owner in a variable, a field, the target of an owner, behind `else` or a
+// mutable link). The target of the link is destroyed safely afterwards, with full instrumentation as with the
+// optimized one.
+use std.io
+struct T(i64 v)
+struct H(i64 value, ?&mut T link)
+struct Box(i64 id, *mut T owned, ?&mut T link)
+struct Holder(?*mut H opt)
+i64 assigned(*mut H h) {
+    mut ?*mut H first = none
+    first = h
+    value, _ := *first?!
+    value
+}
+i64 direct(*mut H h) {
+    ?*mut H first = h
+    value, _ := *first?!
+    value
+}
+i64 bound(*mut H h) {
+    mut ?*mut H first = none
+    first = h
+    value, link := *first?!
+    if some(l) = link { l.v += 1 }
+    value
+}
+i64 whole(*mut H h) {
+    mut ?*mut H first = none
+    first = h
+    H w = *first?!
+    w.value
+}
+i64 field(*mut H h) {
+    mut ?*mut H first = none
+    first = h
+    v := (*first?!).value
+    v
+}
+i64 in_field(*mut H h) {
+    mut holder := Holder(none)
+    holder.opt = h
+    value, _ := *holder.opt?!
+    value
+}
+i64 in_target(*mut H h) {
+    *mut Holder holder = new Holder(none)
+    holder.opt = h
+    value, _ := *holder.opt?!
+    value
+}
+i64 with_else(*mut H h, *mut H fallback) {
+    mut ?*mut H first = none
+    first = h
+    value, _ := *(first else fallback)
+    value
+}
+i64 boxed(*mut Box b) {
+    mut ?*mut Box first = none
+    first = b
+    id, owned, _ := *first?!
+    owned.v + id
+}
+i64 boxed_field(*mut Box b) {
+    mut ?*mut Box first = none
+    first = b
+    owned := (*first?!).owned
+    owned.v
+}
+i64 through_link(&mut ?*mut H slot) {
+    value, _ := *(*slot)?!
+    value
+}
+i64 linked(*mut H h) {
+    mut ?*mut H first = h
+    v := through_link(&mut first)
+    if some(_) = first { -1 } else { v }
+}
+u0 run(&mut ?*mut T slot, i64 form) {
+    if some(t) = slot {
+        h := new H(7, t)
+        r := match form {
+            0 => assigned(h),
+            1 => direct(h),
+            2 => bound(h),
+            3 => whole(h),
+            4 => field(h),
+            5 => in_field(h),
+            6 => in_target(h),
+            7 => with_else(h, new H(8, t)),
+            8 => boxed(new Box(3, new T(4), t)),
+            9 => boxed_field(new Box(3, new T(5), t)),
+            _ => linked(h),
+        }
+        io::println(f"{form}: {r}")
+    }
+    *slot = none
+}
+u8 main() {
+    for form in 0..11 {
+        mut ?*mut T target = new T(1)
+        run(&mut target, form)
+    }
+    io::println("done")
+    0
+}

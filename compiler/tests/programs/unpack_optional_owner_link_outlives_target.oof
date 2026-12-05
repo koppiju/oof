@@ -1,0 +1,22 @@
+//@ panic: runtime check L0001 in fill failed
+// Moving out of the target of an optional owner releases the links of the unpacked value once, but a link bound by
+// the unpacking is counted on its own: storing it where it outlives its target fails the target's lifetime check,
+// with full instrumentation as with the optimized one.
+use std.io
+struct T(i64 v)
+struct H(i64 value, ?&mut T link)
+struct Keep(?&mut T l)
+u0 fill(&mut Keep keep) {
+    t := new T(1)
+    mut ?*mut H first = none
+    first = new H(7, some(&mut *t))
+    value, link := *first?!
+    io::println(f"{value}")
+    keep.l = link
+}
+u8 main() {
+    mut keep := Keep(none)
+    fill(&mut keep)
+    io::println("unreachable")
+    0
+}

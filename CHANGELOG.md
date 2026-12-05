@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Moving out of the target of an optional owner (`T x = *o?!`, `a, _ := *o?!`, `x := (*o?!).f`) takes the owner
+  out of the optional, leaving `none`, and frees the allocation once the moved-out parts are gone. The target was
+  moved out while the optional kept pointing to it, so it was destroyed again with the optional: the links in it
+  were released twice (a lifetime check failed later at a safe destruction of their target, with full
+  instrumentation only) and owners in it were freed twice. Through a mutable link (`*(*slot)?!` with
+  `slot: &mut ?*mut T`) the move is now allowed and leaves `none`, like taking any optional there.
 - Implicit constructors (D224): `@implicit pub Self init(P p)` lets a `P` convert to the struct where the target
   type is known — a declaration with a type, an assignment, an argument, a return value, a field or element
   initializer (`Celsius c = 21.5`). Never in `x := e`, for the operands of an operator or to infer type arguments,
