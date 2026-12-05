@@ -7,7 +7,7 @@ trait Parse { i32 .get() !E }
 struct A(i32 v)
 @copy
 struct B(i32 v)
-impl Parse for A { i32 .get() !empty { this.v } }
+impl Parse for A { i32 .get() { this.v } }
 impl Parse for B { i32 .get() !E { if this.v < 0 { oof::BAD } else { this.v } } }
 i32 total[T: Parse](&T x) !E { x.get()! + 1 }
 u8 main() {

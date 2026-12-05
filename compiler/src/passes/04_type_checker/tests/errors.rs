@@ -392,3 +392,35 @@ fn impl_fmt_on_an_error_set_is_redundant() {
     assert_eq!(d.fixed(src), "errset E ( A )\nu8 main() { 0 }");
     err("@impl(Clone)\nerrset E ( A )\nu8 main() { 0 }", "`@impl` cannot be written on error sets");
 }
+
+/// The source `src` after the fix of the warning whose message contains `needle`.
+#[track_caller]
+fn fixed_warning(src: &str, needle: &str) -> String {
+    let (_, diags) = check(src);
+    let found = diags.list.iter().find(|d| d.severity == Severity::Warning && d.msg.contains(needle));
+    found.unwrap_or_else(|| panic!("no warning containing {needle:?} in:\n{src}")).fixed(src)
+}
+
+/// `errset` is deprecated (D228): an enumeration becomes a copy enum, a union a set alias; the fixed program
+/// compiles without the warning.
+#[test]
+fn errset_declarations_are_deprecated_with_a_fix() {
+    let src = "pub errset E ( A, B )\nerrset F(C)\nerrset U = E | F\nu32 f() !U { oof::C }\nu8 main() { 0 }";
+    warn(src, "`errset` is deprecated: declare `E` as an enum or set alias");
+    warn(src, "hint: declare `U` as `use .. as U`");
+    let once = fixed_warning(src, "declare `E`");
+    assert_eq!(once, src.replace("pub errset E", "@copy pub enum E"));
+    let twice = fixed_warning(&once, "declare `F`");
+    let all = fixed_warning(&twice, "declare `U`");
+    let expected = "@copy pub enum E ( A, B )\n@copy enum F(C)\nuse E | F as U\nu32 f() !U { oof::C }\nu8 main() { 0 }";
+    assert_eq!(all, expected);
+    let (_, diags) = check(&all);
+    assert!(diags.list.is_empty(), "{:#?}", diags.list);
+}
+
+/// The predeclared sets `all` and `empty` are deprecated (D228).
+#[test]
+fn all_and_empty_are_deprecated() {
+    warn("u32 f() !all { 0 }\nu8 main() { 0 }", "`all` is deprecated and will be removed");
+    warn("u32 f() !empty { 0 }\nu8 main() { 0 }", "hint: remove the error clause");
+}
