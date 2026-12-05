@@ -1,13 +1,15 @@
 use std::process::ExitCode;
 
 use poof::cli::{self, Command, USAGE};
-use poof::commands;
+use poof::{commands, scaffold};
 
 /// `poof <command> ...` (see [`USAGE`]); exits with 2 on usage errors.
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match cli::parse(&args) {
-        Ok(inv) => match inv.command {
+        Ok(inv) => match &inv.command {
+            Command::New(path) => scaffold::new(path),
+            Command::Init(name) => scaffold::init(name.as_deref()),
             Command::Build => commands::build(&inv),
             Command::Run => commands::run(&inv),
             Command::Check => commands::check(&inv),

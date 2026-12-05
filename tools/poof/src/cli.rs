@@ -5,6 +5,10 @@ use oof::driver::Job;
 /// What `poof` is asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    /// `poof new <path>`: a project in the new directory `<path>`
+    New(String),
+    /// `poof init [<name>]`: a project in the current directory
+    Init(Option<String>),
     Build,
     Run,
     Check,
@@ -30,6 +34,8 @@ pub const USAGE: &str = "\
 usage: poof <command> [options]
 
 commands:
+  new <path>       create a project in the new directory <path>, named after it
+  init [<name>]    create a project in the current directory (named after it by default)
   build            compile the project into target/<mode>/<name>
   run [-- <args>]  build the project and run it with <args>
   check            check the project without producing an executable
@@ -55,6 +61,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
         "report" => Command::Report,
         "clean" => Command::Clean,
         "help" | "--help" | "-h" => Command::Help,
+        "new" | "init" => return parse_create(name, rest),
         _ => return Err(format!("error: unknown command `{name}`\n\n{USAGE}")),
     };
     let mut inv = Invocation { command, mode: None, compiler_flags: Vec::new(), run_args: Vec::new() };
@@ -77,6 +84,18 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
         }
     }
     Ok(inv)
+}
+
+/// Parses the arguments of `poof new` and `poof init`, which take no options.
+fn parse_create(name: &str, rest: &[String]) -> Result<Invocation, String> {
+    let command = match (name, rest) {
+        ("new", [path]) if !path.starts_with('-') => Command::New(path.clone()),
+        ("new", []) => return Err(format!("error: `poof new` needs the path of the project\n\n{USAGE}")),
+        ("init", []) => Command::Init(None),
+        ("init", [package]) if !package.starts_with('-') => Command::Init(Some(package.clone())),
+        _ => return Err(format!("error: unexpected arguments of `poof {name}`\n\n{USAGE}")),
+    };
+    Ok(Invocation { command, mode: None, compiler_flags: Vec::new(), run_args: Vec::new() })
 }
 
 /// Whether messages of poof itself on stderr are coloured: as chosen with `--color` (else `auto`).
@@ -105,6 +124,8 @@ mod tests {
         assert_eq!(inv.run_args, ["a", "--mode"]);
         assert_eq!(parse_args(&["build", "--release"]).unwrap().mode.as_deref(), Some("release"));
         assert_eq!(parse_args(&["check", "--mode=fast"]).unwrap().mode.as_deref(), Some("fast"));
+        assert_eq!(parse_args(&["new", "dir/hello"]).unwrap().command, Command::New("dir/hello".into()));
+        assert_eq!(parse_args(&["init"]).unwrap().command, Command::Init(None));
     }
 
     #[test]
@@ -115,5 +136,8 @@ mod tests {
         assert!(parse_args(&["build", "--hbc=fast"]).unwrap_err().contains("--hbc=fast"));
         assert!(parse_args(&["clean", "--static"]).is_err());
         assert!(parse_args(&["build", "--mode"]).unwrap_err().contains("needs the name"));
+        assert!(parse_args(&["new"]).unwrap_err().contains("needs the path"));
+        assert!(parse_args(&["new", "a", "b"]).is_err());
+        assert!(parse_args(&["init", "--release"]).is_err());
     }
 }

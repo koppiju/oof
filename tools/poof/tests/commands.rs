@@ -126,3 +126,36 @@ fn clean_removes_the_build_output() {
     assert!(!dir.join("target").exists());
     assert!(poof(&dir, &["clean"]).status.success(), "cleaning twice is fine");
 }
+
+#[test]
+fn new_creates_a_project_that_runs() {
+    let dir = scratch("new");
+    let out = poof(&dir, &["new", "hello"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let project = dir.join("hello");
+    for file in ["poof.toml", "main.oof", ".gitignore"] {
+        assert!(project.join(file).is_file(), "{file}");
+    }
+    let out = poof(&project, &["run"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "Hello, world!\n");
+    let out = poof(&dir, &["new", "hello"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("`hello` already exists"), "{}", stderr(&out));
+    let out = poof(&dir, &["new", "2fast"]);
+    assert!(stderr(&out).contains("invalid package name `2fast`"), "{}", stderr(&out));
+    assert!(!dir.join("2fast").exists());
+}
+
+#[test]
+fn init_keeps_existing_files_and_refuses_a_second_manifest() {
+    let dir = scratch("init_here");
+    std::fs::write(dir.join("main.oof"), "u8 main() { 7 }\n").unwrap();
+    let out = poof(&dir, &["init"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stderr(&out).contains("created the project `init_here`"), "{}", stderr(&out));
+    assert_eq!(poof(&dir, &["run"]).status.code(), Some(7), "the existing main.oof is kept");
+    let out = poof(&dir, &["init", "other"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("`poof.toml` already exists"), "{}", stderr(&out));
+}
