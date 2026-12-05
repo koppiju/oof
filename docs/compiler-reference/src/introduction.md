@@ -8,5 +8,8 @@ itself is described in the [language reference](../../language-reference/book/in
 it proves as much of the program memory safe as it can and inserts runtime checks for the rest; every such check is
 listed in the [instrumentation report](../../language-reference/book/hbc/report.html), so a program can be driven to zero runtime checks.
 
+*Since 0.0.6*, the build tool [`poof`](poof.md) builds and runs projects described by a `poof.toml`, using the same
+compiler.
+
 The links between the three books work when they are built side by side (`mdbook build` in each directory under
 `docs/`).

@@ -69,6 +69,15 @@ cargo run -- lsp                            # language server (stdio), see docs/
 Options: `--report[=json]`, `--hbc=full` (keep every runtime check), `--static[=bounds]` (remaining runtime checks
 are errors), `--ownership-repr=label` (alternative runtime representation of the ownership forest).
 
+Projects can be built with the build tool `poof` (*since 0.0.6*), which reads the compiler settings and named modes
+from a `poof.toml` (see [The build tool `poof`](docs/compiler-reference/src/poof.md)):
+
+```sh
+cargo install --path tools/poof   # from the repository root
+poof new hello && cd hello        # hello/poof.toml, hello/main.oof
+poof run                          # builds target/dev/hello and runs it
+```
+
 ## Documentation
 
 - [Language reference](docs/language-reference) — the language (mdBook: `mdbook serve docs/language-reference`)
@@ -84,6 +93,7 @@ are errors), `--ownership-repr=label` (alternative runtime representation of the
 cd compiler
 cargo build
 cargo test        # needs a C compiler (cc) for the runtime and end-to-end tests
+cargo test --workspace   # also the fuzzer and poof
 ```
 
 ## Repository layout
@@ -98,6 +108,7 @@ cargo test        # needs a C compiler (cc) for the runtime and end-to-end tests
 | `compiler/src/utils` | diagnostics (`diag/`: plain and pretty rendering), item paths and locations |
 | `compiler/tests` | tests; `tests/programs` contains end-to-end programs |
 | `compiler/fuzz` | soundness fuzzer for hybrid borrow checking (`cargo run -p oof-fuzz`) |
+| `tools/poof` | the build tool `poof`: `poof.toml` with settings and modes, `new`, `init`, `build`, `run`, `check`, `report`, `clean` (`cargo run -p poof`) |
 | `docs/language-reference` | the language reference (mdBook) |
 | `docs/compiler-reference` | the compiler reference (mdBook) |
 | `docs/stdlib-reference` | the standard library reference (mdBook) |

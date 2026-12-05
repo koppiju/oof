@@ -7,3 +7,4 @@
 - [Diagnostics](diagnostics.md)
 - [Environment variables](environment.md)
 - [Editor support](editors.md)
+- [The build tool `poof`](poof.md)
