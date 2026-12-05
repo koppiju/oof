@@ -13,7 +13,7 @@ neither destroyed nor relocated while the link exists ([Lifetime protection](lif
 [Address stability](address-stability.md)).
 
 Creating a `&mut` link requires a mutable place: a `mut` variable, a field reached through a mutable path, or the
-target of a `&mut` link, or the target of an owner `*mut T` that is not frozen (see
+target of a `&mut` link or of an owner `*mut T` that is not frozen (see
 [Mutable places](../expr/index.md#mutable-places)).
 
 A link stored in a local variable exists until the end of the variable's scope, until the variable is assigned a

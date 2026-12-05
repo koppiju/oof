@@ -67,8 +67,9 @@ Places reached through a link are not tracked statically, so moving out of them 
 - Nothing can be moved out of a place reached through an **immutable** link (`&T`, `[]T`), not even an optional:
   `?*Node t = *s` with `s: &?*Node` and `x := r.f` with `r: &T` and a move-type field `f` are compile errors. Link
   to the value instead. Everything reached through an immutable link is frozen, so this also applies to places
-  reached through owners behind an immutable link (`r.child.f`), and to places reached through a read-only owner
-  `*U` behind any link (`m.child.f` with `m: &mut T` and `child: *U`; *since 0.0.6*).
+  reached through owners behind an immutable link (`r.child.f`), to places reached through a read-only owner `*U`
+  behind any link (`m.child.f` with `m: &mut T` and `child: *U`), and to places behind a `&mut` link stored in a
+  frozen value (`r.cursor.f` with `r: &T` and `cursor: &mut U`; *since 0.0.6*).
 - An **optional** place reached through a mutable link can be moved out of; it is left holding `none`.
 - A **whole non-optional value** cannot be moved out through a link at all (`T x = *r` with `r: &mut T`): the place
   would be left moved-out where the compiler cannot see it. Use `replace` or `swap` (below) to exchange it for a

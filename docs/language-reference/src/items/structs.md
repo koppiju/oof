@@ -205,8 +205,8 @@ struct, it is dereferenced automatically, repeatedly if necessary. `e.f` is a *p
 A place is *mutable* if it is a variable declared `mut`, a field or element of a mutable place, the target of a
 `&mut` link, or the target of an owner `*mut T` that is not frozen (see
 [Mutable places](../expr/index.md#mutable-places)).
-If `e` is frozen (reached through a read-only owner `*T` or an immutable link), an owner field `f` of type `*mut U`
-reads as `*U`.
+If `e` is frozen (reached through a read-only owner `*T` or an immutable link), a link field `f` of type `&mut U` reads
+as `&U`, and through a read-only owner an owner field of type `*mut U` as `*U`.
 
 ```oof
 mut p := Point(1, 2)

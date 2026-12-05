@@ -82,10 +82,10 @@ method on it require a *mutable place*:
 
 - a variable or parameter declared `mut`,
 - a field `e.f` or element `e[i]` where `e` is a mutable place,
-- `*e`, or a field or element reached through `e`, where `e` has type `&mut T` or `#mut T`, or `e` is an owner of
-  type `*mut T` that is not frozen (directly or by automatic dereferencing; *since 0.0.6*). A place is *frozen* if it
-  is reached through a read-only owner `*T` or an immutable link `&T` or slice `[]T`; everything owned by a frozen
-  place is read-only (see [Frozen values](../types/indirection.md#frozen-values)).
+- `*e`, or a field or element reached through `e`, where `e` has type `#mut T`, or `e` is a link `&mut T` or an owner
+  `*mut T` that is not frozen (directly or by automatic dereferencing; *since 0.0.6*). A place is *frozen* if it is
+  reached through a read-only owner `*T` or an immutable link `&T` or slice `[]T`, also behind further `&mut` links;
+  everything reached from a frozen place is read-only (see [Frozen values](../types/indirection.md#frozen-values)).
 
 The elements of a growable array `[T]` are mutable if the growable array is a mutable place.
 Whether the variable holding a link or owner is mutable is independent of whether its target is mutable:

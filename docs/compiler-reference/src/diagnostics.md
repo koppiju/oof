@@ -58,8 +58,9 @@ tests/programs/owner_frozen_write.oof:6:11: note: `l` is declared here
   note: hint: give the owner the type `*mut Node` to change what it reaches (everything reached through `*T` is read-only)
 ```
 
-A rejected conversion between owner types explains the rule: a `*T` never becomes `*mut T` again, and inside other
-types (`&mut *mut T`, `[*mut T]`, `Box[*mut T]`) the owner types must match exactly.
+A write through a `&mut` link field of a frozen value labels the field's declaration and the read-only owner or link
+that freezes the value. A rejected conversion between owner types explains the rule: a `*T` never becomes `*mut T`
+again, and inside other types (`&mut *mut T`, `[*mut T]`, `Box[*mut T]`) the owner types must match exactly.
 
 ## Static obligations
 

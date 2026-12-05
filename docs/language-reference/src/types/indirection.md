@@ -59,8 +59,22 @@ everything stored in a frozen place is read-only too:
 
 - the target of an owner stored in a frozen place is frozen as well, even if the owner has the type `*mut U`: only
   `&U` links can be taken to it. Read through a read-only owner, such a field even has the type `*U`;
-- the same holds for places reached through an immutable link `&T` or slice `[]T`; links stored in a frozen place are
-  not affected (a `&mut U` field still gives write access to its target, which the frozen value does not own).
+- a mutable link or slice stored in a frozen place only reads (*since 0.0.6*, like `& &mut T` in Rust): a `&mut U`
+  field read from a frozen place has the type `&U` (`[]mut U` the type `[]U`), and its target is frozen too, so
+  nothing reached from a frozen value can be changed;
+- the same holds for places reached through an immutable link `&T` or slice `[]T`.
+
+Only two things end a freeze: shared-mutable storage (`*smu T`, `&smu T`), which is written in `lock` blocks
+whoever reaches it, and mutable raw pointers (`#mut T`), whose use is `unsafe`.
+
+```oof
+copy struct Cursor(&mut i32 pos)
+
+u0 peek(&Cursor c) {
+    i32 p = *c.pos         // ok: reading
+    *c.pos = 0             // error: it is reached through the link field `pos`, which only reads in a frozen value
+}
+```
 
 ```oof
 @affine struct Node(i32 v, ?*mut Node next)
@@ -78,9 +92,12 @@ of a frozen place follows these rules:
 - A value that stores mutable owners in another way (a struct with a `*mut U` field, `[*mut U]`, ...) cannot be moved
   out of a frozen place as a whole, since its type cannot say that it is frozen. Move its parts out instead
   (`a, b := *o` or one field at a time), or link to it. In generic code this is checked for each instance.
-- Values without owners carry no frozenness: a struct of numbers moved out of a frozen place is an ordinary value.
-- A frozen place reached through a link cannot be moved out of (not even an optional, which would be left `none`):
-  that would change the frozen value.
+- Values without owners and mutable links carry no frozenness: a struct of numbers moved out of a frozen place is an
+  ordinary value.
+- A value that stores mutable links (a copy struct with a `&mut U` field) cannot be copied out of a frozen place as a
+  whole either; read its fields (a `&mut U` field reads as `&U`) or unpack it.
+- A frozen place reached through a link cannot be moved out of (not even an optional, which would be left `none`),
+  also if the last link is a `&mut` link stored in the frozen value: that would change the frozen value.
 
 Frozen values are a step towards sharing read-only data between threads without `smu` storage and locks
 (*planned*: a frozen value cannot change, so other contexts may read it without synchronization).
