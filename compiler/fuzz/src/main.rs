@@ -56,6 +56,9 @@ struct Cli {
     /// percentage of programs with destructor scenarios (explicit and error-path destructors, generic wrappers)
     #[arg(long, default_value_t = Limits::default().destructor_percent)]
     destructor_percent: usize,
+    /// percentage of programs with thread-local scenarios (links into the storage of `@tls` globals)
+    #[arg(long, default_value_t = Limits::default().thread_local_percent)]
+    thread_local_percent: usize,
     /// reduce and save at most this many violations per signature (0: only report them)
     #[arg(long, default_value_t = 2)]
     max_per_signature: usize,
@@ -97,6 +100,7 @@ fn main() -> ExitCode {
         mirror_percent: cli.mirror_percent,
         payload_percent: cli.payload_percent,
         destructor_percent: cli.destructor_percent,
+        thread_local_percent: cli.thread_local_percent,
         ..Limits::default()
     };
     let work_dir = cli.work_dir.clone().unwrap_or_else(campaign::default_work_dir);

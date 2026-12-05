@@ -25,6 +25,7 @@ mod sealed;
 mod stack;
 mod subsumption;
 mod targets;
+mod thread_locals;
 mod uncounted;
 mod versioning;
 

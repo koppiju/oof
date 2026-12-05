@@ -159,6 +159,9 @@ pub struct Settings {
     pub mirror_tier: MirrorTier,
     /// whether the count updates of a root are netted across chains of calls ([`pins`]; `--no-pins` turns it off)
     pub pins: bool,
+    /// whether the thread-local globals are followed as regions of their threads (`lifetime::thread_locals`;
+    /// `--no-thread-locals` turns it off)
+    pub thread_locals: bool,
     /// whether the checks whose link counts no remaining operation takes are proven after the erasure of link
     /// counts (`lifetime::verdicts`; `--no-untaken-counts` turns it off)
     pub untaken_counts: bool,
@@ -175,6 +178,7 @@ impl Default for Settings {
             count_fusion: true,
             mirror_tier: MirrorTier::default(),
             pins: true,
+            thread_locals: true,
             untaken_counts: true,
         }
     }
@@ -409,6 +413,9 @@ impl Hbc<'_, '_> {
         let defs = sorted_defs(&mir.bodies);
         let mut summaries = summaries::compute(rel, &mir.bodies);
         let regions = lifetime::regions::analyze(rel, &mir.bodies, &mut summaries);
+        // the same checks with the thread-local globals as regions of their threads' root functions
+        let thread_locals =
+            settings.thread_locals.then(|| lifetime::thread_locals::analyze(rel, &mir.bodies)).flatten();
         // refutations only in blocks that some execution may reach (ids are stable across erasure)
         let infeasible: HashSet<InstrId> =
             defs.iter().flat_map(|d| feasibility::infeasible_sites(&mir.bodies[d], failure_free)).collect();
@@ -492,7 +499,8 @@ impl Hbc<'_, '_> {
         let counted = creations.roots().intersection(&retains.counted_heap);
         let mut obligations = Vec::new();
         for d in &defs {
-            let live = self.lifetime_checks(&mir.bodies[d], &links[d], &counted, &regions, &creations);
+            let tracked = lifetime::TrackedRegions { regions: &regions, thread_locals: thread_locals.as_ref() };
+            let live = self.lifetime_checks(&mir.bodies[d], &links[d], &counted, tracked, &creations);
             obligations.extend(live.into_iter().map(|l| (*d, l)));
         }
         self.prove_by_facts(&by_facts, &[RtKind::LifetimeCheck, RtKind::RelocationCheck]);

@@ -1,0 +1,20 @@
+//@ panic: runtime check R0001 in grow failed
+// The initializer of another thread-local global stores a link into a thread-local array: the runtime runs it before
+// `main`, which grows the array while the link is alive.
+use std.io
+@tls
+mut [u32] v = seeded()
+[u32] seeded() {
+    mut xs := new [u32]
+    xs.push(7)
+    xs
+}
+&u32 first() { &v[0] }
+@tls
+mut ?&u32 kept = some(first())
+u0 grow() { for i in 0..100 { v.push(i as u32) } }
+u8 main() {
+    grow()
+    if some(r) = kept { io::println(f"{*r}") }
+    0
+}

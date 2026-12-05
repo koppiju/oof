@@ -81,12 +81,16 @@ fn storing_a_link_opens_the_region_from_there_on() {
 
 #[test]
 fn owners_from_untracked_storage_open_the_region() {
-    let o = run(&format!(
+    let src = format!(
         "{BOX}@tls\nmut ?*mut N G = none\n\
          u8 main() {{ mut k := new Keep(none)\n stored(&mut *k)\n mut x := Box(new N(1))\n \
          if some(n) = replace(&mut G, none) {{ x.p = n }}\n x.p = new N(2)\n 0 }}"
-    ));
+    );
+    // (with the global followed as a region of `main`, the analysis sees that nothing links into its object)
+    let untracked = crate::passes::hbc::Settings { thread_locals: false, ..per_analysis(HbcMode::Optimized) };
+    let o = run_with(&src, untracked);
     assert!(!o.all_proven("main", RtKind::LifetimeCheck), "the object from the global may be linked");
+    assert!(run(&src).all_proven("main", RtKind::LifetimeCheck));
 }
 
 /// The region summaries of the functions of `src`, by name.

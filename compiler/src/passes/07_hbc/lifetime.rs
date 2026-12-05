@@ -113,6 +113,8 @@
 //! - `derived.rs`: holders whose links are derived from one another (which cannot point below one another),
 //! - `region_flow.rs`, `regions.rs`: links into heap storage owned by locals (regions), their summaries and the
 //!   tracking of the places inspected by checks,
+//! - `thread_locals.rs`: thread-local globals as regions (the program with every such global handed down as a link
+//!   parameter, judged by the region analysis),
 //! - `linkable.rs`: linkable root types and the reasons for checks on heap roots,
 //! - `refutation.rs`: the must analysis finding checks that always fail,
 //! - `explain.rs`: the source locations that explain a refuted check (link creation, later uses, end of the link),
@@ -130,6 +132,7 @@ mod places;
 mod refutation;
 mod region_flow;
 pub(crate) mod regions;
+pub(crate) mod thread_locals;
 mod verdicts;
 
 pub(crate) use self::explain::moved_from_variable;
@@ -141,4 +144,4 @@ pub(crate) use self::link_counts::{
 pub(crate) use self::link_flow::{Escape, Event, LinkFlow, Location, PinnedResults, Point, Pts, Tgt};
 pub(crate) use self::linkable::{LinkCreations, linkable_roots};
 pub(crate) use self::refutation::MustLinks;
-pub(crate) use self::verdicts::{INTO_CHECKED_STORAGE, Linking, LiveLinks, held_links};
+pub(crate) use self::verdicts::{INTO_CHECKED_STORAGE, Linking, LiveLinks, TrackedRegions, held_links};

@@ -14,6 +14,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   were released twice (a lifetime check failed later at a safe destruction of their target, with full
   instrumentation only) and owners in it were freed twice. Through a mutable link (`*(*slot)?!` with
   `slot: &mut ?*mut T`) the move is now allowed and leaves `none`, like taking any optional there.
+- The heap storage owned by a `@tls` global is followed like that of a local of the thread's first function, of
+  which every function using the global is handed a link: a check in a function that grows or replaces that storage
+  (`memo.insert(n, r)` on a thread-local `Map`) is proven if no caller, at any depth and through recursion, holds a
+  link into it over the call. A global that a function may reach without a call the compiler sees (an unresolved
+  function pointer, an `@implicit` destructor, the initializer of another global, an entry hook, a test, `extern`
+  code, or a thread's first function that is also called) is left as before. `--no-thread-locals` turns the
+  analysis off.
 - A lifetime or relocation check whose link counts no remaining operation adds to is proven after count fusion:
   when every link that could point into the checked storage is either never counted or counted and released again
   by a fused pair, the count the check reads is zero whenever it runs. It is removed together with the counting only

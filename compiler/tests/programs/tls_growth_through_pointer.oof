@@ -1,0 +1,27 @@
+//@ panic: runtime check R0001 in grow failed
+// The function that grows the thread-local array runs through a function pointer the compiler does not resolve to
+// one target, while the caller holds a link into the array.
+use std.io
+@tls
+mut [u32] v = new [u32]
+u0 grow(u32 n) {
+    for i in 0..n { v.push(i) }
+}
+u0 quiet(u32 n) { }
+fn u0 (u32) pick(u32 x) {
+    if x % 2 == 0 { return grow }
+    quiet
+}
+u0 each([fn u0 (u32)] fs) {
+    for f in fs { f(100) }
+}
+u8 main() {
+    v.push(7)
+    mut fs := new [fn u0 (u32)]
+    fs.push(pick(1))
+    fs.push(pick(2))
+    r := &v[0]
+    each(fs)
+    io::println(f"{*r}")
+    0
+}

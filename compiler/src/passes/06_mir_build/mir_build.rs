@@ -98,6 +98,12 @@ pub fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
     lambdas::lift(program, typed);
     let mut diags = contexts::lift(program, typed);
     diags.extend(init_order::check(program, typed));
+    // hybrid borrow checking hands a thread-local global down as a link (`hbc::lifetime::thread_locals`): the type
+    // of that link exists even if the program never writes it
+    let thread_locals: Vec<TyId> = typed.tls_statics.iter().filter_map(|g| Some(typed.statics.get(g)?.0)).collect();
+    for ty in thread_locals {
+        typed.types.link(true, ty);
+    }
     diags
 }
 

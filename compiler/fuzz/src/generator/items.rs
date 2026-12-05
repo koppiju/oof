@@ -33,9 +33,12 @@ impl Gen {
         let mirrors = self.mirror_scenarios(self.limits.mirror_percent);
         let payloads = super::payloads::scenarios(self.seed, self.limits.payload_percent);
         let destructors = super::destructors::scenarios(self.seed, self.limits.destructor_percent);
+        let (thread_locals, thread_local_runs) =
+            super::thread_locals::scenarios(self.seed, self.limits.thread_local_percent);
         // the destructor scenarios first: they rarely fail a check, the others often do
         let runs = [
             ("dt_run", destructors.len()),
+            ("tl_run", thread_local_runs),
             ("fg_run", scenarios),
             ("fl_run", inserts.len()),
             ("ld_run", lendings.len()),
@@ -44,7 +47,11 @@ impl Gen {
         ];
         let main = self.main_body(&runs);
 
-        let mut out = vec!["use std.io".to_string(), "errset Err ( BAD, WORSE )".to_string()];
+        let mut out = vec!["use std.io".to_string()];
+        if thread_local_runs > 0 {
+            out.push(super::thread_locals::THREAD_LOCAL_IMPORT.to_string());
+        }
+        out.push("errset Err ( BAD, WORSE )".to_string());
         out.extend(super::indexing::INDEX_HELPERS.iter().map(|s| s.to_string()));
         out.extend(super::conditions::CONDITION_HELPERS.iter().map(|s| s.to_string()));
         out.extend(super::tuples::TUPLE_HELPERS.iter().map(|s| s.to_string()));
@@ -74,6 +81,7 @@ impl Gen {
             out.extend(super::destructors::DESTRUCTOR_HELPERS.iter().map(|s| s.to_string()));
             out.extend(destructors.into_iter().flatten());
         }
+        out.extend(thread_locals);
         for (i, s) in self.structs.iter().enumerate() {
             let fields: Vec<String> = s.fields.iter().map(|(n, t)| format!("{t} {n}")).collect();
             out.push(format!("struct {}({})", struct_name(i), fields.join(", ")));

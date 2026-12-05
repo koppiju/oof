@@ -1,0 +1,15 @@
+//@ panic: runtime check R0001 in grow failed
+// A link into the storage of a thread-local array is kept in the global struct that owns the array.
+use std.io
+struct Bag([u32] items, ?&u32 first)
+@tls
+mut Bag bag = Bag(new [u32], none)
+u0 note() { bag.first = some(&bag.items[0]) }
+u0 grow() { for i in 0..100 { bag.items.push(i as u32) } }
+u8 main() {
+    bag.items.push(7)
+    note()
+    grow()
+    if some(r) = bag.first { io::println(f"{*r}") }
+    0
+}

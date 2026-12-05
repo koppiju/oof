@@ -1,0 +1,15 @@
+//@ panic: runtime check R0001 in collections::Map[usize, usize]::insert failed
+// The link `get` returned is alive over a recursive call that inserts into the same thread-local map.
+use std.io
+use std.collections::Map
+@tls
+mut Map[usize, usize] m = Map()
+usize walk(usize n: n <= 300) {
+    if n == 0 { return 0 }
+    discard m.insert(n, n)
+    if some(r) = m.get(&n) {
+        below := walk(n - 1)
+        *r + below
+    } else { 0 }
+}
+u8 main() { io::println(f"{walk(100)}"); 0 }

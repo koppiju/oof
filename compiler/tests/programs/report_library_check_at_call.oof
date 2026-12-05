@@ -1,11 +1,11 @@
 //@ run
 //@ report: 0 checks, 0 bookkeeping operations, 0 unsafe contexts, in 0 functions
 // The program of the report of library checks at the calls that reach them: `tests/report.rs` compiles it with
-// `--no-untaken-counts`, which keeps the relocation check of `Map::insert`, reported at the call `m.insert(n, r)`
-// with the links from `m.get(&n)`. With every analysis the check is proven: count fusion removes the counting of
-// the link `get` returns, the only link into the entries of a map of this type, so nothing adds to the count the
-// check reads and it is zero whenever the check runs.
-// The line numbers matter: the report test names the locations of the call and of the link.
+// `--no-thread-locals --no-untaken-counts`, which keep the relocation check of `Map::insert`, reported at the call
+// `m.insert(n, r)` with the links from `m.get(&n)`. With every analysis the check is proven: no link into the
+// thread-local map is alive at the insertion, in no caller of `fib` either (the thread-local global is followed
+// as a region of `main`), and count fusion removes the counting of the link `get` returns, so nothing could make
+// the check fail. The line numbers matter: the report test names the locations of the call and of the link.
 // (`fib(100)` would overflow `usize`.)
 use std.io
 use std.collections::Map
