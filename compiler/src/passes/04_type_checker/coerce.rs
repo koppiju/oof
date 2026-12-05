@@ -5,8 +5,9 @@ use super::Checker;
 use super::infer::{BindCheck, InferTable, VarKind};
 use super::place::PlaceMut;
 use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind};
-use super::numeric_notes::numeric_mismatch_notes;
-use crate::utils::diag::Diag;
+use super::numeric_notes::{inexact_int_literal_notes, numeric_mismatch_notes};
+use crate::datastructures::span::Span;
+use crate::utils::diag::{Diag, Fix};
 use crate::datastructures::types::ty::{ErrsetTy, FloatTy, FnTy, IntTy, TyId, TyKind};
 
 /// identical types (including an untyped literal taking its default type)
@@ -122,6 +123,22 @@ impl<'p> Checker<'p> {
                 self.infer.bind(v, ty);
                 Some(RANK_EXACT)
             }
+            BindCheck::InexactInt { value, span } => {
+                if !commit {
+                    return None;
+                }
+                self.inexact_int_literal(value, span, ty);
+                self.infer.bind(v, ty);
+                Some(RANK_EXACT)
+            }
+            BindCheck::FloatOutOfRange { value, span } => {
+                if !commit {
+                    return None;
+                }
+                self.float_out_of_range(value, span, ty);
+                self.infer.bind(v, ty);
+                Some(RANK_EXACT)
+            }
             BindCheck::Unsigned => {
                 if !commit {
                     return None;
@@ -139,6 +156,41 @@ impl<'p> Checker<'p> {
                 Some(RANK_EXACT)
             }
         }
+    }
+
+    /// Reports the integer literal `value` at `span`, which is not exactly representable in the float type `ty` it
+    /// takes (D119): it would be rounded silently.
+    fn inexact_int_literal(&mut self, value: i128, span: Span, ty: TyId) {
+        let TyKind::Float(f) = self.kind_of(ty) else { return };
+        let t = self.ty_str(ty);
+        let rounded = match f {
+            FloatTy::F32 => format!("{}", value as f32),
+            FloatTy::F64 => format!("{}", value as f64),
+        };
+        let mut d = self
+            .err(span, format!("integer literal `{value}` is not exactly representable in `{t}`"))
+            .local_label(span, format!("this literal would be rounded to {rounded}"));
+        for note in inexact_int_literal_notes(f) {
+            d = d.note(note);
+        }
+        let text = &self.program.module(self.module).source[span.lo..span.hi];
+        let fix = format!("write the float literal `{text}.0`, which rounds visibly, or convert with `as {t}`");
+        d = match text.chars().all(|c| c.is_ascii_digit() || c == '_') {
+            true => d.fix(Fix::replace(fix, Span::new(span.hi, span.hi), ".0")),
+            false => d.hint(format!("write a float literal, or convert with `as {t}`")),
+        };
+        self.emit(d);
+    }
+
+    /// Reports the float literal `value` at `span`, which lies beyond the range of the float type `ty`.
+    pub(super) fn float_out_of_range(&mut self, value: f64, span: Span, ty: TyId) {
+        let t = self.ty_str(ty);
+        let d = self
+            .err(span, format!("float literal `{value:e}` is out of the range of `{t}`"))
+            .local_label(span, format!("this literal would become infinite in `{t}`"))
+            .note(format!("the largest finite `f32` is about {:e}", f32::MAX))
+            .hint("use `f64`, or a smaller value");
+        self.emit(d);
     }
 
     /// Whether `&mut` may be taken of the place `e` (values are stored in mutable temporaries).

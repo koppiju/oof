@@ -22,6 +22,8 @@ struct VarData {
     bound: Option<TyId>,
     /// values and spans of the integer literals unified into this variable
     lits: Vec<(i128, Span)>,
+    /// values and spans of the float literals unified into this variable
+    float_lits: Vec<(f64, Span)>,
     /// the variable was negated (it must not become an unsigned type)
     needs_signed: bool,
 }
@@ -39,6 +41,29 @@ pub(super) enum BindCheck {
     Unsigned,
     /// the type is not numeric (or an int type for a float variable)
     Incompatible,
+    /// an integer literal is not exactly representable in the float type (D119)
+    InexactInt {
+        value: i128,
+        span: Span,
+    },
+    /// a float literal lies beyond the largest finite value of the float type
+    FloatOutOfRange {
+        value: f64,
+        span: Span,
+    },
+}
+
+/// Whether the integer `value` is exactly representable in the float type `f`.
+pub(super) fn exact_in_float(value: i128, f: FloatTy) -> bool {
+    match f {
+        FloatTy::F32 => value as f32 as i128 == value,
+        FloatTy::F64 => value as f64 as i128 == value,
+    }
+}
+
+/// Whether the finite float `value` lies beyond the largest finite value of `f` (it would become infinite).
+pub(super) fn beyond_float_range(value: f64, f: FloatTy) -> bool {
+    f == FloatTy::F32 && value.is_finite() && value.abs() > f32::MAX as f64
 }
 
 #[derive(Debug, Default)]
@@ -55,15 +80,17 @@ impl InferTable {
             kind: VarKind::Int,
             bound: None,
             lits: vec![(value, span)],
+            float_lits: vec![],
             needs_signed: false,
         });
         types.intern(TyKind::IntVar(InferVar(v)))
     }
 
-    /// A fresh variable for an unsuffixed float literal.
-    pub fn new_float(&mut self, types: &mut Types) -> TyId {
+    /// A fresh variable for an unsuffixed float literal of value `value`.
+    pub fn new_float(&mut self, types: &mut Types, value: f64, span: Span) -> TyId {
         let v = self.vars.len() as u32;
-        self.vars.push(VarData { parent: v, kind: VarKind::Float, bound: None, lits: vec![], needs_signed: false });
+        let float_lits = vec![(value, span)];
+        self.vars.push(VarData { parent: v, kind: VarKind::Float, bound: None, lits: vec![], float_lits, needs_signed: false });
         types.intern(TyKind::FloatVar(InferVar(v)))
     }
 
@@ -128,10 +155,12 @@ impl InferTable {
             return;
         }
         let lits = std::mem::take(&mut self.vars[rb as usize].lits);
+        let float_lits = std::mem::take(&mut self.vars[rb as usize].float_lits);
         let kind_b = self.vars[rb as usize].kind;
         let signed_b = self.vars[rb as usize].needs_signed;
         let da = &mut self.vars[ra as usize];
         da.lits.extend(lits);
+        da.float_lits.extend(float_lits);
         if kind_b == VarKind::Float {
             da.kind = VarKind::Float;
         }
@@ -156,7 +185,15 @@ impl InferTable {
                 }
                 BindCheck::Ok
             }
-            (_, TyKind::Float(_)) => BindCheck::Ok,
+            (_, TyKind::Float(f)) => {
+                if let Some((value, span)) = data.lits.iter().find(|(v, _)| !exact_in_float(*v, *f)) {
+                    return BindCheck::InexactInt { value: *value, span: *span };
+                }
+                match data.float_lits.iter().find(|(v, _)| beyond_float_range(*v, *f)) {
+                    Some((value, span)) => BindCheck::FloatOutOfRange { value: *value, span: *span },
+                    None => BindCheck::Ok,
+                }
+            }
             _ => BindCheck::Incompatible,
         }
     }

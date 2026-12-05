@@ -9,7 +9,7 @@ exist; they are never chained.
 
 | From | To | Note |
 |---|---|---|
-| untyped integer literal | any integer or floating point type | value must be representable |
+| untyped integer literal | any integer or floating point type | value must be representable (exactly, for floating point types) |
 | untyped float literal | `f32`, `f64` | |
 | `u8`/`u16`/`u32` | any wider unsigned type, any signed type that is wider | lossless widening |
 | `i8`/`i16`/`i32` | any wider signed type | lossless widening |

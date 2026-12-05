@@ -19,6 +19,9 @@ A literal without a suffix is *untyped*: it takes the type that its context requ
 variable, a parameter type, the type of the other operand of a binary operator, ...). If the context does not
 determine an integer type, the literal has type `i32` if its value fits, `i64` otherwise, and `u64` if it does not
 fit `i64` either. It is a compile error if the value is not representable in the type taken from the context.
+For a floating point type this means *exactly* representable (*since 0.0.6*): `f32` holds every integer up to
+2^24 = 16777216 and `f64` every integer up to 2^53 exactly, larger ones only if no rounding is needed. To accept the
+rounding, write a float literal (`16777217.0`) or convert explicitly (`x as f32`).
 
 ```oof
 u8  a = 200         // ok
@@ -26,6 +29,7 @@ u8  b = 300         // error: 300 does not fit u8
 c := 7              // i32
 d := 7u64           // u64
 f64 e = 3           // ok: an untyped integer literal may take a floating point type
+f32 g = 16777217    // error: not exactly representable in f32 (it would be rounded to 16777216)
 ```
 
 ## Floating point literals
@@ -38,7 +42,9 @@ exponent      = ( "e" | "E" ) [ "+" | "-" ] dec_digits ;
 float_suffix  = "f32" | "f64" ;
 ```
 
-An unsuffixed floating point literal takes a floating point type from its context and defaults to `f64`.
+An unsuffixed floating point literal takes a floating point type from its context and defaults to `f64`. It is a
+compile error if its value lies beyond the largest finite value of its type (`f32 x = 1e40`, `1e40f32`); values
+between are rounded to the nearest value of the type.
 
 ## Boolean literals
 

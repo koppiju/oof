@@ -38,6 +38,26 @@ fn literal_out_of_range() {
     err_main("u1 b = 1", "mismatched types");
 }
 
+/// D119: an integer literal where a float is expected must be exactly representable; float literals must lie in
+/// the range of the float type.
+#[test]
+fn literals_in_float_positions_must_be_exact() {
+    ok_main("f32 a = 16777216\nf32 b = -16777216\nf32 c = 4294967296\nf64 d = 9007199254740992\nf32 e = 3.4e38");
+    let inexact = "integer literal `2321331212332311233` is not exactly representable in `f32`";
+    err_main("f32 a = 2321331212332311233", inexact);
+    err_main("f32 a = 16777217", "is not exactly representable in `f32`");
+    err_main("f32 a = -16777217", "integer literal `-16777217` is not exactly representable in `f32`");
+    err_main("f64 a = 9007199254740993", "is not exactly representable in `f64`");
+    err("u0 f(f32 x) { }\nu8 main() { f(16777217)\n 0 }", "`16777217` is not exactly representable in `f32`");
+    // also when unified with a float literal
+    err_main("f32 a = 16777217 + 0.5", "is not exactly representable in `f32`");
+    let src = "u8 main() {\nf32 a = 16777217\n0\n}\n";
+    assert_eq!(fixed(src, "not exactly representable"), src.replace("16777217", "16777217.0"));
+    err_main("f32 a = 1e40", "float literal `1e40` is out of the range of `f32`");
+    err_main("f32 a = -1e40", "float literal `-1e40` is out of the range of `f32`");
+    err_main("a := 1e40f32", "out of the range of `f32`");
+}
+
 #[test]
 fn literal_typed_by_other_operand() {
     let t = ok_main("u8 a = 1\nb := a + 2\nc := 2 * a");

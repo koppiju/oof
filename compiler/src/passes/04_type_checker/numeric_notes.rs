@@ -60,6 +60,23 @@ fn int_to_float(a: IntTy, f: FloatTy) -> Vec<String> {
     notes
 }
 
+/// The notes explaining why an integer literal that is not exactly representable in `f` is rejected where a value
+/// of `f` is expected (D119).
+pub(super) fn inexact_int_literal_notes(f: FloatTy) -> Vec<String> {
+    let (fname, bits) = (float_name(f), significand_bits(f));
+    vec![
+        format!(
+            "`{fname}` represents every integer exactly only up to 2^{bits} = {}; larger integers are exact only if \
+             they are multiples of a power of two, the others are rounded",
+            1u64 << bits
+        ),
+        "an integer literal converts implicitly to a float type only if the value stays exact, like the integer \
+         types do"
+            .into(),
+        INT_TO_FLOAT_TABLE.into(),
+    ]
+}
+
 fn int_to_int(a: IntTy, b: IntTy) -> Vec<String> {
     let (an, bn) = (a.name(), b.name());
     let why = if a.is_signed() && !b.is_signed() {

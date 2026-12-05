@@ -1,0 +1,8 @@
+//@ compile-fail: integer literal `2321331212332311233` is not exactly representable in `f32`
+// An integer literal where a float is expected must keep its value exactly (D119): this one would be rounded.
+u0 scale(f32 factor) { }
+
+u8 main() {
+    scale(2321331212332311233)
+    0
+}

@@ -19,7 +19,7 @@ pub(super) mod overloads;
 mod patterns;
 mod predicates;
 
-use super::infer::InferTable;
+use super::infer::{InferTable, beyond_float_range};
 use super::types::{int_suffix_ty, primitive};
 use super::{Checker, path_str};
 use crate::datastructures::ir::ast;
@@ -27,7 +27,7 @@ use crate::datastructures::ir::hir::{self, ExprId, ExprKind, Lit};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::sigs::VariantSig;
-use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
+use crate::datastructures::types::ty::{FloatTy, FnTy, TyId, TyKind};
 use crate::passes::lexer::FloatSuffix;
 use crate::passes::resolver::Binding;
 
@@ -232,12 +232,17 @@ impl<'p> Checker<'p> {
                 self.add_expr(ExprKind::Lit(Lit::Int(v as u128)), ty, span, origin)
             }
             ast::Lit::Float { value, suffix } => {
-                let ty = match suffix {
-                    Some(FloatSuffix::F32) => self.common.f32,
-                    Some(FloatSuffix::F64) => self.common.f64,
-                    None => self.infer.new_float(&mut self.types),
-                };
                 let v = if negative { -*value } else { *value };
+                let ty = match suffix {
+                    Some(FloatSuffix::F32) => {
+                        if beyond_float_range(v, FloatTy::F32) {
+                            self.float_out_of_range(v, span, self.common.f32);
+                        }
+                        self.common.f32
+                    }
+                    Some(FloatSuffix::F64) => self.common.f64,
+                    None => self.infer.new_float(&mut self.types, v, span),
+                };
                 self.add_expr(ExprKind::Lit(Lit::Float(v)), ty, span, origin)
             }
             ast::Lit::Bool(b) => {
