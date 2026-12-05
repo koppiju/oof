@@ -19,6 +19,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   (`Box[S]` for `@impl(Fmt) struct Box[T](T x)` and an `S` without `Fmt`) is explained where it is used — in holes,
   `==`, `in`, trait bounds and method calls — by the field that does not implement `Tr`, instead of a hint to add
   the `@impl` that is already there.
+- Raw pointers lend themselves as weaker ones (D231): where a `#T` is expected, a `#mut T` is accepted without a
+  cast, as a `#own T` already was where `#mut T` or `#T` is expected. The address is copied and an owning pointer
+  stays owned. A pointer never becomes stronger implicitly: `#T` → `#mut T` and a plain pointer → `#own T` are
+  errors that explain why and show the explicit conversion.
 - `io::readln(prompt)` shows a prompt before reading a line: it writes `prompt` to standard output without a line
   break and flushes it, then reads like `io::readln()`, so `k := usize::parse(io::readln("num > "))!!` replaces an
   `io::print` before the read. A string literal or an f-string picks it; `io::try_readln(prompt)` returns the

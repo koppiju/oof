@@ -252,8 +252,8 @@ pub enum Coercion {
     DropCapabilities,
     /// a value or place of an `ext` type as one of its representation or back (D150): the bits are unchanged
     Reinterpret,
-    /// an owning raw pointer place `#own T` → `#mut T` / `#T` (D128): a copy of the address; the owning pointer is
-    /// not consumed
+    /// a raw pointer to a weaker plain one, `#own T` → `#mut T` / `#T` (D128) and `#mut T` → `#T` (D231): a copy of
+    /// the address; an owning pointer is not consumed
     RawAddress,
 }
 

@@ -352,6 +352,33 @@ fn owning_raw_pointers() {
     );
 }
 
+/// Raw pointers lend themselves as weaker ones without a cast (D231): `#own T` → `#mut T` → `#T`, in declarations,
+/// arguments and return values, also when a type argument is inferred; never stronger, never to another pointee.
+#[test]
+fn raw_pointers_weaken_implicitly() {
+    let ext = "extern \"C\" {\n #own u64 take()\n u0 give(#own u64 p)\n}\n\
+               u0 read(#u64 p) {}\nu0 write(#mut u64 p) {}\nu0 read_any[T](#T p) {}\n#u64 view(#mut u64 p) { p }\n";
+    // both steps, and both at once; the owning pointer is consumed only by `give`
+    ok(&format!(
+        "{ext}u8 main() {{ #own u64 p = unsafe take()\n #mut u64 m = p\n #u64 r = m\n #u64 s = p\n write(p)\n read(p)\n \
+         read(m)\n read_any(p)\n read_any(m)\n r2 := view(m)\n unsafe give(p)\n 0 }}"
+    ));
+    // `#T` never becomes `#mut T`: the error says why and how to get one
+    let src = "u0 write(#mut u64 p) {}\nu8 main() { mut u64 x = 1\n #u64 r = &x as #u64\n write(r)\n 0 }";
+    let d = error_with(src, "mismatched types: expected `#mut u64`, found `#u64`");
+    assert!(d.notes.iter().any(|n| n.contains("only to weaker ones (`#own T` → `#mut T` → `#T`)")), "{:?}", d.notes);
+    assert!(d.hints().iter().any(|h| h.contains("`p as #mut u64`")), "{:?}", d.notes);
+    assert!(d.labels.iter().any(|l| l.msg.contains("parameter `p` is declared here")), "{:?}", d.labels);
+    // nor does a plain pointer become an owning one
+    err_main(
+        "mut u64 x = 1\n #mut u64 m = &mut x as #mut u64\n #own u64 o = m\n ignore(o)",
+        "a plain raw pointer never becomes an owning one implicitly",
+    );
+    // the pointee type never changes implicitly (and the note on strengthening does not apply)
+    let d = error_with("u8 main() { mut u64 x = 1\n #mut u64 m = &mut x as #mut u64\n #u8 b = m\n 0 }", "expected `#u8`");
+    assert!(d.notes.iter().all(|n| !n.contains("weaker")), "{:?}", d.notes);
+}
+
 /// `x.f(..)` with a field `f` holding a function pointer names the field and proposes `(x.f)(..)`.
 #[test]
 fn calling_a_function_pointer_field_like_a_method() {

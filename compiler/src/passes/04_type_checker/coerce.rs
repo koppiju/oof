@@ -335,8 +335,9 @@ impl<'p> Checker<'p> {
             {
                 return Some((mk(self, Coercion::LinkWeaken, e), RANK_LINK));
             }
-            (TyKind::Raw { own: true, target: x, .. }, TyKind::Raw { own: false, mutable, target: y })
-                if (!mutable || self.frozen(e).is_none()) && self.eq_infer(*x, *y, commit).is_some() =>
+            // a raw pointer lends its address as a weaker one (D128, D231): `#own T` → `#mut T` → `#T`
+            (TyKind::Raw { own, mutable: from_mut, target: x }, TyKind::Raw { own: false, mutable, target: y })
+                if self.raw_weakens(e, *own, *from_mut, *mutable) && self.eq_infer(*x, *y, commit).is_some() =>
             {
                 return Some((mk(self, Coercion::RawAddress, e), RANK_LINK));
             }
@@ -443,6 +444,18 @@ impl<'p> Checker<'p> {
             return Some((mk(self, Coercion::WrapSome, e), RANK_WRAP));
         }
         None
+    }
+
+    /// Whether the raw pointer `e` (owning if `own`, else mutable if `from_mut`) converts implicitly to a plain raw
+    /// pointer, mutable if `to_mut` (D231): an owning pointer lends `#mut T`, or only `#T` where it is read through a
+    /// frozen place; `#mut T` lends `#T`. Never stronger: `#T` does not become `#mut T`.
+    fn raw_weakens(&mut self, e: ExprId, own: bool, from_mut: bool, to_mut: bool) -> bool {
+        match (own, to_mut) {
+            (true, true) => self.frozen(e).is_none(),
+            (true, false) => true,
+            (false, true) => false,
+            (false, false) => from_mut,
+        }
     }
 
     /// The conversion of a value to an `@implicit` `ext` type `N` through its representation `S` (D198): a value
@@ -602,7 +615,7 @@ impl<'p> Checker<'p> {
         };
         let notes = match note {
             Some(n) => vec![n.to_string()],
-            None => match self.growable_mismatch_notes(from, to) {
+            None => match self.raw_mismatch_notes(e, &fk, &tk).or_else(|| self.growable_mismatch_notes(from, to)) {
                 Some(notes) => notes,
                 None => numeric_mismatch_notes(&fk, &tk),
             },
@@ -641,6 +654,46 @@ impl<'p> Checker<'p> {
             });
         }
         self.diags.push(d);
+    }
+
+    /// Why the raw pointer `e` of kind `fk` does not convert to the raw pointer kind `tk` and what to write instead,
+    /// if the conversion would strengthen it (D231: raw pointers only weaken implicitly, `#own T` → `#mut T` → `#T`).
+    fn raw_mismatch_notes(&mut self, e: ExprId, fk: &TyKind, tk: &TyKind) -> Option<Vec<String>> {
+        let (
+            TyKind::Raw { own: from_own, mutable: from_mut, target },
+            TyKind::Raw { own: to_own, mutable: to_mut, target: to_target },
+        ) = (fk, tk)
+        else {
+            return None;
+        };
+        // only the pointer kind differs: a different pointee is a mismatch of its own
+        self.eq_infer(*target, *to_target, false)?;
+        let t = self.ty_str(*target);
+        let (why, hint) = match (*from_own, *to_own) {
+            (false, true) => (
+                "a plain raw pointer never becomes an owning one implicitly: `#own T` asserts that nothing else owns \
+                 the memory, which the compiler cannot know"
+                    .to_string(),
+                format!("if nothing else owns the memory, convert explicitly in an `unsafe` context: `p as #own {t}`"),
+            ),
+            (true, false) if *to_mut && self.frozen(e).is_some() => (
+                "the owning raw pointer is read through a frozen place (an immutable link or a read-only owner), so it \
+                 lends only a read-only address `#T`"
+                    .to_string(),
+                format!("expect `#{t}` here, or reach the owning pointer through a mutable place"),
+            ),
+            (false, false) if !from_mut && *to_mut => (
+                "raw pointers convert implicitly only to weaker ones (`#own T` → `#mut T` → `#T`): a `#T` may point to \
+                 memory that must not be changed"
+                    .to_string(),
+                format!(
+                    "take a `#mut {t}` where the pointer comes from, or convert explicitly with `p as #mut {t}` if the \
+                     memory may be changed"
+                ),
+            ),
+            _ => return None,
+        };
+        Some(vec![why, format!("hint: {hint}")])
     }
 
     /// A public associated function `from_..` of the struct or enum `to` that converts the value `e` into it: it takes
