@@ -3,7 +3,10 @@
 
 use std::path::PathBuf;
 
-use crate::diag::Diag;
+use oof::utils::diag::Diag;
+use oof::utils::diag::pretty::{Renderer, SingleFile};
+
+use crate::diag::error;
 use crate::manifest::{FILE_NAME, Manifest};
 
 /// The directory of the build output, below the project directory.
@@ -54,7 +57,7 @@ impl Project {
         if !project.root_file().is_file() {
             let msg = format!("the root file `{}` does not exist", project.manifest.root.display());
             let file = project.root_file();
-            let d = Diag::new(project.manifest.root_span.clone(), msg, "named here")
+            let d = error(project.manifest.root_span.clone(), msg, "named here")
                 .note("the root file is the module declaring `main`; the other modules are found from its `use`s")
                 .hint(format!("create `{}`, or name another file with `root = \"..\"` in `[package]`", file.display()));
             return Err(invalid(vec![d]));
@@ -94,9 +97,11 @@ impl LoadError {
             }
             LoadError::Unreadable(path, e) => eprintln!("error: cannot read `{}`: {e}", path.display()),
             LoadError::Invalid { path, source, diags } => {
-                let file = path.display().to_string();
+                let name = path.display().to_string();
+                let file = SingleFile { name: &name, text: source };
+                let mut renderer = Renderer::new(&file, color);
                 for d in diags {
-                    eprintln!("{}", d.render(&file, source, color));
+                    eprintln!("{}", renderer.render(d));
                 }
             }
         }

@@ -8,5 +8,4 @@ workspace = "../../compiler"
 
 [dependencies]
 oof = { path = "../../compiler" }
-ariadne = "0.6.0"
 toml = { version = "1.2.2", default-features = false, features = ["std", "parse"] }

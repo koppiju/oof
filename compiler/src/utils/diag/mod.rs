@@ -115,6 +115,11 @@ impl Diag {
         self.note(format!("hint: {}", hint.as_ref()))
     }
 
+    /// The hints (the notes starting with `hint: `), without the prefix.
+    pub fn hints(&self) -> Vec<&str> {
+        self.notes.iter().filter_map(|n| n.strip_prefix("hint: ")).collect()
+    }
+
     /// Adds a hint that a mechanical fix performs, with the fix.
     pub fn fix(self, fix: Fix) -> Diag {
         let mut d = self.hint(&fix.title);
@@ -154,11 +159,6 @@ impl Diag {
     /// The source of the module of the diagnostic, `source`, after applying its first fix.
     pub fn fixed(&self, source: &str) -> String {
         self.fixes.first().expect("a diagnostic with a fix").apply(source)
-    }
-
-    /// The hints (the notes starting with `hint: `), without the prefix.
-    pub fn hints(&self) -> Vec<&str> {
-        self.notes.iter().filter_map(|n| n.strip_prefix("hint: ")).collect()
     }
 }
 

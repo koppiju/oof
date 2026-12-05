@@ -9,7 +9,9 @@ use oof::utils::suggest::closest;
 use toml::Spanned;
 use toml::de::{DeString, DeTable, DeValue};
 
-use crate::diag::{Diag, one_of};
+use oof::utils::diag::Diag;
+
+use crate::diag::{error, one_of};
 use crate::settings::Settings;
 
 /// The file name of the project description.
@@ -69,7 +71,7 @@ impl Manifest {
             None => Settings::default(),
         };
         let modes = parse_modes(doc.get_ref(), &mut errors);
-        errors.sort_by_key(|d| d.span.start);
+        errors.sort_by_key(|d| d.span.lo);
         match package {
             Some((name, root, root_span)) if errors.is_empty() => {
                 Ok(Manifest { name, root, root_span, settings, modes })
@@ -123,7 +125,7 @@ fn collect(errors: &mut Vec<Diag>, mut diags: Vec<Diag>) -> Settings {
 fn syntax_error(e: &toml::de::Error, source: &str) -> Diag {
     let span = e.span().unwrap_or(0..0);
     let span = span.start.min(source.len())..span.end.min(source.len());
-    Diag::new(span, format!("invalid TOML: {}", e.message().trim_end()), "here")
+    error(span, format!("invalid TOML: {}", e.message().trim_end()), "here")
         .note("poof.toml is written in TOML (https://toml.io)")
         .hint("fix the syntax at the marked location")
 }
@@ -135,7 +137,7 @@ fn unknown_table(key: &Spanned<DeString<'_>>) -> Diag {
         Some(similar) => format!("did you mean `[{similar}]`?"),
         None => "the tables of poof.toml are `[package]`, `[settings]` and `[mode.<name>]`".to_string(),
     };
-    Diag::new(key.span(), format!("unknown table `{name}` in poof.toml"), "not a table of poof.toml")
+    error(key.span(), format!("unknown table `{name}` in poof.toml"), "not a table of poof.toml")
         .note("poof rejects unknown keys, so that a misspelt table is not ignored silently")
         .hint(hint)
 }
@@ -147,7 +149,7 @@ fn table<'t, 'i>(parent: &'t DeTable<'i>, key: &str, display: &str, errors: &mut
         DeValue::Table(t) => Some(t),
         other => {
             errors.push(
-                Diag::new(value.span(), format!("`{display}` must be a table"), format!("found {}", other.type_str()))
+                error(value.span(), format!("`{display}` must be a table"), format!("found {}", other.type_str()))
                     .note(format!("`{key}` holds keys of its own"))
                     .hint(format!("write the keys below a header `{display}`")),
             );
@@ -161,7 +163,7 @@ fn table<'t, 'i>(parent: &'t DeTable<'i>, key: &str, display: &str, errors: &mut
 fn parse_package(doc: &DeTable<'_>, errors: &mut Vec<Diag>) -> Option<(String, PathBuf, Range<usize>)> {
     let Some((header, _)) = doc.get_key_value("package") else {
         errors.push(
-            Diag::new(0..0, "poof.toml has no `[package]` table", "expected `[package]`")
+            error(0..0, "poof.toml has no `[package]` table", "expected `[package]`")
                 .note("the package table names the project, and with it the executable")
                 .hint("add `[package]` with `name = \"<name>\"`"),
         );
@@ -175,7 +177,7 @@ fn parse_package(doc: &DeTable<'_>, errors: &mut Vec<Diag>) -> Option<(String, P
         };
         let msg = format!("unknown key `{}` in `[package]`", key.get_ref());
         errors.push(
-            Diag::new(key.span(), msg, "not a package key")
+            error(key.span(), msg, "not a package key")
                 .note("poof rejects unknown keys, so that a misspelt key is not ignored silently")
                 .hint(hint),
         );
@@ -188,13 +190,13 @@ fn parse_package(doc: &DeTable<'_>, errors: &mut Vec<Diag>) -> Option<(String, P
             Ok(()) => Some(name),
             Err(reason) => {
                 let msg = format!("invalid package name `{name}`");
-                errors.push(Diag::new(span, msg, "invalid name").note(reason).hint("rename the package"));
+                errors.push(error(span, msg, "invalid name").note(reason).hint("rename the package"));
                 None
             }
         },
         None if package.get("name").is_none() => {
             errors.push(
-                Diag::new(header.span(), "`[package]` has no `name`", "this table needs a `name`")
+                error(header.span(), "`[package]` has no `name`", "this table needs a `name`")
                     .note("the package name is the name of the executable")
                     .hint("add `name = \"<name>\"`"),
             );
@@ -214,7 +216,7 @@ fn package_string(package: &DeTable<'_>, key: &str, errors: &mut Vec<Diag>) -> O
         None => {
             let msg = format!("invalid value of type {} for `{key}`", value.get_ref().type_str());
             errors.push(
-                Diag::new(value.span(), msg, "expected a string")
+                error(value.span(), msg, "expected a string")
                     .note(format!("`{key}` of `[package]` is a string"))
                     .hint("quote the value"),
             );
@@ -233,7 +235,7 @@ fn parse_modes(doc: &DeTable<'_>, errors: &mut Vec<Diag>) -> BTreeMap<String, Se
         if let Err(reason) = check_package_name(name.get_ref()) {
             let msg = format!("invalid mode name `{}`", name.get_ref());
             let reason = reason.replace("package", "mode");
-            errors.push(Diag::new(name.span(), msg, "invalid name").note(reason).hint("rename the mode"));
+            errors.push(error(name.span(), msg, "invalid name").note(reason).hint("rename the mode"));
             continue;
         }
         match Settings::parse(t, &display) {
@@ -300,7 +302,7 @@ mod tests {
             "invalid value `\"max\"` for `opt-level`",
         ]);
         let hint = Manifest::parse("[pakage]\n").unwrap_err().remove(1);
-        assert_eq!(hint.hint_text(), Some("did you mean `[package]`?"));
+        assert_eq!(hint.hints().first().copied(), Some("did you mean `[package]`?"));
     }
 
     #[test]
@@ -319,7 +321,7 @@ mod tests {
     fn syntax_errors_point_into_the_file() {
         let d = Manifest::parse("[package]\nname = \n").unwrap_err().remove(0);
         assert!(d.msg.starts_with("invalid TOML: "), "{}", d.msg);
-        assert!(d.span.start >= 10, "{:?}", d.span);
+        assert!(d.span.lo >= 10, "{:?}", d.span);
     }
 
     #[test]

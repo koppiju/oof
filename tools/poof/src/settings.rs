@@ -12,7 +12,9 @@ use oof::utils::suggest::closest;
 use toml::Spanned;
 use toml::de::{DeString, DeTable, DeValue};
 
-use crate::diag::{Diag, one_of};
+use oof::utils::diag::Diag;
+
+use crate::diag::{error, one_of};
 
 /// Which instrumentation report a command prints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,7 +74,7 @@ impl Settings {
         let mut settings = Settings::default();
         let mut errors: Vec<Diag> =
             table.iter().filter_map(|(key, value)| settings.set(key, value, table_name).err()).collect();
-        errors.sort_by_key(|d| d.span.start);
+        errors.sort_by_key(|d| d.span.lo);
         if errors.is_empty() { Ok(settings) } else { Err(errors) }
     }
 
@@ -164,7 +166,7 @@ fn unknown_key(key: &str, span: Range<usize>, table_name: &str) -> Diag {
             None => format!("the settings are {}", one_of(key_names())),
         },
     };
-    Diag::new(span, format!("unknown key `{key}` in `{table_name}`"), "not a compiler setting")
+    error(span, format!("unknown key `{key}` in `{table_name}`"), "not a compiler setting")
         .note("poof rejects unknown keys, so that a misspelt setting is not ignored silently")
         .hint(hint)
 }
@@ -179,7 +181,7 @@ impl Value<'_, '_> {
     /// The error that the value (described as `found`) is not `expected`, without a hint.
     fn invalid(&self, found: &str, expected: &str) -> Diag {
         let msg = format!("invalid value {found} for `{}`", self.key.name);
-        Diag::new(self.value.span(), msg, format!("expected {expected}"))
+        error(self.value.span(), msg, format!("expected {expected}"))
             .note(format!("`{}` sets {}", self.key.name, self.key.about))
     }
 
@@ -248,7 +250,7 @@ impl Value<'_, '_> {
             .iter()
             .map(|item| match item.get_ref().as_str() {
                 Some(s) => Ok(s.to_string()),
-                None => Err(Diag::new(item.span(), format!("invalid flag in `{}`", self.key.name), "not a string")
+                None => Err(error(item.span(), format!("invalid flag in `{}`", self.key.name), "not a string")
                     .note(format!("`{}` sets {}, one string per flag", self.key.name, self.key.about))
                     .hint("quote the flag, e.g. `\"-march=native\"`")),
             })
@@ -263,7 +265,8 @@ mod tests {
     /// The settings of the table `src`, or the messages and hints of its errors.
     fn parse(src: &str) -> Result<Settings, Vec<(String, Option<String>)>> {
         let table = DeTable::parse(src).expect("valid TOML");
-        let hints = |ds: Vec<Diag>| ds.iter().map(|d| (d.msg.clone(), d.hint_text().map(String::from))).collect();
+        let first_hint = |d: &Diag| d.hints().first().map(|h| h.to_string());
+        let hints = |ds: Vec<Diag>| ds.iter().map(|d| (d.msg.clone(), first_hint(d))).collect();
         Settings::parse(table.get_ref(), "[settings]").map_err(hints)
     }
 
