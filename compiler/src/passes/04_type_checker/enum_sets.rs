@@ -84,12 +84,13 @@ impl<'p> Checker<'p> {
         None
     }
 
-    /// The set type of the `atoms` (in any order, possibly repeated): a single enum is the enum type itself.
+    /// The set type of the `atoms` (in any order, possibly repeated): a single enum is the enum type itself, unless
+    /// it is an error set (whose name denotes the set of its error ids).
     pub(super) fn set_of_atoms(&mut self, mut atoms: Vec<DefId>) -> TyId {
         atoms.sort();
         atoms.dedup();
         match atoms.as_slice() {
-            [def] if self.program.def(*def).kind == DefKind::Enum => {
+            [def] if self.program.def(*def).kind == DefKind::Enum && !self.program.errset_enums.contains(def) => {
                 self.types.intern(TyKind::Enum { def: *def, args: vec![] })
             }
             _ => self.types.intern(TyKind::EnumSet(EnumSetTy::Union(atoms))),

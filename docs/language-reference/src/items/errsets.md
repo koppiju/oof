@@ -28,6 +28,12 @@ There are two forms:
   errset AppErr = IoErr | ParseErr
   ```
 
+*Since 0.0.9-preview (D228)*, `errset` is sugar for the [enum sets](enums.md#enum-sets) that replace it: an
+enumeration `errset IoErr(NOT_FOUND, DENIED)` declares the copy enum `IoErr` without payloads whose variants are the
+error ids, and a union declares a named set, the type alias of the set of its operands. The name of an error set
+stands for the set of its ids, so a value of `IoErr` is stored as a [variant id](enums.md#variant-ids) like a value
+of a union, and everything below holds as before. `errset` will be replaced by `@copy enum` and `use A | B as U`.
+
 ## Error ids
 
 Each error id belongs to exactly one enumeration: the error set that declares it. Its full name is

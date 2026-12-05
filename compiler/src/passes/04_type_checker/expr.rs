@@ -426,16 +426,16 @@ impl<'p> Checker<'p> {
                         None => v,
                     }
                 }
+                _ if self.program.is_errset(d) => {
+                    let d = self
+                        .err(span, format!("`{}` is an error set, not a value", name))
+                        .hint(format!("name one of its error ids: `{}::ID`", name));
+                    self.reject(d, origin)
+                }
                 DefKind::Struct | DefKind::Enum | DefKind::Primitive | DefKind::Extension => {
                     let d = self
                         .err(span, format!("`{}` is a type, not a value", name))
                         .hint(format!("call it to construct a value: `{}(..)`", name));
-                    self.reject(d, origin)
-                }
-                DefKind::Errset => {
-                    let d = self
-                        .err(span, format!("`{}` is an error set, not a value", name))
-                        .hint(format!("name one of its error ids: `{}::ID`", name));
                     self.reject(d, origin)
                 }
                 kind => {

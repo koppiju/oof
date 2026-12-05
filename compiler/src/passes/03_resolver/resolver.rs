@@ -110,9 +110,13 @@ pub struct Program {
     pub defs: Defs,
     /// the definition created for an AST node (items, fields, variants, methods)
     pub node_defs: HashMap<(ModuleId, NodeId), DefId>,
-    /// struct → fields, enum → variants, errset (enumeration) → error ids
+    /// struct → fields, enum → variants (also the error ids of an `errset` enumeration)
     pub children: HashMap<DefId, Vec<DefId>>,
-    /// errset (union) → member errsets as written (resolved by the type checker)
+    /// the enums declared by an `errset` enumeration (D228: `errset E(A, B)` declares the enum `E` without payloads,
+    /// whose name denotes the set of its variants, the *error ids*)
+    pub errset_enums: HashSet<DefId>,
+    /// the type aliases declared by an `errset` union (`errset U = A | B`, D228) → the operands as written (resolved
+    /// by the type checker)
     pub errset_unions: HashMap<DefId, Vec<ast::Path>>,
     pub impls: Vec<ImplInfo>,
     /// type alias or `ext` type → the type it is made from (D150; lowered by the type checker)
@@ -203,6 +207,17 @@ impl Program {
 
     pub fn module(&self, id: ModuleId) -> &ModuleData {
         &self.modules[id.0 as usize]
+    }
+
+    /// Whether `def` is an error id: a variant of an enum declared by an `errset` enumeration (D228).
+    pub fn is_error_id(&self, def: DefId) -> bool {
+        let d = self.def(def);
+        d.kind == DefKind::Variant && d.parent.is_some_and(|set| self.errset_enums.contains(&set))
+    }
+
+    /// Whether `def` is declared by `errset`: an enumeration (an enum) or a union (a type alias), D228.
+    pub fn is_errset(&self, def: DefId) -> bool {
+        self.errset_enums.contains(&def) || self.errset_unions.contains_key(&def)
     }
 
     /// Whether the root module could be loaded (a program whose root file is unreadable has only the prelude).
@@ -333,7 +348,10 @@ impl Program {
                 TypeTarget::Entry { module, name } => self.module(self.module_named(module)?).names.get(name)?.clone(),
             };
             match target {
-                Binding::Def(d) if self.def(d).kind == DefKind::TypeAlias => current = d,
+                // an alias of a type alias names what that alias names; an error set union is a set type
+                Binding::Def(d) if self.def(d).kind == DefKind::TypeAlias && !self.errset_unions.contains_key(&d) => {
+                    current = d
+                }
                 target => return Some(target),
             }
         }
@@ -863,21 +881,27 @@ impl<'a> Loader<'a> {
                 self.declare(module, &e.name, d);
                 d
             }
+            // sugar (D228): an enumeration declares an enum whose variants are the error ids, a union a type alias
             ItemKind::Errset(e) => {
-                let d = self.new_def(DefKind::Errset, &e.name.name, module, parent, item.is_pub, e.name.span);
-                match &e.body {
+                let name = &e.name;
+                let d = match &e.body {
                     ast::ErrsetBody::Enumeration(ids) => {
+                        let d = self.new_def(DefKind::Enum, &name.name, module, parent, item.is_pub, name.span);
                         let ids = ids
                             .iter()
-                            .map(|id| self.new_def(DefKind::ErrorId, &id.name, module, Some(d), item.is_pub, id.span))
+                            .map(|id| self.new_def(DefKind::Variant, &id.name, module, Some(d), item.is_pub, id.span))
                             .collect();
                         self.program.children.insert(d, ids);
+                        self.program.errset_enums.insert(d);
+                        d
                     }
                     ast::ErrsetBody::Union(paths) => {
+                        let d = self.new_def(DefKind::TypeAlias, &name.name, module, parent, item.is_pub, name.span);
                         self.program.errset_unions.insert(d, paths.clone());
+                        d
                     }
-                }
-                self.declare(module, &e.name, d);
+                };
+                self.declare(module, name, d);
                 d
             }
             ItemKind::Fn(f) => {
@@ -1095,7 +1119,8 @@ mod tests {
             span: Span::default(),
         };
         let Some(Binding::Def(denied)) = p.resolve_path(root, &path) else { panic!() };
-        assert_eq!(p.def(denied).kind, DefKind::ErrorId);
+        assert_eq!(p.def(denied).kind, DefKind::Variant);
+        assert!(p.def(denied).parent.is_some_and(|set| p.errset_enums.contains(&set)));
     }
 
     #[test]

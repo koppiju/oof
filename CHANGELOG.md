@@ -12,6 +12,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   break and flushes it, then reads like `io::readln()`, so `k := usize::parse(io::readln("num > "))!!` replaces an
   `io::print` before the read. A string literal or an f-string picks it; `io::try_readln(prompt)` returns the
   errors instead of panicking (D218).
+- `errset` is sugar now (D228): an enumeration declares a copy enum without payloads whose variants are the error
+  ids, a union the type alias of the set of its operands. The name of an error set stands for the set of its ids,
+  so error values keep their representation, every program behaves as before, and the generated C is the same
+  apart from the numbers of the ids. Error sets and enums mix freely in set types (`!IoErr | Unit`).
 - Enum set types (D228): `A | B` and `A & B` combine C-like enums that are not generic and error sets into a set
   of variants, in any type position (`NumErr e = ..`, error clauses `T f() !ParseErr | RangeErr`,
   type arguments) and as named sets (`pub use ParseErr | RangeErr as NumErr`). Sets compare by contents (`A | A` is

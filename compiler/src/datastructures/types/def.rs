@@ -1,4 +1,5 @@
-//! Definitions: every named entity of a program (items, fields, variants, error ids, modules).
+//! Definitions: every named entity of a program (items, fields, variants, modules). An error set is an enum (its
+//! error ids are variants) or a type alias (a union), D228.
 
 use crate::datastructures::span::Span;
 
@@ -15,8 +16,6 @@ pub enum DefKind {
     Field,
     Enum,
     Variant,
-    Errset,
-    ErrorId,
     Fn,
     /// a method or associated function inside an `impl`
     AssocFn,
@@ -32,7 +31,7 @@ pub enum DefKind {
 }
 
 impl DefKind {
-    /// The kind with an article, as diagnostics name it: `a struct`, `an error id`, ...
+    /// The kind with an article, as diagnostics name it: `a struct`, `an enum variant`, ...
     pub fn described(self) -> &'static str {
         match self {
             DefKind::Module => "a module",
@@ -40,8 +39,6 @@ impl DefKind {
             DefKind::Field => "a field",
             DefKind::Enum => "an enum",
             DefKind::Variant => "an enum variant",
-            DefKind::Errset => "an error set",
-            DefKind::ErrorId => "an error id",
             DefKind::Fn | DefKind::AssocFn => "a function",
             DefKind::Static => "a global variable",
             DefKind::Trait => "a trait",
