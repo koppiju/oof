@@ -401,6 +401,26 @@ fn module_functions_that_are_members_of_a_type_name_the_type() {
     assert_eq!(error_with(&src, "fs::read_link").hints(), vec![hint]);
 }
 
+/// Calls of the byte-level heap functions that the typed `sal.heap` replaced (D229) say what replaced them: `free` is
+/// renamed by a fix, a call of `alloc` or `realloc` written the old way explains the new signature.
+#[test]
+fn calls_of_the_replaced_heap_functions_name_their_replacement() {
+    let main = |body: &str| format!("use sal.heap\nu8 main() {{\n{body}\n 0\n}}\n");
+    let src = main(" #own u8 p = unsafe heap::alloc[u8](4)!!\n unsafe heap::free(p)");
+    let d = error_with(&src, "cannot find function `heap::free`");
+    assert!(d.notes[0].contains("`free(#own u8 p)` was replaced by `dealloc[T](#own T p)`"), "{:?}", d.notes);
+    assert_eq!(d.hints(), vec!["rename the call to `heap::dealloc`"]);
+    assert!(d.fixed(&src).contains(" unsafe heap::dealloc(p)"));
+    let d = error_with(&main(" p := unsafe heap::alloc(16, 8) else return 1"), "expected 1 argument, found 2");
+    let hint = "allocate `count` elements with `unsafe heap::alloc[T](count)!` (or handle the error with `catch`)";
+    assert!(d.hints().contains(&hint), "{:?}", d.notes);
+    assert!(d.notes.iter().any(|n| n.contains("takes a number of elements of type `T`")), "{:?}", d.notes);
+    let old_realloc = " q, _ := unsafe heap::realloc(p, 64)\n unsafe heap::dealloc(q)";
+    let d = error_with(&main(&format!(" #own u8 p = unsafe heap::alloc[u8](4)!!\n{old_realloc}")), "realloc");
+    let hint = "resize with `unsafe heap::realloc(&mut p, count)!` and keep using `p`";
+    assert!(d.hints().contains(&hint), "{:?}", d.notes);
+}
+
 /// A method that the receiver lacks but a type made from it has names that type and how to make one (D219: a
 /// `Path` reads no contents, a `File` opened from it does).
 #[test]

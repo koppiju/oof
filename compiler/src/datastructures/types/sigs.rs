@@ -241,9 +241,13 @@ pub struct Typed {
     /// generic items, traits and implementations; emptied by monomorphization, after which `structs`, `enums`,
     /// `fns` and `bodies` describe concrete items only
     pub generic: GenericItems,
-    /// the instances of generic structs and enums → their generic declarations (`Pair[u32, u1]` → `Pair`), filled by
-    /// monomorphization: messages that ask to change a declaration name the declaration, not the instance
+    /// the instances of generic structs, enums and functions → their generic declarations (`Pair[u32, u1]` →
+    /// `Pair`), filled by monomorphization: messages that ask to change a declaration name the declaration, and
+    /// messages that suggest a call name the generic function, not the instance
     pub generic_of: HashMap<DefId, DefId>,
+    /// the signatures of the generic functions (in terms of their type parameters), kept by monomorphization for
+    /// messages that suggest calling one (`unsafe heap::dealloc(p)`); no later pass compiles them
+    pub generic_fns: HashMap<DefId, FnSig>,
     /// the functions declared `@intrinsic("..")` (`docs/language-reference/src/stdlib/cix.md`): they have no body;
     /// monomorphization replaces their calls by [`hir::Intrinsic::Cix`] or, for the type queries, by constants
     pub cix: HashMap<DefId, CixOp>,

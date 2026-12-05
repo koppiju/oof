@@ -203,34 +203,47 @@ pub errset RandomErr ( UNSUPPORTED, OTHER )
 ## sal.heap
 
 The heap of the port; on POSIX the C library's `malloc`. All functions are unsafe: the caller must not use a block
-after freeing it (see [Unsafe code and FFI](../../language-reference/book/unsafe.html)). Blocks are owning raw
-pointers `#own u8` (*since 0.0.9*), which are linear: the compiler makes sure every block is freed exactly once,
-handed on or deliberately leaked with `ignore(p)`, and a forgotten block is an error whose hint names `heap::free`
-(see [Owning raw pointers](../../language-reference/book/types/indirection.html#owning-raw-pointers)).
+after giving it back (see [Unsafe code and FFI](../../language-reference/book/unsafe.html)). The heap is typed
+(*since 0.0.9*): a block holds `count` values of an element type `T`, is aligned for `T` and is an owning raw pointer
+`#own T`, which is linear: the compiler makes sure every block is given back exactly once, handed on or deliberately
+leaked with `ignore(p)`, and a forgotten block is an error whose hint names `unsafe heap::dealloc(p)` (see
+[Owning raw pointers](../../language-reference/book/types/indirection.html#owning-raw-pointers)). Sizes are element
+counts; a count whose size in bytes, `count * sizeof(T)`, does not fit into a `usize` fails like a block for which no
+memory is left, never with a smaller block. A block for no bytes (`count` 0, or a zero-sized `T` like `u0`) is a real
+block too and is given back the same way.
 
-| Item | Description |
+`HeapErr`: why the heap could not hand out a block. `OUT_OF_MEMORY`: no memory is left, or `count * sizeof(T)` does
+not fit into a `usize`.
+
+| Function | Description |
 |---|---|
-| `pub usize MAX_ALIGN = 16` | The largest alignment `alloc` and `realloc` guarantee. |
-| `pub unsafe ?#own u8 alloc(usize size, usize align)` | A new uninitialized block of `size` bytes aligned to `align` (at most `MAX_ALIGN`), or `none` if no memory is left or the alignment is too large. |
-| `pub unsafe (#own u8, u1) realloc(#own u8 p, usize size)` | The block `p` resized to `size` bytes, keeping its contents up to the smaller size, and `true`; if no memory is left, `p` itself, unchanged, and `false`. Either way the caller owns exactly the returned block. |
-| `pub unsafe u0 free(#own u8 p)` | Releases the block `p` (from `alloc` or `realloc`) and consumes it. |
+| `pub unsafe #own T alloc[T](usize count) !HeapErr` | A new uninitialized block for `count` values of type `T`. |
+| `pub unsafe u0 realloc[T](&mut #own T p, usize count) !HeapErr` | Resizes the block `p` in place to `count` values, keeping its contents up to the smaller size; the block may move, `p` then owns the moved one. On an error `p` is unchanged and still owns the old block. |
+| `pub unsafe u0 dealloc[T](#own T p)` | Gives the block `p` back and consumes it. |
+
+`realloc` takes a link to the owning pointer, so it resizes a block that lives in a field through `&mut this.buf`
+without moving it out of the value. (Until the heap was typed, `alloc(size, align)` returned `?#own u8`,
+`realloc(p, size)` returned the resized block and a flag, and `free` gave a block back; calls written that way are
+errors that say how to write them now.)
 
 ```oof
 use std.io
 use sal.heap
 
 u8 main() {
-    p := unsafe heap::alloc(64, 8) else return 1
-    unsafe { *p = 7u8 }
-    q, grown := unsafe heap::realloc(p, 4096)    // `q` is `p` itself if `grown` is false
-    io::println(f"{unsafe *q} {grown}")
-    unsafe heap::free(q)
+    mut #own u32 p = unsafe heap::alloc[u32](16)!!
+    unsafe { *p = 7 }
+    unsafe heap::realloc(&mut p, 1024) catch e {       // `p` is unchanged on an error
+        io::println(f"not resized: {e}")
+    }
+    io::println(f"{unsafe *p}")
+    unsafe heap::dealloc(p)
     0
 }
 ```
 
 ```text
-7 true
+7
 ```
 
 ## sal.process

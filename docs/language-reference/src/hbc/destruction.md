@@ -130,12 +130,12 @@ follow links into the group. Two rules keep that safe, both without a new runtim
   emptied value is never observed.
 
   ```oof
-  struct Vector[T](#mut T buf, usize len, usize cap)
+  struct Vector[T](#own T buf, usize len, usize cap)
   impl Vector[T] {
       // ..
       @implicit pub u0 drop(Self self) {
           buf, .. := self
-          unsafe heap::free(buf as #mut u8)
+          unsafe heap::dealloc(buf)
       }
   }
 

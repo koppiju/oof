@@ -1,0 +1,24 @@
+//@ compile-fail: a link into a `Res` is created here, and it may be stored where a destructor can read it
+// `replace` writes its new value through the link it is given: a link into a `Res` passed as the new value is
+// stored. (The link `&mut w.seen` itself is not: replacing through a link into a value is fine.)
+use std.io
+struct Leaf(i32 id)
+struct Res(*Leaf l, i32 k)
+impl Res {
+    @implicit pub u0 drop(Self self) {
+        l, k := self
+        io::println(f"res {k} taken apart, leaf {l.id}")
+    }
+}
+struct Watcher(?&Res seen)
+impl Watcher {
+    @implicit pub u0 drop(Self self) {
+        match self.seen { some(r) => io::println(f"watcher sees {r.k}"), none => io::println("none") }
+    }
+}
+u8 main() {
+    mut w := Watcher(none)
+    r := Res(new Leaf(1), 2)
+    _old := replace(&mut w.seen, some(&r))
+    0
+}

@@ -58,6 +58,7 @@ mod conditions;
 mod numeric;
 mod numeric_notes;
 mod on_error;
+mod retired;
 mod sources;
 mod consts;
 mod ctors;
@@ -411,6 +412,7 @@ impl<'p> Checker<'p> {
             init_order: self.init_order,
             runtime_inits: self.runtime_inits,
             generic_of: HashMap::new(),
+            generic_fns: HashMap::new(),
             cix: self.cix,
             builtin_methods: self.builtin_methods,
             bodies: self.bodies,

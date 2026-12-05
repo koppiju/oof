@@ -1,10 +1,10 @@
-//@ compile-fail: hint: free the memory with `heap::free(p)`
-// A block of `sal.heap` is an owning raw pointer `#own u8`: forgetting to free it is an error whose hint names
-// `heap::free`.
+//@ compile-fail: hint: free the memory with `unsafe heap::dealloc(p)`
+// A block of `sal.heap` is an owning raw pointer `#own T`: forgetting to free it is an error whose hint names
+// `heap::dealloc`, generic over the element type, so the call needs no conversion.
 use sal.heap
 
 u8 main() {
-    p := unsafe heap::alloc(16, 8) else return 1
-    unsafe { *p = 1u8 }
+    p := unsafe heap::alloc[u32](4)!!
+    unsafe { *p = 1 }
     0
 }

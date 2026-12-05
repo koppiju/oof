@@ -25,9 +25,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   module, its imports and the prelude, or public in a module imported by name) whose first parameter takes `x` by
   value (`->`) or by link (`.`) are offered after the members; accepting one rewrites the receiver into the call
   (`p.show` becomes `show(&p)`). An owning raw pointer gets `ignore` and the functions that free it, with `unsafe`
-  and the conversion they need: in a destructor, `buf->` offers `heap::free`, which writes `unsafe heap::free(buf as
-  #own u8)`. After the `.` of a module (`heap.`), its items are offered as after `heap::`, and accepting one writes
-  `heap::alloc`.
+  and the conversion they need: in a destructor, `buf->` offers `heap::dealloc`, which writes
+  `unsafe heap::dealloc(buf)`. After the `.` of a module (`heap.`), its items are offered as after `heap::`, and
+  accepting one writes `heap::alloc`.
 - The language server shows inferred types as inlay hints where they would be written: before the name of a
   variable declared without a type (`i32 x := 32`, `for` variables, lambda parameters, one hint per unpacked
   target) and after a generic type written without its type arguments (`Map[usize, [char]] m = for ..`,
@@ -182,14 +182,21 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   panics. Code that must tell an empty line from the end, such as a loop over a piped file, uses
   `while some(line) = io::try_readln()!! { .. }`; the earlier `while some(line) = io::readln()` is a type error
   whose fix calls `io::try_readln()!!`.
-- `sal.heap` hands out owning raw pointers (D128): `alloc` returns `?#own u8`, `free` takes `#own u8`, and
-  `realloc(#own u8 p, usize size)` returns `(#own u8, u1)`, the resized block and `true`, or `p` itself and `false`
-  when no memory is left, so the caller owns exactly one block on both outcomes (before, it returned `?#mut u8` and
-  the old block was only owned by documentation). A block that is never freed is now the linear-value error, and the
-  message and hint of that error for `#own T` name the freeing functions that are visible (`heap::free(p)`, an
-  `extern "C"` `free`) instead of a generic `free(p)`.
+- `sal.heap` is typed and hands out owning raw pointers (D128, D229): `alloc[T](usize count)` returns `#own T`, a
+  block for `count` values of `T` aligned for `T`, `realloc[T](&mut #own T p, usize count)` resizes the block in
+  place through a link to the owning pointer (so a vector grows its `#own T` field with
+  `heap::realloc(&mut this.buf, n)` without moving it out), and `dealloc[T](#own T p)` gives a block back. Failures
+  are errors of the new error set `HeapErr` (`OUT_OF_MEMORY`), also when `count * sizeof(T)` does not fit into a
+  `usize`; a failed `realloc` leaves `p` unchanged. This replaces the byte-level `alloc(size, align)` returning
+  `?#own u8`, `realloc(p, size)` returning the block and a flag, `free` and `MAX_ALIGN` (before, `alloc` returned
+  `?#mut u8` and the old block was only owned by documentation): a call of `heap::free` is an error whose fix renames
+  it to `heap::dealloc`, and a call of `alloc` or `realloc` written the old way explains the new signature. A block
+  that is never freed is the linear-value error, and the message and hint of that error for `#own T` name the
+  freeing functions that are visible, generic ones included (`unsafe heap::dealloc(p)`, an `extern "C"` `free`),
+  instead of a generic `free(p)`. A destructor may still unpack `self` when a link into its value is passed to
+  `replace` (`replace(&mut this.buf, ..)` stores the new value through the link, not the link itself).
 - `T x := e` is a typed declaration: the same as `T x = e`, with an empty condition, for every form of type
-  (`u32 n := 4`, `?#mut u8 r := unsafe heap::alloc(16, 4)`, `mut (u32, u1) t := (1, true)`, `Pair[u32] p := ..`)
+  (`u32 n := 4`, `#own u8 r := unsafe heap::alloc[u8](16)!!`, `mut (u32, u1) t := (1, true)`, `Pair[u32] p := ..`)
   and for global variables (`u32 LIMIT := 10`). Before, `:=` only declared variables of an inferred type, and a
   type before it was an error. `T x = e` stays valid; after a condition only `=` follows (`T x: cond := e` is an
   error that labels the condition and shows the form with `=`).

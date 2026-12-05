@@ -198,7 +198,7 @@ mod tests {
         assert_eq!(text(&src, d.labels[0].span), "data");
         assert_eq!(d.labels[0].msg, "field `data` has the linear type `#own T`");
         let hint = d.notes.iter().find(|n| n.starts_with("hint:")).expect("a hint");
-        assert!(hint.contains("`data, _, _ := self`") && hint.contains("`unsafe heap::free(data as #own u8)`"), "{hint}");
+        assert!(hint.contains("`data, _, _ := self`") && hint.contains("`unsafe heap::dealloc(data)`"), "{hint}");
     }
 
     #[test]
@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn a_generic_destructor_that_frees_its_owning_pointer_is_accepted() {
-        let drop = "data, _, _ := self\n        unsafe heap::free(data as #own u8)";
+        let drop = "data, _, _ := self\n        unsafe heap::dealloc(data)";
         assert!(errors(&vector(drop, "")).is_empty());
         assert!(errors(&vector(drop, "u8 main() {\n    _v := Vector[u32]::empty()\n    0\n}")).is_empty());
     }

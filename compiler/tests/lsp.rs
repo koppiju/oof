@@ -1707,12 +1707,12 @@ fn completion_offers_postfix_calls_that_consume_an_owning_raw_pointer() {
     client.open(&main, POSTFIX_PROGRAM);
     let items = client.completions_after(&main, POSTFIX_PROGRAM, "buf->", 0);
     let labels: Vec<&str> = items.iter().map(|i| i.split(": ").next().unwrap()).collect();
-    assert_eq!(labels, ["ignore", "heap::free"], "{items:#?}");
+    assert_eq!(labels, ["ignore", "heap::dealloc"], "{items:#?}");
     let line = "        buf->\n";
-    let free = client.completion_item(&main, POSTFIX_PROGRAM, "buf->", "heap::free");
-    assert_eq!((free["filterText"].clone(), free["sortText"].clone()), (json!("free"), json!("2heap::free")));
+    let free = client.completion_item(&main, POSTFIX_PROGRAM, "buf->", "heap::dealloc");
+    assert_eq!((free["filterText"].clone(), free["sortText"].clone()), (json!("dealloc"), json!("2heap::dealloc")));
     let freed = apply_item(POSTFIX_PROGRAM, &free);
-    assert_eq!(freed, POSTFIX_PROGRAM.replace(line, "        unsafe heap::free(buf as #own u8)\n"));
+    assert_eq!(freed, POSTFIX_PROGRAM.replace(line, "        unsafe heap::dealloc(buf)\n"));
     let ignore = client.completion_item(&main, POSTFIX_PROGRAM, "buf->", "ignore");
     assert_eq!(ignore["labelDetails"]["description"], json!("ignore(buf)"));
     let ignored = apply_item(POSTFIX_PROGRAM, &ignore);
@@ -1773,7 +1773,7 @@ fn completion_after_the_dot_of_a_module_offers_its_items() {
     client.open(&main, text);
     let items = client.completions_after(&main, text, "heap.", 0);
     let labels: Vec<&str> = items.iter().map(|i| i.split(": ").next().unwrap()).collect();
-    for item in ["::alloc", "::free", "::realloc", "::MAX_ALIGN"] {
+    for item in ["::alloc", "::dealloc", "::realloc", "::HeapErr"] {
         assert!(labels.contains(&item), "{item}: {items:#?}");
     }
     let alloc = client.completion_item(&main, text, "heap.", "::alloc");

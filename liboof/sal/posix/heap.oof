@@ -2,38 +2,48 @@
 // `unsafe`: the caller is responsible for every block it gets (see "Unsafe code and FFI" in the reference);
 // programs normally use `new` and growable arrays instead.
 
+use cix.arith
 use .sys
 
-/// The largest alignment `alloc` and `realloc` guarantee, in bytes.
-pub usize MAX_ALIGN = 16
+/// Why the heap could not hand out a block.
+pub errset HeapErr (
+    /// No memory is left, or the size of the block (`count * sizeof(T)`) does not fit into a `usize`.
+    OUT_OF_MEMORY,
+)
 
-/// A new uninitialized block of `size` bytes aligned to `align` (a power of two, at most `MAX_ALIGN`), or `none` if no
-/// memory is left or the alignment is too large. The caller owns the block (`#own`, linear): it must give it back
-/// with `free` (or hand it on), the compiler rejects a block that is forgotten.
-pub unsafe ?#own u8 alloc(usize size, usize align) {
-    if align > MAX_ALIGN { return none }
-    p := unsafe sys::oofport_alloc(size)
-    if p == 0usize as #mut u8 { return none }
-    // the C library hands out a block nothing else owns
-    unsafe p as #own u8
+/// A new uninitialized block for `count` values of type `T`, aligned for `T`. The caller owns the block (`#own T`,
+/// linear): it must give it back with `dealloc` (or hand it on), the compiler rejects a block that is forgotten. A
+/// block for no bytes (`count` 0, or a zero-sized `T`) is a real block too and is given back the same way.
+/// `OUT_OF_MEMORY` if no memory is left or `count * sizeof(T)` overflows.
+pub unsafe #own T alloc[T](usize count) !HeapErr {
+    p := unsafe sys::oofport_alloc(byte_size[T](count)!)
+    if p == 0usize as #mut u8 { oof::OUT_OF_MEMORY }
+    // the C library hands out a block nothing else owns, aligned for every type of oof (16 bytes), so for `T`
+    unsafe p as #own T
 }
 
-/// The block `p` (from `alloc` or `realloc`) resized to `size` bytes, keeping its contents up to the smaller size, and
-/// `true`; the block may move, so only the returned one is used afterwards. If no memory is left, the result is `p`
-/// itself, unchanged, and `false`: either way the caller owns exactly the returned block.
-pub unsafe (#own u8, u1) realloc(#own u8 p, usize size) {
-    q := unsafe sys::oofport_realloc(p, size)
-    // on failure the C library leaves `p` as it was: it is still the caller's block
-    if q == 0usize as #mut u8 { return (p, false) }
-    // the C library has moved or resized the block: only `q` owns it now
-    ignore(p)
-    (unsafe q as #own u8, true)
+/// Resizes the block `p` (from `alloc`) in place to hold `count` values of type `T`, keeping its contents up to the
+/// smaller size; the block may move, `p` then owns the moved one. `OUT_OF_MEMORY` if no memory is left or
+/// `count * sizeof(T)` overflows: `p` is unchanged then and still owns the old block.
+pub unsafe u0 realloc[T](&mut #own T p, usize count) !HeapErr {
+    q := unsafe sys::oofport_realloc(*p as #mut u8, byte_size[T](count)!)
+    // on failure the C library leaves the block as it was: `p` still owns it
+    if q == 0usize as #mut u8 { oof::OUT_OF_MEMORY }
+    // the C library has moved or resized the block: `q` owns it now, and the old address in `p` is given up
+    ignore(replace(p, unsafe q as #own T))
 }
 
-/// Releases the block `p`, which came from `alloc` or `realloc`, and consumes it. Addresses derived from it must not be
-/// used afterwards.
-pub unsafe u0 free(#own u8 p) {
-    unsafe sys::oofport_free(p)
+/// Releases the block `p`, which came from `alloc` (possibly resized by `realloc`), and consumes it. Addresses derived
+/// from it must not be used afterwards.
+pub unsafe u0 dealloc[T](#own T p) {
+    unsafe sys::oofport_free(p as #mut u8)
     // the C library has taken the block back
     ignore(p)
+}
+
+/// The size in bytes of `count` values of type `T`; `OUT_OF_MEMORY` if it does not fit into a `usize`.
+usize byte_size[T](usize count) !HeapErr {
+    size := arith::mul_overflow(count, sizeof(T))
+    if size.overflowed { oof::OUT_OF_MEMORY }
+    size.value
 }

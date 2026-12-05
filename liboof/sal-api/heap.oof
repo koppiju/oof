@@ -1,19 +1,23 @@
 // The SAL interface of `sal.heap` (liboof §5.2): what every port provides, as declarations; a port module must
 // declare exactly these public items with these signatures.
 
-/// The largest alignment `alloc` and `realloc` guarantee, in bytes.
-pub usize MAX_ALIGN = 16
+/// Why the heap could not hand out a block.
+pub errset HeapErr (
+    /// No memory is left, or the size of the block (`count * sizeof(T)`) does not fit into a `usize`.
+    OUT_OF_MEMORY,
+)
 
-/// A new uninitialized block of `size` bytes aligned to `align` (a power of two, at most `MAX_ALIGN`), or `none` if no
-/// memory is left or the alignment is too large. The caller owns the block (`#own`, linear): it must give it back
-/// with `free` (or hand it on), the compiler rejects a block that is forgotten.
-pub unsafe ?#own u8 alloc(usize size, usize align)
+/// A new uninitialized block for `count` values of type `T`, aligned for `T`. The caller owns the block (`#own T`,
+/// linear): it must give it back with `dealloc` (or hand it on), the compiler rejects a block that is forgotten. A
+/// block for no bytes (`count` 0, or a zero-sized `T`) is a real block too and is given back the same way.
+/// `OUT_OF_MEMORY` if no memory is left or `count * sizeof(T)` overflows.
+pub unsafe #own T alloc[T](usize count) !HeapErr
 
-/// The block `p` (from `alloc` or `realloc`) resized to `size` bytes, keeping its contents up to the smaller size, and
-/// `true`; the block may move, so only the returned one is used afterwards. If no memory is left, the result is `p`
-/// itself, unchanged, and `false`: either way the caller owns exactly the returned block.
-pub unsafe (#own u8, u1) realloc(#own u8 p, usize size)
+/// Resizes the block `p` (from `alloc`) in place to hold `count` values of type `T`, keeping its contents up to the
+/// smaller size; the block may move, `p` then owns the moved one. `OUT_OF_MEMORY` if no memory is left or
+/// `count * sizeof(T)` overflows: `p` is unchanged then and still owns the old block.
+pub unsafe u0 realloc[T](&mut #own T p, usize count) !HeapErr
 
-/// Releases the block `p`, which came from `alloc` or `realloc`, and consumes it. Addresses derived from it must not be
-/// used afterwards.
-pub unsafe u0 free(#own u8 p)
+/// Releases the block `p`, which came from `alloc` (possibly resized by `realloc`), and consumes it. Addresses derived
+/// from it must not be used afterwards.
+pub unsafe u0 dealloc[T](#own T p)

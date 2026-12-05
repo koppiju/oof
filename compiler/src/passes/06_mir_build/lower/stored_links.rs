@@ -250,7 +250,13 @@ impl Flow<'_, '_, '_> {
                     given.iter().skip(1).for_each(|l| self.store(l.clone()));
                     all
                 }
-                Intrinsic::Replace | Intrinsic::Swap | Intrinsic::Ignore | Intrinsic::Cix(_) => self.store_all(all),
+                // `replace(&mut place, value)` stores the new value through the link, not the link itself; the old
+                // value it returns is read through the link and carries the link's labels
+                Intrinsic::Replace => {
+                    given.iter().skip(1).for_each(|l| self.store(l.clone()));
+                    all
+                }
+                Intrinsic::Swap | Intrinsic::Ignore | Intrinsic::Cix(_) => self.store_all(all),
             },
             Callee::Indirect(f) => {
                 let mut all = all;

@@ -64,6 +64,7 @@ impl World {
             init_order: Vec::new(),
             runtime_inits: Default::default(),
             generic_of: Default::default(),
+            generic_fns: HashMap::new(),
             cix: Default::default(),
             builtin_methods: Vec::new(),
             bodies: HashMap::new(),

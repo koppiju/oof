@@ -190,7 +190,13 @@ impl<'a> Mono<'a> {
     }
 
     fn finish(mut self) -> (Typed, Vec<Diag>) {
-        self.typed.generic_of = self.adt_origin.into_iter().map(|(inst, (generic, _))| (inst, generic)).collect();
+        let adts = self.adt_origin.into_iter().map(|(inst, (generic, _))| (inst, generic));
+        let fns = self.fn_instances.into_iter().map(|((generic, _), inst)| (inst, generic));
+        self.typed.generic_of = adts.chain(fns).collect();
+        let GenericItems { generics, fns, traits, .. } = self.generic;
+        let members: HashSet<DefId> = traits.into_values().flat_map(|t| t.members).collect();
+        let generic_fn = |f: &DefId| generics.contains_key(f) && !members.contains(f);
+        self.typed.generic_fns = fns.into_iter().filter(|(f, _)| generic_fn(f)).collect();
         (self.typed, self.diags)
     }
 }
