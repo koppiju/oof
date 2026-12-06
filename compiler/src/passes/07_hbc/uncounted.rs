@@ -57,34 +57,10 @@ use crate::datastructures::ir::mir::{
     Body, Callee, Const, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
+use crate::utils::union_find::UnionFind;
 
 /// A holder of some function.
 type Holder = (DefId, Local);
-
-/// Union-find over holders.
-#[derive(Default)]
-struct Classes {
-    parent: HashMap<Holder, Holder>,
-}
-
-impl Classes {
-    fn find(&mut self, h: Holder) -> Holder {
-        let p = *self.parent.entry(h).or_insert(h);
-        if p == h {
-            return h;
-        }
-        let r = self.find(p);
-        self.parent.insert(h, r);
-        r
-    }
-
-    fn union(&mut self, a: Holder, b: Holder) {
-        let (ra, rb) = (self.find(a), self.find(b));
-        if ra != rb {
-            self.parent.insert(ra, rb);
-        }
-    }
-}
 
 /// The uncounted holders of every function.
 pub(crate) fn compute(
@@ -95,7 +71,7 @@ pub(crate) fn compute(
 ) -> HashMap<DefId, BTreeSet<Local>> {
     let defs = sorted_defs(bodies);
     let address_taken = address_taken(bodies);
-    let mut classes = Classes::default();
+    let mut classes: UnionFind<Holder> = UnionFind::default();
     let mut candidates: HashSet<Holder> = HashSet::new();
     let mut counted: HashSet<Holder> = HashSet::new();
     for d in &defs {
@@ -118,7 +94,7 @@ pub(crate) fn compute(
     }
     // a class is uncounted iff all members are candidates and none must be counted
     let mut bad: HashSet<Holder> = HashSet::new();
-    let members: Vec<Holder> = classes.parent.keys().copied().chain(candidates.iter().copied()).collect();
+    let members: Vec<Holder> = classes.keys().chain(candidates.iter().copied()).collect();
     for h in &members {
         if !candidates.contains(h) || counted.contains(h) {
             let r = classes.find(*h);
@@ -280,7 +256,7 @@ fn constraints(
     d: DefId,
     bodies: &HashMap<DefId, Body>,
     address_taken: &HashSet<DefId>,
-    classes: &mut Classes,
+    classes: &mut UnionFind<Holder>,
     counted: &mut HashSet<Holder>,
 ) {
     let body = flow.body;
