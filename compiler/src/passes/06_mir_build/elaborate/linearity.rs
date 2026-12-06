@@ -326,7 +326,11 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
                     && (d.is_pub || d.module == self.module)
                     && dtor.is_none_or(|d| d.def != **f || !d.implicit)
             })
-            .map(|(f, _)| (*f, format!("{}::{}", tcx.program.def(s).name, tcx.program.def(*f).name)))
+            .map(|(f, _)| {
+                // the functions of an instance are named after it (`Option[Point]::drop`)
+                let name = &tcx.program.def(*f).name;
+                (*f, format!("{}::{}", self.decl_name(s), name.rsplit("::").next().unwrap_or(name)))
+            })
             .collect();
         fns.sort();
         fns.into_iter().map(|(_, n)| n).collect()
