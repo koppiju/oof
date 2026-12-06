@@ -2,7 +2,7 @@
 
 use super::FnCtx;
 use super::Gen;
-use super::types::{EnumDef, FnSig, Receiver, StructDef, Ty, enum_name, struct_name};
+use super::types::{CONSTANT, EnumDef, FnSig, Globals, Receiver, SLOT, StructDef, Ty, enum_name, struct_name};
 
 impl Gen {
     /// The whole program as source text.
@@ -14,6 +14,10 @@ impl Gen {
             let has_drop = self.rng.chance(30);
             self.enums.push(EnumDef { owned, linked, has_drop });
         }
+        self.globals = Globals {
+            constant: self.rng.chance(50),
+            slot: self.rng.chance(40).then(|| self.rng.below(self.structs.len())),
+        };
         self.declare_fns();
 
         let mut bodies = Vec::new();
@@ -25,6 +29,7 @@ impl Gen {
 
         let mut out = vec!["use std.io".to_string(), "errset Err ( BAD, WORSE )".to_string()];
         out.extend(super::indexing::INDEX_HELPERS.iter().map(|s| s.to_string()));
+        out.extend(self.global_declarations());
         out.extend((0..self.structs.len()).map(super::exchange::relink_helper));
         for (i, s) in self.structs.iter().enumerate() {
             let fields: Vec<String> = s.fields.iter().map(|(n, t)| format!("{t} {n}")).collect();
@@ -66,6 +71,28 @@ impl Gen {
         out.extend(main);
         out.push(String::new());
         out.join("\n")
+    }
+
+    /// The global variables of the program.
+    fn global_declarations(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.globals.constant {
+            out.push(format!("i32 {CONSTANT} = 7"));
+        }
+        if let Some(s) = self.globals.slot {
+            out.push(format!("@tls mut ?*mut {} {SLOT} = none", struct_name(s)));
+        }
+        out
+    }
+
+    /// Puts the global variables into the (empty) scope of a function.
+    fn declare_globals(&mut self) {
+        if self.globals.constant {
+            self.scope.declare_shared(CONSTANT.to_string(), Ty::Int, false);
+        }
+        if let Some(s) = self.globals.slot {
+            self.scope.declare_shared(SLOT.to_string(), Ty::opt(Ty::owner(Ty::Struct(s))), true);
+        }
     }
 
     /// Two or three structs. Field 0 is `i32 v`; owner and inline fields only refer to later structs (so every
@@ -216,6 +243,7 @@ impl Gen {
         self.cur = ctx;
         self.scope = Default::default();
         self.scope.push_scope();
+        self.declare_globals();
         self.out.clear();
         self.indent = indent + 1;
     }

@@ -117,6 +117,18 @@ pub struct EnumDef {
     pub has_drop: bool,
 }
 
+/// The global variables of a generated program.
+#[derive(Debug, Clone, Default)]
+pub struct Globals {
+    /// `i32 FZ_K`: immutable, a link to it is valid forever
+    pub constant: bool,
+    /// `@tls mut ?*mut S fz_slot`: owns heap storage that no local owns
+    pub slot: Option<usize>,
+}
+
+pub const CONSTANT: &str = "FZ_K";
+pub const SLOT: &str = "fz_slot";
+
 /// The receiver of a method: `.m()` (shared) or `mut.m()` (exclusive).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Receiver {

@@ -22,7 +22,7 @@ pub mod types;
 
 use crate::rng::Rng;
 use scope::Scope;
-use types::{EnumDef, FnSig, StructDef, Ty};
+use types::{EnumDef, FnSig, Globals, StructDef, Ty};
 
 /// Size knobs of the generated programs.
 #[derive(Debug, Clone, Copy)]
@@ -63,6 +63,7 @@ struct Gen {
     limits: Limits,
     structs: Vec<StructDef>,
     enums: Vec<EnumDef>,
+    globals: Globals,
     fns: Vec<FnSig>,
     scope: Scope,
     cur: FnCtx,
@@ -82,6 +83,7 @@ impl Gen {
             limits,
             structs: Vec::new(),
             enums: Vec::new(),
+            globals: Globals::default(),
             fns: Vec::new(),
             scope: Scope::default(),
             cur: FnCtx::default(),
@@ -163,7 +165,7 @@ mod tests {
     #[test]
     fn constructs_are_generated() {
         let sample: String = (0..60).map(|seed| generate(seed, Limits::default())).collect();
-        for construct in ["= replace(&mut ", "swap(&mut ", "fz_relink1(&mut x", "::D(", ":= [&"] {
+        for construct in ["= replace(&mut ", "swap(&mut ", "fz_relink1(&mut x", "::D(", ":= [&", "fz_slot = ", "&FZ_K"] {
             assert!(sample.contains(construct), "no `{construct}` in the sample");
         }
     }
