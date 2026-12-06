@@ -4,15 +4,18 @@
 //!
 //! A call that is executed through stays a sync point: the invariants and the entry facts of the callee are checked
 //! at the call as before (the callee's own check starts from them), and no proof is taken from the copy (its
-//! destruction checks are stripped; they are judged in the callee's own windows). What changes is what the caller
-//! knows afterwards: not "the invariants and the facts about the result", but the state the callee's statements
-//! leave. A copy is a part of the caller's body like any other: its loop heads, calls and destructor runs are sync
-//! points of their own.
+//! destruction checks are judged in the callee's own windows). What changes is what the caller knows afterwards: not
+//! "the invariants and the facts about the result", but the state the callee's statements leave. A copy is a part of
+//! the caller's body like any other: its loop heads, calls and destructor runs are sync points of their own.
+//!
+//! The exception: a callee every call of which is executed through ([`super::inlined_callees`]) has no window of its
+//! own. Its calls are no sync points, and its destruction checks are judged in its copies, each in the state of its
+//! caller ([`Through::copied_from`]; a check is proven if it is proven in every copy).
 
 use std::collections::{BTreeMap, HashMap};
 
 use crate::datastructures::ir::mir::{
-    BasicBlock, BlockId, Body, Callee, Local, Operand, PartialMember, Place, Projection, RETURN_PLACE, Rvalue,
+    BasicBlock, BlockId, Body, Callee, Local, Operand, PartialMember, Place, Projection, RETURN_PLACE, RtOpKind, Rvalue,
     Statement, StatementKind, Terminator, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
@@ -30,12 +33,15 @@ pub(super) struct Through {
     pub body: Body,
     /// for the calls that are executed through, by their block: the block the copy starts with
     pub calls: BTreeMap<usize, usize>,
+    /// for every block of a copy, the function it is a block of (the innermost callee); `None` for the body's own
+    /// blocks
+    pub copied_from: Vec<Option<DefId>>,
 }
 
 impl Through {
     /// The body as it is, with every call a window end.
     pub(super) fn plain(body: &Body) -> Through {
-        Through { body: body.clone(), calls: BTreeMap::new() }
+        Through { body: body.clone(), calls: BTreeMap::new(), copied_from: vec![None; body.blocks.len()] }
     }
 
     /// The body with a copy of every callee that can be executed through ([`fits`]); the copies are those of the
@@ -78,6 +84,9 @@ impl Through {
         let blocks = entry as u32 + 1;
         let map = Map { locals, blocks };
         self.calls.extend(callee.calls.iter().map(|(call, copy)| (call + blocks as usize, copy + blocks as usize)));
+        let owner = callee.body.owner;
+        self.copied_from.push(Some(owner));
+        self.copied_from.extend(callee.copied_from.iter().map(|from| from.or(Some(owner))));
         let callee = &callee.body;
         self.body.locals.extend(callee.locals.iter().cloned());
         let statement = |kind: StatementKind| Statement { kind, origin: call.origin };
@@ -193,11 +202,13 @@ impl Map {
             StatementKind::StorageDead(l) => StatementKind::StorageDead(self.local(*l)),
             StatementKind::SetNone(p) => StatementKind::SetNone(self.place(p)),
             StatementKind::Drop(p) => StatementKind::Drop(self.place(p)),
-            StatementKind::DestroyGroup { places, partial, .. } => StatementKind::DestroyGroup {
+            StatementKind::DestroyGroup { places, partial, check } => StatementKind::DestroyGroup {
                 places: places.iter().map(|p| self.place(p)).collect(),
                 partial: partial.clone(),
-                check: None,
+                // (judged in the copy if the callee has no window of its own, [`Through::copied_from`])
+                check: *check,
             },
+            StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckUnlinked { .. }) => StatementKind::Rt(op.clone()),
             StatementKind::Rt(_)
             | StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)

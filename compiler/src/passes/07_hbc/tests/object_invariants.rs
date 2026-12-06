@@ -310,8 +310,9 @@ fn a_rotation_through_a_slot_link_keeps_the_parent_links() {
 /// the `assume` that states what it would have shown.
 #[test]
 fn a_dropped_invariant_is_named_with_the_write_that_breaks_it() {
+    // (the pushes are in a loop, whose head is a sync point: the invariant is dropped there, after `steal`)
     let steal = "u0 mut.steal(&mut List other) { this.tail = other.tail }";
-    let o = run(&list(steal, "mut m := List::empty()\nm.steal(&mut l)\nl.push(3)\nl.push(4)"));
+    let o = run(&list(steal, "mut m := List::empty()\nm.steal(&mut l)\nfor i in 3..5 { l.push(i) }"));
     let reasons: Vec<crate::datastructures::instrumentation::Reason> = o
         .verdicts("push", RtKind::LifetimeCheck)
         .into_iter()

@@ -1,0 +1,129 @@
+//@ panic: runtime check L0001 in StBCache::evict failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (a breaker of the bucketed-cache scenarios of the fuzzer):
+// Breaks: a second entry with a key that is in use (put without the look-up): ElemDistinct. The twin is linked at the
+// tail; `evict` takes the link of the other entry with that key out and destroys the twin while its own link is
+// still in the bucket.
+
+use std.io
+
+struct StBE(i64 key, i64 value, ?*mut StBE next, ?&mut StBE prev)
+struct StBCache([[&mut StBE]] buckets, ?*mut StBE head, ?&mut StBE tail, usize len, usize capacity)
+impl StBCache {
+    Self with_capacity(usize count, usize capacity) {
+        mut buckets := new [[&mut StBE]]
+        for _ in 0..count { buckets.push(new [&mut StBE]) }
+        StBCache(buckets, none, none, 0, capacity)
+    }
+    usize .bucket_of(i64 key) { (key as usize) % this.buckets.len }
+    ?&mut StBE .lookup(i64 key) {
+        for e in this.buckets[this.bucket_of(key)][..] {
+            if e.key == key { return e }
+        }
+        none
+    }
+    ?&mut StBE mut.unindex(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return this.buckets[b].swap_remove(i) }
+        }
+        none
+    }
+    ?*mut StBE mut.detach(&mut StBE e) {
+        mut rest := e.next
+        if some(r) = &mut rest { r.prev = e.prev } else { this.tail = e.prev }
+        mut ?*mut StBE owner = none
+        if some(p) = e.prev {
+            owner = p.next
+            p.next = rest
+        } else {
+            owner = this.head
+            this.head = rest
+        }
+        e.prev = none
+        owner
+    }
+    u0 mut.attach_front(*mut StBE e) {
+        e.next = this.head
+        if some(h) = &mut e.next { h.prev = &mut *e } else { this.tail = &mut *e }
+        this.head = e
+    }
+    ?i64 mut.get(i64 key) {
+        e := this.lookup(key) else return none
+        if some(owner) = this.detach(e) { this.attach_front(owner) }
+        e.value
+    }
+    u0 mut.evict() {
+        t := this.tail else return
+        key := t.key
+        discard this.unindex(key)
+        discard this.detach(t)
+        this.len -= 1
+    }
+    u0 mut.put(i64 key, i64 value) {
+        if some(e) = this.lookup(key) {
+            e.value = value
+            if some(owner) = this.detach(e) { this.attach_front(owner) }
+            return
+        }
+        if this.len >= this.capacity { this.evict() }
+        entry := new StBE(key, value, none, none)
+        b := this.bucket_of(key)
+        this.buckets[b].push(&mut *entry)
+        this.attach_front(entry)
+        this.len += 1
+    }
+    u1 mut.remove(i64 key) {
+        e := this.unindex(key) else return false
+        discard this.detach(e)
+        this.len -= 1
+        true
+    }
+    u0 mut.clear() {
+        for b in 0..this.buckets.len { this.buckets[b] = new [&mut StBE] }
+        this.tail = none
+        this.head = none
+        this.len = 0
+    }
+    i32 .hash() {
+        mut i64 h = this.len as i64
+        mut ?&StBE cur = this.head
+        while some(e) = cur {
+            h = (h * 31 + e.key * 3 + e.value) % 1000
+            cur = e.next
+        }
+        mut i32 steps = 0
+        cur = this.tail
+        while some(e) = cur {
+            if steps >= 40 { break }
+            steps += 1
+            h = (h * 17 + e.key) % 1000
+            cur = e.prev
+        }
+        for b in 0..this.buckets.len {
+            for e in this.buckets[b][..] { h = (h * 5 + e.key + b as i64) % 1000 }
+        }
+        h as i32
+    }
+    u1 mut.bk_put_twin() {
+        t := this.tail else return false
+        mut i64 key = t.key
+        if some(h) = &this.head { key = h.key }
+        e := new StBE(key, 0, none, t)
+        link := &mut *e
+        b := this.bucket_of(key)
+        this.buckets[b].push(link)
+        t.next = e
+        this.tail = link
+        this.len += 1
+        true
+    }
+}
+
+u8 main() {
+    mut c := StBCache::with_capacity(3, 4)
+    for i in 0..4 { c.put(i, i + 10) }
+    discard c.bk_put_twin()
+    c.evict()
+    io::println(f"{c.hash()}")
+    0
+}

@@ -252,7 +252,7 @@ impl<'r> Exec<'_, 'r> {
                 _ if self.st.lost.contains(&s) => self.found(ty),
                 _ => self.split_value(s, ty),
             },
-            Loc::Unmodeled | Loc::Elem(_) => self.found(ty),
+            Loc::Unmodeled | Loc::Elem(_) | Loc::Ix(..) => self.found(ty),
         }
     }
 
@@ -260,6 +260,13 @@ impl<'r> Exec<'_, 'r> {
     pub(super) fn deref(&mut self, loc: Loc, ty: PTy) -> Res<(Loc, PTy)> {
         let rel = self.w.rel;
         let after = rel.tcx.project_ty(ty, &Projection::Deref);
+        // an element of an index links to an object; a bucket's storage is the bucket
+        if let Loc::Ix(x, part) = loc {
+            return Ok(match part {
+                Part::Elem(b, pos) => (Loc::Obj(self.read_elem(x, b, pos)?), after),
+                _ => (loc, after),
+            });
+        }
         let followed = matches!(ty, PTy::Ty(t) if pointee(rel, t).is_some());
         let Some(target) = self.struct_ty(after).filter(|_| followed) else {
             // a link to storage that holds no struct: a variable, a field, or something else
@@ -271,6 +278,7 @@ impl<'r> Exec<'_, 'r> {
             return Ok(match loc {
                 Loc::Slot(s) => match (self.st.get(s), target) {
                     (Some(V::At(to)), _) => (Loc::Slot(to), after),
+                    (Some(V::Bucket(x, b)), _) => (Loc::Ix(x, Part::Bucket(b)), after),
                     (Some(V::Elem(k)), _) => (Loc::Elem(k), after),
                     (Some(V::None), _) => return Err(Stop::Infeasible),
                     // (storage of a type that contains a field's type, or is a part of one, is not followed: a link
@@ -292,6 +300,7 @@ impl<'r> Exec<'_, 'r> {
                 _ => return self.split_pointer(s, target, false),
             },
             Loc::Obj(_) => return Err(Stop::GiveUp("a pointer is expected")),
+            Loc::Ix(..) => Loc::Unmodeled,
             Loc::Elem(k) => match self.elem(k, false, false)? {
                 Some(e) => Loc::Obj(e),
                 None => return Err(Stop::Infeasible),
@@ -309,6 +318,10 @@ impl<'r> Exec<'_, 'r> {
         let mut loc = if place.global.is_some() { Loc::Unmodeled } else { Loc::Slot(Slot::Local(place.local)) };
         for p in &place.projection {
             match p {
+                // the storage of a bucket of an index is the bucket
+                Projection::Deref if matches!(loc, Loc::Ix(_, Part::Whole | Part::Bucket(_))) => {
+                    ty = tcx.project_ty(ty, p);
+                }
                 // the elements of an array of owners: the array stays the place
                 Projection::Deref if self.tracked_array(ty).is_some() => {
                     loc = match loc {
@@ -335,13 +348,30 @@ impl<'r> Exec<'_, 'r> {
                         (loc, ty) = self.deref(loc, ty)?;
                     }
                     loc = match self.struct_ty(ty) {
-                        Some(t) => Loc::Slot(Slot::Field(self.object_at(loc, t)?, *i)),
+                        Some(t) => {
+                            let o = self.object_at(loc, t)?;
+                            match self.w.inv.indexes.of_field(FieldRef { strukt: t, field: *i }) {
+                                // an index field: its array of buckets, or the one bucket of a flat index
+                                Some(k) => {
+                                    let x = self.ix_at(o, *i);
+                                    Loc::Ix(x, if self.w.index_field(k).nested { Part::Whole } else { Part::Bucket(None) })
+                                }
+                                None => Loc::Slot(Slot::Field(o, *i)),
+                            }
+                        }
                         None => Loc::Unmodeled,
                     };
                     ty = tcx.project_ty(ty, p);
                 }
                 Projection::Index(_) | Projection::ConstIndex(_) => {
                     loc = match loc {
+                        Loc::Ix(x, Part::Whole) => Loc::Ix(x, Part::Bucket(Some(self.position(p)))),
+                        Loc::Ix(x, Part::Bucket(b)) => Loc::Ix(x, Part::Elem(b, self.position(p))),
+                        Loc::Ix(..) => Loc::Unmodeled,
+                        Loc::Slot(s) if matches!(self.st.get(s), Some(V::Bucket(..))) => {
+                            let Some(V::Bucket(x, b)) = self.st.get(s) else { unreachable!() };
+                            Loc::Ix(x, Part::Elem(b, self.position(p)))
+                        }
                         Loc::Elem(k) => Loc::Elem(k),
                         Loc::Slot(s) => match self.st.get(s) {
                             Some(V::Buf(k) | V::Elem(k)) => Loc::Elem(k),

@@ -77,6 +77,7 @@ impl<'r> Exec<'_, 'r> {
             }
         }
         self.assume_carried()?;
+        self.assume_ix()?;
         if let Some(view) = self.st.assume_view.take() {
             // the heap is the one the view describes after `value = move obj.field`
             let field = self.view_field(view);

@@ -67,7 +67,8 @@ impl Window<'_> {
     /// call cannot reach but through those links).
     pub(super) fn carried(&self, st: &State, f: DefId, stable: &[Local]) -> Vec<Carried> {
         let (rel, inv) = (self.rel, self.inv);
-        let keeps = |strukt: TyId, field: u32| inv.writes.keeps(f, &[FieldRef { strukt, field }]);
+        // (a key of an index target is never written once its object is built)
+        let keeps = |strukt: TyId, field: u32| inv.writes.keeps(f, &[FieldRef { strukt, field }]) || inv.indexes.is_key(strukt, field);
         let denoting = |y: Sym| {
             stable.iter().copied().find(|l| matches!(st.locals.get(l), Some(V::Ptr(o) | V::Agg(o)) if *o == y))
         };
@@ -79,6 +80,14 @@ impl Window<'_> {
             })
             .collect();
         let mut out = Vec::new();
+        // (locals that point to the same object point to it after the call: the first one stands for the others)
+        for (i, &l) in stable.iter().enumerate() {
+            let Some(V::Ptr(o)) = st.locals.get(&l).copied() else { continue };
+            let first = stable[..i].iter().find(|k| st.locals.get(k) == Some(&V::Ptr(o)));
+            if let Some(&k) = first.filter(|_| self.rel.is_linkish(self.body.locals[l.0 as usize].ty)) {
+                out.push(Carried::Same(k, l));
+            }
+        }
         for &l in stable {
             let Some(V::Ptr(o) | V::Agg(o)) = st.locals.get(&l).copied() else { continue };
             if st.objs[o].dead {
@@ -88,6 +97,9 @@ impl Window<'_> {
             for g in (0..field_count(rel, ty)).filter(|g| keeps(ty, *g)) {
                 match st.val(o, g) {
                     Some(V::None) => out.push(Carried::FieldNone(l, g)),
+                    Some(V::Ptr(p)) if denoting(p).is_some_and(|k| k != l) && pointee(rel, self.body.locals[denoting(p).unwrap_or(l).0 as usize].ty).is_some() => {
+                        out.push(Carried::FieldPtr(l, g, denoting(p).expect("checked by the guard")));
+                    }
                     Some(V::Num(n)) => {
                         let same = scalars.iter().filter(|(_, m)| st.nums.equal(n, *m) == Some(true));
                         out.extend(same.map(|(k, _)| Carried::KeyIs(l, g, *k)));
@@ -129,6 +141,15 @@ impl Window<'_> {
         };
         let mut out = Vec::new();
         for (g, param) in inv.contracts.keys_at_return(f) {
+            // the scalar local that was passed, if the call leaves it, or one with the same scalar
+            let passed = match args.get(param.0 as usize - 1) {
+                Some(Operand::Copy(p) | Operand::Move(p)) => p.whole_local(),
+                _ => None,
+            };
+            if let Some(k) = passed.filter(|k| stable.contains(k)) {
+                out.push(Carried::KeyIs(result, g, k));
+                continue;
+            }
             let Some(V::Num(n)) = value(param) else { continue };
             let same = |l: &&Local| matches!(st.locals.get(l), Some(V::Num(m)) if st.nums.equal(n, *m) == Some(true));
             out.extend(stable.iter().find(same).map(|k| Carried::KeyIs(result, g, *k)));
@@ -219,13 +240,56 @@ impl<'r> Exec<'_, 'r> {
         Err(Stop::Fork(states))
     }
 
+    /// `a < b` (and `<=`, `>`, `>=`) of two scalars: what the path knows, or a case split.
+    pub(super) fn order_cmp(&mut self, op: BinOp, a: &Operand, b: &Operand) -> Res<V> {
+        // (the order of the scalars is the order of unsigned integers: a comparison of signed ones is not followed)
+        let rel = self.w.rel;
+        let unsigned = |o: &Operand| match o {
+            Operand::Copy(p) | Operand::Move(p) => {
+                rel.place_ty(&self.w.body.locals, p).is_some_and(|t| matches!(rel.kind(t), TyKind::Int(i) if !i.is_signed()))
+            }
+            Operand::Const(_) => true,
+        };
+        if !(unsigned(a) && unsigned(b)) || matches!((a, b), (Operand::Const(_), Operand::Const(_))) {
+            self.operand(a)?;
+            self.operand(b)?;
+            return Ok(V::Unknown);
+        }
+        let (x, y) = (self.operand(a)?, self.operand(b)?);
+        let (Some(m), Some(n)) = (self.scalar(a, x), self.scalar(b, y)) else {
+            return Ok(V::Unknown);
+        };
+        // as `p < q`, possibly negated
+        let (p, q, negated) = match op {
+            BinOp::Lt => (m, n, false),
+            BinOp::Ge => (m, n, true),
+            BinOp::Gt => (n, m, false),
+            _ => (n, m, true),
+        };
+        if let Some(below) = self.st.nums.below(p, q) {
+            return Ok(V::Bool(below != negated));
+        }
+        let mut states = Vec::new();
+        for below in [true, false] {
+            let mut s = self.pre.clone();
+            s.nums = self.st.nums.clone();
+            let named = self.st.fresh_scalars.iter().all(|(slot, n)| s.refine(self.w.inv, *slot, V::Num(*n)));
+            if named && s.nums.order(p, q, below) {
+                states.push(s);
+            }
+        }
+        Err(Stop::Fork(states))
+    }
+
     /// The scalar in the local (named now if it was not).
-    fn local_scalar(&mut self, l: Local) -> u32 {
+    pub(super) fn local_scalar(&mut self, l: Local) -> u32 {
         match self.st.locals.get(&l) {
             Some(V::Num(n)) => *n,
             _ => {
                 let n = self.st.nums.fresh();
                 self.st.locals.insert(l, V::Num(n));
+                // (a statement that is executed again after a case split names it the same)
+                self.st.fresh_scalars.push((Slot::Local(l), n));
                 n
             }
         }
@@ -234,8 +298,43 @@ impl<'r> Exec<'_, 'r> {
     /// Records the facts the path has carried into the window ([`State::assume_carried`]).
     pub(super) fn assume_carried(&mut self) -> Res<()> {
         let (rel, inv) = (self.w.rel, self.w.inv);
+        // (first which locals point to the same object, before the other facts name what they point to)
         for fact in self.st.assume_carried.clone() {
-            let (Carried::FieldNone(l, _) | Carried::KeyDiffers(l, ..) | Carried::KeyIs(l, ..) | Carried::LinkedFrom(l, ..)) = fact;
+            let Carried::Same(a, b) = fact else { continue };
+            let names = |st: &State, l: Local| st.holding.contains(&l) || self.w.link_parameter(l);
+            if !names(&self.st, a) || !names(&self.st, b) {
+                continue;
+            }
+            if let Ok(Some(o)) = self.denoted(a)? {
+                match self.st.locals.get(&b) {
+                    None => {
+                        self.st.locals.insert(b, V::Ptr(o));
+                    }
+                    Some(V::Ptr(p)) if *p != o => return Err(Stop::Infeasible),
+                    _ => {}
+                }
+            }
+        }
+        for fact in self.st.assume_carried.clone() {
+            if let Carried::Ix(f) = fact {
+                self.st.assume_ix.push(f);
+                continue;
+            }
+            if matches!(fact, Carried::Same(..)) {
+                continue;
+            }
+            if let Carried::FieldPtr(l, g, k) = fact {
+                let names = |st: &State, l: Local| st.holding.contains(&l) || self.w.link_parameter(l);
+                if names(&self.st, l)
+                    && names(&self.st, k)
+                    && let (Ok(Some(o)), Ok(Some(p))) = (self.denoted(l)?, self.denoted(k)?)
+                    && !self.st.refine(inv, Slot::Field(o, g), V::Ptr(p))
+                {
+                    return Err(Stop::Infeasible);
+                }
+                continue;
+            }
+            let (Carried::FieldNone(l, _) | Carried::KeyDiffers(l, ..) | Carried::KeyIs(l, ..) | Carried::LinkedFrom(l, ..)) = fact else { continue };
             let names = |st: &State, l: Local| st.holding.contains(&l) || self.w.link_parameter(l);
             if !names(&self.st, l) {
                 continue;
@@ -286,6 +385,7 @@ impl<'r> Exec<'_, 'r> {
                         return Err(Stop::Infeasible);
                     }
                 }
+                Carried::Ix(_) | Carried::Same(..) | Carried::FieldPtr(..) => {}
                 Carried::LinkedFrom(_, class, locals) => {
                     let mut linking = Vec::new();
                     let mut known = true;

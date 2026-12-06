@@ -442,8 +442,9 @@ impl Facts<'_> {
         // what holds on the returns seen so far
         let mut returned: Option<Returned> = None;
         let mut at_returns = Vec::new();
-        // the invariants hold when the function is entered
-        let entry: State = (!self.invariants.is_empty()).then_some((None, Fact::Clean)).into_iter().collect();
+        // the invariants hold when the function is entered (a sync point)
+        let clean = !self.invariants.is_empty() && self.invariants.hold_at_entry(self.body.owner);
+        let entry: State = clean.then_some((None, Fact::Clean)).into_iter().collect();
         for (b, s) in forward_at(self.body, entry, &join, &transfer).into_iter().enumerate() {
             let Some(mut s) = s else { continue };
             let bb = &self.body.blocks[b];
