@@ -132,14 +132,23 @@ impl Rewriter<'_, '_, '_> {
             partial.extend(p.map(|p| (i, p)));
         }
         let check = if needs_check {
-            let desc = match overwrite {
-                Some(p) => format!("lifetime check: overwriting `{}` destroys its old value", self.desc(p)),
+            let (desc, site) = match overwrite {
+                Some(p) => (format!("lifetime check: overwriting `{}` destroys its old value", self.desc(p)), origin),
                 None => {
                     let names: Vec<String> = places.iter().map(|p| format!("`{}`", self.desc(p))).collect();
-                    format!("lifetime check: destroying {} at the end of the scope", names.join(", "))
+                    // the destruction happens at the end of the scope: at its closing brace
+                    let at = Origin { span: origin.span.last_byte(), ..origin };
+                    (format!("lifetime check: destroying {} at the end of the scope", names.join(", ")), at)
                 }
             };
-            Some(self.sites.add(self.owner, RtKind::LifetimeCheck, origin, desc))
+            let id = self.sites.add(self.owner, RtKind::LifetimeCheck, site, desc);
+            for p in places.iter().filter(|p| p.global.is_none() && p.projection.is_empty()) {
+                let decl = &self.locals[p.local.0 as usize];
+                if let Some(name) = &decl.name {
+                    self.sites.add_related(id, decl.span, format!("`{name}` is declared here"));
+                }
+            }
+            Some(id)
         } else {
             None
         };

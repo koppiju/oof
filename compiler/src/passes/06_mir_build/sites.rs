@@ -7,6 +7,8 @@
 
 use std::collections::HashMap;
 
+use crate::datastructures::span::Span;
+
 use crate::datastructures::instrumentation::{InstrInfo, SiteRole, category};
 use crate::datastructures::ir::mir::{self, InstrId, Origin, RtKind};
 use crate::datastructures::types::def::DefId;
@@ -19,6 +21,8 @@ pub(crate) struct SiteRec {
     pub description: String,
     pub category: &'static str,
     pub role: SiteRole,
+    /// see [`InstrInfo::related`]
+    pub related: Vec<(Span, String)>,
 }
 
 /// The sites registered for one body.
@@ -31,8 +35,19 @@ impl Sites {
     /// Registers a site; its id carries a provisional ordinal until [`renumber`].
     pub fn add(&mut self, item: DefId, kind: RtKind, origin: Origin, description: String) -> InstrId {
         let ordinal = self.recs.len() as u32;
-        self.recs.push(SiteRec { kind, origin, description, category: category(kind), role: SiteRole::Operation });
+        let role = SiteRole::Operation;
+        self.recs.push(SiteRec { kind, origin, description, category: category(kind), role, related: Vec::new() });
         InstrId { item, kind, ordinal }
+    }
+
+    /// Adds a location related to the site `id` (in the module of its item).
+    pub fn add_related(&mut self, id: InstrId, span: Span, msg: String) {
+        self.recs[id.ordinal as usize].related.push((span, msg));
+    }
+
+    /// Replaces the description of the site `id`.
+    pub fn set_description(&mut self, id: InstrId, description: String) {
+        self.recs[id.ordinal as usize].description = description;
     }
 
     /// The site `id` (registered with [`Sites::add`]) has the role `role`.
@@ -77,6 +92,7 @@ pub(super) fn renumber(body: &mut mir::Body, sites: &Sites, instrs: &mut Vec<Ins
                 description: r.description.clone(),
                 category: r.category,
                 role: r.role,
+                related: r.related.clone(),
             }
         })
         .collect();

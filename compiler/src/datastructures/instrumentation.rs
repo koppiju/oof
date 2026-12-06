@@ -25,6 +25,9 @@ pub struct InstrInfo {
     /// is that of the memory predicate they assume (or `condition`)
     pub category: &'static str,
     pub role: SiteRole,
+    /// other locations of the item's module that explain the operation (the declaration of a destroyed variable),
+    /// with a message each
+    pub related: Vec<(Span, String)>,
 }
 
 /// What an instrumentation site is for.
@@ -344,6 +347,9 @@ pub struct ReportEntry {
     /// the module and span of the operation, for showing it in the source (not part of the JSON form)
     #[serde(skip)]
     pub site: (ModuleId, Span),
+    /// related locations in the module of the site, with messages (not part of the JSON form)
+    #[serde(skip)]
+    pub related: Vec<(Span, String)>,
 }
 
 /// The entries of one item.

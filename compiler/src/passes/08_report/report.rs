@@ -100,6 +100,7 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
                 _ => hints(kind, &reasons),
             },
             site: (module, e.info.origin.span),
+            related: e.info.related.clone(),
         };
         let key = (e.info.origin.span.lo, kind.code() as u8, e.info.id.ordinal);
         items.entry(e.info.id.item).or_default().push((key, entry));
@@ -121,6 +122,7 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
             reasons: vec!["memory safety is assumed, not checked".into()],
             hints: vec!["the programmer is responsible for the safety of this code (see 'Unsafe code and FFI')".into()],
             site: (module, a.span),
+            related: Vec::new(),
         };
         summary.unsafe_contexts += 1;
         items.entry(a.item).or_default().push(((a.span.lo, b'U', *n), entry));
@@ -146,7 +148,28 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
         (module, lo, *item)
     });
     summary.functions = out.len();
-    Report { items: out.into_iter().map(|(_, r)| r).collect(), summary }
+    let mut items: Vec<ItemReport> = out.into_iter().map(|(_, r)| r).collect();
+    relate_observers(&mut items);
+    Report { items, summary }
+}
+
+/// Adds to every check the sites of the bookkeeping it observes in its module (the link creations a lifetime
+/// check counts, ...), as related locations.
+fn relate_observers(items: &mut [ItemReport]) {
+    let mut observed: Vec<(usize, usize, Span, String)> = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        for (j, e) in item.entries.iter().enumerate() {
+            let by = format!("observed by {} in `{}`", e.id, item.item);
+            for other in items.iter().flat_map(|it| &it.entries) {
+                if other.reasons.iter().any(|r| r.ends_with(&by)) && other.site.0 == e.site.0 {
+                    observed.push((i, j, other.site.1, format!("{} ({})", other.operation, other.id)));
+                }
+            }
+        }
+    }
+    for (i, j, span, what) in observed {
+        items[i].entries[j].related.push((span, what));
+    }
 }
 
 /// The kind of report entry of a residual runtime operation of kind `kind`.
@@ -171,7 +194,8 @@ pub fn residual_diags(report: &Report) -> Vec<Diag> {
 fn entry_note(item: &str, e: &ReportEntry) -> Diag {
     let msg = format!("runtime {} {} {} remains in `{item}`: {}", e.category, e.kind.name(), e.id, e.operation);
     let (module, span) = e.site;
-    explained(Diag::new(Severity::Note, module, span, msg), &e.reasons, &e.hints)
+    let d = e.related.iter().fold(Diag::new(Severity::Note, module, span, msg), |d, (s, m)| d.label(module, *s, m.clone()));
+    explained(d, &e.reasons, &e.hints)
 }
 
 /// A diagnostic with message `msg` at the site of the residual entry `e`, with its reasons and hints as notes.

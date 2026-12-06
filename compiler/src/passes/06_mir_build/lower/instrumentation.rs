@@ -4,7 +4,7 @@
 use super::Builder;
 use super::guards::GuardAccess;
 use crate::datastructures::ir::mir::{
-    AggregateKind, Local, Operand, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind,
+    AggregateKind, Local, Operand, Place, Projection, RETURN_PLACE, RtKind, RtOp, RtOpKind, Rvalue, StatementKind,
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
 
@@ -139,7 +139,12 @@ impl Builder<'_, '_> {
         self.push(StatementKind::Assign(dest.clone(), rv));
         for p in retains {
             let desc = format!("link count: `{}` stores a new link", self.desc(&p));
-            self.rt(RtKind::LinkCount, RtOpKind::Retain { link: p }, desc);
+            let temporary = p.global.is_none() && self.body.local(p.local).name.is_none() && p.local != RETURN_PLACE;
+            let id = self.site(RtKind::LinkCount, desc);
+            self.push(StatementKind::Rt(RtOp { id, kind: RtOpKind::Retain { link: p.clone() }, test: None }));
+            if temporary {
+                self.temp_sites.push((id, p, "link count: {} stores a new link".to_string()));
+            }
         }
         // owners stored in a new object are now owned by it
         if let Some(t) = new_target

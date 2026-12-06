@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::datastructures::ir::mir::{self, Place, Projection};
+use crate::datastructures::ir::mir::{self, Local, Operand, Place, Projection, Rvalue};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::display::render_ty;
 use crate::datastructures::types::sigs::{Typed, VariantSig};
@@ -548,4 +548,60 @@ impl<'a> TyCx<'a> {
         }
         s
     }
+
+    /// A reference to `place` for messages: `` `head.next` ``, or for a place in a temporary of `body` where its
+    /// value goes: "the new `Node[i32]` in `head.next`" for a value moved into a new object that is stored in
+    /// `head.next`, "`prev` of" it for a field.
+    pub fn place_ref_in(&self, body: &mir::Body, place: &Place) -> String {
+        let decl = &body.locals[place.local.0 as usize];
+        let quoted = || format!("`{}`", self.place_desc(&body.locals, place));
+        if place.global.is_some() || decl.name.is_some() || place.local == mir::RETURN_PLACE {
+            return quoted();
+        }
+        let Some(whole) = self.temp_destination(body, place.local) else { return quoted() };
+        let fields = self.place_desc(&body.locals, place);
+        match fields.strip_prefix("a temporary").map(|f| f.trim_start_matches('.')) {
+            Some("") | None => whole,
+            Some(path) => format!("`{path}` of {whole}"),
+        }
+    }
+
+    /// Where the value of the temporary `t` goes: moved into a new object (followed to the place the owner is stored
+    /// in) or into a named place.
+    fn temp_destination(&self, body: &mir::Body, t: Local) -> Option<String> {
+        let mut cur = t;
+        let mut new_object: Option<TyId> = None;
+        for _ in 0..8 {
+            let (dest, rv) = moved_into(body, cur)?;
+            if let Rvalue::New(_) = rv {
+                new_object = new_object.or(Some(body.locals[cur.0 as usize].ty));
+            }
+            let named = dest.global.is_some() || body.locals[dest.local.0 as usize].name.is_some();
+            if named || dest.local == mir::RETURN_PLACE {
+                let at = self.place_desc(&body.locals, dest);
+                return Some(match new_object {
+                    Some(ty) => format!("the new `{}` in `{at}`", self.ty_str(ty)),
+                    None => format!("`{at}`"),
+                });
+            }
+            if !dest.projection.is_empty() {
+                break;
+            }
+            cur = dest.local;
+        }
+        new_object.map(|ty| format!("the new `{}`", self.ty_str(ty)))
+    }
+}
+
+/// The assignment that moves the whole temporary `t` (as an operand of its right-hand side): its destination and
+/// right-hand side.
+fn moved_into(body: &mir::Body, t: Local) -> Option<(&Place, &Rvalue)> {
+    body.blocks.iter().flat_map(|b| &b.statements).find_map(|st| match &st.kind {
+        mir::StatementKind::Assign(dest, rv)
+            if rv.operands().iter().any(|o| matches!(o, Operand::Move(p) if p.local == t && p.projection.is_empty() && p.global.is_none())) =>
+        {
+            Some((dest, rv))
+        }
+        _ => None,
+    })
 }

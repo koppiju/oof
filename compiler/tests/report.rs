@@ -34,7 +34,7 @@ fn dlist_report_contents() {
     assert!(text.contains("destroying `l` at the end of the scope"));
     assert!(text.contains("stored link — 'Node.prev', 'List.tail' links may point into 'Node'"));
     // stored links stay counted
-    assert!(text.contains("`a temporary.prev` stores a new link"));
+    assert!(text.contains("`prev` of the new `Node` in `node` stores a new link"), "{text}");
     // installs of fresh nodes are proven: no ownership checks or parent updates remain
     assert!(!text.contains("ownership"));
     // the traversals hold links into nodes that nothing destroys while they run: the links are uncounted

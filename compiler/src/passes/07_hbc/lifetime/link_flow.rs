@@ -171,8 +171,13 @@ impl<'r> LinkFlow<'r> {
         if let Some(h) = self.local_root(p).filter(|h| self.holder(*h))
             && let Some(t) = s.get(&h)
         {
-            ev(Event::Escape(t.clone(), Escape::Stored(format!("a link to `{}`", self.desc(p)))));
+            ev(Event::Escape(t.clone(), Escape::Stored(format!("a link to {}", self.reference(p)))));
         }
+    }
+
+    /// A reference to `p` for messages, naming where a temporary's value goes (`TyCx::place_ref_in`).
+    fn reference(&self, p: &Place) -> String {
+        self.rel.tcx.place_ref_in(self.body, p)
     }
 
     pub fn desc(&self, p: &Place) -> String {
@@ -190,7 +195,7 @@ impl<'r> LinkFlow<'r> {
                     let kind = if dest.global.is_none() && dest.local == RETURN_PLACE {
                         Escape::Returned
                     } else {
-                        Escape::Stored(format!("`{}`", self.desc(dest)))
+                        Escape::Stored(self.reference(dest))
                     };
                     ev(Event::Escape(t, kind));
                 }
@@ -209,7 +214,7 @@ impl<'r> LinkFlow<'r> {
                             if let Some(t) = self.operand_targets(s, o).filter(|t| !t.is_empty()) {
                                 ev(Event::Escape(
                                     t,
-                                    Escape::Stored(format!("an aggregate stored in `{}`", self.desc(dest))),
+                                    Escape::Stored(self.reference(dest)),
                                 ));
                             }
                         }

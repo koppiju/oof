@@ -150,6 +150,9 @@ pub(crate) struct Builder<'a, 'b> {
     origin: Origin,
     sites: &'b mut Sites,
     held: &'b HeldTypes,
+    /// sites whose description names a place in a temporary: completed by [`Self::describe_temporaries`] (the
+    /// description, with `{}` for the place)
+    temp_sites: Vec<(InstrId, Place, String)>,
     /// the bindings of `lock` blocks (accesses through them need no access check)
     lock_bindings: HashSet<Local>,
     /// the by-value bindings of the pattern whose guard is being lowered, with the matched part each denotes in
@@ -218,6 +221,7 @@ pub(crate) fn lower_body(
         sites,
         held,
         lock_bindings: HashSet::new(),
+        temp_sites: Vec::new(),
         guard_bindings: HashMap::new(),
         preplaced: HashMap::new(),
         unit_sink: RETURN_PLACE,
@@ -260,6 +264,7 @@ pub(crate) fn lower_body(
     if !b.held.all.is_empty() {
         b.access_checks();
     }
+    b.describe_temporaries();
     (b.body, b.errors)
 }
 
@@ -287,6 +292,15 @@ impl<'a> Builder<'a, '_> {
 
     fn desc(&self, p: &Place) -> String {
         self.tcx.place_desc(&self.body.locals, p)
+    }
+
+    /// The descriptions of the sites that name a place in a temporary, completed once the body is lowered: the place
+    /// is described by where the temporary's value goes (`TyCx::place_ref_in`).
+    fn describe_temporaries(&mut self) {
+        for (id, place, template) in std::mem::take(&mut self.temp_sites) {
+            let desc = template.replace("{}", &self.tcx.place_ref_in(&self.body, &place));
+            self.sites.set_description(id, desc);
+        }
     }
 
     /// An error at the current origin, to be completed with labels and notes and reported with [`Self::emit`].
