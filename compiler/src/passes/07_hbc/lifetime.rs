@@ -78,8 +78,9 @@
 //!
 //! [`MustLinks`] is a *must* analysis: holder `h` definitely contains a counted link to `LocalRoot(x)`, to the heap
 //! object currently owned by the local owner `x` (`Owned(x)`), or into the element buffer of the local buffer `x`
-//! (`BufData(x)`). A lifetime / relocation check that inspects such a target while the fact holds fails whenever it
-//! is executed; it is reported as a compile error in optimized mode ([`refutation`]).
+//! (`BufData(x)`). A lifetime check that inspects such a target while the fact holds fails whenever it is executed;
+//! it is reported as a compile error in optimized mode ([`refutation`]). The relocation check of a `push` runs only
+//! when the array has to grow and is therefore never refuted.
 //!
 //! # Link counting (`l`)
 //!

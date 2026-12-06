@@ -1,0 +1,14 @@
+//@ run
+// regression: a `push` while a slice links into the array's elements fails its relocation check only if the array
+// has to grow. The second `push` below fits into the capacity allocated by the first one, so the program runs; the
+// optimized analysis used to reject it ("relocation check always fails").
+use std.io
+u8 main() {
+    mut xs := new [i32]
+    xs.push(1)
+    []mut i32 head = xs[0..1]
+    xs.push(2)
+    head[0] = 5
+    io::println("% % %", xs[0], xs[1], xs.len)
+    0
+}

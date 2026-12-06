@@ -11,7 +11,7 @@ use super::refutation::Refutation;
 use crate::datastructures::instrumentation::{InstrInfo, Reason, Verdict, category};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Local, Operand, Place, RtKind, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, InstrId, Local, Operand, Place, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::passes::hbc::types::{Crossing, TySet};
 use crate::passes::hbc::{Hbc, sorted_defs};
@@ -113,17 +113,12 @@ impl Hbc<'_, '_> {
             true => format!("the link stored in `{}`", desc(r.holder)),
             false => "the link".to_string(),
         };
-        let (why, hint) = match (r.check.kind, source) {
-            (RtKind::RelocationCheck, _) => (
-                format!("{holder} must end before the growable array may grow: growing may move its elements to new \
-                         storage, and the link would dangle"),
-                "use an index instead of a link, or create the link after the last `push`".to_string(),
-            ),
-            (_, Some(x)) => (
+        let (why, hint) = match source {
+            Some(x) => (
                 format!("{holder} must end before `{}` is destroyed: the link would dangle", desc(x)),
                 format!("use {holder} only before this point, or keep `{}` alive until its last use", desc(x)),
             ),
-            (_, None) => (
+            None => (
                 format!("{holder} must end before the linked object is destroyed: the link would dangle"),
                 format!("use {holder} only before this point"),
             ),
@@ -140,10 +135,7 @@ impl Hbc<'_, '_> {
     fn with_link_sites(&self, d: Diag, body: &Body, r: &Refutation, named: bool) -> Diag {
         let desc = |l| self.rel.tcx.place_desc(&body.locals, &Place::local(l));
         let h = if named { format!("`{}`", desc(r.holder)) } else { "a temporary link".to_string() };
-        let into = match r.check.kind {
-            RtKind::RelocationCheck => format!("the elements of `{}`", desc(r.target)),
-            _ => format!("`{}`", desc(moved_from_variable(body, r.target).unwrap_or(r.target))),
-        };
+        let into = format!("`{}`", desc(moved_from_variable(body, r.target).unwrap_or(r.target)));
         let sites = explain::link_sites(body, r.check, r.holder);
         let mut d = d;
         for s in &sites.created {

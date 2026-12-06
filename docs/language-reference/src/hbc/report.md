@@ -82,6 +82,9 @@ A check that fails *whenever it is executed* — a lifetime check while a link d
 destroyed storage, a lock or join while a lock is definitely held — is not reported as an entry but rejected with a compile error (with optimized instrumentation;
 `--hbc=full` reports nothing as refuted and leaves the failure to run time).
 
+The relocation check of a `push` is never rejected this way: a `push` relocates the elements only when the array is
+full, which the compiler does not know, so a `push` while a link points into the elements need not fail.
+
 Refutation requires that the check can be executed at all. A check is not refuted if it lies on a path that no
 execution takes: code reached only when a call fails, where the called function **cannot fail** — it is declared
 fallible (`T f(..) !E`) but contains no reachable failure (no `return oof::E`, no `!` propagating the failure of a

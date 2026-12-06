@@ -88,14 +88,13 @@ fn stored_links_keep_heap_checks() {
     assert!(o.reasons("main", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink));
 }
 
+/// A `push` relocates the array only when it is full, which the analysis does not know: its relocation check is
+/// never refuted, although a link definitely points into the elements.
 #[test]
-fn refuted_relocation_names_the_link_and_its_later_use() {
-    let src = "u8 main() { mut b := new [i32]\n b.push(1)\n &i32 r = &b[0]\n b.push(2)\n i32 x = *r\n 0 }";
-    let d = &run(src).hbc.diags[0];
-    let labels = d.labels_by_line(src);
-    assert!(labels.contains(&"3: `r` links into the elements of `b` here".to_string()), "{labels:?}");
-    assert!(labels.contains(&"5: the link in `r` is still used here".to_string()), "{labels:?}");
-    assert_eq!(d.hints(), vec!["use an index instead of a link, or create the link after the last `push`"]);
+fn relocation_under_a_definite_link_is_not_refuted() {
+    let o = run("u8 main() { mut b := new [i32]\n b.push(1)\n &i32 r = &b[0]\n b.push(2)\n i32 x = *r\n 0 }");
+    assert!(o.hbc.diags.is_empty(), "{:?}", o.hbc.diags.iter().map(|d| &d.msg).collect::<Vec<_>>());
+    assert!(matches!(o.verdicts("main", RtKind::RelocationCheck)[1], Verdict::Residual(_)));
 }
 
 #[test]
