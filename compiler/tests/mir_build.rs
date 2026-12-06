@@ -547,6 +547,20 @@ fn linear_instance_errors_name_the_declaration_and_the_variable() {
     assert_eq!(hints, ["consume `v` (e.g. `v->drop()`), or declare `Opt` `@affine` to destroy its values implicitly"]);
 }
 
+/// D117: the arm of a variant without payload unpacks a linear enum matched by value, so it is consumed on that path;
+/// an arm that does not unpack (`_`) leaves it to be destroyed implicitly.
+#[test]
+fn empty_variant_arms_consume_linear_enums() {
+    let opt = "@affine struct P(i32 x)\nenum Opt(Some(P v), Nothing)\n";
+    let ok = build(&format!("{opt}u0 f(Opt o) {{ match o {{ Some(p) => {{}}, Nothing => {{}} }} }}\nu8 main() {{ 0 }}"));
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+    let e = single_error(&format!("{opt}u0 f(Opt o) {{ match o {{ Some(p) => {{}}, _ => {{}} }} }}\nu8 main() {{ 0 }}"));
+    assert!(e.contains("consumed on some paths only"), "{e}");
+    // through a link nothing is consumed
+    let ok = build(&format!("{opt}u0 f(&Opt o) {{ match o {{ Some(_) => {{}}, Nothing => {{}} }} }}\nu8 main() {{ 0 }}"));
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+}
+
 /// Growable arrays of linear elements may be destroyed: their destruction is preceded by an emptiness obligation
 /// (D100), which hybrid borrow checking proves or rejects.
 /// Optionals whose payload a pattern took out (or that are `none` on the failing branch) hold no linear value.

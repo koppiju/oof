@@ -99,7 +99,11 @@ selected — that is, after its guard has succeeded:
   the enum and run its destructor later, match a link to it (`match &e { .. }`). Since this skips the destructor,
   the payload of an enum with a destructor of its own (a written one, or the private one of a linear enum) can be
   bound by value only in the module that declares the enum (*since 0.0.6*); elsewhere match a link to it, or use the
-  enum's functions.
+  enum's functions. An arm whose pattern is a variant without payload (`None =>`) unpacks the enum in the same way
+  (*since 0.0.6*): its empty payload is taken apart entirely, so a [linear](../items/structs.md#linear-structs)
+  enum matched by value is consumed on that path as well and needs no `drop` call. This applies to enums whose
+  destructor the compiler provides (it does nothing for an empty payload), and for a linear enum only in its
+  module.
 - This holds for an optional place reached through a link as well (`*l`, `l.f`): moving out of it leaves `none`,
   which requires the place to be mutable (a `&mut` link); through an immutable link only copy types can be bound.
 - If the scrutinee is a *link to an optional* (`&?T` or `&mut ?T`), the optional it links to is matched without

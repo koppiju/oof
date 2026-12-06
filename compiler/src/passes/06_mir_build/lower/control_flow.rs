@@ -134,6 +134,7 @@ impl Builder<'_, '_> {
                 None => binds,
             };
             self.bind(binds);
+            self.unpack_empty_variant(arm.pat, &p);
             self.expr_into(dest, arm.body);
             self.cleanup(depth);
             self.scopes.pop();

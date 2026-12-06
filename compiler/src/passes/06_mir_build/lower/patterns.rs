@@ -165,6 +165,30 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// An arm of a by-value `match` whose pattern is a variant without payload (`None =>`) unpacks the enum at
+    /// `scrutinee` like an arm binding a payload (D117): the enum is consumed (an empty payload is unpacked entirely,
+    /// D111) and needs no destruction, so a linear enum is consumed on that path too. Only enums whose destructor is
+    /// provided by the compiler are unpacked: that destructor does nothing for an empty payload, so skipping it is
+    /// not observable. Like binding a payload, this skips an explicit destructor, so a linear enum is unpacked only in
+    /// the module that declares it (elsewhere its values are consumed by its functions).
+    pub(super) fn unpack_empty_variant(&mut self, pat: PatId, scrutinee: &Place) {
+        let pt = self.hir.pat(pat);
+        let PatKind::Const(def) = pt.kind else { return };
+        if self.variant_info(def).is_none() || self.tcx.is_copy(pt.ty) {
+            return;
+        }
+        let e = self.adjust(scrutinee.clone(), pt.ty);
+        let Some(TyKind::Enum { def: enum_def, .. }) = self.place_kind(&e) else { return };
+        let here = self.tcx.def_module(*enum_def) == self.tcx.def_module(self.owner);
+        let dtor = self.tcx.typed.destructor(*enum_def);
+        let provided = dtor.is_none_or(|d| d.provided && (d.implicit || here));
+        let tracked = e.global.is_none() && self.tcx.tracked_prefix_len(&self.body.locals, &e) == e.projection.len();
+        if provided && tracked {
+            let t = self.unpacked_temp(e.clone(), self.place_ty_id(&e));
+            self.push(StatementKind::StorageDead(t));
+        }
+    }
+
     /// Moves every enum that a binding moves a payload field out of into a temporary of its own and redirects the
     /// bindings of its payload there. Returns the variant place in each temporary and the temporary.
     fn consume_enums(&mut self, binds: &mut [Bind]) -> Vec<(Place, Local)> {
