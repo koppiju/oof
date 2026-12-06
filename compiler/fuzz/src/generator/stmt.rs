@@ -36,6 +36,7 @@ enum Kind {
     Replace,
     Swap,
     Relink,
+    Context,
     SmuLet,
     SmuLock,
 }
@@ -54,8 +55,9 @@ impl Gen {
     fn stmt(&mut self) {
         use Kind::*;
         let nest = self.cur.blocks < self.limits.block_depth;
-        let in_loop = self.cur.loops > 0;
-        let table: [(Kind, usize); 29] = [
+        let in_loop = self.cur.loops > self.cur.break_floor;
+        let may_exit = !self.cur.no_exit;
+        let table: [(Kind, usize); 30] = [
             (Let, 26),
             (Assign, 16),
             (StoreLink, 8),
@@ -74,7 +76,7 @@ impl Gen {
             (IfLet, if nest { 7 } else { 0 }),
             (Lock, if nest { 3 } else { 0 }),
             (Match, if nest { 6 } else { 0 }),
-            (Return, if self.cur.blocks > 0 { 1 } else { 0 }),
+            (Return, if self.cur.blocks > 0 && may_exit { 1 } else { 0 }),
             (Fail, if self.cur.fallible { 3 } else { 0 }),
             (Break, if in_loop { 2 } else { 0 }),
             (Discard, 4),
@@ -83,6 +85,7 @@ impl Gen {
             (Replace, 6),
             (Swap, 6),
             (Relink, 8),
+            (Context, if nest { 5 } else { 0 }),
             (SmuLet, 1),
             (SmuLock, 4),
         ];
@@ -118,6 +121,7 @@ impl Gen {
                 Replace => self.replace(),
                 Swap => self.swap(),
                 Relink => self.relink(),
+                Context => self.context_stmt(),
                 SmuLet => self.smu_let(),
                 SmuLock => self.smu_lock(),
             };
@@ -225,7 +229,7 @@ impl Gen {
     fn print(&mut self) -> bool {
         let Some(e) = self.expr(&Ty::Int, 0) else { return false };
         let tag = self.fresh("t");
-        if self.cur.is_main && self.rng.chance(50) {
+        if self.cur.is_main && self.scope.visible("cs") && self.rng.chance(50) {
             self.line(format!("cs = (cs * 31 + {e}) % 100003"));
         } else {
             self.line(format!("io::println(\"{tag} %\", {e})"));

@@ -4,8 +4,8 @@
 //!
 //! The guarantee checked: a program that compiles never performs an unsafe memory access or leaks (sanitizers stay
 //! silent); all configurations behave identically (stdout, exit status, failing check), except that the optimized
-//! analysis may reject at compile time (`... always fails`) a program on which the full instrumentation panics; and
-//! the compiler never crashes, hangs or emits invalid C.
+//! analysis may reject at compile time (`... always fails`, or an access that conflicts with a running context) a
+//! program on which the full instrumentation panics; and the compiler never crashes, hangs or emits invalid C.
 
 mod run;
 
@@ -109,9 +109,10 @@ impl Outcome {
         }
     }
 
-    /// The optimized analysis rejected the program because a check always fails.
+    /// The optimized analysis rejected the program because a check always fails: a refuted check, or an access
+    /// that definitely conflicts with the view of a running context.
     pub fn is_refutation(&self) -> bool {
-        matches!(self, Outcome::Rejected(d) if d.contains("always fails"))
+        matches!(self, Outcome::Rejected(d) if d.contains("always fails") || d.contains("until its promise is joined"))
     }
 }
 

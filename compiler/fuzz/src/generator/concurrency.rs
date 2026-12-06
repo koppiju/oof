@@ -1,9 +1,171 @@
-//! Concurrency: shared-mutable integers and `lock` blocks on them.
+//! Concurrency: context blocks and shared-mutable integers.
+//!
+//! **Deterministic contexts.** The oracle compares outputs and failing checks between configurations, so a program
+//! must behave the same on every run. A generated context therefore never runs at the same time as the code that
+//! started it: the two sides hand over through a shared-mutable flag ([`SYNC_HELPERS`]). Either the context runs
+//! first and the enclosing code waits for it before it goes on (the context is finished but not joined: its views
+//! are still held), or the context waits until the enclosing code has run up to the join. Both orders are
+//! generated. In the second one a relocation or destruction that the enclosing code wrongly got away with is used
+//! by the context afterwards.
+//!
+//! What a context may use of the enclosing function is restricted by [`Scope::enter_context`]. A *quiet* context
+//! only computes an integer from what it reads — the case in which the analysis keeps the regions of the variables
+//! it uses closed.
+//!
+//! [`Scope::enter_context`]: super::scope::Scope::enter_context
 
 use super::Gen;
-use super::types::Ty;
+use super::scope::Place;
+use super::types::{SLOT, Ty};
+
+/// Helper items of programs with contexts: `fz_signal(&f)` sets a flag, `fz_wait(&f)` spins until it is set and
+/// clears it.
+pub const SYNC_HELPERS: &[&str] = &[
+    "u0 fz_signal(&smu u1 f) { lock *f as mut s { s = true } }",
+    "u0 fz_wait(&smu u1 f) {",
+    "    mut waiting := true",
+    "    while waiting {",
+    "        lock *f as mut s {",
+    "            waiting = !s",
+    "            s = false",
+    "        }",
+    "    }",
+    "}",
+];
+
+/// The nesting limit of context blocks.
+const MAX_CONTEXT_DEPTH: usize = 2;
 
 impl Gen {
+    /// `p := context { .. }`, a few statements of the enclosing code while the context is not joined, and the join.
+    pub(super) fn context_stmt(&mut self) -> bool {
+        if self.cur.context_depth >= MAX_CONTEXT_DEPTH {
+            return false;
+        }
+        let promise = self.fresh("p");
+        self.flags += 1;
+        let flag = format!("fz_f{}", self.flags);
+        let context_first = self.rng.chance(50);
+        let result = self.context_result_type();
+
+        let body_start = self.out.len();
+        self.line(format!("{promise} := context {{"));
+        self.context_body(&flag, context_first, &result);
+        self.line("}");
+        let used = self.names_used_since(body_start);
+
+        if context_first {
+            self.line(format!("fz_wait(&{flag})"));
+        }
+        // mostly keep away from what the context uses: a definite conflict is a compile error
+        let careful = self.rng.chance(75);
+        let visibility = self.scope.hide(if careful { &used } else { &[] });
+        let outer = self.cur.clone();
+        self.cur.no_exit = true;
+        self.cur.break_floor = self.cur.loops;
+        self.cur.fallible = false;
+        let n = self.rng.below(4);
+        self.stmts(n);
+        self.cur = outer;
+        self.scope.restore_visibility(&visibility);
+        if !context_first {
+            self.line(format!("fz_signal(&{flag})"));
+        }
+        self.join(&promise, result);
+        true
+    }
+
+    /// The type of a context's value: mostly an integer, sometimes an owner (which the join moves out).
+    fn context_result_type(&mut self) -> Ty {
+        if self.rng.chance(20) { Ty::owner(Ty::Struct(self.rng.below(self.structs.len()))) } else { Ty::Int }
+    }
+
+    /// The lines between `context {` and its `}`.
+    fn context_body(&mut self, flag: &str, context_first: bool, result: &Ty) {
+        let quiet = self.rng.chance(35);
+        let moved_in = if !quiet && self.rng.chance(25) { self.whole_value_to_move() } else { None };
+        if let Some(p) = &moved_in {
+            self.scope.moved(p);
+        }
+        let outer = self.cur.clone();
+        let visibility = self.scope.enter_context();
+        self.cur.context_depth += 1;
+        self.cur.no_exit = true;
+        self.cur.break_floor = self.cur.loops;
+        self.cur.fallible = false;
+        self.cur.is_main = false;
+        self.indent += 1;
+
+        if !context_first {
+            self.line(format!("fz_wait(&{flag})"));
+        }
+        // the locals of the context die at the end of this block, before the other side goes on
+        let value = self.fresh("r");
+        self.block(&format!("{value} :="), "", |g| {
+            if let Some(p) = moved_in {
+                let name = g.fresh("x");
+                g.line(format!("mut {name} := {}", p.text));
+                g.scope.declare(name, p.ty, true);
+            }
+            if !quiet {
+                let n = g.rng.range(1, 4);
+                g.stmts(n);
+            }
+            let v = g.fresh("v");
+            let e = g.ensure_expr(result);
+            g.line(format!("{result} {v} = {e}"));
+            g.line(v);
+        });
+        if self.globals.slot.is_some() {
+            // the values in the thread's `@tls` variables would be destroyed when the thread ends, at any time
+            self.line(format!("{SLOT} = none"));
+        }
+        if context_first {
+            self.line(format!("fz_signal(&{flag})"));
+        }
+        self.line(value);
+
+        self.indent -= 1;
+        self.cur = outer;
+        self.scope.restore_visibility(&visibility);
+    }
+
+    /// A whole variable whose value can be moved (into a context, where it must be isolated).
+    fn whole_value_to_move(&mut self) -> Option<Place> {
+        self.pick_place(|s, p| {
+            p.path.is_empty()
+                && p.tracked
+                && !p.is_target
+                && matches!(p.ty, Ty::Owner(_) | Ty::Struct(_) | Ty::Buf(_) | Ty::Enum(_))
+                && s.movable(p)
+        })
+    }
+
+    /// The names of the variables in scope that occur in the lines emitted since `start`.
+    fn names_used_since(&self, start: usize) -> Vec<String> {
+        let words: Vec<&str> = self.out[start..]
+            .iter()
+            .flat_map(|l| l.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')))
+            .collect();
+        self.scope.vars.iter().map(|v| &v.name).filter(|n| words.contains(&n.as_str())).cloned().collect()
+    }
+
+    /// Joins `promise` and uses its value.
+    fn join(&mut self, promise: &str, result: Ty) {
+        let joined = format!("Promise::join({promise})");
+        if result != Ty::Int {
+            let name = self.fresh("x");
+            let mutable = self.rng.chance(50);
+            self.line(format!("{}{result} {name} = {joined}", if mutable { "mut " } else { "" }));
+            self.scope.declare(name, result, mutable);
+        } else if self.cur.is_main && self.scope.visible("cs") {
+            self.line(format!("cs = (cs * 31 + {joined}) % 100003"));
+        } else {
+            let tag = self.fresh("t");
+            self.line(format!("io::println(\"{tag} %\", {joined})"));
+        }
+    }
+
     /// `smu i32 x = K`: a shared-mutable local.
     pub(super) fn smu_let(&mut self) -> bool {
         let name = self.fresh("x");

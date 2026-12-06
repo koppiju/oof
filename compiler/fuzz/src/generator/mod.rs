@@ -5,7 +5,7 @@
 //! statements and expressions of the required types, consulting [`scope::Scope`] for the places in scope and their
 //! static move state, so that the compiler's static rules (use after move, moves through immutable links, ...) are
 //! respected; [`indexing`] adds reads with variable indices that may change through links, calls and destructors,
-//! [`exchange`] `replace` and `swap`, and [`concurrency`] shared-mutable storage.
+//! [`exchange`] `replace` and `swap`, and [`concurrency`] context blocks and shared-mutable storage.
 //! Dynamic violations (dangling links, relocation while linked, ownership cycles, out-of-bounds indices, ...) are
 //! *not* avoided: they are what the runtime checks have to catch.
 //!
@@ -20,6 +20,8 @@ mod items;
 mod scope;
 mod stmt;
 pub mod types;
+
+pub use concurrency::SYNC_HELPERS;
 
 use crate::rng::Rng;
 use scope::Scope;
@@ -57,6 +59,14 @@ struct FnCtx {
     loops: usize,
     /// nesting of blocks in this function
     blocks: usize,
+    /// nesting of context blocks around the code being generated
+    context_depth: usize,
+    /// the code cannot leave the function: it runs in a context block, or between the start of a context and its
+    /// join (a promise must be consumed on every path)
+    no_exit: bool,
+    /// `break`/`continue` are possible in loops nested deeper than this (the others lie outside of the context
+    /// block, or would skip the join of a promise)
+    break_floor: usize,
 }
 
 struct Gen {
@@ -65,6 +75,8 @@ struct Gen {
     structs: Vec<StructDef>,
     enums: Vec<EnumDef>,
     globals: Globals,
+    /// number of hand-over flags of contexts declared so far (`fz_f1`, ...)
+    flags: usize,
     fns: Vec<FnSig>,
     scope: Scope,
     cur: FnCtx,
@@ -85,6 +97,7 @@ impl Gen {
             structs: Vec::new(),
             enums: Vec::new(),
             globals: Globals::default(),
+            flags: 0,
             fns: Vec::new(),
             scope: Scope::default(),
             cur: FnCtx::default(),
@@ -166,7 +179,20 @@ mod tests {
     #[test]
     fn constructs_are_generated() {
         let sample: String = (0..60).map(|seed| generate(seed, Limits::default())).collect();
-        for construct in ["= replace(&mut ", "swap(&mut ", "fz_relink1(&mut x", "::D(", ":= [&", "smu i32 x", "lock fz_shared as ", "fz_slot = ", "&FZ_K"] {
+        for construct in [
+            ":= context {",
+            "fz_wait(&fz_f",
+            "fz_signal(&fz_f",
+            "= replace(&mut ",
+            "swap(&mut ",
+            "fz_relink0(&mut x",
+            "smu i32 x",
+            "lock fz_shared as ",
+            "fz_slot = ",
+            "&FZ_K",
+            "::D(",
+            ":= [&",
+        ] {
             assert!(sample.contains(construct), "no `{construct}` in the sample");
         }
     }

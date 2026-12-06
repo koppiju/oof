@@ -74,7 +74,7 @@ impl Gen {
         out.join("\n")
     }
 
-    /// The global variables of the program.
+    /// The global variables of the program and, if it has contexts, their hand-over flags and helpers.
     fn global_declarations(&self) -> Vec<String> {
         let mut out = Vec::new();
         if self.globals.constant {
@@ -85,6 +85,10 @@ impl Gen {
         }
         if let Some(s) = self.globals.slot {
             out.push(format!("@tls mut ?*mut {} {SLOT} = none", struct_name(s)));
+        }
+        if self.flags > 0 {
+            out.extend((1..=self.flags).map(|f| format!("smu u1 fz_f{f} = false")));
+            out.extend(super::concurrency::SYNC_HELPERS.iter().map(|s| s.to_string()));
         }
         out
     }
@@ -265,7 +269,7 @@ impl Gen {
 
     /// An expression of type `ty` that always succeeds: if the scope has nothing suitable, a fresh local is
     /// declared to link to (whose frame may then end while the link lives on — a dynamic violation).
-    fn ensure_expr(&mut self, ty: &Ty) -> String {
+    pub(super) fn ensure_expr(&mut self, ty: &Ty) -> String {
         if let Some(v) = self.expr(ty, 0) {
             return v;
         }
