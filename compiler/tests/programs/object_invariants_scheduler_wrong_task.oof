@@ -1,0 +1,102 @@
+//@ panic: runtime check L0001 in Scheduler::kill failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: `remove(id)` takes out the first task whose id is *not smaller* than `id`: the task it returns need not
+// have the id `kill` has compared with that of `last`.
+use std.io
+
+struct Task(i64 id, i64 left, ?*mut Task next)
+
+struct Queue(?*mut Task head, ?&mut Task tail)
+
+impl Queue {
+    Self empty() { Queue(none, none) }
+
+    u0 mut.push_back(*mut Task task) {
+        link := &mut *task
+        if some(t) = this.tail { t.next = task } else { this.head = task }
+        this.tail = link
+    }
+
+    ?*mut Task mut.pop_front() {
+        first := this.head else return none
+        this.head = first.next
+        if this.head == none { this.tail = none }
+        first
+    }
+
+    // takes the task `id` out of the queue
+    ?*mut Task mut.remove(i64 id) {
+        mut ?&mut Task before = none
+        mut ?&mut Task cur = this.head
+        while some(t) = cur {
+            if t.id >= id { break }
+            before = t
+            cur = t.next
+        }
+        found := cur else return none
+        rest := found.next
+        if rest == none { this.tail = before }
+        if some(b) = before {
+            task := b.next
+            b.next = rest
+            return task
+        }
+        task := this.head
+        this.head = rest
+        task
+    }
+
+    i64 .ids() {
+        mut i64 h = 0
+        mut ?&Task cur = this.head
+        while some(t) = cur {
+            h = h * 10 + t.id
+            cur = t.next
+        }
+        h
+    }
+}
+
+struct Scheduler(Queue ready, Queue sleeping, ?&mut Task last)
+
+impl Scheduler {
+    Self create() { Scheduler(Queue::empty(), Queue::empty(), none) }
+
+    u0 mut.spawn(i64 id, i64 work) { this.ready.push_back(new Task(id, work, none)) }
+
+    // runs the first ready task for one time slice; false if no task is ready
+    u1 mut.step(i64 slice) {
+        task := this.ready.pop_front() else return false
+        task.left -= slice
+        if task.left <= 0 {
+            // the task is finished: forget it before it is destroyed
+            if some(l) = this.last { if l.id == task.id { this.last = none } }
+            io::println(f"  task {task.id} finished")
+            return true
+        }
+        this.last = &mut *task
+        if task.left % 2 == 0 { this.sleeping.push_back(task) } else { this.ready.push_back(task) }
+        true
+    }
+
+    u0 mut.wake_all() {
+        while some(t) = this.sleeping.pop_front() { this.ready.push_back(t) }
+    }
+
+    u1 mut.kill(i64 id) {
+        if some(l) = this.last { if l.id == id { this.last = none } }
+        if some(_t) = this.ready.remove(id) { return true }
+        if some(_t) = this.sleeping.remove(id) { return true }
+        false
+    }
+
+}
+
+u8 main() {
+    mut s := Scheduler::create()
+    s.spawn(2, 4)
+    discard s.step(3)
+    io::println(f"ready {s.ready.ids()} last {s.last?.id else 0}")
+    io::println(f"kill {s.kill(1)}")
+    io::println(f"last {s.last?.id else 0}")
+    0
+}

@@ -161,7 +161,9 @@ fn a_carrier_of_one_path_does_not_settle_the_count_of_the_other() {
     // after the join the link whose count was left out is in `c1` or in `c2`, and each of them holds another link
     // on the other path: the release of neither can make up for the retain that was left out, so all three copies
     // (the first value of `c2` and the two copies of `a.parent`) keep their counts
-    let o = run(TWO_HOLDERS);
+    // (without the object invariants: they execute `keys` as a part of `main`, see that every link to the node is
+    // cleared before it is destroyed, and nothing reads the counts any more)
+    let o = run_with(TWO_HOLDERS, super::super::Settings { object_invariants: false, ..super::per_analysis(HbcMode::Optimized) });
     let counted = o.verdicts("keys", RtKind::LinkCount).into_iter().filter(|v| *v != Verdict::Proven).count();
     assert_eq!(counted, 3);
 }

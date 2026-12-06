@@ -1,0 +1,37 @@
+//@ compile-fail: `w` may still link into it and is used afterwards
+// NEGATIVE: `grow` hangs a node behind the tail without moving the tail. It is small, and every call of it is
+// executed as a part of the caller's window, so its return is no sync point: it may leave `End(List.tail)` broken
+// for the caller to restore (which `main` does). Behind such a call the facts analysis must not take the
+// invariants for granted: `t.next` is not `none` there, and overwriting it destroys the node `w` links into.
+use std.io
+
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+struct Watch(?&Node seen)
+
+impl List {
+    Self empty() { List(none, none) }
+    u0 mut.push(i64 value) {
+        if some(t) = this.tail { t.next = new Node(value, none, t); this.tail = t.next }
+        else { this.head = new Node(value, none, none); this.tail = this.head }
+    }
+    // hangs a node behind the tail without moving the tail
+    u0 mut.grow(i64 value) {
+        if some(t) = this.tail { t.next = new Node(value, none, t) }
+    }
+}
+
+u8 main() {
+    mut l := List::empty()
+    l.push(1)
+    l.push(2)
+    mut w := Watch(none)
+    l.grow(5)
+    if some(t) = l.tail {
+        if some(n) = &t.next { w.seen = &*n }
+        t.next = new Node(6, none, t)
+        l.tail = t.next
+    }
+    if some(s) = w.seen { io::println(f"{s.value}") }
+    0
+}

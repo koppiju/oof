@@ -78,6 +78,7 @@ mod scan;
 mod state;
 mod through;
 mod window;
+mod writes;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -131,6 +132,11 @@ pub(crate) enum Candidate {
     /// before the next sync point. With [`Candidate::Up`] of the same field, the only links of the field into an
     /// object are those of the objects it holds
     Detached(FieldRef),
+    /// the target of the link in this field is owned by the object that holds the link — through owner fields and
+    /// structs stored in fields —, or no object holds it (it is in a variable): the task a scheduler remembers is
+    /// in one of its queues, or was just taken out of one. So the only links of this field to an object that some
+    /// object holds are those of the objects above it
+    OwnedOrFree(FieldRef),
 }
 
 /// The field numbers in a set of fields ([`Candidate::MirrorAny`]).
@@ -146,7 +152,11 @@ impl Candidate {
                 vec![FieldRef { strukt, field: when }, FieldRef { strukt, field: then }]
             }
             Candidate::End { holder, target } => vec![holder, target],
-            Candidate::Unique(f) | Candidate::Owned(f) | Candidate::Up(f) | Candidate::Detached(f) => vec![f],
+            Candidate::Unique(f)
+            | Candidate::Owned(f)
+            | Candidate::Up(f)
+            | Candidate::Detached(f)
+            | Candidate::OwnedOrFree(f) => vec![f],
             Candidate::Mirror { back, forward } => vec![back, forward],
             Candidate::MirrorAny { back, forward, fields } => {
                 let forwards = field_set(fields).map(|field| FieldRef { strukt: forward, field });
@@ -160,7 +170,11 @@ impl Candidate {
         match *self {
             Candidate::NoneTogether { strukt, .. } => strukt,
             Candidate::End { holder, .. } => holder.strukt,
-            Candidate::Unique(f) | Candidate::Owned(f) | Candidate::Up(f) | Candidate::Detached(f) => f.strukt,
+            Candidate::Unique(f)
+            | Candidate::Owned(f)
+            | Candidate::Up(f)
+            | Candidate::Detached(f)
+            | Candidate::OwnedOrFree(f) => f.strukt,
             Candidate::Mirror { back, .. } | Candidate::MirrorAny { back, .. } => back.strukt,
         }
     }
@@ -196,6 +210,10 @@ pub(crate) struct Candidates {
     up: BTreeSet<TyId>,
     /// the structs with a `Detached` candidate
     detached: BTreeSet<TyId>,
+    /// the functions every call of which is executed through ([`inlined_callees`]): their return is no sync point
+    inlined: std::rc::Rc<BTreeSet<DefId>>,
+    /// the fields a call of each function may write
+    writes: std::rc::Rc<writes::Writes>,
 }
 
 /// A candidate that does not hold.
@@ -278,6 +296,13 @@ pub(crate) enum Fact {
     /// the loop head (a block of the function) is seen through the view: established on every edge into it. Of the
     /// views of one head, the first is the one in use
     View(DefId, usize, View),
+    /// the object the returned pointer points to has, in the scalar field, the value of the scalar parameter (which
+    /// the function never assigns): what a search by key returns has that key. Established at every return
+    ReturnKey(DefId, u32, Local),
+    /// every link of the class (a field with an `OwnedOrFree` candidate) to the object the returned owner points to
+    /// is held by the object the parameter denotes (never assigned) or by an object that owns that one: what is
+    /// taken out of a structure is linked from above it only. Established at every return
+    ReturnLinked(DefId, FieldRef, Local),
 }
 
 impl Fact {
@@ -290,7 +315,9 @@ impl Fact {
             | Fact::EntryNone(f, ..)
             | Fact::ReturnNone(f, _)
             | Fact::HeadField(f, ..)
-            | Fact::View(f, ..) => *f,
+            | Fact::View(f, ..)
+            | Fact::ReturnKey(f, ..)
+            | Fact::ReturnLinked(f, ..) => *f,
         }
     }
 }
@@ -349,6 +376,17 @@ impl Contracts {
         self.of(f).filter_map(|x| match x { Fact::ReturnNone(_, g) => Some(*g), _ => None }).collect()
     }
 
+    /// `(field, parameter)`: the object `f` returns has the value of the parameter in the scalar field.
+    fn keys_at_return(&self, f: DefId) -> Vec<(u32, Local)> {
+        self.of(f).filter_map(|x| match x { Fact::ReturnKey(_, g, p) => Some((*g, *p)), _ => None }).collect()
+    }
+
+    /// `(class, parameter)`: the links of the class to the object `f` returns are held at or above the object the
+    /// parameter denotes.
+    fn linked_at_return(&self, f: DefId) -> Vec<(FieldRef, Local)> {
+        self.of(f).filter_map(|x| match x { Fact::ReturnLinked(_, c, p) => Some((*c, *p)), _ => None }).collect()
+    }
+
     /// The functions the body calls directly.
     fn callees(body: &Body) -> impl Iterator<Item = DefId> + '_ {
         body.blocks.iter().filter_map(|bb| match &bb.terminator.kind {
@@ -369,7 +407,15 @@ impl Contracts {
     /// Whether the window check has something to do in the body for the facts: one to establish, or one to use.
     fn concern(&self, body: &Body) -> bool {
         let entry_or_return = |x: &Fact| {
-            matches!(x, Fact::Entry(..) | Fact::Return(..) | Fact::EntryNone(..) | Fact::ReturnNone(..))
+            matches!(
+                x,
+                Fact::Entry(..)
+                    | Fact::Return(..)
+                    | Fact::EntryNone(..)
+                    | Fact::ReturnNone(..)
+                    | Fact::ReturnKey(..)
+                    | Fact::ReturnLinked(..)
+            )
         };
         self.of(body.owner).next().is_some() || Contracts::callees(body).any(|f| self.of(f).any(entry_or_return))
     }
@@ -464,7 +510,12 @@ impl Contracts {
 
     /// Every fact that may hold, by the types of the locals: a link to a struct that the struct of the holder owns
     /// through a tree of owner fields ([`owns_by_fields`]).
-    fn candidates(rel: &TypeRel, bodies: &HashMap<DefId, Body>, runs: &dyn Fn(&DefId) -> bool) -> Contracts {
+    fn candidates(
+        rel: &TypeRel,
+        bodies: &HashMap<DefId, Body>,
+        runs: &dyn Fn(&DefId) -> bool,
+        invariants: &Candidates,
+    ) -> Contracts {
         let mut facts: BTreeSet<Fact> = BTreeSet::new();
         let indirect = rel.called_indirectly(bodies);
         // (a call in a function that cannot run establishes nothing and breaks nothing)
@@ -508,6 +559,26 @@ impl Contracts {
                 .collect();
             let linked = frame_linked(rel, body);
             let fixed = |p: &Local| !assigned.contains(p) && !linked.contains(p);
+            // a parameter whose own storage is never written (what it points to may be)
+            let own_storage = |place: &Place| {
+                place.global.is_none() && matches!(rel.first_crossing(&body.locals, place), (_, super::types::Crossing::None))
+            };
+            let overwritten: BTreeSet<Local> = body
+                .blocks
+                .iter()
+                .flat_map(|bb| {
+                    let stored = bb.statements.iter().filter_map(|st| match &st.kind {
+                        StatementKind::Assign(dest, _) | StatementKind::SetNone(dest) => Some(dest),
+                        _ => None,
+                    });
+                    let returned = match &bb.terminator.kind {
+                        TerminatorKind::Call { destination, .. } => Some(destination),
+                        _ => None,
+                    };
+                    stored.chain(returned).filter(|dest| own_storage(dest)).map(|dest| dest.local)
+                })
+                .collect();
+            let same_target = |p: &Local| !overwritten.contains(p) && !linked.contains(p);
             // the optional fields of the struct a pointer local points to
             let optional_fields = |l: Local| {
                 let target = pointee(rel, ty(l));
@@ -523,6 +594,28 @@ impl Contracts {
             }
             facts.extend(optional_fields(RETURN_PLACE).map(|g| Fact::ReturnNone(*def, g)));
             facts.extend(params().filter(|p| fixed(p) && fits(RETURN_PLACE, *p)).map(|p| Fact::Return(*def, p)));
+            if let Some(target) = pointee(rel, ty(RETURN_PLACE)) {
+                // a scalar field of the returned object and a parameter of its type
+                let scalar = |t: TyId| matches!(rel.kind(t), TyKind::Int(_) | TyKind::Char);
+                for g in (0..field_count(rel, target)).filter(|g| field_ty(rel, target, *g).is_some_and(scalar)) {
+                    let keys = params().filter(|p| fixed(p) && Some(ty(*p)) == field_ty(rel, target, g));
+                    facts.extend(keys.map(|p| Fact::ReturnKey(*def, g, p)));
+                }
+                // a returned owner, a link class into its struct, and a parameter whose object may hold the
+                // returned one and lies at or below the holders of such links
+                let owner = is_owner(rel, Some(ty(RETURN_PLACE)));
+                let class_target = |f: &FieldRef| field_ty(rel, f.strukt, f.field).and_then(|t| pointee(rel, t));
+                for class in invariants.owned_or_free().filter(|f| owner && class_target(f) == Some(target)) {
+                    let above = |p: &Local| {
+                        holder_of(*p).is_some_and(|h| {
+                            invariants.may_hold(h, target)
+                                && !invariants.may_hold(h, class.strukt)
+                                && (h == class.strukt || invariants.may_hold(class.strukt, h))
+                        })
+                    };
+                    facts.extend(params().filter(|p| same_target(p) && above(p)).map(|p| Fact::ReturnLinked(*def, class, p)));
+                }
+            }
             let heads = super::dataflow::loop_heads(body);
             let views = Contracts::views(rel, body);
             let cursors = if heads.contains(&true) { Contracts::cursors(rel, body) } else { Vec::new() };
@@ -617,6 +710,7 @@ struct TypeMemo {
     owned: Memo<TyId, std::rc::Rc<BTreeSet<TyId>>>,
     owner: Memo<(TyId, u32), bool>,
     relevant: Memo<(TyId, TyId), std::rc::Rc<Vec<u32>>>,
+    above: Memo<TyId, std::rc::Rc<BTreeSet<TyId>>>,
 }
 
 impl TypeMemo {
@@ -628,6 +722,11 @@ impl TypeMemo {
         let owned = std::rc::Rc::new(owned_structs(rel, s));
         self.owned.borrow_mut().insert(s, owned.clone());
         owned
+    }
+
+    /// [`held_by`]
+    fn above(&self, holders: &Holders, s: TyId) -> std::rc::Rc<BTreeSet<TyId>> {
+        self.above.borrow_mut().entry(s).or_insert_with(|| std::rc::Rc::new(held_by(holders, s))).clone()
     }
 
     /// Whether field `i` of the struct type `ty` holds an owner.
@@ -662,20 +761,39 @@ fn owner_array(rel: &TypeRel, t: TyId) -> Option<(TyId, TyId)> {
     }
 }
 
-/// The fields of the structs the bodies use that hold objects of a struct: owner fields (possibly optional), fields
-/// that store the struct inline, and fields with a growable array of owners.
+/// The struct whose objects a field of type `t` holds, if it holds objects: an owner field (possibly optional), a
+/// field that stores the struct inline, a field with a growable array of owners.
+fn held_in(rel: &TypeRel, t: TyId) -> Option<TyId> {
+    match rel.kind(t) {
+        TyKind::Struct { .. } => Some(t),
+        TyKind::Buffer(_) => owner_array(rel, t).map(|(_, s)| s),
+        _ => pointee(rel, t).filter(|_| is_owner(rel, Some(t))),
+    }
+}
+
+/// The fields of the structs the bodies use that hold objects of a struct ([`held_in`]).
 fn holder_fields(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Holders {
     let mut out = Holders::new();
     for strukt in scan::structs(rel, bodies) {
         for field in 0..field_count(rel, strukt) {
             let Some(t) = field_ty(rel, strukt, field) else { continue };
-            let held = match rel.kind(t) {
-                TyKind::Struct { .. } => Some(t),
-                TyKind::Buffer(_) => owner_array(rel, t).map(|(_, s)| s),
-                _ => pointee(rel, t).filter(|_| is_owner(rel, Some(t))),
-            };
-            if let Some(s) = held {
+            if let Some(s) = held_in(rel, t) {
                 out.entry(s).or_default().push(FieldRef { strukt, field });
+            }
+        }
+    }
+    out
+}
+
+/// The structs whose objects may hold an object of struct `s` — directly or through objects in between — in the
+/// fields of `holders` (`s` itself only if it is among them).
+fn held_by(holders: &Holders, s: TyId) -> BTreeSet<TyId> {
+    let mut out = BTreeSet::new();
+    let mut work = vec![s];
+    while let Some(t) = work.pop() {
+        for f in holders.get(&t).into_iter().flatten() {
+            if out.insert(f.strukt) {
+                work.push(f.strukt);
             }
         }
     }
@@ -836,6 +954,14 @@ impl Candidates {
                 // what holds the objects: a write there changes which object the link may point to
                 fields.extend(holder_fields.get(&f.strukt).into_iter().flatten().copied());
             }
+            if let Candidate::OwnedOrFree(f) = c
+                && let Some(target) = field_ty(rel, f.strukt, f.field).and_then(|t| pointee(rel, t))
+            {
+                // what holds the target and the objects above it: a write there changes what owns the target
+                let above = held_by(holder_fields, target);
+                let holding = above.iter().chain([&target]).flat_map(|s| holder_fields.get(s).into_iter().flatten());
+                fields.extend(holding.copied());
+            }
             fields.sort();
             fields.dedup();
             for f in fields {
@@ -900,7 +1026,8 @@ impl Candidates {
             | Candidate::MirrorAny { back, .. }
             | Candidate::Owned(back)
             | Candidate::Up(back)
-            | Candidate::Detached(back) => classes.contains(&back),
+            | Candidate::Detached(back)
+            | Candidate::OwnedOrFree(back) => classes.contains(&back),
             _ => false,
         };
         // Candidates that every program with a chain of nodes breaks at once are not worth a sentence: an owned
@@ -959,8 +1086,8 @@ impl Candidates {
     }
 
     /// The dropped candidate behind the fall of `dropped`: the proof of an `End` uses `Unique` or `Owned` of its
-    /// holder field, that of a `Unique` uses `Owned`; if one of those fell in an earlier round, it is the cause (and
-    /// so on).
+    /// holder field, that of a `Unique` uses `Owned`; if one of those fell in an earlier round or in the same one,
+    /// it is the cause (and so on).
     fn cause<'a>(&'a self, dropped: &'a Dropped) -> &'a Dropped {
         let rests_on = |c: &Candidate, on: &Candidate| match (*c, *on) {
             (Candidate::End { holder, .. }, Candidate::Unique(f) | Candidate::Owned(f)) => f == holder,
@@ -968,7 +1095,7 @@ impl Candidates {
             _ => false,
         };
         let earlier = self.dropped.iter().filter(|d| {
-            d.round > 0 && d.round < dropped.round && rests_on(&dropped.candidate, &d.candidate)
+            d.round > 0 && d.round <= dropped.round && rests_on(&dropped.candidate, &d.candidate)
         });
         // (`Owned` before `Unique`: the other way round is the dependency)
         match earlier.max_by_key(|d| (d.round, matches!(d.candidate, Candidate::Owned(_)))) {
@@ -1032,6 +1159,13 @@ impl Candidates {
         self.set.is_empty()
     }
 
+    /// Whether the invariants hold when a call of `f` returns: its return is a sync point. Not so for a function
+    /// that every caller executes through ([`inlined_callees`]): it may leave an invariant broken that its callers
+    /// restore before their next sync point.
+    pub(crate) fn hold_behind(&self, f: DefId) -> bool {
+        !self.inlined.contains(&f)
+    }
+
     /// Whether objects of the struct are held as elements of a growable array in a field of some struct.
     fn in_arrays(&self, rel: &TypeRel, strukt: TyId) -> bool {
         let fields = self.holder_fields.get(&strukt).into_iter().flatten();
@@ -1062,6 +1196,19 @@ impl Candidates {
 
     fn contains(&self, c: &Candidate) -> bool {
         self.set.contains(c)
+    }
+
+    /// Whether an object of struct `above` may hold one of struct `below`, directly or through objects in between.
+    fn may_hold(&self, above: TyId, below: TyId) -> bool {
+        self.types.above(&self.holder_fields, below).contains(&above)
+    }
+
+    /// The link fields with an `OwnedOrFree` candidate.
+    fn owned_or_free(&self) -> impl Iterator<Item = FieldRef> + '_ {
+        self.set.iter().filter_map(|c| match c {
+            Candidate::OwnedOrFree(f) => Some(*f),
+            _ => None,
+        })
     }
 
     /// The candidates that speak about the field.
@@ -1295,8 +1442,25 @@ fn candidates(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> BTreeSet<Candidat
                 let fields = owners.iter().fold(0, |set, g| set | (1 << g));
                 out.insert(Candidate::MirrorAny { back: holder, forward: target, fields });
             }
-            if !is_owner(rel, field_ty(rel, strukt, f)) && owns_by_fields(rel, strukt, target) {
+            let owned = !is_owner(rel, field_ty(rel, strukt, f)) && owns_by_fields(rel, strukt, target);
+            if owned {
                 out.insert(Candidate::Owned(holder));
+            }
+            // `OwnedOrFree` where the struct may hold the target, and the target and everything that may hold it
+            // are held through fields only (a write to a field is all that changes what owns the target). Also
+            // next to an `Owned` candidate, the stronger claim about the same link: where that falls (a cursor that
+            // may link to an object just taken out), this one may stay.
+            let above = held_by(&holders, target);
+            let by_fields = |s: &TyId| {
+                let in_array = |h: &FieldRef| field_ty(rel, h.strukt, h.field).is_some_and(|t| owner_array(rel, t).is_some());
+                !elsewhere.set.contains(s) && !holders.get(s).into_iter().flatten().any(in_array)
+            };
+            if !is_owner(rel, field_ty(rel, strukt, f))
+                && above.contains(&strukt)
+                && !elsewhere.all
+                && above.iter().chain([&target]).all(by_fields)
+            {
+                out.insert(Candidate::OwnedOrFree(holder));
             }
         }
     }
@@ -1534,6 +1698,48 @@ pub(crate) fn infer(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Invariants 
     if scan::unsupported(rel, bodies) {
         return Candidates::default();
     }
+    let Some(mut solved) = solve(rel, bodies, true, trace) else { return Candidates::default() };
+    let proven = &mut solved.proven;
+    if trace {
+        for c in &proven.set {
+            eprintln!("invariant proven: {}", describe(rel, c));
+        }
+        let mut facts: Vec<&Fact> = proven.contracts.facts.values().flat_map(|facts| facts.iter()).collect();
+        facts.sort();
+        for fact in facts {
+            eprintln!("fact proven: {fact:?}");
+        }
+    }
+    let fixpoint = started.elapsed();
+    // the destruction checks that the invariants prove
+    proven.links = LinkClasses::of(rel, bodies);
+    for d in super::sorted_defs(bodies).iter().filter(|d| !solved.exploded.contains(d)) {
+        let outcome = window::check(rel, &solved.executed[d], proven);
+        proven.destructions.extend(outcome.proven);
+        proven.hints.extend(outcome.hints);
+    }
+    if trace {
+        eprintln!("destruction checks proven by invariants (if no local counts): {}", proven.destructions.len());
+        eprintln!("object invariants: {} rounds, {:?} (the fixpoint {fixpoint:?})", solved.rounds, started.elapsed());
+    }
+    solved.proven
+}
+
+/// The result of the fixpoint ([`solve`]).
+struct Solved {
+    /// the candidates and facts that are left, with the dropped ones for the report
+    proven: Candidates,
+    /// the bodies as they were executed
+    executed: HashMap<DefId, through::Through>,
+    /// the bodies that were given up for their size
+    exploded: BTreeSet<DefId>,
+    rounds: usize,
+}
+
+/// The greatest set of candidates and facts that every body re-establishes when it assumes them: all candidates
+/// first, then without what fails, until nothing fails. `through`: small callees are executed through
+/// ([`through`]); without it every body is executed as it is. `None` if nothing can be claimed.
+fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, trace: bool) -> Option<Solved> {
     let mut live = candidates(rel, bodies);
     let mut dropped_all: Vec<Dropped> = Vec::new();
     let mut drop = |live: &mut BTreeSet<Candidate>, failed: Vec<(Candidate, String)>, at: &HashMap<Candidate, (DefId, Span)>, round: usize| {
@@ -1556,25 +1762,36 @@ pub(crate) fn infer(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Invariants 
     let runs = |d: &DefId| running.as_ref().is_none_or(|r| r.contains(d));
     let all_defs = super::sorted_defs(bodies);
     let defs: Vec<DefId> = all_defs.iter().copied().filter(|d| runs(d)).collect();
-    let mut contracts = Contracts::candidates(rel, bodies, &runs);
+    let mut contracts = Contracts::candidates(rel, bodies, &runs, &Candidates::new(rel, live.clone(), &holders));
     let slots = std::rc::Rc::new(slot_fields(rel, bodies));
     let types = std::rc::Rc::new(TypeMemo::default());
+    let writes = std::rc::Rc::new(writes::Writes::of(rel, bodies, &slots));
     // The check of a body is repeated only after something it may depend on was dropped ([`Dependencies`]).
     // The bodies as they are executed: with the callees that are executed through, or — once such a body was given
     // up — as they are.
-    let mut executed: HashMap<DefId, through::Through> =
-        all_defs.iter().map(|d| (*d, through::Through::of(&bodies[d], bodies))).collect();
-    let through: HashMap<DefId, Body> = executed.iter().map(|(d, t)| (*d, t.body.clone())).collect();
-    let dependencies = Dependencies::of(rel, &through, &slots);
+    let as_executed = |d: &DefId| match through {
+        true => through::Through::of(&bodies[d], bodies),
+        false => through::Through::plain(&bodies[d]),
+    };
+    let mut executed: HashMap<DefId, through::Through> = all_defs.iter().map(|d| (*d, as_executed(d))).collect();
+    let spliced: HashMap<DefId, Body> = executed.iter().map(|(d, t)| (*d, t.body.clone())).collect();
+    let dependencies = Dependencies::of(rel, &spliced, &slots);
     let mut outcomes: HashMap<DefId, window::Outcome> = HashMap::new();
+    // what holds when every body is executed as it is, once a decision needs it: executing callees through must
+    // not lose any of that
+    let mut baseline: Option<Option<(BTreeSet<Candidate>, Contracts)>> = None;
     let mut exploded: BTreeSet<DefId> = BTreeSet::new();
     let mut rounds = 0;
+    let entries = entries(rel, bodies);
+    let mut inlined = std::rc::Rc::new(inlined_callees(&defs, &executed, entries.as_ref()));
     let mut proven = loop {
         rounds += 1;
         let mut assumed = Candidates::new(rel, live.clone(), &holders);
         assumed.contracts = contracts.clone();
         assumed.slots = slots.clone();
         assumed.types = types.clone();
+        assumed.inlined = inlined.clone();
+        assumed.writes = writes.clone();
         for d in &defs {
             if outcomes.contains_key(d) {
                 continue;
@@ -1584,14 +1801,33 @@ pub(crate) fn infer(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Invariants 
                 true => window::given_up(rel, &bodies[d], &assumed, "too many paths (before)"),
                 false => window::check(rel, &executed[d], &assumed),
             };
-            // A body that is given up with its callees executed through, or that establishes less that way than
+            // A body that is given up with its callees executed through, or that fails that way what it establishes
             // as it is (the copy of a callee is executed in a state with more named objects, which the check may
-            // know less about), is executed as it is from now on.
-            let failures = |o: &window::Outcome| o.failed.len() + o.failed_facts.len();
-            if (outcome.given_up || failures(&outcome) > 0) && !executed[d].calls.is_empty() {
+            // know less about), is executed as it is from now on — if what it fails holds at all when every body is
+            // executed as it is (the baseline). What does not hold then is no loss: a callee whose return is no
+            // sync point leaves to its callers what it would fail there.
+            if (outcome.given_up || !outcome.failed.is_empty() || !outcome.failed_facts.is_empty())
+                && !executed[d].calls.is_empty()
+            {
                 let plain = through::Through::plain(&bodies[d]);
                 let as_it_is = window::check(rel, &plain, &assumed);
-                if outcome.given_up || failures(&as_it_is) < failures(&outcome) {
+                let lost: Vec<Candidate> =
+                    outcome.failed.iter().map(|(c, _)| *c).filter(|c| !as_it_is.failed.iter().any(|(x, _)| x == c)).collect();
+                let lost_facts: Vec<Fact> =
+                    outcome.failed_facts.iter().copied().filter(|f| !as_it_is.failed_facts.contains(f)).collect();
+                let less = (!lost.is_empty() || !lost_facts.is_empty()) && {
+                    let baseline = baseline.get_or_insert_with(|| {
+                        solve(rel, bodies, false, false).map(|s| (s.proven.set, s.proven.contracts))
+                    });
+                    baseline.as_ref().is_some_and(|(set, facts)| {
+                        lost.iter().any(|c| set.contains(c)) || lost_facts.iter().any(|f| facts.of(f.function()).any(|x| x == f))
+                    })
+                };
+                if outcome.given_up || less {
+                    if trace {
+                        let why = if outcome.given_up { "given up" } else { "establishes less" };
+                        eprintln!("{}: executed as it is ({why} with its callees executed through)", rel.tcx.program.def(*d).name);
+                    }
                     executed.insert(*d, plain);
                     outcome = as_it_is;
                 }
@@ -1601,8 +1837,16 @@ pub(crate) fn infer(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Invariants 
             }
             outcomes.insert(*d, outcome);
         }
+        // A function that is no longer executed through at every call returns to a caller that assumes the
+        // invariants there: its return is a sync point again, and it is checked again.
+        let still = inlined_callees(&defs, &executed, entries.as_ref());
+        if still != *inlined {
+            outcomes.retain(|d, _| still.contains(d) || !inlined.contains(d));
+            inlined = std::rc::Rc::new(still);
+            continue;
+        }
         let all = || defs.iter().map(|d| &outcomes[d]);
-        let failed: Vec<(Candidate, String)> = all().flat_map(|o| o.failed.iter().cloned()).collect();
+        let mut failed: Vec<(Candidate, String)> = all().flat_map(|o| o.failed.iter().cloned()).collect();
         let mut failed_facts: Vec<Fact> = all().flat_map(|o| o.failed_facts.iter().copied()).collect();
         // What fails behind a view is judged when nothing else fails any more: first the facts about locals, then
         // the view itself (without it, its loop head is a sync point like every other, and what the loop breaks
@@ -1612,6 +1856,10 @@ pub(crate) fn infer(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Invariants 
         }
         if failed.is_empty() && failed_facts.is_empty() {
             failed_facts = all().flat_map(|o| o.viewed.views.iter().copied()).collect();
+        }
+        // (and last, what only an `OwnedOrFree` candidate fails behind the views that are left)
+        if failed.is_empty() && failed_facts.is_empty() {
+            failed = all().flat_map(|o| o.viewed.candidates.iter().cloned()).collect();
         }
         if failed.is_empty() && failed_facts.is_empty() {
             break assumed;
@@ -1633,34 +1881,12 @@ pub(crate) fn infer(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Invariants 
         // Should a kept outcome ever name only what is gone already, nothing is claimed.)
         if dropped.is_empty() && dropped_facts.is_empty() {
             debug_assert!(false, "a round of the invariant inference dropped nothing");
-            return Candidates::default();
+            return None;
         }
-        outcomes.retain(|d, _| !dependencies.concerned(&through[d], &dropped, &dropped_facts));
+        outcomes.retain(|d, _| !dependencies.concerned(&spliced[d], &dropped, &dropped_facts));
     };
-    if trace {
-        for c in &proven.set {
-            eprintln!("invariant proven: {}", describe(rel, c));
-        }
-        let mut facts: Vec<&Fact> = proven.contracts.facts.values().flat_map(|facts| facts.iter()).collect();
-        facts.sort();
-        for fact in facts {
-            eprintln!("fact proven: {fact:?}");
-        }
-    }
-    let fixpoint = started.elapsed();
     proven.dropped = dropped_all;
-    // the destruction checks that the invariants prove
-    proven.links = LinkClasses::of(rel, bodies);
-    for d in all_defs.iter().filter(|d| !exploded.contains(d)) {
-        let outcome = window::check(rel, &executed[d], &proven);
-        proven.destructions.extend(outcome.proven);
-        proven.hints.extend(outcome.hints);
-    }
-    if trace {
-        eprintln!("destruction checks proven by invariants (if no local counts): {}", proven.destructions.len());
-        eprintln!("object invariants: {} rounds, {:?} (the fixpoint {fixpoint:?})", rounds, started.elapsed());
-    }
-    proven
+    Some(Solved { proven, executed, exploded, rounds })
 }
 
 /// The function a write at `span` belongs to, found while the body of `d` was executed: `d`, or the callee that was
@@ -1674,20 +1900,52 @@ fn written_in(bodies: &HashMap<DefId, Body>, d: DefId, span: Span) -> DefId {
     inside.min_by_key(|(f, b)| (b.span.hi - b.span.lo, **f)).map_or(d, |(f, _)| *f)
 }
 
-/// The functions that can run in a program with a `main` function: those reached from it (and from the tests and
-/// every `pub` function) by direct calls and destructor runs, every function that may be called through a pointer,
-/// and what those reach. `None` if there is
-/// no `main` (a library that is checked without its users: every function may be called).
-fn running(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Option<BTreeSet<DefId>> {
+/// The functions every call of which is executed through by the caller's check ([`through`]): the state of the
+/// caller lives on through their statements, and no window starts behind their return. `defs`: the functions that
+/// can run, `executed`: their bodies as they are executed, `entries`: the functions that are called from outside
+/// the bodies ([`entries`]; `None`: any function may be).
+fn inlined_callees(defs: &[DefId], executed: &HashMap<DefId, through::Through>, entries: Option<&BTreeSet<DefId>>) -> BTreeSet<DefId> {
+    let Some(entries) = entries else { return BTreeSet::new() };
+    let (mut through, mut plain) = (BTreeSet::new(), BTreeSet::new());
+    for d in defs {
+        let body = &executed[d];
+        for (b, bb) in body.body.blocks.iter().enumerate() {
+            if let TerminatorKind::Call { callee: Callee::Fn(f), .. } = &bb.terminator.kind {
+                match body.calls.contains_key(&b) {
+                    true => through.insert(*f),
+                    false => plain.insert(*f),
+                };
+            }
+        }
+    }
+    through.into_iter().filter(|f| !plain.contains(f) && !entries.contains(f)).collect()
+}
+
+/// The functions that are called by something else than a call of a body: `main`, tests, contexts, `pub` functions,
+/// the functions that calls through pointers may reach, destructors. `None` in a program without `main`.
+fn entries(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Option<BTreeSet<DefId>> {
     let program = rel.tcx.program;
     let is_main = |d: &DefId| program.def(*d).name == "main" && program.def(*d).module == program.root;
     let main = bodies.keys().copied().find(|d| is_main(d))?;
     let typed = rel.tcx.typed;
     // (tests are run by the test driver, contexts by their threads; a `pub` function may be called by code that
-    // is not there yet, so it takes part although nothing calls it)
+    // is not there yet)
     let public = bodies.keys().copied().filter(|d| program.def(*d).is_pub);
-    let entries = typed.tests.iter().copied().chain(typed.contexts.keys().copied()).chain([main]).chain(public);
-    let mut work: Vec<DefId> = rel.called_indirectly(bodies).into_iter().chain(entries).collect();
+    let structs = typed.structs.values().filter_map(|s| s.destructor.as_ref());
+    let enums = typed.enums.values().filter_map(|e| e.destructor.as_ref());
+    let destructors = structs.chain(enums).map(|d| d.def);
+    let called = typed.tests.iter().copied().chain(typed.contexts.keys().copied()).chain([main]).chain(public);
+    Some(rel.called_indirectly(bodies).into_iter().chain(called).chain(destructors).collect())
+}
+
+/// The functions that can run in a program with a `main` function: those reached from it (and from the tests and
+/// every `pub` function) by direct calls and destructor runs, every function that may be called through a pointer,
+/// and what those reach. `None` if there is
+/// no `main` (a library that is checked without its users: every function may be called).
+fn running(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Option<BTreeSet<DefId>> {
+    // (a `pub` function may be called by code that is not there yet, so it takes part although nothing calls it;
+    // the destructors among the entries are reached by the destructions that run them anyway)
+    let mut work: Vec<DefId> = entries(rel, bodies)?.into_iter().collect();
     let mut out = BTreeSet::new();
     while let Some(d) = work.pop() {
         let Some(body) = bodies.get(&d) else { continue };
@@ -1764,7 +2022,9 @@ impl Dependencies {
                 | Fact::ReturnNone(f, _)
                 | Fact::Head(f, ..)
                 | Fact::HeadField(f, ..)
-                | Fact::View(f, ..) => near.contains(f),
+                | Fact::View(f, ..)
+                | Fact::ReturnKey(f, ..)
+                | Fact::ReturnLinked(f, ..) => near.contains(f),
             })
         }
     }
@@ -1812,6 +2072,7 @@ fn describe(rel: &TypeRel, c: &Candidate) -> String {
         Candidate::Owned(f) => format!("the target of {} is owned by its holder", field(f)),
         Candidate::Up(f) => format!("{} of an object that is held by another is none or a link to that one", field(f)),
         Candidate::Detached(f) => format!("{} of an object that no object holds is none", field(f)),
+        Candidate::OwnedOrFree(f) => format!("the target of {} is owned by its holder or held by no object", field(f)),
     }
 }
 

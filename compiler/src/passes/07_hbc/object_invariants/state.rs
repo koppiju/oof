@@ -32,6 +32,9 @@ pub(super) enum V {
     Elem(usize),
 
     Bool(bool),
+    /// a scalar the path has named ([`Nums`]): the value of a scalar field or variable, which the path may know to
+    /// be equal to or different from other named scalars
+    Num(u32),
 }
 
 impl V {
@@ -73,6 +76,11 @@ pub(super) struct Obj {
     /// it was passed to this window: the value of a parameter at the entry, or the result of the call the window
     /// starts behind. A `Detached` invariant does not speak about it at that sync point ([`State::assume_transit`])
     pub transit: bool,
+    /// For a link class with an `OwnedOrFree` invariant, if known: the named objects whose link of that class may
+    /// have pointed to this object at the start of the window — no other object's did. Known of objects that no
+    /// object held at the start (a call result, a variable that held an owner over a call), from the facts the
+    /// window starts with ([`Carried::LinkedFrom`])
+    pub linked_from: BTreeMap<FieldRef, Vec<Sym>>,
     /// field values at the start of the window, as far as known
     pub init: BTreeMap<u32, V>,
     /// field values written in this window
@@ -96,6 +104,101 @@ pub(super) struct Buf {
     pub start: Vec<Sym>,
     /// an owner the state does not know was stored as an element in this window
     pub tainted: bool,
+}
+
+/// The scalars a path has named ([`V::Num`]) and what it knows of them: which are equal (one class), which differ,
+/// which are constants. Two scalars the path knows nothing about may or may not be equal.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Nums {
+    /// the class of each scalar: a scalar that is its own parent stands for its class
+    parent: Vec<u32>,
+    /// pairs of classes that are known to differ
+    differ: BTreeSet<(u32, u32)>,
+    /// the classes with a known value
+    constant: BTreeMap<u32, u128>,
+}
+
+impl Nums {
+    /// A scalar nothing is known about.
+    pub(super) fn fresh(&mut self) -> u32 {
+        self.parent.push(self.parent.len() as u32);
+        self.parent.len() as u32 - 1
+    }
+
+    /// The scalar with the given value.
+    pub(super) fn constant(&mut self, value: u128) -> u32 {
+        if let Some((n, _)) = self.constant.iter().find(|(_, v)| **v == value) {
+            return *n;
+        }
+        let n = self.fresh();
+        self.constant.insert(n, value);
+        n
+    }
+
+    fn class(&self, mut n: u32) -> u32 {
+        while self.parent[n as usize] != n {
+            n = self.parent[n as usize];
+        }
+        n
+    }
+
+    /// Whether the two scalars are equal, if the path knows.
+    pub(super) fn equal(&self, a: u32, b: u32) -> Option<bool> {
+        let (a, b) = (self.class(a), self.class(b));
+        if a == b {
+            return Some(true);
+        }
+        let apart = self.differ.iter().any(|(x, y)| {
+            let (x, y) = (self.class(*x), self.class(*y));
+            (x, y) == (a, b) || (x, y) == (b, a)
+        });
+        let constants = matches!((self.constant.get(&a), self.constant.get(&b)), (Some(x), Some(y)) if x != y);
+        (apart || constants).then_some(false)
+    }
+
+    /// Records that the two scalars are equal. `false` if they are known to differ.
+    pub(super) fn equate(&mut self, a: u32, b: u32) -> bool {
+        match self.equal(a, b) {
+            Some(known) => known,
+            None => {
+                let (a, b) = (self.class(a), self.class(b));
+                self.parent[b as usize] = a;
+                if let Some(value) = self.constant.remove(&b) {
+                    self.constant.insert(a, value);
+                }
+                true
+            }
+        }
+    }
+
+    /// Records that the two scalars differ. `false` if they are known to be equal.
+    pub(super) fn separate(&mut self, a: u32, b: u32) -> bool {
+        match self.equal(a, b) {
+            Some(known) => !known,
+            None => {
+                self.differ.insert((self.class(a), self.class(b)));
+                true
+            }
+        }
+    }
+}
+
+/// What a window knows at its start beyond the invariants and the facts of the function ([`super::Fact`]): what the
+/// path has established before the call the window starts behind, about objects that the locals named here denote
+/// before and after it, and which the call cannot have changed ([`super::writes`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(super) enum Carried {
+    /// the field of the object the local denotes holds `none`
+    FieldNone(Local, u32),
+    /// `(obj, link, key, other)`: the pointer field `link` of the object the local `obj` denotes points to an object
+    /// whose scalar field `key` differs from the value of the scalar local `other`
+    KeyDiffers(Local, u32, u32, Local),
+    /// `(obj, key, other)`: the scalar field `key` of the object the local `obj` points to equals the value of the
+    /// scalar local `other`
+    KeyIs(Local, u32, Local),
+    /// no object holds the object the (owner) local points to, and the only objects whose link of the class may
+    /// point to it are those the given locals denote
+    LinkedFrom(Local, FieldRef, Vec<Local>),
 }
 
 /// Storage the state models.
@@ -179,6 +282,17 @@ pub(super) struct State {
     /// the statement (block, index) before which the window was ended because it runs a destructor: it is not ended
     /// again when the statement is executed again after a case split
     pub synced_at: Option<(usize, usize)>,
+    /// what the path knows of the scalars it has named
+    pub nums: Nums,
+    /// `(q, p)`: the object `p` was held by `q` at the start of the window — in an owner field, or as a struct in a
+    /// field — and that field was written or moved out of since: `p`, with what it owns, may no longer be owned by
+    /// the objects that owned `q`. An `OwnedOrFree` invariant asks at the end of the window where `p` is
+    pub cuts: Vec<(Sym, Sym)>,
+    /// the facts the path has carried into this window; like `assume`, until recorded
+    pub assume_carried: Vec<Carried>,
+    /// the scalars the statement being executed has named, with their slots (a statement is executed again after a
+    /// case split, from the state before it)
+    pub fresh_scalars: Vec<(Slot, u32)>,
 }
 
 impl State {
@@ -250,11 +364,23 @@ impl State {
             rooted: false,
             moved: false,
             transit: false,
+            linked_from: BTreeMap::new(),
             init: BTreeMap::new(),
             cur: BTreeMap::new(),
         };
         self.objs.push(obj);
         self.objs.len() - 1
+    }
+
+    /// A write the state does not follow may have written any scalar field: the scalars the path has named are no
+    /// longer the values of the fields.
+    pub(super) fn forget_scalars(&mut self) {
+        for obj in &mut self.objs {
+            let named: Vec<u32> = obj.init.iter().chain(&obj.cur).filter(|(_, v)| matches!(v, V::Num(_))).map(|(i, _)| *i).collect();
+            for i in named {
+                obj.cur.insert(i, V::Unknown);
+            }
+        }
     }
 
     /// A link to the slot is stored where the state does not follow it: from now on the slot may be written
@@ -338,6 +464,7 @@ impl State {
             (Some(old), V::None) if old.is_some() => return false,
             (Some(V::Ptr(p)), V::Ptr(q)) => return p == q,
             (Some(V::Ptr(_)), _) => return true,
+            (Some(V::Num(a)), V::Num(b)) => return self.nums.equate(a, b),
             _ => {}
         }
         if matches!(v, V::Unknown | V::Bool(_)) {
@@ -569,5 +696,34 @@ impl State {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Nums;
+
+    #[test]
+    fn scalars_are_equal_or_different_only_where_the_path_knows() {
+        let mut nums = Nums::default();
+        let (a, b, c) = (nums.fresh(), nums.fresh(), nums.fresh());
+        assert_eq!((nums.equal(a, a), nums.equal(a, b)), (Some(true), None));
+        assert!(nums.separate(a, b) && nums.equate(b, c));
+        // `c` is `b` now, which differs from `a`
+        assert_eq!((nums.equal(a, c), nums.equal(c, b)), (Some(false), Some(true)));
+        assert!(!nums.equate(a, c) && !nums.separate(b, c));
+    }
+
+    #[test]
+    fn constants_with_different_values_differ() {
+        let mut nums = Nums::default();
+        let (one, two, x) = (nums.constant(1), nums.constant(2), nums.fresh());
+        assert_eq!((nums.constant(1), nums.equal(one, two)), (one, Some(false)));
+        assert!(nums.equate(x, one));
+        assert_eq!(nums.equal(x, two), Some(false));
+        // (the class keeps its value whichever of its scalars stands for it)
+        let y = nums.fresh();
+        assert!(nums.equate(y, two));
+        assert_eq!(nums.equal(y, x), Some(false));
     }
 }

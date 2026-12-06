@@ -12,9 +12,11 @@
 //! states, [`destroy`] the destruction checks.
 
 mod broken;
+mod carried;
 mod destroy;
 mod facts;
 mod feasible;
+mod free;
 mod places;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -24,7 +26,7 @@ use super::through::Through;
 use super::{
     Candidate, Candidates, Fact, FieldIs, FieldRef, Rel, View, field_count, field_ty, is_optional, owner_fields, pointee,
 };
-use crate::datastructures::ir::ast::UnOp;
+use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::mir::{
     AggregateKind, Body, Callee, Const, InstrId, Local, Operand, PartialMember, Place, RETURN_PLACE, RtOpKind, Projection, Rvalue, StatementKind, TerminatorKind,
 };
@@ -52,7 +54,7 @@ const MAX_OBJECTS: usize = 48;
 
 /// What tells two states without objects apart: the values of the locals, the locals that hold a value, those a
 /// link was taken of, and the facts still to be assumed.
-type Blank = (Vec<(Local, V)>, Vec<Local>, Vec<Local>, Vec<(Local, Local)>, Vec<Local>, Vec<Rel>, Vec<(Local, u32)>, Vec<FieldIs>, Option<View>, Option<Fact>, Vec<Local>);
+type Blank = (Vec<(Local, V)>, Vec<Local>, Vec<Local>, Vec<(Local, Local)>, Vec<Local>, Vec<Rel>, Vec<(Local, u32)>, Vec<FieldIs>, Option<View>, Option<Fact>, Vec<Local>, Vec<super::state::Carried>);
 
 /// Why a statement did not run to its end.
 enum Stop {
@@ -121,6 +123,10 @@ pub(super) struct Viewed {
     /// the views (as facts) with which a candidate is not re-established: at their loop head, or at a later sync
     /// point of a path that has passed it
     pub views: Vec<Fact>,
+    /// `OwnedOrFree` candidates that are not re-established behind a view where every other candidate is. Such a
+    /// candidate asks more of a loop than a view gives — the objects in the loop's other variables are held by no
+    /// object, so any link may point to them —, and it is the candidate that goes, not the view
+    pub candidates: Vec<(Candidate, String)>,
 }
 
 /// What a proof that no stored link points into a destroyed group leaves open.
@@ -181,6 +187,7 @@ pub(super) fn check(rel: &TypeRel, through: &Through, inv: &Candidates) -> Outco
         failed_facts: BTreeSet::new(),
         viewed_facts: BTreeSet::new(),
         viewed_views: BTreeSet::new(),
+        viewed_candidates: BTreeMap::new(),
     };
     if let Err(why) = window.run() {
         return Outcome { exploded: why == TOO_MANY_PATHS, ..given_up(rel, body, inv, why) };
@@ -188,6 +195,7 @@ pub(super) fn check(rel: &TypeRel, through: &Through, inv: &Candidates) -> Outco
     let viewed = Viewed {
         facts: window.viewed_facts.into_iter().collect(),
         views: window.viewed_views.into_iter().collect(),
+        candidates: window.viewed_candidates.into_iter().collect(),
     };
     let mut out = Outcome {
         failed: window.failed.into_iter().collect(),
@@ -222,6 +230,7 @@ struct Window<'r> {
     /// see [`Viewed`]
     viewed_facts: BTreeSet<Fact>,
     viewed_views: BTreeSet<Fact>,
+    viewed_candidates: BTreeMap<Candidate, String>,
 }
 
 impl Window<'_> {
@@ -320,6 +329,7 @@ impl Window<'_> {
                     st.assume_view,
                     st.viewed,
                     st.assume_transit.clone(),
+                    st.assume_carried.clone(),
                 );
                 if st.objs.is_empty() && !seen.insert((b, blank)) {
                     continue;
@@ -328,7 +338,8 @@ impl Window<'_> {
             let pending = !st.assume.is_empty()
                 || !st.assume_none.is_empty()
                 || !st.assume_fields.is_empty()
-                || !st.assume_transit.is_empty();
+                || !st.assume_transit.is_empty()
+                || !st.assume_carried.is_empty();
             if pending || st.assume_view.is_some() {
                 // what is assumed at the start of the window
                 let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
@@ -454,6 +465,17 @@ impl Window<'_> {
                     // what the callee assumes of its parameters, and what it promises of its result
                     let mut after = Vec::new();
                     let mut after_none = Vec::new();
+                    let mut carried = Vec::new();
+                    if let Callee::Fn(f) = callee
+                        && !self.calls.contains_key(&b)
+                    {
+                        let result = destination.whole_local();
+                        let stable = self.stable_locals(st, args, destination);
+                        carried = self.carried(st, *f, &stable);
+                        if let Some(result) = result {
+                            carried.extend(self.carried_result(st, *f, args, result, &stable));
+                        }
+                    }
                     if let Callee::Fn(f) = callee {
                         let whole = |o: &Operand| match o {
                             Operand::Copy(p) | Operand::Move(p) => p.whole_local(),
@@ -529,6 +551,7 @@ impl Window<'_> {
                     }
                     next.assume = after;
                     next.assume_none = after_none;
+                    next.assume_carried = carried;
                     next
                 };
                 let mut exec = Exec { w: self, pre: &before, st: before.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
@@ -555,6 +578,8 @@ impl Window<'_> {
                 }
                 vec![(target.0 as usize, exec.done().0)]
             }
+            // (behind the return of a function that every caller executes through, no window starts)
+            TerminatorKind::Return if self.inv.inlined.contains(&self.body.owner) => Vec::new(),
             TerminatorKind::Return => {
                 let promised = self.inv.contracts.at_return(self.body.owner);
                 let facts: Vec<Rel> = promised.iter().map(|p| Rel { below: RETURN_PLACE, holder: *p }).collect();
@@ -564,6 +589,22 @@ impl Window<'_> {
                 for g in self.inv.contracts.none_at_return(self.body.owner) {
                     if !exec.prove_none(RETURN_PLACE, g).unwrap_or(false) {
                         not_none.push(Fact::ReturnNone(self.body.owner, g));
+                    }
+                }
+                for (g, key) in self.inv.contracts.keys_at_return(self.body.owner) {
+                    if !exec.prove_key(g, key)? {
+                        if super::trace() == Some(4) {
+                            eprintln!("-- ReturnKey({g}, {key:?}) fails at a return\n{:#?}", exec.st);
+                        }
+                        not_none.push(Fact::ReturnKey(self.body.owner, g, key));
+                    }
+                }
+                for (class, holder) in self.inv.contracts.linked_at_return(self.body.owner) {
+                    if !exec.prove_linked(class, holder)? {
+                        if super::trace() == Some(4) {
+                            eprintln!("-- ReturnLinked({class:?}, {holder:?}) fails at a return\n{:#?}", exec.st);
+                        }
+                        not_none.push(Fact::ReturnLinked(self.body.owner, class, holder));
                     }
                 }
                 for r in failed {
@@ -612,6 +653,10 @@ impl Window<'_> {
             }
         }
         match st.viewed {
+            // (see [`Viewed::candidates`])
+            Some(_) if !failed.is_empty() && failed.iter().all(|(c, _)| matches!(c, Candidate::OwnedOrFree(_))) => {
+                self.viewed_candidates.extend(failed);
+            }
             Some(view) if !failed.is_empty() => {
                 if super::trace().is_some() && !self.viewed_views.contains(&view) {
                     let (c, why) = &failed[0];
@@ -664,6 +709,7 @@ impl<'r> Exec<'_, 'r> {
     /// The state after the statement, and what it has shown about its destruction check.
     fn done(mut self) -> (State, Vec<(InstrId, Proof)>) {
         self.st.scratch.clear();
+        self.st.fresh_scalars.clear();
         self.st.synced_at = None;
         (self.st, self.proofs)
     }
@@ -676,10 +722,10 @@ impl<'r> Exec<'_, 'r> {
             }
             StatementKind::SetNone(p) => self.store(p, V::None),
             StatementKind::StorageLive(l) | StatementKind::StorageDead(l) => {
-                // the local holds nothing; it is assigned before it is read. (What a parameter pointed to stays
-                // known: the facts about the returned value speak about it.)
+                // the local holds nothing; it is assigned before it is read. (What a parameter pointed to, and
+                // the scalar it held, stay known: the facts about the returned value speak about them.)
                 self.st.holding.remove(l);
-                let pointer = matches!(self.st.locals.get(l), Some(V::Ptr(_)));
+                let pointer = matches!(self.st.locals.get(l), Some(V::Ptr(_) | V::Num(_)));
                 if (1..=self.w.body.arg_count).contains(&(l.0 as usize)) && pointer {
                     return Ok(());
                 }
@@ -780,12 +826,13 @@ impl<'r> Exec<'_, 'r> {
             }
             (Loc::Slot(s), PTy::Ty(t)) => match (pointee(rel, t), self.st.get(s)) {
                 (Some(_), Some(v @ (V::Ptr(_) | V::None))) => v,
-                (Some(_), Some(V::Agg(_) | V::Bool(_) | V::At(_) | V::Buf(_) | V::Elem(_))) => V::Unknown,
+                (Some(_), Some(V::Agg(_) | V::Bool(_) | V::Num(_) | V::At(_) | V::Buf(_) | V::Elem(_))) => V::Unknown,
                 (Some(_), _) if self.st.lost.contains(&s) => V::Unknown,
                 (Some(target), _) => return self.split_pointer(s, target, is_optional(rel, t)),
                 // an array of owners moves with what the state knows of its elements; it is not copied
                 (None, _) if moved && self.tracked_array(ty).is_some() => self.buf_at(s, ty).map_or(V::Unknown, V::Buf),
                 (None, Some(V::Buf(_))) => V::Unknown,
+                (None, None | Some(V::Unknown)) if self.names_scalar(s, t) => self.name_scalar(s),
                 (None, v) => v.unwrap_or(V::Unknown),
             },
             _ => V::Unknown,
@@ -858,7 +905,7 @@ impl<'r> Exec<'_, 'r> {
                     (Loc::Slot(s), _) if self.st.lost.contains(&s) => V::Unknown,
                     (Loc::Slot(s), Some(target)) => match self.st.get(s) {
                         Some(v @ (V::Ptr(_) | V::None)) => v,
-                        Some(V::Agg(_) | V::Bool(_) | V::At(_) | V::Buf(_) | V::Elem(_)) => V::Unknown,
+                        Some(V::Agg(_) | V::Bool(_) | V::Num(_) | V::At(_) | V::Buf(_) | V::Elem(_)) => V::Unknown,
                         _ => return self.split_pointer(s, target, true),
                     },
                     (Loc::Slot(s), None) => match self.st.get(s) {
@@ -942,6 +989,7 @@ impl<'r> Exec<'_, 'r> {
                     _ => V::Unknown,
                 }
             }
+            Rvalue::Binary(op @ (BinOp::Eq | BinOp::Ne), a, b) => self.compare(*op == BinOp::Eq, a, b)?,
             Rvalue::Unary(UnOp::Not, o) => match self.operand(o)? {
                 V::Bool(b) => V::Bool(!b),
                 _ => V::Unknown,

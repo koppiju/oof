@@ -13,8 +13,9 @@ impl Window<'_> {
         let mut owned: Vec<Sym> = Vec::new();
         for (q, obj) in st.objs.iter().enumerate() {
             for (i, v) in &obj.init {
-                let V::Ptr(c) = *v else { continue };
-                if !self.owner(obj.ty, *i) {
+                // (a struct that is stored in a field is held like the target of an owner)
+                let (V::Ptr(c) | V::Agg(c)) = *v else { continue };
+                if matches!(v, V::Ptr(_)) && !self.owner(obj.ty, *i) {
                     continue;
                 }
                 if owned.contains(&c) || st.above_at_start(&owner, q).contains(&c) {

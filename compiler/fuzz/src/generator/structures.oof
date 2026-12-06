@@ -769,15 +769,15 @@ i32 st_self_field(i32 v, u1 clear) {
     moved.v
 }
 //? st_bag
-struct StP(i32 v, ?&mut StQ q)
-struct StQ(i32 v, ?&mut StP p)
-struct StBag([*mut StP] items)
+struct StBagP(i32 v, ?&mut StBagQ q)
+struct StBagQ(i32 v, ?&mut StBagP p)
+struct StPBag([*mut StBagP] items)
 i32 st_bag(i32 v, u1 clear) {
-    q := new StQ(v, none)
+    q := new StBagQ(v, none)
     mut i32 r = 0
     {
-        mut bag := StBag(new [*mut StP])
-        p := new StP(v + 1, none)
+        mut bag := StPBag(new [*mut StBagP])
+        p := new StBagP(v + 1, none)
         p.q = some(&mut *q)
         q.p = some(&mut *p)
         bag.items.push(p)
@@ -788,13 +788,13 @@ i32 st_bag(i32 v, u1 clear) {
     r
 }
 //? st_kids
-struct StK(i32 v, ?*mut StK next, ?&mut StK prev, [*mut StK] kids, ?&mut StK buddy)
+struct StKid(i32 v, ?*mut StKid next, ?&mut StKid prev, [*mut StKid] kids, ?&mut StKid buddy)
 i32 st_kids(i32 v, u1 clear) {
-    head := new StK(v, none, none, new [*mut StK], none)
-    other := new StK(v + 1, none, none, new [*mut StK], none)
-    head.next = some(new StK(v + 2, none, some(&mut *head), new [*mut StK], none))
+    head := new StKid(v, none, none, new [*mut StKid], none)
+    other := new StKid(v + 1, none, none, new [*mut StKid], none)
+    head.next = some(new StKid(v + 2, none, some(&mut *head), new [*mut StKid], none))
     if some(n) = &mut head.next {
-        k := new StK(v + 3, none, none, new [*mut StK], none)
+        k := new StKid(v + 3, none, none, new [*mut StKid], none)
         k.buddy = some(&mut *other)
         other.buddy = some(&mut *k)
         n.kids.push(k)
@@ -1531,6 +1531,29 @@ impl StQ {
         }
         h
     }
+    //? bk_kill_ge
+    ?*mut StTask mut.remove_ge(i64 id) {
+        mut ?&mut StTask before = none
+        mut ?&mut StTask cur = this.head
+        while some(t) = cur {
+            if t.id >= id { break }
+            before = t
+            cur = t.next
+        }
+        found := cur else return none
+        rest := found.next
+        if rest == none { this.tail = before }
+        this.len -= 1
+        if some(b) = before {
+            task := b.next
+            b.next = rest
+            return task
+        }
+        task := this.head
+        this.head = rest
+        task
+    }
+    //? StSched::create
 }
 struct StSched(StQ ready, StQ sleeping, ?&mut StTask last, i64 done)
 impl StSched {
@@ -1606,6 +1629,63 @@ impl StSched {
         if id >= 0 { this.sleeping.push_back(new StTask(id, 5, 0, none)) }
         id
     }
+    //? kill_plain
+    u1 mut.kill_plain(i64 id) {
+        if some(l) = this.last { if l.id == id { this.last = none } }
+        if some(_t) = this.ready.remove(id) { return true }
+        if some(_t) = this.sleeping.remove(id) { return true }
+        false
+    }
+    //? st_sched_migrate
+    ?*mut StTask mut.take() {
+        task := this.ready.pop_front() else return none
+        if some(l) = this.last { if l.id == task.id { this.last = none } }
+        task
+    }
+    //? st_sched_migrate st_sched_bk_migrate
+    u0 mut.adopt(*mut StTask task) { this.ready.push_back(task) }
+    //? st_sched_bk_migrate
+    ?*mut StTask mut.bk_take() { this.ready.pop_front() }
+    //? bk_kill_relink
+    u1 mut.bk_kill_relink(i64 id) {
+        if some(l) = this.last { if l.id == id { this.last = none } }
+        this.last = this.ready.tail
+        if some(_t) = this.ready.remove(id) { return true }
+        if some(_t) = this.sleeping.remove(id) { return true }
+        false
+    }
+    //? bk_kill_rename
+    u0 mut.rename_last(i64 id) {
+        if some(l) = this.last { l.id = id }
+    }
+    u1 mut.bk_kill_rename(i64 id) {
+        if some(l) = this.last { if l.id == id { this.last = none } }
+        this.rename_last(id)
+        if some(_t) = this.ready.remove(id) { return true }
+        if some(_t) = this.sleeping.remove(id) { return true }
+        false
+    }
+    //? bk_kill_ge
+    u1 mut.bk_kill_ge(i64 id) {
+        if some(l) = this.last { if l.id == id { this.last = none } }
+        if some(_t) = this.ready.remove_ge(id) { return true }
+        if some(_t) = this.sleeping.remove_ge(id) { return true }
+        false
+    }
+    //? bk_step_field
+    u1 mut.bk_step_field(i64 slice) {
+        task := this.ready.pop_front() else return false
+        task.left -= slice
+        task.runs += 1
+        if task.left <= 0 {
+            if some(l) = this.last { if l.left == task.id { this.last = none } }
+            this.done += 1
+            return true
+        }
+        this.last = &mut *task
+        this.ready.push_back(task)
+        true
+    }
     //? pub_kill
     pub u1 mut.pub_kill(i64 id) {
         if some(_t) = this.ready.remove(id) { return true }
@@ -1615,6 +1695,22 @@ impl StSched {
 }
 //? st_sched_eat
 i32 st_sched_eat(StSched s) { s.hash() }
+//? st_sched_migrate
+i32 st_sched_migrate(&mut StSched s, i64 slice) {
+    mut b := StSched::create()
+    while some(t) = s.take() { b.adopt(t) }
+    discard b.step(slice)
+    h := b.hash()
+    if slice % 2 == 0 { s.ready.append(&mut b.ready) }
+    h
+}
+//? st_sched_bk_migrate
+i32 st_sched_bk_migrate(&mut StSched s, i64 slice) {
+    mut b := StSched::create()
+    while some(t) = s.bk_take() { b.adopt(t) }
+    discard b.step(slice)
+    b.hash()
+}
 //? StCache::empty
 struct StE(i64 key, i64 value, ?*mut StE next, ?&mut StE prev)
 struct StCache([&mut StE] index, ?*mut StE head, ?&mut StE tail, i32 len)

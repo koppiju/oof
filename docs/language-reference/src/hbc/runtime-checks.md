@@ -409,6 +409,26 @@ rotations) through the fields and variables the link may point to. A lifetime ch
 does not hold is reported with the invariant that would have proven it and the write that breaks it
 ([the instrumentation report](report.md#object-invariants)).
 
+A link that only *observes* a structure — the task a scheduler ran last — gets a weaker invariant: its target is
+owned by the object that holds the link, *or no object holds it* (it was just taken out of the structure and is in
+a variable). An object that is destroyed can then be linked only by the observers of the structure it was taken
+from, and a function that clears those needs no check:
+
+```oof
+u1 mut.kill(i64 id) {
+    if some(l) = this.last { if l.id == id { this.last = none } }
+    if some(_t) = this.ready.remove(id) { return true }       // `_t` is destroyed: no link points to it
+    false
+}
+```
+
+The compiler follows the comparison of the keys: two names with different values of one field are two objects; a
+function that leaves its search loop by `t.id == id` returns an object with that id, linked only from above the
+structure it searched; and what a function knows about a field (`this.last` is `none`, or points to a task with
+another id) stays known over a call that does not write that field. Ids need not be unique for this. Small
+functions without loops are checked as a part of their callers; where every call of a function is followed that
+way, the function may return with an invariant broken that its caller restores.
+
 The inference is a whole-program analysis and rests on two assumptions:
 
 - **Closed world.** An invariant is proven over the writes of the program being compiled, including the library

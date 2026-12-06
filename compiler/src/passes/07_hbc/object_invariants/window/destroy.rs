@@ -327,6 +327,9 @@ impl<'r> Exec<'_, 'r> {
             }
             return Ok(None);
         }
+        if inv.contains(&Candidate::OwnedOrFree(class)) {
+            return self.bounded_free(class, r, group, &outside).map(|()| None);
+        }
         if inv.contains(&Candidate::Up(class)) && !group.moved {
             // (with `Detached`, the objects in the variables of calling functions have no link)
             let detached = inv.contains(&Candidate::Detached(class));
@@ -346,7 +349,7 @@ impl<'r> Exec<'_, 'r> {
     /// Whether the object is known to lie outside the (open) group: it is not below a member as far as the state
     /// knows, and what it hangs below is above the roots, new and nowhere the state does not follow, or in a
     /// variable.
-    fn outside(&self, group: &Group, p: Sym) -> bool {
+    pub(super) fn outside(&self, group: &Group, p: Sym) -> bool {
         let st = &self.st;
         let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
         let above = self.above_roots(group);

@@ -18,7 +18,7 @@ impl<'r> Exec<'_, 'r> {
         Ok(match self.st.get(slot) {
             Some(V::Ptr(p)) => Ok(Some(p)),
             Some(V::None) => Ok(None),
-            Some(V::Agg(_) | V::Bool(_) | V::At(_) | V::Buf(_) | V::Elem(_)) => Err(()),
+            Some(V::Agg(_) | V::Bool(_) | V::Num(_) | V::At(_) | V::Buf(_) | V::Elem(_)) => Err(()),
             _ if self.st.lost.contains(&slot) => Err(()),
             _ => return self.split_pointer(slot, target, is_optional(rel, ty)),
         })
@@ -76,6 +76,7 @@ impl<'r> Exec<'_, 'r> {
                 return Err(Stop::Infeasible);
             }
         }
+        self.assume_carried()?;
         if let Some(view) = self.st.assume_view.take() {
             // the heap is the one the view describes after `value = move obj.field`
             let field = self.view_field(view);

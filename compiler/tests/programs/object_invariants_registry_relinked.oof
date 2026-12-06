@@ -1,0 +1,58 @@
+//@ panic: runtime check L0001 in Reg::discard_item failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: between the test of the cursor and the removal, a call sets the cursor again — through a link to its
+// slot, a write that names no field: what was known of `cur` is not carried over that call.
+use std.io
+
+struct Item(i64 id, ?*mut Item next)
+struct Reg(?*mut Item head, ?&mut Item cur)
+
+u0 set(&mut ?&mut Item slot, &mut Item it) { *slot = it }
+
+impl Reg {
+    u0 mut.add(i64 id) { this.head = new Item(id, this.head) }
+
+    ?*mut Item mut.take(i64 id) {
+        mut ?&mut Item before = none
+        mut ?&mut Item at = this.head
+        while some(t) = at {
+            if t.id == id { break }
+            before = t
+            at = t.next
+        }
+        found := at else return none
+        rest := found.next
+        if some(b) = before {
+            item := b.next
+            b.next = rest
+            return item
+        }
+        item := this.head
+        this.head = rest
+        item
+    }
+
+    u0 mut.point(i64 id) {
+        mut ?&mut Item at = this.head
+        while some(t) = at {
+            if t.id == id { set(&mut this.cur, t) }
+            at = t.next
+        }
+    }
+
+    u1 mut.discard_item(i64 id, u1 again) {
+        if some(c) = this.cur { if c.id == id { this.cur = none } }
+        if again { this.point(id) }
+        if some(_t) = this.take(id) { return true }
+        false
+    }
+}
+
+u8 main() {
+    mut r := Reg(none, none)
+    for i in 1..=4 { r.add(i) }
+    r.point(3)
+    io::println(f"drop {r.discard_item(2, false)} {r.discard_item(3, false)}")
+    r.point(4)
+    io::println(f"drop {r.discard_item(4, true)}")
+    0
+}

@@ -316,13 +316,14 @@ fn stored_link_into_a_destroyed_binding_is_refuted() {
 /// D158: only a link that is still stored on every path makes the check fail always; storing conditionally or
 /// calling a function (which may change the field) keep the runtime check. A field that is cleared again on every
 /// path holds no link when the node is destroyed: the object invariants prove that check (the node is new, and
-/// the only link ever stored to it is gone).
+/// the only link ever stored to it is gone) — also where a small function clears it, which they execute as a part
+/// of the caller (the facts analysis does not assume the invariants behind that call: its return is no sync point).
 #[test]
 fn stored_links_that_may_be_gone_are_not_refuted() {
     let variants = [
         ("this.tail = some(&mut *head)\n", "this.tail = some(&mut *head)\n            this.tail = none\n", true),
         ("this.tail = some(&mut *head)\n", "if v > 0 { this.tail = some(&mut *head) }\n", false),
-        ("this.tail = some(&mut *head)\n", "this.tail = some(&mut *head)\n            this.forget()\n", false),
+        ("this.tail = some(&mut *head)\n", "this.tail = some(&mut *head)\n            this.forget()\n", true),
     ];
     for (from, to, proven) in variants {
         // (the methods run: a function that is never called takes no part in the inference of the invariants)
@@ -467,7 +468,7 @@ fn removals_that_stored_links_may_reach_are_invariants() {
          u0 renew(&mut World w) { if w.units.len > 0 { w.units[0] = new Unit(3, none) } }\n\
          u0 refill(&mut World w) { w.spare = some(new Unit(2, none)) }\n\
          u8 main() { mut w := World(new [new Unit(1, none), new Unit(2, none)], none)\n \
-         if w.units.len > 1 { aim(&mut w, 1, 0) }\n renew(&mut w)\n refill(&mut w)\n bury(&mut w)\n 0 }");
+         if w.units.len > 1 { aim(&mut w, 1, 0) }\n renew(&mut w)\n refill(&mut w)\n refill(&mut w)\n bury(&mut w)\n 0 }");
     assert!(o.reasons("bury", RtKind::LifetimeCheck).contains(&ReasonKind::Removal), "the popped unit");
     assert!(o.reasons("renew", RtKind::LifetimeCheck).contains(&ReasonKind::Removal), "the replaced unit");
     let refill = o.reasons("refill", RtKind::LifetimeCheck);
