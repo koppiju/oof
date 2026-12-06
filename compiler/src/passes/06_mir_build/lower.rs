@@ -65,7 +65,7 @@ use std::collections::{HashMap, HashSet};
 
 use self::scopes::{LoopCx, Scope, ScopeKind};
 use super::{PTy, Sites, TyCx};
-use crate::datastructures::ir::hir::{self, ExprId, ExprKind, LocalId};
+use crate::datastructures::ir::hir::{self, ExprId, ExprKind, LocalId, PatId};
 use crate::datastructures::ir::mir::{
     BasicBlock, BlockId, Body, InstrId, Local, LocalDecl, Origin, Place, Projection, RETURN_PLACE, RtKind, RtOp,
     RtOpKind, Statement, StatementKind, Terminator, TerminatorKind,
@@ -109,8 +109,30 @@ pub(crate) fn held_types(tcx: &TyCx) -> HeldTypes {
                 held.contexts.insert(ty);
             }
         }
+        held.all.extend(in_place_view_types(body));
     }
     held
+}
+
+/// The types of the matched values that the arms with in-place bindings (D121) of `body` may hold views of: of every
+/// pattern that contains such a binding (a superset of the storage roots the views are registered on).
+fn in_place_view_types(body: &hir::Body) -> Vec<TyId> {
+    let contains = |p: &hir::Pat, inner: &dyn Fn(PatId) -> bool| match &p.kind {
+        hir::PatKind::Some(sub) => inner(*sub),
+        hir::PatKind::Variant { fields, .. } => fields.iter().any(|f| inner(*f)),
+        hir::PatKind::Or(alts) => alts.iter().any(|a| inner(*a)),
+        _ => false,
+    };
+    fn has_in_place(body: &hir::Body, p: PatId) -> bool {
+        let pat = body.pat(p);
+        match &pat.kind {
+            hir::PatKind::Binding { mode: hir::BindingMode::Link { in_place: true, .. }, .. } => true,
+            hir::PatKind::Some(sub) => has_in_place(body, *sub),
+            hir::PatKind::Variant { fields, .. } => fields.iter().any(|f| has_in_place(body, *f)),
+            _ => false,
+        }
+    }
+    body.pats.iter().filter(|p| contains(p, &|sub| has_in_place(body, sub))).map(|p| p.ty).collect()
 }
 
 /// The state of lowering one body.
@@ -181,6 +203,7 @@ pub(crate) fn lower_body(
         uncounted_roots: Default::default(),
         uncounted_links: Default::default(),
             unpacked: Default::default(),
+            in_place: Default::default(),
     };
     let mut b = Builder {
         tcx,

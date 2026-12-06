@@ -674,8 +674,10 @@ pub struct Arm {
 pub enum BindingMode {
     /// copies or moves the matched value
     Value,
-    /// binds a link to the matched owner's target (matching through a link)
-    Link { mutable: bool },
+    /// binds a link to the matched owner's target (matching through a link); `in_place`: a link to the matched part
+    /// itself, a part of a move type matched through a link (D121): the binding denotes the part in place, and the
+    /// arm holds a view of the matched value's storage root
+    Link { mutable: bool, in_place: bool },
 }
 
 #[derive(Debug, Clone)]

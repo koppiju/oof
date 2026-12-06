@@ -63,6 +63,11 @@ lock buffer as mut v {
 }
 ```
 
+A `match` arm (or a pattern condition) that binds a part of a move type through a link holds a view as well, for
+the whole arm: on the storage root of the matched value, shared through a `&` link and exclusive through a `&mut`
+link (*since 0.0.6*). Its bindings denote the parts in place, like the binding of a `lock` block; see
+[Bindings](../expr/match.md#bindings). The rules below apply to it in the same way.
+
 The same construct protects [shared-mutable](../concurrency.md) (`smu`) variables across threads. On ordinary
 storage, which only one thread can access at a time, it makes exclusivity explicit and checkable; on `smu` storage it
 acquires a reader-writer lock.

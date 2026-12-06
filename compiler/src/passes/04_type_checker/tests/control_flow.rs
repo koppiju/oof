@@ -159,7 +159,7 @@ fn match_on_optionals_and_binding_modes() {
     let t = ok(&format!("{}i32 f(&?*Node r) {{ if some(n) = r {{ n.value }} else {{ 0 }} }}\nu8 main() {{ 0 }}", src));
     // matching a link to an optional binds a link to the owner's target
     let has_link_binding = t.bodies.values().any(|b| {
-        b.pats.iter().any(|p| matches!(p.kind, PatKind::Binding { mode: BindingMode::Link { mutable: false }, .. }))
+        b.pats.iter().any(|p| matches!(p.kind, PatKind::Binding { mode: BindingMode::Link { mutable: false, .. }, .. }))
     });
     assert!(has_link_binding);
     let t = ok(&format!(
@@ -175,10 +175,8 @@ fn match_on_optionals_and_binding_modes() {
     ok(
         "u8 f(? ?u1 o) { match o { none => 0, some(none) => 1, some(some(true)) => 2, some(some(false)) => 3 } }\nu8 main() { 0 }",
     );
-    err(
-        "@affine struct P(*u32 a)\nu8 f(&?P r) { if some(p) = r { 1 } else { 0 } }\nu8 main() { 0 }",
-        "cannot bind a value of the move type `P` through a link",
-    );
+    // a move-type payload matched through a link is bound in place (D121)
+    ok("@affine struct P(*u32 a)\nu8 f(&?P r) { if some(p) = r { 1 } else { 0 } }\nu8 main() { 0 }");
 }
 
 /// D12: an optional place reached through a link (`*l`) is matched by transfer; a link to an optional binds links.

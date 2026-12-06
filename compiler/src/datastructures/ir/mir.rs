@@ -42,6 +42,9 @@ pub struct Body {
     /// enum's payload by value): every field is moved out of them, which consumes the value without running its
     /// destructor; moves of their fields are never partial moves.
     pub unpacked: std::collections::BTreeSet<Local>,
+    /// The bindings of payload parts matched through a link, bound in place (D121): links derived from them must not
+    /// outlive their arms (`passes::hbc::in_place`).
+    pub in_place: std::collections::BTreeSet<Local>,
 }
 
 impl Body {

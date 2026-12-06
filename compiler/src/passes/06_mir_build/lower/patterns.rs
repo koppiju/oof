@@ -3,10 +3,14 @@
 use super::Builder;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::{BindingMode, LocalId, PatId, PatKind};
-use crate::datastructures::ir::mir::{BlockId, Const, Local, Operand, Origin, Place, Projection, Rvalue, StatementKind};
+use crate::datastructures::ir::mir::{
+    BlockId, Const, Local, Operand, Origin, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind,
+};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
+use crate::datastructures::span::Span;
 use crate::utils::diag::Diag;
+use super::scopes::HeldView;
 
 /// A variable bound by a pattern: bound after all tests of the pattern (and its guard, see `guards`) succeeded.
 pub(super) struct Bind {
@@ -142,6 +146,7 @@ impl Builder<'_, '_> {
             .filter(|b| b.mode == BindingMode::Value && !self.tcx.is_copy(self.place_ty_id(&b.place)))
             .map(|b| b.place.clone())
             .collect();
+        self.hold_in_place_views(&binds);
         for b in binds {
             let l = self.declare(b.local);
             let ty = self.body.locals[l.0 as usize].ty;
@@ -150,9 +155,13 @@ impl Builder<'_, '_> {
                     let op = self.move_or_copy(b.place, ty);
                     self.assign(Place::local(l), Rvalue::Use(op));
                 }
-                BindingMode::Link { mutable } => {
+                BindingMode::Link { mutable, in_place } => {
                     let mut p = b.place;
-                    if matches!(self.place_kind(&p), Some(TyKind::Owner { .. })) {
+                    if in_place {
+                        // accesses through the binding are made through the arm's view
+                        self.lock_bindings.insert(l);
+                        self.body.in_place.insert(l);
+                    } else if matches!(self.place_kind(&p), Some(TyKind::Owner { .. })) {
                         p = p.project(Projection::Deref);
                     }
                     self.assign(Place::local(l), Rvalue::Link { mutable, place: p });
@@ -162,6 +171,29 @@ impl Builder<'_, '_> {
         for (variant, t) in consumed {
             self.destroy_rest(&variant, &taken);
             self.push(StatementKind::StorageDead(t));
+        }
+    }
+
+    /// The held views of the arm whose bindings are `binds` (D121): one per storage root of its in-place bindings,
+    /// shared or (if one of them is mutable) exclusive, released when the arm's scope ends. While the arm runs, the
+    /// matched value keeps its variant.
+    fn hold_in_place_views(&mut self, binds: &[Bind]) {
+        let mut roots: Vec<(Place, bool, Span)> = Vec::new();
+        for b in binds {
+            let BindingMode::Link { mutable, in_place: true } = b.mode else { continue };
+            // the storage root lies behind the last link the place crosses
+            let last_deref = b.place.projection.iter().rposition(|p| matches!(p, Projection::Deref)).map_or(0, |i| i + 1);
+            let root = Place { projection: b.place.projection[..last_deref].to_vec(), ..b.place.clone() };
+            match roots.iter_mut().find(|(r, _, _)| *r == root) {
+                Some((_, m, _)) => *m |= mutable,
+                None => roots.push((root, mutable, self.hir.local(b.local).span)),
+            }
+        }
+        let depth = self.scopes.len() - 1;
+        for (place, mutable, span) in roots {
+            let desc = format!("held view: register the view of a match arm on `{}`", self.desc(&place));
+            self.rt(RtKind::ViewRegistration, RtOpKind::EnterView { place: place.clone(), mutable }, desc);
+            self.scopes[depth].views.push(HeldView { place, mutable, span, arm: true });
         }
     }
 

@@ -132,6 +132,7 @@ impl B {
             uncounted_roots: Default::default(),
             uncounted_links: Default::default(),
             unpacked: Default::default(),
+            in_place: Default::default(),
         };
         B { body, cur: BlockId(0), span: Span::default() }
     }

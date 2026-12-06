@@ -1,0 +1,24 @@
+//@ panic: runtime check A
+// D121: a callee writing the matched value while the arm holds its view (here through an aliasing `&mut`) fails
+// the access check.
+use std.io
+@affine struct P(i32 x)
+@affine enum Opt(Some(P v), Nothing)
+
+u0 clear(&mut Opt o) { *o = Opt::Nothing }
+
+u0 visit(&mut Opt a, &mut Opt b) {
+    match a {
+        Some(p) => {
+            clear(b)
+            io::println("%", p.x)
+        }
+        Nothing => {}
+    }
+}
+
+u8 main() {
+    mut o := Opt::Some(P(1))
+    visit(&mut o, &mut o)
+    0
+}

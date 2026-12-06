@@ -65,6 +65,10 @@ pub(crate) struct LinkFlow<'r> {
     pub body: &'r Body,
     /// the effects of callees on their link parameters (`retains`, `uses_metadata`)
     pub summaries: &'r Summaries,
+    /// links derived from an in-place binding (`Body::in_place`) are tracked as links into the binding itself
+    /// (`Tgt::Local` of the binding), for the escape check of `passes::hbc::in_place`; other analyses track them like
+    /// any link into the matched value
+    pub pin_in_place: bool,
 }
 
 
@@ -92,6 +96,25 @@ pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
 }
 
 impl<'r> LinkFlow<'r> {
+    /// Whether `p` lies in the part an in-place binding denotes (in [`Self::pin_in_place`] mode).
+    fn pinned(&self, p: &Place) -> bool {
+        self.pin_in_place
+            && p.global.is_none()
+            && self.body.in_place.contains(&p.local)
+            && matches!(p.projection.first(), Some(Projection::Deref))
+    }
+
+    /// Calls `f` with the state before every statement of the converged solution.
+    pub fn before_statements(&self, f: &mut dyn FnMut(&Pts, &StatementKind)) {
+        for (b, s) in self.solve().into_iter().enumerate() {
+            let Some(mut s) = s else { continue };
+            for st in &self.body.blocks[b].statements {
+                f(&s, &st.kind);
+                self.statement(&mut s, &st.kind, &mut |_| {});
+            }
+        }
+    }
+
     /// Whether the local is a holder.
     pub fn holder(&self, l: Local) -> bool {
         l != RETURN_PLACE && self.rel.is_linkish(self.body.local(l).ty)
@@ -101,6 +124,9 @@ impl<'r> LinkFlow<'r> {
     pub fn link_root(&self, s: &Pts, p: &Place) -> BTreeSet<Tgt> {
         if p.global.is_some() {
             return [Tgt::Other].into();
+        }
+        if self.pinned(p) {
+            return [Tgt::Local(p.local)].into();
         }
         let crossings = self.rel.crossings(&self.body.locals, p);
         match crossings.first() {
@@ -122,6 +148,9 @@ impl<'r> LinkFlow<'r> {
         let ty = self.rel.place_ty(&self.body.locals, p)?;
         if !self.rel.has_links(ty) {
             return None;
+        }
+        if self.pinned(p) || (self.pin_in_place && p.global.is_none() && self.body.in_place.contains(&p.local)) {
+            return Some([Tgt::Local(p.local)].into());
         }
         if p.global.is_none() && self.holder(p.local) && p.projection.iter().all(|x| matches!(x, Projection::Payload)) {
             return Some(s.get(&p.local).cloned().unwrap_or_default());

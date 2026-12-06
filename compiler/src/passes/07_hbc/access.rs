@@ -130,7 +130,7 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashMap<
                 let kind = if s.param { ReasonKind::Parameter } else { ReasonKind::PathJoin };
                 Verdict::Residual(vec![Reason::new(
                     kind,
-                    format!("a held view (`lock`) on a {} may be active during the access", names.join(", ")),
+                    format!("a held view (of a `lock` block or a match arm) on a {} may be active during the access", names.join(", ")),
                 )])
             } else {
                 Verdict::Proven

@@ -266,7 +266,7 @@ impl Mono<'_> {
         let TyKind::Owner { target, .. } = *self.typed.types.kind(owner) else { return recv };
         let link_ty = self.typed.types.link(false, target);
         let v = b.local("v", link_ty, false, LocalKind::Binding);
-        let binding = b.pat(PatKind::Binding { local: v, mode: BindingMode::Link { mutable: false } }, owner);
+        let binding = b.pat(PatKind::Binding { local: v, mode: BindingMode::Link { mutable: false, in_place: false } }, owner);
         let some_pat = b.pat(PatKind::Some(binding), ret);
         let v_expr = b.expr(ExprKind::Local(v), link_ty);
         let value = self.clone_call(b, target, v_expr);

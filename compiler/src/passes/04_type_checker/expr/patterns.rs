@@ -97,6 +97,10 @@ impl<'p> Checker<'p> {
                 bound.push((name.name.clone(), name.span));
                 let (mode, lty) = self.binding_mode(name, ty, cx);
                 let l = self.b.add_local(&name.name, lty, *is_mut, LocalKind::Binding, name.span);
+                if let BindingMode::Link { in_place: true, .. } = mode {
+                    // the binding denotes the matched part itself
+                    self.b.info_mut(l).lock_alias = true;
+                }
                 self.declare_local(&name.name, l, name.span);
                 PatKind::Binding { local: l, mode }
             }
@@ -361,16 +365,13 @@ impl<'p> Checker<'p> {
                 // the target of a read-only owner is only linked to for reading
                 let mutable = cx.mutable && mutable && !cx.frozen;
                 let lt = self.types.link(mutable, target);
-                return (BindingMode::Link { mutable }, lt);
+                return (BindingMode::Link { mutable, in_place: false }, lt);
             }
-            let ts = self.ty_str(ty);
-            let d = self
-                .err(name.span, format!("cannot bind a value of the move type `{}` through a link", ts))
-                .note("only copy types and owners (bound as links to their targets) can be bound through a link: \
-                       binding moves the value, which would leave the linked place without one")
-                .hint("match the value itself instead of a link to it, or bind the part with `_` and link to it");
-            self.emit(d);
-        } else if let Some(why) = &cx.immovable {
+            // other move types are bound in place, like a `lock` binding (D121)
+            let mutable = cx.mutable && !cx.frozen;
+            return (BindingMode::Link { mutable, in_place: true }, self.types.link(mutable, ty));
+        }
+        if let Some(why) = &cx.immovable {
             let ts = self.ty_str(ty);
             let d = self
                 .err(name.span, format!("cannot move the value of the move type `{}` out of this place: {}", ts, why))

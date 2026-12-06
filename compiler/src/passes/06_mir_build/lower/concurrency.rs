@@ -39,7 +39,7 @@ impl Builder<'_, '_> {
                 let desc = format!("held view: register a view of `{}`", self.desc(&p));
                 self.rt(RtKind::ViewRegistration, RtOpKind::EnterView { place: p.clone(), mutable: t.mutable }, desc);
                 let span = self.hir.expr(t.place).span;
-                self.scopes[depth].views.push(HeldView { place: p.clone(), mutable: t.mutable, span });
+                self.scopes[depth].views.push(HeldView { place: p.clone(), mutable: t.mutable, span, arm: false });
             }
             let l = self.declare(t.binding);
             self.lock_bindings.insert(l);

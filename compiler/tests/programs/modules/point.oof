@@ -1,10 +1,15 @@
-// An affine type for `match_linear_option.oof`, declared in another module than the enum that holds it.
+// An affine type for `match_linear_option.oof` and `match_through_link_in_place.oof`, declared in another module than the enum that holds it.
 use std.io
 
 @affine
 pub struct Point(pub u32 x, pub u32 y)
 
 impl Point {
+    pub u0 mut.transform(u32 addition) {
+        this.x += addition
+        this.y += addition
+    }
+
     pub u0 .print() {
         io::println("Point(x: %, y: %)", this.x, this.y)
     }

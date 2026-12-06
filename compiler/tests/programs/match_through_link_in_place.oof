@@ -1,0 +1,33 @@
+//@ run
+// D121: matching through a link binds move-type payload parts in place: `p` denotes the payload inside `o`, and
+// the arm holds a view of `o` (shared through `&`, exclusive through `&mut`).
+use std.io
+use .modules.point::Point
+
+enum Option[T] ( Some(T v), None )
+
+u0 show(&Option[Point] o) {
+    match o {
+        Some(p) => p.print(),
+        None => io::println("none"),
+    }
+}
+
+u0 shift(&mut Option[Point] o) {
+    if Some(p) = o { p.transform(1) }
+}
+
+u8 main() {
+    mut o := Option::Some(Point(x: 23, y: 54))
+    show(&o)
+    shift(&mut o)
+    match &o {
+        Some(p) => p.print(),
+        None => {}
+    }
+    mut Option[Point] n = None
+    show(&n)
+    o->drop()
+    n->drop()
+    0
+}

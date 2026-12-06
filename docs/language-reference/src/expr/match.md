@@ -109,9 +109,33 @@ selected — that is, after its guard has succeeded:
   which requires the place to be mutable (a `&mut` link); through an immutable link only copy types can be bound.
 - If the scrutinee is a *link to an optional* (`&?T` or `&mut ?T`), the optional it links to is matched without
   moving: bindings of copy types receive copies; a binding of an owner type receives a link `&T` to the owned object
-  (`&mut T` for an owner `*mut T` through a `&mut` link that is not frozen); a binding of any other move type is a
-  compile error. The same holds for an enum place reached through a link. Links into inline payloads are never created
-  (see [Optionals](../types/optionals.md#restrictions)).
+  (`&mut T` for an owner `*mut T` through a `&mut` link that is not frozen). The same holds for an enum place reached
+  through a link.
+- A binding of any other move type through a link is bound *in place* (*since 0.0.6*): like the binding of a
+  [`lock` block](../hbc/links-views.md#held-views), it denotes the matched part itself (`p.x`, `p.f()`, `&p` act on
+  the payload inside the matched value), it is in scope only in its arm, and it cannot be moved out of. The arm
+  holds a view of the matched value's storage root while it runs: shared through a `&` link, exclusive through a
+  `&mut` link that is not frozen (then the binding can be written). So the value keeps its variant while the arm
+  runs: writing it through another path conflicts with the view, a compile error where the conflict is definite and
+  an access check `A` otherwise, listed in the [report](../hbc/report.md) as the view of a match arm. A link into
+  the part must not outlive the arm, since afterwards the value may change its variant: storing such a link outside
+  the arm's variables, returning it or passing it to a function that may keep it is a compile error. Links into the
+  inline payload of an optional are created only this way (see [Optionals](../types/optionals.md#restrictions)).
+
+```oof
+enum Option[T](Some(T v), None)
+
+u0 show(&Option[Point] o) {
+    match o {
+        Some(p) => p.print(),       // p denotes the Point inside *o; the arm holds a shared view of *o
+        None    => io::println("none"),
+    }
+}
+
+u0 shift(&mut Option[Point] o) {
+    if Some(p) = o { p.x += 1 }     // exclusive view: p can be written
+}
+```
 
 ```oof
 mut ?*Node head = take_head()

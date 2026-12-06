@@ -78,17 +78,17 @@ fn variant_patterns_bind_payloads() {
     ));
     assert_eq!(local_ty(&t, "w"), "f64");
     assert_eq!(local_ty(&t, "b"), "*struct");
-    // through a link (D12): owners are bound as links, copies are copied, other move types cannot be bound
+    // through a link (D12): owners are bound as links, copies are copied, other move types are bound in place (D121)
     let t = ok(&format!(
         "{ITEM}u8 main() {{\n it := Item::Boxed(new Res(1))\n &Item r = &it\n match *r {{ Item::Boxed(b) => {{}}, _ => {{}} }}\n 0\n}}"
     ));
     assert_eq!(local_ty(&t, "b"), "&struct");
     let bodies = t.bodies.values().flat_map(|b| &b.pats);
-    assert!(bodies.into_iter().any(|p| matches!(p.kind, PatKind::Binding { mode: BindingMode::Link { mutable: false }, .. })));
-    err(
-        &format!("{ITEM}i32 f(&Item r) {{ match *r {{ Item::Single(x) => 1, _ => 0 }} }}\nu8 main() {{ 0 }}"),
-        "cannot bind a value of the move type `Res` through a link",
-    );
+    let link = BindingMode::Link { mutable: false, in_place: false };
+    assert!(bodies.into_iter().any(|p| matches!(p.kind, PatKind::Binding { mode, .. } if mode == link)));
+    let t = ok(&format!("{ITEM}i32 f(&Item r) {{ match *r {{ Item::Single(x) => x.id, _ => 0 }} }}\nu8 main() {{ 0 }}"));
+    let in_place = BindingMode::Link { mutable: false, in_place: true };
+    assert!(t.bodies.values().flat_map(|b| &b.pats).any(|p| matches!(p.kind, PatKind::Binding { mode, .. } if mode == in_place)));
 }
 
 #[test]

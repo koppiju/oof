@@ -83,6 +83,7 @@ mod tests {
             uncounted_roots: Default::default(),
             uncounted_links: Default::default(),
             unpacked: Default::default(),
+            in_place: Default::default(),
         };
         let ids: HashSet<InstrId> = [id(RtKind::LinkCount, 0), id(RtKind::LifetimeCheck, 0)].into();
         remove(&mut body, &ids);
@@ -114,6 +115,7 @@ mod tests {
             uncounted_roots: Default::default(),
             uncounted_links: Default::default(),
             unpacked: Default::default(),
+            in_place: Default::default(),
         };
         remove(&mut body, &HashSet::from([id]));
         let [st] = body.blocks[0].statements.as_slice() else { panic!("the test is replaced") };

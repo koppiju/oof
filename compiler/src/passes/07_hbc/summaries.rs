@@ -203,7 +203,7 @@ fn marked_params(
     sums: &Summaries,
     pick: &dyn Fn(&Event) -> Option<&BTreeSet<Tgt>>,
 ) -> Vec<usize> {
-    let flow = LinkFlow { rel, body, summaries: sums };
+    let flow = LinkFlow { rel, body, summaries: sums, pin_in_place: false };
     let mut out = Vec::new();
     flow.run(&mut |_, e| {
         let params = pick(&e).into_iter().flatten().filter_map(|x| match x {
