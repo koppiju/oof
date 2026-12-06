@@ -93,6 +93,11 @@ impl FileView<'_> {
             if let Some(scrutinee) = body.scrutinee_at(offset) {
                 items.extend(self.pattern_items(body.body.expr(scrutinee).ty));
             }
+            // where a value of an enum is expected: its variants, which may be written without the enum (D120)
+            let unresolved = body.body.unresolved_names.iter().find(|(span, _)| span.lo <= offset && offset <= span.hi);
+            if let Some((_, expected)) = unresolved {
+                items.extend(self.expected_variant_items(*expected));
+            }
             for local in body.visible_locals(offset) {
                 let entity = Entity::Local { owner: body.owner, local };
                 items.extend(self.table().of(entity).map(|id| self.symbol_item(id, Rank::Local)));
@@ -128,6 +133,19 @@ impl FileView<'_> {
                 self.def_items(variants.filter(|v| self.accessible(*v)), Rank::Local)
             }
             TyKind::Errset(_) => self.error_id_items(ty),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The variants of the enum that the expected type `ty` is (or holds as an optional).
+    fn expected_variant_items(&self, ty: TyId) -> Vec<CompletionItem> {
+        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        let ty = match typed.types.kind(ty) {
+            TyKind::Optional(inner) => *inner,
+            _ => ty,
+        };
+        match typed.types.kind(ty) {
+            TyKind::Enum { .. } => self.pattern_items(ty),
             _ => Vec::new(),
         }
     }

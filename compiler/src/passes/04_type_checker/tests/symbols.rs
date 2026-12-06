@@ -166,3 +166,18 @@ fn programs_with_errors_keep_their_symbols() {
     assert_eq!(s.resolves("b", 1, 0).name, "b");
     assert!(s.table.at(s.program.root, s.offset("missing", 0)).is_none());
 }
+
+/// Variants named without their enum (D116, D120) resolve to the variants, in patterns and in expressions; a name
+/// that is also an item resolves to the variant the type checker took.
+#[test]
+fn bare_variant_names_resolve_to_the_variants() {
+    let s = symbols(
+        "copy enum Res(OK(u32 v), ERR, NONE)\nu32 OK(u32 x) { x }\nRes f() { OK(1) }\nRes g() { NONE }\n\
+         u32 h(Res r) {\n    match r {\n        OK(v) => v,\n        ERR => 0,\n        NONE => 1,\n    }\n}\n",
+    );
+    assert_eq!(s.resolves("OK", 2, 0).kind, SymbolKind::Variant);
+    assert_eq!(s.resolves("NONE", 1, 0).kind, SymbolKind::Variant);
+    assert_eq!(s.resolves("OK", 3, 0).kind, SymbolKind::Variant);
+    assert_eq!(s.resolves("ERR", 1, 0).kind, SymbolKind::Variant);
+    assert_eq!(s.resolves("NONE", 2, 0).kind, SymbolKind::Variant);
+}

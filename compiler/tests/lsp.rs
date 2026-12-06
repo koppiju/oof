@@ -562,6 +562,20 @@ fn completion_offers_the_variants_of_the_matched_enum_in_patterns() {
     client.shutdown();
 }
 
+/// D120: where a value of an enum is expected, its variants are offered (they are written without their enum).
+#[test]
+fn completion_offers_the_variants_of_the_expected_enum() {
+    let main = uri(&workspace("completion_expected").join("main.oof"));
+    let text = "copy enum Res(OK(u32 v), FAILED)\nu0 take(Res r) {}\nu8 main() {\n    Res r = FA\n    take(O)\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let items = client.completions_after(&main, text, "= FA", 0);
+    assert!(items.iter().any(|i| i.starts_with("FAILED: ")), "{items:#?}");
+    let items = client.completions_after(&main, text, "take(O", 0);
+    assert!(items.iter().any(|i| i.starts_with("OK: ")), "{items:#?}");
+    client.shutdown();
+}
+
 /// After `oof::`, the error ids of the enclosing function's error set are offered (qualified where a name occurs in
 /// several of its sets), documented with the declaration of their set.
 #[test]
