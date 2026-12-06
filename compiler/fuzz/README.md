@@ -58,7 +58,8 @@ A program violates the guarantee if
 | `optimized-only-rejection`, `full-only-rejection` | the modes disagree on whether the program is valid for another reason |
 
 The optimized analysis may legitimately reject what the full instrumentation only detects at run time; that is not
-a violation.
+a violation. Neither is a rejection for a static obligation that only the optimized analysis checks (D104: a function
+that may wait is called while a lock is held), even if the program runs without failing.
 
 Violations are deduplicated by a *signature*: the kind, refined by the failing check (`L`, `R`, `O`, `A`, ...),
 the crashing compiler location, the C error, or the configuration of a sanitizer report.
@@ -77,7 +78,8 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   `push`/`pop`/growth loops/element accesses (guarded by `if b.len > K`), loops over the elements of growable arrays
   (consuming `for x in b`, copying, and linking `for &x` / `for &mut x`), calls, `if`/`while`/`for`, blocks,
   `if some(..) =` (by value or as a link), `lock` blocks, `match`, early `return`, `oof::E` failures,
-  `break`/`continue` and `discard`.
+  `break`/`continue`, `discard`, and `assume unlinked(..)` / `assume unviewed(..)` / `assume unlocked` (a runtime
+  test in both modes, a fact for the optimized analysis afterwards).
 - `expr.rs`: expressions of a required type: literals, reads of places, arithmetic kept below 1000 (no overflow),
   constructors, links `&p`/`&mut p`/sub-slices (half of them into heap storage owned by a variable), `?!`, and calls with `!`, `!!` or `catch`.
 - `indexing.rs`: reads with a variable `usize` index compared with the length of an integer array (a fixed-size

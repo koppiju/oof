@@ -3,7 +3,7 @@
 //! here too.
 
 use super::Gen;
-use super::scope::Place;
+use super::scope::{Place, Scope};
 use super::types::{Ty, enum_name};
 
 /// The kinds of statements, chosen by weight.
@@ -31,6 +31,7 @@ enum Kind {
     Fail,
     Break,
     Discard,
+    Assume,
     IndexedRead,
     LinkArray,
     Replace,
@@ -57,7 +58,7 @@ impl Gen {
         let nest = self.cur.blocks < self.limits.block_depth;
         let in_loop = self.cur.loops > self.cur.break_floor;
         let may_exit = !self.cur.no_exit;
-        let table: [(Kind, usize); 30] = [
+        let table: [(Kind, usize); 31] = [
             (Let, 26),
             (Assign, 16),
             (StoreLink, 8),
@@ -80,6 +81,7 @@ impl Gen {
             (Fail, if self.cur.fallible { 3 } else { 0 }),
             (Break, if in_loop { 2 } else { 0 }),
             (Discard, 4),
+            (Assume, 2),
             (IndexedRead, if nest { 5 } else { 0 }),
             (LinkArray, 3),
             (Replace, 6),
@@ -116,6 +118,7 @@ impl Gen {
                 Fail => self.fail(),
                 Break => self.break_stmt(),
                 Discard => self.discard(),
+                Assume => self.assume(),
                 IndexedRead => self.indexed_read(),
                 LinkArray => self.link_array(),
                 Replace => self.replace(),
@@ -563,6 +566,21 @@ impl Gen {
     }
 
     /// `discard value`: destroys a moved value right away.
+    /// `assume unlinked(p)`, `assume unviewed(p)` or `assume unlocked` (D104): a runtime test that panics if it fails
+    /// (in both modes), and a fact for the optimized analysis afterwards; one that the analysis proves is a warning.
+    fn assume(&mut self) -> bool {
+        if self.rng.chance(20) {
+            self.line("assume unlocked");
+            return true;
+        }
+        // shared-mutable storage can only be named inside a `lock` block
+        let asked = |s: &Scope, p: &Place| !p.ty.is_copy() && !matches!(p.ty, Ty::Smu) && s.readable(p);
+        let Some(p) = self.pick_place(asked) else { return false };
+        let predicate = if self.rng.chance(70) { "unlinked" } else { "unviewed" };
+        self.line(format!("assume {predicate}({})", p.text));
+        true
+    }
+
     fn discard(&mut self) -> bool {
         let Some(p) = self.pick_place(|s, p| !p.ty.is_copy() && s.movable(p)) else { return false };
         self.scope.moved(&p);

@@ -5,7 +5,9 @@
 //! The guarantee checked: a program that compiles never performs an unsafe memory access or leaks (sanitizers stay
 //! silent); all configurations behave identically (stdout, exit status, failing check), except that the optimized
 //! analysis may reject at compile time (`... always fails`, or an access that conflicts with a running context) a
-//! program on which the full instrumentation panics; and the compiler never crashes, hangs or emits invalid C.
+//! program on which the full instrumentation panics, and may reject a program whose static obligations it cannot
+//! prove (a call of a function that may wait while a lock is held); and the compiler never crashes, hangs or emits
+//! invalid C.
 
 mod run;
 
@@ -113,6 +115,13 @@ impl Outcome {
     /// that definitely conflicts with the view of a running context.
     pub fn is_refutation(&self) -> bool {
         matches!(self, Outcome::Rejected(d) if d.contains("always fails") || d.contains("until its promise is joined"))
+    }
+
+    /// The optimized analysis rejected the program because it does not prove a static obligation that the full
+    /// instrumentation leaves to run time (D104: a function that may wait is called while a lock is held). Such a
+    /// program may run without failing; the rejection is legitimate either way.
+    pub fn is_obligation(&self) -> bool {
+        matches!(self, Outcome::Rejected(d) if d.contains("may wait (lock or join), but it is called while"))
     }
 }
 
@@ -260,6 +269,7 @@ fn compare_modes((full, f): (Config, &Run), (opt, o): (Config, &Outcome)) -> Opt
             let detail = format!("{opt} rejects ({}) but {full} runs without failing: {}", first_line(d), f.summary());
             violation("spurious-refutation", detail, &pair)
         }),
+        Outcome::Rejected(_) if o.is_obligation() => None,
         Outcome::Rejected(d) => {
             let detail = format!("{opt} rejects ({}) but {full} compiles", first_line(d));
             Some(violation("optimized-only-rejection", detail, &pair))
