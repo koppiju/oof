@@ -30,7 +30,8 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 | `--thread-local-percent P` | percentage of programs with thread-local scenarios: links and slices into the storage of `@tls` globals, held over calls and recursion that grow it (default 20) |
 | `--structure-percent P` | percentage of programs with structure scenarios: random operations on an intrusive doubly linked list and a search tree with parent links (default 20; e.g. 100 for a campaign on them) |
 | `--structure-array-percent P` | percentage of the structure scenarios that work on structures with arrays of owners — an n-ary tree, a graph, a bag of mirrored pairs — instead of the lists and the search tree (default 40; `0`: only lists and the search tree, `100`: only the structures with arrays) |
-| `--structure-keyed-percent P` | percentage of the structure scenarios that work on keyed structures instead — a scheduler with an observer link that is cleared by task id, a cache with an index of links that are taken out by key (default 15; `100` for a campaign on them) |
+| `--structure-keyed-percent P` | percentage of the structure scenarios that work on keyed structures instead — a scheduler with an observer link that is cleared by task id, a cache with an index of links that are taken out by key, a bucketed cache with a hash index of links (default 15; `100` for a campaign on them) |
+| `--structure-bucketed-percent P` | percentage of the keyed structure scenarios that work on the bucketed cache `StBCache` alone; the others work on a random non-empty set of the scheduler, the cache and the bucketed cache (default 40; `100` with `--structure-keyed-percent 100` for a campaign on the bucketed cache) |
 | `--structure-call-percent P` | percentage of the structure scenarios on lists and trees (search tree, n-ary tree) that also take objects out and put them back across calls: helpers that return a detached node and helpers that re-attach it, nodes held in variables and owner parameters across calls (default 30; `0`: the operations of earlier campaigns only) |
 | `--structure-pub-percent P` | percentage of the programs with structure scenarios that declare one or two `pub` functions which nothing calls and which would break an invariant of a structure the program uses (default 10): the program stays legal, but the checks the invariant would have proven must stay |
 | `--structure-break-percent P` | probability, in percent, that an operation of a structure scenario breaks an invariant of the structure (default 3; `0`: the structures stay intact, and no check inside them may fail) |
@@ -312,14 +313,37 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
     destroy the entry), `clear`. Breakers: an entry destroyed with its link in the index (`bk_forget`,
     `bk_clear_list`) or after the link of another key was taken out (`bk_unindex_other`), and a second entry
     with a key in use at the tail (`bk_twin_tail`: the legal `evict` then takes the other entry's link out);
+    `clear` also as a loop that pops every link (`clear_pop`);
+  - a bucketed cache `StBCache` in the shape of an LRU cache with a hash index (`structures/keyed/bucketed.rs`):
+    the recency list as in `StCache`, one link per entry in `[[&mut StBE]] buckets`, in the bucket
+    `bucket_of(key) = key % buckets.len`; the constructor `with_capacity(buckets, capacity)` builds the buckets
+    in a local loop (1 to 5 buckets, capacity 2 to 5, keys `0..8`). Here the facts an analysis can prove without
+    annotations — every link of the index points to an entry of the cache's own list, lies in the bucket of its
+    key, the keys of a bucket are distinct, the number of buckets is fixed after construction, and the results of
+    `lookup` / `unindex` — make the destructions in `evict`, `remove`, `clear` and of the cache itself free of
+    checks. Operations: `put` (update, or insert with eviction at capacity), `get`, `remove`, `evict`, three
+    clears (`clear`: a loop replacing every bucket; `clear_fresh`: a fresh array of buckets of the same length;
+    `drain`: a loop popping every link), `rehash(n)` (a new number of buckets, every link placed anew), a loop of
+    gets and puts in a helper (`st_bc_churn`), puts and removals through helpers (`st_bc_put`, `st_bc_remove`),
+    one or two caches alive at once (`bc`, `bd`; entries never move between them, the caches may be swapped),
+    caches destroyed with entries (reassigned, consumed by `st_bcache_eat`, at the end of the scope). Breakers,
+    each followed by the legal operations after which it fails where that is needed: a second entry with a key
+    in use (`bk_put_twin`, then `evict`), an eviction that keeps the link (`bk_evict_keep`), a link in the wrong
+    bucket (`bk_put_misplaced`, then evictions), a clear that forgets bucket 0 (`bk_clear_skip`), a link into
+    another cache whose owner then destroys the entry (`bk_cross_index`, or `st_bc_bk_cross` with a local second
+    cache), a key changed while indexed (`bk_rekey`, then evictions), the link of another key taken out before
+    the destruction (`bk_unindex_wrong`), an entry moved into another cache's list with its link left in the
+    first index (`bk_move_entry`, or `st_bc_bk_move` with a local cache that destroys it), and a second link to
+    an entry pushed by a helper (`bk_double_index`, then `remove`). When it triggers, each fails the lifetime
+    check `L` identically with full and optimized instrumentation;
   - in the graph of `owned_arrays.rs`: a second vertex with an id in use and an edge to each of the two
     (`bk_twin`), after which the legal `remove_vertex` unlinks the edge to the wrong one.
 - unused `pub` functions (`--structure-pub-percent`; `DECOYS` in `structures.rs`): one or two of `pub_steal`,
   `pub_cut`, `st_pub_share` (lists), `pub_graft`, `pub_aim` (search tree), `pub_loose` (n-ary tree),
-  `pub_cut_vertex`, `pub_lose`, `pub_kill`, `pub_forget` are declared for the structures a program uses. Each
-  would break an invariant (a shared tail, a stale parent link, an object destroyed under a link), and nothing
-  calls it: the program behaves as without it, but an analysis must not assume that it never runs. These are
-  the only items that are declared without being used.
+  `pub_cut_vertex`, `pub_lose`, `pub_kill`, `pub_forget`, `pub_unlist` (bucketed cache) are declared for the
+  structures a program uses. Each would break an invariant (a shared tail, a stale parent link, an object
+  destroyed under a link), and nothing calls it: the program behaves as without it, but an analysis must not
+  assume that it never runs. These are the only items that are declared without being used.
 - global variables: an immutable `i32 FZ_K` (links to it never dangle), a shared-mutable `smu i64 fz_shared`, and a
   thread-local `@tls mut ?*S fz_slot`, which owns heap storage that no local owns.
 - `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves

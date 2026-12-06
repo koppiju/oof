@@ -74,6 +74,9 @@ struct Cli {
     /// index of links) instead
     #[arg(long, default_value_t = Limits::default().structure_keyed_percent)]
     structure_keyed_percent: usize,
+    /// percentage of the keyed structure scenarios on the bucketed cache (a hash index of links) alone
+    #[arg(long, default_value_t = Limits::default().structure_bucketed_percent)]
+    structure_bucketed_percent: usize,
     /// percentage of the structure scenarios on lists and trees that also take objects out and put them back across
     /// calls
     #[arg(long, default_value_t = Limits::default().structure_call_percent)]
@@ -138,6 +141,7 @@ fn main() -> ExitCode {
         structure_percent: cli.structure_percent,
         structure_array_percent: cli.structure_array_percent,
         structure_keyed_percent: cli.structure_keyed_percent,
+        structure_bucketed_percent: cli.structure_bucketed_percent,
         structure_call_percent: cli.structure_call_percent,
         structure_pub_percent: cli.structure_pub_percent,
         structure_break_percent: cli.structure_break_percent,
