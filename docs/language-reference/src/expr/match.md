@@ -70,7 +70,8 @@ literal_pat  = [ "-" ] int_literal | char_literal | "true" | "false" ;
   that variant (*since 0.0.6*): `None`, `Some(v)` for an `Option[T]` value. The enum need not be imported or named;
   the variants of other enums are written as paths (`E::V`, also `Self::V` inside an `impl`). Any other single
   identifier introduces a binding, so a binding can never shadow a variant of the matched enum. `mut` before a
-  variant name is an error. Constants cannot be used as patterns.
+  variant name is an error. This holds in every pattern: `match` arms, pattern conditions (`if OK(v) = f() { .. }`,
+  `while ERR(_) = r { .. }`) and nested patterns. Constants cannot be used as patterns.
 - Literal and range patterns are allowed for integer types, `char` and `u1`, and their type must be that of the
   matched value. Range patterns must not be empty.
 - A variant pattern must list exactly one sub-pattern per payload field, positionally (also for record variants).

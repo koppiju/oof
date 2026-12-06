@@ -1,0 +1,30 @@
+//@ run
+// D120: where a value of an enum is expected (returned values, typed declarations, assignments, constructor and
+// function arguments, array elements, optionals of the enum), its variants are named without the enum.
+use std.io
+
+copy enum Result[T, E](OK(T v), ERR(E e))
+copy struct Holder(Result[u32, u8] r)
+
+Result[u32, u8] foo(u32 x) {
+    if x > 10 { OK(x) } else { ERR(0) }
+}
+
+u32 value(Result[u32, u8] r) {
+    match r {
+        OK(v) => v,
+        ERR(e) => e as u32,
+    }
+}
+
+u8 main() {
+    Result[u32, u8] a = OK(5)
+    mut b := foo(56)
+    b = ERR(3)
+    h := Holder(OK(7))
+    [Result[u32, u8]; 2] rs = [OK(1), foo(2)]
+    ?Result[u32, u8] o = OK(9)
+    if OK(v) = foo(56) { io::println("ok %", v) }
+    io::println("% % % % %", value(a), value(b), value(h.r), value(rs[1]), value(OK(11)))
+    0
+}

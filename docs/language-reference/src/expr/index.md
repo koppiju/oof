@@ -39,6 +39,11 @@ The individual forms are described in the following sections:
 blocks in [Links and views](../hbc/links-views.md#held-views) and [Concurrency](../concurrency.md#lock-blocks),
 `context` blocks in [Concurrency](../concurrency.md#context-blocks).
 
+A path expression of a single name denotes a local variable if one of that name is visible; otherwise an item in
+scope or a variant of the enum expected at that place, written without its enum (*since 0.0.6*, see
+[Variants without their enum](../items/enums.md#variants-without-their-enum)); a name that could be both is
+ambiguous. In `Result[u32, u8] r = OK(5)`, `OK` is `Result::OK`.
+
 ## Places and values
 
 Every expression is either a *place expression* or a *value expression*.

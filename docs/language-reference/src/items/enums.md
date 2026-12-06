@@ -51,7 +51,8 @@ pub copy enum HttpStatus(
 ### Rules
 
 1. An enum needs at least one variant. Variant names are unique within the enum.
-2. A variant is named through its enum: `Color::Red`. The variant has the enum's type and visibility.
+2. A variant is named through its enum: `Color::Red`. The variant has the enum's type and visibility. Where the
+   enum is known, the enum may be left out (see [Variants without their enum](#variants-without-their-enum)).
 3. Each variant has an integer *discriminant*. A variant with `= c` has the value of the constant expression `c`
    (see [Global variables](globals.md#constant-expressions)), which must be an integer. Any other variant has the
    discriminant of the previous variant plus one, and the first variant defaults to `0`. Two variants with the same
@@ -129,6 +130,30 @@ d := Shape::Empty
 Variant constructors are public whenever the enum is (unlike the field-wise constructor of a struct, which is public
 only if all its fields are `pub`).
 Values of an enum whose variants must be protected should be wrapped in a struct with private fields.
+
+### Variants without their enum
+
+*Since 0.0.6.* Where a value of an enum is expected, a variant may be named without its enum: in a returned
+value, a typed declaration, an assignment, an argument, a constructor field or an array element whose type is the
+enum (or an optional of it). The type arguments of a generic enum come from the expected type. In patterns, the
+variants of the matched enum are named this way too (see [Patterns](../expr/match.md#patterns)).
+
+```oof
+enum Result[T, E](OK(T v), ERR(E e))
+
+Result[u32, u8] check(u32 x) {
+    if x > 10 { OK(x) } else { ERR(0) }      // Result::OK, Result::ERR
+}
+
+Result[u32, u8] r = OK(5)
+take(ERR(1))                                 // u0 take(Result[u32, u8] r)
+x := OK(5)                                   // error: cannot tell which enum `OK` belongs to
+```
+
+A bare name means the variant only if no other item of that name is in scope (a local variable always wins). If
+an item of that name is in scope as well, the name is ambiguous, a compile error that offers to write
+`Enum::Variant` instead. Without an expected enum (`x := OK(5)`), a variant name is a compile error that offers to
+qualify it with each enum in scope that has such a variant.
 
 ### Inspection
 

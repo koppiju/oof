@@ -119,6 +119,34 @@ fn bare_variant_names_in_patterns_match_the_variants() {
     err(&f("Opt[u32]", "Some(a) => a, Gone(x) => 0"), "cannot find enum variant `Gone`");
 }
 
+/// D120: where a value of an enum is expected, its variants are named without the enum; the type arguments come from
+/// the expected type.
+#[test]
+fn bare_variant_names_in_expressions() {
+    let res = "copy enum Res[T, E](OK(T v), ERR(E e))\ncopy struct H(Res[u32, u8] r)\nu0 take(Res[u32, u8] r) {}\n";
+    let main = |body: &str| format!("{res}Res[u32, u8] foo(u32 x) {{ if x > 10 {{ OK(x) }} else {{ ERR(0) }} }}\nu8 main() {{\n{body}\n0\n}}\n");
+    ok(&main(
+        "Res[u32, u8] a = OK(5)\nmut b := foo(1)\nb = ERR(3)\nh := H(OK(7))\ntake(ERR(1))\n\
+         [Res[u32, u8]; 2] rs = [OK(1), ERR(2)]\n?Res[u32, u8] o = OK(9)",
+    ));
+    // patterns in conditions
+    ok(&main("if OK(v) = foo(56) { take(OK(v)) }\nmut r := foo(1)\nwhile ERR(_) = r { r = OK(1) }"));
+    // no expected enum
+    let src = main("x := OK(5)");
+    err_labeled(&src, "cannot tell which enum `OK` belongs to", &["`Res::OK` is declared here"]);
+    assert_eq!(fixed(&src, "cannot tell which enum"), src.replace("x := OK(5)", "x := Res::OK(5)"));
+    let (_, diags) = check(&src);
+    assert_eq!(diags.errors().count(), 1, "no follow-up errors: {:#?}", diags.list);
+    // a name that is also an item in scope
+    let src = format!("{res}copy enum Other(OK, NO)\nu8 main() {{\nRes[u32, u8] a = OK(5)\n0\n}}\n");
+    let msg = "`OK` is ambiguous: it names an item in scope and the variant `Res::OK`";
+    let src2 = format!("{res}u32 OK(u32 x) {{ x }}\nu8 main() {{\nRes[u32, u8] a = OK(5)\n0\n}}\n");
+    err_labeled(&src2, msg, &["the variant `Res::OK` is declared here", "`OK` is also declared here"]);
+    assert_eq!(fixed(&src2, "is ambiguous"), src2.replace("a = OK(5)", "a = Res::OK(5)"));
+    // a variant of another enum is not in scope by its bare name: only the expected enum counts
+    ok(&src);
+}
+
 #[test]
 fn exhaustiveness_of_variant_patterns() {
     let f = |arms: &str| format!("{SHAPE}u8 f(Shape s) {{ match s {{ {arms} }} }}\nu8 main() {{ 0 }}");

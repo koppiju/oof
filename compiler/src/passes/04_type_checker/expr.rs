@@ -2,6 +2,7 @@
 //! (`docs/language-reference/src/expr/index.md`). The other expression kinds are checked in the sub-modules.
 
 mod assume;
+mod bare_variants;
 mod blocks;
 mod calls;
 mod collect;
@@ -323,8 +324,12 @@ impl<'p> Checker<'p> {
             }
             Ok(None) => {}
         }
-        match self.lookup_path(path) {
+        let Ok(found) = self.value_path(path, ex) else { return self.error_expr(span, origin) };
+        match found {
             None => {
+                if let Some(t) = ex.ty() {
+                    self.b.unresolved_names.push((span, t));
+                }
                 let last = &path.segments[path.segments.len() - 1].name;
                 let d = self.err(span, format!("cannot find value `{}` in this scope", name));
                 let d = self.unknown_name_hint(
@@ -406,6 +411,7 @@ impl<'p> Checker<'p> {
             self.require_bounds(def, &g, &explicit, span);
             return explicit;
         }
+        let ex = self.enum_expectation(ex);
         if let Some(TyKind::Enum { def: d, args }) = ex.ty().map(|t| self.kind_of(t))
             && d == def
         {

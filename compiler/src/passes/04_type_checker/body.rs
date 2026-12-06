@@ -64,6 +64,8 @@ pub(super) struct BodyCx {
     pub local_info: Vec<LocalInfo>,
     pub exprs: Vec<hir::Expr>,
     pub pats: Vec<hir::Pat>,
+    /// see [`hir::Body::unresolved_names`]
+    pub unresolved_names: Vec<(Span, TyId)>,
     pub params: Vec<LocalId>,
     pub scopes: Vec<HashMap<String, LocalId>>,
     pub loops: Vec<LoopCx>,
@@ -325,6 +327,7 @@ impl<'p> Checker<'p> {
             exprs: b.exprs,
             pats: b.pats,
             value,
+            unresolved_names: b.unresolved_names.into_iter().map(|(s, t)| (s, self.resolve_default(t))).collect(),
         }
     }
 }

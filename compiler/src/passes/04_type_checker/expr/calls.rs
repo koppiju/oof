@@ -121,7 +121,8 @@ impl<'p> Checker<'p> {
             return Some(call);
         }
         let name = path_str(path);
-        let call = match self.lookup_path(path) {
+        let Ok(found) = self.value_path(path, ex) else { return Some(self.reject_call(args, span, origin)) };
+        let call = match found {
             Some(Binding::Fns(fs)) if self.reject_ctor_path(path, &fs, callee.span) => {
                 self.reject_call(args, span, origin)
             }
@@ -668,6 +669,7 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> ExprId {
         let Some((parent, v)) = self.variant_sig(def) else { return self.reject_call(args, span, origin) };
+        let ex = self.enum_expectation(ex);
         if v.fields.is_empty() {
             let label = self.def_label(def, format!("`{name}` is declared here without a payload"));
             let d = self

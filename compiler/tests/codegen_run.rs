@@ -730,6 +730,7 @@ fn globals_are_initialized_before_main() {
         exprs: vec![],
         pats: vec![],
         value: oof::datastructures::ir::hir::ExprId(0),
+        unresolved_names: vec![],
     };
     w.typed.statics.insert(g, (c.u32, hir_body));
     w.typed.init_order.push(g);

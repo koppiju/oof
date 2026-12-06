@@ -37,6 +37,9 @@ pub struct Body {
     pub pats: Vec<Pat>,
     /// the function body (a block expression)
     pub value: ExprId,
+    /// the names that did not resolve, with the type expected there: where an enum is expected, editors offer its
+    /// variants (D120)
+    pub unresolved_names: Vec<(Span, TyId)>,
 }
 
 impl Body {
@@ -81,6 +84,7 @@ impl Body {
             exprs: x.exprs.into_iter().map(|e| e.expect("copied expression")).collect(),
             pats: x.pats.into_iter().map(|p| p.expect("copied pattern")).collect(),
             value,
+            unresolved_names: self.unresolved_names.clone(),
         }
     }
 

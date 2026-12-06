@@ -32,7 +32,15 @@ struct Builder {
 
 impl Builder {
     fn new(owner: DefId, span: Span) -> Builder {
-        let body = Body { owner, params: vec![], locals: vec![], exprs: vec![], pats: vec![], value: ExprId(0) };
+        let body = Body {
+            owner,
+            params: vec![],
+            locals: vec![],
+            exprs: vec![],
+            pats: vec![],
+            value: ExprId(0),
+            unresolved_names: vec![],
+        };
         Builder { body, span }
     }
 
