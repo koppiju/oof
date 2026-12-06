@@ -69,15 +69,17 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
 
 - `items.rs`: two or three structs with `i32`, optional owner (`?*mut S`), owner (`*mut S`), inline struct, optional
   link (`?&S`, `?&mut S`, `?&i32`) and buffer (`[i32]`, `[*mut S]`, `[&S]`) fields, destructors that print, an enum
-  `A(i32) | B(*mut S) | C` (owners always have mutable targets), an error set, and functions and methods with link, owner, optional, buffer-link and struct
+  `A(i32) | B(*mut S) | C | D(&S)` (owners always have mutable targets; the last variant in some programs), an error
+  set, and functions and methods with link, owner, optional, buffer-link and struct
   parameters and returned links/owners (calls only go to earlier functions, so nothing recurses).
-- `stmt.rs`: declarations, overwrites (which destroy the old value), stores of links into heap objects, buffer
+- `stmt.rs`: declarations, overwrites (which destroy the old value), stores of links into heap objects, arrays of
+  links in locals (`a := [&p, &q]`), buffer
   `push`/`pop`/growth loops/element accesses (guarded by `if b.len > K`), loops over the elements of growable arrays
   (consuming `for x in b`, copying, and linking `for &x` / `for &mut x`), calls, `if`/`while`/`for`, blocks,
   `if some(..) =` (by value or as a link), `lock` blocks, `match`, early `return`, `oof::E` failures,
   `break`/`continue` and `discard`.
 - `expr.rs`: expressions of a required type: literals, reads of places, arithmetic kept below 1000 (no overflow),
-  constructors, links `&p`/`&mut p`/sub-slices, `?!`, and calls with `!`, `!!` or `catch`.
+  constructors, links `&p`/`&mut p`/sub-slices (half of them into heap storage owned by a variable), `?!`, and calls with `!`, `!!` or `catch`.
 - `indexing.rs`: reads with a variable `usize` index compared with the length of an integer array (a fixed-size
   array literal or an array or slice in scope) and then changed directly, through a link to it, by a function given
   a link to it (`fz_bump`) or by the destructor of a value storing such a link (`FzBump`), before the access: facts

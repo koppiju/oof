@@ -160,7 +160,12 @@ impl Gen {
             Ty::Buf(t) => Some(format!("new [{t}]")),
             Ty::Enum(e) => {
                 let name = super::types::enum_name(*e);
-                match self.rng.below(3) {
+                let linked = self.enums[*e].linked;
+                match self.rng.below(if linked.is_some() { 4 } else { 3 }) {
+                    3 => {
+                        let target = Ty::link(false, Ty::Struct(linked?));
+                        Some(format!("{name}::D({})", self.expr(&target, depth + 1)?))
+                    }
                     0 => Some(format!("{name}::A({})", self.expr(&Ty::Int, depth + 1)?)),
                     1 => {
                         let owned = Ty::owner(Ty::Struct(self.enums[*e].owned));
@@ -203,7 +208,13 @@ impl Gen {
             Ty::Slice(m, t) => (*m, Ty::buf((**t).clone())),
             _ => return None,
         };
-        let p = self.pick_place(|s, p| p.ty == target && s.readable(p) && (p.mutable || !m))?;
+        // half of the links go into heap storage owned by a variable, if there is any
+        let into_heap = self.rng.chance(50);
+        let fits = |s: &Scope, p: &Place| p.ty == target && s.readable(p) && (p.mutable || !m);
+        let p = match self.pick_place(|s, p| into_heap && p.in_heap && fits(s, p)) {
+            Some(p) => p,
+            None => self.pick_place(fits)?,
+        };
         let amp = if m { "&mut " } else { "&" };
         if let Ty::Slice(..) = ty
             && self.rng.chance(40)

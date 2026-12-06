@@ -31,6 +31,7 @@ enum Kind {
     Break,
     Discard,
     IndexedRead,
+    LinkArray,
     Replace,
     Swap,
     Relink,
@@ -51,7 +52,7 @@ impl Gen {
         use Kind::*;
         let nest = self.cur.blocks < self.limits.block_depth;
         let in_loop = self.cur.loops > 0;
-        let table: [(Kind, usize); 26] = [
+        let table: [(Kind, usize); 27] = [
             (Let, 26),
             (Assign, 16),
             (StoreLink, 8),
@@ -75,6 +76,7 @@ impl Gen {
             (Break, if in_loop { 2 } else { 0 }),
             (Discard, 4),
             (IndexedRead, if nest { 5 } else { 0 }),
+            (LinkArray, 3),
             (Replace, 6),
             (Swap, 6),
             (Relink, 8),
@@ -107,6 +109,7 @@ impl Gen {
                 Break => self.break_stmt(),
                 Discard => self.discard(),
                 IndexedRead => self.indexed_read(),
+                LinkArray => self.link_array(),
                 Replace => self.replace(),
                 Swap => self.swap(),
                 Relink => self.relink(),
@@ -189,6 +192,17 @@ impl Gen {
         };
         let amp = if m { "&mut " } else { "&" };
         self.line(format!("{} = some({amp}{})", dest.text, src.text));
+        true
+    }
+
+    /// `a := [&p, &q]`: links held in a fixed-size array local, and a read through one of them.
+    fn link_array(&mut self) -> bool {
+        let Some(p) = self.pick_place(|s, p| matches!(p.ty, Ty::Struct(_)) && s.readable(p)) else { return false };
+        let q = self.pick_place(|s, q| q.ty == p.ty && s.readable(q)).unwrap_or_else(|| p.clone());
+        let (a, tag) = (self.fresh("a"), self.fresh("t"));
+        let k = self.rng.below(2);
+        self.line(format!("{a} := [&{}, &{}]", p.text, q.text));
+        self.line(format!("io::println(\"{tag} %\", {a}[{k}].v)"));
         true
     }
 
@@ -472,9 +486,15 @@ impl Gen {
         self.indent += 1;
         let before = self.scope.snapshot();
         let mut ends = Vec::new();
-        for (pat, binding) in
-            [(format!("{name}::A"), Some(Ty::Int)), (format!("{name}::B"), Some(payload)), (format!("{name}::C"), None)]
-        {
+        let mut arms = vec![
+            (format!("{name}::A"), Some(Ty::Int)),
+            (format!("{name}::B"), Some(payload)),
+            (format!("{name}::C"), None),
+        ];
+        if let Some(linked) = self.enums[e].linked {
+            arms.push((format!("{name}::D"), Some(Ty::link(false, Ty::Struct(linked)))));
+        }
+        for (pat, binding) in arms {
             self.scope.restore(&before);
             let x = self.fresh("x");
             let header = match &binding {

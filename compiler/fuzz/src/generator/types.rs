@@ -107,11 +107,13 @@ pub struct StructDef {
     pub has_drop: bool,
 }
 
-/// The variants of a generated enum: `A(i32)`, `B(*S)`, `C`.
+/// The variants of a generated enum: `A(i32)`, `B(*S)`, `C` and, if `linked`, `D(&S)`.
 #[derive(Debug, Clone)]
 pub struct EnumDef {
     /// the struct owned by the payload of variant `B`
     pub owned: usize,
+    /// the struct the payload of variant `D` links to
+    pub linked: Option<usize>,
     pub has_drop: bool,
 }
 

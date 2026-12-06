@@ -45,6 +45,8 @@ pub struct Place {
     /// the place is reached through an immutable link: everything it reaches is read-only (deep freeze), its
     /// mutable links and slices only read (the owners in generated programs are always `*mut T`)
     pub frozen: bool,
+    /// the place lies in heap storage reached from the variable through owners and growable arrays only
+    pub in_heap: bool,
 }
 
 /// Saved move states of the variables in scope (for merging control-flow paths).
@@ -187,6 +189,7 @@ impl Scope {
                 is_target: false,
                 is_elem: false,
                 frozen: v.frozen,
+                in_heap: false,
             };
             self.expand(root, structs, 0, &mut out);
         }
@@ -203,6 +206,11 @@ impl Scope {
 
     fn children(&self, p: &Place, structs: &[StructDef]) -> Vec<Place> {
         let frozen = p.frozen;
+        let in_heap = match &p.ty {
+            Ty::Owner(_) | Ty::Buf(_) => p.tracked || p.in_heap,
+            Ty::Link(..) | Ty::Slice(..) => false,
+            _ => p.in_heap,
+        };
         let child = |text: String, access: String, ty: Ty, mutable: bool, field: Option<usize>, through_link: bool| {
             let ty = if frozen { ty.frozen() } else { ty };
             let mut path = p.path.clone();
@@ -224,6 +232,7 @@ impl Scope {
                 is_elem: p.is_elem,
                 // the target of an immutable link is frozen
                 frozen: frozen || through_link && !mutable && field.is_none(),
+                in_heap,
             }
         };
         match &p.ty {

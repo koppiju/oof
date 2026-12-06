@@ -10,8 +10,9 @@ impl Gen {
         self.declare_structs();
         if self.rng.chance(50) {
             let owned = self.rng.below(self.structs.len());
+            let linked = self.rng.chance(70).then(|| self.rng.below(self.structs.len()));
             let has_drop = self.rng.chance(30);
-            self.enums.push(EnumDef { owned, has_drop });
+            self.enums.push(EnumDef { owned, linked, has_drop });
         }
         self.declare_fns();
 
@@ -30,7 +31,8 @@ impl Gen {
             out.push(format!("@affine struct {}({})", struct_name(i), fields.join(", ")));
         }
         for (i, e) in self.enums.iter().enumerate() {
-            out.push(format!("@affine enum {}(A(i32), B(*mut {}), C)", enum_name(i), struct_name(e.owned)));
+            let linked = e.linked.map_or(String::new(), |s| format!(", D(&{})", struct_name(s)));
+            out.push(format!("@affine enum {}(A(i32), B(*mut {}), C{linked})", enum_name(i), struct_name(e.owned)));
         }
         for (i, s) in self.structs.iter().enumerate() {
             let methods: Vec<usize> =
@@ -51,7 +53,9 @@ impl Gen {
         for (i, e) in self.enums.iter().enumerate() {
             if e.has_drop {
                 let name = enum_name(i);
-                out.push(format!("impl {name} {{ @implicit pub u0 drop(Self self) {{ io::println(\"drop {name}\") }} }}"));
+                out.push(format!(
+                    "impl {name} {{ @implicit pub u0 drop(Self self) {{ io::println(\"drop {name}\") }} }}"
+                ));
             }
         }
         for (f, body) in bodies.iter_mut().enumerate() {

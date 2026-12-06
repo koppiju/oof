@@ -163,7 +163,7 @@ mod tests {
     #[test]
     fn constructs_are_generated() {
         let sample: String = (0..60).map(|seed| generate(seed, Limits::default())).collect();
-        for construct in ["= replace(&mut ", "swap(&mut ", "fz_relink1(&mut x"] {
+        for construct in ["= replace(&mut ", "swap(&mut ", "fz_relink1(&mut x", "::D(", ":= [&"] {
             assert!(sample.contains(construct), "no `{construct}` in the sample");
         }
     }
