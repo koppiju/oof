@@ -121,11 +121,10 @@ intersection = unary_type { "&" unary_type } ;      // unary_type: a type withou
 enum ParseErr(Empty, BadDigit)
 @copy
 enum RangeErr(TooBig)
-pub use ParseErr | RangeErr as NumErr               // a named set: a type alias
 
-u32 parse([]char s) !NumErr { .. }                   // fails with a variant of either enum
-NumErr e = RangeErr::TooBig                          // implicit: RangeErr ⊆ NumErr
-RangeErr r = e                                       // error: NumErr is not a subset of RangeErr
+u32 parse([]char s) !ParseErr | RangeErr { .. }      // fails with a variant of either enum
+ParseErr | RangeErr e = RangeErr::TooBig             // implicit: RangeErr ⊆ ParseErr | RangeErr
+RangeErr r = e                                       // error: ParseErr | RangeErr is not a subset of RangeErr
 ```
 
 1. The operands are C-like enums that are not generic and other set types. Every variant belongs to
@@ -145,8 +144,8 @@ RangeErr r = e                                       // error: NumErr is not a s
 6. Values of any two set types (enums included) can be compared with `==` and `!=`; variants are equal only if they
    are the same variant of the same enum.
 7. A `match` on a value of a set type has arms whose patterns name variants through their enums (`ParseErr::Empty`)
-   or through a named set that contains them (`NumErr::TooBig`). The arms must cover every variant of the set, or
-   end with `_`.
+   or through a named set that contains them (`NumErr::TooBig`, for `use ParseErr | RangeErr as NumErr`). The arms
+   must cover every variant of the set, or end with `_`.
 8. Two enums of a set may declare variants of the same name: both are members, and the name is ambiguous through
    the set. `NumErr::X` or `oof::X` is then an error listing the variants, which are written through their enums.
 9. Every set type implements [`Fmt`](../expr/format.md): `{e}` writes the variant (`TooBig`), `{e:#}` the variant
@@ -163,14 +162,12 @@ RangeErr r = e                                       // error: NumErr is not a s
 enum ParseErr(Unexpected(char c, Pos at), End)
 @copy
 enum IoErr(Closed)
-use ParseErr | IoErr as ReadErr
-
-char read(u32 i) !ReadErr {
+char read(u32 i) !ParseErr | IoErr {
     if i == 9 { oof::Closed }
-    next(i)!                                // ParseErr → ReadErr
+    next(i)!                                // ParseErr → ParseErr | IoErr
 }
 
-match e {                                   // e: ReadErr
+match e {                                   // e: ParseErr | IoErr
     ParseErr::Unexpected(c, at) => ..,
     ParseErr::End => ..,
     IoErr::Closed => ..,
@@ -253,8 +250,11 @@ converting a stored `Result[T, ParseErr]` keeps the error word as it is. Convert
 discriminant into the variant id, one addition. With a member that has payloads, the union enum is laid out like
 an enum with one variant per member enum, and a value of a member is wrapped in its variant.
 
-Prefer a union enum over a named enum set (`use A | B as U`, deprecated): it has a name of its own in messages, and
-its variants can be named without their enums.
+**Named enum sets.** An alias of a union of enums, `use A | B as U`, is deprecated (*since 0.0.9-preview*): it is a
+warning with the fix `enum U = A | B`. The union enum has a name of its own in messages, and its variants can be
+named without their enums where the name is unique. It is a new type, though: a value of a member converts into it,
+and it converts into enum sets with all its variants, but it never converts into a member, and two union enums with
+the same members are different types, whereas two aliases of the same set are the same type.
 
 ## Sum types
 

@@ -12,7 +12,7 @@ enum ParseErr(Empty, BadDigit)
 @copy
 enum RangeErr(TooBig)
 
-use ParseErr | RangeErr as NumErr
+enum NumErr = ParseErr | RangeErr
 
 u32 digit(char c) !ParseErr { if c < '0' || c > '9' { oof::BadDigit }
     (c as u8 - '0' as u8) as u32 }

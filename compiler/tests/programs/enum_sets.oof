@@ -1,8 +1,8 @@
 //@ run
-// Enum set types (D228): `A | B` over enums without payloads, named with `use .. as`; a function fails with the
-// variants of its error type, values widen implicitly to supersets (`A` → `A | B`, also through function
-// pointers), `match` on a set names variants through their enums or the alias, and a caught error of a single enum
-// is a value of that enum.
+// Enum set types (D228): `A | B` over enums without payloads, here mostly through the union enum `NumErr` (D234);
+// a function fails with the variants of its error type, values widen implicitly to supersets (`A` → `A | B`, also
+// through function pointers), `match` on a set names variants through their enums or the union enum, and a caught
+// error of a single enum is a value of that enum.
 use std.io
 
 @copy
@@ -11,7 +11,7 @@ enum ParseErr(Empty, BadDigit)
 @copy
 enum RangeErr(TooBig = 3, TooSmall)
 
-use ParseErr | RangeErr as NumErr
+enum NumErr = ParseErr | RangeErr
 
 u32 digit(char c) !ParseErr {
     if c < '0' || c > '9' { oof::BadDigit }

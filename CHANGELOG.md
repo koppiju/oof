@@ -18,6 +18,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   what error sets did. The entries below describe the steps.
 - Editors (VS Code grammar, Vim syntax): `errset` is no keyword and `empty` / `all` no built-in types any more;
   `Result`, `Fallible` and `FromError` are coloured like built-in types and `Ok(..)` / `Err(..)` like constants.
+- Named enum sets are deprecated (D234): `use A | B as U` is a warning with the fix `enum U = A | B`. A removed
+  `errset U = A | B` is now rewritten to `enum U = A | B` as well. `std.io::IoErr` is the union enum
+  `pub enum IoErr = FsErr | NetErr | ConsoleErr | EndErr`; the references, tests and examples declare union enums
+  instead of named sets.
 - Union enums (D234): `enum X = A | B` declares a new enum whose variants are those of its members (enums, enums
   with payloads, other union enums, which are flattened). Its variants are named like those of an enum (`X::V`, bare
   `V` in patterns and where an `X` is expected, `oof::V` in a `!X` function). Members convert implicitly into it

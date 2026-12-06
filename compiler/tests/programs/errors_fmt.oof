@@ -6,7 +6,7 @@ use std.io
 
 @copy enum ParseErr( Empty, BAD_DIGIT )
 @copy enum RangeErr( TOO_BIG )
-use ParseErr | RangeErr as NumErr
+enum NumErr = ParseErr | RangeErr
 
 u32 parse([]char s, u32 max) !NumErr {
     if s.len == 0 { oof::Empty }

@@ -24,6 +24,7 @@ impl<'p> Checker<'p> {
             let expansion = self.alias_ty(d);
             self.aliases.set_expansion(d, expansion);
         }
+        self.deprecate_set_aliases();
         let program = self.program;
         for m in &program.modules {
             let mut names: Vec<(&String, DefId)> = m

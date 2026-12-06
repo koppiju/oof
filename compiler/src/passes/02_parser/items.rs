@@ -1,7 +1,7 @@
 //! Items (`items/*.md`): modules, attributes, `use`, `ext`, structs, enums, functions, statics,
 //! traits, impls and extern blocks.
 
-use super::types::{set_op, type_text};
+use super::types::set_op;
 use super::{Fatal, PResult, ParseError, Parser, DUMMY_ID};
 use crate::datastructures::ir::ast::*;
 use crate::datastructures::capabilities::Capability;
@@ -405,14 +405,20 @@ impl Parser {
         self.expect_kw(Keyword::Enum)?;
         let name = self.expect_ident()?;
         self.expect(Punct::Eq)?;
+        let target = self.union_members()?;
+        self.end_stmt()?;
+        Ok(ItemKind::UnionEnum(NamedType { target, name, generics: vec![] }))
+    }
+
+    /// The members of a union enum after `=`: `A | B ..`.
+    fn union_members(&mut self) -> PResult<Type> {
         let lo = self.span().lo;
         let mut target = self.union_member()?;
         while self.eat(Punct::Or) {
             let rhs = self.union_member()?;
             target = set_op(SetOp::Union, target, rhs, self.span_from(lo));
         }
-        self.end_stmt()?;
-        Ok(ItemKind::UnionEnum(NamedType { target, name, generics: vec![] }))
+        Ok(target)
     }
 
     /// A member of a union enum: the name of an enum, with type arguments only on the same line, so that a type
@@ -593,8 +599,8 @@ impl Parser {
     }
 
     /// A declaration of an error set (removed by D228), reported with a fix and parsed as what replaces it: an
-    /// enumeration `errset E(A, B)` as the enum `@copy enum E(A, B)`, a union `errset U = A | B` as the set alias
-    /// `use A | B as U`, so that checking continues.
+    /// enumeration `errset E(A, B)` as the enum `@copy enum E(A, B)`, a union `errset U = A | B` as the union enum
+    /// `enum U = A | B` (D234), so that checking continues.
     fn removed_errset_item(&mut self, pub_span: Span, is_pub: bool) -> PResult<ItemKind> {
         let keyword = self.bump();
         if !self.nth_is(1, Punct::Eq) {
@@ -612,19 +618,18 @@ impl Parser {
         }
         let name = self.expect_ident()?;
         self.expect(Punct::Eq)?;
-        let target = self.ty()?;
-        let text = format!("use {} as {}", type_text(&target), name.name);
-        let edit = Edit { span: Span::new(keyword.lo, target.span.hi), text };
-        let title = format!("declare `{}` as the set alias `use .. as {}`", name.name, name.name);
+        let target = self.union_members()?;
+        let edit = Edit { span: keyword, text: "enum".into() };
+        let title = format!("declare `{}` as the union enum `enum {} = ..`", name.name, name.name);
         self.removed_errset_error(keyword, Fix { title, edits: vec![edit] });
         self.end_stmt()?;
-        Ok(ItemKind::Alias(NamedType { target, name, generics: vec![] }))
+        Ok(ItemKind::UnionEnum(NamedType { target, name, generics: vec![] }))
     }
 
     /// Reports the removed declaration of an error set at its keyword, with the fix that rewrites it.
     fn removed_errset_error(&mut self, keyword: Span, fix: Fix) {
-        let mut error = ParseError::new("`errset` declarations were removed: declare an enum or a set alias", keyword);
-        error.notes.push("errors are ordinary enum values (D228); a union of error sets is an enum set type".into());
+        let mut error = ParseError::new("`errset` declarations were removed: declare an enum or a union enum", keyword);
+        error.notes.push("errors are ordinary enum values (D228); a union of error sets is a union enum (D234)".into());
         error.fixes.push(fix);
         self.push_error(error);
     }

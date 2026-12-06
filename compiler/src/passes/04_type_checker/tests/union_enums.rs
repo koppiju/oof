@@ -120,3 +120,23 @@ fn union_enums_take_no_attributes_and_no_methods_yet() {
     err(&with_enums("@impl(Fmt)\nenum X = ParseErr | RangeErr\nu8 main() { 0 }"), "cannot be written on union enums");
     err(&with_enums("impl NumErr {\n u8 code(NumErr self) { 0 }\n}\nu8 main() { 0 }"), "cannot have methods yet");
 }
+
+/// The warning of a deprecated set alias, if `src` has one.
+fn set_alias_warning(src: &str) -> Option<Diag> {
+    let (_, diags) = check(src);
+    let deprecated = |d: &&Diag| d.severity == Severity::Warning && d.msg.contains("named enum set is deprecated");
+    diags.list.iter().find(deprecated).cloned()
+}
+
+#[test]
+fn set_aliases_are_deprecated_with_a_fix_to_a_union_enum() {
+    let src = "@copy enum A(One)\n@copy enum B(Two)\npub use A | B as U\nu8 main() { U u = A::One; 0 }";
+    let d = set_alias_warning(src).expect("a deprecation warning");
+    assert!(d.msg.contains("declare `U` as the union enum `enum U = A | B`"), "{d:?}");
+    assert_eq!(d.fixed(src), "@copy enum A(One)\n@copy enum B(Two)\npub enum U = A | B\nu8 main() { U u = A::One; 0 }");
+    assert!(check(&d.fixed(src)).1.errors().next().is_none());
+    // members with variants of the same name too: the union enum writes them through their members
+    assert!(set_alias_warning("@copy enum A(One)\n@copy enum B(One)\nuse A | B as U\nu8 main() { 0 }").is_some());
+    // no union of enums
+    assert!(set_alias_warning("@copy enum A(One)\nuse A as U\nuse [char] as Text\nu8 main() { 0 }").is_none());
+}

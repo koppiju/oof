@@ -7,7 +7,7 @@ use crate::datastructures::ir::hir::Handler;
 const SETS: &str = "@copy enum MathErr( DIV_ZERO, OVERFLOW )\n\
                     @copy enum IoErr( NOT_FOUND, DENIED )\n\
                     @copy enum ParseErr( NOT_FOUND, BAD )\n\
-                    use IoErr | ParseErr as AppErr\n\
+                    enum AppErr = IoErr | ParseErr\n\
                     u32 div(u32 a, u32 b) !MathErr {\n if b == 0 { oof::DIV_ZERO }\n a / b\n}\n";
 
 fn with_sets(rest: &str) -> String {
@@ -64,7 +64,7 @@ fn variants_through_set_aliases() {
         &with_sets("u8 main() { x := AppErr::NOT_FOUND\n 0 }"),
         "`AppErr::NOT_FOUND` is ambiguous: write one of",
     );
-    err(&with_sets("u8 main() { x := AppErr::NOPE\n 0 }"), "the enum set `AppErr` has no variant `NOPE`");
+    err(&with_sets("u8 main() { x := AppErr::NOPE\n 0 }"), "the enum `AppErr` has no variant `NOPE`");
 }
 
 #[test]
