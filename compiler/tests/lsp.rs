@@ -588,6 +588,42 @@ fn completion_offers_the_errors_a_function_may_raise() {
     client.shutdown();
 }
 
+/// In `use` items: the roots, the standard library modules, the modules and directories next to the file (unsaved
+/// ones included) or below the source root, and the public items of a module after `::`.
+#[test]
+fn completion_offers_modules_and_their_items_in_use_items() {
+    let dir = workspace("completion_use");
+    std::fs::create_dir_all(dir.join("geo")).unwrap();
+    std::fs::write(dir.join("util.oof"), "pub u8 answer() { 42 }\nu8 hidden() { 0 }\n").unwrap();
+    std::fs::write(dir.join("geo").join("shapes.oof"), "pub copy struct Circle(f32 r)\n").unwrap();
+    std::fs::write(dir.join("notes.md"), "").unwrap();
+    let (main, draft) = (uri(&dir.join("main.oof")), uri(&dir.join("draft.oof")));
+    let mut client = Client::start();
+    client.open(&draft, "pub u8 f() { 0 }\n");
+    let labels = |client: &mut Client, text: &str, needle: &str| -> Vec<String> {
+        client.change(&main, 2, text);
+        let items = client.completions_after(&main, text, needle, 0);
+        let mut labels: Vec<String> = items.iter().map(|i| i.split(':').next().unwrap().to_string()).collect();
+        labels.sort();
+        labels
+    };
+    client.open(&main, "u8 main() { 0 }\n");
+    let text = "use .\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "use ."), ["draft", "geo", "util"], "the unsaved `draft`, not `main` itself");
+    let text = "use src.geo.\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "use src.geo."), ["shapes"]);
+    let text = "use std.\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "use std."), ["cmp", "io", "prelude"]);
+    let text = "use \nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "use "), ["src", "std"]);
+    // items: of a module that the program does not load yet, and of a loaded one
+    let text = "use .util::\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "use .util::"), ["answer"]);
+    let text = "use .geo.shapes\nuse .geo.shapes::{ \nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "shapes::{ "), ["Circle"]);
+    client.shutdown();
+}
+
 const MOVE_PROGRAM: &str = "struct Tok(u32 n)\nimpl Tok {\n    u32 redeem(Self self, u32 bonus) { n := self.n\n self->drop()\n n + bonus }\n    \
     u32 .peek() { this.n }\n    u0 drop(Self self) {}\n}\ncopy struct P(u32 x)\nimpl P {\n    u32 twice(Self self) { self.x * 2 }\n}\n\
     u8 main() {\n    t := Tok(1)\n    l := &t\n    c := P(1)\n    w := context { 1 }\n";

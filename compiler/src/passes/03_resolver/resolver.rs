@@ -132,7 +132,39 @@ fn std_module_intrinsics(name: &str) -> &'static [(&'static str, Intrinsic)] {
     }
 }
 
+/// The dotted name and file of the module that the `use`/`extend` path `names` (`.a.b` if `relative`) names in the
+/// module `from`, with the source root `src_dir` (`docs/language-reference/src/items/modules.md#module-paths`); `None`
+/// for a path that starts with neither `.`, `src` nor `std`. Modules of the standard library have no file: theirs is
+/// their name.
+pub fn module_target(from: &ModuleData, src_dir: &FsPath, relative: bool, names: &[&str]) -> Option<(String, PathBuf)> {
+    let in_dir = |mut file: PathBuf, names: &[&str]| {
+        file.extend(names);
+        file.set_extension("oof");
+        file
+    };
+    if relative {
+        let dir_name = from.name.rsplit_once('.').map_or(SOURCE_ROOT, |(dir, _)| dir);
+        let dir = from.file.parent().map(FsPath::to_path_buf).unwrap_or_default();
+        return Some((format!("{dir_name}.{}", names.join(".")), in_dir(dir, names)));
+    }
+    match names.first() {
+        Some(&SOURCE_ROOT) => Some((names.join("."), in_dir(src_dir.to_path_buf(), &names[1..]))),
+        Some(&"std") => Some((names.join("."), PathBuf::from(names.join(".")))),
+        _ => None,
+    }
+}
+
+/// The modules of the embedded standard library (besides the prelude, loaded with every program, they are named
+/// by `use std.name`).
+pub const STD_MODULES: [&str; 3] = ["std.io", PRELUDE, "std.cmp"];
+
 impl Program {
+    /// The source root: the directory of the root module.
+    pub fn source_root(&self) -> PathBuf {
+        let root = self.modules.get(self.root.0 as usize);
+        root.and_then(|m| m.file.parent()).map(FsPath::to_path_buf).unwrap_or_default()
+    }
+
     pub fn module(&self, id: ModuleId) -> &ModuleData {
         &self.modules[id.0 as usize]
     }
@@ -375,28 +407,7 @@ impl Loader<'_> {
     /// Determines the dotted name and file of the module named by a `use`/`extend` path.
     fn module_target(&self, from: ModuleId, relative: bool, segments: &[ast::Ident]) -> Option<(String, PathBuf)> {
         let names: Vec<&str> = segments.iter().map(|s| s.name.as_str()).collect();
-        if relative {
-            let base = self.program.module(from).name.rsplit_once('.').map(|(dir, _)| dir.to_string());
-            let dir_name = base.unwrap_or_else(|| SOURCE_ROOT.to_string());
-            let mut file = self.program.module(from).file.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-            for n in &names {
-                file.push(n);
-            }
-            file.set_extension("oof");
-            return Some((format!("{}.{}", dir_name, names.join(".")), file));
-        }
-        match names.first() {
-            Some(&SOURCE_ROOT) => {
-                let mut file = self.src_dir.clone();
-                for n in &names[1..] {
-                    file.push(n);
-                }
-                file.set_extension("oof");
-                Some((names.join("."), file))
-            }
-            Some(&"std") => Some((names.join("."), PathBuf::from(names.join(".")))),
-            _ => None,
-        }
+        module_target(self.program.module(from), &self.src_dir, relative, &names)
     }
 
     fn new_def(&mut self, kind: DefKind, name: &str, module: ModuleId, parent: Option<DefId>, is_pub: bool, span: Span) -> DefId {
@@ -771,6 +782,11 @@ mod tests {
         let Some(Binding::Def(c)) = p.lookup(p.root, "C") else { panic!() };
         assert_eq!(p.assoc_fns(c, "make").len(), 1);
         assert_eq!(p.assoc_fns(c, "inc").len(), 1);
+    }
+
+    #[test]
+    fn the_std_modules_have_sources() {
+        assert!(STD_MODULES.iter().all(|m| std_module_source(m).is_some()));
     }
 
     #[test]

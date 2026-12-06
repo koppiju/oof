@@ -161,7 +161,7 @@ impl Server {
         params: Value,
     ) -> io::Result<()> {
         self.refresh(out)?;
-        let documents = Documents { analysis: &self.analysis, open: &self.open };
+        let documents = Documents { analysis: &self.analysis, open: &self.open, sources: &self.overlay };
         match panic::catch_unwind(AssertUnwindSafe(|| documents.answer(method, params))) {
             Ok(Ok(result)) => out.respond(id, result),
             Ok(Err(RequestError::InvalidParams(message))) => out.respond_error(id, INVALID_PARAMS, &message),

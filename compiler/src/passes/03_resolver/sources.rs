@@ -11,8 +11,34 @@ use std::path::{Path, PathBuf};
 /// Supplies the source text of module files to the loader.
 pub trait SourceProvider {
     /// The source text of the module file `path`; `path` is built by the loader from the root file's path and the
-    /// module names (see `Loader::module_target`).
+    /// module names (see [`super::module_target`]).
     fn read(&self, path: &Path) -> io::Result<String>;
+
+    /// The modules and subdirectories in the directory `dir`: the names of its `.oof` files (without the extension)
+    /// and of its subdirectories, each with whether it is a directory, sorted by name.
+    fn entries(&self, dir: &Path) -> Vec<(String, bool)> {
+        disk_entries(dir)
+    }
+}
+
+/// The `.oof` files and subdirectories of `dir` on disk (see [`SourceProvider::entries`]).
+fn disk_entries(dir: &Path) -> Vec<(String, bool)> {
+    let Ok(read) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut out: Vec<(String, bool)> = read
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            let is_dir = path.is_dir();
+            let name = if is_dir { path.file_name() } else { path.file_stem().filter(|_| is_module_file(&path)) };
+            Some((name?.to_str()?.to_string(), is_dir))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+fn is_module_file(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "oof")
 }
 
 /// Reads module files from disk.
@@ -59,11 +85,35 @@ impl SourceProvider for Overlay {
             None => DiskSources.read(path),
         }
     }
+
+    /// The entries on disk and the unsaved files in `dir`.
+    fn entries(&self, dir: &Path) -> Vec<(String, bool)> {
+        let mut out = disk_entries(dir);
+        let unsaved = self.files.keys().filter(|p| p.parent() == Some(dir) && is_module_file(p));
+        out.extend(unsaved.filter_map(|p| Some((p.file_stem()?.to_str()?.to_string(), false))));
+        out.sort();
+        out.dedup();
+        out
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entries_include_unsaved_files() {
+        let dir = std::env::temp_dir().join(format!("oof-entries-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("a.oof"), "").unwrap();
+        std::fs::write(dir.join("notes.md"), "").unwrap();
+        let mut overlay = Overlay::default();
+        overlay.set(dir.join("new.oof"), String::new());
+        overlay.set(dir.join("a.oof"), String::new());
+        let entries = overlay.entries(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(entries, [("a".into(), false), ("new".into(), false), ("sub".into(), true)]);
+    }
 
     #[test]
     fn overlay_takes_precedence_and_falls_back_to_disk() {

@@ -92,7 +92,12 @@ After an edit, the next request waits for the front end only (see above).
   of a type that is not copied), the associated functions taking it by value are offered too, labelled `->name`
   with the detail "moves `obj`"; accepting one writes the name and replaces the `.` by `->` (a
   [move call](../../language-reference/book/expr/calls.html#move-calls)). After `->`, only those functions are
-  offered (`join` and `cancel` for a promise); `>` triggers completion.
+  offered (`join` and `cancel` for a promise); `>` triggers completion. In a pattern of a `match`, the variants of
+  the matched enum (or the ids of a matched error set) come first; they are written without their enum. After
+  `oof::`, the error ids of the enclosing function's error set are offered (qualified where two of its sets share
+  a name), each with the declaration of its set. In a `use` or `extend` item, completion offers the roots `std`
+  and `src`, after `std.` the modules of the standard library, after `.` or `src.` (and further components) the
+  modules and directories there, unsaved files included, and after `::` the public items of the module.
 - **Signature help** shows the declaration of the function, method, constructor (`Point(`) or variant called at
   the cursor and highlights the parameter of the argument being written, counted by the commas before the cursor
   (nested calls and brackets are skipped). In a move call `x->f(` the receiver is the first argument, so the second

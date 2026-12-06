@@ -24,6 +24,7 @@ use lsp_types::{Position, Range};
 use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{SymbolId, SymbolTable};
 use crate::datastructures::types::def::ModuleId;
+use crate::passes::resolver::SourceProvider;
 
 use super::analysis::ProgramAnalysis;
 use super::convert::ProgramFiles;
@@ -33,11 +34,13 @@ pub struct FileView<'a> {
     analysis: &'a ProgramAnalysis,
     module: ModuleId,
     files: ProgramFiles<'a>,
+    /// the module files as the analysis read them (unsaved documents included), for completing module paths
+    sources: &'a dyn SourceProvider,
 }
 
 impl<'a> FileView<'a> {
-    pub fn new(analysis: &'a ProgramAnalysis, module: ModuleId) -> Self {
-        FileView { analysis, module, files: ProgramFiles::new(&analysis.program) }
+    pub fn new(analysis: &'a ProgramAnalysis, module: ModuleId, sources: &'a dyn SourceProvider) -> Self {
+        FileView { analysis, module, files: ProgramFiles::new(&analysis.program), sources }
     }
 
     fn table(&self) -> &'a SymbolTable {

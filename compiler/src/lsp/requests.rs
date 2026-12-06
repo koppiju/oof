@@ -16,6 +16,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::analysis::Analysis;
+use crate::passes::resolver::Overlay;
 use super::features::{self, FileView};
 
 /// The requests about a document that the server answers (besides the lifecycle requests).
@@ -87,6 +88,8 @@ pub struct Documents<'s> {
     pub analysis: &'s Analysis,
     /// the open documents, by path, with the URI the client opened them with
     pub open: &'s BTreeMap<PathBuf, Url>,
+    /// the contents of the open documents (and the files on disk)
+    pub sources: &'s Overlay,
 }
 
 impl Documents<'_> {
@@ -162,7 +165,7 @@ impl Documents<'_> {
     fn with_file<T>(&self, uri: &Url, f: impl FnOnce(&FileView) -> T) -> Option<T> {
         let path = uri.to_file_path().ok()?;
         let (program, module) = self.analysis.file(&path)?;
-        Some(f(&FileView::new(program, module)))
+        Some(f(&FileView::new(program, module, self.sources)))
     }
 
     /// `edit` with the URIs spelled as the client spelled them (see [`client_uri`]).

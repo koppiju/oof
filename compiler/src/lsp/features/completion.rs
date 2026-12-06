@@ -13,13 +13,15 @@ use lsp_types::{CompletionItem, CompletionItemKind, Documentation, MarkupContent
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind};
-use crate::datastructures::types::def::{DefId, DefKind};
+use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::{FnSig, Typed};
 use crate::datastructures::types::ty::{ErrsetTy, TyId, TyKind};
 use crate::passes::resolver::{Binding, ImplInfo};
 
 use super::FileView;
 use super::context::{BodyAt, Trigger, dereferenced, trigger};
+
+mod use_paths;
 
 /// The keywords that start a statement (besides expressions).
 const STATEMENT_KEYWORDS: [&str; 16] = [
@@ -58,6 +60,9 @@ impl FileView<'_> {
         let Some(offset) = self.offset(position) else { return Vec::new() };
         let source = &self.analysis.program.module(self.module).source;
         let Some((start, trigger)) = trigger(source, offset) else { return Vec::new() };
+        if let Some(path) = use_paths::use_path(source, start) {
+            return self.use_path_items(&path);
+        }
         let body = self.body_at(start);
         match trigger {
             Trigger::Member { dot } => {
@@ -295,11 +300,7 @@ impl FileView<'_> {
         let idents = segments.iter().map(|s| ast::Ident { name: s.to_string(), span: Span::new(0, 0) }).collect();
         let path = ast::Path { segments: idents, span: Span::new(0, 0) };
         match program.resolve_path(self.module, &path) {
-            Some(Binding::Module(m)) => {
-                let names = &program.module(m).names;
-                let visible = names.values().filter(|b| m == self.module || self.public_binding(b));
-                visible.flat_map(|b| self.binding_items(b)).collect()
-            }
+            Some(Binding::Module(m)) => self.module_items(m),
             Some(Binding::Def(d)) => {
                 // the fields of a struct are not named by paths
                 let children = program.children(d).iter().copied().filter(|c| program.def(*c).kind != DefKind::Field);
@@ -311,6 +312,13 @@ impl FileView<'_> {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// The items of the module `m` that may be named here: all of this module's, the public ones of others.
+    fn module_items(&self, m: ModuleId) -> Vec<CompletionItem> {
+        let names = &self.analysis.program.module(m).names;
+        let visible = names.values().filter(|b| m == self.module || self.public_binding(b));
+        visible.flat_map(|b| self.binding_items(b)).collect()
     }
 
     fn public_binding(&self, b: &Binding) -> bool {
