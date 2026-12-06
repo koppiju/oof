@@ -2,6 +2,7 @@
 //! cut of ownership facts at a write to an owner field.
 
 use super::*;
+use crate::datastructures::ir::hir::Intrinsic;
 
 impl<'r> Exec<'_, 'r> {
     /// An owner field of `q` is about to be written (or moved out of): what `q` owned through it at the start is no
@@ -94,12 +95,25 @@ impl<'r> Exec<'_, 'r> {
             return Err(Stop::GiveUp("a value changed and read by one statement"));
         }
         let from_start = pre.is_unwritten(slot);
-        // the target of an owner that a variable held at the start of the window was owned by no object
-        let rooted = from_start && matches!(slot, Slot::Local(l) if self.is_owner(self.local_ty(l)));
+        // the target of an owner that a variable held at the start of the window was owned by no object (a cell
+        // that may be an element of an array in a field is no such variable)
+        let rooted = from_start
+            && matches!(slot, Slot::Local(l) if self.is_owner(self.local_ty(l))
+                && !(self.is_cell(l) && self.blind_element(PTy::Ty(self.local_ty(l))).is_some()));
         let mut states = Vec::new();
+        // (an object that a variable held was held by no object: its `Detached` links are `none`, unless it was just
+        // passed to the window)
+        let transit = matches!(slot, Slot::Local(l) if pre.assume_transit.contains(&l));
+        let detached = |ty: TyId| inv.set.iter().filter_map(move |c| match c {
+            Candidate::Detached(f) if f.strukt == ty => Some(f.field),
+            _ => None,
+        });
         let mut alternative = |mut s: State, v: V| {
             if let V::Ptr(o) = v {
                 s.objs[o].rooted |= rooted;
+                if rooted && !transit && !detached(s.objs[o].ty).collect::<Vec<u32>>().into_iter().all(|b| s.refine(inv, Slot::Field(o, b), V::None)) {
+                    return;
+                }
             }
             if s.refine(inv, slot, v) {
                 states.push(s);
@@ -126,8 +140,7 @@ impl<'r> Exec<'_, 'r> {
             return Err(Stop::GiveUp("a value changed and read by one statement"));
         }
         // (the same for a cell or a linked variable of a type that overlaps with the target's)
-        let rel = self.w.rel;
-        let overlaps = |t: TyId| t != target && (rel.inline_in(t, target) || rel.inline_in(target, t));
+        let overlaps = |t: TyId| t != target && (self.part_of(t, target) || self.part_of(target, t));
         let linked = pre.linked.iter().map(|l| self.w.body.locals[l.0 as usize].ty);
         if pre.cells.iter().copied().chain(linked).any(overlaps) {
             return Err(Stop::GiveUp("links to storage of overlapping types"));
@@ -232,11 +245,11 @@ impl<'r> Exec<'_, 'r> {
             Loc::Obj(o) => Ok(o),
             Loc::Slot(s) => match self.st.get(s) {
                 Some(V::Agg(o)) => Ok(o),
-                Some(V::Ptr(_) | V::None | V::Bool(_) | V::At(_)) => Err(Stop::GiveUp("a struct value is expected")),
+                Some(V::Ptr(_) | V::None | V::Bool(_) | V::At(_) | V::Buf(_) | V::Elem(_)) => Err(Stop::GiveUp("a struct value is expected")),
                 _ if self.st.lost.contains(&s) => self.found(ty),
                 _ => self.split_value(s, ty),
             },
-            Loc::Unmodeled => self.found(ty),
+            Loc::Unmodeled | Loc::Elem(_) => self.found(ty),
         }
     }
 
@@ -255,6 +268,7 @@ impl<'r> Exec<'_, 'r> {
             return Ok(match loc {
                 Loc::Slot(s) => match (self.st.get(s), target) {
                     (Some(V::At(to)), _) => (Loc::Slot(to), after),
+                    (Some(V::Elem(k)), _) => (Loc::Elem(k), after),
                     (Some(V::None), _) => return Err(Stop::Infeasible),
                     // (storage of a type that contains a field's type, or is a part of one, is not followed: a link
                     // to it and a link to that field could name the same storage twice)
@@ -270,11 +284,15 @@ impl<'r> Exec<'_, 'r> {
             Loc::Slot(s) => match self.st.get(s) {
                 Some(V::Ptr(o)) => Loc::Obj(o),
                 Some(V::None) => return Err(Stop::Infeasible),
-                Some(V::Agg(_) | V::Bool(_) | V::At(_)) => return Err(Stop::GiveUp("a pointer is expected")),
+                Some(V::Agg(_) | V::Bool(_) | V::At(_) | V::Buf(_) | V::Elem(_)) => return Err(Stop::GiveUp("a pointer is expected")),
                 _ if self.st.lost.contains(&s) => Loc::Obj(self.found(target)?),
                 _ => return self.split_pointer(s, target, false),
             },
             Loc::Obj(_) => return Err(Stop::GiveUp("a pointer is expected")),
+            Loc::Elem(k) => match self.elem(k, false, false)? {
+                Some(e) => Loc::Obj(e),
+                None => return Err(Stop::Infeasible),
+            },
             Loc::Unmodeled => Loc::Obj(self.found(target)?),
         };
         Ok((loc, after))
@@ -288,6 +306,14 @@ impl<'r> Exec<'_, 'r> {
         let mut loc = if place.global.is_some() { Loc::Unmodeled } else { Loc::Slot(Slot::Local(place.local)) };
         for p in &place.projection {
             match p {
+                // the elements of an array of owners: the array stays the place
+                Projection::Deref if self.tracked_array(ty).is_some() => {
+                    loc = match loc {
+                        Loc::Slot(s) if self.buf_at(s, ty).is_some() => loc,
+                        _ => Loc::Unmodeled,
+                    };
+                    ty = tcx.project_ty(ty, p);
+                }
                 Projection::Deref => (loc, ty) = self.deref(loc, ty)?,
                 Projection::Payload => {
                     if let Loc::Slot(s) = loc
@@ -311,7 +337,18 @@ impl<'r> Exec<'_, 'r> {
                     };
                     ty = tcx.project_ty(ty, p);
                 }
-                Projection::Index(_) | Projection::ConstIndex(_) | Projection::Downcast(_) | Projection::ErrorValue => {
+                Projection::Index(_) | Projection::ConstIndex(_) => {
+                    loc = match loc {
+                        Loc::Elem(k) => Loc::Elem(k),
+                        Loc::Slot(s) => match self.st.get(s) {
+                            Some(V::Buf(k) | V::Elem(k)) => Loc::Elem(k),
+                            _ => self.buf_at(s, ty).map_or(Loc::Unmodeled, Loc::Elem),
+                        },
+                        _ => Loc::Unmodeled,
+                    };
+                    ty = tcx.project_ty(ty, p);
+                }
+                Projection::Downcast(_) | Projection::ErrorValue => {
                     loc = Loc::Unmodeled;
                     ty = tcx.project_ty(ty, p);
                 }
@@ -347,9 +384,217 @@ impl<'r> Exec<'_, 'r> {
     /// Whether a field of a struct of the program has a type that contains storage of type `t` or is a part of it
     /// (and is not `t`).
     pub(super) fn overlaps_field(&self, t: TyId) -> bool {
-        let rel = self.w.rel;
-        self.w.inv.slots.keys().any(|f| *f != t && (rel.inline_in(t, *f) || rel.inline_in(*f, t)))
+        self.w.inv.slots.keys().any(|f| *f != t && (self.part_of(t, *f) || self.part_of(*f, t)))
     }
+
+    /// Whether storage of type `part` may be a part of storage of type `whole`. (The handle of a growable array has
+    /// no parts: its elements are stored elsewhere.)
+    fn part_of(&self, part: TyId, whole: TyId) -> bool {
+        let rel = self.w.rel;
+        !matches!(rel.kind(whole), TyKind::Buffer(_)) && rel.inline_in(part, whole)
+    }
+
+    /// The struct `T` if the type is a growable array of owners of struct objects (`[*mut T]`).
+    pub(super) fn tracked_array(&self, ty: PTy) -> Option<TyId> {
+        match ty {
+            PTy::Ty(t) => super::super::owner_array(self.w.rel, t).map(|(_, s)| s),
+            _ => None,
+        }
+    }
+
+    /// The struct `T` if storage of the type that the state does not know may be an element of an array of owners
+    /// in a field of some object: the type is `*mut T`, and such a field exists.
+    pub(super) fn blind_element(&self, ty: PTy) -> Option<TyId> {
+        let rel = self.w.rel;
+        let PTy::Ty(t) = ty else { return None };
+        match rel.kind(t) {
+            TyKind::Owner { target, .. } if matches!(rel.kind(*target), TyKind::Struct { .. }) => {
+                Some(*target).filter(|s| self.w.inv.in_arrays(rel, *s))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the assignment to `dest` makes a slice of owners of struct objects.
+    pub(super) fn slice_of_owners(&self, dest: &Place) -> bool {
+        let rel = self.w.rel;
+        rel.place_ty(&self.w.body.locals, dest).is_some_and(|t| match rel.kind(t) {
+            TyKind::Slice { elem, .. } => matches!(rel.kind(*elem), TyKind::Owner { target, .. }
+                if matches!(rel.kind(*target), TyKind::Struct { .. })),
+            _ => false,
+        })
+    }
+
+    /// The array of owners in `slot` (of type `ty`), if the state follows it: the array it is known to hold, or a
+    /// new name for an array of which nothing is known yet. Not followed: a slot that is lost or was written with
+    /// something the state did not follow.
+    pub(super) fn buf_at(&mut self, slot: Slot, ty: PTy) -> Option<usize> {
+        let elem = self.tracked_array(ty)?;
+        match self.st.get(slot) {
+            Some(V::Buf(k)) => Some(k),
+            Some(_) => None,
+            None => {
+                let start_of = match slot {
+                    Slot::Field(o, i) => Some((o, i)),
+                    Slot::Local(_) => None,
+                };
+                let k = self.st.add_buf(Buf { ty: elem, start_of, all_known: false, now: Vec::new(), start: Vec::new(), tainted: false });
+                self.st.refine(self.w.inv, slot, V::Buf(k));
+                Some(k)
+            }
+        }
+    }
+
+    /// One of the `named` objects, an object not named so far (`fresh`: its struct and kind), or none (if `none`):
+    /// the next choice of the statement's scratch list, or a case split that adds it.
+    pub(super) fn pick(&mut self, named: Vec<Sym>, fresh: Option<(TyId, Kind)>, none: bool) -> Res<Option<Sym>> {
+        if let Some(s) = self.st.scratch.get(self.cursor) {
+            self.cursor += 1;
+            return Ok(Some(*s).filter(|s| *s != usize::MAX));
+        }
+        let pre = self.pre;
+        let mut states: Vec<State> = Vec::new();
+        for e in named {
+            let mut s = pre.clone();
+            s.scratch.push(e);
+            states.push(s);
+        }
+        if let Some((ty, kind)) = fresh {
+            let mut s = pre.clone();
+            let n = s.add(ty, kind);
+            s.scratch.push(n);
+            states.push(s);
+        }
+        if none {
+            let mut s = pre.clone();
+            s.scratch.push(usize::MAX);
+            states.push(s);
+        }
+        Err(Stop::Fork(states))
+    }
+
+    /// An element of the array `k`: one that is known, or (unless all are known) an object that may be one the path
+    /// has not seen there. With `remove` the element is taken out of the array; with `none` the array may also be
+    /// empty (`None`; all its elements are known then).
+    pub(super) fn elem(&mut self, k: usize, remove: bool, none: bool) -> Res<Option<Sym>> {
+        let buf = self.st.bufs[k].clone();
+        let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
+        let mut named = buf.now.clone();
+        let mut fresh = None;
+        if !buf.all_known {
+            let st = &self.st;
+            let unseen = |e: &Sym| {
+                !buf.now.contains(e)
+                    && !buf.start.contains(e)
+                    && !(st.objs[*e].rooted && !st.objs[*e].moved)
+                    && st.parent(&owner, *e, When::Now).is_none()
+            };
+            named.extend(st.may_be(buf.ty, false).into_iter().filter(unseen));
+            // (an owner that was stored blindly in this window may be an element the path has not seen)
+            let old = buf.start_of.is_some() && self.st.blind.is_empty();
+            fresh = Some((buf.ty, if old { Kind::Old } else { Kind::Any }));
+        }
+        let none = none && buf.now.is_empty();
+        if named.is_empty() && fresh.is_none() && !none {
+            return Err(Stop::Infeasible);
+        }
+        let Some(e) = self.pick(named, fresh, none)? else {
+            self.st.bufs[k].all_known = true;
+            return Ok(None);
+        };
+        if !self.st.bufs[k].now.contains(&e) {
+            // an element the window did not put there: it was one at the start, unless it was stored blindly
+            self.st.bufs[k].now.push(e);
+            let obj = &self.st.objs[e];
+            let since_start = self.st.blind.is_empty() && !obj.moved && obj.kind != Kind::New;
+            if since_start && !self.st.bufs[k].start.contains(&e) {
+                self.st.bufs[k].start.push(e);
+            }
+        }
+        if remove {
+            self.st.moved(e);
+        }
+        Ok(Some(e))
+    }
+
+    /// Stores `v` as an element of the array `k`. (An object is never an element of its own array: the ownership
+    /// check of the store fails, or is proven not to.)
+    pub(super) fn push(&mut self, k: usize, v: V) -> Res<()> {
+        if let V::Ptr(m) = v
+            && (0..field_count(self.rel(), self.st.objs[m].ty)).any(|i| self.st.val(m, i) == Some(V::Buf(k)))
+        {
+            return Err(Stop::Infeasible);
+        }
+        match v {
+            V::Ptr(m) if !self.st.bufs[k].now.contains(&m) => self.st.bufs[k].now.push(m),
+            V::Ptr(_) => {}
+            _ => {
+                self.st.bufs[k].tainted = true;
+                self.escape(v);
+            }
+        }
+        Ok(())
+    }
+
+    /// The place of the array an intrinsic works on: the argument, dereferenced if it is a link.
+    fn array_arg(&self, arg: &Operand) -> Option<Place> {
+        let (Operand::Copy(p) | Operand::Move(p)) = arg else { return None };
+        let rel = self.w.rel;
+        let link = rel.place_ty(&self.w.body.locals, p).is_some_and(|t| matches!(rel.kind(t), TyKind::Link { .. }));
+        Some(if link { p.clone().project(Projection::Deref) } else { p.clone() })
+    }
+
+    /// Executes `push`, `pop` or `replace` on an array of owners ([`Window::array_op`]).
+    pub(super) fn array_op(&mut self, kind: Intrinsic, args: &[Operand], destination: &Place) -> Res<()> {
+        let give_up = Stop::GiveUp("an operation on an array that is not followed");
+        if kind == Intrinsic::Replace {
+            // `old = move *link; *link = move value`
+            let Some(Operand::Copy(link) | Operand::Move(link)) = args.first() else { return Err(give_up) };
+            let target = link.clone().project(Projection::Deref);
+            let old = self.operand(&Operand::Move(target.clone()))?;
+            let new = self.operand(&args[1])?;
+            self.store(&target, new)?;
+            return self.store(destination, old);
+        }
+        let Some(place) = args.first().and_then(|a| self.array_arg(a)) else { return Err(give_up) };
+        let (loc, ty) = self.resolve(&place)?;
+        let Some(elem) = self.tracked_array(ty) else { return Err(give_up) };
+        // the array, if followed; an array in a variable that is not followed holds objects no object holds
+        let (buf, in_variable) = match loc {
+            Loc::Slot(s) => (self.buf_at(s, ty), matches!(s, Slot::Local(_))),
+            _ => (None, false),
+        };
+        let blind = !in_variable && self.w.inv.in_arrays(self.w.rel, elem);
+        if kind == Intrinsic::Push {
+            let v = self.operand(&args[1])?;
+            match buf {
+                Some(k) => self.push(k, v)?,
+                None => {
+                    if blind {
+                        self.st.blind.push((elem, v));
+                    }
+                    self.escape(v);
+                }
+            }
+            return self.store(destination, V::Unknown);
+        }
+        let v = match buf {
+            Some(k) => self.elem(k, true, true)?.map_or(V::None, V::Ptr),
+            None if blind => {
+                let named = self.st.may_be(elem, false);
+                match self.pick(named, Some((elem, Kind::Any)), true)? {
+                    Some(e) => {
+                        self.st.moved(e);
+                        V::Ptr(e)
+                    }
+                    None => V::None,
+                }
+            }
+            None => V::Unknown,
+        };
+        self.store(destination, v)
+    }
+
 
     /// Records the statement as a write to the field ([`State::writes`]).
     pub(super) fn note_write(&mut self, strukt: TyId, field: u32) {

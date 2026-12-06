@@ -1,0 +1,12 @@
+built: len 30 size 30 hash 153785
+node 23: depth 4 path 2311050201
+reparent true false false false
+moved: len 30 size 30 hash 899216
+node 23: depth 5 path 231105060301
+remove true false false true
+removed: len 23 size 23 hash 728702
+add true true false true
+grown: len 25 size 25 hash 891948
+node 9: depth 7 path 904024140060301
+merge true false false false
+merged: len 24 size 24 hash 401474

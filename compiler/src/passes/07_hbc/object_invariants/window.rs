@@ -19,7 +19,8 @@ mod places;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use super::state::{Kind, Slot, State, Sym, V, When, Within};
+use super::state::{Buf, Kind, Slot, State, Sym, V, When, Within};
+use super::through::Through;
 use super::{
     Candidate, Candidates, Fact, FieldIs, FieldRef, Rel, View, field_count, field_ty, is_optional, owner_fields, pointee,
 };
@@ -39,6 +40,9 @@ use crate::passes::mir_build::PTy;
 /// bodies of the test programs that are not given up take 7 000 at most.)
 const MAX_STEPS: usize = 16_000;
 
+/// The same for a body with callees that are executed through: given up, it is executed again as it is.
+const MAX_STEPS_THROUGH: usize = 8_000;
+
 /// Why a body that exceeds the limits is given up.
 const TOO_MANY_PATHS: &str = "too many paths";
 
@@ -48,7 +52,7 @@ const MAX_OBJECTS: usize = 48;
 
 /// What tells two states without objects apart: the values of the locals, the locals that hold a value, those a
 /// link was taken of, and the facts still to be assumed.
-type Blank = (Vec<(Local, V)>, Vec<Local>, Vec<Local>, Vec<Rel>, Vec<(Local, u32)>, Vec<FieldIs>, Option<View>, Option<Fact>);
+type Blank = (Vec<(Local, V)>, Vec<Local>, Vec<Local>, Vec<(Local, Local)>, Vec<Local>, Vec<Rel>, Vec<(Local, u32)>, Vec<FieldIs>, Option<View>, Option<Fact>, Vec<Local>);
 
 /// Why a statement did not run to its end.
 enum Stop {
@@ -81,6 +85,8 @@ enum Loc {
     Slot(Slot),
     /// the whole object (the target of a pointer)
     Obj(Sym),
+    /// an element (which one is not known) of the array of owners
+    Elem(usize),
     Unmodeled,
 }
 
@@ -102,6 +108,8 @@ pub(super) struct Outcome {
     pub viewed: Viewed,
     /// the body was given up because it has too many paths: it is not executed again ([`given_up`])
     pub exploded: bool,
+    /// the body was given up, for whatever reason
+    pub given_up: bool,
 }
 
 /// What a body does not establish at or behind a loop head that is seen through a [`View`]: the failure may be
@@ -122,15 +130,22 @@ pub(crate) struct Premises {
     pub roots: BTreeSet<TyId>,
     /// the destroyed locals: no link points into their own storage (they carry no header)
     pub locals: BTreeSet<Local>,
+    /// structs with a link class that is bounded by an `Up` invariant: no variable of a calling function may hold
+    /// an object of them (such an object is held by no object, so its link is not constrained)
+    pub owners: BTreeSet<TyId>,
 }
 
 /// A destruction check on one path: the premises if no stored link points into its group, else a stored link that
 /// does, if one is known.
 type Proof = Result<Premises, Option<String>>;
 
-/// Whether the body may write a field a candidate of `c` speaks about.
+/// Whether the body may write a field a candidate of `c` speaks about, or move elements of arrays that an `Up`
+/// candidate of `c` may depend on.
 fn disturbs(rel: &TypeRel, body: &Body, c: &Candidates) -> bool {
-    body.blocks.iter().any(|bb| {
+    // (a body that may hold an object with a `Detached` candidate in a variable has to show its link `none` at
+    // its sync points)
+    let passes = c.detached.iter().any(|s| body.locals.iter().any(|l| super::may_hold_free(rel, l.ty, *s)));
+    passes || c.touches_elements(body) || body.blocks.iter().any(|bb| {
         bb.statements.iter().any(|st| c.disturbs(rel, body, &st.kind))
             || matches!(&bb.terminator.kind, TerminatorKind::Call { destination, args, .. }
                 if c.call_disturbs(rel, body, destination, args))
@@ -140,13 +155,14 @@ fn disturbs(rel: &TypeRel, body: &Body, c: &Candidates) -> bool {
 /// The outcome for a body that is not followed: every candidate it may break fails, and every fact it had to
 /// establish.
 pub(super) fn given_up(rel: &TypeRel, body: &Body, inv: &Candidates, why: &str) -> Outcome {
-    let broken = inv.set.iter().filter(|c| disturbs(rel, body, &Candidates::new(rel, [**c].into_iter().collect())));
+    let broken = inv.set.iter().filter(|c| disturbs(rel, body, &Candidates::new(rel, [**c].into_iter().collect(), &inv.holder_fields)));
     let failed = broken.map(|c| (*c, format!("{why} in {}", rel.tcx.program.def(body.owner).name))).collect();
-    Outcome { failed, failed_facts: inv.contracts.established_by(body), ..Outcome::default() }
+    Outcome { failed, failed_facts: inv.contracts.established_by(body), given_up: true, ..Outcome::default() }
 }
 
-/// Checks the body `body` against the candidates `inv` (see [`Outcome`]).
-pub(super) fn check(rel: &TypeRel, body: &Body, inv: &Candidates) -> Outcome {
+/// Checks the body against the candidates `inv` (see [`Outcome`]).
+pub(super) fn check(rel: &TypeRel, through: &Through, inv: &Candidates) -> Outcome {
+    let body = &through.body;
     let disturbs = |c: &Candidates| disturbs(rel, body, c);
     let checks = body.blocks.iter().flat_map(|bb| &bb.statements).any(|st| {
         matches!(st.kind, StatementKind::DestroyGroup { check: Some(_), .. })
@@ -157,6 +173,7 @@ pub(super) fn check(rel: &TypeRel, body: &Body, inv: &Candidates) -> Outcome {
     let mut window = Window {
         rel,
         body,
+        calls: &through.calls,
         inv,
         failed: BTreeMap::new(),
         failed_at: BTreeMap::new(),
@@ -191,7 +208,10 @@ pub(super) fn check(rel: &TypeRel, body: &Body, inv: &Candidates) -> Outcome {
 
 struct Window<'r> {
     rel: &'r TypeRel<'r>,
+    /// the body with the copies of the callees that are executed through ([`Through`])
     body: &'r Body,
+    /// the calls that are executed through, by their block: the first block of the copy
+    calls: &'r BTreeMap<usize, usize>,
     inv: &'r Candidates,
     failed: BTreeMap<Candidate, String>,
     failed_at: BTreeMap<Candidate, Span>,
@@ -215,15 +235,17 @@ impl Window<'_> {
         let mut entry = State::start(params, BTreeSet::new());
         entry.assume = self.inv.contracts.at_entry(body.owner);
         entry.assume_none = self.inv.contracts.none_at_entry(body.owner);
+        entry.assume_transit = (1..=body.arg_count).map(|i| Local(i as u32)).filter(|l| self.passes_detached(*l)).collect();
         // a point of a path: the block, the statement, and whether the path arrives at the block (it is not there
         // again after a case split)
         let mut work: Vec<(usize, usize, bool, State)> = vec![(0, 0, true, entry)];
         let mut steps = 0;
         while let Some((b, i, arrives, mut st)) = work.pop() {
             steps += 1;
-            if steps > MAX_STEPS || work.len() > MAX_PENDING || st.objs.len() > MAX_OBJECTS {
+            let max_steps = if self.calls.is_empty() { MAX_STEPS } else { MAX_STEPS_THROUGH };
+            if steps > max_steps || work.len() > MAX_PENDING || st.objs.len() > MAX_OBJECTS {
                 if super::trace().is_some() {
-                    eprintln!("gave up after {steps} steps, {} pending, {} objects", work.len(), st.objs.len());
+                    eprintln!("{}: gave up after {steps} steps, {} pending, {} objects", self.rel.tcx.program.def(body.owner).name, work.len(), st.objs.len());
                 }
                 return Err(TOO_MANY_PATHS);
             }
@@ -272,8 +294,15 @@ impl Window<'_> {
                         self.fail_fact(Fact::HeadField(body.owner, b, r), &st);
                     }
                     let viewed = view.map(|v| Fact::View(body.owner, b, v)).or(st.viewed);
+                    // (a value that was passed to the window and is not named yet is not judged here)
+                    let mut seen_as = seen_as;
+                    for l in std::mem::take(&mut seen_as.assume_transit) {
+                        let ty = self.body.locals[l.0 as usize].ty;
+                        let passed = self.inv.detached.iter().filter(|s| super::holds_plainly(self.rel, ty, **s));
+                        seen_as.unseen_free.extend(passed.copied());
+                    }
                     self.sync(&State { viewed, ..seen_as }, "at a loop head");
-                    st = st.next_window();
+                    st = st.next_window(self.body.locals.len());
                     st.assume = facts;
                     st.assume_fields = fields;
                     st.assume_view = view;
@@ -283,17 +312,23 @@ impl Window<'_> {
                     st.locals.iter().map(|(l, v)| (*l, *v)).collect(),
                     st.holding.iter().copied().collect(),
                     st.linked.iter().copied().collect(),
+                    st.linker.iter().map(|(h, l)| (*h, *l)).collect(),
+                    st.exposed.iter().copied().collect(),
                     st.assume.clone(),
                     st.assume_none.clone(),
                     st.assume_fields.clone(),
                     st.assume_view,
                     st.viewed,
+                    st.assume_transit.clone(),
                 );
                 if st.objs.is_empty() && !seen.insert((b, blank)) {
                     continue;
                 }
             }
-            let pending = !st.assume.is_empty() || !st.assume_none.is_empty() || !st.assume_fields.is_empty();
+            let pending = !st.assume.is_empty()
+                || !st.assume_none.is_empty()
+                || !st.assume_fields.is_empty()
+                || !st.assume_transit.is_empty();
             if pending || st.assume_view.is_some() {
                 // what is assumed at the start of the window
                 let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
@@ -318,7 +353,7 @@ impl Window<'_> {
                         Ok(true) => {}
                         Ok(false) => {
                             self.sync(&st, "before a destructor runs");
-                            st = st.next_window();
+                            st = st.next_window(self.body.locals.len());
                             st.synced_at = Some((b, i));
                         }
                         Err(Stop::Fork(states)) => {
@@ -369,6 +404,7 @@ impl Window<'_> {
             (Some(Ok(mut a)), Ok(b)) => {
                 a.roots.extend(b.roots);
                 a.locals.extend(b.locals);
+                a.owners.extend(b.owners);
                 Ok(a)
             }
             (Some(Err(a)), Err(b)) => Err(a.or(b)),
@@ -398,6 +434,14 @@ impl Window<'_> {
                 targets.iter().map(|(_, t)| *t).chain([*otherwise]).map(|t| to(t, st)).collect()
             }
             TerminatorKind::Call { callee, args, destination, target, .. } => {
+                // an operation on an array of owners runs no code of the program: it is a statement of the window
+                if let Callee::Intrinsic { kind, .. } = callee
+                    && self.array_op(*kind, args)
+                {
+                    let mut exec = Exec { w: self, pre: st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: Some(self.body.blocks[b].terminator.origin.span) };
+                    exec.array_op(*kind, args, destination)?;
+                    return Ok(vec![(target.0 as usize, exec.done().0)]);
+                }
                 let quiet = is_transparent(callee)
                     || matches!(callee, Callee::Intrinsic { kind, .. } if kind.is_memory_predicate());
                 // the callee would start with a field that holds a value it no longer owns
@@ -451,8 +495,38 @@ impl Window<'_> {
                             after_none.extend(self.inv.contracts.none_at_return(*f).into_iter().map(|g| (dest, g)));
                         }
                     }
-                    self.sync(st, "before a call");
-                    let mut next = st.next_window();
+                    // (the arguments that are moved into the call are passed on)
+                    let passed = args.iter().filter_map(|a| match a {
+                        Operand::Move(p) => p.whole_local().and_then(|l| st.locals.get(&l)),
+                        _ => None,
+                    });
+                    let transit_out = passed.filter_map(|v| match v { V::Ptr(o) | V::Agg(o) => Some(*o), _ => None }).collect();
+                    self.sync(&State { transit_out, ..st.clone() }, "before a call");
+                    // a call that is executed through: the state lives on in the copy of the callee
+                    if let Some(copy) = self.calls.get(&b) {
+                        return Ok(vec![(*copy, st.clone())]);
+                    }
+                    // (a link to a variable that is passed to the call may be kept anywhere)
+                    let mut st = st.clone();
+                    for a in args {
+                        let (Operand::Copy(p) | Operand::Move(p)) = a else { continue };
+                        let passed = match st.locals.get(&p.local) {
+                            Some(V::At(Slot::Local(l))) => Some(*l),
+                            Some(_) => None,
+                            None => st.linker.get(&p.local).copied(),
+                        };
+                        st.exposed.extend(passed);
+                    }
+                    let st = &st;
+                    let mut next = st.next_window(self.body.locals.len());
+                    // (a variable that is moved into the call holds nothing afterwards)
+                    for a in args {
+                        if let Operand::Move(p) = a
+                            && let Some(l) = p.whole_local()
+                        {
+                            next.holding.remove(&l);
+                        }
+                    }
                     next.assume = after;
                     next.assume_none = after_none;
                     next
@@ -463,8 +537,21 @@ impl Window<'_> {
                     // entry: an owner in it is owned by no object)
                     Some(result) if !quiet => {
                         exec.st.holding.insert(result);
+                        if self.passes_detached(result) {
+                            exec.st.assume_transit.push(result);
+                        }
                     }
                     _ => exec.store(destination, V::Unknown)?,
+                }
+                // a result that the state cannot name may be an object that no object holds, with any link
+                if !quiet {
+                    let ty = self.rel.place_ty(&self.body.locals, destination);
+                    let named = destination.whole_local().is_some();
+                    let unnamed = |s: &&TyId| {
+                        ty.is_none_or(|t| super::may_hold_free(self.rel, t, **s) && !(named && super::holds_plainly(self.rel, t, **s)))
+                    };
+                    let unseen: Vec<TyId> = self.inv.detached.iter().filter(unnamed).copied().collect();
+                    exec.st.unseen_free.extend(unseen);
                 }
                 vec![(target.0 as usize, exec.done().0)]
             }
@@ -485,11 +572,21 @@ impl Window<'_> {
                 for fact in not_none {
                     self.fail_fact(fact, st);
                 }
-                self.sync(st, "at a return");
+                let returned = match st.locals.get(&RETURN_PLACE) {
+                    Some(V::Ptr(o) | V::Agg(o)) => vec![*o],
+                    _ => Vec::new(),
+                };
+                self.sync(&State { transit_out: returned, ..st.clone() }, "at a return");
                 Vec::new()
             }
             TerminatorKind::Panic(_) | TerminatorKind::PanicError { .. } | TerminatorKind::Unreachable => Vec::new(),
         })
+    }
+
+    /// Whether the value of the local may be an object with a `Detached` candidate that no object holds.
+    fn passes_detached(&self, l: Local) -> bool {
+        let ty = self.body.locals[l.0 as usize].ty;
+        self.inv.detached.iter().any(|s| super::holds_plainly(self.rel, ty, *s))
     }
 
     /// The end of a window: records the candidates that some named object does not satisfy. Behind a view
@@ -600,6 +697,14 @@ impl<'r> Exec<'_, 'r> {
                         if let (Loc::Slot(Slot::Local(_)), Some(t)) = (*loc, self.struct_ty(*ty)) {
                             self.object_at(*loc, t)?;
                         }
+                        // so is the target of a destroyed owner that an earlier window left in its variable
+                        if let (Loc::Slot(s @ Slot::Local(_)), PTy::Ty(t)) = (*loc, *ty)
+                            && self.is_owner(t)
+                            && let Some(target) = pointee(self.w.rel, t)
+                            && self.st.get(s).is_none()
+                        {
+                            return self.split_pointer(s, target, is_optional(self.w.rel, t));
+                        }
                     }
                     self.sharpen();
                     // a group of objects whose values were moved out: only their storage is given up, and what
@@ -615,6 +720,9 @@ impl<'r> Exec<'_, 'r> {
                         Err(None)
                     };
                     self.retry_with_wanted(&proof)?;
+                    if proof.is_err() && super::trace() == Some(3) {
+                        eprintln!("-- no proof for {id} at {at:?}: {proof:?}\n{:#?}", self.st);
+                    }
                     self.proofs.push((*id, proof));
                 }
                 for (loc, ty) in at {
@@ -654,23 +762,54 @@ impl<'r> Exec<'_, 'r> {
         };
         let rel = self.w.rel;
         let (loc, ty) = self.resolve(place)?;
+        let owned = matches!(ty, PTy::Ty(t) if self.is_owner(t) || matches!(rel.kind(t), TyKind::Struct { .. }));
         let v = match (loc, ty) {
             (Loc::Obj(o), _) if moved => V::Agg(o),
+            (Loc::Elem(k), _) => match self.elem(k, moved, false)? {
+                Some(e) => V::Ptr(e),
+                None => V::Unknown,
+            },
+            // an owner that is moved out of an element of an array the state does not know
+            (Loc::Unmodeled, _) if moved && self.blind_element(ty).is_some() => {
+                let e = self.found(self.blind_element(ty).expect("checked by the guard"))?;
+                V::Ptr(e)
+            }
             (Loc::Slot(_), PTy::Ty(t)) if matches!(rel.kind(t), TyKind::Struct { .. }) => {
                 // a copy of a struct value is another object, about which nothing is known ([`super::scan`])
                 if moved { V::Agg(self.object_at(loc, t)?) } else { V::Unknown }
             }
             (Loc::Slot(s), PTy::Ty(t)) => match (pointee(rel, t), self.st.get(s)) {
                 (Some(_), Some(v @ (V::Ptr(_) | V::None))) => v,
-                (Some(_), Some(V::Agg(_) | V::Bool(_) | V::At(_))) => V::Unknown,
+                (Some(_), Some(V::Agg(_) | V::Bool(_) | V::At(_) | V::Buf(_) | V::Elem(_))) => V::Unknown,
                 (Some(_), _) if self.st.lost.contains(&s) => V::Unknown,
                 (Some(target), _) => return self.split_pointer(s, target, is_optional(rel, t)),
+                // an array of owners moves with what the state knows of its elements; it is not copied
+                (None, _) if moved && self.tracked_array(ty).is_some() => self.buf_at(s, ty).map_or(V::Unknown, V::Buf),
+                (None, Some(V::Buf(_))) => V::Unknown,
                 (None, v) => v.unwrap_or(V::Unknown),
             },
             _ => V::Unknown,
         };
+        if moved
+            && owned
+            && let V::Ptr(o) | V::Agg(o) = v
+        {
+            self.st.moved(o);
+        }
         if moved && matches!(loc, Loc::Unmodeled) {
             self.unfollowed(place)?;
+        }
+        // an owner that leaves storage which may be a holder, and is not followed: an object nobody names is in a
+        // variable now
+        let variable = matches!(loc, Loc::Slot(Slot::Local(l)) if !self.is_cell(l));
+        // (an array that is moved out of a cell may have been the array of a field)
+        let cell = matches!(loc, Loc::Slot(Slot::Local(l)) if self.is_cell(l));
+        if moved && !variable && (!matches!(v, V::Ptr(_) | V::Agg(_) | V::None | V::Buf(_)) || (cell && matches!(v, V::Buf(_)))) {
+            let held = match ty {
+                PTy::Ty(t) if self.is_owner(t) => pointee(rel, t),
+                _ => self.tracked_array(ty),
+            };
+            self.st.unseen_free.extend(held);
         }
         if moved && let Loc::Slot(s) = loc {
             match s {
@@ -719,7 +858,7 @@ impl<'r> Exec<'_, 'r> {
                     (Loc::Slot(s), _) if self.st.lost.contains(&s) => V::Unknown,
                     (Loc::Slot(s), Some(target)) => match self.st.get(s) {
                         Some(v @ (V::Ptr(_) | V::None)) => v,
-                        Some(V::Agg(_) | V::Bool(_) | V::At(_)) => V::Unknown,
+                        Some(V::Agg(_) | V::Bool(_) | V::At(_) | V::Buf(_) | V::Elem(_)) => V::Unknown,
                         _ => return self.split_pointer(s, target, true),
                     },
                     (Loc::Slot(s), None) => match self.st.get(s) {
@@ -729,10 +868,34 @@ impl<'r> Exec<'_, 'r> {
                     _ => V::Unknown,
                 }
             }
+            Rvalue::NewBuffer => {
+                let ty = rel.place_ty(&self.w.body.locals, dest).map(PTy::Ty);
+                match ty.and_then(|t| self.tracked_array(t)) {
+                    Some(ty) => {
+                        V::Buf(self.st.add_buf(Buf { ty, start_of: None, all_known: true, now: Vec::new(), start: Vec::new(), tainted: false }))
+                    }
+                    None => V::Unknown,
+                }
+            }
+            // a slice of an array of owners is a link to its elements
+            Rvalue::SliceOf { place, .. } if self.slice_of_owners(dest) => {
+                for o in rv.operands() {
+                    self.operand(o)?;
+                }
+                match self.resolve(place)?.0 {
+                    Loc::Elem(k) => V::Elem(k),
+                    Loc::Slot(s) => match self.st.get(s) {
+                        Some(V::Buf(k) | V::Elem(k)) => V::Elem(k),
+                        _ => V::Unknown,
+                    },
+                    _ => V::Unknown,
+                }
+            }
             Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } => {
                 let (loc, ty) = self.resolve(place)?;
                 let v = match (loc, self.struct_ty(ty)) {
                     (Loc::Obj(o), _) => V::Ptr(o),
+                    (Loc::Elem(k), None) => V::Elem(k),
                     (Loc::Slot(_), Some(t)) => V::Ptr(self.object_at(loc, t)?),
                     (Loc::Slot(s), None) => {
                         if let Slot::Local(l) = s
@@ -808,13 +971,25 @@ impl<'r> Exec<'_, 'r> {
                         self.cut(q, i)?;
                         self.note_write(self.st.objs[q].ty, i);
                     }
-                    Slot::Local(l) if self.is_cell(l) => {}
+                    Slot::Local(l) if self.is_cell(l) => {
+                        // (the cell may be an element of an array in a field)
+                        if let Some(t) = self.blind_element(PTy::Ty(self.local_ty(l))) {
+                            self.st.blind.push((t, v));
+                        }
+                    }
                     Slot::Local(l) => {
                         self.st.holding.insert(l);
+                        // the struct value is in this variable now (a new one: for the first time)
+                        if let V::Agg(o) = v
+                            && (self.st.objs[o].home.is_some() || self.st.objs[o].kind == Kind::New)
+                        {
+                            self.st.objs[o].home = Some(l);
+                        }
                     }
                 }
                 self.st.set(s, v);
             }
+            Loc::Elem(k) => self.push(k, v)?,
             Loc::Obj(o) => {
                 // the whole object is overwritten: it has the fields of the stored value
                 let ty = self.st.objs[o].ty;
@@ -836,6 +1011,10 @@ impl<'r> Exec<'_, 'r> {
             }
             Loc::Unmodeled => {
                 self.unfollowed(dest)?;
+                let ty = self.rel().place_ty(&self.w.body.locals, dest).map(PTy::Ty);
+                if let Some(t) = ty.and_then(|ty| self.blind_element(ty)) {
+                    self.st.blind.push((t, v));
+                }
                 self.escape(v);
             }
         }

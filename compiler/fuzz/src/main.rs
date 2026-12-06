@@ -66,6 +66,22 @@ struct Cli {
     /// percentage of programs with structure scenarios (operations on intrusive lists and trees)
     #[arg(long, default_value_t = Limits::default().structure_percent)]
     structure_percent: usize,
+    /// percentage of the structure scenarios on structures with arrays of owners (n-ary tree, graph, bag of mirrored
+    /// pairs) instead of lists and the search tree
+    #[arg(long, default_value_t = Limits::default().structure_array_percent)]
+    structure_array_percent: usize,
+    /// percentage of the structure scenarios on keyed structures (a scheduler with an observer link, a cache with an
+    /// index of links) instead
+    #[arg(long, default_value_t = Limits::default().structure_keyed_percent)]
+    structure_keyed_percent: usize,
+    /// percentage of the structure scenarios on lists and trees that also take objects out and put them back across
+    /// calls
+    #[arg(long, default_value_t = Limits::default().structure_call_percent)]
+    structure_call_percent: usize,
+    /// percentage of the programs with structure scenarios that declare unused `pub` functions which would break an
+    /// invariant
+    #[arg(long, default_value_t = Limits::default().structure_pub_percent)]
+    structure_pub_percent: usize,
     /// probability, in percent, that an operation of a structure scenario breaks an invariant of the structure
     #[arg(long, default_value_t = Limits::default().structure_break_percent)]
     structure_break_percent: usize,
@@ -120,6 +136,10 @@ fn main() -> ExitCode {
         destructor_percent: cli.destructor_percent,
         thread_local_percent: cli.thread_local_percent,
         structure_percent: cli.structure_percent,
+        structure_array_percent: cli.structure_array_percent,
+        structure_keyed_percent: cli.structure_keyed_percent,
+        structure_call_percent: cli.structure_call_percent,
+        structure_pub_percent: cli.structure_pub_percent,
         structure_break_percent: cli.structure_break_percent,
         count_percent: cli.count_percent,
         ..Limits::default()

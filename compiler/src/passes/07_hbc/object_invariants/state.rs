@@ -26,6 +26,10 @@ pub(super) enum V {
     Agg(Sym),
     /// a link to storage that holds no struct: a variable, or a field of an object
     At(Slot),
+    /// a growable array of owners (index into [`State::bufs`]): the value moves like the array does
+    Buf(usize),
+    /// a link to an element, or a slice of the elements, of the array
+    Elem(usize),
 
     Bool(bool),
 }
@@ -33,7 +37,7 @@ pub(super) enum V {
 impl V {
     /// Whether the value is known not to be `none`.
     pub(super) fn is_some(self) -> bool {
-        matches!(self, V::Some | V::Ptr(_) | V::Agg(_) | V::At(_))
+        matches!(self, V::Some | V::Ptr(_) | V::Agg(_) | V::At(_) | V::Buf(_) | V::Elem(_))
     }
 }
 
@@ -63,10 +67,35 @@ pub(super) struct Obj {
     pub name: Option<String>,
     /// at the start of the window an owner in a variable of this function held it: no object owned it
     pub rooted: bool,
+    /// an owner of it was moved in this window (out of a field, an element or a variable): what held it at the
+    /// start may no longer hold it
+    pub moved: bool,
+    /// it was passed to this window: the value of a parameter at the entry, or the result of the call the window
+    /// starts behind. A `Detached` invariant does not speak about it at that sync point ([`State::assume_transit`])
+    pub transit: bool,
     /// field values at the start of the window, as far as known
     pub init: BTreeMap<u32, V>,
     /// field values written in this window
     pub cur: BTreeMap<u32, V>,
+}
+
+/// A growable array of owners of struct objects (`[*mut T]`), as far as the path knows its elements. An array that
+/// is the value of a field of an object makes that object the owner of its elements; an array in a variable does
+/// not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Buf {
+    /// the struct of the objects the elements own
+    pub ty: TyId,
+    /// the field whose value the array was at the start of the window, if it was one
+    pub start_of: Option<(Sym, u32)>,
+    /// every element is in `now` (a new array, or one that was seen to be empty)
+    pub all_known: bool,
+    /// the named objects that are elements now
+    pub now: Vec<Sym>,
+    /// the named objects that were elements at the start of the window
+    pub start: Vec<Sym>,
+    /// an owner the state does not know was stored as an element in this window
+    pub tainted: bool,
 }
 
 /// Storage the state models.
@@ -110,6 +139,13 @@ pub(super) struct State {
     /// the report of a candidate the window does not re-establish. (A new object counts as a write to all fields
     /// of its struct: field `u32::MAX`.)
     pub writes: Vec<(FieldRef, Span)>,
+    /// The locals whose value is passed to this window — the parameters at the entry of the function, the result
+    /// of the call the window starts behind — and may be an object with a `Detached` candidate: such an object is
+    /// named at the start of the window and marked ([`Obj::transit`]). Like `assume`, until recorded.
+    pub assume_transit: Vec<Local>,
+    /// the objects that are passed on at the sync point the window ends at (moved arguments of a call, the
+    /// returned value): a `Detached` invariant does not speak about them there
+    pub transit_out: Vec<Sym>,
     /// the facts about fields the window starts with; like `assume`, until recorded
     pub assume_fields: Vec<FieldIs>,
     /// the view through which the loop head the window starts at is seen, until its statement is executed
@@ -120,9 +156,26 @@ pub(super) struct State {
     /// the locals that hold a value: assigned (or a parameter) and not moved out of, given up or dead since. Kept
     /// from window to window.
     pub holding: BTreeSet<Local>,
-    /// the locals a link to which was created: in later windows such a link may be anywhere. Kept from window to
-    /// window.
+    /// the locals a link to which may exist that the state does not see: nothing is known about their values. At the
+    /// start of a window these are the `exposed` locals and those a live holder links to (`linker`); a link that
+    /// is created in the window adds its local.
     pub linked: BTreeSet<Local>,
+    /// holder → variable: the holder held a link to the variable when the window started, and holds it still if
+    /// it was not written since
+    pub linker: BTreeMap<Local, Local>,
+    /// the variables a link to which went where the state does not follow it for good: into an object, a cell, a
+    /// call, or storage that is lost. Kept from window to window.
+    pub exposed: BTreeSet<Local>,
+    /// the growable arrays of owners the path has named ([`V::Buf`])
+    pub bufs: Vec<Buf>,
+    /// The values stored in this window as elements of arrays the state does not know (through a link or a slice
+    /// of unknown origin), with the struct type their owner type points to: the array may be a field of an object,
+    /// which then owns the stored object.
+    pub blind: Vec<(TyId, V)>,
+    /// the structs an object of which may have left its holder in this window without the state knowing which
+    /// object it is: an owner (or an array of owners) that is not followed was moved out of storage that is no
+    /// variable of the function
+    pub unseen_free: BTreeSet<TyId>,
     /// the statement (block, index) before which the window was ended because it runs a destructor: it is not ended
     /// again when the statement is executed again after a case split
     pub synced_at: Option<(usize, usize)>,
@@ -135,9 +188,37 @@ impl State {
         State { holding, linked, lost, ..State::default() }
     }
 
-    /// The state the next window starts in.
-    pub(super) fn next_window(&self) -> State {
-        State { viewed: self.viewed, ..State::start(self.holding.clone(), self.linked.clone()) }
+    /// The state the next window starts in (of a body with `locals` locals). A variable a link was taken of is
+    /// lost in it only while such a link may exist: one that was exposed, or that a holder which still holds a
+    /// value links to. (Every link to a variable is created by a statement of the function and is a value of the
+    /// state from then on, until it is exposed or its holder is overwritten or dies.)
+    pub(super) fn next_window(&self, locals: usize) -> State {
+        let real = |l: &Local| (l.0 as usize) < locals;
+        let target = |v: &V| match v {
+            V::At(Slot::Local(l)) if real(l) => Some(*l),
+            _ => None,
+        };
+        let mut exposed: BTreeSet<Local> = self.exposed.iter().copied().filter(real).collect();
+        // links in objects and cells are followed no further
+        let stored = self.objs.iter().filter(|o| !o.dead).flat_map(|o| o.init.values().chain(o.cur.values()));
+        let in_cells = self.locals.iter().filter(|(l, _)| !real(l)).map(|(_, v)| v);
+        exposed.extend(stored.chain(in_cells).filter_map(target));
+        let mut linker = BTreeMap::new();
+        for h in self.holding.iter().filter(|h| real(h)) {
+            let links = match self.locals.get(h) {
+                Some(v) => target(v),
+                None => self.linker.get(h).copied(),
+            };
+            if let Some(l) = links {
+                linker.insert(*h, l);
+            }
+        }
+        // a link in a holder that is exposed itself may be copied without the state seeing it
+        while let Some(l) = linker.iter().find(|(h, l)| exposed.contains(h) && !exposed.contains(l)).map(|(_, l)| *l) {
+            exposed.insert(l);
+        }
+        let linked = exposed.iter().copied().chain(linker.values().copied()).collect();
+        State { viewed: self.viewed, linker, exposed, ..State::start(self.holding.clone(), linked) }
     }
 
     /// The slot of cell `k` in a body with `locals` locals.
@@ -167,6 +248,8 @@ impl State {
             home: None,
             name: None,
             rooted: false,
+            moved: false,
+            transit: false,
             init: BTreeMap::new(),
             cur: BTreeMap::new(),
         };
@@ -179,6 +262,9 @@ impl State {
     pub(super) fn lose(&mut self, slot: Slot) {
         self.set(slot, V::Unknown);
         self.lost.insert(slot);
+        if let Slot::Local(l) = slot {
+            self.exposed.insert(l);
+        }
     }
 
     /// The value in the slot, if anything is known about it.
@@ -208,7 +294,12 @@ impl State {
 
     /// Writes the slot.
     pub(super) fn set(&mut self, slot: Slot, v: V) {
-        let v = if self.lost.contains(&slot) { V::Unknown } else { v };
+        let lost = self.lost.contains(&slot);
+        // (a link that is stored in lost storage is no longer followed)
+        if lost && let V::At(Slot::Local(l)) = v {
+            self.exposed.insert(l);
+        }
+        let v = if lost { V::Unknown } else { v };
         match slot {
             Slot::Local(l) => {
                 self.locals.insert(l, v);
@@ -352,6 +443,17 @@ impl State {
             let holds = |(i, v): (&u32, &V)| match *v {
                 V::Ptr(c) => c == p && owner(obj.ty, *i),
                 V::Agg(c) => c == p,
+                // an element of an array in a field
+                V::Buf(k) => {
+                    let buf = &self.bufs[k];
+                    match when {
+                        When::Now => buf.now.contains(&p),
+                        When::Start => buf.start_of == Some((q, *i)) && buf.start.contains(&p),
+                        When::Unwritten => {
+                            buf.start_of == Some((q, *i)) && buf.start.contains(&p) && buf.now.contains(&p)
+                        }
+                    }
+                }
                 _ => false,
             };
             let unwritten = |(i, _): &(&u32, &V)| !obj.cur.contains_key(i);
@@ -362,6 +464,21 @@ impl State {
                     When::Now => obj.init.iter().filter(unwritten).any(holds) || obj.cur.iter().any(holds),
                 }
         })
+    }
+
+    /// A new array value.
+    pub(super) fn add_buf(&mut self, buf: Buf) -> usize {
+        self.bufs.push(buf);
+        self.bufs.len() - 1
+    }
+
+    /// An owner of the object was moved: it is an element of no array any more, and what held it at the start may
+    /// no longer hold it.
+    pub(super) fn moved(&mut self, o: Sym) {
+        self.objs[o].moved = true;
+        for buf in &mut self.bufs {
+            buf.now.retain(|e| *e != o);
+        }
     }
 
     /// `p` and the objects that owned it at the start of the window, as far as known: by owner fields and by the

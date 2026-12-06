@@ -1,0 +1,38 @@
+//@ panic: runtime check L0001 in clear failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: like `object_invariants_ntree_result_linked`, but the call that returns the child with its parent link
+// is the last statement before a loop head: the window after the call ends before the returned object is named.
+use std.io
+
+struct Node(i64 id, [*mut Node] kids, ?&mut Node parent)
+struct Tree(?*mut Node root)
+
+impl Node {
+    u0 mut.add(i64 id) { this.kids.push(new Node(id, new [*mut Node], this)) }
+}
+u0 clear(&mut Tree t) { t.root = none }
+
+?*mut Node take(&mut Node p, i64 id) {
+    for i in 0..p.kids.len {
+        if p.kids[i].id == id { return p.kids.swap_remove(i) }
+    }
+    none
+}
+u8 main() {
+    mut t := Tree(new Node(1, new [*mut Node], none))
+    if some(r) = &mut t.root {
+        r.add(2)
+        r.add(3)
+    }
+    mut i64 round = 0
+    mut ?*mut Node taken = none
+    loop {
+        if round == 1 { break }
+        round += 1
+        if some(r) = &mut t.root { taken = take(r, 3) }
+    }
+    clear(&mut t)
+    if some(child) = &taken {
+        if some(p) = child.parent { io::println(f"{p.id}") }
+    }
+    0
+}

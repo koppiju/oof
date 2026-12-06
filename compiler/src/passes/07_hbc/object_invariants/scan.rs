@@ -201,6 +201,21 @@ impl Scan<'_> {
         }
     }
 
+    /// An intrinsic the window check does not follow writes an element of type `ty`: an owner in it comes to be
+    /// held by the object of an array field without being named. Drops the candidates that depend on what the
+    /// array fields hold.
+    fn elements_moved(&mut self, ty: Option<TyId>) {
+        let rel = self.rel;
+        let hit = |fty: TyId| match rel.kind(fty) {
+            TyKind::Buffer(elem) => ty.is_none_or(|t| rel.inline_in(t, *elem) || rel.inline_in(*elem, t)),
+            _ => false,
+        };
+        let fields: Vec<FieldRef> = self.fields.iter().filter(|(_, fty)| hit(*fty)).map(|(f, _)| *f).collect();
+        for f in fields {
+            self.drop_field(f, "an intrinsic moves an element of the array");
+        }
+    }
+
     fn operand(&mut self, locals: &[LocalDecl], o: &Operand) {
         match o {
             // a struct value moved out of the object a pointer points to is the same object in another place
@@ -316,6 +331,10 @@ impl Scan<'_> {
                                 if p.whole_local().is_some_and(|l| element_links.contains(&l)));
                             if to_element {
                                 self.element_write(target);
+                                // (the window check follows `replace` on an element; no other intrinsic)
+                                if *kind != Intrinsic::Replace {
+                                    self.elements_moved(target);
+                                }
                             } else {
                                 self.wild_write(target, "an intrinsic writes through a pointer that may reach the field");
                             }
@@ -361,10 +380,12 @@ pub(super) fn poisoned(
     bodies: &HashMap<DefId, Body>,
     candidates: &Candidates,
 ) -> Vec<(Candidate, String)> {
+    // (the fields the candidates depend on: those they speak about, and those whose writes change what an object
+    // owns or holds)
     let fields: Vec<(FieldRef, TyId)> = candidates
-        .set
-        .iter()
-        .flat_map(Candidate::fields)
+        .by_field
+        .keys()
+        .copied()
         .collect::<BTreeSet<_>>()
         .into_iter()
         .filter_map(|f| Some((f, field_ty(rel, f.strukt, f.field)?)))

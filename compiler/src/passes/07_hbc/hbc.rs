@@ -528,7 +528,7 @@ impl Hbc<'_, '_> {
         }
         // destructions into whose group no stored link points, where no local holds a counted link either
         let mut by_facts = by_facts;
-        by_facts.extend(invariants.proven_checks(rel, &mir.bodies));
+        by_facts.extend(invariants.proven_checks(rel, &mir.bodies, &links));
         self.prove_by_facts(&by_facts, &[RtKind::LifetimeCheck, RtKind::RelocationCheck]);
         // a destruction that stays checked: name the link that still points into the object, where one is known
         for (id, hint) in invariants.hints() {

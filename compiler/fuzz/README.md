@@ -29,6 +29,10 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 | `--destructor-percent P` | percentage of programs with destructor scenarios: explicit and error-path destructors, generic wrappers (default 20) |
 | `--thread-local-percent P` | percentage of programs with thread-local scenarios: links and slices into the storage of `@tls` globals, held over calls and recursion that grow it (default 20) |
 | `--structure-percent P` | percentage of programs with structure scenarios: random operations on an intrusive doubly linked list and a search tree with parent links (default 20; e.g. 100 for a campaign on them) |
+| `--structure-array-percent P` | percentage of the structure scenarios that work on structures with arrays of owners — an n-ary tree, a graph, a bag of mirrored pairs — instead of the lists and the search tree (default 40; `0`: only lists and the search tree, `100`: only the structures with arrays) |
+| `--structure-keyed-percent P` | percentage of the structure scenarios that work on keyed structures instead — a scheduler with an observer link that is cleared by task id, a cache with an index of links that are taken out by key (default 15; `100` for a campaign on them) |
+| `--structure-call-percent P` | percentage of the structure scenarios on lists and trees (search tree, n-ary tree) that also take objects out and put them back across calls: helpers that return a detached node and helpers that re-attach it, nodes held in variables and owner parameters across calls (default 30; `0`: the operations of earlier campaigns only) |
+| `--structure-pub-percent P` | percentage of the programs with structure scenarios that declare one or two `pub` functions which nothing calls and which would break an invariant of a structure the program uses (default 10): the program stays legal, but the checks the invariant would have proven must stay |
 | `--structure-break-percent P` | probability, in percent, that an operation of a structure scenario breaks an invariant of the structure (default 3; `0`: the structures stay intact, and no check inside them may fail) |
 | `--count-percent P` | percentage of programs with counting scenarios: intrusive lists, parent links, local worklists, objects owned by locals (default 30; with `--context-weight 0` the node types of most of them get typed count updates) |
 | `--configs C1,C2,..` | compile every program only in these configurations, named as in the reports (e.g. `full/parent,optimized/parent` for quick runs of a modified compiler; default: all sixteen) |
@@ -175,7 +179,8 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   (`r->drop()`, `DtRes::drop(r)`), through function pointers (`dt_pick`) or by unpacking (link holders too, binding,
   ignoring or skipping the link) — so destructors are reached by named calls, by the calls inserted at error exits
   and through pointers.
-- `structures.rs` (items in `structures.oof`): intrusive structures used through their operations (each scenario a
+- `structures.rs` (items in `structures.oof`; every structure is a part of that file that only the programs
+  using it declare): intrusive structures used through their operations (each scenario a
   function `st_runN()` called by `main`, with a random stream of its own): a doubly linked list `StL` (owning
   `next`, links `prev` and `tail`; `push_back` in the two-line shape `t.next = new ..; this.tail = t.next`) and a
   search tree `StTree` with parent links, written like the programs of users. Two lists and a tree get a random
@@ -214,6 +219,107 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   whose links are written while slots of other types are known to be `none`, and in an eighth of the programs each
   links to a node that is a local value or lies inside another object (either takes the node type out of the typed
   count updates).
+- `structures/owned_arrays.rs` (items in the parts of `structures.oof` on arrays): the structure scenarios on
+  structures that own their objects through growable arrays (`--structure-array-percent` of the structure
+  scenarios; each works on one to three of the families, and the structs of a family are declared only in the
+  programs that use it):
+  - an n-ary tree `StKTree` of nodes `StK(i64 id, [*mut StK] kids, ?&mut StK parent)`: `add`, a recursive and an
+    iterative `find`, `detach` (clears the parent link, `swap_remove`), `attach`, `reparent`, `remove`, `merge`
+    (a `pop` loop that moves the children to another node), walks (`hash`, `size`, `path_of` along the parent
+    links), whole arrays of children moved and swapped with the parent links fixed afterwards (`adopt_all`,
+    `swap_kids`), an element replaced (`replace_child`), pushed by a helper that only gets a link to the array
+    (`push_via`), taken out and pushed again (`cycle_kids`) or popped (`pop_kid`), a subtree moved to the other
+    tree (`st_k_move`) or kept in a free array while its tree is destroyed (`st_k_local`), whole trees destroyed
+    by an overwrite, in a callee (`st_k_reset`, `st_k_eat`) and at the end of the scope; and a detached subtree in the
+    variable `held` across other operations, put back into either tree or dropped;
+  - a graph `StG` that owns its vertices `StV(i64 id, [&mut StV] out, [&mut StV] inc, i64 mark)` in `verts`:
+    `add_vertex`, `add_edge`, `remove_edge`, `remove_vertex` and `remove_last` (unlink by id with the help of the
+    back edges, then `swap_remove` / `pop`), `bfs` with a queue of links, links to vertices in the array `pins`
+    of the scenario (taken out before a vertex dies) and in a local array of a function (`st_g_collect`);
+  - a bag `StBag([*mut StPair] items)` whose pairs are mirrored with peers outside the bag (`pair.peer` /
+    `peer.pair`): `add`, `unpair`, `clear` (unlinks the peers, then pops), `pass` to the other bag, `retarget`,
+    `renew` (an element replaced with the peer's link moved over), a bag that lives inside a function
+    (`st_bag_scope`), peers replaced after `st_peer_free`.
+
+  Only a random part of the optional operations is used by one scenario — none, a few or most of them, and
+  among them the statements `swap(&mut k, &mut k2)`, `swap(&mut bag, &mut bag2)` and the subtree taken out of
+  `held` by `replace` instead of a move — so that programs differ in the functions an analysis has to follow. The operations keep "the parent link of a node in `q.kids` is `none` or
+  `q`" and "no link from outside points to what is destroyed". Their breakers (with
+  `--structure-break-percent`, like those of the lists; most are followed by the destruction of the target of
+  the link they leave behind — `remove`, `st_k_reset` or an overwrite of the tree — and then fail the lifetime
+  check `L` in the fully instrumented program, unless the search for a node failed or the node with the stale
+  link is destroyed together with the target):
+  a `detach` that leaves the parent link in place while the subtree lives in `held` (`bk_detach`: fails when
+  the old parent or the tree is destroyed first, by the caller, in a callee or at the end of the scope; legal if
+  the subtree is dropped or attached first), a child pushed into one node's array with the parent link to
+  another node (`bk_reparent`), an array of children moved or swapped without fixing the parent links
+  (`bk_take_kids`, `bk_swap_kids`), an element replaced by a node whose parent link points elsewhere
+  (`bk_replace_child`), such a node pushed through a link to the array (`bk_push_via`), a subtree in a free
+  array with its parent link into the tree that is destroyed (`st_k_bk_local`: always fails if the node is
+  found), a properly detached subtree in `held` whose parent link is set to a node of the tree again
+  (`st_k_bk_aim`: no array holds the subtree, so the invariant of the arrays still holds — the destruction of
+  the target must fail nevertheless); a vertex removed with its incoming or its outgoing edges left in place
+  (`bk_remove_vertex`, `bk_remove_source`: fail when the vertex has such an edge), a vertex or the whole graph
+  destroyed while `pins` or a local array links to a vertex (`st_g_bk_collect`); a pair destroyed while its peer
+  links to it (`bk_drop`, `bk_unpair`, `bk_renew`, a bag overwritten or left by `st_bag_bk_scope` without
+  `clear`), a peer replaced while its pair links to it, and — in scenarios with breakers — sometimes no
+  cleanup at the end, before a tree, the graph or a bag is consumed by a function (`st_k_eat`, `st_g_eat`,
+  `st_bag_eat`) and destroyed there under the links of the variables that stay behind (what lives to the end of
+  the scope dies together with them, which is legal).
+- `structures/across_calls.rs` (optional parts of `structures.oof`; `--structure-call-percent` of the scenarios
+  on lists and trees): objects that are taken out of their structure and put back *across calls*, so that an
+  analysis has to know what a callee does while the structure is not in the shape of its invariants.
+  - search tree: a subtree is taken out of its slot with the parent link cleared, a function is called — an empty
+    one (`hold_nop`), one that reads the detached node (`hold_weigh`), one that writes a scalar field of it
+    through a link (`hold_touch`) — and the subtree is put back, by the same function or by a helper that gets
+    the slot link and the owner (`hold_put` with `st_t_put_back`); a helper that returns the detached subtree
+    and a second one that grafts it in again (`take_sub`, `graft_sub`: in one function as `regraft`, or with
+    the subtree in the variable `hsub` of the scenario across other operations, grafted into either tree);
+  - lists: a node popped by a helper (`take_front`), held in the variable `hn`, in a function (`roll`) or in
+    an owner parameter while the rest of its list is destroyed (`st_l_carry`), read and written through links
+    (`st_n_peek`, `st_n_set`), and pushed back by a helper (`put_back`, `put_front`);
+  - n-ary tree: `st_k_take_first` / `st_k_take_last` remove a child with `swap_remove` / `pop`, clear its
+    parent link and return it, `st_k_adopt` sets the link and pushes (`take_kid`, `adopt_kid`); the child goes
+    back into the same node (`recycle`), is held by a function across the destruction of another subtree
+    (`st_k_hold`; `st_k_carry` holds it in an owner parameter), or lives in `held` across other operations
+    including the destruction of its old parent.
+
+  Their breakers (half of the breakers of such a scenario) keep a link that should have been cleared or set
+  while the object is held across the destruction of the link's target: a subtree, child or list node that is
+  taken out with its `parent` / `prev` link in place and kept by the caller (`bk_take_sub`, `bk_grab_kid`,
+  `bk_take_back`; the scenario then destroys the tree, the old parent or the list most of the time), by the
+  function that destroys the tree itself (`bk_hold_wipe`, `bk_grab_wipe`) or through a callee (`bk_hold_call`,
+  `st_k_bk_hold`), or passed as an argument to a function that holds it while it calls the function that
+  destroys the tree (`st_t_bk_keep`, `st_k_bk_keep`); a helper that hangs the object below another node
+  without setting its parent link, followed by the destruction of the old parent (`bk_rehang` with
+  `st_t_hang` into the other tree, `bk_move_kid` with `st_k_bk_adopt`); and the whole array of children moved
+  into a local variable before the node is destroyed (`bk_kids_local`). Each fails the lifetime check `L`
+  identically with full and optimized instrumentation when the node is found and has a parent (a child).
+- `structures/keyed.rs` (the last parts of `structures.oof`; `--structure-keyed-percent` of the structure
+  scenarios): structures whose links are taken away *by key* before an object is destroyed, which is correct
+  only because keys are unique — nothing is proven for them, the checks have to stay.
+  - a scheduler `StSched` in the shape of a round-robin task queue: two intrusive FIFO queues `StQ` of tasks
+    (`next` owns, `tail` links), the observer link `last` to the task that ran last; `spawn` (unique ids),
+    `step`, `wake_all` (a splice), `kill(id)` (looks the task up — one that never ran cannot be `last` —, clears
+    `last` if its id is `id`, then removes and destroys the task with that id), schedulers destroyed with tasks
+    queued. Breakers: a kill that leaves `last` (`bk_kill_keep`), one that compares `last` with another id
+    (`bk_kill_other`), a `step` that sets `last` before the finished task is destroyed (`bk_step_keep`), and a
+    second task with the id of the one that ran last (`bk_twin_asleep`: the legal `kill` then looks at the
+    twin, which never ran, and destroys the other task under `last`);
+  - a cache `StCache` in the shape of an LRU cache: the entries in a recency list (`next` owns, `prev` and
+    `tail` link), one link per entry in the array `index`; `put` (update or insert, eviction of the tail),
+    `get` (moves to the front), `remove(key)` and `evict` (take the link with the key out of the index, then
+    destroy the entry), `clear`. Breakers: an entry destroyed with its link in the index (`bk_forget`,
+    `bk_clear_list`) or after the link of another key was taken out (`bk_unindex_other`), and a second entry
+    with a key in use at the tail (`bk_twin_tail`: the legal `evict` then takes the other entry's link out);
+  - in the graph of `owned_arrays.rs`: a second vertex with an id in use and an edge to each of the two
+    (`bk_twin`), after which the legal `remove_vertex` unlinks the edge to the wrong one.
+- unused `pub` functions (`--structure-pub-percent`; `DECOYS` in `structures.rs`): one or two of `pub_steal`,
+  `pub_cut`, `st_pub_share` (lists), `pub_graft`, `pub_aim` (search tree), `pub_loose` (n-ary tree),
+  `pub_cut_vertex`, `pub_lose`, `pub_kill`, `pub_forget` are declared for the structures a program uses. Each
+  would break an invariant (a shared tail, a stale parent link, an object destroyed under a link), and nothing
+  calls it: the program behaves as without it, but an analysis must not assume that it never runs. These are
+  the only items that are declared without being used.
 - global variables: an immutable `i32 FZ_K` (links to it never dangle), a shared-mutable `smu i64 fz_shared`, and a
   thread-local `@tls mut ?*S fz_slot`, which owns heap storage that no local owns.
 - `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves

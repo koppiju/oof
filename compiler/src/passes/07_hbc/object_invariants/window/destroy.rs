@@ -31,7 +31,7 @@ impl<'r> Exec<'_, 'r> {
                 _ => {}
             },
             Loc::Obj(o) => self.kill(o),
-            Loc::Unmodeled => {}
+            Loc::Unmodeled | Loc::Elem(_) => {}
         }
     }
 
@@ -49,8 +49,17 @@ impl<'r> Exec<'_, 'r> {
     /// After a proof that failed for want of a field's value: a case split on that value (the statement is executed
     /// again in each case).
     pub(super) fn retry_with_wanted(&self, proof: &Proof) -> Res<()> {
-        let Some(slot @ Slot::Field(o, i)) = self.wanted.take().filter(|_| proof.is_err()) else { return Ok(()) };
         let rel = self.w.rel;
+        let wanted = self.wanted.take().filter(|_| proof.is_err());
+        // (a variable that holds an owner from an earlier window)
+        if let Some(slot @ Slot::Local(l)) = wanted {
+            let ty = self.w.body.locals[l.0 as usize].ty;
+            return match pointee(rel, ty) {
+                Some(target) => self.split_pointer(slot, target, is_optional(rel, ty)),
+                None => Ok(()),
+            };
+        }
+        let Some(slot @ Slot::Field(o, i)) = wanted else { return Ok(()) };
         match field_ty(rel, self.st.objs[o].ty, i).and_then(|t| Some((pointee(rel, t)?, is_optional(rel, t)))) {
             Some((target, optional)) => self.split_pointer(slot, target, optional),
             None => Ok(()),
@@ -111,7 +120,7 @@ impl<'r> Exec<'_, 'r> {
             root_types.extend(owned.set);
         }
         if roots.is_empty() {
-            return Ok(Premises { roots: BTreeSet::new(), locals });
+            return Ok(Premises { roots: BTreeSet::new(), locals, owners: BTreeSet::new() });
         }
         // the named objects of the group; it is open if it may have members the path has not named
         let mut members = roots.clone();
@@ -127,9 +136,16 @@ impl<'r> Exec<'_, 'r> {
                     Some(V::Ptr(c)) if owner => members.push(c),
                     Some(V::Agg(c)) => members.push(c),
                     Some(V::None) => {}
+                    // the elements of an array of owners
+                    Some(V::Buf(k)) => {
+                        let buf = &st.bufs[k];
+                        members.extend(buf.now.iter().copied().filter(|e| !members.contains(e)).collect::<Vec<_>>());
+                        open |= !buf.all_known || buf.tainted;
+                    }
                     Some(_) if owner && st.objs[q].cur.contains_key(&i) => return Err(None),
-                    // a field that is not followed (an array, an unknown owner) may own members not named here
-                    _ => open |= owner || owns_heap(rel, ty, i),
+                    // a field that is not followed: what it owns (an array, a tuple, ..) may be a member that
+                    // a link class of the roots points into
+                    _ => open |= owner || field_ty(rel, ty, i).is_some_and(|t| self.owns_linked(t, &root_types)),
                 }
             }
         }
@@ -168,15 +184,16 @@ impl<'r> Exec<'_, 'r> {
                 return Err(None);
             }
         }
+        let mut owners = BTreeSet::new();
         for r in &root_types {
             if inv.links.wild.all || inv.links.wild.set.contains(r) {
                 return Err(None);
             }
             for class in inv.links.fields.get(r).map_or(&[][..], Vec::as_slice) {
-                self.bounded(*class, *r, &group)?;
+                owners.extend(self.bounded(*class, *r, &group)?);
             }
         }
-        Ok(Premises { roots: root_types, locals })
+        Ok(Premises { roots: root_types, locals, owners })
     }
 
     /// The objects that owned the roots of the group at the start of the window (they are no members).
@@ -187,8 +204,9 @@ impl<'r> Exec<'_, 'r> {
     }
 
     /// Whether no object outside the group holds a link into it in its field `class` (a link to objects of the
-    /// struct type `r`).
-    pub(super) fn bounded(&self, class: FieldRef, r: TyId, group: &Group) -> Result<(), Option<String>> {
+    /// struct type `r`). `Some` with the struct of the class if the proof is that of an `Up` invariant, which leaves
+    /// a premise about the variables of calling functions ([`Premises::owners`]).
+    pub(super) fn bounded(&self, class: FieldRef, r: TyId, group: &Group) -> Result<Option<TyId>, Option<String>> {
         let (rel, inv, st) = (self.w.rel, self.w.inv, &self.st);
         let h = class.field;
         let outside: Vec<Sym> = (0..st.objs.len())
@@ -237,7 +255,7 @@ impl<'r> Exec<'_, 'r> {
                         }
                     }
                 }
-                return Ok(());
+                return Ok(None);
             }
             // a back link to a member comes from an object one of its forward fields pointed to at the start
             let known = |q: Sym, n: u32| match st.objs[q].init.get(&n) {
@@ -254,7 +272,7 @@ impl<'r> Exec<'_, 'r> {
                 }
             };
             let all_known = targets().all(|q| forwards.iter().all(|n| known(q, *n)));
-            return if !group.open && all_known { Ok(()) } else { Err(None) };
+            return if !group.open && all_known { Ok(None) } else { Err(None) };
         }
         if inv.contains(&Candidate::Owned(class)) {
             let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
@@ -307,9 +325,131 @@ impl<'r> Exec<'_, 'r> {
                     return Err(None);
                 }
             }
-            return Ok(());
+            return Ok(None);
+        }
+        if inv.contains(&Candidate::Up(class)) && !group.moved {
+            // (with `Detached`, the objects in the variables of calling functions have no link)
+            let detached = inv.contains(&Candidate::Detached(class));
+            return self.bounded_up(class, group, detached).map(|()| (!detached).then_some(class.strukt));
         }
         Err(None)
+    }
+
+    /// Whether a value of type `t` owns heap storage of one of the root types that a link class points into.
+    fn owns_linked(&self, t: TyId, root_types: &BTreeSet<TyId>) -> bool {
+        let (rel, links) = (self.w.rel, &self.w.inv.links);
+        let owned = rel.heap_roots_of_value(t);
+        let linked = |r: &TyId| links.wild.set.contains(r) || links.fields.contains_key(r);
+        owned.all || links.wild.all || owned.set.iter().any(|r| linked(r) || !root_types.contains(r))
+    }
+
+    /// Whether the object is known to lie outside the (open) group: it is not below a member as far as the state
+    /// knows, and what it hangs below is above the roots, new and nowhere the state does not follow, or in a
+    /// variable.
+    fn outside(&self, group: &Group, p: Sym) -> bool {
+        let st = &self.st;
+        let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
+        let above = self.above_roots(group);
+        let mut top = p;
+        let mut seen = vec![p];
+        loop {
+            if group.members.contains(&top) {
+                return false;
+            }
+            if above.contains(&top) {
+                return true;
+            }
+            match st.parent(&owner, top, When::Now).filter(|q| !seen.contains(q)) {
+                Some(q) => {
+                    seen.push(q);
+                    top = q;
+                }
+                None => break,
+            }
+        }
+        let obj = &st.objs[top];
+        let in_variable = obj.home.is_some_and(|l| st.locals.get(&l) == Some(&V::Agg(top)));
+        (obj.kind == Kind::New && !obj.escaped) || (obj.rooted && !obj.moved) || in_variable
+    }
+
+    /// The `Up` route of [`Self::bounded`]: a link of the class into a member is that of an object the member
+    /// holds — a member too —, or of an object that no object holds. Those are in variables: the ones of this
+    /// function are inspected here, those of calling functions are a premise of the proof. Named objects whose
+    /// holder changed in this window are inspected one by one.
+    ///
+    /// With `detached` (the `Detached` invariant of the class holds), an object that no object holds and that the
+    /// path has not named has no link: it was in a variable at the start of the window (an object that leaves its
+    /// holder is named, [`State::unseen_free`]) and is unchanged. Only named objects are inspected then.
+    fn bounded_up(&self, class: FieldRef, group: &Group, detached: bool) -> Result<(), Option<String>> {
+        let (rel, st) = (self.w.rel, &self.st);
+        let (t, h) = (class.strukt, class.field);
+        let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
+        // (what came to be held without the state knowing is judged at the end of the window; a destruction before
+        // that must not rely on it)
+        if st.blind.iter().any(|(s, _)| *s == t) || self.w.unseen_holder(st, t).is_some() {
+            return Err(None);
+        }
+        // the link of `y` points to no member
+        let apart = |y: Sym| match st.val(y, h) {
+            Some(V::None) => Ok(()),
+            Some(V::Ptr(p)) if group.members.contains(&p) => {
+                let field = super::super::field_name(rel, class);
+                Err(st.objs[y].name.as_ref().map(|n| format!("`{n}.{field}`")))
+            }
+            Some(V::Ptr(p)) if !group.open || self.outside(group, p) => Ok(()),
+            Some(V::Ptr(_)) => Err(None),
+            _ => {
+                self.want(Slot::Field(y, h));
+                Err(None)
+            }
+        };
+        let displaced = match self.w.displaced(st, t) {
+            Some(displaced) => displaced,
+            None if detached => return Err(None),
+            None => Vec::new(),
+        };
+        // the variables of this function that may hold an object no object holds
+        for &l in st.holding.iter().filter(|l| !detached && !self.is_cell(**l)) {
+            let ty = self.w.body.locals[l.0 as usize].ty;
+            if !super::super::may_hold_free(rel, ty, t) {
+                continue;
+            }
+            let plain = pointee(rel, ty) == Some(t) || ty == t;
+            match st.locals.get(&l) {
+                Some(V::None) => {}
+                Some(V::Ptr(y) | V::Agg(y)) if plain => {
+                    if !group.members.contains(y) {
+                        apart(*y)?;
+                    }
+                }
+                Some(V::Buf(k)) if st.bufs[*k].all_known && !st.bufs[*k].tainted => {
+                    for y in &st.bufs[*k].now {
+                        apart(*y)?;
+                    }
+                }
+                None if plain && !st.lost.contains(&Slot::Local(l)) => {
+                    self.wanted.set(Some(Slot::Local(l)));
+                    return Err(None);
+                }
+                _ => return Err(None),
+            }
+        }
+        // the named objects outside the group
+        for y in (0..st.objs.len()).filter(|y| st.objs[*y].ty == t && !st.objs[*y].dead && !group.members.contains(y)) {
+            let obj = &st.objs[y];
+            let known = matches!(st.val(y, h), Some(V::None | V::Ptr(_)));
+            // an object that is held as at the start has the link it had then: `none`, or one to its holder (were
+            // that a member, the object would be one)
+            let as_at_start = !obj.cur.contains_key(&h)
+                && match st.parent(&owner, y, When::Now) {
+                    Some(q) => st.parent(&owner, y, When::Unwritten) == Some(q),
+                    None => obj.kind != Kind::New && !obj.rooted && !obj.moved && !obj.transit,
+                };
+            if known || !as_at_start || displaced.contains(&y) {
+                apart(y)?;
+            }
+        }
+        Ok(())
     }
 
     /// Marks the object and the objects it is known to own as destroyed.
@@ -323,17 +463,14 @@ impl<'r> Exec<'_, 'r> {
             match self.st.val(o, i) {
                 Some(V::Ptr(q)) if owned => self.kill(q),
                 Some(V::Agg(q)) => self.kill(q),
+                Some(V::Buf(k)) => {
+                    for q in self.st.bufs[k].now.clone() {
+                        self.kill(q);
+                    }
+                }
                 _ => {}
             }
         }
     }
 }
 
-/// Whether field `i` of the struct `s` owns heap storage (an owner, a growable array of owners, ...): a member of a
-/// destroyed group may own further members through it.
-fn owns_heap(rel: &TypeRel, s: TyId, i: u32) -> bool {
-    field_ty(rel, s, i).is_some_and(|t| {
-        let roots = rel.heap_roots_of_value(t);
-        roots.all || !roots.set.is_empty()
-    })
-}

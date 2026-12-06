@@ -1,0 +1,48 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: a child is taken out of its parent's array without clearing its parent link and kept in a variable;
+// the old parent is then destroyed in the same function. The inferred invariant (a parent link points to the
+// holder of the node) says nothing about a node no object holds: the destruction keeps its check and fails.
+use std.io
+
+struct Node(i64 id, [*mut Node] kids, ?&mut Node parent)
+
+struct Tree(*mut Node root)
+
+impl Node {
+    u0 mut.add(i64 id) { this.kids.push(new Node(id, new [*mut Node], this)) }
+
+    ?&mut Node mut.find(i64 id) {
+        if this.id == id { return this }
+        for i in 0..this.kids.len {
+            if some(n) = this.kids[i].find(id) { return n }
+        }
+        none
+    }
+
+    i64 .sum() {
+        mut i64 s = this.id
+        for &k in this.kids { s += k.sum() }
+        s
+    }
+}
+
+// takes the first child out of `p`; its parent link stays
+?*mut Node take_first(&mut Node p) {
+    if p.kids.len == 0 { return none }
+    p.kids.swap_remove(0)
+}
+u8 main() {
+    t := Tree(new Node(1, new [*mut Node], none))
+    t.root.add(2)
+    t.root.add(3)
+    if some(n) = t.root.find(2) { n.add(4) }
+    if some(n) = t.root.find(3) { n.add(5) }
+    mut ?*mut Node held = none
+    if some(n) = t.root.find(2) { held = take_first(n) }
+    if t.root.kids.len > 0 { discard t.root.kids.swap_remove(0) }
+    if some(h) = held {
+        if some(p) = h.parent { io::println(f"parent {p.id}") } else { io::println("no parent") }
+    }
+    io::println(f"sum {t.root.sum()}")
+    0
+}
