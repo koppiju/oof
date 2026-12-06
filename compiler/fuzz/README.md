@@ -87,8 +87,9 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
 - `exchange.rs`: `replace(&mut place, value)` (the old value lives on in a new local) and `swap(&mut a, &mut b)` of
   owners, optional owners, whole structs, arrays and links; `fz_relinkN(&mut h, link)`, a callee that replaces the
   link in a link variable through a link to the variable.
-- global variables: an immutable `i32 FZ_K` (links to it never dangle) and a thread-local `@tls mut ?*S fz_slot`,
-  which owns heap storage that no local owns.
+- `concurrency.rs`: shared-mutable integers (`smu i32`, local and global) and `lock` blocks on them.
+- global variables: an immutable `i32 FZ_K` (links to it never dangle), a shared-mutable `smu i32 fz_shared`, and a
+  thread-local `@tls mut ?*S fz_slot`, which owns heap storage that no local owns.
 - `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves
   in loops, merges after branches), and the places reachable from them, so that moved values are not used again.
 

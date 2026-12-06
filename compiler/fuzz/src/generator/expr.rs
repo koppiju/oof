@@ -57,6 +57,8 @@ impl Gen {
             }
             Ty::Opt(_) => vec![(Wrap, 50), (Read, 35), (Call, call)],
             Ty::Link(..) | Ty::Slice(..) => vec![(Borrow, 55), (Read, 30), (Unwrap, 2), (Call, call)],
+            // shared-mutable integers are only declared and locked
+            Ty::Smu => Vec::new(),
         };
         let mut weights: Vec<usize> = candidates.iter().map(|c| c.1).collect();
         while let Some(i) = self.rng.weighted(&weights) {

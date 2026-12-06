@@ -18,7 +18,8 @@ pub struct Var {
     pub moved: Vec<Path>,
     /// loop nesting depth at the declaration: tracked moves are only generated at the same depth
     pub loop_depth: usize,
-    /// nothing may be moved out of bindings (they denote another place) and of global variables
+    /// nothing may be moved out of bindings (they denote another place), and of global and shared-mutable
+    /// variables
     pub movable: bool,
     /// the binding of an immutable `lock` (a link `&T`): everything reached through it is frozen
     pub frozen: bool,
@@ -90,7 +91,7 @@ impl Scope {
         v.frozen = !mutable;
     }
 
-    /// Declares a global variable.
+    /// Declares a global or shared-mutable variable.
     pub fn declare_shared(&mut self, name: String, ty: Ty, mutable: bool) {
         self.declare(name, ty, mutable);
         self.vars.last_mut().expect("just declared").movable = false;

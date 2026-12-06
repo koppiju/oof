@@ -1,5 +1,6 @@
 //! Statements: declarations, assignments (overwrites), buffer operations, calls, control flow, `lock` blocks,
-//! `match`, early exits and failures. The statements of [`super::exchange`] are chosen here too.
+//! `match`, early exits and failures. The statements of [`super::exchange`] and [`super::concurrency`] are chosen
+//! here too.
 
 use super::Gen;
 use super::scope::Place;
@@ -35,6 +36,8 @@ enum Kind {
     Replace,
     Swap,
     Relink,
+    SmuLet,
+    SmuLock,
 }
 
 impl Gen {
@@ -52,7 +55,7 @@ impl Gen {
         use Kind::*;
         let nest = self.cur.blocks < self.limits.block_depth;
         let in_loop = self.cur.loops > 0;
-        let table: [(Kind, usize); 27] = [
+        let table: [(Kind, usize); 29] = [
             (Let, 26),
             (Assign, 16),
             (StoreLink, 8),
@@ -80,6 +83,8 @@ impl Gen {
             (Replace, 6),
             (Swap, 6),
             (Relink, 8),
+            (SmuLet, 1),
+            (SmuLock, 4),
         ];
         let mut weights: Vec<usize> = table.iter().map(|t| t.1).collect();
         while let Some(i) = self.rng.weighted(&weights) {
@@ -113,6 +118,8 @@ impl Gen {
                 Replace => self.replace(),
                 Swap => self.swap(),
                 Relink => self.relink(),
+                SmuLet => self.smu_let(),
+                SmuLock => self.smu_lock(),
             };
             if ok {
                 self.emitted += 1;

@@ -2,7 +2,7 @@
 
 use super::FnCtx;
 use super::Gen;
-use super::types::{CONSTANT, EnumDef, FnSig, Globals, Receiver, SLOT, StructDef, Ty, enum_name, struct_name};
+use super::types::{CONSTANT, EnumDef, FnSig, Globals, Receiver, SHARED, SLOT, StructDef, Ty, enum_name, struct_name};
 
 impl Gen {
     /// The whole program as source text.
@@ -16,6 +16,7 @@ impl Gen {
         }
         self.globals = Globals {
             constant: self.rng.chance(50),
+            shared: self.rng.chance(40),
             slot: self.rng.chance(40).then(|| self.rng.below(self.structs.len())),
         };
         self.declare_fns();
@@ -79,6 +80,9 @@ impl Gen {
         if self.globals.constant {
             out.push(format!("i32 {CONSTANT} = 7"));
         }
+        if self.globals.shared {
+            out.push(format!("smu i32 {SHARED} = 0"));
+        }
         if let Some(s) = self.globals.slot {
             out.push(format!("@tls mut ?*mut {} {SLOT} = none", struct_name(s)));
         }
@@ -89,6 +93,9 @@ impl Gen {
     fn declare_globals(&mut self) {
         if self.globals.constant {
             self.scope.declare_shared(CONSTANT.to_string(), Ty::Int, false);
+        }
+        if self.globals.shared {
+            self.scope.declare_shared(SHARED.to_string(), Ty::Smu, true);
         }
         if let Some(s) = self.globals.slot {
             self.scope.declare_shared(SLOT.to_string(), Ty::opt(Ty::owner(Ty::Struct(s))), true);
