@@ -4,7 +4,7 @@
 // representation differs from that of `?never`.
 use std.io
 
-errset Err { BAD }
+errset Err ( BAD )
 
 copy struct S(i32 v)
 

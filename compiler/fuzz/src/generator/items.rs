@@ -22,7 +22,7 @@ impl Gen {
         }
         let main = self.main_body();
 
-        let mut out = vec!["use std.io".to_string(), "errset Err { BAD, WORSE }".to_string()];
+        let mut out = vec!["use std.io".to_string(), "errset Err ( BAD, WORSE )".to_string()];
         out.extend(super::indexing::INDEX_HELPERS.iter().map(|s| s.to_string()));
         for (i, s) in self.structs.iter().enumerate() {
             let fields: Vec<String> = s.fields.iter().map(|(n, t)| format!("{t} {n}")).collect();

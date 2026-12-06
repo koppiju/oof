@@ -9,7 +9,7 @@
 //   optimized/label: rejected: <program>:13:130: error: lifetime check L0006 always fails: moving out of `x22.f1` while links may reach it through `x22`, but `x23` still links into it
 // re-check: cargo run -p oof-fuzz --release -- check <this file>
 use std.io
-errset Err { BAD, WORSE }
+errset Err ( BAD, WORSE )
 @affine struct S0(i32 v, S1 f1, i32 f2)
 @affine struct S1(i32 v, [i32] f1, ?*S1 f2, i32 f3, [&S0] f4)
 *S0 f6(&mut S1 p4, i32 p5) !Err {

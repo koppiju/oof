@@ -59,7 +59,7 @@ fn lambdas_capture_nothing() {
 #[test]
 fn lambdas_hide_the_enclosing_control_flow() {
     err_main("loop { f := () => { break }; break }", "`break` outside of a loop");
-    err("errset E { A }\nu0 f() !E { g := () => oof::E::A }\nu8 main() { 0 }", "a lambda cannot fail");
+    err("errset E ( A )\nu0 f() !E { g := () => oof::E::A }\nu8 main() { 0 }", "a lambda cannot fail");
     // `return` returns from the lambda, also in a context block
     ok_main("p := context { f := (u32 x) => { return x }; f(1) }\nv := Promise::join(p)");
 }

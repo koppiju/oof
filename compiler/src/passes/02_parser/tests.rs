@@ -1049,9 +1049,21 @@ fn enum_variants_in_braces() {
     assert_eq!(module.items.len(), 2);
 }
 
+/// D118: the error ids are listed in parentheses; braces are an error with a fix, and the set is still parsed.
+#[test]
+fn errset_ids_in_braces() {
+    let src = "errset IoErr { NOT_FOUND, DENIED }\nu8 main() { 0 }";
+    let (module, errors) = parse_module(src);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].msg, "error ids are listed in parentheses: `errset IoErr(NOT_FOUND, DENIED)`");
+    assert_eq!(errors[0].fixes[0].apply(src), "errset IoErr ( NOT_FOUND, DENIED )\nu8 main() { 0 }");
+    let ItemKind::Errset(es) = &module.items[0].kind else { panic!() };
+    assert!(matches!(&es.body, ErrsetBody::Enumeration(ids) if ids.len() == 2));
+}
+
 #[test]
 fn errsets() {
-    let ItemKind::Errset(es) = only_item("errset IoErr { NOT_FOUND, DENIED, }").kind else { panic!() };
+    let ItemKind::Errset(es) = only_item("errset IoErr ( NOT_FOUND, DENIED, )").kind else { panic!() };
     assert!(matches!(&es.body, ErrsetBody::Enumeration(ids) if ids.len() == 2));
     let ItemKind::Errset(es) = only_item("pub errset App = IoErr | geo::ParseErr;").kind else { panic!() };
     let ErrsetBody::Union(paths) = es.body else { panic!() };

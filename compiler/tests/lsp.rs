@@ -567,7 +567,7 @@ fn completion_offers_the_variants_of_the_matched_enum_in_patterns() {
 #[test]
 fn completion_offers_the_errors_a_function_may_raise() {
     let main = uri(&workspace("completion_errors").join("main.oof"));
-    let text = "/// Parsing failed.\nerrset ParseErr { EMPTY, BAD }\nerrset IoErr { BAD, GONE }\nerrset Other { X }\n\
+    let text = "/// Parsing failed.\nerrset ParseErr ( EMPTY, BAD )\nerrset IoErr ( BAD, GONE )\nerrset Other ( X )\n\
                 u32 parse([]char s) !ParseErr | IoErr {\n    if s.len == 0 { oof::EMPTY }\n    0\n}\nu8 main() { 0 }\n";
     let mut client = Client::start();
     client.open(&main, text);

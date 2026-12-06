@@ -97,7 +97,7 @@ variant         = identifier [ "=" const_expr ]                       // unit va
                 | identifier "(" type { "," type } [ "," ] ")"         // tuple variant
                 | identifier "(" field { "," field } [ "," ] ")" ;     // record variant
 errset_decl     = "errset" identifier
-                  ( "{" identifier { "," identifier } [ "," ] "}"
+                  ( "(" identifier { "," identifier } [ "," ] ")"
                   | "=" errset_ref "|" errset_ref { "|" errset_ref } terminator ) ;
 errset_ref      = path ;                                              // includes "empty" and "all"
 

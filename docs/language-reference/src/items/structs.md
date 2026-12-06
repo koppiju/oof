@@ -280,7 +280,7 @@ f := Point(1, 2)       // the field-wise constructor
    [Construction](../ownership/lifecycle.md#construction)).
 
 ```oof
-errset AmountErr { NEGATIVE_CENTS }
+errset AmountErr ( NEGATIVE_CENTS )
 
 @affine pub struct Account(i64 cents)   // private field: only `init` builds an account elsewhere
 

@@ -774,7 +774,7 @@ fn failing_destroys_the_locals_like_return() {
     // success, the value is moved into the payload of the return place (`as some` prints any payload projection)
     snapshot(
         &format!(
-            "{POINT}errset E {{ BAD }}\nu32 g(u32 x) !E {{\n if x == 0 {{ oof::BAD }}\n x\n}}\n\
+            "{POINT}errset E ( BAD )\nu32 g(u32 x) !E {{\n if x == 0 {{ oof::BAD }}\n x\n}}\n\
              u32 f(u32 x) !E {{\n p := new Point(1, 2)\n g(x)!\n}}\nu8 main() {{ 0 }}"
         ),
         "f",

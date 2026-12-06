@@ -360,7 +360,7 @@ impl Parser {
         let close_span = self.span();
         self.expect(close)?;
         if braces {
-            self.braced_variants_error(open, close_span);
+            self.braced_list_error("enum variants", "enum Foo(A, B)", open, close_span);
         }
         Ok(EnumItem { copy, name, generics, variants })
     }
@@ -388,18 +388,18 @@ impl Parser {
         Ok(Variant { id: DUMMY_ID, name, kind, span: self.span_from(lo) })
     }
 
-    /// Reports the variant list of an enum written in braces (the form before D96), at both braces.
-    fn braced_variants_error(&mut self, open: Span, close: Span) {
+    /// Reports the list of `what` (enum variants, error ids) written in braces, the form before D96 and D118, at
+    /// both braces; `example` shows the declaration with parentheses.
+    fn braced_list_error(&mut self, what: &str, example: &str, open: Span, close: Span) {
         let edits = vec![Edit { span: open, text: "(".into() }, Edit { span: close, text: ")".into() }];
         self.push_error(ParseError {
-            notes: vec![
-                "the variants are written like the fields of a struct (`struct Point(u32 x, u32 y)`); braces \
-                 enclose blocks and bodies only"
-                    .into(),
-            ],
+            notes: vec![format!(
+                "the {what} are written like the fields of a struct (`struct Point(u32 x, u32 y)`); braces enclose \
+                 blocks and bodies only"
+            )],
             labels: vec![(close, "... and this `}` by `)`".into())],
             fixes: vec![Fix { title: "replace `{` by `(` and `}` by `)`".into(), edits }],
-            ..ParseError::new("enum variants are listed in parentheses: `enum Foo(A, B)`", open)
+            ..ParseError::new(format!("{what} are listed in parentheses: `{example}`"), open)
         });
     }
 
@@ -445,7 +445,7 @@ impl Parser {
         }
     }
 
-    /// `errset E { A, B }` or `errset S = E1 | E2;`
+    /// `errset E(A, B)` or `errset S = E1 | E2;`
     fn errset_item(&mut self) -> PResult<ErrsetItem> {
         self.expect_kw(Keyword::Errset)?;
         let name = self.expect_ident()?;
@@ -463,15 +463,22 @@ impl Parser {
             self.end_stmt()?;
             ErrsetBody::Union(paths)
         } else {
-            self.expect(Punct::LBrace)?;
+            let braces = self.at(Punct::LBrace);
+            let open = self.span();
+            let close = if braces { Punct::RBrace } else { Punct::RParen };
+            self.expect(if braces { Punct::LBrace } else { Punct::LParen })?;
             let mut ids = Vec::new();
-            while !self.at(Punct::RBrace) {
+            while !self.at(close) {
                 ids.push(self.expect_ident()?);
                 if !self.eat(Punct::Comma) {
                     break;
                 }
             }
-            self.expect(Punct::RBrace)?;
+            let close_span = self.span();
+            self.expect(close)?;
+            if braces {
+                self.braced_list_error("error ids", "errset IoErr(NOT_FOUND, DENIED)", open, close_span);
+            }
             ErrsetBody::Enumeration(ids)
         };
         Ok(ErrsetItem { name, body })

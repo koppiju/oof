@@ -14,7 +14,7 @@ oof distinguishes two kinds of failure:
 A function with an error set clause `!E` is *fallible*:
 
 ```oof
-errset MathErr { DIV_ZERO, OVERFLOW }
+errset MathErr ( DIV_ZERO, OVERFLOW )
 
 u32 div(u32 a, u32 b) !MathErr {
     if b == 0 { oof::DIV_ZERO }
@@ -66,7 +66,7 @@ operand of `return`, the operand of `oof e` extends as far to the right as possi
 the operand belongs to the `oof` expression and is not applied to the operand as a postfix operator.
 
 ```oof
-errset ParseErr { EMPTY, BAD_DIGIT }
+errset ParseErr ( EMPTY, BAD_DIGIT )
 
 u32 parse([]char s) !ParseErr {
     if s.len == 0 { oof::EMPTY }
@@ -268,7 +268,7 @@ declared in the trait.
 
 | Construct | Meaning |
 |---|---|
-| `errset E { A, B }` | declares error ids `E::A`, `E::B` |
+| `errset E ( A, B )` | declares error ids `E::A`, `E::B` |
 | `errset U = E \| F` | union of error sets |
 | `T f() !E { ... }` | `f` returns a `T` or fails with an id of `E` |
 | `oof::A` | fail the current function with `A` |

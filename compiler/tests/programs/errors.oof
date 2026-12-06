@@ -3,8 +3,8 @@
 // `catch` typed like `if`/`else`, forwarding through several levels, rethrowing, function pointers and methods.
 use std.io
 
-errset ParseErr { EMPTY, BAD_DIGIT }
-errset RangeErr { TOO_BIG }
+errset ParseErr ( EMPTY, BAD_DIGIT )
+errset RangeErr ( TOO_BIG )
 errset NumErr = ParseErr | RangeErr
 
 u32 parse([]char s) !ParseErr {

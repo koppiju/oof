@@ -22,8 +22,8 @@ copy enum Shape(
 
 copy enum Level(Low = 1, High = 2)
 
-errset ParseErr { EMPTY, BAD_DIGIT }
-errset RangeErr { TOO_BIG }
+errset ParseErr ( EMPTY, BAD_DIGIT )
+errset RangeErr ( TOO_BIG )
 errset NumErr = ParseErr | RangeErr
 
 trait Area {

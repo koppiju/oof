@@ -9,7 +9,7 @@
 //   optimized/label: sanitizer: LeakSanitizer: detected memory leaks; AddressSanitizer: 192 byte(s) leaked in 3 allocation(s).
 // re-check: cargo run -p oof-fuzz --release -- check <this file>
 use std.io
-errset Err { BAD, WORSE }
+errset Err ( BAD, WORSE )
 @affine struct S0(i32 v, ?*S1 f1)
 @affine struct S1(i32 v, [*S0] f1, ?&mut S1 f2)
 ?&mut S1 f3(i32 p1, *S0 p2) {

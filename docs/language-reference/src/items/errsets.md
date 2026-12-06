@@ -5,7 +5,7 @@ return. How errors are thrown and handled is described in [Error handling](../er
 
 ```text
 errset_decl = "errset" identifier
-              ( "{" identifier { "," identifier } [ "," ] "}"
+              ( "(" identifier { "," identifier } [ "," ] ")"
               | "=" errset_ref "|" errset_ref { "|" errset_ref } terminator ) ;
 errset_ref  = path ;
 ```
@@ -15,9 +15,12 @@ There are two forms:
 - An *enumeration* declares new error ids:
 
   ```oof
-  errset IoErr { NOT_FOUND, DENIED, BROKEN_PIPE }
-  errset ParseErr { BAD_TOKEN, UNEXPECTED_EOF }
+  errset IoErr ( NOT_FOUND, DENIED, BROKEN_PIPE )
+  errset ParseErr ( BAD_TOKEN, UNEXPECTED_EOF )
   ```
+
+  The ids are listed in parentheses, like the fields of a struct and the variants of an enum (*since 0.0.6*; braces
+  are a compile error with a fix that replaces them).
 
 - A *union* declares a set that contains every error id of its operands. It declares no new ids:
 
@@ -53,8 +56,8 @@ the same ids are equal, whichever way they are written. This is how the compiler
 (see [Error handling](../errors.md#forwarding-errors)).
 
 ```oof
-errset A { X }
-errset B { Y }
+errset A ( X )
+errset B ( Y )
 errset AB = A | B
 errset BA = B | A       // AB and BA are equal
 ```

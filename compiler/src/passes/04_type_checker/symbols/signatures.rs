@@ -98,12 +98,12 @@ impl Signatures<'_> {
     }
 }
 
-/// `errset IoErr { NOT_FOUND, DENIED }`, `errset Any = IoErr | ParseErr`.
+/// `errset IoErr ( NOT_FOUND, DENIED )`, `errset Any = IoErr | ParseErr`.
 pub(super) fn errset(e: &ast::ErrsetItem) -> String {
     match &e.body {
         ast::ErrsetBody::Enumeration(ids) => {
             let ids: Vec<&str> = ids.iter().map(|i| i.name.as_str()).collect();
-            format!("errset {} {{ {} }}", e.name.name, ids.join(", "))
+            format!("errset {} ( {} )", e.name.name, ids.join(", "))
         }
         ast::ErrsetBody::Union(paths) => {
             format!("errset {} = {}", e.name.name, paths.iter().map(path_str).collect::<Vec<_>>().join(" | "))

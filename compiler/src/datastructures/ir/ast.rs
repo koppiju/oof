@@ -159,7 +159,7 @@ pub struct ErrsetItem {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ErrsetBody {
-    /// `errset E { A, B }`
+    /// `errset E ( A, B )`
     Enumeration(Vec<Ident>),
     /// `errset S = E1 | E2;`
     Union(Vec<Path>),

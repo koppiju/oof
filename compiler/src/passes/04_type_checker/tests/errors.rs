@@ -5,9 +5,9 @@ use crate::datastructures::ir::hir::Handler;
 use crate::datastructures::types::ty::ErrsetTy;
 
 /// Error sets used by several tests.
-const SETS: &str = "errset MathErr { DIV_ZERO, OVERFLOW }\n\
-                    errset IoErr { NOT_FOUND, DENIED }\n\
-                    errset ParseErr { NOT_FOUND, BAD }\n\
+const SETS: &str = "errset MathErr ( DIV_ZERO, OVERFLOW )\n\
+                    errset IoErr ( NOT_FOUND, DENIED )\n\
+                    errset ParseErr ( NOT_FOUND, BAD )\n\
                     errset AppErr = IoErr | ParseErr\n\
                     u32 div(u32 a, u32 b) !MathErr {\n if b == 0 { oof::DIV_ZERO }\n a / b\n}\n";
 
@@ -52,14 +52,14 @@ fn unions_contain_the_ids_of_their_operands() {
 
 #[test]
 fn errset_declaration_rules() {
-    err("errset E { A, A }\nu8 main() { 0 }", "the error id `A` is declared twice in `E`");
-    err("errset X = Y | MathErr\nerrset Y = X | MathErr\nerrset MathErr { A }\nu8 main() { 0 }", "contains itself");
-    err("errset E { A }\nerrset U = all | E\nu8 main() { 0 }", "`all` cannot be an operand of an error set union");
-    err("errset E { A }\nerrset U = empty | E\nu8 main() { 0 }", "`empty` cannot be an operand");
-    err("errset E { A }\nerrset U = E | Nope\nu8 main() { 0 }", "cannot find error set `Nope`");
-    err("copy struct S(u32 x)\nerrset E { A }\nerrset U = E | S\nu8 main() { 0 }", "`S` is not an error set");
+    err("errset E ( A, A )\nu8 main() { 0 }", "the error id `A` is declared twice in `E`");
+    err("errset X = Y | MathErr\nerrset Y = X | MathErr\nerrset MathErr ( A )\nu8 main() { 0 }", "contains itself");
+    err("errset E ( A )\nerrset U = all | E\nu8 main() { 0 }", "`all` cannot be an operand of an error set union");
+    err("errset E ( A )\nerrset U = empty | E\nu8 main() { 0 }", "`empty` cannot be an operand");
+    err("errset E ( A )\nerrset U = E | Nope\nu8 main() { 0 }", "cannot find error set `Nope`");
+    err("copy struct S(u32 x)\nerrset E ( A )\nerrset U = E | S\nu8 main() { 0 }", "`S` is not an error set");
     err(
-        "errset E { A }\nerrset F { B }\npub errset U = E | F\nu8 main() { 0 }",
+        "errset E ( A )\nerrset F ( B )\npub errset U = E | F\nu8 main() { 0 }",
         "the public error set `U` cannot contain the private error set `E`",
     );
 }
@@ -309,7 +309,7 @@ fn error_set_types_display_their_sets() {
 /// Error-handling and declaration errors name the clause, the first declaration and the reads of a cycle (D87).
 #[test]
 fn error_handling_errors_name_the_clause() {
-    let src = "errset IoErr { NOT_FOUND }\nerrset ParseErr { BAD }\nu32 read() !IoErr { 1 }\n\
+    let src = "errset IoErr ( NOT_FOUND )\nerrset ParseErr ( BAD )\nu32 read() !IoErr { 1 }\n\
                u32 parse() !ParseErr {\n read()!\n }\nu8 main() { 0 }";
     let d = error_with(src, "`IoErr` is not a subset of `ParseErr`");
     assert_eq!(d.labels_by_line(src), vec!["4: the function may fail with the errors of `ParseErr`, declared here"]);

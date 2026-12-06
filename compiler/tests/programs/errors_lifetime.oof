@@ -4,7 +4,7 @@
 // the error path while the caller's holder still links to it.
 use std.io
 
-errset E { FAIL }
+errset E ( FAIL )
 
 copy struct Node(i32 v)
 copy struct Holder(?&Node link)

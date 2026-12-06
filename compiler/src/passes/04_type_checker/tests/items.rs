@@ -60,7 +60,7 @@ fn constructors_are_only_called_through_their_type() {
 
 #[test]
 fn fallible_constructors_must_be_handled() {
-    let src = "errset E { BAD }\ncopy struct P(i32 x)\nimpl P { Self init(u8 a) !E { Self(1) } }\n";
+    let src = "errset E ( BAD )\ncopy struct P(i32 x)\nimpl P { Self init(u8 a) !E { Self(1) } }\n";
     ok(&format!("{}u8 main() {{ p := P(1u8)!!; q := new P(2u8) catch {{ P(0) }}; 0 }}", src));
     err(&format!("{}u8 main() {{ p := P(1u8); 0 }}", src), "unhandled errors of `E` from call to the constructor `P(..)`");
 }
