@@ -465,8 +465,8 @@ impl<'p> Checker<'p> {
         let id = if let [name] = path.segments.as_slice() {
             self.oof_unqualified(&name.name, span)?
         } else {
-            match self.variant_by_path(path) {
-                Ok(Some(id)) => id,
+            match self.variant_by_path(path, "oof::", path.span) {
+                Ok(Some((id, _))) => id,
                 Ok(None) if let Some(v) = self.numbered_variant(path) => v,
                 Ok(None) => {
                     self.error_hint(
@@ -476,11 +476,7 @@ impl<'p> Checker<'p> {
                     );
                     return None;
                 }
-                Err(msg) => {
-                    let hint = "name a variant of the error type through its enum: `oof::Enum::Variant`";
-                    self.error_hint(path.span, msg, hint);
-                    return None;
-                }
+                Err(()) => return None,
             }
         };
         let ty = self.variant_ty(id);
@@ -525,15 +521,8 @@ impl<'p> Checker<'p> {
                 None
             }
             ids => {
-                let names: Vec<String> = ids.iter().map(|d| format!("`oof::{}`", self.variant_str(*d))).collect();
-                let msg = format!("the variant `{}` is ambiguous: write one of {}", name, names.join(", "));
-                let mut d = self.err(span, msg);
-                for id in ids {
-                    let full = self.variant_str(*id);
-                    d = d.with_label(self.def_label(*id, format!("`{full}` is declared here")));
-                }
-                let d = d.hint("qualify the variant with its enum");
-                self.emit(d);
+                let ids = ids.to_vec();
+                self.report_ambiguous_variant(&format!("oof::{name}"), name, &ids, "oof::", span);
                 None
             }
         }
@@ -609,11 +598,8 @@ impl<'p> Checker<'p> {
                     [v] => Some(*v),
                     [] => None,
                     _ => {
-                        let names: Vec<String> = found.iter().map(|v| format!("`oof::{}`", self.variant_str(*v))).collect();
-                        let d = self
-                            .err(span, format!("the variant `{}` is ambiguous: write one of {}", name.name, names.join(", ")))
-                            .hint("qualify the variant with its enum");
-                        self.emit(d);
+                        let written = format!("oof::{}", name.name);
+                        self.report_ambiguous_variant(&written, &name.name, &found, "oof::", span);
                         return None;
                     }
                 }

@@ -18,6 +18,16 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   what error sets did. The entries below describe the steps.
 - Editors (VS Code grammar, Vim syntax): `errset` is no keyword and `empty` / `all` no built-in types any more;
   `Result`, `Fallible` and `FromError` are coloured like built-in types and `Ok(..)` / `Err(..)` like constants.
+- Union enums (D234): `enum X = A | B` declares a new enum whose variants are those of its members (enums, enums
+  with payloads, other union enums, which are flattened). Its variants are named like those of an enum (`X::V`, bare
+  `V` in patterns and where an `X` is expected, `oof::V` in a `!X` function). Members convert implicitly into it
+  wherever an `X` is expected (declarations, arguments, returns, `oof e`, forwarding with `!`, function pointers,
+  stored results); `X` never converts back into a member, and two union enums with the same members are different
+  types. A variant name that several members declare is written through its member (`FsErr::NotFound`); only
+  its bare use is an error, which lists the qualified forms and labels the declarations.
+  The variants keep their variant ids, so converting into a union enum costs nothing (one addition for the
+  discriminant of a C-like member); `Fmt`, `==` and copying come from the members. The language server shows the
+  declaration on hover, completes `X::` and the variants in patterns, and leads from `X::V` to the member's variant.
 - The language server explains the error syntax as D228 defines it: hover on `oof`, `!`, `!!`, `catch` and the error
   clause `!E` (which is `Result[T, E]`) speaks of variants, error types and stored results, and `|` / `&` between
   two type names shows what an enum set type is. Completion in a `match` on a stored result offers `Ok` and `Err`.

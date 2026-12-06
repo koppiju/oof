@@ -1,0 +1,109 @@
+//@ run
+// Union enums (D234): `enum X = A | B` is a new enum with the variants of its members. Members convert into it
+// (raised, forwarded with `!`, assigned, passed, stored results), `catch` matches its variants by their bare names,
+// `{e}` writes the variant like for a plain enum, and a union enum can be a member of another one. With a member
+// with payloads it holds the values of its members.
+use std.io
+
+@copy
+enum ParseErr(Empty, BadDigit)
+
+@copy
+enum RangeErr(TooBig = 3, TooSmall)
+
+enum NumErr = ParseErr | RangeErr
+
+@copy
+enum Late(Timeout)
+
+enum AppErr = NumErr | Late
+
+u32 digit(char c) !ParseErr {
+    if c < '0' || c > '9' { oof::BadDigit }
+    (c as u8 - '0' as u8) as u32
+}
+
+u32 parse([]char s, u32 max) !NumErr {
+    if s.len == 0 { oof::Empty }
+    mut u32 v = 0
+    for i in 0..s.len {
+        v = v * 10 + digit(s[i])!
+    }
+    RangeErr r = RangeErr::TooBig
+    if v > max { oof r }
+    if v == 0 { oof NumErr::TooSmall }
+    v
+}
+
+u32 run([]char s) !AppErr {
+    if s == "late" { oof::Timeout }
+    parse(s, 100)!
+}
+
+[]char describe(NumErr e) {
+    match e {
+        Empty => "empty",
+        BadDigit => "bad digit",
+        TooBig => "too big",
+        TooSmall => "too small",
+    }
+}
+
+@copy
+@impl(Fmt)
+struct Pos(u32 line)
+
+@impl(Fmt)
+enum SyntaxErr(Unexpected(char c, Pos at), End)
+
+enum ReadErr = SyntaxErr | Late
+
+char next(u32 i) !SyntaxErr {
+    if i == 0 { oof::End }
+    if i == 1 { oof::Unexpected('?', Pos(3)) }
+    'x'
+}
+
+char read(u32 i) !ReadErr {
+    if i == 2 { oof::Timeout }
+    if i == 3 { oof ReadErr::Unexpected('!', Pos(8)) }
+    next(i)!
+}
+
+u8 main() {
+    for s in ["7", "", "x1", "500", "0", "late"] {
+        u32 v = run(s) catch e {
+            match e {
+                Timeout => io::println("failed: timeout"),
+                _ => io::println(f"failed: {e} ({e:#})"),
+            }
+            continue
+        }
+        io::println(f"parsed: {v}")
+    }
+    for s in ["", "x"] {
+        u32 v = parse(s, 9) catch e { io::println(describe(e)); continue }
+        io::println(f"{v}")
+    }
+    n := NumErr::TooSmall
+    NumErr m = RangeErr::TooBig
+    AppErr a = m
+    io::println(f"{n} {m} {a} {n == m} {m == RangeErr::TooBig} [{n:>10}]")
+    r := parse("", 1)
+    Result[u32, AppErr] stored = r
+    u32 w = stored catch e { io::println(f"stored: {e}"); 0 }
+    for i in 0..5 {
+        c := read(i as u32) catch e {
+            match e {
+                Unexpected(c, at) => io::println(f"unexpected {c} at {at}"),
+                End => io::println("end"),
+                Timeout => io::println("timeout"),
+            }
+            continue
+        }
+        io::println(f"read {c}")
+    }
+    ReadErr x = SyntaxErr::End
+    io::println(f"{x} {w}")
+    0
+}

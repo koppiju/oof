@@ -34,7 +34,7 @@ pub fn ty_name(typed: &Typed, t: TyId) -> String {
         TyKind::Struct { def, .. } => format!("struct#{}", def.0),
         TyKind::Enum { def, .. } => format!("enum#{}", def.0),
         TyKind::Ext { def, .. } => format!("ext#{}", def.0),
-        TyKind::EnumSet(EnumSetTy(atoms)) => {
+        TyKind::EnumSet(EnumSetTy { atoms, .. }) => {
             let atoms: Vec<String> = atoms.iter().map(|d| format!("enum#{}", d.0)).collect();
             format!("set({})", atoms.join(" | "))
         }

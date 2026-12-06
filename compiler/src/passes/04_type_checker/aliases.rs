@@ -44,7 +44,8 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The type the alias `def` stands for, in terms of its parameters (`Param 0 ..`).
+    /// The type the alias `def` stands for, in terms of its parameters (`Param 0 ..`), or the type of the union enum
+    /// `def` (D234).
     pub(super) fn alias_ty(&mut self, def: DefId) -> TyId {
         if let Some(t) = self.alias_tys.get(&def) {
             return *t;
@@ -55,17 +56,26 @@ impl<'p> Checker<'p> {
             self.alias_tys.insert(def, self.common.error);
             return self.common.error;
         }
-        let ty = self.lower_named_type(def, module, named, "alias");
+        let ty = match self.program.def(def).kind {
+            DefKind::UnionEnum => self.in_declaration_of(def, module, |c| c.union_enum_ty(def, named)),
+            _ => self.lower_named_type(def, module, named, "alias"),
+        };
         self.alias_lowering.remove(&def);
         *self.alias_tys.entry(def).or_insert(ty)
     }
 
     fn report_cyclic_alias(&mut self, def: DefId, named: &ast::NamedType) {
         let (name, module) = (&self.program.def(def).name, self.program.def(def).module);
-        let d = Diag::error(module, named.target.span, format!("the type alias `{name}` refers to itself"))
-            .label(module, named.name.span, format!("`{name}` is declared here"))
-            .note("an alias is only another name for its type, so it cannot be part of that type")
-            .hint("declare a struct or enum for a recursive type: `struct Node(u32 value, ?*Node next)`");
+        let d = match self.program.def(def).kind {
+            DefKind::UnionEnum => Diag::error(module, named.target.span, format!("the enum `{name}` is its own member"))
+                .label(module, named.name.span, format!("`{name}` is declared here"))
+                .note("a union enum has the variants of its members, so it cannot be one of them, not even indirectly")
+                .hint(format!("remove `{name}` from the members")),
+            _ => Diag::error(module, named.target.span, format!("the type alias `{name}` refers to itself"))
+                .label(module, named.name.span, format!("`{name}` is declared here"))
+                .note("an alias is only another name for its type, so it cannot be part of that type")
+                .hint("declare a struct or enum for a recursive type: `struct Node(u32 value, ?*Node next)`"),
+        };
         self.emit(d);
     }
 }

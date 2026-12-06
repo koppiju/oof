@@ -68,7 +68,7 @@ See [Modules and items](../items/index.md) and its sections.
 ```text
 module          = { inner_attribute } { item } ;
 item            = { attribute } [ "pub" ] item_kind ;
-item_kind       = use_decl | ext_decl | struct_decl | enum_decl
+item_kind       = use_decl | ext_decl | struct_decl | enum_decl | union_enum_decl
                 | function_decl | global_decl | trait_decl | impl_decl | extern_block ;
 
 attribute       = "@" attr_name [ attr_args ] ;
@@ -103,6 +103,7 @@ enum_decl       = "enum" identifier [ generic_params ] "(" variant { "," variant
 variant         = identifier [ "=" const_expr ]                       // unit variant
                 | identifier "(" type { "," type } [ "," ] ")"         // tuple variant
                 | identifier "(" field { "," field } [ "," ] ")" ;     // record variant
+union_enum_decl = "enum" identifier "=" path { "|" path } terminator ;   // since 0.0.9-preview (D234)
 
 // functions                                                  (Functions, Traits, extern)
 function_decl   = [ "unsafe" ] type identifier [ generic_params ]

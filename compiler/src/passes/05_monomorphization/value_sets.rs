@@ -91,8 +91,9 @@ impl Mono<'_> {
                 let variant = self.wrapper_variant(wrapper, def)?;
                 Some(ExprKind::VariantInit { variant, fields: vec![expr] })
             }
+            // a union enum and the set of its atoms share the wrapper (D234): nothing to convert
             (Coercion::SetWiden, _) => {
-                let source = self.wrapper_of(from)?;
+                let source = self.wrapper_of(from).filter(|s| *s != wrapper)?;
                 Some(self.rewrap(body, expr, source, wrapper))
             }
             _ => None,

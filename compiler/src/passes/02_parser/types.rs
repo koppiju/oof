@@ -455,7 +455,7 @@ pub(super) fn looks_like_type(ty: &Type) -> bool {
 }
 
 /// The set type `lhs op rhs` spanning `span`.
-fn set_op(op: SetOp, lhs: Type, rhs: Type, span: Span) -> Type {
+pub(super) fn set_op(op: SetOp, lhs: Type, rhs: Type, span: Span) -> Type {
     Type { kind: TypeKind::SetOp { op, lhs: Box::new(lhs), rhs: Box::new(rhs) }, span }
 }
 

@@ -51,7 +51,7 @@ impl Mono<'_> {
             }
             TyKind::Result { ok, err } => TyKind::Result { ok: self.instantiate_types(ok), err: self.instantiate_types(err) },
             // a set holding values is its wrapper enum (D228)
-            TyKind::EnumSet(EnumSetTy(atoms)) if self.set_holds_values(&atoms) => {
+            TyKind::EnumSet(EnumSetTy { atoms, .. }) if self.set_holds_values(&atoms) => {
                 TyKind::Enum { def: self.set_wrapper(atoms), args: vec![] }
             }
             TyKind::Array { elem, len } => TyKind::Array { elem: self.instantiate_types(elem), len },

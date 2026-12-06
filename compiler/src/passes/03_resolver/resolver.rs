@@ -817,6 +817,7 @@ impl<'a> Loader<'a> {
                 return;
             }
             ItemKind::Alias(a) => self.declare_named_type(DefKind::TypeAlias, module, item, a),
+            ItemKind::UnionEnum(u) => self.declare_named_type(DefKind::UnionEnum, module, item, u),
             ItemKind::Ext(ast::ExtItem::Type(e)) => self.declare_named_type(DefKind::Extension, module, item, e),
             ItemKind::Ext(ast::ExtItem::Entries { relative, module: path, entries }) => {
                 let target = match self.reject_dependency_path(module, *relative, path, span) {

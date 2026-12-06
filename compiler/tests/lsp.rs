@@ -2209,3 +2209,36 @@ fn associated_constants_are_shown_for_the_type_they_are_named_through() {
     assert_eq!(client.signature_at_end(&main, 7, &format!("{program}    q := u8::MAX(")), None);
     client.shutdown();
 }
+
+/// D234: a union enum is an enum for the editor: its declaration is shown on hover, its variants are completed in
+/// patterns and after `X::`, a variant named through it leads to the member's declaration, and its name is an enum
+/// token.
+#[test]
+fn union_enums_have_hover_completion_definitions_and_tokens() {
+    let main = uri(&workspace("union_enums").join("main.oof"));
+    let text = "@copy enum ParseErr(Empty, Bad)\n@copy enum IoErr(Gone)\n/// Everything that can fail.\n\
+                enum AppErr = ParseErr | IoErr\n\
+                u32 f() !AppErr { oof AppErr::Gone }\n\
+                u32 g() {\n    f() catch e {\n        match e {\n            G => 0,\n            _ => 1\n        }\n    }\n}\n\
+                u8 main() {\n    AppErr a = AppErr::E\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    client.diagnostics(&main);
+    let hover = client.hover(&main, text, "AppErr", 0).unwrap();
+    assert!(hover.contains("enum AppErr = ParseErr | IoErr") && hover.contains("Everything that can fail."), "{hover}");
+    let items = client.completions_after(&main, text, "            G", 0);
+    let offered = |name: &str| items.iter().any(|i| i.starts_with(&format!("{name}: ")));
+    assert!(offered("Gone") && offered("Empty"), "{items:#?}");
+    let items = client.completions_after(&main, text, "AppErr::E", 0);
+    assert!(items.iter().any(|i| i.starts_with("Empty: ")), "{items:#?}");
+    // `AppErr::Gone` is the variant declared by `IoErr`
+    let definition = client.request("textDocument/definition", at(&main, text, "Gone", 1));
+    assert_eq!(definition["range"]["start"], position(text, "Gone", 0), "{definition}");
+    let hover = client.hover(&main, text, "Gone", 1).unwrap();
+    assert!(hover.contains("Gone"), "{hover}");
+    let tokens = semantic_tokens(&mut client, &main, text);
+    let kinds: Vec<&str> = tokens.iter().filter(|(t, _, _)| t == "AppErr").map(|(_, k, _)| k.as_str()).collect();
+    assert!(kinds.len() >= 3 && kinds.iter().all(|k| *k == "enum"), "{tokens:?}");
+    assert!(tokens.iter().any(|(t, k, _)| t == "Gone" && k == "enumMember"), "{tokens:?}");
+    client.shutdown();
+}

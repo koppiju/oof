@@ -75,6 +75,7 @@ impl Item<'_> {
         match (&item.kind, path.part.map(|p| p as usize)) {
             (ItemKind::Alias(_), _) => self.alias(item),
             (ItemKind::Ext(_), _) => source_from_keyword(self.module, item, "ext"),
+            (ItemKind::UnionEnum(_), _) => source_from_keyword(self.module, item, "enum"),
             (ItemKind::Struct(st), None) => s.struct_(def, st),
             (ItemKind::Struct(st), Some(i)) => {
                 let f = &st.fields[i];

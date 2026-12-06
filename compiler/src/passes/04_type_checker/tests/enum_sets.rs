@@ -93,7 +93,7 @@ fn same_named_variants_are_written_through_their_enums() {
     let both = "u32 f() !ParseErr | Twice { oof::Empty }\nu8 main() { 0 }";
     err_labeled(
         &with_enums(both),
-        "the variant `Empty` is ambiguous: write one of `oof::ParseErr::Empty`, `oof::Twice::Empty`",
+        "`oof::Empty` is ambiguous: write one of `oof::ParseErr::Empty`, `oof::Twice::Empty`",
         &["`ParseErr::Empty` is declared here", "`Twice::Empty` is declared here"],
     );
     ok(&with_enums("u32 f() !ParseErr | Twice { oof::Twice::Empty }\nu8 main() { 0 }"));
@@ -102,7 +102,7 @@ fn same_named_variants_are_written_through_their_enums() {
     ok(&with_enums("u8 main() { NumErr e = NumErr::TooBig; 0 }"));
     err(
         &with_enums("use ParseErr | Twice as Both\nu8 main() { Both e = Both::Empty; 0 }"),
-        "`Both::Empty` is ambiguous in the enum set `Both`",
+        "`Both::Empty` is ambiguous: write one of `ParseErr::Empty`, `Twice::Empty`",
     );
 }
 

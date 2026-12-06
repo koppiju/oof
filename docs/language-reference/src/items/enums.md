@@ -181,6 +181,81 @@ The main use of sets is the [error type](../errors.md) of functions: `T f() !A |
 of `B`, and forwarding a callee's errors needs the callee's error type to be a subset. `A & B` names the errors that
 two sets have in common, for example the error type of code that works with either of two subsystems.
 
+## Union enums
+
+*Since 0.0.9-preview (D234).* A *union enum* declares a new enum whose variants are those of other enums, its
+*members*:
+
+```text
+union_enum_decl = [ "pub" ] "enum" identifier "=" path { "|" path } ;     // each path names an enum
+```
+
+```oof
+@copy
+enum ParseErr(Empty, BadDigit)
+@copy
+enum RangeErr(TooBig, TooSmall)
+pub enum NumErr = ParseErr | RangeErr
+
+u32 parse([]char s) !NumErr {
+    if s.len == 0 { oof::Empty }                     // a variant of `NumErr`
+    v := digit(s[0])!                                // forwards a `ParseErr` as a `NumErr`
+    ..
+}
+
+match e {                                            // e: NumErr
+    Empty | BadDigit => "not a number",
+    TooBig => "too big",
+    NumErr::TooSmall => "too small",
+}
+```
+
+1. The members are enums that are not generic (generic members are not supported yet) and other union enums, whose
+   members are taken over (`enum AppErr = NumErr | Late` has the variants of `ParseErr`, `RangeErr` and `Late`).
+   A union enum cannot be its own member, not even through others.
+2. The variants of a union enum are those of its members, with their payloads. They are named like the variants of
+   an enum: `NumErr::TooBig`, bare `TooBig` in patterns and where a `NumErr` is expected, `oof::TooBig` in a function
+   that fails with `NumErr`. They remain the variants of their members: `NumErr::TooBig` and `RangeErr::TooBig` are
+   the same variant, the definition of `NumErr::TooBig` is the declaration in `RangeErr`, and patterns may name the
+   variant through either enum.
+3. Two members may declare variants of the same name. Such a name is ambiguous through the union enum: it is written
+   through its member (`FsErr::NotFound`, `oof::FsErr::NotFound`, `FsErr::NotFound =>` in patterns), and the bare
+   name, `X::NotFound` or `oof::NotFound` is an error that lists the qualified forms and labels the declarations.
+   Names that only one member declares stay bare.
+
+   ```oof
+   pub enum IoErr = FsErr | NetErr | ConsoleErr | EndErr      // std.io; all but EndErr declare `Interrupted`
+
+   match e {                                                   // e: IoErr
+       UnexpectedEnd => ..,                                    // unique: bare
+       FsErr::Interrupted | NetErr::Interrupted => ..,         // shared: through the member
+       _ => ..,
+   }
+   ```
+4. A union enum is a type of its own (nominal): `enum A2 = ParseErr | RangeErr` is a different type than `NumErr`,
+   and both differ from the enum set `ParseErr | RangeErr`.
+5. A value of a member converts implicitly to the union enum, wherever a value of the union enum is expected:
+   declarations, arguments, returned values, `oof e`, forwarding with `!`, function pointers (`fn u32 () !ParseErr`
+   → `fn u32 () !NumErr`), stored results (`Result[T, ParseErr]` → `Result[T, NumErr]`, for members without
+   payloads) and the variants of enum sets of members. A union enum converts implicitly to the union enums it is a
+   member of and to enum sets that contain all its variants, *never* back to a member: a value of a member is
+   obtained with `match`.
+6. A union enum has what all its members have: it is a copy type if all members are, it implements `Fmt` if every
+   member does (`{e}` writes the variant as for a C-like enum, `Empty`; `{e:#}` qualifies it by the member that
+   declares it, `ParseErr::Empty`), and supports `==` if no member has payloads. Attributes and inherent impls are
+   not allowed on a union enum (yet); write functions that take it.
+7. A `match` on a union enum must cover every variant of every member, or end with `_`.
+
+**Representation.** A union enum is represented like the enum set of its members. Without payloads, a value is the
+[variant id](#variant-ids) of its variant, which is the variant id of the member's variant: converting from a
+union enum to one it is a member of, or to an enum set, costs nothing, and forwarding a member's error with `!` or
+converting a stored `Result[T, ParseErr]` keeps the error word as it is. Converting a value of a member turns its
+discriminant into the variant id, one addition. With a member that has payloads, the union enum is laid out like
+an enum with one variant per member enum, and a value of a member is wrapped in its variant.
+
+Prefer a union enum over a named enum set (`use A | B as U`, deprecated): it has a name of its own in messages, and
+its variants can be named without their enums.
+
 ## Sum types
 
 A variant can carry a *payload*. A tuple variant has unnamed fields, which are accessed by position in patterns.

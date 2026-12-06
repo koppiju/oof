@@ -1,7 +1,7 @@
 //! Items (`items/*.md`): modules, attributes, `use`, `ext`, structs, enums, functions, statics,
 //! traits, impls and extern blocks.
 
-use super::types::type_text;
+use super::types::{set_op, type_text};
 use super::{Fatal, PResult, ParseError, Parser, DUMMY_ID};
 use crate::datastructures::ir::ast::*;
 use crate::datastructures::capabilities::Capability;
@@ -376,6 +376,9 @@ impl Parser {
     /// A struct or enum declaration after its modifiers. The removed `class` is reported and parsed as `struct`, so
     /// that checking continues.
     fn type_item(&mut self, item_lo: usize, modifiers: TypeModifiers) -> PResult<ItemKind> {
+        if self.at_kw(Keyword::Enum) && self.nth_is(2, Punct::Eq) {
+            return self.union_enum_item();
+        }
         if self.at_kw(Keyword::Enum) {
             return Ok(ItemKind::Enum(self.enum_item(modifiers)?));
         }
@@ -394,6 +397,34 @@ impl Parser {
             self.error_fixes(msg, span, fixes);
         }
         Ok(ItemKind::Struct(self.struct_item(modifiers)?))
+    }
+
+    /// `enum X = A | B ..` (D234): a union enum. Its kind follows from its members, so a removed modifier `copy` /
+    /// `linear` before it (already reported) is dropped.
+    fn union_enum_item(&mut self) -> PResult<ItemKind> {
+        self.expect_kw(Keyword::Enum)?;
+        let name = self.expect_ident()?;
+        self.expect(Punct::Eq)?;
+        let lo = self.span().lo;
+        let mut target = self.union_member()?;
+        while self.eat(Punct::Or) {
+            let rhs = self.union_member()?;
+            target = set_op(SetOp::Union, target, rhs, self.span_from(lo));
+        }
+        self.end_stmt()?;
+        Ok(ItemKind::UnionEnum(NamedType { target, name, generics: vec![] }))
+    }
+
+    /// A member of a union enum: the name of an enum, with type arguments only on the same line, so that a type
+    /// starting the next line (`[]char f()`) is not read as its arguments.
+    fn union_member(&mut self) -> PResult<Type> {
+        let lo = self.span().lo;
+        let path = self.path()?;
+        let args = match self.at(Punct::LBracket) && !self.token(0).newline_before {
+            true => self.type_list(Punct::LBracket, Punct::RBracket)?,
+            false => vec![],
+        };
+        Ok(Type { kind: TypeKind::Path { path, args }, span: self.span_from(lo) })
     }
 
     /// `struct S [generics] ( [field {, field} [,]] )` (D68: the field list is written like the

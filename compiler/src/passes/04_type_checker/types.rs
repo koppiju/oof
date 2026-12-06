@@ -242,6 +242,11 @@ impl<'p> Checker<'p> {
                     let args = self.lower_type_args(d, args, t.span);
                     self.types.intern(TyKind::Ext { def: d, args })
                 }
+                DefKind::UnionEnum => {
+                    let ty = self.alias_ty(d);
+                    self.lower_type_args(d, args, t.span);
+                    ty
+                }
                 DefKind::TypeAlias => {
                     let expansion = self.alias_ty(d);
                     let args = self.lower_type_args(d, args, t.span);

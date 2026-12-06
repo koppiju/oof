@@ -356,15 +356,14 @@ impl<'p> Checker<'p> {
             }
         }
         let name = path_str(path);
-        match self.variant_by_path(path) {
-            Ok(Some(id)) => {
-                let ty = self.variant_ty(id);
-                return self.add_expr(ExprKind::Const(id), ty, span, origin);
+        match self.variant_by_path(path, "", span) {
+            Ok(Some((id, via))) => {
+                // a variant named through a union enum (`X::V`) is converted into it (D234)
+                let own = self.variant_ty(id);
+                let e = self.add_expr(ExprKind::Const(id), own, span, origin);
+                return self.try_coerce_in_place(e, via).unwrap_or(e);
             }
-            Err(msg) => {
-                let d = self.err(span, msg).hint("name the variant through its enum: `Enum::Variant`");
-                return self.reject(d, origin);
-            }
+            Err(()) => return self.error_expr(span, origin),
             Ok(None) => {}
         }
         if let Some((ty, fs)) = self.primitive_assoc_fns(path) {

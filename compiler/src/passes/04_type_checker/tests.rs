@@ -33,6 +33,7 @@ mod results;
 mod symbols;
 mod traits;
 mod tuples;
+mod union_enums;
 
 use std::collections::HashSet;
 

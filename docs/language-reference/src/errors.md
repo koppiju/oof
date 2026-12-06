@@ -65,9 +65,10 @@ check(12) catch e { io::println(f"failed: {e}") }    // e: [char], owned by the 
 ```
 
 1. Enums and enum sets are compared as sets of variants: a function may forward or raise the errors of a subset of
-   its error type. For every other error type, the error types must be the same, or `!`
-   converts the error by one visible `@implicit` constructor of the function's error type (see
-   [Implicit constructors](types/conversions.md#implicit-constructors)):
+   its error type. A [union enum](items/enums.md#union-enums) (`enum AppErr = FsErr | ParseErr`, *since
+   0.0.9-preview*) takes the errors of its members, but is not taken by them. For every other error type, the error
+   types must be the same, or `!` converts the error by one visible `@implicit` constructor of the function's error
+   type (see [Implicit constructors](types/conversions.md#implicit-constructors)):
 
    ```oof
    @copy
@@ -259,7 +260,9 @@ A [`match`](expr/match.md) on a caught error of an enum or enum set type `E` has
 of `E`. They are written as paths, `IoErr::Denied`, because a single identifier in a pattern always introduces a
 binding. The path may also go through a named set that contains the variant (`AppErr::Denied`) if the name is
 unambiguous there. Several variants can share an arm with `|`, and variants with payloads bind them
-(`ParseErr::Unexpected(c, at)`). The arms must cover every variant of `E`, or end with a wildcard arm `_`.
+(`ParseErr::Unexpected(c, at)`). The arms must cover every variant of `E`, or end with a wildcard arm `_`. The
+variants of a [union enum](items/enums.md#union-enums) are also written by their bare names, like those of an enum
+(`NotFound | Denied => ..`).
 
 ```oof
 []char describe(IoErr e) {

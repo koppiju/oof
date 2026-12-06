@@ -118,6 +118,9 @@ impl Declarations<'_> {
             ItemKind::Alias(a) => {
                 self.declare(module, def, decl(&a.name, SymbolKind::TypeAlias));
             }
+            ItemKind::UnionEnum(u) => {
+                self.declare(module, def, decl(&u.name, SymbolKind::Enum));
+            }
             ItemKind::Ext(e) => self.declare_extensions(module, item, e, path),
             ItemKind::Struct(s) => {
                 let id = self.declare(module, def, decl(&s.name, SymbolKind::Struct));

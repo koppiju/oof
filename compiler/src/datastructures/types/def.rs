@@ -25,6 +25,8 @@ pub enum DefKind {
     Extension,
     /// another name for a type (`use <type> as Name`, D150)
     TypeAlias,
+    /// a union enum (`enum X = A | B`, D234): an enum whose variants are those of its members
+    UnionEnum,
     /// a primitive type (`u8`, `u1`, ...)
     Primitive,
 }
@@ -36,7 +38,7 @@ impl DefKind {
             DefKind::Module => "a module",
             DefKind::Struct => "a struct",
             DefKind::Field => "a field",
-            DefKind::Enum => "an enum",
+            DefKind::Enum | DefKind::UnionEnum => "an enum",
             DefKind::Variant => "an enum variant",
             DefKind::Fn | DefKind::AssocFn => "a function",
             DefKind::Static => "a global variable",

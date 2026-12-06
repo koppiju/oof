@@ -1,6 +1,6 @@
-//! Private items that nothing uses: functions, structs, enums and globals declared without `pub` that no code of
-//! their module names outside their own declaration (a recursive call or a field of the struct's own type does not
-//! count, nor does the header of an `impl` block for the type).
+//! Private items that nothing uses: functions, structs, enums (union enums too) and globals declared without `pub`
+//! that no code of their module names outside their own declaration (a recursive call or a field of the struct's own
+//! type does not count, nor does the header of an `impl` block for the type).
 //!
 //! Not reported: `main`, `@test` and `@entry_hook` functions, the library functions the compiler calls
 //! (`LangItems::functions`), functions of `impl` blocks, traits and `extern` blocks, and names starting with `_`.
@@ -74,7 +74,7 @@ fn unused_candidate(item: &ast::Item) -> Option<&'static str> {
     match &item.kind {
         ItemKind::Fn(f) if f.body.is_some() => Some("function"),
         ItemKind::Struct(_) => Some("struct"),
-        ItemKind::Enum(_) => Some("enum"),
+        ItemKind::Enum(_) | ItemKind::UnionEnum(_) => Some("enum"),
         ItemKind::Static(_) => Some("global variable"),
         _ => None,
     }

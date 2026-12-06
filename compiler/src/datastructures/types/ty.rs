@@ -172,8 +172,23 @@ impl FnTy {
 /// without duplicates), enums that are not generic. Sets are named as written; two sets with the same variants are
 /// different types that convert into each other. The type checker writes a single enum as the enum type itself; only
 /// the representation of the error of a failed call uses a set of one enum (MIR, `error_word_ty`).
+///
+/// A *union enum* (`enum X = A | B`, D234) is the nominal form: the same atoms and the same representation, but a
+/// type of its own (`nominal` is its declaration), so it is distinct from the structural set `A | B` and from every
+/// other union enum with the same members.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct EnumSetTy(pub Vec<DefId>);
+pub struct EnumSetTy {
+    pub atoms: Vec<DefId>,
+    /// the declaration of a union enum; `None` for a structural set type
+    pub nominal: Option<DefId>,
+}
+
+impl EnumSetTy {
+    /// The structural set type of the `atoms` (sorted, without duplicates).
+    pub fn of(atoms: Vec<DefId>) -> Self {
+        EnumSetTy { atoms, nominal: None }
+    }
+}
 
 /// Interns types so that structurally equal types have equal ids.
 #[derive(Debug, Clone, Default)]
@@ -257,7 +272,7 @@ impl Types {
     pub fn error_word(&self, error: TyId) -> Option<TyId> {
         match self.kind(error) {
             TyKind::EnumSet(_) => Some(error),
-            TyKind::Enum { def, .. } => self.find(&TyKind::EnumSet(EnumSetTy(vec![*def]))),
+            TyKind::Enum { def, .. } => self.find(&TyKind::EnumSet(EnumSetTy::of(vec![*def]))),
             _ => None,
         }
     }

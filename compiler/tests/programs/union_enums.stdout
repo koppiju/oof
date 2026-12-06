@@ -1,0 +1,16 @@
+parsed: 7
+failed: Empty (ParseErr::Empty)
+failed: BadDigit (ParseErr::BadDigit)
+failed: TooBig (RangeErr::TooBig)
+failed: TooSmall (RangeErr::TooSmall)
+failed: timeout
+empty
+bad digit
+TooSmall TooBig TooBig false true [  TooSmall]
+stored: Empty
+end
+unexpected ? at Pos(line: 3)
+timeout
+unexpected ! at Pos(line: 8)
+read x
+End 0
