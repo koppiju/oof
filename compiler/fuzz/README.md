@@ -82,6 +82,9 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   array literal or an array or slice in scope) and then changed directly, through a link to it, by a function given
   a link to it (`fz_bump`) or by the destructor of a value storing such a link (`FzBump`), before the access: facts
   of the bounds analysis about locals whose address is taken must not survive these changes.
+- `exchange.rs`: `replace(&mut place, value)` (the old value lives on in a new local) and `swap(&mut a, &mut b)` of
+  owners, optional owners, whole structs, arrays and links; `fz_relinkN(&mut h, link)`, a callee that replaces the
+  link in a link variable through a link to the variable.
 - `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves
   in loops, merges after branches), and the places reachable from them, so that moved values are not used again.
 

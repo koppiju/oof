@@ -4,13 +4,15 @@
 //! and inline fields), an enum, an error set, functions and methods; [`stmt`] and [`expr`] fill the bodies with
 //! statements and expressions of the required types, consulting [`scope::Scope`] for the places in scope and their
 //! static move state, so that the compiler's static rules (use after move, moves through immutable links, ...) are
-//! respected; [`indexing`] adds reads with variable indices that may change through links, calls and destructors.
+//! respected; [`indexing`] adds reads with variable indices that may change through links, calls and destructors,
+//! and [`exchange`] `replace` and `swap`.
 //! Dynamic violations (dangling links, relocation while linked, ownership cycles, out-of-bounds indices, ...) are
 //! *not* avoided: they are what the runtime checks have to catch.
 //!
 //! Every statement is printed on a line of its own and every block closes on a line of its own, which the
 //! line-based [`crate::reduce`] relies on.
 
+mod exchange;
 mod expr;
 mod indexing;
 mod items;
@@ -154,6 +156,15 @@ mod tests {
                 assert!(depth >= 0, "seed {seed}: unbalanced at `{line}`");
             }
             assert_eq!(depth, 0, "seed {seed}");
+        }
+    }
+
+    /// Every construct the generator knows shows up in a small sample of programs.
+    #[test]
+    fn constructs_are_generated() {
+        let sample: String = (0..60).map(|seed| generate(seed, Limits::default())).collect();
+        for construct in ["= replace(&mut ", "swap(&mut ", "fz_relink1(&mut x"] {
+            assert!(sample.contains(construct), "no `{construct}` in the sample");
         }
     }
 

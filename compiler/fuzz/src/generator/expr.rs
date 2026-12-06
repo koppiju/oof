@@ -116,7 +116,8 @@ impl Gen {
 
     fn len_expr(&mut self) -> Option<String> {
         let p = self.pick_place(|s, p| matches!(p.ty, Ty::Buf(_) | Ty::Slice(..)) && s.readable(p))?;
-        Some(format!("{}.len as i32", p.access))
+        // parenthesized: a following line starting with `[` would continue the type of the conversion
+        Some(format!("({}.len as i32)", p.access))
     }
 
     fn arith(&mut self, depth: usize) -> Option<String> {
