@@ -1,0 +1,36 @@
+// oof-fuzz finding: ubsan
+// generated from seed 30 (minimized)
+// violation:
+//   full/parent: <work>/r-full-parent.c.d/oofrt.c:418:5: runtime error: null pointer passed as argument 1, which is declared to never be null
+// outcomes of the minimized program:
+//   full/parent: sanitizer: <work>/r-full-parent.c.d/oofrt.c:418:5: runtime error: null pointer passed as argument 1, which is declared to never be null
+//   full/label: sanitizer: <work>/r-full-label.c.d/oofrt.c:418:5: runtime error: null pointer passed as argument 1, which is declared to never be null
+//   optimized/parent: sanitizer: <work>/r-optimized-parent.c.d/oofrt.c:418:5: runtime error: null pointer passed as argument 1, which is declared to never be null
+//   optimized/label: sanitizer: <work>/r-optimized-label.c.d/oofrt.c:418:5: runtime error: null pointer passed as argument 1, which is declared to never be null
+// re-check: cargo run -p oof-fuzz --release -- check <this file>
+use std.io
+smu u1 fz_f1 = false
+u0 fz_signal(&smu u1 f) { lock *f as mut s { s = true } }
+u0 fz_wait(&smu u1 f) {
+}
+@affine struct S0(i32 v, ?&S1 f1)
+@affine struct S1(i32 v, *mut S2 f1, [&S0] f2, *mut S2 f3)
+@affine struct S2(i32 v, ?*mut S0 f1)
+u8 main() {
+    mut i32 cs = 0
+    mut [&S1] x40 = new [&S1]
+    mut [&S1] x41 = replace(&mut x40, new [&S1])
+    mut i32 x42 = cs
+    p43 := context {
+        r44 := {
+            mut [&S1] x45 = replace(&mut x41, new [&S1])
+            i32 v47 = ((x42) % 1000 * (1) % 1000) % 1000
+            v47
+        }
+        fz_signal(&fz_f1)
+        r44
+    }
+    fz_wait(&fz_f1)
+    cs = (cs * 1 + Promise::join(p43)) % 100003
+    0
+}

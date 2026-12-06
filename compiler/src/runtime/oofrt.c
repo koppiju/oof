@@ -434,7 +434,9 @@ static bool oofrt_is_smu_root(oofrt_header *h) {
 
 void oofrt_iso_finish(oofrt_iso *iso, const oofrt_site *site) {
     const char *why = NULL;
-    qsort(iso->roots, iso->nroots, sizeof *iso->roots, oofrt_cmp_headers);
+    if (iso->nroots) { /* no root: `roots` is NULL, which qsort must not be given */
+        qsort(iso->roots, iso->nroots, sizeof *iso->roots, oofrt_cmp_headers);
+    }
     uint64_t *internal = oofrt_xrealloc(NULL, iso->nroots * sizeof *internal);
     memset(internal, 0, iso->nroots * sizeof *internal);
     for (size_t i = 0; i < iso->nlinks && !why; i++) {
