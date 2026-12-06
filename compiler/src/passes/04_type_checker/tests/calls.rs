@@ -402,6 +402,29 @@ fn calls_through_modules_that_are_not_imported() {
     err("u8 main() { foo::bar(1)\n0 }", "import the module with `use` (`use a.foo` binds `foo`)");
 }
 
+/// Importing items of a module binds only the items, not the module name (Q116b): a path through the module is an
+/// error that says so, with a fix that names the imported item or imports the module.
+#[test]
+fn item_imports_do_not_bind_the_module() {
+    let src = "use std.io::{ println }\nu8 main() {\n    io::println(\"hi\")\n    0\n}\n";
+    let d = error_with(src, "cannot find the module `io`");
+    assert!(d.notes.iter().any(|n| n.contains("binds only the items, not the module")), "{:?}", d.notes);
+    assert!(d.labels.iter().any(|l| l.msg.contains("imports items of `std.io`, but not the name `io`")), "{d:?}");
+    assert!(d.fixed(src).contains("    println(\"hi\")"), "{}", d.fixed(src));
+    // an item that is not imported: the fix imports the module
+    let src = "use std.io::{ println }\nu8 main() { io::print(\"hi\"); 0 }\n";
+    assert!(fixed(src, "cannot find the module `io`").starts_with("use std.io\nuse std.io::{ println }"));
+    // the same for types and values
+    let src = "use std.time::{ Instant }\nu0 wait(time::Duration d) {}\nu8 main() { 0 }\n";
+    err(src, "binds only the items, not the module");
+    assert!(fixed(src, "cannot find type `time::Duration`").starts_with("use std.time\nuse std.time::{ Instant }"));
+    err("use std.math::*\nu8 main() { f64 x = math::PI; 0 }", "binds only the items, not the module");
+    // the module name is free for other names, such as a parameter
+    ok("use std.io::{ println }\nu0 show([]char io) { println(io) }\nu8 main() { 0 }");
+    ok("use estd.tui.text::{ Line }\nu0 show([]char text) { discard Line(text) }\nu8 main() { 0 }");
+    ok("use std.io::{ println }\nuse std.io\nu8 main() { println(\"a\"); io::println(\"b\"); 0 }");
+}
+
 /// Arrays, slices and growable arrays implement `Fmt` when their elements do (D203), also for trait bounds; the
 /// specifications other than `#` do not apply to them.
 #[test]

@@ -265,9 +265,8 @@ impl<'p> Checker<'p> {
                 self.common.error
             }
             None => {
-                let last = &path.segments[path.segments.len() - 1].name;
                 let d = self.err(t.span, format!("cannot find type `{}` in this scope", path_str(path)));
-                let d = self.unknown_name_hint(d, last, "declare the type, or import its module with `use`");
+                let d = self.unknown_name_hint(d, path, "declare the type, or import its module with `use`");
                 self.emit(d);
                 self.common.error
             }

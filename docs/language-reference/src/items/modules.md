@@ -94,24 +94,25 @@ A brace list imports several items. Each entry of a brace list is a single ident
 not allowed:
 
 ```oof
-use std.io::println                           // println, and io
-use std.io::{ println as say, readln }       // say, readln, and io
+use std.io::println                           // println
+use std.io::{ println as say, readln }       // say, readln
 use src.geo::{ shapes::Circle }              // error: paths are not allowed inside braces
 ```
 
-Besides the named items, an item import also binds the module itself under the last component of `P`, as if
-`use P` had been written. This *implicit module binding* is weaker than all other bindings:
-
-- An explicit binding of the same name (an item of the module, or a name bound explicitly by `use` or `ext`)
-  takes precedence. The implicit binding is then not made.
-- If two implicit module bindings for the same name refer to different modules, neither is made. Using the name
-  is then an error.
+An item import binds *only* the named items, never the module itself (*since 0.0.9-preview*; before, it also bound
+the module under the last component of `P`). To use both the items and `::` paths into the module, import the
+module as well. The module's name stays free for other uses, such as a parameter:
 
 ```oof
-use src.a.util::f     // binds f, and util (implicitly) → src/a/util.oof
-use src.b.util::g     // binds g, and util (implicitly) → src/b/util.oof
-// `util` is not bound: f and g can still be used, `util::h` is an error
+use estd.tui.text::{ Line }
+use std.io                            // binds io: io::println(..)
+
+u0 show([]char text) { io::println(text) }   // `text` is just a parameter
 ```
+
+Naming a module that is only item-imported (`text::Line` above) is an error that explains this, with a fix that
+names the imported item directly (`Line`) or adds `use P`. There is no combined form (such as `use P::{ self, x }`)
+that binds both in one declaration.
 
 The imported entity can be any public item: a type, function (with all of its public overloads), global variable,
 trait, or a name that the module re-exports. Enum variants, associated functions, and methods
@@ -119,14 +120,14 @@ are not items and cannot be imported individually. They are always named through
 
 ### Wildcard imports
 
-`use P::*` binds every public item of `P` under its own name, and also binds `P` implicitly as above. A
+`use P::*` binds every public item of `P` under its own name; like an item import, it does not bind `P`. A
 wildcard-imported name is weaker than every explicit binding: an item of the current module or an explicitly
 imported name with the same name hides it. If two wildcard imports provide different items with the same name, the
 name is ambiguous. Using an ambiguous name is a compile error. Merely importing it is not.
 
 ```oof
 use std.math::*           // PI, TAU, E, SQRT_2, ...
-f64 E = 2.7               // hides math's E in this module; math::E is still reachable
+f64 E = 2.7               // hides math's E in this module; with `use std.math`, math::E reaches it
 ```
 
 ### Type aliases
@@ -190,8 +191,7 @@ use .log::{ write as log_write }  // ok
 ## Re-exports
 
 A `pub use` declaration makes the names it binds explicitly part of the current module's public interface.
-Importers of the current module can then use them as if they were declared there. The implicit module binding of
-an item import is never re-exported.
+Importers of the current module can then use them as if they were declared there.
 
 ```oof
 // src/geo.oof
@@ -214,9 +214,8 @@ A name used in an expression or type is looked up in this order:
 1. local variables and parameters of enclosing blocks, innermost first (see [Blocks](../expr/blocks.md)),
 2. generic parameters of the enclosing items,
 3. items of the current module and names bound explicitly by `use` or `ext`,
-4. implicit module bindings,
-5. wildcard-imported names,
-6. the *prelude*: the primitive types, the intrinsic traits `Copy` and `Clone`, the comparison traits `Eq` and
+4. wildcard-imported names,
+5. the *prelude*: the primitive types, the intrinsic traits `Copy` and `Clone`, the comparison traits `Eq` and
    `Ord` with the enum `Ordering` (from `std.cmp`), `Result` with the traits `Fallible` and `FromError` (*since
    0.0.9-preview*), and the functions `replace` and `swap`.
 

@@ -365,9 +365,8 @@ impl<'p> Checker<'p> {
                 .note("the predeclared error set `empty` was removed (D228)")
                 .hint("remove the error clause: a function without one cannot fail"),
             _ => {
-                let last = &path.segments[path.segments.len() - 1].name;
                 let otherwise = "declare the error type, e.g. `@copy enum E(A, B)`, or import it with `use`";
-                self.unknown_name_hint(d, last, otherwise)
+                self.unknown_name_hint(d, path, otherwise)
             }
         };
         self.emit(d);

@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Item imports bind only the items (Q116b): `use .x::{ A }`, `use std.foo::{ A, B }` and `use P::*` no longer bind
+  the module name `x` / `foo` as well, so it stays free for other names (a parameter `text` next to imports from
+  `estd.tui.text`). Only `use P` and `use P as m` bind a module. Naming a module that is only item-imported
+  (`foo::B`) is an error that explains this, with a fix that names the imported item directly or adds `use P`.
 - **Errors are values (D228), in summary.** `Result[T, E]` is the single error mechanism: `T f() !E` is the same
   signature as `Result[T, E] f()`, a call's outcome can be stored and handled later (`catch`, `!`, `!!`, or `match` on
   `Ok` / `Err`), and any type can be an error type — usually an enum, or an enum set `!ParseErr | RangeErr` of
