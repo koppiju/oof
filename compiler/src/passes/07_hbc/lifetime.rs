@@ -36,10 +36,17 @@
 //!
 //! (Implemented in [`header_free`].)
 //!
+//! # Links into heap storage owned by locals (regions)
+//!
+//! A link into heap storage reached from a local through owners and growable arrays is labelled with that local
+//! (`Tgt::Owned`). The region analysis ([`regions`]) decides at which points all links into the heap storage a local
+//! owns are held by holders of the running function; a check there is proven if no holder may contain such a link,
+//! whatever the type-level filter below says, and otherwise names the holders. Soundness: see `regions`.
+//!
 //! # Links into heap objects (type-level filter)
 //!
-//! A lifetime check on a group whose heap objects all have root types into which no *counted* link may point
-//! cannot fail; the same holds for a relocation check on such an element buffer type. The *counted heap root
+//! For storage that is not in a tracked region the analysis argues by type. A lifetime check on a group whose heap
+//! objects all have root types into which no *counted* link may point cannot fail; the same holds for a relocation check on such an element buffer type. The *counted heap root
 //! types* are the intersection of
 //!
 //! - the *linkable root types*: the root types into which some link creation of the program (`&place`, slices)
@@ -91,6 +98,8 @@
 //!
 //! - `link_flow.rs`: the link-flow analysis (holders and the targets of their links),
 //! - `header_free.rs`: header-free locals,
+//! - `region_flow.rs`, `regions.rs`: links into heap storage owned by locals (regions), their summaries and the
+//!   tracking of the places inspected by checks,
 //! - `linkable.rs`: linkable root types and the reasons for checks on heap roots,
 //! - `refutation.rs`: the must analysis finding checks that always fail,
 //! - `explain.rs`: the source locations that explain a refuted check (link creation, later uses, end of the link),
@@ -103,7 +112,10 @@ mod header_free;
 mod link_counts;
 mod link_flow;
 mod linkable;
+mod places;
 mod refutation;
+mod region_flow;
+pub(crate) mod regions;
 mod verdicts;
 
 pub(crate) use self::header_free::{LocalLinks, local_links};

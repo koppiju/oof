@@ -1,19 +1,21 @@
 //! Verdicts of lifetime checks (`L`), relocation checks (`R`) and link counts (`l`), from the results of the
 //! analyses of this module.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use super::explain;
 use super::header_free::LocalLinks;
 use super::link_counts::{Retains, buffer_roots, destruction_roots, erase_link_counts, group_inspected};
-use super::linkable::heap_reasons;
+use super::linkable::{heap_reasons, owned_link_fields};
 use super::refutation::Refutation;
-use crate::datastructures::instrumentation::{InstrInfo, Reason, Verdict, category};
+use super::regions::{Regions, Tracking};
+use crate::datastructures::instrumentation::{InstrInfo, Reason, ReasonKind, Verdict, category};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, Local, Operand, Place, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
-use crate::passes::hbc::types::{Crossing, TySet};
+use crate::passes::hbc::dataflow::in_cycle;
+use crate::passes::hbc::types::{Crossing, TySet, TypeRel};
 use crate::passes::hbc::{Hbc, sorted_defs};
 use crate::passes::mir_build::{MirOutput, pretty};
 use crate::utils::diag::Diag;
@@ -28,47 +30,105 @@ enum CheckSite<'b> {
     Relocation(Option<&'b Place>),
 }
 
-/// The lifetime and relocation checks of a body, in block and statement order.
-fn check_sites(body: &Body) -> Vec<(InstrId, CheckSite<'_>)> {
+/// The lifetime and relocation checks of a body with the blocks they are in, in block and statement order.
+fn check_sites(body: &Body) -> Vec<(InstrId, usize, CheckSite<'_>)> {
     let mut out = Vec::new();
-    for bb in &body.blocks {
+    for (b, bb) in body.blocks.iter().enumerate() {
         for st in &bb.statements {
             match &st.kind {
-                StatementKind::DestroyGroup { places, check: Some(id), .. } => out.push((*id, CheckSite::Lifetime(places))),
+                StatementKind::DestroyGroup { places, check: Some(id), .. } => {
+                    out.push((*id, b, CheckSite::Lifetime(places)))
+                }
                 StatementKind::Rt(op) => match &op.kind {
                     RtOpKind::CheckUnlinked { place } => {
-                        out.push((op.id, CheckSite::Lifetime(std::slice::from_ref(place))))
+                        out.push((op.id, b, CheckSite::Lifetime(std::slice::from_ref(place))))
                     }
-                    RtOpKind::CheckBufferUnlinked { buffer } => out.push((op.id, CheckSite::Relocation(Some(buffer)))),
+                    RtOpKind::CheckBufferUnlinked { buffer } => {
+                        out.push((op.id, b, CheckSite::Relocation(Some(buffer))))
+                    }
                     _ => {}
                 },
                 _ => {}
             }
         }
         if let TerminatorKind::Call {
-            callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, site: Some(id) }, args, ..
+            callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, site: Some(id) },
+            args,
+            ..
         } = &bb.terminator.kind
         {
-            out.push((*id, CheckSite::Relocation(args.first().and_then(Operand::place))));
+            out.push((*id, b, CheckSite::Relocation(args.first().and_then(Operand::place))));
         }
     }
     out
 }
 
+/// The holders and carriers that may still link into the storage a check inspects, with what the check needs to
+/// say why it stays.
+pub(crate) struct Linking<'a> {
+    pub holders: &'a [Local],
+    /// the check lies in a loop
+    pub in_loop: bool,
+}
+
+/// Why a check stays because of `linking`. `into` names the checked storage (`{}` stands for the list of names).
+///
+/// - A carrier that keeps links in heap storage it owns (an owner of an object with link fields, a growable array
+///   of links) is a *stored link*, like the links of heap objects the analysis does not follow.
+/// - Link variables and carriers with all their links in their frame storage (structs, enums and arrays of links)
+///   are local links: a *path join*, or a *loop* if the check lies in one.
+pub(crate) fn held_links(rel: &TypeRel, body: &Body, linking: &Linking, into: &str) -> Vec<Reason> {
+    let name = |h: &Local| format!("`{}`", rel.tcx.place_desc(&body.locals, &Place::local(*h)));
+    let names = |hs: &[Local]| hs.iter().map(name).collect::<BTreeSet<String>>().into_iter().collect::<Vec<_>>();
+    let (stored, local): (Vec<Local>, Vec<Local>) =
+        linking.holders.iter().partition(|h| rel.links_in_heap(body.local(**h).ty));
+    let mut reasons = Vec::new();
+    if !local.is_empty() {
+        let kind = if linking.in_loop { ReasonKind::Loop } else { ReasonKind::PathJoin };
+        reasons.push(Reason::new(kind, format!("{} may still link {into}", names(&local).join(", "))));
+    }
+    if !stored.is_empty() {
+        let fields: BTreeSet<_> = stored.iter().flat_map(|h| owned_link_fields(rel, body.local(*h).ty)).collect();
+        let (defs, links): (Vec<_>, Vec<String>) = fields.into_iter().unzip();
+        let links = if links.is_empty() { "links".to_string() } else { format!("{} links", links.join(", ")) };
+        let what = format!("{links} stored in {} may point {into}", names(&stored).join(", "));
+        reasons.push(Reason::new(ReasonKind::StoredLink, what).about(defs));
+    }
+    reasons
+}
+
+/// How the reasons of [`held_links`] name heap storage of a tracked region.
+pub(crate) const INTO_CHECKED_STORAGE: &str = "into the checked storage here";
+
 impl Hbc<'_, '_> {
     /// Verdicts of the lifetime checks of destruction groups and of the relocation checks of one body: proven
     /// unless a checked root may be linked by a counted link (a counted local, or a heap root of one of the
-    /// `counted` heap root types, see the module documentation of `lifetime`).
-    pub(in crate::passes::hbc) fn lifetime_checks(&mut self, body: &Body, links: &LocalLinks, counted: &TySet) {
+    /// `counted` heap root types, see the module documentation of `lifetime`). A check on heap storage of a tracked
+    /// region (`regions`) stays only if a holder may still link into the region.
+    pub(in crate::passes::hbc) fn lifetime_checks(
+        &mut self,
+        body: &Body,
+        links: &LocalLinks,
+        counted: &TySet,
+        regions: &Regions,
+    ) {
         let rel = self.rel;
-        let heap = |roots: &TySet, reasons: &mut Vec<Reason>| {
-            if roots.intersects(counted) {
-                reasons.extend(heap_reasons(rel, roots, counted));
+        let cyclic = in_cycle(body);
+        // the reasons of a check `id` (in block `b`) on the heap roots `roots` of its `i`-th place
+        let heap = |id: InstrId, b: usize, i: usize, roots: &TySet, reasons: &mut Vec<Reason>| {
+            if !roots.intersects(counted) {
+                return;
+            }
+            match regions.tracking(id, i) {
+                Tracking::Tracked(holders) => {
+                    let linking = Linking { holders, in_loop: cyclic[b] };
+                    reasons.extend(held_links(rel, body, &linking, INTO_CHECKED_STORAGE))
+                }
+                Tracking::Untracked => reasons.extend(heap_reasons(rel, roots, counted)),
             }
         };
-        let place_reasons = |p: &Place, reasons: &mut Vec<Reason>| {
-            // heap roots by type; the counted local roots of this body by the local-link analysis
-            heap(&destruction_roots(rel, body, std::slice::from_ref(p), true, &|_| false), reasons);
+        // the counted local roots of this body, by the local-link analysis
+        let frame_reasons = |p: &Place, reasons: &mut Vec<Reason>| {
             if p.global.is_none()
                 && rel.last_crossing(&body.locals, p) == Crossing::None
                 && links.linked.contains(&p.local)
@@ -77,11 +137,17 @@ impl Hbc<'_, '_> {
                 reasons.extend(links.reasons.get(&p.local).cloned().unwrap_or_default());
             }
         };
-        for (id, site) in check_sites(body) {
+        for (id, b, site) in check_sites(body) {
             let mut reasons = Vec::new();
             match site {
-                CheckSite::Lifetime(places) => places.iter().for_each(|p| place_reasons(p, &mut reasons)),
-                CheckSite::Relocation(buf) => heap(&buffer_roots(rel, body, buf), &mut reasons),
+                CheckSite::Lifetime(places) => {
+                    for (i, p) in places.iter().enumerate() {
+                        let roots = destruction_roots(rel, body, std::slice::from_ref(p), true, &|_| false);
+                        heap(id, b, i, &roots, &mut reasons);
+                        frame_reasons(p, &mut reasons);
+                    }
+                }
+                CheckSite::Relocation(buf) => heap(id, b, 0, &buffer_roots(rel, body, buf), &mut reasons),
             }
             reasons.sort();
             reasons.dedup();
@@ -159,7 +225,7 @@ impl Hbc<'_, '_> {
         let mut inspected: Vec<(InstrId, TySet)> = Vec::new();
         for d in sorted_defs(&mir.bodies) {
             let body = &mir.bodies[&d];
-            for (id, site) in check_sites(body) {
+            for (id, _, site) in check_sites(body) {
                 let roots = match site {
                     CheckSite::Lifetime(places) => group_inspected(rel, body, places),
                     CheckSite::Relocation(buf) => buffer_roots(rel, body, buf),

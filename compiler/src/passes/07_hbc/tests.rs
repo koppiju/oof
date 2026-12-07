@@ -3,6 +3,7 @@
 
 mod access;
 mod bounds;
+mod carriers;
 mod concurrency;
 mod descent;
 mod emptiness;
@@ -13,6 +14,7 @@ mod headers;
 mod lifetime;
 mod ownership;
 mod ranges;
+mod regions;
 mod uncounted;
 mod versioning;
 

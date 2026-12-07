@@ -1,5 +1,6 @@
-//@ compile-fail: a link into the payload bound in place by `p` outlives its arm: it is passed to `keep`, which may keep it
-// D121: a callee that may store a link it is given keeps a link into the payload beyond the arm.
+//@ compile-fail: a link into the payload bound in place by `p` outlives its arm: it is kept in `k`, which outlives the arm
+// D121: a callee that stores a link it is given behind another argument (`k`) keeps a link into the payload beyond
+// the arm.
 @affine struct P(i32 x)
 @affine enum Opt(Some(P v), Nothing)
 @affine struct Keeper(?&P kept)

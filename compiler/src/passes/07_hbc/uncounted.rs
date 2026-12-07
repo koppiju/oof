@@ -83,7 +83,7 @@ pub(crate) fn compute(
             let destroyed = exposed.get(&h).cloned().unwrap_or_default();
             let ok = targets.get(&h).into_iter().flatten().all(|t| match t {
                 Tgt::Local(x) => links[d].header_free.contains(x),
-                Tgt::Param(_) | Tgt::Other => !link_target_roots(rel, Some(body.local(h).ty)).intersects(&destroyed),
+                _ => !link_target_roots(rel, Some(body.local(h).ty)).intersects(&destroyed),
             });
             let param = body.args().any(|a| a == h);
             if ok && !(param && address_taken.contains(d)) {

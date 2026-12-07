@@ -177,8 +177,8 @@ pub enum ReasonKind {
     Parameter,
     /// the storage may be used by several threads (contexts, shared-mutable storage)
     Threads,
-    /// links into heap objects are only tracked at run time (the static analysis tracks links into local
-    /// variables only, see `passes::hbc::lifetime`)
+    /// links may point into a heap object that lies in no tracked region (`passes::hbc::lifetime::regions`): such
+    /// links are only tracked at run time
     HeapTarget,
     /// the program assumes the condition of an `assume` statement, which the analysis does not prove
     Assumed,

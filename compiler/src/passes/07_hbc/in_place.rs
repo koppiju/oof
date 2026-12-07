@@ -74,9 +74,11 @@ fn pinned(body: &Body, targets: &std::collections::BTreeSet<Tgt>) -> Vec<Local> 
 fn escape_desc(program: &Program, how: &Escape) -> String {
     match how {
         Escape::Stored(place) => format!("it is stored into {place}"),
+        Escape::IntoParam => "it is stored into storage a parameter gives access to".to_string(),
         Escape::Returned => "it is returned".to_string(),
         Escape::Callee(Some(f)) => format!("it is passed to `{}`, which may keep it", item_path(program, *f)),
         Escape::Callee(None) => "it is passed to a function that may keep it".to_string(),
+        Escape::Context => "it is given to a context".to_string(),
     }
 }
 

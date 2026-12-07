@@ -201,28 +201,29 @@ fn remaining_runtime_checks_are_reported() {
 
 /// A check at the end of a scope is reported at its closing brace (not the whole block), with the declaration of
 /// the destroyed variable and the creation of the counted link as related locations; places in temporaries are
-/// named by where their values go.
+/// named by where their values go. (`head` is destroyed before `tail`, whose successor links back to it.)
 #[test]
 fn scope_end_checks_point_at_the_closing_brace() {
     let main = uri(&workspace("scope_end_check").join("main.oof"));
     let text = "@affine struct Node[T](?*mut Node[T] next, ?&mut Node[T] prev, T value)\n\nu8 main() {\n    \
-                mut head := Node(none, none, 0)\n    head.next = new Node(none, &mut head, 1)\n    0\n}\n";
+                mut tail := Node(none, none, 0)\n    {\n        mut head := Node(none, none, 1)\n        \
+                tail.next = new Node(none, &mut head, 2)\n    }\n    0\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
     let diagnostics = client.diagnostics(&main);
-    let check = diagnostics.iter().find(|d| d["message"].as_str().unwrap().contains("check L0001")).expect("the check");
-    assert_eq!(check["range"]["start"], json!({ "line": 6, "character": 0 }), "{check}");
-    assert_eq!(check["range"]["end"], json!({ "line": 6, "character": 1 }), "{check}");
+    let check = diagnostics.iter().find(|d| d["message"].as_str().unwrap().contains("check L0002")).expect("the check");
+    assert_eq!(check["range"]["start"], json!({ "line": 7, "character": 4 }), "{check}");
+    assert_eq!(check["range"]["end"], json!({ "line": 7, "character": 5 }), "{check}");
     let message = check["message"].as_str().unwrap();
-    assert!(message.contains("a link to `head` is stored in the new `Node[i32]` in `head.next`"), "{message}");
+    assert!(message.contains("links stored in `tail` may point to `head`"), "{message}");
     let related: Vec<(u64, String)> = check["relatedInformation"]
         .as_array()
         .unwrap()
         .iter()
         .map(|r| (r["location"]["range"]["start"]["line"].as_u64().unwrap(), r["message"].as_str().unwrap().to_string()))
         .collect();
-    assert!(related.contains(&(3, "`head` is declared here".to_string())), "{related:?}");
-    assert!(related.iter().any(|(l, m)| *l == 4 && m.contains("the new `Node[i32]` in `head.next` stores a new link")), "{related:?}");
+    assert!(related.contains(&(5, "`head` is declared here".to_string())), "{related:?}");
+    assert!(related.iter().any(|(l, m)| *l == 6 && m.contains("the new `Node[i32]` in `tail.next` stores a new link")), "{related:?}");
     client.shutdown();
 }
 

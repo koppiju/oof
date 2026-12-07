@@ -23,7 +23,7 @@
 //! | Module | Operations |
 //! |---|---|
 //! | [`ownership`] | `O` (type-level reachability, freshness, disjoint local roots, origin), `o`, lowering of `O` |
-//! | [`lifetime`] | `L`, `R` (links into locals, counted heap root types, refutation), `l` |
+//! | [`lifetime`] | `L`, `R` (links into locals, regions of owned heap storage, counted heap root types, refutation), `l` |
 //! | [`access`] | `A` (the views that may be held at the access, by root type), `a` |
 //! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `a` of contexts, `A` conflicting with contexts |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
@@ -267,6 +267,7 @@ impl Hbc<'_, '_> {
         let rel = self.rel;
         let defs = sorted_defs(&mir.bodies);
         let mut summaries = summaries::compute(rel, &mir.bodies);
+        let regions = lifetime::regions::analyze(rel, &mir.bodies, &summaries);
         // refutations only in blocks that some execution may reach (ids are stable across erasure)
         let infeasible: HashSet<InstrId> =
             defs.iter().flat_map(|d| feasibility::infeasible_sites(&mir.bodies[d], failure_free)).collect();
@@ -327,7 +328,7 @@ impl Hbc<'_, '_> {
         let linkable = lifetime::linkable_roots(rel, defs.iter().map(|d| &mir.bodies[d]));
         let counted = linkable.intersection(&retains.counted_heap);
         for d in &defs {
-            self.lifetime_checks(&mir.bodies[d], &links[d], &counted);
+            self.lifetime_checks(&mir.bodies[d], &links[d], &counted, &regions);
         }
         self.prove_by_facts(&by_facts, &[RtKind::LifetimeCheck, RtKind::RelocationCheck]);
         // a check that an earlier test proves never fails: the test fails first

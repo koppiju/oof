@@ -85,6 +85,8 @@ pub(crate) struct TypeRel<'a> {
     generic: Vec<bool>,
     containers: std::cell::RefCell<HashMap<TyId, TySet>>,
     owns: std::cell::RefCell<HashMap<TyId, TySet>>,
+    /// memo of [`TypeRel::carries_links`]
+    carries: std::cell::RefCell<HashMap<TyId, bool>>,
     /// growable-array types `[E]` that are also the target of an owner type `*([E])`: their root type id names
     /// heap objects holding a handle as well as element buffers
     owned_buffers: BTreeSet<TyId>,
@@ -129,7 +131,15 @@ impl<'a> TypeRel<'a> {
                 _ => None,
             })
             .collect();
-        TypeRel { tcx, inline, generic, containers: Default::default(), owns: Default::default(), owned_buffers }
+        TypeRel {
+            tcx,
+            inline,
+            generic,
+            containers: Default::default(),
+            owns: Default::default(),
+            carries: Default::default(),
+            owned_buffers,
+        }
     }
 
     pub fn kind(&self, t: TyId) -> &'a TyKind {
@@ -408,6 +418,31 @@ impl<'a> TypeRel<'a> {
     /// Whether a value of the type contains links (inline).
     pub fn has_links(&self, t: TyId) -> bool {
         self.tcx.has_link(t)
+    }
+
+    /// Whether a value of the type contains links: inline, or in the heap storage it owns (through owners and
+    /// growable arrays).
+    pub fn carries_links(&self, t: TyId) -> bool {
+        if let Some(known) = self.carries.borrow().get(&t) {
+            return *known;
+        }
+        let link = |k: &TyKind| matches!(k, TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Param { .. });
+        let carries = self.tcx.reaches(t, true, &link);
+        self.carries.borrow_mut().insert(t, carries);
+        carries
+    }
+
+    /// Whether a value of the type stores links in heap storage it owns (in objects behind owners, or in the
+    /// elements of growable arrays).
+    pub fn links_in_heap(&self, t: TyId) -> bool {
+        let roots = self.heap_roots_of_value(t);
+        let link = |x: &TyId| matches!(self.kind(*x), TyKind::Link { .. } | TyKind::Slice { .. });
+        roots.all || roots.set.iter().any(|r| self.contents(*r).1) || self.stored_in_heap(t).iter().any(link)
+    }
+
+    /// The types stored inline in the heap objects and element buffers a value of type `t` owns (transitively).
+    pub fn stored_in_heap(&self, t: TyId) -> BTreeSet<TyId> {
+        self.heap_roots_of_value(t).set.iter().flat_map(|r| self.contents(*r).0).collect()
     }
 
     pub fn is_int(&self, t: TyId) -> bool {

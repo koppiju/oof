@@ -20,9 +20,23 @@ fn local_link_passed_to_reader_is_uncounted() {
 
 #[test]
 fn local_link_stored_in_heap_is_counted() {
-    let o = run("copy struct P(i32 x)\ncopy struct H(&P p)\nu0 keep(&P p) { h := new H(p) }\n\
-         u8 main() { p := P(1)\n keep(&p)\n 0 }");
-    assert!(o.reasons("main", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink));
+    let o = run("copy struct P(i32 x)\ncopy struct H(?&P p)\nu0 keep(&P p, &mut H h) { h.p = some(p) }\n\
+         u8 main() { mut h := new H(none)\n { p := P(1)\n keep(&p, &mut *h) }\n 0 }");
+    assert_eq!(o.reasons("main", RtKind::LifetimeCheck), vec![ReasonKind::StoredLink], "`h` outlives `p`");
+    // the link is put behind a parameter: the caller follows it there, and both die together
+    let o = run("copy struct P(i32 x)\ncopy struct H(?&P p)\nu0 keep(&P p, &mut H h) { h.p = some(p) }\n\
+         u8 main() { mut h := new H(none)\n p := P(1)\n keep(&p, &mut *h)\n 0 }");
+    assert!(o.all_proven("main", RtKind::LifetimeCheck));
+}
+
+/// A link put into a heap object that a local of the same function owns is followed like a link variable: when the
+/// object is gone, so is the link.
+#[test]
+fn local_link_stored_in_an_owned_object_is_followed() {
+    let o = run("copy struct P(i32 x)\ncopy struct H(&P p)\nu0 hold(&P p) { h := new H(p) }\n\
+         u8 main() { p := P(1)\n hold(&p)\n 0 }");
+    assert!(o.all_proven("main", RtKind::LifetimeCheck));
+    assert!(o.all_proven("hold", RtKind::LinkCount));
 }
 
 /// The frame storage of a partially moved local is checked at the end of its scope (`storage(_)` member): with a
@@ -84,8 +98,18 @@ fn links_to_buffer_handles_do_not_keep_relocation_checks() {
 #[test]
 fn stored_links_keep_heap_checks() {
     let o = run("@affine struct N(i32 v, ?*N next, ?&N prev)\n\
-         u8 main() { mut a := new N(1, none, none)\n mut b := new N(2, none, none)\n b.prev = some(&*a)\n 0 }");
+         u8 main() { mut a := new N(1, none, none)\n mut b := new N(2, none, none)\n b.prev = some(&*a)\n \
+         a = new N(3, none, none)\n 0 }");
     assert!(o.reasons("main", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink));
+}
+
+/// Two objects that link to each other and die in one destruction group need no check: the links of the group are
+/// released before its check.
+#[test]
+fn links_between_objects_of_one_group_need_no_check() {
+    let o = run("@affine struct N(i32 v, ?*N next, ?&N prev)\n\
+         u8 main() { mut a := new N(1, none, none)\n mut b := new N(2, none, none)\n b.prev = some(&*a)\n 0 }");
+    assert!(o.all_proven("main", RtKind::LifetimeCheck));
 }
 
 /// A `push` relocates the array only when it is full, which the analysis does not know: its relocation check is
@@ -104,11 +128,14 @@ fn definite_violation_is_refuted() {
     assert_eq!(o.hbc.diags.len(), 1);
     let d = &o.hbc.diags[0];
     assert!(d.msg.contains("always fails"), "{}", d.msg);
-    assert_eq!(d.labels_by_line(src), vec![
-        "4: overwriting `p` destroys its old value",
-        "3: `r` links into `p` here",
-        "5: the link in `r` lives until here",
-    ]);
+    assert_eq!(
+        d.labels_by_line(src),
+        vec![
+            "4: overwriting `p` destroys its old value",
+            "3: `r` links into `p` here",
+            "5: the link in `r` lives until here",
+        ]
+    );
     assert!(d.hints()[0].starts_with("use the link stored in `r` only before this point"), "{:?}", d.hints());
 }
 
