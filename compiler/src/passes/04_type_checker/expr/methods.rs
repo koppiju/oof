@@ -416,11 +416,8 @@ impl<'p> Checker<'p> {
             self.require_mutable_place(recv.place, recv.span, &what);
         }
         if self.points_into_inline_payload(recv.place) {
-            let d = self
-                .err(recv.span, "a method receiver cannot be linked inside the inline payload of an optional")
-                .note("the payload of `?T` lives inside the optional and goes away when it is set to `none`")
-                .hint("store the payload behind an owner (`?*T`)");
-            self.emit(d);
+            let hint = "store the payload behind an owner (`?*T`)";
+            self.report_inline_payload(recv.span, "a method receiver cannot be linked inside", hint);
         }
         self.check_unsafe_call(def, name, span);
         let link = self.link_to(recv.place, recv.ty, mutable);

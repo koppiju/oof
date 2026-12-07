@@ -315,11 +315,8 @@ impl<'p> Checker<'p> {
         let (ty, smu, name) = (decl.ty, decl.smu, decl.name.clone());
         if smu && !self.b.allow_smu {
             let decl = self.here(self.b.local(l).span, format!("`{name}` is declared `smu` here"));
-            let d = self
-                .err(span, format!("the shared-mutable variable `{}` can only be accessed in a `lock` block", name))
-                .with_label(decl)
-                .note("other threads may change shared-mutable storage at any time; the lock excludes them")
-                .hint(format!("write `lock {} as v {{ .. }}` (or `as mut v` to modify it)", name));
+            let what = format!("the shared-mutable variable `{name}`");
+            let d = self.smu_outside_lock(span, &what, Some(decl), &name);
             self.emit(d);
         }
         let id = self.add_expr(ExprKind::Local(l), ty, span, origin);
@@ -404,12 +401,8 @@ impl<'p> Checker<'p> {
                 DefKind::Static => {
                     if self.is_smu_static(d) && !self.b.allow_smu {
                         let label = self.def_label(d, format!("`{name}` is declared `smu` here"));
-                        let msg = format!("the shared-mutable global `{name}` can only be accessed in a `lock` block");
-                        let d = self
-                            .err(span, msg)
-                            .with_label(label)
-                            .note("other threads may change shared-mutable storage at any time; the lock excludes them")
-                            .hint(format!("write `lock {} as v {{ .. }}` (or `as mut v` to modify it)", name));
+                        let what = format!("the shared-mutable global `{name}`");
+                        let d = self.smu_outside_lock(span, &what, Some(label), &name);
                         self.emit(d);
                     }
                     let ty = self.static_tys.get(&d).copied().unwrap_or(self.common.error);
