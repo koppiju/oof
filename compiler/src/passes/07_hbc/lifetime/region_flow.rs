@@ -123,7 +123,8 @@ impl LinkFlow<'_> {
         {
             // the rvalues whose value contains the values of their operands
             let wraps = matches!(rv, Rvalue::New(_) | Rvalue::Repeat(..) | Rvalue::Aggregate(..));
-            let carries = wraps || matches!(rv, Rvalue::Use(_) | Rvalue::Some(_) | Rvalue::Cast(..));
+            // an error value moves into the result like a returned value (D228)
+            let carries = wraps || matches!(rv, Rvalue::Use(_) | Rvalue::Some(_) | Rvalue::Cast(..) | Rvalue::Failure(..));
             let mut from = Reach::default();
             for o in rv.operands().into_iter().filter(|_| carries) {
                 from.extend(&self.owner_source(s, o));

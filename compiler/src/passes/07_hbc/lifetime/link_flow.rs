@@ -543,6 +543,8 @@ impl<'r> LinkFlow<'r> {
         let of = |o: &Operand| self.operand_targets(s, o).unwrap_or_default();
         match rv {
             Rvalue::Use(o) | Rvalue::Some(o) | Rvalue::Cast(o, _) | Rvalue::New(o) | Rvalue::Repeat(o, _) => of(o),
+            // an error value leaves the function in its result like a returned value (D228)
+            Rvalue::Failure(o, _) => of(o),
             Rvalue::Aggregate(_, ops) => ops.iter().flat_map(of).collect(),
             Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } => self.link_root(s, place),
             _ => BTreeSet::new(),
