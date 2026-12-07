@@ -20,6 +20,7 @@ pub struct SymbolDocs<'a> {
 }
 
 impl<'a> SymbolDocs<'a> {
+    /// The renderer for the symbols of `table`, built from `program` and `typed`.
     pub fn new(program: &'a Program, typed: &'a Typed, table: &'a SymbolTable) -> Self {
         SymbolDocs { program, typed, table }
     }

@@ -94,6 +94,7 @@ impl ArithOp {
         })
     }
 
+    /// The binary operator of the arithmetic operator (the inverse of [`ArithOp::of`]).
     pub fn binop(self) -> BinOp {
         match self {
             ArithOp::Add => BinOp::Add,

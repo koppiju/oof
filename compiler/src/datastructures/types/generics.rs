@@ -36,6 +36,7 @@ pub struct Generics {
 }
 
 impl Generics {
+    /// The number of type parameters.
     pub fn len(&self) -> usize {
         self.params.len()
     }

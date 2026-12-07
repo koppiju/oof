@@ -66,16 +66,20 @@ impl fmt::Display for Capability {
 pub struct Caps(u8);
 
 impl Caps {
+    /// No capability.
     pub const NONE: Caps = Caps(0);
 
+    /// Whether `c` is one of these.
     pub fn contains(self, c: Capability) -> bool {
         self.0 & c.bit() != 0
     }
 
+    /// Adds `c`.
     pub fn insert(&mut self, c: Capability) {
         self.0 |= c.bit();
     }
 
+    /// Whether there is no capability.
     pub fn is_empty(self) -> bool {
         self.0 == 0
     }
@@ -90,10 +94,12 @@ impl Caps {
         Caps(other.0 & !self.0)
     }
 
+    /// The capabilities of either.
     pub fn union(self, other: Caps) -> Caps {
         Caps(self.0 | other.0)
     }
 
+    /// The capabilities, in the order of [`Capability::ALL`].
     pub fn iter(self) -> impl Iterator<Item = Capability> {
         Capability::ALL.into_iter().filter(move |c| self.contains(*c))
     }

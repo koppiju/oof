@@ -158,6 +158,7 @@ impl SymbolTable {
         }
     }
 
+    /// The symbol `id`.
     pub fn symbol(&self, id: SymbolId) -> &Symbol {
         &self.symbols[id.0 as usize]
     }
@@ -167,10 +168,12 @@ impl SymbolTable {
         self.entities[id.0 as usize]
     }
 
+    /// All symbols with their ids.
     pub fn symbols(&self) -> impl Iterator<Item = (SymbolId, &Symbol)> {
         self.symbols.iter().enumerate().map(|(i, s)| (SymbolId(i as u32), s))
     }
 
+    /// All uses of symbols, each once.
     pub fn references(&self) -> &[Reference] {
         &self.references
     }

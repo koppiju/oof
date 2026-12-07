@@ -39,6 +39,7 @@ impl AtomicOrdering {
         })
     }
 
+    /// The name of the ordering in source code (a variant of `cix.atomic::Ordering`).
     pub fn name(self) -> &'static str {
         match self {
             AtomicOrdering::Relaxed => "Relaxed",
