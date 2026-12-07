@@ -54,9 +54,10 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
             for x in t {
                 if let Tgt::Local(l) = x {
                     let r = match &kind {
-                        Escape::Stored(w) => {
-                            Reason::new(ReasonKind::StoredLink, format!("a link to `{}` is stored in {w}", name(l)))
-                        }
+                        Escape::Stored(sink) => Reason::new(
+                            ReasonKind::StoredLink,
+                            format!("a link to `{}` is stored in {}", name(l), flow.sink_desc(sink)),
+                        ),
                         Escape::IntoParam => Reason::new(
                             ReasonKind::StoredLink,
                             format!("a link to `{}` is stored in storage that a parameter gives access to", name(l)),
