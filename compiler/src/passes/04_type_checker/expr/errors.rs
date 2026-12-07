@@ -615,8 +615,8 @@ impl<'p> Checker<'p> {
         };
         let name = self.program.def(variant).name.clone();
         let expected = own.map_or(Expect::None, Expect::Coerce);
-        match args {
-            Some(args) => Some(self.call_variant(variant, &name, vec![], args, expected, span, origin)),
+        let value = match args {
+            Some(args) => self.call_variant(variant, &name, vec![], args, expected, span, origin),
             None => {
                 let parent = self.program.def(variant).parent?;
                 let has_payload = self.variant_sig(variant).is_some_and(|(_, v)| !v.fields.is_empty());
@@ -629,13 +629,14 @@ impl<'p> Checker<'p> {
                     return None;
                 }
                 let ty = self.types.intern(TyKind::Enum { def: parent, args: vec![] });
-                let value = self.add_expr(ExprKind::Const(variant), ty, path.span, origin);
-                Some(match own {
-                    Some(own) => self.coerce(value, own),
-                    None => value,
-                })
+                self.add_expr(ExprKind::Const(variant), ty, path.span, origin)
             }
-        }
+        };
+        // the variant of a member of a union enum is a value of the member: converted into the union enum
+        Some(match own {
+            Some(own) => self.coerce(value, own),
+            None => value,
+        })
     }
 
     /// Reports that `oof::path` names no variant the function can fail with: its error type is no enum, or has no
