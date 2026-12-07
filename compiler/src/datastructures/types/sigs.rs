@@ -10,7 +10,7 @@ use super::aliases::TypeAliases;
 use super::conditions::{Condition, ParamNames};
 use super::def::DefId;
 use super::generics::GenericItems;
-use super::ty::{Common, FnTy, TyId, Types};
+use super::ty::{Common, FnTy, TyId, TyKind, Types};
 use crate::datastructures::cix::CixOp;
 use crate::datastructures::capabilities::CapDecl;
 use crate::datastructures::instrumentation::StaticDecl;
@@ -260,6 +260,28 @@ pub struct Typed {
 }
 
 impl Typed {
+    /// Whether values of the type are copied (rather than moved) on transfer, after type checking: by the sigs of
+    /// structs and enums. Tuple types (which only the language server still sees, monomorphization replaces them by
+    /// structs) are copied if their elements are.
+    pub fn is_copy(&self, ty: TyId) -> bool {
+        match self.types.kind(ty) {
+            TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::EnumSet(_) => true,
+            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { own: false, .. } | TyKind::Fn(_) => true,
+            TyKind::Raw { own: true, .. } => false,
+            TyKind::Array { elem: t, .. } | TyKind::Optional(t) | TyKind::Result { ok: t, .. } => self.is_copy(*t),
+            TyKind::Struct { def, .. } => self.structs.get(def).is_some_and(|s| s.is_copy),
+            TyKind::Enum { def, .. } => self.enums.get(def).is_none_or(|e| e.is_copy),
+            TyKind::Owner { .. }
+            | TyKind::Buffer(_)
+            | TyKind::Promise(_)
+            | TyKind::Smu(_)
+            | TyKind::Param { .. } => false,
+            TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
+            TyKind::Ext { .. } => unreachable!("`ext` types are erased before their values are used"),
+            TyKind::Tuple(elems) => elems.iter().all(|e| self.is_copy(*e)),
+        }
+    }
+
     /// Whether the variants of the enum `def` have variant ids (it is a plain enum: not generic, no payloads).
     pub fn has_variant_ids(&self, def: DefId) -> bool {
         let first = self.enums.get(&def).and_then(|e| e.variants.first());

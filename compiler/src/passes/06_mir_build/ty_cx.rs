@@ -56,25 +56,7 @@ impl<'a> TyCx<'a> {
 
     /// Whether values of the type are copied (rather than moved) on transfer.
     pub fn is_copy(&self, ty: TyId) -> bool {
-        match self.kind(ty) {
-            TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
-            TyKind::EnumSet(_) => true,
-            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { own: false, .. } | TyKind::Fn(_) => true,
-            TyKind::Raw { own: true, .. } => false,
-            TyKind::Array { elem, .. } => self.is_copy(*elem),
-            TyKind::Optional(inner) | TyKind::Result { ok: inner, .. } => self.is_copy(*inner),
-            TyKind::Struct { def, .. } => self.typed.structs.get(def).is_some_and(|s| s.is_copy),
-            TyKind::Enum { def, .. } => self.typed.enums.get(def).is_none_or(|e| e.is_copy),
-            TyKind::Owner { .. }
-            | TyKind::Buffer(_)
-            | TyKind::Promise(_)
-            | TyKind::Smu(_)
-            | TyKind::Param { .. } => false,
-            TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
-            TyKind::Ext { .. } => unreachable!("monomorphization erases `ext` types"),
-            // the language server asks about the types of the type checker, which has tuple types
-            TyKind::Tuple(elems) => elems.iter().all(|e| self.is_copy(*e)),
-        }
+        self.typed.is_copy(ty)
     }
 
     /// Types of the fields of a struct type (empty for other types).
