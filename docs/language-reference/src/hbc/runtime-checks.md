@@ -23,6 +23,42 @@ Besides checks and bookkeeping, the report lists every *blocking* operation, whi
 |---|---|
 | `K` | acquiring the locks of a `lock` block on [shared-mutable storage](../concurrency.md#lock-blocks) |
 
+### Relocation checks
+
+A relocation check runs before a `push` or a `pop` on a growable array. A `push` moves the elements only when the
+array is full, so its check fails only then; a `pop` checks whenever it removes an element. *Preview* (D236): a
+link that would make such a check fail whenever the array grows is a compile error instead (with optimized instrumentation;
+`--hbc=full` leaves it to run time): if a link variable
+
+- definitely links into the elements of the array on every path to the `push` or `pop` (it was created by `&a[i]`
+  or as a slice `a[lo..hi]` that cannot be empty, so the array has element storage), and
+- is used again after the operation on **every** path,
+
+the link would dangle whenever the array has to grow there, whatever the capacity of a particular run is:
+
+```oof
+mut players := new [Player]
+players.push(Player("ada", 12))
+&Player leader = &players[0]        // a link into the array
+players.push(Player("bob", 7))      // error: may move the elements while `leader` links into them
+io::println(f"leader: {leader.name}")
+```
+
+The error labels where the link was created, the `push` and the later use, and proposes the fixes: keep an index
+(`players[0]` where it is needed), copy the value or the fields that are needed before the `push`, or move the
+`push` before the link is taken. Where the compiler is not sure, the check stays and the report says why:
+
+- the link is used afterwards on some paths only (`leader` links into the elements on every path to this point, but
+  it is not used afterwards on every path);
+- the link may point elsewhere on some path (a path join: `leader` may still link into the checked value here, and
+  the compiler can rule this out on some of the paths to this point, but not on all of them);
+- the slice may be empty (`a[..]`, `a[i..j]`): a slice of an empty array points into no element storage;
+- the link reaches the array through a parameter, a field or a call the compiler cannot follow.
+
+A link that is not used after the operation at all has ended at its last use (see
+[How long a link lives](lifetime.md#how-long-a-link-lives)) and needs no check. The compiler does not track the
+capacity of arrays, so no `push` is known not to grow the array.
+
 ### Removed checks
 
 #### Initialization

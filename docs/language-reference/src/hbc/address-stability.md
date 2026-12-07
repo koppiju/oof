@@ -14,7 +14,12 @@ while the link exists.
   v.push(1)
   &u32 first = &v[0]
   v.push(2)               // error: may reallocate while 'first' links into the buffer
+  io::println(f"{*first}")
   ```
+
+  A link that is used after the operation on every path is a compile error (D236, *preview*); where
+  the compiler cannot tell, the relocation check stays (see
+  [Relocation checks](runtime-checks.md#relocation-checks)).
 
 - **Removing elements** from a growable array (`pop`, `remove`, `truncate`, `clear`) de-initializes the storage of the
   removed elements, and `remove` shifts the following ones. These operations are subject to the same rule and the same

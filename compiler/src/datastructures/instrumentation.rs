@@ -185,6 +185,10 @@ pub enum ReasonKind {
     PathJoin,
     /// the fact holds in the first iteration of a loop but cannot be shown to hold in later ones
     Loop,
+    /// a link variable links into the checked storage on every path to the check, and the check stays because the
+    /// variable is not used afterwards on every path or the storage may not exist yet (a slice of a possibly empty
+    /// array); the detail says which. Unlike [`ReasonKind::PathJoin`], no path rules the link out (D236)
+    HeldLink,
     /// the accessed element depends on a value computed at run time
     DynamicIndex,
     /// the fact depends on the arguments passed by the callers

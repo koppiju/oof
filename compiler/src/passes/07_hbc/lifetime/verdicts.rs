@@ -10,7 +10,7 @@ use super::link_counts::{
     unlinked_test_roots,
 };
 use super::linkable::{LinkCreations, heap_reasons, owned_link_fields};
-use super::refutation::{Holder, Refutation};
+use super::refutation::{BufferLinks, ElementLink, Holder, Refutation};
 use super::regions::{Regions, Tracking};
 use crate::datastructures::instrumentation::{InstrInfo, Reason, ReasonKind, Verdict, category};
 use crate::datastructures::ir::hir::Intrinsic;
@@ -186,6 +186,8 @@ struct Checks<'c, 'r> {
     regions: TrackedRegions<'c>,
     /// the link creations of the program, which the reasons of relocation checks name
     creations: &'c LinkCreations,
+    /// the link variables that definitely link into the elements at relocation checks ([`BufferLinks`])
+    element_links: &'c HashMap<InstrId, Vec<ElementLink>>,
     /// the blocks in a loop
     cyclic: Vec<bool>,
 }
@@ -222,8 +224,12 @@ impl Checks<'_, '_> {
         }
         match self.regions.tracking(id, i) {
             Tracking::Tracked(holders) => {
-                let linking = Linking { check: id, holders, in_loop: self.cyclic[b] };
+                let definite = self.element_links.get(&id).map(Vec::as_slice).unwrap_or_default();
+                let held = |h: &Local| definite.iter().find(|e| e.holder == *h);
+                let uncertain: Vec<Local> = holders.iter().filter(|h| held(h).is_none()).copied().collect();
+                let linking = Linking { check: id, holders: &uncertain, in_loop: self.cyclic[b] };
                 found.held(self.rel, self.body, &linking, INTO_CHECKED_STORAGE);
+                found.reasons.extend(holders.iter().filter_map(held).map(|e| self.held_element_link(e)));
             }
             Tracking::Untracked => {
                 // the links into the elements of a growable array come from a few link creations, which the report
@@ -232,6 +238,23 @@ impl Checks<'_, '_> {
                 found.reasons.extend(heap_reasons(self.rel, roots, self.counted, creations))
             }
         }
+    }
+
+    /// Why a relocation check stays although the link variable of `e` links into the elements on every path to it:
+    /// it is not used afterwards on every path (otherwise the program is rejected, D236), or the array may still be
+    /// empty, so that the link points into no element storage.
+    fn held_element_link(&self, e: &ElementLink) -> Reason {
+        let h = self.rel.tcx.place_ref_in(self.body, &Place::local(e.holder));
+        let detail = match e.counted {
+            true => format!(
+                "{h} links into the elements on every path to this point, but it is not used afterwards on every path"
+            ),
+            false => format!(
+                "{h} links into the elements on every path to this point, unless the array is still empty there, which \
+                 the compiler cannot rule out"
+            ),
+        };
+        Reason::new(ReasonKind::HeldLink, detail)
     }
 
     /// The reasons of the check `id` (in block `b`) on the frame storage of the place `p`, if it is a counted local
@@ -336,9 +359,11 @@ impl Hbc<'_, '_> {
         links: &LocalLinks,
         counted: &TySet,
         regions: TrackedRegions,
-        creations: &LinkCreations,
+        (creations, relocations): (&LinkCreations, &[BufferLinks]),
     ) -> Vec<LiveLinks> {
-        let cx = Checks { rel: self.rel, body, links, counted, regions, creations, cyclic: in_cycle(body) };
+        let element_links = relocations.iter().map(|r| (r.check, r.links.clone())).collect();
+        let cyclic = in_cycle(body);
+        let cx = Checks { rel: self.rel, body, links, counted, regions, creations, element_links: &element_links, cyclic };
         let mut obligations = Vec::new();
         for (id, b, site) in check_sites(body) {
             let mut found = Found::default();
@@ -541,6 +566,81 @@ impl Hbc<'_, '_> {
             d = self.with_link_sites(d, body, live.check, *h, live.target);
         }
         self.diags.push(d.note(why).hint(hint));
+    }
+
+    /// Reports the link variables that link into the elements of a growable array at the relocation check of a
+    /// `push` or `pop` on it (`relocation`) and are used afterwards on every path (D236): whenever the array has to
+    /// grow there (or loses an element), the link would dangle. Such a program is rejected; the check stays in the
+    /// table, it is not refuted: a `push` fails only when the array is full. Only links whose creation proves that
+    /// the element storage exists count (an element link, a slice that cannot be empty), so the check really reads
+    /// them: a slice of a possibly empty array may be a null link.
+    pub(in crate::passes::hbc) fn live_element_links_error(
+        &mut self,
+        body: &Body,
+        instrs: &[InstrInfo],
+        relocation: &BufferLinks,
+    ) {
+        let Some(info) = instrs.iter().find(|i| i.id == relocation.check) else { return };
+        let live: Vec<Local> = relocation
+            .links
+            .iter()
+            .filter(|e| e.counted && explain::used_on_every_path(body, relocation.check, e.holder))
+            .map(|e| e.holder)
+            .collect();
+        if live.is_empty() {
+            return;
+        }
+        let desc = |l| self.rel.tcx.place_desc(&body.locals, &Place::local(l));
+        let (what, _) = self.checked_operation(body, info, None);
+        let names: Vec<String> = live.iter().map(|h| format!("`{}`", desc(*h))).collect();
+        let (holders, link, is) = match names.len() {
+            1 => (names[0].clone(), "links", "is"),
+            _ => (names.join(", "), "link", "are"),
+        };
+        let buffer = desc(relocation.buffer);
+        let pushes = relocation.op == Intrinsic::Push;
+        let msg = format!("{what}, but {holders} still {link} into its elements and {is} used afterwards");
+        let module = def_module(self.program, body.owner);
+        let why = match pushes {
+            true => format!(
+                "when `{buffer}` is full, `push` moves its elements to a larger buffer, and {holders} would still \
+                 point into the old one: {holders} {is} used after the `push` on every path, so the link would dangle"
+            ),
+            false => format!(
+                "`pop` removes the last element of `{buffer}`, which {holders} may point to, so no link may point into \
+                 the elements: {holders} {is} used after the `pop` on every path, so the link could dangle"
+            ),
+        };
+        let op = relocation.op.name();
+        let mut d = Diag::error(module, info.origin.span, msg).local_label(info.origin.span, what);
+        for h in &live {
+            d = self.with_link_sites(d, body, relocation.check, *h, Some(relocation.buffer));
+        }
+        let access = live
+            .iter()
+            .flat_map(|h| explain::link_sites(body, relocation.check, *h).created)
+            .find_map(|span| self.element_access(module, span));
+        let hint = match access {
+            Some(slice) if slice.contains("..") => format!(
+                "keep the bounds instead of the slice and take `{slice}` again where it is needed, copy the elements \
+                 you need before the `{op}`, or move the `{op}` before the slice is taken"
+            ),
+            index => format!(
+                "keep an index instead of the link and access the element as `{}` where it is needed, copy the value \
+                 (or the fields you need) out of the element before the `{op}`, or move the `{op}` before the link is \
+                 taken",
+                index.unwrap_or_else(|| format!("{buffer}[i]"))
+            ),
+        };
+        self.diags.push(d.note(why).hint(hint));
+    }
+
+    /// The indexing that the link creation at `span` takes the link of, as it is written without the link
+    /// (`players[0]` for `&players[0]`, `text[0..2]` for a slice); `None` if the creation is no indexing (`&b`).
+    fn element_access(&self, module: ModuleId, span: Span) -> Option<String> {
+        let src = self.program.modules.get(module.0 as usize)?.source.get(span.lo..span.hi)?.trim();
+        let place = src.strip_prefix("&mut ").or_else(|| src.strip_prefix('&')).unwrap_or(src).trim();
+        place.ends_with(']').then(|| place.to_string())
     }
 
     /// `d` with labels where the link in `holder` that may make the check `check` fail was created (into the frame

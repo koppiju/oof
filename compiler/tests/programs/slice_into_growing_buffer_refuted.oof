@@ -1,0 +1,12 @@
+//@ compile-fail: `push` onto `text` may relocate its buffer, but `head` still links into its elements and is used afterwards
+// The twin of slice_into_growing_buffer.oof: the slice `text[0..2]` cannot be empty, so it points into the element
+// storage, and it is used after the pushes of the loop on every path (D236).
+use std.io
+u8 main() {
+    mut text := new [u8]
+    for _ in 0..4 { text.push(65u8) }
+    []u8 head = text[0..2]
+    for _ in 0..100 { text.push(66u8) }
+    io::println(f"{head[0]}")
+    0
+}

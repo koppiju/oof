@@ -18,6 +18,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   its parts — loading and parsing per library layer, type checking, monomorphization, MIR construction, each analysis
   of hybrid borrow checking, C code generation, each C compiler run with its flags, linking — as an indented table
   with the share of the total and sizes such as the number of analysed functions and generated C lines.
+- A link into the elements of a growable array that is used after a `push` or `pop` on it on every path is a compile
+  error (D236): it would dangle whenever the array grows there, so the program no longer depends on the capacity a
+  run happens to have. The error labels the link, the operation and the later use and proposes an index, a copy or
+  moving the operation before the link. Where the compiler is not sure (the link is used on some paths only, may
+  point elsewhere, or is a slice of a possibly empty array) the relocation check stays, and the report no longer
+  claims that "some of the paths" rule the link out when the link is there on every path.
 - Item imports bind only the items (Q116b): `use .x::{ A }`, `use std.foo::{ A, B }` and `use P::*` no longer bind
   the module name `x` / `foo` as well, so it stays free for other names (a parameter `text` next to imports from
   `estd.tui.text`). Only `use P` and `use P as m` bind a module. Naming a module that is only item-imported

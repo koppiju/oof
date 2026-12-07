@@ -1,6 +1,7 @@
+//@ hbc: full
 //@ panic: runtime check R0002
 // regression: a slice into a growable array is live while the array grows (the optimized analysis used to erase
-// the relocation check; it must keep it)
+// the relocation check). The optimized analysis now rejects the program (D236, slice_into_growing_buffer_refuted.oof).
 use std.io
 u8 main() {
     mut text := new [u8]

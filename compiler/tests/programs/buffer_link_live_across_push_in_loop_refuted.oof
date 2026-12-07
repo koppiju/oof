@@ -1,0 +1,17 @@
+//@ compile-fail: `push` onto `players` may relocate its buffer, but `leader` still links into its elements and is used afterwards
+// D236 in a loop: the `push` keeps the link pointing into the array (it returns only if its check passed), so the
+// link links into the elements in every iteration, and every path from the `push` uses it.
+use std.io
+struct Player([char] name, u32 score)
+u8 main() {
+    mut players := new [Player]
+    players.push(Player("ada", 12))
+    &Player leader = &players[0]
+    mut i := 0
+    while i < 3 {
+        players.push(Player("bob", 7))
+        io::println(f"leader: {leader.name}")
+        i = i + 1
+    }
+    0
+}

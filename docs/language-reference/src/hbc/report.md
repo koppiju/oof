@@ -306,7 +306,10 @@ destroyed storage, a lock or join while a lock is definitely held — is not rep
 `--hbc=full` reports nothing as refuted and leaves the failure to run time).
 
 The relocation check of a `push` is never rejected this way: a `push` relocates the elements only when the array is
-full, which the compiler does not know, so a `push` while a link points into the elements need not fail.
+full, which the compiler does not know, so a `push` while a link points into the elements need not fail. A link into
+the elements that is used after the `push` (or `pop`) on every path is rejected nonetheless (D236, *preview*): it would dangle whenever the array grows there (see
+[Relocation checks](runtime-checks.md#relocation-checks)). Like the static obligations above, the check stays in the
+table but is no entry of a report, since the program does not compile.
 
 Refutation requires that the check can be executed at all. A check is not refuted if it lies on a path that no
 execution takes: code reached only when a call fails, where the called function **cannot fail** — it is declared

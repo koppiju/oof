@@ -178,7 +178,11 @@ fn missing_fact(kind: ReasonKind) -> Option<&'static str> {
             "the compiler orders only the locks of `smu` globals that `lock` blocks name and locks held on every path"
         }
         // the reason says it all
-        ReasonKind::DynamicIndex | ReasonKind::MaybeSome | ReasonKind::HeldView | ReasonKind::Removal => return None,
+        ReasonKind::DynamicIndex
+        | ReasonKind::MaybeSome
+        | ReasonKind::HeldView
+        | ReasonKind::Removal
+        | ReasonKind::HeldLink => return None,
     })
 }
 
@@ -454,6 +458,12 @@ pub fn hints(kind: RtKind, reasons: &[Reason], bindings: &[String]) -> Vec<Strin
             }
         }
         RtKind::RelocationCheck => {
+            if has(ReasonKind::Loop) || has(ReasonKind::PathJoin) || has(ReasonKind::HeldLink) {
+                out.push(
+                    "a link ends at its last use: use links into the elements only before the operation that may \
+                     move them, on every path to it.",
+                );
+            }
             out.push(
                 "the check disappears once no link into the elements of such an array is returned or stored: keep an \
                  index or a copy of the value instead of such a link.",

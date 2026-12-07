@@ -1,0 +1,16 @@
+//@ run
+//@ report: R0002
+//@ report: `all` links into the elements on every path to this point, unless the array is still empty there
+// A slice over the whole array may be a slice of an empty array, which points into no element storage: the link is
+// there on every path, but whether the relocation check can fail depends on the length, so D236 does not reject the
+// program and the check stays.
+use std.io
+struct Player([char] name, u32 score)
+u8 main() {
+    mut players := new [Player]
+    players.push(Player("ada", 12))
+    []Player all = players[..]
+    players.push(Player("bob", 7))
+    io::println(f"first: {all.len}")
+    0
+}

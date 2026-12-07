@@ -123,7 +123,7 @@ use crate::utils::diag::Diag;
 use crate::utils::items::item_path;
 use crate::utils::timing;
 
-use self::lifetime::{LinkCreations, LinkFlow, LiveLinks, LocalLinks, MustLinks, Retains};
+use self::lifetime::{BufferLinks, LinkCreations, LinkFlow, LiveLinks, LocalLinks, MustLinks, Retains};
 use self::types::{TySet, TypeRel};
 
 /// Result of hybrid borrow checking.
@@ -524,12 +524,14 @@ impl Hbc<'_, '_> {
         let names = |f: DefId| item_path(self.program, f);
         let mut links: HashMap<DefId, LocalLinks> = HashMap::new();
         let mut refutations = Vec::new();
+        let mut relocations: HashMap<DefId, Vec<BufferLinks>> = HashMap::new();
         for d in &defs {
             let body = &mir.bodies[d];
             let flow = LinkFlow::new(rel, body, &summaries);
             links.insert(*d, lifetime::local_links(&flow, &names));
-            let refuted = MustLinks::new(rel, body).refutations().into_iter();
-            refutations.extend(refuted.filter(|r| !infeasible.contains(&r.check)).map(|r| (*d, r)));
+            let found = MustLinks::new(rel, body).analyze();
+            refutations.extend(found.refutations.into_iter().filter(|r| !infeasible.contains(&r.check)).map(|r| (*d, r)));
+            relocations.insert(*d, found.relocations);
         }
         drop(local_links);
         let mut uncounted = timing::time("uncounted", || uncounted::compute(rel, &mir.bodies, &summaries, &links));
@@ -546,7 +548,8 @@ impl Hbc<'_, '_> {
         let lifetime_checks = timing::phase("lifetime checks");
         for d in &defs {
             let tracked = lifetime::TrackedRegions { regions: &regions, thread_locals: thread_locals.as_ref() };
-            let live = self.lifetime_checks(&mir.bodies[d], &links[d], &counted, tracked, &creations);
+            let found = (&creations, relocations[d].as_slice());
+            let live = self.lifetime_checks(&mir.bodies[d], &links[d], &counted, tracked, found);
             obligations.extend(live.into_iter().map(|l| (*d, l)));
         }
         drop(lifetime_checks);
@@ -588,6 +591,12 @@ impl Hbc<'_, '_> {
         let unmet = |l: &LiveLinks| ![&refuted, &by_facts, &infeasible].iter().any(|s| s.contains(&l.check));
         for (d, live) in obligations.iter().filter(|(_, l)| unmet(l)) {
             self.live_links_error(&mir.bodies[d], &mir.instrs, live);
+        }
+        // links into the elements of a growable array used after a `push` or `pop` on it on every path (D236)
+        for d in &defs {
+            for r in relocations[d].iter().filter(|r| ![&by_facts, &infeasible].iter().any(|s| s.contains(&r.check))) {
+                self.live_element_links_error(&mir.bodies[d], &mir.instrs, r);
+            }
         }
         self.erase(mir);
         drop(phase);

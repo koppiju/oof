@@ -1,7 +1,9 @@
 //@ run
-// regression: a `push` while a slice links into the array's elements fails its relocation check only if the array
-// has to grow. The second `push` below fits into the capacity allocated by the first one, so the program runs; the
-// optimized analysis used to reject it ("relocation check always fails").
+//@ hbc: full
+// A `push` while a slice links into the array's elements fails its relocation check only if the array has to grow.
+// The second `push` below fits into the capacity allocated by the first one, so the fully instrumented program runs.
+// The optimized analysis rejects it (D236): the slice is used after the `push` on every path, so it would dangle
+// whenever the array grew there (see buffer_link_live_across_push_refuted.oof).
 use std.io
 u8 main() {
     mut xs := new [i32]

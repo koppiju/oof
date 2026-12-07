@@ -1,0 +1,46 @@
+//@ run
+//@ report: 0 checks
+// The ways out of D236's error for a link into a growable array that is used after a `push`: keep an index, copy
+// what is needed, take the link after the `push`, or use the link only before it. None of them needs a check.
+use std.io
+struct Player([char] name, u32 score)
+
+u0 by_index() {
+    mut players := new [Player]
+    players.push(Player("ada", 12))
+    usize leader = 0
+    players.push(Player("bob", 7))
+    io::println(f"index: {players[leader].name}")
+}
+
+u0 by_copy() {
+    mut players := new [Player]
+    players.push(Player("ada", 12))
+    u32 score = players[0].score
+    players.push(Player("bob", 7))
+    io::println(f"copy: {score}")
+}
+
+u0 link_after_push() {
+    mut players := new [Player]
+    players.push(Player("ada", 12))
+    players.push(Player("bob", 7))
+    &Player leader = &players[0]
+    io::println(f"after: {leader.name}")
+}
+
+u0 link_used_before_push() {
+    mut players := new [Player]
+    players.push(Player("ada", 12))
+    &Player leader = &players[0]
+    io::println(f"before: {leader.name}")
+    players.push(Player("bob", 7))
+}
+
+u8 main() {
+    by_index()
+    by_copy()
+    link_after_push()
+    link_used_before_push()
+    0
+}

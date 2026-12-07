@@ -99,7 +99,10 @@
 //! object currently owned by the local owner `x` (`Owned(x)`), or into the element buffer of the local buffer `x`
 //! (`BufData(x)`). A lifetime check that inspects such a target while the fact holds fails whenever it is executed;
 //! it is reported as a compile error in optimized mode ([`refutation`]). The relocation check of a `push` runs only
-//! when the array has to grow and is therefore never refuted.
+//! when the array has to grow and is therefore never refuted; but a link variable that definitely links into the
+//! elements at the check (`BufData(x)`) and is used afterwards on every path ([`explain::used_on_every_path`]) would
+//! dangle whenever the array grows there, which is a compile error in optimized mode as well (D236). The check stays
+//! in the table, like a static obligation: it does not fail on every execution.
 //!
 //! # Link counting (`l`)
 //!
@@ -143,5 +146,5 @@ pub(crate) use self::link_counts::{
 };
 pub(crate) use self::link_flow::{Escape, Event, LinkFlow, Location, PinnedResults, Point, Pts, Tgt};
 pub(crate) use self::linkable::{LinkCreations, link_target, linkable_roots};
-pub(crate) use self::refutation::MustLinks;
+pub(crate) use self::refutation::{BufferLinks, MustLinks};
 pub(crate) use self::verdicts::{INTO_CHECKED_STORAGE, Linking, LiveLinks, TrackedRegions, held_links};

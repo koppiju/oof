@@ -1,0 +1,14 @@
+//@ compile-fail: `pop` from `players` removes an element of its buffer, but `leader` still links into its elements and is used afterwards
+// D236 for `pop`: the element link proves that the array is not empty, so the relocation check of the `pop` runs
+// and finds the link; it is used afterwards on every path, so the program is rejected.
+use std.io
+struct Player([char] name, u32 score)
+u8 main() {
+    mut players := new [Player]
+    players.push(Player("ada", 12))
+    players.push(Player("bob", 7))
+    &Player leader = &players[0]
+    discard players.pop()
+    io::println(f"leader: {leader.name}")
+    0
+}
