@@ -3,17 +3,17 @@
 // threads may change it under its lock), so with `--ownership-repr=descent` this check keeps the walk over the
 // ownership parents; it fails in every lowering.
 struct Inner(i32 v, ?*Outer back)
-struct Outer(i32 v, *smu Inner shared)
+struct Outer(i32 v, *mut sync Inner shared)
 
-u0 put(&smu Inner i, *Outer o) {
+u0 put(&mut sync Inner i, *Outer o) {
     lock *i as mut v {
         v.back = some(o)
     }
 }
 
 u8 main() {
-    *smu Inner shared = new Inner(1, none)
-    &smu Inner link = &*shared
+    *mut sync Inner shared = new Inner(1, none)
+    &mut sync Inner link = &mut *shared
     outer := new Outer(2, shared)
     put(link, outer)                            // `outer` owns the storage behind `link`
     0

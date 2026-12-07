@@ -49,7 +49,7 @@ impl<'a> Cx<'a> {
     pub(crate) fn needs_drop(&self, ty: TyId) -> bool {
         match self.kind(ty) {
             TyKind::Owner { .. } | TyKind::Buffer(_) => true,
-            TyKind::Smu(inner) => self.needs_drop(*inner),
+            TyKind::Sync { inner, .. } => self.needs_drop(*inner),
             TyKind::Struct { def, .. } => match self.typed.structs.get(def) {
                 Some(sig) => sig.destructor.is_some() || sig.fields.iter().any(|f| self.needs_drop(f.ty)),
                 None => false,
@@ -94,7 +94,7 @@ impl<'a> Cx<'a> {
                 }
             }
             TyKind::Owner { target, .. } => self.owner_glue(&mut b, target),
-            TyKind::Smu(inner) => {
+            TyKind::Sync { inner, .. } => {
                 let g = self.glue(inner);
                 let _ = writeln!(b, "    {g}(p);");
             }

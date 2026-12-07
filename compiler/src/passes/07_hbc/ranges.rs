@@ -393,7 +393,7 @@ impl<'r> Ranges<'r> {
     fn new(rel: &'r TypeRel<'r>, body: &'r Body, summaries: &'r Summaries) -> Ranges<'r> {
         let addressed = body.writable_through_links();
         let stable: Vec<bool> =
-            body.locals.iter().enumerate().map(|(i, d)| !d.smu && !addressed.contains(&Local(i as u32))).collect();
+            body.locals.iter().enumerate().map(|(i, d)| !d.sync && !addressed.contains(&Local(i as u32))).collect();
         let int_of = |i: usize| match rel.kind(body.locals[i].ty) {
             TyKind::Int(int) if stable[i] => Some(*int),
             _ => None,

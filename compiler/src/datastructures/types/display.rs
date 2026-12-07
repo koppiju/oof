@@ -79,7 +79,7 @@ pub fn render_ty_aliased(
             format!("{caps}{unsafe_}fn {} ({}){}", r(f.ret), params.join(", "), error_ty)
         }
         TyKind::Future(t) => format!("Future[{}]", r(t)),
-        TyKind::Smu(t) => format!("smu {}", r(t)),
+        TyKind::Sync { writable, inner } => format!("{}sync {}", mutability(writable), r(inner)),
         TyKind::Param { name, .. } => name,
         TyKind::Never => "never".into(),
         TyKind::IntVar(_) => "{integer}".into(),

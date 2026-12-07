@@ -1,4 +1,4 @@
-// A module whose `smu` global is initialized at run time (used by `smu_runtime_globals.oof`).
+// A module whose `sync` global is initialized at run time (used by `sync_runtime_globals.oof`).
 use std.io
 
 pub [u32] defaults() {
@@ -6,4 +6,4 @@ pub [u32] defaults() {
     new [10u32, 20]
 }
 
-pub smu [u32] slots = defaults()
+pub sync [u32] slots = defaults()

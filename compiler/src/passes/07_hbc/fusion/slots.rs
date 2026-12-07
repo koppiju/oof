@@ -129,7 +129,7 @@ impl<'a> Slots<'a> {
             }
             t = tcx.project_ty(t, p);
             // the storage of shared-mutable values may change under other threads
-            if matches!(t, PTy::Ty(ty) if matches!(self.rel.kind(ty), TyKind::Smu(_))) {
+            if matches!(t, PTy::Ty(ty) if matches!(self.rel.kind(ty), TyKind::Sync { .. })) {
                 return false;
             }
         }

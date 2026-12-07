@@ -20,7 +20,7 @@ impl Types {
             TyKind::Float(FloatTy::F64) => 8,
             TyKind::EnumSet(_) => 4,
             TyKind::Raw { .. } | TyKind::Fn(_) => 8,
-            TyKind::Smu(inner) => self.fixed_size(*inner)?,
+            TyKind::Sync { inner, .. } => self.fixed_size(*inner)?,
             TyKind::Array { elem, len } => match self.fixed_size(*elem)? {
                 0 => return None,
                 _ if *len == 0 => return None,
@@ -47,8 +47,8 @@ mod tests {
         assert_eq!(t.fixed_size(raw), Some(8));
         let arr = t.intern(TyKind::Array { elem: c.u32, len: 3 });
         assert_eq!(t.fixed_size(arr), Some(12));
-        let smu = t.intern(TyKind::Smu(c.i64));
-        assert_eq!(t.fixed_size(smu), Some(8));
+        let sync = t.intern(TyKind::Sync { writable: true, inner: c.i64 });
+        assert_eq!(t.fixed_size(sync), Some(8));
     }
 
     #[test]

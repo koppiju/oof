@@ -109,7 +109,7 @@ impl Lints<'_> {
             } else if uses.reads[idx] == 0 && decl.kind != LocalKind::Param && !silenced {
                 let loop_var = uses.loop_vars.contains(&l);
                 self.diags.push(self.unused_variable(module, decl, uses.assigned[idx], loop_var));
-            } else if decl.mutable && !decl.smu && !uses.written[idx] && !self.allowed(def, Lint::UnusedMut) {
+            } else if decl.mutable && !decl.sync && !uses.written[idx] && !self.allowed(def, Lint::UnusedMut) {
                 self.diags.push(self.unused_mut(module, decl));
             }
         }

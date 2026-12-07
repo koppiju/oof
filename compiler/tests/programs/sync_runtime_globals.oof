@@ -1,7 +1,7 @@
 //@ run
-// `smu` globals with run-time initializers (D103): they run before `main`, the globals of a used module first, then
+// `sync` globals with run-time initializers (D103): they run before `main`, the globals of a used module first, then
 // those of this module in declaration order; an initializer may call functions and allocate. After `main` returns,
-// the `smu` globals are destroyed in the reverse order. The workers pattern: tasks are queued in a global and taken by
+// the `sync` globals are destroyed in the reverse order. The workers pattern: tasks are queued in a global and taken by
 // contexts in `lock` blocks.
 use std.io
 use src.modules.registry::slots
@@ -19,8 +19,8 @@ impl Task {
     for i in 0..n { Task(i) }
 }
 
-smu [Task] tasks = initial_tasks()
-smu u32 done = 0
+sync [Task] tasks = initial_tasks()
+sync u32 done = 0
 
 u32 run_one() {
     lock tasks as mut t, done as mut d {

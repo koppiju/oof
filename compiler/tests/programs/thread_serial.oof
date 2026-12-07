@@ -4,7 +4,7 @@
 use std.io
 use std.thread
 
-smu [i64] log = new [i64]
+sync [i64] log = new [i64]
 
 u0 record(i64 x) { lock log as mut l { l.push(x) } }
 

@@ -6,8 +6,8 @@
 use std.io
 use std.thread
 
-smu i64 total = 0
-smu i64 log = 0
+sync i64 total = 0
+sync i64 log = 0
 
 u8 main() {
     p := thread::spawn { for _ in 0..100 { lock total as mut t { t += 1 } } }

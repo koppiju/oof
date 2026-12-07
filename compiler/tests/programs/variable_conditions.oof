@@ -6,7 +6,7 @@ use std.thread
 
 u32 LIMIT = 10
 u32 base: base > LIMIT = 20
-smu u32 shared: shared > 10 = 20
+sync u32 shared: shared > 10 = 20
 
 u32 per(u32 t, u32 k: k > 0) { t / k }
 
@@ -24,7 +24,7 @@ u8 main() {
     assume t != 0
     z = t
     io::println(f"{per(100, x)} {per(105, y)} {per(40, base)} {per(r.hi, r.hi)} {per(7, z)}")
-    smu u32 count: count > 0 = 1
+    sync u32 count: count > 0 = 1
     p := thread::spawn {
         lock count as mut c { c += 1 }
         lock shared as mut s { s += 20 }

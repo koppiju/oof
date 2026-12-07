@@ -7,7 +7,7 @@
 //     node scripts/build-grammar.js
 //
 // The token set follows the compiler: the keywords of the lexer (compiler/src/passes/01_lexer), the contextual words
-// of the parser (`smu`, `spawn`), and the productions in docs/language-reference/src/appendix/grammar.md.
+// of the parser (`sync`, `spawn`), and the productions in docs/language-reference/src/appendix/grammar.md.
 // The regular expressions use Oniguruma syntax (the engine of VS Code): `\g<ty>` calls the named group `ty`.
 
 'use strict';
@@ -28,8 +28,8 @@ const KEYWORDS = [
     'override', 'pub', 'return', 'Self', 'sizeof', 'some', 'static', 'struct', 'this', 'trait', 'true', 'typeof',
     'unsafe', 'use', 'while',
 ];
-/** Words that cannot start a type or name a binding: the keywords except `Self`, plus the modifier `smu`. */
-const NOT_A_NAME = alt(KEYWORDS.filter((k) => k !== 'Self').concat(['smu']));
+/** Words that cannot start a type or name a binding: the keywords except `Self`, plus the modifier `sync`. */
+const NOT_A_NAME = alt(KEYWORDS.filter((k) => k !== 'Self').concat(['sync']));
 /** The predeclared primitive types. */
 const PRIMITIVES = alt(['u0', 'u1', 'char', 'u8', 'u16', 'u32', 'u64', 'usize', 'i8', 'i16', 'i32', 'i64', 'isize',
     'f32', 'f64']);
@@ -60,12 +60,12 @@ const RESULT_TYPES = alt(['Result', 'Fallible', 'FromError']);
 
 /**
  * A type, as the named capture group `ty` (it calls itself for nested types). It covers named types with type
- * arguments (`Future[i32]`), `Self`, the prefixes `?` `*` `&` `#` (each optionally `mut`/`smu`), `[]T` / `[]mut T`,
- * `smu T`, growable and fixed arrays `[T]` / `[T; N]`, function pointers `[unsafe] fn T (T, ..) !E`, and tuples
+ * arguments (`Future[i32]`), `Self`, the prefixes `?` `*` `&` `#` (each optionally `mut`/`sync`), `[]T` / `[]mut T`,
+ * `sync T`, growable and fixed arrays `[T]` / `[T; N]`, function pointers `[unsafe] fn T (T, ..) !E`, and tuples
  * `(T, U, ..)` (0.0.9).
  */
 const TYPE = '(?<ty>'
-    + '(?:[?*&#]\\s*(?:(?:mut|smu|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|smu\\s+)*'
+    + '(?:[?*&#]\\s*(?:(?:mut|sync|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|sync\\s+)*'
     + '(?:'
     + '\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]'
     + `|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*|\\g<ty>\\s*(?=\\())?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)`
@@ -354,8 +354,8 @@ const repository = {
             { name: 'storage.type.function.oof', match: '\\bfn\\b' },
             { name: 'storage.modifier.$0.oof', match: '\\b(?:mut|override)\\b' },
             { name: shownModifier('pub'), match: '\\bpub\\b' },
-            // contextual: `smu` in declarations and types
-            { name: 'storage.modifier.smu.oof', match: '\\bsmu\\b(?=\\s+[A-Za-z_?*&#\\[])' },
+            // contextual: `sync` in declarations and types
+            { name: 'storage.modifier.sync.oof', match: '\\bsync\\b(?=\\s+[A-Za-z_?*&#\\[])' },
             // `as` has the colour of modifiers such as `mut` (0.0.7)
             { name: 'storage.modifier.as.oof', match: '\\bas\\b' },
             { name: 'keyword.operator.new.oof', match: '\\bnew\\b' },
@@ -425,7 +425,7 @@ const repository = {
     types: {
         patterns: [
             { include: '#comments' },
-            { name: 'storage.modifier.$0.oof', match: '\\b(?:mut|smu)\\b' },
+            { name: 'storage.modifier.$0.oof', match: '\\b(?:mut|sync)\\b' },
             { name: 'storage.modifier.own.oof', match: '(?<=#)\\s*own\\b' },
             { name: 'keyword.control.unsafe.oof', match: '\\bunsafe\\b' },
             { name: 'storage.type.function.oof', match: '\\bfn\\b' },

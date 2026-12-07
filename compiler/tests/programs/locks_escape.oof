@@ -4,7 +4,7 @@
 use std.io
 use std.thread
 
-smu [i64] xs = new [i64]
+sync [i64] xs = new [i64]
 
 Future[u0] start() {
     thread::spawn { for i in 0..100 { lock xs as mut x { x.push(i as i64) } } }

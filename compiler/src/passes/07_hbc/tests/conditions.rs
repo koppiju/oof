@@ -242,7 +242,7 @@ fn conditions_of_variables_are_facts_where_they_are_read() {
 /// condition of the target.
 #[test]
 fn writes_through_a_link_to_a_captured_variable_keep_its_target() {
-    let src = "u8 main() {\n smu u32 count: count > 0 = 1\n p := thread::spawn {\n lock count as mut c { c += 1 }\n }\n \
+    let src = "u8 main() {\n sync u32 count: count > 0 = 1\n p := thread::spawn {\n lock count as mut c { c += 1 }\n }\n \
                p->join()\n lock count as c { if c == 0 { return 1 } }\n 0\n}";
     assert_eq!(variable_errors(src), Vec::<String>::new());
 }

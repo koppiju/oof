@@ -205,7 +205,7 @@ fn site_targets(rel: &TypeRel, body: &Body, site: &LockSite) -> Vec<Target> {
             };
             if let Some(t) = ty {
                 types.extend(&TySet::one(t));
-                if let TyKind::Smu(inner) = rel.kind(t) {
+                if let TyKind::Sync { inner, .. } = rel.kind(t) {
                     types.extend(&TySet::one(*inner));
                 }
             }

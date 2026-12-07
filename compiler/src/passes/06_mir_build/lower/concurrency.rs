@@ -4,7 +4,7 @@
 //!   shared-mutable targets together (`K`), after the lock-order check `D` (a thread acquires locks only in the lock
 //!   order, D45/D142). The views and locks are released at the exit of the block's scope.
 //! - A context start ([`hir::ExprKind::Spawn`]) passes the captured locals to the lifted function: copies, moves, or
-//!   links (`&x`, `&mut x`, `&smu x`). The start registers the context's view on every local passed by link for
+//!   links (`&x`, `&mut x`, `&sync x`). The start registers the context's view on every local passed by link for
 //!   reading or writing (`a`, released when the future is joined) and checks the isolation (`T`) of the values the
 //!   context may reach through them; both sites are part of the call ([`Spawn`]).
 //! - `Future::join` / `Future::cancel` wait for the context, after the deadlock check `D`; the value of a cancelled
@@ -28,7 +28,7 @@ impl Builder<'_, '_> {
         let depth = self.push_scope(ScopeKind::Block);
         let places: Vec<(Place, &LockTarget)> = targets.iter().map(|t| (self.place(t.place), t)).collect();
         let locks: Vec<(Place, bool)> =
-            places.iter().filter(|(_, t)| t.smu).map(|(p, t)| (p.clone(), t.mutable)).collect();
+            places.iter().filter(|(_, t)| t.sync).map(|(p, t)| (p.clone(), t.mutable)).collect();
         // D141: everything about the block is located at its header `lock a as x, b as y`
         let header = self.lock_header(targets);
         if !locks.is_empty() {
@@ -43,7 +43,7 @@ impl Builder<'_, '_> {
         }
         for (p, t) in places {
             let mut registration = None;
-            if !t.smu {
+            if !t.sync {
                 let target = self.desc(&p);
                 let desc = format!("held view: register a view of `{target}`");
                 let enter = RtOpKind::EnterView { place: p.clone(), mutable: t.mutable, holder: ViewHolder::Lock };
@@ -121,7 +121,7 @@ impl Builder<'_, '_> {
                 }
                 CaptureMode::Copy => Operand::Copy(place),
                 CaptureMode::Move => self.move_or_copy(place, ty),
-                CaptureMode::Read | CaptureMode::Write | CaptureMode::Smu => {
+                CaptureMode::Read | CaptureMode::Write | CaptureMode::Sync => {
                     let t = Place::local(self.temp(param_ty));
                     self.assign(t.clone(), Rvalue::Link { mutable: c.mode == CaptureMode::Write, place });
                     Operand::Move(t)
@@ -133,7 +133,7 @@ impl Builder<'_, '_> {
                 let desc = format!("task view: {kind} view of `{name}` while the task runs");
                 self.site(RtKind::ViewRegistration, desc)
             });
-            let isolation = (c.mode != CaptureMode::Copy && c.mode != CaptureMode::Smu && self.may_reach_others(ty))
+            let isolation = (c.mode != CaptureMode::Copy && c.mode != CaptureMode::Sync && self.may_reach_others(ty))
                 .then(|| {
                     let desc = format!("isolation check: the task uses `{name}`");
                     self.site(RtKind::IsolationCheck, desc)

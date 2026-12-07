@@ -1,7 +1,7 @@
 //@ compile-fail: `on_event` is declared `@nowait`, but it may wait
-// `on_event` waits through `record`, which locks a `smu` global that other threads lock too (D170).
+// `on_event` waits through `record`, which locks a `sync` global that other threads lock too (D170).
 use std.thread
-smu [i64] log = new [i64]
+sync [i64] log = new [i64]
 
 u0 record(i64 x) { lock log as mut l { l.push(x) } }
 

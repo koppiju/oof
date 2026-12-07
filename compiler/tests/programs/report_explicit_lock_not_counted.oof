@@ -1,4 +1,4 @@
-smu u32 number = 0
+sync u32 number = 0
 
 // D141: the explicit lock is neither listed nor counted in the summary
 u8 main()

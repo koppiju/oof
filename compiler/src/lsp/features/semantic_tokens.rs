@@ -79,7 +79,7 @@ const TOKEN_TYPES: [SemanticTokenType; 18] = [
 
 /// The modifiers of the legend, as bits.
 const DECLARATION: u32 = 1;
-/// a variable declared `mut` or `smu` (not a standard modifier)
+/// a variable declared `mut` or `sync` (not a standard modifier)
 const MUTABLE: u32 = 2;
 /// declared in the standard library
 const DEFAULT_LIBRARY: u32 = 4;

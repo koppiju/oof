@@ -100,44 +100,29 @@ impl<'p> Checker<'p> {
                     .collect();
                 self.types.intern(TyKind::Tuple(elems))
             }
-            K::Owner { mutable, target } => {
-                let target = self.lower_pointee(target);
-                if *mutable && matches!(self.types.kind(target), TyKind::Smu(_)) {
-                    self.error_because(
-                        t.span,
-                        "an owner of shared-mutable storage is written `*smu T`",
-                        "shared-mutable storage is written in `lock` blocks, not through the mutability of its owner",
-                        "write `*smu T`",
-                    );
-                }
-                self.types.owner(*mutable && !matches!(self.types.kind(target), TyKind::Smu(_)), target)
-            }
+            K::Owner { mutable, target } => match self.lower_pointee(target, *mutable) {
+                // the capability to write shared storage is part of its type (`TyKind::Sync`)
+                Pointee::Sync(target) => self.types.owner(false, target),
+                Pointee::Plain(target) => self.types.owner(*mutable, target),
+            },
             K::Buffer(inner) => {
                 let inner = self.lower_ty(inner);
                 self.types.intern(TyKind::Buffer(inner))
             }
-            K::Link { mutable, target } => {
-                let target = self.lower_pointee(target);
-                if *mutable && matches!(self.types.kind(target), TyKind::Smu(_)) {
-                    self.error_because(
-                        t.span,
-                        "a link to shared-mutable storage is written `&smu T`",
-                        "whether the storage is read or written is decided by the `lock` block that accesses it",
-                        "write `&smu T`",
-                    );
-                }
-                self.types.link(*mutable, target)
-            }
+            K::Link { mutable, target } => match self.lower_pointee(target, *mutable) {
+                Pointee::Sync(target) => self.types.link(false, target),
+                Pointee::Plain(target) => self.types.link(*mutable, target),
+            },
             K::Slice { mutable, elem } => {
                 let elem = self.lower_ty(elem);
                 self.types.intern(TyKind::Slice { mutable: *mutable, elem })
             }
-            K::Smu(_) => {
+            K::Sync { .. } => {
                 self.error_because(
                     t.span,
-                    "a `smu` type can only be the target of a link or an owner (`&smu T`, `*smu T`)",
-                    "`smu` marks storage that threads share; `smu` fields are not supported yet",
-                    "declare a shared-mutable variable with `smu T name = ..`, or use `&smu T` / `*smu T`",
+                    "a `sync` type can only be the target of a link or an owner (`&sync T`, `*mut sync T`)",
+                    "`sync` marks storage that tasks share; `sync` fields are not supported yet",
+                    "declare a shared variable with `sync T name = ..`, or use `&sync T` / `&mut sync T`",
                 );
                 self.common.error
             }
@@ -158,14 +143,15 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The target type of a link or owner: `smu T` is allowed here (shared-mutable storage, a root of its own).
-    fn lower_pointee(&mut self, t: &ast::Type) -> TyId {
+    /// The target type of a link or owner (`mutable`: `&mut T` / `*mut T`): `sync T` is allowed here (shared
+    /// storage, a root of its own), writable through `&mut sync T` / `*mut sync T` (D244).
+    fn lower_pointee(&mut self, t: &ast::Type, mutable: bool) -> Pointee {
         match &t.kind {
-            ast::TypeKind::Smu(inner) => {
+            ast::TypeKind::Sync(inner) => {
                 let inner = self.lower_ty(inner);
-                self.types.intern(TyKind::Smu(inner))
+                Pointee::Sync(self.types.intern(TyKind::Sync { writable: mutable, inner }))
             }
-            _ => self.lower_ty(t),
+            _ => Pointee::Plain(self.lower_ty(t)),
         }
     }
 
@@ -351,7 +337,7 @@ impl<'p> Checker<'p> {
                         self.generics.params.get(index as usize).is_some_and(|p| p.bounds.contains(&c))
                     })
             }
-            TyKind::Owner { .. } | TyKind::Buffer(_) | TyKind::Future(_) | TyKind::Smu(_) => false,
+            TyKind::Owner { .. } | TyKind::Buffer(_) | TyKind::Future(_) | TyKind::Sync { .. } => false,
             TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
         }
     }
@@ -502,4 +488,12 @@ impl<'p> Checker<'p> {
             _ => false,
         }
     }
+}
+
+/// The lowered target of a link or owner type.
+enum Pointee {
+    /// shared storage `sync T` (its type carries the capability to write it)
+    Sync(TyId),
+    /// any other type
+    Plain(TyId),
 }

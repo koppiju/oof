@@ -208,10 +208,10 @@ impl<'p> Checker<'p> {
 
     /// Adds a variable declared with `modifier` (not yet in scope).
     pub(super) fn add_var_local(&mut self, name: &ast::Ident, ty: TyId, modifier: ast::DeclModifier) -> LocalId {
-        let mutable = matches!(modifier, ast::DeclModifier::Mut | ast::DeclModifier::Smu);
+        let mutable = matches!(modifier, ast::DeclModifier::Mut | ast::DeclModifier::Sync);
         let l = self.b.add_local(&name.name, ty, mutable, LocalKind::Var, name.span);
-        if modifier == ast::DeclModifier::Smu {
-            self.b.local_mut(l).smu = true;
+        if modifier == ast::DeclModifier::Sync {
+            self.b.local_mut(l).sync = true;
         }
         l
     }

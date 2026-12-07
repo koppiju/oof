@@ -308,15 +308,15 @@ impl<'p> Checker<'p> {
     // names
     // --------------------------------------------------------------------------------------------
 
-    /// A use of local `l`. `smu` variables can only be named in `lock` targets; the binding of a `lock` stands
+    /// A use of local `l`. `sync` variables can only be named in `lock` targets; the binding of a `lock` stands
     /// for the locked place (`docs/language-reference/src/concurrency.md`).
     pub(super) fn local_expr(&mut self, l: hir::LocalId, span: Span, origin: ast::NodeId) -> ExprId {
         let decl = self.b.local(l);
-        let (ty, smu, name) = (decl.ty, decl.smu, decl.name.clone());
-        if smu && !self.b.allow_smu {
-            let decl = self.here(self.b.local(l).span, format!("`{name}` is declared `smu` here"));
+        let (ty, sync, name) = (decl.ty, decl.sync, decl.name.clone());
+        if sync && !self.b.allow_sync {
+            let decl = self.here(self.b.local(l).span, format!("`{name}` is declared `sync` here"));
             let what = format!("the shared-mutable variable `{name}`");
-            let d = self.smu_outside_lock(span, &what, Some(decl), &name);
+            let d = self.sync_outside_lock(span, &what, Some(decl), &name);
             self.emit(d);
         }
         let id = self.add_expr(ExprKind::Local(l), ty, span, origin);
@@ -399,10 +399,10 @@ impl<'p> Checker<'p> {
             Some(Binding::Fns(fs)) => self.fn_ref(&name, &fs, &explicit, ex, span, origin),
             Some(Binding::Def(d)) => match self.program.def(d).kind {
                 DefKind::Static => {
-                    if self.is_smu_static(d) && !self.b.allow_smu {
-                        let label = self.def_label(d, format!("`{name}` is declared `smu` here"));
+                    if self.is_sync_static(d) && !self.b.allow_sync {
+                        let label = self.def_label(d, format!("`{name}` is declared `sync` here"));
                         let what = format!("the shared-mutable global `{name}`");
-                        let d = self.smu_outside_lock(span, &what, Some(label), &name);
+                        let d = self.sync_outside_lock(span, &what, Some(label), &name);
                         self.emit(d);
                     }
                     let ty = self.static_tys.get(&d).copied().unwrap_or(self.common.error);

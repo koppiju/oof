@@ -244,7 +244,7 @@ impl<'a> Walker<'a, '_> {
             ast::TypeKind::Optional(t)
             | ast::TypeKind::Owner { target: t, .. }
             | ast::TypeKind::Buffer(t)
-            | ast::TypeKind::Smu(t)
+            | ast::TypeKind::Sync(t)
             | ast::TypeKind::Link { target: t, .. }
             | ast::TypeKind::Slice { elem: t, .. }
             | ast::TypeKind::Raw { target: t, .. } => self.ty(t),

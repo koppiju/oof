@@ -397,7 +397,7 @@ fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(
 /// of hybrid borrow checking, they run without reports. Skipped if the C compiler cannot build with ThreadSanitizer.
 #[test]
 fn concurrent_programs_are_race_free() {
-    let concurrent = |src: &str| src.split(|c: char| !c.is_alphanumeric()).any(|w| w == "smu" || w == "spawn");
+    let concurrent = |src: &str| src.split(|c: char| !c.is_alphanumeric()).any(|w| w == "sync" || w == "spawn");
     let files = run_programs_where(|_, src| concurrent(src));
     if let Some(failures) = sanitized_failures(&files, "-fsanitize=thread -g", "ThreadSanitizer", &[]) {
         assert!(failures.is_empty(), "data races or failures:\n{}", failures.join("\n"));

@@ -133,7 +133,7 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
 - `concurrency.rs`: context blocks — with statements, with a value moved in (which must be isolated), or *quiet*
   ones that only compute an integer from what they read — a few statements of the enclosing code while the context
   is not joined, and the join (directly, or by the helper `fz_join`, which joins the future passed to it: D149 ends
-  the context's views and links there); shared-mutable integers (`smu i32` locals, the global `smu i64 fz_shared`)
+  the context's views and links there); shared-mutable integers (`sync i32` locals, the global `sync i64 fz_shared`)
   and `lock` blocks on them: updates `v += t` and `v = (v + t) % 1000` and reads that copy the value out of the
   block — the shapes that become atomic accesses on a one-word global — and, on the locals, reads that print inside.
   `fz_shared` has a type no other variable has, so that no remaining check on an `i32` keeps its lock.
@@ -363,7 +363,7 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   worker like a returned value, so the lifetime checks must catch the link when the caller destroys the error, and
   no payload may leak. A few scenarios (breakers) lose a linear value — a handle alive at a failure point, a linear
   error caught without a binding, a linear stored result dropped — which the compiler must reject.
-- global variables: an immutable `i32 FZ_K` (links to it never dangle), a shared-mutable `smu i64 fz_shared`, and a
+- global variables: an immutable `i32 FZ_K` (links to it never dangle), a shared-mutable `sync i64 fz_shared`, and a
   thread-local `@tls mut ?*S fz_slot`, which owns heap storage that no local owns.
 - `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves
   in loops, merges after branches), and the places reachable from them, so that moved values are not used again.

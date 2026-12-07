@@ -7,7 +7,7 @@ use std.thread
 @copy
 struct Account(i64 balance, u32 transfers)
 
-u0 transfer(&smu Account from, &smu Account to, i64 amount, i32 times) {
+u0 transfer(&mut sync Account from, &mut sync Account to, i64 amount, i32 times) {
     for _ in 0..times {
         lock *from as mut a, *to as mut b {
             a.balance -= amount
@@ -19,11 +19,11 @@ u0 transfer(&smu Account from, &smu Account to, i64 amount, i32 times) {
 }
 
 u8 main() {
-    *smu Account x = new Account(1000, 0)
-    *smu Account y = new Account(1000, 0)
-    p := thread::spawn { transfer(&*x, &*y, 3, 500) }
-    q := thread::spawn { transfer(&*y, &*x, 2, 500) }
-    transfer(&*x, &*y, 1, 500)
+    *mut sync Account x = new Account(1000, 0)
+    *mut sync Account y = new Account(1000, 0)
+    p := thread::spawn { transfer(&mut *x, &mut *y, 3, 500) }
+    q := thread::spawn { transfer(&mut *y, &mut *x, 2, 500) }
+    transfer(&mut *x, &mut *y, 1, 500)
     Future::join(p)
     Future::join(q)
     lock *x as a, *y as b {

@@ -194,7 +194,7 @@ impl<'a> Cx<'a> {
             // a future is the handle of the task running its context (runtime: `oofrt_task`)
             TyKind::Future(_) => "oofrt_task *".to_string(),
             // shared-mutable storage is laid out like its contents (its lock lives in the root's header)
-            TyKind::Smu(inner) => {
+            TyKind::Sync { inner, .. } => {
                 let inner = *inner;
                 self.cty_inner(inner, define)
             }

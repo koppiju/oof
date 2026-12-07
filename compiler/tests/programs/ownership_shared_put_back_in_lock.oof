@@ -6,14 +6,14 @@
 // an unrelated object, so that the outcome does not depend on the timing.)
 use std.thread
 struct Inner(?*Node a)
-struct Hold(?*smu Inner held)
-struct Node(i32 v, *smu Hold s)
+struct Hold(?*mut sync Inner held)
+struct Node(i32 v, *mut sync Hold s)
 
 u8 main() {
-    *smu Hold s4 = new Hold(none)
-    &smu Hold l4 = &*s4
-    *smu Inner s2 = new Inner(some(new Node(1, s4)))
-    &smu Inner l = &*s2
+    *mut sync Hold s4 = new Hold(none)
+    &mut sync Hold l4 = &mut *s4
+    *mut sync Inner s2 = new Inner(some(new Node(1, s4)))
+    &mut sync Inner l = &mut *s2
     p := thread::spawn {
         lock *l4 as mut h { h.held = some(new Inner(none)) }
     }

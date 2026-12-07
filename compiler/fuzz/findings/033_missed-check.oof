@@ -11,13 +11,13 @@
 // re-check: cargo run -p oof-fuzz --release -- check <this file>
 use std.io
 use std.thread
-smu u1 fz_f2 = false
-smu u1 fz_f3 = false
-smu u1 fz_f5 = false
-smu u1 fz_f6 = false
+sync u1 fz_f2 = false
+sync u1 fz_f3 = false
+sync u1 fz_f5 = false
+sync u1 fz_f6 = false
 i32 fz_join(Future[i32] p) { p->join() }
-u0 fz_signal(&smu u1 f) { lock *f as mut s { s = true } }
-u0 fz_wait(&smu u1 f) {
+u0 fz_signal(&mut sync u1 f) { lock *f as mut s { s = true } }
+u0 fz_wait(&mut sync u1 f) {
     mut waiting := true
     while waiting {
         lock *f as mut s {
@@ -35,13 +35,13 @@ u8 main() {
             *mut S0 v24 = new S0(cs, none, none)
             v24
         }
-        fz_signal(&fz_f2)
+        fz_signal(&mut fz_f2)
         r21
     }
-    fz_wait(&fz_f2)
+    fz_wait(&mut fz_f2)
     mut *mut S0 x25 = Future::join(p20)
     p26 := thread::spawn {
-        fz_wait(&fz_f3)
+        fz_wait(&mut fz_f3)
         r27 := {
             mut *mut S0 x31 = replace(&mut x25, new S0(1, some(&cs), none))
             i32 v33 = 1
@@ -49,20 +49,20 @@ u8 main() {
         }
         r27
     }
-    fz_signal(&fz_f3)
+    fz_signal(&mut fz_f3)
     cs = (cs * 1 + Future::join(p26)) % 100003
     p50 := thread::spawn {
-        fz_wait(&fz_f5)
+        fz_wait(&mut fz_f5)
         r51 := {
             p52 := thread::spawn {
                 r53 := {
                     *mut S0 v54 = new S0(1, none, none)
                     v54
                 }
-                fz_signal(&fz_f6)
+                fz_signal(&mut fz_f6)
                 r53
             }
-            fz_wait(&fz_f6)
+            fz_wait(&mut fz_f6)
             assume unlinked(*x25)
             mut *mut S0 x57 = Future::join(p52)
             *mut S1 v61 = new S1(1, some(new S0(1, none, none)))
@@ -70,7 +70,7 @@ u8 main() {
         }
         r51
     }
-    fz_signal(&fz_f5)
+    fz_signal(&mut fz_f5)
     mut *mut S1 x62 = Future::join(p50)
     0
 }

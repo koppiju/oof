@@ -8,7 +8,7 @@ use super::types::{Ty, struct_name};
 
 /// The place can be exchanged: assigned and read as a whole.
 fn exchangeable(s: &Scope, p: &Place) -> bool {
-    !matches!(p.ty, Ty::Smu | Ty::Bool) && s.assignable(p) && s.readable(p)
+    !matches!(p.ty, Ty::Sync | Ty::Bool) && s.assignable(p) && s.readable(p)
 }
 
 /// The helper of struct `s` that stores a link into a link variable through a link to that variable.

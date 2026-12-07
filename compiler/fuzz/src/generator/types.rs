@@ -22,8 +22,8 @@ pub enum Ty {
     Buf(Box<Ty>),
     /// `&[T]` / `&mut [T]`
     Slice(bool, Box<Ty>),
-    /// a shared-mutable `i32` (`smu i32 x`): only accessed in `lock` blocks
-    Smu,
+    /// a shared-mutable `i32` (`sync i32 x`): only accessed in `lock` blocks
+    Sync,
 }
 
 impl Ty {
@@ -62,7 +62,7 @@ impl Ty {
         match self {
             Ty::Int | Ty::Bool | Ty::Link(..) | Ty::Slice(..) => true,
             Ty::Opt(inner) => inner.is_copy(),
-            Ty::Struct(_) | Ty::Enum(_) | Ty::Owner(_) | Ty::Buf(_) | Ty::Smu => false,
+            Ty::Struct(_) | Ty::Enum(_) | Ty::Owner(_) | Ty::Buf(_) | Ty::Sync => false,
         }
     }
 
@@ -79,7 +79,7 @@ impl Ty {
 impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Ty::Int | Ty::Smu => write!(f, "i32"),
+            Ty::Int | Ty::Sync => write!(f, "i32"),
             Ty::Bool => write!(f, "u1"),
             Ty::Struct(s) => write!(f, "{}", struct_name(*s)),
             Ty::Enum(e) => write!(f, "{}", enum_name(*e)),
@@ -124,7 +124,7 @@ pub struct EnumDef {
 pub struct Globals {
     /// `i32 FZ_K`: immutable, a link to it is valid forever
     pub constant: bool,
-    /// `smu i64 fz_shared`: of a type no other variable has, so that no remaining check on an `i32` keeps its lock
+    /// `sync i64 fz_shared`: of a type no other variable has, so that no remaining check on an `i32` keeps its lock
     pub shared: bool,
     /// `@tls mut ?*mut S fz_slot`: owns heap storage that no local owns
     pub slot: Option<usize>,

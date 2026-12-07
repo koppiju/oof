@@ -96,7 +96,7 @@ impl BodyFacts {
     fn new(rel: &TypeRel, body: &Body) -> BodyFacts {
         let addressed = body.writable_through_links();
         let unsigned = |(i, decl): (usize, &LocalDecl)| match rel.kind(decl.ty) {
-            TyKind::Int(int) if !int.is_signed() && !decl.smu && !addressed.contains(&Local(i as u32)) => Some(decl.ty),
+            TyKind::Int(int) if !int.is_signed() && !decl.sync && !addressed.contains(&Local(i as u32)) => Some(decl.ty),
             _ => None,
         };
         let mut assignments = vec![0; body.locals.len()];
@@ -108,7 +108,7 @@ impl BodyFacts {
             unsigned: body.locals.iter().enumerate().map(unsigned).collect(),
             assignments,
             addressed: (0..body.locals.len()).map(|i| addressed.contains(&Local(i as u32))).collect(),
-            sized: body.locals.iter().map(|decl| !decl.smu && sized(decl)).collect(),
+            sized: body.locals.iter().map(|decl| !decl.sync && sized(decl)).collect(),
             usize: rel.tcx.typed.common.usize,
             assigned_at: definitely_assigned(body),
         }
@@ -541,7 +541,7 @@ impl Guard {
     }
 
     fn temp(&self, body: &mut Body, ty: TyId) -> Local {
-        body.locals.push(LocalDecl { ty, mutable: false, smu: false, name: None, span: self.origin.span, cond: None });
+        body.locals.push(LocalDecl { ty, mutable: false, sync: false, name: None, span: self.origin.span, cond: None });
         Local(body.locals.len() as u32 - 1)
     }
 

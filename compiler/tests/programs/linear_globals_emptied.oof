@@ -12,7 +12,7 @@ u0 close(Conn c) {
 }
 
 @tls mut ?Conn current = none
-smu [Conn] pool = new [Conn]
+sync [Conn] pool = new [Conn]
 @tls mut ?Conn spare = none
 
 u0 open_spare() {

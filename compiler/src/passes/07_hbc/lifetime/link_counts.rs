@@ -84,7 +84,7 @@ pub(crate) fn isolated_ty(rel: &TypeRel, body: &Body, mode: CaptureMode, arg: &O
 pub(crate) fn isolation_roots(rel: &TypeRel, body: &Body, mode: CaptureMode, arg: &Operand) -> TySet {
     let Some(ty) = isolated_ty(rel, body, mode, arg) else { return TySet::all() };
     let mut heap = rel.heap_roots_of_value(ty);
-    heap.set.retain(|t| !matches!(rel.kind(*t), TyKind::Smu(_)));
+    heap.set.retain(|t| !matches!(rel.kind(*t), TyKind::Sync { .. }));
     heap
 }
 

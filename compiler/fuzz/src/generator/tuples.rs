@@ -22,7 +22,7 @@ impl Gen {
             0 => {
                 // packed and unpacked: the value is moved into the tuple and out again
                 let ty = self.local_type();
-                if ty == Ty::Smu {
+                if ty == Ty::Sync {
                     return false;
                 }
                 let Some(v) = self.expr(&ty, 0) else { return false };
@@ -35,7 +35,7 @@ impl Gen {
             1 => {
                 // an element moved out and replaced, the rest destroyed with the tuple
                 let ty = self.local_type();
-                if ty == Ty::Smu {
+                if ty == Ty::Sync {
                     return false;
                 }
                 let Some(v) = self.expr(&ty, 0) else { return false };

@@ -37,7 +37,7 @@ pub(super) struct Scope {
     pub locals: Vec<Local>,
     /// held views registered in this scope (`lock`), released at its exit
     pub views: Vec<HeldView>,
-    /// the shared-mutable roots locked by this scope (`lock` on `smu` storage), released at its exit
+    /// the shared-mutable roots locked by this scope (`lock` on `sync` storage), released at its exit
     pub locks: Vec<(Place, bool)>,
     /// the sequences consumed by the `for` loop running in this scope: leaving the scope from inside the loop body
     /// (`return`, a thrown or forwarded error) destroys their elements not reached yet first
@@ -66,7 +66,7 @@ pub(super) struct LoopCx {
 
 impl Builder<'_, '_> {
     pub(super) fn new_local(&mut self, ty: TyId, name: Option<String>, mutable: bool, span: Span) -> Local {
-        self.body.locals.push(LocalDecl { ty, mutable, smu: false, name, span, cond: None });
+        self.body.locals.push(LocalDecl { ty, mutable, sync: false, name, span, cond: None });
         Local(self.body.locals.len() as u32 - 1)
     }
 
@@ -104,7 +104,7 @@ impl Builder<'_, '_> {
     pub(super) fn declare(&mut self, local: LocalId) -> Local {
         let d = self.hir.local(local);
         let l = self.new_local(d.ty, Some(d.name.clone()), d.mutable, d.span);
-        self.body.locals[l.0 as usize].smu = d.smu;
+        self.body.locals[l.0 as usize].sync = d.sync;
         self.body.locals[l.0 as usize].cond = self.var_cond(d);
         self.locals.insert(local, l);
         self.push(StatementKind::StorageLive(l));

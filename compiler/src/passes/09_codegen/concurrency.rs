@@ -168,7 +168,7 @@ impl<'a> Cx<'a> {
                 }
             }
             // the contents of shared-mutable storage are not part of the value's subtree
-            TyKind::Smu(_) => {}
+            TyKind::Sync { .. } => {}
             _ => self.visit_parts(ty, &mut b, &mut |cx, b, part| {
                 let s = cx.isolation_walk(part.ty, part.ptr, "iso");
                 if !s.is_empty() {
@@ -181,7 +181,7 @@ impl<'a> Cx<'a> {
 
     /// The statements of the isolation glue of an owner `*p` with target type `target`.
     fn isolation_owned(&mut self, b: &mut String, target: TyId) {
-        if matches!(self.kind(target), TyKind::Smu(_)) || self.is_zst(target) {
+        if matches!(self.kind(target), TyKind::Sync { .. }) || self.is_zst(target) {
             return;
         }
         let tcty = self.cty_ref(target);

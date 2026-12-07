@@ -34,8 +34,8 @@ syn keyword oofObsolete    class static context
 syn match   oofKeyword     '\%(::\|\.\)\@<=spawn\ze\s*[{[:alpha:]_]'
 " `as` and `mut` share the colour of modifiers (0.0.7), `unsafe` that of control flow (D126)
 syn keyword oofModifier    mut pub override as
-" Contextual modifier: `smu` before a declared type or name (`smu i64 x`, `&smu T`).
-syn match   oofModifier    '\<smu\ze\s\+[[:alpha:]_?*&#[]'
+" Contextual modifier: `sync` before a declared type or name (`sync i64 x`, `&sync T`, `&mut sync T`).
+syn match   oofModifier    '\<sync\ze\s\+[[:alpha:]_?*&#[]'
 " `own` after `#`: the owning raw pointer `#own T` (0.0.7)
 syn match   oofModifier    '\%(#\s*\)\@<=own\ze\s\+[[:alpha:]_?*&#[]'
 syn keyword oofSelf        this
@@ -62,12 +62,12 @@ syn match oofAttribute display '@!\=\h\w*\%(([^)]*)\)\='
 syn match oofFunction display '\<[[:lower:]_]\w*\ze\s*\%(\[[^]]*\]\)\=\s*('
 " Function definitions: `[attributes] [pub] [override] [unsafe] T name(`, methods `T .name(` and `T mut.name(`.
 " The type before the name is a named type (with type arguments), `[]T`, `[T]`, a function pointer, a tuple, or any of them
-" behind the prefixes `?`, `*`, `&`, `#` (optionally `mut`/`smu`); statements starting with a keyword never match.
-let s:type = '\%([?*&#]\s*\%(\%(mut\|smu\)\>\s*\)\=\|\[\s*\]\s*\%(mut\>\s*\)\=\|smu\s\+\)*'
+" behind the prefixes `?`, `*`, `&`, `#` (optionally `mut`/`sync`); statements starting with a keyword never match.
+let s:type = '\%([?*&#]\s*\%(\%(mut\|sync\)\>\s*\)\=\|\[\s*\]\s*\%(mut\>\s*\)\=\|sync\s\+\)*'
       \ . '\%(\[[^]]*\]\|\%(unsafe\s\+\)\=fn\>[^(]*([^)]*)\%(\s*!\s*\h\w*\%(\s*|\s*\h\w*\)*\)\='
       \ . '\|\h\w*\%(::\h\w*\)*\%(\[[^]]*\]\)\=\|(\%([^()]\|([^()]*)\)*,\%([^()]\|([^()]*)\)*)\)'
 let s:not_type = '\%(\<\%(return\|break\|continue\|discard\|assume\|oof\|new\|unsafe\|if\|else\|while\|for\|loop'
-      \ . '\|match\|lock\|context\|use\|ext\|struct\|enum\|trait\|impl\|extern\|mut\|smu\|pub\|as\|in'
+      \ . '\|match\|lock\|context\|use\|ext\|struct\|enum\|trait\|impl\|extern\|mut\|sync\|pub\|as\|in'
       \ . '\|catch\|some\|none\|true\|false\|this\|typeof\|sizeof\)\>\)\@!'
 let s:prefix = '\%(@!\=\h\w*\%(([^)]*)\)\=\s\+\|\%(pub\|override\|unsafe\)\s\+\)*'
 execute 'syn match oofFunctionDef display ''\%(^\s*' . s:prefix . s:not_type . s:type

@@ -235,8 +235,8 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     doc(
         "lock",
         "lock x as [mut] v, .. { .. }",
-        "Gives the block shared (`as v`) or exclusive (`as mut v`) access to a place. On `smu` storage it takes the \
-         reader-writer lock and may wait; all locks of one block are taken together, and safe code never waits \
+        "Gives the block shared (`as v`) or exclusive (`as mut v`) access to a place. On `sync` storage it takes the \
+         reader-writer lock (`as v` a read lock that several readers share) and may wait; all locks of one block are taken together, and safe code never waits \
          while holding a lock, so it cannot deadlock.",
         "lock counter as mut c { c += 1 }",
         "language-reference/src/concurrency.md#lock-blocks",
@@ -422,13 +422,14 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     ),
     // contextual keywords
     doc(
-        "smu",
-        "smu x := e | &smu T | *smu T",
-        "Shared-mutable storage: carries a reader-writer lock, may be used by several threads and is only accessed \
-         inside a `lock` block. Elsewhere `smu` is an ordinary identifier.",
-        "smu i64 counter = 0\nlock counter as mut c { c += 1 }",
-        "language-reference/src/concurrency.md#shared-mutable-variables",
-        "preview since 0.0.1",
+        "sync",
+        "sync x := e | &sync T | &mut sync T | *mut sync T",
+        "Storage shared by tasks: carries a reader-writer lock and is only accessed inside a `lock` block. `&x` \
+         lends it as `&sync T`, for read locks; `&mut x` as `&mut sync T`, also for write locks. Elsewhere `sync` is \
+         an ordinary identifier. (Formerly `smu`.)",
+        "sync i64 counter = 0\nadd(&mut counter)                    // u0 add(&mut sync i64 c)\nlock counter as c { io::println(f\"{c}\") }",
+        "language-reference/src/concurrency.md#shared-variables",
+        "preview since 0.0.1 (`sync` since D244)",
     ),
     doc(
         "spawn",
@@ -474,7 +475,8 @@ pub const SYNTAX: &[SyntaxDoc] = &[
         "&T | &e",
         "In a type, `&T` is a link: a copyable reference with read access that never dangles (destroying its \
          target while it exists is rejected, or checked at run time and reported). As a prefix operator, `&e` \
-         links to the place `e`.",
+         links to the place `e`; of shared (`sync`) storage, `&x` is a `&sync T` (read locks) and `&mut x` a \
+         `&mut sync T` (write locks too).",
         "&Point r = &a",
         "language-reference/src/types/indirection.md#links",
         "",
@@ -629,7 +631,7 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     ),
     doc(
         ":=",
-        "[mut|smu] x := e",
+        "[mut|sync] x := e",
         "Declares a variable with the type of `e` (untyped literals take their default type: `n := 7` is an \
          `i32`); also unpacks: `a, b := pair`.",
         "p := Point(1, 2)\nmut i := 0usize",

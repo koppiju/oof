@@ -32,7 +32,7 @@ impl<'p> Checker<'p> {
         let t = self.ety(v);
         match self.kind_of(t) {
             TyKind::Owner { target, .. } | TyKind::Link { target, .. } => {
-                self.check_smu_access(target, span);
+                self.check_sync_access(target, span);
                 self.add_expr(ExprKind::Deref(v), target, span, origin)
             }
             TyKind::Raw { target, .. } => {
@@ -105,17 +105,17 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Reports an access to shared-mutable storage (a place of type `smu T`) outside of a `lock` target or link.
-    pub(super) fn check_smu_access(&mut self, target: TyId, span: Span) {
-        if !self.b.allow_smu && matches!(self.kind_of(target), TyKind::Smu(_)) {
-            let d = self.smu_outside_lock(span, "shared-mutable storage", None, "*p");
+    /// Reports an access to shared-mutable storage (a place of type `sync T`) outside of a `lock` target or link.
+    pub(super) fn check_sync_access(&mut self, target: TyId, span: Span) {
+        if !self.b.allow_sync && matches!(self.kind_of(target), TyKind::Sync { .. }) {
+            let d = self.sync_outside_lock(span, "shared-mutable storage", None, "*p");
             self.emit(d);
         }
     }
 
     /// The error for an access at `span` to shared-mutable storage outside of a `lock` block: `what` names the
-    /// storage, `declared` labels its `smu` declaration and `target` is the place the hint locks.
-    pub(super) fn smu_outside_lock(&self, span: Span, what: &str, declared: Option<Label>, target: &str) -> Diag {
+    /// storage, `declared` labels its `sync` declaration and `target` is the place the hint locks.
+    pub(super) fn sync_outside_lock(&self, span: Span, what: &str, declared: Option<Label>, target: &str) -> Diag {
         self.err(span, format!("{what} can only be accessed in a `lock` block"))
             .with_label_opt(declared)
             .note("other threads may change shared-mutable storage at any time; the lock excludes them")
@@ -161,16 +161,16 @@ impl<'p> Checker<'p> {
                 .hint("write `a[lo..hi]`");
             return self.reject(d, origin);
         }
-        // a link to shared-mutable storage (`&counter`, `&*owner`) has type `&smu T`
-        let saved = self.b.allow_smu;
-        self.b.allow_smu =
+        // a link to shared storage (`&counter`, `&mut *owner`) has type `&sync T` / `&mut sync T`
+        let saved = self.b.allow_sync;
+        self.b.allow_sync =
             matches!(unparen(operand).kind, ast::ExprKind::Path { .. } | ast::ExprKind::Unary { op: ast::UnOp::Deref, .. });
         let target = ex.ty().and_then(|t| match self.kind_of(t) {
             TyKind::Link { target, .. } => Some(target),
             _ => None,
         });
         let mut v = self.check_expr(operand, target.map_or(Expect::None, Expect::Hint));
-        self.b.allow_smu = saved;
+        self.b.allow_sync = saved;
         // an untyped literal becomes a value of the expected target type
         if let Some(target) = target {
             let vt = self.ety(v);
@@ -184,20 +184,8 @@ impl<'p> Checker<'p> {
             }
         }
         let t = self.ety_default(v);
-        if self.is_smu_place(v) {
-            if mutable {
-                let d = self
-                    .err(span, "a link to shared-mutable storage is written `&x`, of type `&smu T`")
-                    .note("whether the storage is read or written is decided by the `lock` block that accesses it")
-                    .hint("write `&x`, and `lock *l as mut v { .. }` to modify the storage");
-                self.emit(d);
-            }
-            let target = match self.kind_of(t) {
-                TyKind::Smu(_) => t,
-                _ => self.types.intern(TyKind::Smu(t)),
-            };
-            let ty = self.types.link(false, target);
-            return self.add_expr(ExprKind::Link { mutable: false, place: v }, ty, span, origin);
+        if self.is_sync_place(v) {
+            return self.link_to_sync(v, mutable, ex, span, origin);
         }
         if mutable {
             self.require_mutable_place(v, span, "cannot create a mutable link to this place");
@@ -332,20 +320,21 @@ impl<'p> Checker<'p> {
                 self.add_expr(ExprKind::New(v), ty, span, origin)
             }
             _ => {
-                // `new` expected to be a `*smu T` allocates shared-mutable storage (the new object is not linked yet)
+                // `new` expected to be a `*mut sync T` (or `*sync T`) allocates shared storage (the new object is not
+                // linked yet)
                 let expected = ex.ty().and_then(|t| match self.kind_of(t) {
                     TyKind::Owner { target: s, .. } => Some(s),
                     _ => None,
                 });
-                let smu_inner = expected.and_then(|s| match self.kind_of(s) {
-                    TyKind::Smu(c) => Some(c),
+                let sync_inner = expected.and_then(|s| match self.kind_of(s) {
+                    TyKind::Sync { inner: c, .. } => Some(c),
                     _ => None,
                 });
-                let inner_ex = match smu_inner.or(expected) {
-                    Some(t) => ex.with(t),
-                    None => Expect::None,
+                let v = match (sync_inner, expected) {
+                    (Some(c), _) => self.check_coerce(inner, c),
+                    (None, Some(t)) => self.check_expr(inner, ex.with(t)),
+                    (None, None) => self.check_expr(inner, Expect::None),
                 };
-                let v = self.check_expr(inner, inner_ex);
                 let t = self.ety(v);
                 if self.is_zero_sized_value_ty(t) {
                     let ts = self.ty_str(t);
@@ -355,13 +344,14 @@ impl<'p> Checker<'p> {
                         .hint("allocate a value with contents, or use the value without `new`");
                     self.emit(d);
                 }
-                let target = match (smu_inner, expected) {
-                    (Some(c), Some(s)) if c == t => s,
+                // the value was converted to the contents of the expected shared storage
+                let target = match (sync_inner, expected) {
+                    (Some(_), Some(s)) => s,
                     _ => t,
                 };
-                // a new object is mutable (`*mut T`, which freezes to `*T` where that is expected); shared-mutable
-                // storage is written through its lock instead (`*smu T`)
-                let mutable = !matches!(self.kind_of(target), TyKind::Smu(_));
+                // a new object is mutable (`*mut T`, which freezes to `*T` where that is expected); for shared storage
+                // the capability is part of the target type (`*mut sync T`)
+                let mutable = !matches!(self.kind_of(target), TyKind::Sync { .. });
                 let ty = self.types.owner(mutable, target);
                 self.add_expr(ExprKind::New(v), ty, span, origin)
             }

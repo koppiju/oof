@@ -129,7 +129,7 @@ impl Mono<'_> {
                 ty: field_ty,
                 mutable: false,
                 kind: LocalKind::Binding,
-                smu: false,
+                sync: false,
                 cond: None,
                 span,
             });
@@ -165,7 +165,7 @@ impl Mono<'_> {
                 ty: atom_ty,
                 mutable: false,
                 kind: LocalKind::Binding,
-                smu: false,
+                sync: false,
                 cond: None,
                 span,
             });

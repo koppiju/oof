@@ -18,9 +18,9 @@
 //! cannot be `Y` or own `Y`, by the type relations.
 //!
 //! *Shared-mutable storage.* The descent reads the owners stored in the roots it visits. Roots owned by the moved
-//! value are reachable by other threads only as far as they are shared-mutable (`smu`): contexts receive
+//! value are reachable by other threads only as far as they are shared-mutable (`sync`): contexts receive
 //! isolated values, whose links lead to shared-mutable storage only. The descent therefore never reads the
-//! contents of shared-mutable storage. A check whose descent would have to (some `smu` storage below the moved
+//! contents of shared-mutable storage. A check whose descent would have to (some `sync` storage below the moved
 //! value holds owners of roots the descent has to visit) is not lowered as a descent: it keeps the parent walk,
 //! and with it the parent updates it observes ([`OwnershipPlan::reads_forest_words`]).
 //!
@@ -94,7 +94,7 @@ fn owns_through_shared_storage(rel: &TypeRel, body: &Body, owner: &Place, scope:
 }
 
 /// Whether the descent of a value of type `value` in `scope` would read owners stored in shared-mutable storage:
-/// the value, or a root it owns that the descent visits, stores `smu` contents inline that own a visited root.
+/// the value, or a root it owns that the descent visits, stores `sync` contents inline that own a visited root.
 fn reads_shared_storage(rel: &TypeRel, value: TyId, scope: &DescentScope) -> bool {
     let owned = rel.heap_roots_of_value(value);
     if owned.all {
@@ -103,7 +103,7 @@ fn reads_shared_storage(rel: &TypeRel, value: TyId, scope: &DescentScope) -> boo
     let visited = owned.set.iter().copied().filter(|r| scope.visits(*r));
     std::iter::once(value).chain(visited).any(|root| {
         rel.inline_types(root).into_iter().any(|part| match rel.kind(part) {
-            TyKind::Smu(contents) => {
+            TyKind::Sync { inner: contents, .. } => {
                 let children = rel.owned_children(*contents);
                 children.all || children.set.iter().any(|c| scope.visits(*c))
             }

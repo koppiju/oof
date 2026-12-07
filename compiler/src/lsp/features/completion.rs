@@ -43,7 +43,7 @@ const SPAWN_ON: (&str, CompletionItemKind, &str) =
 
 /// The keywords that start a statement (besides expressions).
 const STATEMENT_KEYWORDS: [&str; 15] = [
-    "if", "while", "for", "loop", "match", "return", "break", "continue", "mut", "smu", "lock", "unsafe",
+    "if", "while", "for", "loop", "match", "return", "break", "continue", "mut", "sync", "lock", "unsafe",
     "discard", "oof", "assume",
 ];
 
@@ -51,7 +51,7 @@ const STATEMENT_KEYWORDS: [&str; 15] = [
 const EXPRESSION_KEYWORDS: [&str; 8] = ["true", "false", "none", "some", "this", "new", "typeof", "sizeof"];
 
 /// The keywords and contextual keywords that start an item.
-const ITEM_KEYWORDS: [&str; 10] = ["struct", "enum", "trait", "impl", "extern", "use", "ext", "pub", "mut", "smu"];
+const ITEM_KEYWORDS: [&str; 10] = ["struct", "enum", "trait", "impl", "extern", "use", "ext", "pub", "mut", "sync"];
 
 
 /// The length of a sequence, a field that no declaration names.

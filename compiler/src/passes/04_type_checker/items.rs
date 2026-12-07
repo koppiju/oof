@@ -436,6 +436,7 @@ impl<'p> Checker<'p> {
         }
         for (p, ast_p) in sig.params.iter().zip(&f.sig.params) {
             let l = self.b.add_local(&p.name, p.ty, p.mutable, hir::LocalKind::Param, ast_p.name.span);
+            self.b.info_mut(l).declared_ty = Some(ast_p.ty.span);
             self.b.params.push(l);
             self.check_not_an_item(&p.name, ast_p.name.span);
             self.b.declare(&p.name, l);

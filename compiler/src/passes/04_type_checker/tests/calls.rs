@@ -165,7 +165,7 @@ fn statics() {
     ok(
         "u32 MAX = 1_000\n[u8; 4] MAGIC = [0x7f, 'E' as u8, 'L' as u8, 'F' as u8]\n[]char G = \"hello\"\nu32 A = B + 1\nu32 B = 2\n@tls\nmut u64 count = 0\nu8 main() { count += 1; u32 m = MAX; [u8; MAX2] z = [0; 3]; 0 }\nusize MAX2 = 3\n",
     );
-    err("mut u32 counter = 0\nu8 main() { 0 }", "must be `@tls` or `smu`");
+    err("mut u32 counter = 0\nu8 main() { 0 }", "must be `@tls` or `sync`");
     err("u32 C = D\nu32 D = C\nu8 main() { 0 }", "cyclic initialization");
     err("u32 X = 1\nu8 main() { X = 2; 0 }", "is not mutable");
 }

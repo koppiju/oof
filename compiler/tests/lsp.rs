@@ -557,7 +557,7 @@ fn scope_end_checks_point_at_the_closing_brace() {
 #[test]
 fn lock_diagnostics_point_at_the_header() {
     let main = uri(&workspace("lock_header").join("main.oof"));
-    let text = "u8 main() {\n    smu i64 a = 1\n    smu i64 b = 2\n    lock a as mut x {\n        \
+    let text = "u8 main() {\n    sync i64 a = 1\n    sync i64 b = 2\n    lock a as mut x {\n        \
                 lock b as mut y { y += x }\n    }\n    0\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
@@ -668,7 +668,7 @@ fn hover_explains_keywords_attributes_and_sigils() {
     let main = uri(&workspace("hover_syntax").join("main.oof"));
     let text = "use std.io\nextern \"C\" {\n    @nowait #mut u8 malloc(usize n)\n    u0 free(#mut u8 p)\n}\n\
                 @linear\nstruct Res(i32 id)\nimpl Res {\n    @implicit(on_error) pub u0 drop(Self self) {}\n}\n\
-                u8 main() {\n    smu n := 0\n    lock n as mut v { v += 1 }\n    \
+                u8 main() {\n    sync n := 0\n    lock n as mut v { v += 1 }\n    \
                 #own u8 p = unsafe malloc(8) as #own u8\n    unsafe free(p)\n    ?u32 o = none\n    k := o else 7\n    \
                 return 0\n}\n";
     let mut client = Client::start();
@@ -691,7 +691,7 @@ fn hover_explains_keywords_attributes_and_sigils() {
     let fallback = hover(&mut client, "else");
     assert!(fallback.starts_with("**`e else f`** · *since 0.0.9*") && fallback.contains("operators.md#else"), "{fallback}");
     let declare = hover(&mut client, ":=");
-    assert!(declare.starts_with("**`[mut|smu] x := e`**") && declare.contains("blocks.md#variable-declarations"), "{declare}");
+    assert!(declare.starts_with("**`[mut|sync] x := e`**") && declare.contains("blocks.md#variable-declarations"), "{declare}");
     // the keyword under the symbol of an impl block: both
     let r#impl = hover(&mut client, "impl Res");
     assert!(r#impl.starts_with("**`impl [Trait for] Type { .. }`**") && r#impl.contains("*impl*"), "{impl}");
@@ -969,11 +969,11 @@ fn strict_mode_errors_offer_to_insert_an_assume() {
     let main = uri(&workspace("strict_assume").join("main.oof"));
     // `f` may be any function of its type (memory reinterpreted by `cast` may hold one), so the wait of `add_one`
     // under the lock in `main` is not definite: a check that strict mode forbids
-    let text = "smu i64 total = 0\n@strict\nu0 add_one() {\n    lock total as mut t { t += 1 }\n}\n\
+    let text = "sync i64 total = 0\n@strict\nu0 add_one() {\n    lock total as mut t { t += 1 }\n}\n\
                 extern \"C\" { #mut u8 malloc(usize n) }\n@copy struct Cb(fn u0 () f)\n\
                 u0 cast() { p := unsafe malloc(8) as #mut Cb\n g := unsafe (*p).f\n g() }\n\
                 u0 apply(fn u0 () f) { f() }\n\
-                u8 main() {\n    smu i64 other = 0\n    lock other as mut o { apply(add_one) }\n    0\n}\n";
+                u8 main() {\n    sync i64 other = 0\n    lock other as mut o { apply(add_one) }\n    0\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
     let diagnostics = client.diagnostics(&main);

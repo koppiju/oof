@@ -179,7 +179,7 @@ fn ty_name(t: &Typed, ty: TyId) -> String {
         TyKind::Array { elem, len } => format!("[{}; {}]", ty_name(t, *elem), len),
         TyKind::Tuple(elems) => format!("({})", elems.iter().map(|e| ty_name(t, *e)).collect::<Vec<_>>().join(", ")),
         TyKind::Future(i) => format!("Future[{}]", ty_name(t, *i)),
-        TyKind::Smu(i) => format!("smu {}", ty_name(t, *i)),
+        TyKind::Sync { writable, inner } => format!("{}sync {}", if *writable { "mut " } else { "" }, ty_name(t, *inner)),
         TyKind::Struct { .. } => "struct".into(),
         TyKind::Enum { .. } => "enum".into(),
         TyKind::Fn(f) => {

@@ -1,8 +1,8 @@
 //@ compile-fail: the initializer of `total` reads `parts`, which is initialized after it
-// An `smu` global initialized at run time may only read the globals initialized before it (D103), also through the
+// A `sync` global initialized at run time may only read the globals initialized before it (D103), also through the
 // functions it calls: `parts` is declared after `total`.
-smu u32 total = sum_parts()
-smu [u32] parts = new [1u32, 2, 3]
+sync u32 total = sum_parts()
+sync [u32] parts = new [1u32, 2, 3]
 
 u32 sum_parts() {
     mut s := 0u32

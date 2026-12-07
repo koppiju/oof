@@ -187,8 +187,8 @@ pub struct LocalDecl {
     pub ty: TyId,
     pub mutable: bool,
     pub kind: LocalKind,
-    /// declared `smu` (shared-mutable): only accessible as the target of a `lock` block
-    pub smu: bool,
+    /// declared `sync` (shared-mutable): only accessible as the target of a `lock` block
+    pub sync: bool,
     /// the condition every value of the variable satisfies (D148). Only a variable of link type carries the condition
     /// of the link's target (a parameter of a function lifted from a `context` block that captures a variable with a
     /// condition by link), since the condition of a variable never reads through links
@@ -709,14 +709,14 @@ pub enum CaptureMode {
     Read,
     /// a link `&mut x`; the context holds an exclusive view on `x`'s root while it runs
     Write,
-    /// a link `&smu x` to a shared-mutable local (accessed in `lock` blocks on both sides)
-    Smu,
+    /// a link `&sync x` to a shared-mutable local (accessed in `lock` blocks on both sides)
+    Sync,
 }
 
 impl CaptureMode {
     /// Whether the local is passed by link (the context must be joined while the local lives).
     pub fn by_link(self) -> bool {
-        matches!(self, CaptureMode::Read | CaptureMode::Write | CaptureMode::Smu)
+        matches!(self, CaptureMode::Read | CaptureMode::Write | CaptureMode::Sync)
     }
 
     /// Whether the context holds a view on the local's root while it runs.
@@ -732,7 +732,7 @@ pub struct LockTarget {
     pub mutable: bool,
     pub place: ExprId,
     /// the place is shared-mutable storage: the block acquires its reader-writer lock (instead of a held view)
-    pub smu: bool,
+    pub sync: bool,
 }
 
 /// How a collecting `for` loop stores the values of its body (D65,

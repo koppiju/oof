@@ -38,8 +38,8 @@ enum Kind {
     Swap,
     Relink,
     Context,
-    SmuLet,
-    SmuLock,
+    SyncLet,
+    SyncLock,
     Conditioned,
     Tupled,
     CompareAddresses,
@@ -91,8 +91,8 @@ impl Gen {
             (Swap, 6),
             (Relink, 8),
             (Context, if nest { self.limits.context_weight } else { 0 }),
-            (SmuLet, if self.limits.sequential { 0 } else { 1 }),
-            (SmuLock, if self.limits.sequential { 0 } else { 4 }),
+            (SyncLet, if self.limits.sequential { 0 } else { 1 }),
+            (SyncLock, if self.limits.sequential { 0 } else { 4 }),
             (Conditioned, if nest { 5 } else { 0 }),
             (Tupled, 5),
             (CompareAddresses, 3),
@@ -131,8 +131,8 @@ impl Gen {
                 Swap => self.swap(),
                 Relink => self.relink(),
                 Context => self.context_stmt(),
-                SmuLet => self.smu_let(),
-                SmuLock => self.smu_lock(),
+                SyncLet => self.sync_let(),
+                SyncLock => self.sync_lock(),
                 Conditioned => self.conditioned(),
                 Tupled => self.tupled(),
                 CompareAddresses => self.compare_addresses(),
@@ -587,7 +587,7 @@ impl Gen {
             return true;
         }
         // shared-mutable storage can only be named inside a `lock` block
-        let asked = |s: &Scope, p: &Place| !p.ty.is_copy() && !matches!(p.ty, Ty::Smu) && s.readable(p);
+        let asked = |s: &Scope, p: &Place| !p.ty.is_copy() && !matches!(p.ty, Ty::Sync) && s.readable(p);
         let Some(p) = self.pick_place(asked) else { return false };
         let predicate = if self.rng.chance(70) { "unlinked" } else { "unviewed" };
         self.line(format!("assume {predicate}({})", p.text));

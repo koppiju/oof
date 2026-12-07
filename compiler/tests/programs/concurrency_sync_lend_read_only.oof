@@ -1,0 +1,15 @@
+//@ compile-fail: this link lends the shared storage for reading only, but `&mut sync` is expected
+// D244: a function that writes shared storage takes `&mut sync T`, so the call must lend it with `&mut n` (the
+// fix): `&n` lends it for read locks only.
+use std.thread
+
+u0 adapt(&mut sync usize x) { for i in 0..20 { lock *x as mut xl { xl += i } } }
+
+u8 main() {
+    sync usize n = 300
+    f1 := thread::spawn adapt(&n)
+    f2 := thread::spawn adapt(&n)
+    f1->join()
+    f2->join()
+    0
+}

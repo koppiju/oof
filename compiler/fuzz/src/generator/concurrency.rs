@@ -21,12 +21,12 @@ use super::types::{SHARED, SLOT, Ty};
 /// The import of programs with spawned blocks (`thread::spawn`, D232).
 pub(super) const THREAD_IMPORT: &str = "use std.thread";
 
-/// Helper items of programs with contexts: `fz_signal(&f)` sets a flag, `fz_wait(&f)` spins until it is set and
+/// Helper items of programs with contexts: `fz_signal(&mut f)` sets a flag, `fz_wait(&mut f)` spins until it is set and
 /// clears it; `fz_join(p)` joins a future passed to it (D149: the join of the caller's context is visible there).
 pub const SYNC_HELPERS: &[&str] = &[
     "i32 fz_join(Future[i32] p) { p->join() }",
-    "u0 fz_signal(&smu u1 f) { lock *f as mut s { s = true } }",
-    "u0 fz_wait(&smu u1 f) {",
+    "u0 fz_signal(&mut sync u1 f) { lock *f as mut s { s = true } }",
+    "u0 fz_wait(&mut sync u1 f) {",
     "    mut waiting := true",
     "    while waiting {",
     "        lock *f as mut s {",
@@ -59,7 +59,7 @@ impl Gen {
         let used = self.names_used_since(body_start);
 
         if context_first {
-            self.line(format!("fz_wait(&{flag})"));
+            self.line(format!("fz_wait(&mut {flag})"));
         }
         // mostly keep away from what the context uses: a definite conflict is a compile error
         let careful = self.rng.chance(75);
@@ -74,7 +74,7 @@ impl Gen {
         self.cur = outer;
         self.scope.restore_visibility(&visibility);
         if !context_first {
-            self.line(format!("fz_signal(&{flag})"));
+            self.line(format!("fz_signal(&mut {flag})"));
         }
         self.join(&future, result);
         true
@@ -102,7 +102,7 @@ impl Gen {
         self.indent += 1;
 
         if !context_first {
-            self.line(format!("fz_wait(&{flag})"));
+            self.line(format!("fz_wait(&mut {flag})"));
         }
         // the locals of the context die at the end of this block, before the other side goes on
         let value = self.fresh("r");
@@ -133,7 +133,7 @@ impl Gen {
             self.line(format!("{SLOT} = none"));
         }
         if context_first {
-            self.line(format!("fz_signal(&{flag})"));
+            self.line(format!("fz_signal(&mut {flag})"));
         }
         self.line(value);
 
@@ -181,12 +181,12 @@ impl Gen {
         }
     }
 
-    /// `smu i32 x = K`: a shared-mutable local.
-    pub(super) fn smu_let(&mut self) -> bool {
+    /// `sync i32 x = K`: a shared-mutable local.
+    pub(super) fn sync_let(&mut self) -> bool {
         let name = self.fresh("x");
         let k = self.rng.below(20);
-        self.line(format!("smu i32 {name} = {k}"));
-        self.scope.declare_shared(name, Ty::Smu, true);
+        self.line(format!("sync i32 {name} = {k}"));
+        self.scope.declare_shared(name, Ty::Sync, true);
         true
     }
 
@@ -195,8 +195,8 @@ impl Gen {
     /// The blocks on the global `fz_shared` (an `i64`) have the shapes that the compiler lowers to atomic accesses
     /// on a one-word global: an update `v += t` or `v = (v + t) % 1000`, a read that copies the value out of the
     /// block. The blocks on shared-mutable locals (`i32`, never atomic) may also print inside.
-    pub(super) fn smu_lock(&mut self) -> bool {
-        let Some(p) = self.pick_place(|_, p| p.ty == Ty::Smu) else { return false };
+    pub(super) fn sync_lock(&mut self) -> bool {
+        let Some(p) = self.pick_place(|_, p| p.ty == Ty::Sync) else { return false };
         self.lock_block(&p.text)
     }
 
@@ -208,7 +208,7 @@ impl Gen {
         }
     }
 
-    /// A `lock` block on the shared-mutable integer `place` (see [`Self::smu_lock`]).
+    /// A `lock` block on the shared-mutable integer `place` (see [`Self::sync_lock`]).
     fn lock_block(&mut self, place: &str) -> bool {
         let shared = place == SHARED;
         let (word, cast) = match shared {

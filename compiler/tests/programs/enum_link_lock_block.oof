@@ -8,7 +8,7 @@ struct E(i64 a, i64 b)
     none
 }
 u8 main() {
-    smu ?E o = some(E(1, 2))
+    sync ?E o = some(E(1, 2))
     mut ?&mut E keep = none
     lock o as mut v { keep = inner(&mut v) }
     if some(k) = keep { io::println(f"{k.a}") }

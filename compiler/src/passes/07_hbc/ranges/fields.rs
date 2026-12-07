@@ -46,7 +46,7 @@ fn struct_of(rel: &TypeRel, mut ty: TyId) -> Option<DefId> {
     loop {
         match rel.kind(ty) {
             TyKind::Struct { def, .. } => return Some(*def),
-            TyKind::Smu(t)
+            TyKind::Sync { inner: t, .. }
             | TyKind::Owner { target: t, .. }
             | TyKind::Link { target: t, .. }
             | TyKind::Raw { target: t, .. } => {
@@ -162,7 +162,7 @@ impl Unanalysed {
                 | TyKind::Slice { elem: t, .. }
                 | TyKind::Raw { target: t, .. }
                 | TyKind::Future(t)
-                | TyKind::Smu(t) => reached.push(*t),
+                | TyKind::Sync { inner: t, .. } => reached.push(*t),
                 TyKind::Fn(f) => reached.extend(f.params.iter().copied().chain([f.ret])),
                 _ => {}
             }

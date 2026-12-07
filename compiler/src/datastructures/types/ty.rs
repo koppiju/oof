@@ -130,10 +130,13 @@ pub enum TyKind {
     Fn(FnTy),
     /// `Future[T]`: the result of a `thread::spawn { .. }` block (see `docs/language-reference/src/concurrency.md`); a move type
     Future(TyId),
-    /// `smu T`: shared-mutable storage holding a `T` (`docs/language-reference/src/concurrency.md#shared-mutable-variables`). Only
-    /// the target of a link or owner has this type (`&smu T`, `*smu T`): such a place is a storage root of its own
-    /// that carries a reader-writer lock and can only be accessed in a `lock` block. Laid out like `T`.
-    Smu(TyId),
+    /// `sync T` / `mut sync T`: storage holding a `T` that tasks share (D244,
+    /// `docs/language-reference/src/concurrency.md#shared-variables`). Only the target of a link or owner has this
+    /// type (`&sync T`, `&mut sync T`, `*sync T`, `*mut sync T`): such a place is a storage root of its own that
+    /// carries a reader-writer lock and is accessed in `lock` blocks; read locks only, unless it is `writable`. The
+    /// capability lives here, not in the link or owner (which is always read-only, so that the analyses never treat
+    /// a link to shared storage as an exclusive `&mut`). Laid out like `T`.
+    Sync { writable: bool, inner: TyId },
     /// a generic type parameter (index into the enclosing item's generics)
     Param { index: u32, name: String },
     /// type of diverging expressions (`return`, `break`, panics); coerces to every type

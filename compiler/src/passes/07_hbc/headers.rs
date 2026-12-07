@@ -41,7 +41,7 @@
 //!   the ownership forest, so does every type that can be in the same ownership tree.
 //!
 //! A type gets the shortest layout that holds every field collected for it; none if there is no such field.
-//! Shared-mutable targets (`smu T`) always keep the full header (its view state is the lock). All headers are full
+//! Shared-mutable targets (`sync T`) always keep the full header (its view state is the lock). All headers are full
 //!
 //! - in full mode (`--hbc=full`; the function is only called in optimized mode),
 //! - if the program starts a context: isolation checks, the views of contexts and atomic bookkeeping inspect
@@ -139,7 +139,7 @@ fn heap_root_types(rel: &TypeRel) -> HeapRootTypes {
     for i in 0..rel.tcx.typed.types.len() {
         let t = TyId(i as u32);
         match rel.kind(t) {
-            TyKind::Owner { target, .. } if !matches!(rel.kind(*target), TyKind::Smu(_) | TyKind::Param { .. }) => {
+            TyKind::Owner { target, .. } if !matches!(rel.kind(*target), TyKind::Sync { .. } | TyKind::Param { .. }) => {
                 if concrete(*target) {
                     out.objects.insert(*target);
                 }

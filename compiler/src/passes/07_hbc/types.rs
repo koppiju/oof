@@ -123,7 +123,7 @@ impl<'a> TypeRel<'a> {
                         }
                     }
                     TyKind::Array { elem, len } if *len > 0 => stack.push(*elem),
-                    TyKind::Optional(x) | TyKind::Smu(x) => stack.push(*x),
+                    TyKind::Optional(x) | TyKind::Sync { inner: x, .. } => stack.push(*x),
                     TyKind::Result { ok, err } => stack.extend([*ok, *err]),
                     TyKind::Param { .. } => g = true,
                     _ => {}
@@ -520,7 +520,7 @@ impl<'a> TypeRel<'a> {
                     | TyKind::Array { .. }
                     | TyKind::Optional(_)
                     | TyKind::Result { .. }
-                    | TyKind::Smu(_)
+                    | TyKind::Sync { .. }
             )
         };
         self.tcx.reaches(t, false, &|k| !plain(k))

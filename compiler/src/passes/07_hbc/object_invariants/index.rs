@@ -676,7 +676,7 @@ impl Check<'_, '_> {
         }
         match rel.kind(t) {
             TyKind::Buffer(e) => self.holds_storage(*e),
-            TyKind::Optional(x) | TyKind::Array { elem: x, .. } | TyKind::Future(x) | TyKind::Smu(x) => self.holds_storage(*x),
+            TyKind::Optional(x) | TyKind::Array { elem: x, .. } | TyKind::Future(x) | TyKind::Sync { inner: x, .. } => self.holds_storage(*x),
             TyKind::Tuple(xs) => xs.iter().any(|x| self.holds_storage(*x)),
             TyKind::Result { ok, err } => self.holds_storage(*ok) || self.holds_storage(*err),
             _ => false,

@@ -228,7 +228,7 @@ impl Lowering<'_, '_> {
     fn temp(&mut self, ty: TyId, rv: Rvalue) -> Operand {
         let t = Local(self.body.locals.len() as u32);
         let span = self.body.span;
-        self.body.locals.push(LocalDecl { ty, mutable: false, smu: false, name: None, span, cond: None });
+        self.body.locals.push(LocalDecl { ty, mutable: false, sync: false, name: None, span, cond: None });
         let origin = self.body.blocks[0].terminator.origin;
         self.statements.push(Statement { kind: StatementKind::Assign(Place::local(t), rv), origin });
         Operand::Copy(Place::local(t))

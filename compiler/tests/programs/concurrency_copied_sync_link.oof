@@ -2,14 +2,14 @@
 // A context that copies a link to shared-mutable storage is structured: the link may point to a local variable
 // (here `c`), so the future cannot leave the scope of the link.
 use std.thread
-i64 spin(&smu i64 l) {
+i64 spin(&mut sync i64 l) {
     lock *l as mut v { v += 1 }
     1
 }
 
 Future[i64] start() {
-    smu i64 c = 0
-    &smu i64 l = &c
+    sync i64 c = 0
+    &mut sync i64 l = &mut c
     thread::spawn { spin(l) }
 }
 

@@ -506,7 +506,7 @@ impl FnRegions {
         let mut view_places = HashMap::new();
         let (mut checks, mut calls) = (Vec::new(), Vec::new());
         // shared-mutable storage is reachable from other threads
-        for l in (0..body.locals.len() as u32).map(Local).filter(|l| body.local(*l).smu) {
+        for l in (0..body.locals.len() as u32).map(Local).filter(|l| body.local(*l).sync) {
             steps.extend([Opened::Region(Root::Local(l)), Opened::Frame(l)].map(|o| ((0, 0), Step::Open(o))));
         }
         flow.run_with_regions(&mut |at, e| match e {

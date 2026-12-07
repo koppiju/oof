@@ -98,9 +98,9 @@ impl<'a> Cx<'a> {
         self.typed.init_order.iter().copied().filter(|d| self.typed.tls_statics.contains(d) == tls).collect()
     }
 
-    /// The C expression of the storage of the global `def` (an `smu` global's value is next to its header).
+    /// The C expression of the storage of the global `def` (a `sync` global's value is next to its header).
     fn global_value(&self, def: DefId) -> String {
-        let field = if self.typed.smu_statics.contains(&def) { ".v" } else { "" };
+        let field = if self.typed.sync_statics.contains(&def) { ".v" } else { "" };
         format!("oof_g_{}{field}", def.0)
     }
 
@@ -109,9 +109,9 @@ impl<'a> Cx<'a> {
         let name = if tls { "oof_init_tls" } else { "oof_init_globals" };
         let mut out = format!("static void {name}(void) {{\n");
         if !tls {
-            let mut smu: Vec<DefId> = self.typed.smu_statics.iter().copied().collect();
-            smu.sort();
-            for enter in smu.into_iter().filter_map(|def| self.smu_global_enter(def)) {
+            let mut sync: Vec<DefId> = self.typed.sync_statics.iter().copied().collect();
+            sync.sort();
+            for enter in sync.into_iter().filter_map(|def| self.sync_global_enter(def)) {
                 let _ = writeln!(out, "    {enter}");
             }
         }
@@ -147,7 +147,7 @@ impl<'a> Cx<'a> {
     }
 
     /// The C definition of the global `def`: a constant for a folded one, otherwise zero-initialized storage —
-    /// thread-local for a `@tls` global, with the header holding the lock for an `smu` global (a storage root of its
+    /// thread-local for a `@tls` global, with the header holding the lock for a `sync` global (a storage root of its
     /// own).
     fn declare_global(&mut self, def: DefId) {
         let ty = self.typed.statics[&def].0;
@@ -161,8 +161,8 @@ impl<'a> Cx<'a> {
             return;
         }
         let cty = self.cty(ty);
-        if self.typed.smu_statics.contains(&def) {
-            let decl = self.smu_global_decl(def, &cty);
+        if self.typed.sync_statics.contains(&def) {
+            let decl = self.sync_global_decl(def, &cty);
             let _ = writeln!(self.globals, "{decl}");
         } else {
             let storage = if self.typed.tls_statics.contains(&def) { "static OOFPORT_TLS" } else { "static" };

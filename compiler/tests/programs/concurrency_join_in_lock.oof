@@ -2,7 +2,7 @@
 // D45: joining a future while holding a lock could wait for a context that waits for the lock.
 use std.thread
 u8 main() {
-    smu i64 total = 0
+    sync i64 total = 0
     p := thread::spawn { lock total as mut t { t += 1 } }
     lock total as mut t {
         t += 10

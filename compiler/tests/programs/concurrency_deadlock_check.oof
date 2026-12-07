@@ -10,14 +10,14 @@ u0 _cast() {
     g := unsafe (*p).f
     g()
 }
-smu i64 total = 0
+sync i64 total = 0
 
 u0 add_one() { lock total as mut t { t += 1 } }
 
 u0 apply(fn u0 () f) { f() }
 
 u8 main() {
-    smu i64 other = 0
+    sync i64 other = 0
     lock other as mut _o {
         apply(add_one)
     }

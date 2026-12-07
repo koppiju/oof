@@ -109,7 +109,7 @@ fn header_names<'t>(ty: &'t ast::Type, nested: bool, out: &mut Vec<&'t ast::Iden
         K::Path { args, .. } | K::Tuple(args) => args.iter().for_each(|a| header_names(a, true, out)),
         // the element type of a sequence type is like a type argument: `impl []T: Eq`
         K::Array { elem: t, .. } | K::Buffer(t) | K::Slice { elem: t, .. } => header_names(t, true, out),
-        K::Optional(t) | K::Owner { target: t, .. } | K::Link { target: t, .. } | K::Smu(t) | K::Raw { target: t, .. } => {
+        K::Optional(t) | K::Owner { target: t, .. } | K::Link { target: t, .. } | K::Sync(t) | K::Raw { target: t, .. } => {
             header_names(t, nested, out)
         }
         K::Fn { ret, params, .. } => {

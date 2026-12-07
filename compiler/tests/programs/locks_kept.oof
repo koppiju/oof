@@ -6,8 +6,8 @@
 use std.io
 use std.thread
 
-smu [i64] log = new [i64]
-smu i64 counter = 0
+sync [i64] log = new [i64]
+sync i64 counter = 0
 
 u0 note(i64 x) {
     lock log as mut l { l.push(x) }

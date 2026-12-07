@@ -5,7 +5,7 @@ use std.thread
 i64 work() { 1 }
 
 u8 main() {
-    smu [Future[i64]] slot = new [Future[i64]]
+    sync [Future[i64]] slot = new [Future[i64]]
     p := thread::spawn { work() }
     lock slot as mut s { s.push(p) }
     0

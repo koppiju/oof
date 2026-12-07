@@ -1,7 +1,7 @@
 //@ panic: the assumed condition `unlocked` does not hold
 // `assume unlocked` at a wait states that no caller holds a lock there (D104). Through a function pointer the
 // compiler cannot check the callers, so the assumption is checked at run time, and it fails here.
-smu i64 total = 0
+sync i64 total = 0
 
 u0 add_one() {
     assume unlocked
@@ -11,7 +11,7 @@ u0 add_one() {
 u0 apply(fn u0 () f) { f() }
 
 u8 main() {
-    smu i64 other = 0
+    sync i64 other = 0
     lock other as mut _o {
         apply(add_one)
     }

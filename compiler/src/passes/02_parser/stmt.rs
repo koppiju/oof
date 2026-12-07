@@ -96,7 +96,7 @@ impl Parser {
     /// Type-first declaration `T x = e` / `T x := e` / `T x`: true if a type followed by a name on the same line and
     /// then `=`, `:=`, `:`, `;`, `}`, a line break or the end of input can be parsed at the current position (the
     /// position is not changed).
-    fn at_typed_decl(&mut self) -> bool {
+    pub(super) fn at_typed_decl(&mut self) -> bool {
         let snap = self.snapshot();
         let is_decl = self.ty().is_ok()
             && self.type_parsed_since(snap)
@@ -113,37 +113,28 @@ impl Parser {
         is_decl
     }
 
-    /// The declaration modifier at the current position, without consuming it. `smu` is a contextual keyword:
-    /// it is a modifier if it is followed by `name :=`, `name ,` (unpacking), or by a typed declaration
-    /// `T name =` / `T name;`. Otherwise `smu` is an ordinary identifier (`smu x;` declares `x` of type `smu`).
+    /// The declaration modifier at the current position, without consuming it: `mut`, or the contextual keyword
+    /// `sync` (see [`Parser::sync_modifier_at`]; also after a redundant `mut`).
     fn decl_modifier(&mut self) -> DeclModifier {
-        if self.at_kw(Keyword::Mut) {
-            return DeclModifier::Mut;
+        let after_mut = usize::from(self.at_kw(Keyword::Mut));
+        if self.sync_modifier_at(after_mut) {
+            DeclModifier::Sync
+        } else if after_mut == 1 {
+            DeclModifier::Mut
+        } else {
+            DeclModifier::None
         }
-        if !matches!(self.peek(), TokenKind::Ident(name) if name == "smu") {
-            return DeclModifier::None;
-        }
-        if matches!(self.peek_at(1), TokenKind::Ident(_)) && (self.nth_is(2, Punct::ColonEq) || self.nth_is(2, Punct::Comma)) {
-            return DeclModifier::Smu;
-        }
-        let snap = self.snapshot();
-        self.bump();
-        let is_decl = self.at_type_start() && self.at_typed_decl();
-        self.restore(snap);
-        if is_decl { DeclModifier::Smu } else { DeclModifier::None }
     }
 
     /// Consumes the modifier found by `decl_modifier`.
     fn eat_decl_modifier(&mut self) -> DeclModifier {
         let modifier = self.decl_modifier();
-        if modifier != DeclModifier::None {
-            self.bump();
-        }
+        self.eat_modifier(modifier);
         modifier
     }
 
-    /// `[mut|smu] T name [: cond] [= init] ;`, `[mut|smu] T name := init ;` (the same as `T name = init`),
-    /// `[mut|smu] name := init ;` or `[mut|smu] name: cond = init ;`
+    /// `[mut|sync] T name [: cond] [= init] ;`, `[mut|sync] T name := init ;` (the same as `T name = init`),
+    /// `[mut|sync] name := init ;` or `[mut|sync] name: cond = init ;`
     fn declaration(&mut self) -> PResult<StmtKind> {
         let modifier = self.eat_decl_modifier();
         if self.at_ident() && self.nth_is(1, Punct::ColonEq) {
@@ -192,21 +183,22 @@ impl Parser {
         true
     }
 
-    /// True at an unpacking declaration: a first target (`_`, `..`, `[mut|smu] name`) followed by `,`.
+    /// True at an unpacking declaration: a first target (`_`, `..`, `[mut|sync] name`) followed by `,`.
     /// (No expression contains a top-level `,`, so this is unambiguous.)
     fn at_unpack(&self) -> bool {
         let len = match self.peek() {
             TokenKind::Ident(name) if name == "_" => 1,
             TokenKind::Punct(Punct::DotDot) => 1,
+            TokenKind::Keyword(Keyword::Mut) if self.is_sync_word_at(1) && matches!(self.peek_at(2), TokenKind::Ident(_)) => 3,
             TokenKind::Keyword(Keyword::Mut) => 2,
-            TokenKind::Ident(name) if name == "smu" && matches!(self.peek_at(1), TokenKind::Ident(_)) => 2,
+            TokenKind::Ident(_) if self.is_sync_word_at(0) && matches!(self.peek_at(1), TokenKind::Ident(_)) => 2,
             TokenKind::Ident(_) => 1,
             _ => return false,
         };
         (len == 1 || matches!(self.peek_at(1), TokenKind::Ident(_))) && self.nth_is(len, Punct::Comma)
     }
 
-    /// `target {, target} := e ;` with `target = [mut|smu] name | _ | ..`
+    /// `target {, target} := e ;` with `target = [mut|sync] name | _ | ..`
     fn unpack(&mut self) -> PResult<StmtKind> {
         let mut targets = Vec::new();
         loop {
@@ -221,23 +213,21 @@ impl Parser {
         Ok(StmtKind::Unpack { targets, value })
     }
 
-    /// One target of an unpacking: `[mut|smu] name`, `_` or `..`.
+    /// One target of an unpacking: `[mut|sync] name`, `_` or `..`.
     pub(super) fn unpack_target(&mut self) -> PResult<UnpackTarget> {
         Ok(match self.peek() {
             TokenKind::Ident(name) if name == "_" => UnpackTarget::Ignore(self.bump()),
             TokenKind::Punct(Punct::DotDot) => UnpackTarget::Rest(self.bump()),
             _ => {
-                let modifier = if self.at_kw(Keyword::Mut) {
-                    self.bump();
+                let after_mut = usize::from(self.at_kw(Keyword::Mut));
+                let modifier = if self.is_sync_word_at(after_mut) && matches!(self.peek_at(after_mut + 1), TokenKind::Ident(_)) {
+                    DeclModifier::Sync
+                } else if after_mut == 1 {
                     DeclModifier::Mut
-                } else if matches!(self.peek(), TokenKind::Ident(n) if n == "smu")
-                    && matches!(self.peek_at(1), TokenKind::Ident(_))
-                {
-                    self.bump();
-                    DeclModifier::Smu
                 } else {
                     DeclModifier::None
                 };
+                self.eat_modifier(modifier);
                 UnpackTarget::Binding { modifier, name: self.expect_ident()? }
             }
         })

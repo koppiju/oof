@@ -78,7 +78,7 @@ impl Builder<'_, '_> {
             return false;
         }
         // a shared-mutable variable is only initialized directly; every other access goes through a lock binding
-        if self.body.local(p.local).smu && !p.has_deref() {
+        if self.body.local(p.local).sync && !p.has_deref() {
             return false;
         }
         let path = self.path_types(p);
@@ -151,7 +151,7 @@ impl Builder<'_, '_> {
         if self.held.contexts.is_empty() || self.lock_bindings.contains(&p.local) || p.global.is_some() {
             return false;
         }
-        if matches!(self.place_kind(p), Some(TyKind::Smu(_))) {
+        if matches!(self.place_kind(p), Some(TyKind::Sync { .. })) {
             return false;
         }
         self.owning_root(p).is_some() || self.path_types(p).last().is_some_and(|(_, t)| self.held.contexts.contains(t))

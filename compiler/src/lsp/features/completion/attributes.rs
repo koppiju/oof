@@ -193,7 +193,7 @@ impl FileView<'_> {
             "unsafe" if next_word.starts_with("fn") => Target::FnType,
             _ if in_member => Target::Known(AttrTarget::Fn),
             "" => Target::Unknown,
-            "mut" | "smu" => Target::Known(AttrTarget::Global),
+            "mut" | "sync" => Target::Known(AttrTarget::Global),
             _ => {
                 // a function `T name(..)` or a global `T name = ..`: whichever comes first on the line
                 let line = after.lines().next().unwrap_or("");

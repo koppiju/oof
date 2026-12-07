@@ -8,7 +8,7 @@
 //! | the value (or a part of it) is moved | [`CaptureMode::Move`] |
 //! | the place is linked mutably, or written (except copy values) | [`CaptureMode::Write`] |
 //! | otherwise (the place is read or linked) | [`CaptureMode::Read`], or [`CaptureMode::Write`] if the value stores mutable links |
-//! | a `smu` variable | [`CaptureMode::Smu`] |
+//! | a `sync` variable | [`CaptureMode::Sync`] |
 //!
 //! A copy value is captured by value even where the block reads it in place (printed, a field read, the receiver
 //! of a method), so that its context does not depend on the enclosing scope. Writing a copy value captured this
@@ -96,7 +96,7 @@ pub(crate) fn classify(tcx: &TyCx, body: &Body, root: ExprId) -> Result<Vec<Capt
                     decl: (decl.span, format!("the link `{}` is declared here", decl.name)),
                     why: "a link copied into a task could reach storage of the enclosing code while it changes",
                     hint: "use the linked variable itself in the task (it is then used by link and protected by a \
-                           view while the task runs), or share the data in `smu` storage"
+                           view while the task runs), or share the data in `sync` storage"
                         .into(),
                 });
             }
@@ -120,7 +120,7 @@ fn write_to_copy(body: &Body, local: LocalId, span: Span) -> BadCapture {
               started it",
         hint: format!(
             "to change the value only inside the task, copy it into a local there (`mut c := {}`); to share it \
-             with the enclosing code, declare it `smu` and write it in a `lock` block",
+             with the enclosing code, declare it `sync` and write it in a `lock` block",
             decl.name
         ),
     }
@@ -176,11 +176,11 @@ impl Classifier<'_, '_> {
         }
         let decl = self.body.local(l);
         let copy_value = self.tcx.is_copy(decl.ty) && !self.tcx.has_link(decl.ty);
-        if u == Use::Write && copy_value && !decl.smu {
+        if u == Use::Write && copy_value && !decl.sync {
             self.copy_writes.entry(l).or_insert(span);
         }
         let mode = match u {
-            _ if decl.smu => CaptureMode::Smu,
+            _ if decl.sync => CaptureMode::Sync,
             Use::Value if self.tcx.is_copy(decl.ty) => CaptureMode::Copy,
             Use::Value => CaptureMode::Move,
             Use::Read | Use::Write if copy_value => CaptureMode::Copy,
@@ -376,13 +376,13 @@ impl Classifier<'_, '_> {
     }
 }
 
-/// The order of capture modes: a stronger use decides the capture (`Smu` is decided by the declaration).
+/// The order of capture modes: a stronger use decides the capture (`Sync` is decided by the declaration).
 fn rank(m: CaptureMode) -> u8 {
     match m {
         CaptureMode::Copy => 0,
         CaptureMode::Read => 1,
         CaptureMode::Write => 2,
         CaptureMode::Move => 3,
-        CaptureMode::Smu => 4,
+        CaptureMode::Sync => 4,
     }
 }

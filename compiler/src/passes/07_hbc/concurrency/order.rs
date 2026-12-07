@@ -11,8 +11,8 @@
 //!   nesting on it: two threads running two of them at the same time can deadlock. Calls through function pointers
 //!   do not count as nestings (the levels must not depend on how well calls are resolved); their locks are checked
 //!   against the levels at run time instead, where the analysis cannot show the order.
-//! - **Other storage** (`smu` locals, objects behind `*smu` owners) has the level `u32::MAX`: it comes after every
-//!   global, ordered by address, which the program does not control. A lock reached through a `&smu` link may be
+//! - **Other storage** (`sync` locals, objects behind `*sync` owners) has the level `u32::MAX`: it comes after every
+//!   global, ordered by address, which the program does not control. A lock reached through a `&sync` link may be
 //!   one of the globals the program links ([`LockOrder::linked`]) or other storage: its key is looked up at run
 //!   time.
 //!
@@ -45,9 +45,9 @@ pub(crate) enum LockKey {
     Executor,
     /// a shared-mutable global named directly: its level
     Global(DefId),
-    /// storage that is no global (an `smu` local, an object behind a `*smu` owner): after every global, by address
+    /// storage that is no global (a `sync` local, an object behind a `*sync` owner): after every global, by address
     Unnamed,
-    /// the target of a `&smu` link: one of the linked globals, or unnamed storage
+    /// the target of a `&sync` link: one of the linked globals, or unnamed storage
     Linked,
 }
 
@@ -93,7 +93,7 @@ pub(super) fn keys(rel: &TypeRel, body: &Body, targets: &[Place], order: &LockOr
     targets.iter().map(|p| target_key(rel, body, p, order)).collect()
 }
 
-/// The shared-mutable globals of which the program takes a `&smu` link.
+/// The shared-mutable globals of which the program takes a `&sync` link.
 fn linked_globals(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> BTreeSet<DefId> {
     let mut out = BTreeSet::new();
     for body in bodies.values() {
@@ -102,7 +102,7 @@ fn linked_globals(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> BTreeSet<DefI
                 && let Some(g) = place.global.filter(|_| !place.has_deref())
                 && let Some(t) = rel.place_ty(&body.locals, dest)
                 && let TyKind::Link { target, .. } = rel.kind(t)
-                && matches!(rel.kind(*target), TyKind::Smu(_))
+                && matches!(rel.kind(*target), TyKind::Sync { .. })
             {
                 out.insert(g);
             }
@@ -294,7 +294,7 @@ pub(crate) fn infer(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Bo
             }
         }
     }
-    let globals: BTreeSet<DefId> = rel.tcx.typed.smu_statics.iter().copied().collect();
+    let globals: BTreeSet<DefId> = rel.tcx.typed.sync_statics.iter().copied().collect();
     let (levels, cycles) = levels(&globals, &nestings);
     order.levels = levels;
     let explain = Explain { rel, program, bodies, order: &order, locks: &locks };
@@ -388,8 +388,8 @@ pub(super) struct Explain<'e, 'r> {
 
 /// Why locks are ordered, for the errors.
 pub(super) const ORDER_NOTE: &str = "a thread acquires locks on shared-mutable storage in one order only, so that \
-     two threads never wait for each other (D45, D142): first the `smu` globals that `lock` blocks name, in the order \
-     in which the program nests them, then all other shared-mutable storage (`smu` locals, `*smu` objects), ordered \
+     two threads never wait for each other (D45, D142): first the `sync` globals that `lock` blocks name, in the order \
+     in which the program nests them, then all other shared-mutable storage (`sync` locals, `*mut sync` objects), ordered \
      by address";
 
 impl Explain<'_, '_> {

@@ -6,10 +6,10 @@
 use std.io
 use std.thread
 
-smu i64 first = 1
-smu i64 second = 2
+sync i64 first = 1
+sync i64 second = 2
 
-u0 move_into(&smu i64 from, &smu i64 to) {
+u0 move_into(&mut sync i64 from, &mut sync i64 to) {
     lock *from as mut f {
         lock *to as mut t {
             t += f
@@ -19,9 +19,9 @@ u0 move_into(&smu i64 from, &smu i64 to) {
 }
 
 u8 main() {
-    p := thread::spawn { move_into(&first, &second) }
+    p := thread::spawn { move_into(&mut first, &mut second) }
     Future::join(p)
     lock first as f, second as s { io::println(f"{f} {s}") }
-    move_into(&second, &first)
+    move_into(&mut second, &mut first)
     0
 }

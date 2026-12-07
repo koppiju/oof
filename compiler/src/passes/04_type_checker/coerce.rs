@@ -80,6 +80,9 @@ impl<'p> Checker<'p> {
             (TyKind::Array { elem: x, len: lx }, TyKind::Array { elem: y, len: ly }) if lx == ly => {
                 self.eq_infer(*x, *y, commit)
             }
+            (TyKind::Sync { writable: wx, inner: x }, TyKind::Sync { writable: wy, inner: y }) if wx == wy => {
+                self.eq_infer(*x, *y, commit)
+            }
             (TyKind::Owner { mutable: mx, target: x }, TyKind::Owner { mutable: my, target: y })
             | (TyKind::Link { mutable: mx, target: x }, TyKind::Link { mutable: my, target: y })
             | (TyKind::Slice { mutable: mx, elem: x }, TyKind::Slice { mutable: my, elem: y })
@@ -335,6 +338,12 @@ impl<'p> Checker<'p> {
             {
                 return Some((mk(self, Coercion::LinkWeaken, e), RANK_LINK));
             }
+            // `&mut sync T` lends shared storage for reading as `&sync T` (D244)
+            (TyKind::Link { target: x, .. }, TyKind::Link { mutable: false, target: y })
+                if self.sync_weakens(*x, *y, commit) =>
+            {
+                return Some((mk(self, Coercion::LinkWeaken, e), RANK_LINK));
+            }
             // a raw pointer lends its address as a weaker one (D128, D231): `#own T` → `#mut T` → `#T`
             (TyKind::Raw { own, mutable: from_mut, target: x }, TyKind::Raw { own: false, mutable, target: y })
                 if self.raw_weakens(e, *own, *from_mut, *mutable) && self.eq_infer(*x, *y, commit).is_some() =>
@@ -557,6 +566,16 @@ impl<'p> Checker<'p> {
         e
     }
 
+    /// Whether a link to the shared storage type `from` converts to a link to `to`: `mut sync T` to `sync T`.
+    fn sync_weakens(&mut self, from: TyId, to: TyId, commit: bool) -> bool {
+        match (self.kind_of(from), self.kind_of(to)) {
+            (TyKind::Sync { writable: true, inner: x }, TyKind::Sync { writable: false, inner: y }) => {
+                self.eq_infer(x, y, commit).is_some()
+            }
+            _ => false,
+        }
+    }
+
     /// Reports that `e` cannot be converted to `to`, with a hint for common mistakes.
     pub(super) fn report_mismatch(&mut self, e: ExprId, to: TyId) {
         let from = self.ety(e);
@@ -588,6 +607,14 @@ impl<'p> Checker<'p> {
             }
             (TyKind::Link { mutable: false, .. }, TyKind::Link { mutable: true, .. }) => {
                 Some("an immutable link cannot be converted to a mutable one")
+            }
+            (TyKind::Link { target: x, .. }, TyKind::Link { target: y, .. })
+                if matches!(
+                    (self.kind_of(*x), self.kind_of(*y)),
+                    (TyKind::Sync { writable: false, .. }, TyKind::Sync { writable: true, .. })
+                ) =>
+            {
+                Some("a read-only `&sync T` cannot become a writable `&mut sync T`: lend the storage with `&mut x`")
             }
             (TyKind::Link { .. }, TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char) => {
                 Some("links are not dereferenced automatically; use `*`")

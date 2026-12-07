@@ -4,7 +4,7 @@
 use std.thread
 @linear
 struct Conn(i32 id)
-smu [Conn] pool = new [Conn]
+sync [Conn] pool = new [Conn]
 u8 main() {
     p := thread::spawn { lock pool as mut v { v.push(Conn(1)) } }
     lock pool as mut v {

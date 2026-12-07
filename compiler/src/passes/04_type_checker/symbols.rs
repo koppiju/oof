@@ -60,7 +60,7 @@ struct Decl<'d> {
     span: Span,
     parent: Option<SymbolId>,
     path: ItemPath,
-    /// a global declared `mut` or `smu`
+    /// a global declared `mut` or `sync`
     mutable: bool,
 }
 
@@ -208,7 +208,7 @@ impl Declarations<'_> {
                 parent,
                 item: None,
                 implicit: l.kind == hir::LocalKind::This,
-                mutable: l.mutable || l.smu,
+                mutable: l.mutable || l.sync,
             };
             self.table.add(Entity::Local { owner, local: hir::LocalId(i as u32) }, symbol);
         }
