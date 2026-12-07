@@ -1,7 +1,7 @@
 //! The keyword, attribute or sigil at a position of a file, and its hover text. The position is classified from the
 //! tokens of the file alone (also in the holes of f-strings), so it works in half-written code too: a sigil with
 //! several meanings is told apart by its neighbours (`*` after an operand multiplies and has no hover, `!` after a
-//! parameter list and before a name declares an error set, `!` after a call forwards its error).
+//! parameter list and before a type declares the error type, `!` after a call forwards its error).
 
 use crate::datastructures::attributes::{AttrSpec, attribute};
 use crate::datastructures::span::Span;

@@ -753,7 +753,7 @@ pub struct Block {
 pub enum Stmt {
     /// declaration of a local, with optional initializer
     Local { local: LocalId, init: Option<ExprId> },
-    /// `unpack` — the value is moved into the bound locals field by field (`None` = ignored field)
+    /// unpacking `a, b := value`: the value is moved into the bound locals field by field (`None` = ignored field)
     Unpack { targets: Vec<Option<LocalId>>, value: ExprId },
     Expr(ExprId),
 }

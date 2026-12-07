@@ -449,7 +449,7 @@ impl<'a> TyCx<'a> {
 
     /// The type of the last link, slice or raw pointer dereferenced (explicitly or implicitly) on the way to `place`,
     /// if any. It decides whether the place is mutable: owners and growable arrays pass on the mutability of the
-    /// place holding them (book: `ownership/owners.md`), links decide it themselves.
+    /// place holding them (book: `hbc/owners.md`), links decide it themselves.
     pub fn last_link(&self, locals: &[mir::LocalDecl], place: &Place) -> Option<TyId> {
         let p = self.explicit_derefs(locals, place);
         let mut t = PTy::Ty(self.base_ty(locals, &p));

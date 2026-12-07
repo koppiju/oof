@@ -137,7 +137,7 @@ fn root_module_name(file: &FsPath) -> String {
 /// The module whose public names are available in every module (`docs/language-reference/src/items/modules.md#name-resolution`).
 pub const PRELUDE: &str = "std.prelude";
 
-/// The module declaring the numeric marker traits (`docs/language-reference/src/cix/num.md`).
+/// The module declaring the numeric marker traits (`docs/language-reference/src/stdlib/numeric-bounds.md`).
 pub const NUM_MODULE: &str = "cix.num";
 
 /// The source of the library module `name` and the names of the intrinsic functions it declares (for tools that
