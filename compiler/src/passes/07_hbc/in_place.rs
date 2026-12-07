@@ -151,8 +151,6 @@ struct Conflict {
     what: String,
     /// the holders of the source's links at the write
     holders: Vec<Local>,
-    /// the end of a `lock` block rather than a write ([`Written::unlock`])
-    unlock: bool,
 }
 
 /// The pin sources of one body.
@@ -260,7 +258,7 @@ impl Pins {
                 let pin = &self.by_source[src];
                 if w.reaches(flow.rel, pin) {
                     let (what, holders) = (w.what.clone(), holders.clone());
-                    out.push(Conflict { source: *src, span, what, holders, unlock: w.unlock });
+                    out.push(Conflict { source: *src, span, what, holders });
                 }
             }
         }
@@ -279,14 +277,12 @@ struct Written {
     deep: bool,
     /// the operation, as the message says it
     what: String,
-    /// the end of a `lock` block: afterwards other threads may write anything in the shared-mutable storage
-    unlock: bool,
 }
 
 impl Written {
     fn place(flow: &LinkFlow, s: &Pts, p: &Place, what: String) -> Option<Written> {
         let ty = flow.rel.place_ty(&flow.body.locals, p)?;
-        Some(Written { targets: flow.link_root(s, p), types: Some([ty].into()), deep: false, what, unlock: false })
+        Some(Written { targets: flow.link_root(s, p), types: Some([ty].into()), deep: false, what })
     }
 
     /// Whether the write may change the variant of an enum the pin freezes.
@@ -319,14 +315,6 @@ fn written_by_statement(flow: &LinkFlow, s: &Pts, st: &StatementKind) -> Vec<Wri
         StatementKind::DestroyGroup { places, .. } => {
             out.extend(places.iter().filter(|p| !p.projection.is_empty()).filter_map(|p| at(p, "destroying")))
         }
-        // a pinning link into shared-mutable storage must not outlive the lock: no duty binds other threads
-        StatementKind::ReleaseLocks { targets } => out.extend(targets.iter().map(|(p, _)| Written {
-            targets: flow.link_root(s, p),
-            types: None,
-            deep: true,
-            what: format!("`{}`", flow.desc(p)),
-            unlock: true,
-        })),
         _ => {}
     }
     out
@@ -364,7 +352,7 @@ fn written_by_call(program: &Program, flow: &LinkFlow, s: &Pts, t: &TerminatorKi
             _ => format!("the call given {given}"),
         };
         let targets = flow.operand_targets(s, a).unwrap_or_default();
-        out.push(Written { targets, types, deep: true, what, unlock: false });
+        out.push(Written { targets, types, deep: true, what });
     }
     out
 }
@@ -403,12 +391,8 @@ fn inline_enums(rel: &TypeRel, body: &Body, place: &Place) -> BTreeSet<TyId> {
 /// How a link escapes, for the message.
 fn escape_desc(program: &Program, flow: &LinkFlow, how: &Escape) -> String {
     match how {
-        Escape::Stored(sink) => format!("it is stored into {}", flow.sink_desc(sink)),
-        Escape::IntoParam => "it is stored into storage a parameter gives access to".to_string(),
         Escape::Returned => "it is returned, but the enum it depends on is not reached through a parameter".to_string(),
-        Escape::Callee(Some(f)) => format!("it is passed to `{}`, which may keep it", item_path(program, *f)),
-        Escape::Callee(None) => "it is passed to a function that may keep it".to_string(),
-        Escape::Context { .. } => "it is given to a task".to_string(),
+        _ => flow.escape_desc(program, how),
     }
 }
 
@@ -451,17 +435,6 @@ fn duty_error(module: ModuleId, body: &Body, pin: &Pin, c: &Conflict) -> Diag {
         })
         .collect();
     let holders = names.join(", ");
-    if c.unlock {
-        let what = &c.what;
-        let msg = format!("the `lock` block on {what} ends while {holders} links into the payload of an enum in it");
-        return Diag::error(module, c.span, msg)
-            .local_label(pin.span, "the link into the payload is created here")
-            .note(
-                "a link into the payload of an enum stays valid only while the enum keeps its variant; after the \
-                 `lock` block other threads may write the shared-mutable value and change the variant",
-            )
-            .hint(format!("use {holders} only inside the `lock` block"));
-    }
     let msg = format!("{} may change the variant of an enum while {holders} links into its payload", c.what);
     let created = match pin.call {
         true => "the link into the payload is created here".to_string(),

@@ -13,6 +13,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   body, and with an explicit type `[Future[T]] workers = for ..`). The collected array is treated like one the futures
   are pushed onto: it must be consumed by a `for` loop that joins or cancels its elements in the scope of those
   variables; returning it, storing it in a field or passing it to a function stays an error.
+- Fix: a link taken through the binding of a `lock` block on `sync` storage could outlive the block
+  (`keep = &r.n`, used after the block) and race with other threads, with no check in the report. Such links (also
+  derived ones: fields, slices, method results, inner blocks and match arms) now must not leave the block: storing
+  one where it outlives the block (outer variables, fields, growable arrays, the result, parameters, functions that
+  keep it, tasks) is a compile error that labels the binding, the link, the store and the later use, with the hint
+  to copy the value out. The separate error for links into enum payloads kept after a `lock` block is replaced by
+  it.
 - Shared storage is declared `sync` (D244; replaces `smu`): `sync i64 counter = 0`. Links and owners say with `mut`
   whether they may write it: `&sync T` gives read locks, `&mut sync T` also write locks (`*sync T` / `*mut sync T`
   likewise). A call shows what it lends: `add(&mut counter)` for writing, `show(&counter)` for reading only; locking

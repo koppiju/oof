@@ -80,6 +80,10 @@ pub struct Body {
     /// The bindings of payload parts matched through a link, bound in place (D121): links derived from them must not
     /// outlive their arms (`passes::hbc::in_place`).
     pub in_place: std::collections::BTreeSet<Local>,
+    /// The bindings of `lock` blocks on shared-mutable storage, with the place each one locks: links derived from
+    /// them must not outlive their blocks (`passes::hbc::lock_links`), since afterwards other threads may write the
+    /// storage.
+    pub sync_bindings: std::collections::BTreeMap<Local, Place>,
     /// The bindings through which a held view is used (in-place bindings of match arms, bindings of `lock` blocks on
     /// ordinary storage), with the registration (`enter_view`) of their view: links derived from them are *lent*
     /// by the view's holder (D193, `passes::hbc::access::lending`).
@@ -156,6 +160,7 @@ impl Body {
             uncounted_links: Default::default(),
             unpacked: Default::default(),
             in_place: Default::default(),
+            sync_bindings: Default::default(),
             lenders: Default::default(),
             lending_flags: Default::default(),
             locks: Default::default(),

@@ -1,0 +1,29 @@
+//@ run
+// The fix of a link kept beyond its `lock` block: the value is copied out inside the block, and the links taken
+// through the binding are used only there. Free of data races (checked with ThreadSanitizer).
+use std.io
+use std.thread
+
+struct World([i64] v, i64 n)
+
+u0 bump(&mut sync World w) { for _ in 0..10000 { lock *w as mut x { x.n += 1 } } }
+
+u0 peek(&sync World w) {
+    mut i64 keep = 0
+    mut i64 sum = 0
+    lock *w as r {
+        keep = r.n
+        l := &r.v
+        for e in l[..] { sum += e }
+    }
+    io::println(f"{keep >= 4} {sum}")
+}
+
+u8 main() {
+    sync World world = World([1, 2, 3], 4)
+    f := thread::spawn bump(&mut world)
+    peek(&world)
+    f->join()
+    lock world as r { io::println(f"{r.n}") }
+    0
+}

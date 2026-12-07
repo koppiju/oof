@@ -56,6 +56,9 @@ impl Builder<'_, '_> {
             }
             let l = self.declare(t.binding);
             self.lock_bindings.insert(l);
+            if t.sync {
+                self.body.sync_bindings.insert(l, p.clone());
+            }
             if let Some(id) = registration {
                 self.body.lenders.insert(l, id);
             }

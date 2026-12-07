@@ -122,7 +122,7 @@ impl LinkFlow<'_> {
 
     /// Possible targets of a link to `p`.
     pub fn link_root(&self, s: &Pts, p: &Place) -> BTreeSet<Tgt> {
-        if self.pinned(p) {
+        if self.pinned(p) || self.locked(p) {
             return [Tgt::Local(p.local)].into();
         }
         match self.locate(s, p) {
@@ -159,6 +159,11 @@ impl LinkFlow<'_> {
             return None;
         }
         if self.pinned(p) || (self.pin_in_place && p.global.is_none() && self.body.in_place.contains(&p.local)) {
+            return Some([Tgt::Local(p.local)].into());
+        }
+        // the binding itself (copied or moved), not the values read from the locked storage: these hold only links
+        // to other shared-mutable storage, which need a lock of their own
+        if self.scoped_binding(p) && p.projection.is_empty() {
             return Some([Tgt::Local(p.local)].into());
         }
         Some(self.contents(s, &self.locate(s, p)))

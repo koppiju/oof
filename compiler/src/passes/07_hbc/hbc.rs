@@ -34,6 +34,7 @@
 //! | [`facts`] | `L`, `R`, `A`, `D` proven by an earlier test or check of the same predicate (`assume unlinked(x)`) |
 //! | [`subsumption`] | `A` proven by an earlier access check of the same root that dominates it and still holds (reported with that check; `B` checks subsumed by `bounds` are reported the same way) |
 //! | [`in_place`] | static obligation of in-place payload bindings: no link into them outlives their arm (D121) |
+//! | [`lock_links`] | static obligation of `lock` blocks on shared-mutable storage: no link derived from their bindings outlives them |
 //! | [`returned_links`] | static obligation: no link into the function's own frame reaches its result or an out-parameter (D151) |
 //! | [`conditions`] | static obligations of preconditions at calls and of conditions of variables at writes (D86, D148; in every mode) |
 //! | [`emptiness`] | static emptiness obligations of arrays of linear elements (D100; in every mode, not in the table) |
@@ -89,6 +90,7 @@ pub(crate) mod global_writes;
 pub(crate) mod lengths;
 pub(crate) mod lifetime;
 pub(crate) mod linear_globals;
+pub(crate) mod lock_links;
 pub(crate) mod midpoint;
 pub(crate) mod mirrors;
 pub(crate) mod object_invariants;
@@ -228,6 +230,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         // both read the call summaries of the bodies as they are now
         let sums = summaries::Shared::new(&rel, &mir.bodies);
         diags.extend(timing::time("in place", || in_place::check(&rel, program, &mir.bodies, &sums)));
+        diags.extend(timing::time("lock links", || lock_links::check(&rel, program, &mir.bodies, &sums)));
         diags.extend(timing::time("returned links", || returned_links::check(&rel, program, &mir.bodies, &sums)));
     }
     diags.extend(timing::time("conditions", || conditions::check(&rel, program, &mir.bodies)));

@@ -488,9 +488,39 @@ view. Inside the block the place is accessed through the binding, which denotes 
   statically or panic, they never wait.
 
 A lock acquisition on `sync` storage may wait (code `K`); since the program writes it, the report lists it only with
-`--report=all` (*since 0.0.7*, see [The instrumentation report](hbc/report.md#explicit-operations)). Links taken through the binding
-of a lock block on `sync` storage remain checked when they are used: an access to shared-mutable storage through a
-link outlasting the block (a check `A`) panics unless the thread holds the lock.
+`--report=all` (*since 0.0.7*, see [The instrumentation report](hbc/report.md#explicit-operations)).
+
+**Links do not leave the block.** A link or slice taken through the binding of a lock block on `sync` storage
+(read or write lock) lives only as long as the block: after it, other threads may write the storage, so a later use
+of the link would race with them. This holds for links derived further (fields, elements, slices, links returned by
+methods given the binding, links of an inner `lock` block or match arm on a place behind the binding) and wherever
+the link is put: a variable declared outside the block, a field, a growable array, an optional or a struct value
+that outlives the block, the result of the function, storage a parameter gives access to, a function that may keep
+its argument, or a task. Each of these is a compile error, checked statically in every mode: a runtime check could
+not catch it, since an access check on shared storage passes while *any* thread holds a read lock. Values copied
+out of the block are fine (*Preview*, fixes an unsound case):
+
+```oof
+struct Totals([i64] v, i64 n)
+
+u0 peek(&sync Totals w) {
+    mut &i64 keep = &0
+    lock *w as r {
+        keep = &r.n                 // error: a link into the storage locked as `r` outlives its `lock` block
+    }
+    io::println(f"{*keep}")         //        (`keep` is used here, after the lock is released)
+}
+
+u0 peek_fixed(&sync Totals w) {
+    mut i64 keep = 0
+    lock *w as r { keep = r.n }     // copy the value out
+    io::println(f"{keep}")
+}
+```
+
+Links read *from* shared storage (the `&sync` / `&mut sync` links it may hold) are values like any other and may
+leave the block: using them needs a lock of their own. The analysis tracks links through the transfer functions of
+the lifetime analysis; where it cannot tell whether a link came from the binding, it assumes so and rejects.
 
 ## Deadlock freedom
 
