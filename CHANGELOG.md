@@ -8,6 +8,16 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Hierarchical locks (D142): inside a read lock on `sync` storage, places within it are locked further through the
+  binding (`lock w as r { lock r.players[i].stats as mut s { .. } }`), so tasks write different parts of one value
+  at the same time while the outer lock keeps its structure. Inner locks nest in tree order (inside the place of the
+  innermost block; siblings together in one block, `lock r.v[i] as mut a, r.v[j] as mut b`), which the compiler
+  checks with errors that name the held block and the fix; a read lock whose inner locks write may only name the
+  places of its inner locks (and the length of an array it holds). The inner locks live in a side table of the root
+  with intention marks on the arrays, owners and optionals on the way, so the layout of the type does not change;
+  such a read lock is taken as a *frame*, which frames share and readers wait for. Under a write lock, or a read
+  lock whose inner locks only read, inner locks cost nothing. Links taken through the binding of an inner lock must
+  not outlive its block, like those of every `lock` block. Deadlock freedom is mechanised for the side table.
 - Futures of tasks that use local variables by link may be collected by a `for` loop that initializes a local
   (`workers := for _ in 0..8 { thread::spawn { .. } }`, also with filters, nested blocks and `match` arms in the
   body, and with an explicit type `[Future[T]] workers = for ..`). The collected array is treated like one the futures

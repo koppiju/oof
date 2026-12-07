@@ -401,9 +401,8 @@ shared, and a wrapper such as `Mutex<T>` or `RwLock<T>`, usually inside an `Arc`
 wrapper fixes the granularity of locking in the type. In oof, only the storage is declared shared, and how finely it
 is locked is chosen where it is used.
 
-*Hierarchical locks (D142) are planned for 0.1.0 and not implemented yet; see [Open points](#open-points).* Only the
-root is declared `sync`. Inside a read lock on it, any place within can be locked further, so several tasks write
-different parts at the same time:
+Only the root is declared `sync`. Inside a read lock on it, any place within can be locked further
+([Hierarchical locks](#hierarchical-locks), *preview*), so several tasks write different parts at the same time:
 
 ```oof
 struct Stats(u64 hits, u64 misses)
@@ -414,7 +413,7 @@ sync World world = ..
 
 u0 score(&mut sync World w, usize i) {
     lock *w as r {                                  // read lock: the structure stays as it is
-        lock r.players[i].stats as mut s {          // write lock on one player's statistics (planned)
+        lock r.players[i].stats as mut s {          // write lock on one player's statistics
             s.hits += 1
         }
     }
@@ -521,6 +520,101 @@ u0 peek_fixed(&sync Totals w) {
 Links read *from* shared storage (the `&sync` / `&mut sync` links it may hold) are values like any other and may
 leave the block: using them needs a lock of their own. The analysis tracks links through the transfer functions of
 the lifetime analysis; where it cannot tell whether a link came from the binding, it assumes so and rejects.
+
+## Hierarchical locks
+
+*Preview (D142), planned for 0.1.0.* A `lock` block that holds shared storage for reading can lock places inside it
+further, through its binding: these *inner locks* let several tasks write different parts of one shared value at
+the same time, while the outer lock keeps its structure — the lengths of its arrays, which object is where — as it
+is.
+
+```oof
+struct Stats(u64 hits, u64 misses)
+struct Player([char] name, Stats stats)
+struct World([Player] players)
+
+u0 score(&mut sync World w, usize i) {
+    lock *w as r {                                  // the outer lock
+        lock r.players[i].stats as mut s {          // an inner write lock on one player's statistics
+            s.hits += 1
+        }
+    }
+}
+
+u0 join_game(&mut sync World w, [char] name) {
+    lock *w as r {
+        lock r.players as mut ps {                  // the array itself: no player is locked meanwhile
+            ps.push(Player(name, Stats(0, 0)))
+        }
+    }
+}
+
+u0 score_everyone(&mut sync World w) {
+    lock *w as r {
+        lock r.players as ps {                      // the array stays as it is ...
+            for i in 0..ps.len {
+                lock ps[i].stats as mut s { s.hits += 1 }   // ... while the players are written one by one
+            }
+        }
+    }
+}
+```
+
+Tasks that run `score` for different players hold their inner locks at the same time; `join_game` waits until no
+player is locked, and every `score` waits while it pushes. An inner lock on a place conflicts with the inner locks
+of other tasks on the same place, on places inside it and on places around it: `lock r.players[0] as mut p` and
+`lock r.players[0].stats as s` wait for each other, `lock r.players[0] as mut p` and `lock r.players[1] as mut q` do
+not.
+
+The rules:
+
+- **Inside the held place.** An inner lock is taken on a place reached through a binding of the *innermost*
+  enclosing `lock` block — by fields, elements, optional payloads and the targets of owners, not through a link to
+  other shared storage (that is a lock of its own, see [Nested locks](#nested-locks)). A thread therefore holds at
+  most one lock per level of the value, and nests them from the outside in.
+- **Siblings together.** Places next to each other are locked in one block, which takes them together:
+  `lock r.players[i] as mut a, r.players[j] as mut b { .. }`. They must not overlap (a block that locks `r.v[i]`
+  and `r.v[j]` with `i == j` panics), and they are reached through the same growable arrays, owners and optionals:
+  they differ only after the last of them.
+- **What the outer block may read.** A read lock whose inner locks write — directly or in blocks nested in them —
+  is a *frame*: other tasks write parts of the value while it is held. Its binding (and the binding of every inner
+  read lock in it that locks further) is only used to name the places of inner locks, and for the length of a
+  growable array it holds itself (`ps.len` above), which nobody else can change meanwhile. To read anything else,
+  lock it: `lock r.epoch as e { .. }`.
+- **Links stay inside.** Links taken through the binding of an inner lock end with its block, like those of every
+  `lock` block.
+- **Write locks need no inner locks.** Under a write lock (`lock world as mut w`) the whole value is the block's;
+  inner `lock` blocks on places inside it are [held views](hbc/links-views.md#held-views) as on other storage.
+  Likewise, under a read lock whose inner locks all read, nobody writes the value, and its inner locks cost nothing.
+
+The mistakes are compile errors:
+
+```text
+error: `r.players[1]` is not inside the place the innermost `lock` block holds
+note: this block holds `r.players[0]` until its end
+note: locks inside shared-mutable storage are nested in tree order: each one inside the place of the innermost
+      `lock` block, so that tasks never wait for each other in a cycle
+hint: lock the places together in one block: `lock r.players[0] as .., r.players[1] as .. { .. }`
+
+error: `r` cannot be used here: other tasks may write parts of what it locks
+hint: lock what is read here in an inner block: `lock r.. as v { .. }`
+
+error: `r.v[0].hits` overlaps `r.v[0]`, which the block locks as well
+error: a `lock` block cannot lock places inside shared-mutable storage together with other storage
+error: the places of this `lock` block are found through different storage (`r.players[0].scores`)
+```
+
+**Deadlock freedom.** Tasks that use inner locks cannot deadlock: a thread that waits for an inner lock holds only
+locks around the place it waits for, every thread that holds a lock on a place itself never waits, and the place a
+waiting thread asks for lies deeper in the value than the place of every thread it waits for — so no thread can
+wait for itself through others. A block's inner locks come right after its root in the [lock order](#nested-locks).
+The argument is mechanised for the side table (`oof-cc-research`, hierarchical locks).
+
+**Cost.** The inner locks live in a *side table* of the root, created on demand: the layout of `World` does not
+change, and a value that is never locked inside costs nothing. An inner `lock` block takes one table operation for
+each growable array, owner or optional it reads on the way (an *intention mark*: it keeps others from changing what
+the block reads until it ends) and one for its targets, and one to release them. Like every lock, they are written
+by the program and listed only with `--report=all` (D141).
 
 ## Deadlock freedom
 
@@ -803,6 +897,12 @@ The v1 implementation (compiler and runtime `oofrt`):
   run time as before.
 - **Shared storage** is a local variable, a global or a heap object (`*mut sync T`); `sync` struct fields are not
   supported yet.
+- **Inner locks** (*preview*, D142). A read lock whose inner locks write takes the reader-writer lock as a *frame*:
+  frames share it with each other, not with readers. The side table of a root is the set of its entries in a
+  striped table of the runtime: an entry is the byte range of a place with its depth in the value (the number of
+  fields, elements and dereferences from the root) and its mode — an intention mark (read or write) or a lock
+  (read or write). A block takes the marks one by one, each before it reads the place, then all its targets
+  together, and waits (on the system's wait primitive) until nothing of another thread conflicts.
 - **Cancellation** is only observed through `thread::cancelled()`; a cancelled task does not stop at waits. A
   task reads the flag of its own future and of the tasks that join it, one after the other (each of them
   waits in its join, so the chain is alive).
@@ -814,9 +914,7 @@ The v1 implementation (compiler and runtime `oofrt`):
 - Unstructured (detached) tasks that may outlive their scope, restricted to isolated and `sync` captures.
 - The behaviour of panics inside tasks (currently: the whole program aborts).
 - `sync` struct fields: a lock per field (a nested storage root) or per object.
-- *Planned for 0.1.0 (D142):* hierarchical locks. Only a root is declared `sync`; under a read lock on it, places
-  inside it can be locked further (`lock r.players[i].stats as mut s`), nested only in tree order and siblings only
-  together. The inner locks live in a side table of the root with intention marks on the path, so the layout of the
-  data type does not change.
+- Fair inner locks: the side table of [hierarchical locks](#hierarchical-locks) does not queue waiting threads, so a
+  thread can starve while others keep locking the same parts (it cannot deadlock).
 - Fewer access checks on storage that is shared-mutable (links taken in a `lock` block that provably end in the
   block).
