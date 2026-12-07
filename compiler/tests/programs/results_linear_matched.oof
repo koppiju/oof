@@ -1,0 +1,35 @@
+//@ run
+// A stored result whose error is linear is consumed by a `match` whose `Err` arm consumes the error (D228): the
+// `Ok` arm only copies the value, and the result holds nothing linear there.
+use std.io
+
+struct Node(i32 v)
+
+@linear
+struct Handle(i32 id, *mut Node p)
+
+impl Handle {
+    i32 close(Self self) {
+        id, p := self
+        id + p.v
+    }
+}
+
+struct Keep(?&Node l)
+
+i32 open(&Keep k, i32 x) !Handle {
+    if x % 2 == 0 { oof Handle(x, new Node(x * 10)) }
+    x
+}
+
+u8 main() {
+    k := Keep(none)
+    for x in 1..5 {
+        r := open(&k, x)
+        match r {
+            Ok(v) => io::println(f"ok {v}"),
+            Err(h) => io::println(f"closed {h->close()}"),
+        }
+    }
+    0
+}

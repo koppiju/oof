@@ -280,7 +280,8 @@ impl Builder<'_, '_> {
     /// Whether matching a variant of the enum at `e` (one with payload if `payload`) unpacks it although nothing
     /// is moved out: only an enum whose destructor the compiler provides is unpacked, since unpacking skips it (not
     /// observable for an empty payload, whose destructor does nothing; the payload fields of a linear enum are
-    /// destroyed one by one instead). Like binding a payload, this skips a private destructor, so a linear enum is
+    /// destroyed one by one instead), and an enum without destructor that may hold a linear value (a result whose
+    /// error is linear: an arm that only copies the value must still consume it). Like binding a payload, this skips a private destructor, so a linear enum is
     /// unpacked only in the module that declares it (elsewhere its values are consumed by its functions). The enum
     /// must be stored where drop elaboration tracks its state.
     fn unpackable_without_moves(&self, e: &Place, payload: bool) -> bool {
@@ -290,7 +291,9 @@ impl Builder<'_, '_> {
         }
         let here = self.tcx.def_module(*def) == self.tcx.def_module(self.owner);
         let unpackable = match self.tcx.typed.destructor(*def) {
-            None => !payload,
+            // an enum without destructor that holds a linear value in another variant (`Result[u32, Conn]`, D228)
+            // is consumed by every arm: the arm's variant holds nothing linear, its fields are destroyed one by one
+            None => !payload || self.tcx.may_hold_linear(self.place_ty_id(e)),
             Some(d) if d.implicit => d.provided && !payload,
             // linear
             Some(d) => d.provided && here,
