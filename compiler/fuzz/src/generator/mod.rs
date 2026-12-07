@@ -12,8 +12,9 @@
 //! match arm, [`destructors`] explicit and error-path destructors run by named calls, error exits and function
 //! pointers, [`thread_locals`] links into the storage of `@tls` globals held over calls that grow it, and
 //! [`structures`] intrusive lists and trees used through their operations, with rare writes that break their
-//! invariants, and [`counting`] the structures the counting rules are made for (intrusive lists, parent links, local
-//! worklists, objects owned by locals).
+//! invariants, [`counting`] the structures the counting rules are made for (intrusive lists, parent links, local
+//! worklists, objects owned by locals), and [`errors`] chains of fallible functions whose errors are values (text,
+//! structs, enums with payloads, union enums, linear handles, owners) forwarded, converted, caught and stored.
 //! Dynamic violations (dangling links, relocation while linked, ownership cycles, out-of-bounds indices, ...) are
 //! *not* avoided: they are what the runtime checks have to catch.
 //!
@@ -24,6 +25,7 @@ mod concurrency;
 mod conditions;
 mod counting;
 mod destructors;
+mod errors;
 mod exchange;
 mod expr;
 mod graphs;
@@ -94,6 +96,8 @@ pub struct Limits {
     pub structure_break_percent: usize,
     /// the percentage of programs with counting scenarios ([`counting`])
     pub count_percent: usize,
+    /// the percentage of programs with error scenarios ([`errors`])
+    pub error_percent: usize,
 }
 
 impl Default for Limits {
@@ -118,6 +122,7 @@ impl Default for Limits {
             structure_pub_percent: 10,
             structure_break_percent: 3,
             count_percent: 30,
+            error_percent: 20,
         }
     }
 }
@@ -311,6 +316,7 @@ mod tests {
             "ct_take_relink(&mut l",
             "ct_bfs(&*gs[",
             "ct_local_node(&mut *bs[",
+            "cs = (cs + er_run1()) % 1000",
         ] {
             assert!(sample.contains(construct), "no `{construct}` in the sample");
         }

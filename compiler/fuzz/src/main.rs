@@ -91,6 +91,9 @@ struct Cli {
     /// percentage of programs with counting scenarios (intrusive lists, parent links, local worklists)
     #[arg(long, default_value_t = Limits::default().count_percent)]
     count_percent: usize,
+    /// percentage of programs with error scenarios (chains of fallible functions with value errors)
+    #[arg(long, default_value_t = Limits::default().error_percent)]
+    error_percent: usize,
     /// the configurations a campaign compiles every program in, as printed in reports (comma-separated, e.g.
     /// `full/parent,optimized/parent`; default: all)
     #[arg(long, value_delimiter = ',')]
@@ -146,6 +149,7 @@ fn main() -> ExitCode {
         structure_pub_percent: cli.structure_pub_percent,
         structure_break_percent: cli.structure_break_percent,
         count_percent: cli.count_percent,
+        error_percent: cli.error_percent,
         ..Limits::default()
     };
     let work_dir = cli.work_dir.clone().unwrap_or_else(campaign::default_work_dir);

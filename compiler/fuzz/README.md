@@ -36,6 +36,7 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 | `--structure-pub-percent P` | percentage of the programs with structure scenarios that declare one or two `pub` functions which nothing calls and which would break an invariant of a structure the program uses (default 10): the program stays legal, but the checks the invariant would have proven must stay |
 | `--structure-break-percent P` | probability, in percent, that an operation of a structure scenario breaks an invariant of the structure (default 3; `0`: the structures stay intact, and no check inside them may fail) |
 | `--count-percent P` | percentage of programs with counting scenarios: intrusive lists, parent links, local worklists, objects owned by locals (default 30; with `--context-weight 0` the node types of most of them get typed count updates) |
+| `--error-percent P` | percentage of programs with error scenarios: chains of fallible functions whose errors are values (text, structs, enums with payloads, union enums, a linear handle, an owner), forwarded, converted, caught and stored as results (default 20; e.g. 100 for a campaign on them) |
 | `--configs C1,C2,..` | compile every program only in these configurations, named as in the reports (e.g. `full/parent,optimized/parent` for quick runs of a modified compiler; default: all sixteen) |
 | `--max-per-signature K` | minimize and save at most `K` violations per signature (default 2; `0`: only report) |
 | `--reduce-budget N` | candidates tried per minimization (default 600) |
@@ -344,6 +345,24 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   structures a program uses. Each would break an invariant (a shared tail, a stale parent link, an object
   destroyed under a link), and nothing calls it: the program behaves as without it, but an analysis must not
   assume that it never runs. These are the only items that are declared without being used.
+- `errors.rs`: error scenarios (D228), each a chain of two to four fallible workers `er_wN_J(&mut ErKeep k, i32 x) !E`
+  and a runner `er_runN()`, run early by `main`, that calls the last worker for `x` in `0..8`. The error types are
+  text (`[char]`), a struct with an owned field (`ErMsg`), an enum with payloads that owns heap objects (`ErP`), a
+  C-like enum (`ErA`, carried in the error word), union enums (`ErU = ErA | ErB`, `ErW = ErA | ErP` with a member
+  that holds values, `ErX = ErB | ErP` whose members both declare `Code`, raised as `oof::ErP::Code(..)`), an enum
+  with `@implicit` constructors from `ErMsg` and `ErA` (`ErC`), a linear handle (`ErH`) and an owner (`*mut ErN`).
+  Workers raise (`oof value`, `oof::V(args)`, a conversion by `oof e`), call the previous worker and forward its
+  error with `!` (into a union enum or by an `@implicit` constructor), catch it (`catch e { .. }` that uses, moves,
+  prints, drops or rethrows it, or raises a new one), or store the outcome (`r := ..`) and then match it, move it,
+  pass it to `er_res_*`, widen it (`Result[i32, ErW] w = r`), collect it in an array, return it (`return r`), handle
+  it later or drop it unhandled. Further failure points: the generic `er_gen[E]`, lambdas of the type
+  `fn i32 (i32) !E`, `Fallible` (`ErTry`) and `FromError` (`er_serveN`, which returns an `ErOut`). Live locals —
+  values with printing destructors (`ErD`), heap objects linked from `k` (cleared before most failure points),
+  handles closed before the next failure point — are destroyed on the error paths, and some errors are raised while
+  `k` links into the object they own or into the value itself (`oof n` after `k.l = some(&*n)`): the error leaves the
+  worker like a returned value, so the lifetime checks must catch the link when the caller destroys the error, and
+  no payload may leak. A few scenarios (breakers) lose a linear value — a handle alive at a failure point, a linear
+  error caught without a binding, a linear stored result dropped — which the compiler must reject.
 - global variables: an immutable `i32 FZ_K` (links to it never dangle), a shared-mutable `smu i64 fz_shared`, and a
   thread-local `@tls mut ?*S fz_slot`, which owns heap storage that no local owns.
 - `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves

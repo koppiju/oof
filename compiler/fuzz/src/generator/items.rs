@@ -33,15 +33,17 @@ impl Gen {
         let mirrors = self.mirror_scenarios(self.limits.mirror_percent);
         let payloads = super::payloads::scenarios(self.seed, self.limits.payload_percent);
         let destructors = super::destructors::scenarios(self.seed, self.limits.destructor_percent);
+        let errors = super::errors::scenarios(self.seed, self.limits.error_percent);
         let (thread_locals, thread_local_runs) =
             super::thread_locals::scenarios(self.seed, self.limits.thread_local_percent);
         let structures = super::structures::scenarios(self.seed, super::structures::Mix::of(&self.limits));
         let decoys = super::structures::decoys(self.seed, self.limits.structure_pub_percent, &structures);
         let (counting_items, countings) = super::counting::scenarios(self.seed, self.limits.count_percent);
-        // the destructor scenarios first: they rarely fail a check, the others often do; the counting scenarios
-        // next, so that a failed check elsewhere does not cut them off
+        // the destructor and error scenarios first: they rarely fail a check, the others often do; the counting
+        // scenarios next, so that a failed check elsewhere does not cut them off
         let runs = [
             ("dt_run", destructors.len()),
+            ("er_run", errors.len()),
             ("tl_run", thread_local_runs),
             ("ct_run", countings.len()),
             ("fg_run", scenarios),
@@ -86,6 +88,10 @@ impl Gen {
         if !destructors.is_empty() {
             out.extend(super::destructors::DESTRUCTOR_HELPERS.iter().map(|s| s.to_string()));
             out.extend(destructors.into_iter().flatten());
+        }
+        if !errors.is_empty() {
+            out.extend(super::errors::items());
+            out.extend(errors.into_iter().flatten());
         }
         out.extend(thread_locals);
         if !structures.is_empty() {
@@ -326,7 +332,7 @@ impl Gen {
 
     /// The body of `main`; it first runs the scenario functions: for each `(prefix, count)` of `runs`, the
     /// functions `<prefix>1..=<prefix><count>` (graphs `fg_run`, inserts `fl_run`, lendings `ld_run`, mirrors
-    /// `fm_run`, payloads `pl_run`, structures `st_run`, counting `ct_run`).
+    /// `fm_run`, payloads `pl_run`, structures `st_run`, counting `ct_run`, errors `er_run`).
     fn main_body(&mut self, runs: &[(&str, usize)]) -> Vec<String> {
         let callable = self.fns.len();
         self.begin_fn(FnCtx { callable, is_main: true, ..FnCtx::default() }, 0);
