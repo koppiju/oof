@@ -31,11 +31,6 @@
 - [std.thread](thread.md)
 - [std.time](time.md)
 
-# Extended standard library (`estd`)
-
-- [The extended standard library](estd.md)
-- [estd.tui](estd-tui.md)
-
 # Lower layers
 
 - [cix: compiler intrinsics](cix.md)

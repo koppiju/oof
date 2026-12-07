@@ -1,4 +1,4 @@
-//! Library operations in the program's own terms. A runtime operation inside a library function (estd, std, sal, cix)
+//! Library operations in the program's own terms. A runtime operation inside a library function (std, sal, cix)
 //! is caused by the program's calls that reach it, so the report lists its entry at those calls: the outermost
 //! calls from the program's own code into the library ([`CallGraph::reaching`]), with the library location as a
 //! secondary location. The links that may point into the elements a relocation check guards are shown where the
@@ -71,7 +71,7 @@ impl<'p> CallGraph<'p> {
         item_path(self.program, f)
     }
 
-    /// Whether `f` belongs to the library (liboof: estd, std, sal, cix).
+    /// Whether `f` belongs to the library (liboof: std, sal, cix).
     pub fn is_library(&self, f: DefId) -> bool {
         self.program.module(def_module(self.program, f)).is_library()
     }

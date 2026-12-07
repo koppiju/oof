@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- `estd` left the compiler (D237): its libraries live in the repository `oof-cc-estd` and are dependencies now
+  (`poof add git@github.com:koppiju/oof-cc-estd.git//tui`, then `use dep.tui`). The layer `estd` is gone; a path
+  `estd.x` is an error that says so and names the `poof add` command. The snake game and the tests of `tui` moved
+  with it.
 - Dependencies (D237): the path root `dep` names the modules of libraries outside liboof: `use dep.tui` is the
   file `src/lib.oof` of the library `tui`, `use dep.tui.widgets` its `src/widgets.oof`. `oofc build --dep
   tui=<dir>` gives a dependency (`--dep tui/ansi=<dir>` one of `tui`); each package uses only the dependencies it

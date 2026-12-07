@@ -539,15 +539,15 @@ fn the_generated_c_is_the_same_in_every_build() {
     let _ = std::fs::remove_dir_all(&dir);
     let c_of = |name: &str| {
         let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
-            .args(["build", "examples/estd/snake.oof", "-o"])
+            .args(["build", "tests/programs/user_json.oof", "-o"])
             .arg(dir.join(name))
             .output()
             .expect("failed to run the compiler");
         assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
         std::fs::read_to_string(dir.join(format!("{name}.c.d/{name}.c"))).expect("the generated C file")
     };
-    let first = c_of("snake");
-    for again in ["snake2", "snake3"] {
+    let first = c_of("json");
+    for again in ["json2", "json3"] {
         assert!(c_of(again) == first, "the C code of the build `{again}` differs from the first");
     }
     let _ = std::fs::remove_dir_all(&dir);

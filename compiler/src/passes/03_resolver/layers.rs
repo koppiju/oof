@@ -2,7 +2,6 @@
 //!
 //! | Directory | Path root | Layer |
 //! |---|---|---|
-//! | `liboof/estd/a/b.oof` | `estd.a.b` | the extended standard library: larger libraries built on `std` |
 //! | `liboof/std/a/b.oof` | `std.a.b` | the standard library: portable code, no `extern "C"` |
 //! | `liboof/sal/ports/<port>/a.oof` | `sal.a` | the system abstraction layer as implemented by the port `<port>` |
 //! | `liboof/sal/api/a.oof` | | the SAL interface: the reference module of `sal.a`, which every port conforms to |
@@ -36,8 +35,6 @@ pub enum Layer {
     Sal,
     /// `std`: the standard library
     Std,
-    /// `estd`: the extended standard library, larger and opinionated libraries built on `std` (D233)
-    Estd,
 }
 
 /// What a layer may declare in `extern` blocks.
@@ -53,7 +50,7 @@ pub enum ExternRule {
 
 impl Layer {
     /// All layers, from the lowest to the highest.
-    pub const ALL: [Layer; 4] = [Layer::Cix, Layer::Sal, Layer::Std, Layer::Estd];
+    pub const ALL: [Layer; 3] = [Layer::Cix, Layer::Sal, Layer::Std];
 
     /// The layer of the module with the dotted name `module` (`std.io` → `Std`); `None` for the program's own
     /// modules.
@@ -68,7 +65,6 @@ impl Layer {
             Layer::Cix => "cix",
             Layer::Sal => "sal",
             Layer::Std => "std",
-            Layer::Estd => "estd",
         }
     }
 
@@ -78,26 +74,23 @@ impl Layer {
             Layer::Cix => "the compiler intrinsics",
             Layer::Sal => "the system abstraction layer",
             Layer::Std => "the standard library",
-            Layer::Estd => "the extended standard library",
         }
     }
 
     /// Whether a module of this layer may use a module of `target` (`None`: a module of the program). Each layer
-    /// builds only on the layers below it and on itself; no library module depends on the program. `estd` skips
-    /// `sal`: `std` is its portable base, so that it never depends on one port's interface.
+    /// builds only on the layers below it and on itself; no library module depends on the program.
     pub fn may_use(self, target: Option<Layer>) -> bool {
         match (self, target) {
-            (Layer::Estd, Some(Layer::Sal)) => false,
             (_, Some(t)) => t <= self,
             (_, None) => false,
         }
     }
 
     /// What modules of this layer may declare in `extern` blocks: `std` reaches the operating system only through
-    /// `sal`, `estd` only through `std`, and `cix` consists of declarations the compiler implements.
+    /// `sal`, and `cix` consists of declarations the compiler implements.
     pub fn extern_rule(self) -> ExternRule {
         match self {
-            Layer::Cix | Layer::Estd => ExternRule::None,
+            Layer::Cix => ExternRule::None,
             Layer::Sal => ExternRule::Any,
             Layer::Std => ExternRule::RuntimeOnly,
         }
@@ -116,7 +109,7 @@ pub fn module_file(name: &str, port: &str) -> Option<String> {
     let rest = rest.replace('.', "/");
     match Layer::of_module(name)? {
         Layer::Sal => Some(format!("{root}/{PORTS_DIR}/{port}/{rest}.oof")),
-        Layer::Cix | Layer::Std | Layer::Estd => Some(format!("{root}/{rest}.oof")),
+        Layer::Cix | Layer::Std => Some(format!("{root}/{rest}.oof")),
     }
 }
 
@@ -155,8 +148,6 @@ mod tests {
         assert_eq!(module_name("sal/api/fs.oof", "posix"), None);
         assert_eq!(module_name("sal/api/fs.oof", "api"), None);
         assert_eq!(module_name("cix/bits.oof", "posix").as_deref(), Some("cix.bits"));
-        assert_eq!(module_name("estd/tui.oof", "posix").as_deref(), Some("estd.tui"));
-        assert_eq!(module_file("estd.tui", "posix").as_deref(), Some("estd/tui.oof"));
         assert_eq!(module_name("notes/x.oof", "posix"), None);
     }
 
@@ -173,9 +164,6 @@ mod tests {
         assert!(Std.may_use(Some(Sal)) && Std.may_use(Some(Cix)) && Std.may_use(Some(Std)));
         assert!(Sal.may_use(Some(Cix)) && !Sal.may_use(Some(Std)));
         assert!(Cix.may_use(Some(Cix)) && !Cix.may_use(Some(Sal)) && !Cix.may_use(Some(Std)));
-        assert!(Estd.may_use(Some(Std)) && Estd.may_use(Some(Cix)) && Estd.may_use(Some(Estd)));
-        assert!(!Estd.may_use(Some(Sal)), "estd builds on the portable std, not on the port");
-        assert!(!Std.may_use(Some(Estd)), "std does not depend on the extended library");
         assert!(!Std.may_use(None), "library modules cannot use the program's modules");
         assert_eq!(Layer::of_module("sal.fs"), Some(Sal));
         assert_eq!(Layer::of_module("src.main"), None);

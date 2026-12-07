@@ -1,0 +1,5 @@
+//@ compile-fail: estd moved to its own repository
+// The libraries of the former layer `estd` are dependencies now (D237).
+use estd.tui
+
+u8 main() { 0 }

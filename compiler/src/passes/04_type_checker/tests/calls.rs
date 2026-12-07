@@ -421,7 +421,7 @@ fn item_imports_do_not_bind_the_module() {
     err("use std.math::*\nu8 main() { f64 x = math::PI; 0 }", "binds only the items, not the module");
     // the module name is free for other names, such as a parameter
     ok("use std.io::{ println }\nu0 show([]char io) { println(io) }\nu8 main() { 0 }");
-    ok("use estd.tui.text::{ Line }\nu0 show([]char text) { discard Line(text) }\nu8 main() { 0 }");
+    ok("use std.time::{ Duration }\nu0 wait(u64 time) { discard Duration::from_millis(time) }\nu8 main() { 0 }");
     ok("use std.io::{ println }\nuse std.io\nu8 main() { println(\"a\"); io::println(\"b\"); 0 }");
 }
 

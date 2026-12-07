@@ -86,7 +86,7 @@ use_decl        = "use" module_path [ "as" identifier ] terminator
 named_type      = type "as" identifier [ generic_params ] ;      // type: not a module path
 module_path     = root "." identifier { "." identifier }
                 | "." identifier { "." identifier } ;
-root            = "src" | "std" | "estd" | "sal" | "cix" | "dep" ;
+root            = "src" | "std" | "sal" | "cix" | "dep" ;
 import_tail     = import_entry
                 | "{" import_entry { "," import_entry } [ "," ] "}"
                 | "*" ;

@@ -490,7 +490,7 @@ impl<'p> Checker<'p> {
             return true;
         }
         let library = Library::embedded();
-        // the libraries first (`estd`, then `std`), then the lower layers
+        // `std` first, then the lower layers
         let mut modules = Layer::ALL.into_iter().rev().map(|l| format!("{}.{name}", l.root()));
         let d = match modules.find(|m| library.source(m).is_some()) {
             Some(m) => {

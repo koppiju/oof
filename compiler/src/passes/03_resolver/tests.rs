@@ -307,20 +307,16 @@ fn layers_use_only_lower_layers() {
     assert!(!d.has_errors(), "{:?}", d.list);
 }
 
+/// `estd` left the compiler (D237): its libraries are dependencies from their own repository now.
 #[test]
-fn estd_builds_on_std_only() {
-    let d = load_with_library_module("use estd.probe\n", "estd.probe", "use std.cmp\nuse cix.bits\n");
-    assert!(!d.has_errors(), "{:?}", d.list);
-    let d = load_with_library_module("use estd.probe\n", "estd.probe", "use sal.console\n");
+fn estd_paths_point_to_the_repository() {
+    let (_, d) = load("use estd.tui.widgets::{ Block }\n");
     let e = d.errors().next().expect("an error");
-    assert_eq!(e.msg, "a module of 'estd' cannot use 'sal.console'");
-    assert_eq!(e.hints(), vec!["use only modules under cix, std, estd"]);
-    let d = load_with_library_module("use std.probe\n", "std.probe", "use estd.tui\n");
-    assert_eq!(d.errors().next().expect("an error").msg, "a module of 'std' cannot use 'estd.tui'");
-    let runtime = "extern \"C\" {\n    usize oofrt_text_len(#mut u8 t)\n}\n";
-    let d = load_with_library_module("use estd.probe\n", "estd.probe", runtime);
-    let e = d.errors().next().expect("an error");
-    assert_eq!(e.msg, "a module of 'estd' cannot declare foreign functions");
+    assert_eq!(e.msg, "estd moved to its own repository");
+    assert_eq!(e.hints(), vec![
+        "add it with `poof add git@github.com:koppiju/oof-cc-estd.git//tui`, then write `use dep.tui.widgets`"
+    ]);
+    assert_eq!(d.errors().count(), 1);
 }
 
 #[test]

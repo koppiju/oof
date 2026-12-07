@@ -26,11 +26,11 @@ use oof::passes::type_checker::{SymbolDocs, lint_modules};
 use oof::utils::diag::plain;
 use oof::utils::core_dumps::disable_core_dumps;
 
-/// The programs that exercise the library: the module tests and the examples (of `std` and of `estd`).
+/// The programs that exercise the library: the module tests and the examples.
 fn library_programs() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    for (dir, prefix) in [("tests/programs", "liboof_"), ("examples/liboof", ""), ("examples/estd", "")] {
+    for (dir, prefix) in [("tests/programs", "liboof_"), ("examples/liboof", "")] {
         let entries = std::fs::read_dir(root.join(dir)).unwrap_or_else(|e| panic!("{dir}: {e}"));
         files.extend(entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| {
             let name = p.file_name().unwrap().to_string_lossy().into_owned();
@@ -305,17 +305,6 @@ fn build_example(group: &str, name: &str) -> PathBuf {
     let exe = dir.join(format!("{group}-{name}"));
     compile(&src, Some(&exe), Options::default()).unwrap_or_else(|e| panic!("{name}: {}", e.join("\n")));
     exe
-}
-
-/// The snake game of `estd.tui` refuses to start without a terminal and says why (the game itself needs a terminal:
-/// `tests/programs/liboof_estd_tui*.oof` test its drawing and input off screen).
-#[test]
-fn snake_needs_a_terminal() {
-    let exe = build_example("estd", "snake");
-    let out = Command::new(&exe).stdin(Stdio::null()).output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&out.stderr), "snake needs a terminal (NotTerminal)\n");
-    assert!(out.stdout.is_empty(), "nothing is drawn: {:?}", String::from_utf8_lossy(&out.stdout));
-    assert_eq!(out.status.code(), Some(1));
 }
 
 #[test]
