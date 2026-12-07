@@ -63,7 +63,7 @@ impl Cx<'_> {
                 let name = c_str(format!("of type `{}`", self.ty_text(ty)).as_bytes());
                 let callee = call.as_ref().map(|c| c_str(c.as_bytes())).unwrap_or_else(|| "NULL".into());
                 let (file, line, col) = self.location(f.module, origin.span.lo);
-                let traced_id = if *traced { "1" } else { "0" };
+                let traced_id = if *traced { "OOFRT_TRACE_VALUE" } else { "0" };
                 let file = c_str(file.as_bytes());
                 // the text of the error, a `[char]` (D228)
                 let (data, len) = match text {

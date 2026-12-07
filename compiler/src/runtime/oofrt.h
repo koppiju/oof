@@ -149,9 +149,13 @@ enum {
     OOFRT_TRACE_OTHER,    /* the trace of the running thread belongs to another error */
 };
 
+/* the key of every error carried as a value (D228: no variant id, which count up from 1): the trace of the thread
+ * belongs to the value error in flight whatever its type */
+#define OOFRT_TRACE_VALUE UINT32_MAX
+
 /* the error trace of a thread */
 typedef struct oofrt_trace {
-    uint32_t error; /* the variant id of the error (0: no error yet) */
+    uint32_t error; /* the key of the error: its variant id, or OOFRT_TRACE_VALUE (0: no error yet) */
     uint32_t len;   /* the number of sites recorded, which may exceed OOFRT_TRACE_CAP */
     bool partial;   /* the trace does not start where the error was raised */
     /* the site numbers: sites[0] is the first site, the others a ring of the latest ones */
@@ -186,8 +190,19 @@ static inline void oofrt_trace_pass(uint32_t error, uint32_t site) {
     oofrt_trace_record(t, site);
 }
 
+/* `f()!` at `site` whose error was converted to another error type (to the key `error`): the same error goes on, so the
+ * trace goes on under the new key; a partial trace starts here if the thread has none. */
+static inline void oofrt_trace_convert(uint32_t error, uint32_t site) {
+    oofrt_trace *t = &oofrt_trace_now;
+    if (t->len == 0) {
+        t->partial = true;
+    }
+    t->error = error;
+    oofrt_trace_record(t, site);
+}
+
 /* Copies the trace of the running thread into `sites` (OOFRT_TRACE_CAP numbers, oldest first) if it is one of the
- * variant `error`; returns the number of sites recorded (the omitted ones included) and stores into `state` what the
+ * error with the key `error`; returns the number of sites recorded (the omitted ones included) and stores into `state` what the
  * copy holds (OOFRT_TRACE_*). Used by `std.fmt` (`e.trace()`). */
 uint32_t oofrt_trace_copy(uint32_t error, uint32_t *sites, uint32_t cap, uint8_t *state);
 /* Writes a copied trace to `sink`, one site per line ("raised at file:line:col in item"), without a final line break.

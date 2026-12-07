@@ -554,6 +554,9 @@ pub enum ErrorExit {
     Rethrow,
     /// `f()!`: the error of a failed call is passed on
     Forward,
+    /// `f()!` converting the error of a failed call to the function's error type: the same error is passed on,
+    /// under the trace key of the new type
+    Convert,
 }
 
 /// The value computed by an assignment.

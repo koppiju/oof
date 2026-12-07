@@ -93,7 +93,7 @@ impl Builder<'_, '_> {
                 self.push(StatementKind::Assign(Place::local(held), Rvalue::Use(value)));
                 self.push(StatementKind::StorageDead(result));
                 let carried = self.raised_error(converted);
-                self.at_operator(1, |b| b.push_failure(carried, ErrorExit::Forward));
+                self.at_operator(1, |b| b.push_failure(carried, ErrorExit::Convert));
                 self.leave_failed();
             }
             // the error moved into `binding`, the function returns the value made from it (not a failure)

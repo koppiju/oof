@@ -29,6 +29,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   while `&Player leader = &players[0]` is used afterwards is rejected when `add` (or a function it passes the link
   on to) may `push` onto or `pop` from the array. The error also labels the `push` inside the callee; a callee that
   replaces the array's buffer first, or keeps the link, leaves the check in place.
+- Errors of every type have error traces (D227): `e.trace()` and `{e:trace}` work on the error bound by
+  `catch e { .. }` also when it is carried as a value (`![char]`, a struct, an enum with payloads). All value errors
+  share one trace key, so the thread's trace belongs to the value error in flight whatever its type, and a forward
+  that converts the error to the function's error type continues the trace instead of restarting it. Panics with a
+  value error no longer print the trace of an unrelated variant that happened to have the id 1.
 - Item imports bind only the items (Q116b): `use .x::{ A }`, `use std.foo::{ A, B }` and `use P::*` no longer bind
   the module name `x` / `foo` as well, so it stays free for other names (a parameter `text` next to imports from
   `estd.tui.text`). Only `use P` and `use P as m` bind a module. Naming a module that is only item-imported

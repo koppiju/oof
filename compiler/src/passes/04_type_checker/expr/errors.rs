@@ -294,6 +294,7 @@ impl<'p> Checker<'p> {
         let binding = binding.map(|b| {
             let l = self.b.add_local(&b.name, error_ty, false, LocalKind::Binding, b.span);
             self.declare_local(&b.name, l, b.span);
+            self.b.caught_errors.insert(l);
             l
         });
         let block = self.check_block(handler, ex);
