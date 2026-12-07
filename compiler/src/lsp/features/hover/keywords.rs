@@ -422,7 +422,7 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     doc(
         "smu",
         "smu x := e | &smu T | *smu T",
-        "Shared-mutable storage: carries a reader-writer lock, may be used by several contexts and is only accessed \
+        "Shared-mutable storage: carries a reader-writer lock, may be used by several threads and is only accessed \
          inside a `lock` block. Elsewhere `smu` is an ordinary identifier.",
         "smu i64 counter = 0\nlock counter as mut c { c += 1 }",
         "language-reference/src/concurrency.md#shared-mutable-variables",

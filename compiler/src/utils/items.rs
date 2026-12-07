@@ -83,3 +83,20 @@ pub fn short_location(program: &Program, module: ModuleId, offset: usize) -> (St
     };
     (file, line, col)
 }
+
+/// The module of threads and executors (D232).
+pub const STD_THREAD: &str = "std.thread";
+
+/// Whether the struct `def` is an executor of `std.thread` (`e.spawn { .. }`, D232): `Some(true)` for `Serial`,
+/// `Some(false)` for `Pool`, `None` for every other item.
+pub fn thread_executor(program: &Program, def: DefId) -> Option<bool> {
+    let d = program.def(def);
+    if program.module(d.module).name != STD_THREAD {
+        return None;
+    }
+    match d.name.as_str() {
+        "Serial" => Some(true),
+        "Pool" => Some(false),
+        _ => None,
+    }
+}

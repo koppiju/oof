@@ -28,7 +28,7 @@ use crate::passes::mir_build::TyCx;
 use crate::utils::diag::Diag;
 use crate::utils::items::def_module;
 
-const WHY_STRUCTURED: &str = "a context that uses local variables by link, or copies links, must finish while they \
+const WHY_STRUCTURED: &str = "a task that uses local variables by link, or copies links, must finish while they \
                               live";
 const HINT_STRUCTURED: &str = "consume its future with `Future::join` or `Future::cancel` in their scope, \
                                directly, through a local variable declared there, or by passing it to a function \
@@ -143,7 +143,7 @@ impl Linked {
     /// A label at the declaration of the local saying how the context uses it.
     fn label(&self, body: &Body) -> (Span, String) {
         let decl = body.local(self.local);
-        let how = if self.copied_link { "the context copies this link" } else { "the context uses it by link" };
+        let how = if self.copied_link { "the task copies this link" } else { "the task uses it by link" };
         (decl.span, format!("`{}` is declared here; {how}", decl.name))
     }
 }
@@ -366,7 +366,7 @@ impl Rule<'_> {
             Consumer::Stored(p) | Consumer::Collected(p) => self.held_in_scope(p, &start),
             c => {
                 let msg = format!(
-                    "the future of a context that uses {} must be stored in a local variable or joined right away",
+                    "the future of a task that uses {} must be stored in a local variable or joined right away",
                     start.uses
                 );
                 let mut labels: Vec<_> = linked.iter().map(|l| self.here(l.label(body))).collect();
@@ -395,7 +395,7 @@ impl Rule<'_> {
             };
             if !fits {
                 let name = &body.local(l.local).name;
-                let why = if l.copied_link { "a link its context copies" } else { "which its context uses by link" };
+                let why = if l.copied_link { "a link its task copies" } else { "which its task uses by link" };
                 let msg = format!("{what} may outlive `{name}`, {why}");
                 let mut outlived = l.label(body);
                 outlived.1 = format!("`{name}` is declared here, in a scope that ends before the one of `{pname}`");
@@ -425,18 +425,18 @@ impl Rule<'_> {
             };
             let msg = if array {
                 format!(
-                    "the array `{pname}` of futures of a context that uses {} can only be pushed to and consumed by a \
+                    "the array `{pname}` of futures of a task that uses {} can only be pushed to and consumed by a \
                      `for` loop that joins its elements",
                     start.uses
                 )
             } else {
                 format!(
-                    "the future `{pname}` of a context that uses {} can only be joined or cancelled, or passed to a \
+                    "the future `{pname}` of a task that uses {} can only be joined or cancelled, or passed to a \
                      function that joins it",
                     start.uses
                 )
             };
-            let started = (start.span, "the context is started here".to_string());
+            let started = (start.span, "the thread is spawned here".to_string());
             let mut labels = vec![self.here(started), self.here(holder.clone())];
             if let Consumer::NotJoinedBy { callee, param } = c {
                 labels.extend(self.not_joined_label(callee, param));

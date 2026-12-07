@@ -12,18 +12,18 @@ compiler proves what it can, and what it cannot prove is checked at run time and
 ## Bounds
 
 The stack a function needs is the size of its frame plus the largest need of a function it calls. So the need of an
-*entry point* — `main`, a [context](../concurrency.md), later an interrupt handler — has a bound that is known when
+*entry point* — `main`, a [task](../concurrency.md), later an interrupt handler — has a bound that is known when
 the program is built, unless the calls form a cycle: a recursion. The compiler computes the bounds after code
 generation, from the frame sizes and the calls of the generated code, so they hold for what actually runs: after
 inlining, with the runtime and with the functions the compiler generates. It prints them after every build:
 
 ```text
-stack: proven, main needs at most 32512 bytes, a context at most 32496 bytes (16384 bytes of each bound are the allowance for the C library)
+stack: proven, main needs at most 32512 bytes, a task at most 32496 bytes (16384 bytes of each bound are the allowance for the C library)
 ```
 
 `--report=json` lists the bound of every entry point under `stack`.
 
-- The thread of a context gets a stack of the size of its bound (plus what the thread itself needs), not the default
+- The thread of a task gets a stack of the size of its bound (plus what the thread itself needs), not the default
   size of the system.
 - A call through a function pointer counts as a call of every function the pointer can hold
   ([the targets](../types/functions.md) the compiler computes for it); a pointer with unknown targets can hold every
@@ -119,14 +119,14 @@ The error labels every call of the cycle.
 
 | Covered | How |
 |---|---|
-| functions of the program, lambdas, contexts | frames and calls of the generated code |
+| functions of the program, lambdas, tasks | frames and calls of the generated code |
 | the runtime and compiler-generated functions | the same; a recursion among them that has no check makes the bound fail ("no bound for main: ..."), never wrong |
 | calls through function pointers | target sets |
 | the C library, `extern` functions | a fixed allowance per call (an assumption) |
 
 The bounds need a C compiler that reports frame sizes and calls: GCC 10 or later, recognised by the macros it
 predefines. With another compiler (clang, also the default `cc` of macOS) the build compiles without that report, no
-bound is printed, the threads of contexts keep the default size of the system, and the stack checks still run, with a
+bound is printed, the threads of tasks keep the default size of the system, and the stack checks still run, with a
 default reserve of 64 KiB. `--static-stack` then fails, since nothing can be proven. The limit of a thread comes from the
 [SAL port](../stdlib/sal.md#the-port-posix), which knows the stack of a thread on Linux and macOS; elsewhere the
 checks pass and the guard page of the system is the only protection.

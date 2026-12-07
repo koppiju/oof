@@ -3,14 +3,12 @@
 use super::Expect;
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{self, Executor, ExprId, ExprKind, Intrinsic, LocalKind};
-use crate::datastructures::types::def::DefId;
 use crate::passes::resolver::Binding;
 use crate::utils::diag::Fix;
+use crate::utils::items::{STD_THREAD, thread_executor};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
-/// The module of threads and executors (D232).
-const STD_THREAD: &str = "std.thread";
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::place::PlaceMut;
 
@@ -181,7 +179,7 @@ impl<'p> Checker<'p> {
             _ => (v, ty),
         };
         let found = match self.kind_of(target) {
-            TyKind::Struct { def, .. } => self.executor_kind(def).map(|serial| (def, serial)),
+            TyKind::Struct { def, .. } => thread_executor(self.program, def).map(|serial| (def, serial)),
             _ => None,
         };
         let Some((def, serial)) = found else {
@@ -199,19 +197,6 @@ impl<'p> Checker<'p> {
         let (field, raw) = self.structs.get(&def).and_then(|s| s.fields.first()).map(|f| (f.def, f.ty))?;
         let handle = self.add_expr(ExprKind::Field { base: place, field: Some(field), index: 0 }, raw, e.span, origin);
         Some(Executor { handle, serial })
-    }
-
-    /// Whether the struct `def` is an executor of `std.thread`: `Some(true)` for `Serial`, `Some(false)` for `Pool`.
-    fn executor_kind(&self, def: DefId) -> Option<bool> {
-        let d = self.program.def(def);
-        if self.program.module(d.module).name != STD_THREAD {
-            return None;
-        }
-        match d.name.as_str() {
-            "Serial" => Some(true),
-            "Pool" => Some(false),
-            _ => None,
-        }
     }
 
     /// `Future::join(p)` (waits for the context and yields its value) and `Future::cancel(p)` (requests
@@ -252,7 +237,7 @@ impl<'p> Checker<'p> {
                 let msg = format!("mismatched types: expected a future `Future[T]`, found `{}`", ts);
                 let d = self
                     .err(value.span, msg)
-                    .note("`Future::join` and `Future::cancel` take the future of a `context` block")
+                    .note("`Future::join` and `Future::cancel` take the future of a spawned task")
                     .hint("pass the value of a `thread::spawn { .. }` expression");
                 self.reject(d, origin)
             }

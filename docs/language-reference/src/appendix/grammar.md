@@ -18,7 +18,8 @@ keyword        = "as" | "assume" | "break" | "catch" | "class" | "context" | "co
                | "in" | "lock" | "loop" | "match" | "mut" | "new" | "none" | "oof"
                | "override" | "pub" | "return" | "Self" | "sizeof" | "some" | "static" | "struct"
                | "this" | "trait" | "true" | "typeof" | "unsafe" | "use" | "while" ;
-               // contextual: "smu", "own" (after "#");
+               // contextual: "smu", "own" (after "#"), "spawn" (after "thread::" or "." before a block or a call);
+               // "context" is reserved: `context { .. }` is an error with the fix `thread::spawn { .. }` (D232)
                // "class" is reserved: it is no longer part of the language (0.0.5)
 
 line_comment   = "//" { any character except line feed } ;
@@ -194,6 +195,7 @@ postfix         = primary_expr { call_args
                                | "!"                                  // forward error
                                | "!!"                                 // panic on error
                                | "?!"                                 // unwrap or panic (since 0.0.2)
+                               | "." "spawn" spawn_body               // a task of an executor (D232, preview)
                                | "catch" [ identifier ] block } ;
 call_args       = "(" [ argument { "," argument } [ "," ] ] ")" ;
 argument        = [ identifier ":" ] expression ;
@@ -208,8 +210,11 @@ primary_expr    = literal
                 | "typeof" "(" expression ")" | "sizeof" "(" type ")"
                 | lambda
                 | oof_expr
+                | spawn_expr
                 | block_like
                 | jump_expr ;
+spawn_expr      = "thread" "::" "spawn" spawn_body ;  // a thread of its own (D232, preview)
+spawn_body      = block | postfix ;                   // the postfix expression must be a call
 path_expr       = path ;
 bracket_arg     = expression | type ;                 // decided by what the name before the brackets denotes
 list_literal    = "[" [ expression { "," expression } [ "," ] ] "]"
@@ -227,8 +232,7 @@ block_like      = block
                 | unsafe_block
                 | if_expr | loop_expr | while_expr | for_expr
                 | match_expr
-                | lock_block
-                | context_block ;
+                | lock_block ;
 unsafe_block    = "unsafe" block ;
 if_expr         = "if" condition block { "else" "if" condition block } [ "else" block ] ;
 condition       = expression
@@ -243,7 +247,6 @@ match_arm       = pattern [ "if" expression ] "=>" ( expression "," | block_like
 lock_block      = "lock" lock_target { "," lock_target } block ;
 lock_target     = place "as" [ "mut" ] identifier ;
 place           = prefix ;                                            // must denote a place
-context_block   = "context" block ;
 ```
 
 The operand of `return`, `break` and `oof e` extends as far to the right as possible; a `!!` directly after the

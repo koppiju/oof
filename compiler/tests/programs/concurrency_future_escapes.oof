@@ -1,4 +1,4 @@
-//@ compile-fail: the future `p` may outlive `inner`, which its context uses by link
+//@ compile-fail: the future `p` may outlive `inner`, which its task uses by link
 // Structured contexts: a context that links to `inner` (explicitly: a copy value used without `&` would be copied
 // into the context) must be joined while `inner` lives.
 use std.thread

@@ -65,7 +65,7 @@ link keeps the extent it had before 0.0.6 where its end is part of what the prog
   owns heap storage;
 - the binding of a `lock` block and an in-place binding of a `match` arm (and the views they hold) last until the
   end of their block or arm;
-- a link a context uses lives until the context is joined: the future holds it, and it ends where the future is
+- a link a task uses lives until the task is joined: the future holds it, and it ends where the future is
   joined or cancelled — in the function, by a function the future is passed to, or by a consuming loop over an
   array of futures (*since 0.0.7*);
 - a link variable that another link points into (`&r`) lives until the end of its scope.
@@ -176,10 +176,10 @@ A region stays tracked as long as the compiler knows where every link into it is
 stay (with the reason of the report), from the point on where
 
 - a link into it is stored in a global variable or in storage the function reaches only through a link whose
-  origin it does not know, kept by a called function, given to a context that keeps links or creates links into
+  origin it does not know, kept by a called function, given to a task that keeps links or creates links into
   what the storage owns, or returned (unless the link is *lodged*, see below);
 - an owning value that comes from storage the compiler does not track (a global variable, a place behind a stored
-  link, the value of a context) is stored into it;
+  link, the value of a task) is stored into it;
 - a function whose effects are not known (a function pointer, an `extern` function) is given access to it.
 
 A function may link an object of its own and hand both the link and the object to its caller — an insert
@@ -201,7 +201,7 @@ caller's regions stay tracked. Inside the function the region of the object coun
 if the object is destroyed there instead (it is moved in only on some paths), that destruction keeps its check,
 which fails while the link exists. Links are lodged only in functions that move owned values nowhere but into
 the storage their link parameters point into and into their result; a function that also moves one into a
-global variable, into storage it reaches only through a stored link, into a context or into a function whose
+global variable, into storage it reaches only through a stored link, into a task or into a function whose
 effects are not known opens the region as described above.
 
 A function that moves an owned value into or out of storage it reaches through a link stored in what a parameter
@@ -212,7 +212,7 @@ argument (or of the result) as one from the call on.
 What a parameter gives access to was built by the callers. The region of an owner parameter, and the region a link
 parameter points into, are tracked only if every call passes a tracked region into which no link variable of the
 caller points during the call (other than the passed link itself and the links it was derived from) and that no
-other argument of the call reaches. Functions that are called through function pointers, run as contexts or are
+other argument of the call reaches. Functions that are called through function pointers, run as tasks or are
 destructors never have tracked parameter regions.
 
 A link variable that may still point into a tracked region at a lifetime check is used afterwards (it would have
@@ -229,7 +229,7 @@ R0002  check  relocation  `push` onto `items` may relocate its buffer
 ### Thread-local globals
 
 *Preview.* A `@tls` global is, for the thread that owns the instance, a variable of the function the thread starts
-in (`main`, or the code of a context), of which every function that uses the global is handed a link. The compiler
+in (`main`, or the code of a task), of which every function that uses the global is handed a link. The compiler
 follows it that way: the heap storage a thread-local global owns is a region like that of a local, and what a
 function needs from its callers — that none of them holds a link into the storage while it runs — is judged at
 every call, through recursion as well.
@@ -257,7 +257,7 @@ knows.
 Nothing is proven this way about a thread-local global that a function uses which may run without a call the
 compiler sees: a function called through a function pointer the compiler cannot resolve, an `@implicit`
 destructor, the initializer of another global, an entry hook, a test function, or a function declared `extern`.
-Each context's thread has instances of its own, which start fresh with the context. `--no-thread-locals` turns
+Each task's thread has instances of its own, which start fresh with the task. `--no-thread-locals` turns
 the analysis off (for measuring what it proves).
 
 ### Links in local values
@@ -293,7 +293,7 @@ tokens.push(Token(0, 0))                // no check
   access to, and the caller follows them in the variable it passed. A function that returns a value with links
   returns links derived from its arguments. Passing a variable that holds links to a function gives the function
   those links too: a function that stores one of them elsewhere makes them escape.
-- A variable that other code can write to — a link to it was kept by a called function or by a context — may hold
+- A variable that other code can write to — a link to it was kept by a called function or by a task — may hold
   any link afterwards, whatever the function itself assigns to it; links stored into it escape. The same holds for
   a link variable whose address was given away.
 - The user destructor of a value is a function that is given the value, with its links.
@@ -326,7 +326,7 @@ L0002  check  lifetime  overwriting `a` destroys its old value, and the compiler
          object or passed on.
 ```
 
-The isolation check of a context start (see [Concurrency](../concurrency.md)) is discharged the same way: a value
+The isolation check of a task start (see [Concurrency](../concurrency.md)) is discharged the same way: a value
 that lies in a tracked region into which no link points is isolated.
 
 Links stored in heap objects that the function reaches through links — such as the `prev` links of a doubly

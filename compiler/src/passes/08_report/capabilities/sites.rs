@@ -214,10 +214,10 @@ impl<'a> Sites<'a> {
         }
         match callee {
             Callee::Intrinsic { kind: Intrinsic::Join, .. } => {
-                add(NoWait, span, "waits for a context to end (`Future::join`)".into())
+                add(NoWait, span, "waits for a task to end (`Future::join`)".into())
             }
             Callee::Intrinsic { kind: Intrinsic::Cancel, .. } => {
-                add(NoWait, span, "waits for a context to end (`Future::cancel`)".into())
+                add(NoWait, span, "waits for a task to end (`Future::cancel`)".into())
             }
             Callee::Intrinsic { kind: Intrinsic::Push, .. } => {
                 alloc(add, span, "may grow a growable array (`push`)".into())
@@ -227,8 +227,8 @@ impl<'a> Sites<'a> {
                 alloc(add, span, "writes formatted text, which may grow a text buffer".into());
             }
             Callee::Spawn(_) => {
-                add(NoWait, span, "starts a context: starting a thread is a system call that may block".into());
-                alloc(add, span, "starts a context, which allocates its task".into());
+                add(NoWait, span, "spawns a task: starting a thread is a system call that may block".into());
+                alloc(add, span, "spawns a task, which allocates its record".into());
             }
             Callee::Fn(g) => {
                 let Some(sig) = self.rel.tcx.typed.fns.get(g).filter(|s| s.is_extern) else { return };

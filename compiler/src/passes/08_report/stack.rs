@@ -232,7 +232,7 @@ pub fn summary_line(stack: &StackUse) -> String {
         None => return "stack: no entry point".to_string(),
     };
     let contexts = match contexts.iter().map(bytes).max() {
-        Some(most) => format!(", a context at most {most} bytes"),
+        Some(most) => format!(", a task at most {most} bytes"),
         None => String::new(),
     };
     let external = format!("{} bytes of each bound are the allowance for the C library", stack.external);
@@ -261,7 +261,7 @@ mod tests {
             external: 100,
         };
         let line = summary_line(&stack);
-        assert!(line.starts_with("stack: proven, main needs at most 500 bytes, a context at most 900 bytes"), "{line}");
+        assert!(line.starts_with("stack: proven, main needs at most 500 bytes, a task at most 900 bytes"), "{line}");
     }
 
     #[test]

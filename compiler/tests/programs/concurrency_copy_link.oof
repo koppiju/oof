@@ -1,4 +1,4 @@
-//@ compile-fail: a context cannot use a copy of the link `l`
+//@ compile-fail: a task cannot use a copy of the link `l`
 // A link copied into a context could reach storage of the enclosing code that no view protects.
 use std.thread
 @copy

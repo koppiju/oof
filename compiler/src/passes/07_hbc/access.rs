@@ -255,7 +255,7 @@ impl Access<'_> {
                  payload"
             ),
             (ViewHolder::Context, _) => format!(
-                "a context started here may still be running and {uses} the storage accessed here by link: its \
+                "a task spawned here may still be running and {uses} the storage accessed here by link: its \
                  future is not joined before the access to {accessed}"
             ),
             // the locks of shared-mutable storage are no views of the function: they are judged by root type
@@ -276,7 +276,7 @@ fn held_by(holders: &BTreeSet<ViewHolder>) -> String {
         .map(|h| match h {
             ViewHolder::Lock => "in a `lock` block",
             ViewHolder::Arm => "in a match arm that binds it in place",
-            ViewHolder::Context => "by a context it started",
+            ViewHolder::Context => "by a task it spawned",
             ViewHolder::SmuLock => "in a `lock` block on shared-mutable storage",
         })
         .collect();

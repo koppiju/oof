@@ -645,7 +645,7 @@ pub enum Intrinsic {
     /// `Future::cancel(p)`: requests cancellation, waits for the context and yields its value, which the caller
     /// discards (consumes the future)
     Cancel,
-    /// `thread::cancelled()`: whether the running context has been cancelled
+    /// `thread::cancelled()`: whether the running task has been cancelled
     Cancelled,
     /// `unlinked(p)` (D104): no link points into the storage that destroying the value at the place `p` would check
     /// (the lifetime check `L` of destroying it would succeed); `args[0]` is the place
@@ -691,7 +691,7 @@ impl Intrinsic {
     }
 }
 
-/// A local of the enclosing body used by a `context` block (`docs/language-reference/src/concurrency.md#what-a-context-may-use`).
+/// A local of the enclosing body used by a spawned block (`docs/language-reference/src/concurrency.md#what-a-task-may-use`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Capture {
     pub local: LocalId,

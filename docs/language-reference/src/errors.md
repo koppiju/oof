@@ -168,7 +168,7 @@ oof_expr  = "oof" "::" path [ "(" arguments ")" ] [ "!!" ]   // path: a variant,
    a `return`, and control returns to the caller, which receives the error.
 4. `oof e` throws the error held by the expression `e`, which converts to the function's error type (for enums
    and enum sets: its type is a subset of the error type). This form rethrows a [bound error](#binding-the-error).
-5. Like `return`, a throw cannot leave a [`context` block](concurrency.md): `oof::V` and `oof e` inside a context
+5. Like `return`, a throw cannot leave a [`context` block](concurrency.md): `oof::V` and `oof e` inside a task
    block are compile errors (`oof::V!!` is allowed).
 
 An `oof` expression is a [diverging expression](expr/index.md#diverging-expressions). It is usually written as a
@@ -498,7 +498,7 @@ that the build records none.
    the trace.
 3. A trace keeps 32 sites: the first one and the 31 latest; a longer one shows how many were left out in between
    (`... 12 more ...`).
-4. Every thread has a trace of its own, so contexts do not mix their errors. A `catch` leaves the trace as it is, so
+4. Every thread has a trace of its own, so tasks do not mix their errors. A `catch` leaves the trace as it is, so
    that it can be rethrown with `oof e`; the next `oof::V` on the thread starts a new trace. If an error passes a
    site while the thread's trace belongs to another one (an error raised and handled meanwhile, e.g. by an
    error-path destructor), the trace restarts there and says that its start is unknown.

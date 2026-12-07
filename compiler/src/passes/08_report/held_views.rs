@@ -41,7 +41,7 @@ impl<'t> Registrations<'t> {
                 [] if in_report && !e.erased() => Vec::new(),
                 // a context start explains its view by its description
                 [] => {
-                    let holds = format!("the context started here holds {}", operation_text(&info.description));
+                    let holds = format!("the task spawned here holds {}", operation_text(&info.description));
                     vec![(info.origin.span, holds)]
                 }
                 related => related.to_vec(),

@@ -161,7 +161,7 @@ fn read_error(program: &Program, typed: &Typed, g: DefId, read: &Read) -> Diag {
     );
     if read.thread == Thread::Context {
         d = d.note(format!(
-            "the read is made by a context, which runs before the initializer of `{}` has finished",
+            "the read is made by a task, which runs before the initializer of `{}` has finished",
             decl.name
         ));
     }
@@ -181,7 +181,7 @@ fn read_error(program: &Program, typed: &Typed, g: DefId, read: &Read) -> Diag {
 fn context_error(program: &Program, g: DefId, context: &Site) -> Diag {
     let decl = program.def(g);
     let (starter, at) = context.at;
-    let msg = format!("the initializer of the `@tls` global `{}` starts a context", decl.name);
+    let msg = format!("the initializer of the `@tls` global `{}` spawns a thread", decl.name);
     let mut d = Diag::error(def_module(program, g), context.via.unwrap_or(at), msg).label(
         decl.module,
         decl.span,
@@ -191,15 +191,15 @@ fn context_error(program: &Program, g: DefId, context: &Site) -> Diag {
         d = d.label(
             def_module(program, starter),
             at,
-            format!("the context is started here, in `{}`", item_path(program, starter)),
+            format!("the thread is spawned here, in `{}`", item_path(program, starter)),
         );
     }
     d.note(
-        "the thread of the context initializes its own `@tls` globals when it starts, so it would run this \
-         initializer again and start another context, without end",
+        "a spawned task initializes its own `@tls` globals when it starts, so it would run this initializer \
+         again and spawn another thread, without end",
     )
     .hint(format!(
-        "start the context in `main` or in the functions it calls, or make `{}` a global shared by all threads",
+        "spawn the thread in `main` or in the functions it calls, or make `{}` a global shared by all threads",
         decl.name
     ))
 }

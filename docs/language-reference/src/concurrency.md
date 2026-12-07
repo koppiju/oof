@@ -29,8 +29,8 @@ spawn_body = block | call ;
 
 *Preview, planned for 0.1.0 (D232); it replaces the `context` blocks of earlier versions.* `thread::spawn`
 starts the evaluation of its block concurrently with the code that follows it, on a thread of its own, and evaluates
-to a `Future[T]`, where `T` is the type of the block. The code that runs this way is called a *task* (the compiler's
-messages and the report still say *context* in places). `thread` is the module `std.thread`, which must be imported.
+to a `Future[T]`, where `T` is the type of the block. The code that runs this way is called a *task*. `thread` is the module `std.thread`, which must be
+imported.
 
 ```oof
 use std.thread
@@ -163,12 +163,12 @@ queued behind it on the same executor, and would never start. A `join` or `cance
 and so is a call of a function that may wait; where a function that waits is reached otherwise (through a function
 pointer), the deadlock check `D` before the wait panics. Spawning from a serial task is fine.
 
-### What a context may use
+### What a task may use
 
-A context block may use the variables of the enclosing function. How a variable may be used determines what the rest
-of the function may do with it while the context runs:
+A spawned block may use the variables of the enclosing function. How a variable may be used determines what the rest
+of the function may do with it while the task runs:
 
-| Use inside the context | Requirement | While the context runs |
+| Use inside the task | Requirement | While the task runs |
 |---|---|---|
 | any use of a copy value (copy type without links), except `&x` / `&mut x` | `x` is not written | nothing |
 | move of a value (incl. owners) | the value must be **isolated** (see below) | the variable is moved-out |
@@ -176,14 +176,14 @@ of the function may do with it while the context runs:
 | write through `x` or `&mut x` | `x` is a mutable place | the enclosing code may not access `x` |
 | a `smu` variable | — | both sides access it in `lock` blocks |
 
-The restrictions in the last column are implemented as [held views](hbc/links-views.md#held-views) that the context
+The restrictions in the last column are implemented as [held views](hbc/links-views.md#held-views) that the task
 holds on the storage roots it uses, from its start until it is joined. An access by the enclosing code that conflicts
-with them is a compile error if it definitely happens while the context runs (the future is live and the access is
+with them is a compile error if it definitely happens while the task runs (the future is live and the access is
 in the same function), and otherwise a runtime check `A` that panics.
 
 A value that stores mutable links (`&mut T`, `[]mut T`, also inside objects it owns) is always used as if it were
 written: a shared view would not protect the targets of those links, since the enclosing code could read such a
-link out of the value and write through it while the context reads the same storage. A context that only reads a
+link out of the value and write through it while the task reads the same storage. A task that only reads a
 doubly linked list with a `&mut` link to its tail therefore holds an exclusive view on the list, and the enclosing
 code may not read it until the future is joined.
 
@@ -193,66 +193,66 @@ p := thread::spawn {
     &Acc a = &acc                 // links to `acc`: a shared view on it
     a.total * 2
 }
-acc.total = 7                     // error: `acc` cannot be written here: a running context reads it
+acc.total = 7                     // error: `acc` cannot be written here: a running task reads it
 i32 r = p->join()
-acc.total = 7                     // fine: the context has finished
+acc.total = 7                     // fine: the task has finished
 ```
 
 How a variable is used is decided by its uses in the block: a value that is moved (or a part of it) is moved; a
 variable that is assigned to or linked mutably is used for writing; any other use (reading a field, linking
 immutably, iterating over it) is a read.
 
-*Copy values are captured by value* (*since 0.0.5*): a context gets its own copy of every variable of a copy type
+*Copy values are captured by value* (*since 0.0.5*): a task gets its own copy of every variable of a copy type
 without links that it uses, taken when it starts, also where the block reads it in place (prints it, reads a field,
-calls a method on it). Such a context does not depend on the scope of the variable, so its future may be returned:
+calls a method on it). Such a task does not depend on the scope of the variable, so its future may be returned:
 
 ```oof
 Future[u0] worker(u8 id) {
-    thread::spawn { io::println(f"worker {id}") }    // `id` is copied into the context
+    thread::spawn { io::println(f"worker {id}") }    // `id` is copied into the task
 }
 ```
 
-Writing a copied variable inside the context is an error, since the enclosing code would not see the write:
+Writing a copied variable inside the task is an error, since the enclosing code would not see the write:
 
 ```oof
 mut count := 0
-p := thread::spawn { count += 1 }    // error: `count` is a copy captured by the context: writes inside the context
+p := thread::spawn { count += 1 }    // error: `count` is a copy captured by the task: writes inside the task
                                // would not be seen outside
 ```
 
-A local copy (`mut c := count`) changes a value inside the context only; state shared with the enclosing code is
-declared `smu` and written in `lock` blocks. A context uses a copy value by link only where it links to it
+A local copy (`mut c := count`) changes a value inside the task only; state shared with the enclosing code is
+declared `smu` and written in `lock` blocks. A task uses a copy value by link only where it links to it
 explicitly (`&x`, `&mut x`, `with`, `for v in &x`); the enclosing code is then restricted as for any other variable
 used by link, and the future is structured. The links the compiler inserts for method receivers and comparisons
 do not count as explicit.
 
-A context's view covers the whole storage the variable owns, not only its own storage root: while a context uses a
+A task's view covers the whole storage the variable owns, not only its own storage root: while a task uses a
 variable, accesses to objects it owns (through owners and growable arrays) are checked against the view on the
-variable, and so is creating a link into them (`&` counts as a read, `&mut` as a write). The context itself and the
+variable, and so is creating a link into them (`&` counts as a read, `&mut` as a write). The task itself and the
 functions it calls access the storage freely.
 
-A context cannot use a copy of a link (a link variable, or a value containing links) other than a link to
+A task cannot use a copy of a link (a link variable, or a value containing links) other than a link to
 shared-mutable storage: the link could reach storage of the enclosing code that no view protects. Use the linked
-variable itself, which the context then uses by link, under a view.
+variable itself, which the task then uses by link, under a view.
 
 ### Isolation
 
-A value moved into a context is *isolated* if no link from outside points into the value or into anything it owns, and
+A value moved into a task is *isolated* if no link from outside points into the value or into anything it owns, and
 no link inside it points to storage outside of it (except to `smu` storage and to immutable static data). Links between
-objects inside the value — including cycles — are allowed. A `mut` variable can therefore be moved into a context
-only if no link to it exists. The same holds for the objects owned by a variable a context uses by link: no link from
-outside may point into them (links into the variable's own storage are allowed: the context's view protects it).
+objects inside the value — including cycles — are allowed. A `mut` variable can therefore be moved into a task
+only if no link to it exists. The same holds for the objects owned by a variable a task uses by link: no link from
+outside may point into them (links into the variable's own storage are allowed: the task's view protects it).
 
 Isolation is proven statically where possible: when the value's type stores no links (except to shared-mutable
 storage) and owns no objects of a type that any link of the program points into; or when the value is a variable
-that is *sealed* where it is moved into the context (*preview, D183*): it got a fresh value
+that is *sealed* where it is moved into the task (*preview, D183*): it got a fresh value
 — one without links that nothing links into, or the result of a function that returns only such values or sealed
 variables of its own — and since then only functions that keep it sealed were given a link to it, while no link
 into its objects is left in another variable. A function keeps its link parameter sealed if every link it stores
 through the parameter points into objects the parameter's target owns (among them the objects the function moves
 there), it keeps no such link elsewhere, moves no object away, and has no other parameter with links or owners.
 `push_back` of the list below is such a function, so the list needs no check. Otherwise isolation is checked when the
-context starts, and the check is listed in the report with the code `T`: the check visits the value's ownership
+task starts, and the check is listed in the report with the code `T`: the check visits the value's ownership
 subtree, discounts the links between its objects, and fails if a counted link from outside points into it or one of
 its links points outside.
 
@@ -274,7 +274,7 @@ smu stats := Stats(0, 0)
 ```
 
 The modifier `smu` declares a *shared-mutable* variable. Its storage carries a reader-writer lock and may be used by
-several contexts at the same time. `smu` is also part of types: a link to shared-mutable storage has type `&smu T`, an
+several tasks at the same time. `smu` is also part of types: a link to shared-mutable storage has type `&smu T`, an
 owner of a shared-mutable heap object `*smu T` (never `*mut smu T`: the lock, not the owner, gives write access; a
 `*smu T` inside a frozen value stays lockable for writing), and fields of structs without `@copy` can be declared `smu`.
 A `smu` place can only be accessed inside a `lock` block; a plain link `&T` to it cannot be formed.
@@ -287,7 +287,7 @@ lock *c as mut v, *a as w { v += w.balance }
 ```
 
 Shared-mutable storage holds no links to other storage (only values, owners and `&smu` links): any thread could
-follow such a link under the lock and reach storage that no view protects. Contexts use shared-mutable variables
+follow such a link under the lock and reach storage that no view protects. Tasks use shared-mutable variables
 of the enclosing function by link (`&smu`); shared-mutable globals are used directly.
 
 ## Lock blocks
@@ -332,9 +332,9 @@ link outlasting the block (a check `A`) panics unless the thread holds the lock.
 
 Safe oof code cannot deadlock. This follows from two rules:
 
-> **A thread never waits for a context while it holds a lock, and it acquires locks only in the lock order.**
+> **A thread never waits for a task while it holds a lock, and it acquires locks only in the lock order.**
 
-Waiting for a context means joining or cancelling a future. Consequently, inside a `lock` block on `smu` storage
+Waiting for a task means joining or cancelling a future. Consequently, inside a `lock` block on `smu` storage
 
 - no future may be joined or cancelled; a `context` started inside the block must therefore be joined after it, so
   its future must not capture links to variables local to the block;
@@ -362,7 +362,7 @@ The rules above keep a thread from waiting *while it holds a lock*. Some code mu
 handler, a callback of a real-time loop. `@nowait` (*since 0.0.13 (preview)*, D170) on a function states that
 neither it nor anything it calls blocks: no `lock` block that still acquires a lock after the analysis (blocks that
 are erased or atomic do not wait, see [Locks that cost nothing](#locks-that-cost-nothing)), no join or cancel, no
-context start and no blocking system call. The compiler checks it through the call chain; see
+task start and no blocking system call. The compiler checks it through the call chain; see
 [Capabilities](items/capabilities.md).
 
 ```oof
@@ -428,7 +428,7 @@ move_into(&first, &second)             // ok: `first` comes before `second`
 move_into(&second, &first)             // panics in the check D: out of order
 ```
 
-A call made inside a `lock` block on `smu` storage to a function that **may join** a context, or that may lock storage
+A call made inside a `lock` block on `smu` storage to a function that **may join** a task, or that may lock storage
 that comes before a held lock, is a compile error as well (*since 0.0.6*, Q43). A function may do so if it does on
 *some* path, or calls a function that may — directly or through a destructor that a destruction in it runs. The error
 shows the chain of calls:
@@ -461,11 +461,11 @@ lock other as mut o {
 }
 ```
 
-Joins must not form a cycle either: two contexts that each join the other's future would wait forever without
+Joins must not form a cycle either: two tasks that each join the other's future would wait forever without
 holding any lock. Futures therefore stay on the *spawn tree*: neither `smu` storage nor global variables may hold a
 future (a compile error, also for futures inside the values or objects stored there). A future is held only by
 local variables, parameters, results and the objects they own, so it moves only along calls, returns and captures,
-from the code that started its context towards that code's own callers and contexts.
+from the code that started its task towards that code's own callers and tasks.
 
 ```oof
 smu [Future[i64]] waiting = new [Future[i64]]   // error: shared-mutable storage cannot hold futures
@@ -493,8 +493,8 @@ for the lock, as it would without locks.
 A mutable global variable must be either thread-local (`@tls`, each thread has its own copy) or `smu`. No global
 variable may hold a future (see [Deadlock freedom](#deadlock-freedom)). Globals may be initialized at run time
 (*since 0.0.6*): the shared ones before `main`, destroyed after `main` returns; the `@tls` ones on every thread —
-also the thread of each context — when it starts, destroyed when it ends. The initializer of a `@tls` global cannot
-start a context. See [Global variables](items/globals.md#run-time-initializers).
+also the thread of each task — when it starts, destroyed when it ends. The initializer of a `@tls` global cannot
+start a task. See [Global variables](items/globals.md#run-time-initializers).
 
 ## Locks that cost nothing
 
@@ -506,10 +506,10 @@ and per target:
 - **No lock.** A target is *contended* if another `lock` block that may run at the same time on another thread locks
   storage that may be the same, and one of the two locks it for writing. A target that is not contended is not
   acquired at all: no other thread can be inside a conflicting block, so the acquisition would never wait and
-  nothing would ever wait for it. Contexts are structured, so "may run at the same time" is a static question: a
-  context runs from its start to the join of its future (and the thread of every context runs the initializers of
-  the `@tls` globals when it starts). Storage that is set up before the first context starts,
-  used by one context at a time, read by several contexts at once (read locks never conflict), or used after the
+  nothing would ever wait for it. Tasks are structured, so "may run at the same time" is a static question: a
+  task runs from its start to the join of its future (and the thread of every task runs the initializers of
+  the `@tls` globals when it starts). Storage that is set up before the first task starts,
+  used by one task at a time, read by several tasks at once (read locks never conflict), or used after the
   joins needs no lock in those phases.
 - **One atomic access.** A `smu` global of one machine word (an integer or `u1`) whose contended blocks all consist
   of one access needs no lock either: a read block that only computes on local variables works on a copy loaded
@@ -526,19 +526,19 @@ and per target:
 smu i64 total = 0
 
 u8 main() {
-    for i in 0..1000 { lock total as mut t { t += i as i64 } }   // no context yet: no lock
+    for i in 0..1000 { lock total as mut t { t += i as i64 } }   // no task yet: no lock
     w := thread::spawn {
         for i in 0..1000 { lock total as mut t { t += 1 } }      // `main` waits in the join: no lock
     }
     w->join()
-    lock total as t { io::println(f"{t}") }                       // the context has finished: no lock
+    lock total as t { io::println(f"{t}") }                       // the task has finished: no lock
     0
 }
 ```
 
-A context is live from its start until its future is joined or cancelled in the function that starts it (directly,
-through an array of futures, or by a callee that joins its parameter). A context whose future leaves that
-function — returned, stored, moved into another context — may run at any time, and every block it can reach keeps
+A task is live from its start until its future is joined or cancelled in the function that starts it (directly,
+through an array of futures, or by a callee that joins its parameter). A task whose future leaves that
+function — returned, stored, moved into another task — may run at any time, and every block it can reach keeps
 its locks.
 
 The block itself stays what it is for the language: the deadlock rule (D45) and the access rules are decided on
@@ -553,27 +553,30 @@ a block it contends with:
 locks: 5 `lock` blocks: 4 never contended (no lock), 0 atomic, 1 acquire a lock
 ```
 
-Since a program without contexts has no contended block at all, `smu` with `lock` blocks is the recommended form of
-mutable global state: in single-threaded code it costs as much as a plain variable, and once contexts use it the
+Since a program without tasks has no contended block at all, `smu` with `lock` blocks is the recommended form of
+mutable global state: in single-threaded code it costs as much as a plain variable, and once tasks use it the
 compiler adds exactly the locks they need.
 
 ## Atomic bookkeeping
 
 Link counts and view states are updated with atomic operations only on storage that several threads may use at the
 same time. The compiler decides this statically, per type: the *shared types* are the types of the variables
-contexts use by link and of shared-mutable storage, together with every type stored in them (fields, payloads,
+tasks use by link and of shared-mutable storage, together with every type stored in them (fields, payloads,
 elements, the targets of owners and links). A storage root of a shared type is reached only through places and links
 whose types are shared too, so every thread uses atomic operations on it; all other roots are used by one thread at a
-time — values moved into a context change threads only when the context starts and is joined, which orders the
+time — values moved into a task change threads only when the task starts and is joined, which orders the
 accesses — and keep plain (non-atomic) bookkeeping.
 
 ## Implementation
 
 The v1 implementation (compiler and runtime `oofrt`):
 
-- **Threads.** Every context runs on a thread of its own (`pthread_create` when it starts, `pthread_join` when its
-  future is joined or cancelled); there is no thread pool. The block is compiled into a function of its own (named
-  `f::context#n` in the report) whose parameters are the variables it uses.
+- **Threads.** A task of `thread::spawn` runs on a thread of its own (`pthread_create` when it starts,
+  `pthread_join` when its future is joined or cancelled). An executor keeps its threads and one FIFO queue (a mutex
+  and a futex word); a joiner that claims a queued pool task starts a thread for it. Whatever thread runs a task, it
+  runs with the task's id (views, lock owners) and with fresh thread-local globals (the `@tls` hooks run per task).
+  The block is compiled into a function of its own (named `f::task#n` in the report) whose parameters are the
+  variables it uses.
 - **Locks.** The reader-writer lock of shared-mutable storage is the access state in the metadata of its storage
   root ([Runtime checks](hbc/runtime-checks.md#where-the-metadata-lives)): `smu T` is laid out like `T`. A `lock`
   block locks all its `smu` targets in the lock order — by level (the inferred position of a global;
@@ -586,11 +589,11 @@ The v1 implementation (compiler and runtime `oofrt`):
   or a run of readers), so a writer gets in while readers keep arriving and no thread starves as long as `lock`
   blocks end. A thread spins briefly and then sleeps on the system's wait/wake primitive (`oofport_wait`) until
   the last holder hands the lock over; waiting threads need no memory besides their own stack frame.
-- **Contexts as calls.** For the analyses of the enclosing function, starting a context is like calling a function
+- **Tasks as calls.** For the analyses of the enclosing function, starting a task is like calling a function
   that keeps the links it is given until its future is joined (*since 0.0.7*, D149): the future holds them like a
   link variable while it is moved between variables, into arrays of futures and to functions that join it, and
   they end at the join. A variable used by link therefore needs no lifetime check where it is destroyed after the
-  join, and the view of the context needs no registration at run time unless an access that may conflict with it
+  join, and the view of the task needs no registration at run time unless an access that may conflict with it
   can run between the start and the join (one that definitely conflicts is a compile error). The owner's example
   has no runtime operation left:
 
@@ -598,24 +601,24 @@ The v1 implementation (compiler and runtime `oofrt`):
   mut p := Point(23, 56)
   future := thread::spawn { p.x += 1 }
   future->join()
-  p.x += 1                  // 0 checks: the view and the link of the context ended at the join
+  p.x += 1                  // 0 checks: the view and the link of the task ended at the join
   ```
 
-  The value of a joined context may contain links derived from those it was given, so the result of the join is
+  The value of a joined task may contain links derived from those it was given, so the result of the join is
   treated like the result of a call. Where the analysis cannot follow the future, its links and views are kept at
   run time as before.
 - **Shared-mutable storage** is a local variable, a global or a heap object (`*smu T`); `smu` struct fields are not
   supported yet.
-- **Cancellation** is only observed through `thread::cancelled()`; a cancelled context does not stop at waits. A
-  context reads the flag of its own future and of the contexts that join it, one after the other (each of them
+- **Cancellation** is only observed through `thread::cancelled()`; a cancelled task does not stop at waits. A
+  task reads the flag of its own future and of the tasks that join it, one after the other (each of them
   waits in its join, so the chain is alive).
-- **Panics** inside a context abort the whole program.
-- **`this`** is a link, so a context inside a method cannot use `this` (use a local variable first).
+- **Panics** inside a task abort the whole program.
+- **`this`** is a link, so a task inside a method cannot use `this` (use a local variable first).
 
 ## Open points
 
-- Unstructured (detached) contexts that may outlive their scope, restricted to isolated and `smu` captures.
-- The behaviour of panics inside contexts (currently: the whole program aborts).
+- Unstructured (detached) tasks that may outlive their scope, restricted to isolated and `smu` captures.
+- The behaviour of panics inside tasks (currently: the whole program aborts).
 - `smu` struct fields: a lock per field (a nested storage root) or per object.
 - Fewer access checks on storage that is shared-mutable (links taken in a `lock` block that provably end in the
   block).

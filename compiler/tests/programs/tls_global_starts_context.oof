@@ -1,4 +1,4 @@
-//@ compile-fail: the initializer of the `@tls` global `worker_id` starts a context
+//@ compile-fail: the initializer of the `@tls` global `worker_id` spawns a thread
 // Every thread initializes its `@tls` globals when it starts (D103): a context started by such an initializer would
 // run the initializer again on its own thread, without end.
 use std.thread

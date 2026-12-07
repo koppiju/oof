@@ -1,4 +1,4 @@
-//@ compile-fail: static mode forbids the runtime lifetime check L0002 in `build::context#1`
+//@ compile-fail: static mode forbids the runtime lifetime check L0002 in `build::task#1`
 // A lifted context block is static with its enclosing function; the unmarked callee `link` is not. (`a.next` holds a
 // node when it is overwritten: a `none` there would be known and need no check.)
 use std.thread

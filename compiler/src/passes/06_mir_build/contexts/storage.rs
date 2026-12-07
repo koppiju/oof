@@ -18,7 +18,7 @@ use crate::passes::mir_build::TyCx;
 use crate::utils::diag::Diag;
 use crate::utils::items::def_module;
 
-const WHY_FUTURE_HOLDING: &str = "a future taken from shared storage could be joined by any thread, so contexts \
+const WHY_FUTURE_HOLDING: &str = "a future taken from shared storage could be joined by any thread, so tasks \
                                    could wait for each other";
 const HINT_FUTURE_HOLDING: &str = "keep futures in local variables, owned objects, parameters and results";
 

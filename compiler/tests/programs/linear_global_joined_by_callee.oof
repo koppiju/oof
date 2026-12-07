@@ -1,5 +1,5 @@
-//@ compile-fail: a context may be joined here, which may have written `pool` until then
-// A call of a function that may join a context (here `finish`) counts as a join.
+//@ compile-fail: a task may be joined here, which may have written `pool` until then
+// A call of a function that may join a task (here `finish`) counts as a join.
 use std.thread
 @linear
 struct Conn(i32 id)

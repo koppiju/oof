@@ -1,5 +1,5 @@
 //@ run
-// A copied link to shared-mutable storage is counted while the context runs (`l`), and the structured join
+// A copied link to shared-mutable storage is counted while the task runs (`l`), and the structured join
 // guarantees that the context ends before the linked variable.
 use std.io
 use std.thread

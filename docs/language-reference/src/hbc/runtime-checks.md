@@ -9,10 +9,10 @@ which may fail and then panic, or **bookkeeping**, which cannot fail but maintai
 |---|---|---|---|
 | `L` | lifetime | destruction of a storage root (scope exit, overwrite, group destruction); a move out of a place that links may reach through the root ([moves out of linked places](../ownership/copy-move.md#moves-out-of-linked-places)) | links into it remain |
 | `R` | relocation | an operation that may reallocate a growable array buffer | links into the buffer exist |
-| `A` | access | an access to a storage root while a [held view](links-views.md#held-views) of it may be active, a context may hold a view on it, or it is shared-mutable storage | the access conflicts with an active held view or a context's view, or accesses shared-mutable storage without holding its lock |
+| `A` | access | an access to a storage root while a [held view](links-views.md#held-views) of it may be active, a task may hold a view on it, or it is shared-mutable storage | the access conflicts with an active held view or a task's view, or accesses shared-mutable storage without holding its lock |
 | `O` | ownership | moving an owner into a place inside a heap object | the destination is owned by the moved object |
 | `B` | bounds | indexing with a non-constant index | the index is out of range |
-| `T` | isolation | the start of a [context](../concurrency.md#isolation) that is given a value by move or by link | a link connects the value with storage the context cannot use |
+| `T` | isolation | the start of a [task](../concurrency.md#isolation) that is given a value by move or by link | a link connects the value with storage the task cannot use |
 | `S` | assumption | an [`assume`](assume.md) statement whose condition the compiler cannot prove (*since 0.0.6*) | the condition is false |
 | `D` | deadlock | a wait (`Future::join`, `Future::cancel`) that may happen while the thread holds a lock, or a `lock` on shared-mutable storage whose place in the [lock order](../concurrency.md#nested-locks) is not proven ([deadlock freedom](../concurrency.md#deadlock-freedom)) | the thread holds a lock on shared-mutable storage (before a join), or a lock that does not come before the new one (before a `lock`) |
 | `P` | stack | entering a function through which a recursion without a proven depth is entered ([the stack](stack.md); *since 0.0.12, preview*) | less stack remains than the code up to the next stack check can need |
@@ -104,7 +104,7 @@ Since 0.0.6 its emptiness is a static obligation (D100): an array not proven emp
 | Code | Bookkeeping | Maintains | Needed by |
 |---|---|---|---|
 | `l` | increment / decrement of a link count; with `--metadata=header` also the exposure of the target of a link converted to a raw pointer (*since 0.0.7*, see [Unsafe code](../unsafe.md#obligations-towards-hybrid-borrow-checking)) | link count of the target root | `L`, `R`, `T` |
-| `a` | registration of a held view (of a `lock` block, of a match arm with in-place bindings, or of a context for as long as it runs) | access state of the root | `A` |
+| `a` | registration of a held view (of a `lock` block, of a match arm with in-place bindings, or of a task for as long as it runs) | access state of the root | `A` |
 | `o` | update of the ownership parent (or root, see [the ownership forest](ownership-forest.md#representations)) | ownership parent (root) of a heap object | `O` (not with `--ownership-repr=descent`, *since 0.0.6*) |
 
 ## Metadata
@@ -189,7 +189,7 @@ operations and decide every check the same way.
 If no link of a target type `T` can point into a root with metadata — anywhere in the program — no operation is
 generated for links `&T` / `&mut T` at all, and destroying a value releases nothing for them, so values that store
 only such links have no destruction-time walk over them (*since 0.0.7*). Links of a type are always treated as
-counted if they cross into C (`extern` functions) or the program starts a context.
+counted if they cross into C (`extern` functions) or the program starts a task.
 
 With the metadata in the table, a heap object that needs nothing but its link count is not registered there if
 every counted link to objects of its type points to the object itself and never to a field or element inside it
@@ -202,7 +202,7 @@ registers these objects like every other root. If, in addition, every link of th
 `&*owner` or from another such link (no link to a variable, to a field or element of that type, none from C), the
 update of such a link's count goes straight to the count byte of its address, without the lookup in the table.
 
-Shared-mutable objects always have metadata (their access state is the lock). In a program that starts a context
+Shared-mutable objects always have metadata (their access state is the lock). In a program that starts a task
 every heap root has all of it, and so does every root under `--hbc=full`.
 
 ```oof
@@ -238,7 +238,7 @@ two checks there must be no
 - view registration (a `lock` block, a match arm that binds in place) and no acquisition or release of the locks of
   shared-mutable storage,
 - call (except printing and lengths) and no destruction that runs a destructor: the callee could register a view
-  or start a context,
+  or start a task,
 - assignment to, move out of or end of a variable the place is reached through (`p` in `p.x`, an index variable),
 - store through a link or into a global of a value that contains links, owners, slices, growable arrays or raw
   pointers, if the place is reached through a link, owner or array: the store could redirect it (a store of a plain
@@ -321,7 +321,7 @@ elsewhere — one that is checked dynamically — may run while the view is held
 ### Count fusion
 
 A link count is read only by lifetime checks, relocation checks, tests of `unlinked` and the isolation check of a
-context start. Between two of these, only the net change of the count matters. The compiler therefore also removes
+task start. Between two of these, only the net change of the count matters. The compiler therefore also removes
 link counting *per use*: a link that is counted and released again before any check of its root can run is not
 counted at all.
 
@@ -373,7 +373,7 @@ releases nothing. Moving it, passing it to another function, linking or slicing 
 its links as before.
 
 Counting that is removed this way disappears from the instrumentation report. Links into storage that several
-threads can reach at the same time (shared-mutable storage and the variables contexts use) are always counted.
+threads can reach at the same time (shared-mutable storage and the variables tasks use) are always counted.
 
 *Preview.* Fusion can leave a lifetime or relocation check behind whose counts nothing adds to any more: every
 link that could point into the checked storage is either never counted or counted and released again by a fused

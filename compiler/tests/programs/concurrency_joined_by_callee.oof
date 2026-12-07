@@ -1,5 +1,5 @@
 //@ run
-// A future of a context that uses a local by link may be passed to a function that joins it (D149): the
+// A future of a task that uses a local by link may be passed to a function that joins it (D149): the
 // context has finished when the call returns, so `p` is used again afterwards. `finish` joins its parameter on
 // one path and passes it on to itself on the other; `stop` cancels it.
 use std.io

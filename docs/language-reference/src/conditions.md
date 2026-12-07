@@ -158,7 +158,7 @@ For the condition to be checked on every write, **every write must be visible**:
 - a `lock` of the whole variable is allowed: every write through its binding is checked (for `smu` variables this is
   the only way to write them). A mutable link to the binding's target is an error as well;
 - a `context` that writes a captured variable writes it through a link that carries the condition: its writes are
-  checked inside the context.
+  checked inside the task.
 
 The condition of a variable never reads through a link: the target of a link can change through other links,
 without a write to the variable.

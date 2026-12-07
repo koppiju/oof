@@ -92,11 +92,11 @@ pub(crate) fn classify(tcx: &TyCx, body: &Body, root: ExprId) -> Result<Vec<Capt
                 let decl = body.local(local);
                 return Err(BadCapture {
                     span,
-                    msg: format!("a context cannot use a copy of the link `{}`", decl.name),
+                    msg: format!("a task cannot use a copy of the link `{}`", decl.name),
                     decl: (decl.span, format!("the link `{}` is declared here", decl.name)),
-                    why: "a link copied into a context could reach storage of the enclosing code while it changes",
-                    hint: "use the linked variable itself in the context (it is then used by link and protected by a \
-                           view while the context runs), or share the data in `smu` storage"
+                    why: "a link copied into a task could reach storage of the enclosing code while it changes",
+                    hint: "use the linked variable itself in the task (it is then used by link and protected by a \
+                           view while the task runs), or share the data in `smu` storage"
                         .into(),
                 });
             }
@@ -112,14 +112,14 @@ fn write_to_copy(body: &Body, local: LocalId, span: Span) -> BadCapture {
     BadCapture {
         span,
         msg: format!(
-            "`{}` is a copy captured by the context: writes inside the context would not be seen outside",
+            "`{}` is a copy captured by the task: writes inside the task would not be seen outside",
             decl.name
         ),
-        decl: (decl.span, format!("`{}` is declared here; the context gets its own copy when it starts", decl.name)),
-        why: "a context captures the copy values it uses by value, so that it does not depend on the scope that \
+        decl: (decl.span, format!("`{}` is declared here; the task gets its own copy when it starts", decl.name)),
+        why: "a task captures the copy values it uses by value, so that it does not depend on the scope that \
               started it",
         hint: format!(
-            "to change the value only inside the context, copy it into a local there (`mut c := {}`); to share it \
+            "to change the value only inside the task, copy it into a local there (`mut c := {}`); to share it \
              with the enclosing code, declare it `smu` and write it in a `lock` block",
             decl.name
         ),

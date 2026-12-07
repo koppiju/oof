@@ -1,5 +1,5 @@
-//@ panic: write conflicts with the shared view of a running context
-// The write through `l` reaches `acc`, which the running context uses by link: the access check names the context.
+//@ panic: write conflicts with the shared view of a running task
+// The write through `l` reaches `acc`, which the running task uses by link: the access check names the context.
 use std.io
 use std.thread
 struct Acc(i32 total)

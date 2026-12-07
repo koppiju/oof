@@ -1,4 +1,4 @@
-//@ compile-fail: the future of a context that uses a copy of the link `l` must be stored in a local variable or joined right away
+//@ compile-fail: the future of a task that uses a copy of the link `l` must be stored in a local variable or joined right away
 // A context that copies a link to shared-mutable storage is structured: the link may point to a local variable
 // (here `c`), so the future cannot leave the scope of the link.
 use std.thread

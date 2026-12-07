@@ -510,10 +510,10 @@ const char *oofrt_access_conflict(int64_t views, bool write) {
         }
     } else if (thread < 0) {
         if ((uint32_t)-thread != oofrt_thread_id()) {
-            return "access conflicts with the exclusive view of a running context";
+            return "access conflicts with the exclusive view of a running task";
         }
     } else if (thread > 0 && write) {
-        return "write conflicts with the shared view of a running context";
+        return "write conflicts with the shared view of a running task";
     }
     return NULL;
 }
@@ -573,19 +573,19 @@ static const char *oofrt_add_thread_view(int64_t old, int64_t *next, const void 
     const oofrt_thread_view *v = arg;
     int32_t lock = oofrt_lock_views(old), thread = oofrt_thread_views(old);
     if (thread >= OOFRT_SMU) {
-        return "a context cannot hold a view on shared-mutable storage";
+        return "a task cannot hold a view on shared-mutable storage";
     }
     if (lock != 0 && (v->exclusive || lock == OOFRT_EXCLUSIVE)) {
-        return "the context's view conflicts with a held view";
+        return "the task's view conflicts with a held view";
     }
     if (v->exclusive) {
         if (thread != 0) {
-            return "the context's exclusive view conflicts with the view of another context";
+            return "the task's exclusive view conflicts with the view of another task";
         }
         *next = oofrt_views(lock, -(int32_t)v->thread);
     } else {
         if (thread < 0) {
-            return "the context's shared view conflicts with the exclusive view of another context";
+            return "the task's shared view conflicts with the exclusive view of another task";
         }
         *next = oofrt_views(lock, thread + 1);
     }
@@ -659,7 +659,7 @@ static uint32_t oofrt_fresh_tid(void) {
     }
     uint32_t id = __atomic_fetch_add(&oofrt_next_tid, 1, __ATOMIC_RELAXED);
     if (id > (uint32_t)OOFRT_SMU_COUNT) {
-        oofrt_panic("too many contexts", "<runtime>", 0, 0);
+        oofrt_panic("too many tasks", "<runtime>", 0, 0);
     }
     return id;
 }
@@ -1084,7 +1084,7 @@ static void oofrt_start_thread(oofrt_task *task) {
     __atomic_store_n(&oofrt_concurrent, true, __ATOMIC_RELAXED);
 #endif
     if (oofport_thread_start(&task->thread, oofrt_task_main, task, task->stack) != 0) {
-        oofrt_panic("cannot start a thread for a context", "<runtime>", 0, 0);
+        oofrt_panic("cannot start a thread for a task", "<runtime>", 0, 0);
     }
 }
 
@@ -1157,7 +1157,7 @@ static void *oofrt_worker_main(void *arg) {
         } else {
             oofrt_start_thread(t);
             if (oofport_thread_join(t->thread) != 0) {
-                oofrt_panic("cannot join the thread of a context", "<runtime>", 0, 0);
+                oofrt_panic("cannot join the thread of a task", "<runtime>", 0, 0);
             }
         }
     }
@@ -1245,7 +1245,7 @@ static void oofrt_wait_queued(oofrt_task *task) {
     if (!task->serial && oofrt_claim(task)) {
         oofrt_start_thread(task);
         if (oofport_thread_join(task->thread) != 0) {
-            oofrt_panic("cannot join the thread of a context", "<runtime>", 0, 0);
+            oofrt_panic("cannot join the thread of a task", "<runtime>", 0, 0);
         }
         return;
     }
@@ -1265,7 +1265,7 @@ void oofrt_task_join(oofrt_task *task) {
     if (task->queued) {
         oofrt_wait_queued(task);
     } else if (oofport_thread_join(task->thread) != 0) {
-        oofrt_panic("cannot join the thread of a context", "<runtime>", 0, 0);
+        oofrt_panic("cannot join the thread of a task", "<runtime>", 0, 0);
     }
     for (size_t i = 0; i < task->nviews; i++) {
         oofrt_update_views(task->views[i].root, true, oofrt_remove_thread_view, &task->views[i]);

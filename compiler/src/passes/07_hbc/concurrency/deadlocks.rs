@@ -157,6 +157,19 @@ impl Checker<'_, '_> {
         Reason::new(ReasonKind::Parameter, format!("`{name}` may be called {when}"))
     }
 
+    /// `diag` with the chain of calls from `g` down to a join it may reach.
+    fn join_chain(&self, g: DefId, diag: Diag) -> Diag {
+        let here = |_, _, f: &str| format!("`{f}` joins or cancels a task here");
+        let w = Wording { here: &here, which: "may join a task" };
+        call_summaries::explain(self.explain.program, &self.joins, (g, &()), &w, diag)
+    }
+
+    /// `diag` with a label on the spawn of the task of a serial executor that the function `task` was lifted from.
+    fn serial_task(&self, diag: Diag, task: DefId) -> Diag {
+        let decl = self.explain.program.def(task);
+        diag.label(decl.module, decl.span, "this task runs on a serial executor, which it holds while it runs")
+    }
+
     /// The verdict of the deadlock check of a join (`test`: of the test `unlocked`), and its error.
     fn join(
         &self,
@@ -169,24 +182,22 @@ impl Checker<'_, '_> {
         let definitely = s.definitely().next().is_some();
         if s.in_serial_task() && !test && !self.infeasible.contains(&id) {
             let msg = "deadlock: a task of a serial executor waits for another task".to_string();
-            let diag = Diag::error(self.module(d), span, msg.clone())
-                .local_label(span, "waiting here")
-                .note(SERIAL_NOTE)
-                .hint("join the future in the code that spawned this task, or spawn the task with `thread::spawn`");
+            let diag = self.serial_task(Diag::error(self.module(d), span, msg.clone()), d);
+            let diag = diag.local_label(span, "waiting here").note(SERIAL_NOTE).hint(SERIAL_HINT);
             return (Verdict::Refuted(msg), Some(diag));
         }
         if definitely && !test && !self.infeasible.contains(&id) {
-            let msg = "deadlock: waiting for a context while holding a lock on shared-mutable storage".to_string();
+            let msg = "deadlock: waiting for a task while holding a lock on shared-mutable storage".to_string();
             let body = &self.explain.bodies[&d];
             let diag = held_lock_sites(body, at, &|_| true)
                 .into_iter()
                 .fold(Diag::error(self.module(d), span, msg.clone()), |diag, s| {
                     diag.local_label(s, "this `lock` block holds a lock on shared-mutable storage until its end")
                 })
-                .local_label(span, "waiting for a context here")
+                .local_label(span, "waiting for a task here")
                 .note(
-                    "a thread that holds a lock on shared-mutable storage must not wait for a context (D45): the \
-                     context might wait for the lock",
+                    "a thread that holds a lock on shared-mutable storage must not wait for a task (D45): the \
+                     task might wait for the lock",
                 )
                 .hint("join or cancel futures after the `lock` block");
             return (Verdict::Refuted(msg), Some(diag));
@@ -288,29 +299,22 @@ impl Checker<'_, '_> {
         let callee = item_path(self.explain.program, g);
         if first == LockKey::Executor && self.joins.contains_key(&g) {
             let msg = format!("deadlock: `{callee}` may wait for another task, but a task of a serial executor calls it");
-            let diag = Diag::error(self.module(d), span, msg).local_label(span, format!("`{callee}` is called here"));
-            let here = |_, _, f: &str| format!("`{f}` joins or cancels a task here");
-            let w = Wording { here: &here, which: "may join a task" };
-            let diag = call_summaries::explain(self.explain.program, &self.joins, (g, &()), &w, diag);
-            return Some(diag.note(SERIAL_NOTE).hint(
-                "join the future in the code that spawned this task, or spawn the task with `thread::spawn`",
-            ));
+            let diag = self.serial_task(Diag::error(self.module(d), span, msg), d);
+            let diag = self.join_chain(g, diag.local_label(span, format!("`{callee}` is called here")));
+            return Some(diag.note(SERIAL_NOTE).hint(SERIAL_HINT));
         }
         let held: Vec<LockKey> = held.into_iter().filter(|k| *k != LockKey::Executor).collect();
         let first = *held.first()?;
         if self.joins.contains_key(&g) {
             let msg = format!(
-                "deadlock: `{callee}` may wait for a context (join or cancel), but it is called while a lock on \
+                "deadlock: `{callee}` may wait for a task (join or cancel), but it is called while a lock on \
                  shared-mutable storage is held"
             );
-            let diag = self.explain.held(Diag::error(self.module(d), span, msg), d, at, first);
-            let here = |_, _, f: &str| format!("`{f}` joins or cancels a context here");
-            let w = Wording { here: &here, which: "may join a context" };
-            let diag = call_summaries::explain(self.explain.program, &self.joins, (g, &()), &w, diag);
+            let diag = self.join_chain(g, self.explain.held(Diag::error(self.module(d), span, msg), d, at, first));
             return Some(
                 diag.note(
-                    "a thread that holds a lock on shared-mutable storage must not wait for a context (D45): \
-                                    the context might wait for the lock",
+                    "a thread that holds a lock on shared-mutable storage must not wait for a task (D45): \
+                                    the task might wait for the lock",
                 )
                 .hint(
                     "move the call after the `lock` block; or, if the join can never happen while a lock is held, \
@@ -336,6 +340,9 @@ impl Checker<'_, '_> {
         ))
     }
 }
+
+/// How to avoid a wait in a task of a serial executor.
+const SERIAL_HINT: &str = "join the future in the code that spawned this task, or spawn the task with `thread::spawn`";
 
 /// Why a task of a serial executor must not wait.
 const SERIAL_NOTE: &str = "a serial executor runs its tasks one after another on one thread: a task that waits for \

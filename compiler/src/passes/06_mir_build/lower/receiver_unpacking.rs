@@ -118,7 +118,7 @@ pub(crate) fn unpacked_linked_receivers<'b>(
             )
             .hint(format!(
                 "keep links into values of `{name}` out of fields, globals and values with destructors, and do not \
-                 create them in code that destructors or contexts run; otherwise use `self` in place and take its \
+                 create them in code that destructors or spawned tasks run; otherwise use `self` in place and take its \
                  optional fields (`if some(x) = self.f {{ .. }}`), or make the destructor explicit (remove \
                  `@implicit`): then values of `{name}` are consumed by calling it"
             ));

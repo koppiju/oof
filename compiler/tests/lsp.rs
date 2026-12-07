@@ -1287,6 +1287,27 @@ fn completion_offers_the_methods_of_blanket_impls() {
     client.shutdown();
 }
 
+/// D232: the contextual keyword `spawn` is offered after `thread::` (with the module's items) and after an executor.
+#[test]
+fn completion_offers_spawn_after_thread_and_executors() {
+    let main = uri(&workspace("completion_spawn").join("main.oof"));
+    let mut client = Client::start();
+    let program = "use std.thread\nu8 main() {\n    tp := thread::pool(2)\n";
+    let labels = |client: &mut Client, text: &str, needle: &str| -> Vec<String> {
+        let items = client.completions_after(&main, text, needle, 0);
+        items.iter().map(|i| i.split(": ").next().unwrap().to_string()).collect()
+    };
+    let text = format!("{program}    f := thread::\n}}\n");
+    client.open(&main, &text);
+    let items = labels(&mut client, &text, "thread::");
+    assert!(items.contains(&"spawn".to_string()) && items.contains(&"pool".to_string()), "{items:?}");
+    let text = format!("{program}    f := tp.\n}}\n");
+    client.change(&main, 2, &text);
+    let items = labels(&mut client, &text, "tp.");
+    assert!(items.contains(&"spawn".to_string()) && !items.contains(&"handle".to_string()), "{items:?}");
+    client.shutdown();
+}
+
 /// After `.`, every method a call accepts is offered, found with the type checker's own method lookup: the methods of
 /// the standard library and of the traits implemented (`to_str` of `Fmt`, `clone`, `cmp`), on literals as well as
 /// on values of every kind of type, also where the statement being written is cut short.

@@ -1,4 +1,4 @@
-//@ compile-fail: `acc` cannot be written here: a running context reads it until its future is joined
+//@ compile-fail: `acc` cannot be written here: a running task reads it until its future is joined
 // The enclosing code writes a variable while a context reads it through a link (the context holds a shared view on
 // it).
 use std.thread

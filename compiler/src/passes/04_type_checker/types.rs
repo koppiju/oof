@@ -205,7 +205,7 @@ impl<'p> Checker<'p> {
                     self.error_because(
                         t.span,
                         "`Future` takes exactly one type argument: `Future[T]`",
-                        "`T` is the type of the value the context computes",
+                        "`T` is the type of the value the task computes",
                         "write `Future[T]`",
                     );
                     return self.common.error;

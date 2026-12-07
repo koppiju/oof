@@ -49,7 +49,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   replaces `context::cancelled()`. `spawn` is a contextual keyword (coloured as one); a bare `spawn` is reserved for
   coroutines. `context { .. }`, `context::cancelled()` and `Promise` are errors with machine-applicable fixes. All
   static guarantees of contexts carry over unchanged: captures by copy, move and view, isolation, structured joins,
-  futures on the spawn tree, deadlock freedom.
+  futures on the spawn tree, deadlock freedom. Diagnostics, the report and the references call spawned code a
+  *task* (lifted as `main::task#1`); completion offers `spawn` after `thread::` and after an executor.
 - Item imports bind only the items (Q116b): `use .x::{ A }`, `use std.foo::{ A, B }` and `use P::*` no longer bind
   the module name `x` / `foo` as well, so it stays free for other names (a parameter `text` next to imports from
   `estd.tui.text`). Only `use P` and `use P as m` bind a module. Naming a module that is only item-imported

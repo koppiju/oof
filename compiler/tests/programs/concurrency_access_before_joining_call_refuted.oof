@@ -1,4 +1,4 @@
-//@ compile-fail: `p` cannot be written here: a running context uses it until its future is joined
+//@ compile-fail: `p` cannot be written here: a running task uses it until its future is joined
 // The context writes `p` until `finish` joins it (D149): an access between the start and that call conflicts on
 // every run.
 use std.thread

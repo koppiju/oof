@@ -17,7 +17,7 @@
 //! **Invalidation.** Every statement and call that may write the global (`global_writes`: direct writes, mutable
 //! links to it, `push`, calls of functions that may write it, also through destructors, started contexts and
 //! function pointers) ends its facts. A context runs concurrently from its start until it is joined, so every
-//! operation that may join a context — `Future::join`, `Future::cancel`, and calls of functions that may join one,
+//! operation that may join a task — `Future::join`, `Future::cancel`, and calls of functions that may join one,
 //! also through destructors and function pointers — counts as a write of every global that some context may write.
 //!
 //! *Soundness of the end of `main`.* A context writes a global only between its start and its join. Futures are
@@ -395,7 +395,7 @@ impl Obligations<'_> {
     }
 
     /// The effect of a call that may write the globals `writes` and, if `joins`, join a context (after which every
-    /// global that a context may write may have been written).
+    /// global that a task may write may have been written).
     fn call_effects(&self, s: &mut State, writes: &Globals, joins: bool, span: Span) {
         let all: Vec<DefId> = self.rel.tcx.typed.linear_globals.iter().copied().collect();
         for g in all {
@@ -527,7 +527,7 @@ impl Obligations<'_> {
         let (when, place) = match main {
             true => ("`main` ends", "the end of `main`"),
             false => {
-                ("the context ends (its thread destroys its instance of the `@tls` global)", "the end of the context")
+                ("the task ends (it destroys its instance of the `@tls` global)", "the end of the task")
             }
         };
         let msg = format!("the global `{}` holds linear values and may not be empty when {when}", decl.name);
@@ -538,7 +538,7 @@ impl Obligations<'_> {
         let mut joins = false;
         for (lo, hi, joined) in refills {
             let label = match joined {
-                true => format!("a context may be joined here, which may have written `{}` until then", decl.name),
+                true => format!("a task may be joined here, which may have written `{}` until then", decl.name),
                 false => format!("`{}` may be refilled here", decl.name),
             };
             joins |= *joined;
@@ -546,8 +546,8 @@ impl Obligations<'_> {
         }
         if joins {
             d = d.note(format!(
-                "a context may write `{}` at any time until it is joined, so it must be emptied after the last \
-                 operation that may join a context",
+                "a task may write `{}` at any time until it is joined, so it must be emptied after the last \
+                 operation that may join a task",
                 decl.name
             ));
         }

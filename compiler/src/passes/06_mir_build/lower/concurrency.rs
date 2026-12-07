@@ -130,12 +130,12 @@ impl Builder<'_, '_> {
             ops.push(op);
             let view = c.mode.holds_view().then(|| {
                 let kind = if c.mode == CaptureMode::Write { "an exclusive" } else { "a shared" };
-                let desc = format!("context view: {kind} view of `{name}` while the context runs");
+                let desc = format!("task view: {kind} view of `{name}` while the task runs");
                 self.site(RtKind::ViewRegistration, desc)
             });
             let isolation = (c.mode != CaptureMode::Copy && c.mode != CaptureMode::Smu && self.may_reach_others(ty))
                 .then(|| {
-                    let desc = format!("isolation check: the context uses `{name}`");
+                    let desc = format!("isolation check: the task uses `{name}`");
                     self.site(RtKind::IsolationCheck, desc)
                 });
             args.push(SpawnArg { mode: c.mode, view, isolation });

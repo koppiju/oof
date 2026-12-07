@@ -193,9 +193,9 @@ impl<'p> Checker<'p> {
             return Some(idx);
         }
         let d = if self.b.context_depth > 0 {
-            self.err(span, format!("`{}` cannot leave a `context` block", what))
-                .note("a `context` block runs on another thread; its code cannot jump into the enclosing code")
-                .hint("end the context with its value, and branch on the value after joining the future")
+            self.err(span, format!("`{}` cannot leave a spawned block", what))
+                .note("a spawned block runs on another thread; its code cannot jump into the enclosing code")
+                .hint("end the block with its value, and branch on the value after joining the future")
         } else {
             self.err(span, format!("`{}` outside of a loop", what))
                 .note(format!("`{what}` applies to the innermost enclosing loop, and there is none"))
@@ -322,8 +322,8 @@ impl<'p> Checker<'p> {
         self.leave_all_loops(span);
         if self.b.context_depth > 0 {
             let d = self
-                .err(span, "`return` cannot be used in a `context` block")
-                .note("a `context` block runs on another thread; it cannot return from the enclosing function")
+                .err(span, "`return` cannot be used in a spawned block")
+                .note("a spawned block runs on another thread; it cannot return from the enclosing function")
                 .hint("end the block with its value instead: it becomes the value of the future");
             self.emit(d);
         }

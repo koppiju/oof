@@ -1,4 +1,4 @@
-//@ compile-fail: the future `future` of a context that uses `p` by link can only be joined or cancelled
+//@ compile-fail: the future `future` of a task that uses `p` by link can only be joined or cancelled
 // A future that is joined on one branch and returned on the other may outlive `p` on the second path: the join
 // is not visible on every path, so the structured-context rule rejects the program (D149 ends the links and
 // views of a context only at joins on every path).

@@ -195,7 +195,7 @@ fn explicit_lock_operations_are_listed_only_with_report_all() {
     assert_eq!(code, Some(0));
     assert!(!default.contains("K0001") && !default.contains("acquire the lock"), "{default}");
     // D149: no access check reads the views of the contexts while they run, so they are erased
-    assert!(!default.contains("a shared view of `x` while the context runs"), "{default}");
+    assert!(!default.contains("a shared view of `x` while the task runs"), "{default}");
     let (_, all, _) = check_with(file, &["--report=all", "--diagnostics=plain"]);
     assert!(all.contains("K0001  blocking"), "{all}");
     let (_, json, _) = check_with(file, &["--report=json"]);
@@ -332,7 +332,7 @@ fn build_prints_the_stack_bounds() {
     let (code, stdout, stderr) = build_program("stack_bounded_recursion", &["--report=json"]);
     assert_eq!(code, Some(0), "{stderr}");
     assert!(stderr.contains("stack: proven, main needs at most "), "{stderr}");
-    assert!(stderr.contains(", a context at most "), "{stderr}");
+    assert!(stderr.contains(", a task at most "), "{stderr}");
     let report: serde_json::Value = serde_json::from_str(&stdout).expect("the report is JSON");
     let entries = report["stack"]["entries"].as_array().expect("the bounds of the entry points");
     assert_eq!(entries.len(), 3, "main and two contexts: {entries:?}");

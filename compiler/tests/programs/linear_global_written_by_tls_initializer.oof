@@ -1,4 +1,4 @@
-//@ compile-fail: a context may be joined here, which may have written `pool` until then
+//@ compile-fail: a task may be joined here, which may have written `pool` until then
 // Every context's thread runs the `@tls` initializers first, which may write shared globals: here `fill` refills
 // `pool` in the thread of the context (review finding).
 use std.io
