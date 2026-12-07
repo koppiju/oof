@@ -222,13 +222,75 @@ fn re_exported_modules_can_be_imported() {
     assert_eq!(e.hints()[0], "import it from where it is declared: `use std.math`");
 }
 
+/// A program `app/main.oof` with the source `main`, depending on the library `greet` in `libs/greet` (`src/lib.oof`
+/// re-exporting `Word` of `src/words.oof`, which uses `dep.color` if `color` is true), which declares the library
+/// `color`; with the dependencies as given to the loader.
+fn dependency_program(main: &str, color: bool) -> (PathBuf, Overlay, Dependencies) {
+    let dir = std::env::temp_dir().join("oof-dependencies");
+    let mut sources = Overlay::default();
+    sources.set(dir.join("app/main.oof"), main.into());
+    let greet = dir.join("libs/greet/src");
+    sources.set(greet.join("lib.oof"), "pub use .words::{ Word }\npub use src.words\n".into());
+    let words = if color { "use dep.color\n@copy pub struct Word(u32 len)\n" } else { "@copy pub struct Word(u32 len)\n" };
+    sources.set(greet.join("words.oof"), words.into());
+    sources.set(dir.join("libs/color/src/lib.oof"), "pub u32 RED = 1\n".into());
+    let mut deps = Dependencies::default();
+    deps.add(None, "greet", dir.join("libs/greet")).unwrap();
+    deps.add(Some("greet"), "color", dir.join("libs/color")).unwrap();
+    (dir.join("app/main.oof"), sources, deps)
+}
+
+fn load_with_dependencies(root: &FsPath, sources: &Overlay, deps: &Dependencies) -> (Program, Diags) {
+    let mut diags = Diags::default();
+    let p = load_program_with(root, deps, sources, PreludeModules::Used, &mut diags);
+    (p, diags)
+}
+
 #[test]
-fn dependency_paths_are_reserved() {
-    let src = "use dep.json\n";
-    let (_, d) = load(src);
-    let e = d.errors().next().expect("an error");
-    assert_eq!(e.msg, "dependencies are not supported yet");
-    assert_eq!(d.errors().count(), 1);
+fn dependency_paths_name_the_modules_of_libraries() {
+    let main = "use dep.greet::{ Word }\nuse dep.greet.words\nu8 main() { 0 }\n";
+    let (root, sources, deps) = dependency_program(main, true);
+    let (p, d) = load_with_dependencies(&root, &sources, &deps);
+    assert!(!d.has_errors(), "{:?}", d.list);
+    for name in ["dep.greet", "dep.greet.words", "dep.color"] {
+        let m = p.module_named(name).unwrap_or_else(|| panic!("{name} is not loaded"));
+        assert!(!p.module(m).is_library(), "dependencies are user code");
+    }
+    assert!(matches!(p.lookup(p.root, "Word"), Some(Binding::Def(_))));
+    // `.words` and `src.words` in the library name the same module
+    assert_eq!(p.modules.iter().filter(|m| m.name == "dep.greet.words").count(), 1);
+}
+
+#[test]
+fn dependency_errors() {
+    let message = |main: &str, color: bool, deps: Option<Dependencies>| {
+        let (root, sources, all) = dependency_program(main, color);
+        let (_, d) = load_with_dependencies(&root, &sources, &deps.unwrap_or(all));
+        let e = d.errors().next().expect("an error");
+        (e.msg.clone(), e.hints().iter().map(|h| h.to_string()).collect::<Vec<_>>())
+    };
+    let (msg, hints) = message("use dep.gret\n", false, None);
+    assert_eq!((msg.as_str(), hints), ("there is no dependency 'gret'", vec!["did you mean 'greet'?".to_string()]));
+    let (msg, hints) = message("use dep.json\n", false, None);
+    assert_eq!(msg, "there is no dependency 'json'");
+    assert!(hints[0].contains("poof add") && hints[0].contains("--dep json=<dir>"), "{hints:?}");
+    // `color` is a dependency of `greet`, not of the program
+    let (msg, hints) = message("use dep.color\n", false, None);
+    assert_eq!(msg, "'color' is not a dependency of the program");
+    assert!(hints[0].contains("poof add"), "{hints:?}");
+    // `greet` uses `color` without declaring it
+    let mut undeclared = Dependencies::default();
+    undeclared.add(None, "greet", std::env::temp_dir().join("oof-dependencies/libs/greet")).unwrap();
+    undeclared.add(None, "color", std::env::temp_dir().join("oof-dependencies/libs/color")).unwrap();
+    let (msg, hints) = message("use dep.greet\nuse dep.greet.words\n", true, Some(undeclared));
+    assert_eq!(msg, "'color' is not a dependency of the package 'greet'");
+    assert_eq!(hints, ["add 'color' to the [dependencies] of the poof.toml of 'greet'"]);
+    assert_eq!(message("use dep.greet.nope\n", false, None).0, "the dependency 'greet' has no module 'dep.greet.nope'");
+    let mut elsewhere = Dependencies::default();
+    elsewhere.add(None, "greet", std::env::temp_dir().join("oof-dependencies/no-such-dir")).unwrap();
+    let (msg, hints) = message("use dep.greet\n", false, Some(elsewhere));
+    assert!(msg.starts_with("the dependency 'greet' has no root module '") && msg.ends_with("src/lib.oof'"), "{msg}");
+    assert!(hints[0].contains("the directory of the library"), "{hints:?}");
 }
 
 #[test]
@@ -316,6 +378,6 @@ fn prelude_modules_are_loaded_when_used() {
     let mut diags = Diags::default();
     let mut files = Overlay::default();
     files.set(PathBuf::from("/p/main.oof"), "u8 main() { 0 }\n".into());
-    let all = load_program_with(FsPath::new("/p/main.oof"), &files, PreludeModules::All, &mut diags);
+    let all = load_program_with(FsPath::new("/p/main.oof"), &Dependencies::default(), &files, PreludeModules::All, &mut diags);
     assert!(all.deferred_prelude.is_empty() && io.iter().all(|m| all.module_named(m).is_some()));
 }

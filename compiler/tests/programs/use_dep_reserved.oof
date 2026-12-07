@@ -1,4 +1,0 @@
-//@ compile-fail: dependencies are not supported yet
-use dep.json
-
-u8 main() { 0 }

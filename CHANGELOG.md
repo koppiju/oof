@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Dependencies (D237): the path root `dep` names the modules of libraries outside liboof: `use dep.tui` is the
+  file `src/lib.oof` of the library `tui`, `use dep.tui.widgets` its `src/widgets.oof`. `oofc build --dep
+  tui=<dir>` gives a dependency (`--dep tui/ansi=<dir>` one of `tui`); each package uses only the dependencies it
+  declares, and the errors say which one is missing and how to add it. Dependencies are user code, analysed with
+  the program; their tests are not run with the program's. The language server finds the dependencies that `poof`
+  recorded and completes, hovers and goes to definition into their files.
 - The build tool `poof` has a book of its own, the poof reference (`docs/poof-reference`): getting started, the
   commands, the project file `poof.toml`, the modes and troubleshooting. The compiler reference keeps a short pointer.
 - The generated C code (and the order of diagnostics and reasons) is the same in every build of a program: the

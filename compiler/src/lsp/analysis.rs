@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 use lsp_types::{Diagnostic, Url};
 
+use crate::datastructures::dependencies::Dependencies;
 use crate::datastructures::ir::mir::ErrorRelease;
 use crate::datastructures::library::{LibraryFns, PreludeModules};
 use crate::datastructures::symbols::SymbolTable;
@@ -232,7 +233,7 @@ pub fn analyse<'a>(roots: impl IntoIterator<Item = &'a Path>, sources: &Overlay)
     let mut out = Analysis::default();
     for root in roots {
         if !is_library_file(root) && !out.in_complete_program(root) {
-            out.add(ProgramAnalysis::new(driver::front_end(root, sources, library, PreludeModules::All)));
+            out.add(ProgramAnalysis::new(driver::front_end(root, &Dependencies::recorded_for(root), sources, library, PreludeModules::All)));
         }
     }
     out

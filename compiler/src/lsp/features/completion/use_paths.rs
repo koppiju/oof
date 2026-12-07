@@ -1,4 +1,4 @@
-//! Completion in `use` and `ext` items: the roots `std` and `src`, the modules and directories after a `.` of a
+//! Completion in `use` and `ext` items: the roots (`std`, `src`, `dep`, ...) and the dependencies after `dep.`, the modules and directories after a `.` of a
 //! module path (`use std.`, `use .`, `use src.net.`), and the public items of a module after `::` (`use .geo::`,
 //! `use .geo::{ Point, `). Module paths are resolved like the resolver resolves them ([`module_target`]), and the
 //! directories are listed through the program's [`SourceProvider`], so unsaved files count.
@@ -11,6 +11,7 @@ use std::collections::HashSet;
 
 use lsp_types::{CompletionItem, CompletionItemKind, TextEdit};
 
+use crate::datastructures::dependencies::{DEPENDENCY_ROOT, LIBRARY_ROOT, package_of};
 use crate::datastructures::ir::ast::{self, ItemKind, UseTree};
 use crate::datastructures::span::Span;
 use crate::passes::parser::parse_module;
@@ -102,23 +103,33 @@ impl FileView<'_> {
             return Vec::new();
         }
         let module = |name: &str, detail: &str| plain_item(name, CompletionItemKind::MODULE, detail, Rank::Item);
+        let program = &self.analysis.program;
         if !path.relative && path.segments.is_empty() {
             let layers = Layer::ALL.into_iter().map(|l| module(l.root(), l.description()));
-            return layers.chain([module("src", "the source root")]).collect();
+            let roots = [module("src", "the source root"), module(DEPENDENCY_ROOT, "the dependencies")];
+            return layers.chain(roots).collect();
         }
         if !path.relative && Layer::of_module(path.segments[0]).is_some() {
             return library_entries(&path.segments.join("."));
         }
-        let program = &self.analysis.program;
+        if !path.relative && path.segments == [DEPENDENCY_ROOT] {
+            let deps = &program.dependencies;
+            let declared = deps.declared_by(package_of(&program.module(self.module).name));
+            return declared.into_iter().map(|name| module(name, &format!("the dependency {name}"))).collect();
+        }
         let current = program.module(self.module);
         let mut names = path.segments.clone();
         names.push("_");
-        let Some((dotted, file)) = module_target(current, &program.source_root(), path.relative, &names) else {
+        let Some((dotted, file)) = module_target(current, &program.source_root(), &program.dependencies, path.relative, &names) else {
             return Vec::new();
         };
         let (Some(dir), Some(prefix)) = (file.parent(), dotted.strip_suffix("_")) else { return Vec::new() };
         let entries = self.sources.entries(dir).into_iter();
-        let others = entries.filter(|(name, is_dir)| *is_dir || dir.join(format!("{name}.oof")) != current.file);
+        // a library's root module `src/lib.oof` is named by the path of the package itself (`dep.tui`)
+        let package_dir = !path.relative && path.segments.len() == 2 && path.segments[0] == DEPENDENCY_ROOT;
+        let others = entries
+            .filter(|(name, is_dir)| *is_dir || dir.join(format!("{name}.oof")) != current.file)
+            .filter(|(name, is_dir)| *is_dir || !(package_dir && name == LIBRARY_ROOT));
         let item = |(name, is_dir): (String, bool)| match is_dir {
             true => plain_item(&name, CompletionItemKind::FOLDER, "directory", Rank::Item),
             false => module(&name, &format!("module {prefix}{name}")),
@@ -130,7 +141,7 @@ impl FileView<'_> {
     fn module_item_names(&self, path: &UsePath) -> Vec<CompletionItem> {
         let program = &self.analysis.program;
         let current = program.module(self.module);
-        let target = module_target(current, &program.source_root(), path.relative, &path.segments);
+        let target = module_target(current, &program.source_root(), &program.dependencies, path.relative, &path.segments);
         let Some((dotted, file)) = target else { return Vec::new() };
         if let Some(m) = program.module_named(&dotted) {
             return self.module_items(m);
