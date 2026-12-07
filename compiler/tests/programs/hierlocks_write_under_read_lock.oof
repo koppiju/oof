@@ -1,0 +1,26 @@
+//@ compile-fail: cannot write `ps[i].stats.score` here: it is only locked for reading
+// D142: a write through the binding of an inner read lock is reported as a place locked only for reading, with an
+// inner write lock on just the changed part as the fix (see `hierlocks_write_inner_part.oof`).
+use std.io
+use std.thread
+
+struct Stats(u64 score)
+struct Player([char] name, Stats stats)
+struct World([Player] players)
+
+sync World world = World([Player("ada", Stats(0)), Player("bob", Stats(0)), Player("cy", Stats(0))])
+
+u0 reward(usize i) {
+    lock world as w {
+        lock w.players as ps {
+            ps[i].stats.score += 10
+        }
+    }
+}
+
+u8 main() {
+    tasks := for i in 0 .. 3usize { thread::spawn reward(i) }
+    for t in tasks { t->join() }
+    lock world as w { for p in &w.players { io::println(f"{p.name}: {p.stats.score}") } }
+    0
+}

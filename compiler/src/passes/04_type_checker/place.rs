@@ -21,19 +21,42 @@ pub(super) enum PlaceMut {
     Immutable(String),
 }
 
+/// A change of a place that needs it to be mutable.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Change<'a> {
+    /// an assignment (plain or compound) to the reported place, with the span of the whole assignment
+    Assign(Span),
+    /// any other change, described as "cannot lock this place mutably", ...
+    Other(&'a str),
+}
+
+impl<'a> Change<'a> {
+    /// What cannot be done ("cannot assign to this place", ...), completed by the reason.
+    pub(super) fn what(self) -> &'a str {
+        match self {
+            Change::Assign(_) => "cannot assign to this place",
+            Change::Other(what) => what,
+        }
+    }
+}
+
 impl<'p> Checker<'p> {
     /// Reports `what` ("cannot assign to this place", ...) with the reason if the place `e` is immutable.
     pub(super) fn require_mutable_place(&mut self, e: ExprId, span: Span, what: &str) {
         if let Some(PlaceMut::Immutable(why)) = self.place_mut(e) {
-            self.report_immutable(e, span, format!("{}: {}", what, why));
+            self.report_immutable(e, span, Change::Other(what), &why);
         }
     }
 
-    /// Reports the error `msg` at `span` for a change of the immutable place `e`, naming what makes it immutable
-    /// and how to make it mutable.
-    pub(super) fn report_immutable(&mut self, e: ExprId, span: Span, msg: String) {
+    /// Reports the `change` at `span` of the immutable place `e` (immutable because `why`), naming what makes it
+    /// immutable and how to make it mutable. A place reached through a read lock of shared storage is reported
+    /// with the write locks that allow the change.
+    pub(super) fn report_immutable(&mut self, e: ExprId, span: Span, change: Change<'_>, why: &str) {
+        if self.report_read_locked(e, span, change) {
+            return;
+        }
         let (labels, hint) = self.immutability_source(e);
-        let d = labels.into_iter().fold(self.err(span, msg), |d, l| d.with_label(l)).hint(hint);
+        let d = labels.into_iter().fold(self.err(span, format!("{}: {why}", change.what())), |d, l| d.with_label(l)).hint(hint);
         self.emit(d);
     }
 

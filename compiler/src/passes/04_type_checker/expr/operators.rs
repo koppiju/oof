@@ -9,7 +9,7 @@ use crate::datastructures::types::numeric::NumClass;
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::passes::type_checker::{Checker, path_str};
 use crate::passes::type_checker::infer::InferTable;
-use crate::passes::type_checker::place::PlaceMut;
+use crate::passes::type_checker::place::{Change, PlaceMut};
 use crate::utils::diag::{Diag, Fix};
 
 fn is_comparison(op: BinOp) -> bool {
@@ -492,7 +492,7 @@ impl<'p> Checker<'p> {
         }
         let p = self.check_expr(place, Expect::None);
         let pt = self.resolve(self.ety(p));
-        self.check_assign_target(p, pt, place.span, op.is_none());
+        self.check_assign_target(p, pt, place.span, span, op.is_none());
         let v = match op {
             None => self.check_coerce(value, pt),
             Some(BinOp::Shl | BinOp::Shr) => {
@@ -517,8 +517,9 @@ impl<'p> Checker<'p> {
     }
 
     /// The target of an assignment must be a mutable place; an immutable variable declared without initializer
-    /// may be assigned (once, which the later passes check) by a plain assignment.
-    fn check_assign_target(&mut self, p: ExprId, pt: TyId, span: Span, plain: bool) {
+    /// may be assigned (once, which the later passes check) by a plain assignment. `span` is the place,
+    /// `assignment` the whole assignment.
+    fn check_assign_target(&mut self, p: ExprId, pt: TyId, span: Span, assignment: Span, plain: bool) {
         match self.place_mut(p) {
             None if matches!(self.kind_of(pt), TyKind::Raw { .. }) => {
                 let ts = self.ty_str(pt);
@@ -543,7 +544,7 @@ impl<'p> Checker<'p> {
                 let deferred_init =
                     plain && matches!(self.ex(p).kind, ExprKind::Local(l) if self.b.info(l).declared_uninit);
                 if !deferred_init {
-                    self.report_immutable(p, span, format!("cannot assign to this place: {}", why));
+                    self.report_immutable(p, span, Change::Assign(assignment), &why);
                 }
             }
             Some(PlaceMut::Mutable) => {}
