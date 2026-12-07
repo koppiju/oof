@@ -82,6 +82,32 @@ A conflicting access is a compile error if the compiler can show it definitely h
 a runtime check otherwise. Inside the block, accesses through the view need no checks, and the compiler may assume
 the place is not modified by other code — as if no other links to it existed.
 
+### Which accesses are checked
+
+*Since 0.0.6* (before, an access was checked against every view of the program on a root of a matching type). An
+access is checked only if a conflicting view can be held on its storage root while it runs. The views that can be
+held at an access are those of the running function (the `lock` blocks around the access, the contexts it started
+and has not joined) and those its callers hold at the call.
+
+- The frame storage of a local variable can only be viewed by the function it belongs to, unless a link to it is
+  stored somewhere or kept by a called function; the same holds for heap storage the variable owns as long as its
+  [region](lifetime.md#links-into-owned-storage) is tracked and holds no storage that came from a parameter. An
+  access to such a root is checked only against the function's own views *on that root*: a loop counter is not
+  checked because some other integer is locked.
+- An access to any other root (through a link parameter, a stored link) is checked if the function itself or one of
+  its (transitive) callers may hold a conflicting view on a root of a matching type at that point. Functions that
+  are called through function pointers or run as contexts are assumed to run under every view of the program.
+
+```oof
+i64 scale(&mut Cell c, i64 by) {
+    mut i64 before = c.v                // no check: outside the block, and no caller holds a view on a `Cell`
+    lock *c as mut x {
+        for i in 0..by { x.v += before }    // `i` and `before` are private to `scale`
+    }
+    c.v
+}
+```
+
 Held views exist for code that relies on exclusive access across calls, typically container implementations that keep
 raw pointers into their storage, and for performance-critical loops. Ordinary code rarely needs them: link
 parameters, method receivers (`this`) and returned links are links, not held views.

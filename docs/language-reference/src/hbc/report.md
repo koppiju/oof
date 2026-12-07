@@ -67,11 +67,12 @@ A reason names a fact the analysis could not establish and why:
 |---|---|
 | *unknown callee* | a call through a function pointer, to an `extern` function, or to a function whose effects are not known |
 | *stored link* | a link is loaded from or stored into a heap object, so its lifetime is not bounded by a scope |
-| *path join* | the fact holds on some control-flow paths but not on others |
+| *path join* | the fact holds on some control-flow paths but not on others; for a check in a tracked region: the named link variables may still point into the checked storage |
 | *loop* | the fact holds in the first iteration of a loop but cannot be shown to hold in later ones |
+| *unused link* | the named link variables (or local structs, enums and arrays of links) are not used after the check, but still hold their links: a link lives until the end of its scope (*since 0.0.6*) |
 | *dynamic index* | the accessed element depends on a value computed at run time |
 | *parameter* | the fact depends on the arguments passed by the callers |
-| *heap target* | links may point into a heap object; links into heap objects are counted at run time (the reference analysis tracks links into local variables only) |
+| *heap target* | links may point into a heap object that is not part of a tracked [region](lifetime.md#links-into-owned-storage) (it is reached through a parameter whose callers the analysis cannot vouch for, or its region was opened); such links are counted at run time |
 | *threads* | the storage may be used by several threads: a context holds a view on it, or it is shared-mutable storage that another thread may lock |
 | *metadata use* | another runtime operation (an access or ownership check or its bookkeeping) reads the metadata of the local variable, so it keeps its header and the links into it stay counted |
 | *assumed* | the program assumes the condition of an [`assume`](assume.md) statement, which the analysis does not prove |
