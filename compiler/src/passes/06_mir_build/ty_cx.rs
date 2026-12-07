@@ -88,8 +88,8 @@ impl<'a> TyCx<'a> {
         self.typed.structs.get(&def).map(|s| s.fields.iter().map(|f| f.ty).collect()).unwrap_or_default()
     }
 
-    /// The types stored in a value of the type: fields, payloads, elements of non-empty arrays, and (with
-    /// `through_owners`) the targets of owners and growable arrays.
+    /// The types stored in a value of the type: fields, payloads, elements of non-empty arrays, the value and the
+    /// error of a result, and (with `through_owners`) the targets of owners and growable arrays.
     pub fn children(&self, ty: TyId, through_owners: bool) -> Vec<TyId> {
         match self.kind(ty) {
             TyKind::Struct { .. } => self.struct_fields(ty),
@@ -100,7 +100,8 @@ impl<'a> TyCx<'a> {
                 .map(|e| e.variants.iter().flat_map(|v| v.fields.iter().copied()).collect())
                 .unwrap_or_default(),
             TyKind::Array { elem, len } if *len > 0 => vec![*elem],
-            TyKind::Optional(t) | TyKind::Result { ok: t, .. } | TyKind::Smu(t) => vec![*t],
+            TyKind::Optional(t) | TyKind::Smu(t) => vec![*t],
+            TyKind::Result { ok, err } => vec![*ok, *err],
             TyKind::Owner { target: t, .. } | TyKind::Buffer(t) if through_owners => vec![*t],
             _ => vec![],
         }

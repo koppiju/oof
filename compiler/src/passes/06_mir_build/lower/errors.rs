@@ -48,8 +48,9 @@ impl Builder<'_, '_> {
 
         self.cur = split.failed;
         let error_ty = split.error_ty;
+        // the storage of `result` ends once the error has been moved out of it (in each handler): an error value is
+        // carried in `result` until then
         let error = self.carried_error(result, &split);
-        self.push(StatementKind::StorageDead(result));
         match *handler {
             Handler::Catch { binding, block } => {
                 self.push_scope(ScopeKind::Block);
@@ -65,6 +66,7 @@ impl Builder<'_, '_> {
                     let value = self.error_value(error, error_ty);
                     self.push(StatementKind::Assign(Place::local(held), Rvalue::Use(value)));
                 }
+                self.push(StatementKind::StorageDead(result));
                 self.expr_into(dest, block);
                 self.pop_scope();
                 self.goto(join);
@@ -72,8 +74,10 @@ impl Builder<'_, '_> {
             // the trace and the panic report the location of the operator, which ends the expression
             Handler::Forward => {
                 self.at_operator(1, |b| b.push_failure(error, ErrorExit::Forward));
+                self.push(StatementKind::StorageDead(result));
                 self.leave_failed();
             }
+            // the panic reads the error out of `result` and ends the program: its storage need not end
             Handler::Abort => {
                 let callee = match self.hir.called_fn(call) {
                     Some(f) => items::item_path(self.tcx.program, f),
@@ -87,6 +91,7 @@ impl Builder<'_, '_> {
                 let held = self.declare(binding);
                 let value = self.error_value(error, error_ty);
                 self.push(StatementKind::Assign(Place::local(held), Rvalue::Use(value)));
+                self.push(StatementKind::StorageDead(result));
                 let carried = self.raised_error(converted);
                 self.at_operator(1, |b| b.push_failure(carried, ErrorExit::Forward));
                 self.leave_failed();
@@ -96,6 +101,7 @@ impl Builder<'_, '_> {
                 let held = self.declare(binding);
                 let error = self.error_value(error, error_ty);
                 self.push(StatementKind::Assign(Place::local(held), Rvalue::Use(error)));
+                self.push(StatementKind::StorageDead(result));
                 let ret = self.ret_value.clone();
                 self.expr_into(&ret, value);
                 self.cleanup(0);
@@ -109,6 +115,7 @@ impl Builder<'_, '_> {
                 };
                 let held = self.declare(binding);
                 self.push(StatementKind::Assign(Place::local(held), Rvalue::Use(error)));
+                self.push(StatementKind::StorageDead(result));
                 let text = Operand::Move(self.eval_to_temp(text));
                 let panic = TerminatorKind::PanicError {
                     error: Operand::Copy(Place::local(held)),

@@ -1061,8 +1061,8 @@ fn#7(_1: u32) -> result(u32 !enum#4) {
         goto bb4;
     }
     bb3: {
-        StorageDead(_5);
         _0 = failure(copy _6, forward);
+        StorageDead(_5);
         DestroyGroup([_3], check L0002);
         StorageDead(_3);
         StorageDead(_1);

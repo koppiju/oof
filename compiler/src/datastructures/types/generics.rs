@@ -385,8 +385,11 @@ impl Types {
             | TyKind::Enum { args, .. }
             | TyKind::Ext { args, .. }
             | TyKind::Tuple(args) => args.iter().for_each(|a| self.visit_ty(*a, f)),
-            TyKind::Result { ok: t, .. }
-            | TyKind::Array { elem: t, .. }
+            TyKind::Result { ok, err } => {
+                self.visit_ty(*ok, f);
+                self.visit_ty(*err, f);
+            }
+            TyKind::Array { elem: t, .. }
             | TyKind::Optional(t)
             | TyKind::Owner { target: t, .. }
             | TyKind::Buffer(t)

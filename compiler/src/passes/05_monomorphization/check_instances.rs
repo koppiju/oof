@@ -139,8 +139,8 @@ impl Selector<'_> {
             TyKind::Array { elem: t, .. }
             | TyKind::Optional(t)
             | TyKind::Buffer(t)
-            | TyKind::Owner { target: t, .. }
-            | TyKind::Result { ok: t, .. } => self.may_be_linear(*t),
+            | TyKind::Owner { target: t, .. } => self.may_be_linear(*t),
+            TyKind::Result { ok, err } => self.may_be_linear(*ok) || self.may_be_linear(*err),
             _ => false,
         };
         if !linear {

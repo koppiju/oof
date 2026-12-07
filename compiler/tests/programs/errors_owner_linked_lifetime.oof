@@ -1,0 +1,32 @@
+//@ panic: runtime check L0001 in forward failed
+// An owner raised as an error value leaves the function like a returned value (D228): the link stored into its
+// object stays, so destroying the error (here: a stored result dropped unhandled) needs its lifetime check in both
+// modes. The analysis used to see results without the objects their errors own, and dropped the check.
+use std.io
+
+struct Node(i32 v)
+struct Keep(?&Node l)
+
+i32 raise(&mut Keep k, i32 x) !*mut Node {
+    n := new Node(x)
+    k.l = some(&*n)
+    if x % 2 == 0 { oof n }
+    k.l = none
+    x
+}
+
+i32 forward(&mut Keep k, i32 x) !*mut Node {
+    r := raise(k, x)
+    _kept := r
+    7
+}
+
+u8 main() {
+    mut k := Keep(none)
+    for x in 1..4 {
+        v := forward(&mut k, x) catch e { e.v }
+        io::println(f"{v}")
+    }
+    if some(l) = k.l { io::println(f"dangling {l.v}") }
+    0
+}

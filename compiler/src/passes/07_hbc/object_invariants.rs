@@ -762,11 +762,10 @@ impl LinkClasses {
                     let variants = rel.tcx.typed.enums.get(def).map_or(&[][..], |e| &e.variants);
                     variants.iter().flat_map(|v| v.fields.iter().map(|f| (None, *f))).collect()
                 }
-                TyKind::Array { elem: x, .. }
-                | TyKind::Buffer(x)
-                | TyKind::Result { ok: x, .. }
-                | TyKind::Promise(x)
-                | TyKind::Smu(x) => vec![(None, *x)],
+                TyKind::Array { elem: x, .. } | TyKind::Buffer(x) | TyKind::Promise(x) | TyKind::Smu(x) => {
+                    vec![(None, *x)]
+                }
+                TyKind::Result { ok, err } => vec![(None, *ok), (None, *err)],
                 TyKind::Optional(x) if matches!(rel.kind(*x), TyKind::Optional(_)) => vec![(None, *x)],
                 _ => Vec::new(),
             };
