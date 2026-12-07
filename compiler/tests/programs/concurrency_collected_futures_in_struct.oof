@@ -1,0 +1,17 @@
+//@ compile-fail: the future of a task that uses `hits` by link must be stored in a local variable or joined right away
+// A collecting `for` loop of futures whose value is stored in a field (not in a local variable) is rejected: the
+// struct could carry the futures out of the scope of `hits`.
+use std.thread
+
+@linear struct Pool([Future[u0]] ws)
+
+impl Pool {
+    u0 drop(Self self) { for w in self.ws { w->join() } }
+}
+
+u8 main() {
+    sync hits := 0u64
+    pool := Pool(for _ in 0..8 { thread::spawn { lock hits as mut h { h += 10 } } })
+    pool->drop()
+    0
+}

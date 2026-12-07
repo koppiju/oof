@@ -14,6 +14,15 @@
 //! ways. An array of linear elements must be empty (or moved out) when its scope ends (D100), and the loop is the
 //! only way out of it, so every future in it is joined in the scope as well.
 //!
+//! A collecting `for` loop that initializes such a variable (`workers := for _ in 0..n { thread::spawn { .. } }`)
+//! builds it like the pushes: collecting into a growable array moves the value of each iteration into a fresh array,
+//! exactly like `push` (D65), and a filtering loop pushes only the `some` payloads. So `a := for x in s { e }` is
+//! `mut a := new [T]; for x in s { a.push(e) }`, with the futures produced by the same iterations: every one of them
+//! ends up in `a`, whose uses are then checked as above (D100 applies to `a` however it was built). The value of an
+//! iteration is followed through the tails of blocks, the branches of `if` and `match`, and `some` (filters and
+//! nested blocks); any other use of the loop's value (returning it, storing it in a field, passing it to a function)
+//! is rejected like any other escape of a future.
+//!
 //! A context that copies a link (to shared-mutable storage, the only links it may copy) is structured as well: the
 //! link may point to a local of this or a calling function (rule (S5) of the structured-contexts model).
 
@@ -274,6 +283,9 @@ impl Rule<'_> {
             return if joins { Consumer::Joined } else { Consumer::NotJoinedBy { callee, param } };
         }
         let Some(c) = tree.consumer(body, e) else { return Consumer::Other };
+        if self.forwards(c, e) {
+            return self.consumer(c);
+        }
         match &body.expr(c).kind {
             ExprKind::Block(b) => b
                 .stmts
@@ -290,14 +302,39 @@ impl Rule<'_> {
             // an element of an array literal (or of `new [..]`) that is stored in a local variable
             ExprKind::List(_) => {
                 let list = tree.consumer(body, c).filter(|n| matches!(body.expr(*n).kind, ExprKind::New(_)));
-                match self.consumer(list.unwrap_or(c)) {
-                    Consumer::Stored(a) => Consumer::Collected(a),
-                    _ => Consumer::Other,
-                }
+                self.collected_into(list.unwrap_or(c))
+            }
+            // the value of an iteration of a collecting `for` loop that is stored in a local variable
+            ExprKind::For { body: iteration, collect: Some(_), .. } if tree.within(e, *iteration) => {
+                self.collected_into(c)
             }
             ExprKind::Intrinsic { kind: Intrinsic::Push, args } if args.len() == 2 && tree.within(e, args[1]) => {
                 self.local_of(args[0]).map_or(Consumer::Other, Consumer::Collected)
             }
+            _ => Consumer::Other,
+        }
+    }
+
+    /// Whether the value of `e` becomes (the payload of) the value of its consumer `c`: `e` is the tail of the block
+    /// `c`, a branch of the `if` `c`, the body of an arm of the `match` `c` (not a condition, a scrutinee or a
+    /// guard), or the payload of `some` (an `if` without `else` yields `some` of the value of its block). A future
+    /// that ends up in a local of an optional type is no less tied to its scope: no use of such a local joins it.
+    fn forwards(&self, c: ExprId, e: ExprId) -> bool {
+        let within = |x: &ExprId| self.tree.within(e, *x);
+        match &self.body.expr(c).kind {
+            ExprKind::Some(x) => within(x),
+            ExprKind::Block(b) => b.tail.as_ref().is_some_and(within),
+            ExprKind::If { then, else_, .. } => within(then) || else_.as_ref().is_some_and(within),
+            ExprKind::Match { arms, .. } => arms.iter().any(|a| within(&a.body)),
+            _ => false,
+        }
+    }
+
+    /// What consumes a future that becomes an element of the array (or growable array) built by the expression
+    /// `array`: [`Consumer::Collected`] if `array` initializes (or is assigned to) a local variable.
+    fn collected_into(&self, array: ExprId) -> Consumer {
+        match self.consumer(array) {
+            Consumer::Stored(a) => Consumer::Collected(a),
             _ => Consumer::Other,
         }
     }

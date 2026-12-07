@@ -1,0 +1,17 @@
+//@ compile-fail: the array `workers` of futures of a task that uses `hits` by link can only be pushed to and consumed
+// The futures collected by a `for` loop may not leave the scope of the locals their tasks use by link: returning
+// the array would let the tasks outlive `hits`.
+use std.thread
+
+[Future[u0]] start() {
+    sync hits := 0u64
+    workers := for _ in 0..8 {
+        thread::spawn { lock hits as mut h { h += 10 } }
+    }
+    workers
+}
+
+u8 main() {
+    for w in start() { w->join() }
+    0
+}

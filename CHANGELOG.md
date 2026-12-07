@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Futures of tasks that use local variables by link may be collected by a `for` loop that initializes a local
+  (`workers := for _ in 0..8 { thread::spawn { .. } }`, also with filters, nested blocks and `match` arms in the
+  body, and with an explicit type `[Future[T]] workers = for ..`). The collected array is treated like one the futures
+  are pushed onto: it must be consumed by a `for` loop that joins or cancels its elements in the scope of those
+  variables; returning it, storing it in a field or passing it to a function stays an error.
 - Shared storage is declared `sync` (D244; replaces `smu`): `sync i64 counter = 0`. Links and owners say with `mut`
   whether they may write it: `&sync T` gives read locks, `&mut sync T` also write locks (`*sync T` / `*mut sync T`
   likewise). A call shows what it lends: `add(&mut counter)` for writing, `show(&counter)` for reading only; locking

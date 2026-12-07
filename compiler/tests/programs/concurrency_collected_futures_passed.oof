@@ -1,0 +1,15 @@
+//@ compile-fail: the array `workers` of futures of a task that uses `hits` by link can only be pushed to and consumed
+// An array of collected futures passed to a function is rejected like one built by `push`: the rule only follows
+// the futures of arrays through consuming `for` loops.
+use std.thread
+
+u0 join_all([Future[u0]] ws) {
+    for w in ws { w->join() }
+}
+
+u8 main() {
+    sync hits := 0u64
+    workers := for _ in 0..8 { thread::spawn { lock hits as mut h { h += 10 } } }
+    join_all(workers)
+    0
+}
