@@ -1,11 +1,18 @@
 //! Access checks (`A`) and held-view registration (`a`), analysis notes §6.
 //!
-//! **Type filter.** Let `H` be the possible root types of all places on which some `lock` block registers a held
-//! view, a context holds a view, or a `lock` block acquires the lock of shared-mutable storage, and `X` those of the
-//! views that exclude reads (exclusive views, and the locks of shared-mutable storage, which every access must
-//! hold). A read whose place's possible root types are disjoint from `X` cannot fail. An access check whose place's possible root types are disjoint from `H` cannot fail: no view is ever
-//! registered on such a root. (MIR construction already omits access checks on types that are never locked;
-//! this pass re-establishes the filter on root types, which also covers views taken on interior places.)
+//! **Access checks.** A check fails only if a conflicting view is held on the storage root of the accessed place
+//! when it runs: any view for a write, a view that excludes reads for a read. The views that may be held at the
+//! check are those of the running function ([`views::BodyViews`]: its `lock` blocks around the check, the contexts
+//! it started and has not joined) and those its callers hold ([`views::under_views`]). A check is proven if none of
+//! them, and no lock of shared-mutable storage (which every access through a link leaked from a `lock` block must
+//! hold, `concurrency::locked_roots`), may concern a root of the same type.
+//!
+//! (MIR construction already omits access checks on types that are never locked.)
+//!
+//! *Soundness.* A view is registered by `enter_view` on a place, or by a context start on the target of a link.
+//! The views that can be held while a function runs are its own, over-approximated by the forward analysis, and
+//! those of every chain of callers, by the fixpoint over the call graph (context functions and functions called
+//! through pointers: all views). Views on a root of another type cannot concern the accessed root.
 //!
 //! **Registration.** A view registration (`enter_view`/`exit_view`) is observable by access checks on
 //! intersecting roots and by registrations on intersecting roots (a conflicting `lock` fails). It is erased if no
@@ -13,8 +20,11 @@
 //! again while the view is held: the containing function is not recursive and the program makes no indirect
 //! calls (a site re-executes only after the view of its previous execution has been released at the scope exit).
 
+pub(crate) mod views;
+
 use std::collections::{HashMap, HashSet};
 
+use self::views::{BodyViews, Under, View, under_views};
 use super::{concurrency, sorted_defs};
 use super::types::{Crossing, TySet, TypeRel};
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
@@ -36,8 +46,6 @@ pub(crate) fn place_roots(rel: &TypeRel, body: &Body, p: &Place) -> TySet {
 pub(crate) struct Site {
     pub id: InstrId,
     pub roots: TySet,
-    /// the place is reached from a parameter
-    pub param: bool,
 }
 
 /// The sites of one kind of operation in all bodies.
@@ -54,8 +62,7 @@ pub(crate) fn sites(
                 if let StatementKind::Rt(op) = &st.kind
                     && let Some(p) = pick(&op.kind)
                 {
-                    let param = p.global.is_none() && (1..=body.arg_count as u32).contains(&p.local.0);
-                    out.push(Site { id: op.id, roots: place_roots(rel, body, p), param });
+                    out.push(Site { id: op.id, roots: place_roots(rel, body, p) });
                 }
             }
         }
@@ -77,17 +84,6 @@ fn exclusive_enter_views(op: &RtOpKind) -> Option<&Place> {
     }
 }
 
-/// The access checks of writes.
-fn write_checks(bodies: &HashMap<DefId, Body>) -> HashSet<InstrId> {
-    let stmts = bodies.values().flat_map(|b| b.blocks.iter()).flat_map(|bb| bb.statements.iter());
-    stmts
-        .filter_map(|st| match &st.kind {
-            StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckAccess { write: true, .. }) => Some(op.id),
-            _ => None,
-        })
-        .collect()
-}
-
 pub(crate) fn exit_views(op: &RtOpKind) -> Option<&Place> {
     match op {
         RtOpKind::ExitView { place, .. } => Some(place),
@@ -102,42 +98,76 @@ pub(crate) fn access_checks(op: &RtOpKind) -> Option<&Place> {
     }
 }
 
-/// Verdicts of all access checks (type filter).
-pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashMap<InstrId, Verdict> {
-    // the roots on which some view may be held (`held`), and those on which a view excluding reads may be held
-    // (`exclusive`): exclusive views of `lock` blocks and contexts, and the locks of shared-mutable storage, which
-    // accesses through links leaked from a `lock` block must hold
-    let mut held = TySet::default();
-    let mut exclusive = TySet::default();
+/// The views of the whole program by root type (the views every access was checked against before the per-root
+/// analysis; still what functions with unknown callers run under), and the root types locked by `lock` blocks on
+/// shared-mutable storage.
+fn all_views(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> (Under, TySet) {
+    let mut all = Under::default();
     for s in sites(rel, bodies, &enter_views) {
-        held.extend(&s.roots);
+        all.held.extend(&s.roots);
     }
     for s in sites(rel, bodies, &exclusive_enter_views) {
-        exclusive.extend(&s.roots);
+        all.exclusive.extend(&s.roots);
     }
     let locked = concurrency::locked_roots(rel, bodies);
-    held.extend(&concurrency::context_view_roots(rel, bodies, false));
-    held.extend(&locked);
-    exclusive.extend(&concurrency::context_view_roots(rel, bodies, true));
-    exclusive.extend(&locked);
-    let names: Vec<String> = held.set.iter().take(3).map(|t| format!("'{}'", rel.name(*t))).collect();
-    let writes: HashSet<InstrId> = write_checks(bodies);
-    sites(rel, bodies, &access_checks)
-        .into_iter()
-        .map(|s| {
-            let conflicting = if writes.contains(&s.id) { &held } else { &exclusive };
-            let v = if s.roots.intersects(conflicting) {
-                let kind = if s.param { ReasonKind::Parameter } else { ReasonKind::PathJoin };
-                Verdict::Residual(vec![Reason::new(
-                    kind,
-                    format!("a held view (of a `lock` block or a match arm) on a {} may be active during the access", names.join(", ")),
-                )])
-            } else {
-                Verdict::Proven
-            };
-            (s.id, v)
-        })
-        .collect()
+    all.held.extend(&concurrency::context_view_roots(rel, bodies, false));
+    all.exclusive.extend(&concurrency::context_view_roots(rel, bodies, true));
+    (all, locked)
+}
+
+/// Verdicts of all access checks (see the module documentation).
+pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashMap<InstrId, Verdict> {
+    let (everything, locked) = all_views(rel, bodies);
+    let views: HashMap<DefId, BodyViews> = bodies.iter().map(|(d, b)| (*d, BodyViews::new(rel, b))).collect();
+    let under = under_views(rel, bodies, &views, &everything);
+    let mut out = HashMap::new();
+    for d in sorted_defs(bodies) {
+        let body = &bodies[&d];
+        let (views, under) = (&views[&d], &under[&d]);
+        views.for_each_point(&mut |at, held| {
+            let Some(StatementKind::Rt(op)) = body.blocks[at.0].statements.get(at.1).map(|st| &st.kind) else { return };
+            let RtOpKind::CheckAccess { place, write } = &op.kind else { return };
+            let held: Vec<&View> = held.iter().map(|v| &views.views[*v]).collect();
+            let check = Access { place, write: *write };
+            out.insert(op.id, check.verdict(rel, body, &held, under, &locked));
+        });
+    }
+    // checks in unreachable blocks
+    for s in sites(rel, bodies, &access_checks) {
+        out.entry(s.id).or_insert(Verdict::Proven);
+    }
+    out
+}
+
+/// An access check of a body.
+struct Access<'b> {
+    place: &'b Place,
+    write: bool,
+}
+
+impl Access<'_> {
+    /// The verdict of the check, given the views that may be held at it (`held`), those the function runs under and
+    /// the locked root types.
+    fn verdict(&self, rel: &TypeRel, body: &Body, held: &[&View], under: &Under, locked: &TySet) -> Verdict {
+        let types = place_roots(rel, body, self.place);
+        let mut conflicts = TySet::default();
+        // the views of this function, those of the callers, and the locks of shared-mutable storage
+        for view in held.iter().filter(|v| self.write || v.exclusive) {
+            conflicts.extend(&view.types.intersection(&types));
+        }
+        let callers = if self.write { &under.held } else { &under.exclusive };
+        conflicts.extend(&callers.intersection(&types));
+        conflicts.extend(&locked.intersection(&types));
+        if conflicts.is_empty() {
+            return Verdict::Proven;
+        }
+        let param = self.place.global.is_none() && (1..=body.arg_count as u32).contains(&self.place.local.0);
+        let kind = if param { ReasonKind::Parameter } else { ReasonKind::PathJoin };
+        let names: Vec<String> = conflicts.set.iter().take(3).map(|t| format!("'{}'", rel.name(*t))).collect();
+        let on = if names.is_empty() { "the accessed storage".to_string() } else { format!("a {}", names.join(", ")) };
+        let detail = format!("a held view (of a `lock` block or a match arm) on {on} may be active during the access");
+        Verdict::Residual(vec![Reason::new(kind, detail)])
+    }
 }
 
 /// Functions that may be (indirectly) recursive, including through destructors run by destruction glue; all

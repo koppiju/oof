@@ -28,6 +28,10 @@ pub(crate) enum Tgt {
     Other,
 }
 
+/// A program point of a body: the block and the position in it (the statement index, or the number of statements
+/// for the terminator).
+pub(crate) type Location = (usize, usize);
+
 /// The possible targets of the links in every holder (holders without an entry hold no link).
 pub(crate) type Pts = BTreeMap<Local, BTreeSet<Tgt>>;
 

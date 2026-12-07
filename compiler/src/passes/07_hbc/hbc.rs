@@ -24,7 +24,7 @@
 //! |---|---|
 //! | [`ownership`] | `O` (type-level reachability, freshness, disjoint local roots, origin), `o`, lowering of `O` |
 //! | [`lifetime`] | `L`, `R` (links into locals, counted heap root types, refutation), `l` |
-//! | [`access`] | `A` (root-type filter), `a` |
+//! | [`access`] | `A` (the views that may be held at the access, by root type), `a` |
 //! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `a` of contexts, `A` conflicting with contexts |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
 //! | [`assumptions`] | `S` (the checks of `assume` statements: proven if the condition is known to be true) |
