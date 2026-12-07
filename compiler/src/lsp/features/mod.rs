@@ -122,3 +122,9 @@ impl<'a> FileView<'a> {
         self.table().at(self.module, self.offset(position)?)
     }
 }
+
+/// `text` with its first letter in upper case (titles of code actions, sentences of hover texts).
+pub(super) fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}

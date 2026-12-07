@@ -7,6 +7,7 @@ use crate::datastructures::attributes::{AttrSpec, attribute};
 use crate::datastructures::span::Span;
 use crate::passes::lexer::{CONTEXTUAL_KEYWORDS, FPart, KEYWORDS, Keyword, Punct, Token, TokenKind, lex};
 
+use super::super::capitalized;
 use super::super::semantic_tokens::attribute_span;
 use super::keywords::{AttrDoc, SyntaxDoc, attr_doc, syntax_doc};
 
@@ -51,12 +52,6 @@ impl SyntaxHover {
         out.push_str(&format!("\n\nReference: `docs/{book}`"));
         out
     }
-}
-
-/// `text` with its first letter in upper case.
-fn capitalized(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
 /// The keyword, attribute or sigil of the source text `source` at `offset`, with its span (a sigil with its modifier:

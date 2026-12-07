@@ -103,6 +103,11 @@ fn run_pipeline(src: &str, settings: super::Settings, monomorphize: bool) -> Out
 }
 
 impl Out {
+    /// The messages of the diagnostics of hybrid borrow checking.
+    fn errors(&self) -> Vec<String> {
+        self.hbc.diags.iter().map(|d| d.msg.clone()).collect()
+    }
+
     fn def(&self, name: &str) -> DefId {
         self.program
             .defs

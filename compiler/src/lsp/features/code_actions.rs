@@ -6,7 +6,7 @@ use lsp_types::{CodeAction, CodeActionKind, Range, TextEdit, Url, WorkspaceEdit}
 
 use crate::utils::diag::{Diag, Fix};
 
-use super::FileView;
+use super::{FileView, capitalized};
 use super::super::convert::DiagSource;
 
 impl FileView<'_> {
@@ -53,12 +53,6 @@ impl FileView<'_> {
 /// Whether the ranges `a` and `b` overlap or touch.
 fn intersects(a: Range, b: Range) -> bool {
     a.start <= b.end && b.start <= a.end
-}
-
-/// `text` with its first letter in upper case, as editors show the titles of code actions.
-fn capitalized(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
 #[cfg(test)]

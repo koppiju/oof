@@ -3,11 +3,6 @@
 
 use super::*;
 
-/// The messages of the errors hybrid borrow checking reported.
-fn errors(o: &Out) -> Vec<String> {
-    o.hbc.diags.iter().map(|d| d.msg.clone()).collect()
-}
-
 #[test]
 fn deadlock_checks_outside_of_locks_are_proven() {
     let o = run("smu i64 c = 0\nu0 add() { lock c as mut v { v += 1 } }\n\
@@ -15,7 +10,7 @@ fn deadlock_checks_outside_of_locks_are_proven() {
     assert!(o.all_proven("main", RtKind::DeadlockCheck));
     // no context runs while `main` locks `d`: nothing is acquired
     assert!(o.all_proven("main", RtKind::LockAcquire));
-    assert!(errors(&o).is_empty(), "{:?}", errors(&o));
+    assert!(o.errors().is_empty(), "{:?}", o.errors());
 }
 
 /// Runs hybrid borrow checking with `--no-atomic-locks`: for tests of which blocks contend.
@@ -171,10 +166,10 @@ fn waits_while_holding_a_lock_are_refuted() {
     let o = run("u8 main() { smu i64 a = 1\n smu i64 b = 2\n lock a as mut x { lock b as mut y { y += x } }\n 0 }");
     assert!(o.verdicts("main", RtKind::DeadlockCheck).iter().any(|v| matches!(v, Verdict::Refuted(_))));
     // two `smu` locals are ordered by address only (D142)
-    assert!(errors(&o).iter().any(|e| e.contains("`b` is locked while a lock on other shared-mutable storage")));
+    assert!(o.errors().iter().any(|e| e.contains("`b` is locked while a lock on other shared-mutable storage")));
     let src = "u8 main() { smu i64 a = 1\n p := context { 2 }\n lock a as mut x { x += Promise::join(p) }\n 0 }";
     let o = run(src);
-    assert!(errors(&o).iter().any(|e| e.contains("waiting for a context while holding a lock")));
+    assert!(o.errors().iter().any(|e| e.contains("waiting for a context while holding a lock")));
     let d = &o.hbc.diags[0];
     let labels = d.labels_by_line(src);
     assert!(labels.contains(&"3: this `lock` block holds a lock on shared-mutable storage until its end".into()));
@@ -202,15 +197,15 @@ fn calls_under_locks_make_callee_waits_residual_or_errors() {
                u0 apply(fn u0 () f) { f() }\nu8 main() { smu i64 o = 0\n lock o as mut v { apply(add) }\n add()\n 0 }";
     let o = run(src);
     assert!(o.reasons("add", RtKind::DeadlockCheck).contains(&ReasonKind::LockOrder));
-    assert!(errors(&o).is_empty(), "{:?}", errors(&o));
+    assert!(o.errors().is_empty(), "{:?}", o.errors());
     // otherwise the call through the pointer calls `add` (its target set, D155): a definite wait under the lock
     let o = run("smu i64 t = 0\nu0 add() { lock t as mut v { v += 1 } }\nu0 apply(fn u0 () f) { f() }\n\
                  u8 main() { smu i64 o = 0\n lock o as mut v { apply(add) }\n add()\n 0 }");
-    assert!(errors(&o).iter().any(|e| e.contains("deadlock: `apply` may lock `t`")), "{:?}", errors(&o));
+    assert!(o.errors().iter().any(|e| e.contains("deadlock: `apply` may lock `t`")), "{:?}", o.errors());
     // a direct call of a function that waits is an error
     let o = run("smu i64 t = 0\nu0 add() { lock t as mut v { v += 1 } }\n\
                  u8 main() { smu i64 o = 0\n lock o as mut v { add() }\n 0 }");
-    assert!(errors(&o).iter().any(|e| e.contains("deadlock: `add` may lock `t`")));
+    assert!(o.errors().iter().any(|e| e.contains("deadlock: `add` may lock `t`")));
 }
 
 /// Q43 of D104, D142: a function that may lock out of order on some path, or through a call, must not be called
@@ -226,7 +221,7 @@ fn calls_of_functions_that_may_wait_inside_locks_are_errors() {
     };
     let text = src("");
     let o = run(&text);
-    let [d] = o.hbc.diags.as_slice() else { panic!("one error expected: {:?}", errors(&o)) };
+    let [d] = o.hbc.diags.as_slice() else { panic!("one error expected: {:?}", o.errors()) };
     assert!(d.msg.starts_with("deadlock: `outer` may lock `t`"), "{}", d.msg);
     let labels = d.labels_by_line(&text);
     assert_eq!(labels, vec![
@@ -237,7 +232,7 @@ fn calls_of_functions_that_may_wait_inside_locks_are_errors() {
     ]);
     assert!(d.hints().iter().any(|h| h.contains("`assume unlocked`")), "{:?}", d.hints());
     let o = run(&src("assume unlocked"));
-    assert!(errors(&o).is_empty(), "{:?}", errors(&o));
+    assert!(o.errors().is_empty(), "{:?}", o.errors());
     // the test of the assumption stays, the check of the wait is proven
     assert!(matches!(o.verdicts("maybe", RtKind::DeadlockCheck)[..], [Verdict::Residual(_), Verdict::Proven]));
 }
@@ -306,7 +301,7 @@ fn links_given_to_contexts_end_at_the_join() {
     let o = run(&format!("{point}u8 main() {{ other := Point(0, 0)\n mut &Point keep = &other\n \
                           {{ mut p := Point(1, 2)\n pr := context {{ &p }}\n keep = pr->join() }}\n \
                           u32 x = keep.x\n 0 }}"));
-    assert!(errors(&o).iter().any(|e| e.contains("`keep` may still link into it")), "{:?}", errors(&o));
+    assert!(o.errors().iter().any(|e| e.contains("`keep` may still link into it")), "{:?}", o.errors());
 }
 
 #[test]
@@ -314,11 +309,11 @@ fn context_views_and_definite_conflicts() {
     let o = run("@copy struct A(i32 t)\nu8 main() { mut a := A(1)\n p := context { &A l = &a\n l.t }\n i32 b = a.t\n \
                  i32 r = Promise::join(p)\n a.t = 2\n 0 }");
     assert!(o.all_proven("main", RtKind::ViewRegistration), "a read does not conflict with a shared view");
-    assert!(errors(&o).is_empty(), "reads and accesses after the join are fine: {:?}", errors(&o));
+    assert!(o.errors().is_empty(), "reads and accesses after the join are fine: {:?}", o.errors());
     let o = run("@copy struct A(i32 t)\nu8 main() { mut a := A(1)\n \
                  p := context { &mut A l = &mut a\n l.t = 3 }\n i32 b = a.t\n \
                  Promise::join(p)\n 0 }");
-    assert!(errors(&o).iter().any(|e| e.contains("`a` cannot be read here: a running context uses it")));
+    assert!(o.errors().iter().any(|e| e.contains("`a` cannot be read here: a running context uses it")));
 }
 
 /// Every context thread runs the initializers of the `@tls` globals when it starts: their blocks may overlap with
@@ -335,5 +330,5 @@ u8 main() { p := context { 1 }
  0 }");
     assert_eq!(erased(&o, "main"), [false]);
     assert_eq!(erased(&o, "seed"), [false]);
-    assert!(errors(&o).is_empty(), "{:?}", errors(&o));
+    assert!(o.errors().is_empty(), "{:?}", o.errors());
 }
