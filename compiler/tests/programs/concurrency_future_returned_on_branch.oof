@@ -1,0 +1,20 @@
+//@ compile-fail: the future `future` of a context that uses `p` by link can only be joined or cancelled
+// A future that is joined on one branch and returned on the other may outlive `p` on the second path: the join
+// is not visible on every path, so the structured-context rule rejects the program (D149 ends the links and
+// views of a context only at joins on every path).
+struct Point(u32 x, u32 y)
+
+Future[u0] start(u1 wait) {
+    mut p := Point(23, 56)
+    future := context { p.x += 1 }
+    if wait {
+        future->join()
+        return context { }
+    }
+    future
+}
+
+u8 main() {
+    start(true)->join()
+    0
+}

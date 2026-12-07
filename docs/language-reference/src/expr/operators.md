@@ -442,7 +442,7 @@ v[i] = make(&mut v)           // make runs before v[i] is located; it may resize
     `f32` is `4`, `f64` `8`; an enum set of enums without payloads is `4`; raw pointers (`#T`, `#mut T`, `#own T`) and function types are `8`
     (all supported targets are 64-bit); an array `[T; N]` with `N > 0` of such a `T` with a nonzero size is
     `N * sizeof(T)`. Only these sizes are constant expressions usable in array lengths and enum discriminants.
-  - Layout-dependent sizes: structs, enums, tuples, optionals, links, slices, owners, growable arrays, promises and
+  - Layout-dependent sizes: structs, enums, tuples, optionals, links, slices, owners, growable arrays, futures and
     arrays of them have the size of their C layout (C alignment and padding rules), which depends on representation
     choices of the compiler: a link, for instance, is one pointer wide where the compiler proves its root is not needed
     and two words otherwise. Their `sizeof` is computed by the C compiler: it may be used in function bodies and in

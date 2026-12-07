@@ -121,7 +121,7 @@ fn access_hints(reasons: &[Reason], bindings: &[String]) -> Vec<String> {
                  paths."
                     .to_string()
             }
-            ViewHolder::Context => "join the context's promise before this access, or give the context a copy of the \
+            ViewHolder::Context => "join the context's future before this access, or give the context a copy of the \
                                     value or move the value into it instead of a link."
                 .to_string(),
             ViewHolder::SmuLock => "access shared-mutable storage only inside a `lock` block on it, and do not keep \
@@ -499,7 +499,7 @@ pub fn hints(kind: RtKind, reasons: &[Reason], bindings: &[String]) -> Vec<Strin
         ),
         RtKind::LockAcquire => out.push(
             "use the storage only while no other context that locks it runs (before the contexts start, after their \
-             promises are joined): such a block acquires nothing. Otherwise keep the block short: the operation \
+             futures are joined): such a block acquires nothing. Otherwise keep the block short: the operation \
              waits while another thread holds the lock.",
         ),
         RtKind::Assumption => out.push(

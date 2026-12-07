@@ -113,7 +113,7 @@ fn instances_of_generic_types_are_decided_separately() {
 
 #[test]
 fn programs_with_contexts_keep_every_header_full() {
-    let o = run(&format!("{TREE}u8 main() {{ t := build(3)\n p := context {{ 1 }}\n i32 r = Promise::join(p)\n 0 }}"));
+    let o = run(&format!("{TREE}u8 main() {{ t := build(3)\n p := context {{ 1 }}\n i32 r = Future::join(p)\n 0 }}"));
     assert!(layouts(&o).is_empty(), "{:?}", layouts(&o));
 }
 

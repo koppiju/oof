@@ -397,7 +397,7 @@ u0 transfer(&mut Db db, u64 amount) !DbErr {
 ```
 
 The standard library's handles have error-path destructors: `File`, `Dir`, `DirHandle` (`std.fs`), the sockets of
-`std.net` and `sal.net` and `Lookup`. They close the handle and ignore a failure. `Child` and `Promise` have none:
+`std.net` and `sal.net` and `Lookup`. They close the handle and ignore a failure. `Child` and `Future` have none:
 giving them up would have to wait for another process or thread.
 
 An error-path destructor is a hidden call, though no runtime check: it does not appear in the text report. The

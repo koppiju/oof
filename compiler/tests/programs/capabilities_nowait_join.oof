@@ -1,4 +1,4 @@
-//@ compile-fail: waits for a context to end (`Promise::join`)
+//@ compile-fail: waits for a context to end (`Future::join`)
 @nowait
 i64 compute() {
     p := context { 41 }

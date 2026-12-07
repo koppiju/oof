@@ -24,10 +24,10 @@ context_block = "context" block ;
 ```
 
 A context block starts the evaluation of its block concurrently with the code that follows it and evaluates to a
-`Promise[T]`, where `T` is the type of the block.
+`Future[T]`, where `T` is the type of the block.
 
 ```oof
-Promise[i64] sum = context {
+Future[i64] sum = context {
     mut total := 0i64
     for x in left { total += x }
     total
@@ -36,31 +36,31 @@ i64 right_sum = sum_of(&right)                  // runs concurrently with the co
 i64 all = sum->join() + right_sum              // waits for the context and takes its result
 ```
 
-`Promise[T]` is a *linear* type of the standard library, so a promise cannot be destroyed
+`Future[T]` is a *linear* type of the standard library, so a future cannot be destroyed
 implicitly (see [Object lifecycle](ownership/lifecycle.md#destructors)). It must be consumed on every path by one of
 
 ```oof
-pub T  Promise::join(Promise[T] p)      // waits for the context and returns its value
-pub u0 Promise::cancel(Promise[T] p)    // requests cancellation, waits for the context to stop, discards the value
+pub T  Future::join(Future[T] p)      // waits for the context and returns its value
+pub u0 Future::cancel(Future[T] p)    // requests cancellation, waits for the context to stop, discards the value
 ```
 
 usually called with the [move-call operator](expr/calls.md#move-calls) (*since 0.0.6*): `p->join()` is
-`Promise::join(p)`, `p->cancel()` is `Promise::cancel(p)`. Methods never consume their receiver, so `p.join()` is an
+`Future::join(p)`, `p->cancel()` is `Future::cancel(p)`. Methods never consume their receiver, so `p.join()` is an
 error with the fix to write `p->join()`.
 
-Forgetting to join or cancel a promise is a compile error. Promises can be collected in a growable array; an array of
-promises may be destroyed only where the compiler proves it empty — as it does after a consuming `for` loop or when
-the promises are popped until `pop` returns `none`
+Forgetting to join or cancel a future is a compile error. Futures can be collected in a growable array; an array of
+futures may be destroyed only where the compiler proves it empty — as it does after a consuming `for` loop or when
+the futures are popped until `pop` returns `none`
 ([arrays of linear elements](ownership/lifecycle.md#arrays-of-linear-elements)):
 
 ```oof
-mut workers := new [Promise[i64]]
+mut workers := new [Future[i64]]
 for i in 0..8 {
     k := i as i64
     workers.push(context { work(k) })
 }
 mut total := 0i64
-for w in workers { total += w->join() }        // consumes `workers`: every promise is joined
+for w in workers { total += w->join() }        // consumes `workers`: every future is joined
 ```
 
 Cancellation is cooperative: a cancelled context stops when it checks `context::cancelled()` (a `u1`, `false`
@@ -80,34 +80,34 @@ p := context {
 p->cancel()
 ```
 
-Contexts are therefore *structured*: a promise whose context uses variables of the enclosing function by link cannot be
+Contexts are therefore *structured*: a future whose context uses variables of the enclosing function by link cannot be
 moved out of the scope that owns those variables — it must be joined or cancelled there, so the context never outlives
-what it links to. Instead of joining it itself, the scope may pass the promise to a function that joins it
-(*since 0.0.7*): a function *joins* a promise parameter if every use of it is `join`, `cancel`, or passing it on to a
+what it links to. Instead of joining it itself, the scope may pass the future to a function that joins it
+(*since 0.0.7*): a function *joins* a future parameter if every use of it is `join`, `cancel`, or passing it on to a
 function that joins it (also to itself, recursively); when such a call returns, the context has finished.
 
 ```oof
-u0 finish(Promise[u0] p) { p->join() }
+u0 finish(Future[u0] p) { p->join() }
 
 mut point := Point(23, 56)
-promise := context { point.x += 1 }
-finish(promise)                       // joins the context
+future := context { point.x += 1 }
+finish(future)                       // joins the context
 point.x += 1                          // fine: the context has finished
 ```
 
-Such promises may also be collected in an array literal or pushed onto a growable array declared in the scope, if
+Such futures may also be collected in an array literal or pushed onto a growable array declared in the scope, if
 the array is only pushed to and finally consumed by a `for` loop that joins (or cancels) its elements
-(*since 0.0.7*). Since an array of promises must be empty when its scope ends, every context has finished then:
+(*since 0.0.7*). Since an array of futures must be empty when its scope ends, every context has finished then:
 
 ```oof
-mut workers := new [Promise[u0]]
+mut workers := new [Future[u0]]
 workers.push(context { a.x += 1 })
 workers.push(context { b.x += 1 })
 for w in workers { w->join() }        // every context has finished after the loop
 a.x += 1
 ``` The same holds for a context that copies a link to `smu` storage (`&smu T`): the link may point to
-a local `smu` variable, so the promise must be joined or cancelled in the scope of the link variable; while the context
-runs, the copied link is counted like any other stored link. A promise whose context only uses copies of values
+a local `smu` variable, so the future must be joined or cancelled in the scope of the link variable; while the context
+runs, the copied link is counted like any other stored link. A future whose context only uses copies of values
 without links, moved (isolated) values and `smu` globals may be moved and returned freely.
 
 ### What a context may use
@@ -125,14 +125,14 @@ of the function may do with it while the context runs:
 
 The restrictions in the last column are implemented as [held views](hbc/links-views.md#held-views) that the context
 holds on the storage roots it uses, from its start until it is joined. An access by the enclosing code that conflicts
-with them is a compile error if it definitely happens while the context runs (the promise is live and the access is
+with them is a compile error if it definitely happens while the context runs (the future is live and the access is
 in the same function), and otherwise a runtime check `A` that panics.
 
 A value that stores mutable links (`&mut T`, `[]mut T`, also inside objects it owns) is always used as if it were
 written: a shared view would not protect the targets of those links, since the enclosing code could read such a
 link out of the value and write through it while the context reads the same storage. A context that only reads a
 doubly linked list with a `&mut` link to its tail therefore holds an exclusive view on the list, and the enclosing
-code may not read it until the promise is joined.
+code may not read it until the future is joined.
 
 ```oof
 mut acc := Acc(5)
@@ -151,10 +151,10 @@ immutably, iterating over it) is a read.
 
 *Copy values are captured by value* (*since 0.0.5*): a context gets its own copy of every variable of a copy type
 without links that it uses, taken when it starts, also where the block reads it in place (prints it, reads a field,
-calls a method on it). Such a context does not depend on the scope of the variable, so its promise may be returned:
+calls a method on it). Such a context does not depend on the scope of the variable, so its future may be returned:
 
 ```oof
-Promise[u0] worker(u8 id) {
+Future[u0] worker(u8 id) {
     context { io::println(f"worker {id}") }    // `id` is copied into the context
 }
 ```
@@ -170,7 +170,7 @@ p := context { count += 1 }    // error: `count` is a copy captured by the conte
 A local copy (`mut c := count`) changes a value inside the context only; state shared with the enclosing code is
 declared `smu` and written in `lock` blocks. A context uses a copy value by link only where it links to it
 explicitly (`&x`, `&mut x`, `with`, `for v in &x`); the enclosing code is then restricted as for any other variable
-used by link, and the promise is structured. The links the compiler inserts for method receivers and comparisons
+used by link, and the future is structured. The links the compiler inserts for method receivers and comparisons
 do not count as explicit.
 
 A context's view covers the whole storage the variable owns, not only its own storage root: while a context uses a
@@ -281,10 +281,10 @@ Safe oof code cannot deadlock. This follows from two rules:
 
 > **A thread never waits for a context while it holds a lock, and it acquires locks only in the lock order.**
 
-Waiting for a context means joining or cancelling a promise. Consequently, inside a `lock` block on `smu` storage
+Waiting for a context means joining or cancelling a future. Consequently, inside a `lock` block on `smu` storage
 
-- no promise may be joined or cancelled; a `context` started inside the block must therefore be joined after it, so
-  its promise must not capture links to variables local to the block;
+- no future may be joined or cancelled; a `context` started inside the block must therefore be joined after it, so
+  its future must not capture links to variables local to the block;
 - further locks on `smu` storage may be acquired only if they come *after* every lock held in the
   [lock order](#nested-locks) (*preview, D142*; before, no nested lock was allowed at all) — in particular, the same
   storage cannot be locked again;
@@ -408,18 +408,18 @@ lock other as mut o {
 }
 ```
 
-Joins must not form a cycle either: two contexts that each join the other's promise would wait forever without
-holding any lock. Promises therefore stay on the *spawn tree*: neither `smu` storage nor global variables may hold a
-promise (a compile error, also for promises inside the values or objects stored there). A promise is held only by
+Joins must not form a cycle either: two contexts that each join the other's future would wait forever without
+holding any lock. Futures therefore stay on the *spawn tree*: neither `smu` storage nor global variables may hold a
+future (a compile error, also for futures inside the values or objects stored there). A future is held only by
 local variables, parameters, results and the objects they own, so it moves only along calls, returns and captures,
 from the code that started its context towards that code's own callers and contexts.
 
 ```oof
-smu [Promise[i64]] waiting = new [Promise[i64]]   // error: shared-mutable storage cannot hold promises
-@tls mut ?Promise[i64] pending = none        // error: a global variable cannot hold promises
+smu [Future[i64]] waiting = new [Future[i64]]   // error: shared-mutable storage cannot hold futures
+@tls mut ?Future[i64] pending = none        // error: a global variable cannot hold futures
 ```
 
-Because promises stay on the spawn tree, joins form a tree. A thread that holds locks never waits, so it always runs
+Because futures stay on the spawn tree, joins form a tree. A thread that holds locks never waits, so it always runs
 until it releases them; every waiting thread therefore waits for a thread that makes progress, and the graph of
 waiting threads can never contain a cycle.
 
@@ -438,7 +438,7 @@ for the lock, as it would without locks.
 ## Global variables
 
 A mutable global variable must be either thread-local (`@tls`, each thread has its own copy) or `smu`. No global
-variable may hold a promise (see [Deadlock freedom](#deadlock-freedom)). Globals may be initialized at run time
+variable may hold a future (see [Deadlock freedom](#deadlock-freedom)). Globals may be initialized at run time
 (*since 0.0.6*): the shared ones before `main`, destroyed after `main` returns; the `@tls` ones on every thread —
 also the thread of each context — when it starts, destroyed when it ends. The initializer of a `@tls` global cannot
 start a context. See [Global variables](items/globals.md#run-time-initializers).
@@ -454,7 +454,7 @@ and per target:
   storage that may be the same, and one of the two locks it for writing. A target that is not contended is not
   acquired at all: no other thread can be inside a conflicting block, so the acquisition would never wait and
   nothing would ever wait for it. Contexts are structured, so "may run at the same time" is a static question: a
-  context runs from its start to the join of its promise (and the thread of every context runs the initializers of
+  context runs from its start to the join of its future (and the thread of every context runs the initializers of
   the `@tls` globals when it starts). Storage that is set up before the first context starts,
   used by one context at a time, read by several contexts at once (read locks never conflict), or used after the
   joins needs no lock in those phases.
@@ -483,8 +483,8 @@ u8 main() {
 }
 ```
 
-A context is live from its start until its promise is joined or cancelled in the function that starts it (directly,
-through an array of promises, or by a callee that joins its parameter). A context whose promise leaves that
+A context is live from its start until its future is joined or cancelled in the function that starts it (directly,
+through an array of futures, or by a callee that joins its parameter). A context whose future leaves that
 function — returned, stored, moved into another context — may run at any time, and every block it can reach keeps
 its locks.
 
@@ -519,7 +519,7 @@ accesses — and keep plain (non-atomic) bookkeeping.
 The v1 implementation (compiler and runtime `oofrt`):
 
 - **Threads.** Every context runs on a thread of its own (`pthread_create` when it starts, `pthread_join` when its
-  promise is joined or cancelled); there is no thread pool. The block is compiled into a function of its own (named
+  future is joined or cancelled); there is no thread pool. The block is compiled into a function of its own (named
   `f::context#n` in the report) whose parameters are the variables it uses.
 - **Locks.** The reader-writer lock of shared-mutable storage is the access state in the metadata of its storage
   root ([Runtime checks](hbc/runtime-checks.md#where-the-metadata-lives)): `smu T` is laid out like `T`. A `lock`
@@ -534,8 +534,8 @@ The v1 implementation (compiler and runtime `oofrt`):
   blocks end. A thread spins briefly and then sleeps on the system's wait/wake primitive (`oofport_wait`) until
   the last holder hands the lock over; waiting threads need no memory besides their own stack frame.
 - **Contexts as calls.** For the analyses of the enclosing function, starting a context is like calling a function
-  that keeps the links it is given until its promise is joined (*since 0.0.7*, D149): the promise holds them like a
-  link variable while it is moved between variables, into arrays of promises and to functions that join it, and
+  that keeps the links it is given until its future is joined (*since 0.0.7*, D149): the future holds them like a
+  link variable while it is moved between variables, into arrays of futures and to functions that join it, and
   they end at the join. A variable used by link therefore needs no lifetime check where it is destroyed after the
   join, and the view of the context needs no registration at run time unless an access that may conflict with it
   can run between the start and the join (one that definitely conflicts is a compile error). The owner's example
@@ -543,18 +543,18 @@ The v1 implementation (compiler and runtime `oofrt`):
 
   ```oof
   mut p := Point(23, 56)
-  promise := context { p.x += 1 }
-  promise->join()
+  future := context { p.x += 1 }
+  future->join()
   p.x += 1                  // 0 checks: the view and the link of the context ended at the join
   ```
 
   The value of a joined context may contain links derived from those it was given, so the result of the join is
-  treated like the result of a call. Where the analysis cannot follow the promise, its links and views are kept at
+  treated like the result of a call. Where the analysis cannot follow the future, its links and views are kept at
   run time as before.
 - **Shared-mutable storage** is a local variable, a global or a heap object (`*smu T`); `smu` struct fields are not
   supported yet.
 - **Cancellation** is only observed through `context::cancelled()`; a cancelled context does not stop at waits. A
-  context reads the flag of its own promise and of the contexts that join it, one after the other (each of them
+  context reads the flag of its own future and of the contexts that join it, one after the other (each of them
   waits in its join, so the chain is alive).
 - **Panics** inside a context abort the whole program.
 - **`this`** is a link, so a context inside a method cannot use `this` (use a local variable first).

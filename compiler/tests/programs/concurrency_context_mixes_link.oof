@@ -11,8 +11,8 @@ u8 main() {
         *mut S0 _old = replace(&mut x, new S0(1, some(&cs)))
         1
     }
-    cs += Promise::join(p)
+    cs += Future::join(p)
     q := context { x.v }
-    i32 _r = Promise::join(q)
+    i32 _r = Future::join(q)
     0
 }

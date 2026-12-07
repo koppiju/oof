@@ -1,23 +1,23 @@
 //@ run
-// A promise of a context that uses a local by link may be passed to a function that joins it (D149): the
+// A future of a context that uses a local by link may be passed to a function that joins it (D149): the
 // context has finished when the call returns, so `p` is used again afterwards. `finish` joins its parameter on
 // one path and passes it on to itself on the other; `stop` cancels it.
 use std.io
 
 struct Point(u32 x, u32 y)
 
-u0 finish(Promise[u0] p, u32 rounds) {
+u0 finish(Future[u0] p, u32 rounds) {
     if rounds == 0 { p->join() } else { finish(p, rounds - 1) }
 }
 
-u0 stop(Promise[u0] p) {
+u0 stop(Future[u0] p) {
     p->cancel()
 }
 
 u8 main() {
     mut p := Point(23, 56)
-    promise := context { p.x += 1 }
-    finish(promise, 3)
+    future := context { p.x += 1 }
+    finish(future, 3)
     p.x += 1
     stop(context { p.y += 1 })
     io::println(f"{p.x} {p.y}")

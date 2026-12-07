@@ -71,8 +71,8 @@ fn for_loop_binders() {
     assert!(matches!(iters[4], ForIter::Elements { access: ElemAccess::Copy, .. }));
     err_main("xs := new [1u32]\nfor &mut x in xs { }", "cannot iterate mutably over this place");
     err_main("[]u32 s = &[1, 2]\nfor &mut x in s { }", "cannot iterate mutably over the elements of `[]u32`");
-    let moved = fixed("u0 f([]Promise[u32] s) { for p in s { } }\nu8 main() { 0 }", "cannot move the elements");
-    assert_eq!(moved, "u0 f([]Promise[u32] s) { for &p in s { } }\nu8 main() { 0 }");
+    let moved = fixed("u0 f([]Future[u32] s) { for p in s { } }\nu8 main() { 0 }", "cannot move the elements");
+    assert_eq!(moved, "u0 f([]Future[u32] s) { for &p in s { } }\nu8 main() { 0 }");
     assert_eq!(fixed("u8 main() { for &i in 0..3 { }\n0 }", "cannot link"), "u8 main() { for i in 0..3 { }\n0 }");
     err_main("xs := new [1u32]\nfor &x in &xs { }", "the iterand `&a` already links to the elements");
 }
@@ -85,7 +85,7 @@ fn consuming_loops_over_linear_elements_are_not_left_early() {
     err_labeled(
         &format!("u8 main() {{\n{spawn}mut s := 0\nfor p in ps {{ s += p->join()\n if s > 1 {{ break }} }}\n0\n}}"),
         "the loop is left here before it has consumed every element",
-        &["the loop moves the elements of type `Promise[i32]` out of this one by one"],
+        &["the loop moves the elements of type `Future[i32]` out of this one by one"],
     );
     err(
         &format!("u8 main() {{\n{spawn}for p in ps {{ discard p->join()\n return 1 }}\n0\n}}"),

@@ -1,10 +1,10 @@
 //@ compile-fail: `ps` holds linear elements and may not be empty when it is destroyed
-// Destroying a growable array of promises that may still hold one is a compile error (D100): how many promises are
+// Destroying a growable array of futures that may still hold one is a compile error (D100): how many futures are
 // popped depends on the loop, so the array is not known to be empty at the end of its scope.
 use std.io
 
 u8 main() {
-    mut ps := new [Promise[i64]]
+    mut ps := new [Future[i64]]
     for i in 0..3 {
         k := i as i64
         ps.push(context { k })

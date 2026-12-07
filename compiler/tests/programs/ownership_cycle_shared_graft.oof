@@ -29,7 +29,7 @@ u8 main() {
     mut u1 done = false
     while !done { lock donef as d { done = d } }
     lock *l as mut w { w.a = x }
-    Promise::join(p)
+    Future::join(p)
     io::println("unreachable")
     0
 }

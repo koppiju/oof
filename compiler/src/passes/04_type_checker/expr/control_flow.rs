@@ -195,7 +195,7 @@ impl<'p> Checker<'p> {
         let d = if self.b.context_depth > 0 {
             self.err(span, format!("`{}` cannot leave a `context` block", what))
                 .note("a `context` block runs on another thread; its code cannot jump into the enclosing code")
-                .hint("end the context with its value, and branch on the value after joining the promise")
+                .hint("end the context with its value, and branch on the value after joining the future")
         } else {
             self.err(span, format!("`{}` outside of a loop", what))
                 .note(format!("`{what}` applies to the innermost enclosing loop, and there is none"))
@@ -324,7 +324,7 @@ impl<'p> Checker<'p> {
             let d = self
                 .err(span, "`return` cannot be used in a `context` block")
                 .note("a `context` block runs on another thread; it cannot return from the enclosing function")
-                .hint("end the block with its value instead: it becomes the value of the promise");
+                .hint("end the block with its value instead: it becomes the value of the future");
             self.emit(d);
         }
         // in a lambda, the return type may still be unknown: then the operand decides it

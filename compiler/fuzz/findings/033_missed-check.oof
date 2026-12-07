@@ -14,7 +14,7 @@ smu u1 fz_f2 = false
 smu u1 fz_f3 = false
 smu u1 fz_f5 = false
 smu u1 fz_f6 = false
-i32 fz_join(Promise[i32] p) { p->join() }
+i32 fz_join(Future[i32] p) { p->join() }
 u0 fz_signal(&smu u1 f) { lock *f as mut s { s = true } }
 u0 fz_wait(&smu u1 f) {
     mut waiting := true
@@ -38,7 +38,7 @@ u8 main() {
         r21
     }
     fz_wait(&fz_f2)
-    mut *mut S0 x25 = Promise::join(p20)
+    mut *mut S0 x25 = Future::join(p20)
     p26 := context {
         fz_wait(&fz_f3)
         r27 := {
@@ -49,7 +49,7 @@ u8 main() {
         r27
     }
     fz_signal(&fz_f3)
-    cs = (cs * 1 + Promise::join(p26)) % 100003
+    cs = (cs * 1 + Future::join(p26)) % 100003
     p50 := context {
         fz_wait(&fz_f5)
         r51 := {
@@ -63,13 +63,13 @@ u8 main() {
             }
             fz_wait(&fz_f6)
             assume unlinked(*x25)
-            mut *mut S0 x57 = Promise::join(p52)
+            mut *mut S0 x57 = Future::join(p52)
             *mut S1 v61 = new S1(1, some(new S0(1, none, none)))
             v61
         }
         r51
     }
     fz_signal(&fz_f5)
-    mut *mut S1 x62 = Promise::join(p50)
+    mut *mut S1 x62 = Future::join(p50)
     0
 }

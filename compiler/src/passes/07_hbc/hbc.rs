@@ -38,7 +38,7 @@
 //! | [`conditions`] | static obligations of preconditions at calls and of conditions of variables at writes (D86, D148; in every mode) |
 //! | [`emptiness`] | static emptiness obligations of arrays of linear elements (D100; in every mode, not in the table) |
 //! | [`linear_globals`] | static obligations of linear globals: empty when their thread ends (in every mode); [`global_writes`]: the globals functions may write |
-//! | [`promises`] | how promises move from the start of their context to its join (for the views and links of contexts) |
+//! | [`futures`] | how futures move from the start of their context to its join (for the views and links of contexts) |
 //! | [`targets`] | target sets of calls through function pointers; devirtualizes them (D155) |
 //! | [`call_summaries`] | transitive summaries over the call graph, with the chains that explain them |
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters, `destroys` root types) |
@@ -94,7 +94,7 @@ pub(crate) mod mirrors;
 pub(crate) mod object_invariants;
 pub(crate) mod ownership;
 pub(crate) mod pins;
-pub(crate) mod promises;
+pub(crate) mod futures;
 pub(crate) mod resizes;
 pub(crate) mod ranges;
 pub(crate) mod returned_links;

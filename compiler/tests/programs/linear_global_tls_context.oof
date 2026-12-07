@@ -8,6 +8,6 @@ struct Conn(i32 id)
 
 u8 main() {
     p := context { if some(c) = replace(&mut current, some(Conn(1))) { Conn::drop(c) } }
-    Promise::join(p)
+    Future::join(p)
     0
 }

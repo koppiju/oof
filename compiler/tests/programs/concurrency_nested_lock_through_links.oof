@@ -19,7 +19,7 @@ u0 move_into(&smu i64 from, &smu i64 to) {
 
 u8 main() {
     p := context { move_into(&first, &second) }
-    Promise::join(p)
+    Future::join(p)
     lock first as f, second as s { io::println(f"{f} {s}") }
     move_into(&second, &first)
     0

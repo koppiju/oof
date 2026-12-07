@@ -325,7 +325,7 @@ duplicates the bits instead of moving (see [Copy, move and clone](../ownership/c
 2. Every [struct](structs.md) and [enum](enums.md) declared `@copy` is `Copy`: its fields (payloads) must be copy
    types, it cannot have a destructor, and the type parameters of a generic one are bounded by `Copy`. A struct or
    enum without `@copy` is never `Copy`.
-3. Owners `*T`, buffers `[T]`, promises, and every type containing one inline are never `Copy`.
+3. Owners `*T`, buffers `[T]`, futures, and every type containing one inline are never `Copy`.
 4. `Copy` cannot be implemented by hand: `impl Copy for T {}` is a compile error for every type. Whether a type is
    a copy type follows from its declaration (the attribute `@copy`).
 
@@ -344,7 +344,7 @@ trait Affine {}
 2. A struct or enum is `Affine` if it is declared without `@copy` and `@linear` (*since 0.0.7*; before, with
    `@affine`), or if its destructor is `@implicit pub`. A linear type (declared `@linear`, an explicit destructor)
    and a type whose `@implicit` destructor is private are not.
-3. Owners `*T`, buffers `[T]`, arrays `[T; N]` and optionals `?T` are `Affine` if `T` is. Promises are never `Affine`.
+3. Owners `*T`, buffers `[T]`, arrays `[T; N]` and optionals `?T` are `Affine` if `T` is. Futures are never `Affine`.
 4. A type parameter is `Affine` if it is bounded by `Affine` or `Copy`. The type parameters of an affine struct or
    enum without a written destructor are implicitly bounded by `Affine` (see
    [Affine structs](structs.md#affine-structs)), so that its field-wise destructor can destroy every field.

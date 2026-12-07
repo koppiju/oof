@@ -10,7 +10,7 @@ smu [Conn] pool = new [Conn]
 
 u8 main() {
     p := context { lock pool as mut v { v.push(Conn(1)) } }
-    Promise::join(p)
+    Future::join(p)
     lock pool as mut v {
         while some(c) = v.pop() {
             io::println(f"conn {c.id}")

@@ -169,7 +169,7 @@ u0 statements(mut u32 n, &mut [u32] v) {
         w.len = 0;
     }
     lock list.head as r, other as mut o { discard r; }
-    promise := context { compute() };
+    future := context { compute() };
     u32 port = parse_port(s) else 8080;
     *Node head = list.head else return;
     ?u32 o = a else b else none;

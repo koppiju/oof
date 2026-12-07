@@ -67,6 +67,6 @@ u8 main() {
         moved := l2
         moved.sum()
     }
-    io::println(f"sum: {Promise::join(p)}")
+    io::println(f"sum: {Future::join(p)}")
     0
 }

@@ -5,7 +5,7 @@
 //! from. This module computes that set for every call through a pointer and, where it is known and small, replaces
 //! the call by comparisons of the pointer with the members of the set, each followed by a *direct* call of that
 //! member. Every other analysis of hybrid borrow checking then joins over the targets as it joins over the branches
-//! of an `if`: kills, regions, views, waits, writes of globals, joins of promises — nothing else has to change. A
+//! of an `if`: kills, regions, views, waits, writes of globals, joins of futures — nothing else has to change. A
 //! pointer outside the computed set (which the analysis says cannot happen) reaches a panic, never a wrong call.
 //!
 //! # Slots (field-based, flow-insensitive; Andersen style)
@@ -156,7 +156,7 @@ impl<'r> Flow<'r> {
                 TyKind::Ext { args, .. } => todo.extend(args.iter().copied()),
                 TyKind::Result { ok, err } => todo.extend([*ok, *err]),
                 TyKind::Array { elem, .. } | TyKind::Buffer(elem) | TyKind::Slice { elem, .. } => todo.push(*elem),
-                TyKind::Optional(t) | TyKind::Promise(t) | TyKind::Smu(t) => todo.push(*t),
+                TyKind::Optional(t) | TyKind::Future(t) | TyKind::Smu(t) => todo.push(*t),
                 TyKind::Owner { target, .. } | TyKind::Link { target, .. } | TyKind::Raw { target, .. } => {
                     todo.push(*target)
                 }
@@ -334,7 +334,7 @@ impl<'r> Flow<'r> {
             Callee::Fn(f) => self.direct(def, body, *f, args, dest),
             Callee::Spawn(s) => {
                 self.direct(def, body, s.func, args, &Place::local(RETURN_PLACE));
-                // the value of a context reaches its joiner through the promise
+                // the value of a context reaches its joiner through the future
                 if let Some(key) = self.keys.get(&s.func).map(|k| k.ret).and_then(|r| self.fn_key(r)) {
                     self.flow(Some(Src::Slot(Slot::Local(s.func, RETURN_PLACE))), Slot::Any(key));
                 }

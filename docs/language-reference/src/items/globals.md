@@ -162,7 +162,7 @@ when the program starts, before any other code: the shared globals, then the mai
 `main` is called. A context's thread initializes its `@tls` globals before it runs the context's code.
 
 When a thread ends (the code of a context has finished, or `main` has returned), its `@tls` globals are destroyed
-in the reverse initialization order. After `main` returns (all contexts have been joined by then: promises are
+in the reverse initialization order. After `main` returns (all contexts have been joined by then: futures are
 linear and no global may hold one) and the main thread's `@tls` globals are destroyed, the shared globals are
 destroyed in the reverse initialization order, running the destructors of the objects they own. The types of all
 globals must therefore be affine, except for linear globals that the program empties (below).
@@ -186,10 +186,10 @@ emptiness of [arrays of linear elements](../ownership/lifecycle.md#arrays-of-lin
   If such a link may leave the function that created it (given to a call, stored outside a local variable,
   returned), every call and every write through a link may write the global.
 - A context runs concurrently from its start until it is joined, so every operation that may join a context —
-  `Promise::join`, `Promise::cancel`, a call of a function that may join one (also through destructors and function
+  `Future::join`, `Future::cancel`, a call of a function that may join one (also through destructors and function
   pointers) — counts as a write of every global that some context may write, including what the `@tls`
   initializers that every context's thread runs first may write. The global must therefore be emptied
-  (or tested, or assumed empty) after the last join. This is sound without a runtime check: promises are linear and
+  (or tested, or assumed empty) after the last join. This is sound without a runtime check: futures are linear and
   held only along the spawn tree, so every context has been joined before `main` ends, and after the last possible
   join no context runs.
 - An immutable linear global keeps the value of its initializer: it must be initialized empty.

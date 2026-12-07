@@ -1,5 +1,5 @@
 //@ run
-// A context may write a linear global until it is joined; after the last join no context runs any more (promises
+// A context may write a linear global until it is joined; after the last join no context runs any more (futures
 // are linear and held along the spawn tree), so emptiness proven there holds until `main` ends.
 use std.io
 
@@ -10,7 +10,7 @@ smu [Conn] pool = new [Conn]
 
 u8 main() {
     p := context { lock pool as mut v { v.push(Conn(1)) } }
-    Promise::join(p)
+    Future::join(p)
     lock pool as mut v {
         while some(c) = v.pop() {
             io::println(f"conn {c.id}")

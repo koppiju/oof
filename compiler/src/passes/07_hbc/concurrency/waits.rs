@@ -1,5 +1,5 @@
 //! What a function may do that matters while its caller holds a lock (Q43 of D104; D45, D142): *join* (wait for a
-//! context: `Promise::join`, `Promise::cancel`), which is never allowed while a lock is held, and *lock* storage,
+//! context: `Future::join`, `Future::cancel`), which is never allowed while a lock is held, and *lock* storage,
 //! which is allowed only in the lock order ([`super::order`]).
 //!
 //! Both summaries are path-insensitive (a site on some path suffices) and transitive over the known call graph,

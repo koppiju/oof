@@ -1,0 +1,16 @@
+//@ compile-fail: `pass` does not only join or cancel `p`
+// A future of a context that uses a local by link can only be passed to a function that joins it: `pass` returns
+// it, so the context could outlive `point`.
+struct Point(u32 x, u32 y)
+
+Future[u0] pass(Future[u0] p) {
+    p
+}
+
+u8 main() {
+    mut point := Point(23, 56)
+    future := context { point.x += 1 }
+    other := pass(future)
+    other->join()
+    0
+}

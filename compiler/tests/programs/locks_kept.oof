@@ -13,7 +13,7 @@ u0 note(i64 x) {
 }
 
 u8 main() {
-    mut ps := new [Promise[u0]]
+    mut ps := new [Future[u0]]
     for _ in 0..4 { ps.push(context { for k in 0..100 { note(k as i64) } }) }
     note(7)
     lock log as mut l, counter as mut c { c += l.len as i64 - l.len as i64 + 1 }

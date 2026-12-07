@@ -7,7 +7,7 @@
 //! enum, whose type arguments are its own type parameters: its body is rewritten like any instance's, but the
 //! parameters stay [`TyKind::Param`] types. MIR construction checks its linearity like that of a concrete body
 //! (`mir_build::check_linearity`): a type parameter counts as affine there, so only the linear types that are linear
-//! for every type argument are reported (`#own T`, `Promise[T]`, structs with an explicit destructor); whether a
+//! for every type argument are reported (`#own T`, `Future[T]`, structs with an explicit destructor); whether a
 //! field or variable of type `T` must be consumed is still checked per instance.
 //!
 //! Check instances are built on a copy of the program: their types and functions never reach the later passes.
@@ -123,7 +123,7 @@ impl Selector<'_> {
         }
         let typed = self.typed;
         let linear = match typed.types.kind(ty) {
-            TyKind::Promise(_) | TyKind::Raw { own: true, .. } | TyKind::Ext { .. } => true,
+            TyKind::Future(_) | TyKind::Raw { own: true, .. } | TyKind::Ext { .. } => true,
             TyKind::Struct { def, args } | TyKind::Enum { def, args } => match typed.destructor(*def) {
                 // explicit, or private (and so linear in other modules)
                 Some(Destructor { implicit, def: dtor, .. }) => !implicit || !self.program.def(dtor).is_pub,

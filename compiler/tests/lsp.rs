@@ -1652,7 +1652,7 @@ fn completion_offers_consuming_functions_of_movable_receivers() {
     assert_eq!(twice["labelDetails"]["description"], json!("copies `c`"));
     let text = format!("{MOVE_PROGRAM}    q := w.\n}}\n");
     client.change(&main, 4, &text);
-    let expected = ["->join: T Promise::join(Promise[T] p)", "->cancel: u0 Promise::cancel(Promise[T] p)"];
+    let expected = ["->join: T Future::join(Future[T] p)", "->cancel: u0 Future::cancel(Future[T] p)"];
     assert_eq!(client.completions_after(&main, &text, "w.", 0), expected);
     let join = client.completion_item(&main, &text, "w.", "->join");
     assert_eq!(join["labelDetails"]["description"], json!("moves `w`"));

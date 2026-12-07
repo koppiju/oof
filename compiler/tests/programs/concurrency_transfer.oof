@@ -23,8 +23,8 @@ u8 main() {
     p := context { transfer(&*x, &*y, 3, 500) }
     q := context { transfer(&*y, &*x, 2, 500) }
     transfer(&*x, &*y, 1, 500)
-    Promise::join(p)
-    Promise::join(q)
+    Future::join(p)
+    Future::join(q)
     lock *x as a, *y as b {
         io::println(f"{a.balance} {b.balance} total {a.balance + b.balance} transfers {a.transfers} {b.transfers}")
     }

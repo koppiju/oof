@@ -114,9 +114,9 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     doc(
         "context",
         "context { .. }",
-        "Runs the block concurrently with the code after it and evaluates to a linear `Promise[T]`, which must be \
+        "Runs the block concurrently with the code after it and evaluates to a linear `Future[T]`, which must be \
          consumed by `p->join()` (wait and take the value) or `p->cancel()`.",
-        "Promise[i64] sum = context { total(&left) }\ni64 all = sum->join() + total(&right)",
+        "Future[i64] sum = context { total(&left) }\ni64 all = sum->join() + total(&right)",
         "language-reference/src/concurrency.md#context-blocks",
         "preview since 0.0.1",
     ),

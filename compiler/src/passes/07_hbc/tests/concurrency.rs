@@ -6,7 +6,7 @@ use super::*;
 #[test]
 fn deadlock_checks_outside_of_locks_are_proven() {
     let o = run("smu i64 c = 0\nu0 add() { lock c as mut v { v += 1 } }\n\
-                 u8 main() { p := context { 1 }\n i32 r = Promise::join(p)\n smu i64 d = 0\n lock d as mut v { v = 2 }\n 0 }");
+                 u8 main() { p := context { 1 }\n i32 r = Future::join(p)\n smu i64 d = 0\n lock d as mut v { v = 2 }\n 0 }");
     assert!(o.all_proven("main", RtKind::DeadlockCheck));
     // no context runs while `main` locks `d`: nothing is acquired
     assert!(o.all_proven("main", RtKind::LockAcquire));
@@ -35,7 +35,7 @@ fn locks_are_erased_where_no_other_context_is_alive() {
     let o = run("smu [i64] c = new [i64]
                  u8 main() { lock c as mut v { v.push(1) }
  p := context { lock c as mut v { v.push(2) } }
-                  Promise::join(p)
+                  Future::join(p)
  lock c as v { }
  0 }");
     assert_eq!(erased(&o, "main"), [true, true]);
@@ -45,7 +45,7 @@ fn locks_are_erased_where_no_other_context_is_alive() {
     let o = run("smu [i64] c = new [i64]
                  u8 main() { p := context { lock c as mut v { v.push(2) } }
  lock c as mut v { v.push(1) }
-                  Promise::join(p)
+                  Future::join(p)
  lock c as v { }
  0 }");
     assert_eq!(erased(&o, "main"), [false, true]);
@@ -63,8 +63,8 @@ i64 len() {{ mut n := 0i64
              u8 main() {{ p := context {{ len() }}
  q := context {{ len() }}
  {write}
-              i64 a = Promise::join(p)
- i64 b = Promise::join(q)
+              i64 a = Future::join(p)
+ i64 b = Future::join(q)
  0 }}"
         )
     };
@@ -75,9 +75,9 @@ i64 len() {{ mut n := 0i64
 #[test]
 fn contexts_started_in_a_loop_contend_with_themselves() {
     let o = run("smu [i64] c = new [i64]
-                 u8 main() { mut ps := new [Promise[u0]]
+                 u8 main() { mut ps := new [Future[u0]]
                   for i in 0..4 { ps.push(context { lock c as mut v { v.push(1) } }) }
-                  for p in ps { Promise::join(p) }
+                  for p in ps { Future::join(p) }
  lock c as v { }
  0 }");
     assert_eq!(erased(&o, "main::context#1"), [false]);
@@ -85,11 +85,11 @@ fn contexts_started_in_a_loop_contend_with_themselves() {
 }
 
 #[test]
-fn a_promise_that_leaves_its_function_keeps_every_lock() {
+fn a_future_that_leaves_its_function_keeps_every_lock() {
     let o = run("smu [i64] c = new [i64]
-                 Promise[u0] start() { context { lock c as mut v { v.push(1) } } }
+                 Future[u0] start() { context { lock c as mut v { v.push(1) } } }
                  u8 main() { p := start()
- Promise::join(p)
+ Future::join(p)
  lock c as v { }
  0 }");
     assert_eq!(erased(&o, "main"), [false]);
@@ -102,7 +102,7 @@ fn blocks_held_around_a_call_that_starts_contexts_overlap_with_them() {
 smu [i64] d = new [i64]
                  u0 work() { p := context { lock c as mut v { v.push(1) }
  lock d as mut v { v.push(1) } }
-                  Promise::join(p) }
+                  Future::join(p) }
                  u8 main() { lock c as v { }
  lock d as mut w { assume unlocked
  work() }
@@ -119,7 +119,7 @@ fn one_word_globals_with_single_access_blocks_become_atomic() {
 u0 work() {{ {block} }}
              u8 main() {{ p := context {{ work() }}
  work()
- Promise::join(p)
+ Future::join(p)
  0 }}"
         )
     };
@@ -143,7 +143,7 @@ fn updates_computed_through_temporaries_become_atomic() {
 u0 work(i64 t) {{ {block} }}
              u8 main() {{ p := context {{ work(2) }}
  work(3)
- Promise::join(p)
+ Future::join(p)
  0 }}"
         )
     };
@@ -167,24 +167,24 @@ fn waits_while_holding_a_lock_are_refuted() {
     assert!(o.verdicts("main", RtKind::DeadlockCheck).iter().any(|v| matches!(v, Verdict::Refuted(_))));
     // two `smu` locals are ordered by address only (D142)
     assert!(o.errors().iter().any(|e| e.contains("`b` is locked while a lock on other shared-mutable storage")));
-    let src = "u8 main() { smu i64 a = 1\n p := context { 2 }\n lock a as mut x { x += Promise::join(p) }\n 0 }";
+    let src = "u8 main() { smu i64 a = 1\n p := context { 2 }\n lock a as mut x { x += Future::join(p) }\n 0 }";
     let o = run(src);
     assert!(o.errors().iter().any(|e| e.contains("waiting for a context while holding a lock")));
     let d = &o.hbc.diags[0];
     let labels = d.labels_by_line(src);
     assert!(labels.contains(&"3: this `lock` block holds a lock on shared-mutable storage until its end".into()));
     assert!(labels.contains(&"3: waiting for a context here".into()), "{labels:?}");
-    assert!(d.hints()[0].starts_with("join or cancel promises after the `lock` block"), "{:?}", d.hints());
+    assert!(d.hints()[0].starts_with("join or cancel futures after the `lock` block"), "{:?}", d.hints());
 }
 
 #[test]
 fn view_conflicts_name_the_context_start() {
     let src = "@copy struct Acc(i64 total)\nu8 main() { mut acc := Acc(1)\n \
                p := context { &Acc l = &acc\n l.total * 2 }\n \
-               acc.total = 7\n i64 r = Promise::join(p)\n 0 }";
+               acc.total = 7\n i64 r = Future::join(p)\n 0 }";
     let d = &run(src).hbc.diags[0];
     assert_eq!(d.labels_by_line(src), vec!["3: the context started here reads `acc` by link"]);
-    assert!(d.hints()[0].starts_with("join (or cancel) the promise before this access"), "{:?}", d.hints());
+    assert!(d.hints()[0].starts_with("join (or cancel) the future before this access"), "{:?}", d.hints());
 }
 
 #[test]
@@ -240,22 +240,22 @@ fn calls_of_functions_that_may_wait_inside_locks_are_errors() {
 #[test]
 fn isolation_of_values_without_links_is_proven() {
     let o = run("struct P(i32 x, *i32 y)\nu8 main() { v := P(1, new 2)\n p := context { w := v\n w.x }\n \
-                 i32 r = Promise::join(p)\n 0 }");
+                 i32 r = Future::join(p)\n 0 }");
     assert!(o.all_proven("main", RtKind::IsolationCheck));
     // a link of the starting function still points into the moved object: the check stays, naming the holder
     let o = run("@copy struct N(i32 x)\nu8 main() { n := new N(1)\n &N l = &*n\n i32 a = l.x\n \
-                 p := context { m := n\n m.x }\n i32 r = Promise::join(p)\n 0 }");
+                 p := context { m := n\n m.x }\n i32 r = Future::join(p)\n 0 }");
     assert!(o.all_proven("main", RtKind::IsolationCheck), "`l` is not used again: it ends at its last use");
     let o = run("@copy struct N(i32 x)\nu8 main() { n := new N(1)\n &N l = &*n\n \
-                 p := context { m := n\n m.x }\n i32 r = Promise::join(p) + l.x\n 0 }");
+                 p := context { m := n\n m.x }\n i32 r = Future::join(p) + l.x\n 0 }");
     assert_eq!(o.reasons("main", RtKind::IsolationCheck), vec![ReasonKind::PathJoin], "`l` is used afterwards");
     // the link ends before the context starts: no link of the program points into the moved object
     let o = run("@copy struct N(i32 x)\nu8 main() { n := new N(1)\n { &N l = &*n\n i32 a = l.x }\n \
-                 p := context { m := n\n m.x }\n i32 r = Promise::join(p)\n 0 }");
+                 p := context { m := n\n m.x }\n i32 r = Future::join(p)\n 0 }");
     assert!(o.all_proven("main", RtKind::IsolationCheck));
     // an owner parameter whose object a caller still links into: the region is not closed on entry
     let o = run("use std.io\n@copy struct N(i32 x)\n\
-                 i32 start(*mut N n) { p := context { m := n\n m.x }\n Promise::join(p) }\n\
+                 i32 start(*mut N n) { p := context { m := n\n m.x }\n Future::join(p) }\n\
                  u8 main() { n := new N(1)\n &N l = &*n\n i32 r = start(n)\n io::println(f\"{l.x}\")\n 0 }");
     assert!(o.reasons("start", RtKind::IsolationCheck).contains(&ReasonKind::HeapTarget));
 }
@@ -264,31 +264,31 @@ fn isolation_of_values_without_links_is_proven() {
 /// the join do not read it.
 #[test]
 fn context_views_without_observers_are_erased() {
-    let owner = "struct Point(u32 x, u32 y)\nu8 main() { mut p := Point(23, 56)\n promise := context { p.x += 1 }\n \
-                 promise->join()\n p.x += 1\n 0 }";
+    let owner = "struct Point(u32 x, u32 y)\nu8 main() { mut p := Point(23, 56)\n future := context { p.x += 1 }\n \
+                 future->join()\n p.x += 1\n 0 }";
     let o = run(owner);
     assert!(o.all_proven("main", RtKind::ViewRegistration));
     assert!(o.all_proven("main", RtKind::AccessCheck));
     // a write through a link that may point to `p` while the context runs is checked against the view
     let o = run("struct Point(u32 x, u32 y)\nu0 f(u1 b) { mut p := Point(23, 56)\n mut q := Point(1, 2)\n \
-                 &mut Point l = if b { &mut p } else { &mut q }\n promise := context { p.x += 1 }\n \
-                 l.y += 1\n promise->join() }\nu8 main() { f(true)\n 0 }");
+                 &mut Point l = if b { &mut p } else { &mut q }\n future := context { p.x += 1 }\n \
+                 l.y += 1\n future->join() }\nu8 main() { f(true)\n 0 }");
     assert!(o.verdicts("f", RtKind::ViewRegistration).iter().all(|v| matches!(v, Verdict::Residual(_))));
     assert!(o.verdicts("f", RtKind::AccessCheck).iter().any(|v| matches!(v, Verdict::Residual(_))));
 }
 
-/// D149: the links a context is given end where its promise is joined, also by a function it is passed to or by a
-/// consuming loop over an array of promises: destroying the linked locals afterwards needs no lifetime check.
+/// D149: the links a context is given end where its future is joined, also by a function it is passed to or by a
+/// consuming loop over an array of futures: destroying the linked locals afterwards needs no lifetime check.
 #[test]
 fn links_given_to_contexts_end_at_the_join() {
     let point = "struct Point(u32 x, u32 y)\n";
     let joined = [
-        "u8 main() { mut p := Point(23, 56)\n promise := context { p.x += 1 }\n promise->join()\n p.x += 1\n 0 }",
-        "u0 finish(Promise[u0] p) { p->join() }\n\
+        "u8 main() { mut p := Point(23, 56)\n future := context { p.x += 1 }\n future->join()\n p.x += 1\n 0 }",
+        "u0 finish(Future[u0] p) { p->join() }\n\
          u8 main() { mut p := Point(23, 56)\n finish(context { p.x += 1 })\n p.x += 1\n 0 }",
         "u8 main() { mut p := Point(1, 2)\n mut q := Point(3, 4)\n ps := [context { p.x += 1 }, context { q.x += 1 }]\n \
          for pr in ps { pr->join() }\n 0 }",
-        "u8 main() { mut p := Point(1, 2)\n mut ws := new [Promise[u0]]\n ws.push(context { p.x += 1 })\n \
+        "u8 main() { mut p := Point(1, 2)\n mut ws := new [Future[u0]]\n ws.push(context { p.x += 1 })\n \
          for w in ws { w->cancel() }\n 0 }",
     ];
     for src in joined {
@@ -307,12 +307,12 @@ fn links_given_to_contexts_end_at_the_join() {
 #[test]
 fn context_views_and_definite_conflicts() {
     let o = run("@copy struct A(i32 t)\nu8 main() { mut a := A(1)\n p := context { &A l = &a\n l.t }\n i32 b = a.t\n \
-                 i32 r = Promise::join(p)\n a.t = 2\n 0 }");
+                 i32 r = Future::join(p)\n a.t = 2\n 0 }");
     assert!(o.all_proven("main", RtKind::ViewRegistration), "a read does not conflict with a shared view");
     assert!(o.errors().is_empty(), "reads and accesses after the join are fine: {:?}", o.errors());
     let o = run("@copy struct A(i32 t)\nu8 main() { mut a := A(1)\n \
                  p := context { &mut A l = &mut a\n l.t = 3 }\n i32 b = a.t\n \
-                 Promise::join(p)\n 0 }");
+                 Future::join(p)\n 0 }");
     assert!(o.errors().iter().any(|e| e.contains("`a` cannot be read here: a running context uses it")));
 }
 
@@ -326,7 +326,7 @@ i64 seed() { lock c as mut v { v += 1 }
 @tls mut i64 t = seed()
 u8 main() { p := context { 1 }
  lock c as mut v { v += 1 }
- i32 r = Promise::join(p)
+ i32 r = Future::join(p)
  0 }");
     assert_eq!(erased(&o, "main"), [false]);
     assert_eq!(erased(&o, "seed"), [false]);

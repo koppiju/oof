@@ -156,9 +156,9 @@ impl Program<'_, '_> {
         (summary, made(&flow.stored))
     }
 
-    /// Whether a value of the type may contain links: links, slices or promises, inline or through owners.
+    /// Whether a value of the type may contain links: links, slices or futures, inline or through owners.
     fn carries_links(&self, ty: TyId) -> bool {
-        self.tcx.reaches(ty, true, &|k| matches!(k, TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Promise(_)))
+        self.tcx.reaches(ty, true, &|k| matches!(k, TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Future(_)))
     }
 
     /// Whether destroying a value of the type may run a destructor (which may read the links stored in it).

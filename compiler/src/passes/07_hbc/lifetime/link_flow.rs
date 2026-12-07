@@ -34,10 +34,10 @@
 //! ([`LinkFlow::reachable`]): an escape reports all of them, a callee may return any of them, and a callee that
 //! uses the metadata of what it is given may use the metadata of all the roots reached.
 //!
-//! *Contexts.* A context start is a call that keeps the links it is given until its promise is joined. A quiet
-//! context (it keeps no link beyond that) lends the links into frame storage to the *promise holder* its promise
-//! is stored in (D149): the holder contains them like a link variable while the promise moves between holders,
-//! and they end where the promise is joined ([`Promises`]). If the promise goes out of sight, they escape there.
+//! *Contexts.* A context start is a call that keeps the links it is given until its future is joined. A quiet
+//! context (it keeps no link beyond that) lends the links into frame storage to the *future holder* its future
+//! is stored in (D149): the holder contains them like a link variable while the future moves between holders,
+//! and they end where the future is joined ([`Futures`]). If the future goes out of sight, they escape there.
 //!
 //! *Lodged links.* A function may create a link into heap storage of one of its own regions (`Owned(x)`: an object
 //! it allocated, or one it was given by value), store the link behind a parameter or return it, and hand the
@@ -68,7 +68,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
-use crate::passes::hbc::promises::{Promises, Step};
+use crate::passes::hbc::futures::{Futures, Step};
 use crate::passes::hbc::summaries::{Returned, Summaries, destroyed_places};
 use crate::passes::hbc::types::{Crossing, TypeRel};
 use crate::passes::mir_build::{effect_of, mentions_of_terminator};
@@ -209,7 +209,7 @@ pub(crate) enum Escape {
     Returned,
     /// passed to a function that may retain it (`None`: unknown callee)
     Callee(Option<DefId>),
-    /// given to a context, which holds it until its promise is joined. `quiet`: the context neither keeps the link
+    /// given to a context, which holds it until its future is joined. `quiet`: the context neither keeps the link
     /// beyond that, nor creates links into heap storage owned by the target, nor opens its region
     Context { quiet: bool },
 }
@@ -391,8 +391,8 @@ pub(crate) struct LinkFlow<'r> {
     /// in [`Self::pin_in_place`] mode: the functions whose results may link into inline payloads of their link
     /// arguments ([`PinnedResults`]); such a result is tracked as a link into the call's destination itself
     pinned_results: Option<&'r PinnedResults>,
-    /// the promise holders of the body, which hold the links given to contexts until their promises are joined
-    promises: Promises<'r>,
+    /// the future holders of the body, which hold the links given to contexts until their futures are joined
+    futures: Futures<'r>,
     /// the raw pointers of the body whose values give no access to their targets ([`contained_pointers`])
     contained: BTreeSet<Local>,
     /// links into heap storage of the function's own regions that leave through a parameter or the result are
@@ -444,10 +444,10 @@ pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
 
 impl<'r> LinkFlow<'r> {
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body, summaries: &'r Summaries) -> LinkFlow<'r> {
-        let (promises, contained) = (Promises::new(rel, body), contained_pointers(rel, body));
+        let (futures, contained) = (Futures::new(rel, body), contained_pointers(rel, body));
         let lodging = summaries.settles(body.owner);
         let (pin_in_place, pinned_results, sealing) = (false, None, None);
-        LinkFlow { rel, body, summaries, pin_in_place, pinned_results, promises, contained, lodging, sealing }
+        LinkFlow { rel, body, summaries, pin_in_place, pinned_results, futures, contained, lodging, sealing }
     }
 
     /// The analysis with the labels of the links that sealing callees store (see [`Self::sealed_stores`]).
@@ -624,10 +624,10 @@ impl<'r> LinkFlow<'r> {
         }
     }
 
-    /// Links with the `targets` are given to a quiet context whose promise is in the holder `promise` (D149). The
-    /// links into the frame storage of locals stay with the promise, which holds them like a link variable until
-    /// it is joined (see [`Self::promise_steps`]); everything else escapes as for any quiet context.
-    fn lend(&self, s: &mut Pts, targets: &BTreeSet<Tgt>, promise: Local, ev: &mut dyn FnMut(Event)) {
+    /// Links with the `targets` are given to a quiet context whose future is in the holder `future` (D149). The
+    /// links into the frame storage of locals stay with the future, which holds them like a link variable until
+    /// it is joined (see [`Self::future_steps`]); everything else escapes as for any quiet context.
+    fn lend(&self, s: &mut Pts, targets: &BTreeSet<Tgt>, future: Local, ev: &mut dyn FnMut(Event)) {
         let (frames, rest): (BTreeSet<Tgt>, BTreeSet<Tgt>) =
             targets.iter().partition(|t| matches!(t, Tgt::Local(_)));
         // the context may write to what it reaches until it is joined
@@ -642,14 +642,14 @@ impl<'r> LinkFlow<'r> {
         if !beyond.is_empty() {
             ev(Event::Escape(beyond, Escape::Context { quiet: false }));
         }
-        s.entry(promise).or_default().extend(frames);
+        s.entry(future).or_default().extend(frames);
     }
 
-    /// The links a promise holder holds for contexts move with its promises ([`Promises`]): to another holder; or
-    /// they end, because the contexts have finished (a join) or the holder holds no promise any more; or they
-    /// escape, where the promises go out of sight. Returns the targets of the links that ended: the value of a
+    /// The links a future holder holds for contexts move with its futures ([`Futures`]): to another holder; or
+    /// they end, because the contexts have finished (a join) or the holder holds no future any more; or they
+    /// escape, where the futures go out of sight. Returns the targets of the links that ended: the value of a
     /// joined context may contain links derived from them.
-    fn promise_steps(&self, s: &mut Pts, steps: Vec<Step>, ev: &mut dyn FnMut(Event)) -> BTreeSet<Tgt> {
+    fn future_steps(&self, s: &mut Pts, steps: Vec<Step>, ev: &mut dyn FnMut(Event)) -> BTreeSet<Tgt> {
         let mut ended = BTreeSet::new();
         for step in steps {
             match step {
@@ -1005,7 +1005,7 @@ impl<'r> LinkFlow<'r> {
     /// Transfer function of a statement; reports its events to `ev`.
     pub fn statement(&self, s: &mut Pts, st: &StatementKind, ev: &mut dyn FnMut(Event)) {
         // a holder ends here only when its storage does: no value is produced
-        self.promise_steps(s, self.promises.statement(st), ev);
+        self.future_steps(s, self.futures.statement(st), ev);
         self.destructor_effects(s, st, ev);
         match st {
             StatementKind::Assign(dest, rv) => {
@@ -1179,7 +1179,7 @@ impl<'r> LinkFlow<'r> {
     /// Transfer function of a terminator (calls); reports its events to `ev`.
     pub fn terminator(&self, s: &mut Pts, t: &TerminatorKind, ev: &mut dyn FnMut(Event)) {
         let TerminatorKind::Call { callee, args, destination, .. } = t else { return };
-        let joined = self.promise_steps(s, self.promises.terminator(t), ev);
+        let joined = self.future_steps(s, self.futures.terminator(t), ev);
         let given: Vec<Arg> = args.iter().map(|a| self.arg(s, a)).collect();
         // first of all: what the callee finds, returns or keeps afterwards may be a link it lodged
         let lodged = match callee {
@@ -1213,7 +1213,7 @@ impl<'r> LinkFlow<'r> {
             }
             Callee::Spawn(sp) => {
                 self.called(s, Some(sp.func), &given, ev);
-                let promise = destination.whole_local().filter(|p| self.promises.holder(*p) && !self.pin_in_place);
+                let future = destination.whole_local().filter(|p| self.futures.holder(*p) && !self.pin_in_place);
                 for (i, a) in given.iter().enumerate().filter(|(_, a)| !a.targets.is_empty()) {
                     // views and isolation checks of the context, and the context itself, may read the headers of
                     // the roots passed by link
@@ -1224,7 +1224,7 @@ impl<'r> LinkFlow<'r> {
                     if self.summaries.stores_into(sp.func, i) != Some(false) {
                         self.foreign_stores(s, &a.targets, ev);
                     }
-                    match promise.filter(|_| self.summaries.quiet_context(sp.func, i)) {
+                    match future.filter(|_| self.summaries.quiet_context(sp.func, i)) {
                         Some(p) => self.lend(s, &a.targets, p, ev),
                         None => {
                             let quiet = self.summaries.quiet_context(sp.func, i);

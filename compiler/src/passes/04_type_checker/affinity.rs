@@ -77,7 +77,7 @@ impl<'p> Checker<'p> {
     pub(super) fn affinity(&mut self, ty: TyId) -> Affinity {
         let ty = self.resolve(ty);
         match self.kind_of(ty) {
-            TyKind::Promise(_) | TyKind::Raw { own: true, .. } => Affinity::Nowhere,
+            TyKind::Future(_) | TyKind::Raw { own: true, .. } => Affinity::Nowhere,
             TyKind::Param { index, .. } => {
                 let bounds = self.generics.params.get(index as usize).map(|p| p.bounds.clone()).unwrap_or_default();
                 let affine = [self.lang.copy, self.lang.affine].into_iter().flatten().any(|b| bounds.contains(&b))

@@ -132,7 +132,7 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   link in a link variable through a link to the variable.
 - `concurrency.rs`: context blocks — with statements, with a value moved in (which must be isolated), or *quiet*
   ones that only compute an integer from what they read — a few statements of the enclosing code while the context
-  is not joined, and the join (directly, or by the helper `fz_join`, which joins the promise passed to it: D149 ends
+  is not joined, and the join (directly, or by the helper `fz_join`, which joins the future passed to it: D149 ends
   the context's views and links there); shared-mutable integers (`smu i32` locals, the global `smu i64 fz_shared`)
   and `lock` blocks on them: updates `v += t` and `v = (v + t) % 1000` and reads that copy the value out of the
   block — the shapes that become atomic accesses on a one-word global — and, on the locals, reads that print inside.

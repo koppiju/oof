@@ -1,4 +1,4 @@
-//@ compile-fail: the trait bound `Promise[i32]: Affine` is not satisfied
+//@ compile-fail: the trait bound `Future[i32]: Affine` is not satisfied
 // The type parameters of an affine type without a written destructor are bounded by `Affine`: its field-wise
 // implicit destructor must be able to destroy every field of every instance.
 struct Box[T](T value)

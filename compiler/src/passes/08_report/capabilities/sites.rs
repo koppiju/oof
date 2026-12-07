@@ -214,10 +214,10 @@ impl<'a> Sites<'a> {
         }
         match callee {
             Callee::Intrinsic { kind: Intrinsic::Join, .. } => {
-                add(NoWait, span, "waits for a context to end (`Promise::join`)".into())
+                add(NoWait, span, "waits for a context to end (`Future::join`)".into())
             }
             Callee::Intrinsic { kind: Intrinsic::Cancel, .. } => {
-                add(NoWait, span, "waits for a context to end (`Promise::cancel`)".into())
+                add(NoWait, span, "waits for a context to end (`Future::cancel`)".into())
             }
             Callee::Intrinsic { kind: Intrinsic::Push, .. } => {
                 alloc(add, span, "may grow a growable array (`push`)".into())

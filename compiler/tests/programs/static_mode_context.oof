@@ -18,7 +18,7 @@ i32 build() {
         a.next = some(b)
         a.value
     }
-    Promise::join(p)
+    Future::join(p)
 }
 
 u8 main() {

@@ -26,8 +26,8 @@ u8 main() {
     smu i64 seen = 0
     a := context { work(&seen) }
     b := context { work(&seen) }
-    Promise::join(a)
-    Promise::join(b)
+    Future::join(a)
+    Future::join(b)
     lock rate as mut r, total as t {
         r = 3
         io::println(f"total {t}")

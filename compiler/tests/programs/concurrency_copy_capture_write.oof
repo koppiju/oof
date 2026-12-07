@@ -6,6 +6,6 @@ u8 main() {
     p := context {
         for i in 0..10 { count += 1 }
     }
-    Promise::join(p)
+    Future::join(p)
     0
 }

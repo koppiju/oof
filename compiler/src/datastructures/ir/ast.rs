@@ -647,7 +647,7 @@ pub enum ExprKind {
     Match { scrutinee: Box<Expr>, arms: Vec<MatchArm> },
     /// `lock place as [mut] name {, place as [mut] name} { .. }`
     Lock { targets: Vec<LockTarget>, body: Block },
-    /// `context { .. }` — yields a promise
+    /// `context { .. }` — yields a future
     Context(Block),
 
     Return(Option<Box<Expr>>),

@@ -7,8 +7,8 @@
 //!   provides for a struct or enum declared `@linear`), or
 //! - private to another module (values of such a type must be moved back into their module to be destroyed);
 //!
-//! promises (`Promise[T]`) behave as if their destructor were private to the standard library: they are consumed
-//! only by `Promise::join` or `Promise::cancel`.
+//! futures (`Future[T]`) behave as if their destructor were private to the standard library: they are consumed
+//! only by `Future::join` or `Future::cancel`.
 //!
 //! Drop elaboration knows every implicit destruction site — scope exits (also of temporaries, e.g. discarded call
 //! results and `_` targets of unpacking), overwrites, and the destruction of the objects owned by a destroyed value
@@ -29,7 +29,7 @@
 //! left at the end of the error-path destructor's own body (an empty body gives the fields up in error mode); like an
 //! explicit destructor, that body destroys `self` field by field. Every release is recorded as an [`ErrorRelease`].
 //!
-//! The exception are growable arrays of linear elements (`[Promise[T]]`): destroying an empty one destroys no
+//! The exception are growable arrays of linear elements (`[Future[T]]`): destroying an empty one destroys no
 //! element, and whether it is empty is generally known only at run time (e.g. after spawning N contexts and joining
 //! them one by one with `pop`). Their destruction is allowed and marked to be preceded by an emptiness obligation
 //! (D100, book: `ownership/lifecycle.md`), which hybrid borrow checking must prove: the array is known to be empty
@@ -47,8 +47,8 @@ use crate::utils::diag::Diag;
 
 /// Why values of a type cannot be destroyed implicitly in a module.
 enum Rule {
-    /// `Promise[T]`
-    Promise,
+    /// `Future[T]`
+    Future,
     /// `#own T` (D128)
     OwnRaw,
     /// the destructor of the struct or enum is explicit
@@ -60,7 +60,7 @@ enum Rule {
 /// The rule that makes a value of kind `k` linear in `module`, if any.
 fn rule(tcx: &TyCx, k: &TyKind, module: ModuleId) -> Option<Rule> {
     match k {
-        TyKind::Promise(_) => Some(Rule::Promise),
+        TyKind::Future(_) => Some(Rule::Future),
         TyKind::Raw { own: true, .. } => Some(Rule::OwnRaw),
         TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
             let dtor = tcx.typed.destructor(*def)?;
@@ -550,14 +550,14 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
     fn error_path_hint(&self, rule: &Rule, x: &str) -> String {
         let consumer = match rule {
             Rule::Explicit(s) | Rule::Private(s) => self.consumers(*s).into_iter().next(),
-            Rule::Promise | Rule::OwnRaw => None,
+            Rule::Future | Rule::OwnRaw => None,
         };
         let fallible = |c: &Consumer| self.tcx.typed.fns.get(&c.def).is_some_and(|f| f.error_ty.is_some());
         let consume = match &consumer {
             Some(c) if c.method && fallible(c) => format!("{} catch {{}}", c.call(x)),
             Some(c) if c.method => c.call(x),
             Some(c) => format!("{}({x})", c.name),
-            None if matches!(rule, Rule::Promise) => format!("{x}->join()"),
+            None if matches!(rule, Rule::Future) => format!("{x}->join()"),
             None => {
                 return format!(
                     "consume `{x}` on the error path as well: handle the error with `catch e {{ ..; oof e }}` and \
@@ -575,7 +575,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
     /// to code that can consume it.
     fn how_to_consume(&self, rule: &Rule) -> String {
         let s = match rule {
-            Rule::Promise => return "call `Promise::join` or `Promise::cancel`".to_string(),
+            Rule::Future => return "call `Future::join` or `Future::cancel`".to_string(),
             Rule::OwnRaw => {
                 let names: Vec<String> = self.tcx.raw_freers(self.module).into_iter().map(|f| f.name).collect();
                 let free = alternatives(&names).unwrap_or_else(|| "the function that frees it".into());
@@ -680,8 +680,8 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
     /// place holding the value, if it has a name.
     fn hint(&self, rule: &Rule, linear: TyId, named: Option<&str>) -> String {
         let s = match rule {
-            Rule::Promise => {
-                return "hint: join the promise with `p->join()` or cancel it with `p->cancel()`".into();
+            Rule::Future => {
+                return "hint: join the future with `p->join()` or cancel it with `p->cancel()`".into();
             }
             Rule::OwnRaw => {
                 let p = named.unwrap_or("p");
@@ -727,9 +727,9 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
     fn why(&self, rule: &Rule) -> String {
         let tcx = self.tcx;
         let s = match rule {
-            Rule::Promise => {
-                return "promises are linear: a promise is consumed only by `Promise::join` (which waits for its \
-                        context) or `Promise::cancel`"
+            Rule::Future => {
+                return "futures are linear: a future is consumed only by `Future::join` (which waits for its \
+                        context) or `Future::cancel`"
                     .to_string();
             }
             Rule::OwnRaw => {

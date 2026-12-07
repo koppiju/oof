@@ -1,16 +1,16 @@
 //@ compile-fail: static mode forbids the assumption S0001 in `run`: `ps.len == 0`
 // `@static` forbids every runtime check, the checks of `assume` included (D104); `@strict` would allow it.
-u0 drain(&mut [Promise[i32]] ps) {
+u0 drain(&mut [Future[i32]] ps) {
     while some(p) = ps.pop() { i32 r = p->join() }
 }
 
 @static
-u0 run(mut [Promise[i32]] ps) {
+u0 run(mut [Future[i32]] ps) {
     drain(&mut ps)
     assume ps.len == 0
 }
 
 u8 main() {
-    run(new [Promise[i32]])
+    run(new [Future[i32]])
     0
 }

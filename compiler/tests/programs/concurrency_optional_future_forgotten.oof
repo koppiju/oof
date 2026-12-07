@@ -1,0 +1,11 @@
+//@ compile-fail: value of linear type `Future[i64]` must be consumed
+// An optional future consumed on some paths only may still hold a future at the end of its scope.
+?Future[i64] start() { some(context { 42i64 }) }
+
+u8 main() {
+    o := start()
+    if false {
+        if some(p) = o { Future::cancel(p) }
+    }
+    0
+}

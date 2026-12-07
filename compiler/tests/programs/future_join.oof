@@ -1,0 +1,15 @@
+//@ run
+// Futures are consumed by the associated function `Future::join(p)` (docs/language-reference/src/concurrency.md, D46).
+use std.io
+
+u8 main() {
+    left := [1, 2, 3]
+    Future[i64] sum = context {
+        mut total := 0i64
+        for x in &left { total += *x as i64 }
+        total
+    }
+    i64 all = Future::join(sum) + 10
+    io::println(f"{all}")
+    0
+}

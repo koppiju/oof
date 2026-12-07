@@ -1,6 +1,6 @@
 //! Context aliveness: which `lock` blocks on shared-mutable storage may be executed by two threads at the same
 //! time. Contexts are structured, so the question is static: a context runs from its start to the join of its
-//! promise, and both are visible in the body that starts it ([`Promises`], D149).
+//! future, and both are visible in the body that starts it ([`Futures`], D149).
 //!
 //! A thread is *inside* a lock block from the acquisition to the release, also while it runs a function called in
 //! the block. Two blocks **may overlap** if two different threads can be inside them at the same time.
@@ -10,10 +10,10 @@
 //! - its **code** is every lock block in the functions reachable from the started function through calls,
 //!   destructors and further context starts, and from the initializers and destructors of the `@tls` globals,
 //!   which every context thread runs when it starts and ends;
-//! - `σ` is **bounded** if its promise is joined (or cancelled) in `g` on every path — directly, by a callee that
-//!   joins its parameter, or by the end of the storage of a holder that keeps promises (they are linear: it holds
+//! - `σ` is **bounded** if its future is joined (or cancelled) in `g` on every path — directly, by a callee that
+//!   joins its parameter, or by the end of the storage of a holder that keeps futures (they are linear: it holds
 //!   none then). It is **live** at the points of `g` between the start and the join. An unbounded start (its
-//!   promise is returned, stored, moved into a context, ...) may overlap with everything;
+//!   future is returned, stored, moved into a context, ...) may overlap with everything;
 //! - its **surroundings** are the lock blocks that the starting thread can be inside while `σ` is live: the blocks
 //!   of `g` open or entered at a point where `σ` is live, the blocks in the functions called or started at such a
 //!   point (transitively, as for the code), and the blocks the callers of `g` hold around the call.
@@ -38,7 +38,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::super::dataflow::{forward, same_on_all_edges};
-use super::super::promises::{Promises, Step};
+use super::super::futures::{Futures, Step};
 use super::super::sorted_defs;
 use super::super::summaries::destroyed_places;
 use super::super::types::TypeRel;
@@ -64,7 +64,7 @@ pub(crate) struct LockSite {
 pub(crate) struct Aliveness {
     pub sites: Vec<LockSite>,
     overlapping: HashSet<(InstrId, InstrId)>,
-    /// the context starts whose promise leaves the function that starts them
+    /// the context starts whose future leaves the function that starts them
     pub unbounded: usize,
 }
 
@@ -79,7 +79,7 @@ impl Aliveness {
 /// A context start: the started function.
 type Start = usize;
 
-/// The promises of unjoined context starts by holder, and the open lock blocks (innermost last), at a point.
+/// The futures of unjoined context starts by holder, and the open lock blocks (innermost last), at a point.
 #[derive(Debug, Clone, PartialEq, Default)]
 struct State {
     live: BTreeMap<Local, BTreeSet<Start>>,
@@ -102,7 +102,7 @@ struct BodyFacts {
     around: HashMap<Start, BTreeSet<InstrId>>,
     /// per context start of the body: the functions called or started while it is live
     during: HashMap<Start, BTreeSet<Option<DefId>>>,
-    /// the context starts of the body whose promise the analysis loses
+    /// the context starts of the body whose future the analysis loses
     lost: BTreeSet<Start>,
     /// the functions the body starts as contexts
     started: Vec<DefId>,
@@ -115,7 +115,7 @@ struct BodyFacts {
 struct BodyAnalysis<'a> {
     rel: &'a TypeRel<'a>,
     body: &'a Body,
-    promises: Promises<'a>,
+    futures: Futures<'a>,
     /// the index of the context start that ends each block
     start_of: HashMap<usize, Start>,
     lost: RefCell<BTreeSet<Start>>,
@@ -152,15 +152,15 @@ impl BodyAnalysis<'_> {
                     *self.confused.borrow_mut() = true;
                 }
             }
-            _ => self.apply(s, self.promises.statement(st)),
+            _ => self.apply(s, self.futures.statement(st)),
         }
     }
 
     fn terminator(&self, s: &mut State, b: usize) {
         let t = &self.body.blocks[b].terminator.kind;
-        self.apply(s, self.promises.terminator(t));
+        self.apply(s, self.futures.terminator(t));
         if let (Some(start), TerminatorKind::Call { destination, .. }) = (self.start_of.get(&b), t) {
-            match destination.whole_local().filter(|l| self.promises.holder(*l)) {
+            match destination.whole_local().filter(|l| self.futures.holder(*l)) {
                 Some(holder) => {
                     s.live.entry(holder).or_default().insert(*start);
                 }
@@ -275,7 +275,7 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Aliveness
         let analysis = BodyAnalysis {
             rel,
             body,
-            promises: Promises::new(rel, body),
+            futures: Futures::new(rel, body),
             start_of,
             lost: RefCell::default(),
             confused: RefCell::default(),

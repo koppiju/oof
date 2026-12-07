@@ -133,8 +133,8 @@ later in the code (*since 0.0.6*):
   through a link, another assignment to or move out of `x` (an overwrite `x = ..` destroys the old value, which the
   fact still covers); for a field, `assume unlinked(x.f)` proves the checks of overwriting `x.f` and of moving it
   out and destroying the moved value, not the check of destroying `x` (which also inspects `x` itself);
-- after `assume unlocked`, the deadlock check of a wait (a `lock` on shared-mutable storage, `Promise::join`,
-  `Promise::cancel`) is proven until the next `lock` block on shared-mutable storage is entered;
+- after `assume unlocked`, the deadlock check of a wait (a `lock` on shared-mutable storage, `Future::join`,
+  `Future::cancel`) is proven until the next `lock` block on shared-mutable storage is entered;
 - after `assume unviewed(p)`, the access checks on the root of `p` are proven until the next view is registered (a
   `lock` block, a call).
 

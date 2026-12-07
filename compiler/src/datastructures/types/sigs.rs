@@ -190,7 +190,7 @@ impl VariantIds {
     }
 }
 
-/// Per function: whether each of its parameters is a promise that it joins ([`Typed::joined_params`]).
+/// Per function: whether each of its parameters is a future that it joins ([`Typed::joined_params`]).
 pub type JoinedParams = HashMap<DefId, Vec<bool>>;
 
 /// Output of the front end.
@@ -218,8 +218,8 @@ pub struct Typed {
     /// the functions lifted from `context` blocks (by `mir_build::contexts`, before MIR construction), with the mode
     /// of each parameter (one per captured local, in order)
     pub contexts: HashMap<DefId, Vec<hir::CaptureMode>>,
-    /// the promise parameters functions join (D149, computed by context lifting): `joined_params[f][i]` iff
-    /// parameter `i` of `f` is a promise and every use of it is a join, a cancel, or passes it to a joined parameter
+    /// the future parameters functions join (D149, computed by context lifting): `joined_params[f][i]` iff
+    /// parameter `i` of `f` is a future and every use of it is a join, a cancel, or passes it to a joined parameter
     /// of another function, so that it has been joined or cancelled whenever `f` returns
     pub joined_params: JoinedParams,
     /// the values of the immutable global variables of integer or `char` type whose initializers are constant
@@ -281,7 +281,7 @@ impl Typed {
             TyKind::Enum { def, .. } => self.enums.get(def).is_none_or(|e| e.is_copy),
             TyKind::Owner { .. }
             | TyKind::Buffer(_)
-            | TyKind::Promise(_)
+            | TyKind::Future(_)
             | TyKind::Smu(_)
             | TyKind::Param { .. } => false,
             TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,

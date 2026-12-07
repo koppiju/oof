@@ -95,7 +95,7 @@ capability, one line each, with the function and the reason:
 
 ```text
 main.oof:3:18: in `note`: acquires a lock that another thread may hold (a contended `lock` block)
-main.oof:7:19: in `main`: waits for a context to end (`Promise::join`)
+main.oof:7:19: in `main`: waits for a context to end (`Future::join`)
 2 sites may wait
 ```
 

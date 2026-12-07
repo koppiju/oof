@@ -13,7 +13,7 @@
  * programs */
 #define OOFPORT_TLS _Thread_local
 
-/* The alignment malloc gives every block of at least that many bytes. C only promises `max_align_t`, which is 8
+/* The alignment malloc gives every block of at least that many bytes. C only futures `max_align_t`, which is 8
  * where `long double` is `double` (Apple silicon); Apple's malloc aligns every block to 16 bytes regardless. */
 #if defined(__APPLE__)
 #define OOFPORT_MALLOC_ALIGN 16

@@ -126,7 +126,7 @@ visible where it happens.
 
 **Lookup.** `f` is looked up among the associated functions of the inherent `impl` blocks of `S`, then of the traits
 in scope implemented for `S`; only functions whose first parameter has type `Self` qualify. The type of `e` is *not*
-dereferenced: `->` consumes the value before it. A promise `p` is consumed by `p->join()` and `p->cancel()` (see
+dereferenced: `->` consumes the value before it. A future `p` is consumed by `p->join()` and `p->cancel()` (see
 [Context blocks](../concurrency.md#context-blocks)); explicit destructors are called the same way, `x->drop()`,
 where they are visible (an `@implicit` destructor cannot be called).
 
@@ -147,7 +147,7 @@ t := Tok(1)
 n := t.peek()              // links: Tok::peek(&t)
 u := t->next()->next()     // moves: Tok::next(Tok::next(t)); t is moved-out afterwards
 w := context { 40 }
-x := w->join()             // Promise::join(w)
+x := w->join()             // Future::join(w)
 ```
 
 ## Associated functions

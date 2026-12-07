@@ -191,8 +191,8 @@ impl<'a> Cx<'a> {
                 });
                 format!("struct {tag}")
             }
-            // a promise is the handle of the task running its context (runtime: `oofrt_task`)
-            TyKind::Promise(_) => "oofrt_task *".to_string(),
+            // a future is the handle of the task running its context (runtime: `oofrt_task`)
+            TyKind::Future(_) => "oofrt_task *".to_string(),
             // shared-mutable storage is laid out like its contents (its lock lives in the root's header)
             TyKind::Smu(inner) => {
                 let inner = *inner;

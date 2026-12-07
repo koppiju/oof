@@ -49,7 +49,7 @@ pub fn ty_name(typed: &Typed, t: TyId) -> String {
         TyKind::Raw { own: true, target, .. } => format!("#own {}", n(*target)),
         TyKind::Raw { mutable, target, .. } => format!("#{}{}", mut_prefix(*mutable), n(*target)),
         TyKind::Fn(_) => "fn".into(),
-        TyKind::Promise(i) => format!("Promise[{}]", n(*i)),
+        TyKind::Future(i) => format!("Future[{}]", n(*i)),
         TyKind::Smu(i) => format!("smu {}", n(*i)),
         TyKind::Param { name, .. } => name.clone(),
         TyKind::Never => "never".into(),

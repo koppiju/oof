@@ -136,13 +136,13 @@ into or out of them (except a destructor that unpacks its own receiver, see
 ### Arrays of linear elements
 
 *Since 0.0.6* (D100; until 0.0.5 a runtime check `E`). The elements of a growable array of a linear type `T` (a
-promise, or a type whose destructor is explicit or not accessible where the array is destroyed) cannot be destroyed
+future, or a type whose destructor is explicit or not accessible where the array is destroyed) cannot be destroyed
 implicitly. The array itself can: destroying an *empty* array destroys no element. So the destruction of such an
 array is allowed where the compiler proves the array empty, and a compile error everywhere else — a static
 obligation, the same with optimized and with full instrumentation, and never a runtime check.
 
 ```oof
-mut ps := new [Promise[i64]]
+mut ps := new [Future[i64]]
 for i in 0..n { ps.push(context { work(i) }) }
 mut total := 0i64
 for p in ps { total += p->join() }                    // consumes `ps`: empty by construction
@@ -175,6 +175,6 @@ drain(&mut ps)          // pops every element
 assume ps.len == 0      // checked at run time; a fact until the next call
 ```
 
-Only a growable array destroyed on its own has an emptiness obligation. A struct with a field `[Promise[T]]` cannot
+Only a growable array destroyed on its own has an emptiness obligation. A struct with a field `[Future[T]]` cannot
 be destroyed field-wise implicitly: an affine struct declares such a field optional and takes it out in its
 `@implicit` destructor, where the array is emptied on its own ([Affine structs](../items/structs.md#affine-structs)).

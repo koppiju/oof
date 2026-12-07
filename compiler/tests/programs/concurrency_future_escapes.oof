@@ -1,12 +1,12 @@
-//@ compile-fail: the promise `p` may outlive `inner`, which its context uses by link
+//@ compile-fail: the future `p` may outlive `inner`, which its context uses by link
 // Structured contexts: a context that links to `inner` (explicitly: a copy value used without `&` would be copied
 // into the context) must be joined while `inner` lives.
 @copy
 struct Box(i32 v)
 
 u8 main() {
-    mut Promise[i32] p = context { 0 }
-    i32 first = Promise::join(p)
+    mut Future[i32] p = context { 0 }
+    i32 first = Future::join(p)
     {
         inner := Box(5)
         p = context {
@@ -14,6 +14,6 @@ u8 main() {
             b.v
         }
     }
-    i32 r = Promise::join(p)
+    i32 r = Future::join(p)
     0
 }

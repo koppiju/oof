@@ -147,10 +147,10 @@ struct FnCtx {
     /// nesting of context blocks around the code being generated
     context_depth: usize,
     /// the code cannot leave the function: it runs in a context block, or between the start of a context and its
-    /// join (a promise must be consumed on every path)
+    /// join (a future must be consumed on every path)
     no_exit: bool,
     /// `break`/`continue` are possible in loops nested deeper than this (the others lie outside of the context
-    /// block, or would skip the join of a promise)
+    /// block, or would skip the join of a future)
     break_floor: usize,
     /// the number of variables in scope before the body: the globals and the parameters
     params_end: usize,

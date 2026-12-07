@@ -18,7 +18,7 @@ u8 main() {
         s
     }
     bump(l)
-    i32 r = Promise::join(p)
+    i32 r = Future::join(p)
     io::println(f"{r}")
     0
 }

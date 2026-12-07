@@ -50,6 +50,6 @@ u8 main() {
         list.push_back(1000)
         list.sum_backwards()
     }
-    io::println(f"{Promise::join(p)}")
+    io::println(f"{Future::join(p)}")
     0
 }

@@ -50,7 +50,7 @@ impl List {
     }
 }
 
-Promise[i64] worker(i32 n) {
+Future[i64] worker(i32 n) {
     mut l := List::range(n)
     l.push_back(1000)
     context {
@@ -60,7 +60,7 @@ Promise[i64] worker(i32 n) {
 }
 
 u8 main() {
-    mut workers := new [Promise[i64]]
+    mut workers := new [Future[i64]]
     for k in 1..=3 { workers.push(worker(10 * k)) }
     for w in workers { io::println(f"{w->join()}") }
     mut i64 total = 0

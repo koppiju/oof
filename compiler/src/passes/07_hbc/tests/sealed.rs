@@ -30,7 +30,7 @@ fn list_program(rest: &str) -> Out {
 /// The checks of a `main` that starts with `setup` and then moves the list `l` into a context (after the list
 /// declarations and the functions `items`).
 fn moving(items: &str, setup: &str) -> Out {
-    let moved = "p := context { mut x := l\n x.sum() }\n i64 r = Promise::join(p)\n 0 }";
+    let moved = "p := context { mut x := l\n x.sum() }\n i64 r = Future::join(p)\n 0 }";
     list_program(&[items, "u8 main() { ", setup, "\n ", moved].concat())
 }
 
@@ -53,13 +53,13 @@ fn a_fresh_isolated_result_is_sealed() {
     // a new value of the same variable in every round of a loop
     let o = list_program(
         "u8 main() { mut i64 total = 0\n for k in 1..=3 { mut l := List::empty()\n l.fill(k)\n \
-         p := context { mut x := l\n x.sum() }\n total += Promise::join(p) }\n 0 }",
+         p := context { mut x := l\n x.sum() }\n total += Future::join(p) }\n 0 }",
     );
     assert!(o.all_proven("main", RtKind::IsolationCheck));
     // inside another value
     let o = list_program(
         "struct Wrap(List inner, i32 tag)\nu8 main() { mut w := Wrap(List::empty(), 7)\n w.inner.fill(3)\n \
-         p := context { mut x := w\n x.inner.sum() }\n i64 r = Promise::join(p)\n 0 }",
+         p := context { mut x := w\n x.inner.sum() }\n i64 r = Future::join(p)\n 0 }",
     );
     assert!(o.all_proven("main", RtKind::IsolationCheck));
 }
@@ -88,11 +88,11 @@ fn links_that_leave_or_enter_the_list_keep_the_check() {
     // knows which local owns the node)
     residual("mut other := new Node(7, none, none)\n if some(t) = l.tail { t.prev = some(&mut *other) }");
     residual(
-        "mut gone := new Node(0, none, none)\n q := context { gone.value }\n i32 g = Promise::join(q)\n \
+        "mut gone := new Node(0, none, none)\n q := context { gone.value }\n i32 g = Future::join(q)\n \
          mut other := new Node(7, none, none)\n if some(t) = l.tail { t.prev = some(&mut *other) }",
     );
     // a context used the list by link before
-    residual("q := context { l.push_back(2) }\n Promise::join(q)");
+    residual("q := context { l.push_back(2) }\n Future::join(q)");
 }
 
 #[test]
@@ -110,11 +110,11 @@ fn a_result_that_is_linked_from_elsewhere_is_not_fresh() {
 #[test]
 fn a_link_stored_through_a_link_into_a_linkless_value_keeps_the_check() {
     let tree = "struct Leaf(i32 v, ?&Leaf peer)\nstruct Tree(*mut Leaf a)\n";
-    let moved = "p := context { mut x := t\n x.a.v }\n i32 r = Promise::join(p)\n 0 }";
+    let moved = "p := context { mut x := t\n x.a.v }\n i32 r = Future::join(p)\n 0 }";
     let o = run(&[tree, "u8 main() { mut t := Tree(new Leaf(1, none))\n ", moved].concat());
     assert!(o.all_proven("main", RtKind::IsolationCheck));
     // the tree stores no link when the store happens, and another value has left the function before
-    let stored = "mut gone := new Leaf(0, none)\n q := context { gone.v }\n i32 g = Promise::join(q)\n \
+    let stored = "mut gone := new Leaf(0, none)\n q := context { gone.v }\n i32 g = Future::join(q)\n \
                   other := new Leaf(7, none)\n { &mut Leaf h = &mut *t.a\n h.peer = some(&*other) }\n ";
     let o = run(&[tree, "u8 main() { mut t := Tree(new Leaf(1, none))\n ", stored, moved].concat());
     assert!(!o.all_proven("main", RtKind::IsolationCheck));

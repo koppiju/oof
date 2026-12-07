@@ -20,13 +20,13 @@ i64 bump(i64 n) {
 }
 
 u8 main() {
-    mut ps := new [Promise[i64]]
+    mut ps := new [Future[i64]]
     for _ in 0..8 {
         ps.push(context { bump(2000) })
     }
     mut i64 started = 0
     while some(p) = ps.pop() {
-        started += Promise::join(p)
+        started += Future::join(p)
     }
     lock total as t { io::println(f"{started} increments, total {t}") }
     0

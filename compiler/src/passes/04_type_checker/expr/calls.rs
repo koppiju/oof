@@ -109,9 +109,12 @@ impl<'p> Checker<'p> {
             return Some(self.call_primitive_ctor(ty, args, span, origin));
         }
         if let [ty, f] = path.segments.as_slice()
-            && self.is_builtin_promise(&ty.name)
+            && (self.is_builtin_future(&ty.name) || self.is_retired_promise(&ty.name))
         {
-            return Some(self.call_promise_fn(f, args, span, origin));
+            if self.is_retired_promise(&ty.name) {
+                self.report_promise_renamed(ty.span);
+            }
+            return Some(self.call_future_fn(f, args, span, origin));
         }
         if let Some((ty, fs)) = self.primitive_assoc_fns(path) {
             if self.reject_constant_call(path, &fs, callee.span) {

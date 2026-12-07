@@ -8,8 +8,8 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::place::PlaceMut;
 
-/// Whether `name` is one of the associated functions that consume a promise: `Promise::join`, `Promise::cancel`.
-pub(super) fn is_promise_fn(name: &str) -> bool {
+/// Whether `name` is one of the associated functions that consume a future: `Future::join`, `Future::cancel`.
+pub(super) fn is_future_fn(name: &str) -> bool {
     matches!(name, "join" | "cancel")
 }
 
@@ -111,11 +111,11 @@ impl<'p> Checker<'p> {
     }
 
     /// `context { .. }` (`docs/language-reference/src/concurrency.md#context-blocks`): runs the block concurrently and has
-    /// the type `Promise[T]` of its value. Loops and the unsafe context of the enclosing code do not extend
+    /// the type `Future[T]` of its value. Loops and the unsafe context of the enclosing code do not extend
     /// into it.
     pub(super) fn check_context(&mut self, body: &ast::Block, ex: Expect, span: Span, origin: ast::NodeId) -> ExprId {
         let inner_ex = self.expect_component(ex, |k| match k {
-            TyKind::Promise(t) => Some(t),
+            TyKind::Future(t) => Some(t),
             _ => None,
         });
         let loops = std::mem::take(&mut self.b.loops);
@@ -127,26 +127,26 @@ impl<'p> Checker<'p> {
         self.b.unsafe_depth = unsafe_depth;
         let t = self.ety_default(v);
         let t = if t == self.common.never { self.common.unit } else { t };
-        let ty = self.types.intern(TyKind::Promise(t));
+        let ty = self.types.intern(TyKind::Future(t));
         self.add_expr(ExprKind::Context(v), ty, span, origin)
     }
 
-    /// `Promise::join(p)` (waits for the context and yields its value) and `Promise::cancel(p)` (requests
-    /// cancellation, waits for the context and discards its value): the only ways to consume a promise
-    /// (`docs/language-reference/src/concurrency.md#context-blocks`). They are associated functions taking the promise by value,
+    /// `Future::join(p)` (waits for the context and yields its value) and `Future::cancel(p)` (requests
+    /// cancellation, waits for the context and discards its value): the only ways to consume a future
+    /// (`docs/language-reference/src/concurrency.md#context-blocks`). They are associated functions taking the future by value,
     /// since methods never consume their receiver.
-    pub(super) fn call_promise_fn(
+    pub(super) fn call_future_fn(
         &mut self,
         name: &ast::Ident,
         args: &[ast::Arg],
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
-        if !is_promise_fn(&name.name) {
+        if !is_future_fn(&name.name) {
             self.error_because(
                 name.span,
-                format!("no associated function `{}` on `Promise`", name.name),
-                "a promise is consumed by `Promise::join` or `Promise::cancel`",
+                format!("no associated function `{}` on `Future`", name.name),
+                "a future is consumed by `Future::join` or `Future::cancel`",
                 "call `p->join()` to wait for the value, or `p->cancel()`",
             );
             return self.reject_call(args, span, origin);
@@ -154,31 +154,31 @@ impl<'p> Checker<'p> {
         let [ast::Arg { name: None, value }] = args else {
             self.error_hint(
                 span,
-                format!("`Promise::{}` takes exactly one positional argument: the promise", name.name),
-                format!("write `Promise::{}(p)`", name.name),
+                format!("`Future::{}` takes exactly one positional argument: the future", name.name),
+                format!("write `Future::{}(p)`", name.name),
             );
             return self.reject_call(args, span, origin);
         };
         let p = self.check_expr(value, Expect::None);
         let pt = self.ety_default(p);
         match self.kind_of(pt) {
-            TyKind::Promise(inner) => self.promise_intrinsic(&name.name, p, inner, span, origin),
+            TyKind::Future(inner) => self.future_intrinsic(&name.name, p, inner, span, origin),
             TyKind::Error => self.error_expr(span, origin),
             _ => {
                 let ts = self.ty_str(pt);
-                let msg = format!("mismatched types: expected a promise `Promise[T]`, found `{}`", ts);
+                let msg = format!("mismatched types: expected a future `Future[T]`, found `{}`", ts);
                 let d = self
                     .err(value.span, msg)
-                    .note("`Promise::join` and `Promise::cancel` take the promise of a `context` block")
+                    .note("`Future::join` and `Future::cancel` take the future of a `context` block")
                     .hint("pass the value of a `context { .. }` expression");
                 self.reject(d, origin)
             }
         }
     }
 
-    /// `Promise::join(p)` or `Promise::cancel(p)` (`name`, one of [`is_promise_fn`]) of the checked promise `p`
+    /// `Future::join(p)` or `Future::cancel(p)` (`name`, one of [`is_future_fn`]) of the checked future `p`
     /// with the value type `inner`; also written `p->join()` (D101).
-    pub(super) fn promise_intrinsic(
+    pub(super) fn future_intrinsic(
         &mut self,
         name: &str,
         p: ExprId,

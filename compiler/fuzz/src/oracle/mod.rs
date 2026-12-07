@@ -202,7 +202,7 @@ impl Outcome {
     /// The optimized analysis rejected the program because a check always fails: a refuted check, or an access
     /// that definitely conflicts with the view of a running context.
     pub fn is_refutation(&self) -> bool {
-        matches!(self, Outcome::Rejected(d) if d.contains("always fails") || d.contains("until its promise is joined"))
+        matches!(self, Outcome::Rejected(d) if d.contains("always fails") || d.contains("until its future is joined"))
     }
 
     /// The optimized analysis rejected the program because it does not prove a static obligation that the full

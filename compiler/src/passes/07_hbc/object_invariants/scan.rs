@@ -44,7 +44,7 @@ fn mentioned(rel: &TypeRel, t: TyId, seen: &mut BTreeSet<TyId>) -> bool {
         | TyKind::Link { target: x, .. }
         | TyKind::Slice { elem: x, .. }
         | TyKind::Raw { target: x, .. }
-        | TyKind::Promise(x)
+        | TyKind::Future(x)
         | TyKind::Smu(x) => visit(*x, seen),
         TyKind::Tuple(xs) => xs.iter().for_each(|x| visit(*x, seen)),
         TyKind::Fn(f) => {

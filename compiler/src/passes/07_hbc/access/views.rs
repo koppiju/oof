@@ -4,11 +4,11 @@
 //!
 //! - *lexically*: by a `lock` block, from its `enter_view` to its `exit_view`. Views are identified by their place
 //!   and mode; the analysis counts how many registrations of each may be open (blocks nest);
-//! - *by a context*: on the storage it uses by link, from its start until its promise is joined. The analysis
-//!   follows the promise through the promise holders of the body ([`promises`]: locals, arrays of promises, calls
-//!   that join it); a promise that goes anywhere else keeps its views for the rest of the body.
+//! - *by a context*: on the storage it uses by link, from its start until its future is joined. The analysis
+//!   follows the future through the future holders of the body ([`futures`]: locals, arrays of futures, calls
+//!   that join it); a future that goes anywhere else keeps its views for the rest of the body.
 //!
-//! [`promises`]: crate::passes::hbc::promises
+//! [`futures`]: crate::passes::hbc::futures
 //!
 //! Both are *may* facts (a forward analysis; at joins the larger counts and the unions).
 //!
@@ -29,7 +29,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::lifetime::Location;
-use crate::passes::hbc::promises::{Promises, Step};
+use crate::passes::hbc::futures::{Futures, Step};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::destroyed_places;
 use crate::passes::hbc::types::{TySet, TypeRel};
@@ -63,9 +63,9 @@ impl View {
 struct Held {
     /// lexical views with the number of their open registrations
     lexical: BTreeMap<usize, u8>,
-    /// the views of the contexts whose promises are in these locals
+    /// the views of the contexts whose futures are in these locals
     promised: BTreeMap<Local, BTreeSet<usize>>,
-    /// the views of contexts whose promises left the locals of the body
+    /// the views of contexts whose futures left the locals of the body
     loose: BTreeSet<usize>,
 }
 
@@ -89,7 +89,7 @@ impl Held {
         *self != before
     }
 
-    /// The views of the promises in a holder move with them, end, or are lost (kept for the rest of the body).
+    /// The views of the futures in a holder move with them, end, or are lost (kept for the rest of the body).
     fn step(&mut self, step: Step) {
         match step {
             Step::Move { from, to, keep } => {
@@ -109,7 +109,7 @@ impl Held {
 /// The views of one body and where they may be held.
 pub(crate) struct BodyViews<'b> {
     body: &'b Body,
-    promises: Promises<'b>,
+    futures: Futures<'b>,
     pub views: Vec<View>,
     /// lexical views by place and mode
     lexical: Vec<(Place, bool)>,
@@ -122,7 +122,7 @@ pub(crate) struct BodyViews<'b> {
 impl<'b> BodyViews<'b> {
     pub(crate) fn new(rel: &'b TypeRel<'b>, body: &'b Body) -> BodyViews<'b> {
         let (views, lexical, started) = (Vec::new(), Vec::new(), HashMap::new());
-        let mut out = BodyViews { body, promises: Promises::new(rel, body), views, lexical, started, ins: Vec::new() };
+        let mut out = BodyViews { body, futures: Futures::new(rel, body), views, lexical, started, ins: Vec::new() };
         // lexical views first: their indices are those of `lexical`
         for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
             if let StatementKind::Rt(op) = &st.kind
@@ -193,14 +193,14 @@ impl<'b> BodyViews<'b> {
                     _ => {}
                 }
             }
-            self.promises.statement(&st.kind).into_iter().for_each(|step| s.step(step));
+            self.futures.statement(&st.kind).into_iter().for_each(|step| s.step(step));
         }
         at(bb.statements.len(), s);
-        self.promises.terminator(&bb.terminator.kind).into_iter().for_each(|step| s.step(step));
+        self.futures.terminator(&bb.terminator.kind).into_iter().for_each(|step| s.step(step));
         if let TerminatorKind::Call { destination, .. } = &bb.terminator.kind
             && let Some(views) = self.started.get(&b)
         {
-            match destination.whole_local().filter(|p| self.promises.holder(*p)) {
+            match destination.whole_local().filter(|p| self.futures.holder(*p)) {
                 Some(p) => s.promised.entry(p).or_default().extend(views.iter().copied()),
                 None => s.loose.extend(views.iter().copied()),
             }

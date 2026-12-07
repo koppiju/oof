@@ -476,7 +476,7 @@ impl<'r> Shared<'r> {
 
 /// Gives the foreign functions declared `@noescape` the summary "no effect" instead of the unknown-callee one: such
 /// a function uses its (raw pointer) arguments only during the call and does not call back into oof code, so it
-/// keeps, returns and destroys nothing of the program and moves no owned storage (the promise of its declaration).
+/// keeps, returns and destroys nothing of the program and moves no owned storage (the future of its declaration).
 fn add_noescape_externs(rel: &TypeRel, sums: &mut Summaries) {
     for (d, sig) in rel.tcx.typed.fns.iter().filter(|(_, sig)| sig.noescape) {
         let none = vec![false; sig.params.len()];

@@ -1,6 +1,6 @@
 //@ run
 // The move-call operator `->` (D101): `x->f(..)` calls the associated function `f` whose first parameter is `Self`,
-// moving `x` into it (`Tok::next(t)`); values of copy types are copied. Calls chain, and promises are joined with
+// moving `x` into it (`Tok::next(t)`); values of copy types are copied. Calls chain, and futures are joined with
 // `p->join()`. Explicit destructors are called the same way: `t->drop()`.
 use std.io
 
