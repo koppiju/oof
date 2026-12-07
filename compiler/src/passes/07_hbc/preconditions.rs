@@ -17,6 +17,8 @@
 //! of the analysis run. It runs for residual checks in the program's own functions only (a precondition in a library
 //! function is not the program's to write).
 
+pub(crate) mod arithmetic;
+
 use super::types::TypeRel;
 use super::versioning::assigned_locals;
 use crate::datastructures::instrumentation::{Insertion, Remedy};

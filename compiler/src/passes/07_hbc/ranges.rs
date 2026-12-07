@@ -105,6 +105,25 @@ pub(crate) fn elide_overflow_checks(rel: &TypeRel, bodies: &mut HashMap<DefId, B
     }
 }
 
+/// The overflow proofs of single bodies with the summaries of a program: for the search of missing preconditions
+/// (D242), which runs the analysis again on a body with a precondition assumed.
+pub(crate) struct OverflowProver {
+    summaries: Summaries,
+}
+
+impl OverflowProver {
+    /// The prover with the summaries of the program `bodies`.
+    pub(crate) fn new(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> OverflowProver {
+        OverflowProver { summaries: summaries(rel, bodies) }
+    }
+
+    /// Whether the analysis proves that the operation of the statement `statement` of the block `block` of `body`
+    /// cannot overflow (or, for a shift, that its amount is in range).
+    pub(crate) fn proves(&self, rel: &TypeRel, body: &Body, block: usize, statement: usize) -> bool {
+        Ranges::new(rel, body, &self.summaries).proven_sites().contains(&(block, statement))
+    }
+}
+
 /// The summaries of the program.
 ///
 /// *Soundness.* Every round starts from summaries that hold in every execution (none in the first round) and
