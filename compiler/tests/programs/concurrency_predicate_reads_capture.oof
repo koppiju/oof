@@ -1,0 +1,23 @@
+//@ run
+// A memory predicate in a context asks about a place of the enclosing code without moving it: `n` is captured by
+// link (read), so it is still there after the join and is destroyed by `main`, after the context has printed. (The
+// value of the predicate is not printed: inside the context `n` is linked by the capture itself.)
+use std.io
+
+@affine struct Node(i32 v)
+
+impl Node {
+    @implicit pub u0 drop(Self self) { io::println("drop %", self.v) }
+}
+
+u8 main() {
+    n := Node(7)
+    p := context {
+        u1 asked = unlinked(n)
+        io::println("context")
+        1
+    }
+    i32 r = Promise::join(p)
+    io::println("joined % %", r, n.v)
+    0
+}

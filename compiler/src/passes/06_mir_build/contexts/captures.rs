@@ -302,8 +302,14 @@ impl Classifier<'_, '_> {
             }
             ExprKind::Intrinsic { kind, args } => {
                 let u = match kind {
-                    // the length of a place, the printed values: read in place
-                    Intrinsic::Len | Intrinsic::Print | Intrinsic::Println => Use::Read,
+                    // the length of a place, the printed values, the places a memory predicate asks about: read
+                    // in place
+                    Intrinsic::Len
+                    | Intrinsic::Print
+                    | Intrinsic::Println
+                    | Intrinsic::Unlinked
+                    | Intrinsic::Owns
+                    | Intrinsic::Unviewed => Use::Read,
                     _ => Use::Value,
                 };
                 self.walk_all(args, u)
