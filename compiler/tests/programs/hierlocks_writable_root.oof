@@ -1,0 +1,24 @@
+//@ run
+// D142, D244: the fix of `hierlocks_read_only_root.oof`: the root is lent for writing, so tasks write different
+// elements under inner write locks.
+use std.io
+use std.thread
+
+struct Stats(u64 hits)
+struct World([Stats] v)
+
+u0 hit(&mut sync World w, usize i) {
+    lock *w as r {
+        lock r.v[i] as mut s { s.hits += 1 }
+    }
+}
+
+u8 main() {
+    sync World world = World([Stats(0), Stats(0)])
+    a := thread::spawn { for _ in 0..1000 { hit(&mut world, 0) } }
+    b := thread::spawn { for _ in 0..1000 { hit(&mut world, 1) } }
+    a->join()
+    b->join()
+    lock world as w { io::println(f"{w.v[0].hits} {w.v[1].hits}") }
+    0
+}

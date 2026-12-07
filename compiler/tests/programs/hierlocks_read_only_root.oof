@@ -1,0 +1,24 @@
+//@ compile-fail: cannot lock this place for writing: it is reached through the read-only `&sync World`
+// D142, D244: an inner write lock writes its place, so the root must be lent for writing (`&mut sync World`, see
+// `hierlocks_writable_root.oof`); a `&sync World` lends it for read locks only.
+use std.io
+use std.thread
+
+struct Stats(u64 hits)
+struct World([Stats] v)
+
+u0 hit(&sync World w, usize i) {
+    lock *w as r {
+        lock r.v[i] as mut s { s.hits += 1 }
+    }
+}
+
+u8 main() {
+    sync World world = World([Stats(0), Stats(0)])
+    a := thread::spawn { for _ in 0..1000 { hit(&world, 0) } }
+    b := thread::spawn { for _ in 0..1000 { hit(&world, 1) } }
+    a->join()
+    b->join()
+    lock world as w { io::println(f"{w.v[0].hits} {w.v[1].hits}") }
+    0
+}

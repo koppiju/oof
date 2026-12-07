@@ -581,6 +581,10 @@ The rules:
   read lock in it that locks further) is only used to name the places of inner locks, and for the length of a
   growable array it holds itself (`ps.len` above), which nobody else can change meanwhile. To read anything else,
   lock it: `lock r.epoch as e { .. }`.
+- **Writes need the right to write.** An inner write lock changes its place, so the root must be lent for writing
+  (`&mut sync T`, `*mut sync T`, or a `sync` variable): under a `&sync T` every inner lock reads. Nor may a
+  read-only owner `*T` on the way to the place freeze it — also not on the way to the place of an enclosing inner
+  read lock.
 - **Links stay inside.** Links taken through the binding of an inner lock end with its block, like those of every
   `lock` block.
 - **Write locks need no inner locks.** Under a write lock (`lock world as mut w`) the whole value is the block's;

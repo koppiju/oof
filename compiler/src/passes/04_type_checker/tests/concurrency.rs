@@ -199,6 +199,31 @@ fn writes_under_read_locks_of_roots() {
     err("struct S(u64 n)\nu0 f(&S s) { s.n = 1 }\nu8 main() { 0 }", "it is reached through the immutable link `&S`");
 }
 
+/// An inner write lock writes its place: the root must be lent for writing, and no read-only owner on the way to the
+/// place (also through the bindings of enclosing inner read locks) may freeze it.
+#[test]
+fn inner_write_locks_need_a_writable_path() {
+    let types = "struct Stats(u64 hits)\nstruct Box(*mut Stats m)\nstruct World([Stats] v, *Stats o, Box b)\n";
+    let src = format!("{types}u0 f(&sync World w) {{\n lock *w as r {{ lock r.v[0] as mut s {{ s.hits += 1 }} }}\n}}\nu8 main() {{ 0 }}");
+    let d = error_with(&src, "cannot lock this place for writing: it is reached through the read-only `&sync World`");
+    assert_eq!(
+        d.labels_by_line(&src),
+        vec!["5: this has the type `&sync World`, which only reads", "4: the parameter `w` is declared here"]
+    );
+    ok(&d.fixed(&src));
+    // through an inner read lock, and through a read-only owner
+    err(
+        &format!("{types}u0 f(*sync World w) {{ lock *w as r {{ lock r.v as x {{ lock x[0] as mut h {{ h.hits += 1 }} }} }} }}\nu8 main() {{ 0 }}"),
+        "cannot lock this place for writing: it is reached through the read-only `*sync World`",
+    );
+    let src = format!("{types}u0 f(&mut sync World w) {{ lock *w as r {{ lock r.o as x {{ lock x.hits as mut h {{ h += 1 }} }} }} }}\nu8 main() {{ 0 }}");
+    let d = error_with(&src, "cannot lock this place for writing: it is reached through the read-only `*Stats`");
+    assert!(d.hints()[0].starts_with("give the owner the type `*mut Stats`"));
+    // a mutable owner reached through the read-only binding of an inner read lock, and inner read locks, may be locked
+    ok(&format!("{types}u0 f(&mut sync World w) {{ lock *w as r {{ lock r.b as x {{ lock x.m as mut h {{ h.hits += 1 }} }} }} }}\nu8 main() {{ 0 }}"));
+    ok(&format!("{types}u0 f(&sync World w) {{ lock *w as r {{ lock r.v[0] as s {{ u64 n = s.hits }} }} }}\nu8 main() {{ 0 }}"));
+}
+
 /// `sync T x`: shared-mutable globals.
 #[test]
 fn sync_globals() {

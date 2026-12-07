@@ -158,6 +158,39 @@ impl Checker<'_> {
         }
     }
 
+    /// Checks that the inner write lock on `place` (at `span`) has the right to write: the root is writable shared
+    /// storage (not lent through `&sync T` or `*sync T`), and no read-only owner on the way from the root to the
+    /// place, through the bindings of the enclosing inner locks, freezes it. Only the read-only bindings of the held
+    /// blocks themselves are passed, which is what inner locks are for.
+    pub(super) fn check_inner_write(&mut self, t: &InnerTarget, place: ExprId, span: Span) {
+        let (mut place, mut base_use, mut base) = (place, t.base_use, t.base);
+        loop {
+            if let Some(at) = self.frozen(place).filter(|&at| at != base_use) {
+                let ts = self.ty_str(self.ety(at));
+                let (labels, hint) = self.frozen_source(at);
+                let msg = format!("cannot lock this place for writing: it is reached through the read-only `{ts}`");
+                let d = labels.into_iter().fold(self.err(span, msg), |d, l| d.with_label(l)).hint(hint);
+                self.emit(d);
+                return;
+            }
+            let Some((_, held)) = self.held(base) else { return };
+            match held.kind {
+                HeldKind::Inner { .. } => {
+                    place = held.place;
+                    let Some((b, u)) = self.place_base(place) else { return };
+                    (base, base_use) = (b, u);
+                }
+                HeldKind::SyncRead => {
+                    if let Some(via) = self.read_only_sync(held.place) {
+                        self.report_read_only_sync(via, span, "cannot lock this place for writing");
+                    }
+                    return;
+                }
+                HeldKind::SyncWrite | HeldKind::View => return,
+            }
+        }
+    }
+
     /// Checks the targets of one block together: inner locks are not mixed with other targets, come through the
     /// bindings of one block, do not overlap and share the places they are found through.
     pub(super) fn check_inner_block(&mut self, targets: &[(ExprId, Span, Option<LocalId>)]) {

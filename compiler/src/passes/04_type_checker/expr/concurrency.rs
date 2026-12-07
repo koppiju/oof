@@ -104,6 +104,9 @@ impl<'p> Checker<'p> {
         let inner = if sync { None } else { self.inner_target(p) };
         if let Some(i) = &inner {
             self.check_inner_target(i, p, t.place.span, t.mutable);
+            if t.mutable {
+                self.check_inner_write(i, p, t.place.span);
+            }
         }
         match self.place_mut(p) {
             // an inner lock writes its place under its own lock (D142)

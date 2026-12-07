@@ -125,7 +125,7 @@ impl<'p> Checker<'p> {
     }
 
     /// The source of the frozenness of a place reached through the read-only owner, link or slice `at`.
-    fn frozen_source(&mut self, at: ExprId) -> (Vec<Label>, String) {
+    pub(super) fn frozen_source(&mut self, at: ExprId) -> (Vec<Label>, String) {
         let ty = self.ety(at);
         match self.kind_of(ty) {
             TyKind::Owner { .. } => {
