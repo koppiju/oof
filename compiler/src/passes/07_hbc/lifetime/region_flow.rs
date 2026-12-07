@@ -4,7 +4,9 @@
 
 use std::collections::BTreeSet;
 
-use super::link_flow::{ArgReach, CallSite, Event, LinkFlow, Pts, Reach, RegionCheck, RegionPoint, Root, Tgt};
+use super::link_flow::{
+    ArgReach, CallSite, Event, LinkFlow, Location, Pts, Reach, RegionCheck, RegionPoint, Root, Tgt,
+};
 use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
 use crate::datastructures::ir::mir::{
     BasicBlock, Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, Spawn, StatementKind,
@@ -99,18 +101,18 @@ impl LinkFlow<'_> {
         // the check of a member reads the count of the root containing it as well: a member reached through a link
         // lies in the root the link itself points into
         let member = |p: &Place| if self.in_own_region(p) { self.place_reach(s, p) } else { Reach::foreign() };
-        let k = point.at.1;
+        let (b, k) = point.at;
         match &point.block.statements[k].kind {
             StatementKind::DestroyGroup { places, check: Some(id), .. } => {
                 // the holder the value was moved out through by the statement before
-                let previous = k.checked_sub(1).map(|j| &point.block.statements[j].kind);
-                let through = previous.and_then(|st| self.moved_out_through(st, places));
+                let previous = k.checked_sub(1).map(|j| (&point.block.statements[j].kind, (b, j)));
+                let through = previous.and_then(|(st, at)| Some((self.moved_out_through(st, places)?, at)));
                 let (places, holders) = (places.iter().map(member).collect(), self.heap_holders(s));
                 ev(Event::RegionCheck(RegionCheck { check: *id, places, holders, through, after_effects: true }));
             }
             StatementKind::Rt(op) => match &op.kind {
                 RtOpKind::CheckUnlinked { place } => self.region_check(s, op.id, member(place), None, ev),
-                RtOpKind::CheckBufferUnlinked { buffer } => self.relocation_check(s, op.id, buffer, ev),
+                RtOpKind::CheckBufferUnlinked { buffer } => self.relocation_check(s, op.id, buffer, point, ev),
                 _ => {}
             },
             StatementKind::StorageDead(l) if !self.holder(*l) => {
@@ -142,12 +144,13 @@ impl LinkFlow<'_> {
 
     /// The check of the element buffer of the growable array at `buffer`. The holder the array is reached through
     /// points at the array's handle, which never lies in the array's own element buffer (ownership is acyclic).
-    fn relocation_check(&self, s: &Pts, check: InstrId, buffer: &Place, ev: Sink) {
-        self.region_check(s, check, self.place_reach(s, buffer), self.via_holder(buffer), ev)
+    fn relocation_check(&self, s: &Pts, check: InstrId, buffer: &Place, point: &RegionPoint, ev: Sink) {
+        let through = self.via_holder(buffer).map(|h| (h, point.at));
+        self.region_check(s, check, self.place_reach(s, buffer), through, ev)
     }
 
     /// A check of one place that runs before the other effects of its statement or call.
-    fn region_check(&self, s: &Pts, check: InstrId, place: Reach, through: Option<Local>, ev: Sink) {
+    fn region_check(&self, s: &Pts, check: InstrId, place: Reach, through: Option<(Local, Location)>, ev: Sink) {
         let (places, holders) = (vec![place], self.heap_holders(s));
         ev(Event::RegionCheck(RegionCheck { check, places, holders, through, after_effects: false }));
     }
@@ -183,7 +186,7 @@ impl LinkFlow<'_> {
         match callee {
             Callee::Fn(f) => self.call_events(s, &during, point, *f, dest, ev),
             Callee::Indirect(_) => self.unknown_call(s, args, dest, ev),
-            Callee::Spawn(sp) => self.spawn_checks(s, sp, args, ev),
+            Callee::Spawn(sp) => self.spawn_checks(s, sp, args, point.at, ev),
             Callee::Intrinsic { kind, site } => self.intrinsic_events(s, *kind, *site, point, ev),
         }
     }
@@ -248,7 +251,7 @@ impl LinkFlow<'_> {
     /// The isolation checks of a context start: of the value moved into the context, or of the storage it uses by
     /// link. The links given to the context by its other arguments exist when the check runs; the link the checked
     /// storage is used by points at that storage, not into what it owns.
-    fn spawn_checks(&self, s: &Pts, spawn: &Spawn, args: &[Operand], ev: Sink) {
+    fn spawn_checks(&self, s: &Pts, spawn: &Spawn, args: &[Operand], at: Location, ev: Sink) {
         for (a, op) in spawn.args.iter().zip(args) {
             if let Some(view) = a.view {
                 let targets = self.operand_targets(s, op).unwrap_or_else(|| [Tgt::Other].into());
@@ -259,7 +262,7 @@ impl LinkFlow<'_> {
             match self.held_link(p).filter(|_| by_link) {
                 Some(h) => {
                     let reach = Reach::of_targets(&s.get(&h).cloned().unwrap_or_default());
-                    self.region_check(s, check, reach, Some(h), ev)
+                    self.region_check(s, check, reach, Some((h, at)), ev)
                 }
                 None => self.region_check(s, check, self.place_reach(s, p), None, ev),
             }
@@ -277,7 +280,7 @@ impl LinkFlow<'_> {
             Intrinsic::Push | Intrinsic::Pop => {
                 let Some(buffer) = place(0) else { return };
                 if let Some(check) = site {
-                    self.relocation_check(s, check, buffer, ev);
+                    self.relocation_check(s, check, buffer, point, ev);
                 }
                 if kind == Intrinsic::Push {
                     self.owners_into(s, buffer, source(1), ev);

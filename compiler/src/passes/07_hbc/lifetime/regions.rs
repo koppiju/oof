@@ -74,6 +74,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::derived::Derived;
 use super::link_flow::{ArgReach, CallSite, Escape, Event, LinkFlow, Location, Reach, RegionCheck, Root, Tgt};
 use crate::datastructures::ir::mir::{Body, Callee, InstrId, Local, RETURN_PLACE, TerminatorKind};
 use crate::datastructures::types::def::DefId;
@@ -314,9 +315,10 @@ fn state_at(steps: &[(Location, Step)], ins: &[Option<State>], at: Location, aft
     state
 }
 
-/// A check with the holders that cannot make it fail (`RegionCheck::through`).
+/// A check with the holders that cannot make it fail (`RegionCheck::through` and what its link is derived from).
 type JudgedCheck = (Location, RegionCheck, BTreeSet<Local>);
-/// A call with, for every argument, the holders that do not disturb the callee (`ArgReach::copied_from`).
+/// A call with, for every argument, the holders that do not disturb the callee (`ArgReach::copied_from` and what
+/// its link is derived from).
 type JudgedCall = (Location, CallSite, Vec<BTreeSet<Local>>);
 
 /// The region analysis of one body: where classes merge and open, and the checks and calls to judge.
@@ -421,6 +423,20 @@ fn overlap(state: &State, a: &ArgReach, b: &ArgReach) -> bool {
     }
 }
 
+/// The holder whose link is the callee's only way into the storage around its target (`derived::Survivor`): a link
+/// argument copied from a holder for the call, while every other argument reaches other classes of regions only.
+fn sole_access(state: &State, call: &CallSite) -> Option<Local> {
+    let apart = |a: &ArgReach, b: &ArgReach| {
+        !b.reach.foreign && state.classes_of(&a.reach.roots).is_disjoint(&state.classes_of(&b.reach.roots))
+    };
+    let sole = |(i, a): (usize, &ArgReach)| {
+        let others = call.args.iter().enumerate().filter(|(j, _)| *j != i);
+        let alone = a.link && !a.reach.foreign && others.into_iter().all(|(_, b)| apart(a, b));
+        a.copied_from.filter(|_| alone)
+    };
+    call.args.iter().enumerate().find_map(sole)
+}
+
 impl FnRegions {
     /// Runs the link-flow analysis of a body and derives its regions.
     fn new(flow: &LinkFlow) -> FnRegions {
@@ -473,12 +489,21 @@ impl FnRegions {
             | Event::Departs => {}
         });
         let ins = states_at_entries(body, &steps);
-        // the holder a check reaches the checked storage through, and the holder a link argument was copied from,
-        // point at storage that contains or owns what the check inspects or the callee is given, not into it
-        let alone = |h: Option<Local>| h.into_iter().collect::<BTreeSet<Local>>();
-        let harmless: Vec<BTreeSet<Local>> = checks.iter().map(|(_, c)| alone(c.through)).collect();
-        let undisturbing: Vec<Vec<BTreeSet<Local>>> =
-            calls.iter().map(|(_, call)| call.args.iter().map(|a| alone(a.copied_from)).collect()).collect();
+        // derived links: which holders cannot point into the storage a check inspects or a callee is given
+        let survivor = |b: usize| {
+            let (at, call) = calls.iter().find(|(at, _)| at.0 == b)?;
+            sole_access(&state_at(&steps, &ins, *at, false), call)
+        };
+        let derived = Derived::new(flow, &survivor);
+        let ancestors = |through: Option<(Local, Location)>| match through {
+            Some((h, at)) => derived.ancestors(h, at),
+            None => BTreeSet::new(),
+        };
+        let harmless: Vec<BTreeSet<Local>> = checks.iter().map(|(_, c)| ancestors(c.through)).collect();
+        let undisturbing: Vec<Vec<BTreeSet<Local>>> = calls
+            .iter()
+            .map(|(at, call)| call.args.iter().map(|a| ancestors(a.copied_from.map(|h| (h, *at)))).collect())
+            .collect();
         let checks = checks.into_iter().zip(harmless).map(|((at, c), h)| (at, c, h)).collect();
         let calls = calls.into_iter().zip(undisturbing).map(|((at, c), h)| (at, c, h)).collect();
         let params = slots(flow).into_iter().take(body.arg_count).collect();

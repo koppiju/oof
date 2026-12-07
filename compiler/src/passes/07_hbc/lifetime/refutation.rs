@@ -16,8 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::datastructures::ir::mir::{
-    Body, Const, InstrId, Local, Operand, Place, Projection, RETURN_PLACE, Rvalue, StatementKind,
-    TerminatorKind,
+    Body, Const, InstrId, Local, Operand, Place, Projection, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
@@ -63,20 +62,7 @@ type Must = BTreeMap<Local, MustTgt>;
 
 impl<'r> MustLinks<'r> {
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body) -> MustLinks<'r> {
-        let mut addressed = BTreeSet::new();
-        for bb in &body.blocks {
-            for st in &bb.statements {
-                if let StatementKind::Assign(
-                    _,
-                    Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. },
-                ) = &st.kind
-                    && place.global.is_none()
-                    && rel.first_crossing(&body.locals, place).1 == Crossing::None
-                {
-                    addressed.insert(place.local);
-                }
-            }
-        }
+        let addressed = super::link_flow::addressed_locals(rel, body);
         MustLinks { rel, body, addressed }
     }
 
@@ -127,7 +113,9 @@ impl<'r> MustLinks<'r> {
                     Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } => {
                         self.classify(place).filter(|t| !matches!(t, MustTgt::BufData(_)) || proves_storage(rv))
                     }
-                    Rvalue::Use(Operand::Copy(q) | Operand::Move(q)) => q.whole_local().and_then(|h| s.get(&h).copied()),
+                    Rvalue::Use(Operand::Copy(q) | Operand::Move(q)) => {
+                        q.whole_local().and_then(|h| s.get(&h).copied())
+                    }
                     _ => None,
                 };
                 // a whole owner / buffer moved into another local: the facts follow the value

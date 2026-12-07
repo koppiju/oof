@@ -241,9 +241,10 @@ pub(crate) struct RegionCheck {
     pub places: Vec<Reach>,
     /// the holders that may contain a link into heap storage of a region when the check runs, with that region
     pub holders: Vec<(Local, Root)>,
-    /// the holder the checked storage is reached through: its link points at storage that contains or owns the
-    /// checked storage, so it cannot point into it
-    pub through: Option<Local>,
+    /// the holder the checked storage is reached through, and the point at which it was: its link points at storage
+    /// that contains or owns the checked storage, so it cannot point into it; the same holds for the holders its
+    /// link is derived from at that point (`derived`)
+    pub through: Option<(Local, Location)>,
     /// the check runs after other effects of its statement (a destruction runs the user destructors first);
     /// otherwise it is the first thing its statement or call does
     pub after_effects: bool,
@@ -914,6 +915,21 @@ struct Stored {
 pub(super) struct RegionPoint<'p> {
     pub block: &'p BasicBlock,
     pub at: Location,
+}
+
+/// The locals of a body to whose frame storage a link or raw pointer is created: their contents may change
+/// through it, without an assignment to the local.
+pub(super) fn addressed_locals(rel: &TypeRel, body: &Body) -> BTreeSet<Local> {
+    let statements = body.blocks.iter().flat_map(|bb| &bb.statements);
+    let linked = statements.filter_map(|st| match &st.kind {
+        StatementKind::Assign(
+            _,
+            Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. },
+        ) => Some(place),
+        _ => None,
+    });
+    let in_frame = |p: &&Place| p.global.is_none() && rel.first_crossing(&body.locals, p).1 == Crossing::None;
+    linked.filter(in_frame).map(|p| p.local).collect()
 }
 
 /// Whether all crossings go through owners and growable arrays: the place stays inside the region of its base.

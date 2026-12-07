@@ -98,6 +98,7 @@
 //!
 //! - `link_flow.rs`: the link-flow analysis (holders and the targets of their links),
 //! - `header_free.rs`: header-free locals,
+//! - `derived.rs`: holders whose links are derived from one another (which cannot point below one another),
 //! - `region_flow.rs`, `regions.rs`: links into heap storage owned by locals (regions), their summaries and the
 //!   tracking of the places inspected by checks,
 //! - `linkable.rs`: linkable root types and the reasons for checks on heap roots,
@@ -107,6 +108,7 @@
 //!   counts,
 //! - `verdicts.rs`: the verdicts of `L`, `R` and `l` from the results of the analyses.
 
+mod derived;
 mod explain;
 mod header_free;
 mod link_counts;
