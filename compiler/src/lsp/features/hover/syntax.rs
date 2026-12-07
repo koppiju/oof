@@ -109,7 +109,7 @@ fn syntax_key(tokens: &[Token], i: usize) -> Option<(&'static str, Span)> {
         TokenKind::Keyword(Keyword::Mut) if punct_before(Punct::Star) => Some(("*mut", with_prev())),
         TokenKind::Keyword(Keyword::Mut) if punct_before(Punct::Hash) => Some(("#mut", with_prev())),
         // `e else f` (D222); an `else` after the block of an `if` belongs to the `if`
-        TokenKind::Keyword(Keyword::Else) if !punct_before(Punct::RBrace) => one("e else f"),
+        TokenKind::Keyword(Keyword::Else) if !after_if_block(tokens, i) => one("e else f"),
         TokenKind::Keyword(k) => one(KEYWORDS.iter().find(|(_, kw)| kw == k)?.0),
         TokenKind::Ident(name) if name == "own" && punct_before(Punct::Hash) => Some(("#own", with_prev())),
         TokenKind::Ident(name) if name == "smu" => one(contextual(name)?),
@@ -119,6 +119,35 @@ fn syntax_key(tokens: &[Token], i: usize) -> Option<(&'static str, Span)> {
         }
         _ => None,
     }
+}
+
+/// Whether `tokens[i]` follows a block that is not the handler of `catch` or `else` (`f() catch { 0 } else 1`, D241):
+/// an `else` there belongs to an `if`.
+fn after_if_block(tokens: &[Token], i: usize) -> bool {
+    if i == 0 || tokens[i - 1].kind != TokenKind::Punct(Punct::RBrace) {
+        return false;
+    }
+    let mut depth = 0usize;
+    let Some(open) = (0..i).rev().find(|&j| {
+        match tokens[j].kind {
+            TokenKind::Punct(Punct::RBrace) => depth += 1,
+            TokenKind::Punct(Punct::LBrace) => depth -= 1,
+            _ => {}
+        }
+        depth == 0
+    }) else {
+        return true;
+    };
+    let kw = |j: usize, k: Keyword| tokens.get(j).is_some_and(|t| t.kind == TokenKind::Keyword(k));
+    let handler = match open.checked_sub(1) {
+        Some(p) if kw(p, Keyword::Catch) || kw(p, Keyword::Else) => true,
+        // `catch e {`
+        Some(p) => {
+            matches!(tokens[p].kind, TokenKind::Ident(_)) && p.checked_sub(1).is_some_and(|c| kw(c, Keyword::Catch))
+        }
+        None => false,
+    };
+    !handler
 }
 
 /// The contextual keyword `name` as a `'static` key.
@@ -261,6 +290,12 @@ mod tests {
         assert_eq!(key(src, "else", 0).as_deref(), Some("else"));
         assert_eq!(key(src, "else", 1).as_deref(), Some("e else f"));
         assert_eq!(key(src, "else", 2).as_deref(), Some("e else f"));
+        // after the block of a `catch` (D241) or of another fallback, `else` is a fallback too
+        let src = "u0 f(Result[?u32, E] r, u1 c) {\n    x := r catch { none } else 0\n    \
+                   y := r catch e { none } else 1\n    z := if c { 1 } else { 2 }\n}";
+        assert_eq!(key(src, "else", 0).as_deref(), Some("e else f"));
+        assert_eq!(key(src, "else", 1).as_deref(), Some("e else f"));
+        assert_eq!(key(src, "else", 2).as_deref(), Some("else"));
     }
 
     /// D222: the optional chaining tokens have entries of their own.

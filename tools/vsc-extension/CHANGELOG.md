@@ -4,6 +4,8 @@
 
 - Threads (D232): `spawn` is coloured as a keyword after `thread::` and `.` when a block or a call follows
   (`thread::spawn { .. }`, `tp.spawn f(x)`); `context` is reserved without meaning and shown as an error.
+- `catch` takes a value without braces (D241): in `catch e { .. }` the name `e` is coloured as a declared variable,
+  while `catch x` without a block is a value.
 - Errors are enum values (D228): `errset` is no keyword any more, `empty` and `all` are no built-in types, and
   `|` in a type is the set operator (`!ParseErr | RangeErr`). The prelude's `Result`, `Fallible` and `FromError` are
   coloured like built-in types, `Ok(..)` and `Err(..)` like constants.

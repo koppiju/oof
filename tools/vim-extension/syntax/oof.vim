@@ -21,7 +21,11 @@ syn match oofOperator display '?->\|?\.\|?!\|!!\|:=\|::\|\.\.=\|\.\.'
 syn keyword oofConditional if else match
 syn keyword oofRepeat      while for loop
 syn keyword oofStatement   return break continue discard assume unsafe
-syn keyword oofKeyword     catch lock in new oof use fn typeof sizeof
+syn keyword oofKeyword     lock in new use fn typeof sizeof
+" `catch` and `oof` handle and raise errors (as in the VS Code extension); `catch e {` binds the error to `e`, while
+" `catch x` without a block is a value (D241)
+syn keyword oofException   catch oof
+syn match   oofCatchBinding display '\%(\<catch\s\+\)\@<=\h\w*\ze\s*{'
 syn keyword oofStructure   struct enum trait impl ext extern
 " `class` (replaced by `struct`, 0.0.5), `static` (0.0.2) and `context` (replaced by `thread::spawn`, D232) are
 " reserved without meaning: shown as errors.
@@ -109,6 +113,8 @@ hi def link oofConditional  Conditional
 hi def link oofRepeat       Repeat
 hi def link oofStatement    Statement
 hi def link oofKeyword      Keyword
+hi def link oofException    Exception
+hi def link oofCatchBinding Identifier
 hi def link oofStructure    Structure
 hi def link oofObsolete     Error
 hi def link oofResultType   Type
