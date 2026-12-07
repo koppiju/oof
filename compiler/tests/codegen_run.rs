@@ -94,13 +94,28 @@ impl World {
     /// a struct with the given fields; returns (def, type)
     fn struct_(&mut self, name: &str, fields: &[(&str, TyId)]) -> (DefId, TyId) {
         let def = self.def(DefKind::Struct, name, None);
+        self.define_fields(def, fields);
+        let ty = self.ty(TyKind::Struct { def, args: vec![] });
+        (def, ty)
+    }
+
+    /// Declares the fields of the struct `def` (a plain struct without destructor).
+    fn define_fields(&mut self, def: DefId, fields: &[(&str, TyId)]) {
         let fields = fields
             .iter()
             .map(|(n, t)| FieldSig { def: self.def(DefKind::Field, n, Some(def)), name: n.to_string(), ty: *t, is_pub: true })
             .collect();
         self.typed.structs.insert(def, StructSig { fields, is_copy: false, destructor: None, is_tuple: false });
-        let ty = self.ty(TyKind::Struct { def, args: vec![] });
-        (def, ty)
+    }
+
+    /// The struct `Node(i32 val, ?*Node next)` of a singly linked list.
+    fn list_node(&mut self) -> List {
+        let def = self.def(DefKind::Struct, "Node", None);
+        let node = self.ty(TyKind::Struct { def, args: vec![] });
+        let own = self.typed.types.owner(true, node);
+        let opt_own = self.typed.types.optional(own);
+        self.define_fields(def, &[("val", self.typed.common.i32), ("next", opt_own)]);
+        List { node_def: def, node, own, opt_own }
     }
 
     /// The struct `std.fmt::Formatter(#mut u8 sink)` that the formatting intrinsics write to (defined on first use).
@@ -124,6 +139,14 @@ impl World {
 }
 
 /// Builder of a MIR body.
+/// The types of the list node of [`World::list_node`]: the struct, its owner and an optional owner of it.
+struct List {
+    node_def: DefId,
+    node: TyId,
+    own: TyId,
+    opt_own: TyId,
+}
+
 struct B {
     body: Body,
     cur: BlockId,
@@ -473,25 +496,7 @@ fn owners_buffers_and_drop() {
     let mut w = World::new("");
     let main = main_def(&mut w);
     let c = w.typed.common;
-    // struct Node(i32 val, ?*Node next)
-    let node_def = w.def(DefKind::Struct, "Node", None);
-    let node = w.ty(TyKind::Struct { def: node_def, args: vec![] });
-    let own = w.typed.types.owner(true, node);
-    let opt_own = w.typed.types.optional(own);
-    let f0 = w.def(DefKind::Field, "val", Some(node_def));
-    let f1 = w.def(DefKind::Field, "next", Some(node_def));
-    w.typed.structs.insert(
-        node_def,
-        StructSig {
-            fields: vec![
-                FieldSig { def: f0, name: "val".into(), ty: c.i32, is_pub: true },
-                FieldSig { def: f1, name: "next".into(), ty: opt_own, is_pub: true },
-            ],
-            is_copy: false,
-            destructor: None,
-            is_tuple: false,
-        },
-    );
+    let List { node_def, node, own, opt_own } = w.list_node();
     let own_i32 = w.typed.types.owner(true, c.i32);
     let buf = w.ty(TyKind::Buffer(own_i32));
     let buf_link = w.typed.types.link(true, buf);
@@ -1104,25 +1109,7 @@ fn ownership_check_of_attached_owner() {
             w.repr = repr;
             let main = main_def(&mut w);
             let c = w.typed.common;
-            // struct Node(i32 val, ?*Node next)
-            let node_def = w.def(DefKind::Struct, "Node", None);
-            let node = w.ty(TyKind::Struct { def: node_def, args: vec![] });
-            let own = w.typed.types.owner(true, node);
-            let opt_own = w.typed.types.optional(own);
-            let f0 = w.def(DefKind::Field, "val", Some(node_def));
-            let f1 = w.def(DefKind::Field, "next", Some(node_def));
-            w.typed.structs.insert(
-                node_def,
-                StructSig {
-                    fields: vec![
-                        FieldSig { def: f0, name: "val".into(), ty: c.i32, is_pub: true },
-                        FieldSig { def: f1, name: "next".into(), ty: opt_own, is_pub: true },
-                    ],
-                    is_copy: false,
-                    destructor: None,
-                    is_tuple: false,
-                },
-            );
+            let List { node_def, node, own, opt_own } = w.list_node();
 
             // a = new Node(1, some(new Node(2, some(new Node(3, none))))), with the parent / root bookkeeping
             let mut b = B::new(main, c.u8, &[]);
