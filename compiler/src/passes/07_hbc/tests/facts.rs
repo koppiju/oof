@@ -7,35 +7,41 @@ use super::*;
 const PEER: &str = "@affine struct Node(i32 v, ?&Node peer)\n\
                     u0 link(&mut Node a, &Node b) { a.peer = some(b) }\n";
 
-/// `main` creating two linked nodes and unlinking them, followed by `rest`.
+/// `main` creating two linked nodes and unlinking them, followed by `rest`; `b` is destroyed before `a`, so its
+/// destruction is checked (`a` may still store a link to it, as far as the analysis knows).
 fn peers(rest: &str) -> String {
     format!(
-        "{PEER}u8 main() {{ mut a := new Node(1, none)\n mut b := new Node(2, none)\n link(&mut *a, &*b)\n \
-         a.peer = none\n {rest}\n 0 }}"
+        "{PEER}u8 main() {{ mut a := new Node(1, none)\n {{ mut b := new Node(2, none)\n link(&mut *a, &*b)\n \
+         a.peer = none\n {rest}\n }}\n 0 }}"
     )
 }
 
 #[test]
 fn assumed_unlinked_proves_the_destruction_check() {
     let without = run(&peers(""));
-    assert!(!without.all_proven("main", RtKind::LifetimeCheck), "the destruction of `a` and `b` is checked");
-    let with = run(&peers("assume unlinked(b)\n assume unlinked(a)"));
+    assert!(!without.all_proven("main", RtKind::LifetimeCheck), "the destruction of `b` is checked");
+    let with = run(&peers("assume unlinked(b)"));
     let verdicts = with.verdicts("main", RtKind::LifetimeCheck);
-    // the destruction check and the two tests of the assumptions
+    // the destruction checks of `a` and `b` are proven, the test of the assumption stays
     assert_eq!(verdicts.len(), 3, "{verdicts:?}");
-    assert_eq!(verdicts[0], Verdict::Proven, "{verdicts:?}");
-    assert!(verdicts[1..].iter().all(|v| matches!(v, Verdict::Residual(_))), "{verdicts:?}");
+    assert_eq!(residual(&verdicts), 1, "{verdicts:?}");
+}
+
+/// The number of residual verdicts.
+fn residual(verdicts: &[Verdict]) -> usize {
+    verdicts.iter().filter(|v| matches!(v, Verdict::Residual(_))).count()
 }
 
 #[test]
 fn a_call_ends_the_fact() {
-    let o = run(&peers("assume unlinked(b)\n assume unlinked(a)\n link(&mut *a, &*b)\n a.peer = none"));
-    assert!(matches!(o.verdicts("main", RtKind::LifetimeCheck)[0], Verdict::Residual(_)));
+    let o = run(&peers("assume unlinked(b)\n link(&mut *a, &*b)\n a.peer = none"));
+    let verdicts = o.verdicts("main", RtKind::LifetimeCheck);
+    assert_eq!(residual(&verdicts), 2, "the destruction of `b` is checked again: {verdicts:?}");
 }
 
 #[test]
 fn a_repeated_assumption_is_proven_with_a_warning() {
-    let o = run(&peers("assume unlinked(b)\n assume unlinked(b)\n assume unlinked(a)"));
+    let o = run(&peers("assume unlinked(b)\n assume unlinked(b)"));
     let warnings: Vec<&String> = o.hbc.diags.iter().map(|d| &d.msg).collect();
     assert_eq!(warnings, vec!["this `assume` always holds: `unlinked(b)`"]);
 }

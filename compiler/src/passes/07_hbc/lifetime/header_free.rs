@@ -54,7 +54,7 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
                             ReasonKind::StoredLink,
                             format!("a link to `{}` is stored in storage that a parameter gives access to", name(l)),
                         ),
-                        Escape::Context => Reason::new(
+                        Escape::Context { .. } => Reason::new(
                             ReasonKind::StoredLink,
                             format!("a link to `{}` is stored in a context", name(l)),
                         ),
@@ -103,9 +103,11 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
         Event::StoresInto(_)
         | Event::Mixes { .. }
         | Event::Departs
+        | Event::HeapLink(_)
         | Event::Owners { .. }
         | Event::Opens(_)
         | Event::RegionCheck(_)
+        | Event::CallSite(_)
         | Event::Fresh(_) => {}
     });
     // shared-mutable variables carry their lock in the header

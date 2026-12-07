@@ -4,11 +4,13 @@
 
 use std::collections::BTreeSet;
 
-use super::link_flow::{Event, LinkFlow, Pts, Reach, RegionCheck, RegionPoint, Root};
+use super::link_flow::{ArgReach, CallSite, Event, LinkFlow, Pts, Reach, RegionCheck, RegionPoint, Root};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+    BasicBlock, Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind,
+    TerminatorKind,
 };
+use crate::datastructures::types::def::DefId;
 use crate::passes::hbc::summaries::destroyed_places;
 
 type Sink<'e> = &'e mut dyn FnMut(Event);
@@ -27,14 +29,20 @@ impl LinkFlow<'_> {
         }
     }
 
-    /// The regions a callee can reach through an argument: those of the targets of a link, or the region an owning
-    /// value is moved out of.
-    fn arg_reach(&self, s: &Pts, o: &Operand) -> Reach {
-        let Some(p) = o.place() else { return Reach::default() };
+    /// What the callee can reach through an argument: the regions of the targets of a link, or the region an
+    /// owning value is moved out of.
+    fn arg_reach(&self, s: &Pts, o: &Operand) -> ArgReach {
+        let Some(p) = o.place() else { return ArgReach::default() };
         if let Some(h) = self.held_link(p) {
-            return Reach::of_targets(&s.get(&h).cloned().unwrap_or_default());
+            let targets = s.get(&h).cloned().unwrap_or_default();
+            let exact = !targets.iter().any(|t| t.in_heap());
+            return ArgReach { reach: Reach::of_targets(&targets), exact, link: true, copied_from: None };
         }
-        if self.owns(p) { self.place_reach(s, p) } else { Reach::default() }
+        if self.owns(p) {
+            let exact = self.in_own_region(p);
+            return ArgReach { reach: self.place_reach(s, p), exact, link: false, copied_from: None };
+        }
+        ArgReach::default()
     }
 
     /// A value with the given sources is stored into `dest`.
@@ -64,7 +72,7 @@ impl LinkFlow<'_> {
         if let Some((places, _)) = destroyed_places(st) {
             for p in places {
                 let opens = match self.rel.place_ty(&self.body.locals, p) {
-                    Some(t) => !self.rel.destructors(t).is_empty(),
+                    Some(t) => self.rel.destructors(t).into_iter().any(|d| self.opens_parameter(d, 0)),
                     None => true,
                 };
                 let roots = self.place_reach(s, p).roots;
@@ -73,6 +81,11 @@ impl LinkFlow<'_> {
                 }
             }
         }
+    }
+
+    /// Whether the function `f` may open the region of its parameter `i` (unknown functions do).
+    fn opens_parameter(&self, f: DefId, i: usize) -> bool {
+        self.summaries.regions.get(&f).is_none_or(|r| r.open.get(i).copied().unwrap_or(true))
     }
 
     /// The region checks of the statement at `point`, in the state after it (the holders of a destruction group are
@@ -134,26 +147,96 @@ impl LinkFlow<'_> {
         ev(Event::RegionCheck(RegionCheck { check, places, holders, through, after_effects: false }));
     }
 
+    /// The holder the link in the argument `arg` was copied from in the block of the call, if that holder still
+    /// contains it at the call: `t = copy h; ..; f(move t)` with no assignment to `h` in between.
+    pub(super) fn copied_from(&self, block: &BasicBlock, arg: &Operand) -> Option<Local> {
+        let temp = arg.place()?.whole_local()?;
+        let assigns = |st: &StatementKind, l: Local| matches!(st, StatementKind::Assign(d, _) if d.local == l && d.global.is_none());
+        let k = block.statements.iter().rposition(|st| assigns(&st.kind, temp))?;
+        let StatementKind::Assign(_, Rvalue::Use(Operand::Copy(source))) = &block.statements[k].kind else {
+            return None;
+        };
+        let holder = self.held_link(source)?;
+        let unchanged = block.statements[k + 1..].iter().all(|st| !assigns(&st.kind, holder));
+        unchanged.then_some(holder)
+    }
+
     /// The region events of the terminator at `point`, in the state before it.
     pub(super) fn region_terminator(&self, s: &Pts, point: &RegionPoint, ev: Sink) {
         let TerminatorKind::Call { callee, args, destination, .. } = &point.block.terminator.kind else { return };
+        // during the call the holders moved into it belong to the callee; the links in a carrier moved into it
+        // still exist, and the callee does not track where they point
+        let mut during = s.clone();
+        for a in args {
+            if let Operand::Move(p) = a
+                && let Some(h) = p.whole_local().filter(|h| self.holder(*h))
+            {
+                during.remove(&h);
+            }
+        }
         let dest = if self.owns(destination) { self.place_reach(s, destination).roots } else { BTreeSet::new() };
         match callee {
-            Callee::Fn(_) | Callee::Indirect(_) => self.call(s, args, dest, ev),
+            Callee::Fn(f) => self.call_events(s, &during, point, *f, dest, ev),
+            Callee::Indirect(_) => self.unknown_call(s, args, dest, ev),
             // a context start opens what it is given through the escapes of the link flow
             Callee::Spawn(_) => {}
             Callee::Intrinsic { kind, site } => self.intrinsic_events(s, *kind, *site, point, ev),
         }
     }
 
-    /// A call of a function: the analysis does not know what the callee does with the regions it can reach through
-    /// its arguments and its result, so they are opened.
-    fn call(&self, s: &Pts, args: &[Operand], dest: BTreeSet<Root>, ev: Sink) {
+    /// A call of a function: by its region summary, the regions of the arguments (and of the result) that the
+    /// callee may connect merge, and the ones it may open are opened.
+    fn call_events(&self, s: &Pts, during: &Pts, point: &RegionPoint, f: DefId, dest: BTreeSet<Root>, ev: Sink) {
+        let TerminatorKind::Call { args, .. } = &point.block.terminator.kind else { return };
+        let Some(summary) = self.summaries.regions.get(&f) else { return self.unknown_call(s, args, dest, ev) };
+        let mut reaches: Vec<ArgReach> = args.iter().map(|a| self.arg_reach(s, a)).collect();
+        for (reach, arg) in reaches.iter_mut().zip(args).filter(|(r, _)| r.link) {
+            reach.copied_from = self.copied_from(point.block, arg);
+        }
+        let result = summary.class.len() - 1;
+        let mut classes: Vec<usize> = summary.class.clone();
+        classes.sort();
+        classes.dedup();
+        for c in classes {
+            let members = || (0..summary.class.len()).filter(|i| summary.class[*i] == c);
+            // the storage the callee can write into: what its link parameters point into, and its result
+            let mut into = BTreeSet::new();
+            let mut from = Reach { roots: BTreeSet::new(), foreign: members().any(|i| summary.open[i]) };
+            for i in members() {
+                if i == result {
+                    into.extend(dest.iter().copied());
+                } else if let Some(a) = reaches.get(i) {
+                    from.extend(&a.reach);
+                    if a.link {
+                        into.extend(a.reach.roots.iter().copied());
+                    }
+                }
+            }
+            if !into.is_empty() && (members().count() > 1 || from.foreign) {
+                ev(Event::Owners { into, from, labelled: None });
+            }
+        }
+        // links the callee may create into heap storage of the regions it is given links into
+        let linked: BTreeSet<Root> = reaches
+            .iter()
+            .enumerate()
+            .filter(|(i, a)| a.link && summary.links.get(*i).copied().unwrap_or(true))
+            .flat_map(|(_, a)| a.reach.roots.iter().copied())
+            .collect();
+        if !linked.is_empty() {
+            ev(Event::HeapLink(linked));
+        }
+        ev(Event::CallSite(CallSite { callee: f, args: reaches, holders: self.heap_holders(during) }));
+    }
+
+    /// A call whose effects are not known: everything the callee can reach is opened.
+    fn unknown_call(&self, s: &Pts, args: &[Operand], dest: BTreeSet<Root>, ev: Sink) {
         let mut roots = dest;
         for a in args {
-            roots.extend(self.arg_reach(s, a).roots);
+            roots.extend(self.arg_reach(s, a).reach.roots);
         }
         if !roots.is_empty() {
+            ev(Event::HeapLink(roots.clone()));
             ev(Event::Opens(roots));
         }
     }

@@ -44,6 +44,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use super::lifetime::regions::RegionSummary;
 use super::lifetime::{Escape, Event, LinkFlow, Tgt, buffer_roots, destruction_roots};
 use super::sorted_defs;
 use super::types::{TySet, TypeRel};
@@ -85,6 +86,9 @@ pub(crate) struct Summaries {
     /// per function with a body: whether the metadata of the root parameter `i` points into may be used (empty
     /// until [`compute_metadata_uses`] has run)
     pub uses_metadata: HashMap<DefId, Vec<bool>>,
+    /// per function with a body: its effect on the regions of its parameters and result (empty until
+    /// `lifetime::regions::analyze` has run, which makes every callee unknown)
+    pub regions: HashMap<DefId, RegionSummary>,
 }
 
 impl Summaries {
@@ -118,6 +122,14 @@ impl Summaries {
     /// Whether `f` may use the metadata of the root its link parameter `i` points into; `None` for unknown callees.
     pub fn uses_metadata(&self, f: DefId, i: usize) -> Option<bool> {
         self.uses_metadata.get(&f).map(|v| v.get(i).copied().unwrap_or(true))
+    }
+
+    /// Whether the context function `f` is *quiet* about its link parameter `i`: it keeps neither the link nor a
+    /// link it finds in the storage the link points into, and
+    /// leaves the region the link points into alone ([`RegionSummary::untouched`]).
+    pub fn quiet_context(&self, f: DefId, i: usize) -> bool {
+        let keeps_nothing = self.retains(f, i) == Some(false) && self.leaks(f, i) == Some(false);
+        keeps_nothing && self.regions.get(&f).is_some_and(|r| r.untouched(i))
     }
 
     /// Root types `f` may destroy or relocate; all types for unknown callees.
@@ -211,6 +223,7 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
         stores_into: no_params(bodies),
         destroys: defs.iter().map(|d| (*d, local_destroys(rel, &bodies[d]))).collect(),
         uses_metadata: HashMap::new(),
+        regions: HashMap::new(),
     };
     let calls: HashMap<DefId, Vec<Option<DefId>>> = defs.iter().map(|d| (*d, callees(rel, &bodies[d]))).collect();
     loop {

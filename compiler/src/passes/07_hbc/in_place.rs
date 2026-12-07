@@ -78,7 +78,7 @@ fn escape_desc(program: &Program, how: &Escape) -> String {
         Escape::Returned => "it is returned".to_string(),
         Escape::Callee(Some(f)) => format!("it is passed to `{}`, which may keep it", item_path(program, *f)),
         Escape::Callee(None) => "it is passed to a function that may keep it".to_string(),
-        Escape::Context => "it is given to a context".to_string(),
+        Escape::Context { .. } => "it is given to a context".to_string(),
     }
 }
 

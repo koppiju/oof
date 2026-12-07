@@ -169,8 +169,9 @@ pub(crate) enum Escape {
     Returned,
     /// passed to a function that may retain it (`None`: unknown callee)
     Callee(Option<DefId>),
-    /// given to a context, which holds it until its promise is joined
-    Context,
+    /// given to a context, which holds it until its promise is joined. `quiet`: the context neither keeps the link
+    /// beyond that, nor creates links into heap storage owned by the target, nor opens its region
+    Context { quiet: bool },
 }
 
 /// What the analysis reports while it runs over the converged states.
@@ -199,6 +200,9 @@ pub(crate) enum Event {
     },
     /// a value that owns heap storage leaves the regions of the function's locals (for the `departs` summary)
     Departs,
+    /// a holder receives a link into heap storage of these regions (or a callee given a link into them may create
+    /// one)
+    HeapLink(BTreeSet<Root>),
     /// a value that owns heap storage moves from the regions `from` into storage of the regions `into` (region
     /// analysis: the regions merge; a foreign source opens the regions written to)
     ///
@@ -215,6 +219,8 @@ pub(crate) enum Event {
     Opens(BTreeSet<Root>),
     /// a lifetime or relocation check reads the link counts of heap storage
     RegionCheck(RegionCheck),
+    /// a call of a known function, for the facts about its parameters
+    CallSite(CallSite),
     /// the region of a local is empty again (its storage is dead) and no holder is labelled with it
     Fresh(Root),
 }
@@ -234,6 +240,31 @@ pub(crate) struct RegionCheck {
     /// the check runs after other effects of its statement (a destruction runs the user destructors first);
     /// otherwise it is the first thing its statement or call does
     pub after_effects: bool,
+}
+
+/// One argument of a call, for the region analysis.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ArgReach {
+    /// the regions the callee can reach through the argument (empty for plain data)
+    pub reach: Reach,
+    /// the argument is a link (the callee can write into the storage it points into); otherwise an owning value
+    pub link: bool,
+    /// whether `reach` names the regions the argument lies in *now*: a link to the frame storage of a local, or an
+    /// owning value moved out of a place of a local. Otherwise (a link into heap storage) the object may have moved
+    /// into any region merged with the named one
+    pub exact: bool,
+    /// the holder a link argument was copied from for the call, if it still contains that link: it points at the
+    /// storage the parameter points at, not into what that storage owns
+    pub copied_from: Option<Local>,
+}
+
+/// A call of a function with a body.
+#[derive(Debug, Clone)]
+pub(crate) struct CallSite {
+    pub callee: DefId,
+    pub args: Vec<ArgReach>,
+    /// the holders of the caller that may contain a link into heap storage of a region during the call
+    pub holders: Vec<(Local, Root)>,
 }
 
 /// The link-flow analysis of one body.
@@ -353,8 +384,8 @@ impl<'r> LinkFlow<'r> {
     }
 
     /// Links with the `targets` leave the holders and carriers of the function. Whoever has them can read the
-    /// links stored in what they point to, so everything [`reachable`](Self::reachable) escapes with them, and can
-    /// write to it afterwards ([`Tgt::Exposed`]).
+    /// links stored in what they point to, so everything [`reachable`](Self::reachable) escapes with them (a quiet
+    /// context is only quiet about the link it is given), and can write to it afterwards ([`Tgt::Exposed`]).
     fn escape(&self, s: &mut Pts, targets: &BTreeSet<Tgt>, kind: Escape, ev: &mut dyn FnMut(Event)) {
         if targets.is_empty() {
             return;
@@ -365,7 +396,15 @@ impl<'r> LinkFlow<'r> {
                 s.entry(x).or_default().insert(Tgt::Exposed);
             }
         }
-        ev(Event::Escape(reached, kind));
+        if kind == (Escape::Context { quiet: true }) {
+            let beyond: BTreeSet<Tgt> = reached.difference(targets).copied().collect();
+            ev(Event::Escape(targets.clone(), kind));
+            if !beyond.is_empty() {
+                ev(Event::Escape(beyond, Escape::Context { quiet: false }));
+            }
+        } else {
+            ev(Event::Escape(reached, kind));
+        }
     }
 
     /// Link values with the targets `tg` are stored into the tracked local `x` (`whole`: by an assignment of the
@@ -375,6 +414,10 @@ impl<'r> LinkFlow<'r> {
         if !self.tracks(x) {
             // by its type the local contains no link: the type is not known
             return self.escape(s, &tg, Escape::Stored(name), ev);
+        }
+        let heap: BTreeSet<Root> = tg.iter().filter(|t| t.in_heap()).filter_map(|t| t.root()).collect();
+        if !heap.is_empty() {
+            ev(Event::HeapLink(heap));
         }
         if s.get(&x).is_some_and(|t| t.contains(&Tgt::Exposed)) {
             self.escape(s, &tg, Escape::Stored(format!("{name}, which other code may read")), ev);
@@ -733,7 +776,8 @@ impl<'r> LinkFlow<'r> {
                     if self.summaries.stores_into(sp.func, i) != Some(false) {
                         self.foreign_stores(s, &a.targets, ev);
                     }
-                    self.escape(s, &a.targets, Escape::Context, ev);
+                    let quiet = self.summaries.quiet_context(sp.func, i);
+                    self.escape(s, &a.targets, Escape::Context { quiet }, ev);
                 }
             }
             Callee::Intrinsic { kind, .. } => result = self.intrinsic(s, *kind, args, ev),

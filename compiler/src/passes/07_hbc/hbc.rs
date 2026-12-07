@@ -267,7 +267,7 @@ impl Hbc<'_, '_> {
         let rel = self.rel;
         let defs = sorted_defs(&mir.bodies);
         let mut summaries = summaries::compute(rel, &mir.bodies);
-        let regions = lifetime::regions::analyze(rel, &mir.bodies, &summaries);
+        let regions = lifetime::regions::analyze(rel, &mir.bodies, &mut summaries);
         // refutations only in blocks that some execution may reach (ids are stable across erasure)
         let infeasible: HashSet<InstrId> =
             defs.iter().flat_map(|d| feasibility::infeasible_sites(&mir.bodies[d], failure_free)).collect();

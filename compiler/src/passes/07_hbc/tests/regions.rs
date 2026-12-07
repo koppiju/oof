@@ -1,6 +1,7 @@
 //! Regions: links into heap storage owned by locals (`lifetime::regions`), their summaries and parameter facts.
 
 use super::*;
+use crate::passes::hbc::lifetime::regions;
 
 /// A box type and a heap object that stores a link to a `N`: links into `N` objects are counted by type.
 const BOX: &str = "copy struct N(i32 v)\n@affine struct Box(*mut N p)\ncopy struct Keep(?&N l)\n\
@@ -78,4 +79,78 @@ fn owners_from_untracked_storage_open_the_region() {
          if some(n) = replace(&mut G, none) {{ x.p = n }}\n x.p = new N(2)\n 0 }}"
     ));
     assert!(!o.all_proven("main", RtKind::LifetimeCheck), "the object from the global may be linked");
+}
+
+/// The region summaries of the functions of `src`, by name.
+fn summaries_of(src: &str, check: impl FnOnce(&dyn Fn(&str) -> regions::RegionSummary)) {
+    let mut diags = Diags::default();
+    let program = load_source(src, &mut diags);
+    let typed = check_program(&program, &mut diags);
+    let mir = mir_build::build(&program, &typed);
+    let tcx = TyCx { program: &program, typed: &typed };
+    let rel = TypeRel::new(&tcx);
+    let mut s = summaries::compute(&rel, &mir.bodies);
+    regions::analyze(&rel, &mir.bodies, &mut s);
+    let def = |name: &str| program.defs.iter().find(|(_, d)| d.name == name && d.kind == DefKind::Fn).unwrap().0;
+    check(&|name| s.regions[&def(name)].clone());
+}
+
+#[test]
+fn region_summaries_describe_merges_openings_and_links() {
+    let src = "copy struct N(i32 v)\n@affine struct Box(*mut N p)\ncopy struct Keep(?&N l)\n\
+               u0 set(&mut Box b, *mut N n) { b.p = n }\n\
+               i32 read(&Box b) { b.p.v }\n\
+               &N get(&Box b) { &*b.p }\n\
+               u0 keep(&Box b, &mut Keep k) { k.l = some(&*b.p) }\n\
+               @tls\nmut ?&N G = none\nu0 stash(&Box b) { G = some(&*b.p) }\n\
+               *mut N fresh(i32 v) { new N(v) }\n\
+               *mut N same(*mut N n) { n }\n\
+               u0 forward(&mut Box b, *mut N n) { set(b, n) }\n\
+               u8 main() { 0 }";
+    summaries_of(src, |s| {
+        assert_eq!(s("set").class, vec![0, 0, 2], "the installed object joins the region of the box");
+        assert!(s("read").untouched(0));
+        assert!(s("get").links[0] && !s("get").open[0], "a returned link is the caller's");
+        assert!(!s("keep").open[0] && s("keep").links[0], "a link stored behind a parameter is the caller's");
+        assert!(s("stash").open[0], "the link stored in a global opens the region");
+        assert!(!s("fresh").open[1], "the result is a new object");
+        assert_eq!(s("same").class, vec![0, 0], "the result is the parameter");
+        assert_eq!(s("forward").class, vec![0, 0, 2], "effects of callees are included");
+    });
+}
+
+#[test]
+fn parameter_regions_are_closed_if_every_call_passes_a_closed_region() {
+    let reset = "u0 reset(&mut Box b) { b.p = new N(9) }\n";
+    let o = run(&format!(
+        "{BOX}{reset}u8 main() {{ mut k := new Keep(none)\n stored(&mut *k)\n mut x := Box(new N(1))\n reset(&mut x)\n \
+         mut y := new Box(new N(2))\n reset(&mut *y)\n 0 }}"
+    ));
+    assert!(o.all_proven("reset", RtKind::LifetimeCheck));
+    // one caller holds a link into the region it passes
+    let o = run(&format!(
+        "use std.io\n{BOX}{reset}u8 main() {{ mut k := new Keep(none)\n stored(&mut *k)\n mut x := Box(new N(1))\n \
+         reset(&mut x)\n mut y := Box(new N(2))\n r := &*y.p\n reset(&mut y)\n io::println(\"%\", r.v)\n 0 }}"
+    ));
+    assert!(o.reasons("reset", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink), "untracked: by type");
+}
+
+#[test]
+fn the_holder_of_the_passed_link_does_not_open_the_parameter() {
+    let o = run(&format!(
+        "{BOX}u0 reset(&mut Box b) {{ b.p = new N(9) }}\n\
+         u8 main() {{ mut k := new Keep(none)\n stored(&mut *k)\n mut y := new Box(new N(2))\n b := &mut *y\n \
+         reset(b)\n reset(b)\n 0 }}"
+    ));
+    assert!(o.all_proven("reset", RtKind::LifetimeCheck));
+}
+
+#[test]
+fn functions_called_through_pointers_have_open_parameters() {
+    let o = run(&format!(
+        "{BOX}u0 reset(&mut Box b) {{ b.p = new N(9) }}\n\
+         u8 main() {{ mut k := new Keep(none)\n stored(&mut *k)\n f := reset\n mut x := Box(new N(1))\n \
+         f(&mut x)\n 0 }}"
+    ));
+    assert!(!o.all_proven("reset", RtKind::LifetimeCheck));
 }
