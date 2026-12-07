@@ -62,7 +62,7 @@ impl<'p> Checker<'p> {
                     let d = self
                         .err(s.name.span, format!("the struct `{}` has no field list", s.name.name))
                         .note("a declaration without fields (`struct File`) is only allowed in the SAL interface \
-                               modules (`liboof/sal-api/`), where each port supplies the fields")
+                               modules (`liboof/sal/api/`), where each port supplies the fields")
                         .hint(format!("write `struct {}()` for a struct without fields", s.name.name));
                     self.emit(d);
                 }

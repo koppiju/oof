@@ -189,7 +189,7 @@ fn every_public_library_item_is_on_its_page() {
         .filter(|m| !m.starts_with("sal.") && *m != "std.prelude")
         .map(|m| (m.to_string(), Library::embedded().source(m).unwrap().to_string()))
         .collect();
-    for entry in std::fs::read_dir(lib.join("sal-api")).unwrap() {
+    for entry in std::fs::read_dir(lib.join("sal/api")).unwrap() {
         let path = entry.unwrap().path();
         let module = format!("sal.{}", path.file_stem().unwrap().to_string_lossy());
         sources.push((module, std::fs::read_to_string(&path).unwrap()));

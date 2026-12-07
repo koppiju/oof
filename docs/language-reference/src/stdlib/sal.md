@@ -27,7 +27,7 @@ behaviour are listed in the
 
 ## The interface and its ports
 
-The interface of every SAL module is fixed by liboof, in *reference modules* (`liboof/sal-api/x.oof` for
+The interface of every SAL module is fixed by liboof, in *reference modules* (`liboof/sal/api/x.oof` for
 `sal.x`, *since 0.0.8*): declarations only, functions without bodies, and handle types without fields
 (`@linear pub struct File`), whose fields each port supplies. When a program uses a SAL module, the compiler
 checks the port's module against its reference module: it must declare exactly the public items of the interface,
@@ -57,7 +57,7 @@ of the generated code names pthreads or `_Thread_local`, so a port for a board s
 The modules `sal.heap`, `sal.rt`, `sal.thread` and `sal.sync` call the same functions. A thread that fails to take a `lock`
 a few times waits on the runtime's sequence of lock releases instead of spinning.
 
-The port is written in oof (`liboof/sal/posix/`) on top of the C library. Where Linux and macOS differ — the
+The port is written in oof (`liboof/sal/ports/posix/`) on top of the C library. Where Linux and macOS differ — the
 location of `errno` (`__errno_location()` on glibc, `__error()` on macOS), the values of the `O_*` and `SEEK_*`
 constants, the layouts of `struct stat` and `struct dirent` — it calls small C helpers of the compiler's runtime
 (`sal_posix.c`, compiled only into programs that use them) instead of hard-coding layouts. The helpers are declared

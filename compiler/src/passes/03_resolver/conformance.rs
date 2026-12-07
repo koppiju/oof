@@ -1,5 +1,5 @@
 //! The SAL conformance check (design of liboof §5.2): a SAL module of the selected port must declare exactly the
-//! public items of its reference module (`liboof/sal-api/x.oof` for `sal.x`), with the same signatures, so that std
+//! public items of its reference module (`liboof/sal/api/x.oof` for `sal.x`), with the same signatures, so that std
 //! and programs written against the interface work on every port. A mismatch is reported against the port module,
 //! not at a use in std.
 //!
@@ -111,7 +111,7 @@ pub(super) fn check(module: &ModuleData, library: &Library) -> Vec<Diag> {
     if let Some(e) = errors.first() {
         let msg = format!("the SAL interface of `{}` cannot be parsed: {}", module.name, e.msg);
         return vec![Diag::error(id, Span::default(), msg).note("the interface is part of the compiler").hint(
-            format!("correct `liboof/sal-api/{}.oof`", module.name.trim_start_matches("sal.")),
+            format!("correct `liboof/sal/api/{}.oof`", module.name.trim_start_matches("sal.")),
         )];
     }
     let wanted = public_items(reference, &reference_ast.items);
@@ -141,7 +141,7 @@ pub(super) fn check(module: &ModuleData, library: &Library) -> Vec<Diag> {
         let d = Diag::error(id, have.span, format!("`{name}` is public but not part of the SAL interface of `{}`", module.name))
             .note("code written against the interface could not use it on other ports")
             .hint(format!(
-                "make it private, or add it to `liboof/sal-api/{}.oof`",
+                "make it private, or add it to `liboof/sal/api/{}.oof`",
                 module.name.trim_start_matches("sal.")
             ));
         out.push(d);

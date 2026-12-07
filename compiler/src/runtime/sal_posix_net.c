@@ -1,4 +1,4 @@
-/* Network helpers of the SAL port `posix` (liboof/sal/posix/net.oof): sockets, name resolution and readiness for
+/* Network helpers of the SAL port `posix` (liboof/sal/ports/posix/net.oof): sockets, name resolution and readiness for
  * Linux, macOS and the other Unix systems. Compiled only into programs that call one of them; the error codes come
  * from oofrt.c.
  *
@@ -410,7 +410,7 @@ int64_t oofsal_net_name(int32_t fd, uint8_t peer, uint64_t *addr) {
 
 /* ---- options ----------------------------------------------------------------------------------------------- */
 
-/* The options of `Opt` in liboof/sal/posix/net.oof. */
+/* The options of `Opt` in liboof/sal/ports/posix/net.oof. */
 enum {
     OOFSAL_OPT_NODELAY = 1,
     OOFSAL_OPT_KEEPALIVE = 2,
@@ -558,7 +558,7 @@ int64_t oofsal_net_membership(int32_t fd, uint8_t join, const uint64_t *group, c
 
 /* ---- readiness --------------------------------------------------------------------------------------------- */
 
-/* The interest and readiness bits of liboof/sal/posix/net.oof. */
+/* The interest and readiness bits of liboof/sal/ports/posix/net.oof. */
 enum { OOFSAL_READABLE = 1, OOFSAL_WRITABLE = 2, OOFSAL_HANGUP = 4, OOFSAL_ERROR = 8 };
 
 /* Pollfds on the stack; more are allocated. */

@@ -4,11 +4,13 @@
 //! |---|---|---|
 //! | `liboof/estd/a/b.oof` | `estd.a.b` | the extended standard library: larger libraries built on `std` |
 //! | `liboof/std/a/b.oof` | `std.a.b` | the standard library: portable code, no `extern "C"` |
-//! | `liboof/sal/<port>/a.oof` | `sal.a` | the system abstraction layer as implemented by the port `<port>` |
+//! | `liboof/sal/ports/<port>/a.oof` | `sal.a` | the system abstraction layer as implemented by the port `<port>` |
+//! | `liboof/sal/api/a.oof` | | the SAL interface: the reference module of `sal.a`, which every port conforms to |
 //! | `liboof/cix/a.oof` | `cix.a` | compiler intrinsics: declarations the compiler implements |
 //!
 //! Only one port exists so far, `posix` (Linux, macOS and other Unix systems through libc), and it is the port of
-//! every hosted target: `use sal.fs` names `liboof/sal/posix/fs.oof`.
+//! every hosted target: `use sal.fs` names `liboof/sal/ports/posix/fs.oof`. Every directory below
+//! `liboof/sal/ports/` is a port; `liboof/sal/api/` holds the interface.
 //!
 //! The layers may depend on each other only downwards: [`Layer::may_use`] and [`Layer::extern_rule`] are the rules,
 //! checked by the loader on every `use` and `extern` item of a library module.
@@ -18,6 +20,12 @@
 
 /// The SAL port of hosted targets, and so far the only one.
 pub const DEFAULT_PORT: &str = "posix";
+
+/// The directory of the SAL ports below `liboof/sal/`: `ports/<port>/` holds the modules of the port `<port>`.
+const PORTS_DIR: &str = "ports";
+
+/// The directory of the SAL interface (the reference modules) below `liboof/sal/`.
+const INTERFACE_DIR: &str = "api";
 
 /// The layer of a library module, given by the first component of its dotted name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -101,29 +109,36 @@ pub fn is_runtime_function(name: &str) -> bool {
     name.starts_with("oofrt_")
 }
 
-/// The file of the library module `name` (`std.a.b` → `std/a/b.oof`, `sal.fs` → `sal/<port>/fs.oof`), relative to
+/// The file of the library module `name` (`std.a.b` → `std/a/b.oof`, `sal.fs` → `sal/ports/<port>/fs.oof`), relative to
 /// `liboof/`, when the SAL port is `port`: the inverse of [`module_name`]. `None` if `name` is not in a layer.
 pub fn module_file(name: &str, port: &str) -> Option<String> {
     let (root, rest) = name.split_once('.')?;
     let rest = rest.replace('.', "/");
     match Layer::of_module(name)? {
-        Layer::Sal => Some(format!("{root}/{port}/{rest}.oof")),
+        Layer::Sal => Some(format!("{root}/{PORTS_DIR}/{port}/{rest}.oof")),
         Layer::Cix | Layer::Std | Layer::Estd => Some(format!("{root}/{rest}.oof")),
     }
 }
 
 /// The dotted module name of the library file `path` (relative to `liboof/`, `/`-separated) when the SAL port is
-/// `port`: `std/a/b.oof` → `std.a.b`, `sal/<port>/fs.oof` → `sal.fs`; `None` for the files of other ports and for
-/// files outside the layer directories.
+/// `port`: `std/a/b.oof` → `std.a.b`, `sal/ports/<port>/fs.oof` → `sal.fs`; `None` for the files of other ports, of the
+/// SAL interface, and for files outside the layer directories.
 pub fn module_name(path: &str, port: &str) -> Option<String> {
     let path = path.strip_suffix(".oof")?;
     let (root, rest) = path.split_once('/')?;
     let layer = Layer::ALL.into_iter().find(|l| l.root() == root)?;
     let rest = match layer {
-        Layer::Sal => rest.strip_prefix(port)?.strip_prefix('/')?,
+        Layer::Sal => rest.strip_prefix(PORTS_DIR)?.strip_prefix('/')?.strip_prefix(port)?.strip_prefix('/')?,
         _ => rest,
     };
     Some(format!("{root}.{}", rest.replace('/', ".")))
+}
+
+/// The dotted name of the SAL module whose reference module is the library file `path` (relative to `liboof/`):
+/// `sal/api/fs.oof` → `sal.fs`; `None` for files outside the SAL interface.
+pub fn interface_module_name(path: &str) -> Option<String> {
+    let name = path.strip_prefix("sal/")?.strip_prefix(INTERFACE_DIR)?.strip_prefix('/')?.strip_suffix(".oof")?;
+    Some(format!("sal.{}", name.replace('/', ".")))
 }
 
 #[cfg(test)]
@@ -134,12 +149,22 @@ mod tests {
     fn module_names_follow_the_directories() {
         assert_eq!(module_name("std/io.oof", "posix").as_deref(), Some("std.io"));
         assert_eq!(module_name("std/collections/fixed.oof", "posix").as_deref(), Some("std.collections.fixed"));
-        assert_eq!(module_name("sal/posix/fs.oof", "posix").as_deref(), Some("sal.fs"));
-        assert_eq!(module_name("sal/none/fs.oof", "posix"), None);
+        assert_eq!(module_name("sal/ports/posix/fs.oof", "posix").as_deref(), Some("sal.fs"));
+        assert_eq!(module_name("sal/ports/none/fs.oof", "posix"), None);
+        assert_eq!(module_name("sal/posix/fs.oof", "posix"), None);
+        assert_eq!(module_name("sal/api/fs.oof", "posix"), None);
+        assert_eq!(module_name("sal/api/fs.oof", "api"), None);
         assert_eq!(module_name("cix/bits.oof", "posix").as_deref(), Some("cix.bits"));
         assert_eq!(module_name("estd/tui.oof", "posix").as_deref(), Some("estd.tui"));
         assert_eq!(module_file("estd.tui", "posix").as_deref(), Some("estd/tui.oof"));
         assert_eq!(module_name("notes/x.oof", "posix"), None);
+    }
+
+    #[test]
+    fn interface_files_name_the_sal_modules() {
+        assert_eq!(interface_module_name("sal/api/fs.oof").as_deref(), Some("sal.fs"));
+        assert_eq!(interface_module_name("sal/ports/posix/fs.oof"), None);
+        assert_eq!(interface_module_name("std/fs.oof"), None);
     }
 
     #[test]

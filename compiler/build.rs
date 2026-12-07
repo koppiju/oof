@@ -93,7 +93,7 @@ fn write_prelude_index(root: &Path, out_dir: &Path, files: &[PathBuf]) {
     std::fs::write(out_dir.join("prelude_index.txt"), index.to_text()).expect("cannot write the prelude index");
 }
 
-/// Writes `$OUT_DIR/sal/posix/codes.oof`, the module `sal.codes`: one constant per `OOFSAL_E<NAME> = <n>` line of
+/// Writes `$OUT_DIR/sal/ports/posix/codes.oof`, the module `sal.codes`: one constant per `OOFSAL_E<NAME> = <n>` line of
 /// the enum in `src/runtime/oofrt.h`. Returns its path.
 fn generate_error_codes(out_dir: &Path) -> PathBuf {
     let header = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/runtime/oofrt.h");
@@ -111,9 +111,9 @@ fn generate_error_codes(out_dir: &Path) -> PathBuf {
         count += 1;
     }
     assert!(count > 0, "no OOFSAL_E… codes found in {}", header.display());
-    let file = out_dir.join("sal/posix/codes.oof");
+    let file = out_dir.join("sal/ports/posix/codes.oof");
     std::fs::create_dir_all(file.parent().expect("a directory")).expect("cannot create the generated library directory");
-    std::fs::write(&file, module).expect("cannot write sal/posix/codes.oof");
+    std::fs::write(&file, module).expect("cannot write sal/ports/posix/codes.oof");
     file
 }
 

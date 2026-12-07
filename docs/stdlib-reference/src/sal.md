@@ -12,14 +12,14 @@ use sal.fs::{ File, FsErr }
 
 ## The interface and its ports
 
-The interface of every `sal` module is fixed by liboof in a *reference module*, `liboof/sal-api/x.oof` for `sal.x`:
+The interface of every `sal` module is fixed by liboof in a *reference module*, `liboof/sal/api/x.oof` for `sal.x`:
 declarations only, functions without bodies and handle types without fields (`@linear pub struct File`). A *port*
 implements the interface for one kind of target, and `use sal.x` names the port's module. When a program uses a
 `sal` module, the compiler checks the port's module against its reference module: it must declare exactly the
 public items of the interface, with the same signatures and attributes. So code written against the interface
 works on every port.
 
-The only port so far is **`posix`** (`liboof/sal/posix/`), for **Linux** and **macOS** (and in principle the other
+The only port so far is **`posix`** (`liboof/sal/ports/posix/`), for **Linux** and **macOS** (and in principle the other
 Unix systems), written in oof on top of the C library. It is selected for every hosted target; no option selects
 another one yet. Where Linux and macOS differ, it calls small C helpers of the compiler's runtime, compiled only
 into programs that use them. Its modules `sal.sys` and `sal.codes` are internal to it. The language runtime stands

@@ -22,7 +22,7 @@ pub const OOFRT_C: &str = include_str!("../../runtime/oofrt.c");
 pub const OOFRT_PORT_C: &str = include_str!("../../runtime/oofrt_port_posix.c");
 /// The interface between the runtime and the port, included by `oofrt.h`.
 pub const OOFRT_PORT_H: &str = include_str!("../../runtime/oofrt_port_posix.h");
-/// Source of the C helpers of the SAL port `posix` (`liboof/sal/posix/sys.oof`).
+/// Source of the C helpers of the SAL port `posix` (`liboof/sal/ports/posix/sys.oof`).
 pub const SAL_POSIX_C: &str = include_str!("../../runtime/sal_posix.c");
 /// Source of the network helpers of the SAL port `posix` (`sal.net`).
 pub const SAL_POSIX_NET_C: &str = include_str!("../../runtime/sal_posix_net.c");

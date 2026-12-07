@@ -24,6 +24,7 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   moving the operation before the link. Where the compiler is not sure (the link is used on some paths only, may
   point elsewhere, or is a slice of a possibly empty array) the relocation check stays, and the report no longer
   claims that "some of the paths" rule the link out when the link is there on every path.
+- liboof's SAL moved: the interface to `liboof/sal/api/`, the ports to `liboof/sal/ports/<port>/`.
 - Item imports bind only the items (Q116b): `use .x::{ A }`, `use std.foo::{ A, B }` and `use P::*` no longer bind
   the module name `x` / `foo` as well, so it stays free for other names (a parameter `text` next to imports from
   `estd.tui.text`). Only `use P` and `use P as m` bind a module. Naming a module that is only item-imported

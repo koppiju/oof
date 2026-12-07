@@ -97,7 +97,8 @@ nothing for it.
 
 `sal` resolves to the port of the target. The only port so far is `posix`, for Linux, macOS and the other Unix
 systems, built on the C library. It is selected for every hosted target. Ports for bare metal (`none`), WASI and
-Windows are planned.
+Windows are planned. Each port is one directory of `liboof/sal/ports/` (`liboof/sal/ports/posix/`), next to the
+interface in `liboof/sal/api/`.
 
 ## Entry hooks
 
@@ -108,7 +109,7 @@ programs that use other code of its module; in all others it is not even compile
 `main`'s arguments, `(i32 argc, #mut #mut char argv)`, and returns `u0`:
 
 ```text
-// liboof/sal/posix/env.oof
+// liboof/sal/ports/posix/env.oof
 @entry_hook
 u0 receive_args(i32 argc, #mut #mut char argv) { unsafe sys::oofsal_set_args(argc, argv) }
 ```
@@ -120,5 +121,7 @@ generic functions.
 ## Source layout
 
 liboof lives in the directory `liboof/` of the compiler repository: `liboof/std/a/b.oof` is the module `std.a.b`,
-`liboof/estd/a.oof` the module `estd.a`, `liboof/sal/<port>/a.oof` the module `sal.a` of the port `<port>`, and
-`liboof/cix/a.oof` the module `cix.a`.
+`liboof/estd/a.oof` the module `estd.a`, `liboof/sal/ports/<port>/a.oof` the module `sal.a` of the port `<port>`, and
+`liboof/cix/a.oof` the module `cix.a`. Below `liboof/sal/`, `api/` holds the SAL interface (`liboof/sal/api/a.oof`
+is the reference module of `sal.a`, see [SAL](sal.md#the-interface-and-its-ports)) and every directory of `ports/`
+is a port.

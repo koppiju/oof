@@ -114,7 +114,7 @@ After an edit, the next request waits for the front end only (see above).
 port's modules, `cix`) as for the program's own: go to definition opens the library source. The library is
 embedded in the compiler, so the server writes read-only copies of its sources into the cache directory, in
 `<cache>/oof/liboof-<version>-<fingerprint>/` laid out like `liboof/` in the repository (`std/time.oof`,
-`sal/posix/time.oof`, `cix/bits.oof`, `sal-api/time.oof`). `<cache>` is `$XDG_CACHE_HOME` if set, otherwise
+`sal/ports/posix/time.oof`, `cix/bits.oof`, `sal/api/time.oof`). `<cache>` is `$XDG_CACHE_HOME` if set, otherwise
 `~/Library/Caches` on macOS and `~/.cache` elsewhere. The fingerprint is a hash of the embedded sources, so every
 build of the compiler gets its own directory and never shows the sources of another build; old directories can be
 deleted at any time.

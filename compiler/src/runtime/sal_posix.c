@@ -1,4 +1,4 @@
-/* Helpers of the SAL port `posix` (liboof/sal/posix/): thin wrappers around the C library and POSIX for Linux,
+/* Helpers of the SAL port `posix` (liboof/sal/ports/posix/): thin wrappers around the C library and POSIX for Linux,
  * macOS and the other Unix systems. The console helpers and the error codes are part of oofrt.c, whose output
  * (`print`, panics) shares the console's buffer; this file is compiled only into programs that call one of its
  * functions.
@@ -74,7 +74,7 @@ static int oofsal_path(char *buf, const char *p, size_t len) {
 
 /* ---- files ------------------------------------------------------------------------------------------------- */
 
-/* The open flags of liboof/sal/posix/fs.oof (`OpenFlags`, one bit each). */
+/* The open flags of liboof/sal/ports/posix/fs.oof (`OpenFlags`, one bit each). */
 enum { OOFSAL_READ = 1, OOFSAL_WRITE = 2, OOFSAL_CREATE = 4, OOFSAL_TRUNCATE = 8, OOFSAL_APPEND = 16, OOFSAL_NEW = 32 };
 
 /* Opens `path` as `flags` say; a created file gets the permission bits `mode` minus the process's umask. */
@@ -199,7 +199,7 @@ int64_t oofsal_close(int32_t fd) {
     return close(fd) < 0 ? oofsal_fail() : 0;
 }
 
-/* The kinds of `FileKind` in liboof/sal/posix/fs.oof, and the kind of a directory entry that the file system does not
+/* The kinds of `FileKind` in liboof/sal/ports/posix/fs.oof, and the kind of a directory entry that the file system does not
  * report (`DT_UNKNOWN`). */
 enum { OOFSAL_KIND_OTHER = 0, OOFSAL_KIND_FILE = 1, OOFSAL_KIND_DIR = 2, OOFSAL_KIND_SYMLINK = 3, OOFSAL_KIND_UNKNOWN = 4 };
 
