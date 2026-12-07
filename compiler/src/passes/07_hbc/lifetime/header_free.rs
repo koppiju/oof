@@ -84,8 +84,8 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
                 }
             }
         }
-        Event::Inspect { root, holders } => {
-            let linking = Linking { holders: &holders, in_loop: cyclic[b] };
+        Event::Inspect { check, root, holders } => {
+            let linking = Linking { check, holders: &holders, in_loop: cyclic[b] };
             let into = format!("to `{}` when it is destroyed", name(root));
             let held = held_links(flow.rel, body, &linking, &into);
             if !held.is_empty() {

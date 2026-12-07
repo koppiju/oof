@@ -236,6 +236,13 @@ fn operation_text(description: &str) -> String {
     }
 }
 
+/// The hint for a check that only stays because of links that are not used any more.
+fn unused_link_hint() -> String {
+    "a link lives until the end of its scope, used or not: declare the unused link in an inner block that ends \
+     before this point"
+        .to_string()
+}
+
 /// Suggested changes after which an entry may disappear.
 pub fn hints(kind: RtKind, reasons: &[Reason]) -> Vec<String> {
     let has = |k: ReasonKind| reasons.iter().any(|r| r.kind == k);
@@ -255,6 +262,9 @@ pub fn hints(kind: RtKind, reasons: &[Reason]) -> Vec<String> {
             if has(ReasonKind::Loop) || has(ReasonKind::PathJoin) {
                 out.push("end the link before the destruction on every path (declare it in an inner block)".into());
             }
+            if has(ReasonKind::UnusedLink) {
+                out.push(unused_link_hint());
+            }
             if has(ReasonKind::UnknownCallee) {
                 out.push("do not pass the link to function pointers or extern functions".into());
             }
@@ -266,6 +276,9 @@ pub fn hints(kind: RtKind, reasons: &[Reason]) -> Vec<String> {
             }
         }
         RtKind::RelocationCheck => {
+            if has(ReasonKind::UnusedLink) {
+                out.push(unused_link_hint());
+            }
             out.push("do not keep links into a growable array while it may grow; use indices instead".into())
         }
         RtKind::AccessCheck => {

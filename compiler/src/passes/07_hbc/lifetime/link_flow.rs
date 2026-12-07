@@ -178,9 +178,10 @@ pub(crate) enum Escape {
 #[derive(Debug, Clone)]
 pub(crate) enum Event {
     Escape(BTreeSet<Tgt>, Escape),
-    /// a lifetime check (of a destruction, or before a move) reads the header of local `root`; `holders` may still
-    /// contain links into it
+    /// the lifetime check `check` (of a destruction, or before a move) reads the header of local `root`; `holders`
+    /// may still contain links into it
     Inspect {
+        check: InstrId,
         root: Local,
         holders: Vec<Local>,
     },
@@ -628,10 +629,10 @@ impl<'r> LinkFlow<'r> {
                         Self::clear(s, h);
                     }
                 }
-                if check.is_some() {
+                if let Some(check) = *check {
                     for p in places {
                         if let Some(root) = self.local_root(p) {
-                            ev(Event::Inspect { root, holders: self.holders_of(s, root) });
+                            ev(Event::Inspect { check, root, holders: self.holders_of(s, root) });
                         } else {
                             // the check reads the header of the root the place lies in (through a link, possibly
                             // into a local of this function or of a caller)
@@ -660,7 +661,7 @@ impl<'r> LinkFlow<'r> {
                 // destruction of the local
                 RtOpKind::CheckUnlinked { place } if self.local_root(place).is_some() => {
                     let root = place.local;
-                    ev(Event::Inspect { root, holders: self.holders_of(s, root) });
+                    ev(Event::Inspect { check: op.id, root, holders: self.holders_of(s, root) });
                 }
                 k => {
                     for p in rt_places(k) {

@@ -30,12 +30,12 @@ fn links_in_local_values_end_with_the_values() {
 
 #[test]
 fn a_local_value_that_holds_a_link_keeps_the_check() {
-    assert_eq!(reasons_of("c := Pair(&*x.p, 0)"), vec![ReasonKind::PathJoin]);
+    assert_eq!(reasons_of("c := Pair(&*x.p, 0)"), vec![ReasonKind::UnusedLink]);
     let used_later =
         format!("{TYPES}u8 main() {{ mut x := Box(new N(1))\n c := Pair(&*x.p, 0)\n x.p = new N(2)\n c.a.v as u8 }}");
     assert_eq!(run(&used_later).reasons("main", RtKind::LifetimeCheck), vec![ReasonKind::PathJoin]);
     // a copy holds the link too; assigning a field does not end the link of another one
-    assert_eq!(reasons_of("mut d := Pair(&*x.p, 0)\n { c := Pair(&*x.p, 0)\n d = c }"), vec![ReasonKind::PathJoin]);
+    assert_eq!(reasons_of("mut d := Pair(&*x.p, 0)\n { c := Pair(&*x.p, 0)\n d = c }"), vec![ReasonKind::UnusedLink]);
 }
 
 #[test]

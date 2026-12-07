@@ -29,6 +29,15 @@ fn a_holder_that_may_link_into_the_region_keeps_the_check() {
     assert!(!reasons.contains(&ReasonKind::HeapTarget), "the region is tracked: {reasons:?}");
 }
 
+/// A link variable that is not used after the check still holds its link until the end of its scope: the check
+/// stays, with a reason of its own.
+#[test]
+fn an_unused_holder_keeps_the_check_as_an_unused_link() {
+    let o =
+        run(&format!("{BOX}u8 main() {{ mut x := Box(new N(1))\n &N r = &*x.p\n i32 v = r.v\n x.p = new N(2)\n 0 }}"));
+    assert_eq!(o.reasons("main", RtKind::LifetimeCheck), vec![ReasonKind::UnusedLink]);
+}
+
 #[test]
 fn relocation_checks_follow_the_array_not_its_type() {
     // a slice of one `[i32]` is stored in a heap object; the other array is never linked

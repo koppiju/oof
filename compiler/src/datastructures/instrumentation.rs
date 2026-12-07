@@ -171,6 +171,9 @@ pub enum ReasonKind {
     PathJoin,
     /// the fact holds in the first iteration of a loop but cannot be shown to hold in later ones
     Loop,
+    /// a link variable (or a local struct, enum or array of links) that is not used any more still holds its link:
+    /// links live until the end of their scope
+    UnusedLink,
     /// the accessed element depends on a value computed at run time
     DynamicIndex,
     /// the fact depends on the arguments passed by the callers
@@ -194,6 +197,7 @@ impl ReasonKind {
             ReasonKind::StoredLink => "stored link",
             ReasonKind::PathJoin => "path join",
             ReasonKind::Loop => "loop",
+            ReasonKind::UnusedLink => "unused link",
             ReasonKind::DynamicIndex => "dynamic index",
             ReasonKind::Parameter => "parameter",
             ReasonKind::Threads => "threads",

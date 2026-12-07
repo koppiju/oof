@@ -66,6 +66,7 @@ fn check_sites(body: &Body) -> Vec<(InstrId, usize, CheckSite<'_>)> {
 /// The holders and carriers that may still link into the storage a check inspects, with what the check needs to
 /// say why it stays.
 pub(crate) struct Linking<'a> {
+    pub check: InstrId,
     pub holders: &'a [Local],
     /// the check lies in a loop
     pub in_loop: bool,
@@ -76,16 +77,24 @@ pub(crate) struct Linking<'a> {
 /// - A carrier that keeps links in heap storage it owns (an owner of an object with link fields, a growable array
 ///   of links) is a *stored link*, like the links of heap objects the analysis does not follow.
 /// - Link variables and carriers with all their links in their frame storage (structs, enums and arrays of links)
-///   are local links: a *path join*, or a *loop* if the check lies in one.
+///   are local links: a *path join* or *loop* if they are used after the check, an *unused link* if they only
+///   still exist because links live until the end of their scope.
 pub(crate) fn held_links(rel: &TypeRel, body: &Body, linking: &Linking, into: &str) -> Vec<Reason> {
     let name = |h: &Local| format!("`{}`", rel.tcx.place_desc(&body.locals, &Place::local(*h)));
     let names = |hs: &[Local]| hs.iter().map(name).collect::<BTreeSet<String>>().into_iter().collect::<Vec<_>>();
     let (stored, local): (Vec<Local>, Vec<Local>) =
         linking.holders.iter().partition(|h| rel.links_in_heap(body.local(**h).ty));
+    let (used, unused): (Vec<Local>, Vec<Local>) =
+        local.into_iter().partition(|h| !explain::link_sites(body, linking.check, *h).used.is_empty());
     let mut reasons = Vec::new();
-    if !local.is_empty() {
+    if !used.is_empty() {
         let kind = if linking.in_loop { ReasonKind::Loop } else { ReasonKind::PathJoin };
-        reasons.push(Reason::new(kind, format!("{} may still link {into}", names(&local).join(", "))));
+        reasons.push(Reason::new(kind, format!("{} may still link {into}", names(&used).join(", "))));
+    }
+    if !unused.is_empty() {
+        let verb = if unused.len() == 1 { "is" } else { "are" };
+        let what = format!("{} {verb} not used after this point, but may still link {into}", names(&unused).join(", "));
+        reasons.push(Reason::new(ReasonKind::UnusedLink, what));
     }
     if !stored.is_empty() {
         let fields: BTreeSet<_> = stored.iter().flat_map(|h| owned_link_fields(rel, body.local(*h).ty)).collect();
@@ -121,7 +130,7 @@ impl Hbc<'_, '_> {
             }
             match regions.tracking(id, i) {
                 Tracking::Tracked(holders) => {
-                    let linking = Linking { holders, in_loop: cyclic[b] };
+                    let linking = Linking { check: id, holders, in_loop: cyclic[b] };
                     reasons.extend(held_links(rel, body, &linking, INTO_CHECKED_STORAGE))
                 }
                 Tracking::Untracked => reasons.extend(heap_reasons(rel, roots, counted)),
