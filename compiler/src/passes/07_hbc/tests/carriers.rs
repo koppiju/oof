@@ -29,7 +29,7 @@ fn links_in_local_values_end_with_the_values() {
 }
 
 /// A local value of links ends at its last use (D124), like a link variable: unused, it holds no link at the check;
-/// used afterwards, it keeps the check.
+/// used afterwards, the destruction of what it links to is an error.
 #[test]
 fn a_local_value_that_holds_a_link_ends_at_its_last_use() {
     for unused in ["c := Pair(&*x.p, 0)", "mut d := Pair(&*x.p, 0)\n { c := Pair(&*x.p, 0)\n d = c }"] {
@@ -38,7 +38,10 @@ fn a_local_value_that_holds_a_link_ends_at_its_last_use() {
     }
     let used_later =
         format!("{TYPES}u8 main() {{ mut x := Box(new N(1))\n c := Pair(&*x.p, 0)\n x.p = new N(2)\n c.a.v as u8 }}");
-    assert_eq!(run(&used_later).reasons("main", RtKind::LifetimeCheck), vec![ReasonKind::PathJoin]);
+    let o = run(&used_later);
+    let errors: Vec<&str> = o.hbc.diags.iter().map(|d| d.msg.as_str()).collect();
+    assert_eq!(errors, ["overwriting `x.p` destroys its old value, but `c` may still link into it and is used afterwards"]);
+    assert_eq!(o.reasons("main", RtKind::LifetimeCheck), vec![ReasonKind::PathJoin]);
 }
 
 #[test]

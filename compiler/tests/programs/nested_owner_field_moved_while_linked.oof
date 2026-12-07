@@ -1,3 +1,4 @@
+//@ hbc: full
 //@ panic: runtime check L
 // Moving a field out of an object reached through two owners (fuzzer findings 017, 025) while a link into the
 // outer object exists: the link reaches the moved-out field through the inner owner, so the outer object is checked

@@ -59,7 +59,8 @@ A program violates the guarantee if
 
 The optimized analysis may legitimately reject what the full instrumentation only detects at run time; that is not
 a violation. Neither is a rejection for a static obligation that only the optimized analysis checks (D104: a function
-that may wait is called while a lock is held), even if the program runs without failing.
+that may wait is called while a lock is held; D124: a link variable that may link into storage that is destroyed or
+moved is used afterwards), even if the program runs without failing.
 
 Violations are deduplicated by a *signature*: the kind, refined by the failing check (`L`, `R`, `O`, `A`, ...),
 the crashing compiler location, the C error, or the configuration of a sanitizer report.

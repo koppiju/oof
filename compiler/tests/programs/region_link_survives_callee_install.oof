@@ -1,6 +1,7 @@
-//@ panic: runtime check L0002 in main failed
+//@ compile-fail: `r` may still link into it and is used afterwards
 // `set` installs the object of `n` in `x` (its region summary merges both parameters): the link `r`, created
 // while `n` owned the object, makes the check of the overwritten `x.p` stay.
+// The holder is used after the check, so the program is rejected at compile time (D124), as Rust rejects it.
 use std.io
 copy struct N(i32 v)
 @affine struct Box(*mut N p)

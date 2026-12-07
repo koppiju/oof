@@ -120,9 +120,10 @@ mod region_flow;
 pub(crate) mod regions;
 mod verdicts;
 
+pub(crate) use self::explain::moved_from_variable;
 pub(crate) use self::header_free::{LocalLinks, local_links};
 pub(crate) use self::link_counts::{Retains, buffer_roots, destruction_roots, link_target_roots};
 pub(crate) use self::link_flow::{Escape, Event, LinkFlow, Location, Tgt};
 pub(crate) use self::linkable::linkable_roots;
 pub(crate) use self::refutation::MustLinks;
-pub(crate) use self::verdicts::{INTO_CHECKED_STORAGE, Linking, held_links};
+pub(crate) use self::verdicts::{INTO_CHECKED_STORAGE, Linking, LiveLinks, held_links};

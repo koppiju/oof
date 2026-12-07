@@ -1,3 +1,4 @@
+//@ hbc: full
 //@ panic: runtime check L
 // Moving the target out of an owner (fuzzer finding 016) while a link into it exists: the link would see the
 // moved-out object, and overwriting it through the link would destroy the moved fields a second time. The move is

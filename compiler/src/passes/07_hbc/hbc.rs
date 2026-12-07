@@ -91,7 +91,7 @@ use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::items::item_path;
 
-use self::lifetime::{LinkFlow, LocalLinks, MustLinks, Retains};
+use self::lifetime::{LinkFlow, LiveLinks, LocalLinks, MustLinks, Retains};
 use self::types::{TySet, TypeRel};
 
 /// Result of hybrid borrow checking.
@@ -327,13 +327,22 @@ impl Hbc<'_, '_> {
         let retains = Retains::classify(rel, &mir.bodies, &links);
         let linkable = lifetime::linkable_roots(rel, defs.iter().map(|d| &mir.bodies[d]));
         let counted = linkable.intersection(&retains.counted_heap);
+        let mut obligations = Vec::new();
         for d in &defs {
-            self.lifetime_checks(&mir.bodies[d], &links[d], &counted, &regions);
+            let live = self.lifetime_checks(&mir.bodies[d], &links[d], &counted, &regions);
+            obligations.extend(live.into_iter().map(|l| (*d, l)));
         }
         self.prove_by_facts(&by_facts, &[RtKind::LifetimeCheck, RtKind::RelocationCheck]);
         // a check that an earlier test proves never fails: the test fails first
+        let mut refuted = HashSet::new();
         for (d, r) in refutations.into_iter().filter(|(_, r)| !by_facts.contains(&r.check)) {
+            refuted.insert(r.check);
             self.refute(&mir.bodies[&d], &mir.instrs, r);
+        }
+        // local links used after a check that they may make fail (D124), unless refuted already or assumed away
+        let unmet = |l: &LiveLinks| ![&refuted, &by_facts, &infeasible].iter().any(|s| s.contains(&l.check));
+        for (d, live) in obligations.iter().filter(|(_, l)| unmet(l)) {
+            self.live_links_error(&mir.bodies[d], &mir.instrs, live);
         }
         self.erase(mir);
 

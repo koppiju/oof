@@ -1,0 +1,16 @@
+//@ compile-fail: `r` may still link into it and is used afterwards
+// optimized twin of nested_owner_field_moved_while_linked.oof: the link is used after the move, so the program is
+// rejected at compile time (D124), as Rust rejects it
+use std.io
+
+copy struct Leaf(i32 v)
+@affine struct Inner(i32 v, *Leaf leaf)
+@affine struct Outer(i32 v, *Inner inner)
+
+u8 main() {
+    o := new Outer(1, new Inner(2, new Leaf(3)))
+    &Outer r = &*o
+    leaf := o.inner.leaf
+    io::println("% %", leaf.v, r.inner.leaf.v)
+    0
+}

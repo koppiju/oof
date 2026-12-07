@@ -1,6 +1,7 @@
-//@ panic: runtime check L0002 in main failed
+//@ compile-fail: `r` may still link into it and is used afterwards
 // `pop` moves the element out of the array of `v`; the link `r` into the element makes the check of its destruction
 // stay (the regions of `v` and of the popped value are merged).
+// The holder is used after the check, so the program is rejected at compile time (D124), as Rust rejects it.
 use std.io
 copy struct N(i32 v)
 u8 main() {

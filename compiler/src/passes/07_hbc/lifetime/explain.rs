@@ -174,3 +174,24 @@ fn after(body: &Body, holder: Local, at: Location, sites: &mut LinkSites) {
     }
     sites.used.sort_by_key(|s| s.lo);
 }
+
+/// The user variable whose value local `l` holds: `l` itself if it is named, or, for a temporary assigned exactly
+/// once by moving a whole local out (`discard x`, an overwrite of `x`), the variable that local's value came from.
+pub(crate) fn moved_from_variable(body: &Body, l: Local) -> Option<Local> {
+    let mut cur = l;
+    // every step goes to a different local, so the chain is at most as long as the number of locals
+    for _ in 0..body.locals.len() {
+        if body.local(cur).name.is_some() {
+            return Some(cur);
+        }
+        let mut sources = body.blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {
+            StatementKind::Assign(dest, rv) if dest.whole_local() == Some(cur) => Some(rv),
+            _ => None,
+        });
+        match (sources.next(), sources.next()) {
+            (Some(Rvalue::Use(Operand::Move(q))), None) => cur = q.whole_local()?,
+            _ => return None,
+        }
+    }
+    None
+}

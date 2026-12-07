@@ -1,6 +1,7 @@
-//@ panic: runtime check L0002 in main failed
+//@ compile-fail: `inner` may still link into it and is used afterwards
 // `inner` links into the node that `h.next = none` destroys. `h` (and the temporary its link is derived from) point
 // at storage that owns the destroyed node, so they do not keep the check; `inner` points into it and does.
+// The holder is used after the check, so the program is rejected at compile time (D124), as Rust rejects it.
 use std.io
 @affine struct Node(i32 v, ?*mut Node next)
 @affine struct List(?*mut Node head)

@@ -1,5 +1,6 @@
-//@ panic: runtime check L0001 in main failed
+//@ compile-fail: `r` may still link into it and is used afterwards
 // The owner `a` moves into the aggregate `t`; the link `r` into its object makes the check of `t` stay.
+// The holder is used after the check, so the program is rejected at compile time (D124), as Rust rejects it.
 use std.io
 copy struct N(i32 v)
 @affine struct Pair(*mut N a, *mut N b)

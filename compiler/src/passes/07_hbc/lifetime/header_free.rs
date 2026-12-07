@@ -22,6 +22,8 @@ pub(crate) struct LocalLinks {
     pub reasons: HashMap<Local, Vec<Reason>>,
     /// targets of whole-holder retains
     pub retains: HashMap<InstrId, Option<BTreeSet<Tgt>>>,
+    /// the holders that may link into a linked local at a lifetime check that inspects it
+    pub held: HashMap<(InstrId, Local), BTreeSet<Local>>,
 }
 
 /// Runs the local-link analysis on one body (`names`: item paths of functions, for reasons).
@@ -91,6 +93,7 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
             if !held.is_empty() {
                 reasons.entry(root).or_default().extend(held);
             }
+            out.held.entry((check, root)).or_default().extend(holders);
         }
         Event::Retain(id, t) => {
             let e = out.retains.entry(id).or_insert_with(|| t.clone());

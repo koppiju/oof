@@ -6,8 +6,8 @@
 //! silent); all configurations behave identically (stdout, exit status, failing check), except that the optimized
 //! analysis may reject at compile time (`... always fails`, or an access that conflicts with a running context) a
 //! program on which the full instrumentation panics, and may reject a program whose static obligations it cannot
-//! prove (a call of a function that may wait while a lock is held); and the compiler never crashes, hangs or emits
-//! invalid C.
+//! prove (a call of a function that may wait while a lock is held, a link variable used after what it may link to
+//! is destroyed or moved); and the compiler never crashes, hangs or emits invalid C.
 
 mod run;
 
@@ -118,10 +118,12 @@ impl Outcome {
     }
 
     /// The optimized analysis rejected the program because it does not prove a static obligation that the full
-    /// instrumentation leaves to run time (D104: a function that may wait is called while a lock is held). Such a
-    /// program may run without failing; the rejection is legitimate either way.
+    /// instrumentation leaves to run time (D104: a function that may wait is called while a lock is held; D124: a
+    /// link variable that may link into destroyed or moved storage is used afterwards). Such a program may run
+    /// without failing; the rejection is legitimate either way.
     pub fn is_obligation(&self) -> bool {
-        matches!(self, Outcome::Rejected(d) if d.contains("may wait (lock or join), but it is called while"))
+        matches!(self, Outcome::Rejected(d) if d.contains("may wait (lock or join), but it is called while")
+            || d.contains("may still link into it and") && d.contains("used afterwards"))
     }
 }
 

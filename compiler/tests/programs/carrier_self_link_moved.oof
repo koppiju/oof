@@ -1,3 +1,4 @@
+//@ hbc: full
 //@ panic: runtime check L0002 in main failed
 // A struct local that stores a link to itself is moved: the moved value would keep a link into the storage it left.
 // The check before the move inspects the frame storage of `a` only — nothing is destroyed, so the links in `a`

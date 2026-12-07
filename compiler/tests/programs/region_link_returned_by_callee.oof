@@ -1,6 +1,7 @@
-//@ panic: runtime check L0002 in main failed
+//@ compile-fail: `r` may still link into it and is used afterwards
 // The link returned by `get` may point into storage owned by `x` (the result of a call is derived from its link
 // arguments and what they own): the check of the overwritten `x.p` stays.
+// The holder is used after the check, so the program is rejected at compile time (D124), as Rust rejects it.
 use std.io
 copy struct N(i32 v)
 @affine struct Box(*mut N p)

@@ -60,13 +60,15 @@ fn partially_moved_local_with_local_link_is_proven() {
 }
 
 /// A link that ends at its last use (D124) holds nothing after it, even in a loop: storing a link to a variable of
-/// the loop body needs no check while the link is not used in the next iteration.
+/// the loop body is fine while the link is not used in the next iteration, and an error if it is.
 #[test]
 fn link_outliving_its_target_in_a_loop() {
     let o = run("use std.io\nu8 main() { mut ?&i32 r = none\n for i in 0..3 { x := i\n r = some(&x) }\n 0 }");
     assert!(o.hbc.diags.is_empty() && o.all_proven("main", RtKind::LifetimeCheck));
     let o = run("use std.io\nu8 main() { mut ?&i32 r = none\n for i in 0..3 {\n if some(v) = r { io::println(\"%\", *v) }\n \
                  x := i\n r = some(&x) }\n 0 }");
+    let errors: Vec<&str> = o.hbc.diags.iter().map(|d| d.msg.as_str()).collect();
+    assert_eq!(errors, ["destroying `x` at the end of the scope, but `r` may still link into it and is used afterwards"]);
     assert!(o.reasons("main", RtKind::LifetimeCheck).contains(&ReasonKind::Loop));
 }
 
@@ -192,6 +194,8 @@ fn links_into_possibly_empty_buffers_are_not_refuted() {
     let o = run("u8 main() { mut a := new [i32]\n []i32 s = &a\n discard a\n\
          mut b := new [i32]\n []mut i32 t = b[0..0]\n b = new [i32]\n (s.len + t.len) as u8 }");
     let errors: Vec<&String> = o.hbc.diags.iter().map(|d| &d.msg).collect();
+    // the links are used afterwards (an error, D124), but the checks do not fail on every execution
+    assert_eq!(errors.len(), 2, "{errors:?}");
     assert!(errors.iter().all(|e| !e.contains("always fails")), "{errors:?}");
 }
 
@@ -205,6 +209,31 @@ fn links_proving_buffer_storage_are_refuted() {
         assert!(d.msg.contains("destroying the value moved out of `b`"), "the variable is named: {}", d.msg);
         assert!(d.notes.iter().any(|n| n.contains("before `b` is destroyed")), "{:?}", d.notes);
     }
+}
+
+/// D124: a link used after the destruction of what it links to is an error that names the destruction, where the
+/// link was created and where it is used, and offers `assume unlinked(..)` as the runtime alternative.
+#[test]
+fn a_link_used_after_its_target_is_destroyed_is_an_error() {
+    let src = "copy struct P(i32 x)\nu8 main() { mut p := new P(1)\n mut q := new P(2)\n mut &P r = &*q\n \
+               if p.x > 0 { r = &*p }\n p = new P(3)\n r.x as u8 }";
+    let o = run(src);
+    assert_eq!(o.hbc.diags.len(), 1);
+    let d = &o.hbc.diags[0];
+    assert_eq!(d.msg, "overwriting `p` destroys its old value, but `r` may still link into it and is used afterwards");
+    assert_eq!(
+        d.labels_by_line(src),
+        vec![
+            "6: overwriting `p` destroys its old value",
+            "4: `r` gets its link here",
+            "5: `r` gets its link here",
+            "7: the link in `r` is still used here",
+        ]
+    );
+    assert!(d.hints()[0].contains("`assume unlinked(p)` checks it at run time"), "{:?}", d.hints());
+    // the assumption is the escape: the check stays at run time, as the check of the `assume`
+    let o = run(&src.replace(" p = new P(3)", " assume unlinked(p)\n p = new P(3)"));
+    assert!(o.hbc.diags.is_empty(), "{:?}", o.hbc.diags.iter().map(|d| &d.msg).collect::<Vec<_>>());
 }
 
 /// D124: links that are not used after a destruction have ended: the check is proven, as Rust accepts such code.
