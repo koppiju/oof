@@ -7,7 +7,8 @@
 //! checks of `push` are not refuted: they run only when the array has to grow. Instead the analysis lists the link
 //! variables that definitely link into the elements at each relocation check ([`BufferLinks`]); one of them that is
 //! also used after the check on every path makes the program wrong whenever the array grows there (D236), which
-//! the caller reports, and the others let the report say that the link is there on every path.
+//! the caller reports, and the others let the report say that the link is there on every path. The same holds for a
+//! call that may relocate an array it is lent ([`CallBufferLinks`], see "Lent arrays").
 //!
 //! **Stored links (D158).** A holder is a local link variable (or a temporary optional link), or a place inside an
 //! object that a link was stored into (`this.tail = some(&mut *head)`): a field path from a local, possibly through
@@ -23,6 +24,15 @@
 //! `hi > 0` (or a constant `lo > 0` and no `hi`), since `lo <= hi <= len` is checked. Other slices (`&b`,
 //! `b[0..0]`, `b[i..j]`) may be links into an empty buffer: they generate the weaker `BufView` fact, which refutes
 //! nothing and only tells the report that the link is there.
+//!
+//! **Lent arrays (D236 through calls).** The contents of a local whose address is taken may change behind the
+//! analysis' back, so it gets no facts, with one exception: a growable array whose address is taken only to lend it
+//! to calls (`add(&mut players, ..)`: a temporary `t = &mut x`, assigned once and used only as the argument of calls)
+//! of functions that do not replace the array (`relocating`, *replaces*). Such a callee changes the array only by
+//! checked `push`es and `pop`s and by writes to its elements, and keeps no link to it: like a `push` on the array
+//! itself, the call returns only if its checks passed, so the element buffer is still where the links point. The
+//! calls that lend such an array to a parameter while link variables definitely link into its elements are listed
+//! ([`CallBufferLinks`]); whether the callee may relocate the array is decided once the checks it keeps are known.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,6 +40,7 @@ use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
     Body, Callee, Const, InstrId, Local, Operand, Place, Projection, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
 };
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::types::{Crossing, TySet, TypeRel};
@@ -99,6 +110,18 @@ pub(crate) struct BufferLinks {
     pub links: Vec<ElementLink>,
 }
 
+/// A call that lends the local growable array `buffer` to the parameter `param` of `callee` (see "Lent arrays"),
+/// with the link variables that definitely contain counted links into its elements there.
+#[derive(Debug, Clone)]
+pub(crate) struct CallBufferLinks {
+    /// the block whose terminator is the call
+    pub block: usize,
+    pub callee: DefId,
+    pub param: usize,
+    pub buffer: Local,
+    pub holders: Vec<Local>,
+}
+
 /// The results of the must analysis of a body.
 #[derive(Debug, Default)]
 pub(crate) struct MustFindings {
@@ -106,6 +129,8 @@ pub(crate) struct MustFindings {
     pub refutations: Vec<Refutation>,
     /// the relocation checks that link variables definitely link into
     pub relocations: Vec<BufferLinks>,
+    /// the calls that lend an array that link variables definitely link into
+    pub calls: Vec<CallBufferLinks>,
 }
 
 /// The definite links at a program point: of the local holders, and of the places links were stored into.
@@ -191,8 +216,13 @@ pub(crate) struct MustLinks<'r> {
 }
 
 impl<'r> MustLinks<'r> {
-    pub fn new(rel: &'r TypeRel<'r>, body: &'r Body) -> MustLinks<'r> {
-        let addressed = super::link_flow::addressed_locals(rel, body);
+    /// `lends(f, i)`: whether the function `f` may be lent an array through its parameter `i` (it does not replace
+    /// it, see "Lent arrays").
+    pub fn new(rel: &'r TypeRel<'r>, body: &'r Body, lends: &dyn Fn(DefId, usize) -> bool) -> MustLinks<'r> {
+        let mut addressed = super::link_flow::addressed_locals(rel, body);
+        for x in lent_arrays(rel, body, &addressed, lends) {
+            addressed.remove(&x);
+        }
         MustLinks { rel, body, addressed }
     }
 
@@ -432,6 +462,27 @@ impl<'r> MustLinks<'r> {
         (!links.is_empty()).then_some(BufferLinks { check: *check, op: *op, buffer, links })
     }
 
+    /// The arguments of the call `t` (in block `b`) that lend a local growable array, with the link variables that
+    /// definitely contain counted links into its elements in the state `s` before the call.
+    fn call_buffer_links(&self, b: usize, s: &Must, t: &TerminatorKind) -> Vec<CallBufferLinks> {
+        let TerminatorKind::Call { callee: Callee::Fn(f), args, .. } = t else { return Vec::new() };
+        let lent = |a: &Operand| match s.locals.get(&a.place()?.whole_local()?) {
+            Some(MustTgt::LocalRoot(x)) if matches!(self.rel.kind(self.body.local(*x).ty), TyKind::Buffer(_)) => Some(*x),
+            _ => None,
+        };
+        let into = |x: Local| -> Vec<Local> {
+            s.locals.iter().filter(|(_, t)| **t == MustTgt::BufData(x)).map(|(h, _)| *h).collect()
+        };
+        args.iter()
+            .enumerate()
+            .filter_map(|(param, a)| {
+                let buffer = lent(a)?;
+                let holders = into(buffer);
+                (!holders.is_empty()).then_some(CallBufferLinks { block: b, callee: *f, param, buffer, holders })
+            })
+            .collect()
+    }
+
     fn block(&self, b: usize, s: &mut Must, found: &mut Option<&mut MustFindings>) -> bool {
         let bb = &self.body.blocks[b];
         for st in &bb.statements {
@@ -442,6 +493,7 @@ impl<'r> MustLinks<'r> {
         }
         if let Some(f) = found.as_mut() {
             f.relocations.extend(self.buffer_links(s, &bb.terminator.kind));
+            f.calls.extend(self.call_buffer_links(b, s, &bb.terminator.kind));
         }
         self.terminator(s, &bb.terminator.kind);
         true
@@ -465,6 +517,91 @@ impl<'r> MustLinks<'r> {
         }
         out
     }
+}
+
+/// The growable arrays among the `addressed` locals of `body` whose address is taken only to lend them to calls of
+/// functions that may be lent them (`lends`, see "Lent arrays"): every link to such a local `x` is `t = &x` (or
+/// `&mut x`) into a temporary `t` that is assigned only there and is used only as an argument of such calls (or
+/// destroyed).
+fn lent_arrays(
+    rel: &TypeRel,
+    body: &Body,
+    addressed: &BTreeSet<Local>,
+    lends: &dyn Fn(DefId, usize) -> bool,
+) -> BTreeSet<Local> {
+    let mut lent: BTreeSet<Local> =
+        addressed.iter().filter(|x| matches!(rel.kind(body.local(**x).ty), TyKind::Buffer(_))).copied().collect();
+    // the lending temporaries and the array each one links to
+    let mut temps: BTreeMap<Local, Local> = BTreeMap::new();
+    let mut assigned: BTreeMap<Local, usize> = BTreeMap::new();
+    for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
+        let StatementKind::Assign(dest, rv) = &st.kind else { continue };
+        if let Some(d) = dest.whole_local() {
+            *assigned.entry(d).or_default() += 1;
+        }
+        let Some(place) = rv.linked_place().or(match rv {
+            Rvalue::RawAddr { place, .. } => Some(place),
+            _ => None,
+        }) else {
+            continue;
+        };
+        // links into the elements cross into the buffer: they take no address of the local
+        let in_frame = rel.first_crossing(&body.locals, place).1 == Crossing::None;
+        if place.global.is_some() || !lent.contains(&place.local) || !in_frame {
+            continue;
+        }
+        let temp = dest.whole_local().filter(|t| body.local(*t).name.is_none());
+        match (rv, place.whole_local(), temp) {
+            (Rvalue::Link { .. }, Some(x), Some(t)) => {
+                temps.insert(t, x);
+            }
+            _ => {
+                lent.remove(&place.local);
+            }
+        }
+    }
+    for (t, x) in &temps {
+        if assigned.get(t) != Some(&1) || !only_lent(body, *t, lends) {
+            lent.remove(x);
+        }
+    }
+    lent
+}
+
+/// Whether the temporary `t` is used only as an argument of calls of functions that may be lent an array through
+/// that parameter (`lends`), besides its one assignment and its end.
+fn only_lent(body: &Body, t: Local, lends: &dyn Fn(DefId, usize) -> bool) -> bool {
+    let mentions = |p: &Place| p.uses_local(t);
+    let statements_ok = body.blocks.iter().flat_map(|bb| &bb.statements).all(|st| match &st.kind {
+        StatementKind::Assign(dest, rv) => {
+            let read = rv.operands().into_iter().filter_map(Operand::place).chain(rv.place()).any(mentions);
+            !read && (dest.whole_local() == Some(t) || !mentions(dest))
+        }
+        StatementKind::Drop(p) | StatementKind::SetNone(p) | StatementKind::EmptyObligation(p) => !mentions(p),
+        StatementKind::CondObligation(c) => !c.places().into_iter().any(mentions),
+        StatementKind::ReleaseLocks { targets } => !targets.iter().any(|(p, _)| mentions(p)),
+        StatementKind::DestroyGroup { places, .. } => places.iter().all(|p| !mentions(p) || p.whole_local() == Some(t)),
+        StatementKind::StorageLive(_)
+        | StatementKind::StorageDead(_)
+        | StatementKind::Rt(_)
+        | StatementKind::Nop => true,
+    });
+    statements_ok
+        && body.blocks.iter().all(|bb| match &bb.terminator.kind {
+            TerminatorKind::Call { callee, args, destination, .. } => {
+                let passed = |(j, a): (usize, &Operand)| {
+                    a.place().is_some_and(mentions)
+                        && !(matches!(callee, Callee::Fn(f) if lends(*f, j)) && a.place().and_then(Place::whole_local) == Some(t))
+                };
+                !mentions(destination)
+                    && !matches!(callee, Callee::Indirect(o) if o.place().is_some_and(mentions))
+                    && !args.iter().enumerate().any(passed)
+            }
+            TerminatorKind::If { cond: o, .. }
+            | TerminatorKind::Switch { value: o, .. }
+            | TerminatorKind::PanicError { error: o, .. } => !o.place().is_some_and(mentions),
+            _ => true,
+        })
 }
 
 /// Whether creating a link into the elements of a growable array by `rv` proves that the array has element storage

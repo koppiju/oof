@@ -120,11 +120,15 @@
 //!   parameter, judged by the region analysis),
 //! - `linkable.rs`: linkable root types and the reasons for checks on heap roots,
 //! - `refutation.rs`: the must analysis finding checks that always fail,
+//! - `relocating.rs`: the link parameters to growable arrays that a function may replace or relocate (D236 through
+//!   calls),
+//! - `dangling_elements.rs`: the errors for links into the elements used after a relocating operation (D236),
 //! - `explain.rs`: the source locations that explain a refuted check (link creation, later uses, end of the link),
 //! - `link_counts.rs`: root types inspected by checks and targeted by retains, counted retains, erasure of link
 //!   counts,
 //! - `verdicts.rs`: the verdicts of `L`, `R` and `l` from the results of the analyses.
 
+mod dangling_elements;
 mod derived;
 mod explain;
 mod header_free;
@@ -134,6 +138,7 @@ mod linkable;
 mod places;
 mod refutation;
 mod region_flow;
+mod relocating;
 pub(crate) mod regions;
 pub(crate) mod thread_locals;
 mod verdicts;
@@ -146,5 +151,6 @@ pub(crate) use self::link_counts::{
 };
 pub(crate) use self::link_flow::{Escape, Event, LinkFlow, Location, PinnedResults, Point, Pts, Tgt};
 pub(crate) use self::linkable::{LinkCreations, link_target, linkable_roots};
-pub(crate) use self::refutation::{BufferLinks, MustLinks};
+pub(crate) use self::refutation::{BufferLinks, CallBufferLinks, MustLinks};
+pub(crate) use self::relocating::ArrayParams;
 pub(crate) use self::verdicts::{INTO_CHECKED_STORAGE, Linking, LiveLinks, TrackedRegions, held_links};

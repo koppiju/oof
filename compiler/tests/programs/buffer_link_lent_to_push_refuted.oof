@@ -1,0 +1,16 @@
+//@ compile-fail: `add` may push onto `players` and relocate its buffer, but `leader` still links into its elements and is used afterwards
+// D236 through a call: `add` pushes onto the array it is lent, so the call may move the elements just like a `push`
+// in `main` would, while `leader` links into them and is used after the call on every path.
+use std.io
+struct Player([char] name, u32 score)
+u0 add(&mut [Player] players, [char] name) {
+    players.push(Player(name, 0))
+}
+u8 main() {
+    mut players := new [Player]
+    players.push(Player("ada", 12))
+    &Player leader = &players[0]        // a link into the array
+    add(&mut players, "bob")            // may move the array's buffer
+    io::println(f"leader: {leader.name}")
+    0
+}

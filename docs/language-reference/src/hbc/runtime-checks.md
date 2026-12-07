@@ -46,14 +46,37 @@ io::println(f"leader: {leader.name}")
 
 The error labels where the link was created, the `push` and the later use, and proposes the fixes: keep an index
 (`players[0]` where it is needed), copy the value or the fields that are needed before the `push`, or move the
-`push` before the link is taken. Where the compiler is not sure, the check stays and the report says why:
+`push` before the link is taken.
+
+The same holds for a call that may relocate the array it is lent (D236 through calls, *preview*): a function whose
+parameter links to a growable array and that may `push` onto it or `pop` from it (on some path, or in a function it
+passes the link on to) moves the elements like a `push` in the caller would:
+
+```oof
+u0 add(&mut [Player] players, [char] name) {
+    players.push(Player(name, 0))
+}
+
+&Player leader = &players[0]
+add(&mut players, "bob")            // error: `add` may push onto `players` and relocate its buffer
+io::println(f"leader: {leader.name}")
+```
+
+The error labels the link, the call, the `push` inside the callee and the later use, with the same fixes (move the
+call instead of the `push`). The compiler follows the array into the callee only while the callee works on it in
+place: a callee that gives the array a new buffer first (`replace(players, new [Player])`, an assignment to
+`*players`), stores the link or passes it to a function it cannot follow does not relocate the buffer the caller's
+link points into, or not knowably so, and the check in the callee stays instead.
+
+Where the compiler is not sure, the check stays and the report says why:
 
 - the link is used afterwards on some paths only (`leader` links into the elements on every path to this point, but
   it is not used afterwards on every path);
 - the link may point elsewhere on some path (a path join: `leader` may still link into the checked value here, and
   the compiler can rule this out on some of the paths to this point, but not on all of them);
 - the slice may be empty (`a[..]`, `a[i..j]`): a slice of an empty array points into no element storage;
-- the link reaches the array through a parameter, a field or a call the compiler cannot follow.
+- the link reaches the array through a parameter, a field or a call the compiler cannot follow (the array is lent
+  to such a call, or the link to it is kept in a variable instead of being passed directly).
 
 A link that is not used after the operation at all has ended at its last use (see
 [How long a link lives](lifetime.md#how-long-a-link-lives)) and needs no check. The compiler does not track the

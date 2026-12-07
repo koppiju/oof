@@ -25,6 +25,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   point elsewhere, or is a slice of a possibly empty array) the relocation check stays, and the report no longer
   claims that "some of the paths" rule the link out when the link is there on every path.
 - liboof's SAL moved: the interface to `liboof/sal/api/`, the ports to `liboof/sal/ports/<port>/`.
+- The same error for a call that may relocate an array it is lent (D236 through calls): `add(&mut players, "bob")`
+  while `&Player leader = &players[0]` is used afterwards is rejected when `add` (or a function it passes the link
+  on to) may `push` onto or `pop` from the array. The error also labels the `push` inside the callee; a callee that
+  replaces the array's buffer first, or keeps the link, leaves the check in place.
 - Item imports bind only the items (Q116b): `use .x::{ A }`, `use std.foo::{ A, B }` and `use P::*` no longer bind
   the module name `x` / `foo` as well, so it stays free for other names (a parameter `text` next to imports from
   `estd.tui.text`). Only `use P` and `use P as m` bind a module. Naming a module that is only item-imported

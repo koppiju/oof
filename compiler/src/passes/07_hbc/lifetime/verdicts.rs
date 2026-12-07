@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::explain::{self, moved_from_variable};
+use super::explain::{self, Site, moved_from_variable};
 use super::header_free::LocalLinks;
 use super::link_counts::{
     Retains, buffer_roots, destruction_roots, erase_link_counts, group_inspected, isolation_roots, retain_roots,
@@ -137,7 +137,7 @@ pub(crate) fn held_links(rel: &TypeRel, body: &Body, linking: &Linking, into: &s
 /// error, as in Rust).
 pub(crate) fn live_local_holders(rel: &TypeRel, body: &Body, linking: &Linking) -> Vec<Local> {
     let local = linking.holders.iter().filter(|h| !rel.links_in_heap(body.local(**h).ty));
-    local.filter(|h| !explain::link_sites(body, linking.check, **h).used.is_empty()).copied().collect()
+    local.filter(|h| !explain::link_sites(body, linking.check.into(), **h).used.is_empty()).copied().collect()
 }
 
 /// How the reasons of [`held_links`] name the frame storage of the local `name` at the check of its destruction.
@@ -411,7 +411,7 @@ impl Hbc<'_, '_> {
     /// The operation a lifetime check guards, as its description says it (`destroying `x` at the end of the scope`),
     /// with a temporary holding a value moved out of a variable (`discard x`) named by that variable; and that
     /// variable.
-    fn checked_operation(&self, body: &Body, info: &InstrInfo, target: Option<Local>) -> (String, Option<Local>) {
+    pub(super) fn checked_operation(&self, body: &Body, info: &InstrInfo, target: Option<Local>) -> (String, Option<Local>) {
         let tcx = &self.rel.tcx;
         let mut what =
             info.description.split_once(": ").map(|(_, w)| w.to_string()).unwrap_or_else(|| info.description.clone());
@@ -462,7 +462,7 @@ impl Hbc<'_, '_> {
         };
         let d = Diag::error(module, info.origin.span, msg).local_label(info.origin.span, what);
         let d = d.note(why).hint(hint);
-        self.with_link_sites(d, body, info.id, holder, Some(target))
+        self.with_link_sites(d, body, info.id.into(), holder, Some(target))
     }
 
     /// The error of the check `info` that fails because a link stored into the place `stored` (a field of an object)
@@ -563,90 +563,22 @@ impl Hbc<'_, '_> {
         let hint = format!("use {holders} only before this point{keep}{assume}");
         let mut d = Diag::error(module, info.origin.span, msg).local_label(info.origin.span, what);
         for h in &live.holders {
-            d = self.with_link_sites(d, body, live.check, *h, live.target);
+            d = self.with_link_sites(d, body, live.check.into(), *h, live.target);
         }
         self.diags.push(d.note(why).hint(hint));
     }
 
-    /// Reports the link variables that link into the elements of a growable array at the relocation check of a
-    /// `push` or `pop` on it (`relocation`) and are used afterwards on every path (D236): whenever the array has to
-    /// grow there (or loses an element), the link would dangle. Such a program is rejected; the check stays in the
-    /// table, it is not refuted: a `push` fails only when the array is full. Only links whose creation proves that
-    /// the element storage exists count (an element link, a slice that cannot be empty), so the check really reads
-    /// them: a slice of a possibly empty array may be a null link.
-    pub(in crate::passes::hbc) fn live_element_links_error(
-        &mut self,
-        body: &Body,
-        instrs: &[InstrInfo],
-        relocation: &BufferLinks,
-    ) {
-        let Some(info) = instrs.iter().find(|i| i.id == relocation.check) else { return };
-        let live: Vec<Local> = relocation
-            .links
-            .iter()
-            .filter(|e| e.counted && explain::used_on_every_path(body, relocation.check, e.holder))
-            .map(|e| e.holder)
-            .collect();
-        if live.is_empty() {
-            return;
-        }
-        let desc = |l| self.rel.tcx.place_desc(&body.locals, &Place::local(l));
-        let (what, _) = self.checked_operation(body, info, None);
-        let names: Vec<String> = live.iter().map(|h| format!("`{}`", desc(*h))).collect();
-        let (holders, link, is) = match names.len() {
-            1 => (names[0].clone(), "links", "is"),
-            _ => (names.join(", "), "link", "are"),
-        };
-        let buffer = desc(relocation.buffer);
-        let pushes = relocation.op == Intrinsic::Push;
-        let msg = format!("{what}, but {holders} still {link} into its elements and {is} used afterwards");
-        let module = def_module(self.program, body.owner);
-        let why = match pushes {
-            true => format!(
-                "when `{buffer}` is full, `push` moves its elements to a larger buffer, and {holders} would still \
-                 point into the old one: {holders} {is} used after the `push` on every path, so the link would dangle"
-            ),
-            false => format!(
-                "`pop` removes the last element of `{buffer}`, which {holders} may point to, so no link may point into \
-                 the elements: {holders} {is} used after the `pop` on every path, so the link could dangle"
-            ),
-        };
-        let op = relocation.op.name();
-        let mut d = Diag::error(module, info.origin.span, msg).local_label(info.origin.span, what);
-        for h in &live {
-            d = self.with_link_sites(d, body, relocation.check, *h, Some(relocation.buffer));
-        }
-        let access = live
-            .iter()
-            .flat_map(|h| explain::link_sites(body, relocation.check, *h).created)
-            .find_map(|span| self.element_access(module, span));
-        let hint = match access {
-            Some(slice) if slice.contains("..") => format!(
-                "keep the bounds instead of the slice and take `{slice}` again where it is needed, copy the elements \
-                 you need before the `{op}`, or move the `{op}` before the slice is taken"
-            ),
-            index => format!(
-                "keep an index instead of the link and access the element as `{}` where it is needed, copy the value \
-                 (or the fields you need) out of the element before the `{op}`, or move the `{op}` before the link is \
-                 taken",
-                index.unwrap_or_else(|| format!("{buffer}[i]"))
-            ),
-        };
-        self.diags.push(d.note(why).hint(hint));
-    }
-
-    /// The indexing that the link creation at `span` takes the link of, as it is written without the link
-    /// (`players[0]` for `&players[0]`, `text[0..2]` for a slice); `None` if the creation is no indexing (`&b`).
-    fn element_access(&self, module: ModuleId, span: Span) -> Option<String> {
-        let src = self.program.modules.get(module.0 as usize)?.source.get(span.lo..span.hi)?.trim();
-        let place = src.strip_prefix("&mut ").or_else(|| src.strip_prefix('&')).unwrap_or(src).trim();
-        place.ends_with(']').then(|| place.to_string())
-    }
-
-    /// `d` with labels where the link in `holder` that may make the check `check` fail was created (into the frame
+    /// `d` with labels where the link in `holder` that may make the operation `site` fail was created (into the frame
     /// storage of `target`, if known), used after the check, and ended; the declaration of the holder stands in for
     /// the creation if that is not found.
-    fn with_link_sites(&self, d: Diag, body: &Body, check: InstrId, holder: Local, target: Option<Local>) -> Diag {
+    pub(super) fn with_link_sites(
+        &self,
+        d: Diag,
+        body: &Body,
+        site: Site,
+        holder: Local,
+        target: Option<Local>,
+    ) -> Diag {
         let desc = |l| self.rel.tcx.place_desc(&body.locals, &Place::local(l));
         let named = body.local(holder).name.is_some();
         let h = if named { format!("`{}`", desc(holder)) } else { "a temporary link".to_string() };
@@ -654,7 +586,7 @@ impl Hbc<'_, '_> {
             Some(t) => format!("{h} links into `{}` here", desc(moved_from_variable(body, t).unwrap_or(t))),
             None => format!("{h} gets its link here"),
         };
-        let sites = explain::link_sites(body, check, holder);
+        let sites = explain::link_sites(body, site, holder);
         let mut d = d;
         for s in &sites.created {
             d = d.local_label(*s, created.clone());

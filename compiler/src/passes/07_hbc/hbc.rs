@@ -123,7 +123,9 @@ use crate::utils::diag::Diag;
 use crate::utils::items::item_path;
 use crate::utils::timing;
 
-use self::lifetime::{BufferLinks, LinkCreations, LinkFlow, LiveLinks, LocalLinks, MustLinks, Retains};
+use self::lifetime::{
+    ArrayParams, BufferLinks, CallBufferLinks, LinkCreations, LinkFlow, LiveLinks, LocalLinks, MustLinks, Retains,
+};
 use self::types::{TySet, TypeRel};
 
 /// Result of hybrid borrow checking.
@@ -525,13 +527,17 @@ impl Hbc<'_, '_> {
         let mut links: HashMap<DefId, LocalLinks> = HashMap::new();
         let mut refutations = Vec::new();
         let mut relocations: HashMap<DefId, Vec<BufferLinks>> = HashMap::new();
+        let mut lent: Vec<(DefId, CallBufferLinks)> = Vec::new();
+        let arrays = timing::time("array parameters", || ArrayParams::compute(rel, &mir.bodies));
+        let lends = |f: DefId, i: usize| !arrays.replaces(f, i);
         for d in &defs {
             let body = &mir.bodies[d];
             let flow = LinkFlow::new(rel, body, &summaries);
             links.insert(*d, lifetime::local_links(&flow, &names));
-            let found = MustLinks::new(rel, body).analyze();
+            let found = MustLinks::new(rel, body, &lends).analyze();
             refutations.extend(found.refutations.into_iter().filter(|r| !infeasible.contains(&r.check)).map(|r| (*d, r)));
             relocations.insert(*d, found.relocations);
+            lent.extend(found.calls.into_iter().map(|c| (*d, c)));
         }
         drop(local_links);
         let mut uncounted = timing::time("uncounted", || uncounted::compute(rel, &mir.bodies, &summaries, &links));
@@ -596,6 +602,17 @@ impl Hbc<'_, '_> {
         for d in &defs {
             for r in relocations[d].iter().filter(|r| ![&by_facts, &infeasible].iter().any(|s| s.contains(&r.check))) {
                 self.live_element_links_error(&mir.bodies[d], &mir.instrs, r);
+            }
+        }
+        // ... and after a call that may relocate an array it is lent, by a `push` or `pop` whose check stays
+        let stays = |id: InstrId| {
+            let eliminated = [&by_facts, &infeasible].iter().any(|s| s.contains(&id));
+            !eliminated && !matches!(self.verdicts.get(&id), Some(Verdict::Proven))
+        };
+        let relocators = arrays.relocators(stays);
+        for (d, call) in &lent {
+            if let Some(r) = relocators.get(&call.callee).and_then(|v| v.get(call.param).copied().flatten()) {
+                self.lent_element_links_error(&mir.bodies[d], call, r);
             }
         }
         self.erase(mir);

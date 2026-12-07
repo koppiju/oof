@@ -152,6 +152,40 @@ fn relocation_in_a_loop_under_a_live_link_is_rejected() {
     assert_eq!(o.errors().len(), 1, "{:?}", o.errors());
 }
 
+/// D236 through calls: a callee that may `push` onto (or `pop` from) the array it is lent, on some path of its own,
+/// relocates it like a `push` in the caller; the callee's check stays in the table.
+#[test]
+fn call_that_may_relocate_a_lent_array_under_a_live_link_is_rejected() {
+    let main = "u8 main() { mut b := new [i32]\n b.push(1)\n &i32 r = &b[0]\n f(&mut b)\n i32 x = *r\n 0 }";
+    let pushes = format!("u0 f(&mut [i32] a) {{ if a.len > 3 {{ a.push(2) }} }}\n{main}");
+    let o = run(&pushes);
+    assert_eq!(
+        o.errors(),
+        vec!["`f` may push onto `b` and relocate its buffer, but `r` still links into its elements and is used afterwards"]
+    );
+    assert!(matches!(o.verdicts("f", RtKind::RelocationCheck)[0], Verdict::Residual(_)));
+    let pops = format!("u0 f(&mut [i32] a) {{ ?i32 x = a.pop() }}\n{main}");
+    assert_eq!(
+        run(&pops).errors(),
+        vec!["`f` may pop an element from `b`, but `r` still links into its elements and is used afterwards"]
+    );
+}
+
+/// A callee that only reads the array, or replaces its buffer before it pushes (the `push` grows another buffer than
+/// the one the link points into), relocates nothing the caller's link points into.
+#[test]
+fn call_that_cannot_relocate_the_linked_buffer_is_accepted() {
+    let main = "u8 main() { mut b := new [i32]\n b.push(1)\n &i32 r = &b[0]\n f(&mut b)\n i32 x = *r\n 0 }";
+    for f in [
+        "u0 f(&mut [i32] a) { i32 y = a[0] }",
+        "u0 f(&mut [i32] a) { [i32] old = replace(a, new [i32])\n a.push(2) }",
+        "u0 g(&mut [i32] a) { [i32] old = replace(a, new [i32]) }\nu0 f(&mut [i32] a) { g(a)\n a.push(2) }",
+    ] {
+        let o = run(&format!("{f}\n{main}"));
+        assert!(o.errors().is_empty(), "{f}: {:?}", o.errors());
+    }
+}
+
 #[test]
 fn definite_violation_is_refuted() {
     let src = "@copy struct P(i32 x)\nu8 main() { mut ?*P p = some(new P(1))\n &P r = &*p?!\n p = none\n r.x as u8 }";
