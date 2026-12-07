@@ -212,24 +212,8 @@ pub(crate) fn lower_body(
         map.insert(*p, Local(i as u32 + 1));
     }
     let arg_count = hir.params.len();
-    let body = Body {
-        owner,
-        locals,
-        arg_count,
-        blocks: vec![BasicBlock {
-            statements: vec![],
-            terminator: Terminator { kind: TerminatorKind::Unreachable, origin },
-        }],
-        span,
-        uncounted_roots: Default::default(),
-        uncounted_links: Default::default(),
-            unpacked: Default::default(),
-            in_place: Default::default(),
-            lenders: Default::default(),
-            lending_flags: Default::default(),
-            locks: Default::default(),
-            pinned: Vec::new(),
-    };
+    let entry = BasicBlock { statements: vec![], terminator: Terminator { kind: TerminatorKind::Unreachable, origin } };
+    let body = Body::new(owner, locals, arg_count, vec![entry], span);
     let mut b = Builder {
         tcx,
         hir,

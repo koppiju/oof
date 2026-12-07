@@ -139,6 +139,26 @@ pub struct AtomicLock {
 }
 
 impl Body {
+    /// The body of `owner` with the locals `locals` (the return place, then `arg_count` parameters) and the blocks
+    /// `blocks`, before hybrid borrow checking has decided anything about it.
+    pub fn new(owner: DefId, locals: Vec<LocalDecl>, arg_count: usize, blocks: Vec<BasicBlock>, span: Span) -> Body {
+        Body {
+            owner,
+            locals,
+            arg_count,
+            blocks,
+            span,
+            uncounted_roots: Default::default(),
+            uncounted_links: Default::default(),
+            unpacked: Default::default(),
+            in_place: Default::default(),
+            lenders: Default::default(),
+            lending_flags: Default::default(),
+            locks: Default::default(),
+            pinned: Vec::new(),
+        }
+    }
+
     pub fn block(&self, id: BlockId) -> &BasicBlock {
         &self.blocks[id.0 as usize]
     }
