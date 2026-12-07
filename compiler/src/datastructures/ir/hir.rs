@@ -168,7 +168,7 @@ pub enum LocalKind {
     This,
     /// declared by a local variable declaration
     Var,
-    /// bound by a pattern, `for`, `unpack`, `catch e` or `with`
+    /// bound by a pattern, `for`, `lock` or `catch e`
     Binding,
 }
 
@@ -344,7 +344,6 @@ pub enum ExprKind {
     /// the collection, otherwise `u0`
     For { binding: LocalId, iter: ForIter, body: ExprId, collect: Option<Collect> },
     Match { scrutinee: ExprId, arms: Vec<Arm> },
-    With { binding: LocalId, mutable: bool, place: ExprId, body: ExprId },
     /// `lock p as [mut] v, .. { body }`: all targets are locked together; each binding is a link (`&T` / `&mut T`)
     /// to its place
     Lock { targets: Vec<LockTarget>, body: ExprId },
@@ -480,10 +479,6 @@ impl ExprKind {
                     e(&mut arm.body)
                 }
             }
-            ExprKind::With { place, body, .. } => {
-                e(place);
-                e(body)
-            }
             ExprKind::Lock { targets, body } => {
                 targets.iter_mut().for_each(|t| e(&mut t.place));
                 e(body)
@@ -511,13 +506,13 @@ impl ExprKind {
         (es, ps)
     }
 
-    /// The locals the expression declares (for its sub-expressions): the bindings of `for`, `with`, `lock`, `catch`,
+    /// The locals the expression declares (for its sub-expressions): the bindings of `for`, `lock`, `catch`,
     /// the parameters of a lambda and the variables declared by the statements of a block (pattern bindings:
     /// [`PatKind::bound_local`]).
     pub fn declared_locals(&self) -> Vec<LocalId> {
         match self {
             ExprKind::For { binding, iter: ForIter::Next { state, .. }, .. } => vec![*state, *binding],
-            ExprKind::For { binding, .. } | ExprKind::With { binding, .. } => vec![*binding],
+            ExprKind::For { binding, .. } => vec![*binding],
             ExprKind::Lock { targets, .. } => targets.iter().map(|t| t.binding).collect(),
             ExprKind::Lambda { params, .. } => params.clone(),
             ExprKind::Handle { handler: Handler::Catch { binding: Some(b), .. }, .. } => vec![*b],

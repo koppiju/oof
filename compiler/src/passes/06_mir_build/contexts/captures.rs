@@ -19,7 +19,7 @@
 //! A use is classified like MIR construction treats it: an operand of a copy type copies, an operand of a move
 //! type moves; the base of a field, index or owner dereference is a place with the access of the whole expression
 //! (a copy out of a field reads the base, a move out of it moves the base); the operand of `&`/`&mut`, assignment
-//! targets and the targets of `lock`/`with`/`for x in &..` are places. A link value used by the block (also the
+//! targets and the targets of `lock`/`for x in &..` are places. A link value used by the block (also the
 //! one dereferenced by `*l` and `l.f`) is a copy of the link, which is only allowed for links to shared-mutable
 //! storage: a copied link would let the context reach storage of the enclosing code that no view protects.
 
@@ -42,7 +42,7 @@ enum Use {
     Read,
     /// a place that is written in place (or linked mutably by the type checker)
     Write,
-    /// a place the code links to explicitly (`&x`, `with`, `lock`, `for v in &x`)
+    /// a place the code links to explicitly (`&x`, `lock`, `for v in &x`)
     Link { mutable: bool },
 }
 
@@ -353,10 +353,6 @@ impl Classifier<'_, '_> {
                     ForIter::Next { init, next, .. } => self.walk_all(&[*init, *next], Use::Value),
                 }
                 self.walk(*body, Use::Value)
-            }
-            ExprKind::With { mutable, place, body, .. } => {
-                self.walk(*place, Use::Link { mutable: *mutable });
-                self.walk(*body, u)
             }
             ExprKind::Lock { targets, body } => {
                 for t in targets {

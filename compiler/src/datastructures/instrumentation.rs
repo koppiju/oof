@@ -419,16 +419,6 @@ pub struct LockSummary {
 }
 
 impl InstrTable {
-    /// Number of (checks, bookkeeping operations) that remain (blocking operations are not counted).
-    pub fn remaining(&self) -> (usize, usize) {
-        let rem = self.entries.iter().filter(|e| !e.erased() && !e.info.id.kind.is_blocking());
-        let (mut c, mut b) = (0, 0);
-        for e in rem {
-            if e.info.id.kind.is_check() { c += 1 } else { b += 1 }
-        }
-        (c, b)
-    }
-
     pub fn total(&self) -> usize {
         self.entries.len()
     }

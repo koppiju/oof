@@ -87,8 +87,6 @@ impl ModuleData {
 pub struct ImplInfo {
     pub def: DefId,
     pub module: ModuleId,
-    /// AST node id of the impl item
-    pub node: NodeId,
     pub trait_: Option<ast::Path>,
     pub self_ty: ast::Type,
     /// methods and associated functions, by name (overloads possible)
@@ -928,7 +926,6 @@ impl<'a> Loader<'a> {
                 self.program.impls.push(ImplInfo {
                     def: d,
                     module,
-                    node: item.id,
                     trait_: imp.trait_.clone(),
                     self_ty: imp.self_ty.clone(),
                     fns,

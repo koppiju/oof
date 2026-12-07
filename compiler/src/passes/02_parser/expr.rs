@@ -1008,8 +1008,8 @@ impl Parser {
     // Block-like expressions
     // --------------------------------------------------------------------------------------------
 
-    /// True if the current token starts a block-like expression (`{`, `if`, `while`, `loop`, `for`, `match`, `with`,
-    /// `unsafe {`).
+    /// True if the current token starts a block-like expression (`{`, `if`, `while`, `loop`, `for`, `match`, `lock`,
+    /// `context`, `unsafe {`).
     pub(super) fn at_block_like_start(&self) -> bool {
         match self.peek() {
             TokenKind::Punct(Punct::LBrace) => true,

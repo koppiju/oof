@@ -1,9 +1,8 @@
-//! The expression dispatcher, assignments and scoped bindings (`with`).
+//! The expression dispatcher and assignments.
 
 use super::Builder;
-use super::scopes::ScopeKind;
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind, LocalId};
+use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind};
 use crate::datastructures::ir::mir::{Callee, Operand, Place, Rvalue, StatementKind, TerminatorKind};
 use crate::datastructures::types::ty::TyKind;
 
@@ -31,7 +30,6 @@ impl Builder<'_, '_> {
             ExprKind::While { cond, body, .. } => self.while_into(cond, *body),
             ExprKind::For { binding, iter, body, collect } => self.for_into(dest, *binding, iter, *body, *collect),
             ExprKind::Match { scrutinee, arms } => self.match_into(dest, *scrutinee, arms),
-            ExprKind::With { binding, mutable, place, body } => self.with_into(dest, *binding, *mutable, *place, *body),
             ExprKind::Lock { targets, body } => self.lock_into(dest, targets, *body),
             ExprKind::Return(v) => self.return_from(*v),
             ExprKind::Assume(c) => self.assume(*c),
@@ -117,15 +115,5 @@ impl Builder<'_, '_> {
         self.ownership_check(&src, ty, &p);
         self.assign(p.clone(), Rvalue::Use(Operand::Move(src)));
         p
-    }
-
-    /// `with binding = &place { body }`: a link to `place` that lives for the block.
-    fn with_into(&mut self, dest: &Place, binding: LocalId, mutable: bool, place: ExprId, body: ExprId) {
-        self.push_scope(ScopeKind::Block);
-        let p = self.place(place);
-        let l = self.declare(binding);
-        self.assign(Place::local(l), Rvalue::Link { mutable, place: p });
-        self.expr_into(dest, body);
-        self.pop_scope();
     }
 }

@@ -125,7 +125,6 @@ impl<'p> Checker<'p> {
             eq,
             eq_fn: member(eq, "eq"),
             ord,
-            cmp_fn: member(ord, "cmp"),
             ordering: find("std.cmp", "Ordering"),
             slice_contains: find("std.cmp", "slice_contains"),
             hash,
