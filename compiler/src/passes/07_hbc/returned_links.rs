@@ -21,7 +21,7 @@ use crate::utils::diag::Diag;
 use crate::utils::items::{def_module, item_path};
 
 /// The errors of links into the frames of `bodies` that reach their return values.
-pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Body>) -> Vec<Diag> {
+pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Body>, sums: &summaries::Shared) -> Vec<Diag> {
     let candidates: Vec<DefId> = {
         let mut defs: Vec<DefId> = bodies.keys().copied().filter(|d| may_leak_frame(rel, &bodies[d])).collect();
         defs.sort();
@@ -30,11 +30,11 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Bo
     if candidates.is_empty() {
         return Vec::new();
     }
-    let sums = summaries::compute(rel, bodies);
+    let sums = sums.get();
     let mut out = Vec::new();
     for d in candidates {
         let body = &bodies[&d];
-        let flow = LinkFlow::new(rel, body, &sums);
+        let flow = LinkFlow::new(rel, body, sums);
         // per local: the first location where a link into it is returned
         let mut found: BTreeMap<Local, Location> = BTreeMap::new();
         flow.run_with_regions(&mut |at, e| {
