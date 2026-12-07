@@ -1,0 +1,14 @@
+//@ panic: runtime check L0002 in main failed
+// `replace` moves the old object out of `x.p` into `old`; the link `r` still points into it when `old` is
+// destroyed. The regions of `x` and `old` are merged, so the check on `old` sees the holder `r` and stays.
+use std.io
+copy struct N(i32 v)
+@affine struct Box(*mut N p)
+u8 main() {
+    mut x := Box(new N(1))
+    r := &*x.p
+    old := replace(&mut x.p, new N(2))
+    discard old
+    io::println("%", r.v)
+    0
+}

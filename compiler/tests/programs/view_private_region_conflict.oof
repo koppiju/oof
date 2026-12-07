@@ -1,0 +1,15 @@
+//@ panic: runtime check A0001 in main failed
+// The `lock` block holds a view on the object owned by `p` (through the link `h`); the write through `p` inside the
+// block concerns the same region, so its check stays.
+use std.io
+@affine struct Cell(i32 v)
+u8 main() {
+    mut p := new Cell(1)
+    h := &mut *p
+    lock *h as mut v {
+        p.v = 2
+        v.v += 1
+    }
+    io::println("%", p.v)
+    0
+}

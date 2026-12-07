@@ -1,0 +1,24 @@
+//@ panic: runtime check L0001 in clear failed
+// `main` holds a link into a node that `push` installed in the list: the region passed to `clear` is not closed,
+// so the check in `clear` stays.
+use std.io
+@affine struct Node(i32 v, ?*mut Node next)
+@affine struct List(?*mut Node head)
+u0 push(&mut List l, *mut Node n) {
+    mut m := n
+    m.next = l.head
+    l.head = some(m)
+}
+u0 clear(&mut List l) { l.head = none }
+u8 main() {
+    mut l := new List(none)
+    mut ?&Node r = none
+    for i in 0..3 {
+        n := new Node(i, none)
+        if i == 1 { r = some(&*n) }
+        push(&mut *l, n)
+    }
+    clear(&mut *l)
+    if some(x) = r { io::println("%", x.v) }
+    0
+}

@@ -1,0 +1,12 @@
+//@ panic: runtime check L0001 in keep failed
+// regression (fuzzer): the link stored in the return place points into the object owned by the parameter `p`, which
+// is destroyed at the end of `keep`. A returned link into the region of a local opens the region.
+use std.io
+@affine struct S(i32 v, [i32] items)
+&mut S keep(mut *mut S p) {
+    &mut *p
+}
+u8 main() {
+    discard keep(new S(1, new [i32]))
+    0
+}

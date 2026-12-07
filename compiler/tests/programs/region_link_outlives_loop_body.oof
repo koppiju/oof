@@ -1,0 +1,14 @@
+//@ panic: runtime check L0001 in main failed
+// The link stored in `r` outlives the object created in the loop body: at the destruction of `x` the holder `r` may
+// still link into its region.
+use std.io
+copy struct N(i32 v)
+u8 main() {
+    mut ?&N r = none
+    for i in 0..2 {
+        x := new N(i)
+        r = some(&*x)
+    }
+    if some(l) = r { io::println("%", l.v) }
+    0
+}

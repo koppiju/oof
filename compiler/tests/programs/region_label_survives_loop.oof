@@ -1,0 +1,17 @@
+//@ panic: runtime check L0002 in main failed
+// The link `r` is labelled with the loop variable `n`, whose object moves into `list`. The region of `n` does not
+// start over at the end of an iteration while a holder is labelled with it, so the check of `list = none` stays.
+use std.io
+@affine struct Node(i32 v, ?*mut Node next)
+u8 main() {
+    mut ?*mut Node list = none
+    mut ?&Node r = none
+    for i in 0..3 {
+        n := new Node(i, list)
+        if i == 1 { r = some(&*n) }
+        list = some(n)
+    }
+    list = none
+    if some(x) = r { io::println("%", x.v) }
+    0
+}

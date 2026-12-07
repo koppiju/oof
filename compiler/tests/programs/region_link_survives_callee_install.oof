@@ -1,0 +1,16 @@
+//@ panic: runtime check L0002 in main failed
+// `set` installs the object of `n` in `x` (its region summary merges both parameters): the link `r`, created
+// while `n` owned the object, makes the check of the overwritten `x.p` stay.
+use std.io
+copy struct N(i32 v)
+@affine struct Box(*mut N p)
+u0 set(&mut Box b, *mut N n) { b.p = n }
+u8 main() {
+    mut x := Box(new N(1))
+    n := new N(2)
+    r := &*n
+    set(&mut x, n)
+    x.p = new N(3)
+    io::println("%", r.v)
+    0
+}

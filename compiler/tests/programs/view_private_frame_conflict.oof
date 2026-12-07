@@ -1,0 +1,15 @@
+//@ panic: runtime check A0002 in main failed
+// The `lock` block holds a view on the frame storage of `x` (through the link `h`); the write to `x` inside the
+// block concerns the same private root, so its check stays.
+use std.io
+@affine struct Cell(i32 v)
+u8 main() {
+    mut x := Cell(1)
+    h := &mut x
+    lock *h as mut v {
+        x.v = 2
+        v.v += 1
+    }
+    io::println("%", x.v)
+    0
+}

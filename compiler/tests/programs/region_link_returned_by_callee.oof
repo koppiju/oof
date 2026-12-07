@@ -1,0 +1,14 @@
+//@ panic: runtime check L0002 in main failed
+// The link returned by `get` may point into storage owned by `x` (the result of a call is derived from its link
+// arguments and what they own): the check of the overwritten `x.p` stays.
+use std.io
+copy struct N(i32 v)
+@affine struct Box(*mut N p)
+&N get(&Box b) { &*b.p }
+u8 main() {
+    mut x := Box(new N(1))
+    r := get(&x)
+    x.p = new N(3)
+    io::println("%", r.v)
+    0
+}
