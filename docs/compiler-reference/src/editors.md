@@ -186,7 +186,7 @@ Modules of the program outside the workspace are files on disk and are opened di
   syntax cannot (`f[x]` applies a generic function to the type `x` or indexes the array `f`): structs, enums,
   traits, type parameters, primitive types, functions, methods, fields, parameters, locals and globals, variants,
   modules; besides keywords, attributes (`@copy`, `@impl(Clone)`). Mutable
-  variables (`mut`, `smu`) carry the modifier `mutable`, declarations `declaration`, names of the standard library
+  variables (`mut`, `sync`) carry the modifier `mutable`, declarations `declaration`, names of the standard library
   `defaultLibrary`. A function called with `->` is a method, like one called with `.`. Only the control-flow
   keywords (`if`, `match`, `return`, `use`, ...), `unsafe` and `discard` (*since 0.0.7*) have the type `keyword`; the others
   have types of their own that editors can colour separately: `declarationKeyword` (`struct`, `enum`, `trait`,

@@ -143,7 +143,7 @@ io::println(f"{ref.x}")
 ```text
 declaration = [ modifier ] type identifier [ ( "=" | ":=" ) expression ]   // explicit type
             | [ modifier ] identifier ":=" expression ;            // shorthand, inferred type
-modifier    = "mut" | "smu" ;
+modifier    = "mut" | "sync" ;
 ```
 
 Like every statement, a declaration ends with a `terminator` (`;` or a line break).
@@ -159,7 +159,7 @@ Like every statement, a declaration ends with a `terminator` (`;` or a line brea
 - `T x` declares a variable without initializing it. It must be assigned before it is used
   (see [Initialization states](../ownership/init-states.md)).
 - Without a modifier the variable is immutable: it can be initialized once (also deferred, on every path at most
-  once) and is not a mutable place. With `mut` it can be reassigned and mutated in place. With `smu` it is a
+  once) and is not a mutable place. With `mut` it can be reassigned and mutated in place. With `sync` it is a
   *shared-mutable* variable that can be accessed by several threads (see [Concurrency](../concurrency.md)).
 - The type of a variable must not be `u0` (or a type equivalent to it, such as `[T; 0]`).
 

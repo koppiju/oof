@@ -46,8 +46,9 @@ decides whether the owner itself can be replaced.
   at the same address.
 - Every allocation has exactly one owner, and the graph of owners is a forest: an object can never (directly or
   indirectly) own itself. See [The ownership forest](../hbc/ownership-forest.md).
-- Owners of shared-mutable storage are written `*smu T` (not `*mut smu T`): such storage is written in `lock` blocks,
-  whatever the owner type (see [Concurrency](../concurrency.md)).
+- Owners of shared storage are written `*mut sync T` (writable in `lock` blocks) or `*sync T` (read locks only), and
+  links to it `&mut sync T` or `&sync T`: the capability is part of the storage, which is accessed in `lock` blocks
+  (D244, see [Concurrency](../concurrency.md#shared-variables)).
 
 Field access and method calls dereference owners automatically: `p.x` is `(*p).x`.
 
@@ -65,7 +66,7 @@ everything stored in a frozen place is read-only too:
   nothing reached from a frozen value can be changed;
 - the same holds for places reached through an immutable link `&T` or slice `[]T`.
 
-Only two things end a freeze: shared-mutable storage (`*smu T`, `&smu T`), which is written in `lock` blocks
+Only two things end a freeze: shared storage behind `*mut sync T` or `&mut sync T`, which is written in `lock` blocks
 whoever reaches it, and mutable raw pointers (`#mut T`), whose use is `unsafe`.
 
 ```oof
@@ -101,7 +102,7 @@ of a frozen place follows these rules:
 - A frozen place reached through a link cannot be moved out of (not even an optional, which would be left `none`),
   also if the last link is a `&mut` link stored in the frozen value: that would change the frozen value.
 
-Frozen values are a step towards sharing read-only data between threads without `smu` storage and locks
+Frozen values are a step towards sharing read-only data between threads without `sync` storage and locks
 (*planned*: a frozen value cannot change, so other contexts may read it without synchronization).
 
 ## Links

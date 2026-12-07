@@ -65,7 +65,7 @@ error: strict mode forbids the runtime deadlock check D0001 in `add_one`: the lo
 note: What is checked: before the lock is acquired, the program checks at run time that it comes after every lock
       the thread holds in the lock order; if it does not, it stops with a panic instead of risking a deadlock.
 note: Why it can't be proven: `add_one` may be called while a lock on shared-mutable storage that is not a global is
-      held, which may come later in the lock order, and the compiler orders only the locks of `smu` globals that
+      held, which may come later in the lock order, and the compiler orders only the locks of `sync` globals that
       `lock` blocks name and locks held on every path.
 note: strict mode requires every runtime check to be written in the source as an `assume`: the analysis could not
       prove that this check always succeeds, for the reasons above
@@ -84,7 +84,7 @@ Static obligations (the emptiness of arrays of linear elements) are errors in ev
 
 Bookkeeping entries are not errors. They can only remain in static code if some check *outside* the static region
 observes them; making that region static as well removes them. Blocking entries (`K`, waiting for a lock on
-shared-mutable storage, listed with `--report=all`) are not errors either: waiting is not a memory-safety check, and code that uses `smu`
+shared-mutable storage, listed with `--report=all`) are not errors either: waiting is not a memory-safety check, and code that uses `sync`
 storage cannot avoid it. Deadlock checks (`D`) are checks and are errors.
 
 ## Which code is static

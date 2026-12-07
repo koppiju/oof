@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Shared storage is declared `sync` (D244; replaces `smu`): `sync i64 counter = 0`. Links and owners say with `mut`
+  whether they may write it: `&sync T` gives read locks, `&mut sync T` also write locks (`*sync T` / `*mut sync T`
+  likewise). A call shows what it lends: `add(&mut counter)` for writing, `show(&counter)` for reading only; locking
+  through a `&sync T` for writing, and `&x` where a `&mut sync T` is expected, are errors with fixes. `mut sync` is
+  an error with the fix `sync`, and the old spelling `smu` an error with the fix to the new one (`&smu T` becomes
+  `&mut sync T`), reserved through 0.1.x.
 - A task's accesses through its own link need no access check (D243): in `thread::spawn adapt(&mut n)` (also
   `thread::spawn { adapt(&mut n) }` and `pool.spawn adapt(&mut n)`) the task's view on `n` protects the task, so the
   accesses `*x` in `adapt` — and in the functions it passes `x` to — are proven when every call passes a link no

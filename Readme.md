@@ -28,7 +28,7 @@ Highlights:
 
 - owners `*T`, freely aliasing links `&T` / `&mut T` (no lifetime annotations), optionals `?T`
 - an instrumentation report listing every runtime check with its reason and a hint how to remove it
-- safe concurrency with structured `context { }` blocks, shared-mutable (`smu`) variables and `lock` blocks
+- safe concurrency with structured `context { }` blocks, shared-mutable (`sync`) variables and `lock` blocks
   (in design)
 - error sets (`!E`, `catch`, `!`, `!!`), traits, `extend`, C interop
 
@@ -53,7 +53,7 @@ unnecessary and gives heap objects only the header fields they use, and **0.0.4*
 | hybrid borrow checking (runtime checks + static elimination), report, `--static` | done |
 | C backend and runtime (`oofrt`) | done |
 | language server (`oofc lsp`), VS Code extension | diagnostics and runtime checks in the editor |
-| concurrency (`context`, `smu`, `lock`) | preview |
+| concurrency (`context`, `sync`, `lock`) | preview |
 
 The repository grew out of `mini-oof`, a subset of oof built to demonstrate hybrid borrow checking; its compiler has
 been fully replaced by the new pipeline.
