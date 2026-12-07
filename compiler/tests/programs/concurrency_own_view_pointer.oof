@@ -1,0 +1,28 @@
+//@ run
+//@ report: Why it can't be proven: the function is called through a function pointer
+// D243: `adapt` is also called through a function pointer that stays a call through a pointer (it has more possible
+// targets than calls are devirtualized for): `adapt` has callers the compiler does not see, so its access checks
+// stay although the task passes its own link.
+use std.io
+use std.thread
+
+u0 adapt(&mut usize x) { for i in 0 .. 20 { *x += i } }
+u0 add1(&mut usize x) { *x += 1 }
+u0 add2(&mut usize x) { *x += 2 }
+u0 add3(&mut usize x) { *x += 3 }
+u0 add4(&mut usize x) { *x += 4 }
+u0 add5(&mut usize x) { *x += 5 }
+u0 add6(&mut usize x) { *x += 6 }
+u0 add7(&mut usize x) { *x += 7 }
+u0 add8(&mut usize x) { *x += 8 }
+
+u8 main() {
+    mut usize n = 300
+    p := thread::spawn adapt(&mut n)
+    p->join()
+    fs := [adapt, add1, add2, add3, add4, add5, add6, add7, add8]
+    fn (&mut usize) f = fs[n % 9]
+    f(&mut n)
+    io::println(f"{n}")
+    0
+}

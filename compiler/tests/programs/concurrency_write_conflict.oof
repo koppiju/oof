@@ -1,6 +1,8 @@
 //@ panic: runtime check A
 // The enclosing code writes, through a link created before the context started, a variable the context reads: the
-// access check in `bump` finds the context's shared view on `acc` (from its link `&acc`) and panics.
+// access check in `bump` finds the context's shared view on `acc` (from its link `&acc`) and panics. The link may
+// also point to `spare` (it is chosen at run time), so the compiler keeps the check; a link that definitely points
+// to `acc` is a compile error (`concurrency_passed_link_refuted.oof`).
 use std.io
 use std.thread
 
@@ -9,9 +11,13 @@ struct Acc(i32 total)
 
 u0 bump(&mut Acc a) { a.total += 1 }
 
+u1 pick(i32 v) { v % 2 == 1 }
+
 u8 main() {
     mut acc := Acc(5)
-    &mut Acc l = &mut acc
+    mut spare := Acc(0)
+    mut &mut Acc l = &mut spare
+    if pick(acc.total) { l = &mut acc }
     p := thread::spawn {
         &Acc a = &acc
         mut s := 0

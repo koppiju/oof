@@ -100,6 +100,14 @@ and has not joined) and those its callers hold at the call.
 - An access to any other root (through a link parameter, a stored link) is checked if the function itself or one of
   its (transitive) callers may hold a conflicting view on a root of a matching type at that point. Functions that
   are called through function pointers or run as tasks are assumed to run under every view of the program.
+- *Preview (D243).* An access through a link parameter whose every call passes a link no view of other code covers
+  is checked only against the function's own views: the parameter's target is under no *foreign* view while the
+  function runs. A call passes such a link if it is a link to a variable of the caller on which the caller holds no
+  view at the call (no `lock` block or match arm around the call, no unjoined task with a link to it), or such a
+  parameter of the caller passed on. A task start counts as a call, judged before the task registers its own view:
+  a task's accesses through its own link are what its view protects ([Views of
+  tasks](../concurrency.md#views-of-tasks)). Functions called through pointers the compiler does not resolve, and
+  destructors, have callers it does not see and keep their checks.
 
 ```oof
 i64 scale(&mut Cell c, i64 by) {

@@ -1,0 +1,16 @@
+//@ compile-fail: the link `l` to `m` cannot be passed to `other` here: a running task reads `m` until its future is joined
+// D243: `other` passes the link on to `adapt`, which writes through it while a task reads `m`.
+use std.thread
+
+u0 adapt(&mut usize x) { for i in 0 .. 20 { *x += i } }
+u0 other(&mut usize y) { adapt(y) }
+u0 peek(&usize y) { usize _k = *y }
+
+u8 main() {
+    mut usize m = 1
+    &mut usize l = &mut m
+    u := thread::spawn peek(&m)
+    other(l)
+    u->join()
+    0
+}

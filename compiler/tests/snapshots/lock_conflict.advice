@@ -7,7 +7,7 @@ Advice: runtime check A0001 in `add`: read of `a.total` while a view may be held
    │ 
    │ Note 1: What is checked: before the access, the program checks at run time that no `lock` block holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
    │ 
-   │ Note 2: Why it can't be proven: a caller may hold a view of a value of type `Acc` during the access (in a `lock` block), and this depends on what the callers pass, which the compiler does not see here.
+   │ Note 2: Why it can't be proven: a caller may hold a view of a value of type `Acc` during the access (in a `lock` block), unless every call passes a link that no view of other code covers, and this depends on what the callers pass, which the compiler does not see here.
    │ 
    │ Note 3: How to remove it: access the value through the binding of the `lock` block while the block runs, not through other paths.
 ───╯
@@ -21,7 +21,7 @@ Advice: runtime check A0002 in `add`: write to `a.total` while a view may be hel
    │ 
    │ Note 1: What is checked: before the access, the program checks at run time that no `lock` block holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
    │ 
-   │ Note 2: Why it can't be proven: a caller may hold a view of a value of type `Acc` during the access (in a `lock` block), and this depends on what the callers pass, which the compiler does not see here.
+   │ Note 2: Why it can't be proven: a caller may hold a view of a value of type `Acc` during the access (in a `lock` block), unless every call passes a link that no view of other code covers, and this depends on what the callers pass, which the compiler does not see here.
    │ 
    │ Note 3: How to remove it: access the value through the binding of the `lock` block while the block runs, not through other paths.
 ───╯

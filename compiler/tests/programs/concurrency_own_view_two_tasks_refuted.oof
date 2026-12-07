@@ -1,0 +1,14 @@
+//@ compile-fail: a running task uses it until its future is joined
+// D243: two tasks cannot both take `&mut n`: the second start conflicts with the view of the first task.
+use std.thread
+
+u0 adapt(&mut usize x) { for i in 0 .. 20 { *x += i } }
+
+u8 main() {
+    mut usize n = 300
+    p := thread::spawn adapt(&mut n)
+    q := thread::spawn adapt(&mut n)
+    p->join()
+    q->join()
+    0
+}

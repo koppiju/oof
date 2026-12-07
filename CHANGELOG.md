@@ -8,6 +8,15 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- A task's accesses through its own link need no access check (D243): in `thread::spawn adapt(&mut n)` (also
+  `thread::spawn { adapt(&mut n) }` and `pool.spawn adapt(&mut n)`) the task's view on `n` protects the task, so the
+  accesses `*x` in `adapt` — and in the functions it passes `x` to — are proven when every call passes a link no
+  view of other code covers. They stay checks for functions also called with a link a running task may hold a view
+  on, through unresolved function pointers, and for accesses through stored links. A call that definitely passes a
+  link to a variable a running task holds a view on is a compile error where the callee conflicts with the view
+  (labels: the call, where the link was taken, the task start, the access in the callee). The advice of access
+  checks says "the task's future" (not "the context's") and how the caller's view is held ("for a task it started
+  and has not joined yet", or that the function runs as a task or through a pointer).
 - `estd` left the compiler (D237): its libraries live in the repository `oof-cc-estd` and are dependencies now
   (`poof add git@github.com:koppiju/oof-cc-estd.git//tui`, then `use dep.tui`). The layer `estd` is gone; a path
   `estd.x` is an error that says so and names the `poof add` command. The snake game and the tests of `tui` moved

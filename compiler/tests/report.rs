@@ -331,9 +331,30 @@ fn access_check_advice_names_what_holds_the_view() {
         "lock_conflict",
         "view_conflict_own_context",
         "concurrency_write_conflict",
+        "concurrency_own_view_mixed",
+        "concurrency_own_view_pointer",
     ] {
         let (advice, _) = check_output(&format!("{program}.oof"), &["--report"]);
         compare(&format!("{program}.advice"), &advice);
+    }
+}
+
+/// D243: a task's accesses through its own link need no check; the owner's program has no runtime operation left.
+#[test]
+fn task_own_link_needs_no_check() {
+    let (report, summary) = check_output("concurrency_own_view_owner.oof", &["--report"]);
+    compare("concurrency_own_view_owner.report", &(report + &summary));
+}
+
+/// The advice of access checks speaks of tasks, never of contexts (the former name of tasks), except for unsafe
+/// contexts.
+#[test]
+fn access_check_advice_says_task() {
+    for program in ["concurrency_write_conflict", "concurrency_own_view_mixed", "concurrency_own_view_pointer"] {
+        let (advice, _) = check_output(&format!("{program}.oof"), &["--report"]);
+        let without_unsafe = advice.replace("unsafe contexts", "");
+        assert!(!without_unsafe.contains("context"), "{program}: {advice}");
+        assert!(advice.contains("join the task's future"), "{program}: {advice}");
     }
 }
 

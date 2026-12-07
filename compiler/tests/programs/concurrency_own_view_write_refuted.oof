@@ -1,0 +1,14 @@
+//@ compile-fail: `n` cannot be written here: a running task uses it until its future is joined
+// D243: the task's own accesses in `adapt` need no check, but the enclosing code still may not touch `n` while the
+// task holds its view.
+use std.thread
+
+u0 adapt(&mut usize x) { for i in 0 .. 20 { *x += i } }
+
+u8 main() {
+    mut usize n = 300
+    p := thread::spawn adapt(&mut n)
+    n += 1
+    p->join()
+    0
+}

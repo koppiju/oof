@@ -1,0 +1,17 @@
+0 checks, 0 bookkeeping operations, 0 unsafe contexts, in 0 functions; 11 of 11 runtime operations eliminated statically
+Warning: the module `std.io` is imported as `io` but `io` is never used
+   ╭─[ tests/programs/concurrency_own_view_owner.oof:4:1 ]
+   │
+ 4 │ use std.io
+   │ ─────┬────  
+   │      ╰────── this `use` item is not needed
+   │ 
+   │ Help: remove the `use` item
+   │ 
+   │ Note 1: no code of this module names what the `use` item imports
+   │ 
+   │ Note 2: `pub use` re-exports names for other modules and is never reported
+   │ 
+   │ Note 3: `@!allow(unused_import)` at the start of the module silences this warning
+───╯
+

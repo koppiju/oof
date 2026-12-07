@@ -1,0 +1,12 @@
+//@ run
+//@ warning: is never used
+//@ report: 0 checks
+use std.io
+use std.thread
+u0 adapt(&mut usize x) { for i in 0 .. 20 { *x += i } }
+u8 main() {
+    mut usize n = 300
+    p := thread::spawn adapt(&mut n)
+    p->join()
+    0
+}

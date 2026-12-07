@@ -17,7 +17,7 @@ Advice: runtime check A0005 in `main`: write to `l.total` while a view may be he
     │     
     │     Note 2: Why it can't be proven: a task spawned here may still be running and uses the storage accessed here by link: its future is not joined before the access to `l.total`.
     │     
-    │     Note 3: How to remove it: join the context's future before this access, or give the context a copy of the value or move the value into it instead of a link.
+    │     Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
 ────╯
 
 1 check (1 access), 1 bookkeeping operation, 0 unsafe contexts, in 1 function; 10 of 12 runtime operations eliminated statically

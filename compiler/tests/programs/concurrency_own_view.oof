@@ -1,0 +1,30 @@
+//@ run
+//@ report: 0 checks
+// D243: a task's accesses through its own link need no access check. The task holds the only view on `n` while it
+// runs; the accesses in `adapt` (and in `step`, which it passes the link to) are the ones that view protects. The same
+// holds for the block form and for tasks of an executor, and for two tasks with links to different variables.
+use std.io
+use std.thread
+
+u0 step(&mut usize x, usize i) { *x += i }
+
+u0 adapt(&mut usize x) { for i in 0 .. 20 { step(x, i) } }
+
+u8 main() {
+    mut usize n = 300
+    p := thread::spawn adapt(&mut n)
+    p->join()
+    q := thread::spawn { adapt(&mut n) }
+    q->join()
+    tp := thread::pool(2)
+    r := tp.spawn adapt(&mut n)
+    r->join()
+    mut usize a = 1
+    mut usize b = 2
+    s := thread::spawn adapt(&mut a)
+    t := thread::spawn adapt(&mut b)
+    s->join()
+    t->join()
+    io::println(f"{n} {a} {b}")
+    0
+}

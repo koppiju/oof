@@ -18,6 +18,7 @@ mod lifetime;
 mod lock_order;
 mod mirrors;
 mod object_invariants;
+mod own_views;
 mod ownership;
 mod pins;
 mod preconditions;

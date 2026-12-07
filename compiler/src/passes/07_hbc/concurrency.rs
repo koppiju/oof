@@ -17,6 +17,8 @@
 //!   compile error, a call under a lock to a function that may join or lock out of order too ([`waits`]).
 //! - **Definite conflicts with context views**: an access check on a local while a context started in the same
 //!   body definitely holds a conflicting view on it (between the start and any join; a must analysis) is refuted.
+//!   So is a call that passes a link definitely pointing to such a local to a callee that accesses it through the
+//!   link in a conflicting way (D243, [`passed`]).
 //!
 //! The errors name the `lock` blocks held at a wait and the context start an access conflicts with (`sites.rs`).
 
@@ -24,6 +26,7 @@ mod alive;
 mod deadlocks;
 pub(crate) mod locks;
 pub(crate) mod order;
+mod passed;
 mod shared;
 mod sites;
 mod waits;
@@ -36,6 +39,7 @@ use self::sites::context_start_sites;
 use super::dataflow::{forward, in_cycle, same_on_all_edges};
 use super::lifetime::regions::{Regions, Tracking};
 use super::lifetime::{INTO_CHECKED_STORAGE, Linking, held_links, isolated_ty, isolation_roots};
+use super::access::foreign;
 use super::types::{TySet, TypeRel};
 use super::{lifetime, sorted_defs};
 use crate::datastructures::instrumentation::{InstrInfo, Reason, ReasonKind, Verdict};
@@ -93,8 +97,11 @@ pub(crate) fn classify(
         }
     }
     deadlocks::classify(rel, program, bodies, (infeasible, by_facts), inferred, &mut verdicts, &mut diags);
+    let accesses = foreign::param_accesses(rel, bodies);
     for d in sorted_defs(bodies) {
-        view_conflicts(rel, program, &bodies[&d], instrs, infeasible, &mut verdicts, &mut diags);
+        let found = view_conflicts(rel, program, (bodies, &bodies[&d]), instrs, infeasible, &accesses);
+        verdicts.extend(found.0);
+        diags.extend(found.1);
     }
     (verdicts, diags)
 }
@@ -133,16 +140,17 @@ fn isolation(
 }
 
 /// Refutes the access checks of a body on locals on which a context started in the body definitely holds a
-/// conflicting view (see the module documentation).
+/// conflicting view, and reports the calls that pass a link to such a local to a callee that conflicts with the view
+/// ([`passed`]; see the module documentation). `accesses`: the accesses through every parameter.
 fn view_conflicts(
     rel: &TypeRel,
     program: &Program,
-    body: &Body,
+    (bodies, body): (&HashMap<DefId, Body>, &Body),
     instrs: &[InstrInfo],
     infeasible: &HashSet<InstrId>,
-    verdicts: &mut HashMap<InstrId, Verdict>,
-    diags: &mut Vec<Diag>,
-) {
+    accesses: &HashMap<foreign::Param, Vec<foreign::ParamAccess>>,
+) -> (HashMap<InstrId, Verdict>, Vec<Diag>) {
+    let (mut verdicts, mut diags) = (HashMap::new(), Vec::new());
     // the local each link temporary passed to a context start links to
     let mut linked: HashMap<Local, Local> = HashMap::new();
     for bb in &body.blocks {
@@ -184,8 +192,19 @@ fn view_conflicts(
         same_on_all_edges(body, b, Some(s))
     };
     let module = def_module(program, body.owner);
+    let passed = passed::PassedLinks {
+        rel,
+        program,
+        bodies,
+        body,
+        instrs,
+        accesses,
+        linked: &linked,
+        defs: foreign::Definitions::new(body),
+    };
     for (b, s) in forward(body, Views::new(), &join, &transfer).into_iter().enumerate() {
         let Some(s) = s else { continue };
+        let mut refuted = Vec::new();
         for st in &body.blocks[b].statements {
             let StatementKind::Rt(op) = &st.kind else { continue };
             let RtOpKind::CheckAccess { place, write, .. } = &op.kind else { continue };
@@ -213,8 +232,11 @@ fn view_conflicts(
                     .hint("join (or cancel) the future before this access, or let the task use a copy"),
             );
             verdicts.insert(op.id, Verdict::Refuted(msg));
+            refuted.push(place.local);
         }
+        diags.extend(passed.error(b, &s, &refuted));
     }
+    (verdicts, diags)
 }
 
 /// Whether a call of `callee` joins or cancels the future it is given as argument `i` (D149): `Future::join`,

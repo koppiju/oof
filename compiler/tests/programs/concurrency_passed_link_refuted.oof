@@ -1,0 +1,16 @@
+//@ compile-fail: the link `l` to `n` cannot be passed to `helper` here: a running task uses `n` until its future is joined
+// D243: a link taken before the task started and passed on while the task holds its view on `n`: `helper` would
+// write `n` through it while the task runs.
+use std.thread
+
+u0 adapt(&mut usize x) { for i in 0 .. 20 { *x += i } }
+u0 helper(&mut usize y) { *y += 1 }
+
+u8 main() {
+    mut usize n = 300
+    &mut usize l = &mut n
+    p := thread::spawn adapt(&mut n)
+    helper(l)
+    p->join()
+    0
+}
