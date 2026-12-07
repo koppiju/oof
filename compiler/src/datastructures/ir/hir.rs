@@ -733,6 +733,12 @@ pub struct LockTarget {
     pub place: ExprId,
     /// the place is shared-mutable storage: the block acquires its reader-writer lock (instead of a held view)
     pub sync: bool,
+    /// an *inner lock* (D142): the place lies inside a shared-mutable root and is reached through `base`, the
+    /// binding of the innermost enclosing `lock` block, whose outermost block on the root locks it for reading
+    pub inner: Option<LocalId>,
+    /// the block locks places inside this target's place further, through its binding (it is a *frame* of inner
+    /// locks): `Some(true)` if one of them (or one nested in them) locks for writing
+    pub frame: Option<bool>,
 }
 
 /// How a collecting `for` loop stores the values of its body (D65,

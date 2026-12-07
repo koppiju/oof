@@ -91,7 +91,7 @@ impl Builder<'_, '_> {
     }
 
     /// The payload of the optional place `p` (`x!!`); panics if it is `none`.
-    fn unwrap_place(&mut self, p: Place) -> Place {
+    pub(super) fn unwrap_place(&mut self, p: Place) -> Place {
         let cond = self.is_some(&p);
         let ok = self.new_block();
         let bad = self.new_block();

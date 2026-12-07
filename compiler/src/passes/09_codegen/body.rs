@@ -259,6 +259,10 @@ impl Cx<'_> {
                         let _ = writeln!(f.out, "    {forget}");
                     }
                 }
+                StatementKind::ReleaseInner { root, .. } => {
+                    let code = self.inner_unlock(f, root);
+                    let _ = writeln!(f.out, "    {code}");
+                }
                 StatementKind::ReleaseLocks { targets } => {
                     let code = self.unlock(f, targets);
                     if !code.is_empty() {

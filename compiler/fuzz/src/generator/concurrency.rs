@@ -1,4 +1,5 @@
-//! Concurrency: spawned blocks (`thread::spawn`, called contexts here) and shared-mutable integers.
+//! Concurrency: spawned blocks (`thread::spawn`, called contexts here), shared-mutable integers and the inner locks
+//! of a shared value (D142).
 //!
 //! **Deterministic contexts.** The oracle compares outputs and failing checks between configurations, so a program
 //! must behave the same on every run. A generated context therefore never runs at the same time as the code that
@@ -35,6 +36,13 @@ pub const SYNC_HELPERS: &[&str] = &[
     "        }",
     "    }",
     "}",
+];
+
+/// The items of programs with the shared value `fz_world`, whose parts are locked by inner locks (D142).
+pub const WORLD_ITEMS: &[&str] = &[
+    "struct FzCell(i32 n, [i32] xs)",
+    "struct FzWorld([FzCell] cells, i32 epoch)",
+    "sync FzWorld fz_world = FzWorld([FzCell(1, [1])], 0)",
 ];
 
 /// The nesting limit of context blocks.
@@ -244,6 +252,63 @@ impl Gen {
             }
         }
         self.line("}");
+        true
+    }
+
+    /// A `lock` block on `fz_world` with inner locks (D142): a frame whose inner locks write one cell, two cells
+    /// together, the array of cells itself (a push) or the epoch, or a read lock whose inner lock reads a cell.
+    /// `fz_world` only grows, so its first cell always exists.
+    pub(super) fn inner_lock(&mut self) -> bool {
+        let Some(e) = self.expr(&Ty::Int, 1) else { return false };
+        let (t, w, cs, a, b, tag) =
+            (self.fresh("t"), self.fresh("w"), self.fresh("cs"), self.fresh("c"), self.fresh("c"), self.fresh("t"));
+        self.line(format!("i32 {t} = ({e}) % 1000"));
+        let k = self.rng.below(4);
+        let lines: Vec<String> = match self.rng.below(6) {
+            0 => vec![
+                format!("lock fz_world as {w} {{"),
+                format!("    lock {w}.cells as {cs} {{"),
+                format!("        lock {cs}[{k} % {cs}.len] as mut {a} {{"),
+                format!("            {a}.n = ({a}.n + {t}) % 1000"),
+                format!("            {a}.xs.push({t})"),
+                "        }".into(),
+                "    }".into(),
+                "}".into(),
+            ],
+            1 => vec![
+                format!("lock fz_world as {w} {{"),
+                format!("    lock {w}.cells as mut {cs} {{ {cs}.push(FzCell({t}, [])) }}"),
+                "}".into(),
+            ],
+            2 => vec![
+                format!("lock fz_world as {w} {{"),
+                format!("    lock {w}.cells as {cs} {{"),
+                format!("        if {cs}.len > 1 {{"),
+                format!("            lock {cs}[0] as mut {a}, {cs}[{cs}.len - 1] as {b} {{ {a}.n = ({a}.n + {b}.n) % 1000 }}"),
+                "        }".into(),
+                "    }".into(),
+                "}".into(),
+            ],
+            3 => vec![
+                format!("lock fz_world as {w} {{"),
+                format!("    lock {w}.epoch as mut {a} {{ {a} = ({a} + {t}) % 1000 }}"),
+                format!("    lock {w}.cells[0] as mut {b} {{ {b}.n = ({b}.n + 1) % 1000 }}"),
+                "}".into(),
+            ],
+            4 => vec![
+                format!("lock fz_world as {w} {{"),
+                format!("    lock {w}.cells[0] as {a} {{ io::println(f\"{tag} {{{a}.n}} {{{a}.xs.len}}\") }}"),
+                "}".into(),
+            ],
+            _ => vec![
+                format!("lock fz_world as {w} {{"),
+                format!("    io::println(f\"{tag} {{{w}.cells.len}} {{{w}.epoch}} {{{w}.cells[0].n}}\")"),
+                "}".into(),
+            ],
+        };
+        for l in lines {
+            self.line(l);
+        }
         true
     }
 }

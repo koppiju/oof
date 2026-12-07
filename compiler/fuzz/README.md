@@ -136,7 +136,10 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   the context's views and links there); shared-mutable integers (`sync i32` locals, the global `sync i64 fz_shared`)
   and `lock` blocks on them: updates `v += t` and `v = (v + t) % 1000` and reads that copy the value out of the
   block — the shapes that become atomic accesses on a one-word global — and, on the locals, reads that print inside.
-  `fz_shared` has a type no other variable has, so that no remaining check on an `i32` keeps its lock.
+  `fz_shared` has a type no other variable has, so that no remaining check on an `i32` keeps its lock. Some programs
+  have the shared value `sync FzWorld fz_world` (an array of cells with growable arrays inside) and `lock` blocks
+  with inner locks on it (hierarchical locks): writes of one cell or of two cells together, pushes onto the array,
+  writes of a field, and reads of a cell under a read lock.
   **Contexts are deterministic:** the two sides never run at the same time. They hand over through a shared-mutable
   flag (`fz_wait`/`fz_signal`): either the context runs first and the enclosing code continues while its views are
   still held, or the context starts only when the enclosing code has reached the join — and then uses whatever the

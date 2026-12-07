@@ -128,6 +128,8 @@ pub struct Globals {
     pub shared: bool,
     /// `@tls mut ?*mut S fz_slot`: owns heap storage that no local owns
     pub slot: Option<usize>,
+    /// `sync FzWorld fz_world`: a shared value whose parts are locked by inner locks (D142)
+    pub world: bool,
 }
 
 pub const CONSTANT: &str = "FZ_K";

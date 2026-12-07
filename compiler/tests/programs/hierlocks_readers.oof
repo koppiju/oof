@@ -1,0 +1,35 @@
+//@ run
+// D142: a read lock whose inner locks only read is no frame: nobody writes the value meanwhile, so its binding
+// reads freely and its inner locks cost nothing. Plain readers wait for frames and frames for plain readers.
+use std.io
+use std.thread
+
+struct Stats(u64 hits, u64 misses)
+struct World([Stats] v, u64 epoch)
+
+u0 bump(&mut sync World w) {
+    for _ in 0..3000 {
+        lock *w as r {
+            lock r.v[1] as mut s { s.hits += 1 }
+        }
+    }
+}
+
+u64 sum(&sync World w) {
+    mut u64 total = 0
+    for _ in 0..3000 {
+        lock *w as r {
+            lock r.v[1] as s { total = s.hits + r.epoch }
+        }
+    }
+    total
+}
+
+u8 main() {
+    sync World world = World([Stats(0, 0), Stats(0, 0)], 7)
+    f := thread::spawn bump(&mut world)
+    t := sum(&world)
+    f->join()
+    lock world as w { io::println(f"{w.v[1].hits} {t >= 7}") }
+    0
+}

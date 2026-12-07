@@ -34,7 +34,7 @@ use crate::datastructures::instrumentation::{
     InstrInfo, LockBlock, LockCost, LockSummary, Reason, ReasonKind, Verdict,
 };
 use crate::datastructures::ir::mir::{
-    AtomicLock, Body, InstrId, Local, Operand, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind,
+    AtomicLock, Body, InstrId, Local, LockMode, Operand, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
@@ -160,7 +160,7 @@ pub(crate) fn lower(
         out.blocks.push(LockBlock { id: site.id, targets: names.zip(lowered.iter().map(cost)).collect() });
         let body = bodies.get_mut(&site.id.item).expect("body");
         body.locks.count_erased = options.count_erased;
-        let kept: Vec<(Place, bool)> = site
+        let kept: Vec<(Place, LockMode)> = site
             .targets
             .iter()
             .zip(lowered)
@@ -174,6 +174,13 @@ pub(crate) fn lower(
         out.summary.targets += site.targets.len();
         out.summary.kept_targets += kept.len();
         rewrite(body, site, &kept);
+        // the inner locks of an erased frame are erased with it: no other block on the root can run meanwhile
+        let frame_erased = site.targets.iter().any(|(_, m)| *m == LockMode::Frame)
+            && !kept.iter().any(|(_, m)| *m == LockMode::Frame);
+        for id in inner_ops(body, site.id, frame_erased) {
+            let reason = || Reason::new(ReasonKind::Threads, "another thread may hold an inner lock on the place");
+            out.verdicts.insert(id, if frame_erased { Verdict::Proven } else { Verdict::Residual(vec![reason()]) });
+        }
         let verdict = if lowered.iter().all(|l| *l == Lowering::Erased) {
             out.summary.erased += 1;
             Verdict::Proven
@@ -197,7 +204,7 @@ pub(crate) fn lower(
 fn site_targets(rel: &TypeRel, body: &Body, site: &LockSite) -> Vec<Target> {
     site.targets
         .iter()
-        .map(|(p, exclusive)| {
+        .map(|(p, mode)| {
             let mut types = place_roots(rel, body, p);
             let ty = match p.global {
                 Some(g) if p.projection.is_empty() => Some(rel.tcx.static_ty(g)),
@@ -214,7 +221,7 @@ fn site_targets(rel: &TypeRel, body: &Body, site: &LockSite) -> Vec<Target> {
                 _ => Root::Other,
             };
             let name = format!("`{}`", rel.tcx.place_desc(&body.locals, p));
-            Target { root, types, exclusive: *exclusive, name }
+            Target { root, types, exclusive: mode.writes(), name }
         })
         .collect()
 }
@@ -283,8 +290,31 @@ fn contention_reasons(
     reasons
 }
 
+/// The ids of the inner locks and marks (D142) nested in the frame lock `frame`; with `erase`, they and their
+/// releases are removed from the body.
+fn inner_ops(body: &mut Body, frame: InstrId, erase: bool) -> Vec<InstrId> {
+    let mut out = Vec::new();
+    for st in body.blocks.iter_mut().flat_map(|bb| &mut bb.statements) {
+        let nested = match &st.kind {
+            StatementKind::Rt(op) => match &op.kind {
+                RtOpKind::InnerMark { frame: f, .. } | RtOpKind::InnerLock { frame: f, .. } if *f == frame => {
+                    out.push(op.id);
+                    true
+                }
+                _ => false,
+            },
+            StatementKind::ReleaseInner { frame: f, .. } => *f == frame,
+            _ => false,
+        };
+        if nested && erase {
+            st.kind = StatementKind::Nop;
+        }
+    }
+    out
+}
+
 /// Removes the targets of the block `site` that are not in `kept` from its acquisition and its releases.
-fn rewrite(body: &mut Body, site: &LockSite, kept: &[(Place, bool)]) {
+fn rewrite(body: &mut Body, site: &LockSite, kept: &[(Place, LockMode)]) {
     let (b, k) = site.at;
     if let StatementKind::Rt(op) = &mut body.blocks[b].statements[k].kind
         && let RtOpKind::AcquireLocks { targets } = &mut op.kind
@@ -370,7 +400,7 @@ mod shape {
         if rb != b {
             return None;
         }
-        let exclusive = site.targets[0].1;
+        let exclusive = site.targets[0].1 == LockMode::Write;
         let mut binding: Option<Local> = None;
         let mut writes = 0;
         let mut update: Option<Update> = None;

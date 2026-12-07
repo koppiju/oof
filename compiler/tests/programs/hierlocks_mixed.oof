@@ -1,0 +1,10 @@
+//@ compile-fail: a `lock` block cannot lock places inside `sync` storage together with other storage
+// D142: inner locks live in the side table of their root and are not taken together with other locks.
+struct World([u64] v)
+sync u64 g = 0
+u0 f(&mut sync World w) {
+    lock *w as r {
+        lock r.v[0] as mut a, g as x { a += x }
+    }
+}
+u8 main() { 0 }

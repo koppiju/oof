@@ -206,6 +206,11 @@ impl<'a> Sites<'a> {
             RtOpKind::AcquireLocks { targets } if !targets.is_empty() => {
                 add(NoWait, span, "acquires a lock that another thread may hold (a contended `lock` block)".into())
             }
+            // erased with their frame lock when nothing contends (`hbc::concurrency::locks`)
+            RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. } => {
+                let why = "acquires an inner lock that another thread may hold (a `lock` block inside `sync` storage)";
+                add(NoWait, span, why.into())
+            }
             RtOpKind::Expose { .. } => {
                 alloc(add, span, "registers an exposed address: the runtime's registry may grow on the heap".into())
             }

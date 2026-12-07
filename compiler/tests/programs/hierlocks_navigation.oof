@@ -1,0 +1,11 @@
+//@ compile-fail: the places of this `lock` block are found through different storage
+// D142: the targets of one block are reached through the same growable arrays (here `r.players[0].scores` is read
+// to find only the first target), so that a block never waits while it holds part of what it locks.
+struct Player([u64] scores, u64 total)
+struct World([Player] players)
+u0 f(&mut sync World w) {
+    lock *w as r {
+        lock r.players[0].scores[1] as mut a, r.players[1].total as mut b { b += a }
+    }
+}
+u8 main() { 0 }

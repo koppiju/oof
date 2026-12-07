@@ -177,13 +177,13 @@ fn own_writes(rel: &TypeRel, body: &Body) -> Option<Writes> {
                     }
                 }
                 StatementKind::SetNone(place) => out.record(rel, body, &aliasing, place)?,
-                StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. }) => return None,
+                StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. } | RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. }) => return None,
                 StatementKind::Rt(op) => {
                     if let Some(result) = &op.test {
                         out.record(rel, body, &aliasing, result)?;
                     }
                 }
-                StatementKind::ReleaseLocks { .. } => return None,
+                StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => return None,
                 other => {
                     for place in destroyed_places(other).map(|(places, _)| places).unwrap_or_default() {
                         out.record(rel, body, &aliasing, place)?;

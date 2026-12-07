@@ -137,6 +137,50 @@ pub struct LockOrder {
     pub linked: std::collections::BTreeSet<DefId>,
 }
 
+/// The mode in which a `lock` block holds the reader-writer lock of a shared-mutable root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum LockMode {
+    /// shared with other readers: the block reads the storage
+    Read,
+    /// exclusively: the block reads and writes the storage
+    Write,
+    /// shared with other frames (D142): the block writes parts of the storage only through inner locks
+    /// ([`RtOpKind::InnerLock`]), so it excludes readers and writers, but not other frames
+    Frame,
+}
+
+impl LockMode {
+    pub fn of(mutable: bool) -> LockMode {
+        if mutable { LockMode::Write } else { LockMode::Read }
+    }
+
+    /// Whether the block may write the storage (itself or through inner locks): it contends with every other
+    /// block on the same storage.
+    pub fn writes(self) -> bool {
+        self != LockMode::Read
+    }
+}
+
+/// The mode of an inner lock (D142) on a place inside a shared-mutable root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum InnerMode {
+    /// the block reads the place
+    Read,
+    /// the block writes the place
+    Write,
+    /// the block locks places inside the place further (an intention mark): for reading only, or (`true`) also
+    /// for writing
+    Intention(bool),
+}
+
+/// A target of an [`RtOpKind::InnerLock`]: a place inside the root at the depth `depth` of its ownership tree.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InnerTarget {
+    pub place: Place,
+    pub depth: u32,
+    pub mode: InnerMode,
+}
+
 /// A `lock` block lowered to one atomic access: the block works on a private copy of the global.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AtomicLock {
@@ -469,7 +513,12 @@ pub enum StatementKind {
     /// releases the reader-writer locks of shared-mutable roots acquired by an `AcquireLocks` with the same targets
     /// (at the exit of a `lock` block); not instrumentation. Hybrid borrow checking removes the targets whose lock
     /// is not needed, here and in the acquisition (`passes::hbc::concurrency::locks`)
-    ReleaseLocks { targets: Vec<(Place, bool)> },
+    ReleaseLocks { targets: Vec<(Place, LockMode)> },
+    /// releases the inner locks and intention marks of a `lock` block on places inside the shared-mutable root
+    /// `root` (D142), taken by its [`RtOpKind::InnerMark`]s and its [`RtOpKind::InnerLock`] (at the exit of the
+    /// block); `frame` is the acquisition of the root's frame lock they are nested in, `places` the targets of the
+    /// block (the places its bindings lock, `Body::sync_bindings`). Not instrumentation
+    ReleaseInner { root: Place, frame: InstrId, places: Vec<Place> },
     Nop,
 }
 
@@ -910,7 +959,16 @@ pub enum RtOpKind {
     CheckBounds { index: Operand, len: Operand },
     /// `K`: acquire the reader-writer locks of the shared-mutable roots of the places (exclusively where marked),
     /// all together in a global order; may wait for other threads
-    AcquireLocks { targets: Vec<(Place, bool)> },
+    AcquireLocks { targets: Vec<(Place, LockMode)> },
+    /// `K` (D142): the intention mark of a `lock` block on places inside the shared-mutable root `root` on the
+    /// place `place` (at the depth `depth` of the root's ownership tree), which the block reads to find its targets
+    /// (a growable array, an owner or an optional): taken before the place is read, it keeps other threads from
+    /// locking it (or anything around it) until the block ends. `write`: the block writes inside. `frame` is the
+    /// acquisition of the root's frame lock the block is nested in; may wait for other threads
+    InnerMark { root: Place, place: Place, depth: u32, write: bool, frame: InstrId },
+    /// `K` (D142): acquire the inner locks of the targets of a `lock` block on places inside the shared-mutable root
+    /// `root`, all together; may wait for other threads
+    InnerLock { root: Place, targets: Vec<InnerTarget>, frame: InstrId },
     /// `D`: the thread is about to wait for a context (join, cancel) and must not hold a lock on shared-mutable
     /// storage (also the test `unlocked`)
     CheckNoLocksHeld,

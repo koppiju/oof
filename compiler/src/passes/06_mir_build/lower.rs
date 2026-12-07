@@ -49,6 +49,7 @@ mod control_flow;
 mod errors;
 mod expr;
 mod guards;
+mod inner_locks;
 mod instrumentation;
 mod loops;
 mod moves;
@@ -168,6 +169,9 @@ pub(crate) struct Builder<'a, 'b> {
     temp_sites: Vec<(InstrId, Place, Option<String>)>,
     /// the bindings of `lock` blocks (accesses through them need no access check)
     lock_bindings: HashSet<Local>,
+    /// the bindings of `lock` blocks under a frame lock (D142) through which inner locks are taken in the side table
+    /// of the root
+    frames: HashMap<Local, inner_locks::InnerFrame>,
     /// the by-value bindings of the pattern whose guard is being lowered, with the matched part each denotes in
     /// place (see `guards.rs`)
     guard_bindings: HashMap<LocalId, Place>,
@@ -227,6 +231,7 @@ pub(crate) fn lower_body(
         sites,
         held,
         lock_bindings: HashSet::new(),
+        frames: HashMap::new(),
         temp_sites: Vec::new(),
         guard_bindings: HashMap::new(),
         preplaced: HashMap::new(),
@@ -243,7 +248,7 @@ pub(crate) fn lower_body(
     // consumes its parameter: it is never run by the protocol, which only destroys the fields of such values.
     let is_destructor = tcx.typed.implicit_destructor_owner(owner).is_some();
     let scoped = if is_destructor { vec![] } else { params.clone() };
-    b.scopes.push(Scope { kind: ScopeKind::Block, locals: scoped, views: vec![], locks: vec![], consumed: vec![] });
+    b.scopes.push(Scope { kind: ScopeKind::Block, locals: scoped, views: vec![], locks: vec![], inner: None, consumed: vec![] });
 
     // owners passed in are ownership roots of this frame (the arguments may have been moved out of heap objects,
     // and the receiver of a destructor is a copy of the destroyed object)

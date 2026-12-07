@@ -219,6 +219,7 @@ pub(crate) fn effect_of(kind: &StatementKind) -> (Vec<Local>, Vec<Local>) {
         StatementKind::EmptyObligation(p) => place_locals(p, &mut used),
         StatementKind::CondObligation(o) => o.places().into_iter().for_each(|p| place_locals(p, &mut used)),
         StatementKind::ReleaseLocks { targets } => targets.iter().for_each(|(p, _)| place_locals(p, &mut used)),
+        StatementKind::ReleaseInner { root, .. } => place_locals(root, &mut used),
         StatementKind::Nop => {}
     }
     (used, defined)
@@ -276,6 +277,11 @@ fn rt_locals(op: &RtOpKind, used: &mut Vec<Local>) {
             operand_locals(len, used);
         }
         RtOpKind::AcquireLocks { targets } => targets.iter().for_each(|(p, _)| place_locals(p, used)),
+        RtOpKind::InnerMark { root, place, .. } => [root, place].into_iter().for_each(|p| place_locals(p, used)),
+        RtOpKind::InnerLock { root, targets, .. } => {
+            place_locals(root, used);
+            targets.iter().for_each(|t| place_locals(&t.place, used));
+        }
         RtOpKind::CheckLockOrder { targets } => targets.iter().for_each(|p| place_locals(p, used)),
         RtOpKind::CheckNoLocksHeld => {}
         RtOpKind::FailAssumption { cond, .. } => used.push(*cond),

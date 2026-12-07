@@ -7,7 +7,7 @@
 
 use super::Builder;
 use crate::datastructures::ir::hir::LocalId;
-use crate::datastructures::ir::mir::{BlockId, Local, LocalDecl, Place, RtKind, RtOpKind, StatementKind};
+use crate::datastructures::ir::mir::{BlockId, InstrId, Local, LocalDecl, LockMode, Place, RtKind, RtOpKind, StatementKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::TyId;
 
@@ -38,7 +38,10 @@ pub(super) struct Scope {
     /// held views registered in this scope (`lock`), released at its exit
     pub views: Vec<HeldView>,
     /// the shared-mutable roots locked by this scope (`lock` on `sync` storage), released at its exit
-    pub locks: Vec<(Place, bool)>,
+    pub locks: Vec<(Place, LockMode)>,
+    /// the inner locks of this scope (D142): the root they are in, the acquisition of its frame lock and the
+    /// places of the targets
+    pub inner: Option<(Place, InstrId, Vec<Place>)>,
     /// the sequences consumed by the `for` loop running in this scope: leaving the scope from inside the loop body
     /// (`return`, a thrown or forwarded error) destroys their elements not reached yet first
     pub consumed: Vec<ConsumedSeq>,
@@ -126,7 +129,7 @@ impl Builder<'_, '_> {
 
     /// Opens a scope; returns its depth (the index to pass to [`Self::cleanup`]).
     pub(super) fn push_scope(&mut self, kind: ScopeKind) -> usize {
-        self.scopes.push(Scope { kind, locals: vec![], views: vec![], locks: vec![], consumed: vec![] });
+        self.scopes.push(Scope { kind, locals: vec![], views: vec![], locks: vec![], inner: None, consumed: vec![] });
         self.scopes.len() - 1
     }
 
@@ -165,7 +168,7 @@ impl Builder<'_, '_> {
     /// The exit of `scopes[from..to]` (see [`Self::cleanup`]).
     fn exit_scopes(&mut self, from: usize, to: usize) {
         let mut views = Vec::new();
-        let mut locks = Vec::new();
+        let mut releases = Vec::new();
         let mut places = Vec::new();
         // the bindings of `lock` blocks on shared-mutable globals: their links end while the locks are still held,
         // so they are not held across the release (links held across it must stay counted, `hbc::uncounted`).
@@ -176,11 +179,17 @@ impl Builder<'_, '_> {
         for s in self.scopes[from..to].iter().rev() {
             views.extend(s.views.iter().rev().map(|v| (v.place.clone(), v.mutable, v.arm, v.span)));
             if !s.locks.is_empty() {
-                locks.push(s.locks.clone());
+                releases.push(StatementKind::ReleaseLocks { targets: s.locks.clone() });
+            }
+            if let Some((root, frame, places)) = &s.inner {
+                let (root, frame, places) = (root.clone(), *frame, places.clone());
+                releases.push(StatementKind::ReleaseInner { root, frame, places });
             }
             for l in s.locals.iter().rev() {
                 let globals = !s.locks.is_empty() && s.locks.iter().all(|(p, _)| p.global.is_some() && !p.has_deref());
-                let binding = globals && self.lock_bindings.contains(l);
+                // likewise the bindings of inner locks (D142): the root outlives them under its frame lock, and a
+                // thread that gets the place next may relocate it
+                let binding = (globals || s.inner.is_some()) && self.lock_bindings.contains(l);
                 if binding { &mut bindings } else { &mut places }.push(Place::local(*l));
                 dead.push(*l);
             }
@@ -193,8 +202,8 @@ impl Builder<'_, '_> {
         if !bindings.is_empty() {
             self.push(StatementKind::DestroyGroup { places: bindings, partial: Vec::new(), check: None });
         }
-        for targets in locks {
-            self.push(StatementKind::ReleaseLocks { targets });
+        for release in releases {
+            self.push(release);
         }
         if !places.is_empty() {
             self.push(StatementKind::DestroyGroup { places, partial: Vec::new(), check: None });

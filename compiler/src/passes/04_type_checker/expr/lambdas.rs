@@ -27,6 +27,7 @@ struct Enclosing {
     lambda_errors: Vec<TyId>,
     unsafe_depth: u32,
     context_depth: u32,
+    held_locks: Vec<super::inner_locks::HeldBlock>,
 }
 
 impl<'p> Checker<'p> {
@@ -138,6 +139,7 @@ impl<'p> Checker<'p> {
             lambda_errors: std::mem::take(&mut self.b.lambda_errors),
             unsafe_depth: std::mem::replace(&mut self.b.unsafe_depth, 0),
             context_depth: std::mem::replace(&mut self.b.context_depth, 0),
+            held_locks: std::mem::take(&mut self.b.held_locks),
         }
     }
 
@@ -166,6 +168,7 @@ impl<'p> Checker<'p> {
             false => self.b.error_ty,
         };
         self.b.loops = enclosing.loops;
+        self.b.held_locks = enclosing.held_locks;
         self.b.error_ty = enclosing.error_ty;
         self.b.unsafe_depth = enclosing.unsafe_depth;
         self.b.context_depth = enclosing.context_depth;

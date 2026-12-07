@@ -88,7 +88,7 @@ pub(crate) fn classify(
             }
             for st in &bb.statements {
                 if let StatementKind::Rt(op) = &st.kind
-                    && let RtOpKind::AcquireLocks { .. } = op.kind
+                    && let RtOpKind::AcquireLocks { .. } | RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. } = op.kind
                 {
                     let r = Reason::new(ReasonKind::Threads, "another thread may hold the lock");
                     verdicts.insert(op.id, Verdict::Residual(vec![r]));

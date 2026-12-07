@@ -217,6 +217,13 @@ fn rt(op: &RtOp, ty: &dyn Fn(TyId) -> String) -> String {
         }
         RtOpKind::CheckBounds { index, len } => format!("check_bounds({}, {})", operand(index, ty), operand(len, ty)),
         RtOpKind::AcquireLocks { targets } => format!("acquire_locks({})", lock_targets(targets)),
+        RtOpKind::InnerMark { root, place: p, depth, write, .. } => {
+            format!("inner_mark({}: {} @{depth}, write={write})", place(root), place(p))
+        }
+        RtOpKind::InnerLock { root, targets, .. } => {
+            let ts: Vec<String> = targets.iter().map(|t| format!("{} @{} {:?}", place(&t.place), t.depth, t.mode)).collect();
+            format!("inner_lock({}: {})", place(root), ts.join(", "))
+        }
         RtOpKind::CheckNoLocksHeld => "check_no_locks_held".to_string(),
         RtOpKind::CheckLockOrder { targets } => {
             format!("check_lock_order({})", targets.iter().map(place).collect::<Vec<_>>().join(", "))
@@ -253,13 +260,21 @@ fn statement(s: &StatementKind, ty: &dyn Fn(TyId) -> String) -> String {
         StatementKind::EmptyObligation(p) => format!("EmptyObligation({})", place(p)),
         StatementKind::CondObligation(o) => format!("CondObligation({})", o.cond.render(&place)),
         StatementKind::ReleaseLocks { targets } => format!("ReleaseLocks({})", lock_targets(targets)),
+        StatementKind::ReleaseInner { root, .. } => format!("ReleaseInner({})", place(root)),
         StatementKind::Nop => "nop".into(),
     }
 }
 
 /// `p mut, q` for the targets of a `lock` block on shared-mutable storage.
-fn lock_targets(targets: &[(Place, bool)]) -> String {
-    let ts: Vec<String> = targets.iter().map(|(p, m)| if *m { format!("{} mut", place(p)) } else { place(p) }).collect();
+fn lock_targets(targets: &[(Place, LockMode)]) -> String {
+    let ts: Vec<String> = targets
+        .iter()
+        .map(|(p, m)| match m {
+            LockMode::Read => place(p),
+            LockMode::Write => format!("{} mut", place(p)),
+            LockMode::Frame => format!("{} frame", place(p)),
+        })
+        .collect();
     ts.join(", ")
 }
 

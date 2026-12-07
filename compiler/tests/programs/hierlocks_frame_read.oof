@@ -1,0 +1,12 @@
+//@ compile-fail: `r` cannot be used here: other tasks may write parts of what it locks
+// D142: a read lock whose inner locks write is a frame: other tasks write parts of the value meanwhile, so its
+// binding only names the places of inner locks.
+struct Stats(u64 hits, u64 misses)
+struct World([Stats] v, u64 epoch)
+u0 f(&mut sync World w) {
+    lock *w as r {
+        e := r.epoch
+        lock r.v[0] as mut s { s.hits += e }
+    }
+}
+u8 main() { 0 }

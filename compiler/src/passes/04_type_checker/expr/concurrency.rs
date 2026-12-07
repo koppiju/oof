@@ -11,6 +11,7 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::place::PlaceMut;
+use super::inner_locks::{HeldBinding, HeldBlock, HeldKind, InnerTarget};
 
 /// Whether `name` is one of the associated functions that consume a future: `Future::join`, `Future::cancel`.
 pub(super) fn is_future_fn(name: &str) -> bool {
@@ -28,10 +29,18 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
-        let places: Vec<(ExprId, bool)> = targets.iter().map(|t| self.check_lock_target(t)).collect();
+        let places: Vec<(ExprId, bool, Option<InnerTarget>)> =
+            targets.iter().map(|t| self.check_lock_target(t)).collect();
+        let spans: Vec<(ExprId, Span, Option<hir::LocalId>)> = places
+            .iter()
+            .zip(targets)
+            .map(|((p, _, inner), t)| (*p, t.place.span, inner.as_ref().map(|i| i.base)))
+            .collect();
+        self.check_inner_block(&spans);
         self.b.push_scope();
         let mut out = Vec::new();
-        for (t, (p, sync)) in targets.iter().zip(places) {
+        let mut held = HeldBlock { header: self.lock_header(targets, span), bindings: Vec::new() };
+        for (t, (p, sync, inner)) in targets.iter().zip(places) {
             let pt = self.ety_default(p);
             // the binding of a shared-mutable target links to its contents
             let pt = match self.kind_of(pt) {
@@ -42,23 +51,63 @@ impl<'p> Checker<'p> {
             let l = self.b.add_local(&t.binding.name, ty, false, LocalKind::Binding, t.binding.span);
             self.b.info_mut(l).lock_alias = true;
             self.declare_local(&t.binding.name, l, t.binding.span);
-            out.push(hir::LockTarget { binding: l, mutable: t.mutable, place: p, sync });
+            let kind = match (&inner, sync) {
+                (Some(i), _) => HeldKind::Inner { root: i.root, base: i.base },
+                (None, true) if t.mutable => HeldKind::SyncWrite,
+                (None, true) => HeldKind::SyncRead,
+                (None, false) => HeldKind::View,
+            };
+            let text = self.source_text(t.place.span);
+            held.bindings.push(HeldBinding { local: l, kind, text, frame: None });
+            let inner = inner.map(|i| i.base);
+            out.push(hir::LockTarget { binding: l, mutable: t.mutable, place: p, sync, inner, frame: None });
         }
+        self.b.held_locks.push(held);
         let body = self.check_block(body, ex);
+        let held = self.b.held_locks.pop().expect("the held block");
+        for (t, h) in out.iter_mut().zip(&held.bindings) {
+            t.frame = h.frame;
+            match h.kind {
+                HeldKind::Inner { root, .. } if h.frame.is_some() && !t.mutable => {
+                    self.b.inner_frames.push((root, h.local))
+                }
+                HeldKind::SyncRead if h.frame == Some(true) => {
+                    let mut frames = vec![h.local];
+                    frames.extend(self.b.inner_frames.iter().filter(|(r, _)| *r == h.local).map(|(_, l)| *l));
+                    self.check_frame_uses(body, &frames);
+                }
+                _ => {}
+            }
+        }
+        if self.b.held_locks.is_empty() {
+            self.b.inner_frames.clear();
+        }
         self.b.pop_scope();
         let ty = self.ety(body);
         self.add_expr(ExprKind::Lock { targets: out, body }, ty, span, origin)
     }
 
+    /// The header `lock a as x, ..` of a `lock` block at `span` with the `targets`.
+    fn lock_header(&self, targets: &[ast::LockTarget], span: Span) -> Span {
+        let end = targets.iter().map(|t| t.binding.span.hi).max().unwrap_or(span.lo);
+        Span::new(span.lo, end.max(span.lo))
+    }
+
     /// The place of a `lock` target and whether it is shared-mutable storage. A mutable lock needs a mutable place
     /// or shared-mutable storage.
-    fn check_lock_target(&mut self, t: &ast::LockTarget) -> (ExprId, bool) {
+    fn check_lock_target(&mut self, t: &ast::LockTarget) -> (ExprId, bool, Option<InnerTarget>) {
         let saved = self.b.allow_sync;
         self.b.allow_sync = true;
         let p = self.check_expr(&t.place, Expect::None);
         self.b.allow_sync = saved;
         let sync = self.is_sync_place(p);
+        let inner = if sync { None } else { self.inner_target(p) };
+        if let Some(i) = &inner {
+            self.check_inner_target(i, p, t.place.span, t.mutable);
+        }
         match self.place_mut(p) {
+            // an inner lock writes its place under its own lock (D142)
+            _ if inner.is_some() => {}
             None => {
                 let pt = self.ety(p);
                 if !self.is_error_or_never(pt) {
@@ -92,7 +141,7 @@ impl<'p> Checker<'p> {
             let hint = "store the payload behind an owner (`?*T`)";
             self.report_inline_payload(t.place.span, "a lock cannot be taken on", hint);
         }
-        (p, sync)
+        (p, sync, inner)
     }
 
     /// Whether the place `e` is (a whole) shared-mutable storage: a `sync` variable or global, or the target of a
@@ -216,9 +265,12 @@ impl<'p> Checker<'p> {
         });
         let loops = std::mem::take(&mut self.b.loops);
         let unsafe_depth = std::mem::replace(&mut self.b.unsafe_depth, 0);
+        // a task holds none of the locks of the code that starts it
+        let held = std::mem::take(&mut self.b.held_locks);
         self.b.context_depth += 1;
         let v = self.check_block_with(body, inner_ex, true);
         self.b.context_depth -= 1;
+        self.b.held_locks = held;
         self.b.loops = loops;
         self.b.unsafe_depth = unsafe_depth;
         let t = self.ety_default(v);

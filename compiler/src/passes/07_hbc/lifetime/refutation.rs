@@ -403,7 +403,7 @@ impl<'r> MustLinks<'r> {
             | StatementKind::Rt(_)
             | StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
-            | StatementKind::ReleaseLocks { .. }
+            | StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. }
             | StatementKind::Nop => true,
         }
     }
@@ -580,6 +580,7 @@ fn only_lent(body: &Body, t: Local, lends: &dyn Fn(DefId, usize) -> bool) -> boo
         StatementKind::Drop(p) | StatementKind::SetNone(p) | StatementKind::EmptyObligation(p) => !mentions(p),
         StatementKind::CondObligation(c) => !c.places().into_iter().any(mentions),
         StatementKind::ReleaseLocks { targets } => !targets.iter().any(|(p, _)| mentions(p)),
+        StatementKind::ReleaseInner { root, .. } => !mentions(root),
         StatementKind::DestroyGroup { places, .. } => places.iter().all(|p| !mentions(p) || p.whole_local() == Some(t)),
         StatementKind::StorageLive(_)
         | StatementKind::StorageDead(_)

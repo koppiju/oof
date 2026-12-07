@@ -409,8 +409,8 @@ impl<'r> Facts<'r> {
                     self.write(s, p);
                 }
             }
-            StatementKind::ReleaseLocks { .. } => self.kill_volatile(s),
-            StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. }) => self.kill_volatile(s),
+            StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => self.kill_volatile(s),
+            StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. } | RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. }) => self.kill_volatile(s),
             StatementKind::StorageDead(_)
             | StatementKind::Rt(_)
             | StatementKind::EmptyObligation(_)

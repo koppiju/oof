@@ -146,7 +146,13 @@ impl<'c> BodyCheck<'c> {
                 {
                     creations.entry(place.local).or_default().push(self.creation(span, rv, place));
                 }
-                StatementKind::ReleaseLocks { targets } => found.extend(self.held_at_release(s, at, targets)),
+                StatementKind::ReleaseLocks { targets } => {
+                    let places: Vec<&Place> = targets.iter().map(|(p, _)| p).collect();
+                    found.extend(self.held_at_release(s, at, &places))
+                }
+                StatementKind::ReleaseInner { places, .. } => {
+                    found.extend(self.held_at_release(s, at, &places.iter().collect::<Vec<_>>()))
+                }
                 _ => {}
             }
         });
@@ -166,12 +172,12 @@ impl<'c> BodyCheck<'c> {
     }
 
     /// The holders that still hold links derived from the bindings whose locks the statement at `at` releases.
-    fn held_at_release(&self, s: &Pts, at: Location, targets: &[(Place, bool)]) -> Vec<Found> {
+    fn held_at_release(&self, s: &Pts, at: Location, targets: &[&Place]) -> Vec<Found> {
         let released: Vec<Local> = self
             .body
             .sync_bindings
             .iter()
-            .filter(|(_, locked)| targets.iter().any(|(p, _)| p == *locked))
+            .filter(|(_, locked)| targets.contains(locked))
             .map(|(b, _)| *b)
             .collect();
         if released.is_empty() {
@@ -199,7 +205,7 @@ impl<'c> BodyCheck<'c> {
                 StatementKind::StorageDead(l) => {
                     out.insert(*l);
                 }
-                StatementKind::ReleaseLocks { .. } => {}
+                StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => {}
                 _ => break,
             }
         }

@@ -1,0 +1,53 @@
+//@ run
+// D142: one task pushes players (an inner write lock on the array itself), others write players while they hold
+// the array for reading (an inner read lock that locks further) or lock one player directly. The push waits until
+// no player is locked, and no player is locked while the array relocates.
+use std.io
+use std.thread
+
+struct Stats(u64 hits, u64 misses)
+struct Player([char] name, Stats stats)
+struct World([Player] players, u64 epoch)
+
+u0 add_player(&mut sync World w) {
+    lock *w as r {
+        lock r.players as mut ps {
+            ps.push(Player("new", Stats(0, 0)))
+        }
+    }
+}
+
+u0 score_all(&mut sync World w) {
+    lock *w as r {
+        lock r.players as ps {
+            for i in 0..ps.len {
+                lock ps[i].stats as mut s { s.hits += 1 }
+            }
+        }
+    }
+}
+
+u0 rename(&mut sync World w, usize i) {
+    lock *w as r {
+        lock r.players[i] as mut p {
+            p.name.push('x')
+            p.stats.misses += 1
+        }
+    }
+}
+
+u8 main() {
+    sync World world = World([Player("a", Stats(0, 0)), Player("b", Stats(0, 0))], 0)
+    f1 := thread::spawn { for _ in 0..2000 { score_all(&mut world) } }
+    f2 := thread::spawn { for _ in 0..300 { add_player(&mut world) } }
+    f3 := thread::spawn { for _ in 0..2000 { rename(&mut world, 1) } }
+    f4 := thread::spawn { for _ in 0..2000 { score_all(&mut world) } }
+    f1->join()
+    f2->join()
+    f3->join()
+    f4->join()
+    lock world as w {
+        io::println(f"{w.players.len} {w.players[0].stats.hits} {w.players[1].stats.misses} {w.players[1].name.len}")
+    }
+    0
+}

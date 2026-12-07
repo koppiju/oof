@@ -89,8 +89,8 @@ pub(super) fn unsupported(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> bool 
     bodies.values().any(|body| {
         let threads = body.blocks.iter().any(|bb| {
             let locks = bb.statements.iter().any(|st| match &st.kind {
-                StatementKind::ReleaseLocks { .. } => true,
-                StatementKind::Rt(op) => matches!(op.kind, RtOpKind::AcquireLocks { .. }),
+                StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => true,
+                StatementKind::Rt(op) => matches!(op.kind, RtOpKind::AcquireLocks { .. } | RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. }),
                 _ => false,
             });
             let starts = matches!(

@@ -190,7 +190,7 @@ pub(crate) fn written_global(st: &StatementKind) -> Vec<DefId> {
         StatementKind::DestroyGroup { places, .. } => places.iter().filter_map(|p| p.global).collect(),
         StatementKind::Rt(op) => match &op.kind {
             RtOpKind::AcquireLocks { targets } => {
-                targets.iter().filter(|(_, exclusive)| *exclusive).filter_map(|(p, _)| p.global).collect()
+                targets.iter().filter(|(_, mode)| mode.writes()).filter_map(|(p, _)| p.global).collect()
             }
             _ => vec![],
         },

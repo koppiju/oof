@@ -40,6 +40,7 @@ enum Kind {
     Context,
     SyncLet,
     SyncLock,
+    InnerLock,
     Conditioned,
     Tupled,
     CompareAddresses,
@@ -61,7 +62,7 @@ impl Gen {
         let nest = self.cur.blocks < self.limits.block_depth;
         let in_loop = self.cur.loops > self.cur.break_floor;
         let may_exit = !self.cur.no_exit;
-        let table: [(Kind, usize); 34] = [
+        let table: [(Kind, usize); 35] = [
             (Let, 26),
             (Assign, 16),
             (StoreLink, 8),
@@ -93,6 +94,7 @@ impl Gen {
             (Context, if nest { self.limits.context_weight } else { 0 }),
             (SyncLet, if self.limits.sequential { 0 } else { 1 }),
             (SyncLock, if self.limits.sequential { 0 } else { 4 }),
+            (InnerLock, if self.globals.world { 5 } else { 0 }),
             (Conditioned, if nest { 5 } else { 0 }),
             (Tupled, 5),
             (CompareAddresses, 3),
@@ -133,6 +135,7 @@ impl Gen {
                 Context => self.context_stmt(),
                 SyncLet => self.sync_let(),
                 SyncLock => self.sync_lock(),
+                InnerLock => self.inner_lock(),
                 Conditioned => self.conditioned(),
                 Tupled => self.tupled(),
                 CompareAddresses => self.compare_addresses(),

@@ -1,0 +1,30 @@
+//@ run
+// D142: tasks write the statistics of different players under inner write locks while all of them hold the
+// world as a frame (a read lock whose inner locks write); two tasks on the same player take turns. Built with
+// ThreadSanitizer, the program has no data race.
+use std.io
+use std.thread
+
+struct Stats(u64 hits, u64 misses)
+struct Player([char] name, Stats stats)
+struct World([Player] players)
+
+u0 score(&mut sync World w, usize i) {
+    lock *w as r {
+        lock r.players[i].stats as mut s {
+            s.hits += 1
+        }
+    }
+}
+
+u8 main() {
+    sync World world = World([Player("a", Stats(0, 0)), Player("b", Stats(0, 0))])
+    f1 := thread::spawn { for _ in 0..5000 { score(&mut world, 0) } }
+    f2 := thread::spawn { for _ in 0..5000 { score(&mut world, 1) } }
+    f3 := thread::spawn { for _ in 0..5000 { score(&mut world, 0) } }
+    f1->join()
+    f2->join()
+    f3->join()
+    lock world as w { io::println(f"{w.players[0].stats.hits} {w.players[1].stats.hits}") }
+    0
+}

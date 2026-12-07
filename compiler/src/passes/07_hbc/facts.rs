@@ -537,7 +537,7 @@ impl Facts<'_> {
             StatementKind::DestroyGroup { places, .. } => self.destruction(s, places, st),
             StatementKind::Rt(op) => rt_op(s, op),
             // without the lock, another thread may link to or view the storage, and an access to it fails
-            StatementKind::ReleaseLocks { .. } => kill(s, not_unlocked),
+            StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => kill(s, not_unlocked),
             StatementKind::EmptyObligation(_) | StatementKind::CondObligation(_) | StatementKind::Nop => {}
         }
     }
@@ -951,7 +951,7 @@ fn rt_op(s: &mut State, op: &RtOp) {
     match &op.kind {
         RtOpKind::Retain { .. } | RtOpKind::Replace { .. } => kill(s, is_unlinked),
         RtOpKind::EnterView { .. } => kill(s, |f| matches!(f, Fact::Unviewed(_))),
-        RtOpKind::AcquireLocks { .. } => s.clear(),
+        RtOpKind::AcquireLocks { .. } | RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. } => s.clear(),
         _ => {}
     }
     let Some(fact) = fact_of(op) else { return };

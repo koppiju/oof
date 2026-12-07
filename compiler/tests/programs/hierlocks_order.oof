@@ -1,0 +1,14 @@
+//@ compile-fail: `r.players[1]` is not inside the place the innermost `lock` block holds
+// D142: inner locks nest in tree order; a sibling of the held place is locked together with it, not inside it.
+struct Stats(u64 hits, u64 misses)
+struct Player([char] name, Stats stats)
+struct World([Player] players)
+
+u0 f(&mut sync World w) {
+    lock *w as r {
+        lock r.players[0] as mut a {
+            lock r.players[1] as mut b { b.stats.hits += a.stats.hits }
+        }
+    }
+}
+u8 main() { 0 }

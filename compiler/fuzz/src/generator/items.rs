@@ -18,6 +18,7 @@ impl Gen {
             constant: self.rng.chance(50),
             shared: self.rng.chance(40),
             slot: self.rng.chance(40).then(|| self.rng.below(self.structs.len())),
+            world: !self.limits.sequential && self.rng.chance(30),
         };
         self.declare_fns();
 
@@ -154,6 +155,9 @@ impl Gen {
         }
         if self.globals.shared {
             out.push(format!("sync i64 {SHARED} = 0"));
+        }
+        if self.globals.world {
+            out.extend(super::concurrency::WORLD_ITEMS.iter().map(|s| s.to_string()));
         }
         if let Some(s) = self.globals.slot {
             out.push(format!("@tls mut ?*mut {} {SLOT} = none", struct_name(s)));
