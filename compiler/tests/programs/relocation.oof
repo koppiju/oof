@@ -6,5 +6,5 @@ u8 main() {
     b.push(1)
     &i32 r = &b[0]
     for i in 0..100 { b.push(i) }
-    0
+    *r as u8
 }

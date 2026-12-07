@@ -29,13 +29,12 @@ fn a_holder_that_may_link_into_the_region_keeps_the_check() {
     assert!(!reasons.contains(&ReasonKind::HeapTarget), "the region is tracked: {reasons:?}");
 }
 
-/// A link variable that is not used after the check still holds its link until the end of its scope: the check
-/// stays, with a reason of its own.
+/// A link variable that is not used after the check has ended at its last use (D124): the check is proven.
 #[test]
-fn an_unused_holder_keeps_the_check_as_an_unused_link() {
+fn a_holder_not_used_after_the_check_has_ended() {
     let o =
         run(&format!("{BOX}u8 main() {{ mut x := Box(new N(1))\n &N r = &*x.p\n i32 v = r.v\n x.p = new N(2)\n 0 }}"));
-    assert_eq!(o.reasons("main", RtKind::LifetimeCheck), vec![ReasonKind::UnusedLink]);
+    assert!(o.hbc.diags.is_empty() && o.all_proven("main", RtKind::LifetimeCheck));
 }
 
 #[test]

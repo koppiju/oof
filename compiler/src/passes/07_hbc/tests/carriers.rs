@@ -28,14 +28,17 @@ fn links_in_local_values_end_with_the_values() {
     }
 }
 
+/// A local value of links ends at its last use (D124), like a link variable: unused, it holds no link at the check;
+/// used afterwards, it keeps the check.
 #[test]
-fn a_local_value_that_holds_a_link_keeps_the_check() {
-    assert_eq!(reasons_of("c := Pair(&*x.p, 0)"), vec![ReasonKind::UnusedLink]);
+fn a_local_value_that_holds_a_link_ends_at_its_last_use() {
+    for unused in ["c := Pair(&*x.p, 0)", "mut d := Pair(&*x.p, 0)\n { c := Pair(&*x.p, 0)\n d = c }"] {
+        let o = run(&main_with(unused));
+        assert!(o.hbc.diags.is_empty() && o.all_proven("main", RtKind::LifetimeCheck), "{unused}");
+    }
     let used_later =
         format!("{TYPES}u8 main() {{ mut x := Box(new N(1))\n c := Pair(&*x.p, 0)\n x.p = new N(2)\n c.a.v as u8 }}");
     assert_eq!(run(&used_later).reasons("main", RtKind::LifetimeCheck), vec![ReasonKind::PathJoin]);
-    // a copy holds the link too; assigning a field does not end the link of another one
-    assert_eq!(reasons_of("mut d := Pair(&*x.p, 0)\n { c := Pair(&*x.p, 0)\n d = c }"), vec![ReasonKind::UnusedLink]);
 }
 
 #[test]

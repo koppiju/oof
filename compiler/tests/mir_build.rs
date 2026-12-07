@@ -225,6 +225,7 @@ fn#0(_1: [i32; 4]) -> i32 {
     );
 }
 
+/// The link in `r` ends right after its last use (D124), before the checked destruction of `x` at the scope exit.
 #[test]
 fn linked_local_is_checked_at_scope_exit() {
     snapshot(
@@ -243,13 +244,107 @@ fn#0() -> i32 {
         _3 = &_2;
         rt l0001 retain(_3);
         _0 = copy (*_3);
-        DestroyGroup([_3, _2], check L0001);
+        DestroyGroup([_3]);
+        DestroyGroup([_2], check L0001);
         StorageDead(_3);
         StorageDead(_2);
         return;
     }
 }
 "#,
+    );
+}
+
+/// D124: a link ends after its last use on every path — in the branch that uses it after that use, at the start of
+/// the branch that does not.
+#[test]
+fn link_ends_after_its_last_use_on_every_path() {
+    snapshot(
+        "i32 pick(u1 c) {\n x := 5\n &i32 r = &x\n if c { *r } else { 0 }\n}\nu8 main() { 0 }",
+        "pick",
+        r#"
+fn#0(_1: u1) -> i32 {
+    let _0: i32;
+    let _2: u0;
+    let _3: i32; // x
+    let _4: &i32; // r
+    let _5: u1;
+    bb0: {
+        StorageLive(_3);
+        _3 = const 5_i32;
+        StorageLive(_4);
+        _4 = &_3;
+        rt l0001 retain(_4);
+        StorageLive(_5);
+        _5 = copy _1;
+        if copy _5 -> [true: bb2, false: bb3];
+    }
+    bb1: {
+        StorageDead(_5);
+        DestroyGroup([_3], check L0001);
+        StorageDead(_4);
+        StorageDead(_3);
+        StorageDead(_1);
+        return;
+    }
+    bb2: {
+        _0 = copy (*_4);
+        DestroyGroup([_4]);
+        goto bb1;
+    }
+    bb3: {
+        DestroyGroup([_4]);
+        _0 = const 0_i32;
+        goto bb1;
+    }
+}"#,
+    );
+}
+
+/// D124: a link used in a loop lives as long as the loop and ends where the loop is left.
+#[test]
+fn link_used_in_a_loop_ends_at_the_loop_exit() {
+    snapshot(
+        "i32 sum() {\n x := 5\n &i32 r = &x\n mut i32 s = 0\n while s < 3 { s += *r }\n s\n}\nu8 main() { 0 }",
+        "sum",
+        r#"
+fn#0() -> i32 {
+    let _0: i32;
+    let _1: u0;
+    let _2: i32; // x
+    let _3: &i32; // r
+    let mut _4: i32; // s
+    let _5: u1;
+    bb0: {
+        StorageLive(_2);
+        _2 = const 5_i32;
+        StorageLive(_3);
+        _3 = &_2;
+        rt l0001 retain(_3);
+        StorageLive(_4);
+        _4 = const 0_i32;
+        goto bb1;
+    }
+    bb1: {
+        StorageLive(_5);
+        _5 = Lt(copy _4, const 3_i32);
+        if copy _5 -> [true: bb3, false: bb2];
+    }
+    bb2: {
+        DestroyGroup([_3]);
+        StorageDead(_5);
+        _0 = copy _4;
+        DestroyGroup([_2], check L0001);
+        StorageDead(_4);
+        StorageDead(_3);
+        StorageDead(_2);
+        return;
+    }
+    bb3: {
+        _4 = Add(copy _4, copy (*_3));
+        goto bb1;
+    }
+}"#,
     );
 }
 
@@ -1199,4 +1294,15 @@ fn tls_initializers_cannot_start_contexts() {
     let errs = lift_contexts(src);
     assert_eq!(errs[0].msg, "the initializer of `table` reads `table` itself before it is initialized");
     assert!(errs[0].notes.iter().any(|n| n.contains("made by a context")), "{:?}", errs[0].notes);
+}
+
+/// D124: the binding of a `lock` block is not a link that ends at its last use: it lives, with the held view, until
+/// the end of the block.
+#[test]
+fn lock_binding_lives_until_the_end_of_the_block() {
+    let b = build("u8 main() {\n mut x := 1\n lock x as mut v {\n v += 1\n i32 y = 2\n }\n 0\n}");
+    let f = b.pretty("main");
+    let view_ends = f.find("exit_view(_2").expect("the view ends");
+    let binding_ends = f.find("DestroyGroup([_3])").expect("the binding ends");
+    assert!(view_ends < binding_ends && f.find("_4 = const 2_i32").unwrap() < binding_ends, "{f}");
 }

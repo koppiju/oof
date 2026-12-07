@@ -254,6 +254,18 @@ impl<'a> TyCx<'a> {
         frozen
     }
 
+    /// Whether destroying a value of the type does nothing but release links: it stores links (inline), but no
+    /// owners, growable arrays, promises, and no struct or enum with a destructor. Local variables of such types end
+    /// at their last use (D124, `mir_build::last_use`).
+    pub fn destroys_only_links(&self, ty: TyId) -> bool {
+        self.has_link(ty)
+            && !self.reaches(ty, true, &|k| match k {
+                TyKind::Owner { .. } | TyKind::Buffer(_) | TyKind::Promise(_) => true,
+                TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.typed.destructor(*def).is_some(),
+                _ => false,
+            })
+    }
+
     /// Whether a value of the type stores a link (by value, not behind owners).
     pub fn has_link(&self, ty: TyId) -> bool {
         self.reaches(ty, false, &|k| matches!(k, TyKind::Link { .. } | TyKind::Slice { .. }))

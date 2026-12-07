@@ -48,7 +48,8 @@
 //! destroyed together with everything it owns.
 //!
 //! An assignment to a local drops the facts in which it is the base (its target root changes) and replaces its
-//! own. The rule that uses the facts ([`Ownership::classify`]) additionally requires that neither the base nor
+//! own. Destroying a local drops them too, except for a local that only holds links: its end (at its last use,
+//! D124) does not change its target root. The rule that uses the facts ([`Ownership::classify`]) additionally requires that neither the base nor
 //! the moved local is *addressed* (no link to the local's own storage exists through which it could be
 //! reassigned behind the analysis' back).
 //!
@@ -142,6 +143,12 @@ impl Provenance {
             });
             facts.retain(|_, bases| !bases.is_empty());
         }
+    }
+
+    /// Forgets the facts about `l`, but not the facts whose base is `l`.
+    fn forget_own(&mut self, l: Local) {
+        self.outside.remove(&l);
+        self.below.remove(&l);
     }
 
     fn clear(&mut self) {
@@ -362,7 +369,12 @@ impl OriginFlow<'_> {
             }
             StatementKind::DestroyGroup { places, .. } => {
                 for l in places.iter().filter_map(Place::whole_local) {
-                    s.forget_local(l);
+                    // the end of a link (D124) leaves its target root in place: the facts with it as base stay
+                    // true until it is assigned again
+                    match self.rel.tcx.destroys_only_links(self.body.local(l).ty) {
+                        true => s.forget_own(l),
+                        false => s.forget_local(l),
+                    }
                 }
             }
             _ => {}

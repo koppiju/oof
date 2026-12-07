@@ -4,7 +4,7 @@
 //! The must analysis proves that the holder links into the target on every path to the check, so the last
 //! assignments of the holder on the paths to the check are its link creations (directly, or as copies of another
 //! holder). After the check, the first uses of the holder and its end (the end of its scope, or an assignment
-//! replacing the whole link) show how long the link lives.
+//! replacing the whole link, unless it ends right at its last use) show how long the link lives.
 
 use crate::datastructures::ir::mir::{Body, InstrId, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind};
 use crate::datastructures::span::Span;
@@ -145,14 +145,19 @@ fn after(body: &Body, holder: Local, at: Location, sites: &mut LinkSites) {
     while let Some((b, start)) = work.pop() {
         let bb = &body.blocks[b];
         let mut ended = false;
+        let mut just_used = false;
         for st in bb.statements.iter().skip(start) {
-            if statement_uses(&st.kind, holder) {
-                add_use(&mut sites.used, st.origin.span);
-            }
             if ends(&st.kind, holder) {
-                sites.ends = sites.ends.or(Some(st.origin.span));
+                // a link that ends right at its last use (D124) is shown by that use
+                if !just_used {
+                    sites.ends = sites.ends.or(Some(st.origin.span));
+                }
                 ended = true;
                 break;
+            }
+            just_used = statement_uses(&st.kind, holder);
+            if just_used {
+                add_use(&mut sites.used, st.origin.span);
             }
         }
         if ended {

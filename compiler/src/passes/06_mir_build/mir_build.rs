@@ -15,7 +15,8 @@
 //! 1. lowering of all bodies ([`lower`]): HIR → control-flow graph. Scope exits are emitted as unelaborated
 //!    `DestroyGroup { check: None }` statements listing every local of the exited scopes (reverse declaration
 //!    order); overwrites of values that need destruction are preceded by a `Drop(place)` marker. Runtime
-//!    operations (`l`, `O`, `o`, `B`, `R`, `a`, `A`) are inserted with provisional ids.
+//!    operations (`l`, `O`, `o`, `B`, `R`, `a`, `A`) are inserted with provisional ids. At the end of lowering, the
+//!    locals that only hold links get a `Drop` marker right after their last use ([`last_use`], D124);
 //! 2. over all bodies: the moves out of fields that a user destructor reads are errors
 //!    ([`lower::moved_fields_read_by_destructors`]), and so is the unpacking of the receiver of a destructor whose
 //!    values may be linked ([`lower::unpacked_linked_receivers`]);
@@ -38,6 +39,7 @@
 //!   of the enclosing body) and `structured` (structured contexts, links in shared-mutable storage),
 //! - `ty_cx.rs`: type queries on places ([`TyCx`]: place types, destruction needs, ownership containers, place
 //!   descriptions), shared with `hbc` and code generation,
+//! - `last_use.rs`: links held in local variables end at their last use (liveness),
 //! - `lower.rs`: lowering, with the sub-modules in `lower/`: `scopes`, `places`, `operands`, `rvalues`,
 //!   `instrumentation`, `expr`, `statements`, `control_flow`, `loops`, `patterns`, `calls`, `errors` (handled
 //!   calls of fallible functions, `oof`), `access` and `receiver_moves`,
@@ -52,6 +54,7 @@ mod contexts;
 mod elaborate;
 mod init_order;
 mod lambdas;
+mod last_use;
 mod lower;
 pub mod pretty;
 mod sites;

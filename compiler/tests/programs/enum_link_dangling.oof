@@ -1,5 +1,7 @@
 //@ panic: runtime check L
-// A link stored in an enum payload keeps its target alive: destroying the target first fails the lifetime check.
+// A link stored in an enum payload keeps its target alive while it is used: destroying the target first fails the
+// lifetime check.
+use std.io
 copy struct Node(i32 value)
 copy enum Ref(One(&Node), Nothing)
 
@@ -7,6 +9,7 @@ u8 main() {
     mut a := new Node(1)
     r := Ref::One(&*a)
     s := r
-    a = new Node(2)                     // destroys the old node while `r` and `s` link to it
+    a = new Node(2)                     // destroys the old node while `s` links to it
+    if Ref::One(n) = s { io::println("%", n.value) }
     0
 }

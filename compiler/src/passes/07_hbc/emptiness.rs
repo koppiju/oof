@@ -200,11 +200,15 @@ impl<'r> Emptiness<'r> {
     }
 
     /// Whether the statement may write through a link: an assignment through a dereference, or a destruction (which
-    /// may run a destructor).
-    fn writes_through_links(st: &StatementKind) -> bool {
+    /// may run a destructor), except the end of locals that only hold links (D124).
+    fn writes_through_links(&self, st: &StatementKind) -> bool {
+        let only_links = |p: &Place| {
+            p.whole_local().is_some_and(|l| self.rel.tcx.destroys_only_links(self.body.local(l).ty))
+        };
         match st {
             StatementKind::Assign(dest, _) | StatementKind::SetNone(dest) => dest.has_deref(),
-            StatementKind::Drop(_) | StatementKind::DestroyGroup { .. } => true,
+            StatementKind::DestroyGroup { places, .. } => !places.iter().all(only_links),
+            StatementKind::Drop(_) => true,
             _ => false,
         }
     }
@@ -217,7 +221,7 @@ impl<'r> Emptiness<'r> {
     }
 
     fn statement(&self, s: &mut State, st: &StatementKind) {
-        if Self::writes_through_links(st) {
+        if self.writes_through_links(st) {
             self.through_links(s);
         }
         match st {

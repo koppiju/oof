@@ -59,11 +59,15 @@ fn partially_moved_local_with_local_link_is_proven() {
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
 }
 
+/// A link that ends at its last use (D124) holds nothing after it, even in a loop: storing a link to a variable of
+/// the loop body needs no check while the link is not used in the next iteration.
 #[test]
-fn link_outliving_its_target_in_a_loop_is_counted() {
+fn link_outliving_its_target_in_a_loop() {
     let o = run("use std.io\nu8 main() { mut ?&i32 r = none\n for i in 0..3 { x := i\n r = some(&x) }\n 0 }");
-    let reasons = o.reasons("main", RtKind::LifetimeCheck);
-    assert!(reasons.contains(&ReasonKind::Loop), "{reasons:?}");
+    assert!(o.hbc.diags.is_empty() && o.all_proven("main", RtKind::LifetimeCheck));
+    let o = run("use std.io\nu8 main() { mut ?&i32 r = none\n for i in 0..3 {\n if some(v) = r { io::println(\"%\", *v) }\n \
+                 x := i\n r = some(&x) }\n 0 }");
+    assert!(o.reasons("main", RtKind::LifetimeCheck).contains(&ReasonKind::Loop));
 }
 
 #[test]
@@ -123,7 +127,7 @@ fn relocation_under_a_definite_link_is_not_refuted() {
 
 #[test]
 fn definite_violation_is_refuted() {
-    let src = "copy struct P(i32 x)\nu8 main() { mut ?*P p = some(new P(1))\n &P r = &*p?!\n p = none\n 0 }";
+    let src = "copy struct P(i32 x)\nu8 main() { mut ?*P p = some(new P(1))\n &P r = &*p?!\n p = none\n r.x as u8 }";
     let o = run(src);
     assert_eq!(o.hbc.diags.len(), 1);
     let d = &o.hbc.diags[0];
@@ -133,7 +137,7 @@ fn definite_violation_is_refuted() {
         vec![
             "4: overwriting `p` destroys its old value",
             "3: `r` links into `p` here",
-            "5: the link in `r` lives until here",
+            "5: the link in `r` is still used here",
         ]
     );
     assert!(d.hints()[0].starts_with("use the link stored in `r` only before this point"), "{:?}", d.hints());
@@ -186,18 +190,26 @@ fn local_linked_to_a_callee_using_its_metadata_keeps_its_header() {
 #[test]
 fn links_into_possibly_empty_buffers_are_not_refuted() {
     let o = run("u8 main() { mut a := new [i32]\n []i32 s = &a\n discard a\n\
-         mut b := new [i32]\n []mut i32 t = b[0..0]\n b = new [i32]\n 0 }");
-    assert!(o.hbc.diags.is_empty(), "{:?}", o.hbc.diags.iter().map(|d| &d.msg).collect::<Vec<_>>());
+         mut b := new [i32]\n []mut i32 t = b[0..0]\n b = new [i32]\n (s.len + t.len) as u8 }");
+    let errors: Vec<&String> = o.hbc.diags.iter().map(|d| &d.msg).collect();
+    assert!(errors.iter().all(|e| !e.contains("always fails")), "{errors:?}");
 }
 
 #[test]
 fn links_proving_buffer_storage_are_refuted() {
     // the element link and the slice with a positive constant bound prove that the storage exists
-    for link in ["&i32 r = &b[0]", "[]i32 r = b[0..1]"] {
-        let o = run(&format!("u8 main() {{ mut b := new [i32]\n b.push(1)\n {link}\n discard b\n 0 }}"));
+    for (link, read) in [("&i32 r = &b[0]", "*r"), ("[]i32 r = b[0..1]", "r[0]")] {
+        let o = run(&format!("u8 main() {{ mut b := new [i32]\n b.push(1)\n {link}\n discard b\n i32 v = {read}\n 0 }}"));
         assert_eq!(o.hbc.diags.len(), 1, "{link}");
         let d = &o.hbc.diags[0];
         assert!(d.msg.contains("destroying the value moved out of `b`"), "the variable is named: {}", d.msg);
         assert!(d.notes.iter().any(|n| n.contains("before `b` is destroyed")), "{:?}", d.notes);
     }
+}
+
+/// D124: links that are not used after a destruction have ended: the check is proven, as Rust accepts such code.
+#[test]
+fn a_link_not_used_after_its_target_is_destroyed_has_ended() {
+    let o = run("copy struct P(i32 x)\nu8 main() { mut p := new P(1)\n &P r = &*p\n i32 v = r.x\n p = new P(3)\n 0 }");
+    assert!(o.hbc.diags.is_empty() && o.all_proven("main", RtKind::LifetimeCheck));
 }

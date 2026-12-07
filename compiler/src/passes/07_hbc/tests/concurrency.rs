@@ -92,7 +92,7 @@ fn isolation_of_values_without_links_is_proven() {
     // a link of the starting function still points into the moved object: the check stays, naming the holder
     let o = run("copy struct N(i32 x)\nu8 main() { n := new N(1)\n &N l = &*n\n i32 a = l.x\n \
                  p := context { m := n\n m.x }\n i32 r = Promise::join(p)\n 0 }");
-    assert_eq!(o.reasons("main", RtKind::IsolationCheck), vec![ReasonKind::UnusedLink], "`l` is not used again");
+    assert!(o.all_proven("main", RtKind::IsolationCheck), "`l` is not used again: it ends at its last use");
     let o = run("copy struct N(i32 x)\nu8 main() { n := new N(1)\n &N l = &*n\n \
                  p := context { m := n\n m.x }\n i32 r = Promise::join(p) + l.x\n 0 }");
     assert_eq!(o.reasons("main", RtKind::IsolationCheck), vec![ReasonKind::PathJoin], "`l` is used afterwards");
