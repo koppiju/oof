@@ -1,0 +1,20 @@
+//@ compile-fail: the `catch` after it handles `*s.get(7)`, not the call
+// D241: `catch` binds as loosely as `else`, so a prefix operator before a fallible call takes the call first and the
+// `catch` handles the whole operand; the error at the unhandled call explains this and gives the parenthesized form.
+@copy
+enum RangeErr(OutOfRange)
+
+struct Store([i32] items)
+
+impl Store {
+    &i32 .get(usize i) !RangeErr {
+        if i >= this.items.len { oof::OutOfRange }
+        &this.items[i]
+    }
+}
+
+u8 main() {
+    s := Store([10, 20, 30])
+    i32 y = *s.get(7) catch 0
+    0
+}

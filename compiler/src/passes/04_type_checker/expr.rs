@@ -190,7 +190,7 @@ impl<'p> Checker<'p> {
             K::Index { base, index } => self.check_index(base, index, ex, span, origin),
             K::Unwrap(inner) => self.check_unwrap(inner, span, origin),
             K::Abort(call) => self.check_abort(call, span, origin),
-            K::Catch { expr, binding, handler } => self.check_catch(expr, binding.as_ref(), handler, ex, span, origin),
+            K::Catch { expr, handler } => self.check_catch(expr, handler, ex, span, origin),
             K::Forward(call) => self.check_forward(call, span, origin),
             K::OptChain(inner) => self.check_opt_chain(inner, ex, span, origin),
             K::OptBind(_) => self.chain_payload(e.id, span, origin),

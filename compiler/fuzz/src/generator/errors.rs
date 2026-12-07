@@ -430,7 +430,7 @@ impl Scenario {
     }
 
     /// A call of the previous worker (`call`, of kind `from`) whose outcome is handled immediately, as an `i32`
-    /// expression; `own`: the error type of the calling worker (`None`: the runner).
+    /// operand (a `catch` is parenthesized); `own`: the error type of the calling worker (`None`: the runner).
     fn handled_call(&mut self, call: &str, from: Kind, own: Option<Kind>) -> String {
         if own.is_some_and(|own| own.forwards_from(from)) && self.rng.chance(45) {
             return format!("{call}!");
@@ -438,10 +438,10 @@ impl Scenario {
         let lose = self.rng.chance(50);
         if self.breaker && from.linear() && lose {
             // breaker: a linear error destroyed by a `catch` without binding
-            return format!("{call} catch {{ 0 }}");
+            return format!("({call} catch {{ 0 }})");
         }
         let body = self.catch_body(from, own);
-        format!("{call} {body}")
+        format!("({call} {body})")
     }
 
     /// A call of the previous worker whose outcome is stored as a result and handled later; adds the value to `acc`.
@@ -460,13 +460,13 @@ impl Scenario {
             1 => {
                 let r2 = self.fresh("r");
                 self.line(format!("{r2} := {r}"));
-                self.line(format!("{acc} = ({acc} + {r2} catch e {{ {eat} }}) % 1000"));
+                self.line(format!("{acc} = ({acc} + ({r2} catch e {{ {eat} }})) % 1000"));
             }
             2 => self.line(format!("{acc} = ({acc} + er_res_{}({r})) % 1000", from.suffix())),
             3 if own.is_some_and(|own| own == from || own.widens_from(from)) => {
                 let cond = self.cond("x");
                 self.line(format!("if {cond} {{ return {r} }}"));
-                self.line(format!("{acc} = ({acc} + {r} catch e {{ {eat} }}) % 1000"));
+                self.line(format!("{acc} = ({acc} + ({r} catch e {{ {eat} }})) % 1000"));
             }
             4 if !linear => {
                 // dropped unhandled: the error (and the payload it owns) is destroyed with the variable
@@ -476,18 +476,18 @@ impl Scenario {
                 let rs = self.fresh("rs");
                 let t = from.ty();
                 self.line(format!("[Result[i32, {t}]] {rs} = [{r}, {}]", call.replacen("x)", "x + 1)", 1)));
-                self.line(format!("for q in {rs} {{ {acc} = ({acc} + q catch e {{ {eat} }}) % 1000 }}"));
+                self.line(format!("for q in {rs} {{ {acc} = ({acc} + (q catch e {{ {eat} }})) % 1000 }}"));
             }
             6 => {
                 let wider = KINDS.into_iter().filter(|k| k.widens_from(from)).collect::<Vec<_>>();
                 if wider.is_empty() {
-                    self.line(format!("{acc} = ({acc} + {r} catch e {{ {eat} }}) % 1000"));
+                    self.line(format!("{acc} = ({acc} + ({r} catch e {{ {eat} }})) % 1000"));
                 } else {
                     let to = wider[self.rng.below(wider.len())];
                     let w = self.fresh("wr");
                     let eat_to = to.eat_expr("e", &mut self.rng);
                     self.line(format!("Result[i32, {}] {w} = {r}", to.ty()));
-                    self.line(format!("{acc} = ({acc} + {w} catch e {{ {eat_to} }}) % 1000"));
+                    self.line(format!("{acc} = ({acc} + ({w} catch e {{ {eat_to} }})) % 1000"));
                 }
             }
             7 if own.is_some_and(|own| own.forwards_from(from)) => {
@@ -498,7 +498,7 @@ impl Scenario {
                 self.line(format!("{acc} = ({acc} + 1) % 1000"));
             }
             _ => {
-                self.line(format!("{acc} = ({acc} + {r} catch e {{ {eat} }}) % 1000"));
+                self.line(format!("{acc} = ({acc} + ({r} catch e {{ {eat} }})) % 1000"));
             }
         }
     }
@@ -552,7 +552,7 @@ impl Scenario {
             }
             _ => {
                 let v = self.rng.below(9);
-                self.line(format!("v = (v + ErTry(x + {v}, \"t\".to_str()) catch e {{ er_eat_p(e) }}) % 1000"));
+                self.line(format!("v = (v + (ErTry(x + {v}, \"t\".to_str()) catch e {{ er_eat_p(e) }})) % 1000"));
             }
         }
     }

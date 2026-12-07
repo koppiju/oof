@@ -476,9 +476,12 @@ impl<'a> Walker<'a, '_> {
                 self.ty(ty);
             }
             K::Range { lo, hi, .. } => self.exprs(lo.iter().chain(hi).map(|x| &**x)),
-            K::Catch { expr, handler, .. } => {
+            K::Catch { expr, handler } => {
                 self.expr(expr);
-                self.block(handler);
+                match handler {
+                    ast::CatchHandler::Block { block, .. } => self.block(block),
+                    ast::CatchHandler::Value(value) => self.expr(value),
+                }
             }
             K::If { cond, then, else_ } => {
                 self.cond(cond);

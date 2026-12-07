@@ -36,7 +36,7 @@ A call of a fallible function `T f(...) !E` completes in one of two ways: it *su
 and handled later; where a plain value is expected, the call must be handled:
 
 ```oof
-u32 a = div(x, y) catch { 0 }       // handle: use 0 on failure
+u32 a = div(x, y) catch 0           // handle: use 0 on failure
 u32 b = div(x, y)!                  // forward the error to our caller
 u32 c = div(x, y)!!                 // panic on failure
 u32 d = div(x, y)                   // error: unhandled errors of `MathErr` from call to `div`
@@ -195,11 +195,17 @@ u32 parse([]char s) !ParseErr {
 ## `catch`
 
 ```text
-catch_expr = postfix "catch" [ identifier ] block ;      // a postfix operator, see Operators
+catch_expr = operand "catch" ( identifier block | block | value ) ;   // a binary operator, see Operators
 ```
 
-`call catch b` evaluates the fallible call. If the call succeeds, its value is the value of the `catch` expression.
-If it fails, the block `b` is evaluated instead, and its value becomes the value of the `catch` expression.
+`call catch v` evaluates the fallible call. If the call succeeds, its value is the value of the `catch` expression.
+If it fails, the handler is evaluated instead, and its value becomes the value of the `catch` expression. The
+handler is a value without braces (*since 0.0.9-preview*, D241), or a block when it needs statements or the error:
+
+- `catch e { .. }` (a name followed by a block) binds the error to `e` in the block;
+- `catch { .. }` is a block without binding;
+- anything else is the value, an expression: `catch 0`, `catch x` (with a variable `x`), `catch return 1`,
+  `catch default_port()`.
 
 1. The left operand must be a call of a fallible function or a value of a type implementing
    [`Fallible`](#fallible-and-fromerror), such as a stored `Result` (*since 0.0.9-preview*). `catch` applied to
@@ -207,16 +213,26 @@ If it fails, the block `b` is evaluated instead, and its value becomes the value
 2. The type of the `catch` expression is determined as for `if c { v } else { b }`, where `v` is the call's
    success value (see [Control flow](expr/control-flow.md)). The block either produces a value that unifies with
    the call's result type, or it diverges: `return`, `break`, `continue`, `oof` (throw or panic), or a panic.
-3. `catch` binds tighter than every binary operator. In `a + f() catch { 0 }`, the `catch` applies to `f()`, and
-   the sum is `a + (f() catch { 0 })`.
+3. `catch` is a binary operator on the level of [`else`](expr/operators.md#chains-of-else-and-catch), below `||`,
+   and associates to the left (*since 0.0.9-preview*; before, it was a postfix operator). Its left operand takes all
+   tighter operators: in `a + f() catch 0` the `catch` handles `a + f()`, which is an error at the unhandled call,
+   so the handled call is parenthesized, `a + (f() catch 0)`. The value after `catch` extends over the tighter
+   operators too (`f() catch a + b` falls back to `a + b`), except for an `as` at its end, which converts the whole
+   expression (`f() catch 0 as u64` is `(f() catch 0) as u64`). A block closes the handler: operators after it apply
+   to the whole expression (`f() catch { 0 } + 1` is `(f() catch { 0 }) + 1`).
+4. `catch` removes exactly one layer, the result. For a `Result[?T, E]` (a call that can fail and returns an
+   optional), `r catch v` with `v: T` gives the `?T` value `some(v)`, and `r catch v else w` handles both layers;
+   for an optional result `?Result[T, E]`, `o else v catch w` does (see
+   [Chains of `else` and `catch`](expr/operators.md#chains-of-else-and-catch)).
 
 ```oof
-u32 r = div(x, y) catch { 0 }                 // fallback value
-u32 s = div(x, y) catch { return 1 }         // leave the function
+u32 r = div(x, y) catch 0                     // fallback value
+u32 s = div(x, y) catch return 1              // leave the function
 ?u32 t = div(x, y) catch { none }             // the result type is ?u32
+u32 v = div(x, y) catch e { log(e); 0 }       // with the error
 u0 log_all([]u32 xs) {
     for x in xs {
-        u32 q = div(100, x) catch { continue }    // x: u32
+        u32 q = div(100, x) catch continue    // x: u32
         io::println(f"{q}")
     }
 }
@@ -596,7 +612,8 @@ declared in the trait.
 | `oof::A`, `oof::A(x)` | fail the current function with the variant `A` (with a payload) |
 | `oof e` | fail with the error held by `e` |
 | `oof::E::A!!` | panic with `E::A` |
-| `f() catch { v }` | on failure, evaluate the block instead |
+| `f() catch v` | on failure, the value `v` instead |
+| `f() catch { ... }` | on failure, evaluate the block instead |
 | `f() catch e { ... }` | the same, with the error bound to `e` |
 | `f()!` | on failure, fail the current function with the same error |
 | `f()!!` | on failure, panic |

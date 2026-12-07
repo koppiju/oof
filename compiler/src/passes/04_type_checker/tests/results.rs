@@ -206,3 +206,63 @@ fn from_error_impls_per_error_type() {
     err(ambiguous, "`!` cannot choose how `R` takes the error of type `A`");
     err(ambiguous, "hint: implement `FromError[A]` for `R`");
 }
+
+/// D241: `catch` and `else` chain from left to right, each removing one layer of its operand, and the value given to
+/// either is the inner one (`some(0)` after `catch`, `Ok(0)` after `else`).
+#[test]
+fn catch_and_else_remove_one_layer_each() {
+    let t = ok(&with_enums(
+        "?u32 find(u1 f) !ParseErr { if f { oof::Empty }\n some(1) }\n?Result[u32, ParseErr] cached() { none }\n\
+         u8 main() {\n Result[?u32, ParseErr] r = find(true)\n a := r catch 0 else 0\n b := r catch 0\n \
+         o := cached()\n c := o else 0 catch 1\n d := o else 0\n e := find(false) catch 0 else 1\n 0\n}",
+    ));
+    assert_eq!(local_ty(&t, "a"), "u32");
+    assert_eq!(local_ty(&t, "b"), "?u32");
+    assert_eq!(local_ty(&t, "c"), "u32");
+    assert_eq!(local_ty(&t, "d"), "enum");
+    assert_eq!(local_ty(&t, "e"), "u32");
+    assert!(has_coercion(&t, Coercion::WrapSome));
+    // in the other order, each operator meets the wrong layer
+    let decls = "?Result[u32, ParseErr] cached() { none }\nResult[?u32, ParseErr] found() { none }\n";
+    let unhandled = format!("{decls}u8 main() {{ x := found() else 0 catch 1\n 0 }}");
+    err(&with_enums(&unhandled), "unhandled errors of `ParseErr`");
+    let stored = format!("{decls}u8 main() {{ Result[?u32, ParseErr] r = found()\n x := r else 0 catch 1\n 0 }}");
+    err(&with_enums(&stored), "the left operand of `else` must be an optional");
+    let optional = format!("{decls}u8 main() {{ x := cached() catch 0 else 1\n 0 }}");
+    err(&with_enums(&optional), "`catch` can only be applied");
+}
+
+/// D241: the value after `catch` is typed like a branch, and a variable after `catch` is a value.
+#[test]
+fn catch_values_are_typed_like_branches() {
+    let src = "u32 digit(char c) !ParseErr { if c < '0' { oof::BadDigit }\n 1 }\n";
+    let t = ok(&with_enums(&format!("{src}u8 main() {{ u32 fallback = 7\n x := digit('a') catch fallback\n 0 }}")));
+    assert_eq!(local_ty(&t, "x"), "u32");
+    let t = ok(&with_enums(&format!("{src}u8 main() {{ ?u32 x = digit('a') catch none\n 0 }}")));
+    assert_eq!(local_ty(&t, "x"), "?u32");
+    ok(&with_enums(&format!("{src}u32 f() {{ digit('a') catch return 2 }}\nu8 main() {{ 0 }}")));
+    err(
+        &with_enums(&format!("{src}u8 main() {{ x := digit('a') catch true\n 0 }}")),
+        "the call and the value after `catch` have incompatible types",
+    );
+}
+
+/// D241: an unhandled call in the operand of a `catch` that is a prefix or binary operation explains that the
+/// `catch` handles the whole operand, with the parenthesized form as the hint.
+#[test]
+fn catch_after_an_operator_explains_its_operand() {
+    let src = "u32 digit(char c) !ParseErr { if c < '0' { oof::BadDigit }\n 1 }\n";
+    err_labeled(
+        &with_enums(&format!("{src}u8 main() {{ x := 1 + digit('a') catch 0\n 0 }}")),
+        "put the operand and the handler in parentheses: `1 + (digit('a') catch ..)`",
+        &["the `catch` after it handles `1 + digit('a')`, not the call"],
+    );
+    err(
+        &with_enums(&format!("{src}u8 main() {{ x := -digit('a') catch 0\n 0 }}")),
+        "`-(digit('a') catch ..)`",
+    );
+    // only the explained error: the `catch` of the operand is not reported as well
+    let (_, diags) = check(&with_enums(&format!("{src}u8 main() {{ x := new digit('a') catch 0\n 0 }}")));
+    let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+}

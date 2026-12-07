@@ -279,9 +279,12 @@ impl Renumber {
                 self.expr(base);
                 self.expr(index);
             }
-            ExprKind::Catch { expr, handler, .. } => {
+            ExprKind::Catch { expr, handler } => {
                 self.expr(expr);
-                self.block(handler);
+                match handler {
+                    CatchHandler::Block { block, .. } => self.block(block),
+                    CatchHandler::Value(value) => self.expr(value),
+                }
             }
             ExprKind::If { cond, then, else_ } => {
                 self.cond(cond);

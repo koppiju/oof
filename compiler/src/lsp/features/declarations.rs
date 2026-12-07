@@ -4,8 +4,8 @@
 //! `catch e` and `lock .. as v` are left out: they get no type hints.
 
 use crate::datastructures::ir::ast::{
-    Block, Cond, Expr, ExprKind, FStrPart, ForBinder, ForTarget, Ident, ItemKind, LambdaParam, Module, OofTarget,
-    StmtKind, Type, UnpackTarget,
+    Block, CatchHandler, Cond, Expr, ExprKind, FStrPart, ForBinder, ForTarget, Ident, ItemKind, LambdaParam, Module,
+    OofTarget, StmtKind, Type, UnpackTarget,
 };
 
 /// How a variable is declared, which decides where its type can be written.
@@ -160,9 +160,12 @@ impl<'a> Walk<'a> {
                 self.expr(receiver);
                 self.exprs(args.iter().map(|a| &a.value));
             }
-            ExprKind::Catch { expr, handler, .. } => {
+            ExprKind::Catch { expr, handler } => {
                 self.expr(expr);
-                self.block(handler);
+                match handler {
+                    CatchHandler::Block { block, .. } => self.block(block),
+                    CatchHandler::Value(value) => self.expr(value),
+                }
             }
             ExprKind::If { cond, then, else_ } => {
                 self.cond(cond);

@@ -101,6 +101,10 @@ pub(super) struct BodyCx {
     pub chain_payloads: HashMap<NodeId, ChainPayload>,
     /// the bindings of `catch e { .. }`: their errors have error traces whatever their type (D227)
     pub caught_errors: HashSet<LocalId>,
+    /// the operand of the `catch` being checked if it is an operation whose last operand may be the call meant
+    /// (`*s.get(7) catch ..`, `a + f() catch ..`): its unhandled calls explain that the `catch` applies to the whole
+    /// operand (D241)
+    pub catch_operand: Option<CatchOperand>,
 }
 
 /// What the operand of a `?.` / `?->` in an optional chain stands for while the rest of the chain is checked.
@@ -110,6 +114,17 @@ pub(super) enum ChainPayload {
     Bound(LocalId),
     /// the operand itself, checked already: it was not an optional (reported), so the chain goes on with its value
     Operand(ExprId),
+}
+
+/// The operand of a `catch` that is a prefix or binary operation (`*s.get(7)` in `*s.get(7) catch ..`, D241).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CatchOperand {
+    /// the whole operand
+    pub operand: Span,
+    /// its last operand, which the `catch` was probably meant for (`s.get(7)`, `f()` in `a + f()`)
+    pub inner: Span,
+    /// whether an unhandled call in it was reported with the explanation, which makes further errors redundant
+    pub explained: bool,
 }
 
 /// A string literal pattern (or `|` of them): the hidden binding of the matched `[]char` part and the texts it may

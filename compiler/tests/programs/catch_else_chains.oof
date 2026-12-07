@@ -1,0 +1,64 @@
+//@ run
+// D241: `catch` and `else` share one precedence level and associate to the left, each removing one layer of its
+// operand: a `Result[?u32, E]` is handled by `r catch 0 else 0`, a `?Result[u32, E]` by `o else 0 catch 1`. The value
+// given is always the inner one: `0` stands for `some(0)` after `catch` and for `Ok(0)` after `else`.
+use std.io
+
+@copy
+enum LookupErr(Offline)
+
+/// Fails when offline; finds the value of the keys 1 and 2.
+?u32 find(u32 key, u1 offline) !LookupErr {
+    if offline { oof::Offline }
+    if key == 1 { return some(10) }
+    if key == 2 { return some(20) }
+    none
+}
+
+/// A cache: no entry for odd keys, a failed lookup for key 4.
+?Result[u32, LookupErr] cached(u32 key) {
+    if key % 2 == 1 { return none }
+    if key == 4 { return Err(LookupErr::Offline) }
+    Ok(key * 100)
+}
+
+@copy
+struct Service(u1 offline)
+
+impl Service {
+    ?u32 .lookup(u32 key) !LookupErr { find(key, this.offline)! }
+}
+
+u8 main() {
+    // Result[?u32, E]: catch first, then else
+    for (key, offline) in [(1u32, false), (3u32, false), (1u32, true)] {
+        Result[?u32, LookupErr] r = find(key, offline)
+        u32 v = r catch 7 else 8
+        ?u32 caught = r catch 7
+        io::println(f"find({key}, {offline}): {v} {caught else 0} {find(key, offline) catch 7 else 8}")
+    }
+    // ?Result[u32, E]: else first, then catch
+    for key in [2u32, 3, 4] {
+        ?Result[u32, LookupErr] o = cached(key)
+        u32 v = o else 5 catch 6
+        Result[u32, LookupErr] given = o else 5
+        io::println(f"cached({key}): {v} {given catch 0} {cached(key) else 5 catch 6}")
+    }
+    // the block forms chain the same way
+    u32 blocks = find(1, true) catch { none } else { 9 }
+    u32 bound = cached(4) else { 1 } catch e { io::println(f"caught {e}"); 2 }
+    // `a else b else c` takes the first value present; an `as` at the end converts the whole chain
+    ?u32 nothing = none
+    ?u32 two = some(2)
+    u64 chained = nothing else two else 3 as u64
+    // a `catch` right after an optional chain handles the error of its call; the chain is `none` if the
+    // receiver is
+    ?Service up = some(Service(false))
+    ?Service down = some(Service(true))
+    ?Service missing = none
+    u32 via_up = up?.lookup(2) catch none else 0
+    u32 via_down = down?.lookup(2) catch some(1) else 0
+    u32 via_missing = missing?.lookup(2) catch some(1) else 0
+    io::println(f"{blocks} {bound} {chained} {via_up} {via_down} {via_missing}")
+    0
+}

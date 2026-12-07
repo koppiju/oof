@@ -60,3 +60,18 @@ Result[u32, ParseErr] none = Err(ParseErr::Empty)
 7. Stored results are laid out like any enum (a tag and the payload of the variant). The outcome of a call keeps
    its compact form (see [Error types](../errors.md#error-types)); converting it into a stored result, and back
    where it is handled or returned, costs a branch.
+
+## Results and optionals
+
+A result may hold an optional and an optional may hold a result.
+[`catch` and `else`](../expr/operators.md#chains-of-else-and-catch) share one precedence level, associate to the
+left and each remove one layer, so both layers are handled by writing the operators outside in (*since
+0.0.9-preview*, D241). The value given to either is the innermost value: it is
+converted to the layer it replaces, to `some(v)` or `Ok(v)`.
+
+```oof
+Result[?u32, ParseErr] r = find(key)           // fails, or gives a value that may be missing
+u32 a = r catch 0 else 0                       // catch: ?u32 (`0` is `some(0)`), else: u32
+?Result[u32, ParseErr] o = cached(key)         // missing, or an outcome
+u32 b = o else 0 catch 1                       // else: Result[u32, ParseErr] (`0` is `Ok(0)`), catch: u32
+```

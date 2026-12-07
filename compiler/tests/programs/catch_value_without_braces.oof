@@ -1,0 +1,47 @@
+//@ run
+// D241: `catch` takes the value on failure without braces; braces are needed only for statements or to bind the
+// error (`catch e { .. }`). `catch x` with a variable `x` is a value, a block closes the handler, and an `as` after
+// the value converts the whole expression (D221).
+use std.io
+
+@copy
+@impl(Fmt)
+enum MathErr(DivZero, Overflow(u32 at))
+
+u32 div(u32 a, u32 b) !MathErr {
+    if b == 0 { oof::DivZero }
+    if a > 1000 { oof::Overflow(a) }
+    a / b
+}
+
+u32 sum_quotients([]u32 xs) {
+    mut u32 s = 0
+    for x in xs {
+        s += div(100, x) catch continue
+    }
+    s
+}
+
+u32 first_quotient([]u32 xs) {
+    for x in xs {
+        q := div(60, x) catch return 0
+        return q
+    }
+    99
+}
+
+u8 main() {
+    u32 fallback = 7
+    u32 a = div(10, 2) catch 0
+    u32 b = div(10, 0) catch 0
+    u32 c = div(10, 0) catch fallback
+    u32 d = div(10, 0) catch fallback * 2 + 1
+    u32 e = div(5000, 1) catch err { io::println(f"caught {err}"); 3 }
+    u32 f = div(10, 0) catch { 4 } + 10                 // the block closes the handler: (.. catch { 4 }) + 10
+    u64 g = div(10, 0) catch 5 as u64                   // (div(10, 0) catch 5) as u64
+    ?u32 h = div(10, 0) catch none
+    io::println(f"{a} {b} {c} {d} {e} {f} {g} {h else 6}")
+    io::println(f"{sum_quotients([0, 10, 0, 20])} {first_quotient([3])} {first_quotient([0, 3])}")
+    io::println(f"{div(9, 3) catch 0} {div(9, 0) catch fallback}")
+    0
+}

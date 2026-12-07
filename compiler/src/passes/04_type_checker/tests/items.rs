@@ -97,7 +97,7 @@ fn constructors_are_only_called_through_their_type() {
 #[test]
 fn fallible_constructors_must_be_handled() {
     let src = "@copy enum E( BAD )\n@copy struct P(i32 x)\nimpl P { Self init(u8 a) !E { Self(1) } }\n";
-    ok(&format!("{}u8 main() {{ p := P(1u8)!!; q := new P(2u8) catch {{ P(0) }}; 0 }}", src));
+    ok(&format!("{}u8 main() {{ p := P(1u8)!!; q := new (P(2u8) catch {{ P(0) }}); 0 }}", src));
     // a constructor's outcome is handled where a value is expected (`p := P(1u8)` stores it as a result, D228)
     err(&format!("{}u8 main() {{ P p = P(1u8); 0 }}", src), "unhandled errors of `E` from call to the constructor `P(..)`");
 }

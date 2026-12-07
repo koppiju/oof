@@ -27,6 +27,15 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   tests `tests/*.oof` (compared with `tests/*.stdout`).
 - The build tool `poof` has a book of its own, the poof reference (`docs/poof-reference`): getting started, the
   commands, the project file `poof.toml`, the modes and troubleshooting. The compiler reference keeps a short pointer.
+- `catch` takes a value without braces and chains with `else` (D241): `f() catch 0`, `f() catch fallback`,
+  `f() catch return 1`; braces only for statements or the error (`catch { .. }`, `catch e { .. }`, where a name
+  followed by a block binds the error and anything else is a value). `catch` is now a binary operator on the level of
+  `else` instead of a postfix operator, and both associate to the left, each removing one layer of its operand:
+  a `Result[?u32, E]` is handled by `r catch 0 else 0`, a `?Result[u32, E]` by `o else 0 catch 1`. The value given
+  is the inner one (`some(0)` after `catch`, `Ok(0)` after `else`). Code that relied on `catch` binding to the call
+  next to it in a larger expression (`a + f() catch { 0 }`, `*s.get(i) catch { .. }`) now needs parentheses; the
+  error at the unhandled call says so. `discard f() catch e { .. }` and postfix operators after a `catch` block
+  (`f() catch { none }?.len()`) keep their meaning, and `a else b else c` its value.
 - The generated C code (and the order of diagnostics and reasons) is the same in every build of a program: the
   type checker and monomorphization visit the items in a fixed order, so instances and types get the same ids.
 - Builds link the runtime from a cache (`OOFC_RT_CACHE`, default `~/.cache/oof/rt`): `oofrt.c` and the C helpers
