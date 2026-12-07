@@ -1,0 +1,43 @@
+// Threads (D232): `thread::spawn`, the executors `Serial` and `Pool`, and cancellation. `thread::spawn { .. }`,
+// `ts.spawn { .. }` and `tp.spawn f(x)` are forms of the language (`spawn` is a contextual keyword); they give a
+// `Future[T]`, which `f->join()` waits for and `f->cancel()` cancels (`docs/language-reference/src/concurrency.md`).
+
+extern "C" {
+    #mut u8 oofrt_executor_new(usize threads, u1 serial)
+    @nowait @nopanic @noalloc u0 oofrt_executor_release(#mut u8 executor)
+    @nowait @nopanic @noalloc u1 oofrt_cancelled()
+}
+
+/// An executor that runs the tasks spawned on it (`ts.spawn { .. }`) one after another, in the order they were
+/// spawned, on one thread of its own: for work that must not run at the same time, such as the use of a resource that
+/// is not thread-safe, or output that must stay in order. A task of a serial executor must not wait for another task
+/// (`f->join()`, `f->cancel()`): it holds the executor like a lock (D45), and the task it waited for might be queued
+/// behind it. Dropping the executor does not wait: its thread finishes the queued tasks and ends.
+pub struct Serial(#mut u8 handle)
+
+impl Serial {
+    /// Releases the executor; runs implicitly where it goes out of scope. Never blocks (see `Serial`).
+    @implicit pub u0 drop(Self self) { unsafe oofrt_executor_release(self.handle) }
+}
+
+/// A pool of threads that run the tasks spawned on it (`tp.spawn { .. }`), taken from one queue in the order they
+/// were spawned. A join of a task that has not started yet does not wait for a free thread: the task starts at once on
+/// a thread of its own, so tasks may join tasks of the same pool without starving it. Dropping the pool does not
+/// wait: its threads finish the queued tasks and end.
+pub struct Pool(#mut u8 handle)
+
+impl Pool {
+    /// Releases the pool; runs implicitly where it goes out of scope. Never blocks (see `Pool`).
+    @implicit pub u0 drop(Self self) { unsafe oofrt_executor_release(self.handle) }
+}
+
+/// A new serial executor: one thread that runs the tasks spawned on it one after another, in order.
+pub Serial serial() { Serial(unsafe oofrt_executor_new(1, true)) }
+
+/// A new pool of `threads` threads sharing one queue of tasks. Panics if `threads` is 0.
+pub Pool pool(usize threads) { Pool(unsafe oofrt_executor_new(threads, false)) }
+
+/// Whether the running task has been cancelled (`f->cancel()`), or is joined by a task that has been: cancellation is
+/// cooperative, a task checks it where it can stop. Always `false` outside of spawned tasks. Calls `thread::cancelled()`
+/// are compiled to a read of the runtime's flag.
+pub u1 cancelled() { unsafe oofrt_cancelled() }

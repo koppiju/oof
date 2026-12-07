@@ -317,7 +317,12 @@ impl Renumber {
                 }
                 self.block(body);
             }
-            ExprKind::Context(body) => self.block(body),
+            ExprKind::Spawn { executor, body, .. } => {
+                if let Some(e) = executor {
+                    self.expr(e);
+                }
+                self.block(body);
+            }
             ExprKind::Return(e) => self.opt_expr(e),
             ExprKind::Break { value, .. } => self.opt_expr(value),
             ExprKind::Oof { error, .. } => match error {

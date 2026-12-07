@@ -1,11 +1,12 @@
 //@ compile-fail: a context may be joined here, which may have written `pool` until then
 // Emptiness proven while a context that may write the global may still run ends at its join, also when an
 // `assume` established it: the global must be emptied after the last join.
+use std.thread
 @linear
 struct Conn(i32 id)
 smu [Conn] pool = new [Conn]
 u8 main() {
-    p := context { lock pool as mut v { v.push(Conn(1)) } }
+    p := thread::spawn { lock pool as mut v { v.push(Conn(1)) } }
     lock pool as mut v {
         while some(c) = v.pop() { Conn::drop(c) }
         assume v.len == 0

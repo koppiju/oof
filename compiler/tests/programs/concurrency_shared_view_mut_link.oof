@@ -2,6 +2,7 @@
 // A shared view does not protect the targets of mutable links stored in the value: the enclosing code could read
 // `l.tail` and write the tail node through it while the context reads the list. A context that reads a value
 // storing mutable links therefore holds an exclusive view on it, and the enclosing code cannot even read it.
+use std.thread
 struct Node(
     i32 value,
     ?*Node next,
@@ -19,7 +20,7 @@ i32 first(&List l) {
 u8 main() {
     mut l := List(some(new Node(1, none)), none)
     if some(h) = &mut l.head { l.tail = some(&mut *h) }
-    p := context { first(&l) }
+    p := thread::spawn { first(&l) }
     if some(t) = l.tail { t.value = 2 }
     discard Future::join(p)
     0

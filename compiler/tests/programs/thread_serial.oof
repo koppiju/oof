@@ -1,0 +1,24 @@
+//@ run
+// D232: a serial executor runs its tasks one after another, in the order of their spawns, on one thread: the log
+// is in order without any coordination between the tasks.
+use std.io
+use std.thread
+
+smu [i64] log = new [i64]
+
+u0 record(i64 x) { lock log as mut l { l.push(x) } }
+
+u8 main() {
+    ts := thread::serial()
+    mut futures := new [Future[u0]]
+    for i in 0..6 {
+        k := i as i64
+        futures.push(ts.spawn record(k * k))
+    }
+    for f in futures { f->join() }
+    lock log as l {
+        for x in l { io::print(f"{x} ") }
+    }
+    io::println("")
+    0
+}

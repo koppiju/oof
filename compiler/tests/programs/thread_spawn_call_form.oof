@@ -1,0 +1,26 @@
+//@ run
+// D232: `thread::spawn f(args)` evaluates the callee's arguments in the spawning code (here `parse(..)` before the
+// thread starts) and runs the call on the thread; a failing callee gives a future of a `Result`.
+use std.io
+use std.thread
+
+@copy enum ParseErr( EMPTY )
+
+i64 parse([]char s) !ParseErr {
+    if s.len == 0 { oof::EMPTY }
+    s.len as i64
+}
+
+i64 twice(i64 x) { x * 2 }
+
+u8 main() {
+    [char] text = f"hello"
+    [char] empty = f""
+    a := thread::spawn twice(parse(text[..]) catch { 0 })
+    b := thread::spawn parse(text[..])
+    c := thread::spawn parse(empty[..])
+    io::println(f"{a->join()}")
+    io::println(f"{b->join() catch { -1 }}")
+    io::println(f"{c->join() catch { -1 }}")
+    0
+}

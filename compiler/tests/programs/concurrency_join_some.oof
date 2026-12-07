@@ -2,12 +2,13 @@
 // Destroying a growable array of futures that may still hold one is a compile error (D100): how many futures are
 // popped depends on the loop, so the array is not known to be empty at the end of its scope.
 use std.io
+use std.thread
 
 u8 main() {
     mut ps := new [Future[i64]]
     for i in 0..3 {
         k := i as i64
-        ps.push(context { k })
+        ps.push(thread::spawn { k })
     }
     mut joined := 0
     while joined < 2 {

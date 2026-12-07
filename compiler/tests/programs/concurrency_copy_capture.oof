@@ -4,12 +4,13 @@
 // together; only the final count is printed, as the order of the threads is not deterministic. The consuming loop
 // joins every worker (D94, D101), so `workers` needs no `mut`.
 use std.io
+use std.thread
 
 u1 VERBOSE = false
 smu u32 x = 0
 
 Future[u0] worker(u8 id) {
-    context {
+    thread::spawn {
         for i in 0 .. 300 {
             lock x as mut r {
                 if VERBOSE { io::print(f"Thread[{id}]::Count[{i}]::r = {r}\n") }

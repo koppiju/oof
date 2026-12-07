@@ -5,7 +5,7 @@
 //! - `Future::join` / `Future::cancel`, or
 //! - a call that passes it to a parameter its callee joins ([`joined_params`]),
 //!
-//! directly (`Future::join(context { .. })`) or through a local variable declared in the scope of every such local
+//! directly (`Future::join(thread::spawn { .. })`) or through a local variable declared in the scope of every such local
 //! (or a scope nested in it) that is used only in these ways. Since futures are linear, the variable is consumed
 //! before its scope ends, hence before the linked locals are destroyed.
 //!

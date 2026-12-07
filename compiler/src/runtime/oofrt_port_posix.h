@@ -39,6 +39,8 @@ _Noreturn void oofport_abort(void);
  * the thread (0: unknown, the system's default size); the port adds what the thread needs besides them */
 int oofport_thread_start(uintptr_t *thread, void *(*run)(void *), void *arg, size_t stack);
 int oofport_thread_join(uintptr_t thread);
+/* the thread is never joined: its resources are released when it ends (the threads of executors) */
+int oofport_thread_detach(uintptr_t thread);
 void oofport_thread_yield(void);
 /* the low end and the size of the running thread's stack; false if the system does not tell (the stack checks
  * then pass, and only a guard page protects the stack) */

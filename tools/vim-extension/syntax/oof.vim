@@ -21,10 +21,13 @@ syn match oofOperator display '?->\|?\.\|?!\|!!\|:=\|::\|\.\.=\|\.\.'
 syn keyword oofConditional if else match
 syn keyword oofRepeat      while for loop
 syn keyword oofStatement   return break continue discard assume unsafe
-syn keyword oofKeyword     catch context lock in new oof use fn typeof sizeof
+syn keyword oofKeyword     catch lock in new oof use fn typeof sizeof
 syn keyword oofStructure   struct enum trait impl ext extern
-" `class` (replaced by `struct`, 0.0.5) and `static` (0.0.2) are reserved without meaning: shown as errors.
-syn keyword oofObsolete    class static
+" `class` (replaced by `struct`, 0.0.5), `static` (0.0.2) and `context` (replaced by `thread::spawn`, D232) are
+" reserved without meaning: shown as errors.
+syn keyword oofObsolete    class static context
+" Contextual keyword: `spawn` after `thread::` or `.`, before a block or a call (D232).
+syn match   oofKeyword     '\%(::\|\.\)\@<=spawn\ze\s*[{[:alpha:]_]'
 " `as` and `mut` share the colour of modifiers (0.0.7), `unsafe` that of control flow (D126)
 syn keyword oofModifier    mut pub override as
 " Contextual modifier: `smu` before a declared type or name (`smu i64 x`, `&smu T`).

@@ -104,11 +104,11 @@ fn users_run_by_destruction_keep_the_check() {
 #[test]
 fn every_thread_has_an_instance_of_its_own() {
     let src = format!(
-        "{NUMS}u8 main() {{ counted()\n grow(3)\n p := context {{ grow(40)\n first() }}\n i32 a = p->join()\n grow(40)\n 0 }}"
+        "{NUMS}u8 main() {{ counted()\n grow(3)\n p := thread::spawn {{ grow(40)\n first() }}\n i32 a = p->join()\n grow(40)\n 0 }}"
     );
     assert!(relocation_proven(&src, "grow"), "no link is alive at any call, on either thread");
     let src = format!(
-        "{NUMS}u8 main() {{ counted()\n grow(3)\n p := context {{ grow(3)\n r := &nums[0]\n grow(40)\n *r }}\n \
+        "{NUMS}u8 main() {{ counted()\n grow(3)\n p := thread::spawn {{ grow(3)\n r := &nums[0]\n grow(40)\n *r }}\n \
          i32 a = p->join()\n 0 }}"
     );
     assert!(!relocation_proven(&src, "grow"), "the context holds a link into its instance over the call");

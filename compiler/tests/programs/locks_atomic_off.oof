@@ -3,6 +3,7 @@
 // With `--no-atomic-locks`, contended single-access blocks of a one-word global keep their reader-writer lock.
 //@ report-all: 1 never contended (no lock), 0 atomic, 1 acquire a lock
 use std.io
+use std.thread
 
 smu i64 hits = 0
 
@@ -11,7 +12,7 @@ u0 work(i64 n) {
 }
 
 u8 main() {
-    a := context { work(20000) }
+    a := thread::spawn { work(20000) }
     work(100)
     a->join()
     lock hits as h { io::println(f"hits {h}") }

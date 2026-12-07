@@ -2,6 +2,7 @@
 // D149: the view of a context stays registered when an access that may conflict with it lies between the start
 // and the join: `l` links to `p` here (the compiler cannot tell), so the write through it fails at run time.
 use std.io
+use std.thread
 struct Point(u32 x, u32 y)
 
 u8 main() {
@@ -10,7 +11,7 @@ u8 main() {
     mut n := 0
     for i in 0..3 { n += i }
     &mut Point l = if n > 2 { &mut p } else { &mut q }
-    future := context { p.x += 1 }
+    future := thread::spawn { p.x += 1 }
     l.y += 1
     future->join()
     io::println(f"{p.x} {p.y}")

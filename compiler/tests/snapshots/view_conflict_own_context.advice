@@ -1,17 +1,17 @@
 Advice: runtime check A0005 in `main`: write to `l.total` while a view may be held, and the compiler cannot prove that no running context holds a conflicting view of the value
-    ╭─[ tests/programs/view_conflict_own_context.oof:12:5 ]
+    ╭─[ tests/programs/view_conflict_own_context.oof:13:5 ]
     │
- 12 │     l.total += 1
+ 13 │     l.total += 1
     │     ──────┬─────  
     │           ╰─────── access check
     │
-    ├─[ tests/programs/view_conflict_own_context.oof:8:10 ]
+    ├─[ tests/programs/view_conflict_own_context.oof:9:10 ]
     │
-  8 │ ╭─▶     p := context {
+  9 │ ╭─▶     p := thread::spawn {
     ┆ ┆   
- 11 │ ├─▶     }
+ 12 │ ├─▶     }
     │ │           
-    │ ╰─────────── a shared view of `acc` while the context runs so that the check in line 12 can see it (a0001)
+    │ ╰─────────── a shared view of `acc` while the context runs so that the check in line 13 can see it (a0001)
     │     
     │     Note 1: What is checked: before the access, the program checks at run time that no running context holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
     │     

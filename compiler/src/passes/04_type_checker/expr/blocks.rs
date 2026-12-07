@@ -21,6 +21,12 @@ struct LocalDecl<'a> {
 
 impl<'p> Checker<'p> {
     pub(super) fn check_block(&mut self, b: &ast::Block, ex: Expect) -> ExprId {
+        self.check_block_with(b, ex, false)
+    }
+
+    /// Checks the block `b`; `store_tail`: the outcome of a fallible call that is its last expression is stored as a
+    /// `Result` (the value of a spawned block, D232) instead of having to be handled.
+    pub(super) fn check_block_with(&mut self, b: &ast::Block, ex: Expect, store_tail: bool) -> ExprId {
         self.b.push_scope();
         let mut stmts = Vec::new();
         let mut diverges = false;
@@ -29,6 +35,7 @@ impl<'p> Checker<'p> {
         }
         let (tail, ty) = match &b.tail {
             Some(t) => {
+                self.b.store_outcome = store_tail;
                 let id = self.check_expr(t, ex);
                 (Some(id), self.ety(id))
             }

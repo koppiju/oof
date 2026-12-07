@@ -1,8 +1,9 @@
 //@ compile-fail: deadlock: waiting for a context while holding a lock on shared-mutable storage
 // D45: joining a future while holding a lock could wait for a context that waits for the lock.
+use std.thread
 u8 main() {
     smu i64 total = 0
-    p := context { lock total as mut t { t += 1 } }
+    p := thread::spawn { lock total as mut t { t += 1 } }
     lock total as mut t {
         t += 10
         Future::join(p)

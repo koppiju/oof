@@ -1,0 +1,18 @@
+//@ run
+// D232: an executor may be an immutable global; tasks may use it by link to spawn more tasks.
+use std.io
+use std.thread
+use std.thread::{ Pool }
+
+Pool WORKERS = thread::pool(2)
+
+i64 square(i64 x) { x * x }
+
+u8 main() {
+    f := WORKERS.spawn {
+        g := WORKERS.spawn square(7)
+        g->join() + 1
+    }
+    io::println(f"{f->join()}")
+    0
+}

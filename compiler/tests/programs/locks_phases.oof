@@ -3,12 +3,13 @@
 // it, and read after the join. No two threads are ever inside a block at the same time: no lock is acquired.
 //@ report-all: 3 never contended (no lock), 0 atomic, 0 acquire a lock
 use std.io
+use std.thread
 
 smu i64 total = 0
 
 u8 main() {
     for i in 0..1000 { lock total as mut t { t += i as i64 } }
-    w := context {
+    w := thread::spawn {
         for _ in 0..1000 { lock total as mut t { t += 1 } }
     }
     w->join()

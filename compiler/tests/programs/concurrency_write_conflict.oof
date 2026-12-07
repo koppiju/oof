@@ -2,6 +2,7 @@
 // The enclosing code writes, through a link created before the context started, a variable the context reads: the
 // access check in `bump` finds the context's shared view on `acc` (from its link `&acc`) and panics.
 use std.io
+use std.thread
 
 @copy
 struct Acc(i32 total)
@@ -11,7 +12,7 @@ u0 bump(&mut Acc a) { a.total += 1 }
 u8 main() {
     mut acc := Acc(5)
     &mut Acc l = &mut acc
-    p := context {
+    p := thread::spawn {
         &Acc a = &acc
         mut s := 0
         for _ in 0..1000 { s += a.total }

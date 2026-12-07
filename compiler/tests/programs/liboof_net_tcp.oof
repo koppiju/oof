@@ -5,6 +5,7 @@
 use std.io
 use std.net::{ Ipv4Addr, NetErr, Shutdown, SocketAddr, TcpListener, TcpStream }
 use std.time::{ Duration }
+use std.thread
 
 // Accepts one connection (from the loopback) and echoes what it reads until the client shuts its side down; returns
 // the bytes echoed. Runs on its own thread: it prints only in case of an error.
@@ -106,7 +107,7 @@ u8 main() {
     listener := TcpListener::bind(SocketAddr(Ipv4Addr::localhost(), 0))!!
     addr := listener.local_addr()!!
     io::println(f"listening on the loopback: {addr.ip().is_loopback()}, a port was picked: {addr.port() != 0}")
-    server := context { serve(listener) }
+    server := thread::spawn { serve(listener) }
     client(addr) catch e { io::println(f"client: {e}") }
     io::println(f"server echoed {server->join()} bytes")
 

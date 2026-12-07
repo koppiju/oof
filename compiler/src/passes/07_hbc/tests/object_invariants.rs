@@ -148,7 +148,7 @@ fn a_node_parameter_is_a_node_of_the_list_if_every_call_passes_one() {
 /// Threads are not covered: nothing is inferred in a program that starts a context.
 #[test]
 fn a_program_with_contexts_has_no_object_invariants() {
-    let src = list("", "p := context { 1 }\ndiscard p->join()");
+    let src = list("", "p := thread::spawn { 1 }\ndiscard p->join()");
     assert_eq!(checks(&run(&src), "push"), 2);
 }
 

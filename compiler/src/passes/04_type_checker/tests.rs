@@ -45,6 +45,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
 use crate::passes::resolver::load_source;
+use crate::utils::test_sources::with_thread_import;
 use crate::utils::diag::{Diag, Diags, Severity};
 
 /// A struct declaration used by several tests.
@@ -52,7 +53,7 @@ const POINT: &str = "@copy struct Point(i32 x, i32 y)\n";
 
 fn check(src: &str) -> (Typed, Diags) {
     let mut diags = Diags::default();
-    let program = load_source(src, &mut diags);
+    let program = load_source(&with_thread_import(src), &mut diags);
     let typed = check_program(&program, &mut diags);
     (typed, diags)
 }

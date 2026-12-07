@@ -452,7 +452,18 @@ impl<'a> Walker<'a, '_> {
             | K::Typeof(x) => self.expr(x),
             K::List(xs) | K::Tuple(xs) => self.exprs(xs),
             K::Repeat { elem, count } => self.exprs([&**elem, &**count]),
-            K::Block(b) | K::Loop { body: b } | K::Context(b) => self.block(b),
+            K::Block(b) | K::Loop { body: b } => self.block(b),
+            K::Spawn { executor, body, .. } => {
+                match executor {
+                    Some(e) => self.expr(e),
+                    // `thread::spawn` names the module `thread`
+                    None => {
+                        let thread = Span::new(e.span.lo, e.span.lo + "thread".len());
+                        self.binding(thread, self.program.lookup(self.module, "thread"))
+                    }
+                }
+                self.block(body)
+            }
             K::NewBuffer(t) | K::Sizeof(t) => self.ty(t),
             K::Binary { lhs, rhs, .. }
             | K::In { elem: lhs, seq: rhs, .. }

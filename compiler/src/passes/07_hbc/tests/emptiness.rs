@@ -4,7 +4,7 @@
 use super::*;
 use crate::datastructures::ir::mir::StatementKind;
 
-const SPAWN: &str = "mut ps := new [Future[i32]]\n for i in 0..3 { ps.push(context { 1 }) }\n";
+const SPAWN: &str = "mut ps := new [Future[i32]]\n for i in 0..3 { ps.push(thread::spawn { 1 }) }\n";
 
 /// The messages of the unmet obligations of `src` (in optimized and in full mode, which must agree).
 fn unmet(src: &str) -> Vec<String> {
@@ -60,7 +60,7 @@ fn an_array_after_some_pops_is_not_known_to_be_empty() {
 #[test]
 fn a_linked_array_is_empty_until_the_next_call() {
     // the callee may push through the link: the emptiness proven before the call does not survive it
-    let more = "u0 more(&mut [Future[i32]] ps) { ps.push(context { 2 }) }\n";
+    let more = "u0 more(&mut [Future[i32]] ps) { ps.push(thread::spawn { 2 }) }\n";
     let drain = "while some(p) = ps.pop() { i32 r = p->join() }";
     let src = format!("{more}u8 main() {{ {SPAWN} {drain}\n more(&mut ps)\n 0 }}");
     let d = run(&src).hbc.diags.remove(0);
@@ -74,7 +74,7 @@ fn a_linked_array_is_empty_until_the_next_call() {
 
 #[test]
 fn an_array_destroyed_right_after_a_push_holds_an_element() {
-    let src = "u8 main() { mut ps := new [Future[i32]]\n ps.push(context { 1 })\n 0\n}";
+    let src = "u8 main() { mut ps := new [Future[i32]]\n ps.push(thread::spawn { 1 })\n 0\n}";
     let o = run(src);
     assert_eq!(o.hbc.diags.len(), 1);
     let d = &o.hbc.diags[0];

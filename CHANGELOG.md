@@ -38,6 +38,18 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `impl FromError[NetErr] for Response` no longer conflict. `x!` in a function returning `Response` picks the impl
   for the error type of `x`, else the one for a type it widens into, else the one for a type it converts to;
   several on one level are an error that labels them. An explicit call takes the impl for its argument types.
+- **Threads (D232, planned for 0.1.0).** `thread::spawn { .. }` replaces `context { .. }`: it runs the block on a
+  thread of its own and gives a `Future[T]` (formerly `Promise[T]`; `Promise` is now reserved for coroutines and an
+  error with the fix `Future`), consumed by `f->join()` or `f->cancel()`. The call form `thread::spawn f(a, b)`
+  evaluates the callee and the arguments before the spawn; a fallible callee gives a future of a `Result`. Executors
+  are values of the new module `std.thread`: `thread::serial()` (one thread, tasks in order) and `thread::pool(n)`
+  (n threads, one queue), used as `ts.spawn { .. }` / `tp.spawn f(x)`. A join of a pool task that has not started
+  claims it and starts it at once (leapfrogging, D183), so tasks may join tasks of their own pool; a task of a serial
+  executor holds it like a lock and must not wait (a compile error, or the deadlock check `D`). `thread::cancelled()`
+  replaces `context::cancelled()`. `spawn` is a contextual keyword (coloured as one); a bare `spawn` is reserved for
+  coroutines. `context { .. }`, `context::cancelled()` and `Promise` are errors with machine-applicable fixes. All
+  static guarantees of contexts carry over unchanged: captures by copy, move and view, isolation, structured joins,
+  futures on the spawn tree, deadlock freedom.
 - Item imports bind only the items (Q116b): `use .x::{ A }`, `use std.foo::{ A, B }` and `use P::*` no longer bind
   the module name `x` / `foo` as well, so it stays free for other names (a parameter `text` next to imports from
   `estd.tui.text`). Only `use P` and `use P as m` bind a module. Naming a module that is only item-imported

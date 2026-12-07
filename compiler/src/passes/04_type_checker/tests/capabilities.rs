@@ -47,5 +47,5 @@ fn calls_through_pointers_need_the_capabilities_of_the_caller() {
     let src = "u0 h() {}\nfn u0 () G = h\nu8 main() {\n@nowait fn u0 () f = () => G()\n0\n}\n";
     err(src, "this lambda is declared `@nowait`");
     // a `context` block runs on a thread of its own
-    ok("@nowait\nu0 run(fn u0 () f) { p := context { f() }\np->cancel() }\nu8 main() { 0 }\n");
+    ok("@nowait\nu0 run(fn u0 () f) { p := thread::spawn { f() }\np->cancel() }\nu8 main() { 0 }\n");
 }

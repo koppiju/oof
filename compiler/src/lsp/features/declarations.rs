@@ -144,7 +144,13 @@ impl<'a> Walk<'a> {
             | ExprKind::In { elem: a, seq: b, .. }
             | ExprKind::Assign { place: a, value: b, .. }
             | ExprKind::Index { base: a, index: b } => self.exprs([&**a, &**b]),
-            ExprKind::Block(b) | ExprKind::Loop { body: b } | ExprKind::Context(b) => self.block(b),
+            ExprKind::Block(b) | ExprKind::Loop { body: b } => self.block(b),
+            ExprKind::Spawn { executor, body, .. } => {
+                if let Some(e) = executor {
+                    self.expr(e);
+                }
+                self.block(body)
+            }
             ExprKind::Range { lo, hi, .. } => self.exprs(lo.iter().chain(hi).map(|e| &**e)),
             ExprKind::Call { callee, args } => {
                 self.expr(callee);

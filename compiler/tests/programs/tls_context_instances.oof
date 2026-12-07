@@ -4,6 +4,7 @@
 // no link into its own at any call, so the relocation check of `grow` is proven for all of them. (The link stored
 // in `counted` makes links into arrays of the type counted ones: the proof is not the type's.)
 use std.io
+use std.thread
 struct Keep(?&u32 l)
 @tls
 mut [u32] v = new [u32]
@@ -28,11 +29,11 @@ u0 counted() {
 u8 main() {
     counted()
     grow(10)
-    a := context {
+    a := thread::spawn {
         grow(100)
         total()
     }
-    b := context {
+    b := thread::spawn {
         grow(50)
         total()
     }

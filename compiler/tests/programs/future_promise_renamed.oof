@@ -1,8 +1,9 @@
 //@ compile-fail: `Promise` is now called `Future`
 // D232: the result of a spawn is a `Future[T]`; the old name `Promise` is reserved for coroutines and an error with a
 // fix.
+use std.thread
 u8 main() {
-    Promise[i32] p = context { 1 }
+    Promise[i32] p = thread::spawn { 1 }
     Promise::join(p)
     0
 }

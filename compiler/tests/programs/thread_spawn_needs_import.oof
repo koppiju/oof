@@ -1,0 +1,7 @@
+//@ compile-fail: cannot find the module `thread`: it is not imported
+// D232: `thread::spawn` belongs to `std.thread`; without the import it is an error with the fix `use std.thread`.
+u8 main() {
+    f := thread::spawn { 1 }
+    discard f->join()
+    0
+}

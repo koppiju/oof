@@ -65,15 +65,17 @@ An f-string becomes a new `[char]` where text is expected (`[char] s = f"x = {x}
 
 ## Futures: `Future[T]`
 
-The value of a `context { .. }` block ([concurrency](../../language-reference/book/concurrency.html)). A future
-is linear: it must be consumed by exactly one of
+The value of `thread::spawn { .. }`, `thread::spawn f(x)` and `executor.spawn { .. }`
+([concurrency](../../language-reference/book/concurrency.html#spawning-threads), [std.thread](thread.md)); it was
+called `Promise[T]` before D232 (`Promise` is reserved for coroutines). A future is linear: it must be consumed by
+exactly one of
 
 ```oof
-pub T  Future::join(Future[T] p)      // waits for the context and returns its value
-pub u0 Future::cancel(Future[T] p)    // requests cancellation, waits for the context to stop, discards the value
+pub T  Future::join(Future[T] f)      // waits for the task and returns its value
+pub u0 Future::cancel(Future[T] f)    // requests cancellation, waits for the task to stop, discards the value
 ```
 
-called as `p->join()` and `p->cancel()` (the move-call operator, *since 0.0.6*; `Future::join(p)` is the same
+called as `f->join()` and `f->cancel()` (the move-call operator, *since 0.0.6*; `Future::join(f)` is the same
 call).
 
 ## Example

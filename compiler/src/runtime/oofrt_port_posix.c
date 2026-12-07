@@ -115,6 +115,12 @@ int oofport_thread_join(uintptr_t thread) {
     return pthread_join(t, NULL) == 0 ? 0 : -1;
 }
 
+int oofport_thread_detach(uintptr_t thread) {
+    pthread_t t;
+    memcpy(&t, &thread, sizeof t);
+    return pthread_detach(t) == 0 ? 0 : -1;
+}
+
 void oofport_thread_yield(void) { sched_yield(); }
 
 /* ---- the extent of a thread's stack ----------------------------------------------------------------------- */

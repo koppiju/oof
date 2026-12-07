@@ -5,7 +5,9 @@
 
 use crate::datastructures::attributes::{AttrSpec, attribute};
 use crate::datastructures::span::Span;
-use crate::passes::lexer::{CONTEXTUAL_KEYWORDS, FPart, KEYWORDS, Keyword, Punct, Token, TokenKind, lex};
+use crate::passes::lexer::{
+    CONTEXTUAL_KEYWORDS, FPart, KEYWORDS, Keyword, Punct, Token, TokenKind, is_spawn_keyword, lex,
+};
 
 use super::super::capitalized;
 use super::super::semantic_tokens::attribute_span;
@@ -111,6 +113,7 @@ fn syntax_key(tokens: &[Token], i: usize) -> Option<(&'static str, Span)> {
         TokenKind::Keyword(k) => one(KEYWORDS.iter().find(|(_, kw)| kw == k)?.0),
         TokenKind::Ident(name) if name == "own" && punct_before(Punct::Hash) => Some(("#own", with_prev())),
         TokenKind::Ident(name) if name == "smu" => one(contextual(name)?),
+        TokenKind::Ident(_) if is_spawn_keyword(tokens, i) => one("spawn"),
         TokenKind::Punct(p) => {
             punct_key(tokens, i, *p, next).map(|(key, two)| (key, if two { with_next() } else { t.loc }))
         }
@@ -220,6 +223,14 @@ mod tests {
 
     fn key(src: &str, needle: &str, n: usize) -> Option<String> {
         key_at(src, needle, n).map(|(k, _)| k)
+    }
+
+    /// D232: `spawn` has an entry where it spawns, and is a name elsewhere.
+    #[test]
+    fn spawn_where_it_spawns() {
+        assert_eq!(key("f := thread::spawn { 1 }", "spawn", 0).as_deref(), Some("spawn"));
+        assert_eq!(key("f := tp.spawn work(x)", "spawn", 0).as_deref(), Some("spawn"));
+        assert_eq!(key("c := cmd.spawn()", "spawn", 0), None);
     }
 
     #[test]

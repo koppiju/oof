@@ -3,9 +3,10 @@
 // branch of the pattern, holds no future, so destroying it at the end of its scope is no implicit destruction of a
 // linear value.
 use std.io
+use std.thread
 
 ?Future[i64] start(u1 really) {
-    if really { some(context { 42i64 }) } else { none }
+    if really { some(thread::spawn { 42i64 }) } else { none }
 }
 
 u8 main() {

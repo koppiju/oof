@@ -210,7 +210,7 @@ fn functions_called_through_resolved_pointers_keep_their_parameter_facts() {
 fn isolation_of_storage_lent_to_quiet_contexts_is_proven() {
     let sum = "i64 sum(&[i64] v) { mut s := 0i64\n for i in 0..v.len { s += v[i] }\n s }\n";
     let main = "u8 main() { mut data := new [i64]\n data.push(1)\n keep := new View(data[..])\n discard keep\n \
-                mut d := new [i64]\n d.push(2)\n p := context { CALLEE(&d) }\n q := context { CALLEE(&d) }\n \
+                mut d := new [i64]\n d.push(2)\n p := thread::spawn { CALLEE(&d) }\n q := thread::spawn { CALLEE(&d) }\n \
                 i64 r = Future::join(p) + Future::join(q)\n 0 }";
     let o = run(&format!("@copy struct View([]i64 s)\n{sum}{}", main.replace("CALLEE", "sum")));
     assert!(o.all_proven("main", RtKind::IsolationCheck));

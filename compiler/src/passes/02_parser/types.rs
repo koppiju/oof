@@ -388,7 +388,7 @@ impl Parser {
         Ok(())
     }
 
-    /// `ident {:: ident}`; the first segment may be `Self` or `context` (`context::cancelled()`). Stops before `::`
+    /// `ident {:: ident}`; the first segment may be `Self` or `context` (`thread::cancelled()`). Stops before `::`
     /// that is not followed by an identifier.
     pub(super) fn path(&mut self) -> PResult<Path> {
         let lo = self.span().lo;

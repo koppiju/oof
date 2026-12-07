@@ -3,6 +3,7 @@
 // The list is given the tail of another list: its links no longer stay inside it, so the isolation check of the
 // context start stays and fails (a function with a second link parameter does not keep its receiver sealed).
 use std.io
+use std.thread
 
 struct Node(
     i32 value,
@@ -50,7 +51,7 @@ u8 main() {
     for i in 1..=3 { l.push_back(i) }
     for i in 1..=3 { o.push_back(10 * i) }
     l.borrow_tail(&mut o)
-    p := context {
+    p := thread::spawn {
         list := l
         list.sum_backwards()
     }

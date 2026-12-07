@@ -4,19 +4,20 @@
 // link counts of the objects `x` owns with the links inside them, so the retain of the link passed to `peek` must
 // stay in the optimized build as well: erasing it alone made the count negative and the check fail.
 use std.io
+use std.thread
 
 struct Inner(i32 v, ?&Inner back)
 struct Outer(i32 v, *mut Inner inner)
 
 i32 peek(&Outer o) {
-    p := context { 7 }
+    p := thread::spawn { 7 }
     o.v + p->join()
 }
 
 u8 main() {
     *mut Outer x = new Outer(1, new Inner(2, none))
     io::println(f"peek {peek(&*x)}")
-    p := context {
+    p := thread::spawn {
         x.v = x.v + 1
         x.v
     }

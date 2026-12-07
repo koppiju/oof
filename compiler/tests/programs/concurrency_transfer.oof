@@ -2,6 +2,7 @@
 // Transfers between two shared-mutable accounts from several contexts: both locks are taken by one `lock` block, in
 // a global order, so that transfers in opposite directions cannot deadlock; the total stays constant.
 use std.io
+use std.thread
 
 @copy
 struct Account(i64 balance, u32 transfers)
@@ -20,8 +21,8 @@ u0 transfer(&smu Account from, &smu Account to, i64 amount, i32 times) {
 u8 main() {
     *smu Account x = new Account(1000, 0)
     *smu Account y = new Account(1000, 0)
-    p := context { transfer(&*x, &*y, 3, 500) }
-    q := context { transfer(&*y, &*x, 2, 500) }
+    p := thread::spawn { transfer(&*x, &*y, 3, 500) }
+    q := thread::spawn { transfer(&*y, &*x, 2, 500) }
     transfer(&*x, &*y, 1, 500)
     Future::join(p)
     Future::join(q)

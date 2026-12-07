@@ -359,12 +359,13 @@ pub enum ExprKind {
     /// `lock p as [mut] v, .. { body }`: all targets are locked together; each binding is a link (`&T` / `&mut T`)
     /// to its place
     Lock { targets: Vec<LockTarget>, body: ExprId },
-    /// `context { body }`: evaluates `body` concurrently; the expression has type `Future[T]`. Replaced by
+    /// `thread::spawn { body }` / `executor.spawn { body }` (D232; internally a *context*): evaluates `body`
+    /// concurrently, on a thread of its own or on the `executor`'s; the expression has type `Future[T]`. Replaced by
     /// [`ExprKind::Spawn`] before MIR construction (`mir_build::contexts`).
-    Context(ExprId),
-    /// a `context` block after context lifting: starts the lifted function `func` on a thread of its own, passing
-    /// the captured locals of the enclosing body as its arguments (in order); type `Future[T]`
-    Spawn { func: DefId, captures: Vec<Capture> },
+    Context { body: ExprId, executor: Option<Executor> },
+    /// a context after context lifting: starts the lifted function `func` (on a thread of its own or on the
+    /// `executor`'s), passing the captured locals of the enclosing body as its arguments (in order); type `Future[T]`
+    Spawn { func: DefId, captures: Vec<Capture>, executor: Option<Executor> },
     /// `(params) => body`: a function without captures (`docs/language-reference/src/expr/lambdas.md`) whose parameters are locals
     /// of the enclosing body; the expression has a function pointer type. Replaced by [`ExprKind::FnRef`] to a function
     /// of its own before MIR construction (`mir_build::lambdas`).
@@ -393,6 +394,15 @@ pub enum ExprKind {
     Error,
 }
 
+/// The executor a block is spawned on (`executor.spawn { .. }`, D232).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Executor {
+    /// the runtime handle of the executor (its field of type `#mut u8`), read by the spawning code
+    pub handle: ExprId,
+    /// a `std.thread::Serial` (else a `Pool`): its tasks hold it like a lock, so they must not wait (D45)
+    pub serial: bool,
+}
+
 impl ExprKind {
     /// Calls `e` for every expression and `p` for every pattern the expression refers to directly (in source
     /// order); the callbacks may replace the ids.
@@ -416,7 +426,7 @@ impl ExprKind {
             | ExprKind::SizeOf(_)
             | ExprKind::Continue
             | ExprKind::CallValue
-            | ExprKind::Spawn { .. }
+            | ExprKind::Spawn { executor: None, .. }
             | ExprKind::PanicNamed(_)
             | ExprKind::Error => {}
             ExprKind::Some(x)
@@ -435,7 +445,7 @@ impl ExprKind {
             | ExprKind::Unwrap(x)
             | ExprKind::Loop { body: x, .. }
             | ExprKind::Lambda { body: x, .. }
-            | ExprKind::Context(x)
+            | ExprKind::Spawn { executor: Some(Executor { handle: x, .. }), .. }
             | ExprKind::Throw(x)
             | ExprKind::PanicWithError(x) => e(x),
             ExprKind::List(xs)
@@ -493,6 +503,12 @@ impl ExprKind {
             }
             ExprKind::Lock { targets, body } => {
                 targets.iter_mut().for_each(|t| e(&mut t.place));
+                e(body)
+            }
+            ExprKind::Context { body, executor } => {
+                if let Some(x) = executor {
+                    e(&mut x.handle);
+                }
                 e(body)
             }
             ExprKind::Return(x) => x.iter_mut().for_each(e),
@@ -629,7 +645,7 @@ pub enum Intrinsic {
     /// `Future::cancel(p)`: requests cancellation, waits for the context and yields its value, which the caller
     /// discards (consumes the future)
     Cancel,
-    /// `context::cancelled()`: whether the running context has been cancelled
+    /// `thread::cancelled()`: whether the running context has been cancelled
     Cancelled,
     /// `unlinked(p)` (D104): no link points into the storage that destroying the value at the place `p` would check
     /// (the lifetime check `L` of destroying it would succeed); `args[0]` is the place
@@ -660,7 +676,7 @@ impl Intrinsic {
             Intrinsic::Pop => "pop",
             Intrinsic::Join => "Future::join",
             Intrinsic::Cancel => "Future::cancel",
-            Intrinsic::Cancelled => "context::cancelled",
+            Intrinsic::Cancelled => "thread::cancelled",
             Intrinsic::Unlinked => "unlinked",
             Intrinsic::Owns => "owns",
             Intrinsic::Unviewed => "unviewed",

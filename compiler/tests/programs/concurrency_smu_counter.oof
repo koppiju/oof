@@ -2,6 +2,7 @@
 // Shared-mutable counters incremented by several contexts in `lock` blocks: a local `smu` variable (the contexts
 // use it by link, `&smu i64`) and a `smu` global; the totals are deterministic.
 use std.io
+use std.thread
 
 smu i64 hits = 0
 
@@ -14,10 +15,10 @@ u0 count(&smu i64 c, i64 n) {
 
 u8 main() {
     smu i64 counter = 0
-    a := context { count(&counter, 1000) }
-    b := context { count(&counter, 1000) }
-    c := context { for _ in 0..1000 { lock counter as mut v { v += 1 } } }
-    d := context { count(&counter, 1000) }
+    a := thread::spawn { count(&counter, 1000) }
+    b := thread::spawn { count(&counter, 1000) }
+    c := thread::spawn { for _ in 0..1000 { lock counter as mut v { v += 1 } } }
+    d := thread::spawn { count(&counter, 1000) }
     Future::join(a)
     Future::join(b)
     Future::join(c)

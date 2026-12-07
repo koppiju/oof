@@ -39,43 +39,43 @@ fn lock_binding_is_an_alias() {
 #[test]
 fn context_blocks() {
     let t = ok_main(
-        "p := context { 1 + 2 }\ni32 r = Future::join(p)\nFuture[i64] q = context { mut total := 0i64\n total }\ni64 s = Future::join(q)",
+        "p := thread::spawn { 1 + 2 }\ni32 r = Future::join(p)\nFuture[i64] q = thread::spawn { mut total := 0i64\n total }\ni64 s = Future::join(q)",
     );
     assert_eq!(local_ty(&t, "p"), "Future[i32]");
-    err_main("loop { p := context { break } }", "`break` cannot leave a `context` block");
-    err("u32 f() { p := context { return 1 }; 0 }\nu8 main() { 0 }", "`return` cannot be used in a `context` block");
+    err_main("loop { p := thread::spawn { break } }", "`break` cannot leave a `context` block");
+    err("u32 f() { p := thread::spawn { return 1 }; 0 }\nu8 main() { 0 }", "`return` cannot be used in a `context` block");
 }
 
 /// D46: futures are consumed by the associated functions `Future::join(p)` / `Future::cancel(p)`, never by
 /// methods.
 #[test]
 fn futures_are_consumed_by_associated_functions() {
-    let t = ok_main("p := context { 1 }\ni32 r = Future::join(p)");
+    let t = ok_main("p := thread::spawn { 1 }\ni32 r = Future::join(p)");
     assert!(main_body(&t).exprs.iter().any(|e| matches!(e.kind, ExprKind::Intrinsic { kind: Intrinsic::Join, .. })));
-    err_main("p := context { 1 }\ni32 r = p.join()", "replace `.` by `->`");
-    err_main("p := context { 1 }\n&Future[i32] l = &p\nl.cancel()", "`x->cancel(..)` moves `x`");
-    let t = ok_main("p := context { 1 }\ni32 r = p->join()\nq := context { 2 }\nq->cancel()");
+    err_main("p := thread::spawn { 1 }\ni32 r = p.join()", "replace `.` by `->`");
+    err_main("p := thread::spawn { 1 }\n&Future[i32] l = &p\nl.cancel()", "`x->cancel(..)` moves `x`");
+    let t = ok_main("p := thread::spawn { 1 }\ni32 r = p->join()\nq := thread::spawn { 2 }\nq->cancel()");
     let joins = main_body(&t)
         .exprs
         .iter()
         .filter(|e| matches!(e.kind, ExprKind::Intrinsic { kind: Intrinsic::Join | Intrinsic::Cancel, .. }));
     assert_eq!(joins.count(), 2);
-    err_main("p := context { 1 }\ni32 r = p->join(1)", "`p->join()` takes no arguments");
-    err_main("p := context { 1 }\np->wait()", "`->wait` needs a function `wait` that takes `Future[i32]` by value");
-    err_main("p := context { 1 }\nFuture::wait(p)", "no associated function `wait` on `Future`");
-    err_main("p := context { 1 }\ni32 r = Future::join(p, p)", "takes exactly one positional argument");
+    err_main("p := thread::spawn { 1 }\ni32 r = p->join(1)", "`p->join()` takes no arguments");
+    err_main("p := thread::spawn { 1 }\np->wait()", "`->wait` needs a function `wait` that takes `Future[i32]` by value");
+    err_main("p := thread::spawn { 1 }\nFuture::wait(p)", "no associated function `wait` on `Future`");
+    err_main("p := thread::spawn { 1 }\ni32 r = Future::join(p, p)", "takes exactly one positional argument");
     err_main("i32 r = Future::join(5)", "expected a future `Future[T]`, found `i32`");
-    let t = ok_main("p := context { 1 }\nFuture::cancel(p)");
+    let t = ok_main("p := thread::spawn { 1 }\nFuture::cancel(p)");
     assert!(main_body(&t).exprs.iter().any(|e| matches!(e.kind, ExprKind::Intrinsic { kind: Intrinsic::Cancel, .. })));
 }
 
-/// `context::cancelled()` (cooperative cancellation) is a `u1` intrinsic.
+/// `thread::cancelled()` (cooperative cancellation) is a `u1` intrinsic.
 #[test]
 fn cancelled_builtin() {
-    let t = ok_main("p := context { mut n := 0\n while !context::cancelled() && n < 10 { n += 1 }\n n }\nFuture::cancel(p)");
+    let t = ok_main("p := thread::spawn { mut n := 0\n while !thread::cancelled() && n < 10 { n += 1 }\n n }\nFuture::cancel(p)");
     assert!(main_body(&t).exprs.iter().any(|e| matches!(e.kind, ExprKind::Intrinsic { kind: Intrinsic::Cancelled, .. })));
     err_main("u1 b = context::stopped()", "no function `stopped` in `context`");
-    err_main("u1 b = context::cancelled(1)", "takes no arguments");
+    err_main("u1 b = thread::cancelled(1)", "takes no arguments");
 }
 
 /// `&smu T` / `*smu T`: links to and owners of shared-mutable storage, accessible only in `lock` blocks.

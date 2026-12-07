@@ -1,4 +1,4 @@
-//! Context lifting (phase 0 of MIR construction, HIR → HIR): every `context { .. }` block becomes a function of its
+//! Context lifting (phase 0 of MIR construction, HIR → HIR): every `thread::spawn { .. }` block becomes a function of its
 //! own whose parameters are the locals of the enclosing body the block uses (`docs/language-reference/src/concurrency.md`,
 //! "Context blocks"; design notes `concurrency-design.md` §3, "contexts as calls"). The block itself is replaced by
 //! [`ExprKind::Spawn`], which MIR construction lowers to the start of a thread running the lifted function.
@@ -80,14 +80,14 @@ pub(super) fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
 }
 
 fn is_context(kind: &ExprKind) -> bool {
-    matches!(kind, ExprKind::Context(_))
+    matches!(kind, ExprKind::Context { .. })
 }
 
 /// Lifts the context block `ctx` (the `n`-th of its body) out of the body of `def`; returns the lifted function.
 fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, ctx: ExprId, n: usize) -> Result<DefId, Diag> {
     let module = def_module(program, def);
     let body = typed.bodies[&def].clone();
-    let ExprKind::Context(inner) = body.expr(ctx).kind else { unreachable!("not a context block") };
+    let ExprKind::Context { body: inner, executor } = body.expr(ctx).kind else { unreachable!("not a context block") };
     let captured = captures::classify(&TyCx { program, typed }, &body, inner)
         .map_err(|b| {
             Diag::error(module, b.span, b.msg)
@@ -111,7 +111,7 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, ctx: ExprId, n
     // the enclosing body starts the lifted function instead
     let body = typed.bodies.get_mut(&def).expect("body");
     let captures = captured.iter().map(|c| Capture { local: c.local, mode: c.mode }).collect();
-    body.exprs[ctx.0 as usize].kind = ExprKind::Spawn { func: lifted, captures };
+    body.exprs[ctx.0 as usize].kind = ExprKind::Spawn { func: lifted, captures, executor };
     *body = body.extract(body.value);
     Ok(lifted)
 }

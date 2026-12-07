@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use super::{FnCx, PlaceC};
 use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
 use crate::datastructures::ir::mir::{
-    InstrId, Local, Operand, Origin, Place, Projection, Rvalue, Spawn, Statement, StatementKind,
+    InstrId, Local, Operand, Origin, Place, Projection, Rvalue, Spawn, Statement, StatementKind, TaskThread,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
@@ -14,7 +14,8 @@ use crate::passes::codegen::{Cx, stack_usage};
 
 impl Cx<'_> {
     /// `d = spawn F(args)`: allocates the context's environment, stores the arguments into it, checks the isolation of
-    /// the values the context may reach (`T`), registers its views (`a`) and starts its thread.
+    /// the values the context may reach (`T`), registers its views (`a`) and starts its thread, or queues it on its
+    /// executor, whose handle is the argument after those of `F` (D232).
     pub(super) fn spawn(&mut self, f: &mut FnCx, s: &Spawn, args: &[Operand], d: &PlaceC, origin: Origin) -> String {
         let (env, run) = self.context_env(s.func);
         let body = &self.bodies[&s.func];
@@ -53,7 +54,13 @@ impl Cx<'_> {
                 let _ = write!(out, " oofrt_task_view(t, {}, {exclusive}, &{site});", self.link_root(*ty, &arg));
             }
         }
-        let _ = write!(out, " oofrt_task_start(t); {} = t; }}", d.expr);
+        let start = match s.thread {
+            TaskThread::Own => "oofrt_task_start(t);".to_string(),
+            TaskThread::Pool | TaskThread::Serial => {
+                format!("oofrt_task_submit(t, {});", self.operand(f, &args[params.len()], None))
+            }
+        };
+        let _ = write!(out, " {start} {} = t; }}", d.expr);
         out
     }
 

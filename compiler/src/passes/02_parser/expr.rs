@@ -295,6 +295,11 @@ impl Parser {
         self.nested(|p| p.prefix_inner())
     }
 
+    /// An operand with its prefix and postfix operators (the call after `spawn`).
+    pub(super) fn prefix_expr(&mut self) -> PResult<Expr> {
+        self.prefix()
+    }
+
     fn prefix_inner(&mut self) -> PResult<Expr> {
         let lo = self.span().lo;
         let unary = |p: &mut Parser, op| -> PResult<Expr> {
@@ -409,6 +414,11 @@ impl Parser {
                     } else {
                         self.apply_bracket(e, args)
                     }
+                }
+                TokenKind::Punct(Punct::Dot) if self.at_spawn_keyword(1) => {
+                    self.bump();
+                    e = self.executor_spawn(e, lo)?;
+                    continue;
                 }
                 TokenKind::Punct(Punct::Dot) => {
                     let dot = self.bump();
@@ -770,8 +780,14 @@ impl Parser {
             }
             TokenKind::Keyword(Keyword::True) => lit(self, Lit::Bool(true)),
             TokenKind::Keyword(Keyword::False) => lit(self, Lit::Bool(false)),
+            TokenKind::Ident(name)
+                if name == "thread" && self.nth_is(1, Punct::ColonColon) && self.at_spawn_keyword(2) =>
+            {
+                self.thread_spawn(lo)
+            }
+            TokenKind::Ident(_) if self.at_spawn_keyword(0) => self.bare_spawn(lo),
             TokenKind::Ident(_) | TokenKind::Keyword(Keyword::SelfType) => self.path_expr(lo),
-            // `context::cancelled()`
+            // `thread::cancelled()`
             TokenKind::Keyword(Keyword::Context) if self.nth_is(1, Punct::ColonColon) => self.path_expr(lo),
             TokenKind::Keyword(Keyword::This) => {
                 let span = self.bump();
@@ -1015,7 +1031,7 @@ impl Parser {
             TokenKind::Punct(Punct::LBrace) => true,
             TokenKind::Keyword(Keyword::If | Keyword::While | Keyword::Loop | Keyword::For | Keyword::Match)
             | TokenKind::Keyword(Keyword::Lock) => true,
-            // `context::cancelled()` is a path
+            // `thread::cancelled()` is a path
             TokenKind::Keyword(Keyword::Context) => !self.nth_is(1, Punct::ColonColon),
             TokenKind::Keyword(Keyword::Unsafe) => self.nth_is(1, Punct::LBrace),
             _ => false,
@@ -1047,10 +1063,7 @@ impl Parser {
             TokenKind::Keyword(Keyword::For) => self.for_expr()?,
             TokenKind::Keyword(Keyword::Match) => self.match_expr()?,
             TokenKind::Keyword(Keyword::Lock) => self.lock_expr()?,
-            TokenKind::Keyword(Keyword::Context) => {
-                self.bump();
-                ExprKind::Context(self.block()?)
-            }
+            TokenKind::Keyword(Keyword::Context) => return self.retired_context(lo),
             _ => return Err(self.unexpected("block")),
         };
         Ok(mk(kind, self.span_from(lo)))

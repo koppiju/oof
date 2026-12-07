@@ -124,9 +124,9 @@ impl<'p> Checker<'p> {
             return Some(self.call_fns(&path_str(path), &fs, &known, args, ex, span, origin));
         }
         if let [m, f] = path.segments.as_slice()
-            && m.name == "context"
+            && (m.name == "context" || m.name == "thread" && f.name == "cancelled" && self.names_std_thread())
         {
-            return Some(self.call_context_fn(f, args, span, origin));
+            return Some(self.call_cancelled(m, f, args, span, origin));
         }
         if let Some(call) = self.check_self_ctor_call(path, explicit.as_deref(), args, ex, span, origin) {
             return Some(call);

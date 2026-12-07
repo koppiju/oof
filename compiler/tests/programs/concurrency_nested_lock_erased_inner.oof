@@ -4,12 +4,13 @@
 // D142 with lock erasure: `log` is only used by `main`, so its lock is erased; the nesting inside `total` (which a
 // context contends for) stays proven.
 use std.io
+use std.thread
 
 smu i64 total = 0
 smu i64 log = 0
 
 u8 main() {
-    p := context { for _ in 0..100 { lock total as mut t { t += 1 } } }
+    p := thread::spawn { for _ in 0..100 { lock total as mut t { t += 1 } } }
     for _ in 0..100 {
         lock total as t {
             lock log as mut l { l += t }

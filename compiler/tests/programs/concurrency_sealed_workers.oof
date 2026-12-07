@@ -3,6 +3,7 @@
 // sealed (all links they store into it point into its own nodes), so it is isolated where the context starts. The
 // builder returns a fresh isolated list, and `l` gets a new one in every round.
 use std.io
+use std.thread
 
 struct Node(
     i32 value,
@@ -53,7 +54,7 @@ impl List {
 Future[i64] worker(i32 n) {
     mut l := List::range(n)
     l.push_back(1000)
-    context {
+    thread::spawn {
         list := l
         list.sum_backwards()
     }
@@ -67,7 +68,7 @@ u8 main() {
     for k in 1..=3 {
         mut l := List::empty()
         l.fill(k)
-        p := context {
+        p := thread::spawn {
             list := l
             list.sum_backwards()
         }

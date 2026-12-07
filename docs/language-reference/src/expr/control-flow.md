@@ -155,7 +155,7 @@ for &x in a { total += *x }           // links
 
 mut [*Node] nodes = collect()
 for &mut n in nodes { n.value = 0 }   // also: for &mut *Node n in nodes, for n in &mut nodes
-workers := for i in 0..4 { context { work(i) } }
+workers := for i in 0..4 { thread::spawn { work(i) } }
 for w in workers { total += w->join() }   // consumes `workers`, which need not be `mut`
 ```
 

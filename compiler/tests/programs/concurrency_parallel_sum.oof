@@ -3,6 +3,7 @@
 // views on `data`) while the main thread sums a third part; the futures are joined before `data` goes away. Nothing
 // writes `data` while the contexts run, so their views need no registration (D149).
 use std.io
+use std.thread
 
 i64 sum_range(&[i64] v, usize lo, usize hi) {
     mut s := 0i64
@@ -14,8 +15,8 @@ u8 main() {
     mut data := new [i64]
     for i in 0..30000 { data.push(i as i64) }
     n := data.len
-    left := context { sum_range(&data, 0, n / 3) }
-    middle := context {
+    left := thread::spawn { sum_range(&data, 0, n / 3) }
+    middle := thread::spawn {
         mut s := 0i64
         for i in n / 3..2 * n / 3 { s += data[i] }
         s

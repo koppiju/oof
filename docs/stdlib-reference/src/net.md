@@ -52,7 +52,7 @@ u0 fetch() !NetErr {
 - **Threads.** A socket stores no links, so it is isolated and can be moved into a `context` block:
 
   ```oof
-  server := context { serve(listener) }      // `listener` moves to the context's thread
+  server := thread::spawn { serve(listener) }      // `listener` moves to the context's thread
   ```
 
 ## Addresses

@@ -234,7 +234,7 @@ fn conditions_of_variables_are_facts_where_they_are_read() {
     proven(&format!("{per}@tls mut u32 g: g > 2 = 3\nu0 h() {{ g = 9 }}\nu32 f() {{ h()\n per(1, g) }}\nu8 main() {{ 0 }}"));
     proven(&format!("{per}u32 f() {{ mut u32 x: x != 0 = 1\n x = 5\n per(1, x) }}\nu8 main() {{ 0 }}"));
     // facts about values captured by a context carry over into it
-    proven(&format!("{per}u8 main() {{ u32 b = 4\n p := context {{ per(8, b) }}\n discard p->join()\n 0 }}"));
+    proven(&format!("{per}u8 main() {{ u32 b = 4\n p := thread::spawn {{ per(8, b) }}\n discard p->join()\n 0 }}"));
 }
 
 /// A link to a place reached through another link (`c = &*count` for a captured `count`) does not take the address
@@ -242,7 +242,7 @@ fn conditions_of_variables_are_facts_where_they_are_read() {
 /// condition of the target.
 #[test]
 fn writes_through_a_link_to_a_captured_variable_keep_its_target() {
-    let src = "u8 main() {\n smu u32 count: count > 0 = 1\n p := context {\n lock count as mut c { c += 1 }\n }\n \
+    let src = "u8 main() {\n smu u32 count: count > 0 = 1\n p := thread::spawn {\n lock count as mut c { c += 1 }\n }\n \
                p->join()\n lock count as c { if c == 0 { return 1 } }\n 0\n}";
     assert_eq!(variable_errors(src), Vec::<String>::new());
 }

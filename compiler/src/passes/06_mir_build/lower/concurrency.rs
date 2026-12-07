@@ -13,9 +13,9 @@
 use super::Builder;
 use super::scopes::{HeldView, ScopeKind};
 use crate::datastructures::instrumentation::ViewHolder;
-use crate::datastructures::ir::hir::{self, Capture, CaptureMode, ExprId, Intrinsic, LockTarget};
+use crate::datastructures::ir::hir::{self, Capture, CaptureMode, Executor, ExprId, Intrinsic, LockTarget};
 use crate::datastructures::ir::mir::{
-    Callee, Operand, Place, RtKind, RtOpKind, Rvalue, Spawn, SpawnArg,
+    Callee, Operand, Place, RtKind, RtOpKind, Rvalue, Spawn, SpawnArg, TaskThread,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
@@ -102,7 +102,7 @@ impl Builder<'_, '_> {
 
     /// A context start: the arguments of the lifted function `func` and the sites of the start (see the module
     /// documentation).
-    pub(super) fn spawn_into(&mut self, dest: &Place, func: DefId, captures: &[Capture]) {
+    pub(super) fn spawn_into(&mut self, dest: &Place, func: DefId, captures: &[Capture], executor: Option<Executor>) {
         let params: Vec<TyId> = self.tcx.typed.fns[&func].params.iter().map(|p| p.ty).collect();
         let mut ops = Vec::new();
         let mut args = Vec::new();
@@ -140,7 +140,15 @@ impl Builder<'_, '_> {
                 });
             args.push(SpawnArg { mode: c.mode, view, isolation });
         }
-        self.emit_call(dest, Callee::Spawn(Box::new(Spawn { func, args })), ops);
+        // the executor's handle is the last argument of the call (`Spawn::thread`)
+        let thread = match executor {
+            None => TaskThread::Own,
+            Some(e) => {
+                ops.push(self.operand(e.handle));
+                if e.serial { TaskThread::Serial } else { TaskThread::Pool }
+            }
+        };
+        self.emit_call(dest, Callee::Spawn(Box::new(Spawn { func, args, thread })), ops);
     }
 
     /// Whether a value of the type may be connected by links with other storage: it owns heap objects (which links

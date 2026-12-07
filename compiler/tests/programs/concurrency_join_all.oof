@@ -3,6 +3,7 @@
 // destroyed once it is empty. Its emptiness is proven statically here (`pop` returned `none` right before the end of
 // its scope), and so is that of the array that is cancelled element by element with `match`.
 use std.io
+use std.thread
 
 i64 work(i64 k) {
     mut s := 0i64
@@ -14,7 +15,7 @@ u8 main() {
     mut ps := new [Future[i64]]
     for i in 1..9 {
         k := i as i64
-        ps.push(context { work(k) })
+        ps.push(thread::spawn { work(k) })
     }
     io::println(f"spawned {ps.len}")
     mut total := 0i64
@@ -23,7 +24,7 @@ u8 main() {
     }
     io::println(f"total {total}")
 
-    mut idle := new [context { 1i64 }, context { 2i64 }]
+    mut idle := new [thread::spawn { 1i64 }, thread::spawn { 2i64 }]
     mut cancelled := 0
     loop {
         match idle.pop() {

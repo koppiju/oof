@@ -2,6 +2,7 @@
 // An affine type with linear fields needs an `@implicit pub` destructor that consumes them (D82b, D137). The destructor
 // runs on a copy of the destroyed value, so it can only take optional fields out of `self` (leaving `none`).
 use std.io
+use std.thread
 
 @linear
 struct Lease(i32 id)
@@ -24,9 +25,9 @@ impl Worker {
 
 u8 main() {
     mut hs := new [Future[i32]]
-    hs.push(context { 3 })
+    hs.push(thread::spawn { 3 })
     {
-        _w := Worker(1, some(Lease(7)), some(context { 2 }), some(hs))
+        _w := Worker(1, some(Lease(7)), some(thread::spawn { 2 }), some(hs))
         io::println("working")
     }
     _w := Worker(2, none, none, none)

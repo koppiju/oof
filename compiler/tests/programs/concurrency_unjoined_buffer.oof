@@ -2,8 +2,9 @@
 //@ compile-fail: `ps` holds linear elements and is destroyed while it still holds an element
 // A growable array of futures destroyed right after a `push`: its emptiness is a static obligation (D100), checked
 // with full instrumentation too (see `concurrency_unjoined_buffer_refuted.oof` for the optimized mode).
+use std.thread
 u8 main() {
     mut ps := new [Future[i32]]
-    ps.push(context { 1 })
+    ps.push(thread::spawn { 1 })
     0
 }

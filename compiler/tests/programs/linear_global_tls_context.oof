@@ -1,13 +1,14 @@
 //@ compile-fail: the global `current` holds linear values and may not be empty when the context ends
 // A context's thread destroys its own instances of the `@tls` globals when the context ends: there, too, a linear
 // `@tls` global must be empty.
+use std.thread
 @linear
 struct Conn(i32 id)
 
 @tls mut ?Conn current = none
 
 u8 main() {
-    p := context { if some(c) = replace(&mut current, some(Conn(1))) { Conn::drop(c) } }
+    p := thread::spawn { if some(c) = replace(&mut current, some(Conn(1))) { Conn::drop(c) } }
     Future::join(p)
     0
 }

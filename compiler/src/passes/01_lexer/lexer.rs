@@ -118,8 +118,9 @@ pub const KEYWORDS: &[(&str, Keyword)] = &[
 ];
 
 /// The contextual keywords: identifiers that are keywords only in certain positions (`smu` as a modifier and type
-/// qualifier, `own` right after `#`) and ordinary identifiers elsewhere.
-pub const CONTEXTUAL_KEYWORDS: &[&str] = &["smu", "own"];
+/// qualifier, `own` right after `#`, `spawn` before a block or call, see [`is_spawn_keyword`]) and ordinary
+/// identifiers elsewhere.
+pub const CONTEXTUAL_KEYWORDS: &[&str] = &["smu", "own", "spawn"];
 
 impl Keyword {
     /// The keyword spelled `s`, if `s` is one (contextual keywords are identifiers).
@@ -357,6 +358,32 @@ fn punctuation_starting_with(c: u8) -> &'static [usize] {
         table
     });
     &table[c as usize]
+}
+
+/// Whether the token at `i` is the contextual keyword `spawn` (D232): the name `spawn` after `::` (`thread::spawn`)
+/// or `.` (`pool.spawn`), or at the start of an expression (bare `spawn`, reserved for coroutines), followed on the
+/// same line by a block or by the start of a call (a name, `this`, `Self`). Everywhere else `spawn` is an ordinary
+/// name: `cmd.spawn()` is a method call and `process::spawn(..)` a function call.
+pub fn is_spawn_keyword(tokens: &[Token], i: usize) -> bool {
+    let (Some(t), Some(next)) = (tokens.get(i), tokens.get(i + 1)) else { return false };
+    if !matches!(&t.kind, TokenKind::Ident(name) if name == "spawn") || next.newline_before {
+        return false;
+    }
+    let starts_body = matches!(
+        next.kind,
+        TokenKind::Punct(Punct::LBrace) | TokenKind::Ident(_) | TokenKind::Keyword(Keyword::This | Keyword::SelfType)
+    );
+    let after = match i.checked_sub(1).map(|p| &tokens[p]) {
+        None => true,
+        Some(_) if t.newline_before => true,
+        Some(prev) => matches!(
+            prev.kind,
+            TokenKind::Punct(
+                Punct::ColonColon | Punct::Dot | Punct::Eq | Punct::ColonEq | Punct::LParen | Punct::Comma | Punct::LBrace
+            ) | TokenKind::Keyword(Keyword::Return)
+        ),
+    };
+    starts_body && after
 }
 
 /// Splits `src` into tokens. The result always ends with an `Eof` token.

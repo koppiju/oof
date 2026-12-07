@@ -1,11 +1,12 @@
 //@ panic: write conflicts with the shared view of a running context
 // The write through `l` reaches `acc`, which the running context uses by link: the access check names the context.
 use std.io
+use std.thread
 struct Acc(i32 total)
 u8 main() {
     mut acc := Acc(5)
     &mut Acc l = &mut acc
-    p := context {
+    p := thread::spawn {
         &Acc a = &acc
         a.total
     }

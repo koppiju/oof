@@ -3,6 +3,7 @@
 // A method keeps a link to a node of the list in a global: a link from outside points into the list, so the
 // isolation check stays and fails.
 use std.io
+use std.thread
 
 struct Node(
     i32 value,
@@ -50,7 +51,7 @@ u8 main() {
     mut l := List::empty()
     l.push_back(1)
     l.remember()
-    p := context {
+    p := thread::spawn {
         list := l
         list.sum_backwards()
     }

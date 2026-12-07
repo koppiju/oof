@@ -5,6 +5,7 @@
 // list through a link, also at the end of another deep list (descents of the list, its relabeling with root labels,
 // and the interleaved walk), and the isolation check of moving a deep list into a context.
 use std.io
+use std.thread
 
 struct DNode(i64 value, ?*DNode next, ?&mut DNode prev)
 
@@ -63,7 +64,7 @@ u8 main() {
     last.next = some(y)
     io::println(f"installed under the node of value {last.value}")
     l2 := list(n)
-    p := context {
+    p := thread::spawn {
         moved := l2
         moved.sum()
     }

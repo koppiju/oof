@@ -80,7 +80,7 @@ fn for_loop_binders() {
 /// D94: leaving a consuming loop over linear elements early would destroy the elements not reached yet.
 #[test]
 fn consuming_loops_over_linear_elements_are_not_left_early() {
-    let spawn = "ps := for i in 0..3 { context { i } }\n";
+    let spawn = "ps := for i in 0..3 { thread::spawn { i } }\n";
     ok_main(&format!("{spawn}mut s := 0\nfor p in ps {{ s += p->join()\n if s > 1 {{ continue }} }}"));
     err_labeled(
         &format!("u8 main() {{\n{spawn}mut s := 0\nfor p in ps {{ s += p->join()\n if s > 1 {{ break }} }}\n0\n}}"),

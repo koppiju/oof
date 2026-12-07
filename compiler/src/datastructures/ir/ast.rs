@@ -647,8 +647,10 @@ pub enum ExprKind {
     Match { scrutinee: Box<Expr>, arms: Vec<MatchArm> },
     /// `lock place as [mut] name {, place as [mut] name} { .. }`
     Lock { targets: Vec<LockTarget>, body: Block },
-    /// `context { .. }` — yields a future
-    Context(Block),
+    /// `thread::spawn { .. }` (`executor: None`) or `executor.spawn { .. }` (D232): runs the block on a thread — a new
+    /// one, or one of the executor (`std.thread::Serial`, `Pool`) — and yields a `Future[T]`. The call form
+    /// `thread::spawn f(x)` is parsed into a block (`passes::parser::spawn`); `keyword` is the span of `spawn`.
+    Spawn { executor: Option<Box<Expr>>, keyword: Span, body: Block },
 
     Return(Option<Box<Expr>>),
     Break { value: Option<Box<Expr>> },

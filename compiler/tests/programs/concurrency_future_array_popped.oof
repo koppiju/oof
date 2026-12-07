@@ -1,12 +1,13 @@
 //@ compile-fail: join the futures of the array with a consuming loop
 // The futures of contexts that use locals by link may be kept in a growable array only if it is consumed by a
 // `for` loop that joins them: popping them is not followed.
+use std.thread
 struct Point(u32 x, u32 y)
 
 u8 main() {
     mut p := Point(23, 56)
     mut workers := new [Future[u0]]
-    workers.push(context { p.x += 1 })
+    workers.push(thread::spawn { p.x += 1 })
     while some(w) = workers.pop() { w->join() }
     0
 }

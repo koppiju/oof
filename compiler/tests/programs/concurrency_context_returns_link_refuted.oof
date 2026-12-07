@@ -2,6 +2,7 @@
 // The twin of `concurrency_context_returns_link.oof`: the value of the joined context links to `p`, so `keep` links
 // into `p` after the join and is used after `p` is destroyed (D124), which the optimized analysis rejects.
 use std.io
+use std.thread
 
 struct Point(u32 x, u32 y)
 
@@ -10,7 +11,7 @@ u8 main() {
     mut &Point keep = &other
     {
         mut p := Point(23, 56)
-        pr := context { &p }
+        pr := thread::spawn { &p }
         keep = pr->join()
     }
     io::println(f"{keep.x}")

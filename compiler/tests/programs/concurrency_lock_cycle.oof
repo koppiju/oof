@@ -1,6 +1,7 @@
 //@ compile-fail: deadlock: `a` and `b` are locked in opposite orders
 // D142: two functions nest the locks of `a` and `b` in opposite orders; two threads running them at the same time
 // could each hold one lock and wait for the other. The error names both nestings (`backward` through a call).
+use std.thread
 smu i64 a = 1
 smu i64 b = 2
 
@@ -17,7 +18,7 @@ u0 backward() {
 }
 
 u8 main() {
-    p := context { forward() }
+    p := thread::spawn { forward() }
     backward()
     Future::join(p)
     0

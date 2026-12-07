@@ -5,13 +5,14 @@
 // Twins: `concurrency_shared_view_owned_mut_link.oof` (an owned object stores a mutable link) and
 // `concurrency_shared_view_write_refuted.oof` (a write while the context reads).
 use std.io
+use std.thread
 
 struct Leaf(i32 v)
 struct Tree(i32 v, [*mut Leaf] leaves)
 
 u8 main() {
     Tree t = Tree(1, new [*mut Leaf])
-    p := context { t.v + 1 }
+    p := thread::spawn { t.v + 1 }
     i32 outside = t.v * 10
     io::println(f"{outside} {Future::join(p)}")
     0

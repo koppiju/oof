@@ -3,6 +3,7 @@
 // destroyed: the links the contexts were given ended at their joins, and the links of the `lock` blocks with them.
 // `main` is static: no runtime check is left.
 use std.io
+use std.thread
 
 u0 add(&smu i64 c, i64 n) {
     for _ in 0..n { lock *c as mut v { v += 1 } }
@@ -12,8 +13,8 @@ u0 add(&smu i64 c, i64 n) {
 u8 main() {
     smu i64 counter = 0
     mut workers := new [Future[u0]]
-    for _ in 0..4 { workers.push(context { add(&counter, 100) }) }
-    extra := context { lock counter as mut v { v += 1 } }
+    for _ in 0..4 { workers.push(thread::spawn { add(&counter, 100) }) }
+    extra := thread::spawn { lock counter as mut v { v += 1 } }
     for w in workers { w->join() }
     extra->join()
     lock counter as v { io::println(f"counter {v}") }
