@@ -98,12 +98,6 @@ pub struct Compiled {
     pub warnings: Vec<String>,
 }
 
-/// Compiles the program rooted at `path` into the executable `out` (optimized hybrid borrow checking). On failure,
-/// returns the rendered diagnostics (`file:line:col: error: msg`) or the error of the C compiler.
-pub fn compile_file(path: &Path, out: &Path) -> Result<(), Vec<String>> {
-    compile(path, Some(out), Options::default()).map(|_| ())
-}
-
 /// A program that passed every check of the pipeline up to hybrid borrow checking: everything the instrumentation
 /// report and code generation need.
 #[derive(Debug)]

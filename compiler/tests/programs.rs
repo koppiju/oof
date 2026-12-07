@@ -1,4 +1,4 @@
-//! End-to-end tests: every `tests/programs/*.oof` is compiled with the new pipeline (`driver::compile_file`) and run
+//! End-to-end tests: every `tests/programs/*.oof` is compiled (`driver::compile`) and run
 //! according to the directives at the top of the file (see `tests/programs/README.md`).
 //!
 //! Differential testing of hybrid borrow checking: programs that are expected to run (or to panic) without
