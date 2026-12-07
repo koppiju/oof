@@ -39,7 +39,13 @@ impl Builder<'_, '_> {
                     let b = this.operand(*rhs);
                     Rvalue::Binary(*op, a, b)
                 }
-                ExprKind::Cast(x) => Rvalue::Cast(this.operand(*x), ty),
+                // a link converted to a raw pointer ends there: the cast reads it (its holder releases the
+                // contribution when it ends), it does not transfer the contribution to the pointer, which never
+                // releases one
+                ExprKind::Cast(x) => match this.operand(*x) {
+                    Operand::Move(p) if this.tcx.has_link(this.ty(*x)) => Rvalue::Cast(Operand::Copy(p), ty),
+                    op => Rvalue::Cast(op, ty),
+                },
                 ExprKind::Coerce { kind, expr } if !matches!(kind, Coercion::ImplicitCtor(_)) => {
                     this.coerce_rvalue(*kind, *expr, ty)
                 }
