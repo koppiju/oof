@@ -271,6 +271,10 @@ length of a slice (it is part of the slice); `push` and `pop` change only the le
 a link, possibly of another array of the same type reached through a link). An unsigned remainder `x % n` is below
 `n`, so `v[i % v.len]` and `for i in 0..n { .. v[(i * 7 + 3) % n] .. }` with `n := v.len` need no check.
 
+Where a bounds check is not proven only because the function does not state a fact about a parameter that its
+callers know (`players.len > 0`, `i < a.len`), the report names that fact as a precondition and offers it as a quick
+fix (*preview*, [missing preconditions](report.md#missing-preconditions)).
+
 An index that a loop moves keeps the bounds the loop preserves (*preview*). Where an order between two values
 (`j <= i`, `i < a.len`) holds when the loop is entered and every round of the body re-establishes it, the compiler
 knows it at the start of every round: it is an invariant of the loop. Integer arithmetic panics instead of

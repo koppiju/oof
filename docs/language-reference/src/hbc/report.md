@@ -380,16 +380,58 @@ default, so that prototypes with many checks remain usable.
 
 ## Hints for bounds checks
 
-*Preview.* The advice of a remaining bounds check (`B`) says what is missing where the compiler can tell, so that
-following the report removes the check:
+*Preview.* The advice of a remaining bounds check (`B`) says what is missing where the compiler can tell — in "Why
+it can't be proven" the case that fails, in "How to remove it" the change — so that following the report removes
+the check.
+
+### Missing preconditions
+
+Often a check fails to be proven only because a fact about a parameter is missing, a fact that the callers know but
+the function does not state. The compiler then names that fact as a **precondition** (D242):
+
+```oof
+&Player best([]Player players) {
+    mut usize top = 0
+    for i in 1..players.len {
+        if players[i].score > players[top].score { top = i }
+    }
+    &players[top]
+}
+```
+
+```text
+Why it can't be proven: `top` is smaller than `players.len` on every path except when `players` is empty: then
+`top` is 0.
+How to remove it: add the precondition `players.len > 0` to the parameter `players` of `best` (`[]Player players:
+players.len > 0`); the callers then show it where they call `best`. Or, if callers may pass an empty `players`,
+return an optional (`?&Player`): test `players.len > 0` and return `none` otherwise.
+```
+
+The precondition is also a quick fix: the editor offers "add the precondition `players.len > 0`", which writes
+`: players.len > 0` after the parameter (or `&& players.len > 0` after a condition it already has), and the JSON
+report lists it in the entry's `fixes` (`title`, `location`, `insert`). Static-mode errors carry the same fix.
+
+The compiler tries a few forms of conditions over the parameters the function never assigns:
+
+| What the compiler sees | Suggested precondition |
+|---|---|
+| the index is a parameter | `i < a.len` (`i < N` for an array `[T; N]`; `src < n` for an array the function built with `n` elements; `i < this.n` for a field it knows) |
+| the index is below (or at most) a parameter (`for i in 0..n`) | `n <= a.len` (`n < a.len`) |
+| a row-major index `row * n + col` with `row, col < n` | `n * n <= grid.len` |
+| the index is a constant, or below the length on every path but one (`top` starts at 0) | `a.len > k`, the smallest `k` that works |
+
+A condition is suggested only if the analysis proves the check with it: the compiler assumes the condition at the
+start of the function, exactly as it does for a written precondition, and runs the analysis again. So writing the
+suggested precondition removes the check (and the weakest condition of its form is the one suggested). The calls
+must then show the condition; a call that does not is a compile error that names it.
+
+### Other hints
 
 | What the compiler sees | Advice |
 |---|---|
-| the index is a parameter the function never assigns, and the array is reached from a parameter | add the precondition: "add the precondition `src < verts.len` to the parameter `src` of `bfs`; the callers then show it where they call `bfs`" — offered as a quick fix in the editor, which writes `: src < verts.len` after the parameter |
-| the index is below a parameter (`for i in lo..hi`) | the precondition `hi <= a.len` on that parameter, also as a quick fix |
-| the index is below a local bound that is not the length (`n := 3; for i in 0..n { a[i] }`), and nothing in the loop around the check may change the length | "iterate with `for i in 0..a.len`, or test `n <= a.len` before the index is used" |
+| the index is below a local bound that is not the length (`n := 3; for i in 0..n { a[i] }`), and nothing in the loop around the check may change the length | why: "the index is below `n`, which is not known to be at most `a.len`"; how: "iterate with `for i in 0..a.len`, or test `n <= a.len` before the index is used" |
 | the same index expression was checked before (`p.nodes[first as usize]` twice) | "bind `first as usize` to a variable once and index with it" |
-| the index is read from memory (`p.nodes[p.free]`), returned by a call, a remainder, or a constant | "test `p.free < p.nodes.len` before indexing, or use `p.nodes.get(p.free)`, which returns `none` instead of panicking" ([`get`](../../../stdlib-reference/book/slice.html)) |
+| the index is read from memory (`p.nodes[p.free]`), returned by a call, a remainder, or a constant | why: "the index `p.free` is read from memory, and nothing compares it with `p.nodes.len`"; how: "test `p.free < p.nodes.len` before indexing, or use `p.nodes.get(p.free)`, which returns `none` instead of panicking" ([`get`](../../../stdlib-reference/book/slice.html)) |
 
 Otherwise the advice is the general one ("iterate with `for x in a` or `for i in 0..a.len`, or index with
 constants"). A precondition moves the obligation to the callers, which must show it where they call the function

@@ -1,0 +1,26 @@
+//@ run
+// D242: checks that a precondition on a parameter would remove (book: `hbc/report.md`, "Missing preconditions").
+use std.io
+
+struct Player([char] name, u32 score)
+
+&Player best([]Player players) {
+    mut usize top = 0
+    for i in 1..players.len {
+        if players[i].score > players[top].score { top = i }
+    }
+    &players[top]
+}
+
+u32 share(u32 a, u32 d) { a / d }
+u8 add(u8 a: a <= 100, u8 b) { a + b }
+u8 add2(u8 a, u8 b) { a + b }
+u32 sub(u32 a, u32 b) { a - b }
+
+u8 main() {
+    mut players := new [Player]
+    players.push(Player("ada", 12))
+    players.push(Player("bob", 30))
+    io::println(f"best: {best(players).name} {share(10, 2)} {add(1, 2)} {add2(3, 4)} {sub(5, 1)}")
+    0
+}

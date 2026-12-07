@@ -275,10 +275,10 @@ fn hints(o: &Out, f: &str) -> Vec<String> {
 #[test]
 fn a_bound_hint_needs_a_length_that_survives_the_loop() {
     let o = run("i64 f([]i64 a) { n := 3usize\n mut i64 s = 0\n for i in 0..n { s += a[i] }\n s }\nu8 main() { 0 }");
-    assert!(hints(&o, "f").iter().any(|h| h.contains("is below `n`")), "{:?}", hints(&o, "f"));
+    assert!(hints(&o, "f").iter().any(|h| h.starts_with("iterate with `for i in 0..a.len`")), "{:?}", hints(&o, "f"));
     let o = run("u0 g(&mut [i64] v) { }\nu0 f() { mut v := new [1 as i64, 2]\n n := v.len\n \
                  for i in 0..n { g(&mut v)\n v[i] = 0 } }\nu8 main() { 0 }");
-    assert!(!hints(&o, "f").iter().any(|h| h.contains("is below")), "{:?}", hints(&o, "f"));
+    assert!(!hints(&o, "f").iter().any(|h| h.starts_with("iterate with")), "{:?}", hints(&o, "f"));
 }
 
 /// The length of a new growable array is known from the pushes that built it: a literal, `k` pushes, and a loop that

@@ -19,11 +19,13 @@ Advice: runtime check B0001 in `clear`: index into `*slots`, and the compiler ca
    │                             ────┬───  
    │                                 ╰───── bounds check
    │ 
+   │ Help: add the precondition `slots.len > 0`
+   │ 
    │ Note 1: What is checked: before the element is accessed, the program checks at run time that the index is smaller than the length; if it is not, it stops with a panic instead of accessing memory outside the array.
    │ 
-   │ Note 2: Why it can't be proven: the index is computed at run time and not known to be smaller than the length.
+   │ Note 2: Why it can't be proven: the index is 0, and nothing in `clear` shows that `slots` is not empty: the check fails when `slots` is empty.
    │ 
-   │ Note 3: How to remove it: test `0 < slots.len` before indexing (`if 0 < slots.len { .. }`), or use `slots.get(0)`, which returns `none` instead of panicking.
+   │ Note 3: How to remove it: add the precondition `slots.len > 0` to the parameter `slots` of `clear` (`&mut [?E] slots: slots.len > 0`); the callers then show it where they call `clear`. Or, if callers may pass an empty `slots`, test `slots.len > 0` in `clear` and skip the operation otherwise.
 ───╯
 
 2 checks (1 access, 1 bounds), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 11 of 13 runtime operations eliminated statically

@@ -88,12 +88,14 @@ mod computed;
 mod hints;
 mod join;
 mod order;
+mod preconditions;
 mod signed;
 mod updates;
 
 use self::hints::Hints;
 use self::join::join;
 use self::order::Order;
+use self::preconditions::Search;
 use super::dataflow::{forward_at, loop_heads};
 use super::lengths::{Lengths, Overwrite, Resize, replaces};
 use super::midpoint::{Form, Midpoints};
@@ -146,6 +148,9 @@ enum Fact {
     /// if the boolean is `false`, the fact holds (`d = !c` of a `c` with `When(c, f)`)
     Unless(Local, Box<Fact>),
 }
+
+/// Why a residual bounds check is not proven where nothing more specific is known.
+const UNKNOWN_INDEX: &str = "the index is computed at run time and not known to be smaller than the length";
 
 /// The facts at a point, ordered: where they contradict each other (two constants for one value, in code that is
 /// not reached) the outcome of a query must not depend on the order in which they are visited.
@@ -865,46 +870,62 @@ impl<'r> Bounds<'r> {
     /// The verdicts of the bounds checks of the body, and the checks among the proven ones that an earlier check
     /// subsumes (they are proven only with the facts of passed checks), each with that check.
     pub fn run(&self) -> (HashMap<InstrId, Verdict>, HashMap<InstrId, InstrId>) {
-        let ins = self.block_states();
         let mut out = HashMap::new();
         let mut subsumed = HashMap::new();
         let hints = std::cell::OnceCell::new();
-        for (b, s) in ins.into_iter().enumerate() {
+        let search = std::cell::OnceCell::new();
+        self.each_check(|s, b, id, values| {
+            let proven = values.as_ref().is_some_and(|(i, n)| Self::proves(s, i, n));
+            if let (Some((i, n)), true) = (&values, proven)
+                && let Some(by) = Self::subsuming(s, i, n)
+            {
+                subsumed.insert(id, by);
+            }
+            let v = if proven {
+                Verdict::Proven
+            } else {
+                let advice = values.as_ref().and_then(|(i, n)| {
+                    let missing = search.get_or_init(|| Search::new(self)).as_ref().and_then(|p| p.missing(s, id, i, n));
+                    missing.or_else(|| hints.get_or_init(|| Hints::new(self)).advice(s, b, i, n))
+                });
+                let (why, remedy) = match advice {
+                    Some(a) => (a.why, Some(a.remedy)),
+                    None => (UNKNOWN_INDEX.to_string(), None),
+                };
+                Verdict::Residual(vec![Reason::new(ReasonKind::DynamicIndex, why).remedy(remedy)])
+            };
+            out.insert(id, v);
+        });
+        let subsumed = rests_on_residual(subsumed, &out);
+        (out, subsumed)
+    }
+
+    /// The bounds checks the facts prove.
+    fn proven_checks(&self) -> std::collections::HashSet<InstrId> {
+        let mut out = std::collections::HashSet::new();
+        self.each_check(|s, _, id, values| {
+            if values.is_some_and(|(i, n)| Self::proves(s, &i, &n)) {
+                out.insert(id);
+            }
+        });
+        out
+    }
+
+    /// Calls `f` for every bounds check of the body in a reached block, with the facts before it, its block, its id
+    /// and its index and length as values (`None` if one is not a value of the facts).
+    fn each_check(&self, mut f: impl FnMut(&State, usize, InstrId, Option<(Val, Val)>)) {
+        for (b, s) in self.block_states().into_iter().enumerate() {
             let Some(mut s) = s else { continue };
             for st in &self.body.blocks[b].statements {
                 if let StatementKind::Rt(op) = &st.kind
                     && let RtOpKind::CheckBounds { index, len } = &op.kind
                 {
-                    let values = (self.val(index), self.val(len));
-                    let proven = match &values {
-                        (Some(i), Some(n)) => Self::proves(&s, i, n),
-                        _ => false,
-                    };
-                    if let ((Some(i), Some(n)), true) = (&values, proven)
-                        && let Some(by) = Self::subsuming(&s, i, n)
-                    {
-                        subsumed.insert(op.id, by);
-                    }
-                    let v = if proven {
-                        Verdict::Proven
-                    } else {
-                        let remedy = match &values {
-                            (Some(i), Some(n)) => hints.get_or_init(|| Hints::new(self)).remedy(&s, b, i, n),
-                            _ => None,
-                        };
-                        Verdict::Residual(vec![Reason::new(
-                            ReasonKind::DynamicIndex,
-                            "the index is computed at run time and not known to be smaller than the length",
-                        )
-                        .remedy(remedy)])
-                    };
-                    out.insert(op.id, v);
+                    let values = self.val(index).zip(self.val(len));
+                    f(&s, b, op.id, values);
                 }
                 self.statement(&mut s, &st.kind);
             }
         }
-        let subsumed = rests_on_residual(subsumed, &out);
-        (out, subsumed)
     }
 
     /// The passed check that proves `index < len` where the other facts do not: the first one that proves it alone

@@ -314,6 +314,20 @@ pub struct Insertion {
     pub text: String,
 }
 
+/// A quick fix of a report entry: an insertion into the source of the module of the entry's site.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EntryFix {
+    /// what the fix does: "add the precondition `players.len > 0`"
+    pub title: String,
+    /// where the text is inserted, `file:line:col`
+    pub location: String,
+    /// the byte offset the text is inserted at (not part of the JSON form)
+    #[serde(skip)]
+    pub at: usize,
+    /// the inserted text
+    pub insert: String,
+}
+
 /// The reason detail of a bookkeeping operation that the checks named `names` ("L0003 in `main`", at least one)
 /// need: "the check L0003 in `main` needs it".
 pub fn needed_by(names: &[String]) -> String {
@@ -528,9 +542,9 @@ pub struct ReportEntry {
     /// related locations in the module of the site, with messages (not part of the JSON form)
     #[serde(skip)]
     pub related: Vec<(Span, String)>,
-    /// the insertions that apply the hints, in the module of the site (quick fixes; not part of the JSON form)
-    #[serde(skip)]
-    pub fixes: Vec<Insertion>,
+    /// the insertions that apply the hints, in the module of the site (quick fixes, D242)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fixes: Vec<EntryFix>,
     /// for an entry of a library function that the program's own code reaches: where the operation is in the
     /// library. The entry is then listed in the program's function with the first call that reaches it, at that
     /// call (`location`, `site`)

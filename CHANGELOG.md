@@ -693,6 +693,15 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   by a branch from two values in bounds. Insertion sort, binary search, reverse iteration and the sift loops of a
   heap need no bounds check. Overwriting an element that holds links no longer ends what is known about the length
   of its array.
+- The report names the missing precondition (D242): when a bounds check is not proven only because a fact about a
+  parameter is missing, the analysis finds the weakest such fact under which it proves the check (`players.len > 0`,
+  `i < a.len`, `n <= a.len`, `n * n <= grid.len`), says in "why" which case fails without it ("`top` is smaller than
+  `players.len` on every path except when `players` is empty: then `top` is 0"), and suggests it in source syntax
+  (`[]Player players: players.len > 0`) with returning an optional as the alternative. The precondition comes as a
+  quick fix in the editor and in static-mode errors, and as `fixes` (title, location, inserted text) in
+  `--report=json`. A precondition is suggested only if the analysis proves the check with it assumed. The other
+  bounds hints now say in "why" what is missing (a bound not tied to the length, an index read from memory, a
+  repeated index expression).
 
 ## 0.0.4 — 2026-11-26
 

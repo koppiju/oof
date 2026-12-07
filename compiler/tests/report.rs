@@ -383,6 +383,24 @@ fn site_reports_list_what_breaks_a_capability() {
     assert!(!panics.contains("acquires a lock"), "{panics}");
 }
 
+/// D242: the report names the precondition that proves a bounds check (`--report`, also as a fix in the JSON form).
+#[test]
+fn reports_name_missing_preconditions() {
+    let (advice, _) = check_output("missing_preconditions.oof", &["--report"]);
+    let why = "Why it can't be proven: `top` is smaller than `players.len` on every path except when `players` is \
+               empty: then `top` is 0.";
+    assert!(advice.contains(why), "{advice}");
+    assert!(advice.contains("How to remove it: add the precondition `players.len > 0` to the parameter `players` of \
+                             `best` (`[]Player players: players.len > 0`)"), "{advice}");
+    assert!(advice.contains("Help: add the precondition `players.len > 0`"), "{advice}");
+    let (json, _) = check_output("missing_preconditions.oof", &["--report=json"]);
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let fix = &json["items"][0]["entries"][0]["fixes"][0];
+    assert_eq!(fix["title"], "add the precondition `players.len > 0`", "{json:#}");
+    assert_eq!(fix["location"], "missing_preconditions.oof:7:30");
+    assert_eq!(fix["insert"], ": players.len > 0");
+}
+
 /// `--report=allocs` lists every implicit conversion to a growable array at the converted expression.
 #[test]
 fn site_report_lists_implicit_conversions_to_growable_arrays() {
