@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use super::link_flow::{ArgReach, CallSite, Event, LinkFlow, Pts, Reach, RegionCheck, RegionPoint, Root};
+use super::link_flow::{ArgReach, CallSite, Event, LinkFlow, Pts, Reach, RegionCheck, RegionPoint, Root, Tgt};
 use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
 use crate::datastructures::ir::mir::{
     BasicBlock, Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, Spawn, StatementKind,
@@ -68,6 +68,11 @@ impl LinkFlow<'_> {
                 from.extend(&self.owner_source(s, o));
             }
             self.owners_into(s, dest, from, ev);
+        }
+        if let StatementKind::Rt(op) = st
+            && let RtOpKind::EnterView { place, .. } | RtOpKind::CheckAccess { place, .. } = &op.kind
+        {
+            ev(Event::ViewPlace { op: op.id, targets: self.link_root(s, place) });
         }
         if let Some((places, _)) = destroyed_places(st) {
             for p in places {
@@ -245,6 +250,10 @@ impl LinkFlow<'_> {
     /// storage is used by points at that storage, not into what it owns.
     fn spawn_checks(&self, s: &Pts, spawn: &Spawn, args: &[Operand], ev: Sink) {
         for (a, op) in spawn.args.iter().zip(args) {
+            if let Some(view) = a.view {
+                let targets = self.operand_targets(s, op).unwrap_or_else(|| [Tgt::Other].into());
+                ev(Event::ViewPlace { op: view, targets });
+            }
             let (Some(check), Some(p)) = (a.isolation, op.place()) else { continue };
             let by_link = matches!(a.mode, CaptureMode::Read | CaptureMode::Write);
             match self.held_link(p).filter(|_| by_link) {

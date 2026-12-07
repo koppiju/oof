@@ -24,7 +24,7 @@
 //! |---|---|
 //! | [`ownership`] | `O` (type-level reachability, freshness, disjoint local roots, origin), `o`, lowering of `O` |
 //! | [`lifetime`] | `L`, `R` (links into locals, regions of owned heap storage, counted heap root types, refutation), `l` |
-//! | [`access`] | `A` (the views that may be held at the access, by root type), `a` |
+//! | [`access`] | `A` (the views that may be held on the root of the access: private roots, root types), `a` |
 //! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `a` of contexts, `A` conflicting with contexts |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
 //! | [`assumptions`] | `S` (the checks of `assume` statements: proven if the condition is known to be true) |
@@ -280,7 +280,7 @@ impl Hbc<'_, '_> {
             self.verdicts.extend(ownership::Ownership::new(rel, body, &summaries).run());
             self.verdicts.extend(bounds::Bounds::new(rel, body).run());
         }
-        self.verdicts.extend(access::classify(rel, &mir.bodies));
+        self.verdicts.extend(access::classify(rel, &mir.bodies, &regions));
         let (verdicts, diags) =
             concurrency::classify(rel, self.program, &mir.bodies, &mir.instrs, &infeasible, &by_facts, &regions);
         self.verdicts.extend(verdicts);

@@ -108,7 +108,8 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
         | Event::Opens(_)
         | Event::RegionCheck(_)
         | Event::CallSite(_)
-        | Event::Fresh(_) => {}
+        | Event::Fresh(_)
+        | Event::ViewPlace { .. } => {}
     });
     // shared-mutable variables carry their lock in the header
     for l in out.linked.iter().filter(|l| body.local(**l).smu) {

@@ -121,12 +121,25 @@ pub(crate) enum Tracking {
     Tracked(Vec<Local>),
 }
 
+/// A storage root that only the running function can hold views on (book: `hbc/links-views.md`, "Which accesses
+/// are checked"), or any other one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum ViewRoot {
+    /// the frame storage of a local no link to which has escaped
+    Frame(Local),
+    /// a heap root of a tracked class of regions (named by its representative) that contains no parameter region
+    Region(Root),
+    /// a root that callers, callees keeping links, or other threads may reach
+    Shared,
+}
+
 /// The results of the region analysis of a program.
 #[derive(Debug, Default)]
 pub(crate) struct Regions {
     /// per lifetime, relocation and isolation check: the tracking of every inspected place (in the order of the
     /// members of a destruction group; one place for the other checks)
     checks: HashMap<InstrId, Vec<Tracking>>,
+    bodies: HashMap<DefId, FnRegions>,
 }
 
 impl Regions {
@@ -134,6 +147,26 @@ impl Regions {
     pub(crate) fn tracking(&self, check: InstrId, i: usize) -> &Tracking {
         self.checks.get(&check).and_then(|v| v.get(i)).unwrap_or(&Tracking::Untracked)
     }
+
+    /// The storage roots the place of the view operation or access check `op` may lie in, judged at the point `at`
+    /// of the body of `op` (a view is judged where an access is checked against it, not where it was registered: a
+    /// link that escapes in between makes its root shared).
+    pub(crate) fn view_roots(&self, op: InstrId, at: Location) -> BTreeSet<ViewRoot> {
+        let shared: BTreeSet<ViewRoot> = [ViewRoot::Shared].into();
+        let Some(body) = self.bodies.get(&op.item) else { return shared };
+        let Some(targets) = body.view_places.get(&op) else { return shared };
+        // parameter facts do not matter: a class with a parameter region is never private
+        let point = body.point(at, false, &[]);
+        targets.iter().map(|t| point.view_root(*t, &body.params)).collect()
+    }
+}
+
+/// What opens: the region of a root (and with it its class), or the frame storage of a local for views (a link to
+/// it escapes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Opened {
+    Region(Root),
+    Frame(Local),
 }
 
 /// The classes of regions at a program point: regions between which owning values may have moved so far. Every
@@ -189,9 +222,9 @@ enum Step {
         from: BTreeSet<Root>,
         labelled: BTreeSet<Root>,
     },
-    Open(Root),
+    Open(Opened),
     /// like `Open`, but not part of the function's summary
-    OpenHere(Root),
+    OpenHere(Opened),
     /// the region is empty and no holder is labelled with it: unless it was opened itself (links labelled with it
     /// exist outside the holders), it starts over as a class of its own
     Fresh(Root),
@@ -201,7 +234,7 @@ enum Step {
 #[derive(Debug, Clone, Default, PartialEq)]
 struct State {
     classes: Partition,
-    open: BTreeSet<Root>,
+    open: BTreeSet<Opened>,
     /// `(b, a)`: the region `b` received storage from the region `a` without being merged with it
     inherits: BTreeSet<(Root, Root)>,
 }
@@ -221,11 +254,11 @@ impl State {
                     self.inherits.extend(into.iter().flat_map(|b| from.iter().map(|a| (*b, *a))));
                 }
             }
-            Step::Open(r) | Step::OpenHere(r) => {
-                self.open.insert(*r);
+            Step::Open(o) | Step::OpenHere(o) => {
+                self.open.insert(*o);
             }
             Step::Fresh(r) => {
-                if !self.open.contains(r) {
+                if !self.open.contains(&Opened::Region(*r)) {
                     self.classes.detach(*r);
                     self.forget_inheritance(*r);
                 }
@@ -254,7 +287,7 @@ impl State {
     /// Whether the region of `r` is open: a region of its class was opened.
     fn is_open(&self, r: Root) -> bool {
         let c = self.classes.rep(r);
-        self.open.iter().any(|x| self.classes.rep(*x) == c)
+        self.open.iter().any(|o| matches!(o, Opened::Region(x) if self.classes.rep(*x) == c))
     }
 
     fn classes_of(&self, roots: &BTreeSet<Root>) -> BTreeSet<Root> {
@@ -294,6 +327,8 @@ struct FnRegions {
     ins: Vec<Option<State>>,
     /// the regions of the parameters (see [`slots`])
     params: Vec<Root>,
+    /// the targets of the places of view operations and access checks
+    view_places: HashMap<InstrId, BTreeSet<Tgt>>,
     /// the regions into whose heap storage some holder may link
     heap_linked: BTreeSet<Root>,
     checks: Vec<JudgedCheck>,
@@ -362,6 +397,18 @@ impl Point {
             && !call.args.iter().enumerate().any(|(j, other)| j != i && overlap(&self.state, arg, other))
     }
 
+    /// The storage root a link with target `t` points into, for views (`params`: the regions of the parameters).
+    fn view_root(&self, t: Tgt, params: &[Root]) -> ViewRoot {
+        match t {
+            Tgt::Local(x) if !self.state.open.contains(&Opened::Frame(x)) => ViewRoot::Frame(x),
+            Tgt::Owned(x) => {
+                let c = self.state.classes.rep(Root::Local(x));
+                let with_param = params.iter().any(|p| self.state.classes.rep(*p) == c);
+                if !with_param && self.tracked(Root::Local(x)) { ViewRoot::Region(c) } else { ViewRoot::Shared }
+            }
+            _ => ViewRoot::Shared,
+        }
+    }
 }
 
 /// Whether two arguments of a call may reach the same storage. Two arguments that name the regions they lie in
@@ -380,15 +427,16 @@ impl FnRegions {
         let body = flow.body;
         let mut steps: Vec<(Location, Step)> = Vec::new();
         let mut heap_linked: BTreeSet<Root> = BTreeSet::new();
+        let mut view_places = HashMap::new();
         let (mut checks, mut calls) = (Vec::new(), Vec::new());
         // shared-mutable storage is reachable from other threads
         for l in (0..body.locals.len() as u32).map(Local).filter(|l| body.local(*l).smu) {
-            steps.push(((0, 0), Step::Open(Root::Local(l))));
+            steps.extend([Opened::Region(Root::Local(l)), Opened::Frame(l)].map(|o| ((0, 0), Step::Open(o))));
         }
         flow.run_with_regions(&mut |at, e| match e {
             Event::Owners { into, from, labelled } => {
                 if from.foreign {
-                    steps.extend(into.iter().map(|r| (at, Step::Open(*r))));
+                    steps.extend(into.iter().map(|r| (at, Step::Open(Opened::Region(*r)))));
                 }
                 steps.push((
                     at,
@@ -398,20 +446,25 @@ impl FnRegions {
                     },
                 ));
             }
-            Event::Opens(roots) => steps.extend(roots.into_iter().map(|r| (at, Step::Open(r)))),
+            Event::Opens(roots) => steps.extend(roots.into_iter().map(|r| (at, Step::Open(Opened::Region(r))))),
             Event::Escape(targets, kind) => {
                 // an escaped link into heap storage exists outside the holders (a returned one in the result)
                 heap_linked.extend(targets.iter().filter(|t| t.in_heap()).filter_map(|t| t.root()));
+                let frames = escaped_frames(&targets, &kind).map(Opened::Frame);
+                let regions = escaped_regions(&targets, &kind).into_iter().map(Opened::Region);
                 // a link stored behind a parameter is the callers' to follow (the `mixes` summary): the region of
                 // a parameter it points into is open for the rest of this body only
-                let here = |r: &Root| kind == Escape::IntoParam && matches!(r, Root::Param(_));
-                let step = |r: Root| if here(&r) { Step::OpenHere(r) } else { Step::Open(r) };
-                steps.extend(escaped_regions(&targets, &kind).into_iter().map(|r| (at, step(r))));
+                let here = |o: &Opened| kind == Escape::IntoParam && matches!(o, Opened::Region(Root::Param(_)));
+                let step = |o: Opened| if here(&o) { Step::OpenHere(o) } else { Step::Open(o) };
+                steps.extend(frames.chain(regions).map(|o| (at, step(o))));
             }
             Event::Fresh(root) => steps.push((at, Step::Fresh(root))),
             Event::HeapLink(roots) => heap_linked.extend(roots),
             Event::RegionCheck(c) => checks.push((at, c)),
             Event::CallSite(c) => calls.push((at, c)),
+            Event::ViewPlace { op, targets } => {
+                view_places.insert(op, targets);
+            }
             Event::Inspect { .. }
             | Event::Uses(_)
             | Event::Retain(..)
@@ -429,7 +482,7 @@ impl FnRegions {
         let checks = checks.into_iter().zip(harmless).map(|((at, c), h)| (at, c, h)).collect();
         let calls = calls.into_iter().zip(undisturbing).map(|((at, c), h)| (at, c, h)).collect();
         let params = slots(flow).into_iter().take(body.arg_count).collect();
-        FnRegions { steps, ins, params, heap_linked, checks, calls }
+        FnRegions { steps, ins, params, view_places, heap_linked, checks, calls }
     }
 
     /// The region state before the statement (or terminator) at `at`, or `after` its effects. `closed`: whether the
@@ -450,10 +503,10 @@ impl FnRegions {
                 Step::Merge(roots) => classes.merge(roots),
                 // for the callers the slots are connected either way
                 Step::Move { into, from, .. } => classes.merge(&into.union(from).copied().collect()),
-                Step::Open(r) => {
+                Step::Open(Opened::Region(r)) => {
                     opened.insert(*r);
                 }
-                Step::OpenHere(_) | Step::Fresh(_) => {}
+                Step::Open(Opened::Frame(_)) | Step::OpenHere(_) | Step::Fresh(_) => {}
             }
         }
         let reps: Vec<Root> = slots.iter().map(|r| classes.rep(*r)).collect();
@@ -480,6 +533,16 @@ fn escaped_regions(targets: &BTreeSet<Tgt>, kind: &Escape) -> BTreeSet<Root> {
         _ => true,
     };
     targets.iter().filter(|t| opens(t)).filter_map(|t| t.root()).collect()
+}
+
+/// The frames a link to which escapes with the escape of a link with the given targets (a quiet context holds a
+/// view on the frame it is given a link to; that view is tracked where the context starts).
+fn escaped_frames<'t>(targets: &'t BTreeSet<Tgt>, kind: &Escape) -> impl Iterator<Item = Local> + 't {
+    let quiet = matches!(kind, Escape::Context { quiet: true });
+    targets.iter().filter_map(move |t| match t {
+        Tgt::Local(x) if !quiet => Some(*x),
+        _ => None,
+    })
 }
 
 /// The regions of the slots of a body: for every parameter, the region it points into (a link holder) or its own
@@ -521,7 +584,7 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &
             checks.insert(c.check, c.places.iter().map(|p| point.tracking(p, c, harmless)).collect());
         }
     }
-    Regions { checks }
+    Regions { checks, bodies: analyses }
 }
 
 /// The functions whose callers are not all known calls: their address is taken, they run as a context, or they are

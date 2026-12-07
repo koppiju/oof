@@ -224,6 +224,12 @@ pub(crate) enum Event {
     CallSite(CallSite),
     /// the region of a local is empty again (its storage is dead) and no holder is labelled with it
     Fresh(Root),
+    /// the storage root a view registration, an access check or the view of a context start concerns, as the
+    /// targets of a link to the place (or of the link given to the context)
+    ViewPlace {
+        op: InstrId,
+        targets: BTreeSet<Tgt>,
+    },
 }
 
 /// What a check that reads link counts of heap storage inspects, for the region analysis.
