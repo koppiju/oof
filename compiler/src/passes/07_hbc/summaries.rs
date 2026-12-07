@@ -73,6 +73,7 @@ use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, RtOpKind, StatementKind, TerminatorKind};
 use crate::datastructures::types::def::DefId;
+use crate::utils::timing;
 
 /// One way in which a function may store links it is given through a parameter behind a parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -332,7 +333,9 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
     };
     add_noescape_externs(rel, &mut sums);
     let calls: HashMap<DefId, Vec<Option<DefId>>> = defs.iter().map(|d| (*d, callees(rel, &bodies[d]))).collect();
+    let mut rounds = 0;
     loop {
+        rounds += 1;
         let mut changed = false;
         for d in &defs {
             let body = &bodies[d];
@@ -384,6 +387,7 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
             }
         }
         if !changed {
+            timing::note(|| format!("{rounds} rounds"));
             return sums;
         }
     }

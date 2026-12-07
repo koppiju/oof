@@ -26,6 +26,7 @@ use crate::passes::type_checker::{check_program_with, collect_symbols, lint_prog
 use crate::utils::diag::pretty::{ColorChoice, Renderer};
 use crate::utils::diag::{Diag, Diags, Severity, plain, unique};
 use crate::utils::items::item_path;
+use crate::utils::timing;
 
 /// Options of the pipeline.
 #[derive(Debug, Clone, Copy, Default)]
@@ -188,14 +189,14 @@ pub fn front_end(path: &Path, sources: &dyn SourceProvider, library: LibraryFns,
 /// [`front_end`] without the second check.
 fn front_end_once(path: &Path, sources: &dyn SourceProvider, library: LibraryFns, prelude: PreludeModules) -> FrontEnd {
     let mut diags = Diags::default();
-    let program = load_program_with(path, sources, prelude, &mut diags);
+    let program = timing::time("load", || load_program_with(path, sources, prelude, &mut diags));
     if diags.has_errors() {
         return reject_damaged(program, diags, library);
     }
-    let typed = check_program_with(&program, &mut diags, library);
-    let symbols = collect_symbols(&program, &typed);
+    let typed = timing::time("type check", || check_program_with(&program, &mut diags, library));
+    let symbols = timing::time("symbols", || collect_symbols(&program, &typed));
     if !diags.has_errors() {
-        diags.list.extend(lint_program(&program, &typed, &symbols));
+        diags.list.extend(timing::time("lints", || lint_program(&program, &typed, &symbols)));
     }
     FrontEnd { program, typed: Some(typed), symbols, diags: diags.list }
 }
@@ -225,13 +226,14 @@ pub fn back_end(
             typed.fns.remove(&t);
         }
     }
-    let generic_linearity = check_generic_linearity(program, &typed, options.library);
-    let (mut typed, mono_diags) = monomorphization::run(program, typed, options.library);
+    let generic_linearity = timing::time("generic linearity", || check_generic_linearity(program, &typed, options.library));
+    let (mut typed, mono_diags) = timing::time("monomorphization", || monomorphization::run(program, typed, options.library));
+    timing::note(|| format!("{} functions", typed.bodies.len()));
     diags.list.extend(mono_diags);
     return_on_errors!(diags);
-    diags.list.extend(mir_build::lift(program, &mut typed));
+    diags.list.extend(timing::time("lambda lifting", || mir_build::lift(program, &mut typed)));
     return_on_errors!(diags);
-    let mut mir = mir_build::build(program, &typed);
+    let mut mir = timing::time("MIR build", || mir_build::build(program, &typed));
     merge_generic_diags(&mut mir.diags, generic_linearity);
     diags.list.append(&mut mir.diags);
     return_on_errors!(diags);
@@ -250,12 +252,13 @@ pub fn back_end(
         start_roots: !options.no_start_roots,
         empty_slots: !options.no_empty_slots,
     };
-    let mut hbc = hbc::run(program, &typed, &mut mir, settings);
+    let mut hbc = timing::time("hbc", || hbc::run(program, &typed, &mut mir, settings));
     diags.list.append(&mut hbc.diags);
     return_on_errors!(diags);
     // full instrumentation keeps every check on purpose, so static mode and capabilities only constrain the
     // optimized analysis
     if options.hbc == HbcMode::Optimized {
+        let _phase = timing::phase("static mode and capabilities");
         diags.list.extend(report::static_mode::violations(program, &typed, &hbc.table, options.static_mode));
         diags.list.extend(report::capabilities::violations(program, &typed, &mir.bodies, &hbc.table, &hbc.stack));
     }
@@ -341,19 +344,26 @@ fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String], options: Optio
         dump_mir(checked);
     }
     let Checked { program, typed, mir, hbc, .. } = checked;
-    let mut report = report::build(program, typed, &hbc.table, &hbc.stack, &mir.bodies, options.report_explicit);
-    report.error_releases = report::error_releases(program, &mir.error_releases);
+    let mut report = timing::time("report", || {
+        let mut report = report::build(program, typed, &hbc.table, &hbc.stack, &mir.bodies, options.report_explicit);
+        report.error_releases = report::error_releases(program, &mir.error_releases);
+        report
+    });
     if let Some(out) = out {
         let (ownership, headers, mirrors) = (&hbc.ownership, &hbc.headers, &hbc.mirrors);
         let diagnostics = codegen::Diagnostics { stack: &hbc.stack, error_traces: !options.no_error_traces };
-        let c = codegen::emit_c_with(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics);
+        let c = timing::time("C codegen", || {
+            let c = codegen::emit_c_with(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics);
+            timing::note(|| format!("{} lines, {} bytes of C", c.lines().count(), c.len()));
+            c
+        });
         let env_flags = std::env::var("OOFC_CFLAGS").unwrap_or_default();
         let layout_flags = hbc.headers.metadata().cflags().iter().copied();
         let assert_flags = options.runtime_asserts.then_some("-DOOFRT_ASSERTS");
         let user_flags = cflags.iter().map(String::as_str).chain(env_flags.split_whitespace());
         let flags: Vec<&str> = layout_flags.chain(assert_flags).chain(user_flags).collect();
         let symbols = codegen::stack_usage::Symbols::of(&hbc.stack, &|context| item_path(program, context));
-        report.stack = codegen::build_with_stack_bounds(&c, out, &flags, &symbols)?;
+        report.stack = timing::time("C build", || codegen::build_with_stack_bounds(&c, out, &flags, &symbols))?;
         if let Some(stack) = &mut report.stack {
             report::stack::name_functions(program, stack);
         }
@@ -398,10 +408,10 @@ fn dump_mir(checked: &Checked) {
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] \
                      [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
-                     [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn]\n       \
+                     [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
                      oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
-                     [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn]\n       \
+                     [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
                      oofc test <file.oof> [-o <output>] [build options]\n       \
                      oofc lsp";
 
@@ -443,6 +453,9 @@ pub struct Job {
     pub cflags: Vec<String>,
     /// `--warnings=error`: a program with warnings fails like one with errors (for CI)
     pub deny_warnings: bool,
+    /// `--time-passes` (or the environment variable `OOFC_TIME_PASSES`): print the wall time of every pass to stderr
+    /// ([`timing`])
+    pub time_passes: bool,
 }
 
 impl Job {
@@ -457,6 +470,7 @@ impl Job {
             color: ColorChoice::default(),
             cflags: Vec::new(),
             deny_warnings: false,
+            time_passes: std::env::var_os("OOFC_TIME_PASSES").is_some(),
         }
     }
 
@@ -483,6 +497,7 @@ impl Job {
             "--static-stack" => self.options.static_stack = true,
             "--warnings=error" => self.deny_warnings = true,
             "--warnings=warn" => self.deny_warnings = false,
+            "--time-passes" => self.time_passes = true,
             "--no-count-fusion" => self.options.no_count_fusion = true,
             "--no-pins" => self.options.no_pins = true,
             "--no-thread-locals" => self.options.no_thread_locals = true,
@@ -563,6 +578,18 @@ pub fn main_build(args: &[String], check_only: bool) -> i32 {
 /// Runs `job`: prints the diagnostics to stderr, the report (if requested) to stdout and a one-line summary of it to
 /// stderr. Returns the exit code: 0 on success, 1 if the program has errors or the C compiler failed.
 pub fn run(job: &Job) -> i32 {
+    if job.time_passes {
+        timing::enable();
+    }
+    let code = run_timed(job);
+    if let Some(report) = timing::take_report() {
+        eprint!("{report}");
+    }
+    code
+}
+
+/// [`run`], whose passes are timed if timing is on ([`Job::time_passes`]).
+fn run_timed(job: &Job) -> i32 {
     let checked = match check(&job.file, &DiskSources, job.options) {
         Ok(checked) => checked,
         Err(rejected) => {
@@ -727,6 +754,7 @@ mod tests {
             "--runtime-asserts",
             "--diagnostics=plain",
             "--warnings=error",
+            "--time-passes",
         ];
         for flag in flags {
             assert_eq!(job.apply_flag(flag), Ok(true), "{flag}");
@@ -745,6 +773,7 @@ mod tests {
         assert!(job.options.runtime_asserts);
         assert_eq!(job.style, DiagStyle::Plain);
         assert!(job.deny_warnings);
+        assert!(job.time_passes);
         assert_eq!(job.apply_flag("main.oof"), Ok(false));
         assert!(job.apply_flag("--diagnostics=fancy").unwrap_err().contains("`pretty` or `plain`"));
     }
@@ -762,6 +791,22 @@ mod tests {
         let rejected = front(&sources);
         assert!(rejected.has_errors() && rejected.program.deferred_prelude.is_empty());
         assert!(rejected.program.module_named("std.io").is_some());
+    }
+
+    /// `--time-passes` times every pass of the pipeline, including those that run on the parser's thread.
+    #[test]
+    fn timing_covers_the_passes_of_the_pipeline() {
+        let mut sources = Overlay::default();
+        let path = PathBuf::from("/virtual/main.oof");
+        sources.set(path.clone(), "u8 main() { 0 }\n".to_string());
+        timing::enable();
+        assert!(check(&path, &sources, Options::default()).is_ok());
+        let report = timing::take_report().expect("a report");
+        // the parts of a pass are indented below it
+        let passes = ["  load ", "    parse program ", "  type check ", "  monomorphization ", "  MIR build ", "  hbc ", "      regions "];
+        for pass in passes {
+            assert!(report.lines().any(|line| line.starts_with(pass)), "{pass}:\n{report}");
+        }
     }
 
     #[test]

@@ -122,6 +122,7 @@ use crate::datastructures::types::sigs::{EnumSig, VariantIds, ExtSig, FnSig, Str
 use crate::datastructures::types::ty::{Common, TyId, Types};
 use crate::passes::resolver::{Binding, Program};
 use crate::utils::diag::{Diag, Diags, Edit, Fix};
+use crate::utils::timing;
 
 /// Type-checks a loaded program. Errors are reported to `diags`; the result is complete (with error types and
 /// `ExprKind::Error` nodes where checking failed) even if errors were reported.
@@ -132,6 +133,7 @@ pub fn check_program(program: &Program, diags: &mut Diags) -> Typed {
 /// Like [`check_program`]; `library` selects the library function bodies that are checked (see `reached_bodies`).
 pub fn check_program_with(program: &Program, diags: &mut Diags, library: LibraryFns) -> Typed {
     let mut cx = Checker::new(program, diags);
+    let signatures = timing::phase("items and signatures");
     cx.collect_items();
     // the variant ids first: aliases may name set types (`use A | B as U`)
     cx.number_variants();
@@ -150,10 +152,13 @@ pub fn check_program_with(program: &Program, diags: &mut Diags, library: Library
     cx.struct_rules();
     cx.check_deferred_obligations();
     cx.check_statics();
-    cx.check_fn_bodies(library);
+    drop(signatures);
+    timing::time("bodies", || cx.check_fn_bodies(library));
     cx.check_test_fns();
     cx.check_main();
-    cx.finish()
+    let typed = cx.finish();
+    timing::note(|| format!("{} function bodies", typed.bodies.len()));
+    typed
 }
 
 /// The context of the code being checked (see [`Checker::save_context`]).

@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- `oofc build --time-passes` (or `OOFC_TIME_PASSES=1`, also for `poof`) prints the wall time of every pass and of
+  its parts — loading and parsing per library layer, type checking, monomorphization, MIR construction, each analysis
+  of hybrid borrow checking, C code generation, each C compiler run with its flags, linking — as an indented table
+  with the share of the total and sizes such as the number of analysed functions and generated C lines.
 - Item imports bind only the items (Q116b): `use .x::{ A }`, `use std.foo::{ A, B }` and `use P::*` no longer bind
   the module name `x` / `foo` as well, so it stays free for other names (a parameter `text` next to imports from
   `estd.tui.text`). Only `use P` and `use P as m` bind a module. Naming a module that is only item-imported

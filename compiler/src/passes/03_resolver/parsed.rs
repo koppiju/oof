@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use super::destructors;
 use crate::datastructures::ir::ast;
 use crate::passes::parser::{ParseError, on_parser_threads, parse_module};
+use crate::utils::timing;
 
 /// A parsed module: its syntax tree and the syntax errors found.
 pub(super) type Parsed = (Arc<ast::Module>, Vec<ParseError>);
@@ -42,6 +43,7 @@ pub(super) fn prefetch_library_modules(sources: &[&str]) {
         sources.iter().copied().filter(|src| !cache.contains_key(&SourceKey(src.to_string()))).collect()
     };
     if missing.len() > 1 {
+        let _phase = timing::phase("parse in parallel");
         on_parser_threads(&missing, |src| drop(parse_library_module(src)));
     }
 }

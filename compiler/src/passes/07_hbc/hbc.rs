@@ -121,6 +121,7 @@ use crate::passes::mir_build::{MirOutput, TyCx, pretty};
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::items::item_path;
+use crate::utils::timing;
 
 use self::lifetime::{LinkCreations, LinkFlow, LiveLinks, LocalLinks, MustLinks, Retains};
 use self::types::{TySet, TypeRel};
@@ -213,35 +214,39 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let mut subsumed = subsumption::Subsumed::new();
     let tcx = TyCx { program, typed };
     let rel = TypeRel::new(&tcx);
-    rel.set_resizes(resizes::summaries(&rel, &mir.bodies));
+    timing::note(|| format!("{} functions", mir.bodies.len()));
+    timing::time("resize summaries", || rel.set_resizes(resizes::summaries(&rel, &mir.bodies)));
     // static obligations hold in every mode
-    let failure_free = feasibility::failure_free(&rel, &mir.bodies);
-    let mut diags = emptiness::check(&rel, program, &mir.bodies, &failure_free);
-    diags.extend(linear_globals::check(&rel, program, &mir.bodies));
-    diags.extend(in_place::check(&rel, program, &mir.bodies));
-    diags.extend(returned_links::check(&rel, program, &mir.bodies));
-    diags.extend(conditions::check(&rel, program, &mir.bodies));
+    let obligations = timing::phase("static obligations");
+    let failure_free = timing::time("failure-free functions", || feasibility::failure_free(&rel, &mir.bodies));
+    let mut diags = timing::time("emptiness", || emptiness::check(&rel, program, &mir.bodies, &failure_free));
+    diags.extend(timing::time("linear globals", || linear_globals::check(&rel, program, &mir.bodies)));
+    diags.extend(timing::time("in place", || in_place::check(&rel, program, &mir.bodies)));
+    diags.extend(timing::time("returned links", || returned_links::check(&rel, program, &mir.bodies)));
+    diags.extend(timing::time("conditions", || conditions::check(&rel, program, &mir.bodies)));
     emptiness::remove_obligations(&mut mir.bodies);
     conditions::remove_obligations(&mut mir.bodies);
+    drop(obligations);
     let mut root_headers = RootHeaders::default();
     let mut locks = concurrency::locks::Lowered::default();
     let mut disabled = HashSet::new();
     // the lock order is the same in both modes: inferred before calls are resolved
-    let (lock_order, order_diags) = concurrency::order::infer(&rel, program, &mir.bodies);
+    let (lock_order, order_diags) = timing::time("lock order", || concurrency::order::infer(&rel, program, &mir.bodies));
     let shared = std::sync::Arc::new(lock_order.order.clone());
     for body in mir.bodies.values_mut() {
         body.locks.order = shared.clone();
     }
     if settings.mode == HbcMode::Optimized {
         diags.extend(order_diags);
+        let _phase = timing::phase("devirtualization");
         // calls through function pointers become direct calls of their targets (D155): the analyses join over them
         let resolution = targets::devirtualize(&rel, &mut mir.bodies);
         rel.set_escaping(resolution.escaping);
         // the calls through pointers that became direct calls have summaries now
         rel.set_resizes(resizes::summaries(&rel, &mir.bodies));
     }
-    access::lending::mark_lent_accesses(&rel, &mut mir.bodies);
-    let plan = ownership::descent::plan(&rel, &mir.bodies, settings.ownership_repr);
+    timing::time("lent accesses", || access::lending::mark_lent_accesses(&rel, &mut mir.bodies));
+    let plan = timing::time("ownership descent", || ownership::descent::plan(&rel, &mir.bodies, settings.ownership_repr));
     if settings.mode == HbcMode::Optimized {
         let mut hbc = Hbc {
             program,
@@ -253,7 +258,8 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
             diags: &mut diags,
         };
         let counted;
-        (counted, locks) = hbc.optimize(mir, &failure_free, settings, (&lock_order, &mut disabled));
+        (counted, locks) = timing::time("optimize", || hbc.optimize(mir, &failure_free, settings, (&lock_order, &mut disabled)));
+        let _phase = timing::phase("headers and start roots");
         root_headers = headers::root_headers(&rel, &mir.bodies, &counted, &plan);
         if settings.start_roots {
             let starts = start_roots::of_headers(&rel, &mir.bodies, &root_headers);
@@ -277,7 +283,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         }
         verdicts.extend(exposures.into_iter().map(|id| (id, Verdict::Proven)));
     }
-    let mut assumable = assumable::predicates(&rel, &mir.bodies);
+    let mut assumable = timing::time("assumable predicates", || assumable::predicates(&rel, &mir.bodies));
     let entries = mir
         .instrs
         .iter()
@@ -288,10 +294,13 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
             observers: observers.remove(&i.id).unwrap_or_default(),
         })
         .collect();
-    let mirrors = mirrors::plan(&rel, &mir.bodies, settings.mirror_tier, settings.metadata, settings.ownership_repr);
+    let mirrors = timing::time("mirrors", || {
+        mirrors::plan(&rel, &mir.bodies, settings.mirror_tier, settings.metadata, settings.ownership_repr)
+    });
     if settings.pins {
-        pins::plan(&rel, &mut mir.bodies, settings.metadata);
+        timing::time("pins", || pins::plan(&rel, &mut mir.bodies, settings.metadata));
     }
+    let stack = timing::time("stack plan", || stack::plan(program, typed, &mir.bodies));
     HbcOutput {
         table: InstrTable {
             mode: settings.mode,
@@ -304,7 +313,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         diags,
         headers: root_headers.stored(settings.metadata),
         ownership: plan,
-        stack: stack::plan(program, typed, &mir.bodies),
+        stack,
         mirrors,
     }
 }
@@ -430,23 +439,26 @@ impl Hbc<'_, '_> {
     ) -> (TySet, concurrency::locks::Lowered) {
         let rel = self.rel;
         let defs = sorted_defs(&mir.bodies);
-        let mut summaries = summaries::compute(rel, &mir.bodies);
-        let regions = lifetime::regions::analyze(rel, &mir.bodies, &mut summaries);
+        let mut summaries = timing::time("call summaries", || summaries::compute(rel, &mir.bodies));
+        let regions = timing::time("regions", || lifetime::regions::analyze(rel, &mir.bodies, &mut summaries));
         // the same checks with the thread-local globals as regions of their threads' root functions
-        let thread_locals =
-            settings.thread_locals.then(|| lifetime::thread_locals::analyze(rel, &mir.bodies)).flatten();
+        let thread_locals = timing::time("thread locals", || {
+            settings.thread_locals.then(|| lifetime::thread_locals::analyze(rel, &mir.bodies)).flatten()
+        });
         // refutations only in blocks that some execution may reach (ids are stable across erasure)
-        let infeasible: HashSet<InstrId> =
-            defs.iter().flat_map(|d| feasibility::infeasible_sites(&mir.bodies[d], failure_free)).collect();
+        let infeasible: HashSet<InstrId> = timing::time("feasibility", || {
+            defs.iter().flat_map(|d| feasibility::infeasible_sites(&mir.bodies[d], failure_free)).collect()
+        });
         // on the full instrumentation: every retain and view registration that may kill a fact is still there
         let invariants = match settings.object_invariants {
-            true => object_invariants::infer(rel, &mir.bodies),
+            true => timing::time("object invariants", || object_invariants::infer(rel, &mir.bodies)),
             false => object_invariants::Invariants::default(),
         };
-        let by_facts = facts::proven(rel, &mir.bodies, &invariants, settings.empty_slots);
-        let subsumed = subsumption::subsumed(rel, &mir.bodies);
+        let by_facts = timing::time("facts", || facts::proven(rel, &mir.bodies, &invariants, settings.empty_slots));
+        let subsumed = timing::time("subsumption", || subsumption::subsumed(rel, &mir.bodies));
 
         // 1. checks other than lifetime and relocation
+        let phase = timing::phase("1. ownership, bounds, access, concurrency");
         for d in &defs {
             let body = &mir.bodies[d];
             self.verdicts.extend(ownership::Ownership::new(rel, body, &summaries).run());
@@ -475,8 +487,10 @@ impl Hbc<'_, '_> {
             }
         }
         self.erase(mir);
+        drop(phase);
 
         // 2. bookkeeping observed only by those checks
+        let phase = timing::phase("2. bookkeeping and locks");
         self.parent_updates(mir);
         let (views, kept) = access::erasable_views(rel, &mir.bodies, &self.proven());
         for id in views {
@@ -497,9 +511,12 @@ impl Hbc<'_, '_> {
         let lowering = concurrency::locks::Options { count_erased, atomic: settings.atomic_locks };
         let mut locks = concurrency::locks::lower(rel, self.program, &mut mir.bodies, &mir.instrs, lowering);
         self.verdicts.extend(std::mem::take(&mut locks.verdicts));
+        drop(phase);
 
         // 3. lifetime and relocation checks (the metadata uses of callees are those of the remaining operations)
-        summaries::compute_metadata_uses(rel, &mir.bodies, &mut summaries);
+        let phase = timing::phase("3. lifetime and relocation");
+        timing::time("metadata uses", || summaries::compute_metadata_uses(rel, &mir.bodies, &mut summaries));
+        let local_links = timing::phase("local links and refutations");
         let names = |f: DefId| item_path(self.program, f);
         let mut links: HashMap<DefId, LocalLinks> = HashMap::new();
         let mut refutations = Vec::new();
@@ -510,25 +527,28 @@ impl Hbc<'_, '_> {
             let refuted = MustLinks::new(rel, body).refutations().into_iter();
             refutations.extend(refuted.filter(|r| !infeasible.contains(&r.check)).map(|r| (*d, r)));
         }
-        let mut uncounted = uncounted::compute(rel, &mir.bodies, &summaries, &links);
+        drop(local_links);
+        let mut uncounted = timing::time("uncounted", || uncounted::compute(rel, &mir.bodies, &summaries, &links));
         for d in &defs {
             let body = mir.bodies.get_mut(d).expect("body");
             body.uncounted_roots = links[d].header_free.clone();
             body.uncounted_links = uncounted.remove(d).unwrap_or_default();
         }
         // heap roots whose count may be non-zero: linked by some link creation *and* targeted by a counted retain
-        let retains = Retains::classify(rel, &mir.bodies, &links);
+        let retains = timing::time("retains", || Retains::classify(rel, &mir.bodies, &links));
         let creations = LinkCreations::of(rel, defs.iter().map(|d| &mir.bodies[d]));
         let counted = creations.roots().intersection(&retains.counted_heap);
         let mut obligations = Vec::new();
+        let lifetime_checks = timing::phase("lifetime checks");
         for d in &defs {
             let tracked = lifetime::TrackedRegions { regions: &regions, thread_locals: thread_locals.as_ref() };
             let live = self.lifetime_checks(&mir.bodies[d], &links[d], &counted, tracked, &creations);
             obligations.extend(live.into_iter().map(|l| (*d, l)));
         }
+        drop(lifetime_checks);
         // destructions into whose group no stored link points, where no local holds a counted link either
         let mut by_facts = by_facts;
-        by_facts.extend(invariants.proven_checks(rel, &mir.bodies, &links));
+        by_facts.extend(timing::time("invariant checks", || invariants.proven_checks(rel, &mir.bodies, &links)));
         self.prove_by_facts(&by_facts, &[RtKind::LifetimeCheck, RtKind::RelocationCheck]);
         // a destruction that stays checked: name the link that still points into the object, where one is known
         for (id, hint) in invariants.hints() {
@@ -566,23 +586,26 @@ impl Hbc<'_, '_> {
             self.live_links_error(&mir.bodies[d], &mir.instrs, live);
         }
         self.erase(mir);
+        drop(phase);
 
         // 4. link counts
-        self.link_counts(mir, &retains);
+        timing::time("4. link counts", || self.link_counts(mir, &retains));
         self.erase(mir);
         if settings.count_fusion {
-            for id in fusion::fuse(rel, &mut mir.bodies) {
+            for id in timing::time("count fusion", || fusion::fuse(rel, &mut mir.bodies)) {
                 self.verdicts.insert(id, Verdict::Proven);
                 self.observers.remove(&id);
             }
         }
 
         // 4b. the checks whose link counts no operation left takes, and the counting only they observed
+        let untaken = timing::phase("4b. untaken counts");
         if settings.untaken_counts && self.checks_of_untaken_counts(mir, &links) {
             self.erase(mir);
             self.link_counts(mir, &Retains::classify(rel, &mir.bodies, &links));
             self.erase(mir);
         }
+        drop(untaken);
 
         // 5. assumptions (after the tests of memory predicates they may use have been decided)
         let (verdicts, warnings) = assumptions::classify(self.program, &mir.bodies);
@@ -592,13 +615,15 @@ impl Hbc<'_, '_> {
 
         // 6. overflow, division and slice bounds checks (not instrumentation sites: they have no verdicts and are not
         //    reported)
-        ranges::elide_overflow_checks(rel, &mut mir.bodies);
+        timing::time("6. overflow ranges", || ranges::elide_overflow_checks(rel, &mut mir.bodies));
+        let phase = timing::phase("6. division, ordered overflow and slice checks");
         conditions::elide_division_checks(rel, &mut mir.bodies);
         bounds::elide_ordered_overflow_checks(rel, &mut mir.bodies);
         bounds::elide_slice_checks(rel, &mut mir.bodies);
+        drop(phase);
 
         // 7. loop versioning (the versioned bounds checks keep their verdicts: they remain in the original loops)
-        versioning::version_loops(rel, &mut mir.bodies);
+        timing::time("7. loop versioning", || versioning::version_loops(rel, &mut mir.bodies));
         (counted, locks)
     }
 }

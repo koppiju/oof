@@ -42,6 +42,7 @@ written as one argument (`--report=json`, not `--report json`), except `-o <outp
 | `--color=always`, `--color=never` | build, check | colours always or never | |
 | `--warnings=error` | build, check | *since 0.0.12 (preview)*: a program with [warnings](warnings.md) fails (exit code 1) after they are printed; no executable is written | off |
 | `--warnings=warn` | build, check | warnings are printed and the build goes on | ✓ |
+| `--time-passes` | build, check | *preview*: after the build, print to stderr the wall time of every pass and of its parts (loading and parsing per library layer, type checking, monomorphization, MIR construction, each analysis of hybrid borrow checking, C code generation, each C compiler run with its flags, linking), with sizes such as the number of analysed functions and of generated C lines; repeated parts are merged into one line (`parse std (x8)`). The environment variable `OOFC_TIME_PASSES` (any value) does the same, also for `poof` | off |
 
 ## The instrumentation report
 
