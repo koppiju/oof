@@ -573,8 +573,11 @@ impl Gen {
             self.line("assume unlocked");
             return true;
         }
-        // shared-mutable storage can only be named inside a `lock` block
-        let asked = |s: &Scope, p: &Place| !p.ty.is_copy() && !matches!(p.ty, Ty::Smu) && s.readable(p);
+        // shared-mutable storage can only be named inside a `lock` block; places reached through a link (also the
+        // variables a context captures) are not asked about: the test would count the link they are reached through
+        let asked = |s: &Scope, p: &Place| {
+            !p.ty.is_copy() && !matches!(p.ty, Ty::Smu) && p.tracked && !s.captured(p.var) && s.readable(p)
+        };
         let Some(p) = self.pick_place(asked) else { return false };
         let predicate = if self.rng.chance(70) { "unlinked" } else { "unviewed" };
         self.line(format!("assume {predicate}({})", p.text));

@@ -154,6 +154,12 @@ impl Scope {
         saved
     }
 
+    /// Whether the variable belongs to the code around the context block being generated (inside the block it is
+    /// reached through the link of its capture).
+    pub fn captured(&self, var: usize) -> bool {
+        self.vars[var].captured
+    }
+
     /// Hides the variables with the given names (the ones a running context uses). Returns the previous state for
     /// [`Scope::restore_visibility`].
     pub fn hide(&mut self, names: &[String]) -> Vec<Visibility> {
