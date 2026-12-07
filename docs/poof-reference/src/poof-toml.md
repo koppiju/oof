@@ -5,6 +5,9 @@
 name = "hello"          # the name of the executable
 root = "main.oof"       # the root module (the default), relative to poof.toml
 
+[dependencies]          # libraries the program uses as `dep.<name>`
+tui = { git = "git@github.com:koppiju/oof-cc-estd.git", path = "tui", tag = "v0.1.0" }
+
 [settings]              # compiler settings of every mode
 report = "text"
 cycle-checks = true
@@ -18,7 +21,7 @@ debug-info = true
 cflags = ["-fsanitize=address,undefined"]
 ```
 
-The file has the tables `[package]`, `[settings]` and `[mode.<name>]`. Unknown tables and keys are errors (a
+The file has the tables `[package]`, `[dependencies]`, `[settings]` and `[mode.<name>]`. Unknown tables and keys are errors (a
 misspelt key would otherwise be ignored silently); the error points to the key in the file and names the intended
 one, e.g. `did you mean hbc?`.
 
@@ -26,8 +29,23 @@ one, e.g. `did you mean hbc?`.
 
 | Key | Value | Default |
 |---|---|---|
-| `name` | the package name; required | — |
-| `root` | the root module of the program (the module declaring `main`), relative to the directory of `poof.toml` | `"main.oof"` |
+| `name` | the package name; required. A library's name must be an identifier (letters, digits, `_`), because its integration tests use it as `dep.<name>` | — |
+| `kind` | `"app"` (a program) or `"lib"` (a [library](libraries.md), *preview*) | `"app"` |
+| `root` | the root module of the program (the module declaring `main`), relative to the directory of `poof.toml`; a library has none (its root module is always `src/lib.oof`) | `"main.oof"` |
+
+## `[dependencies]`
+
+*(preview, D237)* Each key names a dependency, which the program's modules use as `dep.<name>`; the value says where
+it comes from ([Dependencies](dependencies.md)):
+
+| Form | Source |
+|---|---|
+| `{ git = "<url>", path = "<dir>" }` | the directory `<dir>` of the git repository `<url>`, at the commit its default branch points to when it is added or updated |
+| `{ git = "<url>", path = "<dir>", tag = "<tag>" }` | the same, at the tag (or `branch = "<branch>"`: the newest commit of the branch when added or updated; `rev = "<commit>"`: that commit) |
+| `{ git = "<url>" }` | the root of the repository is the library |
+| `{ path = "<dir>" }` | a local directory, relative to `poof.toml`, used as it is |
+
+The name of a dependency must be an identifier. `poof add` writes these entries; edit them by hand as well.
 
 ## Settings
 

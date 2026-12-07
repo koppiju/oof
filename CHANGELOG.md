@@ -14,6 +14,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   declares, and the errors say which one is missing and how to add it. Dependencies are user code, analysed with
   the program; their tests are not run with the program's. The language server finds the dependencies that `poof`
   recorded and completes, hovers and goes to definition into their files.
+- `poof add <git url>//<dir>` adds a library from a directory of a git repository (`--as`, `--tag`, `--branch`,
+  `--rev`; a local directory without `//` is used as it is), writes it into `[dependencies]` of `poof.toml` and
+  pins its commit in the new lock file `poof.lock`; `poof remove` and `poof update [<name>]` complete it.
+  Repositories are cloned once into the user's cache and every used commit is checked out there; builds resolve the
+  dependencies of dependencies from the lock file, offline when cached, and report one name from two sources.
+  Libraries are packages with `kind = "lib"` and `src/lib.oof`; in a library, `poof test` also runs the integration
+  tests `tests/*.oof` (compared with `tests/*.stdout`).
 - The build tool `poof` has a book of its own, the poof reference (`docs/poof-reference`): getting started, the
   commands, the project file `poof.toml`, the modes and troubleshooting. The compiler reference keeps a short pointer.
 - The generated C code (and the order of diagnostics and reasons) is the same in every build of a program: the

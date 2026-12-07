@@ -9,6 +9,9 @@ poof check            check the project without producing an executable
 poof test             build the project with its tests into target/<mode>/<name>-test and run each test
 poof report           check the project and print its instrumentation report
 poof clean            remove target/ (with --mode: only target/<mode>/)
+poof add <source>     add a dependency (options --as <name>, --tag <tag>, --branch <branch>, --rev <commit>)
+poof remove <name>    remove the dependency <name>
+poof update [<name>]  fetch the git dependencies (or <name>) again and pin their newest commits
 poof help             print the usage
 ```
 
@@ -19,7 +22,7 @@ directory or a parent directory. They take these options:
 |---|---|
 | `--mode <mode>`, `--mode=<mode>` | use the settings of the [mode](modes.md) `<mode>` (default `dev`); the output goes to `target/<mode>/` |
 | `--release` | short for `--mode release` |
-| the [options of `oofc`](../../compiler-reference/book/options.html) except `-o` | override the settings of `poof.toml` (not for `clean`) |
+| the [options of `oofc`](../../compiler-reference/book/options.html) except `-o` and `--dep` | override the settings of `poof.toml` (not for `clean`, `add`, `remove` and `update`) |
 
 - `poof new <path>` refuses a path that exists; `poof init` refuses a directory that already has a `poof.toml` and
   keeps an existing `main.oof` and `.gitignore`. The package name must consist of letters, digits, `_` and `-` and
@@ -33,6 +36,12 @@ directory or a parent directory. They take these options:
   [`oofc test`](../../compiler-reference/book/commands.html#oofc-test); it exits with 1 if a test fails.
 - `poof report` prints the report as text unless the settings or the command line ask for JSON
   (`report = "json"`, `--report=json`).
+- `build`, `run`, `check`, `test` and `report` first resolve the project's [dependencies](dependencies.md): from
+  `poof.lock` and the cache, fetching only what is missing. They record the directories of the dependencies in
+  `target/dependencies`, where the language server finds them.
+- `poof add`, `poof remove` and `poof update` change the dependencies; see [Dependencies](dependencies.md).
+- In a [library](libraries.md), `build` and `run` are errors; `check` and `report` check its modules, and `test`
+  also runs its integration tests.
 
 ## Exit codes
 

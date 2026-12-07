@@ -674,6 +674,10 @@ pub fn run_tests(job: &Job) -> i32 {
     };
     print_diags(&checked.program, &checked.warnings, job);
     let exe = job.out.clone().unwrap_or_else(|| job.file.with_extension("test"));
+    // without tests there is nothing to build (a library without `main` would not even link)
+    if checked.typed.tests.is_empty() {
+        return run_test_executable(&exe, &[]);
+    }
     if let Err(e) = emit(&checked, Some(&exe), &job.cflags, options) {
         eprintln!("{e}");
         return 1;

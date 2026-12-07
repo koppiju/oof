@@ -2,6 +2,8 @@
 
 use oof::driver::Job;
 
+use crate::deps::source::Pin;
+
 /// What `poof` is asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -16,7 +18,23 @@ pub enum Command {
     Test,
     Report,
     Clean,
+    /// `poof add <source> [--as <name>] [--tag|--branch|--rev <x>]`: add a dependency
+    Add(AddArgs),
+    /// `poof remove <name>`: remove a dependency
+    Remove(String),
+    /// `poof update [<name>]`: resolve the git dependencies (or the one named) again
+    Update(Option<String>),
     Help,
+}
+
+/// The arguments of `poof add`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddArgs {
+    /// `<git url>//<dir>`, `<git url>` or a local directory
+    pub source: String,
+    /// `--as <name>`: the name of the dependency (default: the last component of the directory)
+    pub name: Option<String>,
+    pub pin: Pin,
 }
 
 /// A parsed command line.
@@ -44,6 +62,10 @@ commands:
   test             build the project with its tests into target/<mode>/<name>-test and run each test
   report           check the project and print its instrumentation report
   clean            remove target/ (with --mode: only target/<mode>/)
+  add <source>     add a dependency: <git url>//<dir> (a directory of a git repository), <git url>, or a local
+                   directory; options --as <name>, --tag <tag>, --branch <branch>, --rev <commit>
+  remove <name>    remove the dependency <name>
+  update [<name>]  fetch the git dependencies (or <name>) again and pin their newest commits in poof.lock
   help             print this help
 
 options:
@@ -66,6 +88,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
         "clean" => Command::Clean,
         "help" | "--help" | "-h" => Command::Help,
         "new" | "init" => return parse_create(name, rest),
+        "add" | "remove" | "update" => return parse_dependency_command(name, rest),
         _ => return Err(format!("error: unknown command `{name}`\n\n{USAGE}")),
     };
     let mut inv = Invocation { command, mode: None, compiler_flags: Vec::new(), run_args: Vec::new() };
@@ -102,6 +125,42 @@ fn parse_create(name: &str, rest: &[String]) -> Result<Invocation, String> {
     Ok(Invocation { command, mode: None, compiler_flags: Vec::new(), run_args: Vec::new() })
 }
 
+/// Parses the arguments of `poof add`, `poof remove` and `poof update`.
+fn parse_dependency_command(name: &str, rest: &[String]) -> Result<Invocation, String> {
+    let usage = |msg: &str| format!("error: {msg}\n\n{USAGE}");
+    let mut positional = Vec::new();
+    let (mut as_name, mut pin) = (None, Pin::Default);
+    let mut it = rest.iter();
+    while let Some(arg) = it.next() {
+        let (option, inline) = match arg.split_once('=') {
+            Some((option, value)) if option.starts_with("--") => (option, Some(value.to_string())),
+            _ => (arg.as_str(), None),
+        };
+        let mut value = || inline.clone().or_else(|| it.next().cloned()).ok_or_else(|| usage(&format!("`{option}` needs a value")));
+        match option {
+            "--as" if name == "add" => as_name = Some(value()?),
+            "--tag" | "--branch" | "--rev" if name == "add" => {
+                if pin != Pin::Default {
+                    return Err(usage("`poof add` takes one of `--tag`, `--branch` and `--rev`"));
+                }
+                pin = Pin::from_key(&option[2..], &value()?).expect("a pin option");
+            }
+            _ if arg.starts_with('-') => return Err(usage(&format!("unexpected argument `{arg}` of `poof {name}`"))),
+            _ => positional.push(arg.clone()),
+        }
+    }
+    let command = match (name, positional.as_slice()) {
+        ("add", [source]) => Command::Add(AddArgs { source: source.clone(), name: as_name, pin }),
+        ("add", []) => return Err(usage("`poof add` needs the source of the dependency, e.g. `poof add <git url>//<dir>`")),
+        ("remove", [dep]) => Command::Remove(dep.clone()),
+        ("remove", []) => return Err(usage("`poof remove` needs the name of the dependency")),
+        ("update", []) => Command::Update(None),
+        ("update", [dep]) => Command::Update(Some(dep.clone())),
+        _ => return Err(usage(&format!("unexpected arguments of `poof {name}`"))),
+    };
+    Ok(Invocation { command, mode: None, compiler_flags: Vec::new(), run_args: Vec::new() })
+}
+
 /// Whether messages of poof itself on stderr are coloured: as chosen with `--color` (else `auto`).
 pub fn colors(inv: &Invocation) -> bool {
     let mut job = Job::new(Default::default(), None);
@@ -131,6 +190,21 @@ mod tests {
         assert_eq!(parse_args(&["new", "dir/hello"]).unwrap().command, Command::New("dir/hello".into()));
         assert_eq!(parse_args(&["init"]).unwrap().command, Command::Init(None));
         assert_eq!(parse_args(&["test", "--release"]).unwrap().command, Command::Test);
+    }
+
+    #[test]
+    fn parses_dependency_commands() {
+        let add = parse_args(&["add", "git@h:o/estd.git//tui", "--as", "ui", "--tag=v1"]).unwrap();
+        let expected = AddArgs { source: "git@h:o/estd.git//tui".into(), name: Some("ui".into()), pin: Pin::Tag("v1".into()) };
+        assert_eq!(add.command, Command::Add(expected));
+        assert_eq!(parse_args(&["remove", "tui"]).unwrap().command, Command::Remove("tui".into()));
+        assert_eq!(parse_args(&["update"]).unwrap().command, Command::Update(None));
+        assert_eq!(parse_args(&["update", "tui"]).unwrap().command, Command::Update(Some("tui".into())));
+        assert!(parse_args(&["add"]).unwrap_err().contains("needs the source"));
+        assert!(parse_args(&["add", "x", "--tag", "a", "--rev", "b"]).unwrap_err().contains("one of `--tag`"));
+        assert!(parse_args(&["add", "x", "--as"]).unwrap_err().contains("`--as` needs a value"));
+        assert!(parse_args(&["remove", "a", "b"]).is_err());
+        assert!(parse_args(&["update", "--as", "x"]).is_err());
     }
 
     #[test]

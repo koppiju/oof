@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 
 use poof::cli::{self, Command, USAGE};
-use poof::{commands, scaffold};
+use poof::{commands, deps, scaffold};
 
 /// `poof <command> ...` (see [`USAGE`]); exits with 2 on usage errors.
 fn main() -> ExitCode {
@@ -16,6 +16,9 @@ fn main() -> ExitCode {
             Command::Test => commands::test(&inv),
             Command::Report => commands::report(&inv),
             Command::Clean => commands::clean(&inv),
+            Command::Add(args) => deps::commands::add(&inv, args),
+            Command::Remove(name) => deps::commands::remove(&inv, name),
+            Command::Update(name) => deps::commands::update(&inv, name.as_deref()),
             Command::Help => {
                 println!("{USAGE}");
                 0

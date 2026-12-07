@@ -1,26 +1,35 @@
-//! The commands working on a project: `build`, `run`, `check`, `report` and `clean`. Each returns the exit code of
-//! `poof`: 0 on success, 1 if the project or the program has errors, else the exit code of the program (`run`).
+//! The commands working on a project: `build`, `run`, `check`, `test`, `report` and `clean`. Each returns the exit
+//! code of `poof`: 0 on success, 1 if the project or the program has errors, else the exit code of the program
+//! (`run`). The commands that compile resolve the project's dependencies first ([`deps::resolve`]).
+//!
+//! A library (`kind = "lib"`) has no executable: `check` and `report` check its modules, `test` runs its `@test`
+//! functions and its integration tests, the programs `tests/<name>.oof` that use it as `dep.<name>`
+//! ([`library_tests`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use oof::datastructures::dependencies::Dependencies;
 use oof::driver::{self, Job};
 use oof::passes::report;
 use oof::utils::suggest::closest;
 
 use crate::cli::{Invocation, colors};
-use crate::manifest::DEFAULT_MODE;
+use crate::deps::{self, Update};
+use crate::manifest::{DEFAULT_MODE, Kind};
 use crate::project::Project;
 use crate::settings::Settings;
 
-/// A project with the mode a command works in and the settings of that mode.
+/// A project with the mode a command works in, the settings of that mode and the dependencies.
 struct Context {
     project: Project,
     mode: String,
     settings: Settings,
+    deps: Dependencies,
 }
 
 impl Context {
-    /// The project found from the current directory and the mode of `inv`; prints the error if either is missing.
+    /// The project found from the current directory and the mode of `inv`, with its dependencies resolved (and
+    /// recorded for the language server); prints the error if either is missing or a dependency does not resolve.
     fn load(inv: &Invocation) -> Option<Context> {
         let project = Project::find().map_err(|e| e.print(colors(inv))).ok()?;
         let mode = inv.mode.clone().unwrap_or_else(|| DEFAULT_MODE.to_string());
@@ -28,20 +37,51 @@ impl Context {
             print_unknown_mode(&project, &mode);
             return None;
         };
-        Some(Context { project, mode, settings })
+        let resolved = deps::resolve(&project, Update::Locked).map_err(|e| e.print(colors(inv))).ok()?;
+        resolved.lock.write(&project.dir).map_err(|e| eprintln!("error: {e}")).ok()?;
+        deps::record(&project.dir, &resolved.deps);
+        Some(Context { project, mode, settings, deps: resolved.deps })
     }
 
-    /// The compilation job of the project in its mode, writing the executable if `build`: the settings of the
-    /// mode, overridden by the compiler options of `inv`.
-    fn job(&self, inv: &Invocation, build: bool) -> Job {
-        let out = build.then(|| self.project.executable(&self.mode));
-        let mut job = Job::new(self.project.root_file(), out);
+    /// The compilation job of the root file `file` in the project's mode, writing the executable `out` if given:
+    /// the settings of the mode, overridden by the compiler options of `inv`.
+    fn job_for(&self, inv: &Invocation, file: PathBuf, out: Option<PathBuf>) -> Job {
+        let mut job = Job::new(file, out);
+        job.deps = self.deps.clone();
         self.settings.apply(&mut job);
         for flag in &inv.compiler_flags {
             // checked by `cli::parse`
             let _ = job.apply_flag(flag);
         }
         job
+    }
+
+    /// The compilation job of the project, writing the executable if `build`.
+    fn job(&self, inv: &Invocation, build: bool) -> Job {
+        let out = build.then(|| self.project.executable(&self.mode));
+        self.job_for(inv, self.project.root_file(), out)
+    }
+
+    /// Whether the project is a library; prints that `command` needs a program if it is.
+    fn refuses_library(&self, command: &str) -> bool {
+        if self.project.manifest.kind != Kind::Lib {
+            return false;
+        }
+        eprintln!("error: `poof {command}` needs a program, but `{}` is a library", self.project.manifest.name);
+        eprintln!("  note: a library has no `main` and no executable; programs use it as `dep.{}`", self.project.manifest.name);
+        eprintln!("  hint: check it with `poof check`, test it with `poof test` (its `@test` functions and tests/*.oof)");
+        true
+    }
+
+    /// Creates the directory `dir` for build output; prints the error if it cannot.
+    fn create_dir(dir: &Path) -> bool {
+        match std::fs::create_dir_all(dir) {
+            Ok(()) => true,
+            Err(e) => {
+                eprintln!("error: cannot create `{}`: {e}", dir.display());
+                false
+            }
+        }
     }
 }
 
@@ -60,16 +100,14 @@ fn print_unknown_mode(project: &Project, mode: &str) {
 /// `poof build`: compiles the project into `target/<mode>/<name>`.
 pub fn build(inv: &Invocation) -> i32 {
     match Context::load(inv) {
-        Some(cx) => build_in(&cx, inv),
-        None => 1,
+        Some(cx) if !cx.refuses_library("build") => build_in(&cx, inv),
+        _ => 1,
     }
 }
 
 fn build_in(cx: &Context, inv: &Invocation) -> i32 {
     let job = cx.job(inv, true);
-    let dir = cx.project.mode_dir(&cx.mode);
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        eprintln!("error: cannot create `{}`: {e}", dir.display());
+    if !Context::create_dir(&cx.project.mode_dir(&cx.mode)) {
         return 1;
     }
     let code = driver::run(&job);
@@ -81,7 +119,7 @@ fn build_in(cx: &Context, inv: &Invocation) -> i32 {
 
 /// `poof run`: builds the project and runs it with the arguments after `--`; returns the exit code of the program.
 pub fn run(inv: &Invocation) -> i32 {
-    let Some(cx) = Context::load(inv) else { return 1 };
+    let Some(cx) = Context::load(inv).filter(|cx| !cx.refuses_library("run")) else { return 1 };
     let code = build_in(&cx, inv);
     if code != 0 {
         return code;
@@ -120,18 +158,100 @@ pub fn check(inv: &Invocation) -> i32 {
 }
 
 /// `poof test`: builds the project with its tests into `target/<mode>/<name>-test` and runs each test (see
-/// `oof::driver::run_tests`); returns 1 if a test failed.
+/// `oof::driver::run_tests`); a library also runs its integration tests ([`library_tests`]). Returns 1 if a test
+/// failed.
 pub fn test(inv: &Invocation) -> i32 {
     let Some(cx) = Context::load(inv) else { return 1 };
     let mut job = cx.job(inv, true);
     let exe = cx.project.executable(&cx.mode);
     let name = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     job.out = Some(exe.with_file_name(format!("{name}-test")));
-    if let Err(e) = std::fs::create_dir_all(cx.project.mode_dir(&cx.mode)) {
-        eprintln!("error: cannot create `{}`: {e}", cx.project.mode_dir(&cx.mode).display());
+    if !Context::create_dir(&cx.project.mode_dir(&cx.mode)) {
         return 1;
     }
-    driver::run_tests(&job)
+    let code = driver::run_tests(&job);
+    match cx.project.manifest.kind {
+        Kind::Lib if code == 0 => library_tests(&cx, inv),
+        _ => code,
+    }
+}
+
+/// The directory of a library's integration tests, below the project directory.
+pub const TESTS_DIR: &str = "tests";
+
+/// The integration tests of a library: every `tests/<test>.oof` is a program that uses the library as `dep.<name>`
+/// (with the library's own dependencies). Each is built into `target/<mode>/tests/<test>` and run; it passes if it
+/// exits with 0 and, if there is a file `tests/<test>.stdout`, prints exactly that. Prints a line per test and a
+/// summary; returns 1 if one failed.
+fn library_tests(cx: &Context, inv: &Invocation) -> i32 {
+    let dir = cx.project.dir.join(TESTS_DIR);
+    let mut tests: Vec<PathBuf> = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "oof")).collect(),
+        Err(_) => return 0,
+    };
+    tests.sort();
+    let out_dir = cx.project.mode_dir(&cx.mode).join(TESTS_DIR);
+    if tests.is_empty() || !Context::create_dir(&out_dir) {
+        return i32::from(!tests.is_empty());
+    }
+    let deps = match library_test_deps(cx) {
+        Ok(deps) => deps,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 1;
+        }
+    };
+    println!("\nrunning {} integration test{}", tests.len(), if tests.len() == 1 { "" } else { "s" });
+    let mut failed = Vec::new();
+    for test in &tests {
+        let name = test.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let exe = out_dir.join(&name);
+        let mut job = cx.job_for(inv, test.clone(), Some(exe.clone()));
+        job.deps = deps.clone();
+        let verdict = match driver::run(&job) {
+            0 => run_integration_test(&exe, &test.with_extension("stdout")),
+            _ => Err("it does not build".to_string()),
+        };
+        match verdict {
+            Ok(()) => println!("test {TESTS_DIR}/{name}.oof ... ok"),
+            Err(why) => {
+                println!("test {TESTS_DIR}/{name}.oof ... FAILED ({why})");
+                failed.push(name);
+            }
+        }
+    }
+    let passed = tests.len() - failed.len();
+    let result = if failed.is_empty() { "ok" } else { "FAILED" };
+    println!("\nintegration test result: {result}. {passed} passed; {} failed", failed.len());
+    i32::from(!failed.is_empty())
+}
+
+/// The dependencies of a library's integration tests: the library itself under its name, and its dependencies as
+/// its own.
+fn library_test_deps(cx: &Context) -> Result<Dependencies, String> {
+    let name = &cx.project.manifest.name;
+    let mut deps = Dependencies::default();
+    deps.add(None, name, cx.project.absolute_dir())?;
+    for spec in cx.deps.specs() {
+        // the library's own dependencies become the dependencies of the package `name`
+        let spec = if spec.split_once('=').is_some_and(|(names, _)| names.contains('/')) { spec } else { format!("{name}/{spec}") };
+        deps.add_spec(&spec)?;
+    }
+    Ok(deps)
+}
+
+/// Runs the integration test `exe`: an error unless it exits with 0 and prints the contents of `expected` (if that
+/// file exists).
+fn run_integration_test(exe: &Path, expected: &Path) -> Result<(), String> {
+    let out = std::process::Command::new(exe).output().map_err(|e| format!("cannot run it: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("it exits with {}{}", out.status, if stderr.is_empty() { String::new() } else { format!(": {}", stderr.trim_end()) }));
+    }
+    match std::fs::read(expected) {
+        Ok(text) if text != out.stdout => Err(format!("its output differs from `{}`", expected.display())),
+        _ => Ok(()),
+    }
 }
 
 /// `poof report`: checks the project and prints its instrumentation report (as text unless the settings or the
