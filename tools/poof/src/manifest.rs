@@ -1,24 +1,30 @@
-//! The project description `poof.toml` ([`Manifest`]): the `[package]` table (name and root file), the compiler
-//! [`Settings`] of every mode (`[settings]`) and the named modes (`[mode.<name>]`) that override them.
+//! The project description `poof.toml` ([`Manifest`]): the `[package]` table (name, kind and root file), the
+//! dependencies (`[dependencies]`, see [`crate::deps`]), the compiler [`Settings`] of every mode (`[settings]`) and
+//! the named modes (`[mode.<name>]`) that override them.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::PathBuf;
 
+use oof::datastructures::dependencies::check_dependency_name;
 use oof::utils::suggest::closest;
 use toml::Spanned;
 use toml::de::{DeString, DeTable, DeValue};
 
 use oof::utils::diag::Diag;
 
+use crate::deps::source::{Dependency, parse_dependencies};
 use crate::diag::{error, one_of};
 use crate::settings::Settings;
 
 /// The file name of the project description.
 pub const FILE_NAME: &str = "poof.toml";
 
-/// The root file of a package that names none.
+/// The root file of a program that names none.
 pub const DEFAULT_ROOT: &str = "main.oof";
+
+/// The root file of a library, always (D237).
+pub const LIBRARY_ROOT: &str = "src/lib.oof";
 
 /// The mode of commands without `--mode`.
 pub const DEFAULT_MODE: &str = "dev";
@@ -39,16 +45,28 @@ pub fn builtin_mode(name: &str) -> Option<Settings> {
 pub const BUILTIN_MODES: [&str; 2] = ["dev", "release"];
 
 /// The tables of a `poof.toml`.
-const TABLES: [&str; 3] = ["package", "settings", "mode"];
+const TABLES: [&str; 4] = ["package", "dependencies", "settings", "mode"];
 
 /// The keys of the `[package]` table.
-const PACKAGE_KEYS: [&str; 2] = ["name", "root"];
+const PACKAGE_KEYS: [&str; 3] = ["name", "kind", "root"];
+
+/// What a package is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Kind {
+    /// a program, with `main` in its root module (the default)
+    #[default]
+    App,
+    /// a library: other packages depend on it and use its modules under `dep.<name>`; its root module is
+    /// [`LIBRARY_ROOT`]
+    Lib,
+}
 
 /// A parsed `poof.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
     /// the package name: the name of the executable
     pub name: String,
+    pub kind: Kind,
     /// the root module of the program, relative to the directory of the manifest
     pub root: PathBuf,
     /// where the root is named (the `root` value, else the `[package]` header): for errors about the file
@@ -57,6 +75,8 @@ pub struct Manifest {
     pub settings: Settings,
     /// the modes defined in the file, with the settings they override
     pub modes: BTreeMap<String, Settings>,
+    /// the dependencies declared in `[dependencies]`, by name
+    pub dependencies: BTreeMap<String, Dependency>,
 }
 
 impl Manifest {
@@ -73,10 +93,14 @@ impl Manifest {
             None => Settings::default(),
         };
         let modes = parse_modes(doc.get_ref(), &mut errors);
+        let dependencies = match table(doc.get_ref(), "dependencies", "[dependencies]", &mut errors) {
+            Some(t) => parse_dependencies(t, &mut errors),
+            None => BTreeMap::new(),
+        };
         errors.sort_by_key(|d| d.span.lo);
         match package {
-            Some((name, root, root_span)) if errors.is_empty() => {
-                Ok(Manifest { name, root, root_span, settings, modes })
+            Some(Package { name, kind, root, root_span }) if errors.is_empty() => {
+                Ok(Manifest { name, kind, root, root_span, settings, modes, dependencies })
             }
             _ => Err(errors),
         }
@@ -137,7 +161,7 @@ fn unknown_table(key: &Spanned<DeString<'_>>) -> Diag {
     let name = key.get_ref();
     let hint = match closest(name, TABLES) {
         Some(similar) => format!("did you mean `[{similar}]`?"),
-        None => "the tables of poof.toml are `[package]`, `[settings]` and `[mode.<name>]`".to_string(),
+        None => "the tables of poof.toml are `[package]`, `[dependencies]`, `[settings]` and `[mode.<name>]`".to_string(),
     };
     error(key.span(), format!("unknown table `{name}` in poof.toml"), "not a table of poof.toml")
         .note("poof rejects unknown keys, so that a misspelt table is not ignored silently")
@@ -160,9 +184,17 @@ fn table<'t, 'i>(parent: &'t DeTable<'i>, key: &str, display: &str, errors: &mut
     }
 }
 
-/// The name, the root file and the span naming the root of the `[package]` table; `None` (and errors) if the table
-/// or its name is missing or invalid.
-fn parse_package(doc: &DeTable<'_>, errors: &mut Vec<Diag>) -> Option<(String, PathBuf, Range<usize>)> {
+/// What the `[package]` table says.
+struct Package {
+    name: String,
+    kind: Kind,
+    root: PathBuf,
+    /// where the root is named (the `root` value, else the `[package]` header)
+    root_span: Range<usize>,
+}
+
+/// The `[package]` table; `None` (and errors) if the table or its name is missing or invalid.
+fn parse_package(doc: &DeTable<'_>, errors: &mut Vec<Diag>) -> Option<Package> {
     let Some((header, _)) = doc.get_key_value("package") else {
         errors.push(
             error(0..0, "poof.toml has no `[package]` table", "expected `[package]`")
@@ -186,6 +218,7 @@ fn parse_package(doc: &DeTable<'_>, errors: &mut Vec<Diag>) -> Option<(String, P
     }
     let name = package_string(package, "name", errors);
     let root = package_string(package, "root", errors);
+    let kind = parse_kind(package, errors);
     let root_span = package.get("root").map_or(header.span(), |r| r.span());
     let name = match name {
         Some((name, span)) => match check_package_name(&name) {
@@ -206,8 +239,53 @@ fn parse_package(doc: &DeTable<'_>, errors: &mut Vec<Diag>) -> Option<(String, P
         }
         None => None,
     };
-    let root = root.map_or_else(|| PathBuf::from(DEFAULT_ROOT), |(r, _)| PathBuf::from(r));
-    Some((name?, root, root_span))
+    let name = name.filter(|name| kind != Kind::Lib || check_library_name(name, package, errors));
+    let root = match (kind, root) {
+        (Kind::Lib, Some((_, span))) => {
+            errors.push(
+                error(span, "a library names no root file", "not for a library")
+                    .note(format!("the root module of a library is always `{LIBRARY_ROOT}`, and its other modules are the other files of src/"))
+                    .hint("remove `root`, and put the root module into src/lib.oof"),
+            );
+            PathBuf::from(LIBRARY_ROOT)
+        }
+        (Kind::Lib, None) => PathBuf::from(LIBRARY_ROOT),
+        (Kind::App, root) => root.map_or_else(|| PathBuf::from(DEFAULT_ROOT), |(r, _)| PathBuf::from(r)),
+    };
+    Some(Package { name: name?, kind, root, root_span })
+}
+
+/// The `kind` of `[package]`: `"app"` (the default) or `"lib"`.
+fn parse_kind(package: &DeTable<'_>, errors: &mut Vec<Diag>) -> Kind {
+    let (kind, span) = match package_string(package, "kind", errors) {
+        Some(found) => found,
+        None => return Kind::App,
+    };
+    match kind.as_str() {
+        "app" => Kind::App,
+        "lib" => Kind::Lib,
+        _ => {
+            errors.push(
+                error(span, format!("invalid package kind `{kind}`"), "not a kind")
+                    .note("a package is a program (`\"app\"`, the default) or a library (`\"lib\"`)")
+                    .hint("write `kind = \"app\"` or `kind = \"lib\"`"),
+            );
+            Kind::App
+        }
+    }
+}
+
+/// Whether the name of a library is a valid dependency name, which its integration tests use it under
+/// (`dep.<name>`); an error in `package` if not.
+fn check_library_name(name: &str, package: &DeTable<'_>, errors: &mut Vec<Diag>) -> bool {
+    let Err(reason) = check_dependency_name(name) else { return true };
+    let span = package.get("name").map_or(0..0, |n| n.span());
+    errors.push(
+        error(span, format!("invalid library name `{name}`"), "not usable as a dependency name")
+            .note(reason)
+            .hint(format!("rename the library, e.g. `{}`", name.replace('-', "_"))),
+    );
+    false
 }
 
 /// The string value of `key` in `[package]` with its span, if present; an error if it is no string.
@@ -333,6 +411,18 @@ mod tests {
         let d = Manifest::parse("[package]\nname = \n").unwrap_err().remove(0);
         assert!(d.msg.starts_with("invalid TOML: "), "{}", d.msg);
         assert!(d.span.lo >= 10, "{:?}", d.span);
+    }
+
+    #[test]
+    fn libraries_have_a_fixed_root_and_dependencies() {
+        let m = Manifest::parse("[package]\nname = \"tui\"\nkind = \"lib\"\n\n[dependencies]\nansi = { path = \"../ansi\" }\n").unwrap();
+        assert_eq!((m.kind, m.root.to_str()), (Kind::Lib, Some(LIBRARY_ROOT)));
+        assert_eq!(m.dependencies.keys().collect::<Vec<_>>(), ["ansi"]);
+        assert_eq!(Manifest::parse("[package]\nname = \"p\"\n").unwrap().kind, Kind::App);
+        assert_eq!(errors("[package]\nname = \"tui\"\nkind = \"lib\"\nroot = \"x.oof\"\n"), ["a library names no root file"]);
+        assert_eq!(errors("[package]\nname = \"my-tui\"\nkind = \"lib\"\n"), ["invalid library name `my-tui`"]);
+        assert_eq!(errors("[package]\nname = \"p\"\nkind = \"library\"\n"), ["invalid package kind `library`"]);
+        assert_eq!(errors("[package]\nname = \"p\"\ndependencies = 1\n"), ["unknown key `dependencies` in `[package]`"]);
     }
 
     #[test]
