@@ -45,6 +45,20 @@ pub enum CmpOp {
 }
 
 impl CmpOp {
+    /// The comparison operator of the binary operator `op`, if it is one.
+    pub fn of(op: BinOp) -> Option<CmpOp> {
+        Some(match op {
+            BinOp::Eq => CmpOp::Eq,
+            BinOp::Ne => CmpOp::Ne,
+            BinOp::Lt => CmpOp::Lt,
+            BinOp::Le => CmpOp::Le,
+            BinOp::Gt => CmpOp::Gt,
+            BinOp::Ge => CmpOp::Ge,
+            _ => return None,
+        })
+    }
+
+    /// The operator as written in the source.
     pub fn symbol(self) -> &'static str {
         match self {
             CmpOp::Eq => "==",

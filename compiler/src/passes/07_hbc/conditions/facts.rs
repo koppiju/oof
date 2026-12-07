@@ -175,19 +175,6 @@ pub(crate) fn negated(op: CmpOp, float: bool) -> Option<CmpOp> {
     })
 }
 
-/// The comparison operator of a MIR binary operator.
-pub(crate) fn cmp_of(op: BinOp) -> Option<CmpOp> {
-    Some(match op {
-        BinOp::Eq => CmpOp::Eq,
-        BinOp::Ne => CmpOp::Ne,
-        BinOp::Lt => CmpOp::Lt,
-        BinOp::Le => CmpOp::Le,
-        BinOp::Gt => CmpOp::Gt,
-        BinOp::Ge => CmpOp::Ge,
-        _ => return None,
-    })
-}
-
 /// The transfer functions over one body.
 pub(crate) struct Facts<'r> {
     pub rel: &'r TypeRel<'r>,
@@ -532,7 +519,7 @@ impl<'r> Facts<'r> {
             }
             Rvalue::Binary(op, a, b) | Rvalue::UncheckedBinary(op, a, b) => {
                 let (Some(va), Some(vb)) = (self.val(s, a), self.val(s, b)) else { return Vec::new() };
-                if let (Some(cmp), Some(c)) = (cmp_of(*op), whole) {
+                if let (Some(cmp), Some(c)) = (CmpOp::of(*op), whole) {
                     return vec![Fact::Cmp { c, op: cmp, a: va, b: vb, float: self.is_float(a) }];
                 }
                 match (op, &va, &vb) {
