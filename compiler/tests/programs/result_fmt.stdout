@@ -1,0 +1,4 @@
+42: Ok(42)
+: Err(empty)
+4x: Err(bad digit 'x')
+Ok(owned) Ok(some(3)) Ok(7)

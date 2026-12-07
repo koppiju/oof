@@ -67,12 +67,14 @@ impl Mono<'_> {
     }
 
     /// `match place { V(a, b) => write "V(" a ", " b ")", U => write "U" }` for the enum value at `place` (D143);
-    /// the fields of a record variant are written with their names, `Rect(w: 1, h: 2)`. Each variant is preceded by
-    /// the qualifier of the enum in the alternate form.
+    /// the fields of a record variant are written with their names, `Rect(w: 1, h: 2)`, except those of the prelude's
+    /// `Result` (`Ok(42)`, `Err(BadDigit)`, D241). Each variant is preceded by the qualifier of the enum in the
+    /// alternate form.
     fn fmt_variants(&mut self, b: &mut Builder, place: ExprId, enum_ty: TyId) -> ExprId {
         let unit = self.typed.common.unit;
         let TyKind::Enum { def, .. } = *self.typed.types.kind(enum_ty) else { return place };
         let enum_name = self.program.def(self.generic_def(def)).name.clone();
+        let field_names = Some(self.generic_def(def)) != self.generic.lang.result;
         self.match_variants(b, place, enum_ty, unit, &mut |this, b, v, links| {
             let mut w = FieldWriter { stmts: Vec::new(), pieces: Vec::new(), values: Vec::new() };
             if let Some(qualifier) = this.qualifier(b, &enum_name) {
@@ -83,7 +85,7 @@ impl Mono<'_> {
             w.pieces.push(Piece::Text(format!("{}{open}", v.name).into_bytes()));
             for (i, (link, ty)) in links.iter().enumerate() {
                 let sep = if i == 0 { "" } else { ", " };
-                let name = v.field_names.get(i).map(|n| format!("{n}: ")).unwrap_or_default();
+                let name = v.field_names.get(i).filter(|_| field_names).map(|n| format!("{n}: ")).unwrap_or_default();
                 w.pieces.push(Piece::Text(format!("{sep}{name}").into_bytes()));
                 let ty = this.linked_by_binding(*ty);
                 let value = b.expr(ExprKind::Deref(*link), ty);

@@ -33,7 +33,10 @@ use std.string
 /// fail returns it: `T f() !E` is the same signature as `Result[T, E] f()`. A result is handled with `catch { .. }`,
 /// forwarded with `!` or turned into a panic with `!!`, at the call or later: `r := f()` stores it, and `match`
 /// tells `Ok(v)` from `Err(e)`. It is copied if `T` and `E` are copy types, and linear if one of them is linear.
+/// It implements `Fmt` if `T` and `E` do: `{r}` writes `Ok(42)` or `Err(BadDigit)` (D241; unlike other enums,
+/// without the names of the fields).
 @linear(T, E)
+@impl(Fmt)
 pub enum Result[T, E](
     /// Success, with the value.
     Ok(T value),

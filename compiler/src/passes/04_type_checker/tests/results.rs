@@ -266,3 +266,15 @@ fn catch_after_an_operator_explains_its_operand() {
     let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
     assert_eq!(errors.len(), 1, "{errors:#?}");
 }
+
+/// D241: `Result[T, E]` implements `Fmt` when `T` and `E` do.
+#[test]
+fn results_are_formatted_if_value_and_error_are() {
+    ok(&with_enums("u8 main() {\n Result[u32, ParseErr] r = 1\n [char] s = f\"{r}\"\n 0\n}"));
+    err(
+        &with_enums(
+            "struct Opaque(u32 v)\nu8 main() {\n Result[Opaque, ParseErr] r = Opaque(1)\n [char] s = f\"{r}\"\n 0\n}",
+        ),
+        "cannot be formatted",
+    );
+}

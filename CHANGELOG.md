@@ -36,6 +36,7 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   next to it in a larger expression (`a + f() catch { 0 }`, `*s.get(i) catch { .. }`) now needs parentheses; the
   error at the unhandled call says so. `discard f() catch e { .. }` and postfix operators after a `catch` block
   (`f() catch { none }?.len()`) keep their meaning, and `a else b else c` its value.
+- `Result[T, E]` implements `Fmt` when `T` and `E` do: `{r}` writes `Ok(42)` or `Err(BadDigit)`.
 - The generated C code (and the order of diagnostics and reasons) is the same in every build of a program: the
   type checker and monomorphization visit the items in a fixed order, so instances and types get the same ids.
 - Builds link the runtime from a cache (`OOFC_RT_CACHE`, default `~/.cache/oof/rt`): `oofrt.c` and the C helpers
