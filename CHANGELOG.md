@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Builds link the runtime from a cache (`OOFC_RT_CACHE`, default `~/.cache/oof/rt`): `oofrt.c` and the C helpers
+  of the SAL port are compiled once per C compiler, flags and runtime version instead of in every build, which saves
+  about 0.3 s per build (a small program now builds in about 0.1 s). The frame reports are cached with them, so the
+  stack bounds stay proven. `poof`'s `dev` mode compiles the generated C code with `-O0`.
 - `oofc build --time-passes` (or `OOFC_TIME_PASSES=1`, also for `poof`) prints the wall time of every pass and of
   its parts — loading and parsing per library layer, type checking, monomorphization, MIR construction, each analysis
   of hybrid borrow checking, C code generation, each C compiler run with its flags, linking — as an indented table

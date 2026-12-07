@@ -471,3 +471,62 @@ fn warnings_fail_the_build_only_with_warnings_error() {
     assert_eq!(code, Some(1));
     assert!(stderr.contains("`--warnings=error` makes them errors"), "{stderr}");
 }
+
+/// Builds the test program `name` into `out` with the runtime cache setting `cache` (the value of `OOFC_RT_CACHE`)
+/// and the extra C flags `cflags`; returns the stderr of the compiler, after checking that the build succeeded.
+fn build_with_cache(name: &str, out: &std::path::Path, cache: &str, cflags: &str) -> String {
+    let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
+        .args(["build", &format!("tests/programs/{name}.oof"), "-o"])
+        .arg(out)
+        .env("OOFC_RT_CACHE", cache)
+        .env("OOFC_CFLAGS", cflags)
+        .output()
+        .expect("failed to run the compiler");
+    let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
+    assert!(built.status.success(), "{stderr}");
+    stderr
+}
+
+/// The entries of the runtime cache in `root` and the modification time of the runtime's object in each.
+fn cache_entries(root: &std::path::Path) -> Vec<(std::path::PathBuf, std::time::SystemTime)> {
+    let Ok(dirs) = std::fs::read_dir(root) else { return Vec::new() };
+    let mut entries: Vec<_> = dirs
+        .filter_map(|d| {
+            let object = d.ok()?.path().join("oofrt.o");
+            Some((object.clone(), std::fs::metadata(&object).ok()?.modified().ok()?))
+        })
+        .collect();
+    entries.sort();
+    entries
+}
+
+/// The runtime is compiled once per C compiler and flags into the cache (`OOFC_RT_CACHE`) and linked from there;
+/// a build with other flags gets an entry of its own, and the cache can be turned off. The stack bound is the same
+/// with the cached runtime (its frame report is cached with it).
+#[test]
+fn the_runtime_is_compiled_once_into_the_cache() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-rt-cache");
+    let _ = std::fs::remove_dir_all(&dir);
+    let cache = dir.join("cache");
+    let cache_var = cache.to_str().expect("a UTF-8 path");
+    let stack = |stderr: &str| stderr.lines().find(|l| l.starts_with("stack: ")).map(str::to_string);
+
+    let first = build_with_cache("stack_bounded_recursion", &dir.join("a"), cache_var, "");
+    let entries = cache_entries(&cache);
+    assert_eq!(entries.len(), 1, "a miss compiles the runtime into one entry");
+    assert!(!dir.join("a.c.d/oofrt.o").exists(), "the runtime is not compiled next to the program");
+
+    let second = build_with_cache("stack_bounded_recursion", &dir.join("b"), cache_var, "");
+    assert_eq!(cache_entries(&cache), entries, "a hit compiles nothing");
+    assert_eq!(stack(&second), stack(&first));
+    let run = Command::new(dir.join("b")).output().expect("run the program");
+    assert!(run.status.success());
+
+    build_with_cache("stack_bounded_recursion", &dir.join("c"), cache_var, "-DOOF_CACHE_TEST");
+    assert_eq!(cache_entries(&cache).len(), 2, "other flags, another entry");
+
+    let off = build_with_cache("stack_bounded_recursion", &dir.join("d"), "off", "");
+    assert!(dir.join("d.c.d/oofrt.o").exists(), "without the cache the runtime is compiled next to the program");
+    assert_eq!(stack(&off), stack(&first));
+    let _ = std::fs::remove_dir_all(&dir);
+}
