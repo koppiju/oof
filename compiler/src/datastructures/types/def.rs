@@ -2,12 +2,15 @@
 
 use crate::datastructures::span::Span;
 
+/// A named definition of the program (item, field, variant, member, ...): an index into [`Defs`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DefId(pub u32);
 
+/// A module of the program, by its index in the program's module list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct ModuleId(pub u32);
 
+/// What a definition is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DefKind {
     Module,
@@ -51,6 +54,7 @@ impl DefKind {
     }
 }
 
+/// A named definition: its kind, name, module and source location.
 #[derive(Debug, Clone)]
 pub struct Def {
     pub kind: DefKind,
@@ -69,11 +73,13 @@ pub struct Defs {
 }
 
 impl Defs {
+    /// Adds the definition `def` and returns its id.
     pub fn add(&mut self, def: Def) -> DefId {
         self.defs.push(def);
         DefId(self.defs.len() as u32 - 1)
     }
 
+    /// The definition `id`.
     pub fn get(&self, id: DefId) -> &Def {
         &self.defs[id.0 as usize]
     }

@@ -17,6 +17,7 @@ use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::hir;
 use crate::datastructures::span::Span;
 
+/// A field of a struct as the type checker resolved it.
 #[derive(Debug, Clone)]
 pub struct FieldSig {
     pub def: DefId,
@@ -44,6 +45,7 @@ pub struct Destructor {
     pub provided: bool,
 }
 
+/// The checked signature of a struct: its fields, whether it is copied and its destructor.
 #[derive(Debug, Clone)]
 pub struct StructSig {
     pub fields: Vec<FieldSig>,
@@ -55,6 +57,7 @@ pub struct StructSig {
     pub is_tuple: bool,
 }
 
+/// A variant of an enum as the type checker resolved it.
 #[derive(Debug, Clone)]
 pub struct VariantSig {
     pub def: DefId,
@@ -66,6 +69,7 @@ pub struct VariantSig {
     pub discriminant: i128,
 }
 
+/// The checked signature of an enum: its variants, the representation of its discriminant and its destructor.
 #[derive(Debug, Clone)]
 pub struct EnumSig {
     pub variants: Vec<VariantSig>,
@@ -102,6 +106,7 @@ impl EnumSig {
     }
 }
 
+/// A parameter of a function signature.
 #[derive(Debug, Clone)]
 pub struct ParamSig {
     pub name: String,
@@ -111,6 +116,7 @@ pub struct ParamSig {
     pub cond: Option<Condition>,
 }
 
+/// The checked signature of a function.
 #[derive(Debug, Clone)]
 pub struct FnSig {
     pub params: Vec<ParamSig>,

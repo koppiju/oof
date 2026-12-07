@@ -16,9 +16,11 @@ use crate::datastructures::types::ty::TyId;
 use crate::datastructures::ir::ast::{BinOp, NodeId, UnOp};
 use crate::datastructures::span::Span;
 
+/// A local of a MIR body (the return place, a parameter, a variable or a temporary): an index into [`Body::locals`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Local(pub u32);
 
+/// A basic block of a MIR body: an index into [`Body::blocks`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BlockId(pub u32);
 
@@ -55,6 +57,8 @@ impl ErrorRelease {
     }
 }
 
+/// The MIR of a function: its locals and its control-flow graph of basic blocks (the entry is block 0), with what
+/// hybrid borrow checking decided about it.
 #[derive(Debug, Clone)]
 pub struct Body {
     pub owner: DefId,
@@ -159,14 +163,17 @@ impl Body {
         }
     }
 
+    /// The block `id`.
     pub fn block(&self, id: BlockId) -> &BasicBlock {
         &self.blocks[id.0 as usize]
     }
 
+    /// The declaration of the local `local`.
     pub fn local(&self, local: Local) -> &LocalDecl {
         &self.locals[local.0 as usize]
     }
 
+    /// The parameters, in order.
     pub fn args(&self) -> impl Iterator<Item = Local> {
         (1..=self.arg_count as u32).map(Local)
     }
@@ -203,6 +210,7 @@ impl Body {
     }
 }
 
+/// The declaration of a local of a MIR body.
 #[derive(Debug, Clone)]
 pub struct LocalDecl {
     pub ty: TyId,
@@ -228,6 +236,7 @@ pub struct VarCond {
     pub through_link: bool,
 }
 
+/// A basic block: statements executed in order, then the terminator that leaves the block.
 #[derive(Debug, Clone)]
 pub struct BasicBlock {
     pub statements: Vec<Statement>,
@@ -263,6 +272,7 @@ pub struct Origin {
 // PLACES AND OPERANDS
 // ------------------------------------------------------------------------------------------------
 
+/// A place: a local or a global with a path of projections (fields, elements, dereferences) into it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Place {
     pub local: Local,
@@ -272,14 +282,17 @@ pub struct Place {
 }
 
 impl Place {
+    /// The local `local` itself.
     pub fn local(local: Local) -> Place {
         Place { local, projection: Vec::new(), global: None }
     }
 
+    /// The global variable `def` itself.
     pub fn global(def: DefId) -> Place {
         Place { local: RETURN_PLACE, projection: Vec::new(), global: Some(def) }
     }
 
+    /// This place extended by the projection `p`.
     pub fn project(&self, p: Projection) -> Place {
         let mut projection = self.projection.clone();
         projection.push(p);
@@ -348,6 +361,7 @@ impl Place {
     }
 }
 
+/// One step of a place's path.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Projection {
     /// field by index
@@ -368,6 +382,7 @@ pub enum Projection {
     ErrorValue,
 }
 
+/// An operand of an rvalue or a call: a copy or a move out of a place, or a constant.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Operand {
     Copy(Place),
@@ -385,6 +400,7 @@ impl Operand {
     }
 }
 
+/// A constant operand.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Const {
     Int { value: u128, ty: TyId },
@@ -407,12 +423,14 @@ pub enum Const {
 // STATEMENTS
 // ------------------------------------------------------------------------------------------------
 
+/// A statement of a basic block, with the source it was lowered from.
 #[derive(Debug, Clone)]
 pub struct Statement {
     pub kind: StatementKind,
     pub origin: Origin,
 }
 
+/// The kinds of statements.
 #[derive(Debug, Clone)]
 pub enum StatementKind {
     Assign(Place, Rvalue),
@@ -538,6 +556,7 @@ pub enum ErrorExit {
     Forward,
 }
 
+/// The value computed by an assignment.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Rvalue {
     Use(Operand),
@@ -643,6 +662,7 @@ impl Rvalue {
     }
 }
 
+/// What an aggregate rvalue builds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AggregateKind {
     Struct(DefId),
@@ -654,12 +674,14 @@ pub enum AggregateKind {
 // TERMINATORS
 // ------------------------------------------------------------------------------------------------
 
+/// The terminator of a basic block, with the source it was lowered from.
 #[derive(Debug, Clone)]
 pub struct Terminator {
     pub kind: TerminatorKind,
     pub origin: Origin,
 }
 
+/// The kinds of terminators: how control leaves a basic block.
 #[derive(Debug, Clone)]
 pub enum TerminatorKind {
     Goto(BlockId),
@@ -687,6 +709,7 @@ pub enum TerminatorKind {
     Unreachable,
 }
 
+/// The function a call calls.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Callee {
     Fn(DefId),
@@ -771,6 +794,7 @@ pub enum RtKind {
 }
 
 impl RtKind {
+    /// The letter of the kind in instrumentation ids (`L0003`).
     pub fn code(self) -> char {
         match self {
             RtKind::LifetimeCheck => 'L',
@@ -816,6 +840,7 @@ impl std::fmt::Display for InstrId {
     }
 }
 
+/// A runtime operation inserted by MIR construction (a check or bookkeeping), identified by its instrumentation id.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RtOp {
     pub id: InstrId,
@@ -826,6 +851,7 @@ pub struct RtOp {
     pub test: Option<Place>,
 }
 
+/// The kinds of runtime operations.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RtOpKind {
     /// `l`: the link stored in `link` now contributes to its target root's count

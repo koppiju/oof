@@ -217,6 +217,7 @@ pub enum ReasonKind {
     LockOrder,
 }
 
+/// Why a runtime operation could not be removed, with what would let the analysis remove it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Reason {
     pub kind: ReasonKind,
@@ -260,6 +261,7 @@ pub enum ViewHolder {
 }
 
 impl Reason {
+    /// The reason of kind `kind` with the detail `detail` and nothing else.
     pub fn new(kind: ReasonKind, detail: impl Into<String>) -> Reason {
         Reason { kind, detail: detail.into(), remedy: None, about: Vec::new(), views: Vec::new(), origins: Vec::new() }
     }
@@ -348,6 +350,7 @@ pub struct Assumable {
 }
 
 impl Classified {
+    /// Whether the analysis removed the operation (it is proven).
     pub fn erased(&self) -> bool {
         self.verdict == Verdict::Proven
     }
@@ -419,6 +422,7 @@ pub struct LockSummary {
 }
 
 impl InstrTable {
+    /// The number of runtime operations MIR construction inserted.
     pub fn total(&self) -> usize {
         self.entries.len()
     }
@@ -428,6 +432,7 @@ impl InstrTable {
 // REPORT
 // ------------------------------------------------------------------------------------------------
 
+/// What a report entry is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EntryKind {
@@ -449,6 +454,7 @@ pub enum EntryKind {
 }
 
 impl EntryKind {
+    /// The name of the kind in the text report.
     pub fn name(self) -> &'static str {
         match self {
             EntryKind::Check => "check",
@@ -582,6 +588,7 @@ pub struct ItemReport {
     pub entries: Vec<ReportEntry>,
 }
 
+/// The totals of the report.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ReportSummary {
     pub mode: String,

@@ -20,15 +20,19 @@ use crate::datastructures::span::Span;
 
 use std::collections::HashMap;
 
+/// A local variable (parameter, binding or temporary) of a body: an index into [`Body::locals`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LocalId(pub u32);
 
+/// An expression of a body: an index into [`Body::exprs`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ExprId(pub u32);
 
+/// A pattern of a body: an index into [`Body::pats`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PatId(pub u32);
 
+/// The typed body of a function: its expressions, patterns and locals in arenas, addressed by their ids.
 #[derive(Debug, Clone)]
 pub struct Body {
     /// the function this body belongs to
@@ -48,14 +52,17 @@ pub struct Body {
 }
 
 impl Body {
+    /// The expression `id`.
     pub fn expr(&self, id: ExprId) -> &Expr {
         &self.exprs[id.0 as usize]
     }
 
+    /// The declaration of the local `id`.
     pub fn local(&self, id: LocalId) -> &LocalDecl {
         &self.locals[id.0 as usize]
     }
 
+    /// The pattern `id`.
     pub fn pat(&self, id: PatId) -> &Pat {
         &self.pats[id.0 as usize]
     }
@@ -161,6 +168,7 @@ impl Extractor<'_> {
     }
 }
 
+/// How a local was introduced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalKind {
     Param,
@@ -172,6 +180,7 @@ pub enum LocalKind {
     Binding,
 }
 
+/// The declaration of a local of a body.
 #[derive(Debug, Clone)]
 pub struct LocalDecl {
     pub name: String,
@@ -201,6 +210,7 @@ pub fn is_source_name(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// A typed expression: `origin` is the AST node it was checked from.
 #[derive(Debug, Clone)]
 pub struct Expr {
     pub kind: ExprKind,
@@ -262,6 +272,7 @@ pub enum Coercion {
     RawAddress,
 }
 
+/// The value of a literal expression.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Lit {
     /// an integer literal of the expression's integer type; negative values (from `-5` with an untyped or suffixed
@@ -273,6 +284,7 @@ pub enum Lit {
     Unit,
 }
 
+/// The kinds of typed expressions. Sub-expressions are referenced by id.
 #[derive(Debug, Clone)]
 pub enum ExprKind {
     Lit(Lit),
@@ -589,6 +601,7 @@ pub enum Handler {
     ReturnFromError { binding: LocalId, value: ExprId },
 }
 
+/// The operations the compiler implements itself (calls of intrinsic functions and built-in operations).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Intrinsic {
     /// writes formatted text (an f-string, D115): `args[0]` is the `std.fmt::Formatter` written to, `args[1]` the
@@ -717,6 +730,7 @@ pub enum Collect {
     Array,
 }
 
+/// What a `for` loop iterates over.
 #[derive(Debug, Clone)]
 pub enum ForIter {
     /// `for i in lo..hi` / `lo..=hi`
@@ -743,12 +757,14 @@ pub enum ElemAccess {
     Copy,
 }
 
+/// A block: its statements and the expression that gives its value, if any.
 #[derive(Debug, Clone)]
 pub struct Block {
     pub stmts: Vec<Stmt>,
     pub tail: Option<ExprId>,
 }
 
+/// A statement of a block.
 #[derive(Debug, Clone)]
 pub enum Stmt {
     /// declaration of a local, with optional initializer
@@ -758,12 +774,14 @@ pub enum Stmt {
     Expr(ExprId),
 }
 
+/// The condition of an `if` or `while`: a `u1` expression, or a pattern the expression must match (`if some(x) = e`).
 #[derive(Debug, Clone)]
 pub enum Cond {
     Expr(ExprId),
     Pattern { pat: PatId, expr: ExprId },
 }
 
+/// An arm of a `match`: taken if the pattern matches and the guard, if any, holds.
 #[derive(Debug, Clone)]
 pub struct Arm {
     pub pat: PatId,
@@ -782,6 +800,7 @@ pub enum BindingMode {
     Link { mutable: bool, in_place: bool },
 }
 
+/// A typed pattern: `origin` is the AST node it was checked from.
 #[derive(Debug, Clone)]
 pub struct Pat {
     pub kind: PatKind,
@@ -790,6 +809,7 @@ pub struct Pat {
     pub origin: NodeId,
 }
 
+/// The kinds of typed patterns.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PatKind {
     Wild,

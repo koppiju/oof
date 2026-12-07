@@ -10,6 +10,7 @@ pub mod pretty;
 use crate::datastructures::types::def::ModuleId;
 use crate::datastructures::span::Span;
 
+/// How serious a diagnostic is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
     Error,
@@ -28,6 +29,7 @@ impl Severity {
     }
 }
 
+/// A secondary location of a diagnostic with its message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Label {
     pub module: ModuleId,
@@ -72,6 +74,8 @@ impl Fix {
     }
 }
 
+/// A diagnostic: a message at a primary location, with labels at related locations, notes (explanations and
+/// hints) and mechanical fixes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diag {
     pub severity: Severity,
@@ -96,14 +100,17 @@ impl Diag {
         Diag { severity, module, span, msg: msg.into(), labels, notes, fixes, primary_first: false }
     }
 
+    /// An error at `span` of `module`.
     pub fn error(module: ModuleId, span: Span, msg: impl Into<String>) -> Diag {
         Diag::new(Severity::Error, module, span, msg)
     }
 
+    /// A warning at `span` of `module`.
     pub fn warning(module: ModuleId, span: Span, msg: impl Into<String>) -> Diag {
         Diag::new(Severity::Warning, module, span, msg)
     }
 
+    /// Adds a label at `span` of `module`.
     pub fn label(mut self, module: ModuleId, span: Span, msg: impl Into<String>) -> Diag {
         self.labels.push(Label { module, span, msg: msg.into() });
         self
@@ -115,6 +122,7 @@ impl Diag {
         self
     }
 
+    /// Adds a note (an explanation; see [`Diag::hint`] for hints).
     pub fn note(mut self, note: impl Into<String>) -> Diag {
         self.notes.push(note.into());
         self
@@ -179,14 +187,17 @@ pub struct Diags {
 }
 
 impl Diags {
+    /// Adds the diagnostic `d`.
     pub fn push(&mut self, d: Diag) {
         self.list.push(d);
     }
 
+    /// Whether any diagnostic is an error.
     pub fn has_errors(&self) -> bool {
         self.list.iter().any(|d| d.severity == Severity::Error)
     }
 
+    /// The errors (without warnings and notes).
     pub fn errors(&self) -> impl Iterator<Item = &Diag> {
         self.list.iter().filter(|d| d.severity == Severity::Error)
     }
