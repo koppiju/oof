@@ -218,7 +218,7 @@ pub(crate) enum Event {
     /// storage of these regions may become linked or changed in ways the analysis does not see (an unknown callee
     /// or a user destructor is given access to it, a value produced by another thread is stored into it)
     Opens(BTreeSet<Root>),
-    /// a lifetime or relocation check reads the link counts of heap storage
+    /// a lifetime, relocation or isolation check reads the link counts of heap storage
     RegionCheck(RegionCheck),
     /// a call of a known function, for the facts about its parameters
     CallSite(CallSite),
@@ -230,8 +230,8 @@ pub(crate) enum Event {
 #[derive(Debug, Clone)]
 pub(crate) struct RegionCheck {
     pub check: InstrId,
-    /// per inspected place (the members of a destruction group; the growable array of a relocation): the regions
-    /// whose heap storage the check may inspect
+    /// per inspected place (the members of a destruction group; the growable array of a relocation; the value given
+    /// to a context): the regions whose heap storage the check may inspect
     pub places: Vec<Reach>,
     /// the holders that may contain a link into heap storage of a region when the check runs, with that region
     pub holders: Vec<(Local, Root)>,

@@ -6,9 +6,7 @@
 //! holder). After the check, the first uses of the holder and its end (the end of its scope, or an assignment
 //! replacing the whole link) show how long the link lives.
 
-use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind,
-};
+use crate::datastructures::ir::mir::{Body, InstrId, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind};
 use crate::datastructures::span::Span;
 use crate::passes::mir_build::{predecessors, successors};
 
@@ -63,10 +61,9 @@ fn location_of(body: &Body, id: InstrId) -> Option<Location> {
             StatementKind::Rt(op) => op.id == id,
             _ => false,
         });
-        let in_terminator = matches!(
-            &bb.terminator.kind,
-            TerminatorKind::Call { callee: Callee::Intrinsic { site: Some(s), .. }, .. } if *s == id
-        );
+        // the check of an intrinsic, or of a context start
+        let in_terminator =
+            matches!(&bb.terminator.kind, TerminatorKind::Call { callee, .. } if callee.sites().contains(&id));
         in_statement.map(|k| (b, k)).or(in_terminator.then_some((b, bb.statements.len())))
     })
 }

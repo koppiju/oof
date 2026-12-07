@@ -4,9 +4,9 @@
 //! owners and growable arrays). The link-flow analysis labels a link into heap storage with the variable that owned
 //! it when the link was created (`Tgt::Owned`, `Tgt::ParamOwned`). A region is **closed** at a program point if every
 //! link into its heap storage that exists anywhere in the program is held by a holder of the running function (or,
-//! during a call, by a holder of a callee that gives it up on return) and is labelled with the region. A lifetime
-//! or relocation check on heap storage of a closed region cannot fail if no holder may contain a link labelled
-//! with the region when the check runs: the link counts it reads are zero.
+//! during a call, by a holder of a callee that gives it up on return) and is labelled with the region. A lifetime,
+//! relocation or isolation check on heap storage of a closed region cannot fail if no holder may contain a link
+//! labelled with the region when the check runs: the link counts it reads are zero.
 //!
 //! # What keeps a region closed
 //!
@@ -124,8 +124,8 @@ pub(crate) enum Tracking {
 /// The results of the region analysis of a program.
 #[derive(Debug, Default)]
 pub(crate) struct Regions {
-    /// per lifetime and relocation check: the tracking of every inspected place (in the order of the members of a
-    /// destruction group; one place for the other checks)
+    /// per lifetime, relocation and isolation check: the tracking of every inspected place (in the order of the
+    /// members of a destruction group; one place for the other checks)
     checks: HashMap<InstrId, Vec<Tracking>>,
 }
 

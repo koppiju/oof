@@ -89,10 +89,22 @@ fn isolation_of_values_without_links_is_proven() {
     let o = run("@affine struct P(i32 x, *i32 y)\nu8 main() { v := P(1, new 2)\n p := context { w := v\n w.x }\n \
                  i32 r = Promise::join(p)\n 0 }");
     assert!(o.all_proven("main", RtKind::IsolationCheck));
-    // objects of a type the program links to may have links from outside
+    // a link of the starting function still points into the moved object: the check stays, naming the holder
     let o = run("copy struct N(i32 x)\nu8 main() { n := new N(1)\n &N l = &*n\n i32 a = l.x\n \
                  p := context { m := n\n m.x }\n i32 r = Promise::join(p)\n 0 }");
-    assert!(o.reasons("main", RtKind::IsolationCheck).contains(&ReasonKind::HeapTarget));
+    assert_eq!(o.reasons("main", RtKind::IsolationCheck), vec![ReasonKind::UnusedLink], "`l` is not used again");
+    let o = run("copy struct N(i32 x)\nu8 main() { n := new N(1)\n &N l = &*n\n \
+                 p := context { m := n\n m.x }\n i32 r = Promise::join(p) + l.x\n 0 }");
+    assert_eq!(o.reasons("main", RtKind::IsolationCheck), vec![ReasonKind::PathJoin], "`l` is used afterwards");
+    // the link ends before the context starts: no link of the program points into the moved object
+    let o = run("copy struct N(i32 x)\nu8 main() { n := new N(1)\n { &N l = &*n\n i32 a = l.x }\n \
+                 p := context { m := n\n m.x }\n i32 r = Promise::join(p)\n 0 }");
+    assert!(o.all_proven("main", RtKind::IsolationCheck));
+    // an owner parameter whose object a caller still links into: the region is not closed on entry
+    let o = run("use std.io\ncopy struct N(i32 x)\n\
+                 i32 start(*mut N n) { p := context { m := n\n m.x }\n Promise::join(p) }\n\
+                 u8 main() { n := new N(1)\n &N l = &*n\n i32 r = start(n)\n io::println(\"%\", l.x)\n 0 }");
+    assert!(o.reasons("start", RtKind::IsolationCheck).contains(&ReasonKind::HeapTarget));
 }
 
 #[test]

@@ -33,7 +33,9 @@ mod waits;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use self::sites::{Location, context_start_sites, held_lock_sites};
-use super::dataflow::{forward, same_on_all_edges};
+use super::dataflow::{forward, in_cycle, same_on_all_edges};
+use super::lifetime::regions::{Regions, Tracking};
+use super::lifetime::{INTO_CHECKED_STORAGE, Linking, held_links};
 use super::summaries::{callees, destroyed_places};
 use super::types::{TySet, TypeRel};
 use super::uncounted::address_taken;
@@ -73,13 +75,15 @@ pub(crate) fn classify(
     instrs: &[InstrInfo],
     infeasible: &HashSet<InstrId>,
     by_facts: &HashSet<InstrId>,
+    regions: &Regions,
 ) -> (HashMap<InstrId, Verdict>, Vec<Diag>) {
     let mut verdicts = HashMap::new();
     let mut diags = Vec::new();
     let linkable = lifetime::linkable_roots(rel, bodies.values());
     for d in sorted_defs(bodies) {
         let body = &bodies[&d];
-        for bb in &body.blocks {
+        let cyclic = in_cycle(body);
+        for (b, bb) in body.blocks.iter().enumerate() {
             if let TerminatorKind::Call { callee: Callee::Spawn(s), args, .. } = &bb.terminator.kind {
                 for (a, op) in s.args.iter().zip(args) {
                     if let Some(id) = a.view {
@@ -87,7 +91,12 @@ pub(crate) fn classify(
                         verdicts.insert(id, Verdict::Residual(vec![Reason::new(ReasonKind::Threads, detail)]));
                     }
                     if let Some(id) = a.isolation {
-                        verdicts.insert(id, isolation(rel, body, a.mode, op, &linkable));
+                        let tracking = regions.tracking(id, 0);
+                        let held = |holders: &[Local]| {
+                            let linking = Linking { check: id, holders, in_loop: cyclic[b] };
+                            held_links(rel, body, &linking, INTO_CHECKED_STORAGE)
+                        };
+                        verdicts.insert(id, isolation(rel, body, a.mode, op, &linkable, tracking, &held));
                     }
                 }
             }
@@ -108,8 +117,17 @@ pub(crate) fn classify(
     (verdicts, diags)
 }
 
-/// The verdict of the isolation check of a context argument.
-fn isolation(rel: &TypeRel, body: &Body, mode: CaptureMode, op: &Operand, linkable: &TySet) -> Verdict {
+/// The verdict of the isolation check of a context argument. `tracking`: what the region analysis knows about the
+/// value (`held` turns the holders that may link into it into a reason).
+fn isolation(
+    rel: &TypeRel,
+    body: &Body,
+    mode: CaptureMode,
+    op: &Operand,
+    linkable: &TySet,
+    tracking: &Tracking,
+    held: &dyn Fn(&[Local]) -> Vec<Reason>,
+) -> Verdict {
     let Some(ty) = op.place().and_then(|p| rel.place_ty(&body.locals, p)) else {
         return Verdict::Residual(vec![]);
     };
@@ -127,8 +145,14 @@ fn isolation(rel: &TypeRel, body: &Body, mode: CaptureMode, op: &Operand, linkab
     let mut heap = rel.heap_roots_of_value(ty);
     heap.set.retain(|t| !matches!(rel.kind(*t), TyKind::Smu(_)));
     if heap.intersects(linkable) {
-        let what = format!("objects owned by a '{}' may be linked from elsewhere", rel.name(ty));
-        reasons.push(Reason::new(ReasonKind::HeapTarget, what));
+        match tracking {
+            // every link into the objects the value owns is held by one of these holders
+            Tracking::Tracked(holders) => reasons.extend(held(holders)),
+            Tracking::Untracked => {
+                let what = format!("objects owned by a '{}' may be linked from elsewhere", rel.name(ty));
+                reasons.push(Reason::new(ReasonKind::HeapTarget, what));
+            }
+        }
     }
     if reasons.is_empty() { Verdict::Proven } else { Verdict::Residual(reasons) }
 }

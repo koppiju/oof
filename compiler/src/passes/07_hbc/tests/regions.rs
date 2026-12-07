@@ -163,3 +163,19 @@ fn functions_called_through_pointers_have_open_parameters() {
     ));
     assert!(!o.all_proven("reset", RtKind::LifetimeCheck));
 }
+
+#[test]
+fn isolation_of_storage_lent_to_quiet_contexts_is_proven() {
+    let sum = "i64 sum(&[i64] v) { mut s := 0i64\n for i in 0..v.len { s += v[i] }\n s }\n";
+    let main = "u8 main() { mut data := new [i64]\n data.push(1)\n keep := new View(data[..])\n discard keep\n \
+                mut d := new [i64]\n d.push(2)\n p := context { F(&d) }\n q := context { F(&d) }\n \
+                i64 r = Promise::join(p) + Promise::join(q)\n 0 }";
+    let o = run(&format!("copy struct View([]i64 s)\n{sum}{}", main.replace('F', "sum")));
+    assert!(o.all_proven("main", RtKind::IsolationCheck));
+    // a context that takes a slice of the array is not quiet: while it runs, the count of the array is not zero
+    let first = "i64 first(&[i64] v) { s := v[..]\n s[0] }\n";
+    let o = run(&format!("copy struct View([]i64 s)\n{first}{}", main.replace('F', "first")));
+    let v = o.verdicts("main", RtKind::IsolationCheck);
+    assert_eq!(v[0], Verdict::Proven, "no context runs yet");
+    assert!(matches!(v[1], Verdict::Residual(_)), "the first context may hold a slice: {v:?}");
+}

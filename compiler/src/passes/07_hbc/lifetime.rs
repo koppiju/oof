@@ -123,3 +123,4 @@ pub(crate) use self::link_counts::{Retains, buffer_roots, destruction_roots, lin
 pub(crate) use self::link_flow::{Escape, Event, LinkFlow, Location, Tgt};
 pub(crate) use self::linkable::linkable_roots;
 pub(crate) use self::refutation::MustLinks;
+pub(crate) use self::verdicts::{INTO_CHECKED_STORAGE, Linking, held_links};

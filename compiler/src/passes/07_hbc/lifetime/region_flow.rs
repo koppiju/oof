@@ -5,9 +5,9 @@
 use std::collections::BTreeSet;
 
 use super::link_flow::{ArgReach, CallSite, Event, LinkFlow, Pts, Reach, RegionCheck, RegionPoint, Root};
-use crate::datastructures::ir::hir::Intrinsic;
+use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
 use crate::datastructures::ir::mir::{
-    BasicBlock, Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind,
+    BasicBlock, Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, Spawn, StatementKind,
     TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
@@ -178,8 +178,7 @@ impl LinkFlow<'_> {
         match callee {
             Callee::Fn(f) => self.call_events(s, &during, point, *f, dest, ev),
             Callee::Indirect(_) => self.unknown_call(s, args, dest, ev),
-            // a context start opens what it is given through the escapes of the link flow
-            Callee::Spawn(_) => {}
+            Callee::Spawn(sp) => self.spawn_checks(s, sp, args, ev),
             Callee::Intrinsic { kind, site } => self.intrinsic_events(s, *kind, *site, point, ev),
         }
     }
@@ -238,6 +237,23 @@ impl LinkFlow<'_> {
         if !roots.is_empty() {
             ev(Event::HeapLink(roots.clone()));
             ev(Event::Opens(roots));
+        }
+    }
+
+    /// The isolation checks of a context start: of the value moved into the context, or of the storage it uses by
+    /// link. The links given to the context by its other arguments exist when the check runs; the link the checked
+    /// storage is used by points at that storage, not into what it owns.
+    fn spawn_checks(&self, s: &Pts, spawn: &Spawn, args: &[Operand], ev: Sink) {
+        for (a, op) in spawn.args.iter().zip(args) {
+            let (Some(check), Some(p)) = (a.isolation, op.place()) else { continue };
+            let by_link = matches!(a.mode, CaptureMode::Read | CaptureMode::Write);
+            match self.held_link(p).filter(|_| by_link) {
+                Some(h) => {
+                    let reach = Reach::of_targets(&s.get(&h).cloned().unwrap_or_default());
+                    self.region_check(s, check, reach, Some(h), ev)
+                }
+                None => self.region_check(s, check, self.place_reach(s, p), None, ev),
+            }
         }
     }
 
