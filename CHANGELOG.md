@@ -8,6 +8,8 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The generated C code (and the order of diagnostics and reasons) is the same in every build of a program: the
+  type checker and monomorphization visit the items in a fixed order, so instances and types get the same ids.
 - Builds link the runtime from a cache (`OOFC_RT_CACHE`, default `~/.cache/oof/rt`): `oofrt.c` and the C helpers
   of the SAL port are compiled once per C compiler, flags and runtime version instead of in every build, which saves
   about 0.3 s per build (a small program now builds in about 0.1 s). The frame reports are cached with them, so the

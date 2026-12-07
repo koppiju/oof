@@ -19,7 +19,9 @@ use crate::utils::diag::Diag;
 impl<'p> Checker<'p> {
     /// Lowers the expansion of every alias and records the aliases visible in each module.
     pub(super) fn alias_sigs(&mut self) {
-        let defs: Vec<DefId> = self.alias_items.keys().copied().collect();
+        let mut defs: Vec<DefId> = self.alias_items.keys().copied().collect();
+        // in the order of the definitions: the types are interned in a fixed order
+        defs.sort();
         for d in defs {
             let expansion = self.alias_ty(d);
             self.aliases.set_expansion(d, expansion);

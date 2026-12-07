@@ -530,3 +530,25 @@ fn the_runtime_is_compiled_once_into_the_cache() {
     assert_eq!(stack(&off), stack(&first));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The generated C code is the same in every build of a program (the ids of instances and types do not depend on
+/// the iteration order of hash maps), so it can be cached and compared by content.
+#[test]
+fn the_generated_c_is_the_same_in_every_build() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-deterministic-c");
+    let _ = std::fs::remove_dir_all(&dir);
+    let c_of = |name: &str| {
+        let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
+            .args(["build", "examples/estd/snake.oof", "-o"])
+            .arg(dir.join(name))
+            .output()
+            .expect("failed to run the compiler");
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        std::fs::read_to_string(dir.join(format!("{name}.c.d/{name}.c"))).expect("the generated C file")
+    };
+    let first = c_of("snake");
+    for again in ["snake2", "snake3"] {
+        assert!(c_of(again) == first, "the C code of the build `{again}` differs from the first");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

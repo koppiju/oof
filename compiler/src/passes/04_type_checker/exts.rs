@@ -157,7 +157,9 @@ impl<'p> Checker<'p> {
     /// An `ext` type whose representation contains the type itself (directly or through other `ext` types) would be
     /// infinite: such representations are reported and replaced by the error type.
     fn reject_cyclic_exts(&mut self) {
-        let defs: Vec<DefId> = self.exts.keys().copied().collect();
+        let mut defs: Vec<DefId> = self.exts.keys().copied().collect();
+        // in the order of the definitions: the types are interned in a fixed order
+        defs.sort();
         for d in defs {
             if self.ext_reaches(d, d, &mut Vec::new()) {
                 let (module, span, name) = {

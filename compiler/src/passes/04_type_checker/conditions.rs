@@ -69,7 +69,9 @@ impl Checker<'_> {
     /// Checks the preconditions of all functions (once the types of the globals are known) and that the functions
     /// implementing trait members require no more than the members (D86).
     pub(super) fn condition_sigs(&mut self) {
-        let defs: Vec<DefId> = self.fn_items.keys().copied().collect();
+        let mut defs: Vec<DefId> = self.fn_items.keys().copied().collect();
+        // in the order of the definitions: the types are interned in a fixed order
+        defs.sort();
         for def in defs {
             let f = self.fn_items[&def].f;
             if f.sig.params.iter().all(|p| p.cond.is_none()) {
