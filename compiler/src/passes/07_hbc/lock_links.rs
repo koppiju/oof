@@ -311,7 +311,7 @@ impl<'c> BodyCheck<'c> {
             (None, _) => "copy the values out instead of links to them".to_string(),
         };
         d.note(
-            "after the `lock` block other threads may write the shared-mutable storage: a link into it that is used \
+            "after the `lock` block other threads may write the `sync` storage: a link into it that is used \
              later races with them, and no runtime check can tell this thread's lock from another reader's",
         )
         .hint(format!("{copy}, or do the work inside the `lock` block"))

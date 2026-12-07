@@ -90,7 +90,7 @@ impl<'p> Checker<'p> {
                 self.error_because(
                     a.span,
                     format!("the attribute `@{}` does not exist", a.name.name),
-                    "it was replaced by a keyword or another attribute (D59)",
+                    "it was replaced by a keyword or another attribute",
                     hint,
                 );
             } else if a.name.name == "affine" {

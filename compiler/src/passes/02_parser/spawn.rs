@@ -49,7 +49,7 @@ impl Parser {
         self.push_error(ParseError {
             fixes: vec![Fix::replace("spawn a thread: `thread::spawn`", keyword, "thread::spawn")],
             notes: vec![
-                "a bare `spawn` is reserved for coroutines, which are planned (`co::spawn`, D232)".into(),
+                "a bare `spawn` is reserved for coroutines, which are planned (`co::spawn`)".into(),
                 "hint: `thread::spawn { .. }` runs the block on a new thread and gives a `Future[T]` (with `use std.thread`)"
                     .into(),
             ],
@@ -69,7 +69,7 @@ impl Parser {
         }
         self.push_error(ParseError {
             fixes: vec![fix],
-            notes: vec!["`thread::spawn { .. }` runs the block on a new thread, as `context` blocks did (D232)".into()],
+            notes: vec!["`thread::spawn { .. }` runs the block on a new thread, as `context` blocks did".into()],
             ..ParseError::new("`context` blocks are replaced by `thread::spawn { .. }`", keyword)
         });
         let body = self.block()?;

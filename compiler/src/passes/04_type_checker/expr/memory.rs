@@ -108,7 +108,7 @@ impl<'p> Checker<'p> {
     /// Reports an access to shared-mutable storage (a place of type `sync T`) outside of a `lock` target or link.
     pub(super) fn check_sync_access(&mut self, target: TyId, span: Span) {
         if !self.b.allow_sync && matches!(self.kind_of(target), TyKind::Sync { .. }) {
-            let d = self.sync_outside_lock(span, "shared-mutable storage", None, "*p");
+            let d = self.sync_outside_lock(span, "`sync` storage", None, "*p");
             self.emit(d);
         }
     }
@@ -118,7 +118,7 @@ impl<'p> Checker<'p> {
     pub(super) fn sync_outside_lock(&self, span: Span, what: &str, declared: Option<Label>, target: &str) -> Diag {
         self.err(span, format!("{what} can only be accessed in a `lock` block"))
             .with_label_opt(declared)
-            .note("other threads may change shared-mutable storage at any time; the lock excludes them")
+            .note("other threads may change `sync` storage at any time; the lock excludes them")
             .hint(format!("write `lock {target} as v {{ .. }}` (or `as mut v` to modify it)"))
     }
 

@@ -34,7 +34,7 @@ fn opposite_nestings_are_a_cycle() {
                u8 main() { p := thread::spawn { forward() }\n backward()\n Future::join(p)\n 0 }";
     let o = run(src);
     let [d] = o.hbc.diags.as_slice() else { panic!("one error expected: {:?}", o.errors()) };
-    assert_eq!(d.msg, "deadlock: `a` and `b` are locked in opposite orders");
+    assert_eq!(d.msg, "potential deadlock: `a` and `b` are locked in opposite orders");
     assert_eq!(
         d.labels_by_line(src),
         vec![
@@ -51,7 +51,7 @@ fn opposite_nestings_are_a_cycle() {
 #[test]
 fn locking_a_held_global_again_is_a_cycle() {
     let o = run("sync i64 a = 1\nu0 inc() { lock a as mut x { x += 1 } }\nu8 main() { lock a as x { inc() }\n 0 }");
-    assert_eq!(o.errors(), ["deadlock: `a` is locked while it is already held"]);
+    assert_eq!(o.errors(), ["potential deadlock: `a` is locked while it is already held"]);
 }
 
 #[test]
@@ -62,7 +62,7 @@ fn unnamed_storage_comes_after_every_global() {
     assert!(o.all_proven("main", RtKind::DeadlockCheck));
     // the other way round: a global while a local is held
     let o = run("sync i64 g = 1\nu8 main() { sync i64 l = 0\n lock l as x { lock g as mut y { y += x } }\n 0 }");
-    assert_eq!(o.errors(), ["deadlock: `g` is locked while a lock that comes later in the lock order is held"]);
+    assert_eq!(o.errors(), ["potential deadlock: `g` is locked while a lock that comes later in the lock order is held"]);
 }
 
 #[test]
@@ -95,7 +95,7 @@ fn callees_take_the_locks_of_their_callers_into_account() {
                  u8 main() { sync i64 l = 0\n lock l as x { add_b() }\n 0 }");
     assert_eq!(
         o.errors(),
-        ["deadlock: `add_b` may lock `b`, but it is called while a lock that comes later in the lock \
+        ["potential deadlock: `add_b` may lock `b`, but it is called while a lock that comes later in the lock \
                              order is held"]
     );
 }

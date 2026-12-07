@@ -366,10 +366,10 @@ impl<'p> Checker<'p> {
         let d = self.err(path.span, format!("cannot find the error type `{name}` in this scope"));
         let d = match name.as_str() {
             "all" => d
-                .note("the predeclared error set `all` was removed: error types are ordinary types (D228)")
+                .note("the predeclared error set `all` was removed: error types are ordinary types")
                 .hint("name the error types the function forwards (`!A | B`), or let a type parameter stand for them"),
             "empty" => d
-                .note("the predeclared error set `empty` was removed (D228)")
+                .note("the predeclared error set `empty` was removed")
                 .hint("remove the error clause: a function without one cannot fail"),
             _ => {
                 let otherwise = "declare the error type, e.g. `@copy enum E(A, B)`, or import it with `use`";

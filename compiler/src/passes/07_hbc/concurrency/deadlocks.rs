@@ -181,23 +181,23 @@ impl Checker<'_, '_> {
         let possibly = s.possibly().next().is_some();
         let definitely = s.definitely().next().is_some();
         if s.in_serial_task() && !test && !self.infeasible.contains(&id) {
-            let msg = "deadlock: a task of a serial executor waits for another task".to_string();
+            let msg = "potential deadlock: a task of a serial executor waits for another task".to_string();
             let diag = self.serial_task(Diag::error(self.module(d), span, msg.clone()), d);
             let diag = diag.local_label(span, "waiting here").note(SERIAL_NOTE).hint(SERIAL_HINT);
             return (Verdict::Refuted(msg), Some(diag));
         }
         if definitely && !test && !self.infeasible.contains(&id) {
-            let msg = "deadlock: waiting for a task while holding a lock on shared-mutable storage".to_string();
+            let msg = "potential deadlock: waiting for a task while holding a lock".to_string();
             let body = &self.explain.bodies[&d];
             let diag = held_lock_sites(body, at, &|_| true)
                 .into_iter()
                 .fold(Diag::error(self.module(d), span, msg.clone()), |diag, s| {
-                    diag.local_label(s, "this `lock` block holds a lock on shared-mutable storage until its end")
+                    diag.local_label(s, "this `lock` block holds a lock until its end")
                 })
                 .local_label(span, "waiting for a task here")
                 .note(
-                    "a thread that holds a lock on shared-mutable storage must not wait for a task (D45): the \
-                     task might wait for the lock",
+                    "a thread that holds a lock must not wait for a task: the task might wait for the lock, and \
+                     both would wait forever",
                 )
                 .hint("join or cancel futures after the `lock` block");
             return (Verdict::Refuted(msg), Some(diag));
@@ -205,7 +205,7 @@ impl Checker<'_, '_> {
         let v = if possibly {
             Verdict::Residual(vec![Reason::new(
                 ReasonKind::PathJoin,
-                "a lock on shared-mutable storage may be held here",
+                "a lock may be held here",
             )])
         } else if self.entry.contains_key(&d) {
             Verdict::Residual(vec![self.called_under_lock(d)])
@@ -241,13 +241,9 @@ impl Checker<'_, '_> {
                 }
                 if certain(h, *k, o) && !self.infeasible.contains(&id) {
                     let msg = match o {
-                        Order::Address => format!(
-                            "deadlock: {} is locked while a lock on other shared-mutable storage that is not a global \
-                             is held",
-                            name(*k)
-                        ),
+                        Order::Address => format!("potential deadlock: {} is locked while another lock is held", name(*k)),
                         _ => format!(
-                            "deadlock: {} is locked while a lock that comes later in the lock order is held",
+                            "potential deadlock: {} is locked while a lock that comes later in the lock order is held",
                             name(*k)
                         ),
                     };
@@ -298,7 +294,7 @@ impl Checker<'_, '_> {
         let first = *held.first()?;
         let callee = item_path(self.explain.program, g);
         if first == LockKey::Executor && self.joins.contains_key(&g) {
-            let msg = format!("deadlock: `{callee}` may wait for another task, but a task of a serial executor calls it");
+            let msg = format!("potential deadlock: `{callee}` may wait for another task, but a task of a serial executor calls it");
             let diag = self.serial_task(Diag::error(self.module(d), span, msg), d);
             let diag = self.join_chain(g, diag.local_label(span, format!("`{callee}` is called here")));
             return Some(diag.note(SERIAL_NOTE).hint(SERIAL_HINT));
@@ -307,14 +303,14 @@ impl Checker<'_, '_> {
         let first = *held.first()?;
         if self.joins.contains_key(&g) {
             let msg = format!(
-                "deadlock: `{callee}` may wait for a task (join or cancel), but it is called while a lock on \
-                 shared-mutable storage is held"
+                "potential deadlock: `{callee}` may wait for a task (join or cancel), but it is called while a \
+                 lock is held"
             );
             let diag = self.join_chain(g, self.explain.held(Diag::error(self.module(d), span, msg), d, at, first));
             return Some(
                 diag.note(
-                    "a thread that holds a lock on shared-mutable storage must not wait for a task (D45): \
-                                    the task might wait for the lock",
+                    "a thread that holds a lock must not wait for a task: the task might wait for the lock, and \
+                     both would wait forever",
                 )
                 .hint(
                     "move the call after the `lock` block; or, if the join can never happen while a lock is held, \
@@ -328,8 +324,8 @@ impl Checker<'_, '_> {
             .flat_map(|h| locks.keys().map(move |k| (*h, *k)))
             .find(|(h, k)| !on_cycle(self.cyclic, *h, *k) && certain(*h, *k, compare(self.explain.order, *h, *k)))?;
         let msg = format!(
-            "deadlock: `{callee}` may lock {}, but it is called while a lock that comes later in the lock order is \
-             held",
+            "potential deadlock: `{callee}` may lock {}, but it is called while a lock that comes later in the lock \
+             order is held",
             self.explain.key_name(k)
         );
         let diag = self.explain.held(Diag::error(self.module(d), span, msg), d, at, h);
@@ -346,7 +342,7 @@ const SERIAL_HINT: &str = "join the future in the code that spawned this task, o
 
 /// Why a task of a serial executor must not wait.
 const SERIAL_NOTE: &str = "a serial executor runs its tasks one after another on one thread: a task that waits for \
-     another task could wait for one queued behind it on the same executor, which never starts (D45, D232)";
+     another task could wait for one queued behind it on the same executor, which never starts";
 
 /// How to avoid acquiring a lock with the key `next` while one with the key `held` is held.
 fn order_hint(held: LockKey, next: LockKey) -> &'static str {

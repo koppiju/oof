@@ -131,7 +131,7 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
     // and such a link is either lent to the future of a quiet context (it ends at the join, like the links the
     // context derives from it) or an escape, which is `unseen` already.
     for l in out.linked.iter().filter(|l| body.local(**l).sync) {
-        let r = Reason::new(ReasonKind::Threads, format!("`{}` is shared-mutable storage", name(*l)));
+        let r = Reason::new(ReasonKind::Threads, format!("`{}` is `sync` storage", name(*l)));
         reasons.entry(*l).or_default().insert(r);
     }
     out.unseen = unseen.into_iter().map(|(l, r)| (l, r.into_iter().collect())).collect();

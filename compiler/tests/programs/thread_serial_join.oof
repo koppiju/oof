@@ -1,4 +1,4 @@
-//@ compile-fail: deadlock: a task of a serial executor waits for another task
+//@ compile-fail: potential deadlock: a task of a serial executor waits for another task
 // D232/D45: a task of a serial executor holds the executor like a lock: waiting for a task queued behind it on the
 // same executor would never end, so a serial task must not join.
 use std.thread

@@ -268,7 +268,7 @@ impl<'p> Checker<'p> {
                 self.error_because(
                     imp.self_ty.span,
                     format!("the union enum `{name}` cannot have methods yet"),
-                    "a union enum takes its variants from its members; methods for it are not supported yet (D234)",
+                    "a union enum takes its variants from its members; methods for it are not supported yet",
                     format!("write a function that takes a `{name}`"),
                 );
             } else if !self.is_error_or_never(self_ty) {

@@ -64,7 +64,7 @@ error: strict mode forbids the runtime deadlock check D0001 in `add_one`: the lo
        the thread holds
 note: What is checked: before the lock is acquired, the program checks at run time that it comes after every lock
       the thread holds in the lock order; if it does not, it stops with a panic instead of risking a deadlock.
-note: Why it can't be proven: `add_one` may be called while a lock on shared-mutable storage that is not a global is
+note: Why it can't be proven: `add_one` may be called while a lock on `sync` storage that is not a global is
       held, which may come later in the lock order, and the compiler orders only the locks of `sync` globals that
       `lock` blocks name and locks held on every path.
 note: strict mode requires every runtime check to be written in the source as an `assume`: the analysis could not

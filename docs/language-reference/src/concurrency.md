@@ -592,7 +592,7 @@ The mistakes are compile errors:
 ```text
 error: `r.players[1]` is not inside the place the innermost `lock` block holds
 note: this block holds `r.players[0]` until its end
-note: locks inside shared-mutable storage are nested in tree order: each one inside the place of the innermost
+note: locks inside `sync` storage are nested in tree order: each one inside the place of the innermost
       `lock` block, so that tasks never wait for each other in a cycle
 hint: lock the places together in one block: `lock r.players[0] as .., r.players[1] as .. { .. }`
 
@@ -600,7 +600,7 @@ error: `r` cannot be used here: other tasks may write parts of what it locks
 hint: lock what is read here in an inner block: `lock r.. as v { .. }`
 
 error: `r.v[0].hits` overlaps `r.v[0]`, which the block locks as well
-error: a `lock` block cannot lock places inside shared-mutable storage together with other storage
+error: a `lock` block cannot lock places inside `sync` storage together with other storage
 error: the places of this `lock` block are found through different storage (`r.players[0].scores`)
 ```
 
@@ -683,16 +683,21 @@ u0 backward() { lock b as y { lock a as mut x { x += y } } }
 ```
 
 ```text
-error: deadlock: `a` and `b` are locked in opposite orders
+error: potential deadlock: `a` and `b` are locked in opposite orders
 note: this `lock` block holds the lock of `a` until its end
 note: `b` is locked here, while `a` is held
 note: this `lock` block holds the lock of `b` until its end
 note: `a` is locked here, while `b` is held
+note: two threads that each hold one lock and wait for the lock the other one holds would wait forever, so locks
+      are always taken in one order. For `sync` globals, the compiler checks that the whole program nests their
+      `lock` blocks in the same order. For other `sync` storage (locals, objects reached through links) it cannot
+      know which value a block locks (`from` and `to` may be swapped in another call), so such locks must be taken
+      together in one `lock` block, which acquires them in a fixed order
 hint: nest the `lock` blocks of these globals in the same order everywhere, or take the locks together in one block
       (`lock a as x, b as y { .. }`), which acquires them in the lock order
 ```
 
-Locking a global while it is already held is the shortest cycle (`deadlock: `a` is locked while it is already held`):
+Locking a global while it is already held is the shortest cycle (`potential deadlock: `a` is locked while it is already held`):
 the thread would wait for itself. Every nested acquisition gets a **lock-order check** `D`, which is
 
 - **erased** where the analysis proves the order: the outer locks are named globals that come before the inner ones
@@ -722,8 +727,9 @@ that comes before a held lock, is a compile error as well (*since 0.0.6*, Q43). 
 shows the chain of calls:
 
 ```text
-error: deadlock: `outer` may lock `total`, but it is called while a lock that comes later in the lock order is held
-note: this `lock` block holds a lock on shared-mutable storage that is not a global until its end
+error: potential deadlock: `outer` may lock `total`, but it is called while a lock that comes later in the lock order
+       is held
+note: this `lock` block holds a lock on `sync` storage that is not a global until its end
 note: `outer` is called here
 note: `outer` calls `maybe` here, which may lock `total`
 note: `maybe` locks `total` here
@@ -756,7 +762,7 @@ local variables, parameters, results and the objects they own, so it moves only 
 from the code that started its task towards that code's own callers and tasks.
 
 ```oof
-sync [Future[i64]] waiting = new [Future[i64]]   // error: shared-mutable storage cannot hold futures
+sync [Future[i64]] waiting = new [Future[i64]]   // error: `sync` storage cannot hold futures
 @tls mut ?Future[i64] pending = none        // error: a global variable cannot hold futures
 ```
 

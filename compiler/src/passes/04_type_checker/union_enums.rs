@@ -76,7 +76,7 @@ impl<'p> Checker<'p> {
         let msg = format!("a named enum set is deprecated: declare `{name}` as the union enum `{declaration}`");
         Diag::warning(module, named.name.span, msg)
             .note(format!(
-                "a union enum (D234) is an enum of its own with the variants of its members: they are named like the \
+                "a union enum is an enum of its own with the variants of its members: they are named like the \
                  variants of an enum (`{name}::V`, bare `V` in patterns), and `{name}` stays its name in messages"
             ))
             .note("unlike the alias, a value of a member converts into the union enum, but not back")

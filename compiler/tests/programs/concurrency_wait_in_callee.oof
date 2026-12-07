@@ -1,4 +1,4 @@
-//@ compile-fail: deadlock: `add_one` may lock `total`, but it is called while a lock that comes later in the lock order is held
+//@ compile-fail: potential deadlock: `add_one` may lock `total`, but it is called while a lock that comes later in the lock order is held
 // D45/D142 through a call: `add_one` locks the global `total`, which comes before the held `sync` local in the lock
 // order, so calling it while that lock is held is an error.
 sync i64 total = 0

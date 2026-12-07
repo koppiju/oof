@@ -33,15 +33,15 @@ pub(super) fn sync_storage_rule(tcx: &TyCx) -> Vec<Diag> {
         }
         let ts = tcx.ty_str(ty);
         if tcx.stores_plain_links(ty) {
-            let msg = format!("shared-mutable storage of type `{ts}` cannot hold links");
+            let msg = format!("`sync` storage of type `{ts}` cannot hold links");
             out.push(
                 Diag::error(module, span, msg)
-                    .note("any thread could follow a link stored in shared-mutable storage")
+                    .note("any thread could follow a link stored in `sync` storage")
                     .hint("store owners or values, or links to other shared storage (`&sync T`, `&mut sync T`)"),
             );
         }
         if tcx.stores_futures(ty) {
-            let msg = format!("shared-mutable storage of type `{ts}` cannot hold futures");
+            let msg = format!("`sync` storage of type `{ts}` cannot hold futures");
             out.push(future_holding(module, span, msg));
         }
     };

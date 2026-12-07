@@ -763,8 +763,7 @@ impl<'p> Checker<'p> {
                 .hint("return a variant (`Self::V(..)`), or pass arguments that choose another constructor"),
             false => d
                 .note(format!(
-                    "a constructor with the field types replaces the field-wise one, so `{name}(..)` calls it again \
-                     (D140)"
+                    "a constructor with the field types replaces the field-wise one, so `{name}(..)` calls it again"
                 ))
                 .hint("did you mean `Self(..)`? Inside the type's impls it is always the field-wise constructor"),
         };

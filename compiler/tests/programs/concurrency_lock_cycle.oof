@@ -1,4 +1,4 @@
-//@ compile-fail: deadlock: `a` and `b` are locked in opposite orders
+//@ compile-fail: potential deadlock: `a` and `b` are locked in opposite orders
 // D142: two functions nest the locks of `a` and `b` in opposite orders; two threads running them at the same time
 // could each hold one lock and wait for the other. The error names both nestings (`backward` through a call).
 use std.thread

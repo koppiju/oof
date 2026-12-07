@@ -387,18 +387,19 @@ pub(super) struct Explain<'e, 'r> {
 }
 
 /// Why locks are ordered, for the errors.
-pub(super) const ORDER_NOTE: &str = "a thread acquires locks on shared-mutable storage in one order only, so that \
-     two threads never wait for each other (D45, D142): first the `sync` globals that `lock` blocks name, in the order \
-     in which the program nests them, then all other shared-mutable storage (`sync` locals, `*mut sync` objects), ordered \
-     by address";
+pub(super) const ORDER_NOTE: &str = "two threads that each hold one lock and wait for the lock the other one \
+     holds would wait forever, so locks are always taken in one order. For `sync` globals, the compiler checks that \
+     the whole program nests their `lock` blocks in the same order. For other `sync` storage (locals, objects reached \
+     through links) it cannot know which value a block locks (`from` and `to` may be swapped in another call), so \
+     such locks must be taken together in one `lock` block, which acquires them in a fixed order";
 
 impl Explain<'_, '_> {
     /// How an error names the storage with the key `k`.
     pub(super) fn key_name(&self, k: LockKey) -> String {
         match k {
             LockKey::Global(g) => format!("`{}`", item_path(self.program, g)),
-            LockKey::Unnamed => "shared-mutable storage that is not a global".to_string(),
-            LockKey::Linked => "shared-mutable storage reached through a link".to_string(),
+            LockKey::Unnamed => "`sync` storage that is not a global".to_string(),
+            LockKey::Linked => "`sync` storage reached through a link".to_string(),
             LockKey::Executor => "the serial executor of the task".to_string(),
         }
     }
@@ -429,11 +430,11 @@ impl Explain<'_, '_> {
         let name = |g: DefId| self.key_name(LockKey::Global(g));
         let edges: Vec<(DefId, DefId)> = (0..cycle.len()).map(|i| (cycle[i], cycle[(i + 1) % cycle.len()])).collect();
         let msg = match cycle {
-            [a] => format!("deadlock: {} is locked while it is already held", name(*a)),
-            [a, b] => format!("deadlock: {} and {} are locked in opposite orders", name(*a), name(*b)),
+            [a] => format!("potential deadlock: {} is locked while it is already held", name(*a)),
+            [a, b] => format!("potential deadlock: {} and {} are locked in opposite orders", name(*a), name(*b)),
             _ => {
                 let names: Vec<String> = cycle.iter().map(|g| name(*g)).collect();
-                format!("deadlock: the locks of {} are nested in a cycle", names.join(", "))
+                format!("potential deadlock: the locks of {} are nested in a cycle", names.join(", "))
             }
         };
         let first = &nestings[&edges[0]];
@@ -451,10 +452,7 @@ impl Explain<'_, '_> {
                 }
             };
         }
-        let d = d.note(format!(
-            "two threads that run these nestings at the same time can each hold one of the locks and wait for the \
-             other forever; {ORDER_NOTE}"
-        ));
+        let d = d.note(ORDER_NOTE);
         match cycle {
             [a] => d.hint(format!("use the binding of the block that holds {} instead of locking it again", name(*a))),
             _ => d.hint(

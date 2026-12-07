@@ -1,4 +1,4 @@
-//@ compile-fail: shared-mutable storage of type `[Future[i64]]` cannot hold futures
+//@ compile-fail: `sync` storage of type `[Future[i64]]` cannot hold futures
 // Futures are held along the spawn tree: if shared-mutable storage could hold them, two contexts could each take
 // the other's future out of it and join it, and both would wait forever.
 use std.thread

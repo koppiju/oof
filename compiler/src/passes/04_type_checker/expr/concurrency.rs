@@ -132,8 +132,8 @@ impl<'p> Checker<'p> {
         if !sync && self.is_inside_sync(p) {
             self.error_because(
                 t.place.span,
-                "a part of shared-mutable storage cannot be locked on its own",
-                "the lock belongs to the whole shared-mutable variable",
+                "a part of `sync` storage cannot be locked on its own",
+                "the lock belongs to the whole `sync` variable",
                 "lock the whole variable and access the part through the binding",
             );
         }
@@ -403,7 +403,7 @@ impl<'p> Checker<'p> {
         if module.name == "context" {
             let d = self
                 .err(module.span, "`thread::cancelled()` is now `thread::cancelled()`")
-                .note("`context` blocks are replaced by `thread::spawn { .. }` (D232)")
+                .note("`context` blocks are replaced by `thread::spawn { .. }`")
                 .fix(Fix::replace("write `thread`", module.span, "thread"));
             self.emit(d);
         }

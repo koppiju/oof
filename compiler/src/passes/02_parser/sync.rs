@@ -35,7 +35,7 @@ impl Parser {
             let mut error = ParseError::new(format!("`smu` is now written `{replacement}`"), span);
             error.notes.push(
                 "`sync` marks storage that tasks share; who may write it says `mut` on the link or owner, as \
-                 everywhere else (D244)"
+                 everywhere else"
                     .into(),
             );
             error.fixes.push(Fix::replace(format!("write `{replacement}`"), span, replacement));

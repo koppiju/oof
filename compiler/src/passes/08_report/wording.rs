@@ -78,7 +78,7 @@ fn access_goal(reasons: &[Reason]) -> String {
         goals.push(format!("that no {} holds a conflicting view of the value", or_list(&names)));
     }
     if holders.contains(&ViewHolder::SyncLock) {
-        goals.push("that the access holds the lock of the shared-mutable storage it reaches".to_string());
+        goals.push("that the access holds the lock of the `sync` storage it reaches".to_string());
     }
     goals.join(" and ")
 }
@@ -124,7 +124,7 @@ fn access_hints(reasons: &[Reason], bindings: &[String]) -> Vec<String> {
             ViewHolder::Context => "join the task's future before this access, or give the task a copy of the value \
                                     or move the value into it instead of a link."
                 .to_string(),
-            ViewHolder::SyncLock => "access shared-mutable storage only inside a `lock` block on it, and do not keep \
+            ViewHolder::SyncLock => "access `sync` storage only inside a `lock` block on it, and do not keep \
                                     links taken in the block after it ends."
                 .to_string(),
         })
@@ -512,7 +512,7 @@ pub fn hints(kind: RtKind, reasons: &[Reason], bindings: &[String]) -> Vec<Strin
         ),
         RtKind::DeadlockCheck => out.push(
             "do not call functions that may lock or join (or functions through pointers) inside \
-             `lock` blocks on shared-mutable storage.",
+             `lock` blocks on `sync` storage.",
         ),
     }
     out.into_iter().map(str::to_string).collect()
