@@ -198,7 +198,8 @@ pub trait Shape {
    [`override`](#override).
 4. The impl must not define functions that are not members of `Tr`. Helpers go into an inherent impl.
 5. `pub` is not allowed on members of a trait impl.
-6. For each pair of trait and type, there is at most one impl in the whole program.
+6. For each pair of trait and type, there is at most one impl in the whole program; a generic trait with other
+   arguments counts as another trait (see [Generic traits](#generic-traits)).
 7. A trait impl may be generic: `impl Eq for Box[T: Eq] { .. }` implements the trait for every instance of `Box`
    whose type argument implements `Eq` (the parameters are introduced in the header, see
    [Generic impls](../types/generics.md#generic-impls)). Two impls of a trait conflict if their types could denote a
@@ -236,13 +237,20 @@ pub trait Iterable[T] {
 2. A member whose return type is a trait `Tr[args]` returns an *opaque* type: each impl declares the function with
    a type of its choice, which must implement `Tr` with these arguments (`MapIter[K, V] .iter() { .. }`). Callers
    on a known type see that type (`m.iter()` has type `MapIter[K, V]`), so no trait objects are involved.
-3. A type implements a trait at most once, whatever the arguments (as for other traits). The arguments therefore
-   follow from the implementing type, like the associated types of other languages: a call of a member on a value
-   takes them from the impl, so `c.next()` on a `Counter` has type `?u32`. This is why the iterator traits are
-   generic traits rather than traits with associated types, which oof does not have.
-4. Not yet supported (planned with the rest of D162 for 0.0.10): bounds on the trait's parameters, a generic trait as
-   the bound of a type parameter (`T: Iterator[u32]`), calling a member of a generic trait through a type parameter,
-   and several impls of one trait for one type with different arguments.
+3. A type implements a generic trait once per set of arguments (*since 0.0.9-preview*): `impl FromError[FsErr] for
+   Response` and `impl FromError[NetErr] for Response` are two different traits for `Response`; two impls with
+   arguments that could denote the same types conflict. The arguments of opaque return types are chosen by the
+   impl, not by the caller.
+4. Where a type implements the trait once, the arguments follow from the implementing type, like the associated
+   types of other languages: a call of a member on a value takes them from the impl, so `c.next()` on a `Counter`
+   has type `?u32`. This is why the iterator traits are generic traits rather than traits with associated types,
+   which oof does not have. Where it implements the trait several times, a call takes the impl for the types of its
+   arguments (`Response::from_error(FsErr::NotFound)`) and does not convert them; uses that need the arguments
+   from the type alone (`for` over a type with several `Iterable` impls) are errors. `x!` chooses its `FromError`
+   impl by the error type (see [`Fallible` and `FromError`](../errors.md#fallible-and-fromerror)).
+5. Not yet supported (planned with the rest of D162 for 0.0.10): bounds on the trait's parameters, a generic trait as
+   the bound of a type parameter (`T: Iterator[u32]`), and calling a member of a generic trait through a type
+   parameter.
 
 The iterator traits of the prelude are generic traits; `for` loops use them (see
 [Iterators](../expr/control-flow.md#iterators)).
@@ -480,8 +488,8 @@ own its components:
    those of the traits implemented for it (`impl Hash for []char`), also apply to arrays `[T; N]` and growable arrays
    `[T]` (and string literals): a method call on them that finds no method of their own uses the slice of their
    elements as the receiver.
-4. There is at most one impl of a trait for a type in the whole program. Two modules that both satisfy rule 1
-   cannot both implement it.
+4. There is at most one impl of a trait (with the same arguments, for a generic trait) for a type in the whole
+   program. Two modules that both satisfy rule 1 cannot both implement it.
 
 Rule 1 applies to the implementing type as written: for `impl Tr for Box[i32]`, the module declaring `Box` (or
 `Tr`) may write the impl.

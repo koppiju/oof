@@ -34,6 +34,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   share one trace key, so the thread's trace belongs to the value error in flight whatever its type, and a forward
   that converts the error to the function's error type continues the trace instead of restarting it. Panics with a
   value error no longer print the trace of an unrelated variant that happened to have the id 1.
+- A type may implement a generic trait once per set of arguments: `impl FromError[FsErr] for Response` and
+  `impl FromError[NetErr] for Response` no longer conflict. `x!` in a function returning `Response` picks the impl
+  for the error type of `x`, else the one for a type it widens into, else the one for a type it converts to;
+  several on one level are an error that labels them. An explicit call takes the impl for its argument types.
 - Item imports bind only the items (Q116b): `use .x::{ A }`, `use std.foo::{ A, B }` and `use P::*` no longer bind
   the module name `x` / `foo` as well, so it stays free for other names (a parameter `text` next to imports from
   `estd.tui.text`). Only `use P` and `use P as m` bind a module. Naming a module that is only item-imported

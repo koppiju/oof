@@ -28,7 +28,9 @@ impl Mono<'_> {
     }
 
     /// [`Self::resolve_member`] for the type arguments `args` of the member: the `Self` type, then the arguments of
-    /// a generic trait (which the provided functions of the trait are instantiated with).
+    /// a generic trait (which the provided functions of the trait are instantiated with). A type may implement a
+    /// generic trait once per set of declared arguments (`FromError[FsErr]`, `FromError[NetErr]`): the impl whose
+    /// declared arguments are the given ones is chosen (the first matching impl if only `Self` is given).
     fn resolve_member_with(&mut self, tr: DefId, member: DefId, args: &[TyId]) -> DefId {
         let self_ty = args[0];
         if self.check_only.is_some() && args.iter().any(|a| self.typed.types.has_params(*a)) {
@@ -45,6 +47,9 @@ impl Mono<'_> {
                 continue;
             }
             let Some(impl_args) = subst.into_iter().collect::<Option<Vec<TyId>>>() else { continue };
+            if !self.declares_args(i, tr, &impl_args, &args[1..]) {
+                continue;
+            }
             return match implementing {
                 Some(f) => {
                     let f = self.fn_instance(f, &impl_args);
@@ -65,6 +70,15 @@ impl Mono<'_> {
         } else {
             self.intrinsic_impl(member, self_ty)
         }
+    }
+
+    /// Whether the impl `i` (with the type arguments `impl_args`) implements the trait `tr` with the declared
+    /// arguments that `given` starts with (true if none are given).
+    fn declares_args(&self, i: usize, tr: DefId, impl_args: &[TyId], given: &[TyId]) -> bool {
+        let declared = self.generic.traits.get(&tr).map_or(0, |t| t.params);
+        let mut subst: Vec<Option<TyId>> = impl_args.iter().copied().map(Some).collect();
+        let trait_args = self.generic.impls[i].trait_args.iter().take(declared);
+        trait_args.zip(given).all(|(a, g)| self.match_concrete(*a, *g, &mut subst))
     }
 
     /// For check instances: the member `member` of a trait for type arguments (`Self` and the trait's) that contain

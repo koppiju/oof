@@ -482,8 +482,10 @@ impl<'p> Checker<'p> {
         self.emit(d);
     }
 
-    /// At most one impl of a trait for a type (`docs/language-reference/src/items/traits.md#the-orphan-rule`, rule 4). Impls
-    /// whose self types could match a common type conflict (type parameters match anything).
+    /// At most one impl of a trait for a type and trait arguments (`docs/language-reference/src/items/traits.md#the-orphan-rule`,
+    /// rule 4). Impls whose self types could match a common type conflict (type parameters match anything), unless
+    /// they implement a generic trait with declared arguments that cannot match (`FromError[FsErr]` and
+    /// `FromError[NetErr]` are different traits for a type; the hidden arguments are chosen by the impl).
     fn report_conflicting_impls(&mut self) {
         for j in 0..self.trait_impls.len() {
             for i in 0..j {
@@ -491,8 +493,14 @@ impl<'p> Checker<'p> {
                 if a.trait_ != b.trait_ || !self.may_overlap(a.self_ty, b.self_ty) {
                     continue;
                 }
+                let declared = self.traits.get(&a.trait_).map_or(0, |t| t.params);
+                let args = a.trait_args.iter().zip(&b.trait_args).take(declared);
+                if args.clone().any(|(x, y)| !self.may_overlap(*x, *y)) {
+                    continue;
+                }
                 let (tr, ty, first, second, module) = (b.trait_, b.self_ty, a.def, b.def, b.module);
-                let (tn, ts) = (self.program.def(tr).name.clone(), self.ty_str(ty));
+                let trait_args = b.trait_args.clone();
+                let (tn, ts) = (self.trait_str(tr, &trait_args), self.ty_str(ty));
                 let first_module = self.program.def(first).module;
                 let d = Diag::error(module, self.program.def(second).span, format!("conflicting implementations of `{}` for `{}`", tn, ts))
                     .label(first_module, self.program.def(first).span, "the other implementation");

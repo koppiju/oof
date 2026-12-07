@@ -409,9 +409,26 @@ impl<'p> Checker<'p> {
         [l.copy, l.affine, l.clone, l.eq, l.ord].contains(&Some(tr))
     }
 
-    /// The impl of `tr` whose self type matches `ty` and whose bounds hold, with the impl's type arguments.
+    /// The (first) impl of `tr` whose self type matches `ty` and whose bounds hold, with the impl's type arguments.
     pub(super) fn find_impl(&mut self, ty: TyId, tr: DefId) -> Option<(usize, Vec<TyId>)> {
-        for i in 0..self.trait_impls.len() {
+        self.impls_from(ty, tr, 0)
+    }
+
+    /// Every impl of the trait `tr` that covers `ty` ([`Self::find_impl`]): one per set of arguments of a generic trait
+    /// (`FromError[FsErr]`, `FromError[NetErr]`), at most one for other traits.
+    pub(super) fn find_impls(&mut self, ty: TyId, tr: DefId) -> Vec<(usize, Vec<TyId>)> {
+        let mut out = Vec::new();
+        let mut from = 0;
+        while let Some((i, args)) = self.impls_from(ty, tr, from) {
+            out.push((i, args));
+            from = i + 1;
+        }
+        out
+    }
+
+    /// The first impl of `tr` covering `ty` among the impls from the index `from` on.
+    fn impls_from(&mut self, ty: TyId, tr: DefId, from: usize) -> Option<(usize, Vec<TyId>)> {
+        for i in from..self.trait_impls.len() {
             if self.trait_impls[i].trait_ != tr {
                 continue;
             }

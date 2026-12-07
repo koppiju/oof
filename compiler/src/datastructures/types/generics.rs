@@ -57,8 +57,9 @@ impl Generics {
 /// the declared parameters, then one *hidden* parameter per member whose return type names a trait
 /// (`Iterator[T] .iter()`): each impl chooses that type, which must implement the named trait (an opaque return
 /// type, see [`OpaqueRet`]). An impl gives the declared parameters in its header (`impl Iterator[u32] for Counter`)
-/// and the hidden ones by the return types of its functions. A type implements a trait at most once, so the
-/// arguments are a function of the implementing type, like associated types.
+/// and the hidden ones by the return types of its functions. A type implements a generic trait once per set of
+/// declared arguments (`FromError[FsErr]` and `FromError[NetErr]` are two impls); the hidden arguments are a
+/// function of the impl, like associated types.
 #[derive(Debug, Clone)]
 pub struct TraitSig {
     /// the member functions in declaration order

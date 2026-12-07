@@ -1,0 +1,5 @@
+200 page remote host
+404 file: NotFound
+502 upstream: Timeout
+502 upstream: NoHost
+404 file: Denied

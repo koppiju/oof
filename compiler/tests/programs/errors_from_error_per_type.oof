@@ -1,0 +1,53 @@
+//@ run
+// Several `FromError[E]` impls for one type (D228): one per error type. `x!` in a function returning `Response`
+// (not a result) returns `Response::from_error(e)` with the impl whose argument is the error type of `x`; an error
+// type without an impl of its own takes the impl of the type it widens into (`DnsErr` into `NetErr | DnsErr`), and
+// an explicit call names the impl by its argument.
+use std.io
+
+@copy enum FsErr(NotFound, Denied)
+@copy enum NetErr(Timeout, Refused)
+@copy enum DnsErr(NoHost)
+
+struct Response(u32 status, [char] body)
+
+impl FromError[FsErr] for Response {
+    Self from_error(FsErr error) { Response(404, f"file: {error}".to_str()) }
+}
+
+impl FromError[NetErr | DnsErr] for Response {
+    Self from_error(NetErr | DnsErr error) { Response(502, f"upstream: {error}".to_str()) }
+}
+
+[char] read(u32 id) !FsErr {
+    if id == 0 { oof::NotFound }
+    "page".to_str()
+}
+
+[char] fetch(u32 id) !NetErr {
+    if id == 0 { oof::Timeout }
+    "remote".to_str()
+}
+
+[char] resolve(u32 id) !DnsErr {
+    if id == 0 { oof::NoHost }
+    "host".to_str()
+}
+
+Response serve(u32 file, u32 remote, u32 host) {
+    a := read(file)!
+    b := fetch(remote)!
+    c := resolve(host)!
+    Response(200, f"{a} {b} {c}".to_str())
+}
+
+u0 show(Response r) { io::println(f"{r.status} {r.body}") }
+
+u8 main() {
+    show(serve(1, 1, 1))
+    show(serve(0, 1, 1))
+    show(serve(1, 0, 1))
+    show(serve(1, 1, 0))
+    show(Response::from_error(FsErr::Denied))
+    0
+}
