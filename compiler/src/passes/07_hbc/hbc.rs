@@ -392,7 +392,7 @@ impl Hbc<'_, '_> {
         }
     }
 
-    /// `L3 in `f``: an instrumentation id with its item, for reasons.
+    /// "L3 in `f`": an instrumentation id with its item, for reasons.
     fn code(&self, id: InstrId) -> String {
         format!("{} in `{}`", pretty::instr_id(&id), item_path(self.program, id.item))
     }

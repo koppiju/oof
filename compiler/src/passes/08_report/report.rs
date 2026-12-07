@@ -475,7 +475,7 @@ fn callers(e: &ReportEntry) -> String {
     }
 }
 
-/// The id of the entry `e` of `item` as seen from an entry of `from`: `l0001`, or `l0001 in `f`` in another item.
+/// The id of the entry `e` of `item` as seen from an entry of `from`: `l0001`, or "l0001 in `f`" in another item.
 pub(super) fn entry_ref(item: &str, from: &str, e: &ReportEntry) -> String {
     if item == from { e.id.clone() } else { format!("{} in `{item}`", e.id) }
 }

@@ -308,7 +308,7 @@ pub struct Insertion {
     pub text: String,
 }
 
-/// The reason detail of a bookkeeping operation that the checks named `names` (`L0003 in `main``, at least one)
+/// The reason detail of a bookkeeping operation that the checks named `names` ("L0003 in `main`", at least one)
 /// need: "the check L0003 in `main` needs it".
 pub fn needed_by(names: &[String]) -> String {
     match names {
