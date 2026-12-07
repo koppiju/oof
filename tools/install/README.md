@@ -10,4 +10,5 @@ tools/install/install.sh --no-vscode  # compiler and poof only
 
 It needs a C compiler (on macOS the Xcode command line tools: `xcode-select --install`), Rust (offered through
 rustup if missing) and, for the extension, Node.js and VS Code's `code` command. The programs are installed into
-`~/.cargo/bin`. After `git pull`, run the script again to update.
+`~/.cargo/bin`. After `git pull`, run the script again to update. How to use `poof` is described in the poof
+reference (`docs/poof-reference`, `mdbook serve docs/poof-reference`).

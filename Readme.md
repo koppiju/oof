@@ -75,6 +75,7 @@ are errors), `--ownership-repr=label` (alternative runtime representation of the
 - [Language reference](docs/language-reference) — the language (mdBook: `mdbook serve docs/language-reference`)
 - [Compiler reference](docs/compiler-reference) — `oofc`: commands, options, diagnostics, editor support
 - [Standard library reference](docs/stdlib-reference) — the `std` modules and built-in operations
+- [poof reference](docs/poof-reference) — the build tool `poof`: projects, `poof.toml`, modes, commands
 - [Hybrid borrow checking](docs/language-reference/src/hbc/index.md) — the memory model
 - [Concurrency](docs/language-reference/src/concurrency.md)
 - [Differences to mini-oof](docs/language-reference/src/appendix/mini-oof.md)
@@ -102,4 +103,6 @@ cargo test        # needs a C compiler (cc) for the runtime and end-to-end tests
 | `docs/language-reference` | the language reference (mdBook) |
 | `docs/compiler-reference` | the compiler reference (mdBook) |
 | `docs/stdlib-reference` | the standard library reference (mdBook) |
+| `docs/poof-reference` | the reference of the build tool `poof` (mdBook) |
+| `tools/poof` | the build tool `poof` (see the poof reference) |
 | `tools/vsc-extension` | VS Code extension: syntax colouring, starts `oofc lsp` |

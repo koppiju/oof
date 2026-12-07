@@ -8,6 +8,8 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The build tool `poof` has a book of its own, the poof reference (`docs/poof-reference`): getting started, the
+  commands, the project file `poof.toml`, the modes and troubleshooting. The compiler reference keeps a short pointer.
 - The generated C code (and the order of diagnostics and reasons) is the same in every build of a program: the
   type checker and monomorphization visit the items in a fixed order, so instances and types get the same ids.
 - Builds link the runtime from a cache (`OOFC_RT_CACHE`, default `~/.cache/oof/rt`): `oofrt.c` and the C helpers

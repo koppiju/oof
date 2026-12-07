@@ -264,6 +264,6 @@ u0 div_by_zero_fails() {
 ```
 
 Test functions are type-checked with the program, but they belong to it only when it is built for testing:
-[`oofc test`](../../../compiler-reference/book/commands.html#oofc-test) (and `poof test`) builds the program with them
+[`oofc test`](../../../compiler-reference/book/commands.html#oofc-test) (and [`poof test`](../../../poof-reference/book/commands.html)) builds the program with them
 and runs each test in a process of its own, so that a panicking test does not stop the others, and reports every
 result. No code may call a test or take its address. A module built for testing needs no `main`.

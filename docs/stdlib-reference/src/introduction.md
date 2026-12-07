@@ -7,8 +7,8 @@ The examples are complete programs; the test suite of the compiler builds and ru
 their output with the output shown here.
 
 The language itself is described in the [language reference](../../language-reference/book/introduction.html),
-the compiler program `oofc` and the build tool `poof` in the
-[compiler reference](../../compiler-reference/book/introduction.html).
+the compiler program `oofc` in the [compiler reference](../../compiler-reference/book/introduction.html), the build
+tool `poof` in the [poof reference](../../poof-reference/book/introduction.html).
 
 ## The layers
 
@@ -70,7 +70,7 @@ oofc build hello.oof -o hello     # compile to an executable
 oofc check hello.oof --report     # check only, and print the instrumentation report
 ```
 
-or, in a project with a `poof.toml`, with `poof run`. Only the library functions a program actually uses are
+or, in a project with a `poof.toml`, with [`poof run`](../../poof-reference/book/commands.html). Only the library functions a program actually uses are
 compiled into it: a program that never reads its command-line arguments, for example, gets a C `main` without
 parameters.
 
