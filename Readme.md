@@ -42,17 +42,21 @@ user-defined constructors and several syntax changes, **0.0.3** removes overflow
 unnecessary and gives heap objects only the header fields they use, and **0.0.4** adds the language server
 (`oofc lsp`) with a VS Code extension and readable error output. **0.0.5** makes structs and enums move types
 that must be consumed explicitly unless declared `copy` or `@affine`, replaces `class` by them, and adds hover
-and navigation to the language server; every error now explains its reason and gives a hint. Concurrency is
+and navigation to the language server; every error now explains its reason and gives a hint. **0.0.6** lets
+owners say whether their target may change (`*T` / `*mut T`), spells the boolean type `u1`, adds `assume` and
+the memory predicates, turns several runtime checks into compile-time obligations, and brings completion,
+rename and quick fixes to the language server, a Vim extension and the build tool `poof`. Concurrency is
 included as a preview.
 
-| Part | State in 0.0.5 |
+| Part | State in 0.0.6 |
 |---|---|
 | language reference | written; features of later versions are marked as planned |
 | lexer, parser, name resolution, type checking | done |
 | monomorphization, MIR construction, drop elaboration | done |
 | hybrid borrow checking (runtime checks + static elimination), report, `--static` | done |
 | C backend and runtime (`oofrt`) | done |
-| language server (`oofc lsp`), VS Code extension | diagnostics, runtime checks, hover, go to definition, references, outline |
+| language server (`oofc lsp`), VS Code and Vim extensions | diagnostics, runtime checks, hover, go to definition, references, outline, completion, signature help, rename, semantic tokens, quick fixes |
+| build tool `poof` | `poof.toml` with settings and modes; `new`, `init`, `build`, `run`, `check`, `report`, `clean` |
 | concurrency (`context`, `smu`, `lock`) | preview |
 
 The repository grew out of `mini-oof`, a subset of oof built to demonstrate hybrid borrow checking; its compiler has

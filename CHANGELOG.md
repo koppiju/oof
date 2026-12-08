@@ -3,6 +3,140 @@
 All notable changes to oof and its compiler. The project follows [semantic versioning](https://semver.org); while
 the version is 0.x, the language may change incompatibly between versions.
 
+## 0.0.6 — 2026-12-08
+
+Fewer runtime checks, more static guarantees, and an editor that writes code with you. Owners say whether their
+target may change (`*T` / `*mut T`), the boolean type is `u1`, globals may be initialized at run time, and
+`assume` with the memory predicates lets a program state what the compiler cannot prove. Links end at their last
+use, the analysis follows links into heap storage owned by locals, and several runtime checks became compile-time
+obligations, which removes the check kinds `I` and `E`. The language server completes, renames and fixes code, and
+the new build tool `poof` builds projects. Structs and enums are still linear by default in this version.
+
+### Language
+
+- **Owner mutability.** `*T` owns a read-only target, `*mut T` a mutable one; the `mut` of the place holding the
+  owner only allows reassigning it. `new` creates a `*mut T`, which converts implicitly to `*T` (also `?*mut T` to
+  `?*T`), never back; inside other types the owner types must match exactly. Freezing is deep and permanent:
+  everything reached through a read-only owner or an immutable link is read-only, also through the `&mut` links and
+  `[]mut` slices stored there, and parts moved out of a frozen value keep the frozen type.
+- **`u1`** is the boolean type (the one-bit type next to `u0`): the type of `true`, `false`, comparisons and
+  conditions.
+- **Move calls** `x->f(..)` call an associated function whose first parameter is `Self`, moving `x` into it:
+  `p->join()` is `Promise::join(p)`, `x->drop()` is `T::drop(x)`. `->` is a token now.
+- **`for` binders.** `for &x in v` and `for &mut x in v` link to the elements; `for x in v` copies copy elements
+  and leaves `v` usable, and otherwise consumes an owning container, moving each element into `x`. Slices yield
+  copies of copy elements, their move elements can only be linked. Leaving a loop over linear elements early is an
+  error.
+- **Run-time initializers for all globals.** A global may have any initializer (calls, `new`, buffer literals,
+  lambdas). The initializers run before `main` in a defined order (constant ones first, then module by module, a
+  module after the modules it uses, in declaration order; `@tls` globals after the shared ones), and reading a
+  global before its initialization is an error. All globals are destroyed in the reverse order after `main`, so
+  their types must be affine, except for the linear globals below.
+- **`@tls` globals are thread-local**: every thread (the main thread and the thread of every context) initializes
+  and destroys its own copy.
+- **Linear globals** are allowed if their type can hold nothing (`?T`, `[T]`) and the program provably empties them
+  before their thread ends.
+- **`assume cond`** checks a side-effect-free condition at run time (the new check `S`) and is a fact for the
+  analyses afterwards. The **memory predicates** `unlinked(p)`, `owns(..)`, `unviewed(p)` and `unlocked` ask
+  whether a lifetime, ownership, access or deadlock check would succeed now; `assume unlinked(x)` turns a check the
+  compiler cannot prove into a stated one. `assume` is a keyword.
+- **Unpacking skips the destructor.** Unpacking a struct, or binding an enum's payload by value, takes the value
+  apart without running its destructor (every field must be visible; for an enum with a destructor, only inside
+  its module). An `@implicit` destructor may unpack its receiver if no link can point into values of its type. An
+  arm of a variant without payload consumes a linear enum.
+- **Variants without their enum.** A single name in a pattern that is a variant of the matched enum matches it
+  (`None =>`, `Some(v) =>`); where an enum is expected (returns, typed declarations, assignments, arguments,
+  fields, elements) a variant may be written without its enum (`OK(x)` for a `Result[u32, u8]`).
+- **Matching through a link binds in place**: `match &o { Some(p) => .. }` binds a move-type payload as the part in
+  place, holding a view of the matched value for the arm; links into the payload must not outlive the arm.
+- **Error sets list their ids in parentheses**: `errset IoErr(NOT_FOUND, DENIED)`.
+- An unsuffixed integer literal where a float is expected must be exactly representable (`f32 a = 16777217` is an
+  error with a fix); float literals beyond the range of `f32` are rejected.
+
+### Memory safety
+
+- **Links end at their last use** instead of at the end of their scope, so a destruction or move after the last use
+  of a link needs no check. A link variable that is used after its target is destroyed or moved is a compile error
+  (the alternative, `assume unlinked(..)`, keeps a runtime check).
+- **Links into owned heap storage.** The analysis follows links into heap storage that a local owns through owners
+  and growable arrays, and locals whose values hold links; destruction, relocation and isolation checks in storage
+  that no link variable can still reach need no runtime check. Access checks are judged per storage root.
+- **Static obligations instead of runtime checks:** the emptiness of a growable array of linear elements when it is
+  destroyed (proven after consuming loops, `pop` loops, length tests, and across links until the next call; the
+  check `E` is gone); moving a non-optional field out through a link and moving a field that a destructor reads are
+  compile errors (the initialization check `I`, the bookkeeping `i` and the availability word of the object header
+  are gone); calling a function that may wait (lock or join) inside a `lock` block is a compile error showing the
+  calls down to the wait.
+- Checks that an earlier `assume`, test of a memory predicate or successful check already established are proven;
+  destroying an optional known to be `none` needs no lifetime check.
+- **Ownership checks (`O`)** of owners installed above or beside the place they were taken from are proven
+  statically. `--ownership-repr=descent` checks by visiting the objects of the moved value and drops the ownership
+  bookkeeping; `--ownership-repr=interleaved` combines both walks.
+- **Strict mode** (`--strict`, `@strict`): every runtime check the compiler would insert is an error (bounds
+  checks excepted), but `assume` statements are allowed, so every remaining check is written in the source. Static
+  mode now forbids `assume` too.
+- The report kind of `unsafe` contexts is called *unsafe* (was *assumption*); the checks of `assume` are listed as
+  *check (assumed)*; the reason *unused link* is gone.
+
+### Tooling
+
+- **Language server**: requests are answered from the front end while hybrid borrow checking runs in the background
+  (a hover after an edit takes ~75 ms instead of ~380 ms on a 15k-line program); completion (names in scope, members
+  after `.`, items after `::`, variants in patterns, error ids after `oof::`, modules and items in `use`, consuming
+  functions as `->name`); signature help; rename across the modules of a program; semantic tokens; the mechanical
+  fixes of diagnostics as quick fixes (also "remove the proven `assume`" and "insert the `assume`" of strict mode).
+- **`poof`**, the build tool (`tools/poof`): `poof.toml` with the compiler settings and named modes (`dev`,
+  `release`, user modes), `poof new`, `init`, `build`, `run`, `check`, `report` and `clean`; errors in `poof.toml`
+  are rendered like compiler diagnostics.
+- **Vim and Neovim extension** (`tools/vim-extension`): syntax colouring, indentation, and the language server via
+  Neovim LSP or vim-lsp.
+- The VS Code grammar covers the whole language (generated by `scripts/build-grammar.js`), with a showcase sample;
+  semantic tokens no longer colour every keyword as control flow.
+- Diagnostics: the root module is named after its file (`main`, not `src`); linearity errors name the generic
+  declaration and the actual variable; scope-end checks point at the closing brace and name the temporaries.
+- The fuzzer generates consuming and linking loops, contexts, `replace`/`swap`, globals, links stored in values and
+  `assume` statements.
+
+### Fixed
+
+- Leaving a consuming loop by `return` or a thrown error destroyed the elements not reached yet twice.
+- `None` in a pattern bound a new variable that matched every value.
+- Moving the receiver of an `@implicit` destructor destroyed its parts twice; moving a payload out of an enum with
+  an implicit destructor skipped the destructor; binding a payload by value outside an enum's module skipped its
+  private destructor.
+- Converting a link to a raw pointer (`&mut x as #mut i32`) never released the link's count, so destroying `x`
+  failed its lifetime check.
+- An integer literal assigned to a float type was rounded silently.
+- The relocation check of `push` under a definite link was refuted, although a push relocates only when the array
+  is full.
+- The isolation check of a value that owns no object passed a null array to `qsort` (undefined behaviour).
+- A lifetime check at the end of a scope was located at the whole block, so editors underlined the entire body.
+
+### Removed
+
+- `bool` (an unknown name now; the error offers `u1`).
+- The check kinds `I` (initialization) and `E` (emptiness), the bookkeeping `i` and the report reason *unused link*.
+- Braces around the ids of error sets (reported with a fix, still parsed).
+
+### Migration from 0.0.5
+
+- `bool` → `u1`.
+- Owners whose target is changed (fields written, `&mut` links taken, mutating methods called through them) become
+  `*mut T`, also in fields and parameters (`?*Node next` → `?*mut Node next`); `*T` targets are read-only.
+- `errset E { A, B }` → `errset E(A, B)`.
+- `for x in v` over a growable array of move elements consumes `v`: write `for &x in v` or `for &mut x in v` to keep
+  it.
+- A non-optional field moved out through a link: declare it optional and take it, or use `replace` / `swap`. A move
+  of a field that the destructor reads: unpack the whole value instead.
+- A growable array of linear elements that the compiler cannot prove empty where it is destroyed: empty it (a
+  consuming `for`, `pop` until empty) or state `assume a.len == 0`.
+- A link variable used after the destruction or move of its target: use the link before, keep the target alive, or
+  write `assume unlinked(..)` before the destruction.
+- A call of a function that may wait inside a `lock` block: move it out of the block.
+- A global with a non-constant initializer needs an affine type (or must be a linear global that the program
+  empties); a `@tls` global is now per thread.
+- `assume` is a keyword, and `a->b` is the move call, no longer `a - >b`.
+
 ## 0.0.5 — 2026-11-27
 
 Linear types and navigation: structs and enums are move types that must be consumed explicitly unless declared
