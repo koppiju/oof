@@ -368,16 +368,18 @@ fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String], options: Optio
     if let Some(out) = out {
         let (ownership, headers, mirrors) = (&hbc.ownership, &hbc.headers, &hbc.mirrors);
         let diagnostics = codegen::Diagnostics { stack: &hbc.stack, error_traces: !options.no_error_traces };
-        let c = timing::time("C codegen", || {
-            let c = codegen::emit_c_with(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics);
-            timing::note(|| format!("{} lines, {} bytes of C", c.lines().count(), c.len()));
-            c
-        });
         let env_flags = std::env::var("OOFC_CFLAGS").unwrap_or_default();
         let layout_flags = hbc.headers.metadata().cflags().iter().copied();
         let assert_flags = options.runtime_asserts.then_some("-DOOFRT_ASSERTS");
         let user_flags = cflags.iter().map(String::as_str).chain(env_flags.split_whitespace());
         let flags: Vec<&str> = layout_flags.chain(assert_flags).chain(user_flags).collect();
+        let c = timing::time("C codegen", || {
+            let c = codegen::emit_program(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics);
+            let sources = c.sources(c_units(&c, &flags));
+            let lines: usize = sources.units.iter().chain(&sources.header).map(|s| s.lines().count()).sum();
+            timing::note(|| format!("{lines} lines, {} bytes of C, {} units", c.size(), sources.units.len()));
+            sources
+        });
         let symbols = codegen::stack_usage::Symbols::of(&hbc.stack, &|context| item_path(program, context));
         report.stack = timing::time("C build", || codegen::build_with_stack_bounds(&c, out, &flags, &symbols))?;
         if let Some(stack) = &mut report.stack {
@@ -388,6 +390,14 @@ fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String], options: Optio
         }
     }
     Ok(report)
+}
+
+/// The number of translation units for the C code `c` compiled with the flags `flags` ([`codegen::unit_count`]): set
+/// by `OOFC_C_UNITS`, otherwise by the size of the code, the optimization level and the cores of the machine.
+fn c_units(c: &codegen::CProgram, flags: &[&str]) -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let units_var = std::env::var(codegen::UNITS_VAR).ok();
+    codegen::unit_count(c.size(), codegen::optimizes_across_functions(flags), cores, units_var.as_deref())
 }
 
 /// Prints the MIR bodies, the classified instrumentation table and the header layouts to stderr (`OOFC_DUMP_MIR`).

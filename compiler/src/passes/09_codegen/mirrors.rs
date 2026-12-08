@@ -10,6 +10,7 @@
 use std::fmt::Write as _;
 
 use super::Cx;
+use super::units::INTERNAL;
 use crate::datastructures::types::ty::TyId;
 
 impl<'a> Cx<'a> {
@@ -38,7 +39,7 @@ impl<'a> Cx<'a> {
             return Some(name);
         }
         let cty = self.cty(holder);
-        let proto = format!("static const void *{name}({cty} *cur, oofrt_header *owned, const oofrt_site *site)");
+        let proto = format!("{INTERNAL} const void *{name}({cty} *cur, oofrt_header *owned, const oofrt_site *site)");
         let _ = writeln!(self.glue_protos, "{proto};");
         let mut steps = String::new();
         for link in &links {
@@ -58,7 +59,7 @@ impl<'a> Cx<'a> {
                 f = link.field,
             );
         }
-        let _ = writeln!(self.glue_bodies, "{proto} {{\n    for (;;) {{\n{steps}        return cur;\n    }}\n}}\n");
+        self.define_glue(format!("{proto} {{\n    for (;;) {{\n{steps}        return cur;\n    }}\n}}\n"));
         Some(name)
     }
 }

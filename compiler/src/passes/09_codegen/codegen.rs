@@ -1,12 +1,14 @@
-//! C code generation (pass 9): translates MIR bodies into one C11 translation unit that is compiled together
-//! with the runtime `oofrt` (`src/runtime/`).
+//! C code generation (pass 9): translates MIR bodies into C11 code that is compiled together with the runtime
+//! `oofrt` (`src/runtime/`), in one translation unit or, for a large program, in several (`units.rs`).
 //!
 //! **Input:** the program, its types and the MIR bodies after hybrid borrow checking (pass 7): the runtime
 //! operations that remain, the decisions recorded in the bodies (`Body::uncounted_roots`: locals that need
 //! no header; `Body::uncounted_links`: link holders whose links are not counted), the header layouts of the heap
 //! root types ([`RootHeaders`]) and the lowering of the ownership checks ([`OwnershipPlan`]).
 //!
-//! **Output:** the C source ([`emit_c`]); [`build_executable`] compiles it with the system C compiler.
+//! **Output:** the C code in parts ([`emit_program`], [`CProgram`]), which a build turns into one or several
+//! translation units ([`CProgram::sources`]), or the C source of one unit ([`emit_c`]); [`build_executable`] compiles
+//! it with the system C compiler.
 //!
 //! Representation of oof values in C:
 //!
@@ -39,7 +41,7 @@
 //! **Phases** (see `Cx::run`): the program's own functions (prototype and body), globals and their
 //! initialization; then the glue functions and type definitions requested on the way (`Cx::drain`) and the library
 //! functions and generic instances the emitted code names, until nothing is pending; then `main`. Library functions
-//! that nothing names are not emitted. The output sections are concatenated in dependency order.
+//! that nothing names are not emitted. The sections go into a [`CProgram`] (declarations, data, functions, entry).
 //!
 //! **Files:**
 //! - `body.rs`: C code of MIR bodies, with the sub-modules in `body/`: `places`, `operands`, `rvalues`,
@@ -59,6 +61,7 @@
 //! - `symbols.rs`: function names and prototypes, string literals, instrumentation sites, source locations,
 //! - `traces.rs`: the sites of error traces and their table,
 //! - `stack_usage.rs`: the stack bounds of the generated code (frame sizes and calls reported by the C compiler),
+//! - `units.rs`: the translation units: one, or several with a shared header (linkage, partition),
 //! - `c_compiler.rs`: compiling the C code and the runtime into an executable, with the stack bounds linked in.
 
 mod body;
@@ -78,6 +81,7 @@ pub mod stack_usage;
 mod symbols;
 mod traces;
 mod types;
+mod units;
 mod variant_ids;
 mod work_list;
 
@@ -97,6 +101,8 @@ use crate::passes::resolver::Program;
 
 pub use self::c_compiler::{OOFRT_C, OOFRT_H, build_executable, build_executable_with, build_with_stack_bounds};
 pub(crate) use self::symbols::c_str;
+pub use self::units::{CProgram, CSources, UNITS_VAR, optimizes_across_functions, unit_count};
+use self::units::DataDef;
 
 /// Generates one C11 translation unit for the program, with the ownership checks lowered as `ownership` says,
 /// the heap roots laid out as `headers` says and the back links of `mirrors` found through their mirrors.
@@ -109,7 +115,7 @@ pub fn emit_c(
     mirrors: &MirrorPlan,
 ) -> String {
     let diagnostics = Diagnostics { stack: &StackPlan::default(), error_traces: false };
-    emit_c_with(program, typed, bodies, ownership, headers, mirrors, diagnostics)
+    emit_program(program, typed, bodies, ownership, headers, mirrors, diagnostics).single_unit()
 }
 
 /// What the generated code adds to the program for diagnosing failures at run time.
@@ -121,8 +127,9 @@ pub struct Diagnostics<'s> {
     pub error_traces: bool,
 }
 
-/// Like [`emit_c`], with the stack checks and the error traces `diagnostics` asks for.
-pub fn emit_c_with(
+/// The C code of the program in parts, to be put into one or several translation units ([`CProgram::sources`]); like
+/// [`emit_c`], with the stack checks and the error traces `diagnostics` asks for.
+pub fn emit_program(
     program: &Program,
     typed: &Typed,
     bodies: &HashMap<DefId, mir::Body>,
@@ -130,7 +137,7 @@ pub fn emit_c_with(
     headers: &RootHeaders,
     mirrors: &MirrorPlan,
     diagnostics: Diagnostics,
-) -> String {
+) -> CProgram {
     let link_repr = link_repr::decide(&mut Cx::new(program, typed, bodies, ownership, headers, mirrors));
     let mut cx = Cx::new(program, typed, bodies, ownership, headers, mirrors);
     cx.link_repr = link_repr;
@@ -188,9 +195,9 @@ pub(crate) struct Cx<'a> {
     /// emitted
     pending_fallible: Vec<(TyId, TyId)>,
 
-    /// destroy glue
+    /// prototypes and definitions of the glue functions
     glue_protos: String,
-    glue_bodies: String,
+    glue_defs: Vec<String>,
     glue_names: HashMap<TyId, String>,
     glue_queue: Vec<TyId>,
     phase_names: HashMap<(destruction::Phase, TyId), String>,
@@ -221,9 +228,6 @@ pub(crate) struct Cx<'a> {
     /// the types whose roots need atomic bookkeeping (`concurrency.rs`)
     shared: HashSet<TyId>,
 
-    /// global variables
-    globals: String,
-
     /// prototypes of functions (oof functions with bodies, called externs)
     fn_protos: String,
     protos_done: HashSet<DefId>,
@@ -232,8 +236,8 @@ pub(crate) struct Cx<'a> {
     /// the functions with a body emitted so far
     emitted: HashSet<DefId>,
 
-    /// sites and string literals
-    statics: String,
+    /// the global data: globals, sites, string literals, tables (`units.rs`)
+    data: Vec<DataDef>,
     sites: HashMap<InstrId, String>,
     strings: HashMap<Vec<u8>, String>,
     /// whether the tables of variant names have been emitted, indexed by whether the names are qualified: the names
@@ -273,7 +277,7 @@ impl<'a> Cx<'a> {
             pending_types: Vec::new(),
             pending_fallible: Vec::new(),
             glue_protos: String::new(),
-            glue_bodies: String::new(),
+            glue_defs: Vec::new(),
             glue_names: HashMap::new(),
             glue_queue: Vec::new(),
             phase_names: HashMap::new(),
@@ -293,12 +297,11 @@ impl<'a> Cx<'a> {
             iso_queue: Vec::new(),
             ctx_done: HashSet::new(),
             shared: HashSet::new(),
-            globals: String::new(),
             fn_protos: String::new(),
             protos_done: HashSet::new(),
             referenced: HashSet::new(),
             emitted: HashSet::new(),
-            statics: String::new(),
+            data: Vec::new(),
             sites: HashMap::new(),
             strings: HashMap::new(),
             error_names_done: [false; 2],
@@ -311,8 +314,8 @@ impl<'a> Cx<'a> {
         TyCx { program: self.program, typed: self.typed }
     }
 
-    /// Generates the translation unit.
-    fn run(&mut self) -> String {
+    /// Generates the C code of the program.
+    fn run(&mut self) -> CProgram {
         self.shared = shared_types(&self.tcx(), self.bodies);
         let mut owners: Vec<DefId> = self.bodies.keys().copied().collect();
         owners.sort();
@@ -321,70 +324,63 @@ impl<'a> Cx<'a> {
         // the program's own functions are emitted; library functions and instances only where they are named
         owners.retain(|d| !self.prunable(*d));
 
-        let mut functions = String::new();
+        let mut functions = Vec::new();
         self.emit_functions(owners, &mut functions);
-        functions.push_str(&self.globals_and_lifecycle());
-
+        let mut entry = self.globals_and_lifecycle();
         // glue may define more types, request more glue and name more functions
+        self.emit_pending(&mut functions);
+
+        // a program built for testing may have no `main`
+        if self.typed.main.is_some() || !self.typed.tests.is_empty() {
+            let returns_value = self.typed.main.is_some_and(|m| match self.bodies.get(&m) {
+                Some(b) => !self.is_zst(b.local(mir::RETURN_PLACE).ty),
+                None => self.typed.fns.get(&m).map(|s| !self.is_zst(s.result)).unwrap_or(false),
+            });
+            let name = self.typed.main.map(|m| self.fn_name(m));
+            let hooks = self.entry_hooks_in_use();
+            entry.push_str(&self.c_main(name.as_deref(), returns_value, &hooks));
+            // the hooks and what they call
+            self.emit_pending(&mut functions);
+        }
+        entry.push_str(&self.trace_table());
+
+        let mut runtime = String::new();
+        // count updates look at the pin of pinned windows (`hbc::pins`) only in programs that have windows
+        if self.bodies.values().any(|b| !b.pinned.is_empty()) {
+            runtime.push_str("#define OOFRT_PINS 1\n");
+        }
+        runtime.push_str("#include \"oofrt.h\"\n\n");
+        let mut helpers = PRELUDE.to_string();
+        if self.uses_mklink {
+            helpers.push_str(MKLINK);
+        }
+        let declarations = format!(
+            "\n/* forward declarations */\n{}\n/* types */\n{}\n/* glue */\n{}\n/* functions */\n{}",
+            self.fwd, self.defs, self.glue_protos, self.fn_protos
+        );
+        let mut glue = std::mem::take(&mut self.glue_defs);
+        glue.append(&mut functions);
+        CProgram { runtime, helpers, declarations, data: std::mem::take(&mut self.data), functions: glue, entry }
+    }
+
+    /// Emits pending glue and type definitions and the functions they name into `functions`, until nothing is left.
+    fn emit_pending(&mut self, functions: &mut Vec<String>) {
         loop {
             self.drain();
-            if !self.emit_referenced(&mut functions) {
+            if !self.emit_referenced(functions) {
                 break;
             }
         }
+    }
 
-        // a program built for testing may have no `main`
-        let main = match self.typed.main.is_some() || !self.typed.tests.is_empty() {
-            true => {
-                let returns_value = self.typed.main.is_some_and(|m| match self.bodies.get(&m) {
-                    Some(b) => !self.is_zst(b.local(mir::RETURN_PLACE).ty),
-                    None => self.typed.fns.get(&m).map(|s| !self.is_zst(s.result)).unwrap_or(false),
-                });
-                let name = self.typed.main.map(|m| self.fn_name(m));
-                let hooks = self.entry_hooks_in_use();
-                let main = self.c_main(name.as_deref(), returns_value, &hooks);
-                // the hooks and what they call
-                loop {
-                    self.drain();
-                    if !self.emit_referenced(&mut functions) {
-                        break;
-                    }
-                }
-                main
-            }
-            false => String::new(),
-        };
+    /// Adds the definition of a glue function (or another function the generated code needs) to the program.
+    pub(crate) fn define_glue(&mut self, definition: String) {
+        self.glue_defs.push(definition + "\n");
+    }
 
-        let mut out = String::new();
-        out.push_str("/* generated by oofc */\n");
-        // count updates look at the pin of pinned windows (`hbc::pins`) only in programs that have windows
-        if self.bodies.values().any(|b| !b.pinned.is_empty()) {
-            out.push_str("#define OOFRT_PINS 1\n");
-        }
-        out.push_str("#include \"oofrt.h\"\n\n");
-        out.push_str(PRELUDE);
-        if self.uses_mklink {
-            out.push_str(MKLINK);
-        }
-        out.push_str("\n/* forward declarations */\n");
-        out.push_str(&self.fwd);
-        out.push_str("\n/* types */\n");
-        out.push_str(&self.defs);
-        out.push_str("\n/* globals */\n");
-        out.push_str(&self.globals);
-        out.push_str("\n/* destroy glue */\n");
-        out.push_str(&self.glue_protos);
-        out.push_str("\n/* functions */\n");
-        out.push_str(&self.fn_protos);
-        out.push_str("\n/* sites and literals */\n");
-        out.push_str(&self.statics);
-        out.push('\n');
-        out.push_str(&self.glue_bodies);
-        out.push('\n');
-        out.push_str(&functions);
-        out.push_str(&main);
-        out.push_str(&self.trace_table());
-        out
+    /// Adds the definition of a global object to the program.
+    pub(crate) fn define_data(&mut self, data: DataDef) {
+        self.data.push(data);
     }
 
     /// Whether the function `def` is emitted only if the generated code names it: a function of liboof or an
@@ -394,8 +390,8 @@ impl<'a> Cx<'a> {
     }
 
     /// Emits the prototypes and bodies of `defs` (those not emitted yet) into `out`. A prototype goes to the
-    /// prototype section, so that bodies may call each other in any order.
-    fn emit_functions(&mut self, defs: Vec<DefId>, out: &mut String) {
+    /// prototype section, so that bodies may call each other in any order (and live in different units).
+    fn emit_functions(&mut self, defs: Vec<DefId>, out: &mut Vec<String>) {
         for def in defs {
             if !self.emitted.insert(def) {
                 continue;
@@ -405,14 +401,14 @@ impl<'a> Cx<'a> {
                 let proto = self.body_prototype(body);
                 let _ = writeln!(self.fn_protos, "{proto};");
             }
-            let code = self.gen_body(body);
-            out.push_str(&code);
-            out.push('\n');
+            let mut code = self.gen_body(body);
+            code.push('\n');
+            out.push(code);
         }
     }
 
     /// Emits the functions named so far but not emitted yet, until all named ones are; whether there were any.
-    fn emit_referenced(&mut self, out: &mut String) -> bool {
+    fn emit_referenced(&mut self, out: &mut Vec<String>) -> bool {
         let mut any = false;
         loop {
             let mut pending: Vec<DefId> = self.referenced.difference(&self.emitted).copied().collect();

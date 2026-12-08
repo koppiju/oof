@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 
 use super::Cx;
 use super::types::OptRepr;
+use super::units::INTERNAL;
 use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
@@ -76,7 +77,7 @@ impl<'a> Cx<'a> {
         }
         let name = format!("oof_retain_{}", ty.0);
         let cty = self.cty_ref(ty);
-        let _ = writeln!(self.glue_protos, "static void {name}({cty} *p);");
+        let _ = writeln!(self.glue_protos, "{INTERNAL} void {name}({cty} *p);");
         self.retain_names.insert(ty, name.clone());
         self.retain_queue.push(ty);
         name
@@ -93,6 +94,6 @@ impl<'a> Cx<'a> {
                 let _ = writeln!(b, "{}{s}", part.indent);
             }
         });
-        let _ = writeln!(self.glue_bodies, "static void {name}({cty} *p) {{\n{b}}}\n");
+        self.define_glue(format!("{INTERNAL} void {name}({cty} *p) {{\n{b}}}\n"));
     }
 }

@@ -41,6 +41,7 @@ use super::Cx;
 use super::descent::Budget;
 use super::destruction::Phase;
 use super::ownership::OwnerWalk;
+use super::units::INTERNAL;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
 /// The end of the C name of every work item: the stack bounds of the generated code take the functions with such
@@ -136,12 +137,11 @@ impl<'a> Cx<'a> {
     /// Emits the entry `void entry(params)` of a recursive glue function, which runs `step` (with the arguments
     /// `args`) and then the work it deferred, and the step itself with the body `body`.
     pub(crate) fn emit_split_glue(&mut self, entry: &str, step: &str, params: &str, args: &str, body: &str) {
-        let _ = writeln!(
-            self.glue_bodies,
-            "static void {entry}({params}) {{\n    size_t oof_mark = oofrt_work_mark();\n    {step}({args});\n    \
+        self.define_glue(format!(
+            "{INTERNAL} void {entry}({params}) {{\n    size_t oof_mark = oofrt_work_mark();\n    {step}({args});\n    \
              oofrt_work_drain(oof_mark);\n}}\n"
-        );
-        let _ = writeln!(self.glue_bodies, "static void {step}({params}) {{\n{body}}}\n");
+        ));
+        self.define_glue(format!("{INTERNAL} void {step}({params}) {{\n{body}}}\n"));
     }
 
     /// Name of the work item `<callee>_item(p, aux, site)` that runs the C statement `call` (a call of `callee`
@@ -324,13 +324,12 @@ impl<'a> Cx<'a> {
         });
         let parts: String = parts.lines().map(|l| format!("    {l}\n")).collect();
         let done = self.object_done(phase, target, "p").map(|d| format!("        {d}\n")).unwrap_or_default();
-        let sig = format!("static void {name}(void *oof_first, uintptr_t aux, const oofrt_site *site)");
+        let sig = format!("{INTERNAL} void {name}(void *oof_first, uintptr_t aux, const oofrt_site *site)");
         let _ = writeln!(self.glue_protos, "{sig};");
-        let _ = writeln!(
-            self.glue_bodies,
+        self.define_glue(format!(
             "{sig} {{\n    (void)aux;\n    {tcty} *p = oof_first;\n    do {{\n        \
              {tcty} *oof_next = NULL;\n{parts}{done}        p = oof_next;\n    }} while (p);\n}}\n"
-        );
+        ));
     }
 
     /// Name of the work item `oof_<phase>_N_item(data, len, site)` of the recursive growable array type `ty` (with
@@ -362,8 +361,8 @@ impl<'a> Cx<'a> {
     /// Emits the prototype and the definition of a work item.
     fn emit_work_item(&mut self, name: &str, body: &str) {
         debug_assert!(is_work_item(name), "the stack bounds find the work items by their names: {name}");
-        let sig = format!("static void {name}(void *p, uintptr_t aux, const oofrt_site *site)");
+        let sig = format!("{INTERNAL} void {name}(void *p, uintptr_t aux, const oofrt_site *site)");
         let _ = writeln!(self.glue_protos, "{sig};");
-        let _ = writeln!(self.glue_bodies, "{sig} {{\n    (void)aux; (void)site;\n{body}}}\n");
+        self.define_glue(format!("{sig} {{\n    (void)aux; (void)site;\n{body}}}\n"));
     }
 }

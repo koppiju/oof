@@ -28,7 +28,9 @@ directory or a parent directory. They take these options:
   keeps an existing `main.oof` and `.gitignore`. The package name must consist of letters, digits, `_` and `-` and
   start with a letter or `_`.
 - `poof build` writes the executable `target/<mode>/<name>` (and the generated C code next to it, in
-  `<name>.c.d/`). `check` and `report` write no files.
+  `<name>.c.d/`: `<name>.c`, and for a large program in `dev` mode further units `<name>.<k>.c` with the shared
+  header `oof_program.h`, see
+  [`OOFC_C_UNITS`](../../compiler-reference/book/environment.html)). `check` and `report` write no files.
 - `poof run` builds and then runs the executable with the arguments after `--`; it exits with the program's exit
   code (128 plus the signal number if the program was killed by a signal).
 - `poof test` (*since 0.0.12, preview*) builds the project with its `@test` functions into

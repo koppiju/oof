@@ -37,6 +37,7 @@ use std::fmt::Write;
 
 use super::Cx;
 use super::types::OptRepr;
+use super::units::INTERNAL;
 use super::work_list::StepOf;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
@@ -192,11 +193,11 @@ impl<'a> Cx<'a> {
         }
         let name = format!("oof_{}_{}", walk.name(), ty.0);
         let cty = self.cty_ref(ty);
-        let _ = writeln!(self.glue_protos, "static void {name}({cty} *p, oofrt_header *h, const oofrt_site *site);");
+        let params = format!("{cty} *p, oofrt_header *h, const oofrt_site *site");
+        let _ = writeln!(self.glue_protos, "{INTERNAL} void {name}({params});");
         if self.is_recursive(ty) {
             let step = Self::walk_step_name(walk, ty);
-            let params = format!("{cty} *p, oofrt_header *h, const oofrt_site *site");
-            let _ = writeln!(self.glue_protos, "static void {step}({params});");
+            let _ = writeln!(self.glue_protos, "{INTERNAL} void {step}({params});");
         }
         self.owner_walk_names.insert((walk, ty), name.clone());
         self.owner_walk_queue.push((walk, ty));
@@ -225,7 +226,7 @@ impl<'a> Cx<'a> {
             let step = Self::walk_step_name(walk, ty);
             self.emit_split_glue(&name, &step, &params, "p, h, site", &body);
         } else {
-            let _ = writeln!(self.glue_bodies, "static void {name}({params}) {{\n{body}}}\n");
+            self.define_glue(format!("{INTERNAL} void {name}({params}) {{\n{body}}}\n"));
         }
     }
 

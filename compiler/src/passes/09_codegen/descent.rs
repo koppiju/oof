@@ -21,6 +21,7 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use super::Cx;
+use super::units::INTERNAL;
 use super::work_list::StepOf;
 use crate::datastructures::layout::DescentScope;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -233,9 +234,9 @@ impl<'a> Cx<'a> {
         match budget {
             Budget::Unlimited => {
                 let cty = self.cty_ref(ty);
-                format!("static void {name}({cty} *p, uintptr_t dest, const oofrt_site *site)")
+                format!("{INTERNAL} void {name}({cty} *p, uintptr_t dest, const oofrt_site *site)")
             }
-            Budget::Bounded => format!("static bool {name}(void *value, oofrt_descent *walk)"),
+            Budget::Bounded => format!("{INTERNAL} bool {name}(void *value, oofrt_descent *walk)"),
         }
     }
 
@@ -258,7 +259,7 @@ impl<'a> Cx<'a> {
         let body = if chain { Self::chain_loop(&self.cty(ty), &body) } else { body };
         if !self.is_recursive(ty) {
             let proto = self.descent_prototype(&name, budget, ty);
-            let _ = writeln!(self.glue_bodies, "{proto} {{\n{body}}}\n");
+            self.define_glue(format!("{proto} {{\n{body}}}\n"));
             return;
         }
         let step = format!("{name}_step");
@@ -270,14 +271,13 @@ impl<'a> Cx<'a> {
             }
             Budget::Bounded => {
                 let proto = self.descent_prototype(&name, budget, ty);
-                let _ = writeln!(
-                    self.glue_bodies,
+                self.define_glue(format!(
                     "{proto} {{\n    size_t oof_mark = oofrt_work_mark();\n    \
                      if ({step}(value, walk)) walk->exhausted = true;\n    oofrt_work_drain(oof_mark);\n    \
                      return walk->exhausted;\n}}\n"
-                );
+                ));
                 let proto = self.descent_prototype(&step, budget, ty);
-                let _ = writeln!(self.glue_bodies, "{proto} {{\n{body}}}\n");
+                self.define_glue(format!("{proto} {{\n{body}}}\n"));
             }
         }
     }

@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Faster builds of large programs: `oofc build` and `poof build` (dev) split the generated C code of a program with
+  more than about 200 KB of C into several translation units with a shared header and compile them at the same time
+  (one per 128 KB, at most one per core; `OOFC_C_UNITS` sets the number). A generated program of 21 000 lines builds
+  in 6.2 s instead of 14.7 s on 8 cores (`poof build`: 5.3 s instead of 9.3 s). The stack bounds are computed over the calls between all units. Release builds (`-O2` and
+  above) keep one unit, since calls between units are not inlined.
 - Hierarchical locks (D142): inside a read lock on `sync` storage, places within it are locked further through the
   binding (`lock w as r { lock r.players[i].stats as mut s { .. } }`), so tasks write different parts of one value
   at the same time while the outer lock keeps its structure. Inner locks nest in tree order (inside the place of the

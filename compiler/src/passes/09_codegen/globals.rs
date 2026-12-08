@@ -11,6 +11,7 @@
 use std::fmt::Write as _;
 
 use super::Cx;
+use super::units::DataDef;
 use crate::datastructures::ir::mir;
 use crate::datastructures::types::def::DefId;
 
@@ -154,19 +155,19 @@ impl<'a> Cx<'a> {
         if let Some(&value) = self.typed.static_consts.get(&def) {
             let cty = self.cty(ty);
             let c = self.constant(&mir::Const::Int { value: value as u128, ty }, None);
-            let _ = writeln!(self.globals, "static const {cty} oof_g_{} = {c};", def.0);
+            self.define_data(DataDef::internal(format!("const {cty} oof_g_{}", def.0), Some(c)));
             return;
         }
         if self.is_zst(ty) {
             return;
         }
         let cty = self.cty(ty);
-        if self.typed.sync_statics.contains(&def) {
-            let decl = self.sync_global_decl(def, &cty);
-            let _ = writeln!(self.globals, "{decl}");
+        let data = if self.typed.sync_statics.contains(&def) {
+            self.sync_global(def, &cty)
         } else {
-            let storage = if self.typed.tls_statics.contains(&def) { "static OOFPORT_TLS" } else { "static" };
-            let _ = writeln!(self.globals, "{storage} {cty} oof_g_{};", def.0);
-        }
+            let storage = if self.typed.tls_statics.contains(&def) { "OOFPORT_TLS " } else { "" };
+            DataDef::internal(format!("{storage}{cty} oof_g_{}", def.0), None)
+        };
+        self.define_data(data);
     }
 }

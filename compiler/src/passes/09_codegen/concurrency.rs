@@ -23,6 +23,7 @@ use std::fmt::Write as _;
 
 use super::work_list::StepOf;
 use super::{Cx, stack_usage};
+use super::units::{DataDef, DataLinkage, INTERNAL};
 use crate::datastructures::ir::mir;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -77,13 +78,15 @@ impl<'a> Cx<'a> {
             let _ = writeln!(fields, "    {cty} result;");
             format!("e->result = {call};")
         };
-        let _ = writeln!(
-            self.glue_bodies,
-            "struct {env} {{\n    char unused;\n{fields}}};\nstatic void {run}(void *p) {{\n    struct {env} *e = p;\n    (void)e;\n    {store}\n}}\n"
-        );
+        // the environment is a type every unit that starts the context needs; the entry is glue
+        let _ = writeln!(self.defs, "struct {env} {{\n    char unused;\n{fields}}};");
+        let entry = format!("{INTERNAL} void {run}(void *p)");
+        let _ = writeln!(self.glue_protos, "{entry};");
+        self.define_glue(format!("{entry} {{\n    struct {env} *e = p;\n    (void)e;\n    {store}\n}}\n"));
         // the stack the context needs: 0 (unknown) unless the build links the bound it computed. Only its address is
         // taken here (`oofrt_task_stack`): GCC folds the initializer of a weak constant into reads in its own unit.
-        let _ = writeln!(self.glue_bodies, "__attribute__((weak)) const size_t {} = 0;", stack_usage::context_symbol(func));
+        let bound = format!("const size_t {}", stack_usage::context_symbol(func));
+        self.define_data(DataDef { decl: bound, init: Some("0".into()), linkage: DataLinkage::Weak });
         (env, run)
     }
 
@@ -118,9 +121,9 @@ impl<'a> Cx<'a> {
         }
         let name = format!("oof_iso_{}", ty.0);
         let cty = self.cty_ref(ty);
-        let _ = writeln!(self.glue_protos, "static void {name}({cty} *p, oofrt_iso *iso);");
+        let _ = writeln!(self.glue_protos, "{INTERNAL} void {name}({cty} *p, oofrt_iso *iso);");
         if self.is_recursive(ty) {
-            let _ = writeln!(self.glue_protos, "static void {name}_step({cty} *p, oofrt_iso *iso);");
+            let _ = writeln!(self.glue_protos, "{INTERNAL} void {name}_step({cty} *p, oofrt_iso *iso);");
         }
         self.iso_names.insert(ty, name.clone());
         self.iso_queue.push(ty);
@@ -138,7 +141,7 @@ impl<'a> Cx<'a> {
             self.emit_split_glue(&name, &format!("{name}_step"), &params, "p, iso", &format!("    (void)iso;\n{body}"));
         } else {
             let body = self.isolation_body(ty);
-            let _ = writeln!(self.glue_bodies, "static void {name}({params}) {{\n    (void)iso;\n{body}}}\n");
+            self.define_glue(format!("{INTERNAL} void {name}({params}) {{\n    (void)iso;\n{body}}}\n"));
         }
     }
 
