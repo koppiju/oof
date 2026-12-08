@@ -317,9 +317,12 @@ fn build_program(name: &str, flags: &[&str]) -> (Option<i32>, String, String) {
     (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// Whether the C compiler reports frame sizes and calls, so that builds compute stack bounds.
+/// Whether the C compiler reports frame sizes and calls, so that builds compute stack bounds. Asked once per test
+/// process: tests run in parallel, and builds of the same program into the same path would remove each other's frame
+/// reports (a build that finds none prints no bounds).
 fn stack_bounds_available() -> bool {
-    build_program("arithmetic", &[]).2.contains("\nstack: ")
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(|| build_program("arithmetic", &[]).2.contains("\nstack: "))
 }
 
 /// A build prints the stack bounds of the entry points; `--report=json` lists them
