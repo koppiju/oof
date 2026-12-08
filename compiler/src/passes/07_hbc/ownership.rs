@@ -529,20 +529,7 @@ impl<'r> Ownership<'r> {
 
 /// Root types whose ownership parents some remaining `O` check (with the given destination root types) may read.
 pub(crate) fn needed_parents(rel: &TypeRel, dest_roots: &TySet) -> TySet {
-    if dest_roots.is_empty() {
-        return TySet::default();
-    }
-    if dest_roots.all {
-        return TySet::all();
-    }
-    let mut out = TySet::default();
-    for r in 0..rel.tcx.typed.types.len() {
-        let r = TyId(r as u32);
-        if rel.owns_star(r).intersects(dest_roots) {
-            out.set.insert(r);
-        }
-    }
-    out
+    rel.owning_roots(dest_roots)
 }
 
 impl Hbc<'_, '_> {
@@ -574,14 +561,55 @@ impl Hbc<'_, '_> {
                 }
             }
         }
+        let readers = Readers::new(&checks);
         for (id, t) in updates {
-            let observers: Vec<InstrId> =
-                checks.iter().filter(|(_, needed)| needed.intersects(&t)).map(|(c, _)| *c).collect();
+            let observers: Vec<InstrId> = readers.of(&t).into_iter().map(|i| checks[i].0).collect();
             if observers.is_empty() {
                 self.verdicts.insert(id, Verdict::Proven);
             } else {
                 self.observed_by(id, observers);
             }
         }
+    }
+}
+
+/// The checks that read the parents of each root type (by position in the list of checks and the root types whose
+/// parents they need), so that the readers of an update are found without a pass over all checks.
+struct Readers {
+    /// the checks that need the parents of every type
+    of_all: Vec<usize>,
+    of: HashMap<TyId, Vec<usize>>,
+    /// the checks that need some parents
+    any: Vec<usize>,
+}
+
+impl Readers {
+    fn new(checks: &[(InstrId, TySet)]) -> Readers {
+        let mut readers = Readers { of_all: Vec::new(), of: HashMap::new(), any: Vec::new() };
+        for (i, (_, needed)) in checks.iter().enumerate().filter(|(_, (_, needed))| !needed.is_empty()) {
+            readers.any.push(i);
+            if needed.all {
+                readers.of_all.push(i);
+            }
+            for t in &needed.set {
+                readers.of.entry(*t).or_default().push(i);
+            }
+        }
+        readers
+    }
+
+    /// The checks whose needed parents intersect `written` (in the order of the list of checks).
+    fn of(&self, written: &TySet) -> Vec<usize> {
+        if written.is_empty() {
+            return Vec::new();
+        }
+        if written.all {
+            return self.any.clone();
+        }
+        let mut out: BTreeSet<usize> = self.of_all.iter().copied().collect();
+        for t in &written.set {
+            out.extend(self.of.get(t).into_iter().flatten().copied());
+        }
+        out.into_iter().collect()
     }
 }

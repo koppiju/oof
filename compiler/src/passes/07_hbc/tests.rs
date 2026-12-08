@@ -31,6 +31,7 @@ mod stack;
 mod subsumption;
 mod targets;
 mod thread_locals;
+mod types;
 mod uncounted;
 mod versioning;
 

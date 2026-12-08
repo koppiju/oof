@@ -63,6 +63,54 @@ impl TySet {
     }
 }
 
+/// Inline containment backwards: for every type, the root types whose storage may hold it inline
+/// ([`TypeRel::inline_in`]), so that the containers of a type are found without a pass over all types.
+struct InlineInverse {
+    /// the root types with generic contents (they may hold any type)
+    generic: BTreeSet<TyId>,
+    of: HashMap<TyId, BTreeSet<TyId>>,
+}
+
+impl InlineInverse {
+    fn new(rel: &TypeRel) -> InlineInverse {
+        let mut inverse = InlineInverse { generic: BTreeSet::new(), of: HashMap::new() };
+        for r in (0..rel.inline.len()).map(|i| TyId(i as u32)) {
+            let (set, generic) = rel.contents(r);
+            if generic {
+                inverse.generic.insert(r);
+            }
+            for u in set {
+                inverse.of.entry(u).or_default().insert(r);
+            }
+        }
+        inverse
+    }
+}
+
+/// Ownership reachability backwards: for every root type, the root types whose [`TypeRel::owns_star`] contains it,
+/// so that the owners of a set of roots are found without a pass over all types per query.
+struct Owners {
+    /// the types whose objects may own objects of any type (generic contents)
+    of_all: BTreeSet<TyId>,
+    of: HashMap<TyId, BTreeSet<TyId>>,
+}
+
+impl Owners {
+    fn new(rel: &TypeRel) -> Owners {
+        let mut owners = Owners { of_all: BTreeSet::new(), of: HashMap::new() };
+        for r in (0..rel.tcx.typed.types.len()).map(|i| TyId(i as u32)) {
+            let owned = rel.owns_star(r);
+            if owned.all {
+                owners.of_all.insert(r);
+            }
+            for t in owned.set {
+                owners.of.entry(t).or_default().insert(r);
+            }
+        }
+        owners
+    }
+}
+
 /// The first point at which a place leaves the storage of its base local (or global).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Crossing {
@@ -86,6 +134,10 @@ pub(crate) struct TypeRel<'a> {
     generic: Vec<bool>,
     containers: std::cell::RefCell<HashMap<TyId, TySet>>,
     owns: std::cell::RefCell<HashMap<TyId, TySet>>,
+    /// the inverse of [`TypeRel::inline_in`] over all types, built on first use ([`TypeRel::containers`])
+    inline_inverse: std::cell::OnceCell<InlineInverse>,
+    /// the inverse of [`TypeRel::owns_star`] over all types, built on first use ([`TypeRel::owning_roots`])
+    owners: std::cell::OnceCell<Owners>,
     /// memo of [`TypeRel::carries_links`]
     carries: std::cell::RefCell<HashMap<TyId, bool>>,
     /// growable-array types `[E]` that are also the target of an owner type `*([E])`: their root type id names
@@ -144,6 +196,8 @@ impl<'a> TypeRel<'a> {
             generic,
             containers: Default::default(),
             owns: Default::default(),
+            owners: Default::default(),
+            inline_inverse: Default::default(),
             carries: Default::default(),
             owned_buffers,
             escaping: Default::default(),
@@ -217,14 +271,11 @@ impl<'a> TypeRel<'a> {
         let s = if matches!(self.kind(u), TyKind::Param { .. }) {
             TySet::all()
         } else {
-            let mut s = TySet::default();
-            for r in 0..self.inline.len() {
-                let r = TyId(r as u32);
-                if self.inline_in(u, r) {
-                    s.set.insert(r);
-                }
-            }
-            s
+            // the roots `r` with `inline_in(u, r)`
+            let inverse = self.inline_inverse.get_or_init(|| InlineInverse::new(self));
+            let mut set = inverse.generic.clone();
+            set.extend(inverse.of.get(&u).into_iter().flatten().copied());
+            TySet { all: false, set }
         };
         self.containers.borrow_mut().insert(u, s.clone());
         s
@@ -336,6 +387,23 @@ impl<'a> TypeRel<'a> {
             }
         }
         self.owns.borrow_mut().insert(t, out.clone());
+        out
+    }
+
+    /// The root types that own, transitively, an object of a root type in `roots` (or are one: [`Self::owns_star`]
+    /// of each of them intersects `roots`).
+    pub fn owning_roots(&self, roots: &TySet) -> TySet {
+        if roots.is_empty() {
+            return TySet::default();
+        }
+        if roots.all {
+            return TySet::all();
+        }
+        let owners = self.owners.get_or_init(|| Owners::new(self));
+        let mut out = TySet { all: false, set: owners.of_all.clone() };
+        for r in &roots.set {
+            out.set.extend(owners.of.get(r).into_iter().flatten().copied());
+        }
         out
     }
 
