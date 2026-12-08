@@ -47,10 +47,20 @@
 //! (which kills the fact), through a link (every write through a dereference kills all such facts),
 //! by a callee or destructor (calls and destructors kill it) or by another thread (only shared-mutable storage, whose
 //! lock acquisition kills it). The join keeps the facts that both states entail.
+//!
+//! *Termination.* The facts that can occur in a body form a finite universe: their places are places named by the
+//! body's statements, or such places extended by the projections of a place named by an `is_some` (through a
+//! `Points` fact, whose place comes from a link creation of the body), and conditions are `u1` locals of the body.
+//! The entailment join can *add* a conditional fact (one path has it, the other shows its condition false), so it
+//! is not monotone, and the order in which the solver visits the edges could let an in-state change back and forth.
+//! Each block therefore allows [`ENTAILED_JOINS`] changes of its in-state by the entailment join; after that its
+//! joins are plain intersection, under which the in-state only shrinks, so it changes at most as often as the
+//! universe has facts. Both joins return only facts that every state that arrived at the block entails, so the
+//! result is sound either way; the bound only costs precision in bodies whose joins keep changing.
 
 use std::collections::{HashMap, HashSet};
 
-use super::dataflow::{Edges, forward};
+use super::dataflow::{Edges, forward_at};
 use super::summaries::runs_destructors;
 use super::types::TypeRel;
 use crate::datastructures::ir::hir::Intrinsic;
@@ -119,6 +129,34 @@ fn same_root(q: &Place, p: &Place) -> bool {
     q == p || (q.local == p.local && !q.has_deref() && !p.has_deref() && p.global.is_none())
 }
 
+/// How many times the in-state of a block may change by an entailment join ([`join_entailed`]) before its joins fall
+/// back to plain intersection.
+const ENTAILED_JOINS: usize = 16;
+
+/// The join of the analysis at one block, `joins` counting the changes of its in-state so far (see "Termination" in
+/// the module documentation). Returns whether `acc` changed.
+fn join_bounded(joins: &mut usize, acc: &mut State, new: &State) -> bool {
+    let joined = if *joins < ENTAILED_JOINS {
+        join_entailed(acc, new)
+    } else {
+        let met: State = acc.intersection(new).cloned().collect();
+        debug_assert!(met.is_subset(acc), "the fallback join only removes facts");
+        met
+    };
+    let changed = joined != *acc;
+    if changed {
+        *joins += 1;
+        *acc = joined;
+    }
+    changed
+}
+
+/// The facts of `acc` and `new` that both entail ([`entails`]): sound for both paths, and stronger than the
+/// intersection where a path shows a condition false.
+fn join_entailed(acc: &State, new: &State) -> State {
+    acc.iter().chain(new).filter(|e| entails(acc, e) && entails(new, e)).cloned().collect()
+}
+
 /// Removes the facts (conditional or not) for which `kill` holds.
 fn kill(s: &mut State, kill: impl Fn(&Fact) -> bool) {
     s.retain(|(_, f)| !kill(f));
@@ -154,15 +192,14 @@ struct Facts<'r> {
 impl Facts<'_> {
     /// The checks of the body proven by facts.
     fn proven(&self) -> Vec<InstrId> {
-        let join = |acc: &mut State, new: &State| {
-            let joined: State = acc.iter().chain(new).filter(|e| entails(acc, e) && entails(new, e)).cloned().collect();
-            let changed = joined != *acc;
-            *acc = joined;
-            changed
+        let joins = std::cell::RefCell::new(vec![0usize; self.body.blocks.len()]);
+        let join = |b: usize, acc: &mut State, new: &State| {
+            let mut joins = joins.borrow_mut();
+            join_bounded(&mut joins[b], acc, new)
         };
         let transfer = |b: usize, s: &State| self.edges(b, s);
         let mut out = Vec::new();
-        for (b, s) in forward(self.body, State::new(), &join, &transfer).into_iter().enumerate() {
+        for (b, s) in forward_at(self.body, State::new(), &join, &transfer).into_iter().enumerate() {
             let Some(mut s) = s else { continue };
             let bb = &self.body.blocks[b];
             for st in &bb.statements {
@@ -377,4 +414,49 @@ fn terminator(s: &mut State, t: &TerminatorKind) {
         kill(s, not_unlocked);
     }
     written(s, destination.local);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn none_of(l: u32) -> Fact {
+        Fact::IsNone(Place::local(Local(l)))
+    }
+
+    /// A path where the condition `c` is false entails a fact conditional on `c`; after the bound, the join is the
+    /// plain intersection, which drops it.
+    #[test]
+    fn the_join_falls_back_to_intersection_after_the_bound() {
+        let c = Local(9);
+        let shows_false: State = [(None, Fact::Const(c, false))].into_iter().collect();
+        let conditional: State = [(Some((c, true)), none_of(1))].into_iter().collect();
+        let mut acc = shows_false.clone();
+        let mut joins = 0;
+        assert!(join_bounded(&mut joins, &mut acc, &conditional));
+        assert_eq!(acc, conditional, "the entailment join keeps the conditional fact");
+        let mut acc = shows_false;
+        let mut joins = ENTAILED_JOINS;
+        join_bounded(&mut joins, &mut acc, &conditional);
+        assert!(acc.is_empty(), "the intersection drops it: {acc:?}");
+    }
+
+    /// Whatever sequence of states arrives at a block, its in-state changes at most `ENTAILED_JOINS` times plus the
+    /// number of facts it can lose afterwards.
+    #[test]
+    fn a_block_stops_changing_under_any_sequence_of_arriving_states() {
+        let (c, d) = (Local(8), Local(9));
+        let states: Vec<State> = vec![
+            [(None, Fact::Const(c, false)), (Some((d, true)), none_of(1))].into_iter().collect(),
+            [(Some((c, true)), none_of(2)), (None, Fact::Const(d, false))].into_iter().collect(),
+            [(None, none_of(2)), (None, Fact::Const(c, true)), (Some((d, true)), none_of(1))].into_iter().collect(),
+        ];
+        let mut acc = states[0].clone();
+        let mut joins = 0;
+        let mut changes = 0;
+        for i in 0..1000 {
+            changes += usize::from(join_bounded(&mut joins, &mut acc, &states[i % states.len()]));
+        }
+        assert!(changes <= ENTAILED_JOINS + 6, "{changes} changes");
+    }
 }

@@ -128,3 +128,18 @@ fn the_none_fact_ends_at_a_possible_write() {
     let verdicts = o.verdicts("append", RtKind::LifetimeCheck);
     assert_eq!(residual(&verdicts), 1, "only the overwrite with `none` is checked: {verdicts:?}");
 }
+
+/// D132 in nested loops whose joins see the facts conditional on `u1` locals set on both paths (`p == none` inside
+/// loops, a flag set in both branches): the analysis terminates, and the walk still proves the store.
+#[test]
+fn none_facts_in_nested_loops_reach_a_fixpoint() {
+    let src = format!(
+        "{LIST}u0 walk(&mut Node head, u32 n) {{ mut i := 0u32\n while i < n {{ mut &mut Node curr = head\n \
+         mut u1 last = false\n while !last {{ if curr.next == none {{ last = true }} else {{ last = false\n \
+         if some(next) = &mut curr.next {{ curr = next }} }} }}\n \
+         while some(next) = &mut curr.next {{ curr = next }}\n curr.next = new Node(i, none, curr)\n i += 1 }} }}\n\
+         u8 main() {{ mut h := Node(1, none, none)\n walk(&mut h, 3)\n 0 }}"
+    );
+    let o = run(&src);
+    assert!(o.all_proven("walk", RtKind::LifetimeCheck), "{:?}", o.verdicts("walk", RtKind::LifetimeCheck));
+}
