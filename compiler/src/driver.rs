@@ -33,8 +33,11 @@ use crate::utils::timing;
 /// The code generator that builds the executable (`--backend`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Backend {
-    /// C, compiled by `$CC` (`codegen`)
+    /// none named: the LLVM backend for a build with debug information (only it emits debug information, D245),
+    /// otherwise C ([`Options::codegen_backend`])
     #[default]
+    Auto,
+    /// C, compiled by `$CC` (`codegen`)
     C,
     /// textual LLVM IR, compiled by clang, with the C parts of the C backend (`passes::llvm`, D72; a preview: a
     /// program with a construct it does not translate yet is rejected)
@@ -57,6 +60,10 @@ impl Backend {
 pub struct Options {
     /// the code generator (`--backend=c|llvm`)
     pub backend: Backend,
+    /// `-g` / `--debug-info`: build for a debugger (D245) with the LLVM backend: debug information that maps the code
+    /// to the `.oof` lines and shows the variables, without optimizing (unless the C flags ask for it). Changes no
+    /// behaviour and no report.
+    pub debug_info: bool,
     pub hbc: HbcMode,
     /// runtime lowering of the ownership checks and their bookkeeping
     pub ownership_repr: OwnershipRepr,
@@ -114,6 +121,21 @@ pub struct Options {
     pub library: LibraryFns,
     /// the modules imported by the prelude that are loaded: those the program uses (the default), or all
     pub prelude: PreludeModules,
+}
+
+impl Options {
+    /// The backend that builds the executable: the one named, or the default for the build ([`Backend::Auto`]); an
+    /// error for a build with debug information by the C backend, which emits none.
+    pub fn codegen_backend(&self) -> Result<Backend, String> {
+        match (self.backend, self.debug_info) {
+            (Backend::C, true) => Err("error: debugging needs the LLVM backend: debug information (`-g`, `--debug-info`) \
+                                       is only emitted by `--backend=llvm` (drop `--backend=c`)"
+                .to_string()),
+            (Backend::Auto, true) => Ok(Backend::Llvm),
+            (Backend::Auto, false) => Ok(Backend::C),
+            (backend, _) => Ok(backend),
+        }
+    }
 }
 
 /// Result of a successful compilation.
@@ -392,15 +414,18 @@ fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String], options: Optio
     });
     if let Some(out) = out {
         let (ownership, headers, mirrors) = (&hbc.ownership, &hbc.headers, &hbc.mirrors);
+        let backend = options.codegen_backend()?;
         let diagnostics = codegen::Diagnostics { stack: &hbc.stack, error_traces: !options.no_error_traces };
         let env_flags = std::env::var("OOFC_CFLAGS").unwrap_or_default();
         let layout_flags = hbc.headers.metadata().cflags().iter().copied();
         let assert_flags = options.runtime_asserts.then_some("-DOOFRT_ASSERTS");
+        // debugging needs the code unoptimized, unless the flags of the user ask otherwise (they come after)
+        let debug_flags = options.debug_info.then_some(["-g", "-O0"]).into_iter().flatten();
         let user_flags = cflags.iter().map(String::as_str).chain(env_flags.split_whitespace());
-        let flags: Vec<&str> = layout_flags.chain(assert_flags).chain(user_flags).collect();
+        let flags: Vec<&str> = layout_flags.chain(assert_flags).chain(debug_flags).chain(user_flags).collect();
         let symbols = codegen::stack_usage::Symbols::of(&hbc.stack, &|context| item_path(program, context));
-        report.stack = match options.backend {
-            Backend::C => {
+        report.stack = match backend {
+            Backend::C | Backend::Auto => {
                 let c = timing::time("C codegen", || {
                     let c = codegen::emit_program(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics);
                     let sources = c.sources(c_units(&c, &flags));
@@ -412,7 +437,8 @@ fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String], options: Optio
             }
             Backend::Llvm => {
                 let generated = timing::time("LLVM codegen", || {
-                    llvm::emit_program(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics)
+                    let debug_info = options.debug_info;
+                    llvm::emit_program(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics, debug_info)
                 });
                 let generated = generated.map_err(|e| e.to_string())?;
                 timing::note(|| format!("{} bytes of IR, {} bytes of bridge", generated.ir.len(), generated.bridge.len()));
@@ -472,7 +498,7 @@ fn dump_mir(checked: &Checked) {
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] \
                      [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
-                     [--backend=c|llvm] [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
+                     [--backend=c|llvm] [-g|--debug-info] [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
                      oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
@@ -555,6 +581,7 @@ impl Job {
             "--report=waits" => self.report = Some(report::Format::Sites(Capability::NoWait)),
             "--report=panics" => self.report = Some(report::Format::Sites(Capability::NoPanic)),
             "--report=allocs" => self.report = Some(report::Format::Sites(Capability::NoAlloc)),
+            "-g" | "--debug-info" => self.options.debug_info = true,
             "--hbc=full" => self.options.hbc = HbcMode::Full,
             "--hbc=optimized" | "--hbc=opt" => self.options.hbc = HbcMode::Optimized,
             "--strict" => self.options.static_mode = StaticMode::Strict,

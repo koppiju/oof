@@ -25,13 +25,15 @@
 //! never wrong code.
 //!
 //! **Files:** `ir.rs` (textual IR), `layout.rs` (layouts of the C representation), `abi.rs` (signatures, calls),
-//! `bridge.rs` (the C bridge), `body.rs` with `body/` (the code of bodies), `build.rs` (clang, frames).
+//! `bridge.rs` (the C bridge), `body.rs` with `body/` (the code of bodies), `debug.rs` with `debug/` (debug
+//! information, D245), `build.rs` (clang, frames).
 
 mod abi;
 mod body;
 mod bridge;
 pub mod build;
 mod calls;
+mod debug;
 mod ir;
 mod layout;
 mod module;
@@ -47,6 +49,7 @@ use crate::passes::resolver::Program;
 use crate::utils::items;
 
 use self::bridge::Bridge;
+use self::debug::DebugInfo;
 use self::layout::Layouts;
 use self::module::Module;
 
@@ -79,7 +82,9 @@ pub struct LlvmProgram {
     pub bridge: String,
 }
 
-/// Generates the program for the LLVM backend, or names the first construct it does not support.
+/// Generates the program for the LLVM backend (with debug information if `debug_info`, `debug.rs`), or names the
+/// first construct it does not support.
+#[allow(clippy::too_many_arguments)]
 pub fn emit_program(
     program: &Program,
     typed: &Typed,
@@ -88,15 +93,18 @@ pub fn emit_program(
     headers: &RootHeaders,
     mirrors: &MirrorPlan,
     diagnostics: Diagnostics,
+    debug_info: bool,
 ) -> Result<LlvmProgram, Unsupported> {
+    let generate = |cx: &mut Cx, functions: &[CFunction]| generate(cx, functions, debug_info);
     let (c, generated) = codegen::emit_program_with(program, typed, bodies, ownership, headers, mirrors, diagnostics, generate);
     let (ir, bridge) = generated?;
     Ok(LlvmProgram { c, ir, bridge })
 }
 
 /// The IR module and the bridge of the bodies whose C code is `functions`, generated with the C backend's context.
-fn generate(cx: &mut Cx, functions: &[CFunction]) -> Result<(String, String), Unsupported> {
-    let mut ll = Ll { cx, layouts: Layouts::default(), module: Module::default(), bridge: Bridge::default() };
+fn generate(cx: &mut Cx, functions: &[CFunction], debug_info: bool) -> Result<(String, String), Unsupported> {
+    let debug = debug_info.then(DebugInfo::default);
+    let mut ll = Ll { cx, layouts: Layouts::default(), module: Module::default(), bridge: Bridge::default(), debug };
     for def in functions.iter().filter_map(|f| f.body) {
         let body = &ll.cx.bodies[&def];
         if let Err(what) = ll.function(body) {
@@ -105,7 +113,9 @@ fn generate(cx: &mut Cx, functions: &[CFunction]) -> Result<(String, String), Un
         }
     }
     let bridge = ll.bridge.text(ll.cx, &ll.layouts);
-    Ok((ll.module.text(), bridge))
+    let mut ir = ll.module.text();
+    ir.extend(ll.debug.as_ref().map(DebugInfo::text));
+    Ok((ir, bridge))
 }
 
 /// The state of LLVM code generation: the C backend's context (types, glue, data, names), the layouts used, the IR
@@ -115,4 +125,6 @@ pub(crate) struct Ll<'c, 'a> {
     pub(crate) layouts: Layouts,
     pub(crate) module: Module,
     pub(crate) bridge: Bridge,
+    /// the debug information of the module, if it has any
+    pub(crate) debug: Option<DebugInfo>,
 }

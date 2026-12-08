@@ -1,0 +1,36 @@
+// The program of the debugger tests (tests/debugging.rs): locals of the kinds the formatters show. The tests set
+// breakpoints on the lines marked `// line N`; keep the line numbers when editing.
+use std.io
+
+struct Point(u32 x, u32 y)
+
+enum Shape(
+    Circle(f32 r),
+    Rect(f32 w, f32 h),
+    Empty,
+)
+
+u32 sum([]u32 xs) {
+    mut u32 total := 0
+    for x in xs {
+        total += x
+    }
+    total
+}
+
+u8 main() {
+    [char] name := "oof"
+    mut [u32] nums := [1, 2, 3]
+    nums.push(4)
+    ?u32 maybe := some(7)
+    ?u32 nothing := none
+    Point p := Point(3, 4)
+    Shape s := Shape::Rect(2.0, 3.0)
+    u32 t := sum(nums[..])
+    io::println(f"{name} {t} {p.x} {maybe else 0} {nothing else 0}") // line 30
+    match s {
+        Shape::Rect(w, h) => io::println(f"{w} {h}"),
+        _ => io::println("other"),
+    }
+    0
+}
