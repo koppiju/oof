@@ -130,7 +130,7 @@ impl Cx<'_> {
                 let sfx = self.atomic_suffix(self.link_target(ty));
                 format!("oofrt_release{sfx}({l}); /* {site} */")
             }
-            RtOpKind::CheckUnlinked { place } => self.check_unlinked(f, place, &format!("&{site}")),
+            RtOpKind::CheckUnlinked { place } => self.check_unlinked(f, place, &format!("&{site}"), 0),
             RtOpKind::CheckBufferUnlinked { buffer } => {
                 f.last_r_site = Some(site.clone());
                 let pc = self.place(f, buffer);
@@ -193,7 +193,10 @@ impl Cx<'_> {
     fn test_op(&mut self, f: &mut FnCx, op: &RtOpKind, site: &str, result: &Place) -> String {
         let q = "&oof_q";
         let check = match op {
-            RtOpKind::CheckUnlinked { place } => self.check_unlinked(f, place, q),
+            RtOpKind::CheckUnlinked { place } => {
+                let path = u64::from(self.through_counted_link(f, place));
+                self.check_unlinked(f, place, q, path)
+            }
             RtOpKind::CheckAccess { place, write } => {
                 let (root, atomic) = self.root_and_atomic(f, place);
                 format!("oofrt_check_access({root}, {write}, {atomic}, {q});")
@@ -216,8 +219,9 @@ impl Cx<'_> {
 
     /// The lifetime check of destroying the value at `place`, without destroying it (the test of `unlinked`): the
     /// check phase of the destruction-group protocol on the group of `place` alone — the heap roots its value owns
-    /// and the root containing it (see [`Self::destroy_group`]).
-    fn check_unlinked(&mut self, f: &FnCx, place: &Place, site: &str) -> String {
+    /// and the root containing it (see [`Self::destroy_group`]). `path`: the number of links into the root containing
+    /// `place` that are the access path itself and do not count (D130).
+    fn check_unlinked(&mut self, f: &FnCx, place: &Place, site: &str, path: u64) -> String {
         let pc = self.place(f, place);
         let Some(ty) = self.place_ty(&pc) else { return String::new() };
         let mut out = String::new();
@@ -226,9 +230,22 @@ impl Cx<'_> {
         }
         if pc.root != "NULL" {
             let sfx = self.atomic_suffix(ty);
-            let _ = write!(out, "oofrt_check_unlinked{sfx}({}, {site});", pc.root);
+            match path {
+                0 => _ = write!(out, "oofrt_check_unlinked{sfx}({}, {site});", pc.root),
+                n => _ = write!(out, "oofrt_check_linked_at_most{sfx}({}, {n}, {site});", pc.root),
+            }
         }
         out
+    }
+
+    /// Whether `place` is reached through a counted link: its last dereference is of a link (in a place other than
+    /// an uncounted holder), whose contribution is part of the count of the root containing `place`.
+    fn through_counted_link(&mut self, f: &FnCx, place: &Place) -> bool {
+        let Some(k) = place.projection.iter().rposition(|p| *p == Projection::Deref) else { return false };
+        let link = Place { projection: place.projection[..k].to_vec(), ..place.clone() };
+        let lc = self.place(f, &link);
+        let is_link = self.place_ty(&lc).is_some_and(|t| matches!(self.kind(t), TyKind::Link { .. }));
+        is_link && !uncounted_holder(f.body, &link)
     }
 
     /// The header of the root containing `place` and whether its bookkeeping is atomic (the place's type is shared,

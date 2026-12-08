@@ -1,0 +1,18 @@
+//@ run
+// `unlinked(*n)` through a link `n` asks whether links other than the access path point into the target (D130):
+// the link in `n` itself does not count, any other one does — in both modes. The target may be a variable of a
+// caller, so the test through a link parameter stays a runtime test.
+use std.io
+@affine struct Node(i32 v)
+u0 report(&Node n) {
+    if unlinked(*n) { io::println("% unlinked", n.v) } else { io::println("% linked", n.v) }
+}
+u8 main() {
+    x := Node(1)
+    report(&x)
+    a := &x
+    report(&x)
+    r := &x
+    io::println("% % %", unlinked(*r), unlinked(x), a.v)
+    0
+}

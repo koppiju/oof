@@ -242,3 +242,12 @@ fn a_link_not_used_after_its_target_is_destroyed_has_ended() {
     let o = run("copy struct P(i32 x)\nu8 main() { mut p := new P(1)\n &P r = &*p\n i32 v = r.x\n p = new P(3)\n 0 }");
     assert!(o.hbc.diags.is_empty() && o.all_proven("main", RtKind::LifetimeCheck));
 }
+
+/// D130: `unlinked(*n)` through a link parameter asks about the links other than `n`, which a caller may hold: the
+/// test is not proven (it was, by the types of heap objects alone, although the target is a caller's variable).
+#[test]
+fn a_test_through_a_link_parameter_is_not_proven() {
+    let o = run("copy struct N(i32 v)\nu1 f(&N n) { unlinked(*n) }\n\
+                 u8 main() { x := N(1)\n a := &x\n u1 b = f(&x)\n a.v as u8 }");
+    assert_eq!(o.reasons("f", RtKind::LifetimeCheck), vec![ReasonKind::Parameter]);
+}

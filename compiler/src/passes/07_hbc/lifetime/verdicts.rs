@@ -189,6 +189,22 @@ impl Checks<'_, '_> {
             found.live_holders(self.rel, self.body, &linking, Some(p.local));
         }
     }
+
+    /// The reason of the test of `unlinked(p)` for a place `p` reached through a link (D130): the test asks whether
+    /// links other than that access path point into the root containing `p`, which may be a variable of another
+    /// function (a caller's, through a link parameter) that the analyses of this body do not see.
+    fn through_link(&self, p: &Place, found: &mut Found) {
+        if !matches!(self.rel.last_crossing(&self.body.locals, p), Crossing::Link(_)) {
+            return;
+        }
+        let (kind, why) = match self.body.args().any(|a| a == p.local) {
+            true => (ReasonKind::Parameter, "a variable of a caller"),
+            false => (ReasonKind::StoredLink, "storage"),
+        };
+        let place = self.rel.tcx.place_desc(&self.body.locals, p);
+        let what = format!("`{place}` is reached through a link: it may lie in {why} that other links point into");
+        found.reasons.push(Reason::new(kind, what));
+    }
 }
 
 impl Hbc<'_, '_> {
@@ -214,6 +230,9 @@ impl Hbc<'_, '_> {
                         let roots = destruction_roots(cx.rel, body, std::slice::from_ref(p), true, &|_| false);
                         cx.heap(id, b, i, &roots, &mut found);
                         cx.frame(id, b, p, &mut found);
+                        if test {
+                            cx.through_link(p, &mut found);
+                        }
                     }
                     if !test && !found.live.is_empty() {
                         obligations.push(LiveLinks { check: id, holders: found.live.clone(), target: found.target });

@@ -9,6 +9,7 @@ use std.io
 
 @affine struct Node(i32 v, ?*Node next)
 
+// `unlinked(*n)` does not count the link `n` it is reached through (D130): no other link points into `*n`
 u0 report(&Node n) {
     io::println("unlinked(*n): %", unlinked(*n))
 }

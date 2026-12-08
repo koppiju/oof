@@ -216,6 +216,20 @@ static inline void oofrt_check_unlinked_atomic(oofrt_header *root, const oofrt_s
     }
 }
 
+/* the test of `unlinked(p)` for a place reached through a counted link (D130): that link is the access path itself,
+ * so up to `path` links may point into the root */
+static inline void oofrt_check_linked_at_most(oofrt_header *root, uint64_t path, const oofrt_site *site) {
+    if (root && *oofrt_links_of(root) > path) {
+        oofrt_fail(site, "the object is destroyed or relocated while links to it still exist");
+    }
+}
+
+static inline void oofrt_check_linked_at_most_atomic(oofrt_header *root, uint64_t path, const oofrt_site *site) {
+    if (root && __atomic_load_n(oofrt_links_of(root), __ATOMIC_RELAXED) > path) {
+        oofrt_fail(site, "the object is destroyed or relocated while links to it still exist");
+    }
+}
+
 static inline int64_t oofrt_load_views(oofrt_header *root, bool atomic) {
     return atomic ? __atomic_load_n(oofrt_views_of(root), __ATOMIC_RELAXED) : *oofrt_views_of(root);
 }

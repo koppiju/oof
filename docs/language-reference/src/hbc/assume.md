@@ -76,6 +76,12 @@ assume unlocked             // this function may wait: no caller may hold a lock
 p->join()
 ```
 
+For a place reached through a link, `unlinked(*n)` (or `unlinked(n.field)`) does not count the link it is reached
+through: the link in `n` is the access path itself, so the predicate asks whether links *other* than `n` point into
+the storage (*since 0.0.6*). A link derived from `n` that is still alive counts like any other link. Whether `n`
+points into a variable of a caller that other links point into is not known inside the function, so such a test
+stays a runtime test.
+
 A predicate is evaluated by running its check in *test* form: the same metadata is read (link counts, view states,
 the ownership forest, the thread's lock count), and the result is `false` where the check would fail. Because they
 read that metadata, the compiler keeps maintaining it where a predicate may observe it. Where the analysis proves

@@ -1,7 +1,7 @@
 unlinked: true
 while linked: false (2)
 owns: true false
-unlinked(*n): false
+unlinked(*n): true
 unviewed: true
 unviewed in lock: false
 unlocked: true true
