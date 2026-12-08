@@ -99,9 +99,13 @@ use crate::passes::hbc::concurrency::shared_types;
 use crate::passes::mir_build::TyCx;
 use crate::passes::resolver::Program;
 
-pub use self::c_compiler::{OOFRT_C, OOFRT_H, build_executable, build_executable_with, build_with_stack_bounds};
+pub use self::c_compiler::{
+    Foreign, ForeignBuild, OOFRT_C, OOFRT_H, build_executable, build_executable_with, build_with_foreign,
+    build_with_stack_bounds,
+};
 pub(crate) use self::symbols::c_str;
 pub use self::units::{CProgram, CSources, UNITS_VAR, optimizes_across_functions, unit_count};
+pub(crate) use self::units::CFunction;
 use self::units::DataDef;
 
 /// Generates one C11 translation unit for the program, with the ownership checks lowered as `ownership` says,
@@ -138,12 +142,31 @@ pub fn emit_program(
     mirrors: &MirrorPlan,
     diagnostics: Diagnostics,
 ) -> CProgram {
+    emit_program_with(program, typed, bodies, ownership, headers, mirrors, diagnostics, |_, _| ()).0
+}
+
+/// Like [`emit_program`], where another code generator (`passes::llvm`) translates the bodies as well: `backend` runs
+/// on the context after the C code of all functions has been generated (it is given them), before the C program is
+/// assembled, so that the glue, data and type definitions it requests become part of it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_program_with<'a, R>(
+    program: &'a Program,
+    typed: &'a Typed,
+    bodies: &'a HashMap<DefId, mir::Body>,
+    ownership: &'a OwnershipPlan,
+    headers: &'a RootHeaders,
+    mirrors: &'a MirrorPlan,
+    diagnostics: Diagnostics,
+    backend: impl FnOnce(&mut Cx<'a>, &[CFunction]) -> R,
+) -> (CProgram, R) {
     let link_repr = link_repr::decide(&mut Cx::new(program, typed, bodies, ownership, headers, mirrors));
     let mut cx = Cx::new(program, typed, bodies, ownership, headers, mirrors);
     cx.link_repr = link_repr;
     cx.stack_checks = diagnostics.stack.checks.iter().map(|c| (c.func, c.span)).collect();
     cx.traces.enabled = diagnostics.error_traces;
-    cx.run()
+    let generated = cx.generate();
+    let result = backend(&mut cx, &generated.functions);
+    (cx.assemble(generated), result)
 }
 
 /// Whether `body` converts a link to a raw pointer whose target it records (`RtOpKind::Expose`).
@@ -151,6 +174,13 @@ fn exposes(body: &mir::Body) -> bool {
     body.blocks.iter().flat_map(|b| &b.statements).any(|st| {
         matches!(&st.kind, mir::StatementKind::Rt(op) if matches!(op.kind, mir::RtOpKind::Expose { .. }))
     })
+}
+
+/// The functions and the entry part of a program, generated but not assembled into a [`CProgram`] yet
+/// ([`Cx::generate`]).
+pub(crate) struct Generated {
+    pub(crate) functions: Vec<CFunction>,
+    entry: String,
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -239,6 +269,8 @@ pub(crate) struct Cx<'a> {
     /// the global data: globals, sites, string literals, tables (`units.rs`)
     data: Vec<DataDef>,
     sites: HashMap<InstrId, String>,
+    /// the functions whose stack-check site is defined
+    stack_sites: HashSet<DefId>,
     strings: HashMap<Vec<u8>, String>,
     /// whether the tables of variant names have been emitted, indexed by whether the names are qualified: the names
     /// alone (`oof_error_ids`, `V`), the qualified names (`oof_error_names`, `Enum::V`)
@@ -303,6 +335,7 @@ impl<'a> Cx<'a> {
             emitted: HashSet::new(),
             data: Vec::new(),
             sites: HashMap::new(),
+            stack_sites: HashSet::new(),
             strings: HashMap::new(),
             error_names_done: [false; 2],
             line_cache: HashMap::new(),
@@ -314,8 +347,10 @@ impl<'a> Cx<'a> {
         TyCx { program: self.program, typed: self.typed }
     }
 
-    /// Generates the C code of the program.
-    fn run(&mut self) -> CProgram {
+    /// Generates the functions of the program (its own, the library functions and instances they name, the glue
+    /// they request) and its entry part. Another backend may generate code for the same bodies between this and
+    /// [`Cx::assemble`] (`passes::llvm`), requesting more glue, data and type definitions.
+    pub(crate) fn generate(&mut self) -> Generated {
         self.shared = shared_types(&self.tcx(), self.bodies);
         let mut owners: Vec<DefId> = self.bodies.keys().copied().collect();
         owners.sort();
@@ -342,6 +377,13 @@ impl<'a> Cx<'a> {
             // the hooks and what they call
             self.emit_pending(&mut functions);
         }
+        Generated { functions, entry }
+    }
+
+    /// The C program of the generated parts, with the glue and type definitions requested since then.
+    pub(crate) fn assemble(&mut self, generated: Generated) -> CProgram {
+        let Generated { mut functions, mut entry } = generated;
+        self.emit_pending(&mut functions);
         entry.push_str(&self.trace_table());
 
         let mut runtime = String::new();
@@ -358,13 +400,13 @@ impl<'a> Cx<'a> {
             "\n/* forward declarations */\n{}\n/* types */\n{}\n/* glue */\n{}\n/* functions */\n{}",
             self.fwd, self.defs, self.glue_protos, self.fn_protos
         );
-        let mut glue = std::mem::take(&mut self.glue_defs);
+        let mut glue: Vec<CFunction> = self.glue_defs.drain(..).map(CFunction::glue).collect();
         glue.append(&mut functions);
         CProgram { runtime, helpers, declarations, data: std::mem::take(&mut self.data), functions: glue, entry }
     }
 
     /// Emits pending glue and type definitions and the functions they name into `functions`, until nothing is left.
-    fn emit_pending(&mut self, functions: &mut Vec<String>) {
+    fn emit_pending(&mut self, functions: &mut Vec<CFunction>) {
         loop {
             self.drain();
             if !self.emit_referenced(functions) {
@@ -391,7 +433,7 @@ impl<'a> Cx<'a> {
 
     /// Emits the prototypes and bodies of `defs` (those not emitted yet) into `out`. A prototype goes to the
     /// prototype section, so that bodies may call each other in any order (and live in different units).
-    fn emit_functions(&mut self, defs: Vec<DefId>, out: &mut Vec<String>) {
+    fn emit_functions(&mut self, defs: Vec<DefId>, out: &mut Vec<CFunction>) {
         for def in defs {
             if !self.emitted.insert(def) {
                 continue;
@@ -401,14 +443,14 @@ impl<'a> Cx<'a> {
                 let proto = self.body_prototype(body);
                 let _ = writeln!(self.fn_protos, "{proto};");
             }
-            let mut code = self.gen_body(body);
-            code.push('\n');
-            out.push(code);
+            let mut text = self.gen_body(body);
+            text.push('\n');
+            out.push(CFunction { body: Some(def), text });
         }
     }
 
     /// Emits the functions named so far but not emitted yet, until all named ones are; whether there were any.
-    fn emit_referenced(&mut self, out: &mut Vec<String>) -> bool {
+    fn emit_referenced(&mut self, out: &mut Vec<CFunction>) -> bool {
         let mut any = false;
         loop {
             let mut pending: Vec<DefId> = self.referenced.difference(&self.emitted).copied().collect();

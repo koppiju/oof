@@ -31,8 +31,17 @@ impl Cx<'_> {
         module: ModuleId,
         origin: Origin,
     ) -> String {
+        match self.trace_site(exit, func, module, origin) {
+            Some((record, site)) => format!(" {record}({error}, {site});"),
+            None => String::new(),
+        }
+    }
+
+    /// The runtime function that records the exit `exit` at `origin` in the function `func` of `module`, and the
+    /// number of the new trace site it records; `None` without error traces.
+    pub(crate) fn trace_site(&mut self, exit: ErrorExit, func: DefId, module: ModuleId, origin: Origin) -> Option<(&'static str, u32)> {
         if !self.traces.enabled {
-            return String::new();
+            return None;
         }
         let (file, line, col) = self.location(module, origin.span.lo);
         let (kind, record) = match exit {
@@ -42,13 +51,13 @@ impl Cx<'_> {
             ErrorExit::Convert => ("OOFRT_TRACE_FORWARD", "oofrt_trace_convert"),
         };
         let item = items::item_path(self.program, func);
-        let site = self.traces.sites.len();
+        let site = self.traces.sites.len() as u32;
         self.traces.sites.push(format!(
             "{{{}, {}, {line}, {col}, {kind}}}",
             c_str(file.as_bytes()),
             c_str(item.as_bytes())
         ));
-        format!(" {record}({error}, {site});")
+        Some((record, site))
     }
 
     /// The table of the error trace sites, which tells the runtime that the program records traces; empty if it

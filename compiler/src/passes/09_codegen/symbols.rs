@@ -170,11 +170,13 @@ impl Cx<'_> {
     }
 
     /// Name of the static `oofrt_site` of the stack check of the function `func` (`P0001`), which starts at
-    /// `span_lo` in `module`.
+    /// `span_lo` in `module`; defined once.
     pub(crate) fn stack_site(&mut self, func: DefId, module: ModuleId, span_lo: usize) -> String {
         let name = format!("oof_stack_site_{}", func.0);
-        let item = items::item_path(self.program, func);
-        self.define_site(&name, STACK_CHECK_ID, &item, module, span_lo);
+        if self.stack_sites.insert(func) {
+            let item = items::item_path(self.program, func);
+            self.define_site(&name, STACK_CHECK_ID, &item, module, span_lo);
+        }
         name
     }
 

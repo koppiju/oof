@@ -94,8 +94,22 @@ impl Cx<'_> {
         // an operand of unknown type (a constant) takes the type of the first typed operand, or of the result
         let common = tys.iter().flatten().next().copied().or(dty);
         let vals: Vec<String> = args.iter().zip(&tys).map(|(a, t)| self.operand(f, a, t.or(common))).collect();
+        self.cix_code(call, &tys, dty, &vals, &d.expr)
+    }
+
+    /// The C statement of the intrinsic call `call` with the arguments `vals` (C expressions that may be evaluated
+    /// more than once) of the types `tys` (`None`: unknown, a constant), storing its result into the C lvalue `dst`
+    /// of type `dty`. Also used by the LLVM backend, which runs the statement in a helper (`passes::llvm`).
+    pub(crate) fn cix_code(
+        &mut self,
+        call: CixCall,
+        tys: &[Option<TyId>],
+        dty: Option<TyId>,
+        vals: &[String],
+        dst: &str,
+    ) -> String {
+        let common = tys.iter().flatten().next().copied().or(dty);
         let x = |i: usize| vals.get(i).cloned().unwrap_or_default();
-        let dst = &d.expr;
         let kind = common.map(|t| self.kind(t).clone());
         let int = match kind {
             Some(TyKind::Int(i)) => Some(IntC::new(i)),
@@ -232,7 +246,7 @@ impl Cx<'_> {
                 op @ (AtomicLoad | AtomicStore | AtomicSwap | AtomicCmpXchg | AtomicFetchAdd | AtomicFetchSub
                 | AtomicFetchAnd | AtomicFetchOr | AtomicFetchXor | AtomicFetchMin | AtomicFetchMax),
                 ..,
-            ) => self.atomic_op(op, call.orderings, &tys, &vals, d, &dcty),
+            ) => self.atomic_op(op, call.orderings, tys, vals, dst, &dcty),
             (Expect, ..) => format!("{dst} = __builtin_expect(!!({}), {});", x(0), x(1)),
             (BlackBox, ..) => {
                 format!("{{ {dcty} v = {}; __asm__ volatile(\"\" : \"+m\"(v) : : \"memory\"); {dst} = v; }}", x(0))
@@ -266,12 +280,11 @@ impl Cx<'_> {
         orderings: [AtomicOrdering; 2],
         tys: &[Option<TyId>],
         vals: &[String],
-        d: &PlaceC,
+        dst: &str,
         dcty: &str,
     ) -> String {
         let (p, ord) = (vals.first().cloned().unwrap_or_default(), c_order(orderings[0]));
         let v = |i: usize| vals.get(i).cloned().unwrap_or_default();
-        let dst = &d.expr;
         let fetch = |name: &str| format!("{dst} = {name}({p}, {}, {ord});", v(1));
         match op {
             CixOp::AtomicLoad => format!("{dst} = __atomic_load_n({p}, {ord});"),

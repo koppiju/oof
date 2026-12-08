@@ -34,32 +34,20 @@ impl Cx<'_> {
         });
         let walk = match lowered {
             Some(lowered) => lowered,
-            None => match self.mirror_walk_of_owner(f, ty, &value, destination, &dest, &site) {
+            None => match self.mirror_owner_check(
+                f.body,
+                ty,
+                &value,
+                destination,
+                &mut |cx, start| cx.place(f, start).expr,
+                (&dest.root, &site),
+            ) {
                 Some(walk) => walk,
                 None => self.owner_walk(OwnerWalk::NoAncestor, ty, &value, &dest.root, &site),
             },
         };
         // the measurement hook of the runtime counts the executed checks
         if walk.is_empty() { walk } else { format!("OOFRT_OWNERSHIP_CHECK(); {walk}") }
-    }
-
-    /// The ownership check of the single owner `*value` (of the owner type `ty`) that is about to be installed
-    /// into `destination`, following mirrored back links from the destination's root (`mirrors.rs`); `None` if the
-    /// value is not one owner whose object has an ownership parent, or the root has no back link to follow.
-    fn mirror_walk_of_owner(
-        &mut self,
-        f: &FnCx,
-        ty: TyId,
-        value: &str,
-        destination: &Place,
-        dest: &PlaceC,
-        site: &str,
-    ) -> Option<String> {
-        let target = self.owner_target(ty)?;
-        let object = self.object_parent_header(target, "o0")?;
-        let walk = self.mirror_walk_check(f, &object, destination, dest, site)?;
-        let tcty = self.cty_ref(target);
-        Some(format!("{{ {tcty} *o0 = *({value}); if (o0) {{ {walk} }} }}"))
     }
 
     /// A destruction group (book: `hbc/destruction.md`, "The protocol"): each phase of the protocol on all members
