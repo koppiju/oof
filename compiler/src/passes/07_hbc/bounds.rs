@@ -194,6 +194,15 @@ fn mentions_local(f: &Fact, l: Local) -> bool {
     }
 }
 
+/// Whether the fact is about the boolean (or the lock binding) `l`, or holds depending on its value.
+fn about_bool(f: &Fact, l: Local) -> bool {
+    match f {
+        Fact::Cmp(c, ..) | Fact::False(c) | Fact::True(c) | Fact::Held(c) => *c == l,
+        Fact::When(c, _) | Fact::Unless(c, _) => *c == l,
+        _ => false,
+    }
+}
+
 /// Whether the fact is about integers and sequences only, not about booleans (a comparison, a constant boolean or an
 /// implication) or a held lock: the facts that may become implications.
 fn is_plain(f: &Fact) -> bool {
@@ -652,9 +661,11 @@ impl<'r> Bounds<'r> {
             StatementKind::SetNone(p) => self.write(s, p),
             // a dead local keeps the value it had (facts about it stay true); it gets a new value only after
             // `StorageLive`, so the facts end there. Keeping them matters for temporaries such as the length read by a
-            // loop condition (`while i < this.v.len { this.v[i] }`), which die before the branch.
+            // loop condition (`while i < this.v.len { this.v[i] }`), which die before the branch. The facts about a
+            // boolean (and those that hold depending on its value) are used only where it is read, which a dead local
+            // is not: they end with it, so that the implications of the many conditions of a long body do not pile up.
             StatementKind::StorageLive(l) => Self::kill_local(s, *l),
-            StatementKind::StorageDead(l) => s.retain(|f| *f != Fact::Held(*l)),
+            StatementKind::StorageDead(l) => s.retain(|f| !about_bool(f, *l)),
             StatementKind::Drop(_) | StatementKind::DestroyGroup { .. } => {
                 // user destructors are implicit calls
                 if runs_destructors(self.rel, self.body, st) {
