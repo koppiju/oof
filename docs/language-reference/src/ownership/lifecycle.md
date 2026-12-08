@@ -23,7 +23,9 @@ A value is destroyed when its owning place is
 - a field, element or allocation target of a value that is destroyed,
 - explicitly consumed by `discard`.
 
-Places that are uninitialized or moved-out at that point are skipped. Copy types have no destruction.
+Places that are uninitialized or moved-out at that point are skipped. Copy types have no destruction, except for the
+links they hold: a local variable whose value only holds links ends after its last use, not at the end of its block
+(*since 0.0.6*, see [How long a link lives](../hbc/lifetime.md#how-long-a-link-lives)).
 
 Destroying a value of a struct or enum without `copy` first runs its destructor, if it is run implicitly (see below),
 and then destroys its fields (the payload of the variant it holds) in declaration order. Copy types have no

@@ -67,15 +67,26 @@ A reason names a fact the analysis could not establish and why:
 |---|---|
 | *unknown callee* | a call through a function pointer, to an `extern` function, or to a function whose effects are not known |
 | *stored link* | a link is loaded from or stored into a heap object, so its lifetime is not bounded by a scope |
-| *path join* | the fact holds on some control-flow paths but not on others; for a check in a tracked region: the named link variables may still point into the checked storage |
+| *path join* | the fact holds on some control-flow paths but not on others; for a check in a tracked region: the named link variables may still point into the checked storage (they are used afterwards: a lifetime check is then a compile error, see below) |
 | *loop* | the fact holds in the first iteration of a loop but cannot be shown to hold in later ones |
-| *unused link* | the named link variables (or local structs, enums and arrays of links) are not used after the check, but still hold their links: a link lives until the end of its scope (*since 0.0.6*) |
 | *dynamic index* | the accessed element depends on a value computed at run time |
 | *parameter* | the fact depends on the arguments passed by the callers |
 | *heap target* | links may point into a heap object that is not part of a tracked [region](lifetime.md#links-into-owned-storage) (it is reached through a parameter whose callers the analysis cannot vouch for, or its region was opened); such links are counted at run time |
 | *threads* | the storage may be used by several threads: a context holds a view on it, or it is shared-mutable storage that another thread may lock |
 | *metadata use* | another runtime operation (an access or ownership check or its bookkeeping) reads the metadata of the local variable, so it keeps its header and the links into it stay counted |
 | *assumed* | the program assumes the condition of an [`assume`](assume.md) statement, which the analysis does not prove |
+
+The reason *unused link* of earlier versions is gone since 0.0.6: a link variable that is not used after a check has
+ended at its last use (see [How long a link lives](lifetime.md#how-long-a-link-lives)).
+
+## Lifetime checks of live link variables
+
+*Since 0.0.6.* A lifetime check that a link variable (or a local value of links) may make fail, while the variable is
+used after the check, is a static obligation: with optimized instrumentation the program is rejected with an error
+that names the destruction or move, where the link was created and where it is used afterwards, instead of
+reporting the check (`--hbc=full` leaves the check to run time). `assume unlinked(..)` before the destruction keeps
+it as the runtime check of the assumption. The checks that only links stored in heap objects may make fail stay
+runtime checks.
 
 ## Refuted checks
 

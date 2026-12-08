@@ -49,8 +49,11 @@ therefore requires that no link can reach the place:
   another field of the same object fails it as well.
 
 The check is the lifetime check `L` of a destruction (the storage is not destroyed, but it must not be linked to): it
-is a compile error where the compiler can show that a link definitely still points into the storage, it is
-eliminated where hybrid borrow checking proves that no link can, and a reported runtime check otherwise.
+is a compile error where the compiler can show that a link definitely still points into the storage, or where a
+link variable that may point into it is used after the move (*since 0.0.6*, see
+[How long a link lives](../hbc/lifetime.md#how-long-a-link-lives)); it is eliminated where hybrid borrow checking
+proves that no link can, and a reported runtime check otherwise. A link variable that is not used after the move
+has ended at its last use and does not count.
 
 ```oof
 mut s := S(1, new Leaf(2))

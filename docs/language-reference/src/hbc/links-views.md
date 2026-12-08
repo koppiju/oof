@@ -16,8 +16,11 @@ Creating a `&mut` link requires a mutable place: a `mut` variable, a field reach
 target of a `&mut` link or of an owner `*mut T` that is not frozen (see
 [Mutable places](../expr/index.md#mutable-places)).
 
-A link stored in a local variable exists until the end of the variable's scope, until the variable is assigned a
-different link, or until its value is moved away. It does not end at its last use.
+A link stored in a local variable ends after its last use on every path (*since 0.0.6*; before, it lived until the
+end of the variable's scope), at the latest when the variable is assigned a different link or its value is moved
+away. A link stored in a field of a heap object or in a growable array exists until it is overwritten or its holder
+is destroyed. Held views (below) are not links: a `lock` block and an arm with in-place bindings hold their view,
+and their bindings, until the end of their block (see [How long a link lives](lifetime.md#how-long-a-link-lives)).
 
 ## Accesses
 
