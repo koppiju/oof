@@ -48,7 +48,7 @@ impl Ll<'_, '_> {
             }
             // MIR construction lowers them to tests of checks (runtime operations); `ignore` is lowered to a leak
             Intrinsic::Unlinked | Intrinsic::Owns | Intrinsic::Unviewed | Intrinsic::Unlocked | Intrinsic::Ignore => Ok(()),
-            Intrinsic::Join | Intrinsic::Cancel => Err("joining contexts".into()),
+            Intrinsic::Join | Intrinsic::Cancel => self.join(f, i, args, dest),
             Intrinsic::Cix(call) => self.cix(f, call, args, dest),
         }
     }

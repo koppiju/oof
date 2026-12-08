@@ -12,6 +12,7 @@
 //! `concurrency` (context starts, joins, locks), `frames` (variables stored as roots, the stack check).
 
 mod arith;
+mod concurrency;
 mod frames;
 mod intrinsics;
 mod operands;
@@ -57,6 +58,10 @@ pub(crate) struct FnLl<'b> {
     pub(crate) last_r_site: Option<String>,
     /// the storage of the pin state of each pinned window (`hbc::pins`)
     pub(crate) pins: Vec<Value>,
+    /// the private cells of the bindings of `lock` blocks lowered to atomic accesses
+    pub(crate) cells: HashMap<Local, Value>,
+    /// the update of such a block whose compare-and-swap loop is open
+    pub(crate) update: Option<self::concurrency::Update>,
     /// the block being generated
     pub(crate) block: usize,
 }
@@ -76,9 +81,6 @@ impl FnLl<'_> {
 impl Ll<'_, '_> {
     /// Generates the IR function of `body`.
     pub(crate) fn function(&mut self, body: &Body) -> Gen<()> {
-        if !body.locks.atomic.is_empty() {
-            return Err("`lock` blocks lowered to atomic accesses".into());
-        }
         let abi = self.body_abi(body);
         if abi.internal {
             self.define_adapter(body, &abi);
@@ -95,6 +97,8 @@ impl Ll<'_, '_> {
             ret_addr: None,
             last_r_site: None,
             pins: Vec::new(),
+            cells: HashMap::new(),
+            update: None,
             block: 0,
         };
         let headered = self.cx.headered_locals(body);
@@ -199,9 +203,8 @@ impl Ll<'_, '_> {
                     }
                 }
                 StatementKind::StorageDead(l) => self.forget_frame(f, *l),
-                StatementKind::ReleaseInner { .. } | StatementKind::ReleaseLocks { .. } => {
-                    return Err("the locks of `lock` blocks".into());
-                }
+                StatementKind::ReleaseInner { root, .. } => self.inner_unlock(f, root)?,
+                StatementKind::ReleaseLocks { targets } => self.unlock(f, targets)?,
                 // obligations are proven (and removed) by hybrid borrow checking
                 StatementKind::EmptyObligation(_) | StatementKind::CondObligation(_) | StatementKind::Nop => {}
                 StatementKind::SetNone(place) => self.set_none(f, place)?,

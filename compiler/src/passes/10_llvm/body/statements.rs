@@ -18,7 +18,9 @@ impl Ll<'_, '_> {
         origin: Origin,
     ) -> Gen<()> {
         let cleared = self.mirrored_field(f, at, place, rv)?;
-        self.assign(f, place, rv, origin)?;
+        if !self.atomic_access(f, place, rv, origin, &at.0.statements[at.1 + 1..])? {
+            self.assign(f, place, rv, origin)?;
+        }
         if let Some(field) = cleared {
             self.clear_field(f, &field)?;
         }

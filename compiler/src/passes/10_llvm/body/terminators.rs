@@ -104,7 +104,7 @@ impl Ll<'_, '_> {
     fn call(&mut self, f: &mut FnLl, callee: &Callee, args: &[Operand], lent: &[Lent], dest: &Place, origin: Origin) -> Gen<()> {
         let (abi, param_tys, flags, mut values) = match callee {
             Callee::Intrinsic { kind, site } => return self.intrinsic(f, *kind, *site, args, dest, origin),
-            Callee::Spawn(_) => return Err("context starts".into()),
+            Callee::Spawn(s) => return self.spawn(f, s, args, dest, origin),
             Callee::Fn(def) => {
                 if self.cx.typed.implicit_destructor_owner(*def).is_some() {
                     return Err("a direct call of an implicit destructor".into());
