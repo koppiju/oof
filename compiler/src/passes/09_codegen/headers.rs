@@ -52,6 +52,13 @@ impl Cx<'_> {
         }
     }
 
+    /// The C type of the storage of a variable of type `ty` stored as a root (an unnamed struct, for the checks of
+    /// the layouts other backends compute, `passes::llvm`).
+    pub(crate) fn frame_storage_type(&mut self, ty: TyId) -> String {
+        let cty = self.cty(ty);
+        variable_storage(self.headers.metadata(), &cty)
+    }
+
     /// The header expression of the local `_{local}` stored as a root.
     pub(crate) fn frame_root(&self, local: u32) -> String {
         variable_root(self.headers.metadata(), &format!("_{local}_r"))

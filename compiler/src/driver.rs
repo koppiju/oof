@@ -20,6 +20,7 @@ use crate::passes::hbc::{self, HbcOutput};
 use crate::passes::mir_build::{self, MirOutput};
 use crate::datastructures::library::{LibraryFns, PreludeModules};
 use crate::passes::monomorphization;
+use crate::passes::llvm;
 use crate::passes::report;
 use crate::passes::resolver::{DiskSources, Program, SourceProvider, load_program_with};
 use crate::datastructures::symbols::SymbolTable;
@@ -29,9 +30,33 @@ use crate::utils::diag::{Diag, Diags, Severity, plain, unique};
 use crate::utils::items::item_path;
 use crate::utils::timing;
 
+/// The code generator that builds the executable (`--backend`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Backend {
+    /// C, compiled by `$CC` (`codegen`)
+    #[default]
+    C,
+    /// textual LLVM IR, compiled by clang, with the C parts of the C backend (`passes::llvm`, D72; a preview: a
+    /// program with a construct it does not translate yet is rejected)
+    Llvm,
+}
+
+impl Backend {
+    /// The backend named `c` or `llvm`.
+    pub fn from_name(name: &str) -> Option<Backend> {
+        match name {
+            "c" => Some(Backend::C),
+            "llvm" => Some(Backend::Llvm),
+            _ => None,
+        }
+    }
+}
+
 /// Options of the pipeline.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Options {
+    /// the code generator (`--backend=c|llvm`)
+    pub backend: Backend,
     pub hbc: HbcMode,
     /// runtime lowering of the ownership checks and their bookkeeping
     pub ownership_repr: OwnershipRepr,
@@ -373,15 +398,28 @@ fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String], options: Optio
         let assert_flags = options.runtime_asserts.then_some("-DOOFRT_ASSERTS");
         let user_flags = cflags.iter().map(String::as_str).chain(env_flags.split_whitespace());
         let flags: Vec<&str> = layout_flags.chain(assert_flags).chain(user_flags).collect();
-        let c = timing::time("C codegen", || {
-            let c = codegen::emit_program(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics);
-            let sources = c.sources(c_units(&c, &flags));
-            let lines: usize = sources.units.iter().chain(&sources.header).map(|s| s.lines().count()).sum();
-            timing::note(|| format!("{lines} lines, {} bytes of C, {} units", c.size(), sources.units.len()));
-            sources
-        });
         let symbols = codegen::stack_usage::Symbols::of(&hbc.stack, &|context| item_path(program, context));
-        report.stack = timing::time("C build", || codegen::build_with_stack_bounds(&c, out, &flags, &symbols))?;
+        report.stack = match options.backend {
+            Backend::C => {
+                let c = timing::time("C codegen", || {
+                    let c = codegen::emit_program(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics);
+                    let sources = c.sources(c_units(&c, &flags));
+                    let lines: usize = sources.units.iter().chain(&sources.header).map(|s| s.lines().count()).sum();
+                    timing::note(|| format!("{lines} lines, {} bytes of C, {} units", c.size(), sources.units.len()));
+                    sources
+                });
+                timing::time("C build", || codegen::build_with_stack_bounds(&c, out, &flags, &symbols))?
+            }
+            Backend::Llvm => {
+                let generated = timing::time("LLVM codegen", || {
+                    llvm::emit_program(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics)
+                });
+                let generated = generated.map_err(|e| e.to_string())?;
+                timing::note(|| format!("{} bytes of IR, {} bytes of bridge", generated.ir.len(), generated.bridge.len()));
+                let units = c_units(&generated.c, &flags);
+                timing::time("LLVM build", || llvm::build::build(&generated, units, out, &flags, &symbols))?
+            }
+        };
         if let Some(stack) = &mut report.stack {
             report::stack::name_functions(program, stack);
         }
@@ -434,7 +472,7 @@ fn dump_mir(checked: &Checked) {
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] \
                      [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
-                     [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
+                     [--backend=c|llvm] [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
                      oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
@@ -560,6 +598,10 @@ impl Job {
                     let names: Vec<String> = MirrorTier::names().map(|n| format!("`{n}`")).collect();
                     format!("error: unknown mirror tier in `{flag}` (expected one of {})", names.join(", "))
                 })?;
+            }
+            _ if let Some(name) = flag.strip_prefix("--backend=") => {
+                self.options.backend =
+                    Backend::from_name(name).ok_or_else(|| format!("error: unknown backend `{name}` (c, llvm)"))?;
             }
             _ if let Some(name) = flag.strip_prefix("--metadata=") => {
                 self.options.metadata = Metadata::from_name(name).ok_or_else(|| {

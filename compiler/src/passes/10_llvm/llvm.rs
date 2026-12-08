@@ -1,0 +1,118 @@
+//! LLVM code generation (pass 10, D72): translates the MIR bodies into textual LLVM IR (`.ll`), which clang
+//! compiles; the executable links it with the C parts of the program and the C runtime `oofrt`.
+//!
+//! **Phase 1 architecture** (`.agent/notes/llvm-backend.md`): the backend shares everything that is not the code of a
+//! body with the C backend (`codegen`), which generates the program first:
+//!
+//! - the **support** in C ([`CProgram::without_bodies`]): the type definitions, the glue (destruction, ownership
+//!   walks, retains, isolation), the global data (sites, string literals, globals) and the entry (`main`, the
+//!   initialization of the globals), compiled by `$CC` like the C backend's code;
+//! - the **IR module** ([`LlvmProgram::ir`]): one function per MIR body, generated here;
+//! - the **bridge** in C ([`LlvmProgram::bridge`], `bridge.rs`), compiled by clang to bitcode and linked into the IR
+//!   module before it is optimized: wrappers that make the runtime's inline functions callable (they inline back),
+//!   C helpers for the statements whose code the C backend generates per type (`count_link`, `retain_links`, ...),
+//!   the C-ABI entry points of the IR functions that take or return aggregates, and the checks of every layout the
+//!   IR relies on (`layout.rs`).
+//!
+//! So the instrumentation ABI (the runtime calls, their site records, the glue) is the C backend's, unchanged: the
+//! report and the runtime checks are the same with both backends.
+//!
+//! **Values.** Every local lives in stack memory (`alloca`), places are addresses, scalars are loaded and stored,
+//! aggregates are copied with `memcpy` (`ir.rs`). Between the program's own functions aggregates are passed by
+//! address and returned through a result address (`abi.rs`); C sees every function with its C prototype.
+//!
+//! **Coverage.** A construct the backend does not translate yet is an [`Unsupported`] error for the whole program,
+//! never wrong code.
+//!
+//! **Files:** `ir.rs` (textual IR), `layout.rs` (layouts of the C representation), `abi.rs` (signatures, calls),
+//! `bridge.rs` (the C bridge), `body.rs` with `body/` (the code of bodies), `build.rs` (clang, frames).
+
+mod abi;
+mod body;
+mod bridge;
+pub mod build;
+mod calls;
+mod ir;
+mod layout;
+mod module;
+
+use std::collections::HashMap;
+
+use crate::datastructures::ir::mir;
+use crate::datastructures::layout::{MirrorPlan, OwnershipPlan, RootHeaders};
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::sigs::Typed;
+use crate::passes::codegen::{self, CFunction, CProgram, Cx, Diagnostics};
+use crate::passes::resolver::Program;
+use crate::utils::items;
+
+use self::bridge::Bridge;
+use self::layout::Layouts;
+use self::module::Module;
+
+/// A construct of a body that the LLVM backend does not translate yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unsupported {
+    /// the function whose body has it
+    pub function: String,
+    /// what it is
+    pub what: String,
+}
+
+impl std::fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "not yet supported by the LLVM backend: {} (in `{}`); build with `--backend=c`", self.what, self.function)
+    }
+}
+
+/// The result of translating a part of a body: `Err` names the construct that is not supported yet.
+pub(crate) type Gen<T> = Result<T, String>;
+
+/// The program for the LLVM backend: the C support, the IR module and the bridge.
+#[derive(Debug, Clone)]
+pub struct LlvmProgram {
+    /// the C code of the program; its bodies are left out of the build ([`CProgram::without_bodies`])
+    pub c: CProgram,
+    /// the IR module with the functions of the bodies
+    pub ir: String,
+    /// the C bridge linked into the IR module
+    pub bridge: String,
+}
+
+/// Generates the program for the LLVM backend, or names the first construct it does not support.
+pub fn emit_program(
+    program: &Program,
+    typed: &Typed,
+    bodies: &HashMap<DefId, mir::Body>,
+    ownership: &OwnershipPlan,
+    headers: &RootHeaders,
+    mirrors: &MirrorPlan,
+    diagnostics: Diagnostics,
+) -> Result<LlvmProgram, Unsupported> {
+    let (c, generated) = codegen::emit_program_with(program, typed, bodies, ownership, headers, mirrors, diagnostics, generate);
+    let (ir, bridge) = generated?;
+    Ok(LlvmProgram { c, ir, bridge })
+}
+
+/// The IR module and the bridge of the bodies whose C code is `functions`, generated with the C backend's context.
+fn generate(cx: &mut Cx, functions: &[CFunction]) -> Result<(String, String), Unsupported> {
+    let mut ll = Ll { cx, layouts: Layouts::default(), module: Module::default(), bridge: Bridge::default() };
+    for def in functions.iter().filter_map(|f| f.body) {
+        let body = &ll.cx.bodies[&def];
+        if let Err(what) = ll.function(body) {
+            let function = items::item_path(ll.cx.program, def);
+            return Err(Unsupported { function, what });
+        }
+    }
+    let bridge = ll.bridge.text(ll.cx, &ll.layouts);
+    Ok((ll.module.text(), bridge))
+}
+
+/// The state of LLVM code generation: the C backend's context (types, glue, data, names), the layouts used, the IR
+/// module and the bridge.
+pub(crate) struct Ll<'c, 'a> {
+    pub(crate) cx: &'c mut Cx<'a>,
+    pub(crate) layouts: Layouts,
+    pub(crate) module: Module,
+    pub(crate) bridge: Bridge,
+}

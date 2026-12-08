@@ -229,7 +229,7 @@ struct Sink {
 }
 
 /// The C expression of the format specification `spec`: `NULL` for the default one.
-fn c_spec(spec: &FormatSpec) -> String {
+pub(crate) fn c_spec(spec: &FormatSpec) -> String {
     if *spec == FormatSpec::default() {
         return "NULL".into();
     }

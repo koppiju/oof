@@ -32,3 +32,7 @@ pub mod report;
 #[path = "09_codegen/codegen.rs"]
 pub mod codegen;
 
+
+/// LLVM code generation (D72): MIR bodies → textual LLVM IR, built with the C parts of `codegen`.
+#[path = "10_llvm/llvm.rs"]
+pub mod llvm;

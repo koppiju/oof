@@ -1,0 +1,228 @@
+//! The IR of MIR bodies: one function per body, one block per basic block.
+//!
+//! Every local with a value has stack storage (an `alloca`); a local that is the storage root of a linked place
+//! (the C backend decides which, `Cx::headered_locals`) is stored as a root with its metadata, like the C backend's
+//! `_N_r` ([`frame_storage`]). Every place is translated into its address together with the storage root it lies in
+//! (`places.rs`).
+//!
+//! **Files** (sub-modules in `body/`, each an `impl Ll` block): `places` (addresses and storage roots), `operands`
+//! (operands, constants, optional values), `statements` (what goes around assignments, drops), `rvalues`
+//! (assignments), `arith` (checked arithmetic, comparisons, casts), `runtime_ops` (runtime operations, destruction
+//! groups), `terminators` (control flow, calls), `intrinsics` (printing, growable arrays, `cix`, ...),
+//! `concurrency` (context starts, joins, locks), `frames` (variables stored as roots, the stack check).
+
+mod arith;
+mod frames;
+mod intrinsics;
+mod operands;
+mod places;
+mod rvalues;
+mod statements;
+mod terminators;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use super::abi::FnAbi;
+use super::ir::{FnBuilder, Scalar, Value};
+use super::layout::Repr;
+use super::{Gen, Ll};
+use crate::datastructures::ir::mir::{
+    BasicBlock, Body, Local, RETURN_PLACE, StatementKind,
+};
+use crate::datastructures::types::def::ModuleId;
+use crate::datastructures::types::ty::TyKind;
+use crate::utils::items;
+
+pub(crate) use self::frames::frame_storage;
+pub(crate) use self::places::{PlaceLl, PlaceTy, Root};
+
+/// The state of generating one function.
+pub(crate) struct FnLl<'b> {
+    pub(crate) body: &'b Body,
+    pub(crate) module: ModuleId,
+    pub(crate) b: FnBuilder,
+    /// the address of the value of each local that has one
+    locals: Vec<Option<Value>>,
+    /// the locals stored as roots, with the address of their storage
+    pub(crate) frames: BTreeMap<Local, Value>,
+    /// the lending flags (D193) of the parameters that take one
+    pub(crate) lending: HashMap<Local, Value>,
+    /// in an implicit destructor: the availability mask, the address of the destroyed value and the flag that the
+    /// destructor unpacked its receiver (`codegen::symbols::AVAIL_PARAM` and the two after it)
+    pub(crate) destructor: Option<[Value; 3]>,
+    /// the address the result is returned through (internal functions with an aggregate result)
+    ret_addr: Option<Value>,
+    /// the site of the last relocation check, which `push` reports when it grows the array
+    pub(crate) last_r_site: Option<String>,
+    /// the storage of the pin state of each pinned window (`hbc::pins`)
+    pub(crate) pins: Vec<Value>,
+    /// the block being generated
+    pub(crate) block: usize,
+}
+
+impl FnLl<'_> {
+    /// The address of the value of the local `l` (`None`: it has no value).
+    pub(crate) fn local(&self, l: Local) -> Option<&Value> {
+        self.locals[l.0 as usize].as_ref()
+    }
+}
+
+impl Ll<'_, '_> {
+    /// Generates the IR function of `body`.
+    pub(crate) fn function(&mut self, body: &Body) -> Gen<()> {
+        if !body.locks.atomic.is_empty() {
+            return Err("`lock` blocks lowered to atomic accesses".into());
+        }
+        let abi = self.body_abi(body);
+        if abi.internal {
+            self.define_adapter(body, &abi);
+        }
+        let module = items::def_module(self.cx.program, body.owner);
+        let mut f = FnLl {
+            body,
+            module,
+            b: FnBuilder::default(),
+            locals: Vec::new(),
+            frames: BTreeMap::new(),
+            lending: HashMap::new(),
+            destructor: None,
+            ret_addr: None,
+            last_r_site: None,
+            pins: Vec::new(),
+            block: 0,
+        };
+        let headered = self.cx.headered_locals(body);
+        self.allocate_locals(&mut f, &headered);
+        f.b.label("start");
+        self.bind_params(&mut f, &abi);
+        self.init_frames(&mut f);
+        let stack_check = self.cx.stack_checks.get(&body.owner).copied();
+        if let Some(reported) = stack_check {
+            self.stack_check(&mut f, reported.lo);
+        }
+        // the result of a fallible function is a success until a failure is assigned (see `mir::RETURN_PLACE`)
+        if let TyKind::Result { .. } = self.cx.kind(body.local(RETURN_PLACE).ty)
+            && let Some(ret) = f.local(RETURN_PLACE).cloned()
+        {
+            f.b.store(&Value::int(Scalar::I32, 0), &ret);
+        }
+        for _ in &body.pinned {
+            let state = f.b.alloca(PIN_STATE_BYTES, 16);
+            f.pins.push(state);
+        }
+        for (i, block) in body.blocks.iter().enumerate() {
+            f.block = i;
+            f.b.label(&format!("bb{i}"));
+            self.block(&mut f, block)?;
+        }
+        let attrs = if stack_check.is_some() { " noinline nounwind" } else { " nounwind" };
+        let name = abi.callee.trim_start_matches('@').to_string();
+        let text = format!(
+            "; {}\ndefine hidden {} {}({}){attrs} {{\n{}}}\n",
+            items::item_path(self.cx.program, body.owner),
+            abi.ret_type(),
+            abi.callee,
+            abi.param_list(),
+            f.b.finish()
+        );
+        self.module.define(&name, text);
+        Ok(())
+    }
+
+    /// Gives every local with a value its storage (as a root if it is in `headered`).
+    fn allocate_locals(&mut self, f: &mut FnLl, headered: &HashSet<Local>) {
+        let metadata = self.cx.headers.metadata();
+        for (i, decl) in f.body.locals.iter().enumerate() {
+            let layout = match self.repr(decl.ty) {
+                Repr::Zst => {
+                    f.locals.push(None);
+                    continue;
+                }
+                r => r.layout(),
+            };
+            if let Repr::Aggregate(_) = self.repr(decl.ty) {
+                self.layouts.layout(self.cx, decl.ty);
+            }
+            let local = Local(i as u32);
+            if headered.contains(&local) {
+                let (storage, offset) = frame_storage(metadata, layout);
+                let start = f.b.alloca(storage.size, storage.align);
+                let value = f.b.entry_offset(&start, offset);
+                self.layouts.frame(decl.ty, storage.size);
+                f.frames.insert(local, start);
+                f.locals.push(Some(value));
+            } else {
+                f.locals.push(Some(f.b.alloca(layout.size, layout.align)));
+            }
+        }
+    }
+
+    /// Stores the parameters into the storage of their locals and names the hidden parameters.
+    fn bind_params(&mut self, f: &mut FnLl, abi: &FnAbi) {
+        let mut params = abi.params.iter().enumerate();
+        if let Repr::Aggregate(_) = abi.ret {
+            f.ret_addr = Some(Value::ptr("%ret"));
+        }
+        for arg in f.body.args() {
+            let Some(addr) = f.local(arg).cloned() else { continue };
+            let (i, repr) = params.next().expect("a parameter per argument with a value");
+            match repr {
+                Repr::Scalar(s) => f.b.store(&Value::new(s.ty, format!("%a{i}")), &addr),
+                _ => f.b.memcpy(&addr, &Value::ptr(format!("%a{i}")), repr.layout().size),
+            }
+        }
+        let mut hidden = params.map(|(i, r)| Value::new(r.scalar().unwrap_or(Scalar::Ptr), format!("%a{i}")));
+        if self.cx.typed.implicit_destructor_owner(f.body.owner).is_some() {
+            let mut next = || hidden.next().expect("the hidden parameters of a destructor");
+            f.destructor = Some([next(), next(), next()]);
+        }
+        for p in &f.body.lending_flags {
+            f.lending.insert(*p, hidden.next().expect("a lending flag"));
+        }
+    }
+
+    /// The statements and the terminator of a block.
+    fn block(&mut self, f: &mut FnLl, block: &BasicBlock) -> Gen<()> {
+        for (i, stmt) in block.statements.iter().enumerate() {
+            let origin = stmt.origin;
+            match &stmt.kind {
+                StatementKind::Assign(place, rv) => self.assign_statement(f, (block, i), place, rv, origin)?,
+                StatementKind::StorageLive(l) => {
+                    if f.frames.contains_key(l) {
+                        self.frame_reset(f, *l);
+                    }
+                }
+                StatementKind::StorageDead(l) => self.forget_frame(f, *l),
+                StatementKind::ReleaseInner { .. } | StatementKind::ReleaseLocks { .. } => {
+                    return Err("the locks of `lock` blocks".into());
+                }
+                // obligations are proven (and removed) by hybrid borrow checking
+                StatementKind::EmptyObligation(_) | StatementKind::CondObligation(_) | StatementKind::Nop => {}
+                StatementKind::SetNone(place) => self.set_none(f, place)?,
+                StatementKind::DestroyGroup { .. } => return Err("destruction groups".into()),
+                StatementKind::Drop(place) => self.drop_place(f, place)?,
+                StatementKind::Rt(_) => return Err("runtime operations of hybrid borrow checking".into()),
+            }
+        }
+        self.terminator(f, block)
+    }
+
+    /// The address and type of the result of the function being generated, for a `return`.
+    fn return_value(&mut self, f: &mut FnLl) -> Option<Value> {
+        let addr = f.local(RETURN_PLACE)?.clone();
+        let ty = f.body.local(RETURN_PLACE).ty;
+        match self.repr(ty) {
+            Repr::Scalar(s) => Some(f.b.load(s.ty, &addr)),
+            Repr::Aggregate(l) => {
+                let ret = f.ret_addr.clone().expect("an aggregate result is returned through an address");
+                f.b.memcpy(&ret, &addr, l.size);
+                None
+            }
+            Repr::Zst => None,
+        }
+    }
+}
+
+/// The bytes the backend reserves for the pin state of a pinned window (`oofrt_pin_state`; the bridge checks that
+/// it fits).
+pub(crate) const PIN_STATE_BYTES: u64 = 64;
