@@ -163,7 +163,7 @@ impl Check<'_> {
         for a in advice {
             d = d.note(format!("{}.", capitalized(&a.why))).hint(a.remedy.hint.clone());
             if let Some(i) = a.remedy.insertion {
-                d = d.fix(Fix::replace(i.title, Span::new(i.at, i.at), i.text));
+                d = d.fix(Fix::replace(i.title.clone(), i.span(), i.text));
             }
         }
         d.hint(hint(cap))

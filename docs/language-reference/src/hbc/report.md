@@ -409,7 +409,8 @@ return an optional (`?&Player`): test `players.len > 0` and return `none` otherw
 
 The precondition is also a quick fix: the editor offers "add the precondition `players.len > 0`", which writes
 `: players.len > 0` after the parameter (or `&& players.len > 0` after a condition it already has), and the JSON
-report lists it in the entry's `fixes` (`title`, `location`, `insert`). Static-mode errors carry the same fix.
+report lists it in the entry's `fixes` (`title`, `location`, `insert`; a fix that replaces source text also has
+`replaced`, the number of bytes it replaces). Static-mode errors carry the same fix.
 
 The compiler tries a few forms of conditions over the parameters the function never assigns:
 
@@ -430,6 +431,32 @@ The same advice is given for integer operations that may panic, which `--report=
 unsigned `a - b`, `a >= 5` for `a - 5`, and for `+`, `*` and shifts the largest bound under which the operation
 cannot overflow (`b <= 155` for `a + b` of `u8` with `a: a <= 100`; `s <= 31` for `x << s` of `u32`). Where only
 bounds on both operands help, both are named, without a quick fix.
+
+**Shared storage.** No precondition is suggested for an index into an array reached through the binding of a `lock`
+block on `sync` storage: the condition would hold where the function is called, but other tasks may change the
+length before the block acquires its lock. What removes the check is a test inside the block, where the lock keeps
+the length fixed ([hierarchical locks](../concurrency.md#hierarchical-locks)):
+
+```oof
+u0 reward(usize i) {
+    lock world as w {
+        lock w.players as ps {
+            lock ps[i].stats as mut s { s.score += 10 }
+        }
+    }
+}
+```
+
+```text
+Why it can't be proven: the index `i` comes from a parameter and the length from shared data: a precondition
+`i < ps.len` would hold only where the function is called, and other tasks may change `ps.len` before the `lock`
+block holds it.
+How to remove it: test `i < ps.len` inside the `lock` block, around the access: the lock keeps the length fixed
+while the block runs (`if i < ps.len { .. }`); a precondition cannot do this.
+```
+
+Where the statement of the check starts its line, the quick fix "test `i < ps.len` around the statement" wraps it
+in `if i < ps.len { .. }`.
 
 ### Other hints
 

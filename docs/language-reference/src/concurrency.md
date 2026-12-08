@@ -605,8 +605,9 @@ The rules:
   }
   ```
 
-  A test before the block, or in an earlier `lock` block, does not hold inside it: other tasks may change the
-  length in between.
+  A test before the block, or in an earlier `lock` block, does not hold inside it — other tasks may change the
+  length in between — and nor does a precondition (the report suggests the test inside the block instead,
+  [missing preconditions](hbc/report.md#missing-preconditions)).
 - **Write locks need no inner locks.** Under a write lock (`lock world as mut w`) the whole value is the block's;
   inner `lock` blocks on places inside it are [held views](hbc/links-views.md#held-views) as on other storage.
   Likewise, under a read lock whose inner locks all read, nobody writes the value, and its inner locks cost nothing.

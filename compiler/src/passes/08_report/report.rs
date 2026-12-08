@@ -453,7 +453,7 @@ pub(super) fn group_note(g: &groups::Group) -> Diag {
     let d = g.bookkeeping.iter().fold(d, |d, (item, b)| d.label(b.site.0, b.site.1, label(item, b)));
     let d = e.explanation.iter().fold(d, |d, n| d.note(n.clone()));
     let d = e.hints.iter().fold(d, |d, h| d.note(wording::how_to_remove(h)));
-    e.fixes.iter().fold(d, |d, f| d.fix(Fix::replace(f.title.clone(), Span::new(f.at, f.at), f.insert.clone())))
+    e.fixes.iter().fold(d, |d, f| d.fix(Fix::replace(f.title.clone(), f.span(), f.insert.clone())))
 }
 
 /// The insertions of the remedies among `reasons` (quick fixes).
@@ -464,12 +464,13 @@ fn insertions(reasons: &[Reason]) -> Vec<Insertion> {
 /// The quick fix of an entry for an insertion into `module`, with its location.
 fn entry_fix(program: &Program, module: ModuleId, i: Insertion) -> EntryFix {
     let (file, line, col) = short_location(program, module, i.at);
-    EntryFix { title: i.title, location: format!("{file}:{line}:{col}"), at: i.at, insert: i.text }
+    let location = format!("{file}:{line}:{col}");
+    EntryFix { title: i.title, location, at: i.at, insert: i.text, replaced: i.replaced }
 }
 
 /// The quick fix of an insertion.
 fn quick_fix(i: &Insertion) -> Fix {
-    Fix::replace(i.title.clone(), Span::new(i.at, i.at), i.text.clone())
+    Fix::replace(i.title.clone(), i.span(), i.text.clone())
 }
 
 /// The headline of the entry `e` of `item`: "runtime check L0001 in `List::pop`: overwriting `prev.next` destroys

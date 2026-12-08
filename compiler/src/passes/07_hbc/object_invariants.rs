@@ -1173,11 +1173,8 @@ impl Candidates {
             let lo = block.statements[at].origin.span.lo.min(source.len());
             let line = source[..lo].rfind('\n').map_or(0, |i| i + 1);
             let indent = &source[line..lo];
-            let insertion = indent.chars().all(|c| c == ' ' || c == '\t').then(|| Insertion {
-                title: format!("add `{text}`"),
-                at: lo,
-                text: format!("{text}\n{indent}"),
-            });
+            let blank = indent.chars().all(|c| c == ' ' || c == '\t');
+            let insertion = blank.then(|| Insertion::new(format!("add `{text}`"), lo, format!("{text}\n{indent}")));
             Remedy { hint: format!("if the slot is empty here on every path, state it: `{text}` before this statement"), insertion }
         });
         Some(Advice { detail, remedy })
