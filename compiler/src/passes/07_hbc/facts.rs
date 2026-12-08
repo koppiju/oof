@@ -6,16 +6,24 @@
 //!
 //! - `Unlinked(P)`: no counted link points into the storage that destroying the value at `P` would check,
 //! - `Unlocked`: the thread holds no lock on shared-mutable storage,
-//! - `Unviewed(P)`: no held view conflicts with a write to the root containing `P`.
+//! - `Unviewed(P)`: no held view conflicts with a write to the root containing `P`,
+//! - `IsNone(P)`: the optional at `P` is `none` (D132), so destroying it destroys nothing,
+//! - `Points(l, P)`: the link local `l` points to `P` (to translate facts about `*l` into facts about `P`),
+//! - `Const(c, v)`: the `u1` local `c` holds `v` (to join facts conditional on `c` with paths that set it).
 //!
 //! **Generation.** After a check that does not fail (a deadlock check, an access check of a write): it succeeded.
 //! A test (`unlinked(x)` in `if unlinked(x)` or in an `assume`) generates its fact *under the condition* that its
 //! result local is `true`; the `true` edge of a branch on the local makes it unconditional. A move of a place with
-//! the fact `Unlinked` into a whole local carries the fact over to the local. Every action that kills
+//! the fact `Unlinked` (or `IsNone`) into a whole local carries the fact over to the local. Every action that kills
 //! a fact also kills it while it is conditional, and an assignment to the local drops the condition's facts.
+//! `IsNone(P)` comes from the `false` edge of a branch on `is_some(P)` (`while some(n) = &mut p.next`, `if some(..)
+//! = ..`; through a link `l` with `Points(l, Q)` also for the place in `Q`), from `P = none` and from `SetNone(P)`.
+//! A condition is a `u1` local and the value it must have; assigning a constant to a `u1` local makes the facts
+//! that hold conditional on it having that value (the lowering of `p == none` is a `match` that assigns `true` or
+//! `false`), and a join keeps a conditional fact from a path where the local definitely has the other value.
 //!
 //! **Use.** A check (or test) of the matching kind is proven where its fact holds: the lifetime check of a
-//! destruction group all of whose places are `Unlinked`, the test of `unlinked`, the relocation check of an
+//! destruction group all of whose places are `Unlinked` or `IsNone`, the test of `unlinked`, the relocation check of an
 //! `Unlinked` growable array (its element storage is part of what `unlinked` inspects), the deadlock check of a wait
 //! under `Unlocked`, the access check of a place in the root of an `Unviewed` place.
 //!
@@ -26,6 +34,8 @@
 //! | `Unlinked(P)` | a link creation or `l` retain (anywhere), a call other than printing or a length, a destruction that may run a destructor, an assignment to, move out of or the end of `P`'s local, a write through a dereference, a lock acquisition or release |
 //! | `Unlocked` | a lock acquisition on shared-mutable storage |
 //! | `Unviewed(P)` | a view registration, a lock acquisition or release, a call other than printing or a length, a destruction that may run a destructor |
+//! | `IsNone(P)` | an assignment to, move out of or the end of `P`'s local (or of an index local of `P`), a write through a dereference (it may reach `P`), a call other than printing or a length, a destruction that may run a destructor, a lock acquisition or release |
+//! | `Points(l, P)`, `Const(c, v)` | the same as `IsNone`, for `l` / `c` and the locals `P` depends on |
 //!
 //! *Soundness.* Counts only grow by `l` retains, which follow every counted link creation in the body; a callee or
 //! destructor could create links through links it is given or holds, so calls and destructors kill the fact; other
@@ -33,7 +43,10 @@
 //! that uses it by link, whose start is a call. Views are registered by the body (`a`), by callees and by context
 //! starts (calls). The lock count only grows by acquisitions in the body: a callee releases what it acquires. The
 //! analysis runs on the full instrumentation, before any operation is erased, so every retain and view
-//! registration is seen. The join is set intersection.
+//! registration is seen. `IsNone(P)`: an optional becomes `some` only by a write to it — through a place of its local
+//! (which kills the fact), through a link (every write through a dereference kills all such facts),
+//! by a callee or destructor (calls and destructors kill it) or by another thread (only shared-mutable storage, whose
+//! lock acquisition kills it). The join keeps the facts that both states entail.
 
 use std::collections::{HashMap, HashSet};
 
@@ -42,7 +55,8 @@ use super::summaries::runs_destructors;
 use super::types::TypeRel;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Local, Operand, Place, RtOp, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, Const, InstrId, Local, Operand, Place, Projection, RtOp, RtOpKind, Rvalue, StatementKind,
+    TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::passes::mir_build::successors;
@@ -52,20 +66,37 @@ enum Fact {
     Unlinked(Place),
     Unlocked,
     Unviewed(Place),
+    IsNone(Place),
+    Points(Local, Place),
+    Const(Local, bool),
 }
 
 impl Fact {
     /// Whether the fact depends on the value of the local `l` (its place lies in `l` or indexes with it).
     fn uses_local(&self, l: Local) -> bool {
         match self {
-            Fact::Unlinked(p) | Fact::Unviewed(p) => p.uses_local(l),
+            Fact::Unlinked(p) | Fact::Unviewed(p) | Fact::IsNone(p) => p.uses_local(l),
+            Fact::Points(x, p) => *x == l || p.uses_local(l),
+            Fact::Const(c, _) => *c == l,
             Fact::Unlocked => false,
         }
     }
 }
 
-/// The facts that hold: unconditionally (`None`), or if the `u1` local holds `true` (the result of a test).
-type State = HashSet<(Option<Local>, Fact)>;
+/// The condition of a fact: the `u1` local and the value it must hold.
+type Cond = (Local, bool);
+
+/// The facts that hold: unconditionally (`None`), or if the condition holds (the result of a test).
+type State = HashSet<(Option<Cond>, Fact)>;
+
+/// Whether the facts `s` entail the fact `e`: it is in `s`, it holds unconditionally, or its condition is false.
+fn entails(s: &State, e: &(Option<Cond>, Fact)) -> bool {
+    s.contains(e)
+        || match e {
+            (Some((c, v)), f) => s.contains(&(None, f.clone())) || s.contains(&(None, Fact::Const(*c, !*v))),
+            (None, _) => false,
+        }
+}
 
 /// The checks (and tests) of all bodies proven by facts.
 pub(crate) fn proven(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashSet<InstrId> {
@@ -95,11 +126,17 @@ fn kill(s: &mut State, kill: impl Fn(&Fact) -> bool) {
 
 /// Removes the facts about places that depend on the local `l` and the facts conditional on it (`l` changes).
 fn written(s: &mut State, l: Local) {
-    s.retain(|(c, f)| *c != Some(l) && !f.uses_local(l));
+    s.retain(|(c, f)| c.is_none_or(|(x, _)| x != l) && !f.uses_local(l));
 }
 
 fn is_unlinked(f: &Fact) -> bool {
     matches!(f, Fact::Unlinked(_))
+}
+
+/// Whether a write through a link may change what the fact says: the value of a place (also of a local a link
+/// points into).
+fn about_values(f: &Fact) -> bool {
+    matches!(f, Fact::IsNone(_) | Fact::Points(..) | Fact::Const(..))
 }
 
 /// The facts an unknown callee or destructor may invalidate: all but `Unlocked` (a callee releases the locks it
@@ -118,9 +155,10 @@ impl Facts<'_> {
     /// The checks of the body proven by facts.
     fn proven(&self) -> Vec<InstrId> {
         let join = |acc: &mut State, new: &State| {
-            let before = acc.len();
-            acc.retain(|f| new.contains(f));
-            acc.len() != before
+            let joined: State = acc.iter().chain(new).filter(|e| entails(acc, e) && entails(new, e)).cloned().collect();
+            let changed = joined != *acc;
+            *acc = joined;
+            changed
         };
         let transfer = |b: usize, s: &State| self.edges(b, s);
         let mut out = Vec::new();
@@ -151,9 +189,13 @@ impl Facts<'_> {
             StatementKind::Assign(dest, rv) => {
                 // the facts about a value moved into a whole local hold for the local (see `moved_facts`)
                 let moved = moved_facts(s, dest, rv);
+                let created = created_facts(s, dest, rv);
                 let creates_link = matches!(rv, Rvalue::Link { .. } | Rvalue::SliceOf { .. } | Rvalue::RawAddr { .. });
                 if creates_link || dest.has_deref() || dest.global.is_some() {
                     kill(s, is_unlinked);
+                }
+                if dest.has_deref() || dest.global.is_some() {
+                    kill(s, about_values);
                 }
                 for o in rv.operands() {
                     if let Operand::Move(p) = o {
@@ -162,8 +204,17 @@ impl Facts<'_> {
                 }
                 written(s, dest.local);
                 s.extend(moved);
+                s.extend(created);
             }
-            StatementKind::SetNone(p) => written(s, p.local),
+            StatementKind::SetNone(p) => {
+                if p.has_deref() {
+                    kill(s, about_values);
+                }
+                written(s, p.local);
+                if p.global.is_none() {
+                    s.insert((None, Fact::IsNone(p.clone())));
+                }
+            }
             StatementKind::StorageDead(l) | StatementKind::StorageLive(l) => written(s, *l),
             StatementKind::Drop(p) => self.destruction(s, std::slice::from_ref(p), st),
             StatementKind::DestroyGroup { places, .. } => self.destruction(s, places, st),
@@ -195,35 +246,90 @@ impl Facts<'_> {
         if let TerminatorKind::If { cond: Operand::Copy(c) | Operand::Move(c), then, else_ } = &bb.terminator.kind
             && let Some(r) = c.whole_local()
         {
-            let established: Vec<Fact> =
-                s.iter().filter(|(cond, _)| *cond == Some(r)).map(|(_, f)| f.clone()).collect();
-            let mut yes = s.clone();
-            yes.extend(established.into_iter().map(|f| (None, f)));
-            return vec![(*then, Some(yes)), (*else_, Some(s))];
+            let taken = |value: bool| {
+                let mut out = s.clone();
+                let established: Vec<Fact> =
+                    s.iter().filter(|(cond, _)| *cond == Some((r, value))).map(|(_, f)| f.clone()).collect();
+                out.extend(established.into_iter().map(|f| (None, f)));
+                out.insert((None, Fact::Const(r, value)));
+                out
+            };
+            return vec![(*then, Some(taken(true))), (*else_, Some(taken(false)))];
         }
         successors(&bb.terminator.kind).into_iter().map(|x| (x, Some(s.clone()))).collect()
     }
 }
 
-/// The facts `Unlinked(dest)` that the move `dest = move p` carries over from `Unlinked(p)` (unconditional or under a
-/// condition), for a whole local `dest`: the moved value owns the same objects, which nothing links into, and the
-/// storage of `dest` is new (a link to it would be created afterwards, which kills the fact). This keeps the fact of
-/// `assume unlinked(x)` for an overwrite `x = ..`, which moves the old value into a temporary that is destroyed.
-fn moved_facts(s: &State, dest: &Place, rv: &Rvalue) -> Vec<(Option<Local>, Fact)> {
-    let (Some(d), Rvalue::Use(Operand::Move(p))) = (dest.whole_local(), rv) else { return Vec::new() };
-    let carried = s.iter().filter(|(_, f)| *f == Fact::Unlinked(p.clone()));
-    carried.map(|(c, _)| (*c, Fact::Unlinked(Place::local(d)))).filter(|(c, _)| *c != Some(d)).collect()
+/// The facts `Unlinked(dest)` (for a whole local `dest`) and `IsNone(dest)` that the move `dest = move p` carries over
+/// from the same facts of `p` (unconditional or under a condition): the moved value owns the same objects, which
+/// nothing links into, and the storage of `dest` is new (a link to it would be created afterwards, which kills the
+/// fact); a moved `none` is `none` wherever it is stored. This keeps the fact of `assume unlinked(x)` for an overwrite `x = ..`, which moves the old value into a
+/// temporary that is destroyed, and the fact that the old value of an overwritten optional is `none`.
+fn moved_facts(s: &State, dest: &Place, rv: &Rvalue) -> Vec<(Option<Cond>, Fact)> {
+    let Rvalue::Use(Operand::Move(p)) = rv else { return Vec::new() };
+    if dest.global.is_some() {
+        return Vec::new();
+    }
+    let whole = dest.whole_local();
+    let carried = s.iter().filter_map(|(c, f)| match f {
+        Fact::Unlinked(q) if q == p && whole.is_some() => Some((*c, Fact::Unlinked(dest.clone()))),
+        Fact::IsNone(q) if q == p => Some((*c, Fact::IsNone(dest.clone()))),
+        _ => None,
+    });
+    carried.filter(|(c, _)| c.is_none_or(|(l, _)| !dest.uses_local(l))).collect()
+}
+
+/// The facts that `dest = rv` establishes about `dest` (a place of a local): `IsNone` for `none`, `Points` for a link
+/// to a place of a local, and for a constant `u1`, its value together with every fact that holds now, conditional on
+/// that value (`s` is the state before the assignment).
+fn created_facts(s: &State, dest: &Place, rv: &Rvalue) -> Vec<(Option<Cond>, Fact)> {
+    if dest.global.is_some() {
+        return Vec::new();
+    }
+    match (rv, dest.whole_local()) {
+        (Rvalue::Use(Operand::Const(Const::None { .. })), _) => vec![(None, Fact::IsNone(dest.clone()))],
+        (Rvalue::Link { place, .. }, Some(l)) if place.global.is_none() && !place.uses_local(l) => {
+            vec![(None, Fact::Points(l, place.clone()))]
+        }
+        (Rvalue::IsSome(p), Some(c)) if p.global.is_none() && !p.uses_local(c) => {
+            none_places(s, p).into_iter().map(|q| (Some((c, false)), Fact::IsNone(q))).collect()
+        }
+        (Rvalue::Use(Operand::Const(Const::Bool(v))), Some(c)) => {
+            let held = s.iter().filter(|(cond, f)| cond.is_none() && !f.uses_local(c));
+            let conditional = held.map(|(_, f)| (Some((c, *v)), f.clone())).collect::<Vec<_>>();
+            conditional.into_iter().chain([(None, Fact::Const(c, *v))]).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The places a failed `is_some(p)` shows to be `none`: `p`, and for `p` reached through a link `l` known to point to
+/// `q` (`Points(l, q)`), the same place in `q`.
+fn none_places(s: &State, p: &Place) -> Vec<Place> {
+    let mut out = vec![p.clone()];
+    if let Some(Projection::Deref) = p.projection.first() {
+        for (cond, f) in s {
+            if let (None, Fact::Points(l, q)) = (cond, f)
+                && *l == p.local
+            {
+                out.push(q.project_all(&p.projection[1..]));
+            }
+        }
+    }
+    out
 }
 
 /// The checks the statement performs that the facts `s` prove.
 fn discharged(s: &State, st: &StatementKind) -> Vec<InstrId> {
     let holds = |f: &Fact| s.contains(&(None, f.clone()));
-    let unlinked = |p: &Place| holds(&Fact::Unlinked(p.clone()));
+    // destroying an optional that is `none` destroys nothing (D132)
+    let unlinked = |p: &Place| holds(&Fact::Unlinked(p.clone())) || holds(&Fact::IsNone(p.clone()));
     match st {
         StatementKind::DestroyGroup { places, check: Some(id), .. } if places.iter().all(unlinked) => vec![*id],
         StatementKind::Rt(op) => {
             let proven = match &op.kind {
-                RtOpKind::CheckUnlinked { place } | RtOpKind::CheckBufferUnlinked { buffer: place } => unlinked(place),
+                RtOpKind::CheckUnlinked { place } => unlinked(place),
+                RtOpKind::CheckBufferUnlinked { buffer } => holds(&Fact::Unlinked(buffer.clone())),
                 RtOpKind::CheckNoLocksHeld { .. } => holds(&Fact::Unlocked),
                 RtOpKind::CheckAccess { place, .. } => {
                     s.iter().any(|(c, f)| c.is_none() && matches!(f, Fact::Unviewed(q) if same_root(q, place)))
@@ -250,7 +356,7 @@ fn rt_op(s: &mut State, op: &RtOp) {
         Some(result) => {
             if let Some(r) = result.whole_local() {
                 written(s, r);
-                s.insert((Some(r), fact));
+                s.insert((Some((r, true)), fact));
             }
         }
         None => {

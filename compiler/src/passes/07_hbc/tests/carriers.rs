@@ -99,9 +99,11 @@ fn a_link_variable_that_other_code_can_write_is_not_trusted() {
     assert!(overwrite.iter().any(|v| matches!(v, Verdict::Residual(_))), "{overwrite:?}");
 }
 
-const LIST: &str = "@affine struct Node(i32 v, ?*mut Node next)\n\
+/// A list with a recursive `append`; `touch` ends the fact that `n.next` is `none` in the `else` branch (D132), so the
+/// store destroys a value the analysis does not know, and the regions decide its check.
+const LIST: &str = "@affine struct Node(i32 v, ?*mut Node next)\nu0 touch() { }\n\
                     u0 append(&mut Node n, *mut Node tail) { if some(nx) = &mut n.next { append(nx, tail) } \
-                    else { n.next = some(tail) } }\n";
+                    else { touch()\n n.next = some(tail) } }\n";
 
 /// Cutting a list in two while no link points into it leaves two regions: both parts can be passed to `append`,
 /// whose parameter regions are then closed.

@@ -104,6 +104,19 @@ later in the code (*since 0.0.6*):
 - after `assume unviewed(p)`, the access checks on the root of `p` are proven until the next view is registered (a
   `lock` block, a call).
 
+The same analysis knows where an optional is `none` (*since 0.0.6*): after a failed `some(..)` test (`while some(n) =
+&mut p.next { .. }`, `if some(v) = p { .. } else { .. }`), after `p == none` and after `p = none`. Destroying or
+overwriting such an optional destroys nothing, so it needs no lifetime check, and the link counts only that check
+would read are not kept either. The fact ends where `p` may be written: an assignment to or move out of its
+variable, any assignment through a link (which may point to `p`), a call, or a lock. A list `append` that walks to the
+last node and stores the new node into its `next` thus needs no runtime operation at all:
+
+```oof
+mut &mut Node curr = this
+while some(next) = &mut curr.next { curr = next }
+curr.next = new Node(value, none, curr)      // `curr.next` is `none` here: nothing is destroyed
+```
+
 The check behind the predicate runs once, at the `assume`; the later checks it proves disappear from the report. An
 `assume` moved before a loop thus replaces one check per iteration by one check per loop.
 

@@ -86,3 +86,45 @@ fn facts_depend_on_the_index_locals_of_their_places() {
     assert!(element.uses_local(Local(1)) && element.uses_local(Local(2)), "writing the index changes the element");
     assert!(!element.uses_local(Local(3)));
 }
+
+/// A list whose nodes link back to their predecessors (stored links keep the lifetime checks of overwrites).
+const LIST: &str = "@affine struct Node(u32 value, ?*mut Node next, ?&mut Node prev)\n";
+
+/// `append` walking to the last node and storing a new node into its `next` (the owner's example of D132),
+/// with `before` run before the store, and a `main` calling it.
+fn append(before: &str) -> String {
+    format!(
+        "{LIST}u0 append(&mut Node head, &mut ?*mut Node other, u32 value) {{ mut &mut Node curr = head\n \
+         while some(next) = &mut curr.next {{ curr = next }}\n {before}\n curr.next = new Node(value, none, curr) }}\n\
+         u0 fill(&mut ?*mut Node slot) {{ *slot = new Node(0, none, none) }}\n\
+         u8 main() {{ mut h := Node(1, none, none)\n mut ?*mut Node o = none\n append(&mut h, &mut o, 2)\n \
+         append(&mut h, &mut o, 3)\n 0 }}"
+    )
+}
+
+/// D132: the loop ends when `curr.next` is `none` (for the `curr` of the last iteration), so overwriting it destroys
+/// nothing: no lifetime check, and no bookkeeping that only the check would observe.
+#[test]
+fn an_optional_known_to_be_none_is_overwritten_without_a_check() {
+    let o = run(&append(""));
+    assert!(o.all_proven("append", RtKind::LifetimeCheck), "{:?}", o.verdicts("append", RtKind::LifetimeCheck));
+    assert!(o.all_proven("append", RtKind::LinkCount), "{:?}", o.verdicts("append", RtKind::LinkCount));
+    // the same with an explicit test
+    let explicit = append("").replace(" curr.next = new", " if curr.next == none { curr.next = new");
+    let o = run(&explicit.replace(") }\nu0 fill", ") } }\nu0 fill"));
+    assert!(o.all_proven("append", RtKind::LifetimeCheck), "{:?}", o.verdicts("append", RtKind::LifetimeCheck));
+}
+
+/// D132: the fact ends when the optional may have been written: through another link (which may point to it), or by
+/// a call, and it is about the place of the link it was shown for (`curr` moving back to the head ends it); an
+/// assignment of `none` establishes it again.
+#[test]
+fn the_none_fact_ends_at_a_possible_write() {
+    for before in ["*other = new Node(0, none, none)", "fill(&mut curr.next)", "fill(other)", "curr = head"] {
+        let o = run(&append(before));
+        assert!(!o.all_proven("append", RtKind::LifetimeCheck), "{before}");
+    }
+    let o = run(&append("fill(&mut curr.next)\n curr.next = none"));
+    let verdicts = o.verdicts("append", RtKind::LifetimeCheck);
+    assert_eq!(residual(&verdicts), 1, "only the overwrite with `none` is checked: {verdicts:?}");
+}
