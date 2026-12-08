@@ -33,6 +33,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   { .. } }` with `&sync World w` or `*sync World w`), and through a read-only owner `*T` on the way to its place (also
   behind the binding of an inner read lock), so a function could write what its caller lent for reading only. Both
   are now compile errors that label the read-only parameter or owner, with the fix `&mut sync T` (or `*mut T`).
+- Fix: an inner lock on the whole place of a read lock was accepted (`lock players as ps { lock ps as mut q
+  { q.push(..) } }`): it changed the structure that other tasks' frames read without a lock of their own (a data
+  race with `ps.len`), and under an inner read lock two tasks could wait for each other. Inner locks now lock parts
+  of what a read lock holds; the error proposes the write lock of the whole place (`lock players as mut ps`).
 - Futures of tasks that use local variables by link may be collected by a `for` loop that initializes a local
   (`workers := for _ in 0..8 { thread::spawn { .. } }`, also with filters, nested blocks and `match` arms in the
   body, and with an explicit type `[Future[T]] workers = for ..`). The collected array is treated like one the futures

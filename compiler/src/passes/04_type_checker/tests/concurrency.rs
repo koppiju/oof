@@ -230,6 +230,37 @@ fn inner_write_locks_need_a_writable_path() {
     ok(&format!("{types}u0 f(&sync World w) {{ lock *w as r {{ lock r.v[0] as s {{ u64 n = s.hits }} }} }}\nu8 main() {{ 0 }}"));
 }
 
+/// An inner lock through the binding of a block that holds its place for reading locks a part of it, not the place
+/// itself (D142): the frame of the root reads its structure without a mark (a data race with a push), and a frame
+/// inside it holds a mark on the place (two tasks waiting for each other). The fix locks the place for writing.
+#[test]
+fn inner_locks_lock_parts() {
+    let src = "struct Stats(u64 score)\nstruct Player([char] name, Stats stats)\nsync [Player] players = []\n\
+               u0 grow() {\n lock players as ps {\n  lock ps as mut q { q.push(Player(\"x\", Stats(0))) }\n }\n}\n\
+               u8 main() { 0 }";
+    let d = error_with(src, "cannot lock all of `ps` inside the block that holds it for reading");
+    assert_eq!(
+        d.labels_by_line(src),
+        vec!["5: this block holds `players` for reading: other tasks hold it at the same time"]
+    );
+    assert_eq!(d.hints(), vec!["lock all of `players` for writing: `lock players as mut ps`"]);
+    assert!(d.fixed(src).contains(" lock players as mut ps {\n"));
+    ok(&d.fixed(src));
+    // also for reading, and through the binding of an inner read lock
+    err(&src.replace("as mut q", "as q"), "cannot lock all of `ps` inside the block that holds it for reading");
+    let types = "struct Stats(u64 hits)\nstruct World([Stats] v)\n";
+    let src = format!(
+        "{types}u0 f(&mut sync World w) {{\n lock *w as r {{\n  lock r.v as ps {{\n   lock ps as mut q {{ q.push(Stats(0)) }}\n  }}\n }}\n}}\n\
+         u8 main() {{ 0 }}"
+    );
+    let d = error_with(&src, "cannot lock all of `ps` inside the block that holds it for reading");
+    assert_eq!(d.fixed(&src), src.replace("lock r.v as ps", "lock r.v as mut ps"));
+    ok(&d.fixed(&src));
+    // parts are locked, and a write lock holds the whole place
+    ok(&format!("{types}u0 f(&mut sync World w) {{ lock *w as r {{ lock r.v as mut ps {{ lock ps[0] as mut s {{ s.hits += 1 }} }} }} }}\nu8 main() {{ 0 }}"));
+    ok(&format!("{types}u0 f(&mut sync World w) {{ lock *w as mut r {{ lock r as mut q {{ q.v.push(Stats(0)) }} }} }}\nu8 main() {{ 0 }}"));
+}
+
 /// `sync T x`: shared-mutable globals.
 #[test]
 fn sync_globals() {
