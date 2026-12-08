@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- An LLVM backend (D72), as a preview: `oofc build --backend=llvm` translates the functions of the program into
+  textual LLVM IR, which clang compiles; the rest (types, the per-type code of destruction and ownership checks,
+  global data, `main`) and the runtime stay C. The runtime checks, their sites and the report are the same as with
+  the C backend, which stays the default. Constructs the backend does not translate yet are a build error that names
+  them; the test suite runs every program with both backends and lists the ones the LLVM backend skips.
 - Faster builds of large programs: `oofc build` and `poof build` (dev) split the generated C code of a program with
   more than about 200 KB of C into several translation units with a shared header and compile them at the same time
   (one per 128 KB, at most one per core; `OOFC_C_UNITS` sets the number). A generated program of 21 000 lines builds
