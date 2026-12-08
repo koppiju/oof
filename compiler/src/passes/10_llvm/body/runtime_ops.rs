@@ -1,0 +1,548 @@
+//! Runtime operations of hybrid borrow checking and destruction groups: the runtime calls with their site records,
+//! exactly as the C backend makes them (`codegen::body::runtime_ops`). Operations whose C code the C backend
+//! generates per type (counting the links stored in a value, the walks of the ownership checks) run that code in a
+//! helper of the bridge.
+
+use super::{FnLl, PlaceLl, PlaceTy};
+use crate::datastructures::instrumentation::OwnershipRepr;
+use crate::datastructures::ir::mir::{
+    FieldAvailability, InstrId, Lent, Origin, PartialMember, Place, Projection, RtOp, RtOpKind,
+};
+use crate::datastructures::layout::Metadata;
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::codegen::{OwnerWalk, Phase, avail_bit};
+use crate::passes::llvm::ir::{Scalar, Value};
+use crate::passes::llvm::{Gen, Ll};
+
+/// How a member of a destruction group takes part in the protocol (`codegen::body::runtime_ops::Member`).
+enum Member {
+    Value,
+    UncountedHolder,
+    Shell,
+    Storage,
+    /// a partially moved struct: only its user destructor runs, told which fields are unavailable (whether each
+    /// field has been moved out, `None`: available)
+    Destructor(Vec<Option<Value>>),
+}
+
+/// The bytes the backend reserves for the copy of a site that a test of a memory predicate makes (`oofrt_site`; the
+/// bridge checks that it fits).
+const SITE_BYTES: u64 = 64;
+
+impl Ll<'_, '_> {
+    /// The site record `site` of the C backend's data, as a pointer.
+    fn site_value(&mut self, site: &str) -> Value {
+        Value::ptr(self.module.data(site, false))
+    }
+
+    /// A runtime operation.
+    pub(crate) fn rt_op(&mut self, f: &mut FnLl, op: &RtOp, origin: Origin) -> Gen<()> {
+        let site_name = self.cx.site(op.id, f.module, origin.span.lo);
+        let site = self.site_value(&site_name);
+        if let Some(result) = &op.test {
+            return self.test_op(f, op, &site, result);
+        }
+        match &op.kind {
+            RtOpKind::Retain { link } => {
+                let p = self.place(f, link)?;
+                let Some(ty) = p.sized() else { return Ok(()) };
+                let code = self.cx.retain_links(ty, "p");
+                self.value_helper(f, ty, &code, &p.addr);
+            }
+            RtOpKind::Release { link } => {
+                let p = self.place(f, link)?;
+                let Some(ty) = p.sized() else { return Ok(()) };
+                let code = self.cx.count_link("oofrt_release", ty, "(*p)");
+                self.value_helper(f, ty, &code, &p.addr);
+            }
+            RtOpKind::Replace { new, old } => self.replace_link(f, new, old)?,
+            RtOpKind::Expose { link, .. } => self.expose(f, link)?,
+            RtOpKind::CheckUnlinked { place } => self.check_unlinked(f, place, &site, 0)?,
+            RtOpKind::CheckBufferUnlinked { buffer } => {
+                f.last_r_site = Some(site_name);
+                let p = self.place(f, buffer)?;
+                let (buf, buffer_ty, elem, _) = self.buffer_handle(f, p)?;
+                let storage = self.storage_root(buffer_ty, elem, buf);
+                let root = self.root_value(&mut f.b, &storage);
+                let check = format!("oofrt_check_unlinked{}", self.cx.atomic_suffix(elem));
+                self.rt(&mut f.b, &check, &[root, site]);
+            }
+            RtOpKind::EnterView { place, mutable, .. } => {
+                let (root, atomic) = self.root_and_atomic(f, place)?;
+                self.rt(&mut f.b, "oofrt_enter_view", &[root, Value::bool(*mutable), Value::bool(atomic), site]);
+            }
+            RtOpKind::ExitView { place, mutable } => {
+                let (root, atomic) = self.root_and_atomic(f, place)?;
+                self.rt(&mut f.b, "oofrt_exit_view", &[root, Value::bool(*mutable), Value::bool(atomic)]);
+            }
+            RtOpKind::CheckAccess { place, write, lent } => self.check_access(f, place, *write, lent, &site)?,
+            RtOpKind::CheckNoLocksHeld => {
+                self.rt(&mut f.b, "oofrt_check_no_locks", &[site]);
+            }
+            RtOpKind::FailAssumption { text, .. } => {
+                let msg = format!("the assumed condition `{text}` does not hold");
+                let msg = Value::ptr(self.module.c_str(msg.as_bytes()));
+                self.rt(&mut f.b, "oofrt_fail", &[site, msg]);
+            }
+            RtOpKind::SetParent { owner, parent_place } => self.set_parent(f, owner, parent_place.as_ref())?,
+            RtOpKind::CheckNotAncestor { owner, destination } => self.ownership_check(f, op.id, owner, destination, &site)?,
+            RtOpKind::CheckBounds { index, len } => {
+                let (i, ity) = self.operand_typed(f, index, None)?;
+                let (l, lty) = self.operand_typed(f, len, None)?;
+                let i = super::arith::convert(&mut f.b, &i.scalar()?, ity.is_some_and(|t| self.is_signed(t)), Scalar::I64);
+                let l = super::arith::convert(&mut f.b, &l.scalar()?, lty.is_some_and(|t| self.is_signed(t)), Scalar::I64);
+                self.rt(&mut f.b, "oofrt_check_bounds", &[i, l, site]);
+            }
+            RtOpKind::AcquireLocks { .. }
+            | RtOpKind::InnerMark { .. }
+            | RtOpKind::InnerLock { .. }
+            | RtOpKind::CheckLockOrder { .. } => return Err("the locks of `lock` blocks".into()),
+        }
+        Ok(())
+    }
+
+    /// Runs the C statement `code` (naming the value as `*p`, of type `ty`) on the value at `addr` in a helper;
+    /// nothing if the statement is empty.
+    fn value_helper(&mut self, f: &mut FnLl, ty: TyId, code: &str, addr: &Value) {
+        if code.trim().is_empty() {
+            return;
+        }
+        let cty = self.cx.cty(ty);
+        self.call_helper(&mut f.b, &[(format!("{cty} *"), "p")], code, std::slice::from_ref(addr));
+    }
+
+    /// The access check `A` of the place (with the lending flag of the link it goes through, D193).
+    fn check_access(&mut self, f: &mut FnLl, place: &Place, write: bool, lent: &Lent, site: &Value) -> Gen<()> {
+        let (root, atomic) = self.root_and_atomic(f, place)?;
+        let lent = match lent {
+            Lent::No => None,
+            Lent::Yes => Some(Value::bool(true)),
+            Lent::IfLent(p) => Some(f.lending.get(p).cloned().ok_or("a lending flag of an unflagged parameter")?),
+        };
+        match lent {
+            None => self.rt(&mut f.b, "oofrt_check_access", &[root, Value::bool(write), Value::bool(atomic), site.clone()]),
+            Some(lent) => {
+                let args = [root, Value::bool(write), lent, Value::bool(atomic), site.clone()];
+                self.rt(&mut f.b, "oofrt_check_access_lent", &args)
+            }
+        };
+        Ok(())
+    }
+
+    /// A store of the counted link in `new` over the counted link in `old` (`RtOpKind::Replace`): the new link is
+    /// retained and the old one released, unless both lie in the same root (`replace_link`).
+    fn replace_link(&mut self, f: &mut FnLl, new: &Place, old: &Place) -> Gen<()> {
+        let (n, o) = (self.place(f, new)?, self.place(f, old)?);
+        let (Some(new_ty), Some(old_ty)) = (n.sized(), o.sized()) else { return Ok(()) };
+        let retain = self.cx.count_link("oofrt_retain", new_ty, "(*n)");
+        let release = self.cx.count_link("oofrt_release", old_ty, "(*o)");
+        let code = if retain.is_empty() || release.is_empty() {
+            format!("{retain} {release}")
+        } else {
+            let same = match self.cx.headers.metadata() {
+                Metadata::Table => "(const void *)(*n) == (const void *)(*o)".to_string(),
+                Metadata::Header => {
+                    format!("{} == {}", self.cx.link_root(new_ty, "(*n)"), self.cx.link_root(old_ty, "(*o)"))
+                }
+            };
+            format!("if (!({same})) {{ {retain} {release} }}")
+        };
+        if code.trim().is_empty() {
+            return Ok(());
+        }
+        let (nc, oc) = (self.cx.cty(new_ty), self.cx.cty(old_ty));
+        let params = [(format!("{nc} *"), "n"), (format!("{oc} *"), "o")];
+        self.call_helper(&mut f.b, &params, &code, &[n.addr, o.addr]);
+        Ok(())
+    }
+
+    /// Records the target of the link or slice in `link` with its root among the exposed objects (`expose`).
+    fn expose(&mut self, f: &mut FnLl, link: &Place) -> Gen<()> {
+        let p = self.place(f, link)?;
+        let Some(ty) = p.sized() else { return Ok(()) };
+        let e = "(*p)";
+        let root = self.cx.link_root(ty, e);
+        if root == "NULL" || self.cx.headers.metadata() == Metadata::Table {
+            return Ok(());
+        }
+        let size = |ll: &mut Self, t: TyId| if ll.cx.is_zst(t) { "0".to_string() } else { format!("sizeof({})", ll.cx.cty_ref(t)) };
+        let code = match self.cx.kind(ty).clone() {
+            TyKind::Slice { elem, .. } => {
+                let size = size(self, elem);
+                format!("oofrt_expose(({e}).ptr, ({e}).len * {size}, {root});")
+            }
+            _ => {
+                let size = size(self, self.cx.link_target(ty));
+                format!("oofrt_expose({}, {size}, {root});", self.cx.link_address(ty, e))
+            }
+        };
+        self.value_helper(f, ty, &code, &p.addr);
+        Ok(())
+    }
+
+    /// The test of a memory predicate (D104): the check `op` with a copy of its site whose result it clears instead
+    /// of failing, then the result stored into `result`.
+    fn test_op(&mut self, f: &mut FnLl, op: &RtOp, site: &Value, result: &Place) -> Gen<()> {
+        let ok = f.b.alloca(1, 1);
+        let quiet = f.b.alloca(SITE_BYTES, 8);
+        let params = [("const oofrt_site *".to_string(), "s"), ("bool *".to_string(), "ok"), ("oofrt_site *".to_string(), "q")];
+        let body = "_Static_assert(sizeof(oofrt_site) <= 64, \"site\"); *ok = true; *q = *s; q->result = ok;";
+        self.call_helper(&mut f.b, &params, body, &[site.clone(), ok.clone(), quiet.clone()]);
+        match &op.kind {
+            RtOpKind::CheckUnlinked { place } => {
+                let path = u64::from(self.through_counted_link(f, place)?);
+                self.check_unlinked(f, place, &quiet, path)?;
+            }
+            RtOpKind::CheckAccess { place, write, .. } => self.check_access(f, place, *write, &Lent::No, &quiet)?,
+            RtOpKind::CheckNoLocksHeld => {
+                self.rt(&mut f.b, "oofrt_check_no_locks", &[quiet]);
+            }
+            RtOpKind::CheckNotAncestor { owner, destination } => {
+                let o = self.place(f, owner)?;
+                let d = self.place(f, destination)?;
+                let Some(ty) = o.sized() else { return Ok(()) };
+                let h = self.root_value(&mut f.b, &d.root);
+                self.owner_walk(f, OwnerWalk::Owns, ty, &o.addr, &h, &quiet);
+            }
+            _ => return Err("a test of an operation that is not a check".into()),
+        }
+        let r = self.place(f, result)?;
+        let value = f.b.load(Scalar::I1, &ok);
+        f.b.store(&value, &r.addr);
+        Ok(())
+    }
+
+    /// The lifetime check of destroying the value at `place`, without destroying it (`check_unlinked`): the check
+    /// phase on the heap roots its value owns and, if `place` is a whole root, the root containing it. `path`: the
+    /// number of links into that root that are the access path itself (D130).
+    fn check_unlinked(&mut self, f: &mut FnLl, place: &Place, site: &Value, path: u64) -> Gen<()> {
+        let p = self.place(f, place)?;
+        let Some(ty) = p.sized() else { return Ok(()) };
+        if let Some(g) = self.cx.phase_glue(Phase::Check, ty) {
+            self.call_glue(&mut f.b, &g, &[p.addr.clone(), site.clone()]);
+        }
+        if !p.root.is_null() && place.is_whole_root() {
+            let sfx = self.cx.atomic_suffix(ty);
+            let root = self.root_value(&mut f.b, &p.root);
+            match path {
+                0 => self.rt(&mut f.b, &format!("oofrt_check_unlinked{sfx}"), &[root, site.clone()]),
+                n => {
+                    let args = [root, Value::int(Scalar::I64, n as i128), site.clone()];
+                    self.rt(&mut f.b, &format!("oofrt_check_linked_at_most{sfx}"), &args)
+                }
+            };
+        }
+        Ok(())
+    }
+
+    /// Whether `place` is reached through a counted link (`through_counted_link`).
+    fn through_counted_link(&mut self, f: &mut FnLl, place: &Place) -> Gen<bool> {
+        let Some(k) = place.projection.iter().rposition(|p| *p == Projection::Deref) else { return Ok(false) };
+        let link = Place { projection: place.projection[..k].to_vec(), ..place.clone() };
+        let lp = self.place(f, &link)?;
+        let counted = lp.sized().is_some_and(|t| {
+            matches!(self.cx.kind(t), TyKind::Link { .. }) && !self.link_root(t, lp.addr.clone()).is_null()
+        });
+        Ok(counted && !link.whole_local().is_some_and(|l| f.body.uncounted_links.contains(&l)))
+    }
+
+    /// The header of the root containing `place` and whether its bookkeeping is atomic (`root_and_atomic`).
+    fn root_and_atomic(&mut self, f: &mut FnLl, place: &Place) -> Gen<(Value, bool)> {
+        let p = self.place(f, place)?;
+        let atomic = match &p.ty {
+            PlaceTy::Ty(t) => self.cx.atomic(*t),
+            PlaceTy::SliceTarget { elem, .. } | PlaceTy::BufferTarget { elem, .. } => self.cx.atomic(*elem),
+            // the variant of an enum: decided by the enum
+            PlaceTy::Variant { .. } => {
+                let mut whole = place.clone();
+                whole.projection.pop();
+                let (_, atomic) = self.root_and_atomic(f, &whole)?;
+                atomic
+            }
+        };
+        let root = self.root_value(&mut f.b, &p.root);
+        Ok((root, atomic))
+    }
+
+    /// `o`: the owners in `owner` are now stored in the root containing `parent_place` (`SetParent`); in an implicit
+    /// destructor only if the receiver's field is available.
+    fn set_parent(&mut self, f: &mut FnLl, owner: &Place, parent_place: Option<&Place>) -> Gen<()> {
+        let o = self.place(f, owner)?;
+        let parent = match parent_place {
+            Some(p) => {
+                let p = self.place(f, p)?;
+                self.root_value(&mut f.b, &p.root)
+            }
+            None => Value::null(),
+        };
+        let Some(ty) = o.sized() else { return Ok(()) };
+        let skip = match self.receiver_field_bit(f, owner) {
+            Some(bit) => {
+                let [avail, ..] = f.destructor.clone().expect("in a destructor");
+                let shifted = f.b.value(Scalar::I64, format!("lshr i64 {}, {bit}", avail.text));
+                let available = f.b.value(Scalar::I64, format!("and i64 {}, 1", shifted.text));
+                let available = f.b.value(Scalar::I1, format!("icmp ne i64 {}, 0", available.text));
+                let (yes, done) = (f.b.fresh_label("avail"), f.b.fresh_label("avail.done"));
+                f.b.cond_br(&available, &yes, &done);
+                f.b.label(&yes);
+                Some(done)
+            }
+            None => None,
+        };
+        self.owner_walk(f, OwnerWalk::Reparent, ty, &o.addr, &parent, &Value::null());
+        if let Some(done) = skip {
+            f.b.br(&done);
+            f.b.label(&done);
+        }
+        Ok(())
+    }
+
+    /// The availability bit of the receiver field `place` lies in, in an implicit destructor
+    /// (`receiver_field_bit`).
+    fn receiver_field_bit(&self, f: &FnLl, place: &Place) -> Option<u32> {
+        if !f.in_destructor() {
+            return None;
+        }
+        match place.projection.first() {
+            Some(Projection::Field(i)) if f.body.args().next() == Some(place.local) => Some(avail_bit(*i)),
+            _ => None,
+        }
+    }
+
+    /// Applies the ownership walk `walk` to the owners stored in the value of type `ty` at `addr`, with the header
+    /// `h` and the site `site`, in a helper running the C backend's walk.
+    fn owner_walk(&mut self, f: &mut FnLl, walk: OwnerWalk, ty: TyId, addr: &Value, h: &Value, site: &Value) {
+        let code = self.cx.owner_walk(walk, ty, "p", "h", "site");
+        if code.trim().is_empty() {
+            return;
+        }
+        let cty = self.cx.cty(ty);
+        let params = [(format!("{cty} *"), "p"), ("oofrt_header *".to_string(), "h"), ("const oofrt_site *".to_string(), "site")];
+        self.call_helper(&mut f.b, &params, &code, &[addr.clone(), h.clone(), site.clone()]);
+    }
+
+    /// The ownership check `O` of the owners in `owner` about to be installed into `destination`, in the lowering
+    /// the plan gives it (`ownership_check`): a descent of the moved value, the interleaved walk, or the walk over
+    /// the ownership parents (or the label comparison).
+    fn ownership_check(&mut self, f: &mut FnLl, check: InstrId, owner: &Place, destination: &Place, site: &Value) -> Gen<()> {
+        let o = self.place(f, owner)?;
+        let Some(ty) = o.sized() else { return Ok(()) };
+        let dest = self.place(f, destination)?;
+        let cty = self.cx.cty(ty);
+        if let Some(scope) = self.cx.ownership.descent(check).cloned() {
+            let address = place_address(self, f, &dest);
+            let interleaved = self.cx.ownership.repr() == OwnershipRepr::Interleaved;
+            let code = match interleaved {
+                true => self.cx.interleaved_check(&scope, ty, "p", ("h", "dest"), "site"),
+                false => Some(self.cx.descent_check(&scope, ty, "p", "dest", "site")),
+            };
+            if let Some(code) = code {
+                let root = self.root_value(&mut f.b, &dest.root);
+                let params = [
+                    (format!("{cty} *"), "p"),
+                    ("oofrt_header *".to_string(), "h"),
+                    ("uintptr_t".to_string(), "dest"),
+                    ("const oofrt_site *".to_string(), "site"),
+                ];
+                if !code.trim().is_empty() {
+                    let body = format!("OOFRT_OWNERSHIP_CHECK(); {code}");
+                    self.call_helper(&mut f.b, &params, &body, &[o.addr, root, address, site.clone()]);
+                }
+                return Ok(());
+            }
+        }
+        let mut start = None;
+        let mirror = self.cx.mirror_owner_check(
+            f.body,
+            ty,
+            "p",
+            destination,
+            &mut |_, place| {
+                start = Some(place.clone());
+                "(*s)".to_string()
+            },
+            ("h", "site"),
+        );
+        if let (Some(code), Some(start)) = (mirror, start) {
+            let s = self.place(f, &start)?;
+            let start_ty = s.sized().ok_or("a mirror walk from an unsized place")?;
+            let root = self.root_value(&mut f.b, &dest.root);
+            let params = [
+                (format!("{cty} *"), "p"),
+                (format!("{} *", self.cx.cty(start_ty)), "s"),
+                ("oofrt_header *".to_string(), "h"),
+                ("const oofrt_site *".to_string(), "site"),
+            ];
+            let body = format!("OOFRT_OWNERSHIP_CHECK(); {code}");
+            self.call_helper(&mut f.b, &params, &body, &[o.addr, s.addr, root, site.clone()]);
+            return Ok(());
+        }
+        let code = self.cx.owner_walk(OwnerWalk::NoAncestor, ty, "p", "h", "site");
+        if code.trim().is_empty() {
+            return Ok(());
+        }
+        let root = self.root_value(&mut f.b, &dest.root);
+        let params = [(format!("{cty} *"), "p"), ("oofrt_header *".to_string(), "h"), ("const oofrt_site *".to_string(), "site")];
+        let body = format!("OOFRT_OWNERSHIP_CHECK(); {code}");
+        self.call_helper(&mut f.b, &params, &body, &[o.addr, root, site.clone()]);
+        Ok(())
+    }
+
+    /// A destruction group (book: `hbc/destruction.md`, "The protocol"; `destroy_group`): each phase of the
+    /// protocol on all members before the next phase starts; the lifetime check only if the group has a site.
+    pub(crate) fn destroy_group(
+        &mut self,
+        f: &mut FnLl,
+        places: &[Place],
+        partial: &[(usize, PartialMember)],
+        check: Option<InstrId>,
+        origin: Origin,
+    ) -> Gen<()> {
+        let site = check.map(|id| {
+            let name = self.cx.site(id, f.module, origin.span.lo);
+            self.site_value(&name)
+        });
+        let site_arg = site.clone().unwrap_or_else(Value::null);
+        let mut members: Vec<(PlaceLl, TyId, Member)> = Vec::new();
+        for (i, place) in places.iter().enumerate() {
+            let p = self.place(f, place)?;
+            let member = match partial.iter().find(|(k, _)| *k == i).map(|(_, m)| m) {
+                Some(PartialMember::Shell) => Member::Shell,
+                Some(PartialMember::Storage) => Member::Storage,
+                Some(PartialMember::Destructor(fields)) => Member::Destructor(self.moved_conditions(f, fields)),
+                None if place.whole_local().is_some_and(|l| f.body.uncounted_links.contains(&l)) => Member::UncountedHolder,
+                None => Member::Value,
+            };
+            if let Some(ty) = p.sized() {
+                members.push((p, ty, member));
+            }
+        }
+        for phase in Phase::ALL {
+            if phase == Phase::Check && site.is_none() {
+                continue;
+            }
+            for (p, ty, member) in &members {
+                match member {
+                    Member::Shell => {
+                        let target = match self.cx.kind(*ty) {
+                            TyKind::Owner { target, .. } => *target,
+                            _ => *ty,
+                        };
+                        self.shell_phase(f, phase, target, &p.addr, &site_arg);
+                    }
+                    Member::Destructor(moved) => {
+                        if phase == Phase::Hooks
+                            && let TyKind::Struct { def, .. } = self.cx.kind(*ty)
+                        {
+                            let def = *def;
+                            self.destructor_call(f, def, *ty, &p.addr, moved);
+                        }
+                    }
+                    Member::Storage => {}
+                    Member::UncountedHolder if phase == Phase::Release => {}
+                    _ => {
+                        if let Some(g) = self.cx.phase_glue(phase, *ty) {
+                            self.call_glue(&mut f.b, &g, &[p.addr.clone(), site_arg.clone()]);
+                        }
+                    }
+                }
+                // a destructor member destroys no storage: the storage of its remaining parts is checked by their
+                // own members
+                if phase == Phase::Check && !p.root.is_null() && !matches!(member, Member::Destructor(_)) {
+                    let check = format!("oofrt_check_unlinked{}", self.cx.atomic_suffix(*ty));
+                    let root = self.root_value(&mut f.b, &p.root);
+                    self.rt(&mut f.b, &check, &[root, site_arg.clone()]);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether each field of a destructor member has been moved out (an `i1`; `None`: available).
+    fn moved_conditions(&mut self, f: &mut FnLl, fields: &[FieldAvailability]) -> Vec<Option<Value>> {
+        fields
+            .iter()
+            .map(|a| match a {
+                FieldAvailability::Available => None,
+                FieldAvailability::MovedOut => Some(Value::bool(true)),
+                FieldAvailability::Flags(flags) => {
+                    let mut all = Value::bool(true);
+                    for flag in flags {
+                        let addr = f.local(*flag).cloned().expect("a drop flag has a value");
+                        let set = f.b.load(Scalar::I1, &addr);
+                        all = f.b.value(Scalar::I1, format!("and i1 {}, {}", all.text, set.text));
+                    }
+                    Some(f.b.value(Scalar::I1, format!("xor i1 {}, true", all.text)))
+                }
+            })
+            .collect()
+    }
+
+    /// The call of the implicit destructor of the struct `def` (of type `ty`) on the value at `addr`, told which
+    /// fields have been moved out (`destructor_call_on`), in a helper.
+    fn destructor_call(&mut self, f: &mut FnLl, def: crate::datastructures::types::def::DefId, ty: TyId, addr: &Value, moved: &[Option<Value>]) {
+        let cty = self.cx.cty(ty);
+        let names: Vec<String> = (0..moved.len()).map(|i| format!("m{i}")).collect();
+        let conditions: Vec<Option<String>> = moved.iter().zip(&names).map(|(m, n)| m.as_ref().map(|_| n.clone())).collect();
+        let mut code = String::new();
+        self.cx.destructor_call_on(&mut code, def, "(*v)", &conditions, "&(bool){false}");
+        if code.trim().is_empty() {
+            return;
+        }
+        let mut params = vec![(format!("{cty} *"), "v")];
+        let mut args = vec![addr.clone()];
+        for (m, name) in moved.iter().zip(&names) {
+            if let Some(m) = m {
+                params.push(("bool".to_string(), name.as_str()));
+                args.push(m.clone());
+            }
+        }
+        self.call_helper(&mut f.b, &params, code.trim(), &args);
+    }
+
+    /// `phase` for a shell (the owner at `owner` of an object of type `target`): the lifetime check of the target's
+    /// storage (if it has a header) and freeing it (`shell_phase`).
+    fn shell_phase(&mut self, f: &mut FnLl, phase: Phase, target: TyId, owner: &Value, site: &Value) {
+        let words = self.cx.headers.object(target).words();
+        let check = phase == Phase::Check && words > 0;
+        if !check && phase != Phase::Free {
+            return;
+        }
+        let object = f.b.load(Scalar::Ptr, owner);
+        let present = f.b.value(Scalar::I1, format!("icmp ne ptr {}, null", object.text));
+        let (yes, done) = (f.b.fresh_label("shell"), f.b.fresh_label("shell.done"));
+        f.b.cond_br(&present, &yes, &done);
+        f.b.label(&yes);
+        if check {
+            let header = self.rt(&mut f.b, "oofrt_header_at", &[object.clone(), Value::int(Scalar::I32, words as i128)]);
+            let check = format!("oofrt_check_unlinked{}", self.cx.atomic_suffix(target));
+            self.rt(&mut f.b, &check, &[header.expect("a header"), site.clone()]);
+        } else {
+            self.free(f, target, object);
+            f.b.store(&Value::null(), owner);
+        }
+        f.b.br(&done);
+        f.b.label(&done);
+    }
+
+    /// Frees the heap object `object` of type `target` (`free_call`).
+    pub(crate) fn free(&mut self, f: &mut FnLl, target: TyId, object: Value) {
+        if self.cx.headers.start_root(target) {
+            self.rt(&mut f.b, "oofrt_free_start", &[object]);
+        } else {
+            let words = Value::int(Scalar::I32, self.cx.headers.object(target).words() as i128);
+            self.rt(&mut f.b, "oofrt_free", &[object, words]);
+        }
+    }
+}
+
+/// The address (an `i64`) of a place: of its storage, or of the first element of an unsized slice or array target
+/// (`place_address`).
+fn place_address(ll: &mut Ll, f: &mut FnLl, p: &PlaceLl) -> Value {
+    let addr = match &p.ty {
+        PlaceTy::Ty(_) | PlaceTy::Variant { .. } => p.addr.clone(),
+        PlaceTy::SliceTarget { slice, fat, .. } => ll.load_member(f, fat, *slice, "ptr", Scalar::Ptr),
+        PlaceTy::BufferTarget { buffer, buf, .. } => ll.load_member(f, buf, *buffer, "data", Scalar::Ptr),
+    };
+    f.b.value(Scalar::I64, format!("ptrtoint ptr {} to i64", addr.text))
+}

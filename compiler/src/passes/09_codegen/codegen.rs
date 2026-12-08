@@ -104,6 +104,8 @@ pub use self::c_compiler::{
     build_with_stack_bounds,
 };
 pub(crate) use self::body::c_spec;
+pub(crate) use self::destruction::{Phase, avail_bit};
+pub(crate) use self::ownership::OwnerWalk;
 pub(crate) use self::symbols::{AVAIL_PARAM, ORIGINAL_PARAM, UNPACKED_PARAM, c_str, lending_flag};
 pub(crate) use self::types::OptRepr;
 pub use self::units::{CProgram, CSources, UNITS_VAR, optimizes_across_functions, unit_count};
