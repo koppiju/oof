@@ -469,6 +469,13 @@ pub(crate) fn erasable_context_views(
 ) -> (HashSet<InstrId>, HashMap<InstrId, Vec<InstrId>>) {
     let views: HashMap<DefId, BodyViews> = bodies.iter().map(|(d, b)| (*d, BodyViews::new(rel, b))).collect();
     let readers = readers(rel, bodies, &views, erased);
+    let mut at_point: HashMap<(DefId, Location), Vec<&Reader>> = HashMap::new();
+    for r in &readers {
+        at_point.entry((r.id.item, r.at)).or_default().push(r);
+    }
+    // the roots of the views of each reader, computed once for all the context views that test it
+    let reader_roots: Vec<std::cell::OnceCell<BTreeSet<ViewRoot>>> =
+        readers.iter().map(|_| Default::default()).collect();
     let mut out = HashSet::new();
     let mut kept = HashMap::new();
     for d in sorted_defs(bodies) {
@@ -476,17 +483,17 @@ pub(crate) fn erasable_context_views(
         // the views that may be held at each reader of this body
         let mut held_at: HashMap<InstrId, BTreeSet<usize>> = HashMap::new();
         views.for_each_point(&mut |at, held| {
-            for r in readers.iter().filter(|r| r.id.item == d && r.at == at) {
+            for r in at_point.get(&(d, at)).into_iter().flatten() {
                 held_at.entry(r.id).or_default().extend(held.iter().copied());
             }
         });
         for (i, _, view) in views.context_views() {
             let site = view.ops[0].0;
-            let observes = |r: &Reader| {
+            let observes = |(k, r): (usize, &Reader)| {
                 if !(r.writes || view.exclusive) {
                     return false;
                 }
-                let roots = regions.view_roots(r.id, r.at);
+                let roots = reader_roots[k].get_or_init(|| regions.view_roots(r.id, r.at));
                 let shared = roots.contains(&ViewRoot::Shared) && r.types.intersects(&view.types);
                 let held = held_at.get(&r.id).is_some_and(|h| h.contains(&i));
                 shared || held && {
@@ -494,7 +501,8 @@ pub(crate) fn erasable_context_views(
                     roots.iter().any(|x| *x == ViewRoot::Shared || on.contains(x))
                 }
             };
-            let observers: Vec<InstrId> = readers.iter().filter(|r| observes(r)).map(|r| r.id).collect();
+            let observers: Vec<InstrId> =
+                readers.iter().enumerate().filter(|r| observes(*r)).map(|(_, r)| r.id).collect();
             if observers.is_empty() {
                 out.insert(site);
             } else {
