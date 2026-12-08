@@ -587,6 +587,26 @@ The rules:
   read lock.
 - **Links stay inside.** Links taken through the binding of an inner lock end with its block, like those of every
   `lock` block.
+- **Guards inside the block.** What a block reads under its lock stays as it is until the block ends, also while
+  it takes inner locks: other tasks cannot resize the array an inner lock holds. A test of an index against the
+  length inside the block therefore proves the index of the inner locks in it, and no bounds check remains:
+
+  ```oof
+  u0 reward(usize i) {
+      lock world as w {
+          lock w.players as ps {
+              if i < ps.len {                     // the read lock keeps the length fixed ...
+                  lock ps[i].stats as mut s {     // ... so `ps[i]` needs no bounds check
+                      s.score += 10
+                  }
+              }
+          }
+      }
+  }
+  ```
+
+  A test before the block, or in an earlier `lock` block, does not hold inside it: other tasks may change the
+  length in between.
 - **Write locks need no inner locks.** Under a write lock (`lock world as mut w`) the whole value is the block's;
   inner `lock` blocks on places inside it are [held views](hbc/links-views.md#held-views) as on other storage.
   Likewise, under a read lock whose inner locks all read, nobody writes the value, and its inner locks cost nothing.

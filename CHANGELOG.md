@@ -18,6 +18,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   such a read lock is taken as a *frame*, which frames share and readers wait for. Under a write lock, or a read
   lock whose inner locks only read, inner locks cost nothing. Links taken through the binding of an inner lock must
   not outlive its block, like those of every `lock` block. Deadlock freedom is mechanised for the side table.
+- A test of an index inside a `lock` block on `sync` storage now proves the index of the inner locks in the block
+  (`lock w.players as ps { if i < ps.len { lock ps[i].stats as mut s { .. } } }` has no bounds check): what a block
+  reads under its lock stays known until the block ends, also across its inner locks, since other tasks cannot resize
+  the array an inner lock holds. A test before the block or in an earlier block still leaves the check.
 - A write (or `&mut`, or a mutating call) through the binding of a read lock on `sync` storage, or of an inner read
   lock in it, is reported as a place locked only for reading (``cannot write `ps[i].stats.score` here: it is only
   locked for reading``) instead of as a place behind an immutable link. The error labels the read lock and the `sync`

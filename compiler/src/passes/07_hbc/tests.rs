@@ -16,6 +16,7 @@ mod headers;
 mod invariants;
 mod lifetime;
 mod lock_links;
+mod locked_facts;
 mod lock_order;
 mod mirrors;
 mod object_invariants;
