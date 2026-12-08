@@ -14,13 +14,15 @@
 //! ([`Body::writable_through_links`]; shared links cannot write) — by a write through a
 //! dereference, a call (other than printing or `len`), a destruction that runs a user destructor, and the
 //! acquisition or release of locks (other threads; shared-mutable storage changes only while its lock is held).
-//! Values reached through index projections are not tracked. Lengths follow the rules the bounds analysis uses
-//! ([`super::super::lengths`]): a write into an element, a write through a link of a value without sequences or links
-//! in it, and a call keep the lengths that cannot change by them; `push` and `pop` end only the lengths of their
-//! array. A slice made from a link to a sequence, and a copy of a link to one, have its length; an unsigned remainder
-//! is below the divisor. A new growable array is empty and a `push` adds one to the length of its array; assigning a
-//! constant to a local restates the constant lengths relative to it, so that a loop pushing once per round of its
-//! counter keeps `len = counter`. A midpoint `lo + (hi - lo) / 2` of unsigned values lies between them.
+//! A `StorageDead` ends the comparisons and implications whose condition is the dead local (only a branch on the
+//! local, or its negation, uses them). Values reached through index projections are not tracked. Lengths follow the
+//! rules the bounds analysis uses ([`super::super::lengths`]): a write into an element, a write through a link of a
+//! value without sequences or links in it, and a call keep the lengths that cannot change by them; `push` and `pop`
+//! end only the lengths of their array. A slice made from a link to a sequence, and a copy of a link to one, have its
+//! length; an unsigned remainder is below the divisor. A new growable array is empty and a `push` adds one to the
+//! length of its array; assigning a constant to a local restates the constant lengths relative to it, so that a loop
+//! pushing once per round of its counter keeps `len = counter`. A midpoint `lo + (hi - lo) / 2` of unsigned values
+//! lies between them.
 //!
 //! Integer constants (and `u1`, `char`) are [`Val::Int`]; facts between integers are normalized to non-strict
 //! constraints (`a < b` is `a <= b - 1`).
@@ -110,13 +112,20 @@ impl Fact {
     }
 
     /// The values the fact mentions (for implied facts, those of the fact; the condition is checked separately).
-    pub fn vals(&self) -> Vec<&Val> {
-        match self {
-            Fact::Same(a, b) | Fact::Le { a, b, .. } | Fact::Ne(a, b) | Fact::Cmp { a, b, .. } => vec![a, b],
-            Fact::Op { d, a, b, .. } => vec![d, a, b],
-            Fact::Points(..) => vec![],
-            Fact::Implied { fact, .. } => fact.vals(),
+    /// (Without allocating: the transfer functions ask this of every fact of a state at every write.)
+    pub fn vals(&self) -> impl Iterator<Item = &Val> {
+        let mut f = self;
+        while let Fact::Implied { fact, .. } = f {
+            f = fact;
         }
+        let vals = match f {
+            Fact::Same(a, b) | Fact::Le { a, b, .. } | Fact::Ne(a, b) | Fact::Cmp { a, b, .. } => {
+                [Some(a), Some(b), None]
+            }
+            Fact::Op { d, a, b, .. } => [Some(d), Some(a), Some(b)],
+            Fact::Points(..) | Fact::Implied { .. } => [None, None, None],
+        };
+        vals.into_iter().flatten()
     }
 
     /// The fact with every value replaced by `f(value)`.
@@ -129,6 +138,17 @@ impl Fact {
             Fact::Cmp { c, op, a, b, float } => Fact::Cmp { c: *c, op: *op, a: f(a), b: f(b), float: *float },
             Fact::Points(l, p) => Fact::Points(*l, p.clone()),
             Fact::Implied { c, value, fact } => Fact::Implied { c: *c, value: *value, fact: Box::new(fact.map_vals(f)) },
+        }
+    }
+
+    /// Whether the fact has the one representation its constructor gives it ([`Fact::same`], [`Fact::ne`],
+    /// [`Fact::op`]): [`Fact::map_vals`] with the identity returns it unchanged.
+    fn in_order(&self) -> bool {
+        match self {
+            Fact::Same(a, b) | Fact::Ne(a, b) => a <= b,
+            Fact::Op { op, a, b, .. } => !(op.commutative() && b < a),
+            Fact::Implied { fact, .. } => fact.in_order(),
+            Fact::Le { .. } | Fact::Cmp { .. } | Fact::Points(..) => true,
         }
     }
 
@@ -401,6 +421,10 @@ impl<'r> Facts<'r> {
             StatementKind::Assign(dest, rv) => self.assign(s, dest, rv),
             StatementKind::SetNone(p) => self.write(s, p),
             StatementKind::StorageLive(l) => self.write(s, &Place::local(*l)),
+            // the facts that hold depending on the value of a `u1` local are used only where it is read, which a
+            // dead local is not until a `StorageLive` writes it (and ends them); the facts about its value stay,
+            // since they may relate other values (`n * n` computed into a temporary)
+            StatementKind::StorageDead(l) => s.retain(|f| f.condition() != Some(*l)),
             StatementKind::Drop(_) | StatementKind::DestroyGroup { .. } => {
                 if runs_destructors(self.rel, self.body, st) {
                     self.kill_volatile(s);
@@ -411,8 +435,7 @@ impl<'r> Facts<'r> {
             }
             StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => self.kill_volatile(s),
             StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. } | RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. }) => self.kill_volatile(s),
-            StatementKind::StorageDead(_)
-            | StatementKind::Rt(_)
+            StatementKind::Rt(_)
             | StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
             | StatementKind::Nop => {}
@@ -547,7 +570,7 @@ impl<'r> Facts<'r> {
                         .map(|n| Fact::Cmp { c, op: n, a: a.clone(), b: b.clone(), float: *float }),
                     _ => None,
                 };
-                let about_c = |f: &Fact| f.vals().iter().any(|v| v.place().is_some_and(|p| p.may_overlap(dest)));
+                let about_c = |f: &Fact| f.vals().any(|v| v.place().is_some_and(|p| p.may_overlap(dest)));
                 s.iter()
                     .filter_map(|f| match f {
                         Fact::Implied { c: x, value, fact } if *x == q && !about_c(fact) => {
@@ -683,15 +706,19 @@ impl<'r> Facts<'r> {
     /// other side entails (it has the fact, or shows the local to have the other value: so a block reached again in a
     /// loop keeps what the parts of `a && b` showed). `implied`: at a loop head only the intersection is kept, so that
     /// the in-states there only shrink.
-    pub fn join(acc: &mut State, new: &State, implied: bool) -> bool {
+    pub fn join(&self, acc: &mut State, new: &State, implied: bool) -> bool {
         let before = acc.clone();
         let mut out: State = acc.intersection(new).cloned().collect();
         if implied {
-            for (x, y) in [(&before, new), (new, &before)] {
-                let known = known_bools(y);
-                for (c, v) in &known {
-                    let only_x = x.iter().filter(|f| !y.contains(f) && !matches!(f, Fact::Implied { .. }));
-                    out.extend(only_x.map(|f| Fact::Implied { c: *c, value: !v, fact: Box::new(f.clone()) }));
+            let known = [self.known_bools(&before), self.known_bools(new)];
+            for (i, (x, y)) in [(&before, new), (new, &before)].into_iter().enumerate() {
+                let (known_x, known) = (&known[i], &known[1 - i]);
+                let only_x: Vec<&Fact> =
+                    x.iter().filter(|f| !y.contains(f) && !matches!(f, Fact::Implied { .. })).collect();
+                // a local with the same value on both sides keeps it after the join: implied by its other value, a
+                // fact would never be used
+                for (c, v) in known.iter().filter(|cv| !known_x.contains(cv)) {
+                    out.extend(only_x.iter().map(|f| Fact::Implied { c: *c, value: !v, fact: Box::new((*f).clone()) }));
                 }
                 let entailed = |f: &&Fact| match f {
                     Fact::Implied { c, value, fact } => y.contains(fact) || known.contains(&(*c, !*value)),
@@ -703,6 +730,20 @@ impl<'r> Facts<'r> {
         let changed = out != before;
         *acc = out;
         changed
+    }
+
+    /// The `u1` locals the state knows the value of. (Only a branch on a `u1` local, or its negation, uses what
+    /// its value implies: an integer that holds 0 or 1, as the discriminant of an optional, implies nothing.)
+    fn known_bools(&self, s: &State) -> BTreeSet<(Local, bool)> {
+        let is_bool = |l: Local| matches!(self.rel.kind(self.body.local(l).ty), TyKind::Bool);
+        s.iter()
+            .filter_map(|f| match f {
+                Fact::Same(Val::At(p), Val::Int(v @ (0 | 1))) => {
+                    Some((p.whole_local().filter(|l| is_bool(*l))?, *v == 1))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// The state on the edge of a switch on `value` taken when it is `k`.
@@ -726,7 +767,7 @@ pub(crate) fn translate(s: &State, map: &[(Place, Place)]) -> State {
     };
     s.iter()
         .filter(|f| matches!(f, Fact::Same(..) | Fact::Le { .. } | Fact::Ne(..)))
-        .filter(|f| f.vals().into_iter().all(|v| val(v).is_some()))
+        .filter(|f| f.vals().all(|v| val(v).is_some()))
         .map(|f| f.map_vals(&|v| val(v).expect("translatable")))
         .collect()
 }
@@ -783,25 +824,22 @@ fn kill(s: &mut State, dead: &dyn Fn(&Val) -> bool, dead_local: &dyn Fn(Local) -
             Fact::Implied { fact, .. } => stale(fact),
             f => stale(f),
         };
-        !points && !f.condition().is_some_and(dead_local) && !f.vals().into_iter().any(dead)
+        !points && !f.condition().is_some_and(dead_local) && !f.vals().any(dead)
     };
-    *s = s.iter().map(|f| f.map_vals(&renamed)).filter(|f| survives(f) && !matches!(f, Fact::Same(a, b) if a == b)).collect();
-}
-
-/// The `u1` locals the state knows the value of.
-fn known_bools(s: &State) -> Vec<(Local, bool)> {
-    s.iter()
-        .filter_map(|f| match f {
-            Fact::Same(Val::At(p), Val::Int(v @ (0 | 1))) => Some((p.whole_local()?, *v == 1)),
-            _ => None,
-        })
-        .collect()
+    let kept = |f: &Fact| survives(f) && !matches!(f, Fact::Same(a, b) if a == b);
+    // a fact that survives mentions no dead value, so renaming keeps it as it is (it is in order already): only the
+    // others are removed, and their renamed forms that survive put back
+    let changed: Vec<Fact> = s.iter().filter(|f| !(kept(f) && f.in_order())).cloned().collect();
+    for f in &changed {
+        s.remove(f);
+    }
+    s.extend(changed.iter().map(|f| f.map_vals(&renamed)).filter(kept));
 }
 
 /// Removes from `s` the facts about the value `v` and those for which `also` holds, and returns them.
 fn take_about(s: &mut State, v: &Val, also: &dyn Fn(&Fact) -> bool) -> Vec<Fact> {
     let (about, rest): (Vec<Fact>, Vec<Fact>) =
-        std::mem::take(s).into_iter().partition(|f| f.vals().contains(&v) || also(f));
+        std::mem::take(s).into_iter().partition(|f| f.vals().any(|x| x == v) || also(f));
     *s = rest.into_iter().collect();
     about
 }

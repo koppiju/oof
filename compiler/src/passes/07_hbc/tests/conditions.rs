@@ -80,6 +80,17 @@ fn link_targets_end_when_the_link_they_are_reached_through_changes() {
     proven(&format!("{get}{same}\nu8 main() {{ 0 }}"));
 }
 
+/// The facts that hold depending on a condition end with the condition's temporary, those about values stay: a test
+/// before many unwrapped optionals (each a condition that dies at the end of its statement) still proves the
+/// precondition after them, and the parts of a later `a && b` still hold where it is true.
+#[test]
+fn facts_outlive_the_conditions_of_later_statements() {
+    let unwraps: String = (0..12).map(|k| format!(" y{k} := o else {k}\n")).collect();
+    proven(&format!("{DIV}i32 f(i32 x, ?i32 o) {{ if x == 0 {{ return 0 }}\n{unwraps} div(1, x) }}\nu8 main() {{ 0 }}"));
+    let both = format!("i32 f(i32 x, ?i32 o) {{\n{unwraps} if x != 0 && o != none {{ div(1, x) }} else {{ 0 }} }}");
+    proven(&format!("{DIV}{both}\nu8 main() {{ 0 }}"));
+}
+
 #[test]
 fn callers_use_their_own_preconditions_and_arithmetic() {
     proven(&format!("{DIV}i32 f(i32 x: x > 2) {{ div(1, x) + div(1, x - 2) }}\nu8 main() {{ 0 }}"));
