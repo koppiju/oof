@@ -119,7 +119,7 @@ impl Cx<'_> {
     /// `Print(f, template, values..)` / `Println(..)` (D115): writes the pieces of the template to the sink of the
     /// formatter `f` (a `std.fmt::Formatter`, whose only field is the sink), each hole by the next value.
     fn print(&mut self, f: &FnCx, args: &[Operand], newline: bool) -> String {
-        let (Some(formatter), Some(Operand::Const(Const::Str(template)))) = (args.first(), args.get(1)) else {
+        let (Some(formatter), Some(Operand::Const(Const::Str { bytes: template, .. }))) = (args.first(), args.get(1)) else {
             return "/* malformed print */".into();
         };
         let fty = self.operand_ty(f, formatter);

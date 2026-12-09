@@ -167,7 +167,8 @@ pub struct Common {
     pub f64: TyId,
     pub never: TyId,
     pub error: TyId,
-    /// `[]char`, the type of string literals
+    /// `[]char`, the slice a string literal converts to where a slice is expected (and the type of the templates
+    /// of formatting calls)
     pub str: TyId,
 }
 
@@ -206,6 +207,13 @@ impl Types {
         self.kinds.push(kind.clone());
         self.map.insert(kind, id);
         id
+    }
+
+    /// `&[char; len]`, the type of a string literal of `len` bytes (D136): a link to static storage, which holds a
+    /// NUL byte after the `len` bytes for C (not part of the type).
+    pub fn str_literal(&mut self, common: &Common, len: usize) -> TyId {
+        let array = self.intern(TyKind::Array { elem: common.char, len: len as u64 });
+        self.intern(TyKind::Link { mutable: false, target: array })
     }
 
     /// Number of interned types; type ids are `0..len()`.

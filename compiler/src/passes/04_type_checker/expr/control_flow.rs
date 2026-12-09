@@ -53,15 +53,19 @@ impl<'p> Checker<'p> {
         let c = self.check_cond(cond);
         // without `else`, the block's value is the payload of the optional the `if` yields (D65); another expected
         // type only guides it (e.g. the element type of a collecting `for` that filters)
-        let branch_ex = match (else_, ex.ty().map(|t| self.kind_of(t))) {
+        let payload = match (else_, ex.ty().map(|t| self.kind_of(t))) {
+            (None, Some(TyKind::Optional(t))) => Some(t),
+            _ => None,
+        };
+        let branch_ex = match (else_, payload) {
             (Some(_), _) => ex,
-            (None, Some(TyKind::Optional(t))) => ex.with(t),
-            (None, _) => ex.hint(),
+            (None, Some(t)) => ex.with(t),
+            (None, None) => ex.hint(),
         };
         let then_id = self.check_block(then, branch_ex);
         self.b.pop_scope();
         let Some(else_) = else_ else {
-            return self.optional_if(c, then_id, span, origin);
+            return self.optional_if(c, then_id, payload, span, origin);
         };
         let else_id = self.check_expr(else_, branch_ex);
         let mut branches = [then_id, else_id];
@@ -85,8 +89,10 @@ impl<'p> Checker<'p> {
     }
 
     /// An `if` without `else` (D65): of type `u0` if its block has type `u0` (or never has a value); otherwise of
-    /// type `?T` for the block's type `T`, `some` of the block's value if the branch is taken, else `none`.
-    fn optional_if(&mut self, cond: Cond, then: ExprId, span: Span, origin: ast::NodeId) -> ExprId {
+    /// type `?T` for the block's type `T`, `some` of the block's value if the branch is taken, else `none`. An
+    /// expected `payload` type the block's value converts to is `T` (`?[]char f() { if c { "text" } }`).
+    fn optional_if(&mut self, cond: Cond, then: ExprId, payload: Option<TyId>, span: Span, origin: ast::NodeId) -> ExprId {
+        let then = payload.and_then(|p| self.try_coerce(then, p)).unwrap_or(then);
         let t = self.resolve(self.ety(then));
         if self.is_unit_like(t) {
             // an erroneous block (already reported) makes the `if` erroneous: no follow-up errors

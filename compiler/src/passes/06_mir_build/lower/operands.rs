@@ -26,7 +26,7 @@ impl Builder<'_, '_> {
         let ex = self.hir.expr(e);
         match &ex.kind {
             ExprKind::Lit(l) => Some(self.lit_const(*l, ex.ty)),
-            ExprKind::Str(s) => Some(Const::Str(s.clone())),
+            ExprKind::Str(s) => Some(Const::Str { bytes: s.clone(), ty: ex.ty }),
             ExprKind::FnRef { def, .. } => Some(Const::Fn(*def)),
             ExprKind::Const(d) => Some(Const::Def(*d)),
             ExprKind::None => Some(Const::None { ty: ex.ty }),

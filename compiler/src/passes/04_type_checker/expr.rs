@@ -182,8 +182,7 @@ impl<'p> Checker<'p> {
                 let v = self.check_expr(inner, Expect::None);
                 let t = self.ety_default(v);
                 let name = self.ty_str_qualified(t);
-                let str = self.common.str;
-                self.add_expr(ExprKind::Str(name.into_bytes()), str, span, origin)
+                self.str_literal(name.into_bytes(), span, origin)
             }
             K::Sizeof(t) => {
                 let ty = self.lower_ty(t);
@@ -259,11 +258,15 @@ impl<'p> Checker<'p> {
                 let t = self.common.char;
                 self.add_expr(ExprKind::Lit(Lit::Char(*c)), t, span, origin)
             }
-            ast::Lit::Str(s) => {
-                let t = self.common.str;
-                self.add_expr(ExprKind::Str(s.clone()), t, span, origin)
-            }
+            ast::Lit::Str(s) => self.str_literal(s.clone(), span, origin),
         }
+    }
+
+    /// A string literal with the `bytes`: a link `&[char; N]` to static storage (D136). It becomes a slice `[]char`
+    /// only where one is expected ([`coerce_impl`](Self::coerce_impl)).
+    fn str_literal(&mut self, bytes: Vec<u8>, span: Span, origin: ast::NodeId) -> ExprId {
+        let t = self.types.str_literal(&self.common, bytes.len());
+        self.add_expr(ExprKind::Str(bytes), t, span, origin)
     }
 
     // --------------------------------------------------------------------------------------------

@@ -306,7 +306,7 @@ v[i] = make(&mut v)           // make runs before v[i] is located; it may resize
 
 - `sizeof(T)` is a constant expression of type `usize`: the size of a value of type `T` in bytes, including padding.
   `sizeof(u0)` is `0`.
-- `typeof(e)` yields the name of the static type of `e` as a string literal (type `[]char`), for example `"u32"`,
+- `typeof(e)` yields the name of the static type of `e` as a string literal (type `&[char; N]`), for example `"u32"`,
   `"[]mut u8"` or `"std.io::File"`. `e` is not evaluated.
 
 ```oof

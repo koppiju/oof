@@ -302,6 +302,11 @@ impl<'p> Checker<'p> {
                     if !commit {
                         return Some((e, RANK_LINK));
                     }
+                    // a string literal is built as a slice right away (D136)
+                    if let ExprKind::Str(bytes) = &self.ex(e).kind {
+                        let id = self.add_derived_expr(ExprKind::Str(bytes.clone()), to, e);
+                        return Some((id, RANK_LINK));
+                    }
                     // `&a` → slice of `a`; any other link value → slice of its target
                     let place = match self.ex(e).kind {
                         ExprKind::Link { place, .. } => place,
@@ -463,6 +468,10 @@ impl<'p> Checker<'p> {
         if candidates.is_empty() {
             return Some(self.common.never);
         }
+        // links to arrays of different lengths (`if c { "yes" } else { "no" }`) meet in the slice type
+        if let Some(slice) = self.array_link_slice(candidates[0]) {
+            candidates.push(slice);
+        }
         for cand in candidates {
             let ok = branches.iter().all(|b| self.coerce_rank(*b, cand).is_some());
             if ok {
@@ -473,6 +482,13 @@ impl<'p> Checker<'p> {
             }
         }
         None
+    }
+
+    /// `[]T` for a read-only link `&[T; N]` to an array.
+    fn array_link_slice(&mut self, ty: TyId) -> Option<TyId> {
+        let TyKind::Link { mutable: false, target } = self.kind_of(ty) else { return None };
+        let TyKind::Array { elem, .. } = self.kind_of(target) else { return None };
+        Some(self.types.intern(TyKind::Slice { mutable: false, elem }))
     }
 
     /// Whether `ty` is an unbound integer variable (the type of an untyped integer literal expression).

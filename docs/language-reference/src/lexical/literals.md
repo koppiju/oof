@@ -65,10 +65,27 @@ A character literal denotes a single byte and has type `char`.
 string_literal = '"' { utf-8 character except '"', "\" and line feed | escape } '"' ;
 ```
 
-A string literal denotes a sequence of bytes (the UTF-8 encoding of its content, with escapes replaced).
-Its type is `[]char`, a link to statically allocated, immutable storage that lives for the entire execution of the
-program. No terminating zero byte is part of the slice; the compiler stores one after the last byte so that
-string literals can be passed to C functions expecting zero-terminated strings (see [FFI](../unsafe.md)).
+A string literal denotes a sequence of `N` bytes (the UTF-8 encoding of its content, with escapes replaced),
+stored in statically allocated, immutable storage that lives for the entire execution of the program. Its type is
+`&[char; N]` (*since 0.0.7*; before, `[]char`): a link to that array, one pointer at run time, whose length is
+known at compile time. `"Hello"` has type `&[char; 5]`. No terminating zero byte is part of the array; the compiler
+stores one after the last byte so that string literals can be passed to C functions expecting zero-terminated
+strings (see [FFI](../unsafe.md)).
+
+Where a slice `[]char` is expected (a parameter, a declared type, a field), the literal converts implicitly to it
+([Conversions](../types/conversions.md)); only there is the pair of address and length built. Branches that yield
+literals of different lengths meet in `[]char`:
+
+```oof
+s := "Hello"                          // &[char; 5]: no copy, no slice
+io::println(s)                        // converts to []char here
+[]char t = "x"                        // a slice right away
+answer := if ok { "yes" } else { "no" } // []char: &[char; 3] and &[char; 2] meet in the slice type
+n := s.len                            // 5, a constant
+```
+
+A variable of type `&[char; N]` only takes literals of the same length; declare it as `[]char` to assign texts of
+different lengths.
 
 ## f-strings
 

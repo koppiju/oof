@@ -19,6 +19,24 @@ fn literal_defaults() {
 }
 
 #[test]
+fn string_literals_are_links_to_arrays() {
+    let t = ok_main(
+        "s := \"Hello\"\n[]char t = \"Hi\"\nn := s.len\nu1 c = true\nanswer := if c { \"yes\" } else { \"no\" }\n\
+         same := if c { \"ab\" } else { \"cd\" }\nname := typeof(n)",
+    );
+    assert_eq!(local_ty(&t, "s"), "&[char; 5]");
+    assert_eq!(local_ty(&t, "t"), "[]char");
+    assert_eq!(local_ty(&t, "n"), "usize");
+    assert_eq!(local_ty(&t, "answer"), "[]char");
+    assert_eq!(local_ty(&t, "same"), "&[char; 2]");
+    assert_eq!(local_ty(&t, "name"), "&[char; 5]");
+    // a literal converted to a slice is built as one, without a dereference of the link
+    let b = main_body(&t);
+    assert!(b.exprs.iter().any(|e| matches!(&e.kind, ExprKind::Str(s) if s == b"Hi") && ty_name(&t, e.ty) == "[]char"));
+    err_main("mut s := \"ab\"\ns = \"abc\"", "expected `&[char; 2]`, found `&[char; 3]`");
+}
+
+#[test]
 fn literals_take_type_from_context() {
     let t = ok_main("u8 a = 200\nf64 e = 3\ni8 x = -128\nx2 := 7u64\nu64 y = 1 + 2\nf32 z = 1.5");
     assert_eq!(local_ty(&t, "x2"), "u64");

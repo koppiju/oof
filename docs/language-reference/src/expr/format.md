@@ -33,7 +33,7 @@ the writes of the text before them. Its value must be *formattable*:
 | `f32`, `f64` | the shortest of `%g`, e.g. `0.1`, `1e+20` |
 | `u1` | `true`, `false` |
 | `char` | the byte |
-| `[]char`, `[N]char`, `[char]` | the bytes of the string |
+| `[]char`, `[char; N]` (string literals `&[char; N]` are links to one), `[char]` | the bytes of the string |
 | types implementing [`Fmt`](../../../stdlib-reference/book/fmt.html) | as their `fmt` writes them |
 
 Links and owners are formatted as their targets (`{r}` with `r: &Point` formats the `Point`); a value is never
