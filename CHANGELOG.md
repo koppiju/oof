@@ -23,6 +23,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   storage twice is a compile error; targets reached through links that the compiler cannot tell apart get an
   access check `A` that compares them before the locks are acquired (reported; proven for variables named
   directly, links to different local variables and storage of different types). The lock order is unchanged.
+- Fixed a missed link count: a link into a value stayed uncounted across a call to a function that starts a task
+  with the value, so the isolation check of the task start passed although the link was alive, and the link
+  dangled once the task destroyed the value. A function that starts or joins a task now counts as reading every
+  link count, as the task start itself does.
 - Fixed (memory safety): a function that moved an owned value between two places it reached only through links
   stored behind a parameter (`h.to.next = replace(&mut h.from.next, none)`, also in a destructor or with the holder
   passed by value) did not tell its callers. A link into the moved object was then not seen where its new owner
