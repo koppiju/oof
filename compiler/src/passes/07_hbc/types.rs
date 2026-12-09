@@ -6,6 +6,7 @@
 //! handle and the buffer's element storage share the id `[E]`; conflating them only makes the analyses more
 //! conservative.)
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::datastructures::ir::mir::{Body, LocalDecl, Place, Projection};
@@ -60,6 +61,29 @@ impl TySet {
             return true;
         }
         !self.all && self.set.iter().all(|t| o.set.contains(t))
+    }
+}
+
+/// The answers of a per-type query, each computed once: the types and their relations do not change once the
+/// relation is built (types interned later are generic: [`TypeRel::contents`]).
+struct Memo<T>(RefCell<HashMap<TyId, T>>);
+
+impl<T> Default for Memo<T> {
+    fn default() -> Memo<T> {
+        Memo(RefCell::default())
+    }
+}
+
+impl<T: Clone> Memo<T> {
+    /// The answer for `t`, computed by `compute` the first time. (No borrow is held while it runs: it may ask this
+    /// memo about other types.)
+    fn get(&self, t: TyId, compute: impl FnOnce() -> T) -> T {
+        if let Some(known) = self.0.borrow().get(&t) {
+            return known.clone();
+        }
+        let answer = compute();
+        self.0.borrow_mut().insert(t, answer.clone());
+        answer
     }
 }
 
@@ -132,22 +156,30 @@ pub(crate) struct TypeRel<'a> {
     inline: Vec<BTreeSet<TyId>>,
     /// whether the inline contents contain a generic parameter
     generic: Vec<bool>,
-    containers: std::cell::RefCell<HashMap<TyId, TySet>>,
-    owns: std::cell::RefCell<HashMap<TyId, TySet>>,
+    /// memo of [`TypeRel::containers`]
+    containers: Memo<TySet>,
+    /// memo of [`TypeRel::owns_star`]
+    owns: Memo<TySet>,
+    /// memo of [`TypeRel::owned_children`]
+    children: Memo<TySet>,
+    /// memo of [`TypeRel::heap_roots_of_value`]
+    heap_roots: Memo<TySet>,
+    /// memo of [`TypeRel::destructors`]
+    destructors: Memo<BTreeSet<DefId>>,
     /// the inverse of [`TypeRel::inline_in`] over all types, built on first use ([`TypeRel::containers`])
     inline_inverse: std::cell::OnceCell<InlineInverse>,
     /// the inverse of [`TypeRel::owns_star`] over all types, built on first use ([`TypeRel::owning_roots`])
     owners: std::cell::OnceCell<Owners>,
     /// memo of [`TypeRel::carries_links`]
-    carries: std::cell::RefCell<HashMap<TyId, bool>>,
+    carries: Memo<bool>,
     /// growable-array types `[E]` that are also the target of an owner type `*([E])`: their root type id names
     /// heap objects holding a handle as well as element buffers
     owned_buffers: BTreeSet<TyId>,
     /// the functions that calls through function pointers which stayed (or foreign code) may call, once the calls
     /// through pointers have been devirtualized (`targets`); `None` before
-    escaping: std::cell::RefCell<Option<HashSet<DefId>>>,
+    escaping: RefCell<Option<HashSet<DefId>>>,
     /// what each function may change of its callers' array lengths (`resizes`); `None` before they are computed
-    resizes: std::cell::RefCell<Option<super::resizes::Summaries>>,
+    resizes: RefCell<Option<super::resizes::Summaries>>,
 }
 
 impl<'a> TypeRel<'a> {
@@ -196,6 +228,9 @@ impl<'a> TypeRel<'a> {
             generic,
             containers: Default::default(),
             owns: Default::default(),
+            children: Default::default(),
+            heap_roots: Default::default(),
+            destructors: Default::default(),
             owners: Default::default(),
             inline_inverse: Default::default(),
             carries: Default::default(),
@@ -265,20 +300,16 @@ impl<'a> TypeRel<'a> {
 
     /// All root types a link to a value of type `u` may point into.
     pub fn containers(&self, u: TyId) -> TySet {
-        if let Some(s) = self.containers.borrow().get(&u) {
-            return s.clone();
-        }
-        let s = if matches!(self.kind(u), TyKind::Param { .. }) {
-            TySet::all()
-        } else {
+        self.containers.get(u, || {
+            if matches!(self.kind(u), TyKind::Param { .. }) {
+                return TySet::all();
+            }
             // the roots `r` with `inline_in(u, r)`
             let inverse = self.inline_inverse.get_or_init(|| InlineInverse::new(self));
             let mut set = inverse.generic.clone();
             set.extend(inverse.of.get(&u).into_iter().flatten().copied());
             TySet { all: false, set }
-        };
-        self.containers.borrow_mut().insert(u, s.clone());
-        s
+        })
     }
 
     /// The root types of the *heap* storage (heap objects and element buffers) a link to a value of type `u` may point
@@ -300,6 +331,10 @@ impl<'a> TypeRel<'a> {
 
     /// Root types directly owned by a value of type `t` (through owners and buffers stored inline in it).
     pub fn owned_children(&self, t: TyId) -> TySet {
+        self.children.get(t, || self.compute_owned_children(t))
+    }
+
+    fn compute_owned_children(&self, t: TyId) -> TySet {
         let (set, g) = self.contents(t);
         let mut out = TySet { all: g, set: BTreeSet::new() };
         for x in set {
@@ -348,7 +383,11 @@ impl<'a> TypeRel<'a> {
 
     /// User destructors run when a value of type `t` is destroyed: those of the structs and enums stored in it inline
     /// and in every object it owns (transitively).
-    pub fn destructors(&self, t: TyId) -> std::collections::BTreeSet<crate::datastructures::types::def::DefId> {
+    pub fn destructors(&self, t: TyId) -> BTreeSet<DefId> {
+        self.destructors.get(t, || self.compute_destructors(t))
+    }
+
+    fn compute_destructors(&self, t: TyId) -> BTreeSet<DefId> {
         let mut roots = self.heap_roots_of_value(t);
         roots.set.insert(t);
         let typed = self.tcx.typed;
@@ -372,22 +411,20 @@ impl<'a> TypeRel<'a> {
     /// Ownership reachability `T ≥ U`: the root types of all objects an object of root type `t` can own
     /// transitively, including `t` itself.
     pub fn owns_star(&self, t: TyId) -> TySet {
-        if let Some(s) = self.owns.borrow().get(&t) {
-            return s.clone();
-        }
-        let mut out = TySet::one(t);
-        let mut stack = vec![t];
-        while let Some(x) = stack.pop() {
-            let c = self.owned_children(x);
-            out.all |= c.all;
-            for y in c.set {
-                if out.set.insert(y) {
-                    stack.push(y);
+        self.owns.get(t, || {
+            let mut out = TySet::one(t);
+            let mut stack = vec![t];
+            while let Some(x) = stack.pop() {
+                let c = self.owned_children(x);
+                out.all |= c.all;
+                for y in c.set {
+                    if out.set.insert(y) {
+                        stack.push(y);
+                    }
                 }
             }
-        }
-        self.owns.borrow_mut().insert(t, out.clone());
-        out
+            out
+        })
     }
 
     /// The root types that own, transitively, an object of a root type in `roots` (or are one: [`Self::owns_star`]
@@ -409,13 +446,15 @@ impl<'a> TypeRel<'a> {
 
     /// Root types of all heap objects (and element buffers) owned, transitively, by a value of type `t`.
     pub fn heap_roots_of_value(&self, t: TyId) -> TySet {
-        let mut out = TySet::default();
-        let c = self.owned_children(t);
-        out.all |= c.all;
-        for x in c.set {
-            out.extend(&self.owns_star(x));
-        }
-        out
+        self.heap_roots.get(t, || {
+            let mut out = TySet::default();
+            let c = self.owned_children(t);
+            out.all |= c.all;
+            for x in c.set {
+                out.extend(&self.owns_star(x));
+            }
+            out
+        })
     }
 
     /// The *last* crossing of a place: it determines the storage root the place lies in.
@@ -607,13 +646,10 @@ impl<'a> TypeRel<'a> {
     /// Whether a value of the type contains links: inline, or in the heap storage it owns (through owners and
     /// growable arrays).
     pub fn carries_links(&self, t: TyId) -> bool {
-        if let Some(known) = self.carries.borrow().get(&t) {
-            return *known;
-        }
-        let link = |k: &TyKind| matches!(k, TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Param { .. });
-        let carries = self.tcx.reaches(t, true, &link);
-        self.carries.borrow_mut().insert(t, carries);
-        carries
+        self.carries.get(t, || {
+            let link = |k: &TyKind| matches!(k, TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Param { .. });
+            self.tcx.reaches(t, true, &link)
+        })
     }
 
     /// Whether a value of the type stores links in heap storage it owns (in objects behind owners, or in the
@@ -643,4 +679,30 @@ impl<'a> TypeRel<'a> {
 /// disjoint.
 pub(crate) fn part_at_fields(a: &[Projection], b: &[Projection]) -> bool {
     a.iter().zip(b).any(|(x, y)| matches!((x, y), (Projection::Field(i), Projection::Field(j)) if i != j))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_memo_computes_each_answer_once() {
+        let memo: Memo<u32> = Memo::default();
+        let calls = std::cell::Cell::new(0);
+        let square = |t: TyId| {
+            calls.set(calls.get() + 1);
+            t.0 * t.0
+        };
+        assert_eq!(memo.get(TyId(3), || square(TyId(3))), 9);
+        assert_eq!(memo.get(TyId(3), || square(TyId(3))), 9);
+        assert_eq!(memo.get(TyId(4), || square(TyId(4))), 16);
+        assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    fn a_computation_may_ask_the_memo_about_other_types() {
+        let memo: Memo<u32> = Memo::default();
+        assert_eq!(memo.get(TyId(2), || memo.get(TyId(1), || 1) + 1), 2);
+        assert_eq!(memo.get(TyId(1), || unreachable!()), 1);
+    }
 }
