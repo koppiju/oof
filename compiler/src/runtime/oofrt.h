@@ -20,10 +20,16 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-/* GCC 15 (-O1) wrongly deduces that a function which only reads through the links it is passed is `const` when the
- * reading callee is inlined into it, and then removes the stores to the locals linked from the call's arguments
- * (found with `x in a` on a local array: `std.cmp::slice_contains` calls `Eq::eq`). Clang ignores the pragma. */
-#pragma GCC optimize("no-ipa-pure-const")
+/* Workaround for a miscompilation by GCC 15.2 at -O1 (not at -O2/-O3, not with clang); the generated C is valid.
+ * Pattern: `f` passes the address of a local inside an aggregate that is passed in memory (more than two words,
+ * like a slice) to `g`, and `g` only reads through that address in a callee inlined into it. IPA mod/ref then loses
+ * the loads of the inlined callee, declares `g` const and dead-store elimination removes the stores to the local
+ * before the call (`x in a` on a local array: `std.cmp::slice_contains` inlines `Eq::eq`); it reproduces in
+ * plain C without the runtime. Switching off IPA mod/ref avoids it; the pragma is limited to GCC proper (clang defines
+ * `__GNUC__` too but has no such pass). */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("no-ipa-modref")
+#endif
 
 /* The assembler name of the C symbol `name` (a string literal). Functions declared in an `extern "C"` block are
  * declared under a private C name bound to their symbol with `__asm__(OOFRT_SYMBOL("name"))`, so that their oof

@@ -1,6 +1,6 @@
 //@ run
 // A function that only reads through the links it is passed, calling another one that does: the locals linked from
-// the arguments must be initialized before the call (the C compiler must not treat the function as `const`).
+// the arguments must be initialized before the call (regression test of the GCC 15 workaround in oofrt.h).
 use std.io
 
 u1 same(&i32 a, &i32 b) { *a == *b }
