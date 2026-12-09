@@ -55,7 +55,12 @@ At a call of a generic function, constructor or associated function, the type ar
 inferred:
 
 - **Explicit:** `f[A, B](..)`, `Pair[u8, u1](..)`, `Maybe::Nothing[u32]`. For an associated function of a
-  generic type, `Stack::new[i32]()`, the list covers the type's parameters first, then the function's own.
+  generic type, `Stack::new[i32]()`, the list covers the type's parameters first, then the function's own. The
+  type's arguments can also be written on the type (*since 0.0.7*): `Stack[i32]::new()` is `Stack::new[i32]()`,
+  and `Vector[u8]::map[i32](f)` gives the type's argument on the type and the function's own after its name. In an
+  expression, `Name[..]` followed by `::` is always a type path, never an index. Giving the type's arguments in
+  both places (`Stack[i32]::new[i32]()` for a `new` without parameters of its own) is an error: the call then has
+  more type arguments than the function takes.
 - **Inferred:** the parameter types of the callee are matched against the types of the arguments, from left to
   right. An argument whose parameter type is completely known when it is reached is converted to it (so that an
   untyped literal takes that type); the others determine the type arguments they mention. Type arguments that the

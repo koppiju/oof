@@ -406,6 +406,11 @@ fn prefix_operators() {
     assert_eq!(e("- -a"), "(neg (neg a))");
     assert_eq!(e("-a * b"), "(* (neg a) b)");
     assert_eq!(e("discard f()"), "(discard (call f))");
+    // the type arguments of an associated function's type (D127)
+    assert_eq!(e("Vector[u8]::empty()"), "(call Vector::empty::[u8])");
+    assert_eq!(e("Pair[i32, u1]::make(1, true)"), "(call Pair::make::[i32, u1] 1 true)");
+    assert_eq!(e("Vector[u8]::map[i32](f)"), "(call Vector::map::[u8, i32] f)");
+    assert_eq!(e("a[i]"), "(idx a i)");
     // the prefix `unsafe` covers the whole following expression (D126)
     assert_eq!(e("unsafe f() + g()"), "(unsafe (+ (call f) (call g)))");
     assert_eq!(e("unsafe *p = v"), "(unsafe (= (deref p) v))");

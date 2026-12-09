@@ -322,7 +322,11 @@ impl Parser {
                 }
                 TokenKind::Punct(Punct::LBracket) => {
                     let args = self.bracket_args()?;
-                    self.apply_bracket(e, args)
+                    if self.at(Punct::ColonColon) && matches!(self.peek_at(1), TokenKind::Ident(_)) {
+                        self.type_path(e, args)?
+                    } else {
+                        self.apply_bracket(e, args)
+                    }
                 }
                 TokenKind::Punct(Punct::Dot) => {
                     let dot = self.bump();
@@ -530,16 +534,22 @@ impl Parser {
 
     /// Brackets after `base`. A single expression is an index, which the type checker may still read as a type
     /// argument (`max[u32]`: that depends on what `max` denotes). Several arguments or a type are type arguments
-    /// of a path (`Pair[u8, bool]`, `f[?u32]`).
+    /// of a path (`Pair[u8, bool]`, `f[?u32]`). After a path that has type arguments already (`Vector[u8]::make`,
+    /// see [`Self::type_path`]) the brackets always add type arguments.
     fn apply_bracket(&mut self, base: Expr, mut args: Vec<BracketArg>) -> ExprKind {
-        if let [BracketArg::Expr(_)] = args.as_slice()
+        let after_type_args = matches!(&base.kind, ExprKind::Path { type_args, .. } if !type_args.is_empty());
+        if !after_type_args
+            && let [BracketArg::Expr(_)] = args.as_slice()
             && let Some(BracketArg::Expr(index)) = args.pop()
         {
             return ExprKind::Index { base: Box::new(base), index: Box::new(index) };
         }
-        let type_args = self.type_args_of(args);
+        let mut type_args = self.type_args_of(args);
         match base.kind {
-            ExprKind::Path { path, type_args: none } if none.is_empty() => ExprKind::Path { path, type_args },
+            ExprKind::Path { path, type_args: leading } => {
+                type_args.splice(0..0, leading);
+                ExprKind::Path { path, type_args }
+            }
             kind => {
                 self.error_hint(
                     "type arguments must follow the name of a generic function or type",
@@ -549,6 +559,27 @@ impl Parser {
                 kind
             }
         }
+    }
+
+    /// `T[A, B]::name` after `T` and its brackets (D127): an associated item named through an instantiated type.
+    /// The type's arguments become the leading type arguments of the path, so `Vector[u8]::empty()` is
+    /// `Vector::empty[u8]()`; brackets after the last segment add the function's own (`Vector[u8]::map[i32](..)`).
+    fn type_path(&mut self, base: Expr, args: Vec<BracketArg>) -> PResult<ExprKind> {
+        let type_args = self.type_args_of(args);
+        let ExprKind::Path { mut path, type_args: none } = base.kind else {
+            let msg = "type arguments before `::` must follow the name of a generic type";
+            self.error_hint(msg, base.span, "write the brackets right after the type's name: `Vector[u8]::empty()`");
+            return Err(Fatal);
+        };
+        if !none.is_empty() {
+            self.error_hint("the type arguments are given twice", base.span, "remove one of the bracket lists");
+        }
+        while self.at(Punct::ColonColon) && matches!(self.peek_at(1), TokenKind::Ident(_)) {
+            self.bump();
+            path.segments.push(self.expect_ident()?);
+        }
+        path.span = self.span_from(path.span.lo);
+        Ok(ExprKind::Path { path, type_args })
     }
 
     /// The bracket arguments as types. The first expression that cannot be a type is reported (an index is a

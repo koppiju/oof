@@ -173,3 +173,11 @@ fn impl_parameter_close_to_a_type_is_reported() {
     let d = diags.list.iter().find(|d| d.msg.contains("`Pont`")).expect("the warning");
     assert_eq!(d.fixed(src), src.replace("S[Pont]", "S[Point]"));
 }
+
+#[test]
+fn type_arguments_on_the_type_of_a_path() {
+    let decl = "@affine struct S[T](?T v)\nimpl S[T] { Self empty() { S(none) } S[U] other[U](&Self s) { S(none) } }\n";
+    ok(&format!("{decl}u8 main() {{ a := S[u8]::empty(); b := S[u8]::other[i32](&a); S[i32] c = b; 0 }}"));
+    // the type's arguments given twice: more type arguments than `empty` takes
+    err(&format!("{decl}u8 main() {{ a := S[u8]::empty[u8](); 0 }}"), "`empty` takes 1 type argument but 2 given");
+}
