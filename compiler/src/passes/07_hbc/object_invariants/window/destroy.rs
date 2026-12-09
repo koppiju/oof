@@ -470,7 +470,7 @@ impl<'r> Exec<'_, 'r> {
 
     /// Marks the object and the objects it is known to own as destroyed.
     pub(super) fn kill(&mut self, o: Sym) {
-        if std::mem::replace(&mut self.st.objs[o].dead, true) {
+        if std::mem::replace(&mut self.st.obj_mut(o).dead, true) {
             return;
         }
         let ty = self.st.objs[o].ty;

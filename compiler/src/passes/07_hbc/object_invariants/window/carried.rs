@@ -396,7 +396,7 @@ impl<'r> Exec<'_, 'r> {
                         }
                     }
                     if known {
-                        self.st.objs[o].linked_from.insert(class, linking);
+                        self.st.obj_mut(o).linked_from.insert(class, linking);
                     }
                 }
             }

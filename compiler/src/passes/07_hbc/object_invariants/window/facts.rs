@@ -43,7 +43,7 @@ impl<'r> Exec<'_, 'r> {
                 continue;
             }
             match self.denoted(l)? {
-                Ok(Some(o)) => self.st.objs[o].transit = true,
+                Ok(Some(o)) => self.st.obj_mut(o).transit = true,
                 Ok(None) => {}
                 Err(()) => {
                     let ty = self.w.body.locals[l.0 as usize].ty;
