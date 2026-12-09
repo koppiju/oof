@@ -147,7 +147,10 @@ The runtime keeps the metadata in a table of its own, indexed by the address of 
   126; there is no upper limit).
 - An operation on a link finds the root that contains the link's target from the target's address: in the common
   case — a link to the beginning of an object — the count byte of that address says so; otherwise the two bits lead
-  to the beginning of the root. An address that lies in no root with metadata (a root without metadata, static
+  to the beginning of the root. For an address deep inside a large root (an element of a long array), the leaf also
+  records, for every 64 granules, the root their first granule belongs to if that root begins before them, so the
+  lookup takes the same few steps wherever the address lies (*preview*; registering a root that spans many granules
+  writes one such entry per 64 of them, next to the bits it sets anyway). An address that lies in no root with metadata (a root without metadata, static
   data, memory of C) has no root, and operations on such a link do nothing.
 
 The table costs one byte per 16 bytes of the memory areas that hold roots with metadata, plus the columns that are

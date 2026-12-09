@@ -414,6 +414,39 @@ static void root_lookup_tests(void) {
     oofrt_free(next, 1);
 }
 
+/* Roots over several words of the bitmaps (64 granules each) of a leaf: every granule finds its root at once, by
+ * the head of its word, also after the heads of an earlier root in the same storage went stale. */
+static _Alignas(OOFRT_GRANULE) char multiword[16 * 64 * OOFRT_GRANULE];
+
+/* asserts that every granule of the `size` bytes at `start` belongs to the root `root` */
+static void assert_root_over(char *start, size_t size, oofrt_header *root) {
+    for (size_t at = 0; at < size; at += OOFRT_GRANULE) {
+        assert(oofrt_root_at(start + at) == root);
+    }
+    assert(oofrt_root_at(start + size - 1) == root);
+}
+
+static void multiword_tests(void) {
+    char *a = multiword, *b = multiword + 6 * 64 * OOFRT_GRANULE + 48, *c = multiword + 2 * 64 * OOFRT_GRANULE + 32;
+    size_t a_size = (size_t)(b - a), b_size = 100, c_size = 3000;
+    oofrt_variable_enter(a, a_size, false, true);
+    oofrt_variable_enter(b, b_size, false, true);
+    assert_root_over(a, a_size, (oofrt_header *)a);
+    assert_root_over(b, b_size, (oofrt_header *)b);
+    oofrt_root_leave(a);
+    assert_root_over(a, a_size, NULL);
+    /* the heads of the words `a` covered still name it: a root starting inside them must not find them */
+    oofrt_variable_enter(c, c_size, false, true);
+    assert_root_over(a, (size_t)(c - a), NULL);
+    assert_root_over(c, c_size, (oofrt_header *)c);
+    char *c_end = c + (c_size + OOFRT_GRANULE - 1) / OOFRT_GRANULE * OOFRT_GRANULE;
+    assert_root_over(c_end, (size_t)(b - c_end), NULL);
+    assert_root_over(b, b_size, (oofrt_header *)b);
+    oofrt_root_leave(c);
+    oofrt_root_leave(b);
+    assert_root_over(multiword, sizeof multiword, NULL);
+}
+
 /* storage of roots that one thread hands over to another, as the allocator does with a freed block: a root that
  * fits into a granule and one that spills over into the next leaf */
 static _Alignas(OOFRT_GRANULE) char handed_small[OOFRT_GRANULE];
@@ -808,6 +841,7 @@ int main(void) {
     concurrency_tests();
 #ifndef OOFRT_HEADERS
     handover_tests();
+    multiword_tests();
 #endif
     fair_lock_tests();
     inner_lock_tests();

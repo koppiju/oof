@@ -304,6 +304,13 @@ static void oofrt_mark(uint64_t *bitmap, size_t from, size_t to, bool set) {
     }
 }
 
+/* records `start` as the root that the first granules of the words `from` to `to` (inclusive) of a leaf belong to */
+static void oofrt_set_heads(oofrt_leaf *leaf, size_t from, size_t to, void *start) {
+    for (size_t w = from; w <= to; w++) {
+        __atomic_store_n(&leaf->heads[w], start, __ATOMIC_RELAXED);
+    }
+}
+
 void oofrt_root_enter_far(void *start, size_t size) {
     uintptr_t first = (uintptr_t)start / OOFRT_GRANULE;
     uintptr_t last = ((uintptr_t)start + (size ? size : 1) - 1) / OOFRT_GRANULE;
@@ -320,9 +327,10 @@ void oofrt_root_enter_far(void *start, size_t size) {
             oofrt_mark(leaf->starts, from, from, true);
             oofrt_cell_taken_over(&leaf->counts[from]);
             leaf->counts[from] = OOFRT_ROOT_START;
-        } else {
-            oofrt_cell_taken_over(&leaf->spill);
-            leaf->spill = start;
+        }
+        size_t first_word = starts_here ? from / 64 + 1 : 0;
+        if (first_word <= to / 64) {
+            oofrt_set_heads(leaf, first_word, to / 64, start);
         }
     }
 }
@@ -358,11 +366,10 @@ void oofrt_root_leave_far(void *start) {
             return;
         }
         leaf = __atomic_load_n(&oofrt_leaves[++index], __ATOMIC_ACQUIRE);
-        if (!leaf || leaf->spill != start) {
+        if (!leaf || __atomic_load_n(&leaf->heads[0], __ATOMIC_RELAXED) != start) {
             return;
         }
-        leaf->spill = NULL;
-        oofrt_cell_handed_over(&leaf->spill);
+        __atomic_store_n(&leaf->heads[0], NULL, __ATOMIC_RELAXED);
         g = 0;
     }
 }
@@ -372,13 +379,11 @@ oofrt_header *oofrt_root_inside(const oofrt_leaf *leaf, const void *addr) {
     if (!(__atomic_load_n(&leaf->covered[w], __ATOMIC_RELAXED) >> (g % 64) & 1)) {
         return NULL;
     }
-    /* the root starts at the last start at or below the granule, which no other root lies in between */
+    /* The root starts at the last start at or below the granule, which no other root lies in between. Without one
+     * in the granule's word, the root covers the word's first granule and starts before it: the word's head. */
     uint64_t starts = __atomic_load_n(&leaf->starts[w], __ATOMIC_RELAXED) & oofrt_bits(0, g % 64);
-    while (!starts) {
-        if (w == 0) {
-            return (oofrt_header *)leaf->spill;
-        }
-        starts = __atomic_load_n(&leaf->starts[--w], __ATOMIC_RELAXED);
+    if (!starts) {
+        return (oofrt_header *)__atomic_load_n(&leaf->heads[w], __ATOMIC_RELAXED);
     }
     size_t first = w * 64 + 63 - (size_t)__builtin_clzll(starts);
     uintptr_t leaf_start = (uintptr_t)addr - (uintptr_t)addr % OOFRT_LEAF_SPAN;
