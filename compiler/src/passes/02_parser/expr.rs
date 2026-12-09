@@ -1031,7 +1031,8 @@ impl Parser {
         let lo = self.expect_kw(Keyword::Oof)?.lo;
         if self.eat(Punct::ColonColon) {
             let path = self.path()?;
-            let error = match self.at(Punct::LParen) {
+            // `(` on the next line starts a statement (`.. catch return oof::E` NL `(a, b)`)
+            let error = match self.at(Punct::LParen) && !self.at_line_break() {
                 true => OofTarget::Construct { path, args: self.call_args()? },
                 false => OofTarget::Id(path),
             };

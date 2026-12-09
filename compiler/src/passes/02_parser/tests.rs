@@ -2061,6 +2061,13 @@ fn line_breaks_end_statements_only_where_the_next_line_can_start_one() {
     assert_eq!(body("a\n[1, 2]"), "{a nosemi; tail [1, 2]}");
     assert_eq!(body("a\n&b"), "{a nosemi; tail (& b)}");
     assert_eq!(body("f()\n!b"), "{(call f) nosemi; tail (not b)}");
+    // also after the type of `as` and after an error variant
+    assert_eq!(body("w := k as f64\n[]usize c = d"), "{(local None := w (as k f64)); (local None []usize c d)}");
+    assert_eq!(body("x := y as Foo\n[1]"), "{(local None := x (as y Foo)); tail [1]}");
+    assert_eq!(
+        body("x := f() catch return oof::Bad\n(x, x)"),
+        "{(local None := x (catch (call f) (return (oof ::Bad)))); tail (tuple x x)}"
+    );
     // other operators continue the previous line, also when the line ends with an operator
     assert_eq!(body("x := a else\n b"), "{(local None := x (else a b))}");
     assert_eq!(body("x := a\n else b"), "{(local None := x (else a b))}");
