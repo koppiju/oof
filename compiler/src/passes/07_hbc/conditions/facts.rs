@@ -423,8 +423,11 @@ impl<'r> Facts<'r> {
             StatementKind::StorageLive(l) => self.write(s, &Place::local(*l)),
             // the facts that hold depending on the value of a `u1` local are used only where it is read, which a
             // dead local is not until a `StorageLive` writes it (and ends them); the facts about its value stay,
-            // since they may relate other values (`n * n` computed into a temporary)
-            StatementKind::StorageDead(l) => s.retain(|f| f.condition() != Some(*l)),
+            // when they may relate other values (`n * n` computed into a temporary), see [`forget_dead`]
+            StatementKind::StorageDead(l) => {
+                s.retain(|f| f.condition() != Some(*l));
+                forget_dead(s, *l);
+            }
             StatementKind::Drop(_) | StatementKind::DestroyGroup { .. } => {
                 if runs_destructors(self.rel, self.body, st) {
                     self.kill_volatile(s);
@@ -704,11 +707,11 @@ impl<'r> Facts<'r> {
     /// loop keeps what the parts of `a && b` showed). `implied`: at a loop head only the intersection is kept, so that
     /// the in-states there only shrink.
     pub fn join(&self, acc: &mut State, new: &State, implied: bool) -> bool {
-        let before = acc.clone();
-        let mut out: State = acc.intersection(new).cloned().collect();
+        let before: &State = acc;
+        let mut out: State = before.intersection(new).cloned().collect();
         if implied {
-            let known = [self.known_bools(&before), self.known_bools(new)];
-            for (i, (x, y)) in [(&before, new), (new, &before)].into_iter().enumerate() {
+            let known = [self.known_bools(before), self.known_bools(new)];
+            for (i, (x, y)) in [(before, new), (new, before)].into_iter().enumerate() {
                 let (known_x, known) = (&known[i], &known[1 - i]);
                 let only_x: Vec<&Fact> =
                     x.iter().filter(|f| !y.contains(f) && !matches!(f, Fact::Implied { .. })).collect();
@@ -724,7 +727,7 @@ impl<'r> Facts<'r> {
                 out.extend(x.iter().filter(entailed).cloned());
             }
         }
-        let changed = out != before;
+        let changed = out != *before;
         *acc = out;
         changed
     }
@@ -831,6 +834,31 @@ fn kill(s: &mut State, dead: &dyn Fn(&Val) -> bool, dead_local: &dyn Fn(Local) -
         s.remove(f);
     }
     s.extend(changed.iter().map(|f| f.map_vals(&renamed)).filter(kept));
+}
+
+/// At the end of the local `l`: removes the facts about it if they only give values of `l` (its value, a field,
+/// its length) constants, or say where the link in `l` points. They relate no other value to anything, and the
+/// values they speak about are gone (a temporary slice passed to a call keeps `len = 2` forever otherwise, and
+/// every later statement pays for it).
+fn forget_dead(s: &mut State, l: Local) {
+    let in_l = |v: &Val| v.place().is_some_and(|p| p.global.is_none() && p.local == l);
+    let mentions = |f: &Fact| match f {
+        Fact::Points(m, p) => *m == l || p.uses_local(l),
+        Fact::Implied { c, fact, .. } => *c == l || fact.vals().any(|v| v.place().is_some_and(|p| p.uses_local(l))),
+        Fact::Cmp { c, .. } if *c == l => true,
+        f => f.vals().any(|v| v.place().is_some_and(|p| p.uses_local(l))),
+    };
+    let alone = |f: &Fact| match f {
+        Fact::Points(m, _) => *m == l,
+        Fact::Same(a, b) => in_l(a) && b.is_const() || in_l(b) && a.is_const(),
+        _ => false,
+    };
+    let about: Vec<Fact> = s.iter().filter(|f| mentions(f)).cloned().collect();
+    if about.iter().all(alone) {
+        for f in &about {
+            s.remove(f);
+        }
+    }
 }
 
 /// Removes from `s` the facts about the value `v` and those for which `also` holds, and returns them.

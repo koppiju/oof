@@ -41,7 +41,8 @@ use super::types::TypeRel;
 use crate::datastructures::instrumentation::StaticMode;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{
-    Body, Callee, CondObligation, Const, Local, ObligationReason, Operand, Place, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, CondObligation, Const, Local, ObligationReason, Operand, Place, Rvalue, Statement, StatementKind,
+    TerminatorKind,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermStep};
@@ -62,10 +63,13 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Bo
             continue;
         }
         let cx = Facts::new(rel, body);
-        let ins = solve(&cx, entries.get(&d).cloned().unwrap_or_default());
+        let mut ins = solve(&cx, entries.get(&d).cloned().unwrap_or_default());
+        let is_obligation = |st: &Statement| matches!(st.kind, StatementKind::CondObligation(_));
         for (b, bb) in body.blocks.iter().enumerate() {
-            let Some(mut s) = ins[b].clone() else { continue };
-            for st in &bb.statements {
+            // (only up to the last obligation of the block)
+            let Some(last) = bb.statements.iter().rposition(is_obligation) else { continue };
+            let Some(mut s) = ins[b].take() else { continue };
+            for st in &bb.statements[..=last] {
                 if let StatementKind::CondObligation(o) = &st.kind {
                     let truth = decide(&cx, &s, &o.cond, written(o).as_ref());
                     if truth != Truth::Holds {
@@ -103,22 +107,24 @@ pub(crate) fn proves_division(rel: &TypeRel, body: &Body, block: usize, statemen
 
 /// The divisions and remainders of the body (block, statement) that cannot fail.
 fn proven_divisions(rel: &TypeRel, body: &Body, entry: State) -> Vec<(usize, usize)> {
-    let is_division = |st: &StatementKind| matches!(st, StatementKind::Assign(_, Rvalue::Binary(BinOp::Div | BinOp::Rem, ..)));
-    if !body.blocks.iter().flat_map(|bb| &bb.statements).any(|st| is_division(&st.kind)) {
+    let is_division = |st: &Statement| matches!(st.kind, StatementKind::Assign(_, Rvalue::Binary(BinOp::Div | BinOp::Rem, ..)));
+    if !body.blocks.iter().flat_map(|bb| &bb.statements).any(is_division) {
         return Vec::new();
     }
     let cx = Facts::new(rel, body);
-    let ins = solve(&cx, entry);
+    let mut ins = solve(&cx, entry);
     let mut proven = Vec::new();
     for (b, bb) in body.blocks.iter().enumerate() {
+        // (only up to the last division of the block)
+        let Some(last) = bb.statements.iter().rposition(is_division) else { continue };
         // a block that is not reached (the facts show the branch to it not to be taken, as the other arm of
         // `if num::is_signed[T]()` in an instance) runs no division
-        let Some(mut s) = ins[b].clone() else {
-            let divisions = bb.statements.iter().enumerate().filter(|(_, st)| is_division(&st.kind));
+        let Some(mut s) = ins[b].take() else {
+            let divisions = bb.statements.iter().enumerate().filter(|(_, st)| is_division(st));
             proven.extend(divisions.map(|(i, _)| (b, i)));
             continue;
         };
-        for (i, st) in bb.statements.iter().enumerate() {
+        for (i, st) in bb.statements[..=last].iter().enumerate() {
             if let StatementKind::Assign(_, Rvalue::Binary(BinOp::Div | BinOp::Rem, x, y)) = &st.kind
                 && division_cannot_fail(&cx, &s, x, y)
             {
@@ -176,11 +182,10 @@ fn context_entries(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashMap<DefI
             continue;
         }
         let cx = Facts::new(rel, body);
-        let ins = solve(&cx, entries.get(&d).cloned().unwrap_or_default());
+        let mut ins = solve(&cx, entries.get(&d).cloned().unwrap_or_default());
         for (b, bb) in body.blocks.iter().enumerate() {
-            let (Some(mut s), TerminatorKind::Call { callee: Callee::Spawn(spawn), args, .. }) = (ins[b].clone(), &bb.terminator.kind) else {
-                continue;
-            };
+            let TerminatorKind::Call { callee: Callee::Spawn(spawn), args, .. } = &bb.terminator.kind else { continue };
+            let Some(mut s) = ins[b].take() else { continue };
             for st in &bb.statements {
                 statement(&cx, &mut s, &st.kind);
             }
