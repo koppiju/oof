@@ -116,7 +116,7 @@ use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
     BlockId, Body, Callee, Const, InnerMode, InstrId, Local, LockMode, Operand, Place, Projection, RtOp, RtOpKind,
-    Rvalue, StatementKind, TerminatorKind,
+    Rvalue, Statement, StatementKind, TerminatorKind,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
@@ -934,21 +934,20 @@ impl<'r> Bounds<'r> {
     /// result at most a product computed before ([`Self::bounded_by_product`]).
     fn proven_arithmetic(&self) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
-        if !self.assigns(|rv| matches!(rv, Rvalue::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul, ..))) {
+        let statements = || self.body.blocks.iter().flat_map(|bb| &bb.statements);
+        if !statements().any(|st| self.arithmetic_candidate(&st.kind).is_some()) {
             return out;
         }
         for (b, s) in self.block_states().into_iter().enumerate() {
             let Some(mut s) = s else { continue };
             for (i, st) in self.body.blocks[b].statements.iter().enumerate() {
-                if let StatementKind::Assign(dest, Rvalue::Binary(op, x, y)) = &st.kind
-                    && let (Some(d), Some(x), Some(y)) = (dest.whole_local(), self.val(x), self.val(y))
-                {
+                if let Some((d, op, x, y)) = self.arithmetic_candidate(&st.kind) {
                     let order = Order::new(&s);
                     let safe = match op {
-                        BinOp::Sub => self.is_unsigned(d) && order.holds(&y, &x, false),
+                        BinOp::Sub => order.holds(&y, &x, false),
                         BinOp::Add if y == Val::C(1) => order.below_some_value(&x),
                         BinOp::Add if x == Val::C(1) => order.below_some_value(&y),
-                        BinOp::Add | BinOp::Mul => self.bounded_by_product(&s, &order, d, *op, &x, &y),
+                        BinOp::Add | BinOp::Mul => self.bounded_by_product(&s, &order, d, op, &x, &y),
                         _ => false,
                     };
                     if safe {
@@ -959,6 +958,18 @@ impl<'r> Bounds<'r> {
             }
         }
         out
+    }
+
+    /// The checked integer operation `d = x op y` of a statement, if one of the rules of [`Self::proven_arithmetic`]
+    /// may apply to it: an unsigned `a - b`, `a + b` or `a * b`, or an `a + 1`. (The analysis need not run for a body
+    /// without one.)
+    fn arithmetic_candidate(&self, st: &StatementKind) -> Option<(Local, BinOp, Val, Val)> {
+        let StatementKind::Assign(dest, Rvalue::Binary(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), x, y)) = st else {
+            return None;
+        };
+        let (d, x, y) = (dest.whole_local()?, self.val(x)?, self.val(y)?);
+        let increment = *op == BinOp::Add && (x == Val::C(1) || y == Val::C(1));
+        (increment || self.is_unsigned(d)).then_some((d, *op, x, y))
     }
 
     /// Whether `lo <= hi <= len` holds for the slice `place[lo..hi]` (`hi` is the length if absent).
@@ -1058,6 +1069,11 @@ impl<'r> Bounds<'r> {
     /// Calls `f` for every bounds check of the body in a reached block, with the facts before it, its block, its id
     /// and its index and length as values (`None` if one is not a value of the facts).
     fn each_check(&self, mut f: impl FnMut(&State, usize, InstrId, Option<(Val, Val)>)) {
+        let is_check =
+            |st: &Statement| matches!(&st.kind, StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckBounds { .. }));
+        if !self.body.blocks.iter().flat_map(|bb| &bb.statements).any(is_check) {
+            return;
+        }
         for (b, s) in self.block_states().into_iter().enumerate() {
             let Some(mut s) = s else { continue };
             for st in &self.body.blocks[b].statements {
