@@ -7,7 +7,7 @@
 //     node scripts/build-grammar.js
 //
 // The token set follows the compiler: the keywords of the lexer (compiler/src/passes/01_lexer), the contextual words
-// of the parser (`copy`, `smu`, `empty`, `all`), and the productions in docs/language-reference/src/appendix/grammar.md.
+// of the parser (`copy`, `linear`, `smu`, `empty`, `all`), and the productions in docs/language-reference/src/appendix/grammar.md.
 // The regular expressions use Oniguruma syntax (the engine of VS Code): `\g<ty>` calls the named group `ty`.
 
 'use strict';
@@ -28,8 +28,9 @@ const KEYWORDS = [
     'override', 'pub', 'return', 'Self', 'sizeof', 'some', 'static', 'struct', 'this', 'trait', 'true', 'typeof',
     'unsafe', 'use', 'while',
 ];
-/** Words that cannot start a type or name a binding: the keywords except `Self`, plus the modifiers `copy`, `smu`. */
-const NOT_A_NAME = alt(KEYWORDS.filter((k) => k !== 'Self').concat(['copy', 'smu']));
+/** Words that cannot start a type or name a binding: the keywords except `Self`, plus the modifiers `copy`, `linear`,
+ * `smu`. */
+const NOT_A_NAME = alt(KEYWORDS.filter((k) => k !== 'Self').concat(['copy', 'linear', 'smu']));
 /** The predeclared primitive types. */
 const PRIMITIVES = alt(['u0', 'u1', 'char', 'u8', 'u16', 'u32', 'u64', 'usize', 'i8', 'i16', 'i32', 'i64', 'isize',
     'f32', 'f64']);
@@ -39,7 +40,7 @@ const INT_SUFFIX = 'u8|u16|u32|u64|usize|i8|i16|i32|i64|isize';
 const BUILTINS = alt(['replace', 'swap', 'unlinked', 'owns', 'unviewed']);
 
 /**
- * The scope of the modifiers `pub` and `copy`: a storage modifier that themes colour like enum members (light blue in
+ * The scope of the modifiers `pub`, `copy` and `linear`: a storage modifier that themes colour like enum members (light blue in
  * Dark Modern), the innermost scope deciding the colour. The language server's `visibilityModifier` semantic
  * tokens map to the same scope (package.json).
  */
@@ -165,7 +166,7 @@ const repository = {
     },
 
     attributes: {
-        // `@affine`, `@impl(Clone, Fmt)`, and inner attributes for the whole module: `@!strict`; the attribute with
+        // `@tls`, `@impl(Clone, Fmt)`, and inner attributes for the whole module: `@!strict`; the attribute with
         // its arguments is one token (also `impl` in `@impl` is no keyword here), coloured as an attribute name
         match: `@!?${IDENT}(?:\\([^)]*\\))?`,
         name: 'meta.attribute.oof entity.other.attribute-name.oof',
@@ -217,11 +218,12 @@ const repository = {
                 },
             },
             {
-                match: `(?:\\b(copy)\\s+)?\\b(struct|enum|trait|errset)\\s+(${IDENT})`,
+                match: `(?:\\b(copy)\\s+|\\b(linear)\\s+)?\\b(struct|enum|trait|errset)\\s+(${IDENT})`,
                 captures: {
                     1: { name: shownModifier('copy') },
-                    2: { name: 'storage.type.$2.oof' },
-                    3: { name: 'entity.name.type.$2.oof' },
+                    2: { name: shownModifier('linear') },
+                    3: { name: 'storage.type.$3.oof' },
+                    4: { name: 'entity.name.type.$3.oof' },
                 },
             },
         ],
@@ -330,8 +332,9 @@ const repository = {
             { name: 'storage.type.function.oof', match: '\\bfn\\b' },
             { name: 'storage.modifier.$0.oof', match: '\\b(?:mut|override)\\b' },
             { name: shownModifier('pub'), match: '\\bpub\\b' },
-            // contextual: `copy` before `struct`/`enum`, `smu` in declarations and types
+            // contextual: `copy` and `linear` before `struct`/`enum`, `smu` in declarations and types
             { name: shownModifier('copy'), match: '\\bcopy\\b(?=\\s+(?:struct|enum)\\b)' },
+            { name: shownModifier('linear'), match: '\\blinear\\b(?=\\s+(?:struct|enum)\\b)' },
             { name: 'storage.modifier.smu.oof', match: '\\bsmu\\b(?=\\s+[A-Za-z_?*&#\\[])' },
             // `as` has the colour of modifiers such as `mut` (0.0.7)
             { name: 'storage.modifier.as.oof', match: '\\bas\\b' },

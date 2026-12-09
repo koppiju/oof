@@ -8,7 +8,7 @@ use std.cmp::{max, min as smallest}
 copy struct Point(i32 x, i32 y)
 
 @impl(Clone)
-@affine struct Node(
+struct Node(
     i64 value,
     ?*mut Node next,
     [*mut Node] kids,
@@ -42,15 +42,18 @@ impl Area for Shape {
     override u1 .larger_than(&Self other) { this.area() >= other.area() }
 }
 
-@affine struct Log(u32 id)
+struct Log(u32 id)
 
 impl Log {
     @implicit pub u0 drop(Self self) { io::println(f"drop log {self.id}") }
 }
 
-@affine struct Stack[T](
+struct Stack[T](
     [T] items,
 )
+
+// a linear type: every ticket must be consumed explicitly
+linear struct Ticket(u32 seat)
 
 impl Stack[T] {
     Self empty() { Stack(new [T]) }

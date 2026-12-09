@@ -234,7 +234,7 @@
     },
     "function-definition": {
       "name": "meta.function.definition.oof",
-      "begin": "(?:^|(?<=[{;]))\\s*((?:@!?[A-Za-z_]\\w*(?:\\([^)]*\\))?\\s+|(?:pub|override|unsafe)\\s+)*)(?<ty>(?:[?*&#]\\s*(?:(?:mut|smu|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|smu\\s+)*(?:\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*)?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)(?:\\s*!\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)?|(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\[\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?\\s*\\])?))\\s+(?:(mut)\\s*)?(?:(\\.)\\s*)?((?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*)\\s*(\\[[^\\]]*\\])?\\s*(\\()",
+      "begin": "(?:^|(?<=[{;]))\\s*((?:@!?[A-Za-z_]\\w*(?:\\([^)]*\\))?\\s+|(?:pub|override|unsafe)\\s+)*)(?<ty>(?:[?*&#]\\s*(?:(?:mut|smu|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|smu\\s+)*(?:\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*)?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)(?:\\s*!\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)?|(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\[\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?\\s*\\])?))\\s+(?:(mut)\\s*)?(?:(\\.)\\s*)?((?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*)\\s*(\\[[^\\]]*\\])?\\s*(\\()",
       "beginCaptures": {
         "1": {
           "patterns": [
@@ -295,7 +295,7 @@
       ]
     },
     "parameter": {
-      "match": "(?:\\b(mut)\\s+)?(?<ty>(?:[?*&#]\\s*(?:(?:mut|smu|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|smu\\s+)*(?:\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*)?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)(?:\\s*!\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)?|(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\[\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?\\s*\\])?))\\s+((?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*)\\b(?=\\s*(?:[,)]|//|/\\*|$))",
+      "match": "(?:\\b(mut)\\s+)?(?<ty>(?:[?*&#]\\s*(?:(?:mut|smu|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|smu\\s+)*(?:\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*)?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)(?:\\s*!\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)?|(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\[\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?\\s*\\])?))\\s+((?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*)\\b(?=\\s*(?:[,)]|//|/\\*|$))",
       "captures": {
         "1": {
           "name": "storage.modifier.mut.oof"
@@ -324,7 +324,7 @@
     "type-declaration": {
       "patterns": [
         {
-          "match": "\\b(errset)\\s+([A-Za-z_]\\w*)\\s*(=)\\s*((?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)",
+          "match": "\\b(errset)\\s+([A-Za-z_]\\w*)\\s*(=)\\s*((?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)",
           "captures": {
             "1": {
               "name": "storage.type.errset.oof"
@@ -345,16 +345,19 @@
           }
         },
         {
-          "match": "(?:\\b(copy)\\s+)?\\b(struct|enum|trait|errset)\\s+([A-Za-z_]\\w*)",
+          "match": "(?:\\b(copy)\\s+|\\b(linear)\\s+)?\\b(struct|enum|trait|errset)\\s+([A-Za-z_]\\w*)",
           "captures": {
             "1": {
               "name": "storage.modifier.copy.oof variable.other.enummember.oof"
             },
             "2": {
-              "name": "storage.type.$2.oof"
+              "name": "storage.modifier.linear.oof variable.other.enummember.oof"
             },
             "3": {
-              "name": "entity.name.type.$2.oof"
+              "name": "storage.type.$3.oof"
+            },
+            "4": {
+              "name": "entity.name.type.$3.oof"
             }
           }
         }
@@ -381,7 +384,7 @@
       }
     },
     "error-clause": {
-      "match": "(?<=\\))\\s*(!)\\s*((?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)",
+      "match": "(?<=\\))\\s*(!)\\s*((?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)",
       "captures": {
         "1": {
           "name": "keyword.operator.error.oof"
@@ -396,7 +399,7 @@
       }
     },
     "typed-binding": {
-      "match": "(?<![\\w.])(?<ty>(?:[?*&#]\\s*(?:(?:mut|smu|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|smu\\s+)*(?:\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*)?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)(?:\\s*!\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)?|(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\[\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?\\s*\\])?))\\s+((?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*)\\b(?=\\s*(?:[,;)}]|=(?!=)|:(?!:)|\\bin\\b|//|/\\*|$))",
+      "match": "(?<![\\w.])(?<ty>(?:[?*&#]\\s*(?:(?:mut|smu|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|smu\\s+)*(?:\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*)?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)(?:\\s*!\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)?|(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\[\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?\\s*\\])?))\\s+((?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*)\\b(?=\\s*(?:[,;)}]|=(?!=)|:(?!:)|\\bin\\b|//|/\\*|$))",
       "captures": {
         "1": {
           "patterns": [
@@ -413,7 +416,7 @@
     "type-expressions": {
       "patterns": [
         {
-          "match": "\\b(as)\\s+(?=[?*&#\\[]|(?:u0|u1|char|u8|u16|u32|u64|usize|i8|i16|i32|i64|isize|f32|f64|Self|fn|unsafe\\s+fn)\\b|[A-Z])(?<ty>(?:[?*&#]\\s*(?:(?:mut|smu|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|smu\\s+)*(?:\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*)?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)(?:\\s*!\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)?|(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\[\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?\\s*\\])?))",
+          "match": "\\b(as)\\s+(?=[?*&#\\[]|(?:u0|u1|char|u8|u16|u32|u64|usize|i8|i16|i32|i64|isize|f32|f64|Self|fn|unsafe\\s+fn)\\b|[A-Z])(?<ty>(?:[?*&#]\\s*(?:(?:mut|smu|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|smu\\s+)*(?:\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*)?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)(?:\\s*!\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)?|(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\[\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?\\s*\\])?))",
           "captures": {
             "1": {
               "name": "storage.modifier.as.oof"
@@ -428,7 +431,7 @@
           }
         },
         {
-          "match": "\\b(new)\\s*(?=\\[\\s*(?:[?*&#\\[]|(?:u0|u1|char|u8|u16|u32|u64|usize|i8|i16|i32|i64|isize|f32|f64|Self|fn|unsafe\\s+fn)\\b|[A-Z]))(?=\\[(?:[^\\[\\];]|\\[[^\\[\\]]*\\])*\\])(?<ty>(?:[?*&#]\\s*(?:(?:mut|smu|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|smu\\s+)*(?:\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*)?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)(?:\\s*!\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)?|(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\[\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?\\s*\\])?))(?=\\s*(?:[)\\]},;]|//|$))",
+          "match": "\\b(new)\\s*(?=\\[\\s*(?:[?*&#\\[]|(?:u0|u1|char|u8|u16|u32|u64|usize|i8|i16|i32|i64|isize|f32|f64|Self|fn|unsafe\\s+fn)\\b|[A-Z]))(?=\\[(?:[^\\[\\];]|\\[[^\\[\\]]*\\])*\\])(?<ty>(?:[?*&#]\\s*(?:(?:mut|smu|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|smu\\s+)*(?:\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*)?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)(?:\\s*!\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)?|(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\[\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?\\s*\\])?))(?=\\s*(?:[)\\]},;]|//|$))",
           "captures": {
             "1": {
               "name": "keyword.operator.new.oof"
@@ -443,7 +446,7 @@
           }
         },
         {
-          "match": "\\b(sizeof)\\s*(\\()\\s*(?<ty>(?:[?*&#]\\s*(?:(?:mut|smu|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|smu\\s+)*(?:\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*)?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)(?:\\s*!\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)?|(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\[\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?\\s*\\])?))\\s*(\\))",
+          "match": "\\b(sizeof)\\s*(\\()\\s*(?<ty>(?:[?*&#]\\s*(?:(?:mut|smu|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|smu\\s+)*(?:\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*)?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)(?:\\s*!\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)?|(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\[\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?\\s*\\])?))\\s*(\\))",
           "captures": {
             "1": {
               "name": "keyword.operator.sizeof.oof"
@@ -582,6 +585,10 @@
           "match": "\\bcopy\\b(?=\\s+(?:struct|enum)\\b)"
         },
         {
+          "name": "storage.modifier.linear.oof variable.other.enummember.oof",
+          "match": "\\blinear\\b(?=\\s+(?:struct|enum)\\b)"
+        },
+        {
           "name": "storage.modifier.smu.oof",
           "match": "\\bsmu\\b(?=\\s+[A-Za-z_?*&#\\[])"
         },
@@ -649,7 +656,7 @@
         },
         {
           "name": "entity.name.function.call.oof",
-          "match": "\\b(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)[a-z_]\\w*(?=\\s*(?:\\[[^\\]]*\\])?\\s*\\()"
+          "match": "\\b(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)[a-z_]\\w*(?=\\s*(?:\\[[^\\]]*\\])?\\s*\\()"
         }
       ]
     },
@@ -665,7 +672,7 @@
       }
     },
     "namespaces": {
-      "match": "\\b(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|smu)\\b)([a-z_]\\w*)\\s*(?=::)",
+      "match": "\\b(?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|errset|extend|extern|false|fn|for|if|ignore|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|copy|linear|smu)\\b)([a-z_]\\w*)\\s*(?=::)",
       "captures": {
         "1": {
           "name": "entity.name.namespace.oof"

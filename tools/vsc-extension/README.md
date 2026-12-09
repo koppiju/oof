@@ -2,8 +2,8 @@
 
 Language support for oof (`.oof`) files:
 
-- syntax colouring (TextMate grammar, works without the compiler): keywords and the contextual modifiers `copy` and
-  `smu`, attributes (`@affine`, `@impl(Clone)`, `@!strict`), primitive and user types with their sigils (`?*mut Node`,
+- syntax colouring (TextMate grammar, works without the compiler): keywords and the contextual modifiers `copy`,
+  `linear` and `smu`, attributes (`@tls`, `@impl(Clone)`, `@!strict`), primitive and user types with their sigils (`?*mut Node`,
   `&smu i64`, `[]mut T`, `[T; N]`, `fn i32 (i32) !E`), function and method definitions (`T name(`, `T .name(`,
   `T mut.name(`), calls, move calls (`p->join()`), parameters and declared names, `::` paths, fields, numeric
   literals with suffixes, character and string literals with escapes, f-strings with their holes as code, error ids and constants
@@ -31,9 +31,9 @@ change when the server starts. In VS Code's default dark themes (Dark Modern, Da
 | `struct` `enum` `trait` `impl` `errset` `extern` `fn` | `storage.type.*` | `declarationKeyword` | dark blue `#569CD6` |
 | `mut` `smu` `override` `as` `own` (of `#own T`) | `storage.modifier.*` | `modifierKeyword` (`smu`: grammar only) | dark blue `#569CD6` |
 | `true` `false` `none` `some` | `constant.language.*` | `constantKeyword` | dark blue `#569CD6` |
-| `pub` `copy` | `storage.modifier.* variable.other.enummember.oof` | `visibilityModifier` | light blue `#4FC1FF` (like variants) |
+| `pub` `copy` `linear` | `storage.modifier.* variable.other.enummember.oof` | `visibilityModifier` | light blue `#4FC1FF` (like variants) |
 | `new` `typeof` `sizeof`, `this`, `Self`, `discard` `ignore` | `keyword.operator.*`, `variable.language.this`, `entity.name.type.self`, `keyword.other.discard` | none (grammar only) | as the theme colours these scopes |
-| attributes with their arguments: `@affine`, `@impl(Clone, Fmt)`, `@!static(bounds)` | `entity.other.attribute-name.oof` (one token) | `attribute` (one token) | violet `#B180D7`, bold (a default of the extension) |
+| attributes with their arguments: `@tls`, `@impl(Clone, Fmt)`, `@!static(bounds)` | `entity.other.attribute-name.oof` (one token) | `attribute` (one token) | violet `#B180D7`, bold (a default of the extension) |
 | f-string holes `f"x = {x:>8}"` | `meta.embedded.line.oof` (code), `constant.other.placeholder.oof` (`:>8`) | the words in the hole | as code |
 
 The colours come from the theme files of VS Code (`theme-defaults/themes/dark_vs.json`, included by

@@ -27,8 +27,9 @@ syn keyword oofStructure   struct enum errset trait impl extend extern
 syn keyword oofObsolete    class static
 " `as` and `mut` share the colour of modifiers (0.0.7), `unsafe` that of control flow (D126)
 syn keyword oofModifier    mut pub override as
-" Contextual modifiers: `copy` before `struct` and `enum`, `smu` before a declared type or name (`smu i64 x`, `&smu T`).
-syn match   oofModifier    '\<copy\ze\_s\+\%(struct\|enum\)\>'
+" Contextual modifiers: `copy` and `linear` before `struct` and `enum`, `smu` before a declared type or name
+" (`smu i64 x`, `&smu T`).
+syn match   oofModifier    '\<\%(copy\|linear\)\ze\_s\+\%(struct\|enum\)\>'
 syn match   oofModifier    '\<smu\ze\s\+[[:alpha:]_?*&#[]'
 " `own` after `#`: the owning raw pointer `#own T` (0.0.7)
 syn match   oofModifier    '\%(#\s*\)\@<=own\ze\s\+[[:alpha:]_?*&#[]'
@@ -48,7 +49,7 @@ syn match   oofTypeName  display '\<\u\w*\>'
 " Error ids and constants are written in capitals: `EMPTY`, `BAD_DIGIT`
 syn match   oofConstName display '\<\%(\u\u\|\u[[:upper:][:digit:]]*_\)[[:upper:][:digit:]_]*\>'
 
-" Attributes: `@affine`, `@static`, `@tls`, `@impl(Clone, Fmt)`, ..., and inner attributes such as `@!strict`
+" Attributes: `@static`, `@tls`, `@impl(Clone, Fmt)`, ..., and inner attributes such as `@!strict`
 " The attribute with its arguments is one item (also `impl` in `@impl` is no keyword there).
 syn match oofAttribute display '@!\=\h\w*\%(([^)]*)\)\='
 
