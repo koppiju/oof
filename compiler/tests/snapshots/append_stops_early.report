@@ -1,0 +1,13 @@
+Node::append (append_stops_early.oof:21)
+  L0001  check           lifetime        append_stops_early.oof:27:9
+         overwriting `curr.next` destroys its old value
+         checks:  that no link still points into the value when it is destroyed
+         reason:  links stored in `Node.prev` fields may point into a `Node`
+         unproven: the compiler cannot show that `curr.next` is `none` here (it knows that only after a failed `some(..)` test or an assignment of `none` that no later write undoes)
+         unproven: the compiler does not follow links once they are stored in other objects or passed on, so it cannot show that none of them points here
+         hint:    clear the links into the object before destroying it (e.g. set `prev` fields to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group
+         needs:   l0001  append_stops_early.oof:22:30 counts the link stored in `curr` so that the check in line 27 can see it
+         needs:   l0004  append_stops_early.oof:25:20 counts the link stored in `curr` so that the check in line 27 can see it
+         needs:   l0005  append_stops_early.oof:27:43 counts the link stored in the new `Node` in `curr.next` so that the check in line 27 can see it
+
+1 check (with 3 bookkeeping operations), 0 unsafe in 1 function

@@ -133,6 +133,7 @@ impl From<HbcMode> for Settings {
 /// Without cycle checks, the ownership checks are removed in both modes.
 pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Settings) -> HbcOutput {
     let mut verdicts: HashMap<InstrId, Verdict> = HashMap::new();
+    let mut observers: HashMap<InstrId, Vec<InstrId>> = HashMap::new();
     let tcx = TyCx { program, typed };
     let rel = TypeRel::new(&tcx);
     // static obligations hold in every mode
@@ -145,7 +146,8 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let mut disabled = HashSet::new();
     let plan = ownership::descent::plan(&rel, &mir.bodies, settings.ownership_repr);
     if settings.mode == HbcMode::Optimized {
-        let mut hbc = Hbc { program, rel: &rel, plan: &plan, verdicts: &mut verdicts, diags: &mut diags };
+        let mut hbc =
+            Hbc { program, rel: &rel, plan: &plan, verdicts: &mut verdicts, observers: &mut observers, diags: &mut diags };
         let counted = hbc.optimize(mir, &failure_free, settings.cycle_checks, &mut disabled);
         root_headers = headers::root_headers(&rel, &mir.bodies, &counted, &plan);
     } else if !settings.cycle_checks {
@@ -165,6 +167,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
             info: i.clone(),
             verdict: verdicts.get(&i.id).cloned().unwrap_or(Verdict::Residual(Vec::new())),
             assumable: assumable.remove(&i.id),
+            observers: observers.remove(&i.id).unwrap_or_default(),
         })
         .collect();
     HbcOutput {
@@ -200,6 +203,8 @@ struct Hbc<'h, 'r> {
     /// the lowering of the ownership checks
     plan: &'h OwnershipPlan,
     verdicts: &'h mut HashMap<InstrId, Verdict>,
+    /// the checks that observe each kept bookkeeping operation (D133)
+    observers: &'h mut HashMap<InstrId, Vec<InstrId>>,
     diags: &'h mut Vec<Diag>,
 }
 
@@ -238,18 +243,24 @@ impl Hbc<'_, '_> {
         format!("{} in `{}`", pretty::instr_id(&id), item_path(self.program, id.item))
     }
 
-    /// Marks a kept bookkeeping operation as residual, naming a check that may observe it.
-    fn observed_by(&mut self, id: InstrId, observer: InstrId) {
-        let kind = match self.verdicts.get(&observer) {
+    /// Marks a kept bookkeeping operation as residual, needed by the checks `observers` that may observe it (at least
+    /// one; the operation itself for a view that may be registered again while it is held).
+    fn observed_by(&mut self, id: InstrId, observers: Vec<InstrId>) {
+        let first = observers[0];
+        let kind = match self.verdicts.get(&first) {
             Some(Verdict::Residual(r)) if !r.is_empty() => r[0].kind,
             _ => ReasonKind::PathJoin,
         };
-        let detail = if observer == id {
+        let detail = if first == id {
             "the view may be registered again while it is held (recursion)".to_string()
         } else {
-            format!("observed by {}", self.code(observer))
+            let names: Vec<String> = observers.iter().map(|o| self.code(*o)).collect();
+            format!("the check {} needs it", names.join(", the check "))
         };
         self.verdicts.insert(id, Verdict::Residual(vec![Reason::new(kind, detail)]));
+        if first != id {
+            self.observers.insert(id, observers);
+        }
     }
 
     /// Classifies all operations and erases the proven ones, phase by phase (see the module documentation).

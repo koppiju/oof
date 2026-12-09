@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 entries
+//@ report: 0 checks (with 0 bookkeeping operations), 0 unsafe in 0 functions
 // D132 with an explicit test: `curr.next == none` shows that the store destroys nothing.
 use std.io::println
 

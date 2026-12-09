@@ -51,7 +51,7 @@ pub(crate) fn stored_link_fields(rel: &TypeRel, roots: &TySet) -> Vec<(DefId, St
             if let Some(u) = link_target(rel, f.ty)
                 && rel.containers(u).intersects(roots)
             {
-                out.push((f.def, format!("'{}.{}'", rel.tcx.program.def(*def).name, f.name)));
+                out.push((f.def, format!("`{}.{}`", rel.tcx.program.def(*def).name, f.name)));
             }
         }
     }
@@ -65,7 +65,7 @@ pub(crate) fn owned_link_fields(rel: &TypeRel, ty: TyId) -> Vec<(DefId, String)>
         let TyKind::Struct { def, .. } = rel.kind(t) else { continue };
         let Some(s) = rel.tcx.typed.structs.get(def) else { continue };
         let links = s.fields.iter().filter(|f| link_target(rel, f.ty).is_some());
-        out.extend(links.map(|f| (f.def, format!("'{}.{}'", rel.tcx.program.def(*def).name, f.name))));
+        out.extend(links.map(|f| (f.def, format!("`{}.{}`", rel.tcx.program.def(*def).name, f.name))));
     }
     out.sort();
     out.dedup();
@@ -80,17 +80,14 @@ pub(crate) fn heap_reasons(rel: &TypeRel, roots: &TySet, counted: &TySet) -> Vec
     } else {
         hit.set = roots.set.intersection(&counted.set).copied().collect();
     }
-    let names: Vec<String> = hit.set.iter().take(3).map(|t| format!("'{}'", rel.name(*t))).collect();
-    let what = if names.is_empty() { "the destroyed objects".to_string() } else { names.join(", ") };
+    let names: Vec<String> = hit.set.iter().take(3).map(|t| format!("`{}`", rel.name(*t))).collect();
+    let what = if names.is_empty() { "the destroyed objects".to_string() } else { format!("a {}", names.join(" or a ")) };
     let fields = stored_link_fields(rel, &hit);
     if fields.is_empty() {
-        vec![Reason::new(
-            ReasonKind::HeapTarget,
-            format!("links may point into {what}; links into heap objects are counted at run time"),
-        )]
+        vec![Reason::new(ReasonKind::HeapTarget, format!("links may point into {what}"))]
     } else {
         let (defs, names): (Vec<DefId>, Vec<String>) = fields.into_iter().unzip();
-        let detail = format!("{} links may point into {what}", names.join(", "));
+        let detail = format!("links stored in {} fields may point into {what}", names.join(", "));
         vec![Reason::new(ReasonKind::StoredLink, detail).about(defs)]
     }
 }

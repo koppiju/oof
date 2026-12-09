@@ -194,7 +194,8 @@ fn remaining_runtime_checks_are_reported() {
     assert_eq!(d["range"]["start"], json!({ "line": 3, "character": 23 }), "{d}");
     let message = d["message"].as_str().unwrap();
     assert!(message.starts_with("runtime bounds check B0001 remains in `main`: index into `a`"), "{message}");
-    assert!(message.contains("reason: dynamic index"), "{message}");
+    assert!(message.contains("checks: that the index is smaller than the length"), "{message}");
+    assert!(message.contains("not proven: the index is computed at run time"), "{message}");
     assert!(message.contains("hint: iterate with `for x in a`"), "{message}");
     client.shutdown();
 }
@@ -223,7 +224,10 @@ fn scope_end_checks_point_at_the_closing_brace() {
         .map(|r| (r["location"]["range"]["start"]["line"].as_u64().unwrap(), r["message"].as_str().unwrap().to_string()))
         .collect();
     assert!(related.contains(&(5, "`head` is declared here".to_string())), "{related:?}");
-    assert!(related.iter().any(|(l, m)| *l == 6 && m.contains("the new `Node[i32]` in `tail.next` stores a new link")), "{related:?}");
+    // D133: the bookkeeping the check needs is part of its diagnostic, not one of its own
+    let counts = "counts the link stored in the new `Node[i32]` in `tail.next` so that the check in line 8 can see it";
+    assert!(related.iter().any(|(l, m)| *l == 6 && m.contains(counts)), "{related:?}");
+    assert!(diagnostics.iter().all(|d| !d["message"].as_str().unwrap().contains("bookkeeping")), "{diagnostics:#?}");
     client.shutdown();
 }
 

@@ -86,7 +86,7 @@ fn static_mode_errors_name_the_attribute_and_the_reason() {
     assert_eq!(code, Some(1));
     assert!(stderr.contains("static_mode_check.oof:5:1: note: static mode is declared here"), "{stderr}");
     assert!(stderr.contains("note: `Node.prev` is declared here; the reason above is about it"), "{stderr}");
-    assert!(stderr.contains("note: hint: clear the stored links into the object"), "{stderr}");
+    assert!(stderr.contains("note: hint: clear the links into the object"), "{stderr}");
 }
 
 /// Runs `oofc check <file> <flags>`; returns the exit code, stdout and stderr.
@@ -144,7 +144,7 @@ fn check_report_shows_the_sites_of_the_remaining_checks() {
     assert!(stdout.contains("tests/programs/static_mode.oof:17:33 ]"), "{stdout}");
     assert!(stdout.contains("╰────── bounds check"), "{stdout}");
     assert!(stdout.contains("Help: iterate with `for x in a`"), "{stdout}");
-    assert!(stdout.ends_with("2 entries (2 checks, 0 bookkeeping, 0 unsafe) in 2 functions\n"), "{stdout}");
+    assert!(stdout.ends_with("2 checks (with 0 bookkeeping operations), 0 unsafe in 2 functions\n"), "{stdout}");
 
     let (_, stdout, _) = check_with(file, &["--report", "--diagnostics=plain"]);
     assert!(stdout.contains("  B0001  check           bounds          static_mode.oof:17:33\n"), "{stdout}");

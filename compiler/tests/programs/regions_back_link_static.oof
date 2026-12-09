@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 entries (0 checks, 0 bookkeeping, 0 unsafe)
+//@ report: 0 checks (with 0 bookkeeping operations), 0 unsafe
 // A list node that owns its successor, which links back to it (the example of D106): the link into `head` is
 // stored in heap storage that `head` owns, and the whole list is destroyed as one group, so nothing is checked.
 struct Node[T](?*mut Node[T] next, ?&mut Node[T] prev, T value)

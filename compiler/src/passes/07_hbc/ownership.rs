@@ -491,12 +491,12 @@ impl Hbc<'_, '_> {
             }
         }
         for (id, t) in updates {
-            let observer = checks.iter().find(|(_, needed)| needed.intersects(&t));
-            match observer {
-                Some((c, _)) => self.observed_by(id, *c),
-                None => {
-                    self.verdicts.insert(id, Verdict::Proven);
-                }
+            let observers: Vec<InstrId> =
+                checks.iter().filter(|(_, needed)| needed.intersects(&t)).map(|(c, _)| *c).collect();
+            if observers.is_empty() {
+                self.verdicts.insert(id, Verdict::Proven);
+            } else {
+                self.observed_by(id, observers);
             }
         }
     }

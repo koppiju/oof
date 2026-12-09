@@ -1,5 +1,5 @@
 //@ run
-//@ report: stored link
+//@ report: links stored in `Node.prev`, `List.tail` fields may point into a `Node`
 use std.io
 
 struct Node(

@@ -1,0 +1,29 @@
+Advice: runtime lifetime check L0001 remains in `Node::append`: overwriting `curr.next` destroys its old value
+    ╭─[ tests/programs/append_stops_early.oof:27:9 ]
+    │
+ 22 │         mut &mut Node curr = this
+    │                              ──┬─  
+    │                                ╰─── counts the link stored in `curr` so that the check in line 27 can see it (l0001)
+    │ 
+ 25 │             curr = next
+    │                    ──┬─  
+    │                      ╰─── counts the link stored in `curr` so that the check in line 27 can see it (l0004)
+    │ 
+ 27 │         curr.next = new Node(value, none, curr)
+    │         ───────────────────┬────────────────┬──  
+    │                            ╰───────────────────── lifetime check
+    │                                             │    
+    │                                             ╰──── counts the link stored in the new `Node` in `curr.next` so that the check in line 27 can see it (l0005)
+    │ 
+    │ Help: clear the links into the object before destroying it (e.g. set `prev` fields to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group
+    │ 
+    │ Note 1: checks: that no link still points into the value when it is destroyed
+    │ 
+    │ Note 2: needed because: links stored in `Node.prev` fields may point into a `Node`
+    │ 
+    │ Note 3: not proven: the compiler cannot show that `curr.next` is `none` here (it knows that only after a failed `some(..)` test or an assignment of `none` that no later write undoes)
+    │ 
+    │ Note 4: not proven: the compiler does not follow links once they are stored in other objects or passed on, so it cannot show that none of them points here
+────╯
+
+1 check (with 3 bookkeeping operations), 0 unsafe in 1 function

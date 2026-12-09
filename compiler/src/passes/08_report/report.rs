@@ -4,18 +4,21 @@
 //! erased becomes an entry) and from the `unsafe` contexts of the program (entries of kind *unsafe*, `U`). Rendered as
 //! source excerpts ([`pretty`]), text ([`text`]) or JSON ([`json`]); [`summary_line`] is printed after every build.
 
+pub mod groups;
 pub mod json;
 pub mod pretty;
 pub mod static_mode;
 pub mod text;
+pub mod wording;
 
 use std::collections::BTreeMap;
 
 use crate::datastructures::instrumentation::{
-    Classified, EntryKind, InstrTable, ItemReport, Reason, ReasonKind, Report, ReportEntry, ReportSummary, SiteRole, Verdict,
+    CheckRef, Classified, EntryKind, InstrTable, ItemReport, Reason, ReasonKind, Report, ReportEntry, ReportSummary,
+    SiteRole, Verdict,
 };
 use crate::datastructures::ir::hir::{self, ExprKind};
-use crate::datastructures::ir::mir::RtKind;
+use crate::datastructures::ir::mir::{InstrId, RtKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
@@ -32,7 +35,7 @@ pub enum Format {
 }
 
 /// The hint of the test of a memory predicate.
-const TEST_HINT: &str = "the test reads the metadata of hybrid borrow checking at run time (and keeps it maintained); it \
+const TEST_HINT: &str = "the test reads at run time what is recorded about links (and keeps those records up to date); it \
                          disappears where the compiler proves the predicate";
 
 /// Order of the entries of an item: source position, category code, ordinal.
@@ -95,11 +98,15 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
             category: e.info.category.to_string(),
             location: format!("{file}:{line}:{col}"),
             operation: operation_text(&e.info.description),
-            reasons: reasons.iter().map(reason_text).collect(),
+            checks: wording::checks(kind).map(str::to_string),
+            reasons: wording::reasons(&reasons),
+            unproven: wording::unproven(kind, &reasons),
             hints: match entry_kind {
                 EntryKind::Test => vec![TEST_HINT.to_string()],
-                _ => hints(kind, &reasons),
+                _ => wording::hints(kind, &reasons),
             },
+            observed_by: e.observers.iter().map(|o| check_ref(program, o)).collect(),
+            rt: Some(kind),
             site: (module, e.info.origin.span),
             related: e.info.related.clone(),
         };
@@ -144,28 +151,8 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
         (module, lo, *item)
     });
     summary.functions = out.len();
-    let mut items: Vec<ItemReport> = out.into_iter().map(|(_, r)| r).collect();
-    relate_observers(&mut items);
+    let items: Vec<ItemReport> = out.into_iter().map(|(_, r)| r).collect();
     Report { items, summary }
-}
-
-/// Adds to every check the sites of the bookkeeping it observes in its module (the link creations a lifetime
-/// check counts, ...), as related locations.
-fn relate_observers(items: &mut [ItemReport]) {
-    let mut observed: Vec<(usize, usize, Span, String)> = Vec::new();
-    for (i, item) in items.iter().enumerate() {
-        for (j, e) in item.entries.iter().enumerate() {
-            let by = format!("observed by {} in `{}`", e.id, item.item);
-            for other in items.iter().flat_map(|it| &it.entries) {
-                if other.reasons.iter().any(|r| r.ends_with(&by)) && other.site.0 == e.site.0 {
-                    observed.push((i, j, other.site.1, format!("{} ({})", other.operation, other.id)));
-                }
-            }
-        }
-    }
-    for (i, j, span, what) in observed {
-        items[i].entries[j].related.push((span, what));
-    }
 }
 
 /// The kind of report entry of a residual runtime operation of kind `kind`.
@@ -178,36 +165,52 @@ fn entry_kind(kind: RtKind) -> EntryKind {
     }
 }
 
-/// One note per runtime operation that remains in `report` (every entry but the `unsafe` contexts), at its site: what the
-/// operation does, its reasons and the hints how to make it static (the report entries as diagnostics, shown by
-/// editors).
+/// One note per group of `report` (D133) except the `unsafe` contexts, at the site of its check or operation: what
+/// is checked, why it is needed, why the compiler could not prove it and how to remove it, with the bookkeeping the
+/// check needs as labelled locations (the report as diagnostics, shown by editors).
 pub fn residual_diags(report: &Report) -> Vec<Diag> {
-    let entries = report.items.iter().flat_map(|item| item.entries.iter().map(move |e| (&item.item, e)));
-    entries.filter(|(_, e)| e.kind != EntryKind::Unsafe).map(|(item, e)| entry_note(item, e)).collect()
+    let groups = groups::groups(report);
+    groups.iter().filter(|g| g.head.kind != EntryKind::Unsafe).map(group_note).collect()
 }
 
-/// The note on the entry `e` of the item `item`.
-fn entry_note(item: &str, e: &ReportEntry) -> Diag {
-    let msg = format!("runtime {} {} {} remains in `{item}`: {}", e.category, e.kind.name(), e.id, e.operation);
+/// The note on the group `g`: its head entry with its explanation, the related locations of the operation and one
+/// label per bookkeeping operation the check needs.
+pub(super) fn group_note(g: &groups::Group) -> Diag {
+    let e = g.head;
+    let msg = format!("runtime {} {} {} remains in `{}`: {}", e.category, e.kind.name(), e.id, g.item, e.operation);
     let (module, span) = e.site;
     let d = e.related.iter().fold(Diag::new(Severity::Note, module, span, msg), |d, (s, m)| d.label(module, *s, m.clone()));
-    explained(d, &e.reasons, &e.hints)
+    let label = |b: &ReportEntry| format!("{} ({})", wording::purpose(b, e), b.id);
+    let d = g.bookkeeping.iter().fold(d, |d, (_, b)| d.label(b.site.0, b.site.1, label(b)));
+    let d = match &e.checks {
+        Some(what) => d.note(format!("checks: {what}")),
+        None => d,
+    };
+    let reasons = e.reasons.iter().map(|r| format!("needed because: {r}"));
+    let unproven = e.unproven.iter().map(|u| format!("not proven: {u}"));
+    let hints = e.hints.iter().map(|h| format!("hint: {h}"));
+    reasons.chain(unproven).chain(hints).fold(d, Diag::note)
 }
 
 /// A diagnostic with message `msg` at the site of the residual entry `e`, with its reasons and hints as notes.
 fn entry_diag(program: &Program, e: &Classified, severity: Severity, msg: String) -> Diag {
     let module = def_module(program, e.info.id.item);
     let reasons = residual_reasons(&e.verdict);
-    let hints = hints(e.info.id.kind, &reasons);
-    let reasons: Vec<String> = reasons.iter().map(reason_text).collect();
-    explained(Diag::new(severity, module, e.info.origin.span, msg), &reasons, &hints)
+    let kind = e.info.id.kind;
+    let d = Diag::new(severity, module, e.info.origin.span, msg);
+    let d = match wording::checks(kind) {
+        Some(what) => d.note(format!("checks: {what}")),
+        None => d,
+    };
+    let notes = wording::reasons(&reasons).into_iter().map(|r| format!("needed because: {r}"));
+    let unproven = wording::unproven(kind, &reasons).into_iter().map(|u| format!("not proven: {u}"));
+    let hints = wording::hints(kind, &reasons).into_iter().map(|h| format!("hint: {h}"));
+    notes.chain(unproven).chain(hints).fold(d, Diag::note)
 }
 
-/// `d` with a `reason: ` note per reason and a `hint: ` note per hint.
-fn explained(d: Diag, reasons: &[String], hints: &[String]) -> Diag {
-    let reasons = reasons.iter().map(|r| format!("reason: {r}"));
-    let hints = hints.iter().map(|h| format!("hint: {h}"));
-    reasons.chain(hints).fold(d, Diag::note)
+/// `check` as an item path and report id.
+fn check_ref(program: &Program, check: &InstrId) -> CheckRef {
+    CheckRef { item: item_path(program, check.item), check: instr_id(check) }
 }
 
 /// The reasons why an operation with verdict `verdict` remains.
@@ -219,94 +222,12 @@ fn residual_reasons(verdict: &Verdict) -> Vec<Reason> {
     }
 }
 
-/// `"stored link — 'Node.prev' links may point into 'Node'"`
-fn reason_text(reason: &Reason) -> String {
-    format!("{} — {}", reason.kind.name(), reason.detail)
-}
-
 /// The operation part of an instrumentation description (`"lifetime check: destroying `x`"` → `"destroying `x`"`).
 fn operation_text(description: &str) -> String {
     match description.split_once(": ") {
         Some((_, rest)) => rest.to_string(),
         None => description.to_string(),
     }
-}
-
-/// Suggested changes after which an entry may disappear.
-pub fn hints(kind: RtKind, reasons: &[Reason]) -> Vec<String> {
-    let has = |k: ReasonKind| reasons.iter().any(|r| r.kind == k);
-    let mut out = Vec::new();
-    match kind {
-        RtKind::LifetimeCheck => {
-            if has(ReasonKind::StoredLink) {
-                out.push(
-                    "clear the stored links into the object before destroying it, or keep the linked objects in one \
-                     destruction group"
-                        .to_string(),
-                );
-            }
-            if has(ReasonKind::HeapTarget) {
-                out.push("links into heap objects are counted at run time; prefer links into local variables".into());
-            }
-            if has(ReasonKind::Loop) || has(ReasonKind::PathJoin) {
-                out.push("a link ends at its last use: use the link only before the destruction on every path".into());
-            }
-            if has(ReasonKind::UnknownCallee) {
-                out.push("do not pass the link to function pointers or extern functions".into());
-            }
-            if has(ReasonKind::MetadataUse) {
-                out.push(
-                    "the access or ownership checks on the variable need its metadata; prove those first"
-                        .into(),
-                );
-            }
-        }
-        RtKind::RelocationCheck => {
-            out.push("do not keep links into a growable array while it may grow; use indices instead".into())
-        }
-        RtKind::AccessCheck => {
-            out.push("do not access the locked object through other paths while the lock is held".into())
-        }
-        RtKind::OwnershipCheck => {
-            if has(ReasonKind::StoredLink) || has(ReasonKind::Parameter) {
-                out.push(
-                    "install owners through local owner variables instead of links, install freshly allocated \
-                     objects (`new`), or take the owner from below the destination in the same function (through \
-                     the same link, without a call in between)"
-                        .to_string(),
-                );
-            } else {
-                out.push("install a freshly allocated object (`new`) or an owner held in a local variable".into());
-            }
-        }
-        RtKind::BoundsCheck => {
-            out.push("iterate with `for x in a` or `for i in 0..a.len`, or index with constants".into())
-        }
-        RtKind::LinkCount | RtKind::ParentUpdate => {
-            out.push("disappears when the checks that observe it are proven".into())
-        }
-        RtKind::ViewRegistration if has(ReasonKind::Threads) => out.push(
-            "a context holds this view while it runs; pass a copy or move the value into the context instead".into(),
-        ),
-        RtKind::ViewRegistration => out.push("disappears when the checks that observe it are proven".into()),
-        RtKind::IsolationCheck => out.push(
-            "move values whose types contain no links, or that are built in this function and never linked".into(),
-        ),
-        RtKind::LockAcquire => out.push(
-            "waits while another thread holds the lock; keep `lock` blocks on shared-mutable storage short".into(),
-        ),
-        RtKind::Assumption => out.push(
-            "the program assumes the condition and checks it at run time; establish it by a test that the compiler \
-             sees (`if`, `while`) to make the check static, and remove the `assume` once the compiler proves it"
-                .into(),
-        ),
-        RtKind::DeadlockCheck => out.push(
-            "do not call functions that may lock or join (or functions through pointers) inside `lock` blocks on \
-             shared-mutable storage"
-                .into(),
-        ),
-    }
-    out
 }
 
 /// What the entries of a kind of [`SourceEntry`] say.
@@ -341,8 +262,12 @@ fn add_source_entries(
             category: what.category.into(),
             location: format!("{file}:{line}:{col}"),
             operation: a.operation,
+            checks: None,
             reasons: vec![what.reason.into()],
+            unproven: Vec::new(),
             hints: vec![what.hint.into()],
+            observed_by: Vec::new(),
+            rt: None,
             site: (module, a.span),
             related: Vec::new(),
         };
@@ -415,7 +340,7 @@ pub fn summary_line(report: &Report) -> String {
     let mode = if s.mode == "full" { " [full instrumentation]" } else { "" };
     let assumed = match s.assumed {
         0 => String::new(),
-        a => format!(" ({a} assumed)"),
+        a => format!("{a} assumed, "),
     };
     let tests = match s.tests {
         0 => String::new(),
@@ -430,7 +355,8 @@ pub fn summary_line(report: &Report) -> String {
         n => format!(", {}", plural(n, "deliberate leak", "deliberate leaks")),
     };
     format!(
-        "hbc: {}{assumed}, {}, {}{blocking}{tests}{leaks} in {}; {} of {} runtime operations eliminated statically{mode}{}",
+        "hbc: {} ({assumed}with {}), {}{blocking}{tests}{leaks} in {}; {} of {} runtime operations eliminated \
+         statically{mode}{}",
         plural(s.checks, "check", "checks"),
         plural(s.bookkeeping, "bookkeeping operation", "bookkeeping operations"),
         plural(s.unsafe_contexts, "unsafe context", "unsafe contexts"),
