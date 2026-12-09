@@ -30,6 +30,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   an early return before the local is handed to a function that keeps links to it needs no check.
 - Hybrid borrow checking: `replace(l, v)` with a link variable `l` no longer ends what the compiler knows about
   where owned values were taken from; the value it returns can be put back without an ownership check.
+- Hybrid borrow checking: an ownership check is proven if the moved value comes from tracked regions and the
+  destination lies in none of them, also across calls (`object.insert(key, value)` with a value nothing else links
+  into). The web examples of the standard library extensions keep 19 (to-do API, 46 before) and 12 (site, 37
+  before) runtime checks, none of them ownership checks.
 - `std.fs::File` is affine (planned for 0.0.16; linear before): a file closes itself where it is destroyed (out of
   scope, overwritten, `discard f`, inside a destroyed struct or array, at an error exit), ignoring a failure to close,
   like a file object of Python. `f->close()` (panics on a failure) and `f->try_close()` (returns it) close a written

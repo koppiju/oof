@@ -74,5 +74,19 @@ u8 main() {
         l = rotate(l)
     }
     io::println(f"rotated: {digits(&*l)}")
+
+    // a list moved from one slot of a holder to the end of the list in another slot: both lie in one tree, so
+    // this append keeps its ownership check
+    f := new Holder(new [?*mut Node])
+    f.items.push(some(chain(1, 2)))
+    f.items.push(some(chain(3, 4)))
+    if some(first) = &mut f.items[0] {
+        if some(moved) = replace(&mut f.items[1], none) {
+            append(first, moved)
+        }
+    }
+    if some(first) = &f.items[0] {
+        io::println(f"slot to slot: {digits(first)}")
+    }
     0
 }

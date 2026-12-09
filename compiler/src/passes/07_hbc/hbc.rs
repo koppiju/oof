@@ -478,6 +478,10 @@ impl Hbc<'_, '_> {
             self.verdicts.extend(verdicts);
             self.subsumed.extend(subsumed);
         }
+        // installations into storage outside the regions the installed value comes from
+        for id in regions.installs_apart() {
+            self.verdicts.insert(id, Verdict::Proven);
+        }
         self.verdicts.extend(access::classify(rel, &mir.bodies, &regions));
         let (verdicts, diags) = concurrency::classify(
             rel,

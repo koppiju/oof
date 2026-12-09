@@ -1,0 +1,85 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// A document tree as a JSON library builds it: objects own their members, lists their items. Every install moves
+// a value that nothing else links into a tree it is no part of, so no install needs an ownership check:
+// `Node::insert` and `Tree::push` by the regions of their parameters, `Tree::set` because the node it puts back
+// was taken out of the place it returns to.
+use std.io
+
+struct Member([char] key, Tree value)
+
+enum Tree(Leaf(i64), List([Tree]), Obj(*mut Node))
+
+struct Node([Member] members)
+
+impl Node {
+    ?Tree mut.insert([]char key, Tree value) {
+        mut ?usize at = none
+        mut usize i = 0
+        for &m in this.members {
+            if m.key == key { at = some(i) }
+            i += 1
+        }
+        if some(k) = at {
+            []mut Member members = this.members[..]
+            if k < members.len { return replace(&mut members[k].value, value) }
+        }
+        this.members.push(Member(key.copy(), value))
+        none
+    }
+}
+
+impl Tree {
+    u0 mut.push(Tree value) {
+        match this {
+            Tree::List(items) => items.push(value),
+            _ => {}
+        }
+    }
+
+    u0 mut.set([]char key, Tree value) {
+        match replace(this, Tree::Leaf(0)) {
+            Tree::Obj(o) => {
+                discard o.insert(key, value)
+                *this = Tree::Obj(o)
+            }
+            other => { *this = other }
+        }
+    }
+
+    i64 .sum() {
+        match this {
+            Tree::Leaf(v) => v,
+            Tree::List(items) => {
+                mut i64 n = 0
+                for &t in items { n += t.leaf_or(100) }
+                n
+            }
+            Tree::Obj(o) => {
+                mut i64 n = 0
+                for &m in o.members { n += m.value.leaf_or(1000) }
+                n
+            }
+        }
+    }
+
+    i64 .leaf_or(i64 other) {
+        match this {
+            Tree::Leaf(v) => v,
+            _ => other,
+        }
+    }
+}
+
+u8 main() {
+    mut root := Tree::Obj(new Node(new [Member]))
+    root.set("a", Tree::Leaf(1))
+    mut list := Tree::List(new [Tree])
+    list.push(Tree::Leaf(2))
+    list.push(Tree::Leaf(3))
+    io::println(f"{list.sum()}")
+    root.set("b", list)
+    root.set("a", Tree::Leaf(4))
+    io::println(f"{root.sum()}")
+    0
+}

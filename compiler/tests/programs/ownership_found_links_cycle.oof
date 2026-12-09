@@ -1,0 +1,25 @@
+//@ panic: runtime check O0001 in main failed: moving the owner here would make the object own itself
+// `shuffle` moves the child of `*h.ly` below `*h.lv`, two places it reaches only through the links in the holder.
+// From the call on the trees of `v` and `d` are one region: the node `lx` links to may lie below `v`, so moving
+// `v` below it keeps its ownership check, which fails here instead of closing a cycle of owners.
+use std.io
+
+struct Node(i64 v, ?*mut Node next)
+
+struct Holder(&mut Node lv, &mut Node ly)
+
+u0 shuffle(&mut Holder h) {
+    x := replace(&mut h.ly.next, none)
+    h.lv.next = x
+}
+
+u8 main() {
+    v := new Node(1, some(new Node(2, none)))
+    d := new Node(10, some(new Node(11, none)))
+    lx := &mut *d.next?!
+    mut h := Holder(&mut *v.next?!, &mut *d)
+    shuffle(&mut h)
+    lx.next = some(v)
+    io::println("cycle made")
+    0
+}

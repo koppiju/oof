@@ -33,6 +33,12 @@ u8 main() {
         link(h, new Node(2, none, new [*mut Node]))
         for i in 0..6 { adopt(h, new Node(10 * i as i64, none, new [*mut Node])) }
         if some(n) = &mut h.next { adopt(n, new Node(100, none, new [*mut Node])) }
+        // moves inside the tree: the node behind the head goes below the first kid and from there to the second
+        // kid's children, so the checks in `link` and `adopt` stay
+        first := &mut *h.kids[0]
+        if some(moved) = replace(&mut h.next, none) { link(first, moved) }
+        second := &mut *h.kids[1]
+        if some(back) = replace(&mut first.next, none) { adopt(second, back) }
         io::println(f"sum {sum(h)}")
     }
     leaf := new Leaf(7)

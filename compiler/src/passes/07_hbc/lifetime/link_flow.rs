@@ -301,6 +301,8 @@ pub(crate) enum Event {
     Opens(BTreeSet<Root>),
     /// a lifetime, relocation or isolation check reads the link counts of heap storage
     RegionCheck(RegionCheck),
+    /// an ownership check guards the installation of an owning value
+    Install(Install),
     /// a call of a known function, for the facts about its parameters
     CallSite(CallSite),
     /// the region of a local is empty again (its storage is dead) and no holder is labelled with it
@@ -345,6 +347,18 @@ pub(crate) struct RegionCheck {
     /// the check runs after other effects of its statement (a destruction runs the user destructors first);
     /// otherwise it is the first thing its statement or call does
     pub after_effects: bool,
+}
+
+/// The installation of an owning value that an ownership check guards, for the region analysis.
+#[derive(Debug, Clone)]
+pub(crate) struct Install {
+    pub check: InstrId,
+    /// the regions whose heap storage the installed value may own
+    pub from: Reach,
+    /// the regions the destination may lie in
+    pub into: Reach,
+    /// the local the value is taken from (`None`: a global)
+    pub source: Option<Local>,
 }
 
 /// One argument of a call, for the region analysis.

@@ -103,7 +103,9 @@ mod sealed;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::derived::Derived;
-use super::link_flow::{ArgReach, CallSite, Escape, Event, LinkFlow, Location, Reach, RegionCheck, Root, Tgt};
+use super::link_flow::{
+    ArgReach, CallSite, Escape, Event, Install, LinkFlow, Location, Reach, RegionCheck, Root, Tgt, addressed_locals,
+};
 use crate::datastructures::ir::mir::{Body, Callee, InstrId, Local, RETURN_PLACE, TerminatorKind};
 use crate::datastructures::types::def::DefId;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
@@ -198,6 +200,9 @@ pub(crate) struct Regions {
     bodies: HashMap<DefId, FnRegions>,
     /// the isolation checks of sealed locals moved into contexts ([`sealed`])
     isolated: HashSet<InstrId>,
+    /// the ownership checks of installations whose destination lies outside what the installed value owns
+    /// ([`Point::installs_apart`])
+    apart: HashSet<InstrId>,
 }
 
 impl Regions {
@@ -210,6 +215,14 @@ impl Regions {
     /// value is isolated although it stores links.
     pub(crate) fn isolated(&self, check: InstrId) -> bool {
         self.isolated.contains(&check)
+    }
+
+    /// The ownership checks that cannot fail by the regions of the installed value and of the destination
+    /// ([`Point::installs_apart`]), in a fixed order.
+    pub(crate) fn installs_apart(&self) -> Vec<InstrId> {
+        let mut out: Vec<InstrId> = self.apart.iter().copied().collect();
+        out.sort();
+        out
     }
 
     /// The storage roots the place of the view operation or access check `op` may lie in, judged at the point `at`
@@ -415,6 +428,9 @@ struct FnRegions {
     heap_linked: BTreeSet<Root>,
     checks: Vec<JudgedCheck>,
     calls: Vec<JudgedCall>,
+    /// the installations guarded by ownership checks; `true`: a link to the frame storage of the local the value
+    /// is taken from is created somewhere in the body
+    installs: Vec<(Location, Install, bool)>,
 }
 
 /// The region state at one program point of a body, with the parameter regions not known to be closed on entry.
@@ -462,6 +478,32 @@ impl Point {
             return Tracking::Untracked;
         }
         Tracking::Tracked(self.linking(&place.roots, &c.holders, harmless))
+    }
+
+    /// Whether the destination of the installation `i` lies outside the heap storage the installed value owns, so
+    /// that the installation cannot make an object own itself: the value comes from tracked regions only, and the
+    /// destination lies in no region of their classes.
+    ///
+    /// *Soundness.* The ownership check fails only if the root containing the destination is an object the value
+    /// owns or is owned by one, so only if the destination lies in heap storage of a region the value comes from.
+    /// The destination is a place of the body: it is reached from a local through owners, growable arrays and
+    /// links. If the last link on that way points into heap storage of a tracked region, the link is held by a
+    /// holder labelled with the class of the region (the invariant of the module documentation), or it was read
+    /// from the storage of a carrier labelled with it; either way the destination is located in that class
+    /// ([`LinkFlow::place_reach`]). If no link is read, the destination lies in the region of its own local. A
+    /// destination in foreign storage (a global, a place behind a link of unknown origin) is behind a link that
+    /// no holder accounts for, so it does not lie in a tracked region at all. A link to the frame storage of the
+    /// local the value is taken from is no link into heap storage: the invariant says nothing about where it is,
+    /// so if such a link exists (`addressed`), a destination in foreign storage proves nothing.
+    ///
+    /// The classes are those of the point of the installation: an owner that moved between two regions before,
+    /// in a callee that reached them only through links found behind its parameters too
+    /// ([`Step::Strays`], [`Step::Shuffles`]), has joined their classes, and an owner that arrived from foreign
+    /// storage has ended the tracking of the region it arrived in.
+    fn installs_apart(&self, i: &Install, addressed: bool) -> bool {
+        let known = !i.from.foreign && !i.from.roots.is_empty() && self.all_tracked(&i.from.roots);
+        let apart = || self.state.classes_of(&i.from.roots).is_disjoint(&self.state.classes_of(&i.into.roots));
+        known && !(addressed && i.into.foreign) && apart()
     }
 
     /// Whether the call passes a closed region to parameter `i` of the callee: the argument lies in tracked regions
@@ -524,7 +566,7 @@ impl FnRegions {
         let mut steps: Vec<(Location, Step)> = Vec::new();
         let mut heap_linked: BTreeSet<Root> = BTreeSet::new();
         let mut view_places = HashMap::new();
-        let (mut checks, mut calls) = (Vec::new(), Vec::new());
+        let (mut checks, mut calls, mut installs) = (Vec::new(), Vec::new(), Vec::new());
         // shared-mutable storage is reachable from other threads
         for l in (0..body.locals.len() as u32).map(Local).filter(|l| body.local(*l).sync) {
             steps.extend([Opened::Region(Root::Local(l)), Opened::Frame(l)].map(|o| ((0, 0), Step::Open(o))));
@@ -574,6 +616,7 @@ impl FnRegions {
             Event::Shuffles(behind) => steps.push((at, Step::Shuffles(behind))),
             Event::HeapLink(roots) => heap_linked.extend(roots),
             Event::RegionCheck(c) => checks.push((at, c)),
+            Event::Install(i) => installs.push((at, i)),
             Event::CallSite(c) => calls.push((at, c)),
             Event::ViewPlace { op, targets } => {
                 view_places.insert(op, targets);
@@ -608,7 +651,12 @@ impl FnRegions {
         let checks = checks.into_iter().zip(harmless).map(|((at, c), h)| (at, c, h)).collect();
         let calls = calls.into_iter().zip(undisturbing).map(|((at, c), h)| (at, c, h)).collect();
         let params = slots(flow).into_iter().take(body.arg_count).collect();
-        FnRegions { steps, ins, params, view_places, heap_linked, checks, calls }
+        // (most bodies install nothing: the links of the body are only looked at for those that do)
+        let addressed = if installs.is_empty() { BTreeSet::new() } else { addressed_locals(flow.rel, body) };
+        let linked = |i: &Install| i.source.is_none_or(|l| addressed.contains(&l));
+        let installs = installs.into_iter().map(|(at, i): (Location, Install)| (at, linked(&i), i));
+        let installs = installs.map(|(at, addressed, i)| (at, i, addressed)).collect();
+        FnRegions { steps, ins, params, view_places, heap_linked, checks, calls, installs }
     }
 
     /// The region state before the statement (or terminator) at `at`, or `after` its effects. `closed`: whether the
@@ -773,8 +821,16 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &
             checks.insert(c.check, c.places.iter().map(|p| point.tracking(p, c, harmless)).collect());
         }
     }
+    let mut apart = HashSet::new();
+    for d in &defs {
+        let regions = &analyses[d];
+        let judged = regions.installs.iter().filter(|(at, i, addressed)| {
+            regions.point(*at, false, &facts[d]).installs_apart(i, *addressed)
+        });
+        apart.extend(judged.map(|(_, i, _)| i.check));
+    }
     let isolated = sealed::analyze(rel, bodies, summaries, &analyses);
-    Regions { checks, bodies: analyses, isolated }
+    Regions { checks, bodies: analyses, isolated, apart }
 }
 
 /// The functions whose callers are not all known calls: their address is taken, they run as a context, or they are

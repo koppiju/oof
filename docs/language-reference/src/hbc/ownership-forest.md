@@ -30,6 +30,29 @@ The compiler proves the rule where it can. It always succeeds when
 - X was allocated in the current function and no link into X or its subtree was created since — then Y, being
   reachable by the code, cannot lie in X's subtree, or
 - Y and X are held by different local variables (distinct ownership roots), or
+- X comes from [tracked regions](lifetime.md#links-into-owned-storage) and Y lies in none of them (*since 0.0.16,
+  preview*). The compiler knows every link into the heap storage of a tracked region, and which region each of
+  them points into. Y is a place the function reaches from a variable through owners and links; if none of those
+  links is one into a region X comes from, Y is not inside what X owns. This covers a value built in one variable
+  and stored into a structure behind a link, and functions that are given both:
+
+  ```oof
+  u0 mut.insert([]char key, Json value) {             // a method of an object with members
+      this.members.push(Member(key.copy(), value))    // no check: `value` and `this` are apart
+  }
+  ```
+
+  What the callers pass decides here: the regions of `value` and of the object are tracked in `insert` only if
+  every call passes a tracked region that no other link of the caller points into and that no other argument
+  reaches. A call that passes a link into the value it moves (`node.insert(key, tree)` where `node` lies inside
+  `tree`) makes the two one region, and the check stays. A destination behind a link the function found in memory
+  (a stored link) lies in no tracked region: every link into a tracked region is in a variable or in a value a
+  variable holds, and a region stops being tracked when an owner of unknown origin is moved into it. A call that
+  may move owners between the places behind its arguments, also between places it reaches only through links
+  stored there, makes the regions behind those arguments
+  [one region](lifetime.md#links-into-owned-storage) for its caller, so a value taken from one of them is not
+  apart from a destination in another afterwards. If a link to the variable holding X itself exists, a destination behind a link of unknown origin proves nothing, and the check
+  stays, or
 - X is installed *above or beside the place it was taken from* (*since 0.0.6*; until 0.0.5 only "put back where it
   came from"): X was moved out of a place below the target of a local link or owner `b` (reached from it through
   fields and owners only), and Y is reached from the target of `b` through fields and owners only, or through a

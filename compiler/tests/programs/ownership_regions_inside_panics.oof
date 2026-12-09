@@ -1,0 +1,39 @@
+//@ panic: runtime check O0002 in graft failed: moving the owner here would make the object own itself
+//@ report: 4 checks (1 bounds, 2 lifetime, 1 ownership; 2 invariants)
+// The other side of `ownership_regions_apart`: `graft` moves the node out of `*t` and installs it at `*q`. One
+// caller passes a link into the very tree it moves, so the regions of the two parameters are one, the check in
+// `graft` stays, and the install that would make the node own itself panics.
+use std.io
+
+struct Member(i64 key, Tree value)
+
+enum Tree(Leaf(i64), Obj(*mut Node))
+
+struct Node([Member] members)
+
+u0 graft(&mut Tree t, &mut Tree q) {
+    match replace(t, Tree::Leaf(0)) {
+        Tree::Obj(o) => { *q = Tree::Obj(o) }
+        other => { *t = other }
+    }
+}
+
+Tree tree(i64 key) {
+    mut ms := new [Member]
+    ms.push(Member(key, Tree::Leaf(key)))
+    Tree::Obj(new Node(ms))
+}
+
+u8 main() {
+    mut a := tree(1)
+    mut b := Tree::Leaf(2)
+    graft(&mut a, &mut b)
+    io::println("moved")
+    mut c := tree(3)
+    match &mut c {
+        Tree::Obj(o) => { graft(&mut c, &mut o.members[0].value) }
+        _ => {}
+    }
+    io::println("unreachable")
+    0
+}

@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use super::link_flow::{
-    ArgReach, CallSite, Event, LinkFlow, Location, Pts, Reach, RegionCheck, RegionPoint, Root, Tgt,
+    ArgReach, CallSite, Event, Install, LinkFlow, Location, Pts, Reach, RegionCheck, RegionPoint, Root, Tgt,
 };
 use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
 use crate::datastructures::ir::mir::{
@@ -222,6 +222,11 @@ impl LinkFlow<'_> {
             StatementKind::Rt(op) => match &op.kind {
                 RtOpKind::CheckUnlinked { place } => self.region_check(s, op.id, member(place), None, ev),
                 RtOpKind::CheckBufferUnlinked { buffer } => self.relocation_check(s, op.id, buffer, point, ev),
+                RtOpKind::CheckNotAncestor { owner, destination } => {
+                    let (from, into) = (self.place_reach(s, owner), self.place_reach(s, destination));
+                    let source = owner.global.is_none().then_some(owner.local);
+                    ev(Event::Install(Install { check: op.id, from, into, source }));
+                }
                 _ => {}
             },
             StatementKind::StorageDead(l) if !self.holder(*l) => {

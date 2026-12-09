@@ -76,13 +76,15 @@ fn uncounted_roots_of_a_checked_group_lose_their_header() {
 #[test]
 fn ownership_operations_keep_the_headers_of_the_whole_tree() {
     // with ownership parents, the `O` check in `link` walks the ancestors of `from`: `Node`, and `List`, which can
-    // own a `Node`; the unrelated `Leaf` is in no ownership tree with them
+    // own a `Node`; the unrelated `Leaf` is in no ownership tree with them (code the compiler does not see may call
+    // `link`: memory is reinterpreted as a pointer to a function of its type)
     let parents = super::super::Settings { ownership_repr: OwnershipRepr::Parent, ..HbcMode::Optimized.into() };
     let o = run_with(&format!(
         "{NODE}struct List(?*mut Node head)\n@copy struct Leaf(i32 x)\n\
          u0 link(&mut Node from, *mut Node to) {{ from.next = some(to) }}\n\
+         extern \"C\" {{ #mut u8 malloc(usize n) }}\n\
          u8 main() {{ mut l := new List(some(new Node(1, none)))\n link(&mut *l.head?!, new Node(2, none))\n\
-         leaf := new Leaf(1)\n 0 }}"
+         leaf := new Leaf(1)\n discard link\n discard unsafe malloc(8) as #mut fn u0 (&mut Node, *mut Node)\n 0 }}"
     ), parents);
     assert!(!o.all_proven("link", RtKind::OwnershipCheck));
     assert_eq!((layout(&o, "Node"), layout(&o, "List")), (Full, Full), "{:?}", layouts(&o));

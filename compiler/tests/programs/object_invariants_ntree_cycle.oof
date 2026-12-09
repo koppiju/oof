@@ -1,5 +1,5 @@
 //@ run
-//@ report: 6 checks (4 ownership, 2 stack)
+//@ report: 5 checks (3 ownership, 2 stack)
 // A child is taken out of its parent's array with `swap_remove` and pushed back into the same array: the call is
 // executed as a part of the caller's window, so the node is known to have been a child of that parent, and its
 // parent link fits when it is one again. A child that is taken out for good forgets its parent before the next
