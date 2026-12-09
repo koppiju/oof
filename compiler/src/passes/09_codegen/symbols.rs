@@ -72,19 +72,24 @@ impl Cx<'_> {
     }
 
     /// C name of a function; declares functions without MIR body from their signature.
+    ///
+    /// An `extern "C"` function is declared under the private C name `oof_x_<name>`, bound to the symbol `name` with
+    /// an assembler label (`OOFRT_SYMBOL`), so that its oof signature never clashes with a declaration of the same
+    /// function in a system header the runtime includes (`#char malloc(usize)` against `void *malloc(size_t)`).
     pub(crate) fn fn_name(&mut self, def: DefId) -> String {
         let is_extern = self.typed.fns.get(&def).map(|s| s.is_extern).unwrap_or(false);
-        let name = if is_extern && !self.bodies.contains_key(&def) {
-            self.program.def(def).name.clone()
-        } else {
-            format!("oof_f_{}", def.0)
+        let symbol = (is_extern && !self.bodies.contains_key(&def)).then(|| self.program.def(def).name.clone());
+        let name = match &symbol {
+            Some(symbol) => format!("oof_x_{symbol}"),
+            None => format!("oof_f_{}", def.0),
         };
         if !self.bodies.contains_key(&def)
             && self.protos_done.insert(def)
             && let Some(sig) = self.typed.fns.get(&def)
         {
             let proto = self.prototype(&name, sig.result, sig.params.iter().map(|p| (p.ty, None)), &[]);
-            let _ = writeln!(self.fn_protos, "{proto};");
+            let label = symbol.map(|s| format!(" __asm__(OOFRT_SYMBOL(\"{s}\"))")).unwrap_or_default();
+            let _ = writeln!(self.fn_protos, "{proto}{label};");
         }
         name
     }

@@ -20,6 +20,13 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+/* The assembler name of the C symbol `name` (a string literal). Functions declared in an `extern "C"` block are
+ * declared under a private C name bound to their symbol with `__asm__(OOFRT_SYMBOL("name"))`, so that their oof
+ * signature cannot conflict with a declaration of the same function in a system header. */
+#define OOFRT_STR_(x) #x
+#define OOFRT_STR(x) OOFRT_STR_(x)
+#define OOFRT_SYMBOL(name) OOFRT_STR(__USER_LABEL_PREFIX__) name
+
 /* --------------------------------------------------------------------------------------------- */
 /* headers                                                                                       */
 /* --------------------------------------------------------------------------------------------- */

@@ -23,7 +23,10 @@ extern "C" {
    platform.
 2. Members are declarations without a body. They end with `;` or at the end of the line.
 3. The name of an extern function is its symbol name: it is not mangled. Two extern functions with the same name in
-   one program must have the same signature. Extern functions cannot be overloaded.
+   one program must have the same signature. Extern functions cannot be overloaded. The signature describes the
+   function's ABI in oof types and need not spell its C declaration (`#char malloc(usize)` for C's
+   `void *malloc(size_t)`): the generated C code declares the function under a private name bound to the symbol, so
+   it never conflicts with the declarations of the C headers the runtime includes (*since 0.0.7*).
 4. Extern functions are private unless marked `pub`. `pub` on the `extern` block itself is not allowed.
 5. Extern functions are implicitly [`unsafe`](functions.md#unsafe-functions). Every call needs an unsafe context.
    The compiler cannot verify the foreign implementation, so the caller must uphold its contract.
