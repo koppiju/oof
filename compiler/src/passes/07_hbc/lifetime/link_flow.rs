@@ -291,6 +291,10 @@ pub(crate) enum Event {
         opened: bool,
         behind: BTreeSet<u32>,
     },
+    /// a value that owns heap storage may move from storage found behind one of these parameters to storage found
+    /// behind one of them (the same parameter or another one): between two places that are no regions of this
+    /// function, but may lie in two regions of a caller
+    Shuffles(BTreeSet<u32>),
     /// storage of these regions may become linked or changed in ways the analysis does not see (an unknown callee
     /// or a user destructor is given access to it, a value produced by another thread is stored into it)
     Opens(BTreeSet<Root>),

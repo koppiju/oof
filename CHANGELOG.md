@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Fixed (memory safety): a function that moved an owned value between two places it reached only through links
+  stored behind a parameter (`h.to.next = replace(&mut h.from.next, none)`, also in a destructor or with the holder
+  passed by value) did not tell its callers. A link into the moved object was then not seen where its new owner
+  was destroyed, and the lifetime check there was removed: the link dangled. The callers now treat the regions
+  behind such an argument as one.
 - `std.fs::File` is affine (planned for 0.0.16; linear before): a file closes itself where it is destroyed (out of
   scope, overwritten, `discard f`, inside a destroyed struct or array, at an error exit), ignoring a failure to close,
   like a file object of Python. `f->close()` (panics on a failure) and `f->try_close()` (returns it) close a written

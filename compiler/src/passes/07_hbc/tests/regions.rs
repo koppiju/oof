@@ -256,3 +256,92 @@ fn destructors_called_through_reinterpreted_memory_have_open_parameters() {
     ));
     assert!(!o.all_proven("drop", RtKind::LifetimeCheck));
 }
+
+/// Two trees `v` (V -> C) and `d` (Y -> X) with a link `lx` to X; `moves` (with the functions `items`) moves X below
+/// C through links to C and to Y that the mover only finds in memory; then `v` is replaced, which destroys X, and
+/// `lx` is used.
+fn moved_through_found_links(items: &str, moves: &str) -> String {
+    format!(
+        "struct Node(i64 v, ?*mut Node next)\nstruct Holder(&mut Node lv, &mut Node ly)\n{items}\n\
+         u8 main() {{\n mut v := new Node(1, some(new Node(2, none)))\n \
+         mut d := new Node(10, some(new Node(11, none)))\n lx := &mut *d.next?!\n {moves}\n \
+         v = new Node(3, none)\n i64 seen = lx.v\n 0\n}}"
+    )
+}
+
+/// Whether the program is rejected or keeps a lifetime check in `main` (the replacement of `v`).
+fn guarded(o: &Out) -> bool {
+    !o.errors().is_empty() || o.verdicts("main", RtKind::LifetimeCheck).iter().any(|v| *v != Verdict::Proven)
+}
+
+/// A callee that moves an owning value between two places it reaches only through links found behind a parameter
+/// connects the regions those links point into: the caller treats them as one, so the link into the moved object
+/// is seen where its new owner is destroyed.
+#[test]
+fn owners_moved_between_places_found_behind_a_parameter_connect_their_regions() {
+    const DIRECT: &str = "mut h := Holder(&mut *v.next?!, &mut *d)\n shuffle(&mut h)";
+    let through_a_local = "u0 shuffle(&mut Holder h) { x := replace(&mut h.ly.next, none)\n h.lv.next = x }";
+    assert!(guarded(&run(&moved_through_found_links(through_a_local, DIRECT))));
+    let swapped = "u0 shuffle(&mut Holder h) { swap(&mut h.ly.next, &mut h.lv.next) }";
+    assert!(guarded(&run(&moved_through_found_links(swapped, DIRECT))));
+    let by_value = "u0 shuffle(Holder h) { h.lv.next = replace(&mut h.ly.next, none) }";
+    assert!(guarded(&run(&moved_through_found_links(by_value, "shuffle(Holder(&mut *v.next?!, &mut *d))"))));
+    // the holder of the links is a local of a function in between
+    let mix = format!(
+        "{through_a_local}\nu0 mix(&mut Node a, &mut Node b) {{ mut h := Holder(a, b)\n shuffle(&mut h) }}"
+    );
+    assert!(guarded(&run(&moved_through_found_links(&mix, "mix(&mut *v.next?!, &mut *d)"))));
+}
+
+/// The same through callees of the callee: the links are passed on as arguments, the holder lies behind a second
+/// link, the value travels through a result or through a parameter.
+#[test]
+fn moves_between_found_places_are_summarized_through_calls() {
+    const DIRECT: &str = "mut h := Holder(&mut *v.next?!, &mut *d)\n shuffle(&mut h)";
+    let passed_on = "u0 inner(&mut Node a, &mut Node b) { a.next = replace(&mut b.next, none) }\n\
+                     u0 shuffle(&mut Holder h) { inner(h.lv, h.ly) }";
+    assert!(guarded(&run(&moved_through_found_links(passed_on, DIRECT))));
+    let nested = "u0 sw(&mut Holder h) { swap(&mut h.ly.next, &mut h.lv.next) }\nu0 shuffle(&mut Holder h) { sw(h) }\n\
+                  struct Outer(&mut Holder inner)\nu0 top(&mut Outer o) { shuffle(o.inner) }";
+    let from_outside = "mut h := Holder(&mut *v.next?!, &mut *d)\n mut o := Outer(&mut h)\n top(&mut o)";
+    assert!(guarded(&run(&moved_through_found_links(nested, from_outside))));
+    let by_result = "?*mut Node take(&mut Holder h) { replace(&mut h.ly.next, none) }\n\
+                     u0 put(&mut Holder h, ?*mut Node x) { h.lv.next = x }\n\
+                     u0 shuffle(&mut Holder h) { put(h, take(h)) }";
+    assert!(guarded(&run(&moved_through_found_links(by_result, DIRECT))));
+    let by_parameter = "u0 take(&mut Holder h, &mut ?*mut Node out) { *out = replace(&mut h.ly.next, none) }\n\
+                        u0 put(&mut Holder h, &mut ?*mut Node from) { h.lv.next = replace(from, none) }\n\
+                        u0 shuffle(&mut Holder h) { mut ?*mut Node t = none\n take(h, &mut t)\n put(h, &mut t) }";
+    assert!(guarded(&run(&moved_through_found_links(by_parameter, DIRECT))));
+}
+
+/// A destructor and a function called through a pointer may move owning values through the links stored in the
+/// value they are given, like any other callee.
+#[test]
+fn destructors_and_unknown_callees_move_through_found_links_too() {
+    let destructor = "impl Holder {\n @implicit pub u0 drop(Self self) {\n \
+                      self.lv.next = replace(&mut self.ly.next, none)\n }\n}\n\
+                      u0 scope(&mut Node a, &mut Node b) { h := Holder(a, b) }";
+    assert!(guarded(&run(&moved_through_found_links(destructor, "scope(&mut *v.next?!, &mut *d)"))));
+    let through_a_pointer = "u0 sw(&mut Holder h) { swap(&mut h.ly.next, &mut h.lv.next) }\nu0 nop(&mut Holder h) { }\n\
+                             struct Table([fn u0 (&mut Holder)] fs)\n\
+                             u0 call(&mut Holder h, &Table t) { for f in t.fs { f(h) } }";
+    let called = "mut t := Table(new [fn u0 (&mut Holder)])\n t.fs.push(nop)\n t.fs.push(sw)\n \
+                  mut h := Holder(&mut *v.next?!, &mut *d)\n call(&mut h, &t)";
+    assert!(guarded(&run(&moved_through_found_links(through_a_pointer, called))));
+}
+
+/// A function that only reads through the links it finds, or moves a value out of one found place and back into
+/// it, connects nothing that the caller has to give up: the regions stay tracked and apart.
+#[test]
+fn reads_through_found_links_keep_the_regions_apart() {
+    let reads = "i64 shuffle(&mut Holder h) { h.lv.v + h.ly.v }";
+    let src = "struct Node(i64 v, ?*mut Node next)\nstruct Holder(&mut Node lv, &mut Node ly)\n".to_string()
+        + reads
+        + "\nu8 main() {\n mut v := new Node(1, some(new Node(2, none)))\n \
+           mut d := new Node(10, some(new Node(11, none)))\n {\n lx := &mut *d.next?!\n \
+           mut h := Holder(&mut *v.next?!, &mut *d)\n discard shuffle(&mut h)\n lx.v = 5\n }\n \
+           v = new Node(3, none)\n 0\n}";
+    let o = run(&src);
+    assert!(o.errors().is_empty() && o.all_proven("main", RtKind::LifetimeCheck), "{:?}", o.errors());
+}
