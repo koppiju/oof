@@ -13,6 +13,7 @@ use crate::datastructures::ir::mir::{Body, LocalDecl, Place, Projection};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::{PTy, TyCx};
+use crate::utils::fx_hash::FxHashMap;
 
 /// A set of types, possibly "all types" (for generic code and raw pointers).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -66,7 +67,7 @@ impl TySet {
 
 /// The answers of a per-type query, each computed once: the types and their relations do not change once the
 /// relation is built (types interned later are generic: [`TypeRel::contents`]).
-struct Memo<T>(RefCell<HashMap<TyId, T>>);
+struct Memo<T>(RefCell<FxHashMap<TyId, T>>);
 
 impl<T> Default for Memo<T> {
     fn default() -> Memo<T> {
