@@ -24,6 +24,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   function counts as called through a pointer on its account. A target that was converted to the type of the
   pointer from a type with another error set keeps the call through the pointer (it was left out of the targets
   before, and a call of it panicked).
+- Hybrid borrow checking: an optional link in a variable that failed its `some(..)` test holds no link on that path
+  (`row := find(table[..], key) else return none` destroys `table` without a check).
 - `std.fs::File` is affine (planned for 0.0.16; linear before): a file closes itself where it is destroyed (out of
   scope, overwritten, `discard f`, inside a destroyed struct or array, at an error exit), ignoring a failure to close,
   like a file object of Python. `f->close()` (panics on a failure) and `f->try_close()` (returns it) close a written

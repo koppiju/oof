@@ -594,3 +594,43 @@ fn checks_of_counts_nothing_takes_are_proven() {
     let kept = src("i32 a = x.p.v");
     assert!(!run_with(&kept, all).all_proven("main", RtKind::LifetimeCheck));
 }
+
+/// A link holder tested with `else` holds no link on the failing path (`v := find(..) else return none`): the
+/// values destroyed there need no check on its account.
+#[test]
+fn an_optional_link_that_failed_its_test_holds_no_link() {
+    let src = |exit: &str| {
+        format!(
+            "?[]u8 find([][u8] table, u8 k) {{\n for &r in table {{ if r.len > 0 && r[0] == k {{ return r[..] }} }}\n none\n}}\n\
+             [[u8]] rows() {{\n mut v := new [[u8]]\n v.push(new [1u8; 2])\n v\n}}\n\
+             ?u8 first(u8 k) {{\n all := rows()\n {exit}\n}}\n\
+             u8 main() {{\n discard first(1)\n 0\n}}"
+        )
+    };
+    let o = run(&src("row := find(all[..], k) else return none\n some(row[0])"));
+    assert!(o.all_proven("first", RtKind::LifetimeCheck), "{:?}", o.reasons("first", RtKind::LifetimeCheck));
+}
+
+/// The other side: on the path where the test succeeds the holder still links into the value, and a second holder
+/// that was not tested keeps its link on both paths.
+#[test]
+fn an_optional_link_keeps_its_link_where_the_test_succeeded() {
+    let src = |body: &str| {
+        format!(
+            "struct Node(u32 v)\n@copy struct Keep(?&Node l)\n\
+             ?&Node pick(&Node n, u1 c) {{ if c {{ some(n) }} else {{ none }} }}\n\
+             u32 f(u1 c) {{\n mut n := new Node(1)\n {body}\n}}\n\
+             u8 main() {{\n discard f(true)\n 0\n}}"
+        )
+    };
+    // the link is alive after `n` is replaced on the path of the successful test
+    let held = "r := pick(&*n, c)\n if some(l) = r { n = new Node(2)\n return l.v }\n 0";
+    let v = run(&src(held)).verdicts("f", RtKind::LifetimeCheck);
+    assert!(v.iter().any(|v| *v != Verdict::Proven), "{v:?}");
+    // an untested copy of the optional holds the link on the failing path of the test of the other one
+    let copied = "r := pick(&*n, c)\n q := pick(&*n, true)\n if some(l) = r { return l.v }\n n = new Node(2)\n \
+                  if some(l) = q { l.v } else { 0 }";
+    let v = run(&src(copied)).verdicts("f", RtKind::LifetimeCheck);
+    assert!(v.iter().any(|v| *v != Verdict::Proven), "{v:?}");
+}
+

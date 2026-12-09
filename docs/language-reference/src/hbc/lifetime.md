@@ -56,6 +56,20 @@ io::println(f"{first.id}")              // the last use of `first`: its link end
 shapes.push(Shape(2))                   // valid: no link into the elements exists
 ```
 
+An optional link that failed its test holds no link (*since 0.0.16, preview*): on the path where `some(..)` does
+not match, the tested variable is `none`, whatever it may hold on the other path. This is used for a test of a
+whole local variable or temporary (the result of a call, as below) that the program branches on at once. A test
+of a field (`if some(l) = c.best`), of a place behind a link, or one whose result is stored and branched on
+later, clears nothing: the links stay known as possible on both paths.
+
+```oof
+?u8 first(u8 key) {
+    table := rows()
+    row := find(table[..], key) else return none    // returning destroys `table`: the result of `find` is `none`
+    some(row[0])                                    // here, so no link into `table` exists, and no check is needed
+}
+```
+
 The same holds for local values whose destruction does nothing but end their links: structs, enums, optionals and
 arrays of links without owners, growable arrays and destructors (`@copy struct Cursor([]Token rest, i32 moves)`). A
 link keeps the extent it had before 0.0.6 where its end is part of what the program means:
