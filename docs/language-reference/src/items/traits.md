@@ -303,7 +303,9 @@ writing the impls by hand:
 2. `@impl(Clone)` on a struct without `copy` synthesizes a field-wise `clone`: `Self(f1.clone(), ..., fn.clone())`. Every field type
    must implement `Clone` (copy types do); otherwise each offending field is reported. A field whose type depends
    on a type parameter is checked per instance: `clone` exists for the instances whose fields are clone types.
-   The struct cannot also have an explicit `impl Clone`.
+   The struct cannot also have an explicit `impl Clone`. *Since 0.0.7* no field may hold a link or a slice, also not
+   inside an optional, an array or an inline struct or enum (a copied link would point into the original value; see
+   [`@impl` on structs](structs.md#impl)).
 3. On a copy struct, `@impl(Clone)` and `@impl(Copy)` are redundant (it is `Copy` and therefore `Clone`); the
    compiler warns. `@impl(Copy)` on a struct without `copy` is a compile error.
 4. `@impl(Fmt)` (*since 0.0.7*) synthesizes a `fmt` that writes `Name(field: value, ..)`, each field by its own

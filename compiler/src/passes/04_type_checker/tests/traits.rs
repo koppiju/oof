@@ -143,6 +143,25 @@ fn impl_requests() {
         u8 main() { c := C(N(new 1)); d := c.clone(); 0 }");
 }
 
+/// `@impl(Clone)` is an error for a type with a field that holds a link (D138), also inside optionals, arrays and
+/// inline structs: the error is at the attribute and labels every such field.
+#[test]
+fn derived_clone_rejects_link_fields() {
+    let node = "@impl(Clone)\n@affine struct Node(u32 value, ?*mut Node next, ?&mut Node prev)\nu8 main() { 0 }";
+    let d = error_with(node, "`Clone` cannot be implemented for `Node`: it has fields that hold links");
+    assert_eq!((d.span.lo, d.span.hi), (6, 11), "the error is at `Clone` in the attribute");
+    assert!(d.hints().iter().any(|h| h.contains("implement `Clone` for `Node` by hand")), "{d:#?}");
+    err_labeled(node, "it has fields that hold links", &["`prev` holds a link: `?&mut Node` stores `&mut Node`"]);
+    err_labeled(
+        "@affine struct H(&i32 r)\n@impl(Clone)\n@affine struct O(i32 x, [H; 2] hs, []u8 bytes)\nu8 main() { 0 }",
+        "`Clone` cannot be implemented for `O`",
+        &["`hs` holds a link: `[H; 2]` stores `&i32`", "`bytes` holds a link (`[]u8`)"],
+    );
+    err("@impl(Clone)\n@affine struct R(&i32 r)\nu8 main() { 0 }", "`Clone` cannot be implemented for `R`");
+    // owned objects are cloned by their own `Clone`
+    ok("@impl(Clone)\n@affine struct L(i32 v, ?*L next)\nu8 main() { 0 }");
+}
+
 #[test]
 fn replace_and_swap() {
     let t = ok("u8 main() { mut a := 1; mut b := 2; old := replace(&mut a, 5); swap(&mut a, &mut b); 0 }");

@@ -508,7 +508,9 @@ impl<'p> Checker<'p> {
             self.enter_generic_item(module, def);
             let members = self.struct_members(def, s);
             self.check_type_kind_rules(def, item, &members);
-            if let Some(clone) = self.lang.clone.filter(|_| self.derived_clone.contains(&def)) {
+            if let Some(clone) = self.lang.clone.filter(|_| self.derived_clone.contains(&def))
+                && !self.check_derived_clone_links(def, s)
+            {
                 self.check_derived_fields(def, s, clone, "the implicit `clone` clones every field");
             }
             if let Some(fmt) = self.lang.fmt.filter(|_| self.derived_fmt.contains(&def)) {

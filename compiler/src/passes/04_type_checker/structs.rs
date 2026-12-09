@@ -15,6 +15,7 @@ use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Destructor;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::{Binding, DROP};
 use crate::utils::diag::Diag;
 
@@ -116,6 +117,7 @@ impl<'p> Checker<'p> {
             self.diags.push(d);
         } else if Some(tr) == self.lang.clone {
             self.derived_clone.insert(def);
+            self.clone_requests.insert(def, arg.span);
         } else if Some(tr) == self.lang.fmt {
             self.derived_fmt.insert(def);
         } else {
@@ -290,6 +292,68 @@ impl<'p> Checker<'p> {
                 );
             }
         }
+    }
+
+    /// `@impl(Clone)` on the struct `def` (D138): no field may hold a link (or slice), also not inside an
+    /// optional, an array or an inline struct or enum. A clone made field by field would link into the original
+    /// value (a cloned list node's `prev` points into the old list), and copying a `&mut` link out of the
+    /// read-only `&Self` would give write access through it. The error is reported at `Clone` in the attribute,
+    /// with a label on every such field. Returns whether it was reported.
+    pub(super) fn check_derived_clone_links(&mut self, def: DefId, s: &ast::StructItem) -> bool {
+        let sig = self.structs[&def].clone();
+        let mut linking = Vec::new();
+        for (f, ast_f) in sig.fields.iter().zip(&s.fields) {
+            if let Some(link) = self.link_stored_inline(f.ty, &mut Vec::new()) {
+                let (ty, link) = (self.ty_str(f.ty), self.ty_str(link));
+                let label = match ty == link {
+                    true => format!("`{}` holds a link (`{ty}`)", f.name),
+                    false => format!("`{}` holds a link: `{ty}` stores `{link}`", f.name),
+                };
+                linking.push((ast_f.span, label));
+            }
+        }
+        if linking.is_empty() {
+            return false;
+        }
+        let name = &s.name.name;
+        let at = self.clone_requests.get(&def).copied().unwrap_or(s.name.span);
+        let msg = format!("`Clone` cannot be implemented for `{name}`: it has fields that hold links");
+        let mut d = self.err(at, msg);
+        for (span, label) in linking {
+            d = d.label(self.module, span, label);
+        }
+        let d = d
+            .note(
+                "the implicit `clone` copies every field: a copied link still points into the original value, and \
+                 copying a `&mut` link out of the read-only `&Self` would give write access to what it links",
+            )
+            .hint(format!("implement `Clone` for `{name}` by hand (`impl Clone for {name} {{ .. }}`), or don't store links in `{name}`"));
+        self.emit(d);
+        true
+    }
+
+    /// The link or slice type a value of type `ty` stores inline: itself, or in an optional, an array, or the fields
+    /// of an inline struct or enum (not in the objects of owners). `visiting` holds the types being visited.
+    fn link_stored_inline(&mut self, ty: TyId, visiting: &mut Vec<TyId>) -> Option<TyId> {
+        if visiting.contains(&ty) {
+            return None;
+        }
+        visiting.push(ty);
+        let (def, args) = match self.types.kind(ty).clone() {
+            TyKind::Link { .. } | TyKind::Slice { .. } => return Some(ty),
+            TyKind::Optional(inner) | TyKind::Array { elem: inner, .. } => return self.link_stored_inline(inner, visiting),
+            TyKind::Struct { def, args } | TyKind::Enum { def, args } => (def, args),
+            _ => return None,
+        };
+        let fields: Vec<TyId> = match (self.structs.get(&def), self.enums.get(&def)) {
+            (Some(s), _) => s.fields.iter().map(|f| f.ty).collect(),
+            (None, Some(e)) => e.variants.iter().flat_map(|v| v.fields.iter().copied()).collect(),
+            (None, None) => Vec::new(),
+        };
+        fields.into_iter().find_map(|f| {
+            let f = self.types.subst(f, &args);
+            self.link_stored_inline(f, visiting)
+        })
     }
 
     /// Reports a private field of struct `def` accessed outside of its module

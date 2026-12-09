@@ -341,6 +341,17 @@ the compiler warns.
 
 A struct that declares `@impl(Clone)` cannot also implement `Clone` with an `impl` block.
 
+*Since 0.0.7.* `@impl(Clone)` is an error for a struct with a field that holds a link or a slice (`&T`, `&mut T`,
+`[]T`), also inside an optional, an array or an inline struct or enum. A field-wise copy of a link still points into
+the original value — a cloned list node's `prev` would link into the old list — and copying a `&mut` link out of
+the read-only `&Self` of `clone` would give write access to what it links. The error is reported at `Clone` in the
+attribute and labels every such field; a type that needs `Clone` implements it by hand, rebuilding its links.
+
+```oof
+@impl(Clone)                              // error: `Clone` cannot be implemented for `Node`: it has fields that
+@affine struct Node(u32 value, ?*mut Node next, ?&mut Node prev)   //  hold links (`prev`)
+```
+
 ## Methods and destructors
 
 Methods, associated functions, and implementations of traits are declared in `impl` blocks. See
