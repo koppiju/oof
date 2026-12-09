@@ -316,7 +316,8 @@ impl<'p> Checker<'p> {
                 "`{n}` is linear: the compiler provides the explicit destructor `{n}::drop`, which destroys every \
                  member implicitly"
             ))
-            .note(format!("hint: write `u0 drop(Self self) {{ .. }}` in an `impl {n}` that consumes {names}"));
+            .note(format!("hint: write `u0 drop(Self self) {{ .. }}` in an `impl {n}` that consumes {names}{}",
+                          unpacking_hint(&linear)));
         self.diags.push(d);
     }
 
@@ -384,6 +385,17 @@ fn attr_word(arg: &ast::Expr) -> Option<&str> {
 }
 
 /// "`a`, `b`" style list of the members' descriptions.
+/// For linear fields of a struct, how the written destructor takes them out of `self`: by unpacking it, which
+/// also works where a field is an optional (`self.f` would only take its value and leave `self` to be consumed).
+fn unpacking_hint(members: &[&Member]) -> String {
+    let fields: Option<Vec<&str>> =
+        members.iter().map(|m| m.desc.strip_prefix("field `").and_then(|d| d.strip_suffix('`'))).collect();
+    match fields {
+        Some(fields) => format!(", unpacking it: `{}, .. := self`", fields.join(", ")),
+        None => String::new(),
+    }
+}
+
 fn list(members: &[&Member]) -> String {
     members.iter().map(|m| m.desc.as_str()).collect::<Vec<_>>().join(", ")
 }
