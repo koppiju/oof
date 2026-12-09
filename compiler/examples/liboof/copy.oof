@@ -1,4 +1,5 @@
-// copy: copies a file chunk by chunk, closing both files on every path.
+// copy: copies a file chunk by chunk. Both files close themselves on every path; the copy is closed explicitly,
+// so that a failure to write its last bytes is reported.
 //
 //     oofc build copy.oof -o copy && ./copy from.bin to.bin
 use std.env
@@ -30,16 +31,12 @@ u8 main() {
     }
     mut to := File::create(target) catch e {
         io::eprintln(f"copy: {target}: {e}")
-        from->drop()
         return 1
     }
     copied := pump(&mut from, &mut to) catch e {
         io::eprintln(f"copy: {e}")
-        from->drop()
-        to->drop()
         return 1
     }
-    from->drop()
     to->try_close() catch e {
         io::eprintln(f"copy: closing {target}: {e}")
         return 1

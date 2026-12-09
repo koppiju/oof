@@ -747,11 +747,17 @@ impl<'p> Checker<'p> {
         let mut dtors = self.structs.values().map(|s| s.destructor).chain(self.enums.values().map(|e| e.destructor));
         if dtors.any(|d| d.is_some_and(|d| d.def == def && d.implicit)) {
             let decl = self.program.def(def);
+            // removing `@implicit` is an option only for a destructor of this module
+            let hint = if decl.module == self.module {
+                "hint: destroy the value early with `discard x`, or remove `@implicit` to make calling the destructor \
+                 the only way to destroy values of the type"
+            } else {
+                "hint: destroy the value early with `discard x`"
+            };
             let d = Diag::error(self.module, span, format!("the destructor `{}` cannot be called explicitly", name))
                 .label(decl.module, decl.span, "the destructor is declared `@implicit` here")
                 .note("an `@implicit` destructor runs when a value is destroyed implicitly, e.g. at the end of its scope")
-                .note("hint: destroy the value early with `discard x`, or remove `@implicit` to make calling the \
-                       destructor the only way to destroy values of the type");
+                .note(hint);
             self.diags.push(d);
         }
     }

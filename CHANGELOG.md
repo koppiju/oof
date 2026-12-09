@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- `std.fs::File` is affine (planned for 0.0.16; linear before): a file closes itself where it is destroyed (out of
+  scope, overwritten, `discard f`, inside a destroyed struct or array, at an error exit), ignoring a failure to close,
+  like a file object of Python. `f->close()` (panics on a failure) and `f->try_close()` (returns it) close a written
+  file where the result matters. The destructor is `@implicit pub` now, so `f->drop()` is an error: `discard f` closes
+  a file early. The pipe ends of `std.process` are files and close themselves too; `sal.process::close`, which
+  closed an optional pipe end, is gone. Destroying a file adds no runtime check.
 - Ranges are values (planned for 0.0.16): `lo..hi` and `lo..=hi` outside of a `for` loop head, an index and `in`
   make a `Range[T]` of the prelude (`std.range`), a copy struct with the fields `lo`, `hi` and `inclusive` that can be
   stored, passed and returned. `for i in r` counts through an integer or `char` range like a written range, `x in r`

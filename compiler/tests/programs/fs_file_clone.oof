@@ -1,7 +1,7 @@
 //@ run
 // `f.clone()` (D218): a second handle to the same open file, panicking on the rare failure (no descriptor left);
-// `try_clone` returns that error. Both handles share the position and must be closed. `File` is linear and does not
-// implement the `Clone` trait: the method is an ordinary one.
+// `try_clone` returns that error. Both handles share the position, and each is closed on its own. A file handle is
+// not a copy of the file, so `File` does not implement the `Clone` trait: the method is an ordinary one.
 use std.fs::{ File, FsErr, Path, Seek }
 use std.io
 

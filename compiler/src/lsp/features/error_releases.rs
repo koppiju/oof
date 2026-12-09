@@ -12,7 +12,7 @@ use super::FileView;
 
 impl FileView<'_> {
     /// The inlay hints of the error exits of this file that lie in `range`: the calls the exit makes after it,
-    /// `on error: f->drop(), s->abort()`, with the methods as the tooltip.
+    /// `on error: s->drop(), tx->abort()`, with the methods as the tooltip.
     pub(super) fn error_release_hints(&self, range: Range) -> Vec<InlayHint> {
         self.exits()
             .into_iter()
@@ -52,7 +52,7 @@ impl FileView<'_> {
     }
 }
 
-/// `f->drop(), s->abort()`: the calls that give the values up.
+/// `s->drop(), tx->abort()`: the calls that give the values up.
 fn calls(releases: &[&ErrorRelease]) -> String {
     releases.iter().map(|r| r.call()).collect::<Vec<_>>().join(", ")
 }

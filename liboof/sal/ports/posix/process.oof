@@ -91,16 +91,11 @@ impl Spawned {
     /// Closes the pipes and waits for the process (errors are ignored); used where a `Spawned` is given up.
     u0 drop(Self self) {
         child, stdin, stdout, stderr := self
-        close(stdin)
-        close(stdout)
-        close(stderr)
+        discard stdin
+        discard stdout
+        discard stderr
         discard child->wait() catch { ExitStatus::Exited(0) }
     }
-}
-
-/// Closes `f` if there is one; errors are ignored (the descriptor is released anyway).
-pub u0 close(?fs::File f) {
-    if some(file) = f { file->drop() }
 }
 
 /// The file of a pipe end, `none` for -1.

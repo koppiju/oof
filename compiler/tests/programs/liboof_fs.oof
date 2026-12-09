@@ -21,7 +21,6 @@ u0 run(Path dir) !fs::FsErr {
     put(a, "first line\n")!
     mut f := File::append(a)!
     f.try_write_text("second line\n") catch e {
-        f->drop()
         io::println(f"append failed: {e}")
         oof fs::FsErr::Other
     }
@@ -65,7 +64,6 @@ u0 put(Path p, []char text) !fs::FsErr {
 u0 write_private(Path p, []char text) !fs::FsErr {
     mut f := fs::OpenOptions().write().create_new().mode(Permissions::from_mode(0o600)).open(p)!
     discard f.write(text) catch e {
-        f->drop()
         oof e
     }
     f->try_close()!
@@ -119,7 +117,6 @@ u0 trees(Path dir) !fs::FsErr {
     io::println(f"permissions changed: {copied.metadata()!.permissions.mode() == 0o644}")
     mut rw := fs::OpenOptions().read().write().open(copied)!
     discard rw.write("TOP") catch e {
-        rw->drop()
         oof e
     }
     rw->try_close()!

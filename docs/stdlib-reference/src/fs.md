@@ -19,19 +19,31 @@ with `as`: `("a/b" as Path).parent()`. The error for `"a/b".parent()` says so.
 
 ## Ownership of files
 
-A `File` is *linear*: every file a program opens must be closed, which consumes it. A program that can lose a file
-(forgets to close it, or returns early on some path) does not compile. Closing rarely fails, but a failed close may
-mean that written data is lost, so it is never ignored silently: `f->close()` panics with the error, and
-`f->try_close()` returns it (*since 0.0.9*, D218; `close` returned the error before). The methods of `Path` that
-open files or directories (`read_dir`, `copy`, `remove_dir_all`) close them themselves, on every path, also when
-reading or writing fails.
+A `File` is *affine* (*since 0.0.16*; linear before): a file closes itself where it is destroyed, like a file object
+of Python. It is closed when its variable goes out of scope, is overwritten or given up with `discard f`, when the
+value holding it (a struct, an array) is destroyed, and where an error leaves a function. That implicit close
+ignores a failure: closing a file opened for reading loses nothing, and closing rarely fails at all.
 
-An error that leaves a function closes its files (*since 0.0.9*): `File`, the directory handles and the sockets of
-`std.net` have an [error-path destructor](../../language-reference/book/errors.html#error-path-destructors),
-`@implicit(on_error) pub u0 drop(Self self)`, which closes the handle and ignores a failure. So `f.write_all(b)!`
-needs no `catch` that closes `f` before passing the error on, while a function that succeeds must still close its
-files itself. `f->drop()` gives a file up on purpose (closing it without reporting a failure), e.g. in a `catch`
-block that handles the error.
+A failed close of a *written* file may mean that data is lost, so a program that cares closes such a file
+explicitly: `f->close()` panics with the error, and `f->try_close()` returns it (*since 0.0.9*, D218; `close` returned
+the error before). Both consume the file. The methods of `Path` that open files or directories (`read_dir`, `copy`,
+`remove_dir_all`) close them themselves, on every path, also when reading or writing fails.
+
+```oof
+use std.fs::{ File, FsErr, Path }
+
+// The text of the file `p`. The file is closed when `f` goes out of scope, also where `try_read_text` fails.
+[char] text_of(Path p) !FsErr {
+    mut f := File::open(p)!
+    f.try_read_text()!
+}
+```
+
+The implicit close is the destructor `@implicit pub u0 drop(Self self)` of `File`; like every implicit destructor, it
+cannot be called by name (`discard f` closes a file early). It adds no runtime check: destroying a file is resolved
+at compile time like any other destruction. The directory handles of `sal.fs` and the sockets of `std.net` stay
+linear: they must be closed, and only an error that leaves a function closes them by their
+[error-path destructor](../../language-reference/book/errors.html#error-path-destructors).
 
 ## Errors
 
@@ -51,7 +63,7 @@ pub use sal.fs::{ File, FsErr, Metadata, FileKind as Kind, Seek }
 
 | Item | Description |
 |---|---|
-| `File` | An open file or pipe end (linear); its methods are listed below. Implements [`std.io`](io.md)'s `Read` and `Write`: `f.read_to_end(&mut out)`, `f.read_text_to_end(&mut text)`, `f.read_exact(buf)`, `f.write_all(bytes)`, `f.write_line(text)` (errors `IoErr`); its own `read_text`, `write_text`, ... ([below](#whole-contents)) take the place of the trait methods of the same names. |
+| `File` | An open file or pipe end (affine: closed where it is destroyed); its methods are listed below. Implements [`std.io`](io.md)'s `Read` and `Write`: `f.read_to_end(&mut out)`, `f.read_text_to_end(&mut text)`, `f.read_exact(buf)`, `f.write_all(bytes)`, `f.write_line(text)` (errors `IoErr`); its own `read_text`, `write_text`, ... ([below](#whole-contents)) take the place of the trait methods of the same names. |
 | `FsErr` | Why a file system operation failed (above). |
 | `Metadata` | `@copy struct Metadata(pub u64 size, pub FileKind kind, pub Permissions permissions, pub i64 modified_s, pub u32 modified_ns)`: the size in bytes, the kind, the permissions (*since 0.0.9*) and the time of the last modification (seconds and nanoseconds since 1970-01-01 00:00 UTC). |
 | `Permissions` | Who may read, write and execute a file (*since 0.0.9*, see [Permissions](#permissions)). |
@@ -74,7 +86,7 @@ The methods of `File` (from [`sal.fs`](sal.md#salfs)); every one fails with `FsE
 | `u0 f.sync_data()` | Like `sync`, but the metadata only as far as needed to read the data back; faster on Linux. *Since 0.0.9.* |
 | `Metadata f.metadata()` | The size, kind, permissions and modification time of the open file. *Since 0.0.9.* |
 | `u0 f.set_permissions(Permissions p)` | Sets the permissions of the open file, e.g. `Permissions::from_mode(0o600)`. *Since 0.0.9.* |
-| `File f.try_clone()` | A second handle to the same open file, which must be closed as well: both share the position and the open flags; the file stays open until both are closed. Errors: `TooMany`, `Other`. `std.fs` adds `f.clone()` ([below](#duplicating)). *Since 0.0.9.* |
+| `File f.try_clone()` | A second handle to the same open file, closed on its own: both share the position and the open flags; the file stays open until both are closed. Errors: `TooMany`, `Other`. `std.fs` adds `f.clone()` ([below](#duplicating)). *Since 0.0.9.* |
 | `u0 f->try_close()` | Closes the file, consuming the handle; an error means that written data may be lost. `std.fs` adds `f->close()` ([below](#closing)). |
 
 ## Opening, reading and writing files
@@ -86,9 +98,9 @@ The associated functions of `File` that `std.fs` declares (*since 0.0.9*; they r
 
 | Function | Description |
 |---|---|
-| `pub File open(Path p) !FsErr` | Opens the existing file `p` for reading. The caller owns the file and must close it with `f->close()`. Errors: `NotFound`, `Denied`, `IsDir`, `TooMany`, `Invalid`, `Other`. |
-| `pub File create(Path p) !FsErr` | Opens the file `p` for writing: creates it if it does not exist and empties it if it does. The caller must close it with `f->close()`. Errors: `NotFound` (missing parent directory), `Denied`, `IsDir`, `NoSpace`, `Other`. |
-| `pub File append(Path p) !FsErr` | Opens the file `p` for appending: creates it if it does not exist; every write goes to its end. The caller must close it with `f->close()`. Errors: those of `create`. |
+| `pub File open(Path p) !FsErr` | Opens the existing file `p` for reading. The caller owns the file, which is closed when it goes out of scope. Errors: `NotFound`, `Denied`, `IsDir`, `TooMany`, `Invalid`, `Other`. |
+| `pub File create(Path p) !FsErr` | Opens the file `p` for writing: creates it if it does not exist and empties it if it does. Close it with `f->close()` (or `f->try_close()`) to learn whether the written data reached the file system. Errors: `NotFound` (missing parent directory), `Denied`, `IsDir`, `NoSpace`, `Other`. |
+| `pub File append(Path p) !FsErr` | Opens the file `p` for appending: creates it if it does not exist; every write goes to its end. Close it like a file of `create`. Errors: those of `create`. |
 
 Any other combination is built with `OpenOptions` (*since 0.0.9*): start from `OpenOptions()`, which asks for
 nothing, add what is needed and call `open`. The options are a copy; each method returns new options.
@@ -116,7 +128,7 @@ mut f := fs::OpenOptions().read().write().create_new().mode(Permissions::from_mo
 |---|---|
 | `pub u0 close(Self f)` | `f->close()`: closes the file, consuming the handle, which is released also when closing fails. Panics if closing fails, which rarely happens but means that written data may be lost. |
 | `pub u0 try_close(Self f) !FsErr` | `f->try_close()`: the same, returning the error (from `sal.fs`). |
-| `@implicit(on_error) pub u0 drop(Self self)` | `f->drop()`: closes the file and ignores a failure; runs by itself where an error leaves a function. |
+| `@implicit pub u0 drop(Self self)` | Closes the file and ignores a failure; runs by itself wherever a file is destroyed (*since 0.0.16*; before, only where an error left a function, and `f->drop()` called it). `discard f` runs it early. |
 
 A call of `close` with `!`, `!!` or `catch` is an error whose fix calls `try_close`.
 
@@ -124,10 +136,10 @@ A call of `close` with `!`, `!!` or `catch` is an error whose fix calls `try_clo
 
 | Function | Description |
 |---|---|
-| `pub File .clone()` | `g := f.clone()`: a second handle to the same open file, which must be closed as well; both share the position and the open flags, and the file stays open until both are closed. Panics if the process has no descriptor left, which rarely happens (D218). *Since 0.0.9.* |
+| `pub File .clone()` | `g := f.clone()`: a second handle to the same open file, closed on its own; both share the position and the open flags, and the file stays open until both are closed. Panics if the process has no descriptor left, which rarely happens (D218). *Since 0.0.9.* |
 | `pub File .try_clone() !FsErr` | The same, returning the error (`TooMany`, `Other`; from `sal.fs`). |
 
-`clone` is an ordinary method, not the `Clone` trait: `File` is linear and does not implement `Clone`, since the
+`clone` is an ordinary method, not the `Clone` trait: `File` does not implement `Clone`, since the
 new handle shares the open file instead of being an independent copy, so generic code bounded by `T: Clone` does not
 accept a `File`.
 
@@ -147,10 +159,9 @@ u8 main() {
     Path p = "contents.txt"
     mut w := File::create(p)!!
     w.write_text("one\ntwo\n")
-    w->close()
+    w->close()                      // a written file: closed explicitly, so that a failure is not lost
     mut r := File::open(p)!!
-    text := r.read_text()
-    r->close()
+    text := r.read_text()           // `r` is closed at the end of `main`
     io::print(text)
     p.remove_file()!!
     0
@@ -186,12 +197,11 @@ use std.io
 // Writes a line into the file `p`, then reads the file back as text.
 [char] round_trip(Path p) !io::IoErr {
     mut f := File::create(p)!
-    f.write_line("first")!          // if this fails, `f` is closed by its error-path destructor
+    f.write_line("first")!          // if this fails, `f` is closed on the way out
     f->try_close()!
     mut g := File::open(p)!
     mut [char] text = new [char]
     g.read_text_to_end(&mut text)!
-    g->try_close()!
     text
 }
 
@@ -320,9 +330,7 @@ use std.io
 // The length of the text of the file `p`.
 usize text_len(Path p) !fs::FsErr {
     mut f := File::open(p)!
-    n := f.read_text().len
-    f->try_close()!
-    n
+    f.read_text().len
 }
 
 u8 main() {
@@ -338,14 +346,12 @@ u8 main() {
     w->close()
     mut f := File::append(file)!!
     f.try_write_text("second line\n") catch e {
-        f->drop()                   // gives the file up: closes it, ignoring a failure
-        io::eprintln(f"cannot append: {e}")
+        io::eprintln(f"cannot append: {e}")   // `f` is closed when `main` returns
         return 1
     }
     f->close()
     mut r := File::open(file)!!
     io::print(r.read_text())
-    r->close()
     m := file.metadata()!!
     io::println(f"{m.size} bytes, a file: {m.kind == fs::Kind::File}")
     io::println(f"{file.file_name() else ""} in {file.parent() else ""}, extension {file.extension() else ""}")
@@ -377,5 +383,5 @@ false
 
 ## Planned
 
-An `@affine` file type that closes itself (ignoring errors) for scripts; copy offload on macOS (`fcopyfile`,
+Copy offload on macOS (`fcopyfile`,
 `clonefile`), where `copy` goes through a buffer.

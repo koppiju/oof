@@ -200,16 +200,17 @@ there; `BufWriter` collects small writes in a buffer and passes them on in chunk
 cost few system calls. Both implement `Read` or `Write` themselves, so they have the stream methods, and generic
 code takes them like any stream.
 
-A `BufReader` is linear exactly when its source is (`@linear(R)`, *since 0.0.9*, Q98b): a reader of a file or a
-socket must be consumed with `r->into_inner()`, which gives the source back, while a reader of standard input may
-simply go out of scope.
+A `BufReader` is linear exactly when its source is (`@linear(R)`, *since 0.0.9*, Q98b): a reader of a socket must be
+consumed with `r->into_inner()`, which gives the source back, while a reader of standard input or of a file (affine
+*since 0.0.16*) may simply go out of scope, which closes the file.
 
 A `BufWriter` is linear: it must be consumed, so a program that forgets one does not compile, and bytes still in its
 buffer are never dropped unnoticed. `w->finish()!` passes them on, flushes the destination and returns it (Q98a). If
 that fails, the error leaves the function and the writer is given up by its
 [error-path destructor](../../language-reference/book/errors.html#error-path-destructors): the bytes are dropped and the
-destination is given up by its own error-path destructor, so a file is closed. Destinations without one (a linear
-type of the program) cannot be buffered; affine ones (the console's `Writer`) need nothing. There is no implicit
+destination is given up by its own error-path destructor or destroyed if it is affine, so a file is closed.
+Destinations without either (a linear type of the program) cannot be buffered; affine ones (a `File`, the console's
+`Writer`) need nothing. There is no implicit
 flush when a writer goes out of scope: a destructor could not report a failed write.
 
 Reading line by line belongs to `BufReader` (Q98c): a plain stream (a `File`, a socket) has no `read_line`, since

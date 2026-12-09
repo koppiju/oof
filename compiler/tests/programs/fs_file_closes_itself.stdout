@@ -1,0 +1,6 @@
+first line: written, then closed at the end of the scope
+written, then closed at the end of the scope
+appended through a struct
+held at once: 100
+held at once: 100
+every file was closed

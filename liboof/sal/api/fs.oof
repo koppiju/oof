@@ -138,14 +138,13 @@ pub enum FileKind(
 @impl(Fmt)
 pub struct Metadata(pub u64 size, pub FileKind kind, pub Permissions permissions, pub i64 modified_s, pub u32 modified_ns)
 
-/// An open file, or one end of a pipe. Linear: every `File` must be closed with `f->try_close()` (or `f->close()` of
-/// `std.fs`, which panics on a failure); a program that loses one
-/// does not compile. Only one handle owns the descriptor, so a `File` cannot be copied.
-@linear
+/// An open file, or one end of a pipe. Affine: a file is closed when it goes out of scope, ignoring a failure to close;
+/// `f->try_close()` closes it earlier and returns that failure (`f->close()` of `std.fs` panics on it), which matters
+/// for a written file: data may be lost. Only one handle owns the descriptor, so a `File` cannot be copied.
 pub struct File
 
 /// Opens the file `path` as `flags` say. The path is a byte string passed to the system unchanged. The caller owns the
-/// returned file and must close it.
+/// returned file, which is closed when it goes out of scope.
 ///
 /// Errors: `NotFound`, `Denied`, `Exists` (with `create_new`), `IsDir` (a directory opened for writing), `NotDir`,
 /// `TooMany`, `NoSpace`, `Invalid` (path too long or containing a zero byte), `Other`.
@@ -222,7 +221,7 @@ impl File {
     /// `Other`.
     pub usize mut.copy_range_to(&mut File to, usize max) !FsErr
 
-    /// A second handle to the same open file, which the caller owns and must close: both share the position, so a
+    /// A second handle to the same open file, which the caller owns: both share the position, so a
     /// read or seek through one moves it for the other, and the open flags (append mode). The file stays open until
     /// both are closed. The new descriptor is not inherited by started programs. Errors: `TooMany`, `Other`.
     pub File .try_clone() !FsErr
@@ -231,10 +230,10 @@ impl File {
     /// then means that written data may be lost. `std.fs` adds `f->close()`, which panics on that rare failure.
     pub u0 try_close(Self f) !FsErr
 
-    /// Gives the file up: closes it and ignores a failure. Runs by itself where an error leaves a function that
-    /// still holds the file (`@implicit(on_error)`); call it as `f->drop()` to give a file up on purpose. Use
-    /// `try_close` where the result matters: a failed close of a written file means that data may be lost.
-    @implicit(on_error) pub u0 drop(Self self)
+    /// Closes the file and ignores a failure: runs by itself wherever a file is destroyed (it goes out of scope, is
+    /// overwritten or given up with `discard f`), also where an error leaves a function. Use `try_close` where the
+    /// result matters: a failed close of a written file means that data may be lost.
+    @implicit pub u0 drop(Self self)
 }
 
 /// Waits until `a` or `b` can be read without blocking (data is there, the end of the file, or an error to report).

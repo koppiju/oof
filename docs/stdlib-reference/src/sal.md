@@ -13,7 +13,7 @@ use sal.fs::{ File, FsErr }
 ## The interface and its ports
 
 The interface of every `sal` module is fixed by liboof in a *reference module*, `liboof/sal/api/x.oof` for `sal.x`:
-declarations only, functions without bodies and handle types without fields (`@linear pub struct File`). A *port*
+declarations only, functions without bodies and handle types without fields (`@linear pub struct Dir`). A *port*
 implements the interface for one kind of target, and `use sal.x` names the port's module. When a program uses a
 `sal` module, the compiler checks the port's module against its reference module: it must declare exactly the
 public items of the interface, with the same signatures and attributes. So code written against the interface
@@ -33,8 +33,9 @@ on the port too: it allocates from `sal.heap`, writes panic messages through `sa
 - Failures are the variants of small error enums without payloads, one per module (`FsErr`, `ConsoleErr`, ...).
   The port maps the system's error codes to them; codes without a portable meaning become `Other`. The `std` modules
   re-export these enums, so the errors are the same at every layer.
-- Handles (`fs::File`, `fs::Dir`, `fs::DirHandle`, `process::Child`) are [linear](../../language-reference/book/items/structs.html):
-  forgetting to close or wait for one is a compile error.
+- Handles (`fs::Dir`, `fs::DirHandle`, `process::Child`) are [linear](../../language-reference/book/items/structs.html):
+  forgetting to close or wait for one is a compile error. An `fs::File` is affine (*since 0.0.16*): it is closed
+  where it is destroyed, ignoring a failure; `try_close` reports one.
 - Functions that cannot be made safe at this level (`sal.heap`, `sal.sync`) are `unsafe`.
 - Every function is proven statically: using `sal` adds no entry to the instrumentation report.
 
@@ -120,7 +121,7 @@ that is too small); `Unsupported`: the file system does not support the operatio
 | `@copy pub enum Seek(Start(u64 offset), Current(i64 offset), End(i64 offset))` | A position for `File::seek`: an offset from the start, from the current position or from the end. |
 | `@copy @impl(Eq) pub enum FileKind(File, Dir, Symlink, Other)` | What a path names: a regular file, a directory, a symbolic link (only where links are not followed), anything else (a device, a pipe, a socket). |
 | `@copy @impl(Fmt) pub struct Metadata(pub u64 size, pub FileKind kind, pub Permissions permissions, pub i64 modified_s, pub u32 modified_ns)` | The size in bytes, the kind, the permissions (*since 0.0.9*; `permissions.mode()` gives the POSIX bits, e.g. `0o644`) and the time of the last modification (seconds and nanoseconds since 1970-01-01 UTC). |
-| `@linear pub struct File` | An open file or pipe end. Linear: it must be closed with `f->try_close()` (or `f->close()` of `std.fs`). |
+| `pub struct File` | An open file or pipe end. Affine (*since 0.0.16*; linear before): it is closed where it is destroyed, ignoring a failure to close; `f->try_close()` closes it earlier and returns that failure (`f->close()` of `std.fs` panics on it). |
 | `@linear pub struct Dir` | An open directory, read entry by entry with `next`. Linear: it must be closed with `d->try_close()`. |
 | `@copy pub struct DirEntry(pub usize name_len, pub ?FileKind kind)` | An entry of a directory: the length of its name, which `next` wrote into the caller's buffer, and its kind as the listing reports it (`d_type`; a link is not followed), or `none` where the file system does not report kinds in listings (`DT_UNKNOWN`): `symlink_metadata` tells it then (*optional since 0.0.9*). |
 | `@linear pub struct DirHandle` | An open directory by which its entries are listed, opened and removed relative to it, never through a symbolic link (`openat`, `unlinkat`). Names given to it are single entries (not empty, not `.` or `..`, without `/`; `Invalid` otherwise), so it never reaches outside its directory, whatever another process does to the paths meanwhile. Linear: it must be closed with `h->try_close()`. *Since 0.0.9.* |
@@ -132,7 +133,7 @@ Every function can fail with `FsErr`. Paths are byte strings passed to the syste
 
 | Function | Description |
 |---|---|
-| `pub File open([]char path, OpenFlags flags) !FsErr` | Opens the file `path` as `flags` say. The caller owns the file and must close it. |
+| `pub File open([]char path, OpenFlags flags) !FsErr` | Opens the file `path` as `flags` say. The caller owns the file, which is closed when it goes out of scope. |
 | `pub unsafe File from_fd(i32 fd)` | `File::from_fd(fd)`: the file with the open file descriptor `fd`, which it owns from now on (it closes it). Unsafe: nothing else may use or close the descriptor afterwards. |
 | `pub usize mut.read([]mut u8 buf) !FsErr` | Reads into `buf` from the current position. Returns the number of bytes read, 0 at the end of the file; it may be fewer than `buf.len` before the end. |
 | `pub usize mut.read([]mut char buf) !FsErr` | The same for text. |
@@ -150,8 +151,9 @@ Every function can fail with `FsErr`. Paths are byte strings passed to the syste
 | `pub Metadata .metadata() !FsErr` | The metadata of the open file (`fstat`). *Since 0.0.9.* |
 | `pub u0 mut.set_permissions(Permissions p) !FsErr` | Sets the permissions of the open file (`fchmod`). *Since 0.0.9.* |
 | `pub usize mut.copy_range_to(&mut File to, usize max) !FsErr` | Copies at most `max` bytes from the position of this file to that of `to` inside the system and moves both positions (`copy_file_range` on Linux); returns the bytes copied, 0 at the end (and for files of `/proc`, whose size the system reports as 0: finish through a buffer after a 0). `Unsupported` where the system cannot copy these files this way: every system but Linux, special files, a destination in append mode, different file systems before Linux 5.19; copy through a buffer then. *Since 0.0.9.* |
-| `pub File .try_clone() !FsErr` | A second handle to the same open file (`fcntl` with `F_DUPFD_CLOEXEC`), which the caller must close as well: both share the position and the open flags. *Since 0.0.9.* |
+| `pub File .try_clone() !FsErr` | A second handle to the same open file (`fcntl` with `F_DUPFD_CLOEXEC`), which the caller owns and which is closed on its own: both share the position and the open flags. *Since 0.0.9.* |
 | `pub u0 try_close(Self f) !FsErr` | `f->try_close()`: closes the file (named `close` before 0.0.9; `std.fs` adds a `close` that panics on a failure). The handle is released also when closing fails; an error then means that written data may be lost. |
+| `@implicit pub u0 drop(Self self)` | Closes the file and ignores a failure (`close`): runs wherever a file is destroyed (*since 0.0.16*; before, an error-path destructor that `f->drop()` called). |
 | `pub u8 wait_readable(&File a, &File b) !FsErr` | Waits until `a` or `b` can be read without blocking (data, the end of the file, or an error to report): bit 0 of the result for `a`, bit 1 for `b`. For reading two pipes without one of them filling up while the reader waits on the other. |
 | `pub Metadata metadata([]char path) !FsErr` | The metadata of `path`, following symbolic links. |
 | `pub Metadata symlink_metadata([]char path) !FsErr` | The metadata of `path` itself, also if it is a symbolic link. |
@@ -291,7 +293,6 @@ argument; `TooMany`: too many processes or open files; `Other`: any other failur
 | `@linear pub struct Spawned(pub Child child, pub ?fs::File stdin, pub ?fs::File stdout, pub ?fs::File stderr)` | A started process and the parent's ends of the pipes connected to its standard streams (`none` for an inherited stream). Take it apart with `child, stdin, stdout, stderr := s`. |
 | `@copy pub struct Pipes(pub u1 stdin, pub u1 stdout, pub u1 stderr)` | Which standard streams of a new process are connected to pipes. |
 | `pub Spawned spawn([]char argv, usize argc, Pipes pipes) !ProcessErr` | Starts the program `argv[0]` (searched in `PATH` unless it contains a `/`) with the `argc` arguments in `argv`, each followed by a zero byte (`"ls\0-l\0"`); `argv[0]` is also the program's name for itself. Uses `posix_spawnp` on POSIX. |
-| `pub u0 close(?fs::File f)` | Closes `f` if there is one; errors are ignored (the descriptor is released anyway). |
 | `pub u32 .pid()` | The id of the child process. |
 | `pub ExitStatus wait(Self c) !ProcessErr` | `c->wait()`: waits for the process to end (also across interruptions by signals) and releases it. |
 
