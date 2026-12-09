@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generates a large, realistic oof program to measure how the compile time scales with the program size.
 
-usage: gen_program.py <out-dir> <modules> <functions-per-module>
+usage: gen_program.py <out-dir> <modules> <functions-per-module> [--intrusive]
 
 The program is a directory with `main.oof` and the modules `m0.oof` .. `m<N-1>.oof` (imported as `src.mK`); build it
 with `oofc build <out-dir>/main.oof` (or `oofc check`, `--time-passes`). Every module declares a few types (a copy
@@ -10,6 +10,11 @@ and a `Deque`, an intrusive list of nodes threaded by links and owned by a buffe
 `M` functions that cycle through eight shapes: lookups that fail with an error, a generic maximum, loops over arrays
 with index arithmetic, optionals, f-strings and `Fmt`, the intrusive list, lock blocks in spawned contexts, and calls
 into two earlier modules (so the call graph spans the whole program). `main` runs every module once.
+
+With `--intrusive` the program has no threads (any thread construct turns the object-invariant inference off):
+the `sync` counter and the spawning shape are replaced by a doubly linked list per module — nodes owned through
+`next`, linked back through `prev`, a `tail` link — that is filled, popped at both ends and traversed both ways, so
+that the object invariants (`End`, `Mirror`, `Owned`, ...) are inferred and proven over the whole program.
 
 The output depends only on the arguments (no randomness), so two runs give the same program. Sizes: one module
 with `M` functions is about `12 * M + 70` lines, e.g. `40 × 25` ≈ 15 k lines, `100 × 40` ≈ 55 k lines.
@@ -86,6 +91,10 @@ impl Store{k} {{
     }}
 }}
 
+{shared}"""
+
+# The shared state of a module: a `sync` counter that spawned contexts lock.
+COUNTER = """\
 sync i64 counter{k} = 0
 
 i64 bump{k}(i64 n) {{
@@ -93,6 +102,58 @@ i64 bump{k}(i64 n) {{
         lock counter{k} as mut c {{ c += 1 }}
     }}
     n
+}}
+"""
+
+# The shared state of a module with `--intrusive`: a doubly linked list.
+DLIST = """\
+/// A node of a doubly linked list: owned through `next`, linked back through `prev`.
+struct DNode{k}(i64 v, ?*mut DNode{k} next, ?&mut DNode{k} prev)
+
+/// A doubly linked list: the nodes are owned along `next` from `head`; `tail` links to the last one.
+pub struct DList{k}(?*mut DNode{k} head, ?&mut DNode{k} tail, i64 len)
+
+impl DList{k} {{
+    pub DList{k} empty() {{ DList{k}(none, none, 0) }}
+
+    pub u0 mut.push_back(i64 v) {{
+        node := new DNode{k}(v, none, this.tail)
+        &mut DNode{k} new_tail = &mut *node
+        if some(t) = this.tail {{
+            t.next = some(node)
+        }} else {{
+            this.head = some(node)
+        }}
+        this.tail = some(new_tail)
+        this.len += 1
+    }}
+
+    pub ?i64 mut.pop_front() {{
+        ?*mut DNode{k} old_head = this.head
+        if some(first) = old_head {{
+            v := first.v
+            ?*mut DNode{k} next = first.next
+            if some(rest) = next {{
+                rest.prev = none
+                this.head = some(rest)
+            }} else {{
+                this.tail = none
+            }}
+            this.len -= 1
+            return some(v)
+        }}
+        none
+    }}
+
+    pub i64 .backward() {{
+        mut i64 h = 0
+        mut ?&DNode{k} cur = this.tail
+        while some(n) = cur {{
+            h = (h * 37 + n.v) % 1000003
+            cur = n.prev
+        }}
+        h
+    }}
 }}
 """
 
@@ -181,6 +242,20 @@ pub i64 call_{k}_{j}(i64 seed) {{
 ]
 
 
+# The shape that replaces `par` with `--intrusive`.
+DLIST_SHAPE = """\
+pub i64 dlist_{k}_{j}(i64 n) {{
+    mut l := DList{k}::empty()
+    for i in 0..n {{ l.push_back(i * {j} + 1) }}
+    mut i64 s = l.backward()
+    s += l.pop_front() else 0
+    s + l.len
+}}
+"""
+
+PAR = 6
+
+
 def shape_index(j):
     return j % len(SHAPES)
 
@@ -198,7 +273,7 @@ def deps_of(k):
     return sorted({d for d in (k - 1, k // 2) if 0 <= d < k})
 
 
-def function(k, j, m):
+def function(k, j, m, intrusive):
     shape = shape_index(j)
     deps = ""
     if shape == 7:
@@ -206,10 +281,11 @@ def function(k, j, m):
             target = latest(min(j, m - 1), 2)
             if shape_index(target) == 2:
                 deps += f"    r += m{d}::mix_{d}_{target}(r % 97)\n"
-    return SHAPES[shape].format(k=k, j=j, jg=latest(j, 1), jn=latest(j, 3), jm=latest(j, 2), deps=deps, mut="mut " if deps else "")
+    template = DLIST_SHAPE if intrusive and shape == PAR else SHAPES[shape]
+    return template.format(k=k, j=j, jg=latest(j, 1), jn=latest(j, 3), jm=latest(j, 2), deps=deps, mut="mut " if deps else "")
 
 
-def run_function(k, m):
+def run_function(k, m, intrusive):
     lines = [f"/// Runs every function of module {k} once and returns a checksum.",
              f"pub i64 run_{k}(i64 seed) {{",
              f"    mut s := Store{k}::create()",
@@ -224,7 +300,7 @@ def run_function(k, m):
             3: f"(near_{k}_{j}(&s, {j}) else P{k}(1, 1)).x",
             4: f"show_{k}_{j}(&s, {j % 10}u32).len as i64",
             5: f"chain_{k}_{j}({j % 6 + 2})",
-            6: f"par_{k}_{j}(3)",
+            6: f"dlist_{k}_{j}({j % 5 + 2})" if intrusive else f"par_{k}_{j}(3)",
             7: f"call_{k}_{j}(seed)",
         }[shape]
         lines.append(f"    sum = (sum + {call}) % 1000003")
@@ -232,11 +308,15 @@ def run_function(k, m):
     return "\n".join(lines)
 
 
-def module(k, n, m):
+def module(k, n, m, intrusive):
     imports = "".join(f"use src.m{d}\n" for d in deps_of(k))
-    parts = [HEADER.format(k=k, n=n, m=m, imports=imports)]
-    parts += [function(k, j, m) for j in range(m)]
-    parts.append(run_function(k, m))
+    shared = (DLIST if intrusive else COUNTER).format(k=k)
+    header = HEADER.format(k=k, n=n, m=m, imports=imports, shared=shared)
+    if intrusive:
+        header = header.replace("use std.thread\n", "")
+    parts = [header]
+    parts += [function(k, j, m, intrusive) for j in range(m)]
+    parts.append(run_function(k, m, intrusive))
     return "\n".join(parts)
 
 
@@ -249,16 +329,17 @@ def main_module(n):
     return "\n".join(lines)
 
 
-def generate(out, n, m):
+def generate(out, n, m, intrusive=False):
     os.makedirs(out, exist_ok=True)
     for k in range(n):
         with open(os.path.join(out, f"m{k}.oof"), "w") as f:
-            f.write(module(k, n, m))
+            f.write(module(k, n, m, intrusive))
     with open(os.path.join(out, "main.oof"), "w") as f:
         f.write(main_module(n))
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
+    args = [a for a in sys.argv[1:] if a != "--intrusive"]
+    if len(args) != 3 or len(sys.argv) > 5:
         sys.exit(__doc__)
-    generate(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]))
+    generate(args[0], int(args[1]), int(args[2]), intrusive="--intrusive" in sys.argv[1:])
