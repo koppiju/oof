@@ -1497,9 +1497,13 @@ pub(super) fn contained_pointers(rel: &TypeRel, body: &Body) -> BTreeSet<Local> 
     let raw = |l: &Local| matches!(rel.kind(body.local(*l).ty), TyKind::Raw { own: false, .. });
     let mut out: BTreeSet<Local> = (1..body.locals.len() as u32).map(Local).filter(|l| !params.contains(l)).collect();
     out.retain(raw);
-    // removing a pointer can disqualify the pointers converted into it: repeat until nothing changes
+    // removing a pointer can disqualify the pointers converted into it: repeat until nothing changes (or none is
+    // left, as in most bodies, which have no raw pointers)
     loop {
         let before = out.len();
+        if before == 0 {
+            return out;
+        }
         for bb in &body.blocks {
             for st in &bb.statements {
                 for l in escaping_uses(&st.kind, &out) {
