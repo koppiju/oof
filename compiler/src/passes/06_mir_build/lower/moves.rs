@@ -221,6 +221,11 @@ impl Builder<'_, '_> {
                 return Err(Forbidden::new(msg, WHY_FROZEN_VALUE, HINT_FROZEN_VALUE));
             }
         }
+        if link.is_some_and(|l| matches!(self.kind(l), TyKind::Raw { .. })) {
+            // memory behind a raw pointer is not tracked: the move leaves it uninitialized, which the unsafe code
+            // answers for (writing through the pointer does not destroy the old value, D139)
+            return Ok(MoveOut::Plain);
+        }
         let optional = matches!(self.kind(ty), TyKind::Optional(_));
         if optional || matches!(p.projection.last(), Some(Projection::Payload)) {
             return Ok(MoveOut::Take);

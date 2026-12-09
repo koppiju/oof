@@ -1,0 +1,36 @@
+//@ run
+// Writing through a raw pointer does not destroy the old value (D139): the memory behind a raw pointer may be
+// uninitialized, like the fresh `malloc` block here. Destroying an initialized old value is explicit: moving it out
+// first (`old := *slot`) destroys it at the end of `old`'s scope.
+use std.io
+
+extern "C" {
+    #own u8 malloc(usize bytes)
+    u0 free(#own u8 p)
+}
+
+@affine struct Noisy(i32 id)
+
+impl Noisy {
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+@affine struct Pair(Noisy a, i32 tag)
+
+u8 main() {
+    #own Noisy slot = unsafe malloc(sizeof(Noisy)) as #own Noisy
+    unsafe *slot = Noisy(1)                 // nothing destroyed: the block is uninitialized
+    {
+        old := unsafe *slot                 // moves the value out; `old` destroys it
+        unsafe *slot = Noisy(2)
+    }
+    #own Pair pairs = unsafe malloc(sizeof(Pair)) as #own Pair
+    unsafe (*pairs).a = Noisy(3)             // a field behind the raw pointer: nothing destroyed either
+    unsafe (*pairs).tag = 0
+    io::println("written")
+    last := unsafe *slot
+    p := unsafe *pairs
+    unsafe free(slot as #own u8)
+    unsafe free(pairs as #own u8)
+    0
+}

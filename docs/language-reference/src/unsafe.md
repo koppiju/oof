@@ -65,6 +65,27 @@ target from destruction nor is it invalidated when its target is destroyed or re
 `*p` is a place of type `T`. Reading it, writing it and creating a link from it (`&*p`, `&mut *p`) are the ways in which
 raw pointers interact with safe code.
 
+*Since 0.0.7.* The memory behind a raw pointer is often uninitialized (fresh from `malloc`, the free capacity of a
+buffer), so the compiler cannot know whether `*p` holds a value. Therefore:
+
+- **an assignment through a raw pointer does not destroy the old value**: `*p = v` (also `(*p).x = v`) only writes
+  `v`; for a place reached through a link or an owner, an assignment destroys the old value first, as everywhere;
+- **a value can be moved out** of `*p` (`old := *p`, for `p` of type `#mut T` or `#own T`): afterwards the memory
+  counts as uninitialized again, and the program must not read it before it is written. Moving out is how an
+  initialized old value is destroyed: `old` destroys it at the end of its scope.
+
+```oof
+#own Noisy slot = unsafe malloc(sizeof(Noisy)) as #own Noisy
+unsafe *slot = Noisy(1)                 // nothing destroyed: the block is uninitialized
+{
+    old := unsafe *slot                 // moves the value out; `old` destroys it at the end of the block
+    unsafe *slot = Noisy(2)
+}
+```
+
+Overwriting an initialized value of a type with a destructor without moving it out first leaks the old value (its
+destructor never runs); a warning for this case where the compiler can tell is planned.
+
 ## Undefined behavior
 
 A program whose execution performs one of the following has *undefined behavior*: the language makes no promise

@@ -76,7 +76,8 @@ impl Builder<'_, '_> {
     /// `place = value` and `place op= value`. Values that need destruction or hold owners are evaluated into a
     /// temporary first; then the old value is destroyed (`Drop` marker), the ownership check of the install runs,
     /// and the new value is moved in. The check comes after the destruction because a destructor of the old value
-    /// may move owners (through stored links) so that the install would close an ownership cycle.
+    /// may move owners (through stored links) so that the install would close an ownership cycle. A place behind
+    /// a raw pointer is written without destroying its old value (D139).
     fn assign_expr(&mut self, op: Option<BinOp>, place: ExprId, value: ExprId) {
         let ty = self.ty(place);
         if let Some(op) = op {
@@ -95,7 +96,9 @@ impl Builder<'_, '_> {
         let src = Place::local(self.temp(ty));
         self.expr_into(&src, value);
         let p = self.place(place);
-        self.push(StatementKind::Drop(p.clone()));
+        if !self.behind_raw_pointer(place) {
+            self.push(StatementKind::Drop(p.clone()));
+        }
         self.ownership_check(&src, ty, &p);
         self.assign(p, Rvalue::Use(Operand::Move(src)));
     }
