@@ -13,6 +13,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   passed by value) did not tell its callers. A link into the moved object was then not seen where its new owner
   was destroyed, and the lifetime check there was removed: the link dangled. The callers now treat the regions
   behind such an argument as one.
+- Fixed: a call through a function pointer read from a parameter, a struct field or a global whose address is taken
+  somewhere (`peek(&f)`, `if some(f) = &route.after`) panicked with "call through a function pointer outside its target
+  set" if another function was stored through a link, in an array or on the heap elsewhere: the functions passed to the
+  parameter, built into the field or given to the global at its start were left out of the targets.
 - `std.fs::File` is affine (planned for 0.0.16; linear before): a file closes itself where it is destroyed (out of
   scope, overwritten, `discard f`, inside a destroyed struct or array, at an error exit), ignoring a failure to close,
   like a file object of Python. `f->close()` (panics on a failure) and `f->try_close()` (returns it) close a written

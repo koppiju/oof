@@ -16,8 +16,8 @@
 //!   of a fallible result) belongs to the slot of the optional;
 //! - a field of a struct, for all values of that struct type wherever they are ([`Slot::Field`]);
 //! - everything else of one function type: elements of arrays, buffers and slices, payloads of enum variants, places
-//!   reached through links, owners and raw pointers, and every local or global whose address is taken (a link or
-//!   raw pointer to it may write it) ([`Slot::Any`]).
+//!   reached through links, owners and raw pointers, and every local, global or field whose address is taken (a
+//!   link or raw pointer to it may write it) ([`Slot::Any`]).
 //!
 //! Each assignment, argument passing, return, aggregate construction and intrinsic is a subset constraint between
 //! the slots of its operands and destination; naming a function adds it to the slot its value flows into. Calls
@@ -27,8 +27,10 @@
 //! *Soundness.* Every write of a function-pointer value into memory is a write into a place, and the place's slot
 //! is determined by the place alone (its base, its last projections and their types), the same for the write and
 //! for every later read of that memory — except for memory that can be written without such a place: through a link
-//! or raw pointer (its place is a `Deref`, slot `Any`: hence a local whose address is taken is mapped to `Any` as
-//! well), and by code the compiler does not see. The latter is excluded by *foreign* function types: a function type
+//! or raw pointer (its place is a `Deref`, slot `Any`: hence a slot whose address is taken anywhere is mapped to
+//! `Any` as well, for every read and every write of it: assignments, arguments bound to a parameter, results,
+//! fields of a struct value under construction, the first value of a global), and by code the compiler does not
+//! see. The latter is excluded by *foreign* function types: a function type
 //! that occurs (anywhere inside) in the signature of an `extern` function, or in a cast that reinterprets memory
 //! (raw pointers, integers), may hold any value; calls through such a type are never devirtualized and every
 //! function of such a type may be called from anywhere. Values only move between places by the operations above, so
@@ -102,8 +104,8 @@ struct Flow<'r> {
     keys: HashMap<DefId, FnKey>,
     /// function types whose values may come from code the compiler does not see
     foreign: BTreeSet<FnKey>,
-    /// slots whose address is taken (mapped to `Any`)
-    linked: HashSet<Slot>,
+    /// slots whose address is taken (mapped to `Any` of the function type they hold)
+    linked: HashMap<Slot, FnKey>,
     edges: BTreeMap<Slot, BTreeSet<Slot>>,
     sol: BTreeMap<Slot, BTreeSet<DefId>>,
     /// the calls through pointers: body, block, the slot read (or the function named), the key
@@ -118,7 +120,7 @@ impl<'r> Flow<'r> {
             rel,
             keys,
             foreign: BTreeSet::new(),
-            linked: HashSet::new(),
+            linked: HashMap::new(),
             edges: BTreeMap::new(),
             sol: BTreeMap::new(),
             calls: Vec::new(),
@@ -217,8 +219,19 @@ impl<'r> Flow<'r> {
     /// The slot of a place of function-pointer type (`None` for other places).
     fn slot(&self, def: DefId, body: &Body, p: &Place) -> Option<Slot> {
         let key = self.place_key(body, p)?;
-        let slot = self.raw_slot(def, body, p, key.clone());
-        Some(if self.linked.contains(&slot) { Slot::Any(key) } else { slot })
+        Some(self.shared(self.raw_slot(def, body, p, key)))
+    }
+
+    /// The slot that stands for `slot`: a slot whose address is taken shares the slot of everything a link or raw
+    /// pointer of its type may write. Every read and every write of a slot goes through this mapping, or a write
+    /// through the address and a read of the place would miss each other.
+    fn shared(&self, slot: Slot) -> Slot {
+        self.linked.get(&slot).map_or(slot, |key| Slot::Any(key.clone()))
+    }
+
+    /// The slot of the whole local `local` of the function `f` (a parameter or the result), seen from a caller.
+    fn local_of(&self, f: DefId, local: Local) -> Slot {
+        self.shared(Slot::Local(f, local))
     }
 
     fn src(&self, def: DefId, body: &Body, op: &Operand) -> Option<Src> {
@@ -249,8 +262,8 @@ impl<'r> Flow<'r> {
             match rv {
                 Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. } => {
                     if let Some(key) = self.place_key(body, place) {
-                        let slot = self.raw_slot(def, body, place, key);
-                        self.linked.insert(slot);
+                        let slot = self.raw_slot(def, body, place, key.clone());
+                        self.linked.insert(slot, key);
                     }
                 }
                 Rvalue::Cast(op, to) => {
@@ -276,7 +289,8 @@ impl<'r> Flow<'r> {
         // the initializer of a global returns the global's first value
         let global_init = self.rel.tcx.typed.statics.contains_key(&def);
         if global_init && self.fn_key(body.local(RETURN_PLACE).ty).is_some() {
-            self.flow(Some(Src::Slot(Slot::Local(def, RETURN_PLACE))), Slot::Global(def));
+            let from = Src::Slot(self.local_of(def, RETURN_PLACE));
+            self.flow(Some(from), self.shared(Slot::Global(def)));
         }
         for (b, bb) in body.blocks.iter().enumerate() {
             for st in &bb.statements {
@@ -299,11 +313,12 @@ impl<'r> Flow<'r> {
                 }
             }
             Rvalue::Aggregate(AggregateKind::Struct(_), ops) => {
-                let Some(t) = self.rel.place_ty(&body.locals, dest) else { return };
                 for (i, op) in ops.iter().enumerate() {
-                    if self.op_key(body, op).is_some() {
+                    let mut field = dest.clone();
+                    field.projection.push(Projection::Field(i as u32));
+                    if let Some(to) = self.slot(def, body, &field) {
                         let from = self.src(def, body, op);
-                        self.flow(from, Slot::Field(t, i as u32));
+                        self.flow(from, to);
                     }
                 }
             }
@@ -336,7 +351,8 @@ impl<'r> Flow<'r> {
                 self.direct(def, body, s.func, args, &Place::local(RETURN_PLACE));
                 // the value of a context reaches its joiner through the future
                 if let Some(key) = self.keys.get(&s.func).map(|k| k.ret).and_then(|r| self.fn_key(r)) {
-                    self.flow(Some(Src::Slot(Slot::Local(s.func, RETURN_PLACE))), Slot::Any(key));
+                    let from = Src::Slot(self.local_of(s.func, RETURN_PLACE));
+                    self.flow(Some(from), Slot::Any(key));
                 }
             }
             Callee::Intrinsic { kind, .. } => {
@@ -365,13 +381,14 @@ impl<'r> Flow<'r> {
         for (i, op) in args.iter().enumerate() {
             if self.op_key(body, op).is_some() {
                 let from = self.src(def, body, op);
-                self.flow(from, Slot::Local(f, Local(i as u32 + 1)));
+                self.flow(from, self.local_of(f, Local(i as u32 + 1)));
             }
         }
         if dest.whole_local() != Some(RETURN_PLACE)
             && let Some(to) = self.slot(def, body, dest)
         {
-            self.flow(Some(Src::Slot(Slot::Local(f, RETURN_PLACE))), to);
+            let from = Src::Slot(self.local_of(f, RETURN_PLACE));
+            self.flow(Some(from), to);
         }
     }
 
