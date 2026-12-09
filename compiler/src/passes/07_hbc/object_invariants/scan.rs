@@ -392,13 +392,16 @@ pub(super) fn poisoned(
         .collect();
     let structs = fields.iter().map(|(f, _)| f.strukt).collect();
     let mut scan = Scan { rel, candidates, fields, structs, at: String::new(), out: Vec::new() };
-    for body in bodies.values() {
+    // (in a fixed order: the first reason found for a candidate is the one reported)
+    for d in crate::passes::hbc::sorted_defs(bodies) {
+        let body = &bodies[&d];
         scan.at = rel.tcx.program.def(body.owner).name.clone();
         scan.body(bodies, body);
     }
     scan.at = "a global".to_string();
-    for (ty, _) in rel.tcx.typed.statics.values() {
-        let inline = rel.inline_types(*ty);
+    let globals: BTreeSet<TyId> = rel.tcx.typed.statics.values().map(|(ty, _)| *ty).collect();
+    for ty in globals {
+        let inline = rel.inline_types(ty);
         let stored: Vec<TyId> = scan.structs.iter().copied().filter(|s| inline.contains(s)).collect();
         for s in stored {
             scan.drop_struct(s, "a value of the struct is stored in a global");

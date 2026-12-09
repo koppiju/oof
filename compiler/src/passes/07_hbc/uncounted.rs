@@ -57,7 +57,7 @@
 //! of that type — excluded for every possible target of the value by the candidate condition. So every check
 //! observes the same count as in the fully instrumented program.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::dataflow::{forward, same_on_all_edges};
 use super::lifetime::{
@@ -271,9 +271,9 @@ fn constraints(
     address_taken: &HashSet<DefId>,
     classes: &mut UnionFind<Holder>,
     counted: &mut HashSet<Holder>,
-) -> HashMap<Local, BTreeSet<Local>> {
+) -> BTreeMap<Local, BTreeSet<Local>> {
     let body = flow.body;
-    let mut pushed: HashMap<Local, BTreeSet<Local>> = HashMap::new();
+    let mut pushed: BTreeMap<Local, BTreeSet<Local>> = BTreeMap::new();
     counted.extend(misused_containers(body, containers).into_iter().map(|b| (d, b)));
     let holder = |p: &Place| p.whole_local().filter(|l| flow.holder(*l));
     // the holder whose value an operand moves (the whole holder or the payload of an optional one)
