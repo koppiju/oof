@@ -312,6 +312,7 @@ impl Types {
             TyKind::Buffer(t) => TyKind::Buffer(m(self, t)),
             TyKind::Future(t) => TyKind::Future(m(self, t)),
             TyKind::Link { mutable, target } => TyKind::Link { mutable, target: m(self, target) },
+            TyKind::Sync { writable, inner } => TyKind::Sync { writable, inner: m(self, inner) },
             TyKind::Slice { mutable, elem } => TyKind::Slice { mutable, elem: m(self, elem) },
             TyKind::Raw { mutable, own, target } => TyKind::Raw { mutable, own, target: m(self, target) },
             TyKind::Fn(fty) => {
@@ -410,6 +411,7 @@ impl Types {
             | TyKind::Buffer(t)
             | TyKind::Future(t)
             | TyKind::Link { target: t, .. }
+            | TyKind::Sync { inner: t, .. }
             | TyKind::Slice { elem: t, .. }
             | TyKind::Raw { target: t, .. } => self.visit_ty(*t, f),
             TyKind::Fn(fty) => {

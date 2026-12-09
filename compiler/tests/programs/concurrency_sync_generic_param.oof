@@ -1,0 +1,14 @@
+// A generic method taking `&mut sync S` is instantiated with the type argument inside the `sync` link.
+use std.io
+struct C(u64 n)
+struct Site[S](u64 tag)
+impl Site[S] {
+    u64 .respond(&mut sync S s) { lock *s as _v { discard 0 } this.tag }
+}
+u64 serve[S](&Site[S] site, &mut sync S st) { site.respond(st) }
+u8 main() {
+    site := Site[C](7)
+    sync C shared = C(1)
+    io::println(f"{serve(&site, &mut shared)}")
+    0
+}
