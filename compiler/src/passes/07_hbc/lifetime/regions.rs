@@ -102,7 +102,7 @@ use crate::datastructures::ir::mir::{Body, Callee, InstrId, Local, RETURN_PLACE,
 use crate::datastructures::types::def::DefId;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::sorted_defs;
-use crate::passes::hbc::summaries::Summaries;
+use crate::passes::hbc::summaries::{Summaries, fixpoint_by_reads};
 use crate::passes::hbc::types::TypeRel;
 
 /// The effect of a function on the regions of its *slots*: parameter `i` is slot `i` (the region of an owner or
@@ -700,25 +700,19 @@ fn slots(flow: &LinkFlow) -> Vec<Root> {
 /// counts of heap storage.
 pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &mut Summaries) -> Regions {
     let defs = sorted_defs(bodies);
-    summaries.regions = defs.iter().map(|d| (*d, RegionSummary::none(bodies[d].arg_count))).collect();
-    // least fixpoint of the summaries; the analyses of the last round use the final summaries
-    let mut analyses: HashMap<DefId, FnRegions> = HashMap::new();
-    loop {
-        let mut changed = false;
-        for d in &defs {
-            let flow = LinkFlow::new(rel, &bodies[d], summaries);
-            let regions = FnRegions::new(&flow);
-            let summary = regions.summary(&slots(&flow));
-            analyses.insert(*d, regions);
-            if summaries.regions[d] != summary {
-                summaries.regions.insert(*d, summary);
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
+    for d in &defs {
+        summaries.set_region(*d, RegionSummary::none(bodies[d].arg_count));
     }
+    // least fixpoint of the summaries; the analyses of the last round use the final summaries (a function whose
+    // reads did not change keeps its analysis)
+    let mut analyses: HashMap<DefId, FnRegions> = HashMap::new();
+    fixpoint_by_reads(&defs, summaries, |summaries, d| {
+        let flow = LinkFlow::new(rel, &bodies[&d], summaries);
+        let regions = FnRegions::new(&flow);
+        let summary = regions.summary(&slots(&flow));
+        analyses.insert(d, regions);
+        summaries.set_region(d, summary)
+    });
     let facts = param_facts(rel, bodies, &analyses);
     let mut checks = HashMap::new();
     for d in &defs {

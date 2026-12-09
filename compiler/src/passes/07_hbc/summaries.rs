@@ -64,7 +64,7 @@
 //! ordinary escapes — but `departs` and `departs_found` only grow, so this happens once per function, and what
 //! the other summaries recorded from the links lodged until then stays (an over-approximation).
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 
 mod effects;
@@ -158,13 +158,52 @@ pub(crate) struct Summaries {
     pub destroys: HashMap<DefId, TySet>,
     /// per function with a body: whether the metadata of the root parameter `i` points into may be used (empty
     /// until [`compute_metadata_uses`] has run)
-    pub uses_metadata: HashMap<DefId, Vec<bool>>,
+    uses_metadata: HashMap<DefId, Vec<bool>>,
     /// per function with a body: its effect on the regions of its parameters and result (empty until
     /// `lifetime::regions::analyze` has run, which makes every callee unknown)
-    pub regions: HashMap<DefId, RegionSummary>,
+    regions: HashMap<DefId, RegionSummary>,
+    /// the functions whose `uses_metadata` or region summaries were read since [`Summaries::record_reads`] (the
+    /// summaries that change while the analyses that read them run); `None` while the reads are not recorded
+    reads: RefCell<Option<Vec<DefId>>>,
 }
 
 impl Summaries {
+    /// The region summary of `f` (`None` for unknown callees). The read is recorded ([`Self::record_reads`]).
+    pub fn region(&self, f: DefId) -> Option<&RegionSummary> {
+        self.read(f);
+        self.regions.get(&f)
+    }
+
+    /// Records the region summary of `f`; whether it changed.
+    pub fn set_region(&mut self, f: DefId, summary: RegionSummary) -> bool {
+        let changed = self.regions.get(&f) != Some(&summary);
+        if changed {
+            self.regions.insert(f, summary);
+        }
+        changed
+    }
+
+    /// Starts recording the functions whose `uses_metadata` or region summaries are read: an analysis that reads
+    /// the same summaries again gives the same result, so a fixpoint over them repeats only the analyses whose
+    /// reads changed.
+    pub fn record_reads(&self) {
+        *self.reads.borrow_mut() = Some(Vec::new());
+    }
+
+    /// Stops recording: the functions whose summaries were read since recording started ([`Self::record_reads`]).
+    pub fn take_reads(&self) -> Vec<DefId> {
+        let mut reads = self.reads.borrow_mut().take().unwrap_or_default();
+        reads.sort_unstable();
+        reads.dedup();
+        reads
+    }
+
+    fn read(&self, f: DefId) {
+        if let Some(reads) = self.reads.borrow_mut().as_mut() {
+            reads.push(f);
+        }
+    }
+
     /// `None` for unknown callees.
     pub fn retains(&self, f: DefId, i: usize) -> Option<bool> {
         self.retains.get(&f).map(|v| v.get(i).copied().unwrap_or(true))
@@ -222,6 +261,7 @@ impl Summaries {
 
     /// Whether `f` may use the metadata of the root its link parameter `i` points into; `None` for unknown callees.
     pub fn uses_metadata(&self, f: DefId, i: usize) -> Option<bool> {
+        self.read(f);
         self.uses_metadata.get(&f).map(|v| v.get(i).copied().unwrap_or(true))
     }
 
@@ -234,7 +274,7 @@ impl Summaries {
             && self.leaks(f, i) == Some(false)
             && self.mixes(f, i).is_empty()
             && self.lodges(f).is_empty();
-        keeps_nothing && self.regions.get(&f).is_some_and(|r| r.untouched(i))
+        keeps_nothing && self.region(f).is_some_and(|r| r.untouched(i))
     }
 
     /// Root types `f` may destroy or relocate; all types for unknown callees.
@@ -341,6 +381,7 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
         destroys: destroyed_types(rel, bodies),
         uses_metadata: HashMap::new(),
         regions: HashMap::new(),
+        reads: RefCell::default(),
     };
     add_noescape_externs(rel, &mut sums);
     let reads: HashMap<DefId, BTreeSet<DefId>> = defs.iter().map(|d| (*d, flow_inputs(rel, &bodies[d]))).collect();
@@ -494,14 +535,45 @@ fn add_noescape_externs(rel: &TypeRel, sums: &mut Summaries) {
 pub(crate) fn compute_metadata_uses(rel: &TypeRel, bodies: &HashMap<DefId, Body>, sums: &mut Summaries) {
     let defs = sorted_defs(bodies);
     sums.uses_metadata = no_params(bodies);
+    fixpoint_by_reads(&defs, sums, |sums, d| {
+        let used = marked_params(rel, &bodies[&d], sums, Tgt::param, &|e| match e {
+            Event::Uses(t) => Some(t),
+            _ => None,
+        });
+        mark(sums.uses_metadata.get_mut(&d).expect("summary"), used)
+    });
+}
+
+/// Repeats rounds of `analyse` over `defs` (in this order) until no summary changes; `analyse(sums, d)` analyses `d`
+/// with the current summaries, updates its own summary and returns whether it changed. A function is analysed
+/// again only when a summary its last analysis read ([`Summaries::record_reads`]) has changed since: the same
+/// summaries give the same analysis. (Its own summary is one of them if it read it.)
+pub(crate) fn fixpoint_by_reads(
+    defs: &[DefId],
+    sums: &mut Summaries,
+    mut analyse: impl FnMut(&mut Summaries, DefId) -> bool,
+) {
+    // per function: the step of its last analysis with the functions whose summaries it read, and the last step in
+    // which its own summary changed
+    let mut analysed: HashMap<DefId, (usize, Vec<DefId>)> = HashMap::new();
+    let mut changed_in: HashMap<DefId, usize> = HashMap::new();
+    let mut step = 0;
     loop {
         let mut changed = false;
-        for d in &defs {
-            let used = marked_params(rel, &bodies[d], sums, Tgt::param, &|e| match e {
-                Event::Uses(t) => Some(t),
-                _ => None,
-            });
-            changed |= mark(sums.uses_metadata.get_mut(d).expect("summary"), used);
+        for d in defs {
+            step += 1;
+            if let Some((last, reads)) = analysed.get(d)
+                && !reads.iter().any(|f| changed_in.get(f).is_some_and(|c| c >= last))
+            {
+                continue;
+            }
+            sums.record_reads();
+            let own = analyse(sums, *d);
+            analysed.insert(*d, (step, sums.take_reads()));
+            if own {
+                changed_in.insert(*d, step);
+                changed = true;
+            }
         }
         if !changed {
             return;

@@ -215,7 +215,7 @@ fn inert(summaries: &Summaries, g: DefId, j: usize) -> bool {
         && summaries.mixes(g, j).is_empty()
         && summaries.stores_into(g, j) == Some(false)
         && summaries.departs(g) == Some(false)
-        && summaries.regions.get(&g).is_some_and(|r| r.untouched(j))
+        && summaries.region(g).is_some_and(|r| r.untouched(j))
 }
 
 /// Whether every user destructor that the destruction of the place `p` runs is inert (unknown types have unknown
