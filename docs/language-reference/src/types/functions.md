@@ -23,9 +23,22 @@ error names the field and proposes the parentheses (*since 0.0.12, preview*).
 
 A function that can fail has its error type in its type: `fn R (A) !E`; calling it through a pointer is subject to
 the usual [error handling](../errors.md) rules. A function marked `unsafe` has the type `unsafe fn R (...)`; calling
-through such a pointer requires an `unsafe` context. Calls through function pointers are calls to *unknown callees*
-for the purpose of hybrid borrow checking: the compiler cannot use the callee's summary, which may cause runtime
-checks to remain around the call (see [The instrumentation report](../hbc/report.md)).
+through such a pointer requires an `unsafe` context.
+
+A lambda captures nothing and the compiler sees the whole program, so it computes for every call through a pointer
+the functions whose address can reach the place the pointer is read from (its *targets*). Where they are known
+and few, hybrid borrow checking treats the call as a choice between direct calls of the targets, and their
+summaries apply. A variable, parameter or field whose address is taken (`&mut hook`, `&route.before`) can be
+written through the link: its targets are the functions stored into it directly together with those stored into
+any place of its type that is written through links, in arrays or on the heap. A call whose pointer no function
+reaches cannot run at all (*since 0.0.16, preview*): the field it reads is never built with a function and its
+address is never taken, or the function with the pointer parameter is never called. Such a call calls nothing,
+and no function counts as called through a pointer on its account. Other calls through function
+pointers are calls to *unknown callees*: the compiler cannot use a summary, which may cause runtime checks to
+remain around the call (see [The instrumentation report](../hbc/report.md)). That is the case if the targets are
+many, if the type of the pointer occurs in the signature of an `extern` function or in a conversion that
+reinterprets memory, and if one of the targets was converted to the type of the pointer from a type with another
+error set.
 
 ## Capabilities
 

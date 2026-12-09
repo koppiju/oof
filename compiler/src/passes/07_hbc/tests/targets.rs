@@ -73,6 +73,35 @@ fn pointers_in_reinterpreted_memory_stay_unknown() {
     assert_eq!(calls(&o, "any").1, 1);
 }
 
+/// A pointer no function reaches (`apply` is never called, the field `cut` of `Idle` is never built) has an empty
+/// target set: the call cannot run, so it becomes a panic, and no function of the type counts as called through a
+/// pointer on its account.
+#[test]
+fn a_pointer_without_targets_is_never_called() {
+    let o = run(&format!(
+        "{HOOKS}u0 apply(&mut Node n, fn u0 (&mut Node) f) {{ f(n) }}\n\
+         u8 main() {{ mut a := Node(1, none)\n bump(&mut a)\n 0 }}"
+    ));
+    assert_eq!(calls(&o, "apply"), (vec![], 0));
+    let panics = |f: &str| {
+        let blocks = &o.mir.bodies[&o.def(f)].blocks;
+        blocks.iter().filter(|b| matches!(b.terminator.kind, TerminatorKind::Panic(_))).count()
+    };
+    assert_eq!(panics("apply"), 1);
+}
+
+/// The other side: a pointer whose targets are not known (read from reinterpreted memory) keeps its call although
+/// no function was seen to reach it.
+#[test]
+fn a_pointer_of_unknown_origin_without_seen_targets_is_still_called() {
+    let o = run(&format!(
+        "{HOOKS}extern \"C\" {{ #mut u8 malloc(usize n) }}\n\
+         u0 any(&mut Node n) {{ p := unsafe malloc(16) as #mut Hooks\n g := unsafe (*p).safe\n g(n) }}\n\
+         u8 main() {{ mut a := Node(1, none)\n any(&mut a)\n 0 }}"
+    ));
+    assert_eq!(calls(&o, "any").1, 1);
+}
+
 #[test]
 fn full_instrumentation_keeps_calls_through_pointers() {
     let o = run_in_mode(

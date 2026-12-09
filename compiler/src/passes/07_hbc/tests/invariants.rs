@@ -118,14 +118,16 @@ fn a_signed_countdown_is_not_known_to_stay_non_negative() {
 }
 
 /// A check proven in the first round of a loop and not in a later one still leaves the fact of the passed check
-/// for the accesses after it: the callback may resize the array, so `i < len` is no invariant and the first read of
-/// `h.items[p]` stays, but the second one is subsumed by it.
+/// for the accesses after it: the callback may resize the array (one that reaches `f` shrinks arrays of its type),
+/// so `i < len` is no invariant and the first read of `h.items[p]` stays, but the second one is subsumed by it.
 #[test]
 fn a_check_that_stays_subsumes_the_later_ones_in_the_loop() {
-    let src = "@copy struct Item(i64 key, i64 v)\nstruct Heap([Item] items)\n\
+    let src = "@copy struct Item(i64 key, i64 v)\nstruct Heap([Item] items)\n@tls mut [Item] spare = new [Item]\n\
+               u0 shrink() { discard spare.pop() }\n\
                i64 f(&mut Heap h, fn u0 () cb) { if h.items.len == 0 { return 0 }\n mut i := h.items.len - 1\n \
                mut i64 s = 0\n while i > 0 { p := (i - 1) / 2\n s += h.items[p].key\n s += h.items[p].v\n cb()\n \
-               i = p }\n s }";
+               i = p }\n s }\n\
+               i64 g(&mut Heap h) { f(h, shrink) }";
     assert_eq!(residual(src, "f"), 1);
 }
 

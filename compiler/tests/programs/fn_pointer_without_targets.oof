@@ -1,0 +1,28 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+//@ warning: the function `each` is never used
+// No function ever reaches the `after` hook of a `Route` or the parameter of `each`: the calls through them
+// cannot run, so they call nothing, and `bump` (whose address is taken for `before`) is called through a pointer
+// with one target only. The destruction of the links in `serve` needs no check.
+use std.io
+
+struct Hit(u32 count)
+
+struct Route(fn u0 (&mut Hit) before, ?fn u0 (&mut Hit) after)
+
+u0 bump(&mut Hit h) { h.count += 1 }
+
+u0 each(&mut Hit h, fn u0 (&mut Hit) f) { f(h) }
+
+u32 serve(&Route r) {
+    hit := new Hit(0)
+    (r.before)(&mut *hit)
+    if some(f) = r.after { f(&mut *hit) }
+    hit.count
+}
+
+u8 main() {
+    r := Route(bump, none)
+    io::println(f"{serve(&r)}")
+    0
+}
