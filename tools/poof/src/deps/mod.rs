@@ -1,7 +1,7 @@
 //! The dependencies of a project (D237): libraries in git repositories or local directories, declared in the
 //! `[dependencies]` table of `poof.toml` ([`source`]), with the commits of the git ones pinned in `poof.lock`
 //! ([`lock`]) and fetched into the user's cache ([`git`]). [`resolve`] finds the directory of every dependency, the
-//! dependencies of the dependencies included, and gives them to the compiler; [`commands`] implements `poof add`,
+//! dependencies of the dependencies included, and gives them to the compiler (with their native libraries); [`commands`] implements `poof add`,
 //! `poof remove` and `poof update`, which change `poof.toml` through [`edit`].
 
 pub mod commands;
@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use oof::datastructures::dependencies::{Dependencies, RESOLVED_FILE};
 
 use crate::manifest::{FILE_NAME, Kind};
+use crate::native::PackageNative;
 use crate::project::{LoadError, Project};
 use git::Repository;
 use lock::{Lock, Locked};
@@ -39,6 +40,8 @@ pub struct Resolved {
     pub deps: Dependencies,
     /// the commits of the git dependencies, for `poof.lock`
     pub lock: Lock,
+    /// the `[native]` tables of the dependencies that have one, in the order they were found
+    pub native: Vec<PackageNative>,
 }
 
 /// Why the dependencies could not be resolved.
@@ -180,6 +183,10 @@ impl Resolver<'_> {
         self.out.lock.entries.extend(locked);
         self.out.deps.add(user, name, dir.clone()).map_err(DepError::new)?;
         let library = load_library(name, &dir, &here)?;
+        if !library.manifest.native.is_empty() {
+            let native = library.manifest.native.clone();
+            self.out.native.push(PackageNative { name: name.to_string(), dir: dir.clone(), native });
+        }
         Ok(Some(Pending { user: Some(name.to_string()), dir, deps: library.manifest.dependencies }))
     }
 

@@ -118,6 +118,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   dependencies of dependencies from the lock file, offline when cached, and report one name from two sources.
   Libraries are packages with `kind = "lib"` and `src/lib.oof`; in a library, `poof test` also runs the integration
   tests `tests/*.oof` (compared with `tests/*.stdout`).
+- Native libraries (D247): `oofc build --link-lib <name> --link-search <dir>` links C libraries into the executable
+  with both backends, and a package declares the ones it needs in `[native]` of its `poof.toml` (`links = ["ssl",
+  "crypto"]`, `search`, `pkg-config = ["openssl"]`); poof collects them over all dependencies. A library the linker
+  does not find is an error naming it, the package that asks for it and the system package that provides it.
 - The build tool `poof` has a book of its own, the poof reference (`docs/poof-reference`): getting started, the
   commands, the project file `poof.toml`, the modes and troubleshooting. The compiler reference keeps a short pointer.
 - `catch` takes a value without braces and chains with `else` (D241): `f() catch 0`, `f() catch fallback`,

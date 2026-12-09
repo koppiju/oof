@@ -8,6 +8,10 @@ root = "main.oof"       # the root module (the default), relative to poof.toml
 [dependencies]          # libraries the program uses as `dep.<name>`
 tui = { git = "git@github.com:koppiju/oof-cc-estd.git", path = "tui", tag = "v0.1.0" }
 
+[native]                # C libraries the package links
+links = ["ssl", "crypto"]
+pkg-config = ["openssl"]
+
 [settings]              # compiler settings of every mode
 report = "text"
 cycle-checks = true
@@ -21,7 +25,7 @@ debug-info = true
 cflags = ["-fsanitize=address,undefined"]
 ```
 
-The file has the tables `[package]`, `[dependencies]`, `[settings]` and `[mode.<name>]`. Unknown tables and keys are errors (a
+The file has the tables `[package]`, `[dependencies]`, `[native]`, `[settings]` and `[mode.<name>]`. Unknown tables and keys are errors (a
 misspelt key would otherwise be ignored silently); the error points to the key in the file and names the intended
 one, e.g. `did you mean hbc?`.
 
@@ -46,6 +50,38 @@ it comes from ([Dependencies](dependencies.md)):
 | `{ path = "<dir>" }` | a local directory, relative to `poof.toml`, used as it is |
 
 The name of a dependency must be an identifier. `poof add` writes these entries; edit them by hand as well.
+
+## `[native]`
+
+*(preview, D247)* The native (C) libraries the package links, for the functions its modules declare in
+[`extern` blocks](../../language-reference/book/items/extern.html). A library declares them for its users: poof
+collects the `[native]` tables of the project and of all its dependencies, also those of dependencies of
+dependencies, and links the libraries into every program built with them (and into the library's own tests), like
+`oofc --link-lib <name> --link-search <dir>` ([compiler options](../../compiler-reference/book/options.html)).
+
+| Key | Value | Default |
+|---|---|---|
+| `links` | an array of library names as after the linker's `-l`: `"ssl"` for `libssl.so` (no `lib` prefix, extension or path) | `[]` |
+| `search` | an array of directories searched for the libraries, relative to `poof.toml`; programs also find shared libraries there when they start | `[]` |
+| `pkg-config` | an array of [pkg-config](https://www.freedesktop.org/wiki/Software/pkg-config/) modules: where `pkg-config` is installed and knows a module, the libraries and directories of `pkg-config --libs <module>` are linked and the flags of `--cflags` passed to the C compiler | `[]` |
+
+```toml
+[native]
+links = ["ssl", "crypto"]     # used as they are, and where pkg-config does not know openssl
+pkg-config = ["openssl"]      # finds OpenSSL also outside the system's directories (Homebrew, /opt)
+```
+
+A module that `pkg-config` cannot describe is skipped; if the package names no `links` either, poof warns, because
+the program will then miss the library's functions. A library the linker does not find is an error that names it,
+the package whose `[native]` table asks for it and the system package that usually provides it:
+
+```text
+error: the native library `ssl` was not found
+  note: the program links `libssl` because the package `tls` (`[native]` in `…/tls/poof.toml`) asks for it
+  note: the linker looked for `libssl.so` and `libssl.a` in the system's library directories
+  note: the linker said: /usr/bin/ld: cannot find -lssl: No such file or directory
+  hint: install OpenSSL: `libssl-dev` (Debian, Ubuntu), `openssl-devel` (Fedora), `openssl` (Arch Linux), `brew install openssl@3` (macOS); or give the directory holding it with `--link-search <dir>` (in poof.toml: `search` in `[native]`)
+```
 
 ## Settings
 
