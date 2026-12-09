@@ -171,7 +171,7 @@ isolation check — and name it:
 
 ```text
 R0002  check  relocation  `push` onto `items` may relocate its buffer
-       reason:  path join — `first` may still link into the checked storage here
+       reason:  `first` may still link into the checked value here
 ```
 
 ### Links in local values
@@ -229,7 +229,7 @@ array of links in a local variable counts as a link variable (*path join* or *lo
 
 ```text
 L0002  check  lifetime  overwriting `a` destroys its old value
-       reason:  stored link — 'Shelf.items' links stored in `s` may point into the checked storage here
+       reason:  `Shelf.items` links stored in `s` may point into the checked value here
 ```
 
 The isolation check of a context start (see [Concurrency](../concurrency.md)) is discharged the same way: a value

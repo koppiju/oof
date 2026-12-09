@@ -25,8 +25,11 @@ the declarations the reasons are about:
 list.oof:6:5: error: static mode forbids the runtime lifetime check L0002 in `link`: overwriting `a.next` destroys its old value
 list.oof:3:1: note: static mode is declared here
 list.oof:1:56: note: `Node.prev` is declared here; the reason above is about it
-  note: reason: stored link — 'Node.prev' links may point into 'Node'
-  note: hint: clear the stored links into the object before destroying it, or keep the linked objects in one destruction group
+  note: checks: that no link still points into the value when it is destroyed
+  note: needed because: `Node.prev` links stored in `a.next` may point into the checked value here
+  note: not proven: the compiler cannot show that `a.next` is `none` here (it knows that only after a failed `some(..)` test or an assignment of `none` that no later write undoes)
+  note: not proven: the compiler does not follow links once they are stored in other objects or passed on, so it cannot show that none of them points here
+  note: hint: clear the links into the object before destroying it (e.g. set `prev` fields to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group
   note: static mode requires memory safety to be proven at compile time: the analysis could not prove that this check always succeeds, for the reasons above
 ```
 
@@ -56,7 +59,7 @@ states it, the `assume` that would replace it; where the operation starts a line
 
 ```text
 error: strict mode forbids the runtime deadlock check D0001 in `add_one`: no lock may be held at `lock `total``
-note: reason: parameter — `add_one` may be called while a lock is held
+note: needed because: `add_one` may be called while a lock is held
 note: strict mode requires every runtime check to be written in the source as an `assume`: the analysis could not
       prove that this check always succeeds, for the reasons above
 hint: check it at run time where the program knows it holds: insert `assume unlocked`
