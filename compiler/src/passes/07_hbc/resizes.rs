@@ -14,7 +14,8 @@
 //!   through them (`redirects`);
 //! - a call adds the summary of its callee (and of the destructors a destruction runs); a call through a function
 //!   pointer, a context start, a wait for a context, an `extern` function, an intrinsic that moves values behind
-//!   links (`swap`, `replace`, the `cix` intrinsics) or a function without a body makes the summary unknown.
+//!   links (`swap`, `replace`, the `cix` intrinsics that access memory) or a function without a body makes the
+//!   summary unknown; a pure `cix` operation (arithmetic, `sqrt`, `max`, ..) changes nothing.
 //!
 //! Summaries are a fixpoint over the call graph, from "changes nothing": they only grow, and the set of array types
 //! of the program is finite. Generic functions are monomorphized before this pass, so every instance has its own
@@ -147,6 +148,7 @@ fn own_effects(rel: &TypeRel, body: &Body) -> Option<Resizes> {
                     | Intrinsic::Unlocked,
                 ..
             } => {}
+            _ if callee.is_pure_intrinsic() => {}
             _ => return None,
         }
     }

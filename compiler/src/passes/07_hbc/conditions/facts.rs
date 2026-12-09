@@ -643,10 +643,7 @@ impl<'r> Facts<'r> {
     /// The facts established by the terminator on all its edges (calls); branches add theirs per edge.
     pub fn terminator(&self, s: &mut State, t: &TerminatorKind) {
         if let TerminatorKind::Call { callee, args, destination, .. } = t {
-            let pure = matches!(
-                callee,
-                Callee::Intrinsic { kind: Intrinsic::Println | Intrinsic::Print | Intrinsic::Len, .. }
-            );
+            let pure = callee.keeps_facts();
             if let Some(resize) = self.lengths.resize(callee, args) {
                 self.resize(s, &resize, matches!(callee, Callee::Intrinsic { kind: Intrinsic::Push, .. }));
             } else if !pure {

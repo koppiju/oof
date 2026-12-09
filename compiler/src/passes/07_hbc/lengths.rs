@@ -52,7 +52,7 @@ impl<'r> Lengths<'r> {
     pub fn survives_call(&self, callee: &Callee, q: &Place) -> bool {
         match callee {
             Callee::Fn(f) => self.rel.call_keeps_length(*f, q, self.rel.place_ty(&self.body.locals, q)),
-            _ => false,
+            _ => callee.is_pure_intrinsic(),
         }
     }
 
