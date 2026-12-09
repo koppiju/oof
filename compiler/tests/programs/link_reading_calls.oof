@@ -1,0 +1,19 @@
+//@ run
+// A function that only reads through the links it is passed, calling another one that does: the locals linked from
+// the arguments must be initialized before the call (the C compiler must not treat the function as `const`).
+use std.io
+
+u1 same(&i32 a, &i32 b) { *a == *b }
+
+u1 find([]i32 s, &i32 x) {
+    for i in 0..s.len {
+        if same(&s[i], x) { return true }
+    }
+    false
+}
+
+u8 main() {
+    [i32; 4] a = [3, 1, 4, 1]
+    if true && find(a[..], &1) { io::println("found") }
+    0
+}
