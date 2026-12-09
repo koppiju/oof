@@ -491,7 +491,7 @@ fn semantic_tokens_tell_types_from_values() {
     assert_eq!(find("Point", 0), ("struct".into(), strings(&["declaration"])));
     assert_eq!(find("i32", 0), ("type".into(), strings(&["defaultLibrary"])));
     assert_eq!(find("x", 0), ("property".into(), strings(&["declaration"])));
-    assert_eq!(find("@affine", 0), ("decorator".into(), vec![]));
+    assert_eq!(find("@affine", 0), ("attribute".into(), vec![]));
     assert_eq!(find("T", 0).0, "typeParameter");
     assert_eq!(find("T", 3), ("typeParameter".into(), strings(&["declaration"])));
     assert_eq!(find("first", 1), ("function".into(), vec![]));
@@ -520,6 +520,24 @@ fn semantic_tokens_colour_as_own_and_unsafe_and_f_string_holes() {
     assert_eq!(kinds("as"), vec!["modifierKeyword"; 3], "{tokens:?}");
     assert_eq!(kinds("own"), vec!["modifierKeyword"; 2], "{tokens:?}");
     assert_eq!(kinds("unsafe"), vec!["keyword"], "{tokens:?}");
+    client.shutdown();
+}
+
+/// An attribute is one token of the type `attribute`, with its name (also the keyword `impl`) and its arguments.
+#[test]
+fn semantic_tokens_colour_attributes_as_one_token() {
+    let main = uri(&workspace("semantic_tokens_attributes").join("main.oof"));
+    let text = "@impl(Clone, Fmt)\n@affine struct Tag(i32 id)\n@impl(\n    Clone)\n@affine struct Other(i32 id)\n\
+                u8 main() { 0 }\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let tokens = semantic_tokens(&mut client, &main, text);
+    let ty = |word: &str| tokens.iter().find(|(t, _, _)| t == word).map(|(_, ty, _)| ty.clone());
+    assert_eq!(ty("@impl(Clone, Fmt)").as_deref(), Some("attribute"), "{tokens:?}");
+    assert_eq!(ty("@affine").as_deref(), Some("attribute"), "{tokens:?}");
+    // arguments on another line: the name alone (a token cannot span lines)
+    assert_eq!(ty("@impl").as_deref(), Some("attribute"), "{tokens:?}");
+    assert!(ty("impl").is_none() && ty("Fmt").is_none(), "{tokens:?}");
     client.shutdown();
 }
 

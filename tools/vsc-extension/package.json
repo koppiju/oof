@@ -43,7 +43,8 @@
       { "id": "declarationKeyword", "superType": "keyword", "description": "A keyword that declares an item: `struct`, `enum`, `trait`, `impl`, `errset`, `extern`, `fn`." },
       { "id": "modifierKeyword", "superType": "keyword", "description": "A modifier: `mut`, `override`, `as`, `own` (of `#own T`)." },
       { "id": "visibilityModifier", "superType": "modifier", "description": "The modifiers `pub` and `copy`." },
-      { "id": "constantKeyword", "superType": "keyword", "description": "A keyword that denotes a value: `true`, `false`, `none`, `some`." }
+      { "id": "constantKeyword", "superType": "keyword", "description": "A keyword that denotes a value: `true`, `false`, `none`, `some`." },
+      { "id": "attribute", "superType": "decorator", "description": "An attribute with its arguments: `@affine`, `@impl(Clone, Fmt)`, `@!static(bounds)`." }
     ],
     "semanticTokenScopes": [{
       "language": "oof",
@@ -51,9 +52,25 @@
         "declarationKeyword": ["storage.type.oof"],
         "modifierKeyword": ["storage.modifier.oof"],
         "visibilityModifier": ["variable.other.enummember.oof"],
-        "constantKeyword": ["constant.language.oof"]
+        "constantKeyword": ["constant.language.oof"],
+        "attribute": ["entity.other.attribute-name.oof"]
       }
     }],
+    "configurationDefaults": {
+      "editor.semanticTokenColorCustomizations": {
+        "rules": {
+          "attribute:oof": { "foreground": "#B180D7", "bold": true }
+        }
+      },
+      "editor.tokenColorCustomizations": {
+        "textMateRules": [
+          {
+            "scope": "entity.other.attribute-name.oof",
+            "settings": { "foreground": "#B180D7", "fontStyle": "bold" }
+          }
+        ]
+      }
+    },
     "grammars": [{
       "language": "oof",
       "scopeName": "source.oof",

@@ -165,14 +165,10 @@ const repository = {
     },
 
     attributes: {
-        // `@affine`, `@impl(Clone, Fmt)`, and inner attributes for the whole module: `@!strict`
-        match: `(@)(!)?(${IDENT})`,
-        captures: {
-            0: { name: 'meta.attribute.oof' },
-            1: { name: 'punctuation.definition.attribute.oof' },
-            2: { name: 'punctuation.definition.attribute.inner.oof' },
-            3: { name: 'entity.other.attribute-name.oof' },
-        },
+        // `@affine`, `@impl(Clone, Fmt)`, and inner attributes for the whole module: `@!strict`; the attribute with
+        // its arguments is one token (also `impl` in `@impl` is no keyword here), coloured as an attribute name
+        match: `@!?${IDENT}(?:\\([^)]*\\))?`,
+        name: 'meta.attribute.oof entity.other.attribute-name.oof',
     },
 
     'function-definition': {

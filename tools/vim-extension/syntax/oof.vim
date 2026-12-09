@@ -49,7 +49,8 @@ syn match   oofTypeName  display '\<\u\w*\>'
 syn match   oofConstName display '\<\%(\u\u\|\u[[:upper:][:digit:]]*_\)[[:upper:][:digit:]_]*\>'
 
 " Attributes: `@affine`, `@static`, `@tls`, `@impl(Clone, Fmt)`, ..., and inner attributes such as `@!strict`
-syn match oofAttribute display '@!\=\h\w*'
+" The attribute with its arguments is one item (also `impl` in `@impl` is no keyword there).
+syn match oofAttribute display '@!\=\h\w*\%(([^)]*)\)\='
 
 " Function calls `f(..)`, `f[T](..)`, methods `x.f(..)` and move calls `p->join()`
 syn match oofFunction display '\<[[:lower:]_]\w*\ze\s*\%(\[[^]]*\]\)\=\s*('
@@ -116,7 +117,8 @@ hi def link oofBuiltin      Function
 hi def link oofPrimitive    Type
 hi def link oofTypeName     Type
 hi def link oofConstName    Constant
-hi def link oofAttribute    PreProc
+" attributes are violet and bold (as in the VS Code extension)
+hi def oofAttribute ctermfg=140 guifg=#B180D7 cterm=bold gui=bold
 hi def link oofNumber       Number
 hi def link oofFloat        Float
 hi def link oofEscape       SpecialChar

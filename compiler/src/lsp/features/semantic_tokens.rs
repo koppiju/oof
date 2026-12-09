@@ -1,7 +1,7 @@
 //! Semantic tokens (full document): every name classified by what it denotes, so that editors can tell types from
 //! values where the syntax cannot (D70: `f[x]` applies a generic function to a type argument or indexes a value),
-//! plus keywords, the contextual modifier `copy` and attributes. Functions called with `->` are methods, like the ones
-//! called with `.`.
+//! plus keywords, the contextual modifier `copy` and attributes (one token each, with their arguments, of the custom
+//! type `attribute`). Functions called with `->` are methods, like the ones called with `.`.
 //!
 //! Only the control-flow keywords (and `unsafe`, D126) are sent as `keyword` (which VS Code colours like
 //! `keyword.control`); the others have token types of their own (declaring, modifying and constant keywords, the
@@ -43,7 +43,8 @@ enum TokenType {
     Variable,
     TypeParameter,
     Keyword,
-    Decorator,
+    /// an attribute with its arguments: `@affine`, `@impl(Clone, Fmt)`, `@!static(bounds)`
+    Attribute,
     /// `struct`, `enum`, `trait`, `impl`, `errset`, `extern`, `fn`
     DeclarationKeyword,
     /// `mut`, `override`, `unsafe`
@@ -68,7 +69,7 @@ const TOKEN_TYPES: [SemanticTokenType; 18] = [
     SemanticTokenType::VARIABLE,
     SemanticTokenType::TYPE_PARAMETER,
     SemanticTokenType::KEYWORD,
-    SemanticTokenType::DECORATOR,
+    SemanticTokenType::new("attribute"),
     // declared by the VS Code extension (`contributes.semanticTokenTypes`)
     SemanticTokenType::new("declarationKeyword"),
     SemanticTokenType::new("modifierKeyword"),
@@ -126,7 +127,7 @@ impl FileView<'_> {
         tokens.extend(primitives.map(primitive));
         tokens.extend(type_parameter_tokens(&module.ast.items, &names));
         tokens.extend(copy_modifiers(&module.ast.items));
-        tokens.extend(keyword_and_attribute_tokens(&lexed));
+        tokens.extend(keyword_and_attribute_tokens(&lexed, &module.source));
         SemanticTokens { result_id: None, data: self.encode(tokens) }
     }
 
@@ -275,15 +276,15 @@ fn keyword_token_type(k: Keyword) -> Option<TokenType> {
 }
 
 /// The keywords, the contextual `own` of `#own T` and the attributes (`@name`, `@!name`) among the tokens of the file,
-/// also in the holes of f-strings.
-fn keyword_and_attribute_tokens(tokens: &[crate::passes::lexer::Token]) -> Vec<Token> {
+/// also in the holes of f-strings. The tokens are those of the source text `src`.
+fn keyword_and_attribute_tokens(tokens: &[crate::passes::lexer::Token], src: &str) -> Vec<Token> {
     let mut out = Vec::new();
     for (i, t) in tokens.iter().enumerate() {
         match &t.kind {
             TokenKind::FStr(parts) => {
                 for part in parts {
                     if let FPart::Hole(hole) = part {
-                        out.extend(keyword_and_attribute_tokens(&hole.tokens));
+                        out.extend(keyword_and_attribute_tokens(&hole.tokens, src));
                     }
                 }
             }
@@ -298,13 +299,44 @@ fn keyword_and_attribute_tokens(tokens: &[crate::passes::lexer::Token]) -> Vec<T
                 }
             }
             TokenKind::Punct(Punct::At) => {
-                let name = tokens[i + 1..].iter().find(|n| n.kind != TokenKind::Punct(Punct::Bang));
-                if let Some(name) = name.filter(|n| matches!(n.kind, TokenKind::Ident(_))) {
-                    out.push(Token { span: t.loc.to(name.loc), ty: TokenType::Decorator, modifiers: 0 });
+                if let Some(span) = attribute_span(tokens, i, src) {
+                    out.push(Token { span, ty: TokenType::Attribute, modifiers: 0 });
                 }
             }
             _ => {}
         }
     }
     out
+}
+
+/// The span of the attribute whose `@` is `tokens[at]`: `@name` or `@!name` (the name may be a keyword, as in
+/// `@impl`) together with its arguments `(..)` if they end on the same line, so that it is one token. The tokens
+/// it covers (the name, the traits in `@impl(Clone)`) are not classified on their own (`encode` drops overlaps).
+fn attribute_span(tokens: &[crate::passes::lexer::Token], at: usize, src: &str) -> Option<Span> {
+    let bang = usize::from(tokens.get(at + 1)?.kind == TokenKind::Punct(Punct::Bang));
+    let name_at = at + 1 + bang;
+    let name = tokens.get(name_at)?;
+    if !matches!(name.kind, TokenKind::Ident(_) | TokenKind::Keyword(_)) {
+        return None;
+    }
+    let span = tokens[at].loc.to(name.loc);
+    if tokens.get(name_at + 1).is_none_or(|t| t.kind != TokenKind::Punct(Punct::LParen)) {
+        return Some(span);
+    }
+    let mut depth = 0usize;
+    for t in &tokens[name_at + 1..] {
+        match t.kind {
+            TokenKind::Punct(Punct::LParen) => depth += 1,
+            TokenKind::Punct(Punct::RParen) => {
+                depth -= 1;
+                if depth == 0 {
+                    let whole = span.to(t.loc);
+                    let one_line = !src.get(whole.lo..whole.hi).is_some_and(|text| text.contains('\n'));
+                    return Some(if one_line { whole } else { span });
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(span)
 }

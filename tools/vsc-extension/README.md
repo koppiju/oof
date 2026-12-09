@@ -33,6 +33,7 @@ change when the server starts. In VS Code's default dark themes (Dark Modern, Da
 | `true` `false` `none` `some` | `constant.language.*` | `constantKeyword` | dark blue `#569CD6` |
 | `pub` `copy` | `storage.modifier.* variable.other.enummember.oof` | `visibilityModifier` | light blue `#4FC1FF` (like variants) |
 | `new` `typeof` `sizeof`, `this`, `Self`, `discard` `ignore` | `keyword.operator.*`, `variable.language.this`, `entity.name.type.self`, `keyword.other.discard` | none (grammar only) | as the theme colours these scopes |
+| attributes with their arguments: `@affine`, `@impl(Clone, Fmt)`, `@!static(bounds)` | `entity.other.attribute-name.oof` (one token) | `attribute` (one token) | violet `#B180D7`, bold (a default of the extension) |
 | f-string holes `f"x = {x:>8}"` | `meta.embedded.line.oof` (code), `constant.other.placeholder.oof` (`:>8`) | the words in the hole | as code |
 
 The colours come from the theme files of VS Code (`theme-defaults/themes/dark_vs.json`, included by
@@ -40,7 +41,10 @@ The colours come from the theme files of VS Code (`theme-defaults/themes/dark_vs
 `#569CD6`, `keyword.control` is `#C586C0`, `variable.other.enummember` is `#4FC1FF`. VS Code colours the standard
 semantic token type `keyword` like `keyword.control`, which is why only control-flow keywords use it; the custom
 types are declared in `package.json` (`contributes.semanticTokenTypes`) and mapped to the scopes above
-(`contributes.semanticTokenScopes`), so other themes colour them like the grammar's scopes as well.
+(`contributes.semanticTokenScopes`), so other themes colour them like the grammar's scopes as well. Attributes have no
+colour of their own in the default themes; the extension contributes one (`contributes.configurationDefaults`: a
+semantic token rule `attribute:oof` and a TextMate rule for `entity.other.attribute-name.oof`), which user settings
+override.
 
 ## Settings
 

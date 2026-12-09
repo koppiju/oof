@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Attributes are one token with their arguments (`@impl(Clone, Fmt)`; `impl` is no keyword there), of the semantic
+  token type `attribute`, coloured violet and bold by default (configuration defaults of the extension).
 - f-strings (`f"x = {x:>8}"`, 0.0.7): the holes are coloured as code, `{{`/`}}` as escapes and the format
   specification as a placeholder; the `%` placeholders of plain strings are gone.
 - `unsafe` has the colour of control flow, `as` and the `own` of `#own T` that of modifiers such as `mut`; `ignore`

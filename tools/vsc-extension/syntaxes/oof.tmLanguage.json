@@ -229,21 +229,8 @@
       ]
     },
     "attributes": {
-      "match": "(@)(!)?([A-Za-z_]\\w*)",
-      "captures": {
-        "0": {
-          "name": "meta.attribute.oof"
-        },
-        "1": {
-          "name": "punctuation.definition.attribute.oof"
-        },
-        "2": {
-          "name": "punctuation.definition.attribute.inner.oof"
-        },
-        "3": {
-          "name": "entity.other.attribute-name.oof"
-        }
-      }
+      "match": "@!?[A-Za-z_]\\w*(?:\\([^)]*\\))?",
+      "name": "meta.attribute.oof entity.other.attribute-name.oof"
     },
     "function-definition": {
       "name": "meta.function.definition.oof",
