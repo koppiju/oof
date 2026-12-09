@@ -4,6 +4,19 @@
 use super::*;
 
 impl Window<'_> {
+    /// [`Self::feasible`], known without the check for a state whose start part is that of a state found feasible
+    /// before (the check depends on nothing else); a feasible state remembers its start part.
+    pub(super) fn feasible_known(&self, st: &mut State) -> bool {
+        if st.feasible_start.as_ref().is_some_and(|part| part.matches(st)) {
+            return true;
+        }
+        let feasible = self.feasible(st);
+        if feasible {
+            st.feasible_start = Some(std::rc::Rc::new(StartPart::of(st)));
+        }
+        feasible
+    }
+
     /// Whether the state is possible, by what ownership through a single chain of owner fields implies: an object
     /// below another one is reached through that one's owner field, which is then not `none`; and of two objects of
     /// one chain, one is below the other, so they cannot both end the chain.
