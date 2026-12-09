@@ -74,6 +74,7 @@
 //! The facts analysis ([`super::facts`]) holds the fact `Clean` from a sync point until the first statement for
 //! which [`Candidates::disturbs`] holds; while it does, the invariants are true of every object the body names.
 
+mod callers;
 mod index;
 mod scan;
 mod state;
@@ -1029,36 +1030,6 @@ fn may_hold_free(rel: &TypeRel, t: TyId, s: TyId) -> bool {
     go(rel, t, s, &mut BTreeSet::new())
 }
 
-/// The types of the locals of functions that may be *calling* `f` (directly or through other functions; `f` itself
-/// may be running further up) which may hold a value at a call from which `f` can be reached.
-fn held_by_callers(rel: &TypeRel, bodies: &HashMap<DefId, Body>, f: DefId) -> Vec<TyId> {
-    let reaching = reaching(rel, bodies, f);
-    let mut out = BTreeSet::new();
-    for body in bodies.values() {
-        for (callee, held) in holders_across_calls(rel, body, &|_| true) {
-            if callee.is_none_or(|c| reaching.contains(&c)) {
-                out.extend(held.into_iter().map(|l| body.locals[l.0 as usize].ty));
-            }
-        }
-    }
-    out.into_iter().collect()
-}
-
-/// The functions from which `f` is reached by direct calls and by the destructors that destructions run (`f`
-/// itself: it may be running further up).
-fn reaching(rel: &TypeRel, bodies: &HashMap<DefId, Body>, f: DefId) -> BTreeSet<DefId> {
-    let mut reaching: BTreeSet<DefId> = [f].into_iter().collect();
-    loop {
-        let calls = |body: &Body| super::summaries::callees(rel, body).into_iter().flatten().any(|c| reaching.contains(&c));
-        let more: Vec<DefId> =
-            bodies.iter().filter(|(d, body)| !reaching.contains(d) && calls(body)).map(|(d, _)| *d).collect();
-        if more.is_empty() {
-            return reaching;
-        }
-        reaching.extend(more);
-    }
-}
-
 /// The proven invariants of a program.
 pub(crate) type Invariants = Candidates;
 
@@ -1290,16 +1261,17 @@ impl Candidates {
         if self.destructions.is_empty() {
             return Vec::new();
         }
+        let calling = callers::Callers::new(rel, bodies);
         let mut unbound: HashMap<DefId, TySet> = HashMap::new();
         let mut callers: HashMap<DefId, Vec<TyId>> = HashMap::new();
         let mut holds = |id: &InstrId, p: &window::Premises| {
             let free = p.roots.is_empty() || {
-                let unbound = unbound.entry(id.item).or_insert_with(|| unbound_roots(rel, bodies, id.item));
+                let unbound = unbound.entry(id.item).or_insert_with(|| calling.unbound_roots(id.item));
                 !unbound.all && p.roots.iter().all(|r| !unbound.set.contains(r))
             };
             // no variable of a calling function holds an object of these structs
             let unheld = p.owners.is_empty() || {
-                    let held = callers.entry(id.item).or_insert_with(|| held_by_callers(rel, bodies, id.item));
+                    let held = callers.entry(id.item).or_insert_with(|| calling.held_by_callers(id.item));
                     p.owners.iter().all(|s| !held.iter().any(|t| may_hold_free(rel, *t, *s)))
                 };
             let headerless = bodies.get(&id.item).is_some_and(|b| {
@@ -1732,140 +1704,6 @@ fn frame_linked(rel: &TypeRel, body: &Body) -> BTreeSet<Local> {
         if place.global.is_none() && matches!(rel.first_crossing(&body.locals, place), (_, super::types::Crossing::None)) {
             out.insert(place.local);
         }
-    }
-    out
-}
-
-/// The heap root types that a counted link held by a local of a function that may be *calling* `f` (directly or
-/// through other functions) may point into: the possible roots (by the link's target type) of every counted
-/// holder that may hold a link at a call from which `f` can be reached (a call through a pointer, or a destructor
-/// run, may reach every function). A destruction check of `f` on other roots reads counts to which only stored
-/// links and the locals of `f` contribute; the window check accounts for both.
-fn unbound_roots(rel: &TypeRel, bodies: &HashMap<DefId, Body>, f: DefId) -> TySet {
-    let reaching = reaching(rel, bodies, f);
-    let mut out = TySet::default();
-    for body in bodies.values() {
-        for (callee, held) in holders_across_calls(rel, body, &|l| rel.is_linkish(body.locals[l.0 as usize].ty)) {
-            if callee.is_some_and(|c| !reaching.contains(&c)) {
-                continue;
-            }
-            for l in held.into_iter().filter(|l| !body.uncounted_links.contains(l)) {
-                match link_target(rel, body.locals[l.0 as usize].ty) {
-                    Some(target) => out.extend(&rel.heap_containers(target)),
-                    None => out.all = true,
-                }
-            }
-        }
-    }
-    out
-}
-
-/// For every call of the body and every destructor that a destruction runs: the function that is called (`None`
-/// if it is not known: a call through a pointer, the destruction of a value of unknown type) and the locals of the
-/// wanted kind (`wanted`: of link type, for the callers) that may hold a value meanwhile.
-fn holders_across_calls(
-    rel: &TypeRel,
-    body: &Body,
-    wanted: &dyn Fn(Local) -> bool,
-) -> Vec<(Option<DefId>, BTreeSet<Local>)> {
-    type Held = BTreeSet<Local>;
-    let linkish = wanted;
-    let read = |held: &mut Held, o: &Operand| {
-        if let Operand::Move(p) = o
-            && let Some(l) = p.whole_local()
-        {
-            held.remove(&l);
-        }
-    };
-    // (a write to a part of the variable fills it too; a write behind a pointer or to an element does not)
-    let write = |held: &mut Held, dest: &Place| {
-        let inline = dest.global.is_none()
-            && matches!(rel.first_crossing(&body.locals, dest), (_, super::types::Crossing::None));
-        if inline && linkish(dest.local) {
-            held.insert(dest.local);
-        }
-    };
-    // the effect of a statement; `Some` with the holders at a destruction that runs user code
-    let statement = |held: &mut Held, st: &StatementKind| -> Option<Held> {
-        match st {
-            StatementKind::Assign(dest, rv) => {
-                rv.operands().into_iter().for_each(|o| read(held, o));
-                write(held, dest);
-                None
-            }
-            StatementKind::SetNone(p) => {
-                if let Some(l) = p.whole_local() {
-                    held.remove(&l);
-                }
-                None
-            }
-            StatementKind::StorageLive(l) | StatementKind::StorageDead(l) => {
-                held.remove(l);
-                None
-            }
-            StatementKind::Drop(_) | StatementKind::DestroyGroup { .. } => {
-                let places = super::summaries::destroyed_places(st).map_or(&[][..], |(places, _)| places);
-                places.iter().filter_map(Place::whole_local).for_each(|l| {
-                    held.remove(&l);
-                });
-                super::summaries::runs_destructors(rel, body, st).then(|| held.clone())
-            }
-            _ => None,
-        }
-    };
-    // (intrinsics that run no code of the program: no function is called from them)
-    let quiet = |callee: &Callee| {
-        use crate::datastructures::ir::hir::Intrinsic;
-        super::facts::is_transparent(callee)
-            || matches!(callee, Callee::Intrinsic { kind, .. } if kind.is_memory_predicate())
-            || matches!(callee, Callee::Intrinsic {
-                kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Replace | Intrinsic::Swap, ..
-            })
-    };
-    // the holders at the call that ends the block (after its arguments are moved), and after it
-    let terminator = |held: &mut Held, t: &TerminatorKind| -> Option<(Option<DefId>, Held)> {
-        let TerminatorKind::Call { callee, args, destination, .. } = t else { return None };
-        args.iter().for_each(|o| read(held, o));
-        let known = match callee {
-            Callee::Fn(f) => Some(*f),
-            _ => None,
-        };
-        let during = (!quiet(callee)).then(|| (known, held.clone()));
-        write(held, destination);
-        during
-    };
-    let transfer = |b: usize, s: &Held| {
-        let mut held = s.clone();
-        let bb = &body.blocks[b];
-        for st in &bb.statements {
-            statement(&mut held, &st.kind);
-        }
-        terminator(&mut held, &bb.terminator.kind);
-        super::dataflow::same_on_all_edges(body, b, Some(held))
-    };
-    let join = |acc: &mut Held, new: &Held| {
-        let before = acc.len();
-        acc.extend(new.iter().copied());
-        acc.len() != before
-    };
-    let params: Held = (1..=body.arg_count).map(|i| Local(i as u32)).filter(|l| linkish(*l)).collect();
-    let mut out = Vec::new();
-    for (b, s) in super::dataflow::forward(body, params, &join, &transfer).into_iter().enumerate() {
-        let Some(mut held) = s else { continue };
-        let bb = &body.blocks[b];
-        for st in &bb.statements {
-            if let Some(during) = statement(&mut held, &st.kind) {
-                // the destructors of the types of the destroyed values
-                let places = super::summaries::destroyed_places(&st.kind).map_or(&[][..], |(places, _)| places);
-                for p in places {
-                    match rel.place_ty(&body.locals, p) {
-                        Some(t) => out.extend(rel.destructors(t).into_iter().map(|d| (Some(d), during.clone()))),
-                        None => out.push((None, during.clone())),
-                    }
-                }
-            }
-        }
-        out.extend(terminator(&mut held, &bb.terminator.kind));
     }
     out
 }
