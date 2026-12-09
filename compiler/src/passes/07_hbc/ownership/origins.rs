@@ -35,8 +35,11 @@
 //!   only) grows the subtrees of `z`'s objects by the subtrees of `v`'s objects: `z` keeps the bases `v` has;
 //! - an install through a link, into a global or into an unknown place may grow any subtree: every local keeps
 //!   the bases `v` has;
-//! - a call (other than the printing intrinsics and `len`) or a user destructor may install anything: all facts
-//!   are dropped.
+//! - `replace(l, v)` runs no code of the program: it is the move of the old value out of `*l` and the install of
+//!   `v` into `*l` (through the link), in that order. It is followed only where `l` is a local of link type and
+//!   the result goes into a local; every other `replace` counts as any other call;
+//! - any other call (other than the printing intrinsics and `len`) or a user destructor may install anything: all
+//!   facts are dropped.
 //!
 //! (B) comes from creating a link to a place below a base, `r = &mut (*b).π` (`r` then also has the bases `b` was
 //! derived from), and from copying a link. Installs keep it (they only add owners). It is lost when an ancestor of
@@ -382,15 +385,41 @@ impl OriginFlow<'_> {
     }
 
     fn terminator(&self, s: &mut Provenance, t: &TerminatorKind) {
-        let TerminatorKind::Call { callee, destination, .. } = t else { return };
+        let TerminatorKind::Call { callee, args, destination, .. } = t else { return };
         let harmless = matches!(
             callee,
             Callee::Intrinsic { kind: Intrinsic::Println | Intrinsic::Print | Intrinsic::Len, .. }
         );
-        if harmless && self.in_local(destination) {
+        let replaced = match (callee, args.as_slice()) {
+            (Callee::Intrinsic { kind: Intrinsic::Replace, .. }, [link, value]) => self.replaced(link).zip(Some(value)),
+            _ => None,
+        };
+        if let Some((target, value)) = replaced.filter(|_| self.in_local(destination)) {
+            self.replace(s, destination, &target, value);
+        } else if harmless && self.in_local(destination) {
             s.forget_local(destination.local);
         } else {
             s.clear();
         }
+    }
+
+    /// The place `replace` exchanges the value of, if its link is held by a local: the target of that link.
+    fn replaced(&self, link: &Operand) -> Option<Place> {
+        let holder = link.place()?.whole_local()?;
+        let is_link = matches!(self.rel.kind(self.body.local(holder).ty), TyKind::Link { .. });
+        is_link.then(|| Place::local(holder).project(Projection::Deref))
+    }
+
+    /// `destination = replace(&mut target, value)` runs no code of the program: it moves the old value out of
+    /// `target` (a move out from below the link, into the own storage of a local) and installs `value` there (an
+    /// install through a link).
+    fn replace(&self, s: &mut Provenance, destination: &Place, target: &Place, value: &Operand) {
+        let moved_out = Rvalue::Use(Operand::Move(target.clone()));
+        let old = self.value_origins(s, &moved_out);
+        self.detach(s, &moved_out);
+        if let Some(installed) = self.operand_origins(s, value) {
+            self.install(s, target, &installed);
+        }
+        Self::write_local(s, destination, old, BTreeSet::new());
     }
 }

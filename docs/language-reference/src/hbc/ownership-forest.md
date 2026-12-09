@@ -62,7 +62,12 @@ The compiler proves the rule where it can. It always succeeds when
   The proof is kept across the statements in between as long as they cannot make X own the target of `b`:
 
   - owners installed into X (or, through a link, anywhere) must themselves have been taken from below `b`;
-  - no function is called and no user destructor runs (they could install anything);
+  - no function is called and no user destructor runs (they could install anything); `replace(l, v)` is no
+    such call (*since 0.0.16, preview*) if `l` is a variable of link type and the result goes into a local
+    variable or temporary: it moves the old value out of the target of `l` and installs `v` there, so the value
+    it returns was taken from there (`match replace(this, Json::Null) { ..., other => *this = other }` puts it
+    back). Every other `replace` (of a place named in the call, `replace(&mut n.next, v)`, or with its result
+    stored through a link) ends the proof like a call;
   - X does not own shared-mutable storage (`sync`) that could own Y's storage: another thread could install
     below X at any time, also while this thread holds a lock;
   - `b` is not reassigned, and neither `b` nor the local holding X is linked itself;
