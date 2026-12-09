@@ -96,7 +96,7 @@ out `copy` is how values are made unique (a handle, a ticket). `Copy` cannot be 
 
 ```oof
 copy struct Point(i32 x, i32 y)
-@affine struct Ticket(u32 id)
+struct Ticket(u32 id)
 
 p := Point(1, 2)
 q := p                  // copy: `p` stays usable

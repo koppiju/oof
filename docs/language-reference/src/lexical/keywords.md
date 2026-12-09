@@ -28,9 +28,9 @@ while
 `static` has no meaning since 0.0.2 (it introduced global variables in 0.0.1) and `class` none since 0.0.5 (a class is
 now a `struct`, see [Structs](../items/structs.md)); both stay reserved so that old code gets a clear error.
 
-`smu`, `empty`, `all`, `copy` and `own` are *contextual* keywords (`own` only directly after `#`: `#own T`, *since
-0.0.7*). `copy` is a modifier directly before `struct` or `enum`
-(`copy struct Point(i32 x, i32 y)`, *since 0.0.5*) and an ordinary identifier elsewhere. `empty` and `all` denote the builtin error sets where an
+`smu`, `empty`, `all`, `copy`, `linear` and `own` are *contextual* keywords (`own` only directly after `#`: `#own T`,
+*since 0.0.7*). `copy` and `linear` are modifiers directly before `struct` or `enum` (`copy struct Point(i32 x, i32
+y)`, *since 0.0.5*; `linear struct File(i32 fd)`, *since 0.0.7*) and ordinary identifiers elsewhere. `empty` and `all` denote the builtin error sets where an
 error set is expected and are ordinary identifiers elsewhere (`List::empty()`). `smu` is a modifier in declarations
 (`smu x := 0`) and a qualifier in types (`&smu T`, `*smu T`, see [Concurrency](../concurrency.md)), and an ordinary
 identifier elsewhere.

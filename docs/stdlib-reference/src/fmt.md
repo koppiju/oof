@@ -22,7 +22,7 @@ pub trait Fmt {
 ```oof
 @impl(Fmt) copy struct Point(i32 x, i32 y)
 
-@affine struct Celsius(f64 degrees)
+struct Celsius(f64 degrees)
 
 impl Fmt for Celsius {
     u0 .fmt(&mut Formatter out) { out.write(f"{this.degrees:.1} °C") }

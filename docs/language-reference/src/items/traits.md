@@ -252,10 +252,11 @@ trait Affine {}
 (see [Destructors](../ownership/lifecycle.md#destructors)).
 
 1. Every copy type is `Affine`.
-2. A struct or enum is `Affine` if it is declared `@affine`, or if its destructor is `@implicit pub`. A linear type
-   (no `@affine`, an explicit destructor) and a type whose `@implicit` destructor is private are not.
+2. A struct or enum is `Affine` if it is declared without `copy` and `linear` (*since 0.0.7*; before, with
+   `@affine`), or if its destructor is `@implicit pub`. A linear type (declared `linear`, an explicit destructor)
+   and a type whose `@implicit` destructor is private are not.
 3. Owners `*T`, buffers `[T]`, arrays `[T; N]` and optionals `?T` are `Affine` if `T` is. Promises are never `Affine`.
-4. A type parameter is `Affine` if it is bounded by `Affine` or `Copy`. The type parameters of an `@affine` struct or
+4. A type parameter is `Affine` if it is bounded by `Affine` or `Copy`. The type parameters of an affine struct or
    enum without a written destructor are implicitly bounded by `Affine` (see
    [Affine structs](structs.md#affine-structs)), so that its field-wise destructor can destroy every field.
 5. `Affine` cannot be implemented by hand: `impl Affine for T {}` is a compile error. A bound `T: Affine` lets generic
@@ -295,7 +296,7 @@ writing the impls by hand:
 
 ```oof
 @impl(Clone)
-@affine struct Document([char] title, [[char]] paragraphs)
+struct Document([char] title, [[char]] paragraphs)
 ```
 
 1. The arguments are paths to traits. `@impl` is allowed only on structs; an `@impl` without arguments

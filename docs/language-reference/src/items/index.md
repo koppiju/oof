@@ -87,7 +87,6 @@ attribute in an invalid position, an unknown attribute, or the same attribute wr
 | Attribute | Applies to | Meaning | Described in |
 |---|---|---|---|
 | `@impl(Trait, ...)` | struct | the compiler implements the traits (`Clone`, `Fmt`) | [Traits](traits.md#compiler-implemented-traits) |
-| `@affine` | struct, enum | values may be destroyed implicitly everywhere (*since 0.0.5*) | [Structs](structs.md#affine-structs) |
 | `@implicit_discardable` | function, method | result may be ignored | [Functions](functions.md#discarding-results) |
 | `@implicit` | `drop` | the destructor runs implicitly (*since 0.0.5*; destructors are explicit otherwise) | [Object lifecycle](../ownership/lifecycle.md#destructors) |
 | `@implicit` | `init` constructor (planned), `extend` entry | enables implicit conversions | [Structs](structs.md#implicit-constructors), [`extend`](extend.md) |
@@ -98,7 +97,7 @@ attribute in an invalid position, an unknown attribute, or the same attribute wr
 
 ```oof
 @impl(Clone)
-@affine pub struct Image(pub u32 width, pub u32 height, [u8] pixels)
+pub struct Image(pub u32 width, pub u32 height, [u8] pixels)
 
 @implicit_discardable
 pub u32 resize(&mut Image img, u32 width) { img.width = width; width }

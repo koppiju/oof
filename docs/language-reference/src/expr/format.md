@@ -62,7 +62,7 @@ is a radix on a value that is not an integer.
 ## Implementing `Fmt`
 
 ```oof
-@affine struct Celsius(f64 degrees)
+struct Celsius(f64 degrees)
 
 impl Fmt for Celsius {
     u0 .fmt(&mut Formatter out) { out.write(f"{this.degrees:.1} °C") }

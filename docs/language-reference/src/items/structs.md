@@ -1,24 +1,27 @@
 # Structs
 
-A struct is a nominal product type: a named sequence of named fields. Every struct is one of two kinds
-(*since 0.0.5*; before, the two kinds were written `struct` and `class`):
+A struct is a nominal product type: a named sequence of named fields. Every struct is one of three kinds
+(*since 0.0.5*; before, the kinds were written `struct` and `class`; the defaults changed in 0.0.7):
 
 - a **copy struct**, declared `copy struct`, is a [copy type](../ownership/copy-move.md): assigning or passing a
   value duplicates it, and the original stays usable. It holds only copy types and has no destructor.
-- a **struct** without `copy` is a *move type*: assigning or passing a value moves it, and the source is no longer
-  usable. It may hold anything (owners, growable arrays, other move types, promises) and has a
-  [destructor](../ownership/lifecycle.md#destructors). By default it is *linear*: its values are never destroyed
-  implicitly but must be consumed explicitly, for example with `T::drop(x)`. Declared `@affine`, its values may
-  also go out of scope and are then destroyed implicitly.
+- a **struct** without a modifier is an *affine move type*: assigning or passing a value moves it, and the source
+  is no longer usable. It may hold owners, growable arrays and other affine types, and has a
+  [destructor](../ownership/lifecycle.md#destructors) that runs implicitly where a value goes out of scope.
+- a **linear struct**, declared `linear struct` (*since 0.0.7*), is a move type whose values are never destroyed
+  implicitly but must be consumed explicitly, for example with `T::drop(x)`. It may hold anything, also linear
+  values such as promises and owning raw pointers.
 
 ```text
-struct_decl  = [ "copy" ] "struct" identifier [ generic_params ]
+struct_decl  = [ "copy" | "linear" ] "struct" identifier [ generic_params ]
                "(" [ field { "," field } [ "," ] ] ")" ;
 field        = [ "pub" ] type identifier ;
 ```
 
-`copy` is a contextual keyword: it is a modifier only directly before `struct` or `enum`, and an ordinary identifier
-elsewhere. Struct declarations can be preceded by the attributes [`@impl`](#impl) and [`@affine`](#affine).
+`copy` and `linear` are contextual keywords: they are modifiers only directly before `struct` or `enum`, and
+ordinary identifiers elsewhere. A type is either `copy` or `linear`, never both. Struct declarations can be preceded
+by the attribute [`@impl`](#impl). The attribute `@affine` of 0.0.5–0.0.6 was removed in 0.0.7: structs are affine
+without it, and the compiler reports it with a fix that deletes it.
 `generic_params` are described in [Generics](../types/generics.md). The fields are listed in parentheses, like the
 parameters of the field-wise constructor `Point(1, 2)` that creates a value (see
 [Construction](../ownership/lifecycle.md#construction)); there is one syntax for every product type, also for
@@ -35,36 +38,36 @@ pub copy struct Span(
 
 copy struct Marker()         // a struct without fields
 
-@affine struct Node(
+struct Node(
     i32       value,
     ?*Node    next,          // an owner: only a move type may hold one
 )
 
-struct File(i32 fd)          // linear: every `File` must be consumed explicitly
+linear struct File(i32 fd)          // linear: every `File` must be consumed explicitly
 ```
 
 ## Choosing the kind
 
-| | `copy struct` | `@affine struct` | `struct` |
+| | `copy struct` | `struct` | `linear struct` |
 |---|---|---|---|
 | transfer | copied | moved | moved |
-| field types | copy types only | any type except `u0` | any type except `u0` |
+| field types | copy types only | affine types (others need a written destructor) | any type except `u0` |
 | destructor | not allowed | implicit and public (provided or written) | explicit and private (provided), or written |
 | going out of scope | allowed | allowed everywhere | an error: the value must be consumed |
 | `Copy` / `Clone` | always both | `Clone` with `@impl(Clone)` or an `impl Clone` | the same |
 | type parameters | implicitly bounded by `Copy` | implicitly bounded by `Affine` (without a written destructor) | no implicit bound |
 
 A copy struct is the right choice for plain data (points, colors, small records of numbers and links). A type that
-owns memory and may simply be forgotten (a tree, a list, a buffer) is an `@affine struct`. A type whose values stand
+owns memory and may simply be forgotten (a tree, a list, a buffer) is a plain `struct`. A type whose values stand
 for a resource or an obligation that must not be dropped silently (a file handle, a lock token, a ticket, a pending
-request) is a plain `struct`: the compiler then checks that every value is consumed on every path.
+request) is a `linear struct`: the compiler then checks that every value is consumed on every path.
 
 `class` is no longer part of the language (*since 0.0.5*). It stays reserved, and a declaration with `class` is
 reported (and checked as a `struct`):
 
 ```text
-error: `class` is gone: write `struct` (a move type that must be destroyed explicitly) and add `@affine` to destroy
-       its values implicitly
+error: `class` is gone: write `struct` (a move type whose values are destroyed implicitly), or `linear struct` if
+       they must be destroyed explicitly
 ```
 
 ## Rules
@@ -77,7 +80,7 @@ error: `class` is gone: write `struct` (a move type that must be destroyed expli
    ```oof
    copy struct Bad(u32 v, ?Bad next)        // error: `Bad` contains itself (infinite size)
    copy struct Item(u32 v, ?&Item next)     // ok
-   @affine struct Cell(u32 v, ?*Cell next)  // ok
+   struct Cell(u32 v, ?*Cell next)          // ok
    ```
 
 4. Fields are private unless marked `pub`. See [Visibility](visibility.md).
@@ -87,11 +90,11 @@ error: `class` is gone: write `struct` (a move type that must be destroyed expli
 
    ```oof
    copy struct Holder(*u32 p)     // error: field `p` of the copy type `Holder` has type `*u32`, which is not a copy type
-   @affine struct Holder(*u32 p)  // ok
+   struct Holder(*u32 p)          // ok
    ```
 
 6. A copy struct cannot have a [destructor](../ownership/lifecycle.md#destructors): it is duplicated bit by bit, so
-   there is no single value whose end a destructor could mark. `@affine` on a copy struct is redundant (a warning).
+   there is no single value whose end a destructor could mark.
 7. The type parameters of a generic copy struct are implicitly bounded by `Copy`, so every instance is a copy type
    (see [Generics](../types/generics.md#generic-structs)).
 8. A struct without `copy` is never a copy type, even if all its fields are copy types. `impl Copy` and
@@ -103,7 +106,8 @@ Because of rules 5–7 a copy struct implements the intrinsic traits [`Copy`](tr
 
 ## Linear structs
 
-*Since 0.0.5.* A struct declared without `copy` and without `@affine` is *linear*. If its module declares no
+*Since 0.0.5* (*since 0.0.7* declared `linear`; before, every struct without `copy` and `@affine` was linear). A
+struct declared `linear struct` is *linear*. If its module declares no
 destructor for it, the compiler provides one: an explicit, private, field-wise `u0 drop(Self self) {}`. Every value
 must then be consumed on every path:
 
@@ -118,7 +122,7 @@ Letting a value go out of scope, `discard`, overwriting it, or destroying it as 
 error, which names the consuming functions visible there (see [Destructors](../ownership/lifecycle.md#destructors)):
 
 ```oof
-struct File(i32 fd)
+linear struct File(i32 fd)
 
 impl File {
     pub Self open(i32 fd) { Self(fd) }
@@ -138,40 +142,43 @@ A field of a linear type (or one that stores a linear value, such as a promise) 
 such field; such a struct writes its own destructor, which consumes those fields:
 
 ```oof
-struct Lease(i32 id)
-struct Worker(Lease lease, i32 hours)     // error: the provided destructor of `Worker` cannot destroy field `lease`
+linear struct Lease(i32 id)
+linear struct Worker(Lease lease, i32 hours)  // error: the provided destructor of `Worker` cannot destroy field `lease`
 
-struct Shift(Lease lease, i32 hours)
+linear struct Shift(Lease lease, i32 hours)
 impl Shift {
     u0 drop(Self self) { Lease::drop(self.lease) }   // explicit: consumes `self`, may move its fields out
 }
 ```
 
 A written destructor without `@implicit` is explicit as well: it replaces the provided one, and the struct stays
-linear. With `@implicit` it is run by implicit destruction: a private `@implicit u0 drop(..)` makes the struct
-affine inside its module (and linear outside of it), an `@implicit pub u0 drop(..)` makes it affine everywhere (see
+linear. A private `@implicit u0 drop(..)` makes a linear struct affine inside its module (and linear outside of it);
+an `@implicit pub` destructor would make it affine everywhere and is a compile error whose fix removes `linear` (see
 [Destructors](../ownership/lifecycle.md#destructors)). The type parameters of a linear struct have no implicit bound,
 so a generic linear struct may hold linear values; its provided destructor is then rejected for the instances whose
 fields it cannot destroy.
 
 ## Affine structs
 
-*Since 0.0.5.* `@affine` declares that values of the struct may be destroyed implicitly *everywhere*: they may go out
-of scope, be overwritten or `discard`ed, and be destroyed as part of other values.
+*Since 0.0.5* (*since 0.0.7* without a modifier; before, declared `@affine`). The values of a struct declared without
+`copy` and `linear` may be destroyed implicitly *everywhere*: they may go out of scope, be overwritten or
+`discard`ed, and be destroyed as part of other values.
 
 1. Without a written destructor, the compiler provides an implicit, public, field-wise destructor. Every field type
-   must then be affine everywhere: a copy type, an `@affine` type, a type with an `@implicit pub` destructor, or an
-   owner, growable array, array or optional of affine types. Otherwise the compiler reports the struct, naming each
-   field that is not affine. The type parameters of such a struct are implicitly bounded by
+   must then be affine everywhere: a copy type, an affine struct or enum, a type with an `@implicit pub` destructor,
+   or an owner, growable array, array or optional of affine types. Otherwise the compiler reports the struct, naming
+   each field that is not affine, with a fix that declares it `linear` (or write a destructor, rule 2). A field
+   holding an owning raw pointer `#own T` is never affine: only code the programmer writes can free it. The type
+   parameters of such a struct are implicitly bounded by
    [`Affine`](traits.md#affine), so that the provided destructor can destroy the fields of every instance; the bound is
    implied in impl headers and signatures that apply the struct to type parameters, as for copy structs.
 2. With a written destructor, it must be `@implicit pub u0 drop(Self self)`. It consumes the fields that are not
    affine; the fields left at its end are destroyed implicitly after it returns, so leaving a linear one there is a
    compile error. An `@implicit` destructor runs on a copy of the destroyed value, so it can only *take* optional
-   fields out of `self` (leaving `none`); a linear field of an `@affine` struct is therefore declared optional:
+   fields out of `self` (leaving `none`); a linear field of an affine struct is therefore declared optional:
 
    ```oof
-   @affine struct Worker(i32 id, ?Promise[i32] job)
+   struct Worker(i32 id, ?Promise[i32] job)
 
    impl Worker {
        @implicit pub u0 drop(Self self) {
@@ -180,9 +187,9 @@ of scope, be overwritten or `discard`ed, and be destroyed as part of other value
    }
    ```
 
-3. `@affine` with an explicit destructor (no `@implicit`) or a private `@implicit` destructor is a compile error:
-   the attribute promises implicit destruction everywhere. A struct that is affine only inside its module is
-   declared without `@affine` and with a private `@implicit` destructor.
+3. An explicit destructor (no `@implicit`) or a private `@implicit` destructor on an affine struct is a compile
+   error: the struct promises implicit destruction everywhere. A struct that is affine only inside its module is
+   declared `linear` and has a private `@implicit` destructor.
 
 ## Layout
 
@@ -282,7 +289,7 @@ f := Point(1, 2)       // the field-wise constructor
 ```oof
 errset AmountErr ( NEGATIVE_CENTS )
 
-@affine pub struct Account(i64 cents)   // private field: only `init` builds an account elsewhere
+pub struct Account(i64 cents)   // private field: only `init` builds an account elsewhere
 
 impl Account {
     pub Self init(i64 euros, i64 cents) !AmountErr {
@@ -315,9 +322,10 @@ Celsius t = 36.6      // calls init(f64)
 
 ## Attributes
 
-### `@affine`
+### `@affine` (removed)
 
-*Since 0.0.5.* Makes a struct without `copy` affine everywhere; see [Affine structs](#affine-structs).
+*0.0.5–0.0.6.* Made a struct without `copy` affine everywhere. Since 0.0.7 structs and enums are affine unless
+declared `linear`; `@affine` is a compile error with a fix that deletes it.
 
 ### `@impl`
 
@@ -332,11 +340,11 @@ the compiler warns.
 
 ```oof
 @impl(Clone)
-@affine struct Tree(i32 value, ?*Tree left, ?*Tree right, [i32] tags)
+struct Tree(i32 value, ?*Tree left, ?*Tree right, [i32] tags)
 
-@affine struct Handle(i32 fd)
+struct Handle(i32 fd)
 @impl(Clone)
-@affine struct Pair(Handle a, Handle b)   // error: field `a` of type `Handle` does not implement `Clone`
+struct Pair(Handle a, Handle b)   // error: field `a` of type `Handle` does not implement `Clone`
 ```
 
 A struct that declares `@impl(Clone)` cannot also implement `Clone` with an `impl` block.
@@ -349,7 +357,7 @@ attribute and labels every such field; a type that needs `Clone` implements it b
 
 ```oof
 @impl(Clone)                              // error: `Clone` cannot be implemented for `Node`: it has fields that
-@affine struct Node(u32 value, ?*mut Node next, ?&mut Node prev)   //  hold links (`prev`)
+struct Node(u32 value, ?*mut Node next, ?&mut Node prev)   //  hold links (`prev`)
 ```
 
 ## Methods and destructors

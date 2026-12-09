@@ -78,7 +78,7 @@ u0 peek(&Cursor c) {
 ```
 
 ```oof
-@affine struct Node(i32 v, ?*mut Node next)
+struct Node(i32 v, ?*mut Node next)
 
 *Node list = new Node(1, some(new Node(2, none)))
 list.next?!.v = 3          // error: the second node is owned by a value reached through the read-only owner `*Node`
@@ -171,7 +171,7 @@ extern "C" {
     u0 free(#own u8 p)
 }
 
-struct Vector[T](#own T data, usize len, usize cap)
+linear struct Vector[T](#own T data, usize len, usize cap)
 
 impl Vector[T] {
     Self empty() { Vector(unsafe malloc(16 * sizeof(T)) as #own T, 0, 16) }

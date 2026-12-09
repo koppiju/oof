@@ -102,7 +102,7 @@ a module can fully control how values of its types are created and consumed.
 
 Destroying a value implicitly runs its type's `@implicit` destructor. If that destructor is private, values of the
 type cannot be destroyed implicitly outside the declaring module; a linear type (an explicit destructor, such as the
-private one the compiler provides for a struct without `copy` and `@affine`) is never destroyed implicitly, and its
+private one the compiler provides for a `linear struct`) is never destroyed implicitly, and its
 values are consumed outside the module only through the module's public consuming functions. The rules are given
 in [Object lifecycle](../ownership/lifecycle.md#destructors).
 

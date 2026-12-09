@@ -49,8 +49,8 @@ moved-out field in the destructor is subject to the usual [initialization](../ow
 The moved-out field is skipped in step 2 and 4.
 
 ```oof
-@affine struct Leaf(i32 id)
-@affine struct Pair(i32 id, Leaf a, *Leaf b)
+struct Leaf(i32 id)
+struct Pair(i32 id, Leaf a, *Leaf b)
 
 impl Pair {
     @implicit pub u0 drop(Self self) {
@@ -81,7 +81,7 @@ A value can always be taken apart **entirely** instead: an [unpacking](../expr/b
 consumed without its destructor, and the code that unpacks it is responsible for every field (*since 0.0.6*).
 
 ```oof
-@affine struct Guarded(i32 id, Leaf a)
+struct Guarded(i32 id, Leaf a)
 
 impl Guarded {
     @implicit pub u0 drop(Self self) { io::println(f"{self.id} {self.a.id}") }
@@ -147,7 +147,7 @@ storage takes part in step 3 even if the variable was moved out completely or in
 initialized, and even if the remaining parts need no destruction at all:
 
 ```oof
-@affine struct S(i32 a, *Leaf b)
+struct S(i32 a, *Leaf b)
 copy struct Holder(?&i32 r)
 
 u0 escape(&mut Holder h) {

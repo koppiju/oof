@@ -41,16 +41,16 @@ depends on it:
 
 | declaration | destructor | values are destroyed implicitly |
 |---|---|---|
-| `struct T(..)` / `enum T(..)` | provided: explicit, private, field-wise | never (*linear*) |
-| `@affine struct T(..)` / `@affine enum T(..)` | provided: implicit, public, field-wise | everywhere (*affine*) |
+| `linear struct T(..)` / `linear enum T(..)` | provided: explicit, private, field-wise | never (*linear*) |
+| `struct T(..)` / `enum T(..)` | provided: implicit, public, field-wise | everywhere (*affine*) |
 | `u0 drop(Self self) { .. }` | written, explicit | never (*linear*) |
 | `@implicit u0 drop(Self self) { .. }` | written, implicit, private | inside the declaring module only |
 | `@implicit pub u0 drop(Self self) { .. }` | written, implicit, public | everywhere |
 
 ```oof
-struct File(i32 fd)                 // linear: consumed by `File::drop(f)` or another consuming function
+linear struct File(i32 fd)                 // linear: consumed by `File::drop(f)` or another consuming function
 
-@affine struct Buffer([u8] data)    // affine: destroyed field-wise where it goes out of scope
+struct Buffer([u8] data)    // affine: destroyed field-wise where it goes out of scope
 
 struct Socket(i32 fd)
 impl Socket {
@@ -73,15 +73,17 @@ impl Socket {
    receiver therefore cannot be `mut`, and the only fields it can move out of `self` are optional ones, which are
    *taken* (left `none`, also in the destroyed value). The fields left at its end must be affine: a field holding a
    linear value that is not taken and consumed on every path is a compile error.
-4. A struct or enum declared without `copy`, without `@affine` and without a written destructor gets the *provided*
-   destructor `u0 drop(Self self) {}`: explicit, private and field-wise. Its fields must be affine in the declaring
+4. A struct or enum declared `linear` (*since 0.0.7*; before, every struct or enum without `copy` and `@affine`)
+   without a written destructor gets the *provided* destructor `u0 drop(Self self) {}`: explicit, private and
+   field-wise. Its fields must be affine in the declaring
    module. Moving the fields out of a value of such a type (unpacking it) consumes the value as well: the provided
    destructor has nothing left to do (see [Structs](../items/structs.md#linear-structs)). *Since 0.0.6* unpacking
    consumes a value of any type without running its destructor, written or provided (see
    [Unpacking](../expr/blocks.md#unpacking)): the code that unpacks it disposes of the fields.
-5. `@affine` promises implicit destruction everywhere: without a written destructor, the compiler provides an
-   implicit, public, field-wise one (every field must be affine everywhere); a written one must be
-   `@implicit pub` (see [Structs](../items/structs.md#affine-structs)).
+5. A struct or enum declared without `copy` and `linear` is affine: its values are destroyed implicitly everywhere
+   (*since 0.0.7*; before, this needed `@affine`). Without a written destructor, the compiler provides an implicit,
+   public, field-wise one (every field must be affine everywhere); a written one must be `@implicit pub` (see
+   [Structs](../items/structs.md#affine-structs)). A `linear` type cannot have an `@implicit pub` destructor.
 6. A copy type has no destructor.
 
 Linear types model resources and obligations that must be consumed explicitly. Every place where a value would be
@@ -170,5 +172,5 @@ assume ps.len == 0      // checked at run time; a fact until the next call
 ```
 
 Only a growable array destroyed on its own has an emptiness obligation. A struct with a field `[Promise[T]]` cannot
-be destroyed field-wise implicitly: an `@affine` struct declares such a field optional and takes it out in its
+be destroyed field-wise implicitly: an affine struct declares such a field optional and takes it out in its
 `@implicit` destructor, where the array is emptied on its own ([Affine structs](../items/structs.md#affine-structs)).

@@ -3,7 +3,7 @@
 An enum is a nominal type whose values are one of a fixed set of named *variants*.
 
 ```text
-enum_decl     = [ "copy" ] "enum" identifier [ generic_params ]
+enum_decl     = [ "copy" | "linear" ] "enum" identifier [ generic_params ]
                 "(" variant { "," variant } [ "," ] ")" ;
 variant       = identifier [ "=" const_expr ]                       // unit variant
               | identifier "(" type { "," type } [ "," ] ")"         // tuple variant
@@ -17,13 +17,14 @@ An enum whose variants are all unit variants is a *C-like enum*. Enums with tupl
 *sum types*. They are described [below](#sum-types).
 
 Like a struct, an enum is a copy type only if it is declared `copy enum` (*since 0.0.5*; before, an enum was a copy
-type if all its payloads were). Every other enum is a move type with a destructor, linear by default and affine if
-declared `@affine`, with the same rules as for [structs](structs.md#choosing-the-kind):
+type if all its payloads were). Every other enum is a move type with a destructor: affine by default and linear if
+declared `linear enum` (*since 0.0.7*; before, linear by default and affine if declared `@affine`), with the same
+rules as for [structs](structs.md#choosing-the-kind):
 
-| | `copy enum` | `@affine enum` | `enum` |
+| | `copy enum` | `enum` | `linear enum` |
 |---|---|---|---|
 | transfer | copied | moved | moved |
-| payload types | copy types only | any type except `u0` | any type except `u0` |
+| payload types | copy types only | affine types (others need a written destructor) | any type except `u0` |
 | destructor | not allowed | implicit and public (provided or written) | explicit and private (provided), or written |
 | going out of scope | allowed | allowed everywhere | an error: the value must be consumed |
 | type parameters | implicitly bounded by `Copy` | implicitly bounded by `Affine` (without a written destructor) | no implicit bound |
@@ -31,9 +32,9 @@ declared `@affine`, with the same rules as for [structs](structs.md#choosing-the
 The rule is uniform: also an enum without payloads is moved unless it is declared `copy`.
 
 ```oof
-copy enum Color(Red, Green, Blue)       // plain data: copied
-enum Request(Pending, Answered(i32))    // linear: every request must be consumed, e.g. `Request::drop(r)`
-@affine enum Tree(Leaf, Node(*Tree, *Tree))
+copy enum Color(Red, Green, Blue)              // plain data: copied
+enum Tree(Leaf, Node(*Tree, *Tree))            // affine: destroyed where it goes out of scope
+linear enum Request(Pending, Answered(i32))    // linear: every request must be consumed, e.g. `Request::drop(r)`
 ```
 
 ## C-like enums
@@ -103,7 +104,7 @@ copy enum Shape(
 ### Rules
 
 1. Field names are unique within a record variant. Payload types must not be `u0`. An enum must not contain itself
-   inline (as for [structs](structs.md#rules)): `@affine enum List(Cons(u32, ?*List), Nil)` is valid,
+   inline (as for [structs](structs.md#rules)): `enum List(Cons(u32, ?*List), Nil)` is valid,
    `enum Bad(A(Bad))` is not.
 2. Discriminants (`= c`) are allowed only on C-like enums. The representation of a sum type (a tag plus storage
    for the largest payload) is unspecified, and a sum type cannot be converted with `as`.
@@ -178,8 +179,8 @@ Through a link, move-type payloads cannot be moved: an owner payload is bound as
 move-type payloads cannot be bound. The full rules are in [Pattern matching](../expr/match.md#bindings).
 
 ```oof
-@affine struct Res(i32 id)
-@affine enum Item(Pair(Res, Res), Boxed(*Res), Nothing)
+struct Res(i32 id)
+enum Item(Pair(Res, Res), Boxed(*Res), Nothing)
 
 i32 first(Item it) {
     match it {
@@ -202,7 +203,7 @@ Variant patterns nest. A variant pattern matching an owner (or a link) to an enu
 recursive types can be matched several levels deep:
 
 ```oof
-@affine enum Expr(Num(i64), Add(*Expr, *Expr), Neg(*Expr))
+enum Expr(Num(i64), Add(*Expr, *Expr), Neg(*Expr))
 
 i64 eval(&Expr e) {
     match *e {

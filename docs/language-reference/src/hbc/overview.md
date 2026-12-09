@@ -20,7 +20,7 @@
 ## An example
 
 ```oof
-@affine struct Node(
+struct Node(
     i32 value,
     ?*mut Node next,    // owner of the next node (which may be changed through it)
     ?&mut Node prev,    // link to the previous node

@@ -214,7 +214,7 @@ tokens.push(Token(0, 0))                // no check
 Links that point back into the variable's own region are followed the same way:
 
 ```oof
-@affine struct Node[T](?*mut Node[T] next, ?&mut Node[T] prev, T value)
+struct Node[T](?*mut Node[T] next, ?&mut Node[T] prev, T value)
 
 mut head := Node(none, none, 0)
 head.next = new Node(none, &mut head, 1)    // a link into `head`, stored in storage that `head` owns
