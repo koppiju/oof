@@ -314,10 +314,10 @@ impl Callers {
 
 /// A call (or a destructor run by a destruction; `None`: an unknown callee) with the views of the caller that may
 /// be held during it.
-type CallUnderViews = (Option<DefId>, BTreeSet<usize>);
+pub(crate) type CallUnderViews = (Option<DefId>, BTreeSet<usize>);
 
 /// The calls of a body with the views that may be held at them.
-fn calls_under_views(rel: &TypeRel, views: &BodyViews) -> Vec<CallUnderViews> {
+pub(crate) fn calls_under_views(rel: &TypeRel, views: &BodyViews) -> Vec<CallUnderViews> {
     let body = views.body;
     let mut out = Vec::new();
     views.for_each_point(&mut |(b, k), held| {
