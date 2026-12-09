@@ -23,10 +23,7 @@ u0 wait_through_signal() !NetErr {
     discard set.add(&s, Interest::Read)
     start := Instant::now()
     discard unsafe ualarm(20000, 0)
-    n := set.wait(Duration::from_millis(150)) catch e {
-        s->drop()
-        oof e
-    }
+    n := set.wait(Duration::from_millis(150))!
     waited := start.elapsed().as_millis()
     io::println(f"ready: {n}, waited the whole timeout: {waited >= 150}")
     s->try_close()!

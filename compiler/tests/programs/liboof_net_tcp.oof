@@ -11,24 +11,16 @@ use std.thread
 // the bytes echoed. Runs on its own thread: it prints only in case of an error.
 usize serve(TcpListener listener) {
     mut l := listener
-    n := echo_one(&mut l) catch e {
+    echo_one(&mut l) catch e {
         io::println(f"server: {e}")
         0
     }
-    l->drop()
-    n
 }
 
 usize echo_one(&mut TcpListener l) !NetErr {
     mut s, peer := l.accept()!
-    if !peer.ip().is_loopback() {
-        s->drop()
-        oof::Other
-    }
-    n := echo(&mut s) catch e {
-        s->drop()
-        oof e
-    }
+    if !peer.ip().is_loopback() { oof::Other }
+    n := echo(&mut s)!
     s->try_close()!
     n
 }
@@ -46,10 +38,7 @@ usize echo(&mut TcpStream s) !NetErr {
 
 u0 client(SocketAddr addr) !NetErr {
     mut s := TcpStream::connect(addr)!
-    talk(&mut s) catch e {
-        s->drop()
-        oof e
-    }
+    talk(&mut s)!
     s->try_close()!
 }
 
@@ -68,12 +57,9 @@ u0 talk(&mut TcpStream s) !NetErr {
 // closed, writing fails (`BrokenPipe` or `Reset`) and the process lives on.
 u0 quiet_peer(&mut TcpListener l) !NetErr {
     mut c := TcpStream::connect(l.local_addr()!)!
-    s, _ := l.accept() catch e {
-        c->drop()
-        oof e
-    }
+    s, _ := l.accept()!
     timeouts(&mut c)
-    s->drop()
+    discard s
     write_after_close(&mut c)
     c->try_close()!
 }
@@ -125,10 +111,9 @@ u8 main() {
 }
 
 u0 refused(SocketAddr addr) {
-    s := TcpStream::connect(addr) catch e {
+    _s := TcpStream::connect(addr) catch e {
         io::println(f"connect to a closed port: {e}")
         return
     }
     io::println("connected to a closed port")
-    s->drop()
 }

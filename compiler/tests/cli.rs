@@ -111,13 +111,16 @@ fn linear_errors_suggest_only_visible_consumers() {
     let file = std::path::Path::new("tests/programs/linear_library_handle_forgotten.oof");
     let (code, _, stderr) = check_with(file, &["--diagnostics=plain"]);
     assert_eq!(code, Some(1));
-    // `TcpListener::drop` is the public error-path destructor: it may be called to give a listener up
-    let msg = "error: value of linear type `TcpListener` must be consumed: call `TcpListener::close`, \
-               `TcpListener::drop`, `TcpListener::into_fd` or `TcpListener::try_close`\n";
+    // `Child::drop` is private to `std.process`: only `Child::wait` is suggested
+    let msg = "error: value of linear type `Child` must be consumed: call `Child::wait`\n";
     assert!(stderr.contains(msg), "{stderr}");
-    assert!(stderr.contains("note: `TcpListener::close` consumes values of `TcpListener`\n"), "{stderr}");
-    assert!(stderr.contains("`TcpListener::drop` is `@implicit(on_error)`: it runs implicitly only where"), "{stderr}");
-    assert!(stderr.contains("  note: hint: consume `l` with `l->close()`\n"), "{stderr}");
+    assert!(stderr.contains("note: `Child::wait` consumes values of `Child`\n"), "{stderr}");
+    assert!(stderr.contains("the destructor `Child::drop` is private to module `std.process`"), "{stderr}");
+    assert!(stderr.contains("  note: hint: consume `c` with `c->wait()`\n"), "{stderr}");
+    // `BufWriter::drop` is the public error-path destructor: it may be called to give a writer up
+    let msg = "error: value of linear type `BufWriter[Writer]` must be consumed: call `BufWriter::drop`\n";
+    assert!(stderr.contains(msg), "{stderr}");
+    assert!(stderr.contains("  note: `BufWriter::drop` is `@implicit(on_error)`: it runs implicitly only where"), "{stderr}");
     assert!(!stderr.contains("@linear` from") && !stderr.contains("error-path destructor,"), "{stderr}");
 
     let file = std::path::Path::new("tests/programs/linear_private_drop_other_module_forgotten.oof");

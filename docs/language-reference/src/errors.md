@@ -337,8 +337,8 @@ u32 broken([]char path) !ParseErr {
 
 *Since 0.0.9.* Values of [linear types](ownership/lifecycle.md#destructors) are never destroyed implicitly, and an
 error exit — the failure of a forwarded call `f()!`, or a throw `oof::V` / `oof e`, also inside a `catch` block —
-destroys the live values of the function (rule 3 above). Without more, every `!` while a socket is open is
-an error, and the code has to catch the error, give the handle up and throw again.
+destroys the live values of the function (rule 3 above). Without more, every `!` while such a value is live is
+an error, and the code has to catch the error, give the value up and throw again.
 
 The author of a linear type can mark its destructor, or another method that consumes the value, `@implicit(on_error)`:
 it then runs where an error exit gives a value up, and nowhere else. On every other path the type stays linear: a function that succeeds must still consume
@@ -379,7 +379,7 @@ u0 greet(SocketAddr a) !NetErr {
 4. An error-path destructor with an empty body (`@implicit(on_error) pub u0 drop(Self self) {}`) gives up the fields
    of `self` in error mode: each field with a visible error-path destructor is given up by it, the others are
    destroyed as usual. In general, the fields left at the end of an error-path destructor's body may hold such
-   values. That is how a wrapper (`TcpStream` around `net::Socket`) gets one in one line. Like a destructor's, the
+   values. That is how a wrapper (`Conn` above, `BufWriter` of `std.io`) gets one in one line. Like a destructor's, the
    body of a method marked `@implicit(on_error)` destroys `self` field by field, so `abort` below can take its fields
    apart.
 5. A destructor has no error clause, so a failure inside it is handled there; a failed close on an error exit is
@@ -412,13 +412,13 @@ u0 transfer(&mut Db db, u64 amount) !DbErr {
 }
 ```
 
-The standard library's linear handles have error-path destructors: `Dir`, `DirHandle` (`sal.fs`), the sockets of
-`std.net` and `sal.net` and `Lookup`. They close the handle and ignore a failure. A `File` needs none: it is affine
-(*since 0.0.16*), and its implicit destructor closes it on every path, error exits included. `Child` and `Future` have none:
-giving them up would have to wait for another process or thread.
+The handles of the standard library need none: `File`, `Dir`, `DirHandle`, the sockets of `std.net` and `sal.net`
+and `Lookup` are affine (*since 0.0.16*; linear with error-path destructors before), and their implicit destructors
+close them on every path, error exits included, ignoring a failure. `BufWriter` has one, which drops the buffered
+bytes. `Child` and `Future` have none: giving them up would have to wait for another process or thread.
 
 An error-path destructor is a hidden call, though no runtime check: it does not appear in the text report. The
-editor shows an inlay hint after every exit that gives something up with the calls it makes (`on error: s->drop(),
+editor shows an inlay hint after every exit that gives something up with the calls it makes (`on error: c->drop(),
 tx->abort()`; the hover lists the methods), `--report=json` lists the exits under `error_releases` (each entry with
 the method, `"destructor": "Tx::abort"`, and the call, `"call": "tx->abort()"`), and `--report=waits|panics|allocs` attribute
 what the destructor does to the exit.

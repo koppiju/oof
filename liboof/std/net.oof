@@ -5,11 +5,10 @@
 //     mut s := net::TcpStream::connect("example.org", 80)!
 //     s.write_all("GET / HTTP/1.0\r\nHost: example.org\r\n\r\n")!
 //     mut [u8; 4096] buf = [0; 4096]
-//     n := s.read(&mut buf)!
-//     s->close()
+//     n := s.read(&mut buf)!     // `s` is closed at the end of its scope
 //
-// Every socket is linear: it must be closed, with `s->close()`, which panics on the rare failure of closing, or
-// `s->try_close()`, which returns it. Sockets are blocking unless
+// Every socket is affine: it is closed when it goes out of scope, ignoring the rare failure of closing;
+// `s->close()` closes it earlier and panics on that failure, `s->try_close()` returns it. Sockets are blocking unless
 // `set_nonblocking(true)` is called; reads, writes, `accept`, `connect` and `resolve` may then wait (none of them is
 // `@nowait`). A socket stores no links, so it can be moved into a `context` block and used on another thread.
 
@@ -566,10 +565,9 @@ u0 send_all(&mut net::Socket s, []char text) !NetErr {
 // TCP
 // -------------------------------------------------------------------------------------------------
 
-/// A TCP connection: a byte stream to a peer, made with `TcpStream::connect` or accepted by a `TcpListener`.
-/// Linear: it must be closed with `s->close()`. Blocking unless `set_nonblocking(true)`; reads and writes then fail
-/// with `WouldBlock` instead of waiting, and a read or write timeout makes them fail with `TimedOut`.
-@linear
+/// A TCP connection: a byte stream to a peer, made with `TcpStream::connect` or accepted by a `TcpListener`. Closed
+/// when it goes out of scope (affine, like every socket). Blocking unless `set_nonblocking(true)`; reads and writes
+/// then fail with `WouldBlock` instead of waiting, and a read or write timeout makes them fail with `TimedOut`.
 pub struct TcpStream(net::Socket sock)
 
 impl TcpStream {
@@ -680,8 +678,8 @@ impl TcpStream {
     /// The pending error of the stream, which it clears (`none` if there is none): how `connect_nonblocking` ended.
     pub ?NetErr mut.take_error() !NetErr { this.sock.take_error()! }
 
-    /// Closes the stream: `s->close()`. The descriptor is released also when closing fails. Panics if closing
-    /// fails, which rarely happens (`try_close` returns the error instead; `drop` ignores it).
+    /// Closes the stream: `s->close()`. The descriptor is released also when closing fails. Panics if closing fails,
+    /// which rarely happens (`try_close` returns the error instead; the implicit close ignores it).
     pub u0 close(Self s) { s->try_close()!! }
 
     /// Like `close`: closes the stream, releasing the descriptor also when closing fails. Errors: `NetErr`.
@@ -689,10 +687,6 @@ impl TcpStream {
         sock, .. := s
         sock->try_close()!
     }
-
-    /// Gives the stream up: closes it and ignores a failure. Runs by itself where an error leaves a function that
-    /// still holds the stream (`@implicit(on_error)`); call it as `x->drop()` to give one up on purpose.
-    @implicit(on_error) pub u0 drop(Self self) {}
 }
 
 impl AsFd for TcpStream {
@@ -716,8 +710,7 @@ TcpStream connected(SocketAddr addr, i64 timeout_ns, u1 nonblocking) !NetErr {
     TcpStream(s)
 }
 
-/// A TCP socket that accepts connections. Linear: it must be closed with `l->close()`.
-@linear
+/// A TCP socket that accepts connections. Closed when it goes out of scope.
 pub struct TcpListener(net::Socket sock)
 
 // The number of connections a listener lets wait by default.
@@ -762,8 +755,8 @@ impl TcpListener {
     /// The pending error of the listener, which it clears (`none` if there is none).
     pub ?NetErr mut.take_error() !NetErr { this.sock.take_error()! }
 
-    /// Closes the listener: `l->close()`. Connections not accepted yet are refused. Panics if closing fails, which rarely happens
-    /// (`try_close` returns the error instead; `drop` ignores it).
+    /// Closes the listener: `l->close()`. Connections not accepted yet are refused. Panics if closing fails, which
+    /// rarely happens (`try_close` returns the error instead; the implicit close ignores it).
     pub u0 close(Self l) { l->try_close()!! }
 
     /// Like `close`: closes the listener, releasing the descriptor also when closing fails. Errors: `NetErr`.
@@ -771,10 +764,6 @@ impl TcpListener {
         sock, .. := l
         sock->try_close()!
     }
-
-    /// Gives the listener up: closes it and ignores a failure. Runs by itself where an error leaves a function that
-    /// still holds the listener (`@implicit(on_error)`); call it as `x->drop()` to give one up on purpose.
-    @implicit(on_error) pub u0 drop(Self self) {}
 }
 
 impl AsFd for TcpListener {
@@ -793,10 +782,9 @@ u0 listen_at(&mut net::Socket s, SocketAddr addr, u32 backlog) !NetErr {
 // UDP
 // -------------------------------------------------------------------------------------------------
 
-/// A UDP socket: sends and receives datagrams, each delivered whole or not at all, in any order. Linear: it must be
-/// closed with `s->close()`. `connect` fixes a peer for `send` and `recv`; without it, `send_to` and `recv_from` name
-/// the peer of each datagram.
-@linear
+/// A UDP socket: sends and receives datagrams, each delivered whole or not at all, in any order. Closed when it goes
+/// out of scope. `connect` fixes a peer for `send` and `recv`; without it, `send_to` and `recv_from` name the peer of
+/// each datagram.
 pub struct UdpSocket(net::Socket sock)
 
 impl UdpSocket {
@@ -917,8 +905,8 @@ impl UdpSocket {
     /// that found no receiver.
     pub ?NetErr mut.take_error() !NetErr { this.sock.take_error()! }
 
-    /// Closes the socket: `s->close()`. The descriptor is released also when closing fails. Panics if closing
-    /// fails, which rarely happens (`try_close` returns the error instead; `drop` ignores it).
+    /// Closes the socket: `s->close()`. The descriptor is released also when closing fails. Panics if closing fails,
+    /// which rarely happens (`try_close` returns the error instead; the implicit close ignores it).
     pub u0 close(Self s) { s->try_close()!! }
 
     /// Like `close`: closes the socket, releasing the descriptor also when closing fails. Errors: `NetErr`.
@@ -926,10 +914,6 @@ impl UdpSocket {
         sock, .. := s
         sock->try_close()!
     }
-
-    /// Gives the socket up: closes it and ignores a failure. Runs by itself where an error leaves a function that
-    /// still holds the socket (`@implicit(on_error)`); call it as `x->drop()` to give one up on purpose.
-    @implicit(on_error) pub u0 drop(Self self) {}
 }
 
 impl AsFd for UdpSocket {
@@ -942,9 +926,8 @@ impl AsFd for UdpSocket {
 // -------------------------------------------------------------------------------------------------
 
 /// A connection over a Unix domain stream socket: a byte stream to another process on the same machine, named by
-/// a path in the file system. Linear: it must be closed with `s->close()`. Reads and writes behave as for
+/// a path in the file system. Closed when it goes out of scope. Reads and writes behave as for
 /// `TcpStream`.
-@linear
 pub struct UnixStream(net::Socket sock)
 
 impl UnixStream {
@@ -993,8 +976,8 @@ impl UnixStream {
     /// Makes reads and writes fail with `WouldBlock` instead of waiting (`true`), or wait again (`false`).
     pub u0 mut.set_nonblocking(u1 on) !NetErr { set_switch(&mut this.sock, net::Opt::NonBlocking, on)! }
 
-    /// Closes the stream: `s->close()`. The descriptor is released also when closing fails. Panics if closing
-    /// fails, which rarely happens (`try_close` returns the error instead; `drop` ignores it).
+    /// Closes the stream: `s->close()`. The descriptor is released also when closing fails. Panics if closing fails,
+    /// which rarely happens (`try_close` returns the error instead; the implicit close ignores it).
     pub u0 close(Self s) { s->try_close()!! }
 
     /// Like `close`: closes the stream, releasing the descriptor also when closing fails. Errors: `NetErr`.
@@ -1002,10 +985,6 @@ impl UnixStream {
         sock, .. := s
         sock->try_close()!
     }
-
-    /// Gives the stream up: closes it and ignores a failure. Runs by itself where an error leaves a function that
-    /// still holds the stream (`@implicit(on_error)`); call it as `x->drop()` to give one up on purpose.
-    @implicit(on_error) pub u0 drop(Self self) {}
 }
 
 impl AsFd for UnixStream {
@@ -1021,9 +1000,8 @@ impl Write for UnixStream {
     usize mut.write([]u8 bytes) !NetErr { this.sock.send(bytes)! }
 }
 
-/// A Unix domain socket that accepts connections at a path. Linear: it must be closed with `l->close()`. Closing
+/// A Unix domain socket that accepts connections at a path. Closed when it goes out of scope; closing
 /// does not remove the path: remove it with `std.fs::remove`.
-@linear
 pub struct UnixListener(net::Socket sock)
 
 impl UnixListener {
@@ -1056,7 +1034,7 @@ impl UnixListener {
     pub u0 mut.set_nonblocking(u1 on) !NetErr { set_switch(&mut this.sock, net::Opt::NonBlocking, on)! }
 
     /// Closes the listener: `l->close()`. The socket file stays. Panics if closing fails, which rarely happens
-    /// (`try_close` returns the error instead; `drop` ignores it).
+    /// (`try_close` returns the error instead; the implicit close ignores it).
     pub u0 close(Self l) { l->try_close()!! }
 
     /// Like `close`: closes the listener, releasing the descriptor also when closing fails. Errors: `NetErr`.
@@ -1064,10 +1042,6 @@ impl UnixListener {
         sock, .. := l
         sock->try_close()!
     }
-
-    /// Gives the listener up: closes it and ignores a failure. Runs by itself where an error leaves a function that
-    /// still holds the listener (`@implicit(on_error)`); call it as `x->drop()` to give one up on purpose.
-    @implicit(on_error) pub u0 drop(Self self) {}
 }
 
 impl AsFd for UnixListener {

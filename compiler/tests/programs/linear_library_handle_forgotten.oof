@@ -1,9 +1,13 @@
-//@ compile-fail: value of linear type `TcpListener` must be consumed: call `TcpListener::close`
-// A socket of the standard library is linear; its destructor is private to the library, so the error suggests only
-// the public consuming functions.
-use std.net::{ Ipv4Addr, SocketAddr, TcpListener }
+//@ compile-fail: value of linear type `Child` must be consumed: call `Child::wait`
+// Handles of the standard library that are linear: a started program, whose destructor is private to the library,
+// so the error suggests only the public `Child::wait`; and a buffered writer, whose public error-path destructor
+// may be called to give it up.
+use std.io
+use std.io::{ BufWriter }
+use std.process::{ Command }
 
 u8 main() {
-    l := TcpListener::bind(SocketAddr(Ipv4Addr::localhost(), 0)) catch { return 1 }
+    c := Command("true").spawn() catch { return 1 }
+    w := BufWriter(io::stdout())
     0
 }

@@ -15,17 +15,17 @@ u0 fetch() !NetErr {
     mut [char; 4096] buf = ['\0'; 4096]
     n := s.read(&mut buf) catch { 0 }
     if n <= buf.len { io::println(buf[..n]) }
-    s->close()                                             // panics if closing fails
-}
+}                                                          // `s` is closed here
 ```
 
 ## Conventions
 
-- **Sockets are linear.** `TcpStream`, `TcpListener`, `UdpSocket`, `UnixStream` and `UnixListener` must be closed:
-  with `s->close()`, which panics if closing fails (rare, D218), or with `s->try_close()`, which returns `NetErr`
-  (*since 0.0.9*); the descriptor is released also then. Forgetting to close one is a compile
-  error. An error that leaves a function closes its sockets (their `@implicit(on_error)` destructor `drop`, *since
-  0.0.9*), and `s->drop()` gives a socket up on purpose, ignoring a failure.
+- **Sockets close themselves.** `TcpStream`, `TcpListener`, `UdpSocket`, `UnixStream` and `UnixListener` are affine
+  (*since 0.0.16*; linear before): a socket is closed where it is destroyed (its variable goes out of scope, is
+  overwritten or given up with `discard s`, the value holding it is destroyed, or an error leaves the function),
+  ignoring a failure to close, like a socket object of Python. `s->close()` closes it earlier and panics if closing
+  fails (rare, D218); `s->try_close()` returns `NetErr` (*since 0.0.9*); the descriptor is released also then.
+  Destroying a socket adds no runtime check.
 - **Errors** are the ids of `NetErr` (re-exported from `sal.net`), the same at every layer:
 
   | Id | Meaning |

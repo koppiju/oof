@@ -41,9 +41,8 @@ use std.fs::{ File, FsErr, Path }
 
 The implicit close is the destructor `@implicit pub u0 drop(Self self)` of `File`; like every implicit destructor, it
 cannot be called by name (`discard f` closes a file early). It adds no runtime check: destroying a file is resolved
-at compile time like any other destruction. The directory handles of `sal.fs` and the sockets of `std.net` stay
-linear: they must be closed, and only an error that leaves a function closes them by their
-[error-path destructor](../../language-reference/book/errors.html#error-path-destructors).
+at compile time like any other destruction. The directory handles of `sal.fs` and the sockets of
+[`std.net`](net.md) close themselves the same way (*since 0.0.16*).
 
 ## Errors
 

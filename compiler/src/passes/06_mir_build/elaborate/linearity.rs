@@ -751,7 +751,8 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             Rule::Explicit(_) if let Some(m) = tcx.typed.on_error_release(s) => format!(
                 "`{n}::{}` is `@implicit(on_error)`: it runs implicitly only where an error leaves a function; \
                  elsewhere {consumed}{private}",
-                tcx.program.def(m).name
+                // the method of a generic instance is named with its type: `BufWriter[Writer]::drop`
+                tcx.program.def(m).name.rsplit("::").next().unwrap_or_default()
             ),
             Rule::Explicit(_) if tcx.typed.destructor(s).is_some_and(|d| d.provided) => {
                 format!("`{n}` is declared `@linear`: {consumed}{private}")

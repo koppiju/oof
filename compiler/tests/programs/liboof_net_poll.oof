@@ -27,10 +27,7 @@ u0 event_loop(&mut TcpListener l) !NetErr {
     li := set.add(l, Interest::Read)
     io::println(f"nothing ready yet: {set.wait(Duration::from_millis(10))! == 0}")
     mut client := TcpStream::connect_nonblocking(l.local_addr()!)!
-    connect_and_accept(l, &mut set, li, &mut client) catch e {
-        client->drop()
-        oof e
-    }
+    connect_and_accept(l, &mut set, li, &mut client)!
     client->try_close()!
 }
 
@@ -40,10 +37,7 @@ u0 connect_and_accept(&mut TcpListener l, &mut net::PollSet set, usize li, &mut 
     io::println(f"client writable: {w.writable}, connected without error: {client.take_error()! == none}")
     io::println(f"listener readable: {ready(set, li)!.readable}")
     mut server, _ := l.accept()!
-    exchange(set, &mut server, client) catch e {
-        server->drop()
-        oof e
-    }
+    exchange(set, &mut server, client)!
     raw_descriptors(server)
 }
 
@@ -70,7 +64,6 @@ u0 raw_descriptors(TcpStream s) {
     fd := s->into_fd()
     back := unsafe TcpStream::from_fd(fd)
     io::println(f"the same descriptor again: {back.as_fd() == fd}")
-    back->drop()
 }
 
 u0 names(&TcpListener l) !NetErr {
@@ -100,24 +93,18 @@ u0 unix([]char file) !NetErr {
     }
     if some(m) = missing { m->try_close()! }
     mut l := UnixListener::bind(file)!
-    unix_echo(&mut l, file) catch e {
-        l->drop()
-        oof e
-    }
+    unix_echo(&mut l, file)!
     ?UnixListener again = UnixListener::bind(file) catch e {
         io::println(f"bind an existing path: {e}")
         none
     }
-    if some(a) = again { a->drop() }
+    discard again
     l->try_close()!
 }
 
 u0 unix_echo(&mut UnixListener l, []char file) !NetErr {
     mut c := UnixStream::connect(file)!
-    mut s := l.accept() catch e {
-        c->drop()
-        oof e
-    }
+    mut s := l.accept()!
     // through `std.io::Write` and `Read`
     c.write_line("over a unix socket") catch {}
     c.shutdown(Shutdown::Write) catch {}
@@ -127,7 +114,6 @@ u0 unix_echo(&mut UnixListener l, []char file) !NetErr {
     s.read_text_to_end(&mut rest) catch {}
     // the first two of the five bytes read exactly, then the rest after them
     io::print(f"unix stream: {head[0] as char}{head[1] as char} + {rest}")
-    s->drop()
     c->try_close()!
 }
 

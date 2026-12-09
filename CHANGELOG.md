@@ -17,6 +17,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Language server: completion names an imported module by the name its `use` binds (`parser` for
   `use src.parser`, `fs` for `use std.fs`), and an item imported with `as` by its new name. Accepting the item
   inserted the module path before (`src.parser`), which is valid only in `use` items.
+- The directory handles of `sal.fs` (`Dir`, `DirHandle`), the sockets of `std.net` (`TcpStream`, `TcpListener`,
+  `UdpSocket`, `UnixStream`, `UnixListener`) and of `sal.net` (`Socket`), and `sal.net::Lookup` are affine like a
+  `File` (planned for 0.0.16; linear before): each closes (or releases) itself where it is destroyed, ignoring a
+  failure. `close` and `try_close` stay for closing early and seeing a failure. The destructors of `sal.fs` and
+  `sal.net` are `@implicit pub`, so `d->drop()` and `s->drop()` are errors (`discard s` closes a handle early); the
+  empty error-path destructors of the `std.net` sockets are gone. `Path::remove_dir_all` no longer collects its handles to close them on an error.
+  Destroying a handle adds no runtime check.
 - Ranges are values (planned for 0.0.16): `lo..hi` and `lo..=hi` outside of a `for` loop head, an index and `in`
   make a `Range[T]` of the prelude (`std.range`), a copy struct with the fields `lo`, `hi` and `inclusive` that can be
   stored, passed and returned. `for i in r` counts through an integer or `char` range like a written range, `x in r`

@@ -27,7 +27,7 @@ The modules, their items and examples are documented in the
 | `std.io`, `std.fs` (with `std.fs.path`), `std.env`, `std.time`, `std.random`, `std.process` | console, files and paths, arguments and environment, clocks, randomness, other programs | preview, since 0.0.8 |
 | `std.str`, `std.string` | the methods of text (`s.trim()`, `parts.join(", ")`) | preview, since 0.0.8 (methods since 0.0.9) |
 | `std.term` | terminals: size, raw mode restored on drop, exit, panic and signals, waiting for input with a timeout (D233) | preview (not in a released version yet) |
-| `std.net` | IP and socket addresses, linear TCP, UDP and Unix domain sockets, name resolution, `PollSet` for event loops | preview (not in a released version yet) |
+| `std.net` | IP and socket addresses, TCP, UDP and Unix domain sockets (closed where they are destroyed), name resolution, `PollSet` for event loops | preview (not in a released version yet) |
 | `std.hash`, `std.collections` | `Hash`; `Map`, `Set`, `Deque`, `Heap` | preview, since 0.0.8 |
 | `std.num`, `std.bits`, `std.math` | the numeric core: [numeric bounds](numeric-bounds.md), checked/wrapping/saturating arithmetic, parsing, bit operations, float functions | preview, since 0.0.8 |
 | `std.mem`, `std.slice`, `std.atomic` | copying and filling slices, searching and sorting, atomic integers | preview, since 0.0.8 |

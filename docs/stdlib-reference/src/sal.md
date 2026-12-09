@@ -13,7 +13,7 @@ use sal.fs::{ File, FsErr }
 ## The interface and its ports
 
 The interface of every `sal` module is fixed by liboof in a *reference module*, `liboof/sal/api/x.oof` for `sal.x`:
-declarations only, functions without bodies and handle types without fields (`@linear pub struct Dir`). A *port*
+declarations only, functions without bodies and handle types without fields (`pub struct Dir`). A *port*
 implements the interface for one kind of target, and `use sal.x` names the port's module. When a program uses a
 `sal` module, the compiler checks the port's module against its reference module: it must declare exactly the
 public items of the interface, with the same signatures and attributes. So code written against the interface
@@ -33,9 +33,10 @@ on the port too: it allocates from `sal.heap`, writes panic messages through `sa
 - Failures are the variants of small error enums without payloads, one per module (`FsErr`, `ConsoleErr`, ...).
   The port maps the system's error codes to them; codes without a portable meaning become `Other`. The `std` modules
   re-export these enums, so the errors are the same at every layer.
-- Handles (`fs::Dir`, `fs::DirHandle`, `process::Child`) are [linear](../../language-reference/book/items/structs.html):
-  forgetting to close or wait for one is a compile error. An `fs::File` is affine (*since 0.0.16*): it is closed
-  where it is destroyed, ignoring a failure; `try_close` reports one.
+- A started process (`process::Child`) is [linear](../../language-reference/book/items/structs.html): forgetting to
+  wait for one is a compile error. The other handles (`fs::File`, `fs::Dir`, `fs::DirHandle`, `net::Socket`,
+  `net::Lookup`) are affine (*since 0.0.16*; linear before): a handle is closed where it is destroyed, ignoring a
+  failure; `try_close` reports one.
 - Functions that cannot be made safe at this level (`sal.heap`, `sal.sync`) are `unsafe`.
 - Every function is proven statically: using `sal` adds no entry to the instrumentation report.
 
@@ -122,9 +123,9 @@ that is too small); `Unsupported`: the file system does not support the operatio
 | `@copy @impl(Eq) pub enum FileKind(File, Dir, Symlink, Other)` | What a path names: a regular file, a directory, a symbolic link (only where links are not followed), anything else (a device, a pipe, a socket). |
 | `@copy @impl(Fmt) pub struct Metadata(pub u64 size, pub FileKind kind, pub Permissions permissions, pub i64 modified_s, pub u32 modified_ns)` | The size in bytes, the kind, the permissions (*since 0.0.9*; `permissions.mode()` gives the POSIX bits, e.g. `0o644`) and the time of the last modification (seconds and nanoseconds since 1970-01-01 UTC). |
 | `pub struct File` | An open file or pipe end. Affine (*since 0.0.16*; linear before): it is closed where it is destroyed, ignoring a failure to close; `f->try_close()` closes it earlier and returns that failure (`f->close()` of `std.fs` panics on it). |
-| `@linear pub struct Dir` | An open directory, read entry by entry with `next`. Linear: it must be closed with `d->try_close()`. |
+| `pub struct Dir` | An open directory, read entry by entry with `next`. Affine (*since 0.0.16*; linear before): it is closed where it is destroyed, ignoring a failure to close; `d->try_close()` closes it earlier and returns that failure. |
 | `@copy pub struct DirEntry(pub usize name_len, pub ?FileKind kind)` | An entry of a directory: the length of its name, which `next` wrote into the caller's buffer, and its kind as the listing reports it (`d_type`; a link is not followed), or `none` where the file system does not report kinds in listings (`DT_UNKNOWN`): `symlink_metadata` tells it then (*optional since 0.0.9*). |
-| `@linear pub struct DirHandle` | An open directory by which its entries are listed, opened and removed relative to it, never through a symbolic link (`openat`, `unlinkat`). Names given to it are single entries (not empty, not `.` or `..`, without `/`; `Invalid` otherwise), so it never reaches outside its directory, whatever another process does to the paths meanwhile. Linear: it must be closed with `h->try_close()`. *Since 0.0.9.* |
+| `pub struct DirHandle` | An open directory by which its entries are listed, opened and removed relative to it, never through a symbolic link (`openat`, `unlinkat`). Names given to it are single entries (not empty, not `.` or `..`, without `/`; `Invalid` otherwise), so it never reaches outside its directory, whatever another process does to the paths meanwhile. Affine like `Dir` (*since 0.0.16*): closed where it is destroyed, or earlier by `h->try_close()`. *Since 0.0.9.* |
 
 ### Functions
 
@@ -169,12 +170,14 @@ Every function can fail with `FsErr`. Paths are byte strings passed to the syste
 | `pub Dir open_dir([]char path) !FsErr` | Opens the directory `path` for reading its entries. |
 | `pub ?DirEntry mut.next([]mut char name) !FsErr` | The next entry other than `.` and `..`, or `none` after the last one. Its name is written to the start of `name` (`Invalid` if it does not fit; 256 bytes always suffice). |
 | `pub u0 try_close(Self d) !FsErr` | `d->try_close()`: closes the directory; the handle is released also when closing fails. |
+| `@implicit pub u0 drop(Self self)` | Closes the directory and ignores a failure: runs wherever a `Dir` is destroyed (*since 0.0.16*; before, an error-path destructor). |
 | `pub DirHandle open_dir_handle([]char path) !FsErr` | Opens the directory `path` as a handle, not through a symbolic link at its last component (`O_DIRECTORY \| O_NOFOLLOW`): `NotDir` for a link or a non-directory. *Since 0.0.9.* |
 | `pub DirHandle .open_subdir([]char name) !FsErr` | Opens the subdirectory `name` as a handle, not following a link (`openat`): `NotDir` if it is no directory, also for a link to one. *Since 0.0.9.* |
 | `pub Dir .entries() !FsErr` | A stream over the entries from the first one (`fdopendir` on a duplicate of the descriptor, so the handle stays usable). *Since 0.0.9.* |
 | `pub u0 mut.remove_file([]char name) !FsErr` | Removes the entry `name` that is no directory: a file, or a link itself, never its target (`unlinkat`); `IsDir` for a directory. *Since 0.0.9.* |
 | `pub u0 mut.remove_dir([]char name) !FsErr` | Removes the empty subdirectory `name` (`unlinkat` with `AT_REMOVEDIR`); `NotDir` for a link. *Since 0.0.9.* |
 | `pub u0 try_close(Self h) !FsErr` | `h->try_close()`: closes the handle; it is released also when closing fails. *Since 0.0.9.* |
+| `@implicit pub u0 drop(Self self)` | Closes the handle and ignores a failure: runs wherever a `DirHandle` is destroyed (*since 0.0.16*; before, an error-path destructor). |
 
 ## sal.env
 
@@ -324,8 +327,8 @@ enum NetErr( Refused, Reset, Aborted, TimedOut, AddrInUse, AddrNotAvailable, Unr
 @copy enum Shutdown(Read, Write, Both)
 @copy enum Opt(NoDelay, KeepAlive, ReuseAddr, Broadcast, NonBlocking, ReadTimeout, WriteTimeout, Ttl, V6Only,
                MulticastLoop, MulticastTtl, RecvBuffer, SendBuffer)
-@linear struct Socket(..)
-@linear struct Lookup(..)
+struct Socket(..)                   // affine: closed where it is destroyed (since 0.0.16)
+struct Lookup(..)                   // affine: released where it is destroyed (since 0.0.16)
 ```
 
 | Function | |
@@ -342,9 +345,9 @@ enum NetErr( Refused, Reset, Aborted, TimedOut, AddrInUse, AddrNotAvailable, Unr
 | `?NetErr s.take_error()` | the pending error (`SO_ERROR`), cleared |
 | `s.membership(u1 join, SockAddr group, SockAddr iface)` | multicast groups (IPv6: the interface index in `iface.scope_id`) |
 | `i32 s.fd()`, `i32 s->into_fd()`, `unsafe Socket from_fd(i32)` | raw descriptors |
-| `s->try_close()` | consumes the handle (released also on failure) |
+| `s->try_close()` | consumes the handle (released also on failure); a socket that is destroyed is closed by its implicit destructor, ignoring a failure |
 | `usize poll([]i32 fds, []u8 interest, []mut u8 ready, i64 timeout_ns)` | readiness of several descriptors (`READABLE`, `WRITABLE`; `HANGUP`, `ERROR` in `ready`) |
-| `Lookup resolve([]char host, u16 port, Kind)`, `?SockAddr l.next()`, `l->close()` | name resolution (`getaddrinfo`), read address by address |
+| `Lookup resolve([]char host, u16 port, Kind)`, `?SockAddr l.next()`, `l->close()` | name resolution (`getaddrinfo`), read address by address; the list is released by `close` or where the lookup is destroyed |
 
 `SockAddr` is the port-independent form of an address: `family` 4 or 6 (0: none, as for the peer of a Unix socket),
 the IP address in `hi` and `lo` (IPv4 in the low 32 bits of `lo`). The functions that cannot wait (`open`, `bind`,

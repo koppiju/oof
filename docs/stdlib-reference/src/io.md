@@ -200,9 +200,10 @@ there; `BufWriter` collects small writes in a buffer and passes them on in chunk
 cost few system calls. Both implement `Read` or `Write` themselves, so they have the stream methods, and generic
 code takes them like any stream.
 
-A `BufReader` is linear exactly when its source is (`@linear(R)`, *since 0.0.9*, Q98b): a reader of a socket must be
-consumed with `r->into_inner()`, which gives the source back, while a reader of standard input or of a file (affine
-*since 0.0.16*) may simply go out of scope, which closes the file.
+A `BufReader` is linear exactly when its source is (`@linear(R)`, *since 0.0.9*, Q98b): a reader of a linear source
+(a type of the program) must be consumed with `r->into_inner()`, which gives the source back, while a reader of
+standard input, a file or a socket (affine *since 0.0.16*) may simply go out of scope, which closes the file or the
+socket.
 
 A `BufWriter` is linear: it must be consumed, so a program that forgets one does not compile, and bytes still in its
 buffer are never dropped unnoticed. `w->finish()!` passes them on, flushes the destination and returns it (Q98a). If

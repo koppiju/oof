@@ -354,64 +354,44 @@ u0 remove_dir_all(Path p) !FsErr {
     sal_fs::remove_dir(p)!
 }
 
-/// Empties the directory `root` and closes its handle, also on an error.
-u0 empty(sal_fs::DirHandle root) !FsErr {
-    mut dirs := new [sal_fs::DirHandle]
-    empty_tree(root, &mut dirs) catch e {
-        // the handles are only read, never written: closing them loses nothing, so a failure to close is ignored
-        while some(dir) = dirs.pop() { dir->drop() }
-        oof e
-    }
-    while some(dir) = dirs.pop() { dir->drop() }
-}
-
-/// A directory of the walk of `empty_tree` besides its handle: its name in its parent and those of its
-/// subdirectories that are still to be emptied and removed.
+/// A directory of the walk of `empty` besides its handle: its name in its parent and those of its subdirectories
+/// that are still to be emptied and removed.
 struct Pending([char] name, [[char]] subdirs)
 
 /// Empties the directory `root` (closing its handle), depth first and without recursion: `dirs` holds the handles of
 /// the open directories from `root` down to the one being emptied, so the stack needed does not grow with the depth
 /// of the tree, but one descriptor stays open per level (`TooMany` where the depth exceeds the process's limit of
-/// open files). Every handle the walk still holds is in `dirs` when it returns, also on an error, for the caller to
-/// close.
-u0 empty_tree(sal_fs::DirHandle root, &mut [sal_fs::DirHandle] dirs) !FsErr {
+/// open files). The handles still open where it returns, also on an error, are closed with `dirs`: they are only
+/// read, never written, so closing them loses nothing and a failure to close is ignored.
+u0 empty(sal_fs::DirHandle root) !FsErr {
+    mut dirs := new [sal_fs::DirHandle]
     // `frames[i]` belongs to `dirs[i]`
     mut frames := new [Pending]
-    descend(root, new [char], dirs, &mut frames)!
+    descend(root, new [char], &mut dirs, &mut frames)!
     loop {
         mut frame := frames.pop() else return
         mut dir := dirs.pop() else return
         if some(name) = frame.subdirs.pop() {
-            opened := open_or_remove(&mut dir, name) catch e {
-                dirs.push(dir)
-                oof e
-            }
+            opened := open_or_remove(&mut dir, name)!
             dirs.push(dir)
             frames.push(frame)
-            if some(child) = opened { descend(child, name, dirs, &mut frames)! }
+            if some(child) = opened { descend(child, name, &mut dirs, &mut frames)! }
         } else {
             // emptied: close it and remove it from its parent (the root is removed by the caller)
             dir->try_close()!
             mut up := dirs.pop() else return
-            up.remove_dir(frame.name) catch e {
-                dirs.push(up)
-                oof e
-            }
+            up.remove_dir(frame.name)!
             dirs.push(up)
         }
     }
 }
 
 /// Removes the entries of the directory `dir` (named `name` in its parent) that are no directories, then pushes it
-/// onto the walk: its handle onto `dirs`, its remaining subdirectories onto `frames`. On an error, the handle is
-/// pushed alone.
+/// onto the walk: its handle onto `dirs`, its remaining subdirectories onto `frames`.
 u0 descend(sal_fs::DirHandle dir, [char] name, &mut [sal_fs::DirHandle] dirs, &mut [Pending] frames) !FsErr {
     mut d := dir
     mut subdirs := new [[char]]
-    remove_files(&mut d, &mut subdirs) catch e {
-        dirs.push(d)
-        oof e
-    }
+    remove_files(&mut d, &mut subdirs)!
     dirs.push(d)
     frames.push(Pending(name, subdirs))
 }

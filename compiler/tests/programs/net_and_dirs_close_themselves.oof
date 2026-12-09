@@ -1,0 +1,89 @@
+//@ run
+// Sockets, directory handles and lookups are affine: they are closed (released) where they are destroyed, ignoring
+// a failure to close. Sockets and directories that go out of scope, are overwritten, are held by a struct or a
+// growable array, or are left behind by an error exit are all closed: after thousands of them the process holds
+// exactly the descriptors it held before (counted in `/dev/fd`).
+use sal.fs as sal_fs
+use sal.net as sal_net
+use std.fs::{ FsErr, Path }
+use std.io
+use std.net::{ Ipv4Addr, NetErr, SocketAddr, TcpListener, TcpStream, UdpSocket }
+
+// The loopback address with a port the system picks.
+SocketAddr any_port() { SocketAddr(Ipv4Addr::localhost(), 0) }
+
+// The number of descriptors the process holds (the listing itself holds one more while it reads).
+usize open_fds() {
+    Path fds = "/dev/fd"
+    fds.read_dir()!!.len
+}
+
+// A struct holding a socket is affine too: the socket is closed with it.
+struct Server(TcpListener listener, u32 served)
+
+// Connects to a new listener `n` times; the listener, the client and the accepted stream go out of scope at the
+// end of each round.
+u0 connect_often(u32 n) !NetErr {
+    for _ in 0..n {
+        mut l := TcpListener::bind(any_port())!
+        _client := TcpStream::connect(l.local_addr()!)!
+        _accepted, _ := l.accept()!
+    }
+}
+
+// Overwrites one variable with new sockets: each assignment closes the socket it replaces.
+u0 rebind(u32 n) !NetErr {
+    mut s := UdpSocket::bind(any_port())!
+    for _ in 0..n { s = UdpSocket::bind(any_port())! }
+    discard s
+}
+
+// Fills a growable array with listeners held by structs and drops it: every listener is closed.
+u0 collect(u32 n) !NetErr {
+    mut servers := new [Server]
+    for _ in 0..n { servers.push(Server(TcpListener::bind(any_port())!, 0)) }
+    io::println(f"servers at once: {servers.len}")
+}
+
+// Leaves through an error while holding a socket and a directory: both are closed on the error path.
+u0 fail_holding() !NetErr {
+    _held := UdpSocket::bind(any_port())!
+    _dir := sal_fs::open_dir(".") catch { oof NetErr::Other }
+    discard TcpStream::connect(SocketAddr(Ipv4Addr::localhost(), 1))!
+}
+
+// Opens the directory `.` in every way `n` times: listings, handles and the listings of handles.
+u0 list_often(u32 n) !FsErr {
+    mut [char; 256] name = ['\0'; 256]
+    for _ in 0..n {
+        mut d := sal_fs::open_dir(".")!
+        discard d.next(&mut name)!
+        h := sal_fs::open_dir_handle(".")!
+        mut entries := h.entries()!
+        discard entries.next(&mut name)!
+    }
+}
+
+// Resolves a name `n` times and reads only the first address: the rest of each list is released with it.
+u0 resolve_often(u32 n) !NetErr {
+    for _ in 0..n {
+        mut l := sal_net::resolve("127.0.0.1", 80, sal_net::Kind::Stream)!
+        discard l.next()
+    }
+}
+
+u8 main() {
+    before := open_fds()
+    connect_often(1000) catch e { io::println(f"connect_often: {e}") }
+    rebind(3000) catch e { io::println(f"rebind: {e}") }
+    collect(100) catch e { io::println(f"collect: {e}") }
+    for _ in 0..1000 { fail_holding() catch {} }
+    list_often(3000) catch e { io::println(f"list_often: {e}") }
+    resolve_often(1000) catch e { io::println(f"resolve_often: {e}") }
+    mut server := Server(TcpListener::bind(any_port())!!, 0)
+    server.served += 1
+    discard server
+    after := open_fds()
+    io::println(f"descriptors leaked: {after - before}")
+    0
+}
