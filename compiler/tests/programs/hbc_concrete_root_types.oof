@@ -1,0 +1,29 @@
+//@ run
+//@ report: 0 checks
+// The root types of a place include the generic types that may hold its type (`[T]`, `?T`, ...): in a program
+// whose code is all monomorphic no storage root has such a type, so a view and an access share a root only through
+// a concrete type. `total` reads the connections of the list `take` matched in place; the view is held on a `Pen`
+// and the access lies in the element storage of a `[Conn]`, which no `Pen` can be.
+use std.io
+
+struct Conn(i64 fd, ?[i64] extra)
+struct Pen(?[Conn] conns)
+
+i64 total(&mut [Conn] cs) {
+    mut i64 n = 0
+    for &c in cs { n += c.fd }
+    n
+}
+
+i64 take(&mut Pen p) {
+    if some(cs) = &mut p.conns { return total(&mut cs) }
+    0
+}
+
+u8 main() {
+    mut c := Conn(3, some(new [1i64]))
+    if some(e) = &mut c.extra { e.push(2) }
+    mut p := Pen(some(new [c, Conn(4, none)]))
+    io::println(f"{take(&mut p)}")
+    0
+}

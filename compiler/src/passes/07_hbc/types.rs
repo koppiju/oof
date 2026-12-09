@@ -670,6 +670,25 @@ impl<'a> TypeRel<'a> {
         matches!(self.kind(t), TyKind::Int(_))
     }
 
+    /// Whether every storage root of the program has a type without type parameters: every body is monomorphic (no
+    /// local's type mentions a parameter) and no type was interned after the relation was built. The root-type sets
+    /// of [`Self::containers`] then name the generic types only as "may hold anything" stand-ins that no root has
+    /// ([`Self::concrete_roots`]).
+    pub fn monomorphic(&self, bodies: &HashMap<DefId, Body>) -> bool {
+        let types = &self.tcx.typed.types;
+        types.len() == self.inline.len() && bodies.values().flat_map(|b| &b.locals).all(|l| !types.has_params(l.ty))
+    }
+
+    /// The root types of `s` that a storage root of a [`monomorphic`](Self::monomorphic) program can have: those
+    /// without type parameters. A root has one type, which is in the set of every place that may lie in it, so two
+    /// places of such a program may share a root only if the concrete parts of their sets intersect. (A set without
+    /// a concrete type is returned unchanged.)
+    pub fn concrete_roots(&self, s: &TySet) -> TySet {
+        let types = &self.tcx.typed.types;
+        let set: BTreeSet<TyId> = s.set.iter().copied().filter(|t| !types.has_params(*t)).collect();
+        if s.all || set.is_empty() { s.clone() } else { TySet { all: false, set } }
+    }
+
     /// Human-readable name of a root type for reports.
     pub fn name(&self, t: TyId) -> String {
         self.tcx.ty_str(t)

@@ -92,6 +92,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   handling) had a check `A` because some handler matched a value of the same type in place ("a caller may hold a
   view ... in a match arm that binds it in place"); the todo-api example of the web package has 4 access checks
   left instead of 32.
+- Root types of views and accesses are compared by their concrete types when the program has no generic code left
+  after instantiation: the generic types (`[T]`, `?T`, ...) that stand for "a generic container may hold the value"
+  are no storage root's type, and no longer make a view on a `Pen` meet an access to the elements of a `[Conn]`
+  (todo-api: no access checks left).
 - Fix: a link taken through the binding of a `lock` block on `sync` storage could outlive the block
   (`keep = &r.n`, used after the block) and race with other threads, with no check in the report. Such links (also
   derived ones: fields, slices, method results, inner blocks and match arms) now must not leave the block: storing

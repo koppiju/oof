@@ -158,6 +158,7 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>, regions: &R
     let under = under_views(rel, bodies, &views, &everything);
     let free = foreign_free(rel, bodies, &views, regions);
     let callers = Callers::new(rel, bodies);
+    let monomorphic = rel.monomorphic(bodies);
     let mut out = HashMap::new();
     for d in sorted_defs(bodies) {
         let body = &bodies[&d];
@@ -172,7 +173,8 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>, regions: &R
             let own: Option<Param> = through_param(rel, &defs, place).map(|q| (d, q));
             let under = if own.is_some_and(|p| free.contains(&p)) { &none } else { under };
             let callers = callers.of(d);
-            let check = Access { id: op.id, at, place, write: *write, lent: *lent, callers, through_param: own.is_some() };
+            let (write, lent, through_param) = (*write, *lent, own.is_some());
+            let check = Access { id: op.id, at, place, write, lent, callers, through_param, monomorphic };
             out.insert(op.id, check.verdict(rel, body, regions, &held, under));
         });
     }
@@ -197,12 +199,17 @@ struct Access<'b> {
     callers: CallerKind,
     /// it reaches its root through the target of a link parameter ([`foreign::through_param`])
     through_param: bool,
+    /// the program is monomorphic ([`TypeRel::monomorphic`]): only the concrete root types of the place count
+    monomorphic: bool,
 }
 
 impl Access<'_> {
     /// The verdict of the check, given the views that may be held at it (`held`) and those the function runs under.
     fn verdict(&self, rel: &TypeRel, body: &Body, regions: &Regions, held: &[&View], under: &Under) -> Verdict {
         let types = place_roots(rel, body, self.place);
+        // the generic stand-ins of a monomorphic program are no root's type: a view shares the root only through a
+        // concrete one (an intersection with the concrete part is an intersection with a concrete type of the view)
+        let types = if self.monomorphic { rel.concrete_roots(&types) } else { types };
         let roots = regions.view_roots(self.id, self.at);
         let shared = roots.contains(&ViewRoot::Shared);
         let lent = self.lent == Lent::Yes;
