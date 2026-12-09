@@ -1,0 +1,33 @@
+//@ run
+//@ report: 0 checks
+// Methods called on the binding of a `lock` block on `sync` storage and on ordinary values need no access check:
+// no link into `sync` storage outlives the block that took it, so every access through one holds the lock.
+use std.io
+use std.thread
+
+struct Cfg(u64 limit, u64 hits)
+impl Cfg {
+    u64 .limit() { this.limit }
+    u0 mut.hit() { this.hits += 1 }
+}
+
+sync Cfg shared = Cfg(5, 0)
+
+u64 limit_of(&Cfg c) { c.limit() }
+
+u0 work() {
+    for _ in 0..100 {
+        lock shared as mut s { s.hit() }
+    }
+}
+
+u8 main() {
+    mut local := Cfg(3, 0)
+    local.hit()
+    tasks := for _ in 0..4 { thread::spawn work() }
+    mut u64 n = local.limit()
+    lock shared as s { n += limit_of(&s) }
+    for t in tasks { t->join() }
+    lock shared as s { io::println(f"{n} {s.hits} {local.hits}") }
+    0
+}

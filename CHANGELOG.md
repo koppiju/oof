@@ -79,6 +79,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   body, and with an explicit type `[Future[T]] workers = for ..`). The collected array is treated like one the futures
   are pushed onto: it must be consumed by a `for` loop that joins or cancels its elements in the scope of those
   variables; returning it, storing it in a field or passing it to a function stays an error.
+- No access checks for the locks of `sync` storage: an access through a link into `sync` storage — in the
+  function of the `lock` block or in any function it calls, e.g. a method called on the binding — holds the lock,
+  since such links come only from the binding and do not leave the block. A method like `u64 .limit() { this.limit }`
+  called both on a plain value and on the binding of a `lock` block had a check `A` because of the block ("a caller
+  may hold a view ... in a `lock` block on `sync` storage"); it now has none (the todo-api example of the web
+  package: 78 instead of 173 checks). Accesses that may conflict with `lock` blocks on ordinary storage, match arms
+  or tasks keep their checks, and those still read the lock state at run time.
 - Fix: a link taken through the binding of a `lock` block on `sync` storage could outlive the block
   (`keep = &r.n`, used after the block) and race with other threads, with no check in the report. Such links (also
   derived ones: fields, slices, method results, inner blocks and match arms) now must not leave the block: storing

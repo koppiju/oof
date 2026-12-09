@@ -48,7 +48,7 @@ use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, Local, Operand, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::ty::TyKind;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::items::def_module;
@@ -264,35 +264,6 @@ pub(crate) fn context_view_roots(rel: &TypeRel, bodies: &HashMap<DefId, Body>, e
                         && let TyKind::Link { target, .. } = rel.kind(t)
                     {
                         out.extend(&TySet::one(*target));
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
-/// The root types locked by `lock` blocks on shared-mutable storage (with the contents of the `sync T` roots and the
-/// types of locked globals): accesses through links leaked from such a block must hold the lock.
-pub(crate) fn locked_roots(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> TySet {
-    let mut out = TySet::default();
-    let add = |t: TyId, out: &mut TySet| {
-        out.extend(&TySet::one(t));
-        if let TyKind::Sync { inner, .. } = rel.kind(t) {
-            out.extend(&TySet::one(*inner));
-        }
-    };
-    for body in bodies.values() {
-        for bb in &body.blocks {
-            for st in &bb.statements {
-                if let StatementKind::Rt(op) = &st.kind
-                    && let RtOpKind::AcquireLocks { targets } = &op.kind
-                {
-                    for (p, _) in targets {
-                        if let Some(t) = rel.place_ty(&body.locals, p) {
-                            add(t, &mut out);
-                        }
-                        out.extend(&super::access::place_roots(rel, body, p));
                     }
                 }
             }

@@ -12,10 +12,17 @@
 //!   the link to a context lets it escape), so the check conflicts only with the function's own views on the same
 //!   root. The roots of a view are judged at the check, not at the registration.
 //! - **Shared roots** (reached through a parameter or a stored link, or escaped): by root types. The check conflicts
-//!   with the function's own views on shared roots and with the views of the callers if the root types intersect,
-//!   and with the locks of shared-mutable storage, which every access through a link leaked from a `lock` block must
-//!   hold (`concurrency::locked_roots`; not for frames: the storage of a local that is not shared-mutable is never
-//!   locked).
+//!   with the function's own views on shared roots and with the views of the callers if the root types intersect.
+//!
+//! - **Locks of shared-mutable storage** are not checked: every access to `sync` storage holds its lock (or one that
+//!   was erased because no other thread can be inside a conflicting block, `concurrency::locks`). Such storage is
+//!   reached only through the binding of a `lock` block on it (type checker: `sync` places and `&sync` links have no
+//!   other access), and no link derived from the binding outlives the block (`lock_links`, a static error in every
+//!   mode), is given to a task, or is kept by a callee. So an access through such a link runs in the thread that
+//!   holds the lock and before the block ends, whatever function makes it and whoever calls that function; writes
+//!   need a write lock or an inner write lock by the types of the bindings (`&` / `&mut`, D142 frames only
+//!   navigate). The runtime check of the lock state (`oofrt_access_conflict`) could therefore never fail; the access
+//!   checks that remain for other views still read it, and `concurrency::locks` keeps the locks they may read.
 //!
 //! - **Foreign-free parameters** (D243, [`foreign`]): an access through the target of a link parameter that every
 //!   call passes a link no view of other code covers (a task's own link, say) is not checked against the views of
@@ -135,9 +142,8 @@ fn unlent_access_checks(op: &RtOpKind) -> Option<&Place> {
 }
 
 /// The views of the whole program by root type (the views every access was checked against before the per-root
-/// analysis; still what functions with unknown callers run under), and the root types locked by `lock` blocks on
-/// shared-mutable storage.
-fn all_views(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> (Under, TySet) {
+/// analysis; still what functions with unknown callers run under).
+fn all_views(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Under {
     let mut all = Under::default();
     for holder in [ViewHolder::Lock, ViewHolder::Arm] {
         for exclusive in [false, true] {
@@ -149,13 +155,12 @@ fn all_views(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> (Under, TySet) {
     for exclusive in [false, true] {
         all.add_types(ViewHolder::Context, &concurrency::context_view_roots(rel, bodies, exclusive), exclusive);
     }
-    let locked = concurrency::locked_roots(rel, bodies);
-    (all, locked)
+    all
 }
 
 /// Verdicts of all access checks (see the module documentation).
 pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>, regions: &Regions) -> HashMap<InstrId, Verdict> {
-    let (everything, locked) = all_views(rel, bodies);
+    let everything = all_views(rel, bodies);
     let views: HashMap<DefId, BodyViews> = bodies.iter().map(|(d, b)| (*d, BodyViews::new(rel, b))).collect();
     let under = under_views(rel, bodies, &views, &everything);
     let free = foreign_free(rel, bodies, &views, regions);
@@ -175,7 +180,7 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>, regions: &R
             let under = if own.is_some_and(|p| free.contains(&p)) { &none } else { under };
             let callers = callers.of(d);
             let check = Access { id: op.id, at, place, write: *write, lent: *lent, callers, through_param: own.is_some() };
-            out.insert(op.id, check.verdict(rel, body, regions, &held, under, &locked));
+            out.insert(op.id, check.verdict(rel, body, regions, &held, under));
         });
     }
     // checks in unreachable blocks
@@ -202,17 +207,8 @@ struct Access<'b> {
 }
 
 impl Access<'_> {
-    /// The verdict of the check, given the views that may be held at it (`held`), those the function runs under and
-    /// the locked root types.
-    fn verdict(
-        &self,
-        rel: &TypeRel,
-        body: &Body,
-        regions: &Regions,
-        held: &[&View],
-        under: &Under,
-        locked: &TySet,
-    ) -> Verdict {
+    /// The verdict of the check, given the views that may be held at it (`held`) and those the function runs under.
+    fn verdict(&self, rel: &TypeRel, body: &Body, regions: &Regions, held: &[&View], under: &Under) -> Verdict {
         let types = place_roots(rel, body, self.place);
         let roots = regions.view_roots(self.id, self.at);
         let shared = roots.contains(&ViewRoot::Shared);
@@ -228,13 +224,9 @@ impl Access<'_> {
                 reasons.extend(self.own_view_reasons(rel, body, view, same_private));
             }
         }
-        // the views of the callers, and the locks of shared-mutable storage
-        let (mut conflicts, mut holders) =
+        // the views of the callers (the locks of shared-mutable storage need no check: see the module documentation)
+        let (conflicts, holders) =
             if shared { under.conflicts(&types, self.write, lent) } else { (TySet::default(), BTreeSet::new()) };
-        if roots.iter().any(|r| !matches!(r, ViewRoot::Frame(_))) && locked.intersects(&types) {
-            conflicts.extend(&locked.intersection(&types));
-            holders.insert(ViewHolder::SyncLock);
-        }
         if !conflicts.is_empty() {
             let param = self.place.global.is_none() && (1..=body.arg_count as u32).contains(&self.place.local.0);
             let kind = if param { ReasonKind::Parameter } else { ReasonKind::PathJoin };
@@ -291,8 +283,7 @@ impl Access<'_> {
                 "a task spawned here may still be running and {uses} the storage accessed here by link: its \
                  future is not joined before the access to {accessed}"
             ),
-            // the locks of shared-mutable storage are no views of the function: they are judged by root type
-            (ViewHolder::Lock | ViewHolder::SyncLock, _) => format!(
+            (ViewHolder::Lock, _) => format!(
                 "a `lock` block holds a view of {on} during the access, and {accessed} {reaches} the same storage \
                  through another path than the block's binding"
             ),
@@ -312,7 +303,6 @@ fn held_by(holders: &BTreeSet<ViewHolder>, callers: CallerKind) -> String {
             ViewHolder::Arm => "in a match arm that binds it in place",
             ViewHolder::Context if callers == CallerKind::Known => "for a task it started and has not joined yet",
             ViewHolder::Context => "for a task that is still running",
-            ViewHolder::SyncLock => "in a `lock` block on `sync` storage",
         })
         .collect();
     match ways.as_slice() {

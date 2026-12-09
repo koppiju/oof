@@ -521,6 +521,31 @@ Links read *from* shared storage (the `&sync` / `&mut sync` links it may hold) a
 leave the block: using them needs a lock of their own. The analysis tracks links through the transfer functions of
 the lifetime analysis; where it cannot tell whether a link came from the binding, it assumes so and rejects.
 
+**No checks for the lock.** *Preview.* Because of this rule, every access to `sync` storage holds its lock, and the
+compiler inserts no runtime check for it. Such storage can only be reached through the binding of a `lock` block on
+it (a `sync` place or an `&sync` link offers nothing else), and every link derived from the binding ends in the block,
+in the thread that holds the lock. So an access through such a link — in the block itself, or in a function it
+calls, which cannot keep the link — runs while the lock is held, whoever else calls that function. A read lock only
+gives `&` links, which cannot write, and the binding of a [frame](#hierarchical-locks) only names inner places. A
+method can therefore be shared between plain values and locked ones at no cost:
+
+```oof
+struct Cfg(u64 limit)
+impl Cfg { u64 .limit() { this.limit } }     // no check, although a caller calls it in a `lock` block
+sync Cfg G = Cfg(5)
+
+u8 main() {
+    c := Cfg(3)
+    mut u64 n = c.limit()
+    lock G as g { n += g.limit() }
+    if n == 8 { 0 } else { 1 }
+}
+```
+
+An access that may conflict with another view — a `lock` block on ordinary storage, a match arm that binds in place,
+a running task — keeps its check; the check also reads the lock state of `sync` storage, and the blocks on storage
+it may reach keep their locks (see [Locks that cost nothing](#locks-that-cost-nothing)).
+
 ## Hierarchical locks
 
 *Preview (D142), planned for 0.1.0.* A `lock` block that holds shared storage for reading can lock places inside it
@@ -877,7 +902,8 @@ its locks.
 
 The block itself stays what it is for the language: the deadlock rule (D45) and the access rules are decided on
 the blocks as written, whether or not they acquire something. Two things keep a lock although nothing contends:
-an [access check](hbc/runtime-checks.md) through a link that may point into the storage (the check reads the lock),
+an [access check](hbc/runtime-checks.md) that remains for another view on storage the block may lock (the check
+also reads the lock state),
 and, only as a counter of held locks, a deadlock check that remains in the program.
 
 With `--report=all` the summary says how the blocks are lowered, and every block that still acquires a lock names
@@ -962,5 +988,3 @@ The v1 implementation (compiler and runtime `oofrt`):
 - `sync` struct fields: a lock per field (a nested storage root) or per object.
 - Fair inner locks: the side table of [hierarchical locks](#hierarchical-locks) does not queue waiting threads, so a
   thread can starve while others keep locking the same parts (it cannot deadlock).
-- Fewer access checks on storage that is shared-mutable (links taken in a `lock` block that provably end in the
-  block).

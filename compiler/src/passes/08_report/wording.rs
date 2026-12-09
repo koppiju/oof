@@ -66,21 +66,16 @@ fn access_goal(reasons: &[Reason]) -> String {
     let holders = view_holders(reasons);
     let names: Vec<&str> = holders
         .iter()
-        .filter_map(|h| match h {
-            ViewHolder::Lock => Some("`lock` block"),
-            ViewHolder::Arm => Some("match arm binding in place"),
-            ViewHolder::Context => Some("running task"),
-            ViewHolder::SyncLock => None,
+        .map(|h| match h {
+            ViewHolder::Lock => "`lock` block",
+            ViewHolder::Arm => "match arm binding in place",
+            ViewHolder::Context => "running task",
         })
         .collect();
-    let mut goals = Vec::new();
-    if !names.is_empty() {
-        goals.push(format!("that no {} holds a conflicting view of the value", or_list(&names)));
+    if names.is_empty() {
+        return String::new();
     }
-    if holders.contains(&ViewHolder::SyncLock) {
-        goals.push("that the access holds the lock of the `sync` storage it reaches".to_string());
-    }
-    goals.join(" and ")
+    format!("that no {} holds a conflicting view of the value", or_list(&names))
 }
 
 /// The sentence of "What is checked:" for an access check with these reasons.
@@ -88,12 +83,10 @@ fn access_checked(reasons: &[Reason]) -> String {
     let holders = view_holders(reasons);
     let instead = match holders.iter().collect::<Vec<_>>().as_slice() {
         [ViewHolder::Arm] => "letting a binding point into a payload that was overwritten or destroyed",
-        [ViewHolder::SyncLock] => "letting the access race with the thread that holds the lock",
         _ => "letting the access conflict with the view",
     };
-    let fails = if holders.contains(&ViewHolder::SyncLock) { "if the check fails" } else { "if one does" };
     format!(
-        "before the access, the program checks at run time {}; {fails}, it stops with a panic instead of {instead}.",
+        "before the access, the program checks at run time {}; if one does, it stops with a panic instead of {instead}.",
         access_goal(reasons)
     )
 }
@@ -123,9 +116,6 @@ fn access_hints(reasons: &[Reason], bindings: &[String]) -> Vec<String> {
             }
             ViewHolder::Context => "join the task's future before this access, or give the task a copy of the value \
                                     or move the value into it instead of a link."
-                .to_string(),
-            ViewHolder::SyncLock => "access `sync` storage only inside a `lock` block on it, and do not keep \
-                                    links taken in the block after it ends."
                 .to_string(),
         })
         .collect()

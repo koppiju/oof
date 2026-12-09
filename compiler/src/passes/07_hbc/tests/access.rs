@@ -172,3 +172,35 @@ fn a_lock_binding_lent_to_a_callee_is_proven() {
          u8 main() { mut a := new A(0)\n lock *a as mut v { add(&mut v)\n l := &mut v\n add(l) }\n 0 }");
     assert!(o.all_proven("add", RtKind::AccessCheck));
 }
+
+/// Accesses through a link into `sync` storage hold its lock: the link comes from the binding of a `lock` block and
+/// does not outlive it (`lock_links`). A method called on the binding needs no check, whoever else calls it.
+#[test]
+fn methods_called_on_the_binding_of_a_sync_lock_are_proven() {
+    let o = run("struct Cfg(u64 limit)\nimpl Cfg { u64 .limit() { this.limit }\n u0 mut.set(u64 l) { this.limit = l } }\n\
+         sync Cfg G = Cfg(5)\nu64 via(&Cfg c) { c.limit() }\n\
+         u8 main() { mut c := Cfg(3)\n c.set(4)\n mut u64 n = c.limit()\n \
+         lock G as g { n += g.limit()\n n += via(&g) }\n lock G as mut g { g.set(n) }\n 0 }");
+    for f in ["limit", "set", "via"] {
+        assert!(o.verdicts(f, RtKind::AccessCheck).iter().all(|v| *v == Verdict::Proven), "{f}");
+    }
+}
+
+/// The same method called under a caller's `lock` block on ordinary storage through another link keeps its check,
+/// and the check is about that view only.
+#[test]
+fn accesses_under_a_callers_lock_on_ordinary_storage_stay_checked() {
+    let o = run("@copy struct A(i64 t)\nimpl A { i64 .get() { this.t } }\nsync A G = A(1)\n\
+         u8 main() { mut a := new A(0)\n b := new A(2)\n mut i64 n = 0\n \
+         lock G as g { n += g.get() }\n lock *a as mut v { v.t += 1\n n += b.get() }\n 0 }");
+    let verdicts = o.verdicts("get", RtKind::AccessCheck);
+    let details: Vec<String> = verdicts
+        .iter()
+        .flat_map(|v| match v {
+            Verdict::Residual(r) => r.iter().map(|r| r.detail.clone()).collect(),
+            _ => vec![],
+        })
+        .collect();
+    assert!(!details.is_empty(), "{verdicts:?}");
+    assert!(details.iter().all(|d| d.contains("in a `lock` block") && !d.contains("sync")), "{details:?}");
+}
