@@ -527,8 +527,8 @@ impl<'p> Checker<'p> {
                     .note("`char` converts only to and from `u8`")
                     .hint("convert through `u8`: `x as u8 as T`"),
                 _ => d
-                    .note("`as` converts between numbers, `char` and `u8`, C-like enums to integers, and links to raw \
-                           pointers")
+                    .note("`as` converts between numbers, `char` and `u8`, C-like enums to integers, links to raw \
+                           pointers, and between raw pointer types")
                     .hint("convert the value with a function, or through one of these conversions"),
             };
             self.emit(d);
@@ -537,8 +537,8 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether `as` converts from `fk` to `tk` (beyond the implicit conversions): between numeric types,
-    /// `char` ↔ `u8`, `u1`/C-like enum → integer, links/slices/raw pointers → raw pointers of the same target (not
-    /// adding mutability), and raw pointer ↔ `usize`.
+    /// `char` ↔ `u8`, `u1`/C-like enum → integer, links/slices → raw pointers of the same target (not adding
+    /// mutability), between any raw pointer types (D123), and raw pointer ↔ `usize`.
     fn cast_allowed(&mut self, fk: &TyKind, tk: &TyKind) -> bool {
         match (fk, tk) {
             (TyKind::Error, _) | (_, TyKind::Error) | (TyKind::Never, _) => true,
@@ -546,8 +546,8 @@ impl<'p> Checker<'p> {
             (TyKind::Char, TyKind::Int(IntTy::U8)) | (TyKind::Int(IntTy::U8), TyKind::Char) => true,
             (TyKind::Bool, TyKind::Int(_)) => true,
             (TyKind::Enum { def, .. }, TyKind::Int(_)) => !self.is_sum_type(*def),
+            (TyKind::Raw { .. }, TyKind::Raw { .. }) => true,
             (TyKind::Link { mutable: m, target: a }, TyKind::Raw { mutable: rm, target: b })
-            | (TyKind::Raw { mutable: m, target: a }, TyKind::Raw { mutable: rm, target: b })
             | (TyKind::Slice { mutable: m, elem: a }, TyKind::Raw { mutable: rm, target: b }) => {
                 (*m || !*rm) && self.eq_infer(*a, *b, true).is_some()
             }

@@ -78,6 +78,12 @@ fn raw_pointer_arithmetic() {
 }
 
 #[test]
+fn raw_pointer_casts_change_pointee_and_mutability() {
+    ok_main("mut i64 x = 1\n#i64 p = &x as #i64\n#mut u8 b = p as #mut u8\n#u32 w = b as #u32\n#i64 back = w as #i64");
+    err_main("mut i64 x = 1\n#i64 p = &x as #i64\n&i64 r = p as &i64", "cannot convert");
+}
+
+#[test]
 fn casts() {
     ok_main(
         "u8 c = 'a' as u8\nchar d = 65 as char\nu64 x = 300u32 as u64\nu8 t = 300u32 as u8\nf32 f = 3 as f32\ni32 i = 2.7 as i32\nu8 b = true as u8",

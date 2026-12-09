@@ -45,7 +45,8 @@ The following operations require an unsafe context:
    pointers or reading uninitialized memory).
 
 All other operations are safe, including creating raw pointers (`&x as #T`, `&mut x as #mut T`), converting them
-to and from `usize`, comparing them and computing addresses with `p + n` (see [Operators](expr/operators.md)).
+to and from `usize` and to other raw pointer types (`p as #mut u8`, *since 0.0.7*), comparing them and computing
+addresses with `p + n` (see [Operators](expr/operators.md)).
 
 An unsafe context does not switch off any check: bounds checks, overflow checks and the checks inserted for
 hybrid borrow checking are performed as everywhere else. Every unsafe context is listed in the

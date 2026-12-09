@@ -76,4 +76,7 @@ expression is ill-typed.
 - `char` ↔ `u8`, `u1` → integer (`false` = 0, `true` = 1),
 - enum without payload → integer (its discriminant),
 - link → raw pointer of the same mutability, raw pointer ↔ `usize`,
+- raw pointer → raw pointer of any pointee and mutability: `p as #u8`, `p as #mut Header` (*since 0.0.7*; like
+  pointer casts in C, only the type changes, the address stays). Writing through a `#mut` pointer derived from an
+  immutable source remains undefined behavior ([Unsafe code](../unsafe.md#undefined-behavior)),
 - between a type created with [`extend`](../items/extend.md) and its source type, if the extension allows it.
