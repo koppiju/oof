@@ -9,6 +9,7 @@ Operations the compiler provides on built-in types; they need no import.
 | `a.len` | the number of elements (`usize`) |
 | `a[i]` | element `i`, bounds-checked unless proven in range |
 | `a[i..j]`, `a[i..]`, `a[..j]`, `a[..]` | a slice of the elements `i` to `j - 1` |
+| `x in a`, `x !in a` | whether an element `== x` exists (a linear scan; *since 0.0.7*, see [Membership](../../language-reference/book/expr/operators.html#membership)) |
 
 See [Arrays and slices](../../language-reference/book/types/arrays.html).
 

@@ -93,6 +93,8 @@ pub struct LangItems {
     pub cmp_fn: Option<DefId>,
     /// the enum `std.cmp::Ordering` (`Less`, `Equal`, `Greater`)
     pub ordering: Option<DefId>,
+    /// `std.cmp::slice_contains`, the membership test `x in s` of arrays and slices (D129)
+    pub slice_contains: Option<DefId>,
 }
 
 /// The generic part of the front end's output, consumed by monomorphization. After monomorphization, the

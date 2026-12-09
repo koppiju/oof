@@ -16,7 +16,7 @@ Operators are listed from the highest precedence (binding most tightly) to the l
 | 8 | `&` | bitwise and | left to right |
 | 9 | `^` | bitwise xor | left to right |
 | 10 | `\|` | bitwise or | left to right |
-| 11 | `<`  `<=`  `>`  `>=` | ordering | non-associative |
+| 11 | `<`  `<=`  `>`  `>=`  `in`  `!in` | ordering, membership | non-associative |
 | 12 | `==`  `!=` | equality | non-associative |
 | 13 | `&&` | logical and | left to right |
 | 14 | `\|\|` | logical or | left to right |
@@ -37,7 +37,8 @@ coalesce     = or_expr [ "??" coalesce ] ;
 or_expr      = and_expr { "||" and_expr } ;
 and_expr     = eq_expr { "&&" eq_expr } ;
 eq_expr      = ord_expr [ ( "==" | "!=" ) ord_expr ] ;
-ord_expr     = bitor [ ( "<" | "<=" | ">" | ">=" ) bitor ] ;
+ord_expr     = bitor [ ( "<" | "<=" | ">" | ">=" ) bitor | ( "in" | "!" "in" ) in_operand ] ;
+in_operand   = bitor | [ bitor ] ( ".." | "..=" ) [ bitor ] ;   // a range is the operand of `in`
 bitor        = bitxor { "|" bitxor } ;
 bitxor       = bitand { "^" bitand } ;
 bitand       = shift { "&" shift } ;
@@ -197,6 +198,41 @@ are linked, not moved; an operand that is not a place is stored in a temporary.
 
 Links and owners are not compared with `==`. Compare their targets with `*a == *b`, or their identity with
 `a as #T == b as #T`.
+
+## Membership
+
+*Since 0.0.7.* `x in c` is a `u1`: whether `c` contains an element equal to `x`; `x !in c` is `!(x in c)`. `in`
+binds like the ordering operators, and a range written after it is its operand, so `x in 0..10 && y in a` needs no
+parentheses.
+
+| `c` | `x in c` |
+|---|---|
+| a range `lo..hi`, `lo..=hi`, `lo..`, `..hi`, `..=hi` | `x >= lo && x < hi` (`<= hi` for `..=`), with `x` evaluated once |
+| an array, a growable array or a slice (or an owner or link to one) | a linear scan for an element `== x` |
+| any other type | `c.contains(&x)`: the type declares a method `u1 .contains(&T x)` |
+
+`x` is compared by link: it is neither moved nor copied, so `p in points` works for a move type `Point`. Its type
+must match the elements (or the bounds) as for `==`: `5u32 in a` with `a: [i32; 4]` is a type error. Elements are
+compared with `==`, so their type must support it (built in or `Eq`); range bounds are compared with `<`/`>=`
+(built in or `Ord`). A type answers `in` by declaring `contains`, which lets a set or a bit mask do better than a
+scan:
+
+```oof
+copy struct Bits(u64 mask)
+
+impl Bits {
+    u1 .contains(&u32 n) { *n < 64 && (this.mask >> *n as u64) & 1 == 1 }
+}
+
+u1 small = 3u32 in Bits(0b1010)          // true
+u1 vowel = c in ['a', 'e', 'i', 'o', 'u']
+u1 digit = c in '0'..='9'
+```
+
+In the header of a `for` loop the first `in` after the loop variable is the loop's: `for v in x in a` is an error
+with a fix that writes `for v in (x in a)`.
+
+> **Planned:** a standard trait `Contains[T]` for the method, once traits can have type parameters in impls.
 
 ## Logical operators
 

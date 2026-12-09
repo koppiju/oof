@@ -218,7 +218,7 @@ impl Renumber {
             }
             ExprKind::Block(b) => self.block(b),
             ExprKind::NewBuffer(t) | ExprKind::Sizeof(t) => self.ty(t),
-            ExprKind::Binary { lhs, rhs, .. } => {
+            ExprKind::Binary { lhs, rhs, .. } | ExprKind::In { elem: lhs, seq: rhs, .. } => {
                 self.expr(lhs);
                 self.expr(rhs);
             }

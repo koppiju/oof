@@ -185,7 +185,6 @@ impl<'p> Checker<'p> {
         let l = self.check_expr(lhs, hint);
         let lt = self.resolve(self.ety(l));
         let r = self.check_expr(rhs, Expect::Hint(lt));
-        let rt = self.resolve(self.ety(r));
 
         if matches!(op, BinOp::Add | BinOp::Sub) && matches!(self.kind_of(lt), TyKind::Raw { .. }) {
             return self.check_pointer_arith(op, l, r, span, origin);
@@ -193,22 +192,7 @@ impl<'p> Checker<'p> {
 
         // the operands are converted to a common type (`docs/language-reference/src/expr/operators.md#operand-types-and-implicit-conversions`)
         let Some((l, r, t)) = self.unify_operands(l, r) else {
-            let (ls, rs) = (self.ty_str(lt), self.ty_str(rt));
-            let links = [lt, rt].iter().any(|t| matches!(self.kind_of(*t), TyKind::Link { .. }));
-            let msg = format!("mismatched operand types for `{}`: `{}` and `{}`", binop_str(op), ls, rs);
-            let d = self
-                .err(span, msg)
-                .local_label(self.ex(l).span, format!("this operand has type `{ls}`"))
-                .local_label(self.ex(r).span, format!("this operand has type `{rs}`"));
-            let d = match links {
-                true => d
-                    .note("links are not dereferenced automatically by operators")
-                    .hint("dereference the link with `*`"),
-                false => d
-                    .note("neither operand type converts implicitly to the other")
-                    .hint("use `as` to convert one operand explicitly"),
-            };
-            self.emit(d);
+            self.report_mismatched_operands(binop_str(op), l, r, span);
             let res = if is_cmp { bool_ty } else { self.common.error };
             return self.add_expr(ExprKind::Binary { op, lhs: l, rhs: r }, res, span, origin);
         };
@@ -230,7 +214,7 @@ impl<'p> Checker<'p> {
     /// A comparison of operands of type `t` through the traits `Eq` and `Ord` (`docs/language-reference/src/expr/operators.md`):
     /// `a == b` is `Eq::eq(&a, &b)`, `a != b` is `Eq::ne(&a, &b)`, `a < b` is `Ord::lt(&a, &b)` (likewise `le`, `gt`,
     /// `ge`). `None` if `t` does not implement the trait.
-    fn trait_comparison(&mut self, op: BinOp, l: ExprId, r: ExprId, t: TyId, span: Span, origin: ast::NodeId) -> Option<ExprId> {
+    pub(super) fn trait_comparison(&mut self, op: BinOp, l: ExprId, r: ExprId, t: TyId, span: Span, origin: ast::NodeId) -> Option<ExprId> {
         let (tr, member) = match op {
             BinOp::Eq => (self.lang.eq?, "eq"),
             BinOp::Ne => (self.lang.eq?, "ne"),
@@ -276,7 +260,26 @@ impl<'p> Checker<'p> {
         self.add_expr(ExprKind::Match { scrutinee: e, arms }, bool_ty, span, origin)
     }
 
-    fn report_undefined_operator(&mut self, op: BinOp, t: TyId, span: Span) {
+    /// The operands `l` and `r` of the operator `op` (at `span`) have types that do not convert to a common type.
+    pub(super) fn report_mismatched_operands(&mut self, op: &str, l: ExprId, r: ExprId, span: Span) {
+        let (lt, rt) = (self.ety(l), self.ety(r));
+        let (ls, rs) = (self.ty_str(lt), self.ty_str(rt));
+        let links = [lt, rt].iter().any(|t| matches!(self.kind_of(*t), TyKind::Link { .. }));
+        let msg = format!("mismatched operand types for `{}`: `{}` and `{}`", op, ls, rs);
+        let d = self
+            .err(span, msg)
+            .local_label(self.ex(l).span, format!("this operand has type `{ls}`"))
+            .local_label(self.ex(r).span, format!("this operand has type `{rs}`"));
+        let d = match links {
+            true => d.note("links are not dereferenced automatically by operators").hint("dereference the link with `*`"),
+            false => d
+                .note("neither operand type converts implicitly to the other")
+                .hint("use `as` to convert one operand explicitly"),
+        };
+        self.emit(d);
+    }
+
+    pub(super) fn report_undefined_operator(&mut self, op: BinOp, t: TyId, span: Span) {
         let ts = self.ty_str(t);
         match (op, self.kind_of(t)) {
             (

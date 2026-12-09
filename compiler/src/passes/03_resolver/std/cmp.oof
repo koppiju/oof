@@ -29,3 +29,12 @@ pub T max[T: Ord](T a, T b) {
 pub T min[T: Ord](T a, T b) {
     if b < a { b } else { a }
 }
+
+// `x in s` of an array, a growable array or a slice (`docs/language-reference/src/expr/operators.md#membership`): a
+// linear scan. Called by the compiler.
+u1 slice_contains[T: Eq]([]T s, &T x) {
+    for i in 0..s.len {
+        if s[i] == *x { return true }
+    }
+    false
+}

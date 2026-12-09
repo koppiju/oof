@@ -407,7 +407,10 @@ impl<'a> Walker<'a, '_> {
             K::Repeat { elem, count } => self.exprs([&**elem, &**count]),
             K::Block(b) | K::Loop { body: b } | K::Context(b) => self.block(b),
             K::NewBuffer(t) | K::Sizeof(t) => self.ty(t),
-            K::Binary { lhs, rhs, .. } | K::Assign { place: lhs, value: rhs, .. } | K::Index { base: lhs, index: rhs } => {
+            K::Binary { lhs, rhs, .. }
+            | K::In { elem: lhs, seq: rhs, .. }
+            | K::Assign { place: lhs, value: rhs, .. }
+            | K::Index { base: lhs, index: rhs } => {
                 self.exprs([&**lhs, &**rhs])
             }
             K::Cast { expr, ty } => {

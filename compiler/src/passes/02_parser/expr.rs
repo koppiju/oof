@@ -10,6 +10,7 @@ use super::{describe, Fatal, PResult, ParseError, Parser, DUMMY_ID};
 use crate::datastructures::ir::ast::*;
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
 use crate::datastructures::span::Span;
+use crate::utils::diag::{Edit, Fix};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Assoc {
@@ -24,7 +25,13 @@ enum Infix {
     Assign(Option<BinOp>),
     Range { inclusive: bool },
     Cast,
+    /// `in` / `!in` (D129), at the level of the ordering operators
+    In { negated: bool },
 }
+
+/// The binding power of `in`: that of the ordering operators (non-associative), so that `x in a && y in b` needs no
+/// parentheses. A range after `in` is its right operand (`x in 0..10`), although ranges bind more loosely.
+const BP_IN: u8 = 7;
 
 const BP_ASSIGN: u8 = 1;
 const BP_RANGE: u8 = 2;
@@ -44,6 +51,10 @@ impl Parser {
         use Punct::*;
         let op = match self.peek() {
             TokenKind::Keyword(Keyword::As) => return Some((Infix::Cast, 14, Assoc::Left)),
+            TokenKind::Keyword(Keyword::In) => return Some((Infix::In { negated: false }, BP_IN, Assoc::Non)),
+            TokenKind::Punct(Punct::Bang) if self.nth_is_kw(1, Keyword::In) => {
+                return Some((Infix::In { negated: true }, BP_IN, Assoc::Non));
+            }
             TokenKind::Punct(p) => *p,
             _ => return None,
         };
@@ -127,6 +138,13 @@ impl Parser {
             }
             self.bump();
             let kind = match op {
+                Infix::In { negated } => {
+                    if negated {
+                        self.bump();
+                    }
+                    let seq = self.in_operand()?;
+                    ExprKind::In { negated, elem: Box::new(lhs), seq: Box::new(seq) }
+                }
                 Infix::Cast => {
                     let ty = self.ty()?;
                     ExprKind::Cast { expr: Box::new(lhs), ty }
@@ -149,6 +167,21 @@ impl Parser {
             last_non_assoc = if assoc == Assoc::Non { Some(bp) } else { None };
         }
         Ok(lhs)
+    }
+
+    /// The right operand of `in`: an operand of the next level, or a range of such operands (`0..10`, `..=n`).
+    fn in_operand(&mut self) -> PResult<Expr> {
+        let lo = self.span().lo;
+        let at_range = |p: &Parser| (p.at(Punct::DotDot) || p.at(Punct::DotDotEq)) && !p.at_line_break();
+        let first = if at_range(self) { None } else { Some(self.expr_bp(BP_IN + 1)?) };
+        match first {
+            Some(operand) if !at_range(self) => return Ok(operand),
+            _ => {}
+        }
+        let inclusive = self.at(Punct::DotDotEq);
+        self.bump();
+        let hi = if self.at_range_end_start() { Some(Box::new(self.expr_bp(BP_IN + 1)?)) } else { None };
+        Ok(mk(ExprKind::Range { lo: first.map(Box::new), hi, inclusive }, self.span_from(lo)))
     }
 
     /// True if the current token can start an expression.
@@ -405,6 +438,10 @@ impl Parser {
     }
 
     fn at_postfix_op(&self) -> bool {
+        // `x !in c` (D129): the `!` belongs to the operator `!in`, it does not forward an error of `x`
+        if self.at(Punct::Bang) && self.nth_is_kw(1, Keyword::In) {
+            return false;
+        }
         matches!(
             self.peek(),
             TokenKind::Punct(
@@ -910,6 +947,9 @@ impl Parser {
         let binding = self.expect_ident()?;
         self.expect_kw(Keyword::In)?;
         let iter = self.expr()?;
+        if let ExprKind::In { .. } = iter.kind {
+            self.report_membership_as_sequence(iter.span);
+        }
         let body = self.block()?;
         Ok(ExprKind::For { binder, ty, binding, iter: Box::new(iter), body })
     }
@@ -921,6 +961,20 @@ impl Parser {
     }
 
     /// `match e { arms }`
+    /// `for v in x in a`: the first `in` belongs to the loop, so a membership test as the sequence needs
+    /// parentheses (it would be a `u1`, which cannot be iterated anyway).
+    fn report_membership_as_sequence(&mut self, span: Span) {
+        let edits = vec![
+            Edit { span: Span::new(span.lo, span.lo), text: "(".into() },
+            Edit { span: Span::new(span.hi, span.hi), text: ")".into() },
+        ];
+        self.push_error(ParseError {
+            notes: vec!["the first `in` after the loop variable is the loop's; the second one tests membership".into()],
+            fixes: vec![Fix { title: "put the membership test in parentheses".into(), edits }],
+            ..ParseError::new("a membership test as the sequence of `for` needs parentheses", span)
+        });
+    }
+
     fn match_expr(&mut self) -> PResult<ExprKind> {
         self.expect_kw(Keyword::Match)?;
         let scrutinee = self.expr()?;

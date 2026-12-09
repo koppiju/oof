@@ -85,13 +85,15 @@ impl<'p> Checker<'p> {
         self.traits.insert(def, sig);
     }
 
-    /// Finds the intrinsic traits and the comparison traits in the embedded standard library.
+    /// Finds the intrinsic traits, the comparison traits and the functions the compiler calls in the embedded standard
+    /// library.
     pub(super) fn find_lang_items(&mut self) {
         let program = self.program;
         let find = |module: &str, name: &str| -> Option<DefId> {
             let m = program.module_named(module)?;
             match program.module(m).names.get(name) {
                 Some(Binding::Def(d)) => Some(*d),
+                Some(Binding::Fns(fs)) if fs.len() == 1 => Some(fs[0]),
                 _ => None,
             }
         };
@@ -110,6 +112,7 @@ impl<'p> Checker<'p> {
             ord,
             cmp_fn: member(ord, "cmp"),
             ordering: find("std.cmp", "Ordering"),
+            slice_contains: find("std.cmp", "slice_contains"),
         };
     }
 

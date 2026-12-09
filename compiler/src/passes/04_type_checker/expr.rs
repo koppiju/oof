@@ -12,6 +12,7 @@ mod errors;
 mod exhaustiveness;
 mod for_loops;
 mod lambdas;
+mod membership;
 mod memory;
 mod methods;
 mod move_calls;
@@ -139,6 +140,7 @@ impl<'p> Checker<'p> {
             }
             K::Assume(cond) => self.check_assume(cond, span, origin),
             K::Binary { op, lhs, rhs } => self.check_binary(*op, lhs, rhs, ex, span, origin),
+            K::In { negated, elem, seq } => self.check_in(*negated, elem, seq, span, origin),
             K::Assign { op, place, value } => self.check_assign(*op, place, value, span, origin),
             K::Cast { expr, ty } => self.check_cast(expr, ty, span, origin),
             K::Range { .. } => {

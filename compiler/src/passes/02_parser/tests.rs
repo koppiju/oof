@@ -153,6 +153,7 @@ fn sx(e: &Expr) -> String {
         ExprKind::Discard(e) => format!("(discard {})", sx(e)),
         ExprKind::Assume(e) => format!("(assume {})", sx(e)),
         ExprKind::Binary { op, lhs, rhs } => format!("({} {} {})", binop_str(*op), sx(lhs), sx(rhs)),
+        ExprKind::In { negated, elem, seq } => format!("({} {} {})", if *negated { "!in" } else { "in" }, sx(elem), sx(seq)),
         ExprKind::Assign { op, place, value } => {
             format!("({}= {} {})", op.map(binop_str).unwrap_or(""), sx(place), sx(value))
         }
@@ -419,6 +420,24 @@ fn prefix_operators() {
     assert_eq!(e("f(unsafe *p, 2)"), "(call f (unsafe (deref p)) 2)");
     assert_eq!(e("unsafe { f() }"), "(unsafe {tail (call f)})");
     assert_eq!(e("&mut *node"), "(&mut (deref node))");
+}
+
+#[test]
+fn membership() {
+    // `in` binds like the ordering operators; a range after it is its operand (D129)
+    assert_eq!(e("x in a"), "(in x a)");
+    assert_eq!(e("x !in a"), "(!in x a)");
+    assert_eq!(e("x in 0..10"), "(in x (.. 0 10))");
+    assert_eq!(e("x in ..=n"), "(in x (..= _ n))");
+    assert_eq!(e("x in a && y in 1.."), "(&& (in x a) (in y (.. 1 _)))");
+    assert_eq!(e("true && 1 in a"), "(&& true (in 1 a))");
+    assert_eq!(e("x + 1 in a"), "(in (+ x 1) a)");
+    assert_eq!(e("f()! !in a"), "(!in (fwd (call f)) a)");
+    // the first `in` of a `for` is the loop's
+    let src = "u0 f() { for v in x in a { } }";
+    let (_, errors) = parse_module(src);
+    assert_eq!(errors[0].msg, "a membership test as the sequence of `for` needs parentheses");
+    assert_eq!(errors[0].fixes[0].apply(src), "u0 f() { for v in (x in a) { } }");
 }
 
 #[test]

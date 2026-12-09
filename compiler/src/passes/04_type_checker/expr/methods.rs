@@ -70,10 +70,23 @@ impl<'p> Checker<'p> {
         if call.op.moves {
             return self.check_move_call(call, ex, span, origin);
         }
+        let place = self.check_expr(call.receiver, Expect::None);
+        self.method_call_on(place, call, ex, span, origin)
+    }
+
+    /// The method call `call` on the checked receiver `place` (of the expression `call.receiver`): the receiver is
+    /// dereferenced until a type with the method is reached.
+    pub(super) fn method_call_on(
+        &mut self,
+        mut place: ExprId,
+        call: MemberCall,
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
         let MemberCall { receiver, op, name, type_args, args } = call;
         let explicit: Vec<TyId> = type_args.iter().map(|t| self.lower_ty(t)).collect();
         let m = MethodName { name, explicit };
-        let mut place = self.check_expr(receiver, Expect::None);
         loop {
             let ty = self.ety_default(place);
             let recv = Receiver { place, ty, span: receiver.span };
@@ -284,6 +297,11 @@ impl<'p> Checker<'p> {
 
     /// What `name` denotes as a method of a receiver of type `ty` (one step of the automatic dereferencing): the
     /// inherent methods first, then the methods of the traits (`docs/language-reference/src/items/traits.md#method-resolution`).
+    /// Whether a receiver of type `ty` has a method `name` (without dereferencing).
+    pub(super) fn has_method(&mut self, ty: TyId, name: &str) -> bool {
+        !matches!(self.lookup_method(ty, name), MethodLookup::None | MethodLookup::AssocOnly)
+    }
+
     fn lookup_method(&mut self, ty: TyId, name: &str) -> MethodLookup {
         let mut assoc_only = false;
         if let TyKind::Struct { def, .. } | TyKind::Enum { def, .. } = self.kind_of(ty) {

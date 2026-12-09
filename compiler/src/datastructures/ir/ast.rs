@@ -497,6 +497,8 @@ pub enum ExprKind {
     Cast { expr: Box<Expr>, ty: Type },
     /// `a..b`, `a..=b`, `..b`, `a..`
     Range { lo: Option<Box<Expr>>, hi: Option<Box<Expr>>, inclusive: bool },
+    /// `elem in seq` / `elem !in seq` (`negated`): whether `seq` contains an element equal to `elem` (D129)
+    In { negated: bool, elem: Box<Expr>, seq: Box<Expr> },
 
     Call { callee: Box<Expr>, args: Vec<Arg> },
     /// `receiver.name(args)` (a method, the receiver is linked) or `receiver->name(args)` (an associated function
