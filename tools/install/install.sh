@@ -77,6 +77,17 @@ if ! "$OOFC" build "$TMP/hello.oof" -o "$TMP/hello" > "$TMP/build.log" 2>&1; the
 fi
 "$TMP/hello" || fail "the smoke test compiled but did not run. Please send this output."
 
+# --- debugger support ------------------------------------------------------------------------------------------
+step "debugger support (formatters for lldb and gdb)"
+echo "scripts: $("$OOFC" debug-support --print-path)"
+if command -v lldb >/dev/null 2>&1 && lldb --version >/dev/null 2>&1; then
+    echo "lldb: $(lldb --version | head -1)   (try: poof debug)"
+elif command -v gdb >/dev/null 2>&1 && gdb --version >/dev/null 2>&1; then
+    echo "gdb: $(gdb --version | head -1)   (try: poof debug --gdb)"
+else
+    echo "no working lldb or gdb found: install LLDB (with lldb-dap for VS Code) to debug oof programs."
+fi
+
 # --- VS Code extension -----------------------------------------------------------------------------------------
 if [ "$WITH_VSCODE" = 1 ]; then
     step "building the VS Code extension"
