@@ -1,7 +1,8 @@
 //@ run
 // One bounds check per kind of hint the report gives (book: `hbc/report.md`, "Hints for bounds checks"): an index
 // that is a parameter (a precondition), an index below a bound that is not the length (iterate over the length), the
-// same index expression twice (bind it once), an index read from data (test it, or use `get`).
+// same index expression twice (bind it once), an index read from data (test it, or use `get`), a loop whose body
+// calls a function that may resize arrays of the iterated array's type (keep it out, or iterate over a slice).
 use std.io
 
 struct Pool([i64] nodes, usize free)
@@ -19,9 +20,21 @@ i64 twice([]i64 a, i64 k) { a[k as usize] + a[k as usize] }
 
 i64 next_free(&Pool p) { p.nodes[p.free] }
 
+struct Log([i64] seen)
+
+impl Log {
+    u0 mut.note(i64 x) { this.seen.push(x) }
+}
+
+u0 note_all(&Pool p, &mut Log log) {
+    for x in p.nodes { log.note(x) }
+}
+
 u8 main() {
     v := [1 as i64, 2, 3, 4]
     pool := Pool(new [5 as i64, 6], 1)
-    io::println(f"{at(v[..], 1)} {first_three(v[..])} {twice(v[..], 2)} {next_free(&pool)}")
+    mut log := Log(new [i64])
+    note_all(&pool, &mut log)
+    io::println(f"{at(v[..], 1)} {first_three(v[..])} {twice(v[..], 2)} {next_free(&pool)} {log.seen.len}")
     0
 }

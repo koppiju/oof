@@ -12,10 +12,21 @@ use super::preconditions::more_than;
 use super::{Bounds, Fact, State, Val};
 use crate::datastructures::instrumentation::Remedy;
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::mir::{Body, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind};
+use crate::datastructures::ir::mir::{Body, Callee, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind};
+use crate::datastructures::types::def::DefId;
 use crate::passes::mir_build::successors;
 use crate::passes::hbc::preconditions::{Advice, place_text};
 use crate::passes::hbc::versioning::assigned_locals;
+use crate::utils::items::item_path;
+
+/// What changes the length of an array in a loop.
+#[derive(Clone, Copy)]
+enum LengthChange {
+    /// a call of the function, or of code the compiler does not see (`None`: a function pointer, a context, ..)
+    Call(Option<DefId>),
+    /// a write through a link
+    Write,
+}
 
 /// How a local of the body gets its value: its one definition, if it has exactly one.
 #[derive(Clone)]
@@ -70,12 +81,32 @@ impl<'b, 'r> Hints<'b, 'r> {
             return Some(Advice { why, remedy: self.data(&c.to_string(), &array) });
         }
         let Val::L(i) = index else { return None };
+        let change = self.length_change_in_loop(block, &array.place);
         self.repeated(s, &order, *i, len)
-            .or_else(|| {
-                let lost = self.length_lost_in_loop(block, &array.place);
-                self.bound(&order, index, &array).filter(|_| !lost)
-            })
+            .or_else(|| self.bound(&order, index, &array).filter(|_| change.is_none()))
             .or_else(|| self.data_index(&order, *i, &array))
+            .or_else(|| Some(self.changed_in_loop(change?, &array)))
+    }
+
+    /// The length of `array` is tested by the loop around the check, but `change` in the loop may change it: the
+    /// remedy keeps such operations out of the loop (a `for x in a` that the program already writes would not help).
+    fn changed_in_loop(&self, change: LengthChange, array: &SourcePlace) -> Advice {
+        let a = &array.text;
+        let what = match change {
+            LengthChange::Call(Some(f)) => format!("the loop calls `{}`", item_path(self.bounds.rel.tcx.program, f)),
+            LengthChange::Call(None) => "the loop calls code the compiler does not see".to_string(),
+            LengthChange::Write => "the loop writes through a link".to_string(),
+        };
+        Advice {
+            why: format!(
+                "{what}, which may change the length of `{a}` (it may resize or replace arrays of its type that it \
+                 reaches through links), so the length known before does not hold at the access"
+            ),
+            remedy: advice(format!(
+                "keep calls that resize or replace arrays of the type of `{a}` out of the loop, or index a slice of \
+                 `{a}` taken before the loop: no call changes the length of a slice."
+            )),
+        }
     }
 
     /// The index is known to be below a named local `n` that is not known to be at most the length: iterate over the
@@ -94,26 +125,34 @@ impl<'b, 'r> Hints<'b, 'r> {
         })
     }
 
-    /// Whether the length of `array` may change in a loop around `block`: it is volatile, and a block on a cycle
-    /// through `block` calls code the analysis does not see, resizes an array or writes something that may hold a
-    /// length through a link. A test of the bound before the loop would not reach the check then.
-    fn length_lost_in_loop(&self, block: usize, array: &Place) -> bool {
+    /// What may change the length of `array` in a loop around `block`, if anything: the length is volatile, and a
+    /// block on a cycle through `block` calls code that may resize arrays, or writes something that may hold a length
+    /// through a link. A test of the bound before the loop would not reach the check then.
+    fn length_change_in_loop(&self, block: usize, array: &Place) -> Option<LengthChange> {
         let lengths = &self.bounds.lengths;
         if !lengths.volatile(array) {
-            return false;
+            return None;
         }
         let body = self.bounds.body;
         let around = blocks_on_cycles_through(body, block);
-        around.into_iter().any(|b| {
+        around.into_iter().find_map(|b| {
             let bb = &body.blocks[b];
-            let call = match &bb.terminator.kind {
-                TerminatorKind::Call { callee, .. } => !callee.keeps_facts(),
-                _ => false,
-            };
             let write = bb.statements.iter().any(|st| {
                 matches!(&st.kind, StatementKind::Assign(dest, _) if dest.has_deref() && lengths.write_may_resize(dest))
             });
-            call || write
+            match &bb.terminator.kind {
+                TerminatorKind::Call { callee, .. }
+                    if !callee.keeps_facts() && !lengths.survives_call(callee, array) =>
+                {
+                    let f = match callee {
+                        Callee::Fn(f) => Some(*f),
+                        _ => None,
+                    };
+                    Some(LengthChange::Call(f))
+                }
+                _ if write => Some(LengthChange::Write),
+                _ => None,
+            }
         })
     }
 
