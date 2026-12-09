@@ -39,6 +39,7 @@ mod types;
 mod tests;
 
 pub use self::ids::renumber_module;
+pub use self::types::looks_like_type;
 
 use crate::datastructures::ir::ast;
 use crate::passes::lexer::{lex, Keyword, Punct, Token, TokenKind};

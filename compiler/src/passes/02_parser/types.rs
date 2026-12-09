@@ -427,7 +427,7 @@ fn u0_at(span: Span) -> Type {
 /// A type "looks like a type" if it could not reasonably be an expression: its innermost named type is a primitive
 /// type, `Self`, a path whose last segment starts with an upper-case letter, or a path with type arguments;
 /// function types always qualify. Sigils (`*`, `&`, `?`, `#`) and array brackets are looked through.
-pub(super) fn looks_like_type(ty: &Type) -> bool {
+pub fn looks_like_type(ty: &Type) -> bool {
     match &ty.kind {
         TypeKind::Path { path, args } => {
             if !args.is_empty() {

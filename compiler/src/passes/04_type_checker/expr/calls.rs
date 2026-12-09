@@ -19,6 +19,7 @@ use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
+use crate::passes::parser::looks_like_type;
 use crate::passes::resolver::{Binding, Layer, Library, is_stderr_print};
 use crate::utils::diag::{Diag, Fix};
 use crate::passes::type_checker::types::primitive;
@@ -367,6 +368,9 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
+        if self.report_called_array_type(callee, args.is_empty(), span) {
+            return self.reject_call(args, span, origin);
+        }
         let c = self.check_expr(callee, Expect::None);
         let ct = self.ety(c);
         match self.kind_of(ct) {
@@ -382,6 +386,28 @@ impl<'p> Checker<'p> {
                 self.reject_call(args, span, origin)
             }
         }
+    }
+
+    /// Reports a call of a growable array type, `[T]()` (a list literal whose element names a type): there is no such
+    /// constructor, `new [T]` creates an empty array. `call` spans the call, which has no arguments if `no_args`.
+    /// Returns whether `callee` is such a literal.
+    fn report_called_array_type(&mut self, callee: &ast::Expr, no_args: bool, call: Span) -> bool {
+        let ast::ExprKind::List(elems) = &callee.kind else { return false };
+        let [elem] = elems.as_slice() else { return false };
+        if !elem.as_type().is_some_and(|t| looks_like_type(&t)) {
+            return false;
+        }
+        let t = self.source_text(elem.span);
+        let d = self
+            .err(callee.span, format!("`[{t}]` cannot be called: growable arrays have no constructor function"))
+            .note(format!("`[{t}]` here is a list literal with the element `{t}`, and a list cannot be called"))
+            .hint(format!("create an empty growable array with `new [{t}]`, or list its elements: `[a, b]`"));
+        let d = match no_args {
+            true => d.fix(Fix::replace(format!("write `new [{t}]`"), call, format!("new [{t}]"))),
+            false => d,
+        };
+        self.emit(d);
+        true
     }
 
     fn call_fn_ptr(&mut self, callee: ExprId, f: &FnTy, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
