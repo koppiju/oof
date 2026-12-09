@@ -73,6 +73,7 @@ use crate::datastructures::types::def::{Def, DefId, DefKind};
 use crate::datastructures::types::sigs::{FnSig, ParamSig, Typed};
 use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::Program;
+use crate::utils::cancel;
 use crate::utils::diag::Diag;
 
 pub use crate::datastructures::instrumentation::InstrInfo;
@@ -162,6 +163,7 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
     // phase 1: lowering of all bodies
     let mut lowered = Vec::new();
     for (def, hir_body, ret) in items(typed) {
+        cancel::checkpoint();
         let module = tcx.def_module(def);
         let mut sites = Sites::default();
         let (body, errors) = lower::lower_body(&tcx, def, hir_body, ret, &held, &mut sites);
@@ -173,6 +175,7 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
     out.diags.extend(lower::unpacked_linked_receivers(&tcx, lowered.iter().map(|(m, body, _)| (*m, body))));
     // phases 3-4 per body
     for (module, mut body, mut sites) in lowered {
+        cancel::checkpoint();
         let elaborated = elaborate::elaborate(&tcx, &mut body, &mut sites, module);
         out.diags.extend(elaborated.diags);
         out.diags.extend(elaborated.linearity);
@@ -201,6 +204,7 @@ pub fn check_linearity(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
     let held = lower::held_types(&tcx);
     let mut diags = Vec::new();
     for (def, hir_body, ret) in items(typed) {
+        cancel::checkpoint();
         let module = tcx.def_module(def);
         let mut sites = Sites::default();
         let (mut body, _) = lower::lower_body(&tcx, def, hir_body, ret, &held, &mut sites);

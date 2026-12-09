@@ -11,6 +11,8 @@ use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use super::cancel;
+
 /// One timed phase.
 #[derive(Debug)]
 struct Entry {
@@ -71,9 +73,11 @@ pub fn time<T>(name: &str, f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// Starts the phase `name`, which ends when the returned guard is dropped.
+/// Starts the phase `name`, which ends when the returned guard is dropped. The start of a phase is also a point where
+/// a cancelled pipeline stops ([`cancel::checkpoint`]).
 #[must_use = "the phase ends when the guard is dropped"]
 pub fn phase(name: &str) -> Phase {
+    cancel::checkpoint();
     let index = with_recorder(|r| {
         let index = r.entries.len();
         r.entries.push(Entry { name: name.to_string(), depth: r.open.len(), elapsed: None, notes: Vec::new() });
