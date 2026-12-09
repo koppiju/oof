@@ -68,8 +68,20 @@ impl Parser {
             }
             TokenKind::Punct(Punct::Hash) => {
                 self.bump();
+                let own = self.at_own_modifier();
+                if own {
+                    self.bump();
+                }
                 let mutable = self.eat_kw(Keyword::Mut);
-                TypeKind::Raw { mutable, target: Box::new(self.ty()?) }
+                if own && mutable {
+                    let span = self.span_from(lo);
+                    self.error_hint(
+                        "an owning raw pointer is always mutable: write `#own T`",
+                        span,
+                        "remove `mut`; the addresses derived from `#own T` are `#mut T`",
+                    );
+                }
+                TypeKind::Raw { mutable, own, target: Box::new(self.ty()?) }
             }
             TokenKind::Punct(Punct::LBracket) => self.bracketed()?,
             TokenKind::Keyword(Keyword::Unsafe) => {
@@ -94,17 +106,28 @@ impl Parser {
         Ok(Type { kind, span: self.span_from(lo) })
     }
 
+    /// After `#`: `own` is the modifier of an owning raw pointer (`#own T`, D128) if a type follows; otherwise it is
+    /// an ordinary type name.
+    fn at_own_modifier(&self) -> bool {
+        matches!(self.peek(), TokenKind::Ident(name) if name == "own")
+            && (self.type_starts_at(1) || self.nth_is_kw(1, Keyword::Mut))
+    }
+
     /// `smu` is a type qualifier if the next token starts a type (`&smu Node`, `smu i32` in a field); otherwise it
     /// is an ordinary type name.
     pub(super) fn at_smu_qualifier(&self) -> bool {
+        matches!(self.peek(), TokenKind::Ident(name) if name == "smu") && self.type_starts_at(1)
+    }
+
+    /// Whether the token `offset` tokens ahead can start a type (after a contextual modifier).
+    fn type_starts_at(&self, offset: usize) -> bool {
         use crate::passes::lexer::Punct as P;
-        matches!(self.peek(), TokenKind::Ident(name) if name == "smu")
-            && matches!(
-                self.peek_at(1),
-                TokenKind::Ident(_)
-                    | TokenKind::Keyword(Keyword::SelfType | Keyword::Fn | Keyword::Unsafe)
-                    | TokenKind::Punct(P::Question | P::Star | P::And | P::AndAnd | P::Hash | P::LBracket)
-            )
+        matches!(
+            self.peek_at(offset),
+            TokenKind::Ident(_)
+                | TokenKind::Keyword(Keyword::SelfType | Keyword::Fn | Keyword::Unsafe)
+                | TokenKind::Punct(P::Question | P::Star | P::And | P::AndAnd | P::Hash | P::LBracket)
+        )
     }
 
     /// After `&`: `[mut] T`.

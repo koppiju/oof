@@ -8,6 +8,7 @@ point to.
 | `*T`, `*mut T` | owner (read-only / mutable target) | yes | no | never | yes |
 | `&T`, `&mut T` | link | no | yes | never | yes |
 | `#T`, `#mut T` | raw pointer | no | yes | yes | only dereferenced in `unsafe` |
+| `#own T` | owning raw pointer (*since 0.0.7*) | yes, unchecked | no (linear) | yes | only dereferenced in `unsafe` |
 
 `[]T`, `[]mut T` (slices) and `[T]` (growable arrays) are the corresponding types for sequences of elements;
 they are described in [Arrays and slices](arrays.md).
@@ -136,3 +137,55 @@ any owner to `&T`, and a `*mut T` that is not frozen also to `&mut T`.
 A raw pointer `#T` is an address without any guarantee. Raw pointers can be created from links in safe code
 (`&a as #Point`), but dereferencing them requires an `unsafe` context. They exist for interfacing with C and for
 implementing low-level data structures. See [Unsafe code and FFI](../unsafe.md).
+
+### Owning raw pointers
+
+*Since 0.0.7.* `#own T` is a raw pointer that is responsible for the memory it points to, for example a buffer from
+`malloc`. The compiler does not check the memory, but it makes sure the responsibility is not forgotten: an owning
+raw pointer is *linear*. Every `#own T` value must be consumed exactly once, by
+
+- passing it by value (to `free`, to a function that stores it, ...), returning it, or storing it in a field or
+  variable, or
+- `ignore p`, a deliberate leak of the memory, which the [instrumentation report](../hbc/report.md) lists (entry
+  kind *leak*, `M`).
+
+Letting it go out of scope is a compile error with these options as hints. `#own T` is always mutable (there is no
+`#own mut T`). Using it as an address does not consume it: arithmetic (`p + 1`), indexing (`p[i]`, an address, see
+[Arithmetic operators](../expr/operators.md#arithmetic-operators)), comparisons, dereferencing (`unsafe *p`) and
+conversions to other types (`p as usize`, `p as #u8`) work on a copy of its address and yield plain pointers
+(`#mut T`, or `#T` where `p` is read through a frozen place). Conversions:
+
+| from | to | how |
+|---|---|---|
+| `#own T` | `#mut T`, `#T` | implicit, safe: a copy of the address |
+| `#own T` | `#own K` | `as`, safe; consumes the pointer |
+| `#T`, `#mut T`, `usize` | `#own K` | `as` in an `unsafe` context: it asserts that nothing else owns the memory |
+
+A struct or enum with a field of type `#own T` is linear unless it declares a destructor that consumes the field:
+the compiler-provided field-wise destructor cannot free the memory. `extern "C"` functions may take and return
+`#own T` (`#own u8 malloc(usize n)`, `u0 free(#own u8 p)`); it is a plain C pointer there.
+
+```oof
+extern "C" {
+    #own u8 malloc(usize bytes)
+    u0 free(#own u8 p)
+}
+
+struct Vector[T](#own T data, usize len, usize cap)
+
+impl Vector[T] {
+    Self empty() { Vector(unsafe malloc(16 * sizeof(T)) as #own T, 0, 16) }
+
+    u0 mut.push(T value) {
+        // (growing the buffer is left out)
+        #mut T slot = this.data[this.len]       // an address: no unsafe needed
+        unsafe *slot = value
+        this.len += 1
+    }
+
+    u0 drop(Self self) {
+        data, _, _ := self                      // unpacking consumes the fields
+        unsafe free(data as #own u8)
+    }
+}
+```

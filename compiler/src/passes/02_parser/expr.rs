@@ -199,6 +199,7 @@ impl Parser {
                     | Break
                     | Continue
                     | Discard
+                    | Ignore
                     | False
                     | Fn
                     | For
@@ -302,6 +303,11 @@ impl Parser {
                 self.bump();
                 let operand = self.prefix()?;
                 Ok(mk(ExprKind::Discard(Box::new(operand)), self.span_from(lo)))
+            }
+            TokenKind::Keyword(Keyword::Ignore) => {
+                self.bump();
+                let operand = self.prefix()?;
+                Ok(mk(ExprKind::Ignore(Box::new(operand)), self.span_from(lo)))
             }
             _ => {
                 let e = self.primary()?;
@@ -1101,6 +1107,10 @@ fn peel_trailing_unwrap(e: Expr, end: usize) -> (Expr, bool) {
         ExprKind::Discard(operand) => {
             let (operand, hi, found) = peel(operand);
             (ExprKind::Discard(operand), hi, found)
+        }
+        ExprKind::Ignore(operand) => {
+            let (operand, hi, found) = peel(operand);
+            (ExprKind::Ignore(operand), hi, found)
         }
         kind => (kind, span.hi, false),
     };

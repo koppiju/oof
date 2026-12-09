@@ -417,8 +417,12 @@ impl<'p> Checker<'p> {
             (TyKind::Array { elem: x, len: lx }, TyKind::Array { elem: y, len: ly }) => lx == ly && self.may_overlap(*x, *y),
             (TyKind::Owner { mutable: mx, target: x }, TyKind::Owner { mutable: my, target: y })
             | (TyKind::Link { mutable: mx, target: x }, TyKind::Link { mutable: my, target: y })
-            | (TyKind::Slice { mutable: mx, elem: x }, TyKind::Slice { mutable: my, elem: y })
-            | (TyKind::Raw { mutable: mx, target: x }, TyKind::Raw { mutable: my, target: y }) => mx == my && self.may_overlap(*x, *y),
+            | (TyKind::Slice { mutable: mx, elem: x }, TyKind::Slice { mutable: my, elem: y }) => {
+                mx == my && self.may_overlap(*x, *y)
+            }
+            (TyKind::Raw { mutable: mx, own: ox, target: x }, TyKind::Raw { mutable: my, own: oy, target: y }) => {
+                mx == my && ox == oy && self.may_overlap(*x, *y)
+            }
             _ => false,
         }
     }

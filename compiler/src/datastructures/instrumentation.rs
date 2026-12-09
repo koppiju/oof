@@ -302,6 +302,8 @@ pub enum EntryKind {
     Blocking,
     /// the test of a memory predicate (`if unlinked(x)`): it reads the metadata of a check, but cannot fail
     Test,
+    /// a deliberate leak (`M`): `ignore p` gives up an owning raw pointer without freeing its memory (D128)
+    Leak,
 }
 
 impl EntryKind {
@@ -313,6 +315,7 @@ impl EntryKind {
             EntryKind::Unsafe => "unsafe",
             EntryKind::Blocking => "blocking",
             EntryKind::Test => "test",
+            EntryKind::Leak => "leak",
         }
     }
 }
@@ -377,6 +380,8 @@ pub struct ReportSummary {
     pub blocking: usize,
     /// tests of memory predicates (outside of `assume` statements)
     pub tests: usize,
+    /// deliberate leaks (`ignore p`, `M` entries)
+    pub leaks: usize,
     pub functions: usize,
     /// runtime operations of the full instrumentation
     pub instrumented: usize,

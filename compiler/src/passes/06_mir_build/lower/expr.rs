@@ -61,8 +61,9 @@ impl Builder<'_, '_> {
                 let op = self.operand(*x);
                 self.assign(dest.clone(), Rvalue::New(op));
             }
-            ExprKind::Discard(x) => {
-                // evaluated into a temporary that is destroyed at the end of the statement
+            ExprKind::Discard(x) | ExprKind::Leak(x) => {
+                // evaluated into a temporary that is destroyed at the end of the statement (the address of a leaked
+                // owning raw pointer needs no destruction)
                 self.eval_to_temp(*x);
             }
             _ => {

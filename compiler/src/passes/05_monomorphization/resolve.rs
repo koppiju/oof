@@ -80,7 +80,8 @@ impl Mono<'_> {
             (TyKind::Owner { mutable: mp, target: p }, TyKind::Owner { mutable: ma, target: a })
             | (TyKind::Link { mutable: mp, target: p }, TyKind::Link { mutable: ma, target: a })
             | (TyKind::Slice { mutable: mp, elem: p }, TyKind::Slice { mutable: ma, elem: a })
-            | (TyKind::Raw { mutable: mp, target: p }, TyKind::Raw { mutable: ma, target: a }) => {
+            | (TyKind::Raw { mutable: mp, own: false, target: p }, TyKind::Raw { mutable: ma, own: false, target: a })
+            | (TyKind::Raw { mutable: mp, own: true, target: p }, TyKind::Raw { mutable: ma, own: true, target: a }) => {
                 mp == ma && self.match_concrete(*p, *a, subst)
             }
             _ => pattern == actual,

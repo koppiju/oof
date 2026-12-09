@@ -99,6 +99,8 @@ impl Builder<'_, '_> {
                 Rvalue::Use(self.operand(x))
             }
             Coercion::WrapSome => Rvalue::Some(self.operand(x)),
+            // the address is copied out of the owning pointer, which stays where it is (D128)
+            Coercion::RawAddress => Rvalue::Use(Operand::Copy(self.place(x))),
             Coercion::OwnerToLink | Coercion::OptionalOwnerToLink => {
                 let p = self.place(x).project(Projection::Deref);
                 Rvalue::Link { mutable, place: p }

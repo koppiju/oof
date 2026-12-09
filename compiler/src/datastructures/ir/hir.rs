@@ -207,6 +207,9 @@ pub enum Coercion {
     ErrsetSubset,
     /// calls an `@implicit` constructor
     ImplicitCtor(DefId),
+    /// an owning raw pointer place `#own T` → `#mut T` / `#T` (D128): a copy of the address; the owning pointer is
+    /// not consumed
+    RawAddress,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -248,6 +251,9 @@ pub enum ExprKind {
     New(ExprId),
     NewBuffer,
     Discard(ExprId),
+    /// `ignore e` (D128): `e` is an owning raw pointer converted to its address (`Cast` to `usize`), which consumes
+    /// it without freeing the memory; the address is dropped. Listed in the instrumentation report as a leak.
+    Leak(ExprId),
     /// `assume cond` (type `u0`): `cond` is a `u1` expression without side effects, checked at run time and a fact
     /// for the static analyses afterwards (D104)
     Assume(ExprId),
@@ -352,6 +358,7 @@ impl ExprKind {
             | ExprKind::Deref(x)
             | ExprKind::New(x)
             | ExprKind::Discard(x)
+            | ExprKind::Leak(x)
             | ExprKind::Assume(x)
             | ExprKind::Cast(x)
             | ExprKind::Coerce { expr: x, .. }

@@ -180,6 +180,9 @@ impl<'p> Checker<'p> {
                 Some(match self.kind_of(ity) {
                     TyKind::Owner { .. } => self.owner_target_mut(inner),
                     TyKind::Link { mutable: true, .. } => self.frozen_link_mut(inner),
+                    TyKind::Raw { own: true, .. } if self.frozen(inner).is_some() => PlaceMut::Immutable(
+                        "it is reached through an owning raw pointer in a frozen place, which only reads".into(),
+                    ),
                     TyKind::Raw { mutable: true, .. } => PlaceMut::Mutable,
                     TyKind::Link { mutable: false, .. } => match self.frozen_link_field(inner) {
                         Some((field, _)) => self.frozen_link_mut_reason(field),

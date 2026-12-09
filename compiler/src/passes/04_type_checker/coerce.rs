@@ -66,8 +66,12 @@ impl<'p> Checker<'p> {
             (TyKind::Owner { mutable: mx, target: x }, TyKind::Owner { mutable: my, target: y })
             | (TyKind::Link { mutable: mx, target: x }, TyKind::Link { mutable: my, target: y })
             | (TyKind::Slice { mutable: mx, elem: x }, TyKind::Slice { mutable: my, elem: y })
-            | (TyKind::Raw { mutable: mx, target: x }, TyKind::Raw { mutable: my, target: y })
                 if mx == my =>
+            {
+                self.eq_infer(*x, *y, commit)
+            }
+            (TyKind::Raw { mutable: mx, own: ox, target: x }, TyKind::Raw { mutable: my, own: oy, target: y })
+                if mx == my && ox == oy =>
             {
                 self.eq_infer(*x, *y, commit)
             }
@@ -247,6 +251,11 @@ impl<'p> Checker<'p> {
                 if self.eq_infer(*x, *y, commit).is_some() =>
             {
                 return Some((mk(self, Coercion::LinkWeaken, e), RANK_LINK));
+            }
+            (TyKind::Raw { own: true, target: x, .. }, TyKind::Raw { own: false, mutable, target: y })
+                if (!mutable || self.frozen(e).is_none()) && self.eq_infer(*x, *y, commit).is_some() =>
+            {
+                return Some((mk(self, Coercion::RawAddress, e), RANK_LINK));
             }
             (TyKind::Owner { .. } | TyKind::Optional(_), TyKind::Owner { .. } | TyKind::Optional(_))
                 if self.freezes(from, to, commit) =>

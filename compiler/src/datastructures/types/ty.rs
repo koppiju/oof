@@ -99,8 +99,9 @@ pub enum TyKind {
     Link { mutable: bool, target: TyId },
     /// `[]T`, `[]mut T`
     Slice { mutable: bool, elem: TyId },
-    /// `#T`, `#mut T`
-    Raw { mutable: bool, target: TyId },
+    /// `#T`, `#mut T`, and the owning raw pointer `#own T` (`own`, always `mutable`; D128): linear, while the
+    /// others are copy types
+    Raw { mutable: bool, own: bool, target: TyId },
     Fn(FnTy),
     /// `Promise[T]`: the result of a `context { .. }` block (see `docs/language-reference/src/concurrency.md`); a move type
     Promise(TyId),

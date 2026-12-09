@@ -38,8 +38,9 @@ const TEST_HINT: &str = "the test reads the metadata of hybrid borrow checking a
 /// Order of the entries of an item: source position, category code, ordinal.
 type SortKey = (usize, u8, u32);
 
-/// An `unsafe` context: an entry of kind *unsafe*.
-struct UnsafeContext {
+/// An `unsafe` context or a deliberate leak: an entry of kind *unsafe* or *leak* that does not come from the
+/// instrumentation table.
+struct SourceEntry {
     item: DefId,
     span: Span,
     operation: String,
@@ -105,28 +106,23 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
         let key = (e.info.origin.span.lo, kind.code() as u8, e.info.id.ordinal);
         items.entry(e.info.id.item).or_default().push((key, entry));
     }
-    let mut contexts = unsafe_contexts(program, typed);
-    contexts.sort_by_key(|a| (a.item, a.span.lo));
-    let mut ordinal: BTreeMap<DefId, u32> = BTreeMap::new();
-    for a in contexts {
-        let n = ordinal.entry(a.item).or_default();
-        *n += 1;
-        let module = def_module(program, a.item);
-        let (file, line, col) = short_location(program, module, a.span.lo);
-        let entry = ReportEntry {
-            id: format!("U{:04}", *n),
-            kind: EntryKind::Unsafe,
-            category: "unsafe".into(),
-            location: format!("{file}:{line}:{col}"),
-            operation: a.operation,
-            reasons: vec!["memory safety is assumed, not checked".into()],
-            hints: vec!["the programmer is responsible for the safety of this code (see 'Unsafe code and FFI')".into()],
-            site: (module, a.span),
-            related: Vec::new(),
-        };
-        summary.unsafe_contexts += 1;
-        items.entry(a.item).or_default().push(((a.span.lo, b'U', *n), entry));
-    }
+    let unsafe_entry = SourceKind {
+        code: 'U',
+        kind: EntryKind::Unsafe,
+        category: "unsafe",
+        reason: "memory safety is assumed, not checked",
+        hint: "the programmer is responsible for the safety of this code (see 'Unsafe code and FFI')",
+    };
+    summary.unsafe_contexts = add_source_entries(program, &mut items, unsafe_contexts(program, typed), &unsafe_entry);
+    let leak_entry = SourceKind {
+        code: 'M',
+        kind: EntryKind::Leak,
+        category: "memory",
+        reason: "the memory of the owning raw pointer is never freed",
+        hint: "free the memory instead (pass the pointer to the function that frees it), unless it must live until the \
+               program ends",
+    };
+    summary.leaks = add_source_entries(program, &mut items, leaks(typed), &leak_entry);
     let mut out: Vec<(DefId, ItemReport)> = items
         .into_iter()
         .map(|(item, mut entries)| {
@@ -313,11 +309,77 @@ pub fn hints(kind: RtKind, reasons: &[Reason]) -> Vec<String> {
     out
 }
 
-/// The `unsafe` contexts of all bodies (outermost ones only).
-fn unsafe_contexts(program: &Program, typed: &Typed) -> Vec<UnsafeContext> {
+/// What the entries of a kind of [`SourceEntry`] say.
+struct SourceKind {
+    /// the letter of their ids (`U0001`)
+    code: char,
+    kind: EntryKind,
+    category: &'static str,
+    reason: &'static str,
+    hint: &'static str,
+}
+
+/// Adds the `entries` as report entries of kind `what` to their items (numbered per item in source order); returns
+/// their number.
+fn add_source_entries(
+    program: &Program,
+    items: &mut BTreeMap<DefId, Vec<(SortKey, ReportEntry)>>,
+    mut entries: Vec<SourceEntry>,
+    what: &SourceKind,
+) -> usize {
+    entries.sort_by_key(|a| (a.item, a.span.lo));
+    let count = entries.len();
+    let mut ordinal: BTreeMap<DefId, u32> = BTreeMap::new();
+    for a in entries {
+        let n = ordinal.entry(a.item).or_default();
+        *n += 1;
+        let module = def_module(program, a.item);
+        let (file, line, col) = short_location(program, module, a.span.lo);
+        let entry = ReportEntry {
+            id: format!("{}{:04}", what.code, *n),
+            kind: what.kind,
+            category: what.category.into(),
+            location: format!("{file}:{line}:{col}"),
+            operation: a.operation,
+            reasons: vec![what.reason.into()],
+            hints: vec![what.hint.into()],
+            site: (module, a.span),
+            related: Vec::new(),
+        };
+        items.entry(a.item).or_default().push(((a.span.lo, what.code as u8, *n), entry));
+    }
+    count
+}
+
+/// The bodies of the program: functions and initializers of globals.
+fn bodies(typed: &Typed) -> impl Iterator<Item = (&DefId, &hir::Body)> {
+    typed.bodies.iter().chain(typed.statics.iter().map(|(d, (_, b))| (d, b)))
+}
+
+/// The deliberate leaks `ignore p` of all bodies (D128).
+fn leaks(typed: &Typed) -> Vec<SourceEntry> {
     let mut out = Vec::new();
-    let bodies = typed.bodies.iter().chain(typed.statics.iter().map(|(d, (_, b))| (d, b)));
-    for (def, body) in bodies {
+    for (def, body) in bodies(typed) {
+        for e in &body.exprs {
+            let ExprKind::Leak(address) = e.kind else { continue };
+            let pointer = match body.expr(address).kind {
+                ExprKind::Cast(p) => body.expr(p),
+                _ => body.expr(address),
+            };
+            let operation = match pointer.kind {
+                ExprKind::Local(l) => format!("deliberate leak (`ignore`) of the owning raw pointer `{}`", body.local(l).name),
+                _ => "deliberate leak (`ignore`) of an owning raw pointer".to_string(),
+            };
+            out.push(SourceEntry { item: *def, span: e.span, operation });
+        }
+    }
+    out
+}
+
+/// The `unsafe` contexts of all bodies (outermost ones only).
+fn unsafe_contexts(program: &Program, typed: &Typed) -> Vec<SourceEntry> {
+    let mut out = Vec::new();
+    for (def, body) in bodies(typed) {
         let unsafes: Vec<(Span, &hir::Expr)> = body
             .exprs
             .iter()
@@ -338,7 +400,7 @@ fn unsafe_contexts(program: &Program, typed: &Typed) -> Vec<UnsafeContext> {
                 ExprKind::Deref(_) => "dereference of a raw pointer".to_string(),
                 _ => "unsafe block".to_string(),
             };
-            out.push(UnsafeContext { item: *def, span: *span, operation });
+            out.push(SourceEntry { item: *def, span: *span, operation });
         }
     }
     out
@@ -361,8 +423,12 @@ pub fn summary_line(report: &Report) -> String {
         0 => String::new(),
         n => format!(", {}", plural(n, "blocking operation", "blocking operations")),
     };
+    let leaks = match s.leaks {
+        0 => String::new(),
+        n => format!(", {}", plural(n, "deliberate leak", "deliberate leaks")),
+    };
     format!(
-        "hbc: {}{assumed}, {}, {}{blocking}{tests} in {}; {} of {} runtime operations eliminated statically{mode}{}",
+        "hbc: {}{assumed}, {}, {}{blocking}{tests}{leaks} in {}; {} of {} runtime operations eliminated statically{mode}{}",
         plural(s.checks, "check", "checks"),
         plural(s.bookkeeping, "bookkeeping operation", "bookkeeping operations"),
         plural(s.unsafe_contexts, "unsafe context", "unsafe contexts"),

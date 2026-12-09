@@ -160,7 +160,7 @@ impl Types {
             TyKind::Promise(t) => TyKind::Promise(m(self, t)),
             TyKind::Link { mutable, target } => TyKind::Link { mutable, target: m(self, target) },
             TyKind::Slice { mutable, elem } => TyKind::Slice { mutable, elem: m(self, elem) },
-            TyKind::Raw { mutable, target } => TyKind::Raw { mutable, target: m(self, target) },
+            TyKind::Raw { mutable, own, target } => TyKind::Raw { mutable, own, target: m(self, target) },
             TyKind::Fn(fty) => {
                 let params = fty.params.iter().map(|p| m(self, *p)).collect();
                 let ret = m(self, fty.ret);

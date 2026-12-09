@@ -269,7 +269,7 @@ impl<'p> Checker<'p> {
             TyKind::Array { elem, len } => TyKind::Array { elem: self.resolve_inner(elem, default), len },
             TyKind::Link { mutable, target } => TyKind::Link { mutable, target: self.resolve_inner(target, default) },
             TyKind::Slice { mutable, elem } => TyKind::Slice { mutable, elem: self.resolve_inner(elem, default) },
-            TyKind::Raw { mutable, target } => TyKind::Raw { mutable, target: self.resolve_inner(target, default) },
+            TyKind::Raw { mutable, own, target } => TyKind::Raw { mutable, own, target: self.resolve_inner(target, default) },
             TyKind::Fn(f) => {
                 let params = f.params.iter().map(|p| self.resolve_inner(*p, default)).collect();
                 let ret = self.resolve_inner(f.ret, default);

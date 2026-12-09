@@ -14,11 +14,11 @@ letter         = "a" .. "z" | "A" .. "Z" ;
 digit          = "0" .. "9" ;
 
 keyword        = "as" | "assume" | "break" | "catch" | "class" | "context" | "continue" | "discard" | "else" | "enum"
-               | "errset" | "extend" | "extern" | "false" | "fn" | "for" | "if" | "impl"
+               | "errset" | "extend" | "extern" | "false" | "fn" | "for" | "if" | "ignore" | "impl"
                | "in" | "lock" | "loop" | "match" | "mut" | "new" | "none" | "oof"
                | "override" | "pub" | "return" | "Self" | "sizeof" | "some" | "static" | "struct"
                | "this" | "trait" | "true" | "typeof" | "unsafe" | "use" | "while" ;
-               // contextual: "smu", "empty", "all", "copy" (before "struct" / "enum");
+               // contextual: "smu", "empty", "all", "copy" (before "struct" / "enum"), "own" (after "#");
                // "class" is reserved: it is no longer part of the language (0.0.5)
 
 line_comment   = "//" { any character except line feed } ;
@@ -168,7 +168,7 @@ shift           = additive { ( "<<" | ">>" ) additive } ;
 additive        = mult { ( "+" | "-" ) mult } ;
 mult            = cast { ( "*" | "/" | "%" ) cast } ;
 cast            = prefix { "as" type } ;
-prefix          = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "discard" ) prefix
+prefix          = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "discard" | "ignore" ) prefix
                 | "unsafe" expression
                 | "new" "[" type "]"                                  // empty growable array
                 | postfix ;
@@ -261,7 +261,7 @@ type            = path [ type_args ]                       // named type, incl. 
                 | "[" "]" [ "mut" ] type                   // slice
                 | "*" [ "mut" ] type                       // owner
                 | "&" [ "mut" ] type                       // link
-                | "#" [ "mut" ] type                       // raw pointer
+                | "#" [ "mut" | "own" ] type               // raw pointer, owning raw pointer (since 0.0.7)
                 | [ "unsafe" ] "fn" [ type ] "(" [ type { "," type } [ "," ] ] ")" [ error_clause ]
                                                            // function pointer
                 | "smu" type ;                             // shared-mutable storage (Concurrency)

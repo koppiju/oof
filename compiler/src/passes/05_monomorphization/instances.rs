@@ -36,7 +36,7 @@ impl Mono<'_> {
             TyKind::Promise(t) => TyKind::Promise(self.instantiate_types(t)),
             TyKind::Link { mutable, target } => TyKind::Link { mutable, target: self.instantiate_types(target) },
             TyKind::Slice { mutable, elem } => TyKind::Slice { mutable, elem: self.instantiate_types(elem) },
-            TyKind::Raw { mutable, target } => TyKind::Raw { mutable, target: self.instantiate_types(target) },
+            TyKind::Raw { mutable, own, target } => TyKind::Raw { mutable, own, target: self.instantiate_types(target) },
             TyKind::Fn(f) => {
                 let params = f.params.iter().map(|p| self.instantiate_types(*p)).collect();
                 let ret = self.instantiate_types(f.ret);
@@ -248,7 +248,8 @@ impl Mono<'_> {
     pub(super) fn is_copy(&self, ty: TyId) -> bool {
         match self.typed.types.kind(ty) {
             TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Errset(_) => true,
-            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { .. } | TyKind::Fn(_) => true,
+            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { own: false, .. } | TyKind::Fn(_) => true,
+            TyKind::Raw { own: true, .. } => false,
             TyKind::Array { elem: t, .. } | TyKind::Optional(t) | TyKind::Fallible { value: t, .. } => self.is_copy(*t),
             TyKind::Struct { def, .. } => self.typed.structs.get(def).is_some_and(|s| s.is_copy),
             TyKind::Enum { def, .. } => self.typed.enums.get(def).is_none_or(|e| e.is_copy),

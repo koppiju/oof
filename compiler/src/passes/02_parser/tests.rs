@@ -23,7 +23,8 @@ fn ty_str(t: &Type) -> String {
         TypeKind::Link { mutable, target } => format!("&{}{}", if *mutable { "mut " } else { "" }, ty_str(target)),
         TypeKind::Slice { mutable, elem } => format!("[]{}{}", if *mutable { "mut " } else { "" }, ty_str(elem)),
         TypeKind::Smu(t) => format!("smu {}", ty_str(t)),
-        TypeKind::Raw { mutable, target } => format!("#{}{}", if *mutable { "mut " } else { "" }, ty_str(target)),
+        TypeKind::Raw { own: true, target, .. } => format!("#own {}", ty_str(target)),
+        TypeKind::Raw { mutable, target, .. } => format!("#{}{}", if *mutable { "mut " } else { "" }, ty_str(target)),
         TypeKind::Fn { is_unsafe, ret, params, errset } => {
             let mut s = format!(
                 "{}fn {} ({})",
@@ -151,6 +152,7 @@ fn sx(e: &Expr) -> String {
         ExprKind::New(e) => format!("(new {})", sx(e)),
         ExprKind::NewBuffer(t) => format!("(newbuf {})", ty_str(t)),
         ExprKind::Discard(e) => format!("(discard {})", sx(e)),
+        ExprKind::Ignore(e) => format!("(ignore {})", sx(e)),
         ExprKind::Assume(e) => format!("(assume {})", sx(e)),
         ExprKind::Binary { op, lhs, rhs } => format!("({} {} {})", binop_str(*op), sx(lhs), sx(rhs)),
         ExprKind::In { negated, elem, seq } => format!("({} {} {})", if *negated { "!in" } else { "in" }, sx(elem), sx(seq)),
@@ -407,6 +409,7 @@ fn prefix_operators() {
     assert_eq!(e("- -a"), "(neg (neg a))");
     assert_eq!(e("-a * b"), "(* (neg a) b)");
     assert_eq!(e("discard f()"), "(discard (call f))");
+    assert_eq!(e("ignore p"), "(ignore p)");
     // the type arguments of an associated function's type (D127)
     assert_eq!(e("Vector[u8]::empty()"), "(call Vector::empty::[u8])");
     assert_eq!(e("Pair[i32, u1]::make(1, true)"), "(call Pair::make::[i32, u1] 1 true)");
@@ -1176,6 +1179,13 @@ fn traits_and_impls() {
 
     assert_eq!(module_errors("pub impl X {}")[0], ("`pub` is not permitted on `impl` and `extern` blocks".into(), "pub".into()));
     assert_eq!(module_errors("impl &X for Y {}")[0].0, "expected a trait name before `for`");
+}
+
+#[test]
+fn owning_raw_pointer_types() {
+    assert_eq!(t("#own u8"), "#own u8");
+    assert_eq!(t("#own"), "#own");    // a raw pointer to a type named `own`
+    assert_eq!(parse_type("#own mut u8").1[0].msg, "an owning raw pointer is always mutable: write `#own T`");
 }
 
 #[test]

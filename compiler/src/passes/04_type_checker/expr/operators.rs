@@ -189,6 +189,8 @@ impl<'p> Checker<'p> {
         if matches!(op, BinOp::Add | BinOp::Sub) && matches!(self.kind_of(lt), TyKind::Raw { .. }) {
             return self.check_pointer_arith(op, l, r, span, origin);
         }
+        // comparing owning raw pointers compares their addresses
+        let (l, r) = (self.raw_address(l), self.raw_address(r));
 
         // the operands are converted to a common type (`docs/language-reference/src/expr/operators.md#operand-types-and-implicit-conversions`)
         let Some((l, r, t)) = self.unify_operands(l, r) else {
@@ -348,6 +350,7 @@ impl<'p> Checker<'p> {
     }
 
     fn check_pointer_arith(&mut self, op: BinOp, l: ExprId, r: ExprId, span: Span, origin: ast::NodeId) -> ExprId {
+        let (l, r) = (self.raw_address(l), self.raw_address(r));
         let lt = self.resolve(self.ety(l));
         let rt = self.resolve(self.ety(r));
         if op == BinOp::Sub && self.eq_infer(lt, rt, true).is_some() {
@@ -522,7 +525,12 @@ impl<'p> Checker<'p> {
             }
             self.resolve_default(from);
         }
+        let target_owns = matches!(self.kind_of(target), TyKind::Raw { own: true, .. });
+        let v = if target_owns { v } else { self.raw_address(v) };
         let from = self.resolve(self.ety(v));
+        if target_owns && !matches!(self.kind_of(from), TyKind::Raw { own: true, .. } | TyKind::Error) {
+            self.check_owning_cast(from, target, span);
+        }
         // an implicit conversion is also an explicit one
         if self.coerce_rank(v, target).is_some() {
             let c = self.coerce(v, target);
@@ -557,6 +565,20 @@ impl<'p> Checker<'p> {
         self.add_expr(ExprKind::Cast(v), target, span, origin)
     }
 
+    /// `p as #own T` of a plain raw pointer or an address `from` asserts that the memory is owned by the result: it
+    /// requires an unsafe context (D128).
+    fn check_owning_cast(&mut self, from: TyId, target: TyId, span: Span) {
+        if self.b.unsafe_depth > 0 {
+            return;
+        }
+        let (fs, ts) = (self.ty_str(from), self.ty_str(target));
+        let d = self
+            .err(span, format!("converting `{fs}` to the owning raw pointer `{ts}` requires an unsafe context"))
+            .note("the owning pointer will be responsible for the memory; the compiler cannot check that nothing else is")
+            .hint("wrap the conversion in `unsafe` after making sure the memory is owned by nothing else");
+        self.emit(d);
+    }
+
     /// Whether `as` converts from `fk` to `tk` (beyond the implicit conversions): between numeric types,
     /// `char` ↔ `u8`, `u1`/C-like enum → integer, links/slices → raw pointers of the same target (not adding
     /// mutability), between any raw pointer types (D123), and raw pointer ↔ `usize`.
@@ -568,8 +590,8 @@ impl<'p> Checker<'p> {
             (TyKind::Bool, TyKind::Int(_)) => true,
             (TyKind::Enum { def, .. }, TyKind::Int(_)) => !self.is_sum_type(*def),
             (TyKind::Raw { .. }, TyKind::Raw { .. }) => true,
-            (TyKind::Link { mutable: m, target: a }, TyKind::Raw { mutable: rm, target: b })
-            | (TyKind::Slice { mutable: m, elem: a }, TyKind::Raw { mutable: rm, target: b }) => {
+            (TyKind::Link { mutable: m, target: a }, TyKind::Raw { mutable: rm, own: false, target: b })
+            | (TyKind::Slice { mutable: m, elem: a }, TyKind::Raw { mutable: rm, own: false, target: b }) => {
                 (*m || !*rm) && self.eq_infer(*a, *b, true).is_some()
             }
             (TyKind::Raw { .. }, TyKind::Int(IntTy::Usize)) | (TyKind::Int(IntTy::Usize), TyKind::Raw { .. }) => true,

@@ -267,7 +267,8 @@ fn keyword_token_type(k: Keyword) -> Option<TokenType> {
         K::Mut | K::Override | K::Unsafe => TokenType::ModifierKeyword,
         K::Pub => TokenType::VisibilityModifier,
         K::True | K::False | K::None | K::Some => TokenType::ConstantKeyword,
-        K::As | K::New | K::Typeof | K::Sizeof | K::This | K::SelfType | K::Discard | K::Class | K::Static => {
+        K::As | K::New | K::Typeof | K::Sizeof | K::This | K::SelfType | K::Discard | K::Ignore | K::Class
+        | K::Static => {
             return None;
         }
     })

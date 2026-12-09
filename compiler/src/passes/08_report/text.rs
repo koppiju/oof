@@ -46,7 +46,7 @@ pub fn render(report: &Report) -> String {
 
 /// `1 entry (1 check, 0 bookkeeping, 0 unsafe) in 1 function`, ending with a newline.
 pub fn summary(sum: &ReportSummary) -> String {
-    let n = sum.checks + sum.bookkeeping + sum.unsafe_contexts + sum.blocking + sum.tests;
+    let n = sum.checks + sum.bookkeeping + sum.unsafe_contexts + sum.blocking + sum.tests + sum.leaks;
     let blocking = match sum.blocking {
         0 => String::new(),
         b => format!(", {b} blocking"),
@@ -56,13 +56,18 @@ pub fn summary(sum: &ReportSummary) -> String {
         1 => ", 1 test".to_string(),
         t => format!(", {t} tests"),
     };
+    let leaks = match sum.leaks {
+        0 => String::new(),
+        1 => ", 1 leak".to_string(),
+        l => format!(", {l} leaks"),
+    };
     let disabled = disabled_note(sum);
     let assumed = match sum.assumed {
         0 => String::new(),
         a => format!(" ({a} assumed)"),
     };
     format!(
-        "{n} {} ({} {}{assumed}, {} bookkeeping, {} unsafe{blocking}{tests}) in {} {}{disabled}\n",
+        "{n} {} ({} {}{assumed}, {} bookkeeping, {} unsafe{blocking}{tests}{leaks}) in {} {}{disabled}\n",
         if n == 1 { "entry" } else { "entries" },
         sum.checks,
         if sum.checks == 1 { "check" } else { "checks" },

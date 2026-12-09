@@ -125,9 +125,9 @@ impl<'p> Checker<'p> {
                 );
                 self.common.error
             }
-            K::Raw { mutable, target } => {
+            K::Raw { mutable, own, target } => {
                 let target = self.lower_ty(target);
-                self.types.intern(TyKind::Raw { mutable: *mutable, target })
+                self.types.intern(TyKind::Raw { mutable: *mutable || *own, own: *own, target })
             }
             K::Fn { is_unsafe, ret, params, errset } => {
                 let ret = self.lower_ty(ret);
@@ -279,7 +279,8 @@ impl<'p> Checker<'p> {
             TyKind::Errset(_) => true,
             // a copy type (its type arguments are bounded by `Copy`)
             TyKind::Enum { def, .. } => self.enums.get(&def).is_none_or(|e| e.is_copy),
-            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { .. } | TyKind::Fn(_) => true,
+            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { own: false, .. } | TyKind::Fn(_) => true,
+            TyKind::Raw { own: true, .. } => false,
             TyKind::Array { elem, .. } => self.is_copy(elem),
             TyKind::Optional(inner) | TyKind::Fallible { value: inner, .. } => self.is_copy(inner),
             // a copy type (its type arguments are bounded by `Copy`)

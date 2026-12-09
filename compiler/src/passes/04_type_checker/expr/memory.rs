@@ -4,7 +4,7 @@
 
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
-use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic, Lit};
+use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind, Intrinsic, Lit};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
@@ -46,6 +46,41 @@ impl<'p> Checker<'p> {
                     .local_label(operand.span, format!("this has type `{ts}`"))
                     .note("`*` reaches the target of an owner, a link or a raw pointer")
                     .hint("remove the `*`");
+                self.reject(d, origin)
+            }
+        }
+    }
+
+    /// The address held by `v` as a plain raw pointer: an owning raw pointer `#own T` gives a copy of its address,
+    /// `#mut T` (or `#T` through a frozen place), without being consumed (D128); other values are unchanged. Used
+    /// where an owning pointer is only read: arithmetic, indexing, comparisons and conversions to other types.
+    pub(super) fn raw_address(&mut self, v: ExprId) -> ExprId {
+        let TyKind::Raw { own: true, target, .. } = self.kind_of(self.ety(v)) else { return v };
+        let mutable = self.frozen(v).is_none();
+        let plain = self.types.intern(TyKind::Raw { mutable, own: false, target });
+        self.add_derived_expr(ExprKind::Coerce { kind: Coercion::RawAddress, expr: v }, plain, v)
+    }
+
+    /// `ignore e` (D128): the owning raw pointer `e` is consumed without freeing its memory, a deliberate leak that
+    /// the instrumentation report lists. Other values are destroyed or consumed as their type says.
+    pub(super) fn check_ignore(&mut self, inner: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
+        let v = self.check_expr(inner, Expect::None);
+        let t = self.ety_default(v);
+        let unit = self.common.unit;
+        match self.kind_of(t) {
+            TyKind::Raw { own: true, .. } => {
+                let usize = self.common.usize;
+                let address = self.add_derived_expr(ExprKind::Cast(v), usize, v);
+                self.add_expr(ExprKind::Leak(address), unit, span, origin)
+            }
+            TyKind::Error => self.add_expr(ExprKind::Discard(v), unit, span, origin),
+            _ => {
+                let ts = self.ty_str(t);
+                let d = self
+                    .err(span, format!("only owning raw pointers can be leaked with `ignore`, found `{ts}`"))
+                    .local_label(inner.span, format!("this has type `{ts}`"))
+                    .note("`ignore p` gives up an owning raw pointer `#own T` without freeing its memory")
+                    .hint("destroy the value with `discard`, or consume it with its destructor");
                 self.reject(d, origin)
             }
         }

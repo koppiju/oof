@@ -47,6 +47,7 @@ The C standard library is always linked. Other libraries are linked as configure
 | `usize`, `isize` | `size_t`, `ptrdiff_t` |
 | `f32`, `f64` | `float`, `double` |
 | `#T`, `#mut T` (for any `T`) | `const T*`, `T*` |
+| `#own T` (*since 0.0.7*) | `T*`, whose memory the oof side owns: `#own u8 malloc(usize)`, `u0 free(#own u8)` |
 
 All other types are not FFI-safe. This includes links `&T`, owners `*T`, optionals, slices, buffers, arrays,
 structs, enums, function pointers, and error set types. A struct can be passed by raw pointer (`#Point`), since its

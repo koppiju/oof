@@ -138,6 +138,7 @@ impl<'p> Checker<'p> {
                 let unit = self.common.unit;
                 self.add_expr(ExprKind::Discard(v), unit, span, origin)
             }
+            K::Ignore(inner) => self.check_ignore(inner, span, origin),
             K::Assume(cond) => self.check_assume(cond, span, origin),
             K::Binary { op, lhs, rhs } => self.check_binary(*op, lhs, rhs, ex, span, origin),
             K::In { negated, elem, seq } => self.check_in(*negated, elem, seq, span, origin),

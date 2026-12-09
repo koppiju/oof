@@ -11,7 +11,7 @@ type           = path [ type_args ]                 // named type (incl. primiti
                | "*" "[" type "]"                    // growable array (owned buffer)
                | "&" [ "mut" ] type                  // link
                | "&" [ "mut" ] "[" type "]"          // slice link
-               | "#" [ "mut" ] type                  // raw pointer
+               | "#" [ "mut" | "own" ] type          // raw pointer (`#own T`: owning, since 0.0.7)
                | [ "unsafe" ] "fn" [ type ] "(" [ type { "," type } [ "," ] ] ")" [ error_clause ]
                                                     // function pointer
                | "smu" type ;                       // shared-mutable storage, see Concurrency

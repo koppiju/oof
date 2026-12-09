@@ -253,3 +253,23 @@ fn move_calls() {
     err(&call("l := &t\n l->drop()\n t->drop()"), "`->` does not dereference");
     err(&call("t->drop(1)"), "expected 0 arguments, found 1");
 }
+
+#[test]
+fn owning_raw_pointers() {
+    let ext = "extern \"C\" {\n #own u8 malloc(usize n)\n u0 free(#own u8 p)\n}\n";
+    // an address copy does not consume the owning pointer
+    ok(&format!("{ext}u8 main() {{ #own u8 p = unsafe malloc(4)\n #mut u8 q = p + 1\n #mut u8 r = p[2]\n usize a = p as usize\n \
+                 #mut u8 s = p\n unsafe free(p)\n 0 }}"));
+    // a plain pointer becomes owning only in an unsafe context
+    err(
+        &format!("{ext}u8 main() {{ mut u8 x = 1\n &mut u8 l = &mut x\n #mut u8 q = l as #mut u8\n #own u8 p = q as #own u8\n ignore p\n 0 }}"),
+        "requires an unsafe context",
+    );
+    err_main("u8 x = 1\nignore x", "only owning raw pointers can be leaked with `ignore`");
+    // through a frozen place the owning pointer only reads
+    err(
+        "struct B(#own u8 data)\nimpl B { u0 .poke() { unsafe *this.data = 1 } u0 drop(Self self) { d := self.data\n ignore d } }\n\
+         u8 main() { 0 }",
+        "cannot assign to this place",
+    );
+}

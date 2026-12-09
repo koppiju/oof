@@ -41,6 +41,8 @@ use crate::utils::diag::Diag;
 enum Rule {
     /// `Promise[T]`
     Promise,
+    /// `#own T` (D128)
+    OwnRaw,
     /// the destructor of the struct or enum is explicit
     Explicit(DefId),
     /// the destructor of the struct or enum is private to another module
@@ -51,6 +53,7 @@ enum Rule {
 fn rule(tcx: &TyCx, k: &TyKind, module: ModuleId) -> Option<Rule> {
     match k {
         TyKind::Promise(_) => Some(Rule::Promise),
+        TyKind::Raw { own: true, .. } => Some(Rule::OwnRaw),
         TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
             let dtor = tcx.typed.destructor(*def)?;
             if !dtor.implicit {
@@ -290,8 +293,12 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
     /// How a value of a linear type is consumed: by the consuming functions visible here, or else in the module of
     /// its type.
     fn how_to_consume(&self, rule: &Rule) -> String {
+        if let Rule::OwnRaw = rule {
+            return "pass it on (to the function that frees it) or give it up with `ignore`".to_string();
+        }
         let (fns, owner) = match rule {
             Rule::Promise => (vec!["Promise::join".to_string(), "Promise::cancel".to_string()], None),
+            Rule::OwnRaw => unreachable!("handled above"),
             Rule::Explicit(s) | Rule::Private(s) => (self.consuming_fns(*s), Some(*s)),
         };
         let quoted: Vec<String> = fns.iter().map(|f| format!("`{f}`")).collect();
@@ -339,7 +346,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
     /// `d` with a label at the declaration of the linear type of `rule` (a struct or enum).
     fn with_declaration(&self, d: Diag, rule: &Rule) -> Diag {
         match rule {
-            Rule::Promise => d,
+            Rule::Promise | Rule::OwnRaw => d,
             Rule::Explicit(s) | Rule::Private(s) => {
                 let decl = self.tcx.program.def(*s);
                 d.label(decl.module, decl.span, format!("`{}` is declared here", self.decl_name(*s)))
@@ -369,6 +376,13 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             Rule::Promise => {
                 return "hint: join the promise with `p->join()` or cancel it with `p->cancel()`".into();
             }
+            Rule::OwnRaw => {
+                let p = named.unwrap_or("p");
+                return format!(
+                    "hint: pass `{p}` to the function that frees the memory (e.g. `free({p})`), return or store it, or \
+                     leak the memory deliberately with `ignore {p}`"
+                );
+            }
             Rule::Explicit(s) | Rule::Private(s) => *s,
         };
         let (n, m) = (self.decl_name(s), tcx.def_module(s));
@@ -396,6 +410,9 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         match rule {
             Rule::Promise => "promises are linear: a promise is consumed only by `Promise::join` (which waits for its \
                               context) or `Promise::cancel`"
+                .to_string(),
+            Rule::OwnRaw => "an owning raw pointer `#own T` is linear: it is responsible for its memory, which nothing \
+                             frees implicitly"
                 .to_string(),
             Rule::Explicit(s) if tcx.typed.destructor(*s).is_some_and(|d| d.provided) => {
                 let n = self.decl_name(*s);

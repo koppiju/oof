@@ -281,8 +281,8 @@ pub enum TypeKind {
     Slice { mutable: bool, elem: Box<Type> },
     /// `smu T` — shared-mutable qualifier (`&smu Node`, `smu i32` in a field)
     Smu(Box<Type>),
-    /// `#T`, `#mut T`
-    Raw { mutable: bool, target: Box<Type> },
+    /// `#T`, `#mut T`, `#own T` (D128; `own` is a contextual keyword after `#`)
+    Raw { mutable: bool, own: bool, target: Box<Type> },
     /// `[unsafe] fn R (A, B) [!E]`
     Fn {
         is_unsafe: bool,
@@ -487,6 +487,8 @@ pub enum ExprKind {
     NewBuffer(Type),
     /// `discard e`
     Discard(Box<Expr>),
+    /// `ignore e`: the owning raw pointer `e` is consumed without freeing its memory, a deliberate leak (D128)
+    Ignore(Box<Expr>),
     /// `assume cond`: the condition is checked at run time (a panic if it is false) and is a fact for the static
     /// analyses afterwards (D104)
     Assume(Box<Expr>),

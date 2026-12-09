@@ -59,7 +59,8 @@ impl<'a> TyCx<'a> {
         match self.kind(ty) {
             TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
             TyKind::Errset(_) => true,
-            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { .. } | TyKind::Fn(_) => true,
+            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { own: false, .. } | TyKind::Fn(_) => true,
+            TyKind::Raw { own: true, .. } => false,
             TyKind::Array { elem, .. } => self.is_copy(*elem),
             TyKind::Optional(inner) | TyKind::Fallible { value: inner, .. } => self.is_copy(*inner),
             TyKind::Struct { def, .. } => self.typed.structs.get(def).is_some_and(|s| s.is_copy),
@@ -143,15 +144,16 @@ impl<'a> TyCx<'a> {
     }
 
     /// Whether destroying a value of the type does anything at all (destructors, links to release, heap storage
-    /// to check and free), or is subject to the rules for linear types (promises; drop elaboration reports their
-    /// implicit destruction).
+    /// to check and free), or is subject to the rules for linear types (promises and owning raw pointers; drop
+    /// elaboration reports their implicit destruction).
     pub fn needs_destroy(&self, ty: TyId) -> bool {
         self.reaches(ty, true, &|k| match k {
             TyKind::Owner { .. }
             | TyKind::Buffer(_)
             | TyKind::Link { .. }
             | TyKind::Slice { .. }
-            | TyKind::Promise(_) => {
+            | TyKind::Promise(_)
+            | TyKind::Raw { own: true, .. } => {
                 true
             }
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.typed.destructor(*def).is_some(),
