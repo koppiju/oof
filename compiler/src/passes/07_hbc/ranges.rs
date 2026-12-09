@@ -41,11 +41,13 @@
 
 mod fields;
 mod interval;
+mod lookups;
 
 use std::collections::{BTreeSet, HashMap};
 
 use self::fields::{Field, Unanalysed, declared_int, int_field};
 use self::interval::Interval;
+use self::lookups::{Lookups, Reads};
 use super::dataflow::{Edges, forward_at, loop_heads};
 use super::types::TypeRel;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
@@ -84,12 +86,33 @@ struct BodySummary {
     stores: HashMap<Field, Interval>,
 }
 
+/// The results of the analysis of one body, with the summary entries it read ([`lookups`]).
+#[derive(Debug)]
+struct BodyResults {
+    reads: Reads,
+    summary: BodySummary,
+    /// the positions (block, statement) of the operations that cannot overflow
+    sites: Vec<(usize, usize)>,
+}
+
+impl BodyResults {
+    fn of(rel: &TypeRel, body: &Body, summaries: &Summaries) -> BodyResults {
+        let ranges = Ranges::new(rel, body, summaries);
+        let (summary, sites) = ranges.results();
+        BodyResults { reads: ranges.summaries.reads(), summary, sites }
+    }
+}
+
 /// Turns every integer `Add`, `Sub` and `Mul` of the bodies that is proven not to overflow, and every shift whose
 /// amount is proven in range, into [`Rvalue::UncheckedBinary`].
 pub(crate) fn elide_overflow_checks(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) {
-    let summaries = summaries(rel, bodies);
-    for body in bodies.values_mut() {
-        for (block, statement) in Ranges::new(rel, body, &summaries).proven_sites() {
+    let (summaries, mut results) = summaries_with_results(rel, bodies);
+    for (def, body) in bodies.iter_mut() {
+        let sites = match results.remove(def) {
+            Some(r) if r.reads.agree_with(&summaries) => r.sites,
+            _ => BodyResults::of(rel, body, &summaries).sites,
+        };
+        for (block, statement) in sites {
             let StatementKind::Assign(dest, rv) = &mut body.blocks[block].statements[statement].kind else { continue };
             match rv {
                 Rvalue::Binary(op, a, b) => *rv = Rvalue::UncheckedBinary(*op, a.clone(), b.clone()),
@@ -114,13 +137,13 @@ pub(crate) struct OverflowProver {
 impl OverflowProver {
     /// The prover with the summaries of the program `bodies`.
     pub(crate) fn new(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> OverflowProver {
-        OverflowProver { summaries: summaries(rel, bodies) }
+        OverflowProver { summaries: summaries_with_results(rel, bodies).0 }
     }
 
     /// Whether the analysis proves that the operation of the statement `statement` of the block `block` of `body`
     /// cannot overflow (or, for a shift, that its amount is in range).
     pub(crate) fn proves(&self, rel: &TypeRel, body: &Body, block: usize, statement: usize) -> bool {
-        Ranges::new(rel, body, &self.summaries).proven_sites().contains(&(block, statement))
+        Ranges::new(rel, body, &self.summaries).results().1.contains(&(block, statement))
     }
 }
 
@@ -134,16 +157,23 @@ impl OverflowProver {
 /// complete for the fields that get an invariant ([`fields`]: stores to the field, constructions of the struct;
 /// everything else copies values that satisfy the invariant already). By induction over the steps of an execution
 /// every load yields a value in the hull.
-fn summaries(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries {
+///
+/// Also returns the results of the last analysis of every body. A body is analysed again in a round only if a
+/// summary entry it read changed ([`lookups`]): with the same entries it gives the same results.
+fn summaries_with_results(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> (Summaries, HashMap<DefId, BodyResults>) {
     let unanalysed = Unanalysed::of_program(rel, bodies);
     let mut summaries = Summaries::default();
+    let mut results: HashMap<DefId, BodyResults> = HashMap::new();
     for _ in 0..SUMMARY_ROUNDS {
         let mut next = Summaries::default();
         for (def, body) in bodies {
-            let body_summary = Ranges::new(rel, body, &summaries).summary();
+            if results.get(def).is_none_or(|r| !r.reads.agree_with(&summaries)) {
+                results.insert(*def, BodyResults::of(rel, body, &summaries));
+            }
+            let body_summary = &results[def].summary;
             next.returns.extend(body_summary.returned.map(|r| (*def, r)));
-            for (field, range) in body_summary.stores {
-                record_store(&mut next.fields, field, range);
+            for (field, range) in &body_summary.stores {
+                record_store(&mut next.fields, *field, *range);
             }
         }
         let type_of = |field: Field| declared_int(rel, field).map(Interval::of);
@@ -154,7 +184,7 @@ fn summaries(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries {
         }
         summaries = next;
     }
-    summaries
+    (summaries, results)
 }
 
 /// Adds a store of a value in `range` to the hull of the values stored to `field`.
@@ -197,7 +227,7 @@ fn constant(rel: &TypeRel, o: &Operand) -> Option<i128> {
 /// The widening targets a body suggests: the constants it mentions and their negations (the bound of a remainder
 /// of a negative value) and the bounds of the ranges its callees return and of the fields it loads, each with its
 /// neighbours (bounds are often one off: `i < 10`).
-fn body_landmarks(rel: &TypeRel, body: &Body, summaries: &Summaries) -> BTreeSet<i128> {
+fn body_landmarks(rel: &TypeRel, body: &Body, summaries: &Lookups) -> BTreeSet<i128> {
     let representable = Interval::of(IntTy::I64).hull(Interval::of(IntTy::U64));
     let mut landmarks = BTreeSet::new();
     for bb in &body.blocks {
@@ -210,14 +240,14 @@ fn body_landmarks(rel: &TypeRel, body: &Body, summaries: &Summaries) -> BTreeSet
                 landmarks.extend(around(Interval { lo: -c.abs(), hi: c.abs() }));
             }
             let field = o.place().and_then(|p| int_field(rel, body, p));
-            if let Some(loaded) = field.and_then(|(field, _)| summaries.fields.get(&field)) {
-                landmarks.extend(around(*loaded));
+            if let Some(loaded) = field.and_then(|(field, _)| summaries.field(field)) {
+                landmarks.extend(around(loaded));
             }
         }
         if let TerminatorKind::Call { callee: Callee::Fn(f), .. } = &bb.terminator.kind
-            && let Some(returned) = summaries.returns.get(f)
+            && let Some(returned) = summaries.returned(*f)
         {
-            landmarks.extend(around(*returned));
+            landmarks.extend(around(returned));
         }
     }
     landmarks
@@ -375,7 +405,8 @@ impl State {
 struct Ranges<'r> {
     rel: &'r TypeRel<'r>,
     body: &'r Body,
-    summaries: &'r Summaries,
+    /// the summaries, every read recorded
+    summaries: Lookups<'r>,
     /// the integer type of every tracked local (see the module documentation)
     tracked: Vec<Option<IntTy>>,
     /// the locals that change only by assignments to the whole local: the tracked locals and the booleans that may
@@ -400,7 +431,8 @@ impl<'r> Ranges<'r> {
         };
         let tracked = (0..body.locals.len()).map(int_of).collect();
         let type_landmarks: BTreeSet<i128> = INT_TYPES.iter().flat_map(|int| around(Interval::of(*int))).collect();
-        let mut landmarks = body_landmarks(rel, body, summaries);
+        let summaries = Lookups::new(summaries);
+        let mut landmarks = body_landmarks(rel, body, &summaries);
         landmarks.extend(&type_landmarks);
         Ranges { rel, body, summaries, tracked, stable, landmarks, type_landmarks, loop_heads: loop_heads(body) }
     }
@@ -442,8 +474,8 @@ impl<'r> Ranges<'r> {
             return Some((int, self.local(s, l, int)));
         }
         let field = o.place().and_then(|p| int_field(self.rel, self.body, p));
-        if let Some(loaded) = field.and_then(|(field, _)| self.summaries.fields.get(&field)) {
-            return Some((int, *loaded));
+        if let Some(loaded) = field.and_then(|(field, _)| self.summaries.field(field)) {
+            return Some((int, loaded));
         }
         // nothing is assumed about a constant outside the range of its type
         let all = Interval::of(int);
@@ -631,7 +663,7 @@ impl<'r> Ranges<'r> {
     /// The interval of the values a callee returns, if more is known than its return type.
     fn returned(&self, callee: &Callee) -> Option<Interval> {
         match callee {
-            Callee::Fn(f) => self.summaries.returns.get(f).copied(),
+            Callee::Fn(f) => self.summaries.returned(*f),
             _ => None,
         }
     }
@@ -821,21 +853,6 @@ impl<'r> Ranges<'r> {
         forward_at(self.body, State::default(), &join, &transfer)
     }
 
-    /// The positions (block, statement) of the operations that cannot overflow.
-    fn proven_sites(&self) -> Vec<(usize, usize)> {
-        let mut sites = Vec::new();
-        for (b, s) in self.solve().into_iter().enumerate() {
-            let Some(mut s) = s else { continue };
-            for (i, st) in self.body.blocks[b].statements.iter().enumerate() {
-                if self.cannot_overflow(&s, &st.kind) {
-                    sites.push((b, i));
-                }
-                self.statement(&mut s, &st.kind);
-            }
-        }
-        sites
-    }
-
     /// The stores of a statement to integer fields (in the state before it): an assignment to the field, and the
     /// construction of a struct from its parts.
     fn stores(&self, s: &State, st: &StatementKind, stores: &mut HashMap<Field, Interval>) {
@@ -853,14 +870,19 @@ impl<'r> Ranges<'r> {
         }
     }
 
-    /// What the body contributes to the summaries: the values it returns (if it returns an integer in a tracked
-    /// return place) and the values it stores to fields, in its reachable blocks.
-    fn summary(&self) -> BodySummary {
+    /// What the body contributes to the summaries — the values it returns (if it returns an integer in a tracked
+    /// return place) and the values it stores to fields, in its reachable blocks — and the positions (block,
+    /// statement) of the operations that cannot overflow.
+    fn results(&self) -> (BodySummary, Vec<(usize, usize)>) {
         let mut summary = BodySummary::default();
+        let mut sites = Vec::new();
         let returns = self.tracked[RETURN_PLACE.0 as usize];
         for (b, s) in self.solve().into_iter().enumerate() {
             let (Some(mut s), bb) = (s, &self.body.blocks[b]) else { continue };
-            for st in &bb.statements {
+            for (i, st) in bb.statements.iter().enumerate() {
+                if self.cannot_overflow(&s, &st.kind) {
+                    sites.push((b, i));
+                }
                 self.stores(&s, &st.kind, &mut summary.stores);
                 self.statement(&mut s, &st.kind);
             }
@@ -878,7 +900,7 @@ impl<'r> Ranges<'r> {
             }
         }
         summary.returned = summary.returned.filter(|r| returns.is_some_and(|int| !Interval::of(int).within(*r)));
-        summary
+        (summary, sites)
     }
 }
 
