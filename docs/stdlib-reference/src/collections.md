@@ -16,8 +16,7 @@ allocation.
 
 Keys and set elements are compared with `==` (the [`Eq`](cmp.md) trait) and hashed with [`Hash`](hash.md). The
 numbers, `char`, `u1`, text (`[char]`, `[]char`) and bytes (`[u8]`, `[]u8`) can be keys; `@impl(Hash, Eq)` makes a
-struct or enum a key. The module implements `Eq` for `[char]`, `[]char`, `[u8]` and `[]u8`, so that text and bytes
-can be keys.
+struct or enum a key. Text and bytes implement `Eq` like every sequence of `Eq` elements ([std.cmp](cmp.md)).
 
 An array literal initializes a collection where one is expected (a *collection literal*, D200): `Set[u8] s = [1, 2]`,
 `Map[u32, [char]] m = [(0, "ju"), (1, "joseph")]`. Every collection declares an implicit constructor taking a

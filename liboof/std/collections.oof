@@ -8,13 +8,6 @@ use .fmt::{ Fmt, Formatter }
 use .hash::{ Hash }
 use cix.arith
 
-// Text and bytes implement `Eq` (element by element, like `==` on them), so that they can be keys; here, so that
-// only programs that use collections compile these functions.
-impl Eq for [char] { u1 .eq(&Self other) { *this == *other } }
-impl Eq for []char { u1 .eq(&Self other) { *this == *other } }
-impl Eq for [u8] { u1 .eq(&Self other) { *this == *other } }
-impl Eq for []u8 { u1 .eq(&Self other) { *this == *other } }
-
 // --------------------------------------------------------------------------------------------
 // Map
 // --------------------------------------------------------------------------------------------

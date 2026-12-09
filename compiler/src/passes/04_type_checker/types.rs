@@ -474,6 +474,17 @@ impl<'p> Checker<'p> {
         )
     }
 
+    /// Whether sequences (arrays, growable arrays, slices) of elements of type `elem` can be compared element by
+    /// element: with `==` (`ordering` false) if the elements are `Eq`, with `<` (`ordering` true) if they are `Ord`.
+    /// The comparison operators on sequences and the language's impls of `Eq` and `Ord` for them both ask this, so
+    /// that a sequence type implements the trait exactly when the operator is defined for it.
+    pub(super) fn compares_elements(&mut self, elem: TyId, ordering: bool) -> bool {
+        match ordering {
+            false => self.supports_eq(elem) || self.lang.eq.is_some_and(|e| self.implements(elem, e)),
+            true => self.supports_ord(elem) || self.lang.ord.is_some_and(|o| self.implements(elem, o)),
+        }
+    }
+
     /// Whether the type (deeply) contains `never` (an uninferable `none` or empty list).
     pub(super) fn contains_never(&self, ty: TyId) -> bool {
         match self.types.kind(ty) {

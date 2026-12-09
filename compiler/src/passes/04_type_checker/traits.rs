@@ -195,8 +195,7 @@ impl<'p> Checker<'p> {
     /// Records `impl tr[trait_args] for self_ty` (the impl `def` in `module`), checking the orphan rule
     /// (`docs/language-reference/src/items/traits.md#the-orphan-rule`): the impl must be in the module that declares the trait or
     /// in the module that declares the (nominal) type. liboof may implement its traits for built-in types in any of
-    /// its modules (`std.collections` implements `Eq` for text), so that only the programs using such a module
-    /// compile the impl.
+    /// its modules, so that only the programs using such a module compile the impl.
     pub(super) fn add_trait_impl(
         &mut self,
         module: ModuleId,
@@ -429,7 +428,7 @@ impl<'p> Checker<'p> {
 
     /// Impls of the intrinsic traits that the language already provides: `Clone` of copy types, `Eq` of types with a
     /// built-in `==`, `Clone` and `Eq` of the structs and enums declared `@impl(..)` with them, and `Clone`, `Eq` and
-    /// `Fmt` of tuples (D153).
+    /// `Fmt` of tuples (D153), `Eq` and `Ord` of sequences.
     fn check_intrinsic_conflict(&mut self, def: DefId, tr: DefId, self_ty: TyId) {
         let span = self.program.def(def).span;
         let ts = self.ty_str(self_ty);
@@ -440,6 +439,19 @@ impl<'p> Checker<'p> {
                 .err(span, format!("tuples cannot implement `{tn}` explicitly"))
                 .note(format!("the language implements `{tn}` for every tuple whose elements implement it, element by element"))
                 .hint("remove the impl; to format or compare differently, wrap the tuple in a struct of your own");
+            self.emit(d);
+            return;
+        }
+        let sequence = matches!(self.kind_of(self_ty), TyKind::Array { .. } | TyKind::Buffer(_) | TyKind::Slice { .. });
+        if sequence && [lang.eq, lang.ord].contains(&Some(tr)) {
+            let tn = self.program.def(tr).name.clone();
+            let d = self
+                .err(span, format!("`{ts}` cannot implement `{tn}` explicitly"))
+                .note(format!(
+                    "the language implements `{tn}` for every array, growable array and slice whose elements implement \
+                     it, like the operators: element by element (`==`), lexicographically (`<`)"
+                ))
+                .hint(format!("remove the impl, and implement `{tn}` for the element type if it lacks it"));
             self.emit(d);
             return;
         }

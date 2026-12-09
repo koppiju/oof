@@ -1,7 +1,8 @@
 // Comparison (`docs/language-reference/src/expr/operators.md#comparison-operators`): `==` and `!=` on types implementing `Eq`
 // call `eq` and `ne`, `<`, `<=`, `>` and `>=` on types implementing `Ord` call `lt`, `le`, `gt` and `ge`.
-// Primitive types implement both traits where the operators are built in. Arrays, growable arrays and slices are
-// compared element by element (`slice_eq`, `slice_order`).
+// Primitive types implement both traits where the operators are built in. Arrays, growable arrays and slices (text
+// among them) are compared element by element (`slice_eq`, `slice_order`) and implement both traits that way when
+// their elements do.
 
 /// The result of `Ord::cmp`.
 @copy
@@ -15,7 +16,8 @@ pub enum Ordering(
 )
 
 /// Equality: `a == b` calls `a.eq(&b)` and `a != b` calls `a.ne(&b)`. Implemented by the numbers, `u1`, `char`, error
-/// sets, and by `@impl(Eq)` for structs and enums; arrays, growable arrays and slices compare element by element.
+/// sets, and by `@impl(Eq)` for structs and enums; arrays, growable arrays and slices (text among them) compare
+/// element by element and implement `Eq` when their elements do.
 pub trait Eq {
     /// Whether `this` and `other` are equal. Must be an equivalence (reflexive, symmetric, transitive) for collections
     /// and searching to work.
@@ -25,7 +27,8 @@ pub trait Eq {
 }
 
 /// A total order: `<`, `<=`, `>` and `>=` call `lt`, `le`, `gt` and `ge`. An implementation defines `cmp`; the others
-/// have default implementations based on it.
+/// have default implementations based on it. Arrays, growable arrays and slices whose elements implement `Ord` are
+/// ordered lexicographically (a prefix before the longer sequence), so `"ant" < "bee"` and `"be" < "bee"`.
 pub trait Ord {
     /// Whether `this` comes before, equals or comes after `other`. Must be a total order consistent with `Eq`.
     Ordering .cmp(&Self other)

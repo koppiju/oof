@@ -13,6 +13,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   stored, passed and returned. `for i in r` counts through an integer or `char` range like a written range, `x in r`
   calls `r.contains(&x)`, `a[r]` slices with a `Range[usize]`, and `r.len()`, `r.is_empty()`, `==` and `{r}` work.
   Loops, slices and `in` over written ranges still never build a value.
+- Text and other sequences implement `Eq` and `Ord` (planned for 0.0.16): arrays, growable arrays and slices whose
+  elements implement a trait implement it too, with the results of `==` and `<` (element by element,
+  lexicographically, a prefix first) and through the same code. So a struct with a `[char]` field can declare
+  `@impl(Eq, Ord)`, generic functions bounded by `T: Eq` or `T: Ord` accept text, and `names.max()` works on a slice
+  of texts. `std.collections` no longer implements `Eq` for text and bytes itself, and explicit impls of `Eq` or
+  `Ord` for sequences are errors. For a sequence field whose elements lack the trait, the `@impl` error names the
+  element type.
 - `@impl(Ord)` lets the compiler implement `Ord` for a struct or enum (planned for 0.0.16): the fields are compared
   in declaration order and the first that differs decides; an enum compares the positions of its variants first. So
   `<`, `.max`, `.min` and `.clamp` work on such types. Every field must implement `Ord`, and `Ord` does not imply

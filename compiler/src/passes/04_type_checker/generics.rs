@@ -391,6 +391,7 @@ impl<'p> Checker<'p> {
         }
         if Some(tr) == lang.eq && (self.supports_eq(ty) || self.is_derived_eq(ty))
             || Some(tr) == lang.ord && (self.supports_ord(ty) || self.is_derived_by_fields(ty, tr))
+            || self.is_sequence_comparable(ty, tr)
         {
             return true;
         }
@@ -505,6 +506,25 @@ impl<'p> Checker<'p> {
         match self.kind_of(ty) {
             TyKind::Tuple(elems) => elems.into_iter().all(|e| self.implements(e, eq)),
             _ => self.is_derived_by_fields(ty, eq),
+        }
+    }
+
+    /// Whether the language implements `tr` (`Eq` or `Ord`) for `ty` as a sequence: the arrays, growable arrays and
+    /// slices whose elements can be compared by the operator, which compares them element by element (`==`) or
+    /// lexicographically (`<`, a prefix first; `docs/language-reference/src/expr/operators.md#comparison-operators`).
+    /// Text (`[char]`, `[]char`) is one of them.
+    pub(super) fn is_sequence_comparable(&mut self, ty: TyId, tr: DefId) -> bool {
+        let lang = self.lang;
+        let ordering = match Some(tr) {
+            t if t == lang.eq && lang.slice_eq.is_some() => false,
+            t if t == lang.ord && lang.slice_order.is_some() => true,
+            _ => return false,
+        };
+        match self.kind_of(ty) {
+            TyKind::Array { elem, .. } | TyKind::Buffer(elem) | TyKind::Slice { elem, .. } => {
+                self.compares_elements(elem, ordering)
+            }
+            _ => false,
         }
     }
 

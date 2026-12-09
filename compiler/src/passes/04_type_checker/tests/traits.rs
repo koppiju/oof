@@ -271,6 +271,34 @@ fn derived_ord() {
     );
 }
 
+/// Arrays, growable arrays and slices (text among them) implement `Eq` and `Ord` when their elements do, like the
+/// operators: records with text fields can request them, and text satisfies the bounds `T: Eq` and `T: Ord`. Explicit
+/// impls for sequences are errors, and the derive error of a sequence field names the element type.
+#[test]
+fn sequences_implement_eq_and_ord() {
+    let person = "@impl(Eq, Ord)\nstruct Person([char] name, u32 age)\n";
+    ok(&format!(
+        "{person}u8 main() {{ a := Person(\"ann\", 3); b := Person(\"bob\", 2); u1 x = a < b && a != b; c := a.cmp(&b); 0 }}"
+    ));
+    let generic = "u1 less[T: Ord](&T a, &T b) { *a < *b }\nu1 same[T: Eq](&T a, &T b) { *a == *b }\n";
+    ok(&format!(
+        "{generic}u8 main() {{ [char] s = \"a\"; [[]char] t = [\"x\"]; u1 a = less(&s, &s) && same(&t, &t); \
+         u1 b = less(&[1, 2], &[1, 3]) && same(&[[1u8]], &[[1u8]]); 0 }}"
+    ));
+    // the elements decide
+    err(&format!("{generic}struct P(i32 x)\nu8 main() {{ [P] p = []; u1 a = less(&p, &p); 0 }}"), "`[P]: Ord` is not satisfied");
+    let d = error_with(
+        "struct P(i32 x)\n@impl(Ord)\nstruct C([[P]] ps)\nu8 main() { 0 }",
+        "field `ps` of type `[[P]]` does not implement `Ord`",
+    );
+    assert!(d.hints().iter().any(|h| h.starts_with("implement `Ord` for `P`,")), "{d:#?}");
+    assert!(d.notes.iter().any(|n| n.contains("`[[P]]` is compared element by element, and `P` does not")), "{d:#?}");
+    err(
+        "use std.cmp\nstruct P(i32 x)\nimpl cmp::Eq for [P] { u1 .eq(&Self o) { true } }\nu8 main() { 0 }",
+        "`[P]` cannot implement `Eq` explicitly",
+    );
+}
+
 #[test]
 fn replace_and_swap() {
     let t = ok("u8 main() { mut a := 1; mut b := 2; old := replace(&mut a, 5); swap(&mut a, &mut b); 0 }");

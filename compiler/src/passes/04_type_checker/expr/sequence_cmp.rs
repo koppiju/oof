@@ -59,10 +59,8 @@ impl<'p> Checker<'p> {
             return Some(self.add_expr(ExprKind::Error, bool_ty, span, origin));
         }
         let ordering = !matches!(op, BinOp::Eq | BinOp::Ne);
-        let (supported, callee) = match ordering {
-            false => (self.supports_eq(elem) || self.lang.eq.is_some_and(|e| self.implements(elem, e)), self.lang.slice_eq),
-            true => (self.supports_ord(elem) || self.lang.ord.is_some_and(|o| self.implements(elem, o)), self.lang.slice_order),
-        };
+        let supported = self.compares_elements(elem, ordering);
+        let callee = if ordering { self.lang.slice_order } else { self.lang.slice_eq };
         let Some(callee) = callee.filter(|_| supported) else {
             if !supported {
                 self.report_incomparable_elements(op, elem, span);

@@ -253,7 +253,9 @@ are linked, not moved; an operand that is not a place is stored in a temporary.
 **Sequences** (*since 0.0.8*, D167): arrays `[T; N]`, growable arrays `[T]`, slices `[]T` and string literals are
 compared element by element. `a == b` holds if both have the same length and equal elements; `a < b` compares
 lexicographically (the first differing element decides, and a prefix comes before the longer sequence). The
-elements must have one type and support the operator (built in, or through `Eq`/`Ord`). The operands are linked,
+elements must have one type and support the operator (built in, or through `Eq`/`Ord`). *Since 0.0.16* the
+sequence types implement the traits `Eq` and `Ord` exactly where these operators are defined, with the same results,
+so generic code bounded by `T: Eq` or `T: Ord` accepts text. The operands are linked,
 not moved or copied, and may be different kinds of sequences:
 
 ```oof
