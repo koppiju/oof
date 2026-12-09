@@ -24,7 +24,7 @@
 
 use std::fmt::Write as _;
 
-use super::{groups, wording};
+use super::{entry_ref, groups, wording};
 use crate::datastructures::instrumentation::{Report, ReportEntry, ReportSummary};
 
 /// The text form of `report`: the groups (D133) by item — each check with what it checks, why it is needed, why it
@@ -40,8 +40,9 @@ pub fn render(report: &Report) -> String {
         let _ = writeln!(s, "{} ({})", item.item, item.location);
         for g in in_item {
             entry(&mut s, g.head);
-            for (_, b) in &g.bookkeeping {
-                let _ = writeln!(s, "         needs:   {:<6} {:<15} {}", b.id, b.location, wording::purpose(b, g.head));
+            for (item, b) in &g.bookkeeping {
+                let id = entry_ref(item, g.item, b);
+                let _ = writeln!(s, "         needs:   {id:<6} {:<15} {}", b.location, wording::purpose(b, g.head));
             }
         }
         s.push('\n');

@@ -29,9 +29,9 @@ main (dlist.oof:53)
          reason:  links stored in `Node.prev`, `List.tail` fields may point into a `Node`
          unproven: the compiler does not follow links once they are stored in other objects or passed on, so it cannot show that none of them points here
          hint:    clear the links into the object before destroying it (e.g. set `prev` fields to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group
-         needs:   l0001  dlist.oof:21:25 counts the link stored in `prev` of the new `Node` in `node` so that the check in line 58 can see it
-         needs:   l0002  dlist.oof:22:30 counts the link stored in `new_tail` so that the check in line 58 can see it
-         needs:   l0003  dlist.oof:23:9  counts the link stored in `t` so that the check in line 58 can see it
-         needs:   l0004  dlist.oof:28:21 counts the link stored in `this.tail` so that the check in line 58 can see it
+         needs:   l0001 in `List::push_back` dlist.oof:21:25 counts the link stored in `prev` of the new `Node` in `node` so that the check in line 58 can see it
+         needs:   l0002 in `List::push_back` dlist.oof:22:30 counts the link stored in `new_tail` so that the check in line 58 can see it
+         needs:   l0003 in `List::push_back` dlist.oof:23:9  counts the link stored in `t` so that the check in line 58 can see it
+         needs:   l0004 in `List::push_back` dlist.oof:28:21 counts the link stored in `this.tail` so that the check in line 58 can see it
 
 3 checks (with 4 bookkeeping operations), 0 unsafe in 2 functions

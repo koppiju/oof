@@ -49,8 +49,8 @@ struct SourceEntry {
     operation: String,
 }
 
-/// Builds the report of a program.
-pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
+/// Builds the report of a program; the operations the program writes explicitly (D141) only with `explicit`.
+pub fn build(program: &Program, typed: &Typed, table: &InstrTable, explicit: bool) -> Report {
     // (item) -> entries with their sort key
     let mut items: BTreeMap<DefId, Vec<(SortKey, ReportEntry)>> = BTreeMap::new();
     let mut summary = ReportSummary {
@@ -71,7 +71,7 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
             continue;
         }
         // the tests of an `assume` are part of its check, which has an entry of its own
-        if e.info.role == SiteRole::AssumedTest {
+        if e.info.role == SiteRole::AssumedTest || e.info.role == SiteRole::Explicit && !explicit {
             continue;
         }
         let kind = e.info.id.kind;
@@ -177,11 +177,11 @@ pub fn residual_diags(report: &Report) -> Vec<Diag> {
 /// label per bookkeeping operation the check needs.
 pub(super) fn group_note(g: &groups::Group) -> Diag {
     let e = g.head;
-    let msg = format!("runtime {} {} {} remains in `{}`: {}", e.category, e.kind.name(), e.id, g.item, e.operation);
+    let msg = format!("runtime {} {} remains in `{}`: {}", what_entry(e), e.id, g.item, e.operation);
     let (module, span) = e.site;
     let d = e.related.iter().fold(Diag::new(Severity::Note, module, span, msg), |d, (s, m)| d.label(module, *s, m.clone()));
-    let label = |b: &ReportEntry| format!("{} ({})", wording::purpose(b, e), b.id);
-    let d = g.bookkeeping.iter().fold(d, |d, (_, b)| d.label(b.site.0, b.site.1, label(b)));
+    let label = |item: &str, b: &ReportEntry| format!("{} ({})", wording::purpose(b, e), entry_ref(item, g.item, b));
+    let d = g.bookkeeping.iter().fold(d, |d, (item, b)| d.label(b.site.0, b.site.1, label(item, b)));
     let d = match &e.checks {
         Some(what) => d.note(format!("checks: {what}")),
         None => d,
@@ -190,6 +190,19 @@ pub(super) fn group_note(g: &groups::Group) -> Diag {
     let unproven = e.unproven.iter().map(|u| format!("not proven: {u}"));
     let hints = e.hints.iter().map(|h| format!("hint: {h}"));
     reasons.chain(unproven).chain(hints).fold(d, Diag::note)
+}
+
+/// The id of the entry `e` of `item` as seen from an entry of `from`: `l0001`, or `l0001 in `f`` in another item.
+pub(super) fn entry_ref(item: &str, from: &str, e: &ReportEntry) -> String {
+    if item == from { e.id.clone() } else { format!("{} in `{item}`", e.id) }
+}
+
+/// "lifetime check", "access bookkeeping", "blocking operation": the category and kind of the entry `e`.
+pub(super) fn what_entry(e: &ReportEntry) -> String {
+    match e.kind.name() {
+        kind if kind == e.category => format!("{kind} operation"),
+        kind => format!("{} {kind}", e.category),
+    }
 }
 
 /// A diagnostic with message `msg` at the site of the residual entry `e`, with its reasons and hints as notes.

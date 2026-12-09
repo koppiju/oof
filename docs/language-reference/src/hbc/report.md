@@ -86,6 +86,19 @@ Since 0.0.6 the kind is called *unsafe*; before, it was called *assumption*.
 without freeing its memory, is an entry of kind *leak* with the code `M` (category *memory*). Like unsafe contexts,
 leaks cause no runtime work; they are listed so that every place where memory is deliberately not freed can be found.
 
+## Explicit operations
+
+*Since 0.0.7 (D141).* Acquiring and releasing what a `lock` block takes — the reader-writer locks of shared-mutable
+storage (`K`) and the views registered on ordinary storage (`a`) — is written by the program, as are the views of a
+match arm with in-place bindings. These operations are therefore not entries of the report and are not counted in
+its summary; `--report=all` (or `report = "all"` in `poof.toml`) lists them as well. The checks they cause elsewhere
+stay reported at their own sites: an access check (`A`) where an access may conflict with a held view, a deadlock
+check (`D`) at a `lock` that may wait while another lock is held.
+
+Every diagnostic about a `lock` block — a deadlock error, a move out of a locked place, its deadlock check, the
+counting of the link its binding holds — is located at the block's header `lock a as mut x`, never at the whole
+block; the views of a match arm are located at its in-place binding.
+
 ## Reasons
 
 A reason names a fact the analysis could not establish and why. The report states each in plain words (*since

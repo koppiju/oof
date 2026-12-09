@@ -77,7 +77,7 @@ Static obligations (the emptiness of arrays of linear elements) are errors in ev
 
 Bookkeeping entries are not errors. They can only remain in static code if some check *outside* the static region
 observes them; making that region static as well removes them. Blocking entries (`K`, waiting for a lock on
-shared-mutable storage) are not errors either: waiting is not a memory-safety check, and code that uses `smu`
+shared-mutable storage, listed with `--report=all`) are not errors either: waiting is not a memory-safety check, and code that uses `smu`
 storage cannot avoid it. Deadlock checks (`D`) are checks and are errors.
 
 ## Which code is static

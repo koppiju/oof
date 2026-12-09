@@ -1,5 +1,5 @@
 //@ run
-//@ report: K0001
+//@ report: a0001  bookkeeping     access
 // Transfers between two shared-mutable accounts from several contexts: both locks are taken by one `lock` block, in
 // a global order, so that transfers in opposite directions cannot deadlock; the total stays constant.
 use std.io

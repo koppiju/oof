@@ -236,7 +236,8 @@ view. Inside the block the place is accessed through the binding, which denotes 
 - On ordinary storage (not `smu`), a lock block is a [held view](hbc/links-views.md#held-views): conflicts are rejected
   statically or panic, they never wait.
 
-The report lists every lock acquisition on `smu` storage that may wait (code `K`). Links taken through the binding
+A lock acquisition on `smu` storage may wait (code `K`); since the program writes it, the report lists it only with
+`--report=all` (*since 0.0.7*, see [The instrumentation report](hbc/report.md#explicit-operations)). Links taken through the binding
 of a lock block on `smu` storage remain checked when they are used: an access to shared-mutable storage through a
 link outlasting the block (a check `A`) panics unless the thread holds the lock.
 

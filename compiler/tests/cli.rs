@@ -150,6 +150,21 @@ fn check_report_shows_the_sites_of_the_remaining_checks() {
     assert!(stdout.contains("  B0001  check           bounds          static_mode.oof:17:33\n"), "{stdout}");
 }
 
+/// D141: the locks and views of `lock` blocks are written by the program, so the report lists them only with
+/// `--report=all`; the checks they cause stay reported either way.
+#[test]
+fn explicit_lock_operations_are_listed_only_with_report_all() {
+    let file = std::path::Path::new("tests/programs/concurrency_transfer.oof");
+    let (code, default, _) = check_with(file, &["--report", "--diagnostics=plain"]);
+    assert_eq!(code, Some(0));
+    assert!(!default.contains("K0001") && !default.contains("acquire the lock"), "{default}");
+    assert!(default.contains("a shared view of `x` while the context runs"), "{default}");
+    let (_, all, _) = check_with(file, &["--report=all", "--diagnostics=plain"]);
+    assert!(all.contains("K0001  blocking"), "{all}");
+    let (_, json, _) = check_with(file, &["--report=json"]);
+    assert!(!json.contains("\"K0001\""), "{json}");
+}
+
 /// `--no-cycle-checks` removes the ownership cycle checks: the report no longer lists them, says how many were
 /// disabled, and the program still runs as before.
 #[test]

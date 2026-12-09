@@ -41,6 +41,10 @@ pub enum SiteRole {
     /// the test of a memory predicate in the condition of an `assume`: part of the assumption's check, which the
     /// report lists instead
     AssumedTest,
+    /// an operation the program writes explicitly (D141): acquiring and releasing the locks and views of a `lock`
+    /// block, and the views of a match arm with in-place bindings. The report lists it only on request
+    /// (`--report=all`); the checks such an operation causes elsewhere stay reported
+    Explicit,
 }
 
 /// How much of the instrumentation is removed statically.

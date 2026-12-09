@@ -87,7 +87,7 @@ The keys of `[settings]` and of every `[mode.<name>]` table:
 
 | Key | Values | Like `oofc` | Default |
 |---|---|---|---|
-| `report` | `"off"`, `"text"`, `"json"` | `--report[=text\|json]` | `"off"` |
+| `report` | `"off"`, `"text"`, `"json"`, `"all"` (*since 0.0.7*) | `--report[=text\|json\|all]` | `"off"` |
 | `hbc` | `"optimized"`, `"full"` | `--hbc=...` | `"optimized"` |
 | `static` | `"off"` (or `false`), `"strict"`, `"on"` (or `true`), `"bounds"` | none, `--strict`, `--static`, `--static=bounds` | `"off"` |
 | `ownership-repr` | `"parent"`, `"label"`, `"descent"`, `"interleaved"` | `--ownership-repr=...` | `"parent"` |

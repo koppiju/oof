@@ -231,6 +231,25 @@ fn scope_end_checks_point_at_the_closing_brace() {
     client.shutdown();
 }
 
+/// D141: a diagnostic about a `lock` block is located at its header `lock a as mut x`, never the whole block, and
+/// the locks the block takes are not reported as runtime operations.
+#[test]
+fn lock_diagnostics_point_at_the_header() {
+    let main = uri(&workspace("lock_header").join("main.oof"));
+    let text = "u8 main() {\n    smu i64 a = 1\n    smu i64 b = 2\n    lock a as mut x {\n        \
+                lock b as mut y { y += x }\n    }\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let diagnostics = client.diagnostics(&main);
+    let error = diagnostics.iter().find(|d| d["severity"] == json!(1)).expect("the deadlock error");
+    assert_eq!(error["range"]["start"], position(text, "lock b", 0), "{error}");
+    assert_eq!(error["range"]["end"], position(text, " { y", 0), "{error}");
+    let outer = &error["relatedInformation"][0]["location"]["range"];
+    assert_eq!((&outer["start"], &outer["end"]), (&position(text, "lock a", 0), &position(text, " {\n        lock b", 0)));
+    assert!(diagnostics.iter().all(|d| !d["message"].as_str().unwrap().contains("acquire the lock")), "{diagnostics:#?}");
+    client.shutdown();
+}
+
 #[test]
 fn unsaved_modules_are_checked_with_their_program() {
     let dir = workspace("modules");
