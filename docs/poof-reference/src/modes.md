@@ -5,7 +5,7 @@ A mode is a named set of [settings](poof-toml.md#settings). Two modes are built 
 
 | Mode | Settings |
 |---|---|
-| `dev` (the default) | `debug-info = true`; *preview*: `opt-level = 0`, which compiles the generated C code about twice as fast and keeps it easy to follow in the C debugger |
+| `dev` (the default) | `debug-info = true` (*preview, D245*: the build uses the LLVM backend, which emits the [debug information](../../compiler-reference/book/debugging.html)); *preview*: `opt-level = 0`, which compiles fast and keeps the program easy to follow in the debugger |
 | `release` | `opt-level = 2`, `error-traces = false` (*preview*; `poof build --release --error-traces` or `error-traces = true` in `[mode.release]` keeps them) |
 
 Every other `[mode.<name>]` table defines a mode of the project; `--mode <name>` selects it, and its output goes to

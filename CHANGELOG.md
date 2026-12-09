@@ -22,6 +22,17 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   global data, `main`) and the runtime stay C. The runtime checks, their sites and the report are the same as with
   the C backend, which stays the default. Constructs the backend does not translate yet are a build error that names
   them; the test suite runs every program with both backends and lists the ones the LLVM backend skips.
+- Debugging (D245): `oofc build -g` (`--debug-info`) and `poof build` (dev) emit DWARF debug information with the
+  LLVM backend, which `-g` selects (`-g --backend=c` is an error): a line table from every statement to its `.oof`
+  line, the functions under their oof names, the parameters and variables declared in the source, and the types
+  under their oof names (`[char]`, `?Point`, `Map[u32, [char]]`, enums as their tag and payloads). The build is not
+  optimized unless `OOFC_CFLAGS` asks for it; the program and its report do not change. lldb formatters and gdb
+  pretty printers show oof values as oof writes them (`"text"`, `len=3 {..}`, `some(7)`, `Rect(w: 2, h: 3)`, links
+  as their targets, `Map` as its entries); `oofc debug-support --print-path` writes them to the cache directory, and
+  their command `oof-break-panics` stops at the oof line of a panic or failed runtime check. `poof debug [--gdb]
+  [-- <args>]` builds with debug information and starts lldb (or gdb) with both loaded. The VS Code extension adds
+  the debug type `oof` (lldb-dap): F5 in an `.oof` file builds and debugs it. See the compiler reference,
+  "Debugging".
 - Faster builds of large programs: `oofc build` and `poof build` (dev) split the generated C code of a program with
   more than about 200 KB of C into several translation units with a shared header and compile them at the same time
   (one per 128 KB, at most one per core; `OOFC_C_UNITS` sets the number). A generated program of 21 000 lines builds
