@@ -841,9 +841,12 @@ impl State {
         })
     }
 
-    /// The structs of the live objects the state names.
-    pub(super) fn live_structs(&self) -> impl Iterator<Item = TyId> + '_ {
-        self.objs.iter().filter(|o| !o.dead).map(|o| o.ty)
+    /// The structs the state names: of its live objects, of the owners it stored as elements of unknown arrays, of
+    /// the objects that may have left their holders unseen, and of the objects its arrays of owners hold.
+    pub(super) fn named_structs(&self) -> impl Iterator<Item = TyId> + '_ {
+        let live = self.objs.iter().filter(|o| !o.dead).map(|o| o.ty);
+        let blind = self.blind.iter().map(|(t, _)| *t);
+        live.chain(blind).chain(self.unseen_free.iter().copied()).chain(self.bufs.iter().map(|b| b.ty))
     }
 
     /// The object `o`, to be written: copied first if another state shares it (every statement is executed on a
