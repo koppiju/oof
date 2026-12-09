@@ -168,8 +168,11 @@ The same holds for methods of one type and for constructors. A call is resolved 
    1. none (identical types, including an untyped literal that takes its default type),
    2. `&mut T` → `&T`, owner → link, array/growable array → slice link,
    3. integer and floating point widening, typing of an untyped literal to a non-default type,
-   4. `T` → `?T`, `none` → `?T`,
-   5. a call of an `@implicit` constructor (*since 0.0.14*, see [Implicit constructors](../types/conversions.md#implicit-constructors)).
+   4. typing of an untyped integer literal to a floating point type (*since 0.0.16*: an integer parameter is
+      preferred for it),
+   5. `T` → `?T`, `none` → `?T`,
+   6. a conversion that allocates (an array or a string literal to a new growable array),
+   7. a call of an `@implicit` constructor (*since 0.0.14*, see [Implicit constructors](../types/conversions.md#implicit-constructors)).
 4. A viable candidate is *better* than another if none of its argument conversions is worse and at least one is
    better. If there is exactly one viable candidate that is better than all others, it is called. Otherwise the call
    is ambiguous or has no match, and it is a compile error.
@@ -182,6 +185,7 @@ u0 put(&Point p) { ... }
 put(7u8)         // put(u8)
 put(n)           // n: u16 → put(u32) (widening; u8 is not viable)
 put(7)           // error: ambiguous (the literal fits u8 and u32 equally well)
+print(7)         // print(i64 x) and print(f64 x): print(i64), an integer literal prefers an integer type
 put(&pt)         // put(&Point)
 ```
 

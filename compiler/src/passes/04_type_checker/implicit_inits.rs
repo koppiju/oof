@@ -6,15 +6,16 @@
 //!
 //! The conversion is not chained: the value must have the parameter type `P` already. Literals are the exception,
 //! as they have no fixed type of their own: a number, a string literal or a list literal takes the parameter type
-//! directly (with the built-in conversions to it), so `Set[u8] s = [1, 2, 3]` is one conversion. Several fitting
-//! implicit constructors, or one competing with a built-in conversion, are an ambiguity that is reported with the
-//! explicit form `T(x)` as the fix.
+//! directly (with the built-in conversions to it), so `Set[u8] s = [1, 2, 3]` is one conversion. Of several fitting
+//! implicit constructors, the one whose parameter the literal takes best is chosen (an integer literal prefers an
+//! integer type to a floating point type, a string literal `[]char` to `[char]`); several equally good ones, or one
+//! competing with a built-in conversion, are an ambiguity that is reported with the explicit form `T(x)` as the fix.
 //!
 //! The converted value is the call of the constructor with the value as its argument (passed as in a written call:
 //! moved or copied), behind a [`Coercion::ImplicitInit`] node that marks it as implicit.
 
 use super::Checker;
-use super::coerce::{Allocating, RANK_IMPLICIT};
+use super::coerce::{Allocating, RANK_ALLOC, RANK_IMPLICIT};
 use crate::datastructures::ir::ast::{self, NodeId};
 use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind};
 use crate::datastructures::span::Span;
@@ -116,16 +117,45 @@ impl<'p> Checker<'p> {
     /// Whether the value `e` can be the argument of an implicit constructor taking a `param`: it has that type, or
     /// it is a literal that takes it (a number literal, a string literal, a list literal whose elements convert).
     fn takes_as_argument(&mut self, e: ExprId, param: TyId) -> bool {
+        self.argument_rank(e, param).is_some()
+    }
+
+    /// How well the value `e` becomes the argument of an implicit constructor taking a `param` (the rank of the
+    /// conversion, as for overloads), or `None` if it cannot ([`Self::takes_as_argument`]).
+    fn argument_rank(&mut self, e: ExprId, param: TyId) -> Option<u8> {
         match (self.ex(e).kind.clone(), self.kind_of(param)) {
-            (ExprKind::List(xs), TyKind::Buffer(elem)) => xs.iter().all(|x| self.element_converts(*x, elem)),
+            (ExprKind::List(xs), TyKind::Buffer(elem)) => {
+                xs.iter().all(|x| self.element_converts(*x, elem)).then_some(RANK_ALLOC)
+            }
             (ExprKind::Str(_) | ExprKind::List(_), _) => {
-                self.builtin_coercion(e, param, false, Allocating::Allowed).is_some()
+                self.builtin_coercion(e, param, false, Allocating::Allowed).map(|(_, rank)| rank)
             }
             _ => {
                 let from = self.ety(e);
-                self.eq_infer(from, param, false).is_some()
+                self.eq_infer(from, param, false)
             }
         }
+    }
+
+    /// The constructors among `fitting` that take the literal `e` as the exact kind of literal it is: an integer
+    /// literal prefers an integer parameter to a floating point one, a string literal the text type that keeps its
+    /// storage (`[]char`) to one that copies it (`[char]`). Among parameters of the same kind (`f32` and `f64`) a
+    /// literal does not choose; other values have one type, which only one constructor takes as it is.
+    fn best_for_literal(&mut self, e: ExprId, fitting: Vec<ImplicitInit>) -> Vec<ImplicitInit> {
+        let string = matches!(self.ex(e).kind, ExprKind::Str(_));
+        let integer = self.is_int_var(self.ety(e));
+        if !string && !integer {
+            return fitting;
+        }
+        let keys: Vec<Option<u8>> = fitting
+            .iter()
+            .map(|i| match string {
+                true => self.argument_rank(e, i.param),
+                false => Some(u8::from(matches!(self.kind_of(i.param), TyKind::Float(_)))),
+            })
+            .collect();
+        let Some(best) = keys.iter().flatten().min().copied() else { return fitting };
+        fitting.into_iter().zip(keys).filter(|(_, k)| *k == Some(best)).map(|(i, _)| i).collect()
     }
 
     /// Whether the checked list element `e` converts to `to`; a tuple literal element by element.
@@ -150,6 +180,9 @@ impl<'p> Checker<'p> {
         let builtin = self.builtin_coercion(e, to, false, Allocating::Allowed).is_some();
         if !commit {
             return Some((e, RANK_IMPLICIT));
+        }
+        if fitting.len() > 1 {
+            fitting = self.best_for_literal(e, fitting);
         }
         if fitting.len() > 1 || builtin {
             self.report_ambiguous_conversion(e, to, &fitting, builtin);
@@ -276,7 +309,10 @@ impl<'p> Checker<'p> {
         if builtin {
             d = d.note(format!("the built-in conversion from `{fs}` to `{ts}` applies as well"));
         }
-        d = d.note("oof never chooses among implicit conversions: the conversion must be unique, or written out");
+        d = d.note(
+            "oof chooses among implicit conversions only by the kind of a literal (an integer literal takes an \
+             integer parameter, a string literal `[]char`): otherwise the conversion must be unique, or written out",
+        );
         if let Some(l) = self.expectation_source(span) {
             d = d.with_label(l);
         }

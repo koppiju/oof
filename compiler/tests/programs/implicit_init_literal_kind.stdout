@@ -1,0 +1,6 @@
+int 5
+num 2.5
+str slice hi
+int 7
+str slice x
+str copy

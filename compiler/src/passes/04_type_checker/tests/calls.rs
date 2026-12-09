@@ -8,6 +8,14 @@ fn overload_resolution() {
     ok(&format!("{}u8 main() {{ put(7u8); put(5.0); 0 }}", src));
     ok("u0 put(u8 x) {}\nu0 put(u32 x) {}\nu8 main() { u16 n = 1; put(n); 0 }");
     err(&format!("{}u8 main() {{ put(7); 0 }}", src), "ambiguous call to `put`");
+    // an integer literal prefers an integer parameter to a floating point one
+    let t = ok("u0 put(f64 x) {}\nu0 put(i64 x) {}\nu8 main() { put(7); 0 }");
+    let call = main_body(&t).exprs.iter().find_map(|e| match &e.kind {
+        ExprKind::Call { callee, .. } => Some(*callee),
+        _ => None,
+    });
+    let callee = call.expect("a call");
+    assert_eq!(t.fns[&callee].params[0].ty, t.common.i64);
     err(&format!("{}u8 main() {{ put(true); 0 }}", src), "no overload of `put` matches");
     err("u0 put(u8 x) {}\nu0 put(u8 y) {}\nu8 main() { 0 }", "already declared with these parameter types");
     ok("u0 f([]u32 s) {}\nu0 f(u32 x) {}\nu8 main() { [u32; 2] a = [1, 2]; f(&a); f(3); 0 }");
