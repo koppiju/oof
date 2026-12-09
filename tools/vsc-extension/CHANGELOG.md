@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The prefix `f` of an f-string (`f"x = {x}"`) is coloured like the modifier `mut`
+  (`storage.modifier.format.oof`); the rest of the literal stays a string. `npm test` also checks that the committed
+  grammar is the generated one.
 - Debugging: F5 without a launch.json asks for the program's arguments (remembered per file), and a stop in
   the runtime (a panic, a failed runtime check) shows the oof line instead of the runtime's C source; the runtime's
   frames are greyed out in the call stack. The Breakpoints view no longer offers the C++ and Objective-C
