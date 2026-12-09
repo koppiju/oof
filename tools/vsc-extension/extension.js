@@ -2,15 +2,18 @@
 
 // Thin client of the oof language server: starts `oofc lsp` (setting `oof.server.path`) and shows its diagnostics.
 // The `oof` settings go to the server as its initialization options and again whenever they change.
-// Syntax colouring comes from the TextMate grammar and works without the server.
+// Syntax colouring comes from the TextMate grammar and works without the server. Debugging (debug type `oof`,
+// lldb-dap) is in `debug.js`.
 
 const vscode = require("vscode");
 const { LanguageClient } = require("vscode-languageclient/node");
+const debug = require("./debug");
 
 /** @type {LanguageClient | undefined} */
 let client;
 
 function activate(context) {
+  debug.register(context, vscode);
   const settings = vscode.workspace.getConfiguration("oof");
   const path = settings.get("server.path", "oofc");
   if (!path) {

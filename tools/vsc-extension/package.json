@@ -1,20 +1,25 @@
 {
   "name": "oof",
   "displayName": "oof",
-  "description": "VS Code language support for oof (.oof) files: syntax colouring and the oofc language server.",
+  "description": "VS Code language support for oof (.oof) files: syntax colouring, the oofc language server and debugging.",
   "version": "0.0.1",
   "engines": {
     "vscode": "^1.115.0"
   },
   "main": "./extension.js",
   "activationEvents": [
-    "onLanguage:oof"
+    "onLanguage:oof",
+    "onDebugResolve:oof",
+    "onDebugDynamicConfigurations:oof",
+    "onDebugInitialConfigurations"
   ],
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Debuggers"
   ],
   "scripts": {
     "build:grammar": "node scripts/build-grammar.js",
+    "test": "node --test test/*.test.js",
     "package:vsix": "vsce package"
   },
   "dependencies": {
@@ -28,6 +33,7 @@
     "CHANGELOG.md",
     "README.md",
     "extension.js",
+    "debug.js",
     "language-configuration.json",
     "syntaxes/**",
     "node_modules/**"
@@ -74,6 +80,41 @@
         ]
       }
     },
+    "breakpoints": [{ "language": "oof" }],
+    "debuggers": [{
+      "type": "oof",
+      "label": "oof (lldb-dap)",
+      "languages": ["oof"],
+      "configurationAttributes": {
+        "launch": {
+          "required": ["program"],
+          "properties": {
+            "program": { "type": "string", "default": "${file}", "description": "The program: an .oof file, built first (`poof build -g` if it is in a poof project, else `oofc build -g`), or an executable built with debug information." },
+            "args": { "type": "array", "items": { "type": "string" }, "default": [], "description": "The arguments of the program." },
+            "cwd": { "type": "string", "description": "The working directory of the program (default: the project's directory, or the file's)." },
+            "env": { "type": "object", "additionalProperties": { "type": "string" }, "default": {}, "description": "Environment variables of the program." },
+            "mode": { "type": "string", "default": "dev", "description": "The poof mode a project is built in (debug information is on in every mode)." },
+            "build": { "type": "boolean", "default": true, "description": "Build the program before it is debugged." },
+            "stopOnEntry": { "type": "boolean", "default": false, "description": "Stop at the entry of the program." }
+          }
+        }
+      },
+      "initialConfigurations": [
+        { "type": "oof", "request": "launch", "name": "Debug the current file", "program": "${file}" }
+      ],
+      "configurationSnippets": [
+        {
+          "label": "oof: Debug the current file",
+          "description": "Builds the .oof file in the editor (or its poof project) with debug information and debugs it.",
+          "body": { "type": "oof", "request": "launch", "name": "Debug the current file", "program": "^\"\\${file}\"" }
+        },
+        {
+          "label": "oof: Debug a poof project",
+          "description": "Builds the project with `poof build -g` and debugs it with arguments.",
+          "body": { "type": "oof", "request": "launch", "name": "Debug the project", "program": "^\"\\${workspaceFolder}/src/main.oof\"", "args": [] }
+        }
+      ]
+    }],
     "grammars": [{
       "language": "oof",
       "scopeName": "source.oof",
@@ -86,6 +127,16 @@
           "type": "string",
           "default": "oofc",
           "description": "Path of the oof compiler, started as `oofc lsp` for diagnostics (including the runtime checks that hybrid borrow checking could not remove). Empty: no language server."
+        },
+        "oof.debug.lldbDap": {
+          "type": "string",
+          "default": "",
+          "description": "Path of lldb-dap, LLVM's debug adapter (before LLVM 18: lldb-vscode), which runs oof programs in the debugger. Empty: the first lldb-dap or lldb-vscode on the PATH."
+        },
+        "oof.debug.poofPath": {
+          "type": "string",
+          "default": "poof",
+          "description": "The build tool poof, which builds a project before it is debugged (single files are built with the compiler of `oof.server.path`)."
         },
         "oof.inlayHints.types.enabled": {
           "type": "boolean",
