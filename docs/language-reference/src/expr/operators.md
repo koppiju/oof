@@ -90,7 +90,8 @@ Links are not dereferenced automatically by operators: write `*r + 1`, not `r + 
   unsigned types convert). The result is a place of type `T`; see [Arrays and slices](../types/arrays.md) for the
   bounds check. If `i` is a range `a..b`, `a..=b`, `a..`, `..b` or `..`, `e[i]` is a *slice* of the sub-sequence
   (type `[]T`, or `[]mut T` where a mutable slice is expected and `e` is a mutable place); see
-  [Slices](../types/arrays.md#slices). Ranges out of bounds or with `a > b` panic.
+  [Slices](../types/arrays.md#slices). Ranges out of bounds or with `a > b` panic. On a raw pointer `p`, `p[i]` is
+  the address `p + i` (*since 0.0.7*, see [Arithmetic operators](#arithmetic-operators)).
 - **Field access** `e.f`: `e` is a struct value or place, or an owner or link to one (dereferenced automatically,
   any number of times). Raw pointers are *not* dereferenced automatically. The field must be visible. The
   pseudo-field `len` of arrays, slices and growable arrays yields the number of elements (`usize`) and is not a place.
@@ -161,6 +162,9 @@ and `new Point(1, 2).x` is `new (Point(1, 2).x)`.
 - Raw pointers support `p + n` and `p - n` with `n` of type `usize` or `isize`; the address is moved by
   `n * sizeof(T)` bytes, wrapping around on overflow. This is allowed in safe code; dereferencing the result requires
   an unsafe context. `p - q` for two raw pointers of the same type yields the distance in elements as `isize`.
+- Indexing a raw pointer, `p[i]`, is the same as `p + i` (*since 0.0.7*): a raw pointer of the same type, not the
+  element. It reads nothing, so it is safe and has no bounds check (a raw pointer has no length); the element is
+  accessed by dereferencing: `unsafe { *p[i] = v }`, `x := unsafe *p[i]`.
 
 ## Shift operators
 

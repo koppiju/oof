@@ -410,7 +410,10 @@ impl<'p> Checker<'p> {
             return self.check_path_expr(&path, &type_args, ex, span, origin);
         }
         let b = self.check_expr(base, Expect::None);
-        let b = self.autoderef(b, is_sequence);
+        let b = self.autoderef(b, |k| is_sequence(k) || matches!(k, TyKind::Raw { .. }));
+        if matches!(self.kind_of(self.ety(b)), TyKind::Raw { .. }) {
+            return self.check_raw_index(b, index, span, origin);
+        }
         let usize = self.common.usize;
         let i = self.check_coerce(index, usize);
         let bt = self.ety(b);
@@ -437,7 +440,7 @@ impl<'p> Checker<'p> {
                 let d = self
                     .err(span, format!("cannot index a value of type `{}`", ts))
                     .local_label(base.span, format!("this has type `{ts}`"))
-                    .note("arrays, growable arrays and slices can be indexed")
+                    .note("arrays, growable arrays and slices can be indexed, and raw pointers (giving an address)")
                     .hint("index an array, a growable array or a slice; access a struct's parts as fields (`x.f`)");
                 return self.reject(d, origin);
             }

@@ -8,6 +8,7 @@ use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::infer::InferTable;
 use crate::passes::type_checker::place::PlaceMut;
+use crate::utils::diag::Fix;
 
 fn binop_str(op: BinOp) -> &'static str {
     match op {
@@ -336,6 +337,13 @@ impl<'p> Checker<'p> {
 
     /// `p + n`, `p - n` with a raw pointer `p` and an offset of type `usize` or `isize`; `p - q` of two raw
     /// pointers of the same type is their distance (`isize`) (`docs/language-reference/src/unsafe.md`).
+    /// `p[i]` of a raw pointer `p` (D125): the address `p + i`, a raw pointer of the same type. Nothing is read,
+    /// so no unsafe context is needed, and there is no bounds check (the length is unknown).
+    pub(super) fn check_raw_index(&mut self, p: ExprId, index: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
+        let i = self.check_expr(index, Expect::None);
+        self.check_pointer_arith(BinOp::Add, p, i, span, origin)
+    }
+
     fn check_pointer_arith(&mut self, op: BinOp, l: ExprId, r: ExprId, span: Span, origin: ast::NodeId) -> ExprId {
         let lt = self.resolve(self.ety(l));
         let rt = self.resolve(self.ety(r));
@@ -436,6 +444,16 @@ impl<'p> Checker<'p> {
     /// may be assigned (once, which the later passes check) by a plain assignment.
     fn check_assign_target(&mut self, p: ExprId, pt: TyId, span: Span, plain: bool) {
         match self.place_mut(p) {
+            None if matches!(self.kind_of(pt), TyKind::Raw { .. }) => {
+                let ts = self.ty_str(pt);
+                let deref = Fix::replace("dereference the pointer to assign to its target", Span::new(span.lo, span.lo), "*");
+                let d = self
+                    .err(span, "invalid assignment target: this expression is a raw pointer, not the place it points to")
+                    .local_label(span, format!("this has type `{ts}`"))
+                    .note("`p[i]` and `p + i` compute an address; they do not access the element")
+                    .fix(deref);
+                self.emit(d);
+            }
             None => {
                 if !self.is_error_or_never(pt) {
                     let d = self

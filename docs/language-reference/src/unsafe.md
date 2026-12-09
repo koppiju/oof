@@ -38,7 +38,8 @@ u8 c = read_byte(ptr)       // error: call of an unsafe function outside an unsa
 The following operations require an unsafe context:
 
 1. dereferencing a raw pointer: `*p` for `p` of type `#T` or `#mut T`, as a read, a write, or as the base of a field
-   access or index (`(*p).x`, `(*p)[i]`); raw pointers are never dereferenced automatically,
+   access or index (`(*p).x`, `(*p)[i]`, `*p[i]`); raw pointers are never dereferenced automatically (`p[i]` alone
+   is the address `p + i`, *since 0.0.7*),
 2. calling a function declared `unsafe`, including every function declared in an `extern` block,
 3. calling through a function pointer of type `unsafe fn R (…)`,
 4. calling standard library functions that are declared `unsafe` (for example those creating owners from raw

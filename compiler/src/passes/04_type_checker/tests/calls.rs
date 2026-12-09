@@ -84,6 +84,15 @@ fn raw_pointer_casts_change_pointee_and_mutability() {
 }
 
 #[test]
+fn indexing_a_raw_pointer_gives_an_address() {
+    ok_main("[u8; 4] a = [1, 2, 3, 4]\n#u8 p = &a[0] as #u8\n#u8 q = p[2]\nu8 x = unsafe *p[3]");
+    err_main("[u8; 4] a = [1, 2, 3, 4]\n#u8 p = &a[0] as #u8\nu8 x = p[1]", "mismatched types");
+    let src = "u8 main() {\n mut [u8; 2] a = [1, 2]\n #mut u8 p = &mut a[0] as #mut u8\n unsafe { p[1] = 7 }\n 0\n}\n";
+    let d = error_with(src, "this expression is a raw pointer, not the place it points to");
+    assert!(d.fixed(src).contains("unsafe { *p[1] = 7 }"), "{}", d.fixed(src));
+}
+
+#[test]
 fn casts() {
     ok_main(
         "u8 c = 'a' as u8\nchar d = 65 as char\nu64 x = 300u32 as u64\nu8 t = 300u32 as u8\nf32 f = 3 as f32\ni32 i = 2.7 as i32\nu8 b = true as u8",
