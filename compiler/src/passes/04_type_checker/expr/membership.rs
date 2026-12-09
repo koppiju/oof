@@ -73,10 +73,10 @@ impl<'p> Checker<'p> {
             self.emit(d);
             return self.add_expr(ExprKind::Error, bool_ty, span, origin);
         }
-        // the tested value, evaluated once
+        // the tested value, evaluated once (a compiler temporary: no symbol)
         let by_link = !self.is_copy(t);
         let local_ty = if by_link { self.types.link(false, t) } else { t };
-        let v = self.b.add_local("the value tested by `in`", local_ty, false, LocalKind::Var, self.ex(x).span);
+        let v = self.b.add_local("<in>", local_ty, false, LocalKind::Var, self.ex(x).span);
         let init = if by_link { self.link_to(x, t, false) } else { x };
         let read = |this: &mut Self| {
             let local = this.local_expr(v, span, origin);
