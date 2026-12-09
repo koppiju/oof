@@ -14,6 +14,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   file where the result matters. The destructor is `@implicit pub` now, so `f->drop()` is an error: `discard f` closes
   a file early. The pipe ends of `std.process` are files and close themselves too; `sal.process::close`, which
   closed an optional pipe end, is gone. Destroying a file adds no runtime check.
+- Language server: completion names an imported module by the name its `use` binds (`parser` for
+  `use src.parser`, `fs` for `use std.fs`), and an item imported with `as` by its new name. Accepting the item
+  inserted the module path before (`src.parser`), which is valid only in `use` items.
 - Ranges are values (planned for 0.0.16): `lo..hi` and `lo..=hi` outside of a `for` loop head, an index and `in`
   make a `Range[T]` of the prelude (`std.range`), a copy struct with the fields `lo`, `hi` and `inclusive` that can be
   stored, passed and returned. `for i in r` counts through an integer or `char` range like a written range, `x in r`

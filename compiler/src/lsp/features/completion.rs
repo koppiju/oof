@@ -177,10 +177,12 @@ impl FileView<'_> {
                 items.extend(self.table().of(entity).map(|id| self.symbol_item(id, Rank::Local)));
             }
         }
+        // each item is labelled with the name that refers to it here: an imported module by the name its `use`
+        // binds (`parser` for `use src.parser`), never by its module path, which is valid only in `use` items
         let program = &self.analysis.program;
         for name in program.visible_names(self.module) {
             if let Some(binding) = program.lookup(self.module, name) {
-                items.extend(self.binding_items(&binding));
+                items.extend(self.binding_items(&binding).into_iter().map(|item| bound_as(item, name)));
             }
         }
         let primitive = |t: &&str| plain_item(t, CompletionItemKind::STRUCT, "primitive type", Rank::Primitive);
