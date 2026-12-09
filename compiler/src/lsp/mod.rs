@@ -10,6 +10,7 @@
 //! - [`transport`]: the base protocol (JSON-RPC messages with `Content-Length` headers)
 //! - [`server`]: the lifecycle, the document notifications and the scheduling of the analysis
 //! - [`background`]: the runs of the front end and the back end in the background, which can be cancelled
+//! - [`stale`]: which requests the analysis of older texts may answer
 //! - [`requests`]: the capabilities and the dispatch of the document requests
 //! - [`analysis`]: running the pipeline, collecting the diagnostics of every file and keeping the front end output
 //! - [`features`]: the answers to the document requests
@@ -25,6 +26,7 @@ mod library;
 mod requests;
 mod server;
 mod settings;
+mod stale;
 mod transport;
 
 use std::io;

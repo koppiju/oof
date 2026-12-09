@@ -22,6 +22,7 @@ use super::analysis::{FileDiagnostics, Snapshot};
 use super::background::{Kind, Outcome, Run};
 use super::requests::{self, Documents, RequestError, to_value};
 use super::settings::Settings;
+use super::stale::Change;
 use super::transport::{
     INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, Message, REQUEST_FAILED, Receiver,
     SERVER_NOT_INITIALIZED, Sender,
@@ -97,7 +98,8 @@ impl Mailbox {
 /// The language server: the open documents, their last analysis and the diagnostics published for them.
 ///
 /// Every edit counts as a new generation of the texts. The front end of the newest generation runs in the background
-/// right away; requests wait for it. The back end, which yields the diagnostics, starts once the texts stayed unchanged for
+/// right away; requests are answered from the last analysis, or wait for the newest one where an older one could
+/// answer wrongly ([`stale`]). The back end, which yields the diagnostics, starts once the texts stayed unchanged for
 /// the delay of the settings; an edit cancels the run of an older generation.
 pub struct Server {
     state: State,
@@ -222,8 +224,10 @@ impl Server {
         }
     }
 
-    /// Answers a request about a document from the front end analysis of the newest texts (which is brought up to
-    /// date first; hybrid borrow checking runs later). If the server fails on the request, an error is returned.
+    /// Answers a request about a document from the front end analysis: from the last one if it may answer the
+    /// request although the texts changed since ([`stale`]), otherwise from the analysis of the newest texts (which
+    /// is brought up to date first; hybrid borrow checking runs later). If the server fails on the request, an error
+    /// is returned.
     fn document_request<W: Write>(
         &mut self,
         out: &mut Sender<W>,
@@ -232,6 +236,18 @@ impl Server {
         method: &str,
         params: Value,
     ) -> io::Result<()> {
+        if self.current.generation != self.edits {
+            let change = Change::between(&self.current.sources, &self.overlay);
+            let uri = params.pointer("/textDocument/uri").and_then(Value::as_str).unwrap_or_default();
+            if change.may_answer(method, &params) {
+                let answer = self.answer(method, params.clone());
+                if let Ok(Ok(result)) = &answer
+                    && change.keeps(uri, result)
+                {
+                    return respond(out, id, method, answer);
+                }
+            }
+        }
         self.refresh(out, mailbox)?;
         let answer = self.answer(method, params);
         respond(out, id, method, answer)
