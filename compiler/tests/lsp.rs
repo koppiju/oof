@@ -1691,12 +1691,12 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     let text = "u8 main() { 0 }\n@!\n";
     assert!(labels(&mut client, text, "@!").is_empty(), "inner attributes only at the start of a module");
     let text = "@impl(\nstruct P(i32 x)\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@impl("), ["Clone", "Eq", "Fmt", "Hash"]);
+    assert_eq!(labels(&mut client, text, "@impl("), ["Clone", "Eq", "Fmt", "Hash", "Ord"]);
     // the traits already listed are not offered again, nor `Clone` for a type with link fields (D138)
     let text = "@impl(Clone, )\nstruct P(i32 x)\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@impl(Clone, "), ["Eq", "Fmt", "Hash"]);
+    assert_eq!(labels(&mut client, text, "@impl(Clone, "), ["Eq", "Fmt", "Hash", "Ord"]);
     let text = "@impl()\nstruct P(&i32 r)\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@impl("), ["Eq", "Fmt", "Hash"]);
+    assert_eq!(labels(&mut client, text, "@impl("), ["Eq", "Fmt", "Hash", "Ord"]);
     // the arguments of `@impl` are a snippet, every item says what the attribute does
     let text = "@\nstruct P(i32 x)\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "@"), ["allow", "copy", "impl", "linear"]);

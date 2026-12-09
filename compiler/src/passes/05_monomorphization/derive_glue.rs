@@ -6,12 +6,15 @@
 //!   of an enum: the variants, then the payload
 //!   fields, `match *this { V(a, b) => match *other { V(c, d) => eq(a, c) && eq(b, d), _ => false }, .. }`,
 //! - `Hash::hash` (`std.hash`) of a struct: every field fed to the hasher with `Hash::hash`, in order; of an enum:
-//!   the position of the variant (`Hasher::write_u64`), then its payload fields.
+//!   the position of the variant (`Hasher::write_u64`), then its payload fields,
+//! - `Ord::cmp` of a struct: the fields compared with `Ord::cmp` in declaration order, the first that differs
+//!   decides (lexicographic order); of an enum: the positions of the variants, then the payload fields of equal
+//!   variants in the same way.
 //!
 //! The payload fields are bound by link (`a: &T`), so nothing is moved out of the matched values.
 
 use super::Mono;
-use super::glue::Builder;
+use super::glue::{Builder, ORDER_EQUAL, ORDER_GREATER, ORDER_LESS};
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::{Arm, BindingMode, ExprId, ExprKind, Lit, LocalId, LocalKind, PatKind, Stmt};
 use crate::datastructures::types::def::DefId;
@@ -144,6 +147,75 @@ impl<'m> Mono<'m> {
         };
         let callee = self.resolve_member(eq, eq_fn, ty);
         b.expr(ExprKind::Call { callee, ty_args: vec![], args: vec![l, r] }, bool_ty)
+    }
+
+    /// Whether `ty` is (an instance of) a struct or enum declared `@impl(Ord)`.
+    pub(super) fn is_derived_ord(&self, ty: TyId) -> bool {
+        match self.typed.types.kind(ty) {
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.generic.derived_ord.contains(&self.generic_def(*def)),
+            _ => false,
+        }
+    }
+
+    /// `Ord::cmp(&*this, &*other)` for a struct or enum declared `@impl(Ord)`: lexicographic over the fields (the
+    /// payload fields of equal variants); different variants are ordered by their position in the declaration.
+    pub(super) fn cmp_derived(&mut self, b: &mut Builder, self_ty: TyId, ordering: TyId) -> ExprId {
+        let (this, other) = self.deref_params(b, self_ty);
+        match self.typed.types.kind(self_ty).clone() {
+            TyKind::Struct { def, .. } => {
+                let fields = self.typed.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();
+                let mut pairs = Vec::new();
+                for (i, f) in fields.iter().enumerate() {
+                    let field = |b: &mut Builder, base| b.expr(ExprKind::Field { base, field: Some(f.def), index: i as u32 }, f.ty);
+                    let (l, r) = (field(b, this), field(b, other));
+                    let (l, r) = (self.link(b, l, f.ty, false), self.link(b, r, f.ty, false));
+                    pairs.push((l, r, f.ty));
+                }
+                self.lexicographic(b, pairs, ordering)
+            }
+            TyKind::Enum { def, .. } => {
+                let positions: Vec<DefId> = self.typed.enums.get(&def).map(|e| e.variants.iter().map(|v| v.def).collect()).unwrap_or_default();
+                let position = |v: DefId| positions.iter().position(|d| *d == v);
+                self.match_variants(b, this, self_ty, ordering, &mut |this_, b, v, mine| {
+                    let variant = v.def;
+                    this_.match_variants(b, other, self_ty, ordering, &mut |m, b, w, theirs| match position(variant).cmp(&position(w.def)) {
+                        std::cmp::Ordering::Equal => {
+                            let pairs = mine.iter().zip(theirs).map(|(&(l, ty), (r, _))| (l, r, ty)).collect();
+                            m.lexicographic(b, pairs, ordering)
+                        }
+                        std::cmp::Ordering::Less => m.ordering_const(b, ORDER_LESS, ordering),
+                        std::cmp::Ordering::Greater => m.ordering_const(b, ORDER_GREATER, ordering),
+                    })
+                })
+            }
+            // the type checker admits no other types
+            _ => self.ordering_const(b, ORDER_EQUAL, ordering),
+        }
+    }
+
+    /// `match cmp(l1, r1) { Less => Less, Equal => match cmp(l2, r2) { .. }, Greater => Greater }` for the links `l`,
+    /// `r` to values of type `ty`: the first pair that differs decides; `Equal` for none.
+    fn lexicographic(&mut self, b: &mut Builder, pairs: Vec<(ExprId, ExprId, TyId)>, ordering: TyId) -> ExprId {
+        let mut result = self.ordering_const(b, ORDER_EQUAL, ordering);
+        for (l, r, ty) in pairs.into_iter().rev() {
+            let cmp = self.cmp_call(b, ty, l, r, ordering);
+            let arms = [ORDER_LESS, ORDER_EQUAL, ORDER_GREATER].map(|i| {
+                let pat = b.pat(PatKind::Const(self.ordering_variant(i)), ordering);
+                let body = if i == ORDER_EQUAL { result } else { self.ordering_const(b, i, ordering) };
+                Arm { pat, guard: None, body }
+            });
+            result = b.expr(ExprKind::Match { scrutinee: cmp, arms: arms.into() }, ordering);
+        }
+        result
+    }
+
+    /// `Ord::cmp(l, r)` for links to values of type `ty`.
+    fn cmp_call(&mut self, b: &mut Builder, ty: TyId, l: ExprId, r: ExprId, ordering: TyId) -> ExprId {
+        let (Some(ord), Some(cmp_fn)) = (self.generic.lang.ord, self.generic.lang.cmp_fn) else {
+            return self.ordering_const(b, ORDER_EQUAL, ordering);
+        };
+        let callee = self.resolve_member(ord, cmp_fn, ty);
+        b.expr(ExprKind::Call { callee, ty_args: vec![], args: vec![l, r] }, ordering)
     }
 
     /// `Hash::hash(&*this, h)` field by field for a struct or enum declared `@impl(Hash)`: a block of calls.

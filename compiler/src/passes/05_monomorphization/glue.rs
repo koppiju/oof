@@ -8,7 +8,8 @@
 //!   with clones of its payload (`derive_glue.rs`),
 //! - `Eq::eq` of the types with a built-in `==`: `*this == *other`; of the structs and enums declared `@impl(Eq)`
 //!   field by field (`derive_glue.rs`),
-//! - `Ord::cmp` of the types with built-in `<`: `Less`, `Equal` or `Greater` by `<` and `==`,
+//! - `Ord::cmp` of the types with built-in `<`: `Less`, `Equal` or `Greater` by `<` and `==`; of the structs and
+//!   enums declared `@impl(Ord)` lexicographic over the fields (`derive_glue.rs`),
 //! - `Fmt::fmt` of numbers, `u1`, `char`, strings, optionals and owners, and of the structs declared `@impl(Fmt)`
 //!   (`fmt_glue.rs`).
 //!
@@ -27,6 +28,11 @@ use crate::datastructures::ir::hir::{
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
+
+/// The positions of the variants of `std.cmp::Ordering` (`Less`, `Equal`, `Greater`).
+pub(super) const ORDER_LESS: usize = 0;
+pub(super) const ORDER_EQUAL: usize = 1;
+pub(super) const ORDER_GREATER: usize = 2;
 
 /// A HIR body under construction.
 pub(super) struct Builder {
@@ -115,6 +121,8 @@ impl Mono<'_> {
             self.fmt_value(&mut b, self_ty)
         } else if Some(member) == lang.eq_fn && self.is_derived_eq(self_ty) {
             self.eq_derived(&mut b, self_ty)
+        } else if Some(member) == lang.cmp_fn && self.is_derived_ord(self_ty) {
+            self.cmp_derived(&mut b, self_ty, ret)
         } else if Some(member) == lang.hash_fn {
             self.hash_derived(&mut b, self_ty)
         } else if Some(member) == lang.eq_fn {
@@ -194,18 +202,24 @@ impl Mono<'_> {
         (deref(b, this), deref(b, other))
     }
 
+    /// The variant of `std.cmp::Ordering` at the position `i` ([`ORDER_LESS`], [`ORDER_EQUAL`], [`ORDER_GREATER`]).
+    pub(super) fn ordering_variant(&self, i: usize) -> DefId {
+        let o = self.generic.lang.ordering.expect("`Ord` is implemented only when `std.cmp` is loaded");
+        self.program.children(o)[i]
+    }
+
+    /// The value `Ordering::Less`, `Equal` or `Greater` (by the position `i`) of type `ordering`, as a block.
+    pub(super) fn ordering_const(&mut self, b: &mut Builder, i: usize, ordering: TyId) -> ExprId {
+        let c = b.expr(ExprKind::Const(self.ordering_variant(i)), ordering);
+        b.block(vec![], Some(c), ordering)
+    }
+
     /// `if *this < *other { Less } else if *this == *other { Equal } else { Greater }`.
     fn cmp_value(&mut self, b: &mut Builder, self_ty: TyId, ordering: TyId) -> ExprId {
-        let variants: Vec<DefId> = match self.generic.lang.ordering {
-            Some(o) => self.program.children(o).to_vec(),
-            None => vec![],
-        };
         let bool_ty = self.typed.common.bool;
-        let constant = |b: &mut Builder, i: usize| {
-            let c = b.expr(ExprKind::Const(variants[i]), ordering);
-            b.block(vec![], Some(c), ordering)
-        };
-        let (less, equal, greater) = (constant(b, 0), constant(b, 1), constant(b, 2));
+        let less = self.ordering_const(b, ORDER_LESS, ordering);
+        let equal = self.ordering_const(b, ORDER_EQUAL, ordering);
+        let greater = self.ordering_const(b, ORDER_GREATER, ordering);
         let (l, r) = self.deref_params(b, self_ty);
         let is_eq = b.expr(ExprKind::Binary { op: BinOp::Eq, lhs: l, rhs: r }, bool_ty);
         let inner = b.expr(ExprKind::If { cond: Cond::Expr(is_eq), then: equal, else_: Some(greater) }, ordering);

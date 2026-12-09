@@ -152,6 +152,7 @@ impl<'p> Checker<'p> {
         cx.derived_fmt = generic.derived_fmt.clone();
         cx.derived_eq = generic.derived_eq.clone();
         cx.derived_hash = generic.derived_hash.clone();
+        cx.derived_ord = generic.derived_ord.clone();
         cx.lang = generic.lang;
         cx.item_generics = generic.generics.clone();
         cx.builtin_methods = typed.builtin_methods.clone();

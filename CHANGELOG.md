@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- `@impl(Ord)` lets the compiler implement `Ord` for a struct or enum (planned for 0.0.16): the fields are compared
+  in declaration order and the first that differs decides; an enum compares the positions of its variants first. So
+  `<`, `.max`, `.min` and `.clamp` work on such types. Every field must implement `Ord`, and `Ord` does not imply
+  `Eq` (`@impl(Eq, Ord)` gives both).
 - An LLVM backend (D72), as a preview: `oofc build --backend=llvm` translates the functions of the program into
   textual LLVM IR, which clang compiles; the rest (types, the per-type code of destruction and ownership checks,
   global data, `main`) and the runtime stay C. The runtime checks, their sites and the report are the same as with

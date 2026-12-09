@@ -288,7 +288,9 @@ enum Shape(
 7. *Since 0.0.7 (D143).* `@impl(Clone, Fmt, Eq)` asks the compiler to implement these traits from the payload
    fields of all variants, as for structs ([Compiler-implemented traits](traits.md#compiler-implemented-traits)):
    `Clone` clones the payload of the value's variant (no field may hold a link), `Fmt` writes `Circle(1.5)`,
-   `Rect(w: 2, h: 3.5)` or `Point`, and `Eq` compares the variants, then the payload fields. A generic enum
+   `Rect(w: 2, h: 3.5)` or `Point`, and `Eq` compares the variants, then the payload fields. *Since 0.0.16*
+   `@impl(Ord)` orders the values by the position of their variant in the declaration, then by the payload fields
+   (lexicographically). A generic enum
    implements a trait for the instances whose payload types implement it:
 
    ```oof

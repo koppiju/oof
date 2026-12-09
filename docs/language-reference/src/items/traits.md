@@ -423,9 +423,33 @@ struct Document([char] title, [[char]] paragraphs)
    `@impl(Fmt)` on it is redundant (a warning whose fix removes it), and an `impl Fmt for` it written by hand
    replaces the provided one ([C-like enums](enums.md#c-like-enums)).
 
-8. In general, the compiler can implement a trait for a type only if every field implements that trait. Currently
-   it can implement `Clone`, `Fmt`, `Eq` and `Hash`; other traits (`Ord`, ...) in `@impl` are compile errors and are
-   implemented with an `impl` block.
+8. `@impl(Ord)` (*since 0.0.16*) synthesizes `cmp` of [`Ord`](#comparison-traits), so that `<`, `<=`, `>`, `>=`,
+   `.max`, `.min` and `.clamp` work on the type: a struct compares its fields in declaration order and the first
+   field that differs decides (lexicographic order); an enum compares the positions of the variants in its
+   declaration first and then, for equal variants, the payload fields in the same way. Every field type must
+   implement `Ord`; an offending field is reported with a label at `Ord` in the attribute and a hint showing the
+   impl to write by hand. `Ord` does not imply `Eq` (there are no supertraits yet): `==` needs `@impl(Eq)` as well,
+   and the two derived impls are consistent (`a.cmp(&b)` is `Equal` exactly when `a == b`).
+
+   ```oof
+   @copy
+   @impl(Eq, Ord)
+   struct Version(u32 major, u32 minor, u32 patch)
+
+   u1 older = Version(1, 2, 3) < Version(1, 10, 0)      // true: 2 < 10 decides
+   newest := Version(1, 2, 3).max(Version(1, 10, 0))    // Version(1, 10, 0)
+
+   @impl(Ord)
+   enum Shape(Point, Circle(f64 r), Rect(f64 w, f64 h))
+   u1 b = Shape::Circle(9.0) < Shape::Rect(0.0, 0.0)    // true: `Circle` is declared before `Rect`
+   ```
+
+   Sequences (`[char]`, `[T]`, `[]T`) compare with `<` but do not implement the trait `Ord`, so they cannot be
+   fields of a struct declared `@impl(Ord)` yet (the same holds for `@impl(Eq)`).
+
+9. In general, the compiler can implement a trait for a type only if every field implements that trait. Currently
+   it can implement `Clone`, `Fmt`, `Eq`, `Hash` and (*since 0.0.16*) `Ord`; other traits in `@impl` are compile
+   errors and are implemented with an `impl` block.
 
 ## Comparison traits
 

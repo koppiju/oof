@@ -160,7 +160,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Records the traits that `@impl(Trait, ...)` asks the compiler to implement for structs and enums (D143):
-    /// `Clone`, `Fmt` (D115) and `Eq`; `Clone` (and `Copy`) on a copy type is redundant, and so is `@impl(Fmt)` on
+    /// `Clone`, `Fmt` (D115), `Eq`, `Hash` and `Ord`; `Clone` (and `Copy`) on a copy type is redundant, and so is `@impl(Fmt)` on
     /// a plain enum (D228).
     pub(super) fn collect_impl_requests(&mut self) {
         let structs = self.struct_items.iter().map(|(d, (m, i, s))| (*d, *m, *i, &s.name, s.copy, "struct"));
@@ -266,7 +266,7 @@ impl<'p> Checker<'p> {
             }
         } else {
             let msg = format!("the compiler cannot implement `{}` for `{}`", tn, name);
-            let why = "only `Clone`, `Fmt`, `Eq` and `Hash` can be requested with `@impl`";
+            let why = "only `Clone`, `Fmt`, `Eq`, `Hash` and `Ord` can be requested with `@impl`";
             self.error_because(arg.span, msg, why, format!("write `impl {} for {} {{ .. }}`", tn, name));
         }
     }

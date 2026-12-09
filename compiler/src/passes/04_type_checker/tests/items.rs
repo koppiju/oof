@@ -51,7 +51,7 @@ fn derived_traits_of_enums() {
         "use std.cmp\n@impl(Eq)\nenum E(A(i32))\nimpl cmp::Eq for E { u1 .eq(&Self o) { true } }\nu8 main() { 0 }",
         "`E` is declared `@impl(Eq)` and cannot implement `Eq` explicitly too",
     );
-    err("@impl(Ord)\nenum E(A(i32))\nu8 main() { 0 }", "only `Clone`, `Fmt`, `Eq` and `Hash` can be requested");
+    ok("@impl(Ord)\nenum E(A(i32), B)\nu8 main() { u1 b = E::A(1) < E::B; 0 }");
 }
 
 /// D140: an `init` with exactly the field types replaces the field-wise constructor for every call `T(..)` (also in
