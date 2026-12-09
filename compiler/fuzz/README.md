@@ -41,7 +41,8 @@ generator), every violation signature with the seeds that showed it, and the sav
 
 Every program is compiled in four configurations — `--hbc=full` and `--hbc=optimized`, each with
 `--ownership-repr=parent` and `--ownership-repr=label` — with `OOFC_CFLAGS="-fsanitize=address,undefined ..."`,
-and run with `ASAN_OPTIONS=detect_stack_use_after_return=1:detect_leaks=1`. The compiler itself runs in a child
+and run with `ASAN_OPTIONS=detect_stack_use_after_return=1:detect_leaks=1` (on macOS without `detect_leaks`: there is
+no LeakSanitizer there, so leaks are not found). The compiler itself runs in a child
 process (the hidden `compile-worker` subcommand), so crashes and hangs are observed, not suffered.
 
 A program violates the guarantee if

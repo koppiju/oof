@@ -101,6 +101,9 @@ cargo test        # needs a C compiler (cc) for the runtime and end-to-end tests
 cargo test --workspace   # also the fuzzer and poof
 ```
 
+The generated C code and the runtime are portable C11 (plus GCC/clang builtins); they are compiled with the system C
+compiler `cc` (or `$CC`) on Linux (GCC or clang) and macOS (Apple clang, also on arm64).
+
 ## Repository layout
 
 | Path | Content |

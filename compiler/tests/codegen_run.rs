@@ -257,7 +257,11 @@ fn run(world: &World, name: &str) -> Option<Output> {
     Some(Command::new(&exe).output().unwrap())
 }
 
-/// Like `run`, but with AddressSanitizer (leak detection) if the compiler supports it.
+/// Options of AddressSanitizer: leak detection, except on macOS, which has no LeakSanitizer (the option is a fatal
+/// error there).
+const ASAN_OPTIONS: &str = if cfg!(target_os = "macos") { "" } else { "detect_leaks=1" };
+
+/// Like `run`, but with AddressSanitizer (leak detection where available) if the compiler supports it.
 fn run_asan(world: &World, name: &str) -> Option<Output> {
     if !have_cc() {
         eprintln!("skipping {name}: no C compiler");
@@ -272,7 +276,7 @@ fn run_asan(world: &World, name: &str) -> Option<Output> {
             panic!("{e}\n--- C source ---\n{c}");
         }
     }
-    let output = Command::new(&exe).env("ASAN_OPTIONS", "detect_leaks=1").output().unwrap();
+    let output = Command::new(&exe).env("ASAN_OPTIONS", ASAN_OPTIONS).output().unwrap();
     Some(output)
 }
 
@@ -562,14 +566,14 @@ fn missing_drop_is_detected_by_asan() {
     b.set(RETURN_PLACE, Rvalue::Use(int(0, c.u8)));
     b.ret();
     w.add(b);
-    if !have_cc() {
+    if !have_cc() || cfg!(target_os = "macos") {
         return;
     }
     let exe = out_path("leak");
     if build_executable_with(&w.c(), &exe, &["-fsanitize=address"]).is_err() {
         return;
     }
-    let o = Command::new(&exe).env("ASAN_OPTIONS", "detect_leaks=1").output().unwrap();
+    let o = Command::new(&exe).env("ASAN_OPTIONS", ASAN_OPTIONS).output().unwrap();
     if stderr(&o).contains("LeakSanitizer does not work") {
         return;
     }

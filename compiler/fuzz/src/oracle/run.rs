@@ -15,7 +15,13 @@ use super::{Config, Outcome, Run};
 
 /// Sanitizers the generated C code is compiled with.
 const SANITIZER_CFLAGS: &str = "-fsanitize=address,undefined -fno-sanitize-recover=undefined -g";
-const ASAN_OPTIONS: &str = "detect_stack_use_after_return=1:detect_leaks=1:abort_on_error=0";
+/// Options of AddressSanitizer: with leak detection where LeakSanitizer exists (not on macOS, where the option is a
+/// fatal error), so leaks are only found on other systems.
+const ASAN_OPTIONS: &str = if cfg!(target_os = "macos") {
+    "detect_stack_use_after_return=1:abort_on_error=0"
+} else {
+    "detect_stack_use_after_return=1:detect_leaks=1:abort_on_error=0"
+};
 
 /// Exit status of the compile worker when the program is rejected with diagnostics.
 const EXIT_REJECTED: i32 = 1;
