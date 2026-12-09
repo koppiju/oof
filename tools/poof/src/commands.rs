@@ -1,4 +1,4 @@
-//! The commands working on a project: `build`, `run`, `check`, `test`, `report` and `clean`. Each returns the exit
+//! The commands working on a project: `build`, `run`, `debug`, `check`, `test`, `report` and `clean`. Each returns the exit
 //! code of `poof`: 0 on success, 1 if the project or the program has errors, else the exit code of the program
 //! (`run`). The commands that compile resolve the project's dependencies first ([`deps::resolve`]).
 //!
@@ -11,9 +11,10 @@ use std::path::{Path, PathBuf};
 use oof::datastructures::dependencies::Dependencies;
 use oof::driver::{self, Job};
 use oof::passes::report;
+use oof::utils::debug_support;
 use oof::utils::suggest::closest;
 
-use crate::cli::{Invocation, colors};
+use crate::cli::{Debugger, Invocation, colors};
 use crate::deps::{self, Update};
 use crate::manifest::{DEFAULT_MODE, Kind};
 use crate::project::Project;
@@ -106,11 +107,15 @@ pub fn build(inv: &Invocation) -> i32 {
 }
 
 fn build_in(cx: &Context, inv: &Invocation) -> i32 {
-    let job = cx.job(inv, true);
+    build_job(cx, &cx.job(inv, true))
+}
+
+/// Builds the project's executable with `job`.
+fn build_job(cx: &Context, job: &Job) -> i32 {
     if !Context::create_dir(&cx.project.mode_dir(&cx.mode)) {
         return 1;
     }
-    let code = driver::run(&job);
+    let code = driver::run(job);
     if code == 0 {
         eprintln!("built `{}` (mode `{}`)", cx.project.executable(&cx.mode).display(), cx.mode);
     }
@@ -132,6 +137,54 @@ pub fn run(inv: &Invocation) -> i32 {
             1
         }
     }
+}
+
+/// `poof debug`: builds the project with debug information (in any mode; the compiler then uses the LLVM backend,
+/// D245) and runs it with the arguments after `--` in `debugger`, with the oof formatters loaded and breakpoints on
+/// panics and failed runtime checks (`oofc debug-support`); returns the debugger's exit code.
+pub fn debug(inv: &Invocation, debugger: Debugger) -> i32 {
+    let Some(cx) = Context::load(inv).filter(|cx| !cx.refuses_library("debug")) else { return 1 };
+    let mut job = cx.job(inv, true);
+    job.options.debug_info = true;
+    let code = build_job(&cx, &job);
+    if code != 0 {
+        return code;
+    }
+    let support = match debug_support::scripts_dir() {
+        Ok(dir) => dir,
+        Err(e) => {
+            eprintln!("error: cannot write the debugger support: {e}");
+            return 1;
+        }
+    };
+    let exe = cx.project.executable(&cx.mode);
+    let mut cmd = debugger_command(debugger, &support, &exe, &inv.run_args);
+    match cmd.status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(e) => {
+            let name = cmd.get_program().to_string_lossy().into_owned();
+            eprintln!("error: cannot start the debugger `{name}`: {e}");
+            eprintln!("  hint: install {name} (LLVM's lldb, or gdb for `poof debug --gdb`), or put it on the PATH");
+            1
+        }
+    }
+}
+
+/// The command that runs `exe` with `args` in `debugger`, with the debugger support in `support` loaded.
+fn debugger_command(debugger: Debugger, support: &Path, exe: &Path, args: &[String]) -> std::process::Command {
+    let (program, commands, option) = match debugger {
+        Debugger::Lldb => ("lldb", debug_support::lldb_commands(support), "-o"),
+        Debugger::Gdb => ("gdb", debug_support::gdb_commands(support), "-ex"),
+    };
+    let mut cmd = std::process::Command::new(program);
+    for command in commands {
+        cmd.arg(option).arg(command);
+    }
+    match debugger {
+        Debugger::Lldb => cmd.arg("--").arg(exe).args(args),
+        Debugger::Gdb => cmd.arg("--args").arg(exe).args(args),
+    };
+    cmd
 }
 
 /// The exit code of `poof run` for the program `exe` that exited with `status`: its exit code, or 128 plus the
@@ -280,5 +333,22 @@ pub fn clean(inv: &Invocation) -> i32 {
             eprintln!("error: cannot remove `{}`: {e}", dir.display());
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_debuggers_load_the_support_and_run_the_program_with_its_arguments() {
+        let (support, exe, args) = (Path::new("/s"), Path::new("/p/app"), ["a".to_string()]);
+        let argv = |cmd: &std::process::Command| -> Vec<String> {
+            std::iter::once(cmd.get_program()).chain(cmd.get_args()).map(|a| a.to_string_lossy().into_owned()).collect()
+        };
+        let lldb = argv(&debugger_command(Debugger::Lldb, support, exe, &args));
+        assert_eq!(lldb, ["lldb", "-o", "command script import \"/s/oof_lldb.py\"", "-o", "oof-break-panics", "--", "/p/app", "a"]);
+        let gdb = argv(&debugger_command(Debugger::Gdb, support, exe, &args));
+        assert_eq!(gdb, ["gdb", "-ex", "source /s/oof_gdb.py", "-ex", "oof-break-panics", "--args", "/p/app", "a"]);
     }
 }

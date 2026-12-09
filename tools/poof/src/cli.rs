@@ -13,6 +13,8 @@ pub enum Command {
     Init(Option<String>),
     Build,
     Run,
+    /// `poof debug [--gdb]`: build the project with debug information and run it in lldb (or gdb)
+    Debug(Debugger),
     Check,
     /// `poof test`: build the project with its `@test` functions and run them
     Test,
@@ -25,6 +27,13 @@ pub enum Command {
     /// `poof update [<name>]`: resolve the git dependencies (or the one named) again
     Update(Option<String>),
     Help,
+}
+
+/// The debugger `poof debug` starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Debugger {
+    Lldb,
+    Gdb,
 }
 
 /// The arguments of `poof add`.
@@ -45,7 +54,7 @@ pub struct Invocation {
     pub mode: Option<String>,
     /// options of the compiler, in the syntax of `oofc` (checked by [`Job::apply_flag`]); they override poof.toml
     pub compiler_flags: Vec<String>,
-    /// the arguments after `--`, passed to the program by `poof run`
+    /// the arguments after `--`, passed to the program by `poof run` and `poof debug`
     pub run_args: Vec<String>,
 }
 
@@ -58,6 +67,9 @@ commands:
   init [<name>]    create a project in the current directory (named after it by default)
   build            compile the project into target/<mode>/<name>
   run [-- <args>]  build the project and run it with <args>
+  debug [--gdb] [-- <args>]
+                   build the project with debug information and run it with <args> in lldb (gdb with --gdb),
+                   stopping where it panics or a runtime check fails
   check            check the project without producing an executable
   test             build the project with its tests into target/<mode>/<name>-test and run each test
   report           check the project and print its instrumentation report
@@ -82,6 +94,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
     let command = match name.as_str() {
         "build" => Command::Build,
         "run" => Command::Run,
+        "debug" => Command::Debug(Debugger::Lldb),
         "check" => Command::Check,
         "test" => Command::Test,
         "report" => Command::Report,
@@ -97,9 +110,10 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
     let mut it = rest.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
-            "--" if inv.command == Command::Run => {
+            "--" if matches!(inv.command, Command::Run | Command::Debug(_)) => {
                 inv.run_args = it.by_ref().cloned().collect();
             }
+            "--gdb" if matches!(inv.command, Command::Debug(_)) => inv.command = Command::Debug(Debugger::Gdb),
             "--mode" => {
                 let mode = it.next().ok_or_else(|| "error: `--mode` needs the name of a mode".to_string())?;
                 inv.mode = Some(mode.clone());
@@ -190,6 +204,10 @@ mod tests {
         assert_eq!(parse_args(&["new", "dir/hello"]).unwrap().command, Command::New("dir/hello".into()));
         assert_eq!(parse_args(&["init"]).unwrap().command, Command::Init(None));
         assert_eq!(parse_args(&["test", "--release"]).unwrap().command, Command::Test);
+        let debug = parse_args(&["debug", "--gdb", "--", "x"]).unwrap();
+        assert_eq!((debug.command, debug.run_args), (Command::Debug(Debugger::Gdb), vec!["x".to_string()]));
+        assert_eq!(parse_args(&["debug"]).unwrap().command, Command::Debug(Debugger::Lldb));
+        assert!(parse_args(&["run", "--gdb"]).is_err());
     }
 
     #[test]
