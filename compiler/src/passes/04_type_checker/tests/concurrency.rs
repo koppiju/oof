@@ -285,3 +285,21 @@ fn sync_globals_with_run_time_initializers() {
         &["`Conn` holds linear values"],
     );
 }
+
+/// A frame binding read outside of navigation (D142) gets a hint naming the place to lock in an inner block: the
+/// whole field or index chain read, or (for a bare use) the advice to lock its parts.
+#[test]
+fn frame_reads_name_the_place_to_lock() {
+    let src = format!(
+        "{WORLD}u0 f() {{\n lock world as w {{\n  e := w.epoch\n  lock w.players[0].stats as mut s {{ s.score += e }}\n }}\n}}\n\
+         u8 main() {{ 0 }}"
+    );
+    let d = error_with(&src, "`w` cannot be used here: other tasks may write parts of what it locks");
+    assert_eq!(d.hints(), vec!["lock what is read here in an inner block: `lock w.epoch as v { .. }`"]);
+    let src = format!(
+        "{WORLD}u0 f() {{\n lock world as w {{\n  n := w.players.len\n  lock w.players[0].stats as mut s {{ s.score += n }}\n }}\n}}\n\
+         u8 main() {{ 0 }}"
+    );
+    let d = error_with(&src, "`w` cannot be used here");
+    assert_eq!(d.hints(), vec!["lock what is read here in an inner block: `lock w.players as v { .. }`"]);
+}
