@@ -211,7 +211,8 @@ impl<'a> Cx<'a> {
     }
 
     /// Whether `phase` does anything for a value of the type: running user destructors (`hooks`), releasing
-    /// stored links (`release`), checking or freeing owned heap roots (`check`, `free`).
+    /// stored counted links (`release`; thin links are never counted), checking or freeing owned heap roots
+    /// (`check`, `free`).
     pub(crate) fn phase_needed(&self, phase: Phase, ty: TyId) -> bool {
         let typed = self.typed;
         match phase {
@@ -219,7 +220,7 @@ impl<'a> Cx<'a> {
                 TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => typed.destructor(*def).is_some(),
                 _ => false,
             }),
-            Phase::Release => self.tcx().reaches(ty, true, &|k| matches!(k, TyKind::Link { .. } | TyKind::Slice { .. })),
+            Phase::Release => self.stores_counted_links(ty, true),
             Phase::Check | Phase::Free => self.tcx().needs_check(ty),
         }
     }
@@ -264,7 +265,7 @@ impl<'a> Cx<'a> {
         };
         let sfx = self.atomic_suffix(self.link_target(ty));
         let release_link = format!("    oofrt_release{sfx}(*p);\n");
-        let release_slice = format!("    oofrt_release{sfx}(oof_mklink((void *)p->ptr, p->root));\n");
+        let release_slice = |cx: &mut Self| format!("    oofrt_release{sfx}({});\n", cx.fat_link("p->ptr", "p->root"));
         if let Some(target) = owner_target {
             let tcty = self.cty_ref(target);
             let _ = writeln!(b, "    {tcty} *o = *p;\n    if (o) {{");
@@ -285,11 +286,11 @@ impl<'a> Cx<'a> {
         } else {
             match kind {
                 TyKind::Link { .. } if phase == Phase::Release => b.push_str(&release_link),
-                TyKind::Slice { .. } if phase == Phase::Release => b.push_str(&release_slice),
+                TyKind::Slice { .. } if phase == Phase::Release => b.push_str(&release_slice(self)),
                 TyKind::Optional(inner) if phase == Phase::Release && self.opt_repr(inner) == OptRepr::Fat => {
                     match self.kind(inner) {
                         TyKind::Link { .. } => b.push_str(&release_link),
-                        _ => b.push_str(&release_slice),
+                        _ => b.push_str(&release_slice(self)),
                     }
                 }
                 TyKind::Struct { def, .. } | TyKind::Enum { def, .. } if phase == Phase::Hooks => {

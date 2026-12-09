@@ -1027,6 +1027,37 @@ fn slices_of_headerless_storage_have_no_root() {
     assert_eq!(c.matches("oofrt_header_at(").count(), 1, "{c}");
 }
 
+/// Thin links (D135): where hybrid borrow checking proves every link of a target type uncounted, links of it are
+/// plain C pointers and there is no release glue. The owner's list (`append_after_last_node.oof`) keeps no link
+/// counts at all; with full instrumentation the links stay fat.
+#[test]
+fn uncounted_links_are_thin() {
+    use oof::datastructures::instrumentation::HbcMode;
+    use oof::passes::{hbc, mir_build, resolver::load_source, type_checker::check_program};
+    use oof::utils::diag::Diags;
+    let src = include_str!("programs/append_after_last_node.oof");
+    for mode in [HbcMode::Optimized, HbcMode::Full] {
+        let mut diags = Diags::default();
+        let program = load_source(src, &mut diags);
+        let typed = check_program(&program, &mut diags);
+        assert!(!diags.has_errors());
+        let mut mir = mir_build::build(&program, &typed);
+        let checked = hbc::run(&program, &typed, &mut mir, mode.into());
+        let c = emit_c(&program, &typed, &mir.bodies, &checked.ownership, &checked.headers);
+        let node = c.find("    uint32_t f0; /* value */\n").map(|i| &c[i..]).expect("the struct `Node`");
+        let node = &node[..node.find("};").unwrap()];
+        if mode == HbcMode::Optimized {
+            for counting in ["oof_mklink", "oof_release_", "oofrt_release", "oofrt_link"] {
+                assert!(!c.contains(counting), "`{counting}` in\n{c}");
+            }
+            let node_ptr = node.lines().find(|l| l.ends_with(" f1; /* next */")).expect("`next`").replace(" f1; /* next */", "");
+            assert!(node.ends_with(&format!("{node_ptr} f2; /* prev */\n")), "`prev` is a `Node*`: {node}");
+        } else {
+            assert!(node.contains("oofrt_link f2; /* prev */"), "{node}");
+        }
+    }
+}
+
 /// The ownership check of an owner that is still attached to its tree (as `swap` and `replace` install them, without a
 /// temporary in between) sees the subtree below it, in both representations of the ownership forest: the label
 /// representation detaches the owner before comparing roots.

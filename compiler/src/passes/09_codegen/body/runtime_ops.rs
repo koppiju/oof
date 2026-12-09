@@ -126,6 +126,9 @@ impl Cx<'_> {
             RtOpKind::Release { link } => {
                 let pc = self.place(f, link);
                 let Some(ty) = self.place_ty(&pc) else { return String::new() };
+                if self.is_thin_link(ty) {
+                    return format!("/* {site}: thin link */");
+                }
                 let l = self.as_link(ty, &pc.expr);
                 let sfx = self.atomic_suffix(self.link_target(ty));
                 format!("oofrt_release{sfx}({l}); /* {site} */")
@@ -244,7 +247,8 @@ impl Cx<'_> {
         let Some(k) = place.projection.iter().rposition(|p| *p == Projection::Deref) else { return false };
         let link = Place { projection: place.projection[..k].to_vec(), ..place.clone() };
         let lc = self.place(f, &link);
-        let is_link = self.place_ty(&lc).is_some_and(|t| matches!(self.kind(t), TyKind::Link { .. }));
+        let is_link =
+            self.place_ty(&lc).is_some_and(|t| matches!(self.kind(t), TyKind::Link { .. }) && !self.is_thin_link(t));
         is_link && !uncounted_holder(f.body, &link)
     }
 

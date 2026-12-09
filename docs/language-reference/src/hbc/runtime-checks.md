@@ -87,6 +87,14 @@ knowing the type of the root.
 
 Links into a root without header carry no root reference; runtime operations on such a link do nothing.
 
+*Since 0.0.7.* A link is in general two words, the address of its target and a reference to the root containing it.
+If no link of a target type `T` can point into a root with a header — anywhere in the program — every link `&T` /
+`&mut T` is a single machine pointer (a *thin link*): structs storing it have the plain C layout (`struct Node(u32
+value, ?*mut Node next, ?&mut Node prev)` is three words, like `struct Node { uint32_t value; Node *next, *prev; }`),
+and destroying a value releases nothing for its thin links, so values that store only thin links have no
+destruction-time walk over them. Thin links are not used if links of the type cross into C (`extern` functions) or
+the program starts a context.
+
 Shared-mutable objects always keep the full header (its access state is the lock). In a program that starts a context
 every heap root keeps the full header, and so does every root under `--hbc=full`.
 

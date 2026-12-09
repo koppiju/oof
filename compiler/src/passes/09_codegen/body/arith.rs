@@ -25,7 +25,7 @@ impl Cx<'_> {
         match (self.kind(from).clone(), self.kind(to).clone()) {
             (TyKind::Float(_), TyKind::Int(i)) => format!("oof_sat_{}((double)({v}))", i.name()),
             (TyKind::Enum { .. }, _) => format!("(({cty})({v}).tag)"),
-            (TyKind::Link { .. }, _) => format!("(({cty})({v}).ptr)"),
+            (TyKind::Link { .. }, _) => format!("(({cty}){})", self.link_address(from, v)),
             (TyKind::Raw { .. }, TyKind::Int(_)) => format!("(({cty})(uintptr_t)({v}))"),
             (TyKind::Int(_), TyKind::Raw { .. }) => format!("(({cty})(uintptr_t)({v}))"),
             _ => format!("(({cty})({v}))"),
@@ -131,7 +131,7 @@ impl Cx<'_> {
     /// tags, and optionals are equal iff both are `none`, or both are `some` with equal payloads.
     fn eq_expr(&mut self, ty: TyId, a: &str, b: &str) -> String {
         match self.kind(ty).clone() {
-            TyKind::Link { .. } => format!("(({a}).ptr == ({b}).ptr)"),
+            TyKind::Link { .. } => format!("({} == {})", self.link_address(ty, a), self.link_address(ty, b)),
             TyKind::Enum { .. } => format!("(({a}).tag == ({b}).tag)"),
             TyKind::Optional(inner) => {
                 let (sa, sb) = (self.is_some_expr(ty, a), self.is_some_expr(ty, b));

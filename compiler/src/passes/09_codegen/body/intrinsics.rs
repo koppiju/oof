@@ -88,7 +88,8 @@ impl Cx<'_> {
                 let lv = self.operand(f, l, lty);
                 let vv = self.operand(f, v, Some(target));
                 let store = if dest_zst { String::new() } else { format!("{} = *p; ", d.expr) };
-                format!("{{ {tcty} v = {vv}; {tcty} *p = ({tcty} *)({lv}).ptr; {store}*p = v; }}")
+                let p = self.link_address(lty.unwrap_or(target), &lv);
+                format!("{{ {tcty} v = {vv}; {tcty} *p = ({tcty} *){p}; {store}*p = v; }}")
             }
             Intrinsic::Join | Intrinsic::Cancel => self.join(f, i, args, d),
             Intrinsic::Cancelled => format!("{} = oofrt_cancelled();", d.expr),
@@ -108,11 +109,9 @@ impl Cx<'_> {
                 let tcty = self.cty(target);
                 let va = self.operand(f, a, aty);
                 let vb = self.operand(f, b, aty);
+                let (pa, pb) = (self.link_address(aty.unwrap_or(target), &va), self.link_address(aty.unwrap_or(target), &vb));
                 // One declarator per declaration: in `T* *pa, *pb` the second pointer would only be a `T*`.
-                format!(
-                    "{{ {tcty} *pa = ({tcty} *)({va}).ptr; {tcty} *pb = ({tcty} *)({vb}).ptr; \
-                     {tcty} t = *pa; *pa = *pb; *pb = t; }}"
-                )
+                format!("{{ {tcty} *pa = ({tcty} *){pa}; {tcty} *pb = ({tcty} *){pb}; {tcty} t = *pa; *pa = *pb; *pb = t; }}")
             }
         }
     }
@@ -160,7 +159,8 @@ impl Cx<'_> {
         match kind {
             Some(TyKind::Link { target, .. }) => {
                 let tcty = self.cty(target);
-                self.format_value(sink, &format!("(*({tcty} *)({v}).ptr)"), Some(target), spec)
+                let addr = self.link_address(ty.unwrap_or(target), v);
+                self.format_value(sink, &format!("(*({tcty} *){addr})"), Some(target), spec)
             }
             Some(TyKind::Owner { target, .. }) => self.format_value(sink, &format!("(*({v}))"), Some(target), spec),
             // another radix writes the bits of a signed number (as Rust does)

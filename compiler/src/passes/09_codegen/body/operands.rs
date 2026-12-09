@@ -168,12 +168,12 @@ impl Cx<'_> {
         }
     }
 
-    /// `oofrt_link` value of a link-like value expression (link, slice, optional of those)
+    /// `oofrt_link` value of a fat link-like value expression (fat link, slice, optional of those)
     pub(super) fn as_link(&mut self, ty: TyId, e: &str) -> String {
         match self.kind(ty) {
             TyKind::Link { .. } => e.to_string(),
             TyKind::Optional(inner) if matches!(self.kind(*inner), TyKind::Link { .. }) => e.to_string(),
-            _ => format!("oof_mklink((void *)({e}).ptr, ({e}).root)"),
+            _ => self.fat_link(&format!("({e}).ptr"), &format!("({e}).root")),
         }
     }
 }

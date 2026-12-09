@@ -118,6 +118,25 @@ impl Cx<'_> {
         out
     }
 
+    /// The target types of the links that `body` creates into places with a root expression other than `NULL`
+    /// (`link_repr::decide`).
+    pub(crate) fn rooted_link_targets(&mut self, body: &Body) -> Vec<TyId> {
+        let module = items::def_module(self.program, body.owner);
+        let mut f = FnCx { body, module, headered: HashSet::new(), out: String::new(), last_r_site: None };
+        self.find_headered(&mut f);
+        let mut targets = Vec::new();
+        for stmt in body.blocks.iter().flat_map(|b| &b.statements) {
+            if let StatementKind::Assign(dest, Rvalue::Link { place, .. }) = &stmt.kind
+                && self.place(&f, place).root != "NULL"
+                && let dest = self.place(&f, dest)
+                && let Some(ty) = self.place_ty(&dest)
+            {
+                targets.push(self.link_target(ty));
+            }
+        }
+        targets
+    }
+
     /// Locals that are the storage root of a linked place or of a place inspected by a runtime operation.
     fn find_headered(&mut self, f: &mut FnCx) {
         let mut places: Vec<&Place> = Vec::new();

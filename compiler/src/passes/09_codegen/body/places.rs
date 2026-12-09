@@ -101,6 +101,9 @@ impl Cx<'_> {
                 TyKind::Raw { target, .. } => {
                     PlaceC { expr: format!("(*{})", pc.expr), ty: PlaceTy::Ty(target), root: "NULL".into() }
                 }
+                TyKind::Link { target, .. } if self.link_repr.is_thin(target) => {
+                    PlaceC { expr: format!("(*{})", pc.expr), ty: PlaceTy::Ty(target), root: "NULL".into() }
+                }
                 TyKind::Link { target, .. } => {
                     let tcty = self.cty_ref(target);
                     PlaceC {

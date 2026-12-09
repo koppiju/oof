@@ -15,16 +15,18 @@ impl<'a> Cx<'a> {
     /// The C statement retaining the links stored in the value `*ptr` of type `ty` (empty if it stores none).
     pub(crate) fn retain_links(&mut self, ty: TyId, ptr: &str) -> String {
         match self.kind(ty) {
+            TyKind::Link { target, .. } if self.link_repr.is_thin(*target) => String::new(),
             TyKind::Link { target, .. } => format!("oofrt_retain{}(*({ptr}));", self.atomic_suffix(*target)),
-            TyKind::Slice { elem, .. } => format!(
-                "oofrt_retain{}(oof_mklink((void *)({ptr})->ptr, ({ptr})->root));",
-                self.atomic_suffix(*elem)
-            ),
+            TyKind::Slice { elem, .. } => {
+                let elem = *elem;
+                let link = self.fat_link(&format!("({ptr})->ptr"), &format!("({ptr})->root"));
+                format!("oofrt_retain{}({link});", self.atomic_suffix(elem))
+            }
             TyKind::Optional(inner) if self.opt_repr(*inner) == OptRepr::Fat => {
                 let inner = *inner;
                 self.retain_links(inner, ptr)
             }
-            _ if self.is_zst(ty) || !self.tcx().has_link(ty) => String::new(),
+            _ if self.is_zst(ty) || !self.stores_counted_links(ty, false) => String::new(),
             _ => {
                 let g = self.retain_glue(ty);
                 format!("{g}({ptr});")

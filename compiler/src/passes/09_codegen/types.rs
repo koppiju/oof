@@ -13,7 +13,7 @@ use crate::datastructures::types::ty::{FloatTy, IntTy, TyId, TyKind};
 /// How `?T` is represented.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OptRepr {
-    /// nullable C pointer (`?*T`, `?fn`)
+    /// nullable C pointer (`?*T`, `?fn`, optional thin links)
     Ptr,
     /// fat link / slice with `ptr == NULL` as `none`
     Fat,
@@ -49,6 +49,7 @@ impl<'a> Cx<'a> {
     pub(crate) fn opt_repr(&self, inner: TyId) -> OptRepr {
         match self.kind(inner) {
             TyKind::Owner { .. } | TyKind::Fn(_) => OptRepr::Ptr,
+            TyKind::Link { target, .. } if self.link_repr.is_thin(*target) => OptRepr::Ptr,
             TyKind::Link { .. } | TyKind::Slice { .. } => OptRepr::Fat,
             _ => OptRepr::Tagged,
         }
@@ -161,6 +162,10 @@ impl<'a> Cx<'a> {
                     self.pending_types.push(elem);
                 }
                 "oofrt_buffer".to_string()
+            }
+            TyKind::Link { target, .. } if self.link_repr.is_thin(*target) => {
+                let t = *target;
+                format!("{}*", self.cty_ref(t))
             }
             TyKind::Link { target, .. } => {
                 let t = *target;
