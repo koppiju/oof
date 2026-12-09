@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, RtOpKind, StatementKind, TerminatorKind};
 use crate::datastructures::types::def::DefId;
-use crate::passes::hbc::lifetime::{buffer_roots, group_inspected, unlinked_test_roots};
+use crate::passes::hbc::lifetime::{buffer_roots, group_inspected, owned_roots, unlinked_test_roots};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::callees;
 use crate::passes::hbc::types::{TySet, TypeRel};
@@ -141,6 +141,7 @@ impl Observers {
             RtOpKind::CheckUnlinked { place } => {
                 Observed::exact(unlinked_test_roots(rel, body, place, &|l| !body.uncounted_roots.contains(&l)))
             }
+            RtOpKind::CheckIsolated { place } => Observed::exact(owned_roots(rel, body, place)),
             RtOpKind::CheckBufferUnlinked { buffer } => Observed::tests(buffer_roots(rel, body, Some(buffer))),
             // other threads may run while this one waits for the locks
             RtOpKind::AcquireLocks { .. } | RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. } => Observed::exact(TySet::all()),

@@ -162,6 +162,7 @@ impl Rewrite<'_> {
                 (self.place)(pointer);
             }
             RtOpKind::CheckUnlinked { place }
+            | RtOpKind::CheckIsolated { place }
             | RtOpKind::EnterView { place, mutable: _, holder: _ }
             | RtOpKind::ExitView { place, mutable: _ } => (self.place)(place),
             RtOpKind::CheckBufferUnlinked { buffer } => (self.place)(buffer),

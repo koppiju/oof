@@ -7,8 +7,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use super::explain::{self, Site, moved_from_variable};
 use super::header_free::LocalLinks;
 use super::link_counts::{
-    Retains, buffer_roots, destruction_roots, erase_link_counts, group_inspected, isolation_roots, retain_roots,
-    unlinked_test_roots,
+    Retains, buffer_roots, destruction_roots, erase_link_counts, group_inspected, isolation_roots, owned_roots,
+    retain_roots, unlinked_test_roots,
 };
 use super::linkable::{LinkCreations, heap_reasons, owned_link_fields};
 use super::refutation::{BufferLinks, ElementLink, Holder, Refutation};
@@ -35,6 +35,9 @@ enum CheckSite<'b> {
     /// the lifetime check of a destruction group, or of one place (`CheckUnlinked`: `predicate`; `test`: the test
     /// of a memory predicate, which does not fail; `storage`: the members that take part with their storage only)
     Lifetime { places: &'b [Place], storage: Vec<usize>, predicate: bool, test: bool },
+    /// the isolation check of a value that moves into shared-mutable storage (`CheckIsolated`): like a lifetime
+    /// check of the value at the place that inspects only the heap storage the value owns
+    Isolation(&'b Place),
     /// the relocation check of a growable array (`CheckBufferUnlinked`, or the check of `push` or `pop`; `None`: the
     /// buffer is not known)
     Relocation(Option<&'b Place>),
@@ -48,6 +51,7 @@ impl CheckSite<'_> {
                 unlinked_test_roots(rel, body, place, &|l| !body.uncounted_roots.contains(&l))
             }
             CheckSite::Lifetime { places, .. } => group_inspected(rel, body, places),
+            CheckSite::Isolation(place) => owned_roots(rel, body, place),
             CheckSite::Relocation(buf) => buffer_roots(rel, body, *buf),
         }
     }
@@ -70,6 +74,7 @@ fn check_sites(body: &Body) -> Vec<(InstrId, usize, CheckSite<'_>)> {
                         let (storage, test) = (Vec::new(), op.test.is_some());
                         out.push((op.id, b, CheckSite::Lifetime { places, storage, predicate: true, test }))
                     }
+                    RtOpKind::CheckIsolated { place } => out.push((op.id, b, CheckSite::Isolation(place))),
                     RtOpKind::CheckBufferUnlinked { buffer } => {
                         out.push((op.id, b, CheckSite::Relocation(Some(buffer))))
                     }
@@ -428,6 +433,12 @@ impl Hbc<'_, '_> {
                         obligations.push(LiveLinks { check: id, holders: found.live.clone(), target: found.target });
                     }
                 }
+                CheckSite::Isolation(place) => {
+                    cx.heap(id, b, 0, &owned_roots(cx.rel, body, place), &mut found);
+                    if !found.live.is_empty() {
+                        obligations.push(LiveLinks { check: id, holders: found.live.clone(), target: found.target });
+                    }
+                }
                 CheckSite::Relocation(buf) => cx.heap(id, b, 0, &buffer_roots(cx.rel, body, buf), &mut found),
             }
             let mut reasons = found.reasons;
@@ -582,17 +593,36 @@ impl Hbc<'_, '_> {
         };
         let msg = format!("{what}, but {holders} may still link into it and {are} used afterwards");
         let module = def_module(self.program, body.owner);
-        let why = format!(
-            "a link ends at its last use: {holders} {are} used after this point, so the link must still be valid \
-             here, and it would dangle"
-        );
         let keep = source.map(|x| format!(", or keep `{}` alive until then", desc(x))).unwrap_or_default();
         let assume = match assumable::of_check(self.rel, body, live.check) {
             Some(a) => format!("; if no such link can exist here, `assume {}` checks it at run time", a.condition),
             None => String::new(),
         };
-        let hint = format!("use {holders} only before this point{keep}{assume}");
+        let (why, hint) = match info.id.kind {
+            // the value moves into shared-mutable storage: the link stays valid, but its target is shared now
+            RtKind::IsolationCheck => (
+                format!(
+                    "the value is part of the `sync` storage from here on, which other threads write under its \
+                     lock: {holders} {are} used after this point and would reach it without the lock, a data race"
+                ),
+                format!(
+                    "use {holders} only before the value moves into the `sync` storage, or copy what is needed out \
+                     of the value first"
+                ),
+            ),
+            _ => (
+                format!(
+                    "a link ends at its last use: {holders} {are} used after this point, so the link must still be \
+                     valid here, and it would dangle"
+                ),
+                format!("use {holders} only before this point{keep}{assume}"),
+            ),
+        };
         let mut d = Diag::error(module, info.origin.span, msg).local_label(info.origin.span, what);
+        if info.id.kind == RtKind::IsolationCheck {
+            // the `lock` block whose storage the value moves into
+            d = info.related.iter().fold(d, |d, (span, label)| d.local_label(*span, label.clone()));
+        }
         for h in &live.holders {
             d = self.with_link_sites(d, body, live.check.into(), *h, live.target);
         }

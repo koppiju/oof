@@ -526,7 +526,44 @@ Links read *from* shared storage (the `&sync` / `&mut sync` links it may hold) a
 leave the block: using them needs a lock of their own. The analysis tracks links through the transfer functions of
 the lifetime analysis; where it cannot tell whether a link came from the binding, it assumes so and rejects.
 
-**No checks for the lock.** *Preview.* Because of this rule, every access to `sync` storage holds its lock, and the
+**Values that move in are unlinked.** *Preview, fixes an unsound case.* The same race would arise the other way
+round: a link taken *before* a value moves into `sync` storage would still reach the value afterwards, without the
+lock. So a value that owns heap storage (a growable array, an owner, a struct with such fields) may move into `sync`
+storage only while no link points into what it owns. The rule covers every way in: an assignment or `push` through
+the binding of a `lock` block (also `replace` and `swap`), a function that is lent the binding for writing and given
+the value, the first value of a `sync` variable, and the value of a new object behind a `*sync` owner. Values that
+own no heap storage are copied or moved as bytes; no link can follow them.
+
+```oof
+struct Data([i64] items)
+sync Data shared = Data(new [i64])
+
+u0 publish() {
+    mut [i64] y = [1, 2, 3]
+    l := &y[0]
+    lock shared as mut d { d.items = y }   // error: moving `y` into the `sync` storage locked as `d`,
+    io::println(f"{*l}")                   //        but `l` may still link into it and is used afterwards
+}
+
+u0 publish_fixed() {
+    mut [i64] y = [1, 2, 3]
+    first := y[0]                          // copy the value; a link that is not used again has ended
+    lock shared as mut d { d.items = y }
+    io::println(f"{first}")
+}
+```
+
+The compiler proves the rule with the lifetime analysis: a value built where it is moved, or whose links have all
+ended, needs nothing. A link variable that still points into the value and is used later is a compile error, as
+above. Where the analysis cannot tell — the value is a parameter and the callers may still link into it, or links
+into it may be stored in other objects — an isolation check `T` stays: it reads the link counts of the storage the
+value owns when the value moves, panics if one is not zero, and is listed in the
+[report](hbc/report.md) like every check. A function that is lent locked storage for writing gets its value
+arguments (and the targets of its other `&mut` arguments, out of which it could move values) checked at the call;
+if it could move in a value that the caller cannot check — one it reaches through links stored in its arguments —
+the call is a compile error.
+
+**No checks for the lock.** *Preview.* Because of these rules, every access to `sync` storage holds its lock, and the
 compiler inserts no runtime check for it. Such storage can only be reached through the binding of a `lock` block on
 it (a `sync` place or an `&sync` link offers nothing else), and every link derived from the binding ends in the block,
 in the thread that holds the lock. So an access through such a link — in the block itself, or in a function it

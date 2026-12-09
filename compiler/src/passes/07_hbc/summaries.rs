@@ -72,7 +72,7 @@ mod effects;
 
 use self::effects::Effects;
 use super::lifetime::regions::RegionSummary;
-use super::lifetime::{Event, LinkFlow, Tgt, buffer_roots, destruction_roots, unlinked_test_roots};
+use super::lifetime::{Event, LinkFlow, Tgt, buffer_roots, destruction_roots, owned_roots, unlinked_test_roots};
 use super::sorted_defs;
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
@@ -343,6 +343,12 @@ fn local_destroys(rel: &TypeRel, body: &Body) -> TySet {
                 && let RtOpKind::CheckUnlinked { place } = &op.kind
             {
                 out.extend(&unlinked_test_roots(rel, body, place, &|_| false));
+            }
+            // the isolation check of a value that moves into shared-mutable storage inspects what the value owns
+            if let StatementKind::Rt(op) = &st.kind
+                && let RtOpKind::CheckIsolated { place } = &op.kind
+            {
+                out.extend(&owned_roots(rel, body, place));
             }
         }
         if let TerminatorKind::Call {

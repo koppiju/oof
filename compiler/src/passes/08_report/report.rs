@@ -193,15 +193,15 @@ fn table_entry(
         category: e.info.category.to_string(),
         location: format!("{file}:{line}:{col}"),
         message: wording::message(entry_kind, Some(kind), &operation, &reasons),
-        explanation: wording::explanation(entry_kind, kind, &reasons),
-        operation,
-        checks: wording::checks(kind, &reasons),
+        explanation: wording::explanation(entry_kind, kind, &operation, &reasons),
+        checks: wording::checks(kind, &operation, &reasons),
         reasons: wording::reasons(&reasons),
         unproven: wording::unproven(kind, &reasons),
         hints: match entry_kind {
             EntryKind::Test => vec![TEST_HINT.to_string()],
-            _ => wording::hints(kind, &reasons, &views.bindings),
+            _ => wording::hints(kind, &operation, &reasons, &views.bindings),
         },
+        operation,
         observed_by: readers.iter().map(|o| check_ref(program, o)).collect(),
         rt: Some(kind),
         site: (module, e.info.origin.span),
@@ -545,8 +545,9 @@ fn entry_diag(program: &Program, views: &Registrations, e: &Classified, severity
     let kind = e.info.id.kind;
     let d = Diag::new(severity, module, e.info.origin.span, msg);
     let d = views.labels.into_iter().fold(d, |d, (s, m)| d.label(module, s, m));
-    let d = wording::explanation(entry_kind(kind), kind, &reasons).into_iter().fold(d, Diag::note);
-    let d = wording::hints(kind, &reasons, &views.bindings).into_iter().fold(d, |d, h| d.hint(h));
+    let operation = operation_text(&e.info.description);
+    let d = wording::explanation(entry_kind(kind), kind, &operation, &reasons).into_iter().fold(d, Diag::note);
+    let d = wording::hints(kind, &operation, &reasons, &views.bindings).into_iter().fold(d, |d, h| d.hint(h));
     insertions(&reasons).iter().fold(d, |d, f| d.fix(quick_fix(f)))
 }
 

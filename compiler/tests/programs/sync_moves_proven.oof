@@ -1,0 +1,41 @@
+//@ run
+//@ report: 0 checks
+// Values built where they are moved, or whose links ended before, move into `sync` storage without a check: into
+// a locked field, a growable array of the storage, through a method that is lent the storage, into a new `sync`
+// variable and a new `sync` object.
+use std.io
+
+struct Item(i64 id, [u8] name)
+struct Data([Item] items, [i64] last)
+
+impl Data {
+    u0 mut.add(Item item) { this.items.push(item) }
+}
+
+sync Data shared = Data(new [Item], new [i64])
+
+i64 total(&mut sync Data data) {
+    lock *data as d {
+        mut i64 s = 0
+        for &it in d.items { s += it.id + (it.name.len as i64) }
+        for x in d.last { s += x }
+        s
+    }
+}
+
+u8 main() {
+    [i64] y = [1, 2, 3]
+    first := y[0]
+    l := &y[1]
+    second := *l
+    lock shared as mut d {
+        d.last = y
+        d.items.push(Item(first, [1u8, 2u8]))
+        d.add(Item(second, [3u8]))
+    }
+    [i64] z = [4, 5]
+    sync Data local = Data(new [Item], z)
+    *mut sync Data owned = new Data(new [Item], [6i64])
+    io::println(f"{total(&mut shared)} {total(&mut local)} {total(&mut *owned)}")
+    0
+}

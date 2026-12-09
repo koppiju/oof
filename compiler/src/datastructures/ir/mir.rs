@@ -951,6 +951,10 @@ pub enum RtOpKind {
     Expose { link: Place, pointer: Place },
     /// `L`: the root containing `place` must have a zero link count
     CheckUnlinked { place: Place },
+    /// `T`: the heap storage the value at `place` owns must have zero link counts; the storage root containing the
+    /// place is not inspected. The check of a value that moves into shared-mutable storage
+    /// (`passes::hbc::sync_moves`)
+    CheckIsolated { place: Place },
     /// `R`: the buffer must have a zero link count
     CheckBufferUnlinked { buffer: Place },
     /// `a`: register a held view on the root of `place`, held by `holder` (a `lock` block or a match arm)

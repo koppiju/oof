@@ -355,7 +355,9 @@ L0002  check  lifetime  overwriting `a` destroys its old value, and the compiler
 ```
 
 The isolation check of a task start (see [Concurrency](../concurrency.md)) is discharged the same way: a value
-that lies in a tracked region into which no link points is isolated.
+that lies in a tracked region into which no link points is isolated. So is the isolation check of a value that
+moves into [`sync` storage](../concurrency.md#lock-blocks); there, a link variable that may point into the value
+and is used after the move is a compile error, like a link used after the destruction of its target.
 
 Links stored in heap objects that the function reaches through links — such as the `prev` links of a doubly
 linked list that a function is given a link to, or the edges of a graph — usually cannot be bounded statically and

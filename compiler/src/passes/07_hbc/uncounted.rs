@@ -61,7 +61,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::dataflow::{forward, same_on_all_edges};
 use super::lifetime::{
-    LinkFlow, LocalLinks, Tgt, buffer_roots, destruction_roots, link_target_roots, unlinked_test_roots,
+    LinkFlow, LocalLinks, Tgt, buffer_roots, destruction_roots, link_target_roots, owned_roots,
+    unlinked_test_roots,
 };
 use super::sorted_defs;
 use super::summaries::destroyed_places;
@@ -207,6 +208,11 @@ fn exposure(
                 // the test of `unlinked` inspects the roots a destruction of the place would check (D159)
                 StatementKind::Rt(op) if let RtOpKind::CheckUnlinked { place } = &op.kind => {
                     event(s, unlinked_test_roots(rel, body, place, &counted_local))
+                }
+                // the isolation check of a value that moves into shared-mutable storage reads the counts of the
+                // heap roots the value owns
+                StatementKind::Rt(op) if let RtOpKind::CheckIsolated { place } = &op.kind => {
+                    event(s, owned_roots(rel, body, place))
                 }
                 StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => event(s, TySet::all()),
                 _ => {}

@@ -256,6 +256,7 @@ fn rt_locals(op: &RtOpKind, used: &mut Vec<Local>) {
         RtOpKind::Retain { link: p }
         | RtOpKind::Release { link: p }
         | RtOpKind::CheckUnlinked { place: p }
+        | RtOpKind::CheckIsolated { place: p }
         | RtOpKind::CheckBufferUnlinked { buffer: p }
         | RtOpKind::EnterView { place: p, .. }
         | RtOpKind::ExitView { place: p, .. }

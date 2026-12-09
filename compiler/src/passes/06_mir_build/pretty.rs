@@ -203,6 +203,7 @@ fn rt(op: &RtOp, ty: &dyn Fn(TyId) -> String) -> String {
         RtOpKind::Replace { new, old } => format!("replace({}, {})", place(new), place(old)),
         RtOpKind::Expose { link, pointer } => format!("expose({}, {})", place(link), place(pointer)),
         RtOpKind::CheckUnlinked { place: p } => format!("check_unlinked({})", place(p)),
+        RtOpKind::CheckIsolated { place: p } => format!("check_isolated({})", place(p)),
         RtOpKind::CheckBufferUnlinked { buffer } => format!("check_buffer_unlinked({})", place(buffer)),
         RtOpKind::EnterView { place: p, mutable, .. } => format!("enter_view({}, mut={mutable})", place(p)),
         RtOpKind::ExitView { place: p, mutable } => format!("exit_view({}, mut={mutable})", place(p)),

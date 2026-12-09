@@ -514,6 +514,20 @@ impl EntryKind {
     }
 }
 
+/// The operation of the isolation check (`T`) of a value that moves into shared-mutable storage, as the description of
+/// its site says it: `value` names the value, `into` the storage (`passes::hbc::sync_moves`).
+pub fn sync_move_operation(value: &str, into: &str) -> String {
+    format!("{SYNC_MOVE}{value} into {into}")
+}
+
+/// Whether `operation` is the operation of an isolation check built by [`sync_move_operation`] (the other isolation
+/// checks are those of task starts).
+pub fn is_sync_move(operation: &str) -> bool {
+    operation.starts_with(SYNC_MOVE)
+}
+
+const SYNC_MOVE: &str = "moving ";
+
 /// Category of a report entry: the property that is checked (or assumed).
 pub fn category(kind: RtKind) -> &'static str {
     match kind {

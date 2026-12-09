@@ -807,7 +807,8 @@ void oofrt_task_free(oofrt_task *task);
  * that has been cancelled (false on the main thread) */
 bool oofrt_cancelled(void);
 
-/* T: isolation of a value used by a context (book: `concurrency.md`, "Isolation"). The generated glue reports every
+/* T: isolation of a value used by a context (book: `concurrency.md`, "Isolation"), or of a value that moves into
+ * shared-mutable storage (no `self`; such a value stores no links to other storage). The generated glue reports every
  * heap root of the value's ownership subtree (`oofrt_iso_root`) and the root of every link stored in it
  * (`oofrt_iso_link`); `oofrt_iso_finish` then checks that no counted link from outside points into a heap root of
  * the subtree and that no stored link points outside of it, except into shared-mutable storage, into `self` (the

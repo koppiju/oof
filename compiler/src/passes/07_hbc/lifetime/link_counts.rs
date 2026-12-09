@@ -63,6 +63,23 @@ pub(crate) fn unlinked_test_roots(
     destruction_roots(rel, body, std::slice::from_ref(place), place.is_whole_root(), counted_local)
 }
 
+/// Root types whose link counts the isolation check of the value at `place` reads (`RtOpKind::CheckIsolated`): the
+/// heap roots the value owns, except shared-mutable objects, which the check does not enter; not the root
+/// containing the place (all types if the value's type is unknown).
+pub(crate) fn owned_roots(rel: &TypeRel, body: &Body, place: &Place) -> TySet {
+    match rel.place_ty(&body.locals, place) {
+        Some(ty) => unshared_heap_roots(rel, ty),
+        None => TySet::all(),
+    }
+}
+
+/// The heap roots a value of type `ty` owns, without shared-mutable objects.
+fn unshared_heap_roots(rel: &TypeRel, ty: TyId) -> TySet {
+    let mut heap = rel.heap_roots_of_value(ty);
+    heap.set.retain(|t| !matches!(rel.kind(*t), TyKind::Sync { .. }));
+    heap
+}
+
 /// Root types whose link counts a destruction group's check reads.
 pub(crate) fn group_inspected(rel: &TypeRel, body: &Body, places: &[Place]) -> TySet {
     destruction_roots(rel, body, places, true, &|l| !body.uncounted_roots.contains(&l))
@@ -82,10 +99,10 @@ pub(crate) fn isolated_ty(rel: &TypeRel, body: &Body, mode: CaptureMode, arg: &O
 /// except shared-mutable objects, which the check does not enter (all types if the value's type is unknown). It
 /// compares the count of each of them with the links found inside the value.
 pub(crate) fn isolation_roots(rel: &TypeRel, body: &Body, mode: CaptureMode, arg: &Operand) -> TySet {
-    let Some(ty) = isolated_ty(rel, body, mode, arg) else { return TySet::all() };
-    let mut heap = rel.heap_roots_of_value(ty);
-    heap.set.retain(|t| !matches!(rel.kind(*t), TyKind::Sync { .. }));
-    heap
+    match isolated_ty(rel, body, mode, arg) {
+        Some(ty) => unshared_heap_roots(rel, ty),
+        None => TySet::all(),
+    }
 }
 
 /// Possible root types of the targets of the links a value of type `ty` holds: a link (or slice, or optional of

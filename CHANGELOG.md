@@ -8,6 +8,15 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Fixed an unsound case of `sync` storage: a link taken before a value moved into `sync` storage kept reaching the
+  value afterwards, outside of any lock (`l := &y[0]`, then `lock shared as mut d { d.items = y }`, then `*l`: a data
+  race). A value that owns heap storage now moves into `sync` storage only while no link points into what it owns: by
+  an assignment, `push`, `replace` or `swap` through the binding of a `lock` block, through a function that is lent
+  the binding for writing, as the first value of a `sync` variable or of an object behind a `*sync` owner. The
+  lifetime analysis proves it where the value is built in place or its links have ended; a link variable that is used
+  after the move is a compile error that names the link and its later use; otherwise an isolation check `T` stays and
+  is reported. The server of `estd.web` keeps two such checks (a connection that is parked, and the array its expired
+  connections are moved to), and its to-do example one more for the list it stores back.
 - Fixed (memory safety): a function that moved an owned value between two places it reached only through links
   stored behind a parameter (`h.to.next = replace(&mut h.from.next, none)`, also in a destructor or with the holder
   passed by value) did not tell its callers. A link into the moved object was then not seen where its new owner

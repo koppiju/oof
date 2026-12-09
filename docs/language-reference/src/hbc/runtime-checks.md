@@ -12,7 +12,7 @@ which may fail and then panic, or **bookkeeping**, which cannot fail but maintai
 | `A` | access | an access to a storage root while a [held view](links-views.md#held-views) of it may be active, a task may hold a view on it, or it is shared-mutable storage | the access conflicts with an active held view or a task's view, or accesses shared-mutable storage without holding its lock |
 | `O` | ownership | moving an owner into a place inside a heap object | the destination is owned by the moved object |
 | `B` | bounds | indexing with a non-constant index | the index is out of range |
-| `T` | isolation | the start of a [task](../concurrency.md#isolation) that is given a value by move or by link | a link connects the value with storage the task cannot use |
+| `T` | isolation | the start of a [task](../concurrency.md#isolation) that is given a value by move or by link; a move of a value that owns heap storage [into `sync` storage](../concurrency.md#lock-blocks) | a link connects the value with storage the task cannot use; a link points into the storage the moved value owns |
 | `S` | assumption | an [`assume`](assume.md) statement whose condition the compiler cannot prove (*since 0.0.6*) | the condition is false |
 | `D` | deadlock | a wait (`Future::join`, `Future::cancel`) that may happen while the thread holds a lock, or a `lock` on shared-mutable storage whose place in the [lock order](../concurrency.md#nested-locks) is not proven ([deadlock freedom](../concurrency.md#deadlock-freedom)) | the thread holds a lock on shared-mutable storage (before a join), or a lock that does not come before the new one (before a `lock`) |
 | `P` | stack | entering a function through which a recursion without a proven depth is entered ([the stack](stack.md); *since 0.0.12, preview*) | less stack remains than the code up to the next stack check can need |
@@ -341,8 +341,8 @@ tree — cost nothing as long as no exclusive view and no checked write of the s
 
 ### Count fusion
 
-A link count is read only by lifetime checks, relocation checks, tests of `unlinked` and the isolation check of a
-task start. Between two of these, only the net change of the count matters. The compiler therefore also removes
+A link count is read only by lifetime checks, relocation checks, tests of `unlinked` and isolation checks (of a
+task start, or of a value that moves into `sync` storage). Between two of these, only the net change of the count matters. The compiler therefore also removes
 link counting *per use*: a link that is counted and released again before any check of its root can run is not
 counted at all.
 
