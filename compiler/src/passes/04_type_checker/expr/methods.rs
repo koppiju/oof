@@ -181,8 +181,8 @@ impl<'p> Checker<'p> {
         self.emit(d);
     }
 
-    /// A method of the inherent impls of the receiver's struct or enum. The type arguments of a generic type are
-    /// the leading type arguments of its methods.
+    /// A method of the inherent impls of the receiver's struct or enum: of those whose impl covers the receiver's
+    /// instance (D131). The type arguments of the impl, found from the instance, lead the type arguments.
     // the parameters describe the call
     #[allow(clippy::too_many_arguments)]
     fn call_inherent_method(
@@ -196,9 +196,17 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> ExprId {
         let methods = self.check_visible_fns(&m.name.name, &methods, m.name.span);
-        let mut known = self.type_args_of(recv.ty);
-        known.extend(m.explicit.iter().copied());
-        let cands: Vec<Cand> = methods.iter().map(|f| self.cand_of(*f, false, &known, ex)).collect();
+        let mut cands: Vec<Cand> = Vec::new();
+        for f in &methods {
+            if let Some(mut known) = self.impl_args_for(*f, recv.ty) {
+                known.extend(m.explicit.iter().copied());
+                cands.push(self.cand_of(*f, false, &known, ex));
+            }
+        }
+        if cands.is_empty() && !methods.is_empty() {
+            self.report_uncovered_instance(&m.name.name, recv.ty, &methods, m.name.span);
+            return self.reject_call(args, span, origin);
+        }
         self.finish_method_call(&cands, recv, m, args, span, origin)
     }
 

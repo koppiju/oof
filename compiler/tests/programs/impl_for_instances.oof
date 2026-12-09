@@ -1,0 +1,29 @@
+//@ run
+// Inherent impls for some instances of a generic type (D131): their functions exist only for those instances.
+use std.io
+
+copy struct Node[T](T value)
+
+impl Node[T] {
+    T .get() { this.value }
+}
+
+impl Node[u32] {
+    u32 .twice() { this.value * 2 }
+    Self zero() { Node(0) }
+}
+
+copy struct Pair[A, B](A first, B second)
+
+impl Pair[T, u8] {
+    u8 .tag() { this.second }
+}
+
+u8 main() {
+    n := Node(21u32)
+    m := Node(-5i64)
+    z := Node[u32]::zero()
+    p := Pair(true, 7u8)
+    io::println("% % % % %", n.twice(), n.get(), m.get(), z.get(), p.tag())
+    0
+}

@@ -117,11 +117,31 @@ used by types; a new parameter whose name is close to a visible type (`Pont` nex
 fix. The parameter list `impl[T] ..` of 0.0.1 to 0.0.6 is an error with a fix that moves the bounds into the
 header.
 
-The members of `impl Type[T, ..]` are generic over the impl's parameters. An inherent impl of a generic type must
-apply the type to the impl's type parameters, in the order of the type's parameters (`impl Pair[A, B]` for
-`struct Pair[A, B]`; the names may differ from those of the declaration). A type may have several inherent impls; an
-impl whose parameters have bounds (`impl List[T: Eq] { .. }`) adds functions that can be called only for the
-instances satisfying them.
+The members of `impl Type[T, ..]` are generic over the impl's parameters. An inherent impl may also be written for
+some instances only (*since 0.0.7*): a concrete one, `impl Node[u32] { .. }`, or a partially concrete one,
+`impl Pair[T, u8] { .. }`. Its functions exist only for the instances its type covers; calling one on another
+instance (`n.twice()` with `n: Node[i64]`) is an error that names the instances the function is defined for. A type
+may have several inherent impls; an impl whose parameters have bounds (`impl List[T: Eq] { .. }`) adds functions
+that can be called only for the instances satisfying them. A name may not be defined in two impls whose types
+overlap (`impl Node[T]` and `impl Node[u32]` both cover `Node[u32]`): there is no specialization, and the error
+labels both definitions. Impls of disjoint instances (`impl Node[u8]`, `impl Node[u32]`) may use the same names.
+
+```oof
+copy struct Node[T](T value)
+
+impl Node[T] {
+    T .get() { this.value }
+}
+
+impl Node[u32] {
+    u32 .twice() { this.value * 2 }          // only for `Node[u32]`
+}
+
+u32 a = Node(21u32).twice()                  // 42
+i64 b = Node(5i64).twice()                   // error: `twice` is not defined for `Node[i64]`
+```
+
+For an associated function named through its type, the type's arguments select the impl: `Node[u32]::make()`.
 
 A generic struct declared `@impl(Clone)` is a clone type for exactly those type arguments for which all its field
 types are.

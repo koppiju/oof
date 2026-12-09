@@ -57,6 +57,7 @@ mod errsets;
 mod expr;
 mod generics;
 mod impl_headers;
+mod impl_instances;
 mod infer;
 mod init_order;
 mod items;
@@ -99,6 +100,7 @@ pub fn check_program(program: &Program, diags: &mut Diags) -> Typed {
     cx.struct_sigs();
     cx.enum_sigs();
     cx.fn_sigs();
+    cx.check_overlapping_impl_fns();
     cx.trait_impl_rules();
     cx.static_types();
     cx.enum_rules();

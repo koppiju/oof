@@ -171,6 +171,55 @@ impl Types {
         self.intern(new)
     }
 
+    /// The arguments of the type parameters of `pattern` (an impl's self type, `Pair[T, u8]`) for which it denotes
+    /// `actual` (`Pair[i32, u8]` gives `[i32]`; D131), or `None` if `pattern` does not cover `actual`. A parameter
+    /// occurring twice must match equal types; untyped literals and error types in `actual` match anything.
+    /// Parameters that do not occur in `pattern` stay `None`.
+    pub fn instance_args(&self, pattern: TyId, actual: TyId) -> Option<Vec<Option<TyId>>> {
+        let mut args = Vec::new();
+        self.match_instance(pattern, actual, &mut args).then_some(args)
+    }
+
+    fn match_instance(&self, pattern: TyId, actual: TyId, args: &mut Vec<Option<TyId>>) -> bool {
+        let (pk, ak) = (self.kind(pattern), self.kind(actual));
+        if let TyKind::Param { index, .. } = pk {
+            let i = *index as usize;
+            if args.len() <= i {
+                args.resize(i + 1, None);
+            }
+            return match args[i] {
+                Some(bound) => bound == actual,
+                None => {
+                    args[i] = Some(actual);
+                    true
+                }
+            };
+        }
+        if matches!(ak, TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error | TyKind::Never) {
+            return true;
+        }
+        match (pk, ak) {
+            (TyKind::Struct { def: d1, args: a1 }, TyKind::Struct { def: d2, args: a2 })
+            | (TyKind::Enum { def: d1, args: a1 }, TyKind::Enum { def: d2, args: a2 }) => {
+                d1 == d2 && a1.len() == a2.len() && a1.iter().zip(a2).all(|(p, a)| self.match_instance(*p, *a, args))
+            }
+            (TyKind::Array { elem: p, len: lp }, TyKind::Array { elem: a, len: la }) => lp == la && self.match_instance(*p, *a, args),
+            (TyKind::Optional(p), TyKind::Optional(a))
+            | (TyKind::Buffer(p), TyKind::Buffer(a))
+            | (TyKind::Promise(p), TyKind::Promise(a))
+            | (TyKind::Smu(p), TyKind::Smu(a)) => self.match_instance(*p, *a, args),
+            (TyKind::Owner { mutable: mp, target: p }, TyKind::Owner { mutable: ma, target: a })
+            | (TyKind::Link { mutable: mp, target: p }, TyKind::Link { mutable: ma, target: a })
+            | (TyKind::Slice { mutable: mp, elem: p }, TyKind::Slice { mutable: ma, elem: a }) => {
+                mp == ma && self.match_instance(*p, *a, args)
+            }
+            (TyKind::Raw { mutable: mp, own: op, target: p }, TyKind::Raw { mutable: ma, own: oa, target: a }) => {
+                mp == ma && op == oa && self.match_instance(*p, *a, args)
+            }
+            _ => pattern == actual,
+        }
+    }
+
     /// Calls `f` on the kind of `ty` and of every type it contains.
     pub fn visit_ty(&self, ty: TyId, f: &mut dyn FnMut(&TyKind)) {
         let kind = self.kind(ty);

@@ -17,8 +17,8 @@ use crate::utils::diag::Diag;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct OverloadKey {
     self_def: Option<DefId>,
-    /// the trait (for trait members) or the trait impl (for its members): their functions do not overload the
-    /// inherent ones
+    /// the trait (for trait members) or the impl (for its members): the functions of different impls do not
+    /// overload each other
     scope: Option<DefId>,
     module: ModuleId,
     name: String,
@@ -380,7 +380,7 @@ impl<'p> Checker<'p> {
         let (module, item, sig, is_extern) = (info.module, info.item, &info.f.sig, info.is_extern);
         let key = OverloadKey {
             self_def: info.self_def,
-            scope: info.trait_decl.or(info.trait_impl.and(self.program.def(def).parent)),
+            scope: info.trait_decl.or(self.program.def(def).parent),
             module,
             name: sig.name.name.clone(),
             is_method: fsig.receiver.is_some(),

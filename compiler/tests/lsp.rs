@@ -855,3 +855,19 @@ fn rename_refuses_names_that_cannot_change() {
     assert_eq!(message, "there is no name to rename here");
     client.shutdown();
 }
+
+#[test]
+fn completion_offers_only_the_methods_of_impls_covering_the_instance() {
+    let main = uri(&workspace("completion_instances").join("main.oof"));
+    let mut client = Client::start();
+    let program = "copy struct Node[T](T v)\nimpl Node[T] { T .get() { this.v } }\nimpl Node[u32] { u32 .twice() { this.v * 2 } }\n\
+                   u8 main() {\n    a := Node(1u32)\n    b := Node(1i64)\n";
+    let text = format!("{program}    x := a.\n    0\n}}\n");
+    client.open(&main, &text);
+    let items = client.completions_after(&main, &text, "a.", 0);
+    assert!(items.iter().any(|i| i.starts_with("twice")), "{items:#?}");
+    let text = format!("{program}    x := b.\n    0\n}}\n");
+    client.change(&main, 2, &text);
+    let items = client.completions_after(&main, &text, "b.", 0);
+    assert!(items.iter().any(|i| i.starts_with("get")) && !items.iter().any(|i| i.starts_with("twice")), "{items:#?}");
+}

@@ -121,7 +121,6 @@ fn generic_enums_and_patterns() {
 fn generic_impls() {
     ok("copy struct S[T](T v)\nimpl S[T] { &T .get() { &this.v } u0 mut.set(T v) { this.v = v } }\n\
         u8 main() { mut s := S(1u8); s.set(2); u8 x = *s.get(); 0 }");
-    err("copy struct S[T](T v)\nimpl S[i32] { }\nu8 main() { 0 }", "must apply the type to the impl's type parameters");
     err("copy struct S(i32 v)\nimpl[T] S { }\nu8 main() { 0 }", "`impl[..]` was removed");
     // a second inherent impl with a bound adds methods only for the instances that satisfy it
     err(
@@ -180,4 +179,31 @@ fn type_arguments_on_the_type_of_a_path() {
     ok(&format!("{decl}u8 main() {{ a := S[u8]::empty(); b := S[u8]::other[i32](&a); S[i32] c = b; 0 }}"));
     // the type's arguments given twice: more type arguments than `empty` takes
     err(&format!("{decl}u8 main() {{ a := S[u8]::empty[u8](); 0 }}"), "`empty` takes 1 type argument but 2 given");
+}
+
+#[test]
+fn impls_for_some_instances() {
+    // functions of an impl of a concrete or partially concrete instance exist only for matching instances (D131)
+    let decl = "copy struct Node[T](T v)\nimpl Node[T] { T .get() { this.v } }\nimpl Node[u32] { u32 .twice() { this.v * 2 } }\n\
+                copy struct Pair[A, B](A a, B b)\nimpl Pair[T, u8] { u8 .small() { this.b } }\n";
+    ok(&format!("{decl}u8 main() {{ n := Node(3u32)\n u32 a = n.get() + n.twice()\n p := Pair(true, 1u8)\n u8 s = p.small()\n 0 }}"));
+    let d = error_with(
+        &format!("{decl}u8 main() {{ n := Node(3i64)\n i64 x = n.twice()\n 0 }}"),
+        "`twice` is not defined for `Node[i64]`",
+    );
+    assert!(d.labels.iter().any(|l| l.msg.contains("defined only for `Node[u32]`")), "{d:#?}");
+    err(&format!("{decl}u8 main() {{ p := Pair(true, 1u16)\n u8 s = p.small()\n 0 }}"), "`small` is not defined for `Pair[u1, u16]`");
+    // the same name in overlapping impls
+    err_labeled(
+        "copy struct Node[T](T v)\nimpl Node[T] { u8 .f() { 1 } }\nimpl Node[u32] { u8 .f() { 2 } }\nu8 main() { 0 }",
+        "`f` is defined twice for the instances that `Node[T]` and `Node[u32]` have in common",
+        &["`f` is defined here, for `Node[T]`"],
+    );
+    // disjoint instances may share names
+    ok("copy struct Node[T](T v)\nimpl Node[u8] { u8 .f() { 1 } }\nimpl Node[u32] { u8 .f() { 2 } }\n\
+        u8 main() { a := Node(1u8)\n b := Node(1u32)\n u8 x = a.f() + b.f()\n 0 }");
+    // associated functions through the instance on the path
+    ok("copy struct Node[T](T v)\nimpl Node[u32] { Self one() { Node(1) } }\nu8 main() { n := Node[u32]::one()\n 0 }");
+    err("copy struct Node[T](T v)\nimpl Node[u32] { Self one() { Node(1) } }\nu8 main() { n := Node[i8]::one()\n 0 }",
+        "`one` is not defined for `Node[i8]`");
 }

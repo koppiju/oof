@@ -258,7 +258,8 @@ impl FileView<'_> {
     /// in this file.
     pub(super) fn members_of(&self, ty: TyId) -> Vec<DefId> {
         let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
-        let members = match typed.types.kind(dereferenced(typed, ty)) {
+        let ty = dereferenced(typed, ty);
+        let members = match typed.types.kind(ty) {
             TyKind::Struct { def, .. } => {
                 let fields = typed.structs.get(def).into_iter().flat_map(|s| s.fields.iter().map(|f| f.def));
                 fields.chain(self.methods(typed, *def)).collect()
@@ -266,7 +267,12 @@ impl FileView<'_> {
             TyKind::Enum { def, .. } => self.methods(typed, *def),
             _ => Vec::new(),
         };
-        members.into_iter().filter(|d| self.accessible(*d)).collect()
+        // the functions of an impl of other instances (`impl Node[u32]` for a `Node[i64]`, D131) do not apply
+        let covers = |f: &DefId| match fn_sig(typed, *f).and_then(|s| s.self_ty) {
+            Some(pattern) => typed.types.instance_args(pattern, ty).is_some(),
+            None => true,
+        };
+        members.into_iter().filter(|d| self.accessible(*d) && covers(d)).collect()
     }
 
     /// The methods of the struct or enum `def`.

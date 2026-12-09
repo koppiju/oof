@@ -400,7 +400,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether two impl self types may denote a common type: equal up to type parameters, which match anything.
-    fn may_overlap(&self, a: TyId, b: TyId) -> bool {
+    pub(super) fn may_overlap(&self, a: TyId, b: TyId) -> bool {
         if a == b {
             return true;
         }

@@ -354,12 +354,20 @@ impl<'p> Checker<'p> {
         }
         let fs = self.check_visible_fns(name, fs, span);
         let fs: Vec<DefId> = fs.into_iter().filter(|f| self.fns.contains_key(f)).collect();
-        if !known.is_empty() {
-            for f in &fs {
+        // the type's arguments select the impls covering the instance (D131)
+        let mut cands: Vec<Cand> = Vec::new();
+        for f in &fs {
+            let Some(known) = self.path_type_args(*f, known) else { continue };
+            if !known.is_empty() {
                 self.check_explicit_count(*f, known.len(), span);
             }
+            cands.push(self.cand_of(*f, true, &known, ex));
         }
-        let cands: Vec<Cand> = fs.iter().map(|f| self.cand_of(*f, true, known, ex)).collect();
+        if cands.is_empty() && !fs.is_empty() {
+            let instance = self.instance_of_path(fs[0], known);
+            self.report_uncovered_instance(name.rsplit("::").next().unwrap_or(name), instance, &fs, span);
+            return self.reject_call(args, span, origin);
+        }
         let Some(resolved) = self.resolve_overload(name, &cands, args, span) else {
             return self.error_expr(span, origin);
         };

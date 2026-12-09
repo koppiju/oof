@@ -213,8 +213,8 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// An inherent impl must be in the module that declares its struct or enum; the self type of a generic one
-    /// is the type applied to the impl's type parameters in order (`impl Pair[A, B]`).
+    /// An inherent impl must be in the module that declares its struct or enum. Its type may be any instance of a
+    /// generic one, also a concrete or partially concrete one (`impl Node[u32]`, `impl Pair[T, u8]`, D131).
     fn check_inherent_impl(&mut self, module: ModuleId, imp: &ast::ImplItem, self_ty: TyId, self_def: Option<DefId>) -> bool {
         let Some(self_def) = self_def else {
             if !self.is_error_or_never(self_ty) {
@@ -236,19 +236,6 @@ impl<'p> Checker<'p> {
                 .note("the methods of a type are found in its module")
                 .hint("move the impl into the module of the type, or declare a trait for the methods");
             self.emit(d);
-        }
-        let args = self.type_args_of(self_ty);
-        let identity = self.identity_args(&self.generics.clone());
-        if args != identity {
-            let name = self.program.def(self_def).name.clone();
-            let params: Vec<String> = self.generics_of(self_def).params.iter().map(|p| p.name.clone()).collect();
-            self.error_because(
-                imp.self_ty.span,
-                "an inherent `impl` of a generic type must apply the type to the impl's type parameters",
-                "the methods of a generic type are defined for all its instances",
-                format!("write `impl {1}[{0}]`", params.join(", "), name),
-            );
-            return false;
         }
         true
     }
