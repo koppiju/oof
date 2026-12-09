@@ -41,7 +41,7 @@
     }],
     "semanticTokenTypes": [
       { "id": "declarationKeyword", "superType": "keyword", "description": "A keyword that declares an item: `struct`, `enum`, `trait`, `impl`, `errset`, `extern`, `fn`." },
-      { "id": "modifierKeyword", "superType": "keyword", "description": "A storage modifier: `mut`, `override`, `unsafe`." },
+      { "id": "modifierKeyword", "superType": "keyword", "description": "A modifier: `mut`, `override`, `as`, `own` (of `#own T`)." },
       { "id": "visibilityModifier", "superType": "modifier", "description": "The modifiers `pub` and `copy`." },
       { "id": "constantKeyword", "superType": "keyword", "description": "A keyword that denotes a value: `true`, `false`, `none`, `some`." }
     ],

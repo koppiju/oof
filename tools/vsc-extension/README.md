@@ -6,7 +6,7 @@ Language support for oof (`.oof`) files:
   `smu`, attributes (`@affine`, `@impl(Clone)`, `@!strict`), primitive and user types with their sigils (`?*mut Node`,
   `&smu i64`, `[]mut T`, `[T; N]`, `fn i32 (i32) !E`), function and method definitions (`T name(`, `T .name(`,
   `T mut.name(`), calls, move calls (`p->join()`), parameters and declared names, `::` paths, fields, numeric
-  literals with suffixes, character and string literals with escapes and `%` placeholders, error ids and constants
+  literals with suffixes, character and string literals with escapes, f-strings with their holes as code, error ids and constants
   in capitals, the error operators (`!`, `!!`, `?!`), and doc, line and nested block comments; the reserved words
   `class` and `static` and invalid escapes are marked as errors. The scopes are the standard TextMate names
   (`keyword.control`, `storage.type`, `entity.name.function`, `support.type.primitive`, ...), so every common theme
@@ -27,12 +27,13 @@ change when the server starts. In VS Code's default dark themes (Dark Modern, Da
 
 | Words | Scope (grammar) | Semantic token type | Colour |
 |---|---|---|---|
-| `if` `else` `match` `while` `for` `loop` `in` `return` `break` `continue` `oof` `catch` `assume` `context` `lock` `use` `extend` | `keyword.control.*` | `keyword` | violet `#C586C0` |
+| `if` `else` `match` `while` `for` `loop` `in` `return` `break` `continue` `oof` `catch` `assume` `context` `lock` `use` `extend` `unsafe` | `keyword.control.*` | `keyword` | violet `#C586C0` |
 | `struct` `enum` `trait` `impl` `errset` `extern` `fn` | `storage.type.*` | `declarationKeyword` | dark blue `#569CD6` |
-| `mut` `smu` `override` `unsafe` | `storage.modifier.*` | `modifierKeyword` (`smu`: grammar only) | dark blue `#569CD6` |
+| `mut` `smu` `override` `as` `own` (of `#own T`) | `storage.modifier.*` | `modifierKeyword` (`smu`: grammar only) | dark blue `#569CD6` |
 | `true` `false` `none` `some` | `constant.language.*` | `constantKeyword` | dark blue `#569CD6` |
 | `pub` `copy` | `storage.modifier.* variable.other.enummember.oof` | `visibilityModifier` | light blue `#4FC1FF` (like variants) |
-| `as` `new` `typeof` `sizeof`, `this`, `Self`, `discard` | `keyword.operator.*`, `variable.language.this`, `entity.name.type.self`, `keyword.other.discard` | none (grammar only) | as the theme colours these scopes |
+| `new` `typeof` `sizeof`, `this`, `Self`, `discard` `ignore` | `keyword.operator.*`, `variable.language.this`, `entity.name.type.self`, `keyword.other.discard` | none (grammar only) | as the theme colours these scopes |
+| f-string holes `f"x = {x:>8}"` | `meta.embedded.line.oof` (code), `constant.other.placeholder.oof` (`:>8`) | the words in the hole | as code |
 
 The colours come from the theme files of VS Code (`theme-defaults/themes/dark_vs.json`, included by
 `dark_plus.json` and `dark_modern.json`): `storage`, `storage.type`, `storage.modifier` and `constant.language` are

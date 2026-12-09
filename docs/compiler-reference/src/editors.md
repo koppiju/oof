@@ -114,12 +114,13 @@ After an edit, the next request waits for the front end only (see above).
   and error ids, modules; besides keywords, the contextual modifier `copy` and attributes (`@affine`). Mutable
   variables (`mut`, `smu`) carry the modifier `mutable`, declarations `declaration`, names of the standard library
   `defaultLibrary`. A function called with `->` is a method, like one called with `.`. Only the control-flow
-  keywords (`if`, `match`, `return`, `use`, ...) have the type `keyword`; the others have types of their own that
-  editors can colour separately: `declarationKeyword` (`struct`, `enum`, `trait`, `impl`, `errset`, `extern`,
-  `fn`), `modifierKeyword` (`mut`, `override`, `unsafe`), `visibilityModifier` (`pub`, `copy`) and
-  `constantKeyword` (`true`, `false`, `none`, `some`). The operator words (`as`, `new`, `typeof`, `sizeof`),
-  `this`, `Self` and `discard` are left to the editor's syntax colouring. The VS Code extension maps these types to
-  the scopes its grammar uses for the same words.
+  keywords (`if`, `match`, `return`, `use`, ...) and `unsafe` (*since 0.0.7*) have the type `keyword`; the others
+  have types of their own that editors can colour separately: `declarationKeyword` (`struct`, `enum`, `trait`,
+  `impl`, `errset`, `extern`, `fn`), `modifierKeyword` (`mut`, `override`, and since 0.0.7 `as` and the `own` of
+  `#own T`), `visibilityModifier` (`pub`, `copy`) and `constantKeyword` (`true`, `false`, `none`, `some`). The
+  operator words (`new`, `typeof`, `sizeof`), `this`, `Self`, `discard` and `ignore` are left to the editor's syntax
+  colouring. Keywords in the holes of f-strings are classified like any others. The VS Code extension maps these
+  types to the scopes its grammar uses for the same words.
 - **Code actions** offer the mechanical fixes of diagnostics as quick fixes: replacing `class` by `struct` (or
   `@affine struct`), removing `static` from a global, replacing the braces of an enum's variant list by parentheses,
   removing `@explicit` or a misplaced `@implicit`, replacing `!!` on an optional by `?!`, and removing `!` or `!!`

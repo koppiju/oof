@@ -45,7 +45,7 @@ impl Area for Shape {
 @affine struct Log(u32 id)
 
 impl Log {
-    @implicit pub u0 drop(Self self) { io::println("drop log %", self.id) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop log {self.id}") }
 }
 
 @affine struct Stack[T](
@@ -113,55 +113,55 @@ u8 main() {
     f32 z = 1.5e-3f32
     f64 w = 2.0 + 1e9
     calls += 1
-    io::println("% % % % %", x, y, z, w, calls)
-    io::println("%", GREETING.len)
+    io::println(f"{x} {y} {z} {w} {calls}")
+    io::println(f"{GREETING.len}")
 
     // characters with escapes
     chars := ['a', '\n', '\x41', '\'', '\\']
-    io::println("%", chars.len)
+    io::println(f"{chars.len}")
 
     // links, owners and slices
     mut p := Point(1, 2)
     &mut Point lp = &mut p
     lp.x += 10
     q := Point(p.x, p.y)
-    io::println("point % %", q.x, q.y)
+    io::println(f"point {q.x} {q.y}")
     mut nums := new [i32]
     nums.push(4)
     nums.push(9)
     []mut i32 view = nums[..]
     view[0] = 5
     []i32 tail = nums[1..]
-    io::println("% %", tail.len, nums[0..=1].len)
+    io::println(f"{tail.len} {nums[0..=1].len}")
 
     // owners with `*mut T`, optionals and the error operators
     root := new Node(1, none, new [*mut Node])
     mut ?*mut Node maybe = some(root)
-    if some(n) = maybe { io::println("node %", n.value) }
+    if some(n) = maybe { io::println(f"node {n.value}") }
     maybe = none
-    io::println("%", maybe == none)
+    io::println(f"{maybe == none}")
     ?u32 got = parse("42") catch { none }
-    io::println("% %", got?!, bounded("7", 10)!!)
+    io::println(f"{got?!} {bounded("7", 10)!!}")
     u32 safe = bounded("500", 10) catch e {
         match e {
             RangeErr::TOO_BIG => 10,
             _ => 0,
         }
     }
-    io::println("safe %", safe)
+    io::println(f"safe {safe}")
 
     // generics, traits, lambdas and function pointers
     mut Stack[i32] st = Stack::empty()
     st.push(1)
-    io::println("% %", st.len(), largest(3, 9))
+    io::println(f"{st.len()} {largest(3, 9)}")
     s := Shape::Rect(2.0, 3.0)
-    io::println("% %", s.area(), s.larger_than(&Shape::Dot))
+    io::println(f"{s.area()} {s.larger_than(&Shape::Dot)}")
     add := op_for('+')
     fn u32 ([]char) !ParseErr parser = parse
-    io::println("% %", add(2, 3), parser("5")!!)
-    io::println("% %", sum3([1, 2, 3]), smallest(4, 2))
+    io::println(f"{add(2, 3)} {parser("5")!!}")
+    io::println(f"{sum3([1, 2, 3])} {smallest(4, 2)}")
     l := Level::High
-    io::println("%", l as u8)
+    io::println(f"{l as u8}")
 
     // structured concurrency: contexts, `smu` storage, locks, promises (moved by `->`)
     smu i64 counter = 0
@@ -169,7 +169,7 @@ u8 main() {
     b := context { count(&counter, 100) }
     a->join()
     Promise::join(b)
-    lock counter as v, HITS as h { io::println("counter % hits %", v, h) }
+    lock counter as v, HITS as h { io::println(f"counter {v} hits {h}") }
 
     // loops, `discard`, `typeof` / `sizeof`
     mut k := 0
@@ -183,8 +183,8 @@ u8 main() {
     discard typeof(k)
     k2 := k
     log := Log(k2 as u32)
-    io::println("% %", log.id, unlinked(log))
+    io::println(f"{log.id} {unlinked(log)}")
     flag := !(k != 0) && true || false
-    io::println("% %", flag, (k << 2) | (7 & 3) ^ ~0)
+    io::println(f"{flag} {(k << 2) | (7 & 3) ^ ~0}")
     0
 }

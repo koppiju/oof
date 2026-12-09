@@ -506,6 +506,35 @@ fn semantic_tokens_tell_types_from_values() {
     client.shutdown();
 }
 
+#[test]
+fn semantic_tokens_colour_as_own_and_unsafe_and_f_string_holes() {
+    let main = uri(&workspace("semantic_tokens_0_0_7").join("main.oof"));
+    let text = "use std.io\nu8 main() {\n    x := 5\n    #own u8 p = unsafe (&x as #u8) as #own u8\n    \
+                io::println(f\"{x as u8} {x}\")\n    ignore p\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let tokens = semantic_tokens(&mut client, &main, text);
+    let kinds =
+        |word: &str| tokens.iter().filter(|(t, _, _)| t == word).map(|(_, ty, _)| ty.clone()).collect::<Vec<_>>();
+    // `as` and `own` like `mut`, `unsafe` like control flow (D126); the `as` in the f-string's hole too
+    assert_eq!(kinds("as"), vec!["modifierKeyword"; 3], "{tokens:?}");
+    assert_eq!(kinds("own"), vec!["modifierKeyword"; 2], "{tokens:?}");
+    assert_eq!(kinds("unsafe"), vec!["keyword"], "{tokens:?}");
+    client.shutdown();
+}
+
+#[test]
+fn completion_works_in_the_holes_of_f_strings() {
+    let main = uri(&workspace("completion_fstrings").join("main.oof"));
+    let mut client = Client::start();
+    let text = "use std.io\ncopy struct Point(i32 x, i32 y)\nu8 main() {\n    p := Point(1, 2)\n    \
+                io::println(f\"at {p.}\")\n    0\n}\n";
+    client.open(&main, text);
+    let items = client.completions_after(&main, text, "{p.", 0);
+    assert!(items.iter().any(|i| i.starts_with("x")) && items.iter().any(|i| i.starts_with("y")), "{items:#?}");
+    client.shutdown();
+}
+
 impl Client {
     /// The completion items at the end of the `n`-th occurrence of `needle` in the document `uri` with contents
     /// `text`, as `label: detail`.

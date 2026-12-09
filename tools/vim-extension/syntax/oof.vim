@@ -20,15 +20,18 @@ syn match oofOperator display '?!\|??\|!!\|:=\|::\|\.\.=\|\.\.'
 " Keywords
 syn keyword oofConditional if else match
 syn keyword oofRepeat      while for loop
-syn keyword oofStatement   return break continue discard assume
-syn keyword oofKeyword     as catch context lock in new oof unsafe use fn typeof sizeof
+syn keyword oofStatement   return break continue discard ignore assume unsafe
+syn keyword oofKeyword     catch context lock in new oof use fn typeof sizeof
 syn keyword oofStructure   struct enum errset trait impl extend extern
 " `class` (replaced by `struct`, 0.0.5) and `static` (0.0.2) are reserved without meaning: shown as errors.
 syn keyword oofObsolete    class static
-syn keyword oofModifier    mut pub override
+" `as` and `mut` share the colour of modifiers (0.0.7), `unsafe` that of control flow (D126)
+syn keyword oofModifier    mut pub override as
 " Contextual modifiers: `copy` before `struct` and `enum`, `smu` before a declared type or name (`smu i64 x`, `&smu T`).
 syn match   oofModifier    '\<copy\ze\_s\+\%(struct\|enum\)\>'
 syn match   oofModifier    '\<smu\ze\s\+[[:alpha:]_?*&#[]'
+" `own` after `#`: the owning raw pointer `#own T` (0.0.7)
+syn match   oofModifier    '\%(#\s*\)\@<=own\ze\s\+[[:alpha:]_?*&#[]'
 " `empty` and `all` are the builtin error sets in error clauses (`!all`) and error set declarations.
 syn match   oofErrsetBuiltin '\%(!\s*\)\@<=\<\%(empty\|all\)\>'
 syn match   oofErrsetBuiltin '\%(^\s*\%(pub\s\+\)\=errset\s.*\)\@<=\<\%(empty\|all\)\>'
@@ -77,11 +80,14 @@ syn match oofFloat  display '\<\d[0-9_]*\%(f32\|f64\)\>'
 syn match  oofEscape    display contained '\\\%([nrt0\\'"]\|x\x\x\)'
 syn match  oofBadEscape display contained '\\\%([nrt0\\'"]\|x\x\x\)\@!.'
 syn match  oofCharacter display "'\%([^\\']\|\\\%([nrt0\\'\"]\|x\x\x\)\)'" contains=oofEscape
-syn region oofString    start='"' skip='\\\\\|\\"' end='"\|$' contains=oofEscape,oofBadEscape,oofFormat,@Spell
+syn region oofString    start='"' skip='\\\\\|\\"' end='"\|$' contains=oofEscape,oofBadEscape,@Spell
+" f-strings (0.0.7): `{{`/`}}` escape braces, holes `{expr}` / `{expr:spec}` are code
+syn region oofFString   matchgroup=oofString start='\<f"' skip='\\\\\|\\"' end='"\|$' contains=oofEscape,oofBadEscape,oofFBrace,oofFHole,@Spell
+syn match  oofFBrace    display contained '{{\|}}'
+" the format specification after `:` ends the hole together with the `}`
+syn region oofFHole     matchgroup=oofFormat start='{\%({\)\@!' end=':\%(:\)\@![^}"]*}\|}' contained contains=TOP
 " oof has no loop labels: `'outer` is an error
 syn match  oofLabel     display "'\h\w*\>'\@!"
-" `%` in a format string is replaced by the next argument of `print`/`println`
-syn match  oofFormat    display contained '%'
 
 " Comments: `//`, doc comments `///`, nested block comments
 syn keyword oofTodo         contained TODO FIXME XXX NOTE
@@ -115,6 +121,8 @@ hi def link oofNumber       Number
 hi def link oofFloat        Float
 hi def link oofEscape       SpecialChar
 hi def link oofFormat       SpecialChar
+hi def link oofFBrace       SpecialChar
+hi def link oofFString      String
 hi def link oofCharacter    Character
 hi def link oofString       String
 hi def link oofTodo         Todo

@@ -3,11 +3,12 @@
 //! plus keywords, the contextual modifier `copy` and attributes. Functions called with `->` are methods, like the ones
 //! called with `.`.
 //!
-//! Only the control-flow keywords are sent as `keyword` (which VS Code colours like `keyword.control`); the others have
-//! token types of their own (declaring, modifying and constant keywords, the modifiers `pub` and `copy`), which the VS
-//! Code extension maps to the TextMate scopes its grammar gives them, so both colour a word alike. The keywords that
-//! are operators (`as`, `new`, `typeof`, `sizeof`), `this`, `Self`, `discard` and the reserved words are left to the
-//! grammar.
+//! Only the control-flow keywords (and `unsafe`, D126) are sent as `keyword` (which VS Code colours like
+//! `keyword.control`); the others have token types of their own (declaring, modifying and constant keywords, the
+//! modifiers `pub` and `copy`), which the VS Code extension maps to the TextMate scopes its grammar gives them, so both
+//! colour a word alike. `as` and the contextual `own` of `#own T` are modifying keywords like `mut` (0.0.7). The
+//! keywords that are operators (`new`, `typeof`, `sizeof`), `this`, `Self`, `discard`, `ignore` and the reserved words
+//! are left to the grammar. Keywords in the holes of f-strings are classified too.
 //!
 //! Names are classified by the symbol table (uses and declarations), primitive types and type parameters by their
 //! names; keywords and attributes come from the tokens of the file. A position keeps the first classification it
@@ -21,7 +22,7 @@ use lsp_types::{
 use crate::datastructures::ir::ast::{self, ItemKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{Symbol, SymbolKind};
-use crate::passes::lexer::{Keyword, Punct, TokenKind, lex};
+use crate::passes::lexer::{FPart, Keyword, Punct, TokenKind, lex};
 use crate::passes::type_checker::is_primitive_type;
 
 use super::FileView;
@@ -262,25 +263,37 @@ fn keyword_token_type(k: Keyword) -> Option<TokenType> {
     use Keyword as K;
     Some(match k {
         K::If | K::Else | K::Match | K::While | K::For | K::Loop | K::In | K::Return | K::Break | K::Continue
-        | K::Oof | K::Catch | K::Assume | K::Context | K::Lock | K::Use | K::Extend => TokenType::Keyword,
+        | K::Oof | K::Catch | K::Assume | K::Context | K::Lock | K::Use | K::Extend | K::Unsafe => TokenType::Keyword,
         K::Struct | K::Enum | K::Trait | K::Impl | K::Errset | K::Extern | K::Fn => TokenType::DeclarationKeyword,
-        K::Mut | K::Override | K::Unsafe => TokenType::ModifierKeyword,
+        K::Mut | K::Override | K::As => TokenType::ModifierKeyword,
         K::Pub => TokenType::VisibilityModifier,
         K::True | K::False | K::None | K::Some => TokenType::ConstantKeyword,
-        K::As | K::New | K::Typeof | K::Sizeof | K::This | K::SelfType | K::Discard | K::Ignore | K::Class
-        | K::Static => {
+        K::New | K::Typeof | K::Sizeof | K::This | K::SelfType | K::Discard | K::Ignore | K::Class | K::Static => {
             return None;
         }
     })
 }
 
-/// The keywords and the attributes (`@name`, `@!name`) among the tokens of the file.
+/// The keywords, the contextual `own` of `#own T` and the attributes (`@name`, `@!name`) among the tokens of the file,
+/// also in the holes of f-strings.
 fn keyword_and_attribute_tokens(tokens: &[crate::passes::lexer::Token]) -> Vec<Token> {
     let mut out = Vec::new();
     for (i, t) in tokens.iter().enumerate() {
-        match t.kind {
+        match &t.kind {
+            TokenKind::FStr(parts) => {
+                for part in parts {
+                    if let FPart::Hole(hole) = part {
+                        out.extend(keyword_and_attribute_tokens(&hole.tokens));
+                    }
+                }
+            }
+            TokenKind::Ident(name)
+                if name == "own" && i > 0 && tokens[i - 1].kind == TokenKind::Punct(Punct::Hash) =>
+            {
+                out.push(Token { span: t.loc, ty: TokenType::ModifierKeyword, modifiers: 0 });
+            }
             TokenKind::Keyword(k) => {
-                if let Some(ty) = keyword_token_type(k) {
+                if let Some(ty) = keyword_token_type(*k) {
                     out.push(Token { span: t.loc, ty, modifiers: 0 });
                 }
             }

@@ -24,7 +24,7 @@ const alt = (words) => words.join('|');
 /** All reserved words of the lexer. */
 const KEYWORDS = [
     'as', 'assume', 'break', 'catch', 'class', 'context', 'continue', 'discard', 'else', 'enum', 'errset', 'extend',
-    'extern', 'false', 'fn', 'for', 'if', 'impl', 'in', 'lock', 'loop', 'match', 'mut', 'new', 'none', 'oof',
+    'extern', 'false', 'fn', 'for', 'if', 'ignore', 'impl', 'in', 'lock', 'loop', 'match', 'mut', 'new', 'none', 'oof',
     'override', 'pub', 'return', 'Self', 'sizeof', 'some', 'static', 'struct', 'this', 'trait', 'true', 'typeof',
     'unsafe', 'use', 'while',
 ];
@@ -62,7 +62,7 @@ const ERRSET = `(?!(?:${NOT_A_NAME})\\b)${PATH}`;
  * `smu T`, growable and fixed arrays `[T]` / `[T; N]`, and function pointers `[unsafe] fn T (T, ..) !E`.
  */
 const TYPE = '(?<ty>'
-    + '(?:[?*&#]\\s*(?:(?:mut|smu)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|smu\\s+)*'
+    + '(?:[?*&#]\\s*(?:(?:mut|smu|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|smu\\s+)*'
     + '(?:'
     + '\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]'
     + `|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*)?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)`
@@ -115,9 +115,31 @@ const repository = {
         beginCaptures: { 0: { name: 'punctuation.definition.string.begin.oof' } },
         end: '"|$',
         endCaptures: { 0: { name: 'punctuation.definition.string.end.oof' } },
+        patterns: [{ include: '#escapes' }],
+    },
+    // f-strings (0.0.7): `{{` and `}}` are braces, a hole `{expr}` / `{expr:spec}` is code
+    fstrings: {
+        name: 'string.quoted.double.format.oof',
+        begin: '\\bf"',
+        beginCaptures: { 0: { name: 'punctuation.definition.string.begin.oof' } },
+        end: '"|$',
+        endCaptures: { 0: { name: 'punctuation.definition.string.end.oof' } },
         patterns: [
             { include: '#escapes' },
-            { name: 'constant.other.placeholder.oof', match: '%' },
+            { name: 'constant.character.escape.brace.oof', match: '\\{\\{|\\}\\}' },
+            {
+                name: 'meta.embedded.line.oof',
+                contentName: 'source.oof',
+                begin: '\\{',
+                beginCaptures: { 0: { name: 'punctuation.section.embedded.begin.oof' } },
+                // the format specification after `:` closes the hole together with the `}`
+                end: '(:(?!:)[^}"]*)?(\\})',
+                endCaptures: {
+                    1: { name: 'constant.other.placeholder.oof' },
+                    2: { name: 'punctuation.section.embedded.end.oof' },
+                },
+                patterns: [{ include: '$self' }],
+            },
         ],
     },
     escapes: {
@@ -242,7 +264,7 @@ const repository = {
             {
                 // casts: `x as u32`, `p as #char`
                 match: `\\b(as)\\s+${TYPE_AHEAD}${TYPE}`,
-                captures: { 1: { name: 'keyword.operator.as.oof' }, 2: typeCapture },
+                captures: { 1: { name: 'storage.modifier.as.oof' }, 2: typeCapture },
             },
             {
                 // empty growable arrays: `new [*mut Node]` (not list literals such as `new [&b; 3]`)
@@ -305,15 +327,18 @@ const repository = {
             { name: 'keyword.control.assume.oof', match: '\\bassume\\b' },
             { name: 'keyword.control.concurrency.oof', match: '\\b(?:context|lock)\\b' },
             { name: 'keyword.control.import.oof', match: '\\b(?:use|extend)\\b' },
-            { name: 'keyword.other.discard.oof', match: '\\bdiscard\\b' },
+            { name: 'keyword.other.discard.oof', match: '\\b(?:discard|ignore)\\b' },
+            // `unsafe` has the colour of control flow (D126)
+            { name: 'keyword.control.unsafe.oof', match: '\\bunsafe\\b' },
             { name: 'storage.type.$0.oof', match: '\\b(?:struct|enum|trait|impl|errset|extern)\\b' },
             { name: 'storage.type.function.oof', match: '\\bfn\\b' },
-            { name: 'storage.modifier.$0.oof', match: '\\b(?:mut|override|unsafe)\\b' },
+            { name: 'storage.modifier.$0.oof', match: '\\b(?:mut|override)\\b' },
             { name: shownModifier('pub'), match: '\\bpub\\b' },
             // contextual: `copy` before `struct`/`enum`, `smu` in declarations and types
             { name: shownModifier('copy'), match: '\\bcopy\\b(?=\\s+(?:struct|enum)\\b)' },
             { name: 'storage.modifier.smu.oof', match: '\\bsmu\\b(?=\\s+[A-Za-z_?*&#\\[])' },
-            { name: 'keyword.operator.as.oof', match: '\\bas\\b' },
+            // `as` has the colour of modifiers such as `mut` (0.0.7)
+            { name: 'storage.modifier.as.oof', match: '\\bas\\b' },
             { name: 'keyword.operator.new.oof', match: '\\bnew\\b' },
             { name: 'keyword.operator.$0.oof', match: '\\b(?:typeof|sizeof)\\b' },
             { name: 'constant.language.boolean.oof', match: '\\b(?:true|false)\\b' },
@@ -377,7 +402,9 @@ const repository = {
     types: {
         patterns: [
             { include: '#comments' },
-            { name: 'storage.modifier.$0.oof', match: '\\b(?:mut|smu|unsafe)\\b' },
+            { name: 'storage.modifier.$0.oof', match: '\\b(?:mut|smu)\\b' },
+            { name: 'storage.modifier.own.oof', match: '(?<=#)\\s*own\\b' },
+            { name: 'keyword.control.unsafe.oof', match: '\\bunsafe\\b' },
             { name: 'storage.type.function.oof', match: '\\bfn\\b' },
             { name: 'entity.name.type.self.oof', match: '\\bSelf\\b' },
             { name: 'support.type.primitive.oof', match: `\\b(?:${PRIMITIVES})\\b` },
@@ -441,7 +468,7 @@ const repository = {
 
 /** Top-level rules; when two match at the same position, the earlier one wins. */
 const patterns = [
-    'comments', 'strings', 'chars', 'function-definition', 'attributes', 'type-declaration', 'import', 'error-clause',
+    'comments', 'fstrings', 'strings', 'chars', 'function-definition', 'attributes', 'type-declaration', 'import', 'error-clause',
     'typed-binding', 'type-expressions', 'numbers', 'keywords', 'builtins', 'calls', 'namespaces', 'type-names',
     'fields', 'operators', 'punctuation',
 ].map((rule) => ({ include: `#${rule}` }));
