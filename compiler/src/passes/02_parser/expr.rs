@@ -259,8 +259,10 @@ impl Parser {
             }
             TokenKind::Keyword(Keyword::New) => self.new_expr(),
             TokenKind::Keyword(Keyword::Unsafe) if !self.nth_is(1, Punct::LBrace) => {
+                // the prefix form covers the whole following expression, assignments included (D126):
+                // `unsafe *p = v` is `unsafe { *p = v }`
                 self.bump();
-                let operand = self.prefix()?;
+                let operand = self.expr()?;
                 Ok(mk(ExprKind::Unsafe(Box::new(operand)), self.span_from(lo)))
             }
             TokenKind::Keyword(Keyword::Discard) => {

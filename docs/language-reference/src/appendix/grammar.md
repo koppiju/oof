@@ -168,7 +168,8 @@ shift           = additive { ( "<<" | ">>" ) additive } ;
 additive        = mult { ( "+" | "-" ) mult } ;
 mult            = cast { ( "*" | "/" | "%" ) cast } ;
 cast            = prefix { "as" type } ;
-prefix          = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "unsafe" | "discard" ) prefix
+prefix          = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "discard" ) prefix
+                | "unsafe" expression
                 | "new" "[" type "]"                                  // empty growable array
                 | postfix ;
 postfix         = primary_expr { call_args

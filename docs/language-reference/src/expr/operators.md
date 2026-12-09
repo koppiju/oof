@@ -8,7 +8,7 @@ Operators are listed from the highest precedence (binding most tightly) to the l
 |---|---|---|---|
 | 1 | `::` | path separator | — |
 | 2 | `f(..)`  `e[i]`  `e.f`  `e.m(..)`  `e->f(..)`  `e!`  `e!!`  `e?!`  `e catch { }` | postfix | left to right |
-| 3 | `-`  `!`  `~`  `&`  `&mut`  `*`  `new`  `unsafe`  `discard` | prefix | right to left |
+| 3 | `-`  `!`  `~`  `&`  `&mut`  `*`  `new`  `discard` | prefix | right to left |
 | 4 | `as` | conversion | left to right |
 | 5 | `*`  `/`  `%` | multiplicative | left to right |
 | 6 | `+`  `-` | additive | left to right |
@@ -24,7 +24,8 @@ Operators are listed from the highest precedence (binding most tightly) to the l
 | 16 | `..`  `..=` | range | non-associative |
 | 17 | `=`  `+=`  `-=`  `*=`  `/=`  `%=`  `&=`  `\|=`  `^=`  `<<=`  `>>=` | assignment | non-associative |
 
-Jump expressions (`return`, `break`, `continue`) take an operand that extends as far to the right as possible.
+Jump expressions (`return`, `break`, `continue`) take an operand that extends as far to the right as possible, and
+so does the prefix form `unsafe e` (*since 0.0.7*): `unsafe *p = v` is `unsafe { *p = v }`.
 
 *Non-associative* means that two operators of the same level cannot be chained without parentheses:
 `a < b < c` and `a == b == c` are compile errors; `(a < b) == c` and `a < b == c` (different levels) are allowed.
@@ -44,7 +45,8 @@ shift        = additive { ( "<<" | ">>" ) additive } ;
 additive     = mult { ( "+" | "-" ) mult } ;
 mult         = cast { ( "*" | "/" | "%" ) cast } ;
 cast         = prefix { "as" type } ;
-prefix       = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "unsafe" | "discard" ) prefix
+prefix       = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "discard" ) prefix
+             | "unsafe" expression                        // covers the whole following expression
              | "new" "[" type "]"                         // empty growable array, see below
              | postfix ;
 postfix      = primary_expr { call_args | "[" expression "]" | "." identifier [ "::" type_args ] [ call_args ]
@@ -54,7 +56,7 @@ argument     = [ identifier ":" ] expression ;
 assign_op    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
 ```
 
-The prefix operand of `unsafe` is never a block: `unsafe {` starts an [unsafe block](../unsafe.md#unsafe-contexts).
+The operand of `unsafe` is never a block: `unsafe {` starts an [unsafe block](../unsafe.md#unsafe-contexts).
 The tokens `&&` and `!!` in prefix position stand for two operators: `&&e` is `&(&e)`, `&&mut e` is `&(&mut e)`
 and `!!e` is `!(!e)`. A method name may be followed by explicit type arguments (`v.map[u32](f)`); brackets after a
 method name that are not followed by call arguments index the field of that name instead (see
@@ -113,7 +115,7 @@ Links are not dereferenced automatically by operators: write `*r + 1`, not `r + 
 | `&mut e` | mutable place of type `T` | `&mut T` | mutable link to the place |
 | `*e` | `*T`, `*mut T`, `&T`, `&mut T`, `#T`, `#mut T` | place of type `T` | dereference |
 | `new e` | value of type `T` | `*mut T` | heap allocation (*since 0.0.6*; converts to `*T` where expected) |
-| `unsafe e` | any | same as `e` | evaluates `e` in an unsafe context |
+| `unsafe e` | any | same as `e` | evaluates `e` in an unsafe context (`e` extends to the end of the expression) |
 | `discard e` | any | `u0` | evaluates `e` and destroys its value |
 
 - Unary `-` applied to an untyped integer literal produces a negative untyped literal: `i8 x = -128` is valid.
@@ -135,8 +137,10 @@ Links are not dereferenced automatically by operators: write `*r + 1`, not `r + 
   name, `Self`, a name starting with an upper-case letter, a type with type arguments or a function type, possibly
   under `*`, `&`, `?`, `#` or an array type. Otherwise it is a one-element list: `new [Point]` and `new [*u8]` are
   empty, `new [x]` and `new [*p]` hold one element. Allocation failure panics.
-- `unsafe e`: the unsafe context extends over the whole operand `e` and nothing else: in `unsafe f() + g()` only the
-  call of `f` is in the unsafe context.
+- `unsafe e`: the operand extends as far to the right as possible, assignments included (*since 0.0.7*; until
+  0.0.6 it was a prefix operand of level 3): `unsafe f() + g()` puts both calls in the unsafe context, and
+  `unsafe *p = v` is `unsafe { *p = v }`. To limit the context, use parentheses or a block:
+  `(unsafe f()) + g()`.
 - `discard e` evaluates `e` and destroys the result immediately (if it is a place of a move type, the place is
   moved-out afterwards).
 

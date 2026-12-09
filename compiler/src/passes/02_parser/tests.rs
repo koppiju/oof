@@ -406,7 +406,12 @@ fn prefix_operators() {
     assert_eq!(e("- -a"), "(neg (neg a))");
     assert_eq!(e("-a * b"), "(* (neg a) b)");
     assert_eq!(e("discard f()"), "(discard (call f))");
-    assert_eq!(e("unsafe f() + g()"), "(+ (unsafe (call f)) (call g))");
+    // the prefix `unsafe` covers the whole following expression (D126)
+    assert_eq!(e("unsafe f() + g()"), "(unsafe (+ (call f) (call g)))");
+    assert_eq!(e("unsafe *p = v"), "(unsafe (= (deref p) v))");
+    assert_eq!(e("unsafe *p[i] += 1"), "(unsafe (+= (deref (idx p i)) 1))");
+    assert_eq!(e("x = unsafe *p"), "(= x (unsafe (deref p)))");
+    assert_eq!(e("f(unsafe *p, 2)"), "(call f (unsafe (deref p)) 2)");
     assert_eq!(e("unsafe { f() }"), "(unsafe {tail (call f)})");
     assert_eq!(e("&mut *node"), "(&mut (deref node))");
 }

@@ -9,7 +9,7 @@ They are allowed only in an *unsafe context*, and the programmer is responsible 
 
 ```text
 unsafe_block = "unsafe" block ;
-unsafe_expr  = "unsafe" prefix ;            // prefix operator, see Operators
+unsafe_expr  = "unsafe" expression ;        // extends to the end of the expression, see Operators
 ```
 
 An unsafe context is
@@ -18,7 +18,9 @@ An unsafe context is
 - the operand of the prefix operator `unsafe e`.
 
 `unsafe { }` is a block-like expression; its value is the value of the block. `unsafe e` has the type and value of
-`e`. The unsafe context covers the operand only: in `unsafe f() + g()` only the call of `f` is in it.
+`e`. The operand extends as far to the right as possible, like the operand of `return` (*since 0.0.7*): in
+`unsafe f() + g()` both calls are in the unsafe context, and `unsafe *addr = value` is `unsafe { *addr = value }`.
+`x := unsafe malloc(n)` covers the call only, since the declaration is not an expression.
 
 The body of a function declared `unsafe` is *not* automatically an unsafe context; unsafe operations in it must be
 wrapped as well. `unsafe` on a function declaration states that *callers* must uphold conditions that the compiler
