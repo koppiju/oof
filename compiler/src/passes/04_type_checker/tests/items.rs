@@ -143,8 +143,17 @@ fn removed_and_misplaced_type_attributes() {
     err("@copy\ncopy struct S(i32 v)\nu8 main() { 0 }", "hint: declare a copy type");
     err("@clone\nstruct C(*i32 v)\nu8 main() { 0 }", "hint: write `@impl(Clone)`");
     err("@copy\ncopy enum E(A)\nu8 main() { 0 }", "the attribute `@copy` does not exist");
-    err("@impl(Clone)\ncopy enum E(A)\nu8 main() { 0 }", "`@impl` is only allowed on structs");
-    err("@impl(Clone)\nu8 main() { 0 }", "`@impl` is only allowed on structs");
+    err("@impl(Clone)\ncopy enum E(A)\nu8 main() { 0 }", "`@impl` cannot be written on enums [`@impl` applies to structs");
+    err("@impl(Clone)\nu8 main() { 0 }", "`@impl` cannot be written on functions");
+    // the attribute table (`datastructures::attributes`): unknown attributes and attributes in the wrong place
+    err("@tls\nstruct S(i32 v)\nu8 main() { 0 }", "`@tls` cannot be written on structs [`@tls` applies to global variables");
+    err("@inmpl(Clone)\nstruct S(i32 v)\nu8 main() { 0 }", "unknown attribute `@inmpl` [hint: did you mean `@impl`?");
+    err("@foo\nu8 main() { 0 }", "the attributes of functions are `@implicit`, `@implicit_discardable`, `@static`, `@strict`");
+    err("@!stric\nu8 main() { 0 }", "unknown attribute `@stric` [hint: did you mean `@strict`?");
+    err("@!tls\nu8 main() { 0 }", "`@tls` cannot be written on modules");
+    err("copy struct S(i32 v)\nimpl S {\n @tls\n u0 f() {}\n}\nu8 main() { 0 }", "`@tls` cannot be written on functions");
+    assert_eq!(fixed("@foo\nu8 main() { 0 }", "unknown attribute"), "u8 main() { 0 }");
+    ok("@!strict\n@implicit_discardable\nu8 main() { 0 }\n@tls\nmut i32 n = 0");
 }
 
 /// Destructors are explicit unless they are `@implicit`: an explicit one is only called explicitly, an implicit one

@@ -1,0 +1,144 @@
+//! The attributes of the language (`docs/language-reference/src/items/index.md#attributes`): where each may be
+//! written, its arguments and what it does. The type checker validates attributes against this table and the
+//! language server offers completions from it, so both always agree.
+
+/// Where an attribute may be written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttrTarget {
+    Struct,
+    Enum,
+    /// a function, method, constructor or destructor
+    Fn,
+    /// a global variable
+    Global,
+    /// an `impl` block
+    Impl,
+    /// an entry of an `extend` item
+    ExtendEntry,
+    /// the whole module, as an inner attribute `@!name` at its start
+    Module,
+}
+
+impl AttrTarget {
+    /// "structs", "functions", ..., for messages.
+    pub fn describe(self) -> &'static str {
+        match self {
+            AttrTarget::Struct => "structs",
+            AttrTarget::Enum => "enums",
+            AttrTarget::Fn => "functions",
+            AttrTarget::Global => "global variables",
+            AttrTarget::Impl => "`impl` blocks",
+            AttrTarget::ExtendEntry => "`extend` entries",
+            AttrTarget::Module => "modules (as `@!name`)",
+        }
+    }
+}
+
+/// An attribute of the language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttrSpec {
+    pub name: &'static str,
+    pub targets: &'static [AttrTarget],
+    /// the arguments it accepts (empty: none); `optional`: it may also be written without them
+    pub args: &'static [&'static str],
+    pub optional_args: bool,
+    /// what it does, in one sentence
+    pub doc: &'static str,
+}
+
+impl AttrSpec {
+    /// Whether the attribute may be written on `target`.
+    pub fn applies_to(&self, target: AttrTarget) -> bool {
+        self.targets.contains(&target)
+    }
+
+    /// The places it may be written, for messages: "functions, `impl` blocks and modules (as `@!name`)".
+    pub fn targets_text(&self) -> String {
+        let names: Vec<&str> = self.targets.iter().map(|t| t.describe()).collect();
+        match names.split_last() {
+            Some((last, [])) => last.to_string(),
+            Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+            None => String::new(),
+        }
+    }
+}
+
+/// Every attribute of the language.
+pub const ATTRIBUTES: &[AttrSpec] = &[
+    AttrSpec {
+        name: "impl",
+        targets: &[AttrTarget::Struct],
+        args: &["Clone", "Fmt"],
+        optional_args: false,
+        doc: "lets the compiler implement the listed traits field by field: `Clone` (a deep copy) and `Fmt` (formatting \
+              as `Point(x: 1, y: 2)`)",
+    },
+    AttrSpec {
+        name: "implicit",
+        targets: &[AttrTarget::Fn, AttrTarget::ExtendEntry],
+        args: &[],
+        optional_args: false,
+        doc: "on a destructor `u0 drop(Self self)`: it runs implicitly where a value goes out of scope (destructors \
+              are explicit otherwise); on an `extend` entry: the conversion is implicit",
+    },
+    AttrSpec {
+        name: "implicit_discardable",
+        targets: &[AttrTarget::Fn],
+        args: &[],
+        optional_args: false,
+        doc: "the result of the function may be ignored without `discard`",
+    },
+    AttrSpec {
+        name: "explicit",
+        targets: &[AttrTarget::ExtendEntry],
+        args: &[],
+        optional_args: false,
+        doc: "the conversion of the `extend` entry needs `as`",
+    },
+    AttrSpec {
+        name: "tls",
+        targets: &[AttrTarget::Global],
+        args: &[],
+        optional_args: false,
+        doc: "the global variable has one instance per thread",
+    },
+    AttrSpec {
+        name: "static",
+        targets: &[AttrTarget::Fn, AttrTarget::Impl, AttrTarget::Module],
+        args: &["bounds"],
+        optional_args: true,
+        doc: "static mode: every remaining runtime memory-safety check is a compile error (with `bounds`: also the \
+              bounds checks)",
+    },
+    AttrSpec {
+        name: "strict",
+        targets: &[AttrTarget::Fn, AttrTarget::Impl, AttrTarget::Module],
+        args: &[],
+        optional_args: false,
+        doc: "strict mode: every runtime check the compiler would insert is a compile error; checks written as \
+              `assume` are allowed",
+    },
+];
+
+/// The attribute named `name`, if the language has one.
+pub fn attribute(name: &str) -> Option<&'static AttrSpec> {
+    ATTRIBUTES.iter().find(|a| a.name == name)
+}
+
+/// The attributes that may be written on `target`.
+pub fn attributes_for(target: AttrTarget) -> impl Iterator<Item = &'static AttrSpec> {
+    ATTRIBUTES.iter().filter(move |a| a.applies_to(target))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inner_attributes_are_the_module_ones() {
+        let inner: Vec<&str> = attributes_for(AttrTarget::Module).map(|a| a.name).collect();
+        assert_eq!(inner, ["static", "strict"]);
+        assert_eq!(attribute("static").unwrap().targets_text(), "functions, `impl` blocks and modules (as `@!name`)");
+        assert!(attribute("affine").is_none());
+    }
+}

@@ -23,6 +23,7 @@ impl<'p> Checker<'p> {
         let program = self.program;
         for m in &program.modules {
             self.enter_module(m.id);
+            self.check_module_attrs(&m.ast.attrs);
             let module_static = self.static_mode(&m.ast.attrs);
             self.module_static.insert(m.id, module_static);
             for item in &m.ast.items {
@@ -192,6 +193,7 @@ impl<'p> Checker<'p> {
             let impl_static = self.static_mode(&item.attrs);
             let impl_generics = self.generics.clone();
             for member in &imp.items {
+                self.check_item_attrs(member);
                 let ast::ItemKind::Fn(f) = &member.kind else { continue };
                 let Some(d) = self.def_of(module, member.id) else { continue };
                 self.declare_generics(d, &impl_generics, &f.sig.generics);

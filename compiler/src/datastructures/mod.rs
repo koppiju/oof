@@ -1,3 +1,4 @@
+pub mod attributes;
 pub mod instrumentation;
 pub mod ir;
 pub mod layout;

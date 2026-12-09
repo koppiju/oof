@@ -35,6 +35,7 @@ impl<'p> Checker<'p> {
         let mut sig = TraitSig { members: Vec::new(), provided: HashSet::new() };
         let mut names: HashMap<&str, Span> = HashMap::new();
         for member in &t.items {
+            self.check_item_attrs(member);
             let ast::ItemKind::Fn(f) = &member.kind else {
                 let d = self
                     .err(member.span, "only functions can be declared in a trait")

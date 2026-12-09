@@ -17,7 +17,9 @@ use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Destructor;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::{Binding, DROP};
+use crate::datastructures::attributes::{ATTRIBUTES, AttrTarget, attribute, attributes_for};
 use crate::utils::diag::Diag;
+use crate::utils::suggest::closest;
 
 /// How a struct or enum is declared (D137), with the span of its modifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +30,36 @@ pub(super) enum TypeDecl {
     Linear(Span),
     /// without a modifier
     Affine,
+}
+
+/// Where the attributes of an item of kind `kind` apply (`None`: the item takes no attributes).
+fn attr_target(kind: &ast::ItemKind) -> Option<AttrTarget> {
+    match kind {
+        ast::ItemKind::Struct(_) => Some(AttrTarget::Struct),
+        ast::ItemKind::Enum(_) => Some(AttrTarget::Enum),
+        ast::ItemKind::Fn(_) => Some(AttrTarget::Fn),
+        ast::ItemKind::Static(_) => Some(AttrTarget::Global),
+        ast::ItemKind::Impl(_) => Some(AttrTarget::Impl),
+        ast::ItemKind::Use(_)
+        | ast::ItemKind::Extend(_)
+        | ast::ItemKind::Errset(_)
+        | ast::ItemKind::Trait(_)
+        | ast::ItemKind::Extern(_) => None,
+    }
+}
+
+/// "structs", "`use` items", ...: the items of kind `kind`, for messages.
+fn item_kind_name(kind: &ast::ItemKind) -> &'static str {
+    match attr_target(kind) {
+        Some(t) => t.describe(),
+        None => match kind {
+            ast::ItemKind::Use(_) => "`use` items",
+            ast::ItemKind::Extend(_) => "`extend` items",
+            ast::ItemKind::Errset(_) => "error sets",
+            ast::ItemKind::Trait(_) => "traits",
+            _ => "`extern` blocks",
+        },
+    }
 }
 
 /// Attributes that no longer exist, with the replacement to suggest.
@@ -41,9 +73,10 @@ impl<'p> Checker<'p> {
     // attributes
     // --------------------------------------------------------------------------------------------
 
-    /// Reports the removed attributes `@copy`, `@clone` and `@affine`, and `@impl` on items other than structs.
+    /// Checks the attributes of `item` against the attribute table (`datastructures::attributes`): removed ones
+    /// (`@copy`, `@clone`, `@affine`), unknown ones and ones that do not apply to the kind of item.
     pub(super) fn check_item_attrs(&mut self, item: &ast::Item) {
-        let is_struct = matches!(item.kind, ast::ItemKind::Struct(_));
+        let target = attr_target(&item.kind);
         for a in &item.attrs {
             if let Some((_, hint)) = REMOVED_ATTRS.iter().find(|(name, _)| *name == a.name.name) {
                 self.error_because(
@@ -52,16 +85,49 @@ impl<'p> Checker<'p> {
                     "it was replaced by a keyword or another attribute (D59)",
                     hint,
                 );
-            } else if a.name.name == "impl" && !is_struct {
-                self.error_because(
-                    a.span,
-                    "`@impl` is only allowed on structs",
-                    "the compiler implements traits from the fields of a struct",
-                    "remove `@impl`",
-                );
             } else if a.name.name == "affine" {
                 self.removed_affine(item, a.span);
+            } else if a.name.name == "pub_init" || a.name.name == "explicit" && target == Some(AttrTarget::Fn) {
+                // reported where the item is collected (`@pub_init`) or its signature is checked (`@explicit`)
+            } else {
+                self.check_attr(a, target, item_kind_name(&item.kind));
             }
+        }
+    }
+
+    /// Checks the inner attributes `@!name` of the current module.
+    pub(super) fn check_module_attrs(&mut self, attrs: &[ast::Attribute]) {
+        for a in attrs {
+            self.check_attr(a, Some(AttrTarget::Module), "modules");
+        }
+    }
+
+    /// The attribute `a` on an item of kind `target` (`None`: one that takes no attributes, `what` in messages): it
+    /// must exist and apply there.
+    fn check_attr(&mut self, a: &ast::Attribute, target: Option<AttrTarget>, what: &str) {
+        let name = a.name.name.as_str();
+        let Some(spec) = attribute(name) else {
+            let here: Vec<String> = target
+                .map(|t| attributes_for(t).map(|s| format!("`@{}`", s.name)).collect())
+                .unwrap_or_default();
+            let mut d = self.err(a.span, format!("unknown attribute `@{name}`"));
+            if let Some(near) = closest(name, ATTRIBUTES.iter().map(|s| s.name)) {
+                d = d.hint(format!("did you mean `@{near}`?"));
+            }
+            d = match here.is_empty() {
+                true => d.note(format!("{what} take no attributes")),
+                false => d.note(format!("the attributes of {what} are {}", here.join(", "))),
+            };
+            let d = d.fix(self.removal(format!("remove `@{name}`"), a.span));
+            self.emit(d);
+            return;
+        };
+        if target.is_none_or(|t| !spec.applies_to(t)) {
+            let d = self
+                .err(a.span, format!("`@{name}` cannot be written on {what}"))
+                .note(format!("`@{name}` applies to {}: {}", spec.targets_text(), spec.doc))
+                .fix(self.removal(format!("remove `@{name}`"), a.span));
+            self.emit(d);
         }
     }
 

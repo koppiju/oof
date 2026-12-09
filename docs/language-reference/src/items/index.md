@@ -82,7 +82,9 @@ The arguments of an attribute are syntactically expressions; each attribute acce
 
 An attribute applies to the next item, impl member, extern member, or `extend` entry. An *inner* attribute
 `@!name` applies to the whole module and may only appear at the start of a module, before its first item. An
-attribute in an invalid position, an unknown attribute, or the same attribute written twice is a compile error.
+attribute in an invalid position, an unknown attribute, or the same attribute written twice is a compile error (*since
+0.0.7* the compiler checks the name and the position of every attribute against its table of attributes, the one
+editors complete from, and suggests the closest name for a misspelled one).
 
 | Attribute | Applies to | Meaning | Described in |
 |---|---|---|---|
@@ -92,7 +94,7 @@ attribute in an invalid position, an unknown attribute, or the same attribute wr
 | `@implicit` | `init` constructor (planned), `extend` entry | enables implicit conversions | [Structs](structs.md#implicit-constructors), [`extend`](extend.md) |
 | `@explicit` | `extend` entry | explicit conversions | [`extend`](extend.md) |
 | `@tls` | global variable | one instance per thread | [Global variables](globals.md) |
-| `@test` | function | marks a test | [Functions](functions.md#test-functions) |
+| `@test` | function | marks a test (*planned*; reported as unknown until then) | [Functions](functions.md#test-functions) |
 | `@static` | function, impl, module (`@!static`) | forbids runtime memory-safety checks | [Static mode](../hbc/static-mode.md) |
 
 ```oof
