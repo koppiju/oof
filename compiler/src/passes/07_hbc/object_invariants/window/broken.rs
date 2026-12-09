@@ -287,10 +287,7 @@ impl Window<'_> {
     /// all `none`), or a field that holds such objects was written with a value that is not followed.
     pub(super) fn unseen_holder(&self, st: &State, t: TyId) -> Option<&'static str> {
         let rel = self.rel;
-        let links: Vec<u32> = self.inv.set.iter().filter_map(|c| match c {
-            Candidate::Up(f) | Candidate::Detached(f) if f.strukt == t => Some(f.field),
-            _ => None,
-        }).collect();
+        let links = self.inv.up_fields(t);
         let unlinked = |v: &V| matches!(v, V::Ptr(m) if links.iter().all(|b| st.val(*m, *b) == Some(V::None)));
         if st.blind.iter().any(|(s, v)| *s == t && !unlinked(v)) {
             return Some("an owner is stored as an element of an array that is not known");
