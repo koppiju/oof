@@ -6,6 +6,7 @@ pub mod instrumentation;
 pub mod ir;
 pub mod layout;
 pub mod library;
+pub mod native;
 pub mod span;
 pub mod stack;
 pub mod symbols;

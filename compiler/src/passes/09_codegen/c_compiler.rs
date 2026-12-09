@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use super::rt_cache;
 use super::stack_usage::{self, Frames, Symbols};
 use super::units::{CSources, HEADER_FILE};
+use crate::datastructures::native::NativeLibs;
 use crate::datastructures::stack::StackUse;
 use crate::utils::timing;
 
@@ -43,12 +44,13 @@ pub fn build_executable(c_source: &str, out_path: &Path) -> Result<(), String> {
 /// Like [`build_executable`], with additional compiler flags (e.g. `-fsanitize=address`).
 pub fn build_executable_with(c_source: &str, out_path: &Path, extra_flags: &[&str]) -> Result<(), String> {
     let sources = CSources::single(c_source.to_string());
-    build_with_stack_bounds(&sources, out_path, extra_flags, &Symbols::default()).map(|_| ())
+    build_with_stack_bounds(&sources, out_path, extra_flags, &NativeLibs::default(), &Symbols::default()).map(|_| ())
 }
 
 /// Like [`build_executable_with`], for the program's C code in the units `sources` (compiled at the same time: the
 /// directory holds `<out>.c` for unit 0, `<out>.<k>.c` for unit `k` and [`HEADER_FILE`] if there are several); also
-/// computes the stack bounds of the program with the functions `symbols`
+/// links the native libraries `native` after the program's objects; also computes the stack bounds of the program
+/// with the functions `symbols`
 /// ([`stack_usage::analyze`]) and links them into the executable, where the runtime sizes the stacks of the contexts
 /// and the reserve of the stack checks by them. `None` if the C compiler does not report frames and calls (only GCC
 /// does, [`Family::reports_frames`]): the executable then links the defaults of the runtime. The runtime's units
@@ -57,9 +59,10 @@ pub fn build_with_stack_bounds(
     sources: &CSources,
     out_path: &Path,
     extra_flags: &[&str],
+    native: &NativeLibs,
     symbols: &Symbols,
 ) -> Result<Option<StackUse>, String> {
-    build_with_foreign(sources, out_path, extra_flags, symbols, &|_, _| Ok(Foreign::default()))
+    build_with_foreign(sources, out_path, extra_flags, native, symbols, &|_, _| Ok(Foreign::default()))
 }
 
 /// Object files of the program that another compiler builds (the LLVM backend's module, `passes::llvm::build`), with
@@ -81,6 +84,7 @@ pub fn build_with_foreign(
     sources: &CSources,
     out_path: &Path,
     extra_flags: &[&str],
+    native: &NativeLibs,
     symbols: &Symbols,
     foreign: &ForeignBuild,
 ) -> Result<Option<StackUse>, String> {
@@ -128,10 +132,18 @@ pub fn build_with_foreign(
     inputs.push(bounds);
     let mut link = cc.command();
     // the math functions of `cix.math` (part of libc on macOS, where `-lm` is accepted as well)
-    link.arg("-o").arg(out_path).args(&inputs).arg("-lm");
-    timing::time("link", || CCompiler::finish(&cc.program, link.output()))?;
+    link.arg("-o").arg(out_path).args(&inputs).args(native.link_args()).arg("-lm");
+    // the linker's messages untranslated, so that a missing native library is recognized
+    link.env("LC_ALL", "C");
+    timing::time("link", || link_with(&cc.program, link.output(), native))?;
     runtime.keep_compiled();
     Ok(stack)
+}
+
+/// The result of the link step that ran with `output`: a library of `native` that the linker did not find is an
+/// error naming it ([`NativeLibs::missing_error`]), any other failure the error of the C compiler.
+fn link_with(program: &str, output: std::io::Result<Output>, native: &NativeLibs) -> Result<(), String> {
+    CCompiler::finish(program, output).map_err(|error| native.missing_error(&error).unwrap_or(error))
 }
 
 /// Writes the program's units `sources` into the build directory `dir` and returns their paths: unit 0 is

@@ -34,7 +34,9 @@ extern "C" {
 7. Parameter and return types must be *FFI-safe*. Only `u0` (C's `void`) and `never` (a `void` function that does
    not return, C's `_Noreturn`) are allowed as return types besides those.
 
-The C standard library is always linked. Other libraries are linked as configured on the compiler command line.
+The C standard library is always linked. Other libraries are linked as configured: on the compiler command line
+with `--link-lib <name>` and `--link-search <dir>`, or, in a `poof` package, in the `[native]` table of its
+`poof.toml`, which also applies to every program that depends on the package (*preview*).
 
 ## `@noescape`
 

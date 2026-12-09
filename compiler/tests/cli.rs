@@ -625,3 +625,35 @@ fn dependencies_are_given_with_dep() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("is not of the form `<name>=<dir>`"));
 }
+
+/// `--link-lib <name>` links a native library into the executable, with both backends (here zlib, whose `crc32`
+/// the program declares as an extern function); a library the linker does not find is an error that names it and
+/// the system package to install.
+#[test]
+fn native_libraries_are_given_with_link_lib() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-native");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = "use std.io\n\nextern \"C\" {\n    @noescape u64 crc32(u64 crc, #u8 buf, u32 len)\n}\n\n\
+                u8 main() {\n    text := \"hello\"\n    io::println(f\"{unsafe crc32(0, (text as #char) as #u8, 5)}\")\n    0\n}\n";
+    std::fs::write(dir.join("main.oof"), main).unwrap();
+    let oofc = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_oofc")).args(args).current_dir(&dir).output().unwrap();
+    for backend in ["--backend=c", "--backend=llvm"] {
+        let out = oofc(&["build", "main.oof", "-o", "crc", backend, "--link-lib", "z", "--link-search=/usr/lib"]);
+        assert!(out.status.success(), "{backend}: {}", String::from_utf8_lossy(&out.stderr));
+        let run = Command::new(dir.join("crc")).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "907060870\n", "{backend}");
+    }
+    let out = oofc(&["build", "main.oof", "-o", "crc", "--link-lib=z", "--link-lib", "oof_no_such_library"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("error: the native library `oof_no_such_library` was not found"), "{stderr}");
+    assert!(stderr.contains("because `--link-lib` on the command line asks for it"), "{stderr}");
+    assert!(stderr.contains("hint: install the development package of `liboof_no_such_library`"), "{stderr}");
+    let out = oofc(&["build", "main.oof", "--link-lib"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("`--link-lib` needs a value: `--link-lib <name>`"));
+    let out = oofc(&["build", "main.oof", "--link-lib=-lz"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("is no native library name"));
+}

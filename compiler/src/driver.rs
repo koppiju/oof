@@ -14,6 +14,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::instrumentation::{HbcMode, InstrTable, OwnershipRepr, Report, StaticMode};
 use crate::datastructures::layout::{Metadata, MirrorTier};
+use crate::datastructures::native::{NativeLibs, Origin};
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::codegen;
 use crate::passes::hbc::{self, HbcOutput};
@@ -392,17 +393,24 @@ fn damaged_items(program: &Program, diags: &[Diag]) -> Option<Vec<(ModuleId, Spa
 /// the error of the C compiler.
 pub fn compile(path: &Path, out: Option<&Path>, options: Options) -> Result<Compiled, Vec<String>> {
     let checked = check(path, &Dependencies::default(), &DiskSources, options).map_err(|r| plain::render_errors(&r.program, &r.diags))?;
-    let report = emit(&checked, out, &[], options).map_err(|e| vec![e])?;
+    let report = emit(&checked, out, &[], &NativeLibs::default(), options).map_err(|e| vec![e])?;
     let warnings = unique(&checked.warnings).into_iter().map(|d| plain::render(&checked.program, d)).collect();
     Ok(Compiled { report, table: checked.hbc.table, warnings })
 }
 
 /// The passes after [`check`]: builds the instrumentation report and, if `out` is given, generates the C code and
-/// compiles it into the executable `out` (with the C compiler flags `cflags`, then those of `OOFC_CFLAGS`). Returns
+/// compiles it into the executable `out` (with the C compiler flags `cflags`, then those of `OOFC_CFLAGS`, linking the
+/// native libraries `native`). Returns
 /// the report (with the explicit operations if `options` ask for them, and with the stack bounds of the built
 /// program), or the error of the C compiler — or, where a proven stack bound is required, of an entry point without
 /// one.
-fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String], options: Options) -> Result<Report, String> {
+fn emit(
+    checked: &Checked,
+    out: Option<&Path>,
+    cflags: &[String],
+    native: &NativeLibs,
+    options: Options,
+) -> Result<Report, String> {
     if std::env::var_os("OOFC_DUMP_MIR").is_some() {
         dump_mir(checked);
     }
@@ -433,7 +441,7 @@ fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String], options: Optio
                     timing::note(|| format!("{lines} lines, {} bytes of C, {} units", c.size(), sources.units.len()));
                     sources
                 });
-                timing::time("C build", || codegen::build_with_stack_bounds(&c, out, &flags, &symbols))?
+                timing::time("C build", || codegen::build_with_stack_bounds(&c, out, &flags, native, &symbols))?
             }
             Backend::Llvm => {
                 let generated = timing::time("LLVM codegen", || {
@@ -443,7 +451,7 @@ fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String], options: Optio
                 let generated = generated.map_err(|e| e.to_string())?;
                 timing::note(|| format!("{} bytes of IR, {} bytes of bridge", generated.ir.len(), generated.bridge.len()));
                 let units = c_units(&generated.c, &flags);
-                timing::time("LLVM build", || llvm::build::build(&generated, units, out, &flags, &symbols))?
+                timing::time("LLVM build", || llvm::build::build(&generated, units, out, &flags, native, &symbols))?
             }
         };
         if let Some(stack) = &mut report.stack {
@@ -503,7 +511,8 @@ pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=t
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
                      oofc test <file.oof> [-o <output>] [build options]\n       \
-                     (build, check and test take --dep <name>=<dir> once per dependency)\n       \
+                     (build, check and test take --dep <name>=<dir> once per dependency; build and test link native libraries\n       \
+                     with --link-lib <name> and search them in --link-search <dir>, each repeatable)\n       \
                      oofc debug-support --print-path|--lldb-commands|--gdb-commands\n       \
                      oofc lsp";
 
@@ -545,6 +554,8 @@ pub struct Job {
     pub color: ColorChoice,
     /// extra flags of the C compiler; those of the environment variable `OOFC_CFLAGS` follow them
     pub cflags: Vec<String>,
+    /// the native libraries the executable links (`--link-lib`, `--link-search`; `poof` passes those of `[native]`)
+    pub native: NativeLibs,
     /// `--warnings=error`: a program with warnings fails like one with errors (for CI)
     pub deny_warnings: bool,
     /// `--time-passes` (or the environment variable `OOFC_TIME_PASSES`): print the wall time of every pass to stderr
@@ -564,6 +575,7 @@ impl Job {
             style: DiagStyle::default(),
             color: ColorChoice::default(),
             cflags: Vec::new(),
+            native: NativeLibs::default(),
             deny_warnings: false,
             time_passes: std::env::var_os("OOFC_TIME_PASSES").is_some(),
         }
@@ -604,6 +616,10 @@ impl Job {
             "--no-start-roots" => self.options.no_start_roots = true,
             "--runtime-asserts" => self.options.runtime_asserts = true,
             "--no-empty-slots" => self.options.no_empty_slots = true,
+            _ if let Some(name) = flag.strip_prefix("--link-lib=") => {
+                self.native.add_lib(name, Origin::CommandLine).map_err(|e| format!("error: {e}"))?;
+            }
+            _ if let Some(dir) = flag.strip_prefix("--link-search=") => self.native.add_search(PathBuf::from(dir)),
             _ if let Some(name) = flag.strip_prefix("--diagnostics=") => {
                 self.style = DiagStyle::from_name(name).ok_or_else(|| {
                     format!("error: unknown diagnostics style in `{flag}` (expected `pretty` or `plain`)")
@@ -644,6 +660,11 @@ impl Job {
     }
 }
 
+/// What the option `--link-lib` or `--link-search` takes, for its usage error.
+fn option_value(option: &str) -> &'static str {
+    if option == "--link-lib" { "name" } else { "dir" }
+}
+
 /// Parses the arguments of `oofc build` (`check_only`: of `oofc check`); on a usage error, returns the message.
 fn parse_build_args(args: &[String], check_only: bool) -> Result<Job, String> {
     let mut file = None;
@@ -656,6 +677,11 @@ fn parse_build_args(args: &[String], check_only: bool) -> Result<Job, String> {
             "--dep" => {
                 let spec = it.next().ok_or_else(|| "error: `--dep` needs a dependency: `--dep <name>=<dir>`".to_string())?;
                 job.deps.add_spec(spec).map_err(|e| format!("error: {e}"))?;
+            }
+            // the forms with `=` are options of `apply_flag`, which `poof` passes on as well
+            "--link-lib" | "--link-search" => {
+                let value = it.next().ok_or_else(|| format!("error: `{a}` needs a value: `{a} <{}>`", option_value(a)))?;
+                job.apply_flag(&format!("{a}={value}"))?;
             }
             _ if let Some(spec) = a.strip_prefix("--dep=") => job.deps.add_spec(spec).map_err(|e| format!("error: {e}"))?,
             _ if job.apply_flag(a)? => {}
@@ -707,7 +733,7 @@ fn run_timed(job: &Job) -> i32 {
         eprintln!("error: the program has warnings, and `--warnings=error` makes them errors");
         return 1;
     }
-    match emit(&checked, job.out.as_deref(), &job.cflags, job.options) {
+    match emit(&checked, job.out.as_deref(), &job.cflags, &job.native, job.options) {
         Ok(report) => {
             if let Some(report::Format::Sites(cap)) = job.report {
                 let Checked { program, typed, mir, hbc, .. } = &checked;
@@ -758,7 +784,7 @@ pub fn run_tests(job: &Job) -> i32 {
     if checked.typed.tests.is_empty() {
         return run_test_executable(&exe, &[]);
     }
-    if let Err(e) = emit(&checked, Some(&exe), &job.cflags, options) {
+    if let Err(e) = emit(&checked, Some(&exe), &job.cflags, &job.native, options) {
         eprintln!("{e}");
         return 1;
     }
