@@ -14,8 +14,9 @@
 //!
 //! **Callers.** A function runs *under* the views its callers hold at the call (and those they run under): a
 //! least fixpoint over the call graph, as sets of root types ([`Under`]). Destructions call the user destructors of
-//! the destroyed values. Functions whose callers are not all known (their address is taken, they run as a context)
-//! run under every view of the program: `everything`.
+//! the destroyed values. A task start is an edge too: the task runs under the views the starting code holds at the
+//! start and those it runs under ([`under_views`] argues why no other thread's view matters). Functions whose
+//! callers are not all known (called through a pointer) run under every view of the program: `everything`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -276,7 +277,7 @@ impl Under {
 pub(crate) enum CallerKind {
     /// only by the direct calls (and destructions) the analysis sees
     Known,
-    /// it runs as a task: concurrently with the rest of the program
+    /// it runs as a task, concurrently with the code that starts it (its edges are the task starts)
     Task,
     /// through a function pointer the analysis does not resolve
     Pointer,
@@ -312,8 +313,8 @@ impl Callers {
     }
 }
 
-/// A call (or a destructor run by a destruction; `None`: an unknown callee) with the views of the caller that may
-/// be held during it.
+/// A call, a task start (the task's function), or a destructor run by a destruction (`None`: an unknown callee),
+/// with the views of the caller that may be held at it.
 pub(crate) type CallUnderViews = (Option<DefId>, BTreeSet<usize>);
 
 /// The calls of a body with the views that may be held at them.
@@ -334,6 +335,7 @@ pub(crate) fn calls_under_views(rel: &TypeRel, views: &BodyViews) -> Vec<CallUnd
             }
             None => match &bb.terminator.kind {
                 TerminatorKind::Call { callee: Callee::Fn(f), .. } => out.push((Some(*f), held.clone())),
+                TerminatorKind::Call { callee: Callee::Spawn(s), .. } => out.push((Some(s.func), held.clone())),
                 TerminatorKind::Call { callee: Callee::Indirect(_), .. } => out.push((None, held.clone())),
                 _ => {}
             },
@@ -343,7 +345,19 @@ pub(crate) fn calls_under_views(rel: &TypeRel, views: &BodyViews) -> Vec<CallUnd
 }
 
 /// The views every function may run under (see the module documentation). `everything`: all views of the program
-/// by type, for the functions whose callers are not all known.
+/// by type, for the functions called through pointers.
+///
+/// *Tasks.* A function run as a task starts from the views held where it is started, like a callee, instead of every
+/// view of the program: a lexical view of another thread can only lie on storage that thread reaches, and the
+/// storage a task reaches is its own (no other thread reaches it: values given to a task or to `sync` storage are
+/// isolated), `sync` storage (every access under its lock, which excludes the lock holders' views: see `access`),
+/// or the storage of its links, which point into the frame of the starting function (copies of links cannot be
+/// given to a task). On that frame only the starter and the tasks it starts hold views: those held at the start are
+/// in the edge, and every later access of the starter (or of a task it starts later) that reaches the storage —
+/// and through which alone a later view of it could be registered or used — is checked against the task's view
+/// (the analysis of the starter sees it held until the join), so it fails before it conflicts. The views of
+/// contexts (`ViewHolder::Context`) follow the same edges: a task the starter started and has not joined at the
+/// start is one of its views there.
 pub(crate) fn under_views(
     rel: &TypeRel,
     bodies: &HashMap<DefId, Body>,
@@ -351,7 +365,7 @@ pub(crate) fn under_views(
     everything: &Under,
 ) -> HashMap<DefId, Under> {
     let unknown = Callers::new(rel, bodies);
-    let start = |d: &DefId| if unknown.of(*d) == CallerKind::Known { Under::default() } else { everything.clone() };
+    let start = |d: &DefId| if unknown.of(*d) == CallerKind::Pointer { everything.clone() } else { Under::default() };
     let mut under: HashMap<DefId, Under> = bodies.keys().map(|d| (*d, start(d))).collect();
     let calls: Vec<(DefId, Vec<CallUnderViews>)> =
         sorted_defs(bodies).into_iter().map(|d| (d, calls_under_views(rel, &views[&d]))).collect();

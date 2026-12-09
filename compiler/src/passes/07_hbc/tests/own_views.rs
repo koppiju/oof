@@ -73,10 +73,21 @@ fn functions_called_through_pointers_keep_their_checks() {
 #[test]
 fn accesses_through_stored_links_keep_their_checks() {
     let o = run("struct Cell(usize v)\nstruct Holder(*mut Cell c)\nu0 bump(&mut Holder h) { h.c.v += 1 }\n\
+                 u8 main() { mut c := Cell(2)\n q := thread::spawn { &mut Cell l = &mut c\n l.v += 1 }\n \
+                 mut h := Holder(new Cell(1))\n p := thread::spawn bump(&mut h)\n p->join()\n q->join()\n 0 }");
+    assert!(o.errors().is_empty(), "{:?}", o.errors());
+    // `h.c.v` lies in the heap object the owner `h.c` points to, a root of its own, which the view of the task
+    // started before (and still running at the start of `bump`) may be held on as far as the types tell
+    assert!(!o.all_proven("bump", RtKind::AccessCheck));
+}
+
+/// A task runs under the views held where it is started: a task joined before is no view there, whatever it
+/// viewed.
+#[test]
+fn accesses_through_stored_links_under_no_view_at_the_start_are_proven() {
+    let o = run("struct Cell(usize v)\nstruct Holder(*mut Cell c)\nu0 bump(&mut Holder h) { h.c.v += 1 }\n\
                  u8 main() { mut h := Holder(new Cell(1))\n p := thread::spawn bump(&mut h)\n p->join()\n \
                  mut c := Cell(2)\n q := thread::spawn { &mut Cell l = &mut c\n l.v += 1 }\n q->join()\n 0 }");
     assert!(o.errors().is_empty(), "{:?}", o.errors());
-    // `h.c.v` lies in the heap object the owner `h.c` points to, a root of its own, which the other task's view may
-    // be held on as far as the types tell
-    assert!(!o.all_proven("bump", RtKind::AccessCheck));
+    assert!(o.all_proven("bump", RtKind::AccessCheck));
 }

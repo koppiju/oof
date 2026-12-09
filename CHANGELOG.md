@@ -86,6 +86,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   may hold a view ... in a `lock` block on `sync` storage"); it now has none (the todo-api example of the web
   package: 78 instead of 173 checks). Accesses that may conflict with `lock` blocks on ordinary storage, match arms
   or tasks keep their checks, and those still read the lock state at run time.
+- Fewer access checks in code run by tasks: a function run as a task is checked against the views held where the
+  task is started (and those the starting code runs under), like a called function, instead of every `lock` block
+  and match arm of the program. The helpers a server's workers call (`Json::str`, request routing, connection
+  handling) had a check `A` because some handler matched a value of the same type in place ("a caller may hold a
+  view ... in a match arm that binds it in place"); the todo-api example of the web package has 4 access checks
+  left instead of 32.
 - Fix: a link taken through the binding of a `lock` block on `sync` storage could outlive the block
   (`keep = &r.n`, used after the block) and race with other threads, with no check in the report. Such links (also
   derived ones: fields, slices, method results, inner blocks and match arms) now must not leave the block: storing

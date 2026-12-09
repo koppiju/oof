@@ -279,6 +279,11 @@ registers its own view. The checks stay where this is not known:
 - accesses through a second link (a link stored in the target, an owner, a growable array's elements);
 - links with several possible origins (assigned on several paths).
 
+The task's other accesses (to storage it creates or reaches through further links) are checked only against the
+views that may be held where it is started, as for a called function ([Which accesses are
+checked](hbc/links-views.md#which-accesses-are-checked)): no `lock` block or match arm of another thread can hold
+a view on storage the task reaches unless the starting code held it at the start.
+
 A call that *definitely* passes a link to a variable a running task holds a view on is a compile error, like the
 direct access, when the callee (or a function it passes the link to) accesses the variable through it in a way
 that conflicts with the view:

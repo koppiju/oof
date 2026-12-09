@@ -1,0 +1,39 @@
+//@ run
+//@ report: 2 checks (1 isolation, 1 lifetime)
+// A task runs under the views held where it is started, not under every view of the program: `total` reads the
+// items of the list it is given while `grow` holds an in-place view of an item's shape elsewhere (never while a
+// worker runs), and needs no access check.
+use std.io
+use std.thread
+
+enum Shape(Circle(i64 r), Poly([i64] points))
+struct Item(Shape shape, i64 weight)
+
+impl Item {
+    u0 mut.grow() {
+        match this.shape {
+            Shape::Poly(p) => p.push(1),
+            _ => {}
+        }
+    }
+}
+
+i64 total(&[Item] items) {
+    mut i64 n = 0
+    for &it in items { n += it.weight }
+    n
+}
+
+i64 work(&[Item] items) { total(items) }
+
+u8 main() {
+    mut items := new [Item(Shape::Circle(2), 3), Item(Shape::Poly(new [1, 2]), 4)]
+    for &mut it in items { it.grow() }
+    t := thread::spawn work(&items)
+    u := thread::spawn work(&items)
+    a := t->join()
+    b := u->join()
+    for &mut it in items { it.grow() }
+    io::println(f"{a} {b} {total(&items)}")
+    0
+}
