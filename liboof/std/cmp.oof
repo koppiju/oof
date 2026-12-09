@@ -97,6 +97,19 @@ i8 slice_order[T: Ord]([]T a, []T b) {
     if a.len < b.len { -1 } else { 0 }
 }
 
+/// Optionals are equal if both are empty or both hold equal payloads: `?T` implements `Eq` where `T` does, so an
+/// optional field takes part in `@impl(Eq)` and `?T` meets a bound `T: Eq`. The payloads are compared in place,
+/// through links bound by the matches.
+impl Eq for ?T: Eq {
+    u1 .eq(&Self other) {
+        if some(x) = this {
+            if some(y) = other { return x == y }
+            return false
+        }
+        *other == none
+    }
+}
+
 /// `a == b` of two optionals of a copy type whose payload implements `Eq` without a built-in `==` (a struct or enum
 /// declared `@impl(Eq)`, say): both empty, or both holding equal payloads. The payloads are copied, not bound in
 /// place, so the comparison needs no view of the optionals. Called by the compiler.

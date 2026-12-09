@@ -239,7 +239,8 @@ error, *since 0.0.12, preview*). Bits shifted out are discarded;
 sequences whose elements support them (below) and for types implementing the `Ord` trait. `==` and `!=` are defined
 for all primitive types except `u0`, enums without payloads, raw pointers, function pointers and links (address
 equality), sequences whose elements support `==`, optionals whose payload type supports `==` (`none == none`; *since
-0.0.8* also an optional of a copy type whose payload implements `Eq`, such as a type declared `@impl(Eq)`), and
+0.0.8* also an optional of a copy type whose payload implements `Eq`, such as a type declared `@impl(Eq)`; *since
+0.0.16* every optional whose payload implements `Eq`, through `Eq::eq` of `?T`), and
 types implementing the `Eq` trait. The result is `u1`. Any optional, whatever its payload
 type, can be compared with `none`: `e == none` (`e != none`) tests whether `e` is empty; it inspects `e` in place
 and does not move it.

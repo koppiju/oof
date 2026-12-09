@@ -84,7 +84,9 @@ impl Parser {
         let kind = match self.peek().clone() {
             TokenKind::Punct(Punct::Question) => {
                 self.bump();
-                TypeKind::Optional(Box::new(self.unary_ty()?))
+                let payload = self.unary_ty()?;
+                self.element_bound(&payload)?;
+                TypeKind::Optional(Box::new(payload))
             }
             TokenKind::Punct(Punct::Star) => {
                 self.bump();
@@ -218,8 +220,8 @@ impl Parser {
         self.delimited(false, |p| p.bracketed_inner())
     }
 
-    /// In an impl header, `: Bound {+ Bound}` after the element type of a sequence type: the bounds of the type
-    /// parameter the element type names (`impl []T: Eq`, `impl [T: Copy]`, D202).
+    /// In an impl header, `: Bound {+ Bound}` after the element type of a sequence type or the payload of an optional:
+    /// the bounds of the type parameter it names (`impl []T: Eq`, `impl [T: Copy]`, D202; `impl Eq for ?T: Eq`).
     pub(super) fn element_bound(&mut self, elem: &Type) -> PResult<()> {
         if self.header_bounds.is_some() && self.at(Punct::Colon) {
             self.header_bound(elem)?;

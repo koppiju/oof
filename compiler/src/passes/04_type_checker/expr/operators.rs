@@ -202,10 +202,11 @@ impl<'p> Checker<'p> {
             _ => self.arith_op_defined(op, t) || self.is_error_or_never(t),
         };
         if !ok {
-            if let Some(call) = self.trait_comparison(op, l, r, t, span, origin) {
+            // (optionals of copy types compare copies of their payloads, without views)
+            if let Some(call) = self.optional_comparison(op, l, r, t, span, origin) {
                 return call;
             }
-            if let Some(call) = self.optional_comparison(op, l, r, t, span, origin) {
+            if let Some(call) = self.trait_comparison(op, l, r, t, span, origin) {
                 return call;
             }
             self.report_undefined_operator(op, t, span);
@@ -229,7 +230,10 @@ impl<'p> Checker<'p> {
             _ => return None,
         };
         let compared = |k: &TyKind| {
-            matches!(k, TyKind::Struct { .. } | TyKind::Enum { .. } | TyKind::Tuple(_) | TyKind::Param { .. }) || is_sequence(k)
+            matches!(
+                k,
+                TyKind::Struct { .. } | TyKind::Enum { .. } | TyKind::Tuple(_) | TyKind::Param { .. } | TyKind::Optional(_)
+            ) || is_sequence(k)
         };
         if !compared(&self.kind_of(t)) || !self.implements(t, tr)
         {
