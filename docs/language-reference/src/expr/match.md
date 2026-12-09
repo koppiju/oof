@@ -145,8 +145,8 @@ match head {
 }
 
 &?*Node r = &list.head
-if some(n) = r { io::println("%", n.value) }    // n: &Node, nothing is moved
-if some(n) = &list.head { io::println("%", n.value) }  // the same, without a variable for the link
+if some(n) = r { io::println(f"{n.value}") }    // n: &Node, nothing is moved
+if some(n) = &list.head { io::println(f"{n.value}") }  // the same, without a variable for the link
 
 &mut ?*Node h = &mut list.head
 if some(n) = *h { keep(n) }                     // moves the owner out; list.head is none afterwards

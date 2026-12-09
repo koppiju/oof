@@ -113,7 +113,7 @@ mut a := Point(1, 2)
 &Point     r = &a          // read authority
 &mut Point w = &mut a      // read and write authority (requires a mutable place)
 w.x = 10
-io::println("%", r.x)      // 10
+io::println(f"{r.x}")      // 10
 ```
 
 Links are oof's general-purpose references. They can be stored in variables, struct fields, arrays and heap objects,

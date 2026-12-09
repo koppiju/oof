@@ -14,7 +14,7 @@
 
 ```oof
 if some(x) = b {             // binds x if b is some(..)
-    io::println("%", x)
+    io::println(f"{x}")
 }
 
 u32 v = b ?? 0               // b if b is some, otherwise the right operand

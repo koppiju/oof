@@ -26,6 +26,7 @@
     - [Pattern matching](expr/match.md)
     - [Calls and methods](expr/calls.md)
     - [Lambdas](expr/lambdas.md)
+    - [Formatting: f-strings](expr/format.md)
 - [Types](types/index.md)
     - [Primitive types](types/primitive.md)
     - [Arrays and slices](types/arrays.md)

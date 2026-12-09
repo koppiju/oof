@@ -128,7 +128,7 @@ calls a method on it). Such a context does not depend on the scope of the variab
 
 ```oof
 Promise[u0] worker(u8 id) {
-    context { io::println("worker %", id) }    // `id` is copied into the context
+    context { io::println(f"worker {id}") }    // `id` is copied into the context
 }
 ```
 
@@ -215,7 +215,7 @@ lock counter as mut c {
     c += 1
 }
 lock stats as s {
-    io::println("% hits", s.hits)
+    io::println(f"{s.hits} hits")
 }
 lock from as mut a, to as mut b {       // both locks are acquired together
     a.balance -= amount

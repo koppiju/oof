@@ -322,7 +322,8 @@ Celsius t = 36.6      // calls init(f64)
 ### `@impl`
 
 `@impl(Trait, ...)` asks the compiler to implement the listed traits for the struct (see
-[Traits](traits.md#compiler-implemented-traits)). Currently the compiler can implement `Clone`:
+[Traits](traits.md#compiler-implemented-traits)). Currently the compiler can implement `Clone` and (*since 0.0.7*)
+`Fmt`, which formats the struct as `Point(x: 1, y: -2)` (see [Formatting](../expr/format.md)).
 `@impl(Clone)` synthesizes a field-wise clone, `Self .clone()` returning `Self(f1.clone(), ..., fn.clone())`. It is
 allowed only if every field type is a copy type or implements `Clone`; otherwise the compiler reports each
 offending field. An owner `*T` and a growable array `[T]` are `Clone` if `T` is (cloning allocates new storage).

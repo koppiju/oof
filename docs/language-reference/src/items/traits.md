@@ -306,9 +306,11 @@ writing the impls by hand:
    The struct cannot also have an explicit `impl Clone`.
 3. On a copy struct, `@impl(Clone)` and `@impl(Copy)` are redundant (it is `Copy` and therefore `Clone`); the
    compiler warns. `@impl(Copy)` on a struct without `copy` is a compile error.
-4. In general, the compiler can implement a trait for a type only if every field implements that trait. Currently
-   `Clone` is the only trait it can implement; other traits (`Eq`, `Ord`, ...) in `@impl` are compile errors and
-   are implemented with an `impl` block.
+4. `@impl(Fmt)` (*since 0.0.7*) synthesizes a `fmt` that writes `Name(field: value, ..)`, each field by its own
+   formatting; every field type must implement [`Fmt`](../expr/format.md). It is allowed on copy structs too.
+5. In general, the compiler can implement a trait for a type only if every field implements that trait. Currently
+   it can implement `Clone` and `Fmt`; other traits (`Eq`, `Ord`, ...) in `@impl` are compile errors and are
+   implemented with an `impl` block.
 
 ## Comparison traits
 

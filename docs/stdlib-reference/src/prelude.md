@@ -24,6 +24,7 @@ pub trait Clone {
 - `Clone`: `x.clone()` makes an independent duplicate, including the resources the value owns. The compiler
   implements it on request with `@impl(Clone)` ([compiler-implemented traits](../../language-reference/book/items/traits.html)).
 - `Eq`, `Ord` and `Ordering` are re-exported from [std.cmp](cmp.md).
+- `Fmt` and `Formatter` are re-exported from [std.fmt](fmt.md) (*since 0.0.7*).
 
 ## Functions
 

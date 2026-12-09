@@ -24,7 +24,7 @@ keyword        = "as" | "assume" | "break" | "catch" | "class" | "context" | "co
 line_comment   = "//" { any character except line feed } ;
 block_comment  = "/*" { any character } "*/" ;                    // nests
 
-literal        = int_literal | float_literal | char_literal | string_literal | "true" | "false" ;
+literal        = int_literal | float_literal | char_literal | string_literal | f_string | "true" | "false" ;
 int_literal    = ( dec_digits | "0x" hex_digits | "0b" bin_digits | "0o" oct_digits ) [ int_suffix ] ;
 dec_digits     = digit { digit | "_" } ;
 hex_digits     = hex_digit { hex_digit | "_" } ;
@@ -38,6 +38,10 @@ exponent       = ( "e" | "E" ) [ "+" | "-" ] dec_digits ;
 float_suffix   = "f32" | "f64" ;
 char_literal   = "'" ( ascii character except "'", "\" and line feed | escape ) "'" ;
 string_literal = '"' { utf-8 character except '"', "\" and line feed | escape } '"' ;
+f_string       = 'f"' { utf-8 character except '"', "\", "{", "}" and line feed | escape | "{{" | "}}"
+                 | "{" expression [ ":" format_spec ] "}" } '"' ;      // since 0.0.7, see Formatting
+format_spec    = [ [ ascii character ] ( "<" | ">" | "^" ) ] [ "0" ] [ dec_digits ] [ "." dec_digits ]
+                 [ "x" | "X" | "o" | "b" ] ;
 escape         = "\n" | "\r" | "\t" | "\0" | "\\" | "\'" | "\"" | "\x" hex_digit hex_digit ;
 
 terminator     = ";" | line break ;

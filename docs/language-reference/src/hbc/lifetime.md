@@ -14,7 +14,7 @@ have been destroyed (see [How long a link lives](#how-long-a-link-lives)):
 mut ?*Point p = some(new Point(1, 2))
 &Point r = &*p?!
 p = none                // error: the point is destroyed while 'r' still links to it
-io::println("%", r.x)
+io::println(f"{r.x}")
 ```
 
 Where the compiler cannot decide whether links into a storage root may still exist when it is destroyed, it inserts a
@@ -35,7 +35,7 @@ a link lived until the end of its scope, used or not.
 mut shapes := new [Shape]
 shapes.push(Shape(1))
 first := &shapes[0]
-io::println("%", first.id)              // the last use of `first`: its link ends here
+io::println(f"{first.id}")              // the last use of `first`: its link ends here
 shapes.push(Shape(2))                   // valid: no link into the elements exists
 ```
 
@@ -62,7 +62,7 @@ q := new Point(0, 0)
 mut &Point r = &*q
 if p.x > 0 { r = &*p }
 p = new Point(3, 4)                     // error: overwriting `p` destroys its old value, but `r` may still link
-io::println("%", r.x)                   //        into it and is used afterwards
+io::println(f"{r.x}")                   //        into it and is used afterwards
 ```
 
 The error names the destruction (or move), where the link was created and where it is used afterwards. If the
@@ -115,7 +115,7 @@ target alive if the callee destroys it through another link. In
 ```oof
 u0 f(&mut Node x, &Node y) {
     x.next = none           // may destroy the target of `y`
-    io::println("%", y.value)
+    io::println(f"{y.value}")
 }
 ...
 f(&mut *a, &*a.next?!)
@@ -136,7 +136,7 @@ mut shapes := new [Shape]
 shapes.push(Shape(1))
 {
     first := &shapes[0]                 // a link into storage owned by `shapes`
-    io::println("%", first.id)          // the link ends here, at its last use
+    io::println(f"{first.id}")          // the link ends here, at its last use
 }
 shapes.push(Shape(2))                   // no check: no link into the elements exists
 ```

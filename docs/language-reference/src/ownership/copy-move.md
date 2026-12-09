@@ -59,7 +59,7 @@ has ended at its last use and does not count.
 mut s := S(1, new Leaf(2))
 &mut S r = &mut s
 x := s.leaf             // error: lifetime check always fails, 'r' still links into 's'
-io::println("%", r.leaf.v)
+io::println(f"{r.leaf.v}")
 ```
 
 A `lock` block links its binding to the locked place, so moving the locked place (or a part of it) inside the block

@@ -70,6 +70,20 @@ Its type is `[]char`, a link to statically allocated, immutable storage that liv
 program. No terminating zero byte is part of the slice; the compiler stores one after the last byte so that
 string literals can be passed to C functions expecting zero-terminated strings (see [FFI](../unsafe.md)).
 
+## f-strings
+
+*Since 0.0.7.*
+
+```text
+f_string  = 'f"' { utf-8 character except '"', "\", "{", "}" and line feed | escape | "{{" | "}}" | hole } '"' ;
+hole      = "{" expression [ ":" format_spec ] "}" ;
+```
+
+An f-string is text with *holes*: `f"x = {x}, {name:>8}"`. The text has the escapes of string literals, and `{{` /
+`}}` stand for a brace. A hole holds an expression (it may contain string literals and brackets, but no line
+break) and optionally a format specification after a `:`. f-strings are formatted where they are used; see
+[Formatting](../expr/format.md).
+
 ## The `none` literal
 
 `none` denotes the empty value of every optional type `?T`; see [Optionals](../types/optionals.md).

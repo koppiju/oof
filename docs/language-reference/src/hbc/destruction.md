@@ -54,7 +54,7 @@ The moved-out field is skipped in step 2 and 4.
 
 impl Pair {
     @implicit pub u0 drop(Self self) {
-        io::println("drop pair % (b = %)", self.id, self.b.id)   // `a` is not accessed
+        io::println(f"drop pair {self.id} (b = {self.b.id})")   // `a` is not accessed
     }
 }
 
@@ -84,7 +84,7 @@ consumed without its destructor, and the code that unpacks it is responsible for
 @affine struct Guarded(i32 id, Leaf a)
 
 impl Guarded {
-    @implicit pub u0 drop(Self self) { io::println("% %", self.id, self.a.id) }
+    @implicit pub u0 drop(Self self) { io::println(f"{self.id} {self.a.id}") }
 }
 
 g := Guarded(1, Leaf(10))
