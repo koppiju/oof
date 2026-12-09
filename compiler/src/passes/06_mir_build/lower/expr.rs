@@ -37,7 +37,7 @@ impl Builder<'_, '_> {
             ExprKind::Continue => self.continue_in(),
             ExprKind::Handle { call, ok, handler } => self.handle_into(dest, *call, *ok, handler),
             ExprKind::Throw(error) => self.throw(*error),
-            ExprKind::PanicWithError(error) => self.panic_with_error(*error),
+            ExprKind::PanicWithError { error, text } => self.panic_with_error(*error, *text),
             ExprKind::PanicNamed(name) => self.terminate(TerminatorKind::Panic(format!("error {name}"))),
             ExprKind::Error => self.terminate(TerminatorKind::Panic("compile error".into())),
             ExprKind::Assign { op, place, value } => self.assign_expr(*op, *place, *value),

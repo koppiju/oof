@@ -436,6 +436,18 @@ u8 main() {
 }
 ```
 
+A program stops with a message of its own with `oof "message"!!` (oof has no `panic` function; a call `panic(..)`
+is an error that suggests this form): the panic prints the message, as it prints the text of every error held as a
+value whose type implements `Fmt` (`oof e!!`, *since 0.0.16*). `oof::V!!` panics naming the variant `V`.
+
+```oof
+u8 main() {
+    args := env::args()
+    if args.len < 2 { oof "usage: tool FILE"!! }    // panic: error of type `[]char`: usage: tool FILE
+    0
+}
+```
+
 `!!` applies only to calls of fallible functions. [Optionals](types/optionals.md#inspecting-optionals) are unwrapped
 with `?!` (*since 0.0.2*): if a function returns `?T` and can fail, `f()!!` handles the error and yields `?T`, and
 `f()!!?!` also unwraps the optional.

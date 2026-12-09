@@ -19,7 +19,7 @@
 
 use super::Builder;
 use super::scopes::ScopeKind;
-use crate::datastructures::ir::hir::{ExprId, ExprKind, Handler};
+use crate::datastructures::ir::hir::{ErrorText, ExprId, ExprKind, Handler};
 use crate::datastructures::ir::mir::{
     AggregateKind, BlockId, Const, ErrorExit, Local, Operand, Place, Projection, RETURN_PLACE, Rvalue, StatementKind,
     TerminatorKind,
@@ -107,22 +107,15 @@ impl Builder<'_, '_> {
                 self.cleanup(0);
                 self.terminate(TerminatorKind::Return);
             }
-            // the error moved into `binding`, its text formatted, then the panic (which destroys nothing)
-            Handler::AbortWithText { binding, text } => {
+            Handler::AbortWithText(text) => {
                 let callee = match self.hir.called_fn(call) {
                     Some(f) => items::item_path(self.tcx.program, f),
                     None => "a function pointer".to_string(),
                 };
-                let held = self.declare(binding);
-                self.push(StatementKind::Assign(Place::local(held), Rvalue::Use(error)));
+                let held = self.hold_error(error, text);
                 self.push(StatementKind::StorageDead(result));
-                let text = Operand::Move(self.eval_to_temp(text));
-                let panic = TerminatorKind::PanicError {
-                    error: Operand::Copy(Place::local(held)),
-                    call: Some(callee),
-                    traced: true,
-                    text: Some(text),
-                };
+                let text = Operand::Move(self.eval_to_temp(text.text));
+                let panic = TerminatorKind::PanicError { error: held, call: Some(callee), traced: true, text: Some(text) };
                 self.at_operator(2, |b| b.terminate(panic));
             }
         }
@@ -242,10 +235,27 @@ impl Builder<'_, '_> {
 
     /// `oof e!!`: a panic naming the error `error`. The trace of a held error is printed with it; `oof::E!!`
     /// panics with a new error, which has none.
-    pub(super) fn panic_with_error(&mut self, error: ExprId) {
+    /// `text` formats an error held as a value, which the panic prints.
+    pub(super) fn panic_with_error(&mut self, error: ExprId, text: Option<ErrorText>) {
         let traced = !self.names_variant(error);
         let op = self.raised_error(error);
-        self.terminate(TerminatorKind::PanicError { error: op, call: None, traced, text: None });
+        let panic = match text {
+            Some(text) => {
+                let held = self.hold_error(op, text);
+                let text = Operand::Move(self.eval_to_temp(text.text));
+                TerminatorKind::PanicError { error: held, call: None, traced, text: Some(text) }
+            }
+            None => TerminatorKind::PanicError { error: op, call: None, traced, text: None },
+        };
+        self.terminate(panic);
+    }
+
+    /// Moves the error `error` of a panic into the binding that its text formats; the panic names the error held
+    /// there (and destroys nothing).
+    fn hold_error(&mut self, error: Operand, text: ErrorText) -> Operand {
+        let held = self.declare(text.binding);
+        self.push(StatementKind::Assign(Place::local(held), Rvalue::Use(error)));
+        Operand::Copy(Place::local(held))
     }
 
     /// Whether the error expression `error` is a new error rather than one held by a value: it names a variant
