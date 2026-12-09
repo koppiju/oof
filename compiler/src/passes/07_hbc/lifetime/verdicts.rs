@@ -1,6 +1,7 @@
 //! Verdicts of lifetime checks (`L`), relocation checks (`R`) and link counts (`l`), from the results of the
 //! analyses of this module.
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::explain::{self, Site, moved_from_variable};
@@ -23,7 +24,7 @@ use crate::passes::hbc::assumable;
 use crate::passes::hbc::dataflow::in_cycle;
 use crate::passes::hbc::types::{Crossing, TySet, TypeRel};
 use crate::passes::hbc::{Hbc, sorted_defs};
-use crate::passes::mir_build::{MirOutput, pretty};
+use crate::passes::mir_build::{MirOutput, pretty, successors};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::utils::diag::{Diag, Fix};
@@ -190,6 +191,34 @@ struct Checks<'c, 'r> {
     element_links: &'c HashMap<InstrId, Vec<ElementLink>>,
     /// the blocks in a loop
     cyclic: Vec<bool>,
+    paths: Paths<'c>,
+}
+
+/// The paths through the control-flow graph of a body: which blocks may run before which.
+struct Paths<'c> {
+    body: &'c Body,
+    /// per block asked about so far, the blocks it reaches
+    reached: RefCell<HashMap<usize, Vec<bool>>>,
+}
+
+impl Paths<'_> {
+    /// Whether a statement of block `from` may run before one of block `to`: the blocks are the same (the order
+    /// inside a block is not looked at), or a path leads from `from` to `to`.
+    fn reaches(&self, from: usize, to: usize) -> bool {
+        let mut reached = self.reached.borrow_mut();
+        reached.entry(from).or_insert_with(|| self.reached_from(from))[to]
+    }
+
+    fn reached_from(&self, from: usize) -> Vec<bool> {
+        let mut seen = vec![false; self.body.blocks.len()];
+        let mut todo = vec![from];
+        while let Some(b) = todo.pop() {
+            if !std::mem::replace(&mut seen[b], true) {
+                todo.extend(successors(&self.body.blocks[b].terminator.kind).into_iter().map(|s| s.0 as usize));
+            }
+        }
+        seen
+    }
 }
 
 /// The reasons of one check, and the holders used after it that may make it fail.
@@ -269,7 +298,7 @@ impl Checks<'_, '_> {
             && links.linked.contains(&p.local)
             && !links.header_free.contains(&p.local)
         {
-            found.reasons.extend(links.unseen.get(&p.local).cloned().unwrap_or_default());
+            found.reasons.extend(links.unseen_at(p.local, &|escape| self.paths.reaches(escape, b)));
             let holders: Vec<Local> = links.held.get(&(id, p.local)).into_iter().flatten().copied().collect();
             let linking = Linking { check: id, holders: &holders, in_loop: self.cyclic[b] };
             let into = into_destroyed(&self.rel.tcx.place_desc(&self.body.locals, p));
@@ -363,7 +392,9 @@ impl Hbc<'_, '_> {
     ) -> Vec<LiveLinks> {
         let element_links = relocations.iter().map(|r| (r.check, r.links.clone())).collect();
         let cyclic = in_cycle(body);
-        let cx = Checks { rel: self.rel, body, links, counted, regions, creations, element_links: &element_links, cyclic };
+        let paths = Paths { body, reached: RefCell::default() };
+        let element_links = &element_links;
+        let cx = Checks { rel: self.rel, body, links, counted, regions, creations, element_links, cyclic, paths };
         let mut obligations = Vec::new();
         for (id, b, site) in check_sites(body) {
             let mut found = Found::default();

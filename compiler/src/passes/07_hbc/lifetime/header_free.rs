@@ -20,14 +20,29 @@ pub(crate) struct LocalLinks {
     pub header_free: BTreeSet<Local>,
     /// why a linked local keeps its count
     pub reasons: HashMap<Local, Vec<Reason>>,
-    /// why links into a linked local may exist that no holder of the body accounts for (escapes): the part of
-    /// `reasons` that every lifetime check on the local's frame storage inherits, while the holders that may
-    /// still link into it are known per check (`held`)
-    pub unseen: HashMap<Local, Vec<Reason>>,
+    /// why links into a linked local may exist that no holder of the body accounts for (escapes), each with the
+    /// block the link escapes in: the part of `reasons` that the lifetime checks on the local's frame storage
+    /// inherit that an escape may come before ([`LocalLinks::unseen_at`]), while the holders that may still link
+    /// into it are known per check (`held`)
+    pub unseen: HashMap<Local, Vec<(usize, Reason)>>,
     /// targets of whole-holder retains
     pub retains: HashMap<InstrId, Option<BTreeSet<Tgt>>>,
     /// the holders that may link into a linked local at a lifetime check that inspects it
     pub held: HashMap<(InstrId, Local), BTreeSet<Local>>,
+}
+
+impl LocalLinks {
+    /// Why links into the local `l` may exist at a check that no holder of the body accounts for: the escapes of
+    /// links into it in the blocks that `before` says may run before the check (in the same activation).
+    ///
+    /// *Soundness.* A local belongs to one activation of its function, and a link into it exists outside the
+    /// holders of that activation only after one of the statements that let such a link escape has run in it. If
+    /// none of them lies on a path to the check, every link into the local is in a holder when the check runs, as
+    /// for a local of which no link escapes at all.
+    pub(crate) fn unseen_at(&self, l: Local, before: &dyn Fn(usize) -> bool) -> Vec<Reason> {
+        let escapes = self.unseen.get(&l).into_iter().flatten();
+        escapes.filter(|(b, _)| before(*b)).map(|(_, r)| r.clone()).collect()
+    }
 }
 
 /// Runs the local-link analysis on one body (`names`: item paths of functions, for reasons).
@@ -47,7 +62,7 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
     }
     let cyclic = in_cycle(body);
     let mut reasons: HashMap<Local, BTreeSet<Reason>> = HashMap::new();
-    let mut unseen: HashMap<Local, BTreeSet<Reason>> = HashMap::new();
+    let mut unseen: HashMap<Local, BTreeSet<(usize, Reason)>> = HashMap::new();
     let name = |l: Local| flow.desc(&Place::local(l));
     flow.run(&mut |b, e| match e {
         Event::Escape(t, kind) => {
@@ -79,7 +94,7 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
                         ),
                     };
                     reasons.entry(l).or_default().insert(r.clone());
-                    unseen.entry(l).or_default().insert(r);
+                    unseen.entry(l).or_default().insert((b, r));
                 }
             }
         }

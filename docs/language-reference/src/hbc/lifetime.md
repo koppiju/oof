@@ -325,6 +325,10 @@ tokens.push(Token(0, 0))                // no check
   requires of every variable the value passes through that all its uses are a comparison, an argument of a
   `@noescape` function, or the definition of another such variable, so by induction the value never reaches a
   dereference, a place in memory or a function of the program.
+- *Since 0.0.16 (preview)*, an escape counts from the point where it happens. A link to a local variable exists
+  outside the link variables of the function only after one of the statements that let it escape has run in the
+  same call of the function, so a destruction that no path from such a statement reaches — an early return before
+  the variable is handed to a function that keeps links to it — needs no check on its account.
 
 Links that point back into the variable's own region are followed the same way:
 
