@@ -116,13 +116,13 @@ pub(super) fn trait_(t: &ast::TraitItem) -> String {
     format!("trait {}{}", t.name.name, generics(&t.generics))
 }
 
-/// `impl List[T]`, `impl Ord for Point` (types as written in `source`).
+/// `impl List[T]`, `impl Ord for Point` (types as written in `source`, so with the bounds written in the header).
 pub(super) fn impl_(source: &str, imp: &ast::ImplItem) -> String {
     let text = |span: Span| source.get(span.lo..span.hi).unwrap_or("?");
     let self_ty = text(imp.self_ty.span);
     match &imp.trait_ {
-        Some(t) => format!("impl{} {} for {self_ty}", generics(&imp.generics), text(t.span)),
-        None => format!("impl{} {self_ty}", generics(&imp.generics)),
+        Some(t) => format!("impl {} for {self_ty}", text(t.span)),
+        None => format!("impl {self_ty}"),
     }
 }
 

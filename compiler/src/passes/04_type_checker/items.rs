@@ -110,7 +110,8 @@ impl<'p> Checker<'p> {
             }
             ast::ItemKind::Impl(imp) => {
                 if let Some(def) = self.def_of(module, item.id) {
-                    self.declare_generics(def, &Generics::default(), &imp.generics);
+                    let params = self.impl_params(imp);
+                    self.declare_generics(def, &Generics::default(), &params);
                     self.impl_items.push(ImplInfo { module, item, imp, def });
                 }
             }
@@ -213,7 +214,7 @@ impl<'p> Checker<'p> {
     }
 
     /// An inherent impl must be in the module that declares its struct or enum; the self type of a generic one
-    /// is the type applied to the impl's type parameters in order (`impl[A, B] Pair[A, B]`).
+    /// is the type applied to the impl's type parameters in order (`impl Pair[A, B]`).
     fn check_inherent_impl(&mut self, module: ModuleId, imp: &ast::ImplItem, self_ty: TyId, self_def: Option<DefId>) -> bool {
         let Some(self_def) = self_def else {
             if !self.is_error_or_never(self_ty) {
@@ -245,14 +246,15 @@ impl<'p> Checker<'p> {
                 imp.self_ty.span,
                 "an inherent `impl` of a generic type must apply the type to the impl's type parameters",
                 "the methods of a generic type are defined for all its instances",
-                format!("write `impl[{0}] {1}[{0}]`", params.join(", "), name),
+                format!("write `impl {1}[{0}]`", params.join(", "), name),
             );
             return false;
         }
         true
     }
 
-    /// Every type parameter of an impl must occur in its self type (otherwise calls could not determine it).
+    /// Every type parameter of an impl must occur in its self type (otherwise calls could not determine it). The
+    /// parameters introduced in the header occur there by definition; those of a list (`impl[T]`) may not.
     fn check_impl_params(&mut self, imp: &ast::ImplItem, self_ty: TyId) -> bool {
         let mut used = vec![false; self.generics.len()];
         self.types.visit_ty(self_ty, &mut |k| {
@@ -261,8 +263,9 @@ impl<'p> Checker<'p> {
             }
         });
         let mut ok = true;
-        for (p, used) in imp.generics.iter().zip(used) {
-            if !used {
+        for p in &imp.generics {
+            let index = self.generics.params.iter().position(|g| g.name == p.name.name);
+            if index.is_some_and(|i| !used[i]) {
                 self.error_because(
                     p.name.span,
                     format!("the type parameter `{}` does not occur in the type of the impl", p.name.name),

@@ -82,7 +82,7 @@ fn affine_types_with_destructor_need_an_implicit_pub_one() {
 /// bound is implied in impl headers and function signatures.
 #[test]
 fn affine_type_parameters_are_bounded_by_affine() {
-    ok("@affine struct Box[T](T v)\nimpl[T] Box[T] { T get(Self b) { b.v } }\nT open[T](Box[T] b) { b.v }\n\
+    ok("@affine struct Box[T](T v)\nimpl Box[T] { T get(Self b) { b.v } }\nT open[T](Box[T] b) { b.v }\n\
         u8 main() { b := Box(new 1); c := Box(Box(2)); 0 }");
     err(
         "@affine struct Box[T](T v)\nu8 main() { b := Box(context { 1 }); 0 }",
@@ -91,7 +91,7 @@ fn affine_type_parameters_are_bounded_by_affine() {
     );
     err("struct L(i32 v)\n@affine struct Box[T](T v)\nu8 main() { b := Box(L(1)); 0 }", "the trait bound `L: Affine`");
     // with a written destructor, there is no implicit bound
-    ok("@affine struct Box[T](?T v)\nimpl[T] Box[T] { @implicit pub u0 drop(Self self) {} }\n\
+    ok("@affine struct Box[T](?T v)\nimpl Box[T] { @implicit pub u0 drop(Self self) {} }\n\
         u8 main() { b := Box(some(context { 1 })); 0 }");
 }
 

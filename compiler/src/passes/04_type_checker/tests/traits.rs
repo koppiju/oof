@@ -85,7 +85,7 @@ fn associated_trait_functions_through_types_and_parameters() {
 fn orphan_rule_and_conflicting_impls() {
     err("trait T { }\ncopy struct S()\nimpl T for S { }\nimpl T for S { }\nu8 main() { 0 }", "conflicting implementations of `T` for `S`");
     err(
-        "trait T { }\ncopy struct B[X](X v)\nimpl[X] T for B[X] { }\nimpl T for B[i32] { }\nu8 main() { 0 }",
+        "trait T { }\ncopy struct B[X](X v)\nimpl T for B[X] { }\nimpl T for B[i32] { }\nu8 main() { 0 }",
         "conflicting implementations",
     );
     err("impl Ord for i32 { Ordering .cmp(&i32 o) { Ordering::Equal } }\nu8 main() { 0 }", "foreign trait `Ord` for the foreign type `i32`");

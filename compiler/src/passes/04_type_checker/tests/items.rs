@@ -28,7 +28,7 @@ fn user_defined_constructors_overload_the_field_wise_one() {
     let t = ok(&format!("{}u8 main() {{ a := Point(1); b := Point(true); c := Point(1, 2); d := new Point(3); 0 }}", CTORS));
     let b = main_body(&t);
     assert_eq!(b.exprs.iter().filter(|e| matches!(e.kind, ExprKind::Call { .. })).count(), 3);
-    ok("@affine struct B[T](T v)\nimpl[T] B[T] { Self init(T a, T b) { Self(a) } }\nu8 main() { b := B(1u8, 2u8); 0 }");
+    ok("@affine struct B[T](T v)\nimpl B[T] { Self init(T a, T b) { Self(a) } }\nu8 main() { b := B(1u8, 2u8); 0 }");
     // `Self(..)` is always the field-wise constructor, `Q(..)` chooses among all constructors
     let q = "copy struct Q(u32 v)\nimpl Q { Self init(u8 s) { Self(1) } }\n";
     err(&format!("{}u8 main() {{ q := Q(1); 0 }}", q), "ambiguous call to `Q`");

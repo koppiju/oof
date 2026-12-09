@@ -210,7 +210,7 @@ fn type_parameter_tokens(items: &[ast::Item], names: &[(Span, &str)]) -> Vec<Tok
             ItemKind::Enum(e) => (&e.generics, &[]),
             ItemKind::Fn(f) => (&f.sig.generics, &[]),
             ItemKind::Trait(t) => (&t.generics, &t.items),
-            ItemKind::Impl(i) => (&i.generics, &i.items),
+            ItemKind::Impl(i) => (if i.generics.is_empty() { &i.header_bounds } else { &i.generics }, &i.items),
             _ => (&[], &[]),
         };
         out.extend(type_parameter_tokens(members, names));

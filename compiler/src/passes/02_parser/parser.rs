@@ -171,6 +171,8 @@ pub(super) struct Parser {
     line_starts: Vec<usize>,
     /// the columns of the items being parsed, innermost last (see `at_item_after_unclosed_block`)
     pub(super) item_columns: Vec<usize>,
+    /// while the header of an impl is parsed: the bounds written at the type parameters (`Vector[T: Copy]`, D122)
+    pub(super) header_bounds: Option<Vec<ast::GenericParam>>,
 }
 
 impl Parser {
@@ -191,6 +193,7 @@ impl Parser {
                 .collect(),
             line_starts: std::iter::once(0).chain(src.match_indices('\n').map(|(i, _)| i + 1)).collect(),
             item_columns: Vec::new(),
+            header_bounds: None,
             depth: 0,
             newlines: true,
             in_guard: false,

@@ -5,7 +5,7 @@ use std.io
 
 @affine struct Pair[A, B](A first, B second)
 
-impl[A, B] Pair[A, B] {
+impl Pair[A, B] {
     Pair[B, A] swapped(Self p) {
         a, b := p
         Pair(b, a)

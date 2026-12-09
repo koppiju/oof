@@ -57,7 +57,7 @@ impl Shape2 for Vec2 {
     override u1 .larger_than(&Self other) { false }
 }
 
-impl[T: Ord + Clone] Pair[T, T] {
+impl Pair[T: Ord + Clone, T] {
     pub T .max() { if this.first > this.second { this.first } else { this.second } }
 }
 

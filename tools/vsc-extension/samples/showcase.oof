@@ -52,7 +52,7 @@ impl Log {
     [T] items,
 )
 
-impl[T] Stack[T] {
+impl Stack[T] {
     Self empty() { Stack(new [T]) }
     u0 mut.push(T x) { this.items.push(x) }
     usize .len() { this.items.len }

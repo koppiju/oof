@@ -1138,15 +1138,33 @@ fn traits_and_impls() {
     let ItemKind::Fn(f) = &im.items[1].kind else { panic!() };
     assert_eq!(f.sig.name.name, "add");
 
-    let ItemKind::Impl(im) = only_item("impl[T: Ord] Pair[T, T] { }").kind else { panic!() };
-    assert_eq!(im.generics.len(), 1);
+    // the type parameters are introduced in the header, bounds at their first occurrence (D122)
+    let ItemKind::Impl(im) = only_item("impl Pair[T: Ord + Clone, T] { }").kind else { panic!() };
+    assert!(im.generics.is_empty());
+    assert_eq!(im.header_bounds.len(), 1);
+    assert_eq!((im.header_bounds[0].name.name.as_str(), im.header_bounds[0].bounds.len()), ("T", 2));
     assert_eq!(ty_str(&im.self_ty), "Pair[T, T]");
+    let bound_at_owner = &module_errors("impl Eq for Box[*T: Eq] { }")[0].0;
+    assert_eq!(bound_at_owner, "bounds can only be written after the name of a type parameter");
     let ItemKind::Impl(im) = only_item("impl [u8; 4] { }").kind else { panic!() };
     assert!(im.generics.is_empty());
     assert_eq!(ty_str(&im.self_ty), "[u8; 4]");
 
     assert_eq!(module_errors("pub impl X {}")[0], ("`pub` is not permitted on `impl` and `extern` blocks".into(), "pub".into()));
     assert_eq!(module_errors("impl &X for Y {}")[0].0, "expected a trait name before `for`");
+}
+
+#[test]
+fn impl_parameter_lists_are_removed() {
+    let src = "impl[T: Ord, U] Pair[T, *U] { }";
+    let (module, errors) = parse_module(src);
+    assert_eq!(errors[0].msg, "`impl[..]` was removed: an impl introduces its type parameters in its header");
+    assert_eq!(errors[0].fixes[0].apply(src), "impl Pair[T: Ord, *U] { }");
+    // kept for recovery
+    let ItemKind::Impl(im) = &module.items[0].kind else { panic!() };
+    assert_eq!(im.generics.len(), 2);
+    // a parameter that does not occur in the header: no mechanical fix
+    assert!(parse_module("impl[T] S { }").1[0].fixes.is_empty());
 }
 
 #[test]

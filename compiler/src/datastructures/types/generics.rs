@@ -65,7 +65,7 @@ pub struct TraitImpl {
     pub def: DefId,
     pub module: ModuleId,
     pub trait_: DefId,
-    /// the impl's own type parameters (`impl[T: Eq] Eq for Box[T]`)
+    /// the impl's own type parameters (`impl Eq for Box[T: Eq]`)
     pub generics: Generics,
     /// the implementing type, in terms of the impl's type parameters
     pub self_ty: TyId,

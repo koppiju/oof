@@ -232,7 +232,7 @@ fn move_calls() {
     );
     // generic types and trait members
     ok(
-        "struct Box[T](T v)\nimpl[T] Box[T] { T open(Self self) { self.v } }\nu8 main() { b := Box(3u32)\n u32 v = b->open()\n 0 }",
+        "struct Box[T](T v)\nimpl Box[T] { T open(Self self) { self.v } }\nu8 main() { b := Box(3u32)\n u32 v = b->open()\n 0 }",
     );
     ok(
         "trait Eat { u32 eat(Self self) }\ncopy struct A(u32 x)\nimpl Eat for A { u32 eat(Self self) { self.x } }\nu8 main() { a := A(1)\n u32 v = a->eat()\n 0 }",

@@ -234,7 +234,12 @@ pub struct ImplItem {
     /// synthesized by the compiler for the provided destructor of a struct or enum (see
     /// `passes::resolver::destructors`), not written in the source
     pub provided: bool,
+    /// the type parameters declared in a list: synthesized impls, and the removed form `impl[T] ..` (an error,
+    /// kept for recovery). Written impls introduce their parameters in the header instead (D122): every name in a
+    /// type-argument position of the header that does not resolve is a parameter (decided by the type checker).
     pub generics: Vec<GenericParam>,
+    /// the bounds written in the header at a parameter's occurrence (`impl Vector[T: Copy + Fmt]`)
+    pub header_bounds: Vec<GenericParam>,
     pub trait_: Option<Path>,
     pub self_ty: Type,
     pub items: Vec<Item>,

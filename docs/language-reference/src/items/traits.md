@@ -7,8 +7,7 @@ impl).
 ## `impl` blocks
 
 ```text
-impl_decl   = "impl" [ generic_params ] type "{" { impl_member } "}"
-            | "impl" [ generic_params ] path "for" type "{" { impl_member } "}" ;
+impl_decl   = "impl" [ path "for" ] type "{" { impl_member } "}" ;   // parameters: see Generic impls
 impl_member = { attribute } [ "pub" ] [ "override" ] [ "unsafe" ] type fn_name [ generic_params ]
               "(" [ params ] ")" [ error_clause ] block ;
 fn_name     = identifier                       // associated function
@@ -160,10 +159,11 @@ pub trait Shape {
 4. The impl must not define functions that are not members of `Tr`. Helpers go into an inherent impl.
 5. `pub` is not allowed on members of a trait impl.
 6. For each pair of trait and type, there is at most one impl in the whole program.
-7. A trait impl may be generic: `impl[T: Eq] Eq for Box[T] { .. }` implements the trait for every instance of `Box`
-   whose type argument implements `Eq`. Every type parameter of the impl must occur in the implementing type. Two
-   impls of a trait conflict if their types could denote a common type, where a type parameter matches any type
-   (so `impl[T] Tr for Box[T]` and `impl Tr for Box[i32]` conflict).
+7. A trait impl may be generic: `impl Eq for Box[T: Eq] { .. }` implements the trait for every instance of `Box`
+   whose type argument implements `Eq` (the parameters are introduced in the header, see
+   [Generic impls](../types/generics.md#generic-impls)). Two impls of a trait conflict if their types could denote a
+   common type, where a type parameter matches any type (so `impl Tr for Box[T]` and `impl Tr for Box[i32]`
+   conflict).
 
 ```oof
 copy struct Square(f64 side)

@@ -536,42 +536,88 @@ impl Parser {
     /// an array type (`impl [u8; 4] { }`).
     fn impl_item(&mut self) -> PResult<ImplItem> {
         self.expect_kw(Keyword::Impl)?;
-        let generics = if self.at(Punct::LBracket)
+        let legacy = if self.at(Punct::LBracket)
             && matches!(self.peek_at(1), TokenKind::Ident(_))
             && (self.nth_is(2, Punct::Comma) || self.nth_is(2, Punct::RBracket) || self.nth_is(2, Punct::Colon))
         {
-            self.generic_params()?
+            let lo = self.span().lo;
+            let params = self.generic_params()?;
+            Some((self.span_from(lo), params))
         } else {
-            vec![]
+            None
         };
-        let first = self.ty()?;
-        let (trait_, self_ty) = if self.eat_kw(Keyword::For) {
-            let self_ty = self.ty()?;
-            match first.kind {
-                TypeKind::Path { path, args } => {
-                    if !args.is_empty() {
-                        self.error_hint(
-                            "type arguments of traits are not supported in `impl`",
-                            first.span,
-                            "remove the type arguments; generic traits are planned for a later version",
-                        );
-                    }
-                    (Some(path), self_ty)
-                }
-                _ => {
-                    self.error_hint(
-                        "expected a trait name before `for`",
-                        first.span,
-                        "write `impl Trait for T { .. }`, or `impl T { .. }` for an inherent impl",
-                    );
-                    return Err(Fatal);
-                }
+        let outer = self.header_bounds.replace(Vec::new());
+        let header = self.impl_header();
+        let header_bounds = std::mem::replace(&mut self.header_bounds, outer).unwrap_or_default();
+        let (trait_, self_ty) = header?;
+        let generics = match legacy {
+            Some((span, params)) => {
+                self.report_impl_param_list(span, &params, &self_ty);
+                params
             }
-        } else {
-            (None, first)
+            None => vec![],
         };
         let items = self.members()?;
-        Ok(ImplItem { provided: false, generics, trait_, self_ty, items })
+        Ok(ImplItem { provided: false, generics, header_bounds, trait_, self_ty, items })
+    }
+
+    /// `[Trait for] Type` of an impl header.
+    fn impl_header(&mut self) -> PResult<(Option<Path>, Type)> {
+        let first = self.ty()?;
+        if !self.eat_kw(Keyword::For) {
+            return Ok((None, first));
+        }
+        let self_ty = self.ty()?;
+        match first.kind {
+            TypeKind::Path { path, args } => {
+                if !args.is_empty() {
+                    self.error_hint(
+                        "type arguments of traits are not supported in `impl`",
+                        first.span,
+                        "remove the type arguments; generic traits are planned for a later version",
+                    );
+                }
+                Ok((Some(path), self_ty))
+            }
+            _ => {
+                self.error_hint(
+                    "expected a trait name before `for`",
+                    first.span,
+                    "write `impl Trait for T { .. }`, or `impl T { .. }` for an inherent impl",
+                );
+                Err(Fatal)
+            }
+        }
+    }
+
+    /// Reports the removed parameter list `impl[T, U: B] ..` (at `span`, the brackets), with a fix that
+    /// removes it and writes the bounds at the first occurrence of each parameter in the self type (D122). Without
+    /// an occurrence of every parameter there is no mechanical fix.
+    fn report_impl_param_list(&mut self, span: Span, params: &[GenericParam], self_ty: &Type) {
+        let mut edits = vec![Edit { span, text: String::new() }];
+        let mut fixable = true;
+        for p in params {
+            match first_occurrence(self_ty, &p.name.name) {
+                Some(at) if !p.bounds.is_empty() => {
+                    let bounds: Vec<String> = p.bounds.iter().map(path_text).collect();
+                    edits.push(Edit { span: Span::new(at.hi, at.hi), text: format!(": {}", bounds.join(" + ")) });
+                }
+                Some(_) => {}
+                None => fixable = false,
+            }
+        }
+        let fixes = match fixable {
+            true => vec![Fix { title: "remove the list and write the bounds at the parameters".into(), edits }],
+            false => vec![],
+        };
+        self.push_error(ParseError {
+            notes: vec![
+                "the names in the impl's header that are not types are its type parameters: `impl Stack[T]`".into(),
+                "bounds are written where the parameter first occurs: `impl Stack[T: Copy]`".into(),
+            ],
+            fixes,
+            ..ParseError::new("`impl[..]` was removed: an impl introduces its type parameters in its header", span)
+        });
     }
 
     /// `extern "C" { members }`
@@ -655,4 +701,40 @@ impl Parser {
         self.end_stmt()?;
         Ok(item)
     }
+}
+
+/// The span of the first plain name `name` inside the type arguments of `ty` (where an impl header declares its type
+/// parameters, D122).
+fn first_occurrence(ty: &Type, name: &str) -> Option<Span> {
+    match &ty.kind {
+        TypeKind::Path { args, .. } => args.iter().find_map(|a| first_occurrence_in(a, name)),
+        _ => None,
+    }
+}
+
+/// [`first_occurrence`] for a type nested in type arguments: every plain name counts.
+fn first_occurrence_in(ty: &Type, name: &str) -> Option<Span> {
+    match &ty.kind {
+        TypeKind::Path { path, args } if args.is_empty() && path.segments.len() == 1 && path.segments[0].name == name => {
+            Some(ty.span)
+        }
+        TypeKind::Path { args, .. } => args.iter().find_map(|a| first_occurrence_in(a, name)),
+        TypeKind::Array { elem: t, .. }
+        | TypeKind::Optional(t)
+        | TypeKind::Owner { target: t, .. }
+        | TypeKind::Buffer(t)
+        | TypeKind::Link { target: t, .. }
+        | TypeKind::Slice { elem: t, .. }
+        | TypeKind::Smu(t)
+        | TypeKind::Raw { target: t, .. } => first_occurrence_in(t, name),
+        TypeKind::Fn { ret, params, .. } => {
+            std::iter::once(&**ret).chain(params).find_map(|t| first_occurrence_in(t, name))
+        }
+        TypeKind::SelfType => None,
+    }
+}
+
+/// The source form of a path (`a::B`).
+fn path_text(p: &Path) -> String {
+    p.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::")
 }

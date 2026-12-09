@@ -6,7 +6,7 @@
 //!
 //! The implicit bounds of the type parameters of a type (`Copy` for copy types, `Affine` for `@affine` types without a
 //! written destructor) are also *implied* where the type is applied to type parameters in the header of an impl
-//! (`impl[T] Pair[T] { .. }`) or in the signature of a function (`T first[T](Pair[T] p)`), so generic code over such
+//! (`impl Pair[T] { .. }`) or in the signature of a function (`T first[T](Pair[T] p)`), so generic code over such
 //! types does not have to repeat them.
 
 use super::Checker;

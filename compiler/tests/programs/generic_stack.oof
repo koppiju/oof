@@ -19,7 +19,7 @@ impl Item {
     usize len,
 )
 
-impl[T] Stack[T] {
+impl Stack[T] {
     Self empty() { Stack(none, 0) }
 
     u0 mut.push(T value) {

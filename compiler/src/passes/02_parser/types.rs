@@ -1,7 +1,7 @@
 //! Types (`types/index.md`).
 
 use super::{PResult, Parser};
-use crate::datastructures::ir::ast::{Ident, Path, Type, TypeKind};
+use crate::datastructures::ir::ast::{GenericParam, Ident, Path, Type, TypeKind};
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
 use crate::datastructures::span::Span;
 
@@ -155,13 +155,39 @@ impl Parser {
         self.expect(open)?;
         let mut types = Vec::new();
         while !self.at(close) {
-            types.push(self.ty()?);
+            let ty = self.ty()?;
+            if self.header_bounds.is_some() && self.at(Punct::Colon) {
+                self.header_bound(&ty)?;
+            }
+            types.push(ty);
             if !self.eat(Punct::Comma) {
                 break;
             }
         }
         self.expect(close)?;
         Ok(types)
+    }
+
+    /// `: Bound {+ Bound}` after the type argument `ty` in an impl header (D122): the bounds of the type parameter
+    /// `ty` names. Recorded in `header_bounds`; `ty` must be a plain name.
+    fn header_bound(&mut self, ty: &Type) -> PResult<()> {
+        let colon = self.bump();
+        let mut bounds = vec![self.path()?];
+        while self.eat(Punct::Plus) {
+            bounds.push(self.path()?);
+        }
+        match &ty.kind {
+            TypeKind::Path { path, args } if args.is_empty() && path.segments.len() == 1 => {
+                let name = path.segments[0].clone();
+                self.header_bounds.get_or_insert_default().push(GenericParam { name, bounds });
+            }
+            _ => self.error_hint(
+                "bounds can only be written after the name of a type parameter",
+                Span::new(ty.span.lo, colon.hi),
+                "write the bounds at a plain parameter name: `impl Box[T: Eq]`",
+            ),
+        }
+        Ok(())
     }
 
     /// `ident {:: ident}`; the first segment may be `Self` or `context` (`context::cancelled()`). Stops before `::`

@@ -25,7 +25,7 @@ impl Name {
     usize len,
 )
 
-impl[T] List[T] {
+impl List[T] {
     Self empty() { List(none, none, 0) }
 
     u0 mut.push_back(T value) {
@@ -69,7 +69,7 @@ impl[T] List[T] {
     }
 }
 
-impl[T: Eq] List[T] {
+impl List[T: Eq] {
     u1 .contains(&T x) {
         mut ?&Node[T] cur = this.head
         while some(n) = cur {

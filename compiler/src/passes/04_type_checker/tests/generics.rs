@@ -36,9 +36,9 @@ fn type_arguments_are_inferred_from_arguments_and_expected_type() {
     assert_eq!(call_ty_args(&t, "id", src), vec!["u16"]);
     assert_eq!(local_ty(&t, "b"), "u1");
     // only the expected type determines `T`
-    ok("copy struct Box[T](?T v)\nimpl[T] Box[T] { Self empty() { Box(none) } }\nu8 main() { Box[i32] b = Box::empty(); 0 }");
+    ok("copy struct Box[T](?T v)\nimpl Box[T] { Self empty() { Box(none) } }\nu8 main() { Box[i32] b = Box::empty(); 0 }");
     err(
-        "copy struct Box[T](?T v)\nimpl[T] Box[T] { Self empty() { Box(none) } }\nu8 main() { b := Box::empty(); 0 }",
+        "copy struct Box[T](?T v)\nimpl Box[T] { Self empty() { Box(none) } }\nu8 main() { b := Box::empty(); 0 }",
         "cannot infer the type argument `T` of `Box::empty`",
     );
 }
@@ -119,13 +119,13 @@ fn generic_enums_and_patterns() {
 
 #[test]
 fn generic_impls() {
-    ok("copy struct S[T](T v)\nimpl[T] S[T] { &T .get() { &this.v } u0 mut.set(T v) { this.v = v } }\n\
+    ok("copy struct S[T](T v)\nimpl S[T] { &T .get() { &this.v } u0 mut.set(T v) { this.v = v } }\n\
         u8 main() { mut s := S(1u8); s.set(2); u8 x = *s.get(); 0 }");
     err("copy struct S[T](T v)\nimpl S[i32] { }\nu8 main() { 0 }", "must apply the type to the impl's type parameters");
-    err("copy struct S(i32 v)\nimpl[T] S { }\nu8 main() { 0 }", "does not occur in the type of the impl");
+    err("copy struct S(i32 v)\nimpl[T] S { }\nu8 main() { 0 }", "`impl[..]` was removed");
     // a second inherent impl with a bound adds methods only for the instances that satisfy it
     err(
-        "copy struct S[T](T v)\nimpl[T: Ord] S[T] { u1 .big(&T o) { this.v > *o } }\ncopy struct P(i32 x)\n\
+        "copy struct S[T](T v)\nimpl S[T: Ord] { u1 .big(&T o) { this.v > *o } }\ncopy struct P(i32 x)\n\
          u8 main() { s := S(P(1)); x := s.big(&P(2)); 0 }",
         "`P: Ord` is not satisfied",
     );
@@ -145,8 +145,31 @@ fn generic_structs_take_copy_types() {
     err("copy struct W[T](*T v)\nu8 main() { 0 }", "field `v` of the copy type `W` has type `*T`, which is not a copy type");
     ok("@affine struct B[T](T v)\nu8 main() { a := B(new 1); b := B(1); 0 }");
     // the bound is implied by struct types in the header of an impl and in function signatures
-    ok("copy struct W[T](T v)\nimpl[T] W[T] { T .get() { this.v } }\nu8 main() { a := W(1); b := a.get(); c := a; 0 }");
+    ok("copy struct W[T](T v)\nimpl W[T] { T .get() { this.v } }\nu8 main() { a := W(1); b := a.get(); c := a; 0 }");
     ok("copy struct W[T](T v)\nT get[T](W[T] w) { x := w; w.v }\nu8 main() { b := get(W(1)); 0 }");
     // ... but not elsewhere
     err("copy struct W[T](T v)\nu0 f[T](T t) { w := W(t) }\nu8 main() { 0 }", "add the bound to the type parameter: `T: Copy`");
+}
+
+#[test]
+fn impl_headers_introduce_type_parameters() {
+    // the names in type-argument positions that do not resolve are parameters (D122)
+    ok("copy struct P[A, B](A a, B b)\nimpl P[B, A] { B .first() { this.a } }\nu8 main() { p := P(1u8, true); u8 x = p.first(); 0 }");
+    ok("copy struct S[T](T v)\nimpl S[T: Ord] { u1 .big(&T o) { this.v > *o } }\nu8 main() { s := S(3); u1 b = s.big(&2); 0 }");
+    // concrete arguments stay concrete
+    ok("trait Tr { }\ncopy struct S[T](T v)\ncopy struct Point(i32 x)\nimpl Tr for S[i32] { }\nimpl Tr for S[Point] { }\nu8 main() { 0 }");
+    // bounds at a visible type
+    err(
+        "copy struct S[T](T v)\ncopy struct Point(i32 x)\nimpl S[Point: Eq] { }\nu8 main() { 0 }",
+        "`Point` is not a type parameter of the impl: the name is visible here",
+    );
+}
+
+#[test]
+fn impl_parameter_close_to_a_type_is_reported() {
+    let src = "copy struct S[T](T v)\ncopy struct Point(i32 x)\nimpl S[Pont] { }\nu8 main() { 0 }";
+    warn(src, "`Pont` is a new type parameter of the impl, but a type `Point` exists");
+    let (_, diags) = check(src);
+    let d = diags.list.iter().find(|d| d.msg.contains("`Pont`")).expect("the warning");
+    assert_eq!(d.fixed(src), src.replace("S[Pont]", "S[Point]"));
 }

@@ -128,6 +128,7 @@ impl<'a> Walker<'a, '_> {
             }
             ItemKind::Impl(imp) if !imp.provided => {
                 self.generic_bounds(&imp.generics);
+                self.generic_bounds(&imp.header_bounds);
                 if let Some(t) = &imp.trait_ {
                     self.item_path(t);
                 }

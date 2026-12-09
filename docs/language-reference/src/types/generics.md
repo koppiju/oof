@@ -8,9 +8,10 @@ generic_params = "[" generic_param { "," generic_param } [ "," ] "]" ;
 generic_param  = identifier [ ":" path { "+" path } ] ;     // type parameter with trait bounds
 ```
 
-In an `impl`, the generic parameters follow the keyword: `impl[T] Pair[T, T] { ... }`. Type arguments are written
-in square brackets after the name of a type, function or variant, in types and in expressions alike
-(`Pair[u32, u1]`, `max[u32]`; since 0.0.2, 0.0.1 wrote `max::[u32]`).
+An `impl` has no parameter list: its type parameters are the unknown names in its header, `impl Pair[T, T] { ... }`
+(*since 0.0.7*, see [Generic impls](#generic-impls)). Type arguments are written in square brackets after the name of
+a type, function or variant, in types and in expressions alike (`Pair[u32, u1]`, `max[u32]`; since 0.0.2, 0.0.1
+wrote `max::[u32]`).
 
 ```oof
 struct Pair[A, B](A first, B second)
@@ -88,10 +89,34 @@ pointer type: `fn i32 (i32, i32) m = max`.
 
 ## Generic impls
 
-The members of `impl[T, ..] Type[T, ..]` are generic over the impl's parameters. An inherent impl of a generic type
-must apply the type to the impl's type parameters, in order (`impl[A, B] Pair[A, B]`), and every type parameter of
-an impl must occur in its type. A type may have several inherent impls; an impl whose parameters have bounds
-(`impl[T: Eq] List[T] { .. }`) adds functions that can be called only for the instances satisfying them.
+```text
+impl_header  = "impl" [ path "for" ] impl_type ;
+impl_type    = type ;     // in its type arguments, a plain name may carry bounds: identifier ":" path { "+" path }
+```
+
+An impl introduces its type parameters in its header (*since 0.0.7*): every plain name in a type-argument position
+of the impl's type that does not resolve to a visible name is a type parameter of the impl, declared at its first
+occurrence. Bounds are written at that occurrence:
+
+```oof
+impl Stack[T] { .. }                      // T is a parameter: no type `T` is visible
+impl List[T: Eq] { .. }                   // a parameter with a bound
+impl Eq for Box[T: Eq] { .. }             // a generic trait impl
+impl Tr for Box[i32] { .. }               // concrete arguments stay concrete
+impl Tr for Box[Point] { .. }             // ... also names of visible types
+```
+
+A name that resolves keeps its meaning, so a parameter can never shadow a type; writing bounds at such a name
+(`impl Box[Point: Eq]`) is an error. By convention parameters are single capital letters or `CamelCase` names not
+used by types; a new parameter whose name is close to a visible type (`Pont` next to `Point`) gets a warning with a
+fix. The parameter list `impl[T] ..` of 0.0.1 to 0.0.6 is an error with a fix that moves the bounds into the
+header.
+
+The members of `impl Type[T, ..]` are generic over the impl's parameters. An inherent impl of a generic type must
+apply the type to the impl's type parameters, in the order of the type's parameters (`impl Pair[A, B]` for
+`struct Pair[A, B]`; the names may differ from those of the declaration). A type may have several inherent impls; an
+impl whose parameters have bounds (`impl List[T: Eq] { .. }`) adds functions that can be called only for the
+instances satisfying them.
 
 A generic struct declared `@impl(Clone)` is a clone type for exactly those type arguments for which all its field
 types are.
@@ -121,7 +146,7 @@ So that generic code over such types need not repeat the bound, it is *implied* 
 as type arguments of such a struct or enum in the type of an impl or in the parameter and return types of a function:
 
 ```oof
-impl[A, B] Pair[A, B] {                 // A and B are bounded by `Copy`
+impl Pair[A, B] {                       // A and B are bounded by `Copy`
     A .left() { this.first }            // a copy of the field
 }
 
