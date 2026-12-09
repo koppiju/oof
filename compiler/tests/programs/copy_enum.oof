@@ -4,7 +4,7 @@ use std.io
 
 copy enum Color(Red, Green, Rgb(u8 r, u8 g, u8 b))
 
-@affine enum Shape(Dot, Line(*i32 len))
+enum Shape(Dot, Line(*i32 len))
 
 u8 main() {
     c := Color::Rgb(1, 2, 3)

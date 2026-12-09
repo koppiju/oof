@@ -69,7 +69,7 @@ fn owner_to_link_coercions() {
 #[test]
 fn optional_owner_to_optional_link() {
     let t =
-        ok("@affine struct Node(i32 value, ?*Node next)\ni64 sum(&Node n) { mut ?&Node cur = n.next; 0 }\nu8 main() { 0 }");
+        ok("struct Node(i32 value, ?*Node next)\ni64 sum(&Node n) { mut ?&Node cur = n.next; 0 }\nu8 main() { 0 }");
     assert!(has_coercion(&t, Coercion::OptionalOwnerToLink));
 }
 

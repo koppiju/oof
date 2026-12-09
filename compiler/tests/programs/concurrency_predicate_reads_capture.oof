@@ -4,7 +4,7 @@
 // value of the predicate is not printed: inside the context `n` is linked by the capture itself.)
 use std.io
 
-@affine struct Node(i32 v)
+struct Node(i32 v)
 
 impl Node {
     @implicit pub u0 drop(Self self) { io::println(f"drop {self.v}") }

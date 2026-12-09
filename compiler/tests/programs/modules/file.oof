@@ -2,7 +2,7 @@
 // `File` is consumed only by `File::close`.
 use std.io
 
-pub struct File(i32 fd)
+pub linear struct File(i32 fd)
 
 impl File {
     pub Self open(i32 fd) { Self(fd) }

@@ -4,7 +4,7 @@
 // definitely `none` afterwards (benchmark findings 03/07: the stored node leaked).
 use std.io
 
-@affine struct Node(
+struct Node(
     i32 value,
     ?*Node next,
 )
@@ -13,7 +13,7 @@ impl Node {
     @implicit pub u0 drop(Self self) { io::println(f"drop node {self.value}") }
 }
 
-@affine struct Holder(i32 id, ?*Node head)
+struct Holder(i32 id, ?*Node head)
 
 u0 push_front(&mut ?*Node head, i32 value) {
     mut node := new Node(value, none)

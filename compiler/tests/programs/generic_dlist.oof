@@ -3,7 +3,7 @@
 // (`List[i32]`, `List[*Name]`) is analysed on its own; a second inherent impl adds methods that need `T: Eq`.
 use std.io
 
-@affine struct Name(u8 code)
+struct Name(u8 code)
 
 impl Eq for Name {
     u1 .eq(&Name o) { this.code == o.code }
@@ -13,13 +13,13 @@ impl Name {
     @implicit pub u0 drop(Self self) { io::println(f"drop name {self.code}") }
 }
 
-@affine struct Node[T](
+struct Node[T](
     T value,
     ?*mut Node[T] next,
     ?&mut Node[T] prev,
 )
 
-@affine struct List[T](
+struct List[T](
     ?*mut Node[T] head,
     ?&mut Node[T] tail,
     usize len,

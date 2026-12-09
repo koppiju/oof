@@ -1,6 +1,6 @@
 //@ hbc: full
 //@ panic: runtime check O
-@affine struct Node(
+struct Node(
     i32 value,
     ?*Node next,
 )

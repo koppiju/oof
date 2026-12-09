@@ -4,8 +4,8 @@
 // into what `k.next = none` destroys. Derived-link facts end at such moves, so the check stays.
 // The holder is used after the check, so the program is rejected at compile time (D124), as Rust rejects it.
 use std.io
-@affine struct Node(i32 v, ?*mut Node next)
-@affine struct List(?*mut Node head)
+struct Node(i32 v, ?*mut Node next)
+struct List(?*mut Node head)
 u8 main() {
     mut l := new List(some(new Node(1, some(new Node(2, none)))))
     if some(h) = &mut l.head {

@@ -109,6 +109,8 @@ pub struct GenericParam {
 pub struct StructItem {
     /// the span of the `copy` modifier of a copy type
     pub copy: Option<Span>,
+    /// the span of the `linear` modifier of a linear type (D137; without a modifier the type is affine)
+    pub linear: Option<Span>,
     pub name: Ident,
     pub generics: Vec<GenericParam>,
     pub fields: Vec<FieldDef>,
@@ -128,6 +130,8 @@ pub struct FieldDef {
 pub struct EnumItem {
     /// the span of the `copy` modifier of a copy type
     pub copy: Option<Span>,
+    /// the span of the `linear` modifier of a linear type (D137; without a modifier the type is affine)
+    pub linear: Option<Span>,
     pub name: Ident,
     pub generics: Vec<GenericParam>,
     pub variants: Vec<Variant>,

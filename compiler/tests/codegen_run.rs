@@ -457,7 +457,7 @@ fn owners_buffers_and_drop() {
     let mut w = World::new("");
     let main = main_def(&mut w);
     let c = w.typed.common;
-    // @affine struct Node(i32 val, ?*Node next)
+    // struct Node(i32 val, ?*Node next)
     let node_def = w.def(DefKind::Struct, "Node", None);
     let node = w.ty(TyKind::Struct { def: node_def, args: vec![] });
     let own = w.typed.types.owner(true, node);
@@ -1072,7 +1072,7 @@ fn ownership_check_of_attached_owner() {
             w.repr = repr;
             let main = main_def(&mut w);
             let c = w.typed.common;
-            // @affine struct Node(i32 val, ?*Node next)
+            // struct Node(i32 val, ?*Node next)
             let node_def = w.def(DefKind::Struct, "Node", None);
             let node = w.ty(TyKind::Struct { def: node_def, args: vec![] });
             let own = w.typed.types.owner(true, node);

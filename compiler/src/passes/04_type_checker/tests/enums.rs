@@ -4,7 +4,7 @@
 use super::*;
 
 const SHAPE: &str = "copy enum Shape(Circle(f64), Rect(f64 w, f64 h), Empty)\n";
-const ITEM: &str = "@affine struct Res(i32 id)\n@affine enum Item(Single(Res), Boxed(*Res), Nothing)\n";
+const ITEM: &str = "struct Res(i32 id)\nenum Item(Single(Res), Boxed(*Res), Nothing)\n";
 
 /// Whether the enum named `name` is a copy type.
 fn enum_is_copy(t: &Typed, name: &str) -> bool {
@@ -25,19 +25,19 @@ fn c_like_enums() {
     err("copy enum E(A = 1, B = 1)\nu8 main() { 0 }", "same discriminant");
     err("copy enum Color(Red, Green)\nu8 main() { x := Color::Red < Color::Green; 0 }", "cannot be applied");
     // a C-like enum without `copy` is a move type and may have a destructor
-    ok("@affine enum E(A, B)\nimpl E { @implicit pub u0 drop(Self self) {} }\nu8 main() { 0 }");
-    ok("enum E(A, B)\nu8 main() { E::drop(E::A); 0 }");
+    ok("enum E(A, B)\nimpl E { @implicit pub u0 drop(Self self) {} }\nu8 main() { 0 }");
+    ok("linear enum E(A, B)\nu8 main() { E::drop(E::A); 0 }");
     err("copy enum E(A, B)\nimpl E { @implicit pub u0 drop(Self self) {} }\nu8 main() { 0 }", "cannot have a destructor");
 }
 
 #[test]
 fn sum_type_declarations() {
-    let t = ok(&format!("{SHAPE}{ITEM}@affine enum List(Cons(u32, ?*List), Nil)\nu8 main() {{ 0 }}"));
+    let t = ok(&format!("{SHAPE}{ITEM}enum List(Cons(u32, ?*List), Nil)\nu8 main() {{ 0 }}"));
     let rect = t.enums.values().flat_map(|e| &e.variants).find(|v| v.name == "Rect").expect("Rect");
     assert_eq!(rect.field_names, ["w", "h"]);
     assert!(enum_is_copy(&t, "Circle"), "all payloads are copy types");
     assert!(!enum_is_copy(&t, "Single") && !enum_is_copy(&t, "Cons"), "payloads of move types");
-    let t = ok("@affine enum Log(Line(i32))\nimpl Log { @implicit pub u0 drop(Self self) {} }\nu8 main() { 0 }");
+    let t = ok("enum Log(Line(i32))\nimpl Log { @implicit pub u0 drop(Self self) {} }\nu8 main() { 0 }");
     assert!(!enum_is_copy(&t, "Line"), "an enum with a destructor is a move type");
 
     err("copy enum E(A(i32), B = 2)\nu8 main() { 0 }", "discriminants are only allowed on C-like enums");
@@ -104,7 +104,7 @@ fn variant_pattern_errors() {
 /// D116: a bare name that is a variant of the scrutinee's enum matches that variant.
 #[test]
 fn bare_variant_names_in_patterns_match_the_variants() {
-    let opt = "copy enum Opt[T](Some(T x), None)\nenum Other(None, Some(u32))\n";
+    let opt = "copy enum Opt[T](Some(T x), None)\nlinear enum Other(None, Some(u32))\n";
     let f = |param: &str, arms: &str| format!("{opt}u32 f({param} o) {{ match o {{ {arms} }} }}\nu8 main() {{ 0 }}");
     let t = ok(&f("Opt[u32]", "Some(a) => a, None => 0"));
     assert!(t.bodies.values().any(|b| b.pats.iter().any(|p| matches!(p.kind, PatKind::Const(_)))), "`None` matches");

@@ -1,7 +1,7 @@
 //@ compile-fail: value of linear type `File` must be consumed: call `File::drop`
-// A value of a linear type (declared without `copy` and `@affine`) is never destroyed implicitly, also not in its
+// A value of a linear type (declared `linear`) is never destroyed implicitly, also not in its
 // own module.
-struct File(i32 fd)
+linear struct File(i32 fd)
 
 u8 main() {
     f := File(3)

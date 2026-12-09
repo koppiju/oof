@@ -4,8 +4,8 @@
 use super::*;
 
 /// A boxed object to link into, values that hold links, and a global to lose links in.
-const TYPES: &str = "copy struct N(i32 v)\n@affine struct Box(*mut N p)\ncopy struct Pair(&N a, i32 n)\n\
-                     copy enum Pick(One(&N), Nothing)\n@affine struct Shelf([&N] items, ?&N best)\n\
+const TYPES: &str = "copy struct N(i32 v)\nstruct Box(*mut N p)\ncopy struct Pair(&N a, i32 n)\n\
+                     copy enum Pick(One(&N), Nothing)\nstruct Shelf([&N] items, ?&N best)\n\
                      @tls\nmut ?&N G = none\n";
 
 /// `main` with a box `x` whose object is replaced after `body`.
@@ -77,7 +77,7 @@ fn links_lost_by_callees_and_destructors_keep_the_checks() {
     let o = run(&format!("{peek}{}", main_with("{ mut s := new Shelf(new [&N], some(&*x.p))\n peek(&*s) }")));
     assert!(!o.all_proven("main", RtKind::LifetimeCheck));
     // a destructor is such a callee
-    let keeper = "@affine struct Keeper(&N n)\nimpl Keeper { @implicit pub u0 drop(Self self) { G = some(self.n) } }\n";
+    let keeper = "struct Keeper(&N n)\nimpl Keeper { @implicit pub u0 drop(Self self) { G = some(self.n) } }\n";
     let o = run(&format!("{keeper}{}", main_with("{ k := Keeper(&*x.p) }")));
     assert!(!o.all_proven("main", RtKind::LifetimeCheck));
 }
@@ -86,7 +86,7 @@ fn links_lost_by_callees_and_destructors_keep_the_checks() {
 /// assigns to it afterwards does not say where it points (regression: the check through `h` was proven).
 #[test]
 fn a_link_variable_that_other_code_can_write_is_not_trusted() {
-    let src = "@affine struct Node(i32 v, ?*mut Node next)\n@affine struct Stash(?&mut &mut Node slot, ?*mut Node spare)\n\
+    let src = "struct Node(i32 v, ?*mut Node next)\nstruct Stash(?&mut &mut Node slot, ?*mut Node spare)\n\
                u0 stash(&mut Stash st, &mut &mut Node r) { st.slot = some(r) }\n\
                u0 poke(&mut Stash st) { if some(r) = st.slot { if some(n) = &mut st.spare { *r = n } } }\n\
                &Node child(&Stash st) { &*(st.spare?!).next?! }\n\
@@ -101,7 +101,7 @@ fn a_link_variable_that_other_code_can_write_is_not_trusted() {
 
 /// A list with a recursive `append`; `touch` ends the fact that `n.next` is `none` in the `else` branch (D132), so the
 /// store destroys a value the analysis does not know, and the regions decide its check.
-const LIST: &str = "@affine struct Node(i32 v, ?*mut Node next)\nu0 touch() { }\n\
+const LIST: &str = "struct Node(i32 v, ?*mut Node next)\nu0 touch() { }\n\
                     u0 append(&mut Node n, *mut Node tail) { if some(nx) = &mut n.next { append(nx, tail) } \
                     else { touch()\n n.next = some(tail) } }\n";
 

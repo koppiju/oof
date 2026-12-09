@@ -130,4 +130,4 @@ impl Out {
 }
 
 /// A list node type used by several tests.
-const NODE: &str = "@affine struct Node(i32 v, ?*mut Node next)\n";
+const NODE: &str = "struct Node(i32 v, ?*mut Node next)\n";

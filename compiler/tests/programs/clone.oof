@@ -4,13 +4,13 @@
 use std.io
 
 @impl(Clone)
-@affine struct Tree(
+struct Tree(
     i32 value,
     ?*mut Tree left,
     [i32] tags,
 )
 
-@affine struct Counter(i32 n)
+struct Counter(i32 n)
 
 impl Clone for Counter {
     Self .clone() { Counter(this.n + 100) }

@@ -7,9 +7,9 @@ use std.io
 
 copy struct Leaf(i64 x)
 
-@affine struct Node(i64 v, ?*mut Node next, [*mut Node] kids)
+struct Node(i64 v, ?*mut Node next, [*mut Node] kids)
 
-@affine struct List(?*mut Node head)
+struct List(?*mut Node head)
 
 u0 link(&mut Node from, *mut Node to) {
     from.next = some(to)

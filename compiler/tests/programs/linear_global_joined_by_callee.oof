@@ -1,6 +1,6 @@
 //@ compile-fail: a context may be joined here, which may have written `pool` until then
 // A call of a function that may join a context (here `finish`) counts as a join.
-struct Conn(i32 id)
+linear struct Conn(i32 id)
 smu [Conn] pool = new [Conn]
 u0 finish(Promise[u0] p) { Promise::join(p) }
 u8 main() {

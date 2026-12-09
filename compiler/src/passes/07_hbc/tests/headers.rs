@@ -23,7 +23,7 @@ fn has(o: &Out, name: &str) -> bool {
 }
 
 /// A tree that is built and destroyed without any link into it.
-const TREE: &str = "@affine struct Tree(?*mut Tree l, ?*mut Tree r)\n\
+const TREE: &str = "struct Tree(?*mut Tree l, ?*mut Tree r)\n\
     *mut Tree build(u32 d) { if d == 0 { return new Tree(none, none) }\n\
     new Tree(some(build(d - 1)), some(build(d - 1))) }\n";
 
@@ -65,7 +65,7 @@ fn views_through_links_keep_the_view_state() {
 #[test]
 fn uncounted_roots_of_a_checked_group_lose_their_header() {
     // the group destroyed in `f` also owns a `Leaf`, but no link ever points into a `Leaf`
-    let o = run("copy struct Leaf(i32 x)\n@affine struct N(i32 v, ?*N next, ?*Leaf leaf)\n\
+    let o = run("copy struct Leaf(i32 x)\nstruct N(i32 v, ?*N next, ?*Leaf leaf)\n\
          u0 f(&mut N x, &N y) { x.next = none\n i32 k = y.v }\n\
          u8 main() { mut a := new N(1, some(new N(2, none, some(new Leaf(3)))), none)\n f(&mut *a, &*a.next?!)\n 0 }");
     assert!(!has(&o, "N"), "{:?}", layouts(&o));
@@ -77,7 +77,7 @@ fn ownership_operations_keep_the_headers_of_the_whole_tree() {
     // the `O` check in `link` walks the ancestors of `from`: `Node`, and `List`, which can own a `Node`; the
     // unrelated `Leaf` is in no ownership tree with them
     let o = run(&format!(
-        "{NODE}@affine struct List(?*mut Node head)\ncopy struct Leaf(i32 x)\n\
+        "{NODE}struct List(?*mut Node head)\ncopy struct Leaf(i32 x)\n\
          u0 link(&mut Node from, *mut Node to) {{ from.next = some(to) }}\n\
          u8 main() {{ mut l := new List(some(new Node(1, none)))\n link(&mut *l.head?!, new Node(2, none))\n\
          leaf := new Leaf(1)\n 0 }}"
@@ -101,7 +101,7 @@ fn element_storage_loses_its_header_unless_a_relocation_check_remains() {
 #[test]
 fn instances_of_generic_types_are_decided_separately() {
     let o = run_monomorphized(&format!(
-        "@affine struct Box[T](T v)\n{NODE}u0 f(&mut Node x, &Node y) {{ x.next = none\n i32 k = y.v }}\n\
+        "struct Box[T](T v)\n{NODE}u0 f(&mut Node x, &Node y) {{ x.next = none\n i32 k = y.v }}\n\
          u8 main() {{ a := new Box[i32](1)\n mut n := new Node(1, some(new Node(2, none)))\n\
          b := new Box[*mut Node](new Node(3, none))\n f(&mut *n, &*n.next?!)\n 0 }}"
     ));

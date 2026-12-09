@@ -7,7 +7,7 @@ copy struct Point(i32 x, i32 y)
 copy struct Tagged[T](T value, u8 tag)
 
 @impl(Clone)
-@affine struct Polygon(Point origin, [Point] corners)
+struct Polygon(Point origin, [Point] corners)
 
 i32 sum(Point p) { p.x + p.y }
 

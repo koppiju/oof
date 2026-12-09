@@ -1,7 +1,7 @@
-//@ compile-fail: the `@affine` type `Worker` has members that cannot be destroyed implicitly: field `job`
-// `@affine` promises that values may be destroyed implicitly everywhere: without a written destructor, every field
-// must be affine (a promise is linear).
-@affine struct Worker(i32 id, Promise[i32] job)
+//@ compile-fail: the values of `Worker` cannot be destroyed implicitly: field `job` cannot
+// A struct without `linear` is affine (D137): without a written destructor its values are destroyed field by field, so
+// every field must be affine (a promise is linear).
+struct Worker(i32 id, Promise[i32] job)
 
 u8 main() {
     w := Worker(1, context { 2 })

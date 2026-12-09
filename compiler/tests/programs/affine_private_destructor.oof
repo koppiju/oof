@@ -1,6 +1,7 @@
-//@ compile-fail: `@affine` promises implicit destruction everywhere: make `drop` `pub`
-// A private `@implicit` destructor makes a type affine inside its module only; `@affine` requires a public one.
-@affine struct Conn(i32 fd)
+//@ compile-fail: the implicit destructor of the affine type `Conn` must be `pub`
+// A struct without `linear` is affine everywhere (D137), so its `@implicit` destructor must be public; a type that is
+// affine only inside its module is declared `linear` with a private `@implicit` destructor.
+struct Conn(i32 fd)
 impl Conn { @implicit u0 drop(Self self) {} }
 
 u8 main() { 0 }

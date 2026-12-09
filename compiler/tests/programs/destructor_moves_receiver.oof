@@ -4,9 +4,9 @@
 // (review finding: endless recursion). Unpacking it takes it apart instead (`destructor_unpacks_receiver.oof`).
 use std.io
 
-@affine struct Leaf(i32 id)
+struct Leaf(i32 id)
 
-@affine struct H(*Leaf l)
+struct H(*Leaf l)
 
 u0 keep(H h) { io::println(f"kept {h.l.id}") }
 

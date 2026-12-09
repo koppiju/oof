@@ -1,7 +1,7 @@
 //@ compile-fail: a context may be joined here, which may have written `pool` until then
 // Emptiness proven while a context that may write the global may still run ends at its join, also when an
 // `assume` established it: the global must be emptied after the last join.
-struct Conn(i32 id)
+linear struct Conn(i32 id)
 smu [Conn] pool = new [Conn]
 u8 main() {
     p := context { lock pool as mut v { v.push(Conn(1)) } }

@@ -2,7 +2,7 @@
 // A destination behind a stored link is not "below" the object the link is stored in: here `t.other` points into
 // the subtree that was just taken out of `t.left`, so installing that subtree through the link would make it own
 // itself. The rule for installs beside the place of origin must not apply.
-@affine struct Tree(i32 v, ?*mut Tree left, ?&mut Tree other)
+struct Tree(i32 v, ?*mut Tree left, ?&mut Tree other)
 
 u0 fold(&mut Tree t) {
     mut ?*mut Tree l = t.left

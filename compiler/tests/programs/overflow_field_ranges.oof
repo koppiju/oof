@@ -12,7 +12,7 @@ impl Rng {
     }
 }
 
-@affine struct Clock(u8 hour, u8 minute, Rng jitter)
+struct Clock(u8 hour, u8 minute, Rng jitter)
 
 u0 tick(&mut Clock c) {
     c.minute = (c.minute + 1) % 60

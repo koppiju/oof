@@ -4,7 +4,7 @@
 use std.io
 
 copy struct Leaf(i32 v)
-@affine struct S(i32 v, *Leaf f)
+struct S(i32 v, *Leaf f)
 
 u8 main() {
     mut a := S(1, new Leaf(2))

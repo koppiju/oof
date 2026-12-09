@@ -550,7 +550,7 @@ impl Parser {
     /// True if the current token can only start an item.
     pub(super) fn at_item_start(&self) -> bool {
         use Keyword::*;
-        self.at_copy_modifier()
+        self.at_type_modifier().is_some()
             || matches!(
             self.peek(),
             TokenKind::Keyword(Use | Extend | Struct | Class | Enum | Errset | Static | Trait | Impl | Extern | Pub)

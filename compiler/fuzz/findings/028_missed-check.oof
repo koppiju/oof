@@ -8,8 +8,8 @@
 //   optimized/label: exit Some(0) (4 lines of output)
 // re-check: cargo run -p oof-fuzz --release -- check <this file>
 use std.io
-@affine struct L(i32 v)
-@affine struct S0(i32 v, *L a, *L b)
+struct L(i32 v)
+struct S0(i32 v, *L a, *L b)
 impl S0 {
     u0 mut.take() {
         discard this.a

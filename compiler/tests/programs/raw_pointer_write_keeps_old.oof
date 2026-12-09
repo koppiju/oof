@@ -9,13 +9,13 @@ extern "C" {
     u0 free(#own u8 p)
 }
 
-@affine struct Noisy(i32 id)
+struct Noisy(i32 id)
 
 impl Noisy {
     @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") }
 }
 
-@affine struct Pair(Noisy a, i32 tag)
+struct Pair(Noisy a, i32 tag)
 
 u8 main() {
     #own Noisy slot = unsafe malloc(sizeof(Noisy)) as #own Noisy

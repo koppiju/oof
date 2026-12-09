@@ -9,7 +9,7 @@ fn summaries_detect_retained_parameters() {
                i32 read(&P p) { p.x }\nu0 hold(&P p) { h := new H(some(p)) }\n\
                u0 forward(&P p, &mut H h) { keep(p, h) }\nu0 peek(&H h, &mut H g) { g.p = h.p }\n\
                @tls\nmut ?&P G = none\nu0 stash(&P p) { G = some(p) }\nu0 leak(&H h) { G = h.p }\n\
-               @affine struct B(?*mut B next)\nu0 give(&mut B b, *mut B n) { b.next = some(n) }\nu8 main() { 0 }";
+               struct B(?*mut B next)\nu0 give(&mut B b, *mut B n) { b.next = some(n) }\nu8 main() { 0 }";
     let mut diags = Diags::default();
     let program = load_source(src, &mut diags);
     let typed = check_program(&program, &mut diags);
@@ -40,7 +40,7 @@ fn summaries_detect_retained_parameters() {
 
 #[test]
 fn summaries_destroys_include_callees_and_destructors() {
-    let src = "@affine struct Node(i32 v, ?*mut Node next)\ncopy struct Guard(i32 id)\n\
+    let src = "struct Node(i32 v, ?*mut Node next)\ncopy struct Guard(i32 id)\n\
                @tls\nmut ?*mut Node G = none\n\
                impl Guard { @implicit pub u0 drop(Self self) { G = none } }\n\
                u0 clear(&mut Node n) { n.next = none }\nu0 outer(&mut Node n) { clear(n) }\n\

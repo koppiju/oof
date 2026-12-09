@@ -9,7 +9,7 @@ use std.io
 i64 DEPTH = 8             // the moved tree has 2^DEPTH - 1 nodes
 i64 MOVES = 2000
 
-@affine struct Tree(i64 v, ?*Tree left, ?*Tree right)
+struct Tree(i64 v, ?*Tree left, ?*Tree right)
 
 *Tree build(i64 depth, i64 v) {
     if depth <= 1 { return new Tree(v, none, none) }

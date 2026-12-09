@@ -169,9 +169,11 @@ impl<'p> Checker<'p> {
                         "`Affine` cannot be implemented explicitly",
                         vec![
                             "a type is affine if its values may be destroyed implicitly everywhere: copy types, \
-                             `@affine` types and types with an `@implicit pub` destructor"
+                             structs and enums declared without `linear`, and types with an `@implicit pub` destructor"
                                 .into(),
-                            "hint: declare the type `@affine`, or give it an `@implicit pub u0 drop(Self self)`".into(),
+                            "hint: remove `linear` from the type's declaration, or give it an `@implicit pub u0 \
+                             drop(Self self)`"
+                                .into(),
                         ],
                     );
                     continue;

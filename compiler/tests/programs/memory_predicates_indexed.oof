@@ -3,7 +3,7 @@
 // `a[i]` says nothing about `a[i]` after `i` changed.
 use std.io
 
-@affine struct Node(i32 v)
+struct Node(i32 v)
 
 u8 main() {
     a := [new Node(1), new Node(2)]

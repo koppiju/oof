@@ -5,13 +5,13 @@
 // not run again (review findings: `match self` destroyed the payload twice, moving `self` away recursed).
 use std.io
 
-@affine struct Leaf(i32 id)
+struct Leaf(i32 id)
 
 impl Leaf {
     @implicit pub u0 drop(Self self) { io::println(f"drop leaf {self.id}") }
 }
 
-struct Ticket(i32 n)
+linear struct Ticket(i32 n)
 
 u0 redeem(Ticket t) {
     n := t.n
@@ -19,7 +19,7 @@ u0 redeem(Ticket t) {
     io::println(f"redeemed {n}")
 }
 
-@affine struct Holder(*Leaf l, Leaf inline, Ticket t)
+struct Holder(*Leaf l, Leaf inline, Ticket t)
 
 impl Holder {
     @implicit pub u0 drop(Self self) {
@@ -29,7 +29,7 @@ impl Holder {
     }
 }
 
-@affine enum E(A(*Leaf l), B)
+enum E(A(*Leaf l), B)
 
 impl E {
     @implicit pub u0 drop(Self self) {

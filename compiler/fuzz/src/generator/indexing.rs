@@ -11,7 +11,7 @@ use super::types::Ty;
 /// to a `usize` through a link.
 pub(super) const INDEX_HELPERS: &[&str] = &[
     "u0 fz_bump(&mut usize p, usize k) { *p = *p + k }",
-    "@affine struct FzBump(&mut usize p, usize k)",
+    "struct FzBump(&mut usize p, usize k)",
     "impl FzBump { @implicit pub u0 drop(Self self) { *self.p = *self.p + self.k } }",
 ];
 

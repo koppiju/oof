@@ -4,7 +4,7 @@
 use std.io
 
 copy struct Node(i32 v)
-@affine struct S(i32 a, *Node b)
+struct S(i32 a, *Node b)
 copy struct Holder(?&i32 r)
 
 S escape(&mut Holder h) {

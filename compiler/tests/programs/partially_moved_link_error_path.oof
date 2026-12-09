@@ -6,7 +6,7 @@ use std.io
 errset E ( BAD )
 
 copy struct Node(i32 v)
-@affine struct S(i32 a, *Node b)
+struct S(i32 a, *Node b)
 copy struct Holder(?&i32 r)
 
 u0 escape(&mut Holder h, u1 fail) !E {

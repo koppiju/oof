@@ -1,8 +1,8 @@
 //@ compile-fail: only optional fields can be taken out
 // An `@implicit` destructor runs on a copy of the destroyed value, whose fields are destroyed after it returns: a
 // non-optional field cannot be moved out of `self` (it would be destroyed twice).
-@affine struct Inner(i32 v)
-@affine struct Outer(*Inner inner)
+struct Inner(i32 v)
+struct Outer(*Inner inner)
 impl Outer {
     @implicit pub u0 drop(Self self) {
         i := self.inner

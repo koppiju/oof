@@ -7,6 +7,20 @@ use crate::datastructures::span::Span;
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
 use crate::utils::diag::{Edit, Fix};
 
+/// A modifier of a struct or enum declaration.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TypeModifier {
+    Copy,
+    Linear,
+}
+
+/// The modifiers of a struct or enum declaration (at most one is set).
+#[derive(Clone, Copy, Default)]
+struct TypeModifiers {
+    copy: Option<Span>,
+    linear: Option<Span>,
+}
+
 /// Where an item appears; impl, trait and extern blocks contain only functions.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ctx {
@@ -117,11 +131,13 @@ impl Parser {
             _ if ctx == Ctx::Member => ItemKind::Fn(self.fn_item()?),
             TokenKind::Keyword(Keyword::Use) => ItemKind::Use(self.use_item()?),
             TokenKind::Keyword(Keyword::Extend) => ItemKind::Extend(self.extend_item()?),
-            _ if self.at_copy_modifier() => {
-                let copy = Some(self.bump());
-                self.type_item(lo, copy)?
+            _ if self.at_type_modifier().is_some() => {
+                let modifiers = self.type_modifiers();
+                self.type_item(modifiers)?
             }
-            TokenKind::Keyword(Keyword::Struct | Keyword::Class | Keyword::Enum) => self.type_item(lo, None)?,
+            TokenKind::Keyword(Keyword::Struct | Keyword::Class | Keyword::Enum) => {
+                self.type_item(TypeModifiers::default())?
+            }
             TokenKind::Keyword(Keyword::Errset) => ItemKind::Errset(self.errset_item()?),
             TokenKind::Keyword(Keyword::Static) => {
                 let span = self.span();
@@ -264,44 +280,76 @@ impl Parser {
     // Type declarations
     // --------------------------------------------------------------------------------------------
 
-    /// Whether the current token is the modifier `copy` of `copy struct` / `copy enum` (a contextual keyword:
-    /// elsewhere `copy` is an ordinary identifier).
-    pub(super) fn at_copy_modifier(&self) -> bool {
-        matches!(self.peek(), TokenKind::Ident(name) if name == "copy")
-            && matches!(self.peek_at(1), TokenKind::Keyword(Keyword::Struct | Keyword::Class | Keyword::Enum))
+    /// The modifier `copy` or `linear` of `copy struct` / `linear enum` .. at the current token, if any (contextual
+    /// keywords: elsewhere `copy` and `linear` are ordinary identifiers).
+    pub(super) fn at_type_modifier(&self) -> Option<TypeModifier> {
+        let modifier = match self.peek() {
+            TokenKind::Ident(name) if name == "copy" => TypeModifier::Copy,
+            TokenKind::Ident(name) if name == "linear" => TypeModifier::Linear,
+            _ => return None,
+        };
+        let follows = |k: &TokenKind| matches!(k, TokenKind::Keyword(Keyword::Struct | Keyword::Class | Keyword::Enum));
+        let next = self.peek_at(1);
+        let next_is_modifier = matches!(next, TokenKind::Ident(n) if n == "copy" || n == "linear");
+        (follows(next) || next_is_modifier && follows(self.peek_at(2))).then_some(modifier)
     }
 
-    /// A struct or enum declaration (of the item starting at `item_lo`) after its `copy` modifier (if any). The
-    /// removed `class` is reported and parsed as `struct`, so that checking continues.
-    fn type_item(&mut self, item_lo: usize, copy: Option<Span>) -> PResult<ItemKind> {
+    /// The modifiers before `struct` / `enum`; a second one is an error (a type is either copy or linear).
+    fn type_modifiers(&mut self) -> TypeModifiers {
+        let mut modifiers = TypeModifiers::default();
+        while let Some(modifier) = self.at_type_modifier() {
+            let span = self.bump();
+            if let Some(first) = modifiers.copy.or(modifiers.linear) {
+                let removal = Edit { span: Span::new(span.lo, self.span().lo), text: String::new() };
+                let fix = Fix { title: "remove the second modifier".into(), edits: vec![removal] };
+                let msg = "a type is either `copy` or `linear`: copy values are duplicated freely, linear values must \
+                           be consumed explicitly";
+                self.push_error(ParseError {
+                    labels: vec![(first, "the type already has this modifier".into())],
+                    notes: vec!["hint: keep one of the modifiers".into()],
+                    fixes: vec![fix],
+                    ..ParseError::new(msg, span)
+                });
+                continue;
+            }
+            match modifier {
+                TypeModifier::Copy => modifiers.copy = Some(span),
+                TypeModifier::Linear => modifiers.linear = Some(span),
+            }
+        }
+        modifiers
+    }
+
+    /// A struct or enum declaration after its modifiers. The removed `class` is reported and parsed as `struct`, so
+    /// that checking continues.
+    fn type_item(&mut self, modifiers: TypeModifiers) -> PResult<ItemKind> {
         if self.at_kw(Keyword::Enum) {
-            return Ok(ItemKind::Enum(self.enum_item(copy)?));
+            return Ok(ItemKind::Enum(self.enum_item(modifiers)?));
         }
         if self.at_kw(Keyword::Class) {
             let span = self.span();
             let to_struct = Edit { span, text: "struct".into() };
             let mut fixes = vec![Fix { title: "replace `class` by `struct`".into(), edits: vec![to_struct.clone()] }];
-            // a copy type cannot be affine
-            if copy.is_none() {
-                let affine = Edit { span: Span::new(item_lo, item_lo), text: "@affine ".into() };
-                let title = "replace `class` by `struct` and add `@affine` if values may go out of scope".into();
-                fixes.push(Fix { title, edits: vec![affine, to_struct] });
+            if modifiers.copy.is_none() && modifiers.linear.is_none() {
+                let linear = Edit { span, text: "linear struct".into() };
+                let title = "replace `class` by `linear struct` if values must be destroyed explicitly".into();
+                fixes.push(Fix { title, edits: vec![linear] });
             }
-            let msg = "`class` is gone: write `struct` (a move type that must be destroyed explicitly) and add \
-                       `@affine` to destroy its values implicitly";
+            let msg = "`class` is gone: write `struct` (a move type whose values are destroyed implicitly), or \
+                       `linear struct` if they must be destroyed explicitly";
             self.error_fixes(msg, span, fixes);
         }
-        Ok(ItemKind::Struct(self.struct_item(copy)?))
+        Ok(ItemKind::Struct(self.struct_item(modifiers)?))
     }
 
-    /// `[copy] struct S [generics] ( [field {, field} [,]] )` (D68: the field list is written like the parameter
-    /// list of the field-wise constructor `S(..)`); the modifier has been parsed already
-    fn struct_item(&mut self, copy: Option<Span>) -> PResult<StructItem> {
+    /// `[copy | linear] struct S [generics] ( [field {, field} [,]] )` (D68: the field list is written like the
+    /// parameter list of the field-wise constructor `S(..)`); the modifier has been parsed already
+    fn struct_item(&mut self, modifiers: TypeModifiers) -> PResult<StructItem> {
         self.bump();
         let name = self.expect_ident()?;
         let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
         let fields = self.field_defs()?;
-        Ok(StructItem { copy, name, generics, fields })
+        Ok(StructItem { copy: modifiers.copy, linear: modifiers.linear, name, generics, fields })
     }
 
     /// `( [ [pub] T name {, ...} [,] ] )`
@@ -309,7 +357,7 @@ impl Parser {
         if self.at(Punct::LBrace) {
             let span = self.span();
             self.error_hint(
-                "the fields of a struct are written in parentheses: `struct Point(u32 x, u32 y)`",
+                "the fields of a struct are written in parentheses: `linear struct Point(u32 x, u32 y)`",
                 span,
                 "replace `{ .. }` by `( .. )` and separate the fields with `,`",
             );
@@ -336,13 +384,13 @@ impl Parser {
         Ok(fields)
     }
 
-    /// `[copy] enum E [generics] ( variant {, variant} [,] )` (D96: listed like the fields of a struct); the
+    /// `[copy | linear] enum E [generics] ( variant {, variant} [,] )` (D96: listed like the fields of a struct); the
     /// modifier has been parsed already. The old form with braces is reported and parsed, so that checking continues.
-    fn enum_item(&mut self, copy: Option<Span>) -> PResult<EnumItem> {
-        self.delimited(false, |p| p.enum_item_inner(copy))
+    fn enum_item(&mut self, modifiers: TypeModifiers) -> PResult<EnumItem> {
+        self.delimited(false, |p| p.enum_item_inner(modifiers))
     }
 
-    fn enum_item_inner(&mut self, copy: Option<Span>) -> PResult<EnumItem> {
+    fn enum_item_inner(&mut self, modifiers: TypeModifiers) -> PResult<EnumItem> {
         self.expect_kw(Keyword::Enum)?;
         let name = self.expect_ident()?;
         let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
@@ -360,9 +408,9 @@ impl Parser {
         let close_span = self.span();
         self.expect(close)?;
         if braces {
-            self.braced_list_error("enum variants", "enum Foo(A, B)", open, close_span);
+            self.braced_list_error("enum variants", "linear enum Foo(A, B)", open, close_span);
         }
-        Ok(EnumItem { copy, name, generics, variants })
+        Ok(EnumItem { copy: modifiers.copy, linear: modifiers.linear, name, generics, variants })
     }
 
     /// One variant of an enum: `Name [= discriminant]`, `Name(T, ..)` or `Name(T name, ..)`.
@@ -394,7 +442,7 @@ impl Parser {
         let edits = vec![Edit { span: open, text: "(".into() }, Edit { span: close, text: ")".into() }];
         self.push_error(ParseError {
             notes: vec![format!(
-                "the {what} are written like the fields of a struct (`struct Point(u32 x, u32 y)`); braces enclose \
+                "the {what} are written like the fields of a struct (`linear struct Point(u32 x, u32 y)`); braces enclose \
                  blocks and bodies only"
             )],
             labels: vec![(close, "... and this `}` by `)`".into())],

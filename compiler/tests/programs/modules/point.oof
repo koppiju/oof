@@ -1,7 +1,6 @@
 // An affine type for `match_linear_option.oof` and `match_through_link_in_place.oof`, declared in another module than the enum that holds it.
 use std.io
 
-@affine
 pub struct Point(pub u32 x, pub u32 y)
 
 impl Point {

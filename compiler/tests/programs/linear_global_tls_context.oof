@@ -1,7 +1,7 @@
 //@ compile-fail: the global `current` holds linear values and may not be empty when the context ends
 // A context's thread destroys its own instances of the `@tls` globals when the context ends: there, too, a linear
 // `@tls` global must be empty.
-struct Conn(i32 id)
+linear struct Conn(i32 id)
 
 @tls mut ?Conn current = none
 

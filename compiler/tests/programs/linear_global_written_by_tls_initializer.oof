@@ -2,11 +2,11 @@
 // Every context's thread runs the `@tls` initializers first, which may write shared globals: here `fill` refills
 // `pool` in the thread of the context (review finding).
 use std.io
-@affine struct Leaf(i32 id)
+struct Leaf(i32 id)
 impl Leaf {
     @implicit pub u0 drop(Self self) { io::println(f"drop leaf {self.id}") }
 }
-struct Conn(i32 id, *Leaf l)
+linear struct Conn(i32 id, *Leaf l)
 smu [Conn] pool = new [Conn]
 i32 fill() {
     lock pool as mut v { v.push(Conn(1, new Leaf(2))) }

@@ -9,7 +9,7 @@ extern "C" {
     u0 free(#own u8 p)
 }
 
-struct Vector[T](#own T data, usize len, usize cap)
+linear struct Vector[T](#own T data, usize len, usize cap)
 
 impl Vector[T] {
     Self with_capacity(usize cap) { Vector(unsafe malloc(cap * sizeof(T)) as #own T, 0, cap) }

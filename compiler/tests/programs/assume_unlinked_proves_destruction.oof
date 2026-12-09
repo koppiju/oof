@@ -5,7 +5,7 @@
 // `Node` objects stays, the test reads it). Nothing links into `a`: that is proven without an assumption.
 use std.io
 
-@affine struct Node(i32 v, ?&Node peer)
+struct Node(i32 v, ?&Node peer)
 
 u8 main() {
     mut a := new Node(1, none)

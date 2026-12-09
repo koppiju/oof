@@ -1,12 +1,12 @@
 //! Semantic tokens (full document): every name classified by what it denotes, so that editors can tell types from
 //! values where the syntax cannot (D70: `f[x]` applies a generic function to a type argument or indexes a value),
-//! plus keywords, the contextual modifier `copy` and attributes (one token each, with their arguments, of the custom
-//! type `attribute`). Functions called with `->` are methods, like the ones called with `.`.
+//! plus keywords, the contextual modifiers `copy` and `linear` and attributes (one token each, with their arguments,
+//! of the custom type `attribute`). Functions called with `->` are methods, like the ones called with `.`.
 //!
 //! Only the control-flow keywords (and `unsafe`, D126) are sent as `keyword` (which VS Code colours like
 //! `keyword.control`); the others have token types of their own (declaring, modifying and constant keywords, the
-//! modifiers `pub` and `copy`), which the VS Code extension maps to the TextMate scopes its grammar gives them, so both
-//! colour a word alike. `as` and the contextual `own` of `#own T` are modifying keywords like `mut` (0.0.7). The
+//! modifiers `pub`, `copy` and `linear`), which the VS Code extension maps to the TextMate scopes its grammar gives
+//! them, so both colour a word alike. `as` and the contextual `own` of `#own T` are modifying keywords like `mut` (0.0.7). The
 //! keywords that are operators (`new`, `typeof`, `sizeof`), `this`, `Self`, `discard`, `ignore` and the reserved words
 //! are left to the grammar. Keywords in the holes of f-strings are classified too.
 //!
@@ -43,13 +43,13 @@ enum TokenType {
     Variable,
     TypeParameter,
     Keyword,
-    /// an attribute with its arguments: `@affine`, `@impl(Clone, Fmt)`, `@!static(bounds)`
+    /// an attribute with its arguments: `@tls`, `@impl(Clone, Fmt)`, `@!static(bounds)`
     Attribute,
     /// `struct`, `enum`, `trait`, `impl`, `errset`, `extern`, `fn`
     DeclarationKeyword,
     /// `mut`, `override`, `unsafe`
     ModifierKeyword,
-    /// `pub` and `copy`
+    /// `pub`, `copy` and `linear`
     VisibilityModifier,
     /// `true`, `false`, `none`, `some`
     ConstantKeyword,
@@ -126,7 +126,7 @@ impl FileView<'_> {
         let primitive = |(span, _): &(Span, &str)| Token { span: *span, ty: TokenType::Type, modifiers: DEFAULT_LIBRARY };
         tokens.extend(primitives.map(primitive));
         tokens.extend(type_parameter_tokens(&module.ast.items, &names));
-        tokens.extend(copy_modifiers(&module.ast.items));
+        tokens.extend(type_modifiers(&module.ast.items));
         tokens.extend(keyword_and_attribute_tokens(&lexed, &module.source));
         SemanticTokens { result_id: None, data: self.encode(tokens) }
     }
@@ -227,11 +227,11 @@ fn type_parameter_tokens(items: &[ast::Item], names: &[(Span, &str)]) -> Vec<Tok
     out
 }
 
-/// The modifier `copy` of the copy structs and enums (a contextual keyword, so not a keyword token).
-fn copy_modifiers(items: &[ast::Item]) -> impl Iterator<Item = Token> + '_ {
+/// The modifiers `copy` and `linear` of structs and enums (contextual keywords, so not keyword tokens).
+fn type_modifiers(items: &[ast::Item]) -> impl Iterator<Item = Token> + '_ {
     let spans = items.iter().filter_map(|item| match &item.kind {
-        ItemKind::Struct(s) => s.copy,
-        ItemKind::Enum(e) => e.copy,
+        ItemKind::Struct(s) => s.copy.or(s.linear),
+        ItemKind::Enum(e) => e.copy.or(e.linear),
         _ => None,
     });
     spans.map(|span| Token { span, ty: TokenType::VisibilityModifier, modifiers: 0 })

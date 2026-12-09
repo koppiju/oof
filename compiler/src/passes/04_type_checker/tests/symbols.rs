@@ -109,7 +109,7 @@ fn methods_overloads_and_named_arguments() {
 #[test]
 fn uses_in_generic_code_and_of_instances_refer_to_the_generic_definitions() {
     let s = symbols(
-        "struct Box[T](T value)\nT unbox[T](Box[T] b) { return b.value }\n\
+        "linear struct Box[T](T value)\nT unbox[T](Box[T] b) { return b.value }\n\
          u8 main() {\n    x := unbox(Box(5u8))\n    y := unbox[u1](Box(true))\n    Box[i32] z = Box(value: 3)\n    return x + z.value as u8\n}\n",
     );
     let unbox = s.resolves("unbox", 1, 0);
@@ -146,12 +146,12 @@ fn variants_error_ids_modules_and_globals() {
 #[test]
 fn signatures_show_the_kind_of_types_and_doc_comments() {
     let s = symbols(
-        "/// A point.\n/// On a grid.\ncopy struct P(i32 x)\n@affine struct A(i32 a)\nstruct L(i32 l)\n\
+        "/// A point.\n/// On a grid.\ncopy struct P(i32 x)\nstruct A(i32 a)\nlinear struct L(i32 l)\n\
          /// Fails.\nunsafe u32 g(mut u32 n) !all { n }\n",
     );
     let p = s.at("P", 0);
     assert_eq!((p.signature.as_str(), p.docs.as_deref()), ("copy struct P(i32 x)", Some("A point.\nOn a grid.")));
-    assert_eq!(s.at("A", 1).signature, "affine struct A(i32 a)");
+    assert_eq!(s.at("A", 1).signature, "struct A(i32 a)");
     assert_eq!(s.at("L", 0).signature, "linear struct L(i32 l)");
     let g = s.at("g", 0);
     assert_eq!((g.signature.as_str(), g.docs.as_deref()), ("unsafe u32 g(mut u32 n) !all", Some("Fails.")));

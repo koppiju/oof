@@ -7,7 +7,7 @@ copy struct Leaf(
     i32 id,
 )
 
-@affine struct Pair(
+struct Pair(
     *Leaf a,
     i32 b,
 )

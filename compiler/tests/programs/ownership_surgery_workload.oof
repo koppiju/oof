@@ -10,8 +10,8 @@ i64 ROTATIONS = 20000
 i64 LIST = 20000
 i64 MOD = 1000000007
 
-@affine struct Tree(i64 key, ?*mut Tree left, ?*mut Tree right)
-@affine struct Node(i64 v, ?*mut Node next)
+struct Tree(i64 key, ?*mut Tree left, ?*mut Tree right)
+struct Node(i64 v, ?*mut Node next)
 
 copy struct Rng(u64 state)
 

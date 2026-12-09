@@ -205,7 +205,7 @@ fn remaining_runtime_checks_are_reported() {
 #[test]
 fn scope_end_checks_point_at_the_closing_brace() {
     let main = uri(&workspace("scope_end_check").join("main.oof"));
-    let text = "@affine struct Node[T](?*mut Node[T] next, ?&mut Node[T] prev, T value)\n\nu8 main() {\n    \
+    let text = "struct Node[T](?*mut Node[T] next, ?&mut Node[T] prev, T value)\n\nu8 main() {\n    \
                 mut tail := Node(none, none, 0)\n    {\n        mut head := Node(none, none, 1)\n        \
                 tail.next = new Node(none, &mut head, 2)\n    }\n    0\n}\n";
     let mut client = Client::start();
@@ -409,14 +409,13 @@ fn fixes_of_diagnostics_are_quick_fixes() {
     let titles: Vec<&str> = actions.iter().map(|a| a["title"].as_str().unwrap()).collect();
     assert_eq!(
         titles,
-        vec!["Replace `class` by `struct`", "Replace `class` by `struct` and add `@affine` if values may go out of scope"]
+        vec!["Replace `class` by `struct`", "Replace `class` by `linear struct` if values must be destroyed explicitly"]
     );
     assert_eq!(actions[0]["kind"], json!("quickfix"));
     assert_eq!(actions[0]["isPreferred"], json!(true));
     assert!(actions[0]["diagnostics"][0]["message"].as_str().unwrap().starts_with("`class` is gone"));
     let edits = &actions[1]["edit"]["changes"][&main];
-    assert_eq!(edits[0], json!({ "range": { "start": position(text, "class", 0), "end": position(text, "class", 0) }, "newText": "@affine " }));
-    assert_eq!(edits[1]["newText"], json!("struct"));
+    assert_eq!(edits[0]["newText"], json!("linear struct"));
     // the second line: remove `static`
     let range = json!({ "start": { "line": 1, "character": 3 }, "end": { "line": 1, "character": 3 } });
     let params = json!({ "textDocument": { "uri": main }, "range": range, "context": { "diagnostics": [] } });
@@ -471,7 +470,7 @@ fn semantic_tokens(client: &mut Client, uri: &str, text: &str) -> Vec<(String, S
 #[test]
 fn semantic_tokens_tell_types_from_values() {
     let main = uri(&workspace("semantic_tokens").join("main.oof"));
-    let text = "copy struct Point(i32 x, i32 y)\n@affine struct Cell[T](T value)\nT first[T](T a) { a }\n\
+    let text = "copy struct Point(i32 x, i32 y)\n@impl(Clone) linear struct Cell[T](T value)\nT first[T](T a) { a }\n\
                 pub u8 main() {\n    mut p := Point(1, 2)\n    p.x = first[i32](3)\n    o := none\n    return 0\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
@@ -484,6 +483,7 @@ fn semantic_tokens_tell_types_from_values() {
     let strings = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     // keywords other than control flow have token types of their own, mapped to the grammar's scopes by the extension
     assert_eq!(find("copy", 0), ("visibilityModifier".into(), vec![]));
+    assert_eq!(find("linear", 0), ("visibilityModifier".into(), vec![]));
     assert_eq!(find("pub", 0), ("visibilityModifier".into(), vec![]));
     assert_eq!(find("struct", 0), ("declarationKeyword".into(), vec![]));
     assert_eq!(find("mut", 0), ("modifierKeyword".into(), vec![]));
@@ -491,7 +491,7 @@ fn semantic_tokens_tell_types_from_values() {
     assert_eq!(find("Point", 0), ("struct".into(), strings(&["declaration"])));
     assert_eq!(find("i32", 0), ("type".into(), strings(&["defaultLibrary"])));
     assert_eq!(find("x", 0), ("property".into(), strings(&["declaration"])));
-    assert_eq!(find("@affine", 0), ("attribute".into(), vec![]));
+    assert_eq!(find("@impl(Clone)", 0), ("attribute".into(), vec![]));
     assert_eq!(find("T", 0).0, "typeParameter");
     assert_eq!(find("T", 3), ("typeParameter".into(), strings(&["declaration"])));
     assert_eq!(find("first", 1), ("function".into(), vec![]));
@@ -527,14 +527,14 @@ fn semantic_tokens_colour_as_own_and_unsafe_and_f_string_holes() {
 #[test]
 fn semantic_tokens_colour_attributes_as_one_token() {
     let main = uri(&workspace("semantic_tokens_attributes").join("main.oof"));
-    let text = "@impl(Clone, Fmt)\n@affine struct Tag(i32 id)\n@impl(\n    Clone)\n@affine struct Other(i32 id)\n\
+    let text = "@impl(Clone, Fmt) @implicit_discardable\nstruct Tag(i32 id)\n@impl(\n    Clone)\nstruct Other(i32 id)\n\
                 u8 main() { 0 }\n";
     let mut client = Client::start();
     client.open(&main, text);
     let tokens = semantic_tokens(&mut client, &main, text);
     let ty = |word: &str| tokens.iter().find(|(t, _, _)| t == word).map(|(_, ty, _)| ty.clone());
     assert_eq!(ty("@impl(Clone, Fmt)").as_deref(), Some("attribute"), "{tokens:?}");
-    assert_eq!(ty("@affine").as_deref(), Some("attribute"), "{tokens:?}");
+    assert_eq!(ty("@implicit_discardable").as_deref(), Some("attribute"), "{tokens:?}");
     // arguments on another line: the name alone (a token cannot span lines)
     assert_eq!(ty("@impl").as_deref(), Some("attribute"), "{tokens:?}");
     assert!(ty("impl").is_none() && ty("Fmt").is_none(), "{tokens:?}");
@@ -713,7 +713,7 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     client.shutdown();
 }
 
-const MOVE_PROGRAM: &str = "struct Tok(u32 n)\nimpl Tok {\n    u32 redeem(Self self, u32 bonus) { n := self.n\n self->drop()\n n + bonus }\n    \
+const MOVE_PROGRAM: &str = "linear struct Tok(u32 n)\nimpl Tok {\n    u32 redeem(Self self, u32 bonus) { n := self.n\n self->drop()\n n + bonus }\n    \
     u32 .peek() { this.n }\n    u0 drop(Self self) {}\n}\ncopy struct P(u32 x)\nimpl P {\n    u32 twice(Self self) { self.x * 2 }\n}\n\
     u8 main() {\n    t := Tok(1)\n    l := &t\n    c := P(1)\n    w := context { 1 }\n";
 

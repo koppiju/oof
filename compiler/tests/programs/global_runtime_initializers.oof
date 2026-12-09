@@ -5,7 +5,7 @@
 use std.io
 use src.modules.registry::slots
 
-@affine struct Table(u32 id, [u32] rows)
+struct Table(u32 id, [u32] rows)
 
 impl Table {
     @implicit pub u0 drop(Self self) { io::println(f"drop table {self.id} with {self.rows.len} rows") }

@@ -2,9 +2,9 @@
 // The destination lies deep inside the moved value: in an element of a growable array of an object that the moved
 // object owns through an enum payload. Every lowering of the ownership check finds it (the parent walk on the way
 // up from the element storage, the descent on the way down from the moved object).
-@affine enum Kid(One(*Tree), Empty)
-@affine struct Slot(i32 tag, ?*Tree held)
-@affine struct Tree(i32 v, Kid kid, [Slot] slots)
+enum Kid(One(*Tree), Empty)
+struct Slot(i32 tag, ?*Tree held)
+struct Tree(i32 v, Kid kid, [Slot] slots)
 
 u0 put(&mut Slot s, *Tree k) { s.held = some(k) }
 

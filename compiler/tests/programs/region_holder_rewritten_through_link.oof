@@ -4,8 +4,8 @@
 // a link into `b` to it. The overwrite through `h` then destroys the node `inner` links to; its check must stay,
 // whatever `main` last assigned to `h`. (The region analysis used to prove it: `b` is linked by nothing else.)
 use std.io
-@affine struct Node(i32 v, ?*mut Node next)
-@affine struct Stash(?&mut &mut Node slot, ?*mut Node spare)
+struct Node(i32 v, ?*mut Node next)
+struct Stash(?&mut &mut Node slot, ?*mut Node spare)
 u0 stash(&mut Stash st, &mut &mut Node r) { st.slot = some(r) }
 u0 poke(&mut Stash st) {
     if some(r) = st.slot {

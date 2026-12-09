@@ -7,13 +7,13 @@ use std.io
 
 errset E ( BAD )
 
-@affine struct Leaf(i32 id)
+struct Leaf(i32 id)
 
 impl Leaf {
     @implicit pub u0 drop(Self self) { io::println(f"drop leaf {self.id}") }
 }
 
-@affine struct Pair(i32 id, Leaf a, *Leaf b)
+struct Pair(i32 id, Leaf a, *Leaf b)
 
 impl Pair {
     @implicit pub u0 drop(Self self) { io::println(f"drop pair {self.id} (b = {self.b.id})") }

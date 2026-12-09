@@ -8,7 +8,7 @@ use std.io
 copy struct Token(i32 kind, i32 value)
 copy struct Cursor([]Token rest, i32 moves)
 copy enum Pick(One(&Token), Two(&Token, &Token), Nothing)
-@affine struct Index([&Token] found, ?&Token best)
+struct Index([&Token] found, ?&Token best)
 
 i32 weigh(Pick p) {
     match p {

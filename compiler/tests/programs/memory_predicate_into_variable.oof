@@ -3,7 +3,7 @@
 // unlinked(n)` was reported as a use of an uninitialized variable).
 use std.io
 
-@affine struct Node(i32 v)
+struct Node(i32 v)
 
 u8 main() {
     n := new Node(1)

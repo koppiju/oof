@@ -2,8 +2,8 @@
 // The moved object owns the destination through shared-mutable storage. A descent must not read such storage (other
 // threads may change it under its lock), so with `--ownership-repr=descent` this check keeps the walk over the
 // ownership parents; it fails in every lowering.
-@affine struct Inner(i32 v, ?*Outer back)
-@affine struct Outer(i32 v, *smu Inner shared)
+struct Inner(i32 v, ?*Outer back)
+struct Outer(i32 v, *smu Inner shared)
 
 u0 put(&smu Inner i, *Outer o) {
     lock *i as mut v {

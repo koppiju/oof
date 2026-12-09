@@ -3,13 +3,13 @@
 // run, and the arm owns the payload (`sink` destroys the leaf). An enum that is not unpacked runs its destructor.
 use std.io
 
-@affine struct Leaf(i32 id)
+struct Leaf(i32 id)
 
 impl Leaf {
     @implicit pub u0 drop(Self self) { io::println(f"drop leaf {self.id}") }
 }
 
-@affine enum E(A(*Leaf l), B)
+enum E(A(*Leaf l), B)
 
 impl E {
     @implicit pub u0 drop(Self self) {

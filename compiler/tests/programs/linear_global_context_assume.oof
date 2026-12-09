@@ -3,7 +3,7 @@
 // at run time); the compiler does not follow the joins itself.
 use std.io
 
-struct Conn(i32 id)
+linear struct Conn(i32 id)
 
 smu [Conn] pool = new [Conn]
 

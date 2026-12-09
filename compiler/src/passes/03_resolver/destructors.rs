@@ -1,11 +1,11 @@
-//! Provided destructors (book: `ownership/lifecycle.md`, "Destructors"; D82b): a struct or enum declared without
-//! `copy` and without `@affine` is a linear type. If its module does not declare a destructor for it, the compiler
-//! provides one: an explicit, private, field-wise `u0 drop(Self self) {}`, so that values can be destroyed with
-//! `T::drop(x)` inside the declaring module.
+//! Provided destructors (book: `ownership/lifecycle.md`, "Destructors"; D82b, D137): a struct or enum declared
+//! `linear` is a linear type. If its module does not declare a destructor for it, the compiler provides one: an
+//! explicit, private, field-wise `u0 drop(Self self) {}`, so that values can be destroyed with `T::drop(x)` inside the
+//! declaring module.
 //!
 //! The destructor is added to the module's syntax tree as an inherent impl marked [`ast::ImplItem::provided`]
-//! before definitions are created, so it is an ordinary associated function for all later passes. (An `@affine`
-//! type without a written destructor needs no function: its implicit destruction is field-wise.)
+//! before definitions are created, so it is an ordinary associated function for all later passes. (An affine type
+//! without a written destructor needs no function: its implicit destruction is field-wise.)
 
 use crate::datastructures::ir::ast::{
     self, Block, FnItem, FnSig, ImplItem, Item, ItemKind, NodeId, Param, Path, Type, TypeKind,
@@ -36,16 +36,14 @@ pub(super) fn add_provided_destructors(module: &mut ast::Module) {
     }
 }
 
-/// The name and type parameters of a struct or enum item that is linear by default: declared without `copy` and
-/// without `@affine`.
+/// The name and type parameters of a struct or enum item declared `linear`.
 fn linear_type_head(item: &Item) -> Option<(&ast::Ident, &[ast::GenericParam])> {
-    let (copy, name, generics) = match &item.kind {
-        ItemKind::Struct(s) => (s.copy, &s.name, &s.generics),
-        ItemKind::Enum(e) => (e.copy, &e.name, &e.generics),
+    let (linear, name, generics) = match &item.kind {
+        ItemKind::Struct(s) => (s.linear, &s.name, &s.generics),
+        ItemKind::Enum(e) => (e.linear, &e.name, &e.generics),
         _ => return None,
     };
-    let affine = item.attrs.iter().any(|a| a.name.name == "affine");
-    (copy.is_none() && !affine).then_some((name, generics.as_slice()))
+    linear.map(|_| (name, generics.as_slice()))
 }
 
 /// The names of the types for which an inherent impl of the module declares a `drop` function (the self type of
@@ -145,7 +143,7 @@ mod tests {
 
     #[test]
     fn linear_types_without_destructor_get_one() {
-        let p = load("struct L(i32 v)\nenum E(A, B)\nstruct G[T, U: Eq](T t, U u)\nimpl L { u0 f() {} }\n");
+        let p = load("linear struct L(i32 v)\nlinear enum E(A, B)\nlinear struct G[T, U: Eq](T t, U u)\nimpl L { u0 f() {} }\n");
         assert_eq!(drops(&p, "L"), [true]);
         assert_eq!(drops(&p, "E"), [true]);
         assert_eq!(drops(&p, "G"), [true]);
@@ -154,7 +152,7 @@ mod tests {
     #[test]
     fn copy_affine_and_written_destructors_get_none() {
         let p = load(
-            "copy struct C(i32 v)\n@affine struct A(i32 v)\ncopy enum K(X)\nstruct W(i32 v)\n\
+            "copy struct C(i32 v)\nstruct A(i32 v)\ncopy enum K(X)\nlinear struct W(i32 v)\n\
              impl W { u0 drop(Self self) {} }\nstruct V[T](T v)\nimpl V[T] { @implicit pub u0 drop(Self self) {} }\n",
         );
         assert!(drops(&p, "C").is_empty());

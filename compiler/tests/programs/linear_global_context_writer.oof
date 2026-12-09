@@ -3,7 +3,7 @@
 // are linear and held along the spawn tree), so emptiness proven there holds until `main` ends.
 use std.io
 
-struct Conn(i32 id)
+linear struct Conn(i32 id)
 
 smu [Conn] pool = new [Conn]
 

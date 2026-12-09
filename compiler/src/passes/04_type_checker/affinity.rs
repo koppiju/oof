@@ -1,26 +1,29 @@
 //! Affine and linear move types (`docs/language-reference/src/ownership/lifecycle.md#destructors`, D82b).
 //!
 //! A struct or enum declared without `copy` is a move type. Whether its values may be destroyed implicitly
-//! (*affine*) or must be consumed explicitly (*linear*) depends on its destructor:
+//! (*affine*) or must be consumed explicitly (*linear*) depends on its modifier and destructor (D137):
 //!
-//! - declared without `@affine` and without a written destructor: the compiler provides an explicit, private,
-//!   field-wise destructor (`resolver::destructors`), so the type is linear; that destructor destroys the fields
-//!   implicitly, so every field must be affine in the declaring module,
-//! - `@affine` without a written destructor: the compiler provides an implicit, public, field-wise destructor, so
-//!   every field must be affine everywhere (type parameters are implicitly bounded by `Affine`),
-//! - `@affine` with a written destructor: it must be `@implicit pub` (it consumes the fields that are not affine),
-//! - a written destructor is explicit unless it is `@implicit`; a private `@implicit` destructor makes the type
-//!   affine inside its module only.
+//! - declared without a modifier and without a written destructor: the type is affine; its implicit, public,
+//!   field-wise destruction needs every field to be affine everywhere (type parameters are implicitly bounded by
+//!   `Affine`),
+//! - without a modifier and with a written destructor: it must be `@implicit pub` (it consumes the fields that are
+//!   not affine, e.g. an owning raw pointer `#own T`),
+//! - declared `linear` without a written destructor: the compiler provides an explicit, private, field-wise
+//!   destructor (`resolver::destructors`); it destroys the fields implicitly, so every field must be affine in the
+//!   declaring module,
+//! - declared `linear` with a written destructor: explicit unless it is `@implicit`; a (private) `@implicit`
+//!   destructor makes the type affine inside its module only, a public one is an error.
 //!
 //! The marker trait `Affine` holds for the types that are affine everywhere; it cannot be implemented by hand.
 
 use super::Checker;
+use super::structs::TypeDecl;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Destructor;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::utils::diag::Diag;
+use crate::utils::diag::{Diag, Fix};
 
 /// Where the values of a type may be destroyed implicitly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,34 +123,45 @@ impl<'p> Checker<'p> {
         out
     }
 
-    /// The rules of the declaration of the struct or enum `def` with the given members: copy types,
-    /// `@affine` types and linear types.
-    pub(super) fn check_type_kind_rules(&mut self, def: DefId, item: &ast::Item, members: &[Member]) {
-        let affine = item.attrs.iter().find(|a| a.name.name == "affine").map(|a| a.span);
-        let Some((_, copy)) = self.type_decl(def) else { return };
-        match (copy, affine) {
-            (Some(copy), _) => self.check_copy_type(def, copy, members, affine),
-            (None, Some(attr)) => self.check_affine_type(def, attr, members),
-            (None, None) => self.check_provided_destructor(def, members),
+    /// The rules of the declaration of the struct or enum `def` with the given members: copy types, affine types
+    /// (without a modifier) and linear types.
+    pub(super) fn check_type_kind_rules(&mut self, def: DefId, members: &[Member]) {
+        match self.type_decl(def) {
+            Some(TypeDecl::Copy(copy)) => self.check_copy_type(def, copy, members),
+            Some(TypeDecl::Affine) => self.check_affine_type(def, members),
+            Some(TypeDecl::Linear(linear)) => self.check_linear_type(def, linear, members),
+            None => {}
         }
     }
 
-    /// An `@affine` type (attribute at `attr`): without a written destructor, every member must be affine; a written
-    /// destructor must be `@implicit pub`.
-    fn check_affine_type(&mut self, def: DefId, attr: Span, members: &[Member]) {
-        let n = self.program.def(def).name.clone();
-        let promise = "`@affine` promises that values may be destroyed implicitly everywhere";
+    /// An affine type (declared without `copy` and `linear`, D137): without a written destructor, every member must
+    /// be affine; a written destructor must be `@implicit pub`.
+    fn check_affine_type(&mut self, def: DefId, members: &[Member]) {
+        let (n, name_span) = (self.program.def(def).name.clone(), self.program.def(def).span);
+        let keyword = self.type_keyword(def);
         let Some(dtor) = self.destructor_of(def) else {
             let linear = self.members_not_affine(members, None);
             if !linear.is_empty() {
                 let names = list(&linear);
-                let msg = format!("the `@affine` type `{n}` has members that cannot be destroyed implicitly: {names}");
-                let d = self.with_member_labels(Diag::error(self.module, self.program.def(def).span, msg), &linear)
-                    .label(self.module, attr, promise)
-                    .note("the compiler provides an implicit field-wise destructor only if every member is affine")
+                let msg = format!("the values of `{n}` cannot be destroyed implicitly: {names} cannot");
+                let mut d = self
+                    .with_member_labels(Diag::error(self.module, name_span, msg), &linear)
                     .note(format!(
-                        "hint: write `@implicit pub u0 drop(Self self) {{ .. }}` that consumes {names} (an implicit \
-                         destructor can only take optional fields out of `self`: declare them `?T`)"
+                        "`{n}` is declared without `linear`, so it is affine: the compiler destroys its values \
+                         implicitly, field by field, which needs every member to be affine"
+                    ));
+                if linear.iter().any(|m| self.is_owning_raw(m.ty)) {
+                    d = d.note(
+                        "an owning raw pointer `#own T` must be freed, passed on or `ignore`d explicitly: only code \
+                         you write can do that",
+                    );
+                }
+                let title = format!("declare `linear {keyword} {n}` so that its values are consumed explicitly");
+                let d = d
+                    .fix(Fix::replace(title, self.keyword_span(def), "linear "))
+                    .hint(format!(
+                        "or keep `{n}` affine with an `@implicit pub u0 drop(Self self) {{ .. }}` in an `impl {n}` \
+                         that consumes {names}"
                     ));
                 self.diags.push(d);
             }
@@ -155,20 +169,49 @@ impl<'p> Checker<'p> {
         };
         let decl = self.program.def(dtor.def);
         let (module, span, is_pub) = (decl.module, decl.span, decl.is_pub);
+        let declared = format!("`{n}` is declared without `linear`, so its values are destroyed implicitly");
         if !dtor.implicit {
-            let msg = format!("the destructor of the `@affine` type `{n}` must be `@implicit`");
+            let msg = format!("the destructor of the affine type `{n}` must be `@implicit`");
             let d = Diag::error(module, span, msg)
-                .label(self.module, attr, promise)
+                .label(self.module, name_span, declared)
                 .note(format!("an explicit destructor runs only where `{n}::drop(x)` is called"))
-                .note(format!("hint: write `@implicit pub u0 drop(Self self)`, or remove `@affine` to make `{n}` linear"));
+                .note(format!(
+                    "hint: write `@implicit pub u0 drop(Self self)`, or declare `linear {keyword} {n}` if values must \
+                     be destroyed explicitly"
+                ));
             self.diags.push(d);
         } else if !is_pub {
-            let msg = "`@affine` promises implicit destruction everywhere: make `drop` `pub`, or remove `@affine` to \
-                       make the type affine only inside its module";
+            let msg = format!("the implicit destructor of the affine type `{n}` must be `pub`");
             let d = Diag::error(module, span, msg)
-                .label(self.module, attr, format!("`{n}` is declared `@affine` here"))
+                .label(self.module, name_span, declared)
                 .note(format!("a private destructor cannot run outside of the module that declares `{n}`"))
-                .note("hint: write `@implicit pub u0 drop(Self self)`");
+                .note(format!(
+                    "hint: write `@implicit pub u0 drop(Self self)`, or declare `linear {keyword} {n}` to make it \
+                     affine only inside its module"
+                ));
+            self.diags.push(d);
+        }
+    }
+
+    /// A linear type (declared `linear` at `linear`): a provided destructor must be able to destroy every member, and
+    /// a written implicit destructor must be private (a public one would make the type affine everywhere).
+    fn check_linear_type(&mut self, def: DefId, linear: Span, members: &[Member]) {
+        let Some(dtor) = self.destructor_of(def) else { return };
+        if dtor.provided {
+            self.check_provided_destructor(def, members);
+            return;
+        }
+        let decl = self.program.def(dtor.def);
+        if dtor.implicit && decl.is_pub {
+            let n = self.program.def(def).name.clone();
+            let (module, span) = (decl.module, decl.span);
+            let msg = format!("the linear type `{n}` cannot have a public implicit destructor");
+            let removal = self.removal("remove `linear`", linear);
+            let d = Diag::error(module, span, msg)
+                .label(self.module, linear, format!("`{n}` is declared `linear` here"))
+                .note("a public implicit destructor destroys values everywhere, so the type would not be linear")
+                .note("hint: remove `linear` to make the type affine, or make `drop` private to keep it linear outside of its module")
+                .fix(removal);
             self.diags.push(d);
         }
     }
@@ -177,9 +220,6 @@ impl<'p> Checker<'p> {
     /// implicitly, so each must be affine in the declaring module (members whose type depends on a type parameter
     /// are checked for each instance by drop elaboration).
     fn check_provided_destructor(&mut self, def: DefId, members: &[Member]) {
-        if !self.destructor_of(def).is_some_and(|d| d.provided) {
-            return;
-        }
         let module = self.module;
         let linear: Vec<&Member> = self
             .members_not_affine(members, Some(module))
@@ -194,11 +234,41 @@ impl<'p> Checker<'p> {
         let d = self
             .with_member_labels(Diag::error(module, self.program.def(def).span, msg), &linear)
             .note(format!(
-                "`{n}` is linear (declared without `copy` and `@affine`): the compiler provides the explicit \
-                 destructor `{n}::drop`, which destroys every member implicitly"
+                "`{n}` is linear: the compiler provides the explicit destructor `{n}::drop`, which destroys every \
+                 member implicitly"
             ))
             .note(format!("hint: write `u0 drop(Self self) {{ .. }}` in an `impl {n}` that consumes {names}"));
         self.diags.push(d);
+    }
+
+    /// `struct` or `enum`: the keyword of the declaration of `def`.
+    fn type_keyword(&self, def: DefId) -> &'static str {
+        if self.enum_items.contains_key(&def) { "enum" } else { "struct" }
+    }
+
+    /// The span of the keyword `struct` / `enum` of the declaration of `def` (where `linear` is inserted).
+    fn keyword_span(&self, def: DefId) -> Span {
+        let item_span = match (self.struct_items.get(&def), self.enum_items.get(&def)) {
+            (Some((_, item, _)), _) | (None, Some((_, item, _))) => item.span,
+            (None, None) => return Span::default(),
+        };
+        let name = self.program.def(def).span;
+        let source = &self.program.module(self.module).source;
+        let keyword = self.type_keyword(def);
+        let head = &source[item_span.lo..name.lo];
+        match head.rfind(keyword) {
+            Some(at) => Span::new(item_span.lo + at, item_span.lo + at),
+            None => Span::new(name.lo, name.lo),
+        }
+    }
+
+    /// Whether `ty` is (or holds inline) an owning raw pointer `#own T`.
+    fn is_owning_raw(&mut self, ty: TyId) -> bool {
+        match self.kind_of(ty) {
+            TyKind::Raw { own: true, .. } => true,
+            TyKind::Optional(t) | TyKind::Array { elem: t, .. } => self.is_owning_raw(t),
+            _ => false,
+        }
     }
 
     /// The members that cannot be destroyed implicitly in `module` (`None`: everywhere).

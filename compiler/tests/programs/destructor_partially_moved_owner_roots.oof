@@ -6,9 +6,9 @@
 // may have been destroyed already); updating their parents (or relabelling them) would write to freed memory.
 use std.io
 
-@affine struct Leaf(i32 v, [i32] items)
+struct Leaf(i32 v, [i32] items)
 
-@affine struct S0(i32 v, *Leaf a, [*Leaf] b, *Leaf c)
+struct S0(i32 v, *Leaf a, [*Leaf] b, *Leaf c)
 
 impl S0 {
     @implicit pub u0 drop(Self self) { io::println(f"drop S0 {self.v} (c = {self.c.v})") }

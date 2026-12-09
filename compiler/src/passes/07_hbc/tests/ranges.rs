@@ -178,7 +178,7 @@ fn ranges_of_linked_locals_are_unknown() {
     assert_eq!(checked(through_call), vec![Add]);
     let through_write = "u0 f(usize n) { mut i := 0usize\n r := &mut i\n if i < n { *r = n\n i += 1 } }";
     assert_eq!(checked(through_write), vec![Add]);
-    let by_destructor = "@affine struct Bumper(&mut u8 p)\nimpl Bumper { @implicit pub u0 drop(Self self) { *self.p = 255 } }\n\
+    let by_destructor = "struct Bumper(&mut u8 p)\nimpl Bumper { @implicit pub u0 drop(Self self) { *self.p = 255 } }\n\
                          u0 f() { mut u8 i = 0\n if i < 10 { { b := Bumper(&mut i) }\n i += 1 } }";
     assert_eq!(checked(by_destructor), vec![Add]);
 }
@@ -247,7 +247,7 @@ fn ranges_of_fields_stored_within_bounds() {
     assert!(o.all_unchecked("next"));
     // loads anywhere in the program, also through links and inside other values
     assert_eq!(checked_with_rng("u64 f(&Rng r) { r.state * 1000 }"), vec![]);
-    let nested = "@affine struct W(Rng rng, i64 n)\nu64 f(&mut W w) { x := w.rng.next()\n w.rng.state * 1000 }";
+    let nested = "struct W(Rng rng, i64 n)\nu64 f(&mut W w) { x := w.rng.next()\n w.rng.state * 1000 }";
     assert_eq!(checked_with_rng(nested), vec![]);
     // stores by callees through a link to the whole value are stores like any other
     let reset = "u0 reset(&mut Rng r) { r.state = 2147483647 }\nu64 f(&Rng r) { r.state * 2 + 1 }";

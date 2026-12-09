@@ -2,7 +2,7 @@
 // `e == none` and `e != none` may be assumed: they inspect the optional in place.
 use std.io
 
-@affine struct Node(i32 v)
+struct Node(i32 v)
 
 u8 main() {
     mut ?*Node next = none

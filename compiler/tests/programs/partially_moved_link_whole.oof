@@ -4,7 +4,7 @@
 use std.io
 
 copy struct Node(i32 v)
-@affine struct S(i32 a, *Node b)
+struct S(i32 a, *Node b)
 
 impl S {
     @implicit pub u0 drop(Self self) { io::println(f"drop s {self.a}") }

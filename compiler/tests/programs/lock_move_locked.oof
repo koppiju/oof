@@ -4,7 +4,7 @@
 use std.io
 
 copy struct N(i32 v)
-@affine struct S(i32 v, *N n)
+struct S(i32 v, *N n)
 
 u8 main() {
     x := S(1, new N(2))

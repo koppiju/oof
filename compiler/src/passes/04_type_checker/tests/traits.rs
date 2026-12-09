@@ -107,14 +107,14 @@ fn comparison_operators_use_eq_and_ord() {
 
 #[test]
 fn clone_and_copy() {
-    ok("@impl(Clone) @affine struct S(*i32 v, ?*S next)\nu8 main() { s := S(new 1, none); t := s.clone(); h := new 2; g := h.clone(); 0 }");
-    err("@affine struct N(*i32 v)\n@impl(Clone) @affine struct S(N n)\nu8 main() { 0 }", "`@impl(Clone)` is not possible for `S`: field `n`");
-    err("@affine struct N(*i32 v)\nu8 main() { n := N(new 1); m := n.clone(); 0 }", "no method `clone`");
+    ok("@impl(Clone) struct S(*i32 v, ?*S next)\nu8 main() { s := S(new 1, none); t := s.clone(); h := new 2; g := h.clone(); 0 }");
+    err("struct N(*i32 v)\n@impl(Clone) struct S(N n)\nu8 main() { 0 }", "`@impl(Clone)` is not possible for `S`: field `n`");
+    err("struct N(*i32 v)\nu8 main() { n := N(new 1); m := n.clone(); 0 }", "no method `clone`");
     err("copy struct C(i32 v)\nimpl Clone for C { Self .clone() { C(1) } }\nu8 main() { 0 }", "copy type and cannot implement `Clone`");
     ok("copy struct C(i32 v)\nu8 main() { a := C(1); b := a; c := a; 0 }");
-    ok("copy struct P(i32 x)\n@impl(Clone) @affine struct C(P p, *P q, [P] r)\nu8 main() { c := C(P(1), new P(2), new [P]); d := c.clone(); 0 }");
+    ok("copy struct P(i32 x)\n@impl(Clone) struct C(P p, *P q, [P] r)\nu8 main() { c := C(P(1), new P(2), new [P]); d := c.clone(); 0 }");
     err("copy struct C(i32 v)\nimpl Copy for C {}\nu8 main() { 0 }", "`Copy` cannot be implemented explicitly");
-    err("@affine struct C(i32 v)\nimpl Copy for C {}\nu8 main() { 0 }", "`Copy` cannot be implemented explicitly");
+    err("struct C(i32 v)\nimpl Copy for C {}\nu8 main() { 0 }", "`Copy` cannot be implemented explicitly");
 }
 
 /// `@impl(Trait, ...)` asks the compiler to implement traits; it can implement `Clone`
@@ -124,22 +124,22 @@ fn impl_requests() {
     warn("@impl(Clone)\ncopy struct S(i32 v)\nu8 main() { 0 }", "`@impl(Clone)` is redundant: `S` is a copy type [every copy type implements `Copy` and `Clone`; hint: remove \
          `Clone` from `@impl`]");
     warn("@impl(Copy)\ncopy struct S(i32 v)\nu8 main() { 0 }", "`@impl(Copy)` is redundant");
-    err("@impl(Copy)\n@affine struct C(i32 v)\nu8 main() { 0 }", "the move type `C` cannot implement `Copy`");
-    err("@impl(Eq)\n@affine struct C(i32 v)\nu8 main() { 0 }", "the compiler cannot implement `Eq` for `C` [only `Clone`");
-    err("@impl(Clone, Nope)\n@affine struct C(i32 v)\nu8 main() { 0 }", "cannot find trait `Nope`");
-    err("copy struct P(i32 x)\n@impl(P)\n@affine struct C(i32 v)\nu8 main() { 0 }", "`P` is not a trait");
-    err("@impl(Clone[i32])\n@affine struct C(i32 v)\nu8 main() { 0 }", "the arguments of `@impl` must be trait names");
-    err("@impl\n@affine struct C(i32 v)\nu8 main() { 0 }", "`@impl` needs the traits to implement");
+    err("@impl(Copy)\nstruct C(i32 v)\nu8 main() { 0 }", "the move type `C` cannot implement `Copy`");
+    err("@impl(Eq)\nstruct C(i32 v)\nu8 main() { 0 }", "the compiler cannot implement `Eq` for `C` [only `Clone`");
+    err("@impl(Clone, Nope)\nstruct C(i32 v)\nu8 main() { 0 }", "cannot find trait `Nope`");
+    err("copy struct P(i32 x)\n@impl(P)\nstruct C(i32 v)\nu8 main() { 0 }", "`P` is not a trait");
+    err("@impl(Clone[i32])\nstruct C(i32 v)\nu8 main() { 0 }", "the arguments of `@impl` must be trait names");
+    err("@impl\nstruct C(i32 v)\nu8 main() { 0 }", "`@impl` needs the traits to implement");
     err(
-        "@impl(Clone)\n@affine struct C(*i32 v)\nimpl Clone for C { Self .clone() { C(new 1) } }\nu8 main() { 0 }",
+        "@impl(Clone)\nstruct C(*i32 v)\nimpl Clone for C { Self .clone() { C(new 1) } }\nu8 main() { 0 }",
         "`C` is declared `@impl(Clone)` and cannot implement `Clone` explicitly too",
     );
     err(
-        "@affine struct N(*i32 v)\n@impl(Clone)\n@affine struct C(i32 a, N n)\nu8 main() { 0 }",
+        "struct N(*i32 v)\n@impl(Clone)\nstruct C(i32 a, N n)\nu8 main() { 0 }",
         "`@impl(Clone)` is not possible for `C`: field `n` of type `N` does not implement `Clone`",
     );
     // a field of a move type that implements `Clone` itself
-    ok("@affine struct N(*i32 v)\nimpl Clone for N { Self .clone() { N(new 1) } }\n@impl(Clone)\n@affine struct C(N n)\n\
+    ok("struct N(*i32 v)\nimpl Clone for N { Self .clone() { N(new 1) } }\n@impl(Clone)\nstruct C(N n)\n\
         u8 main() { c := C(N(new 1)); d := c.clone(); 0 }");
 }
 
@@ -147,19 +147,19 @@ fn impl_requests() {
 /// inline structs: the error is at the attribute and labels every such field.
 #[test]
 fn derived_clone_rejects_link_fields() {
-    let node = "@impl(Clone)\n@affine struct Node(u32 value, ?*mut Node next, ?&mut Node prev)\nu8 main() { 0 }";
+    let node = "@impl(Clone)\nstruct Node(u32 value, ?*mut Node next, ?&mut Node prev)\nu8 main() { 0 }";
     let d = error_with(node, "`Clone` cannot be implemented for `Node`: it has fields that hold links");
     assert_eq!((d.span.lo, d.span.hi), (6, 11), "the error is at `Clone` in the attribute");
     assert!(d.hints().iter().any(|h| h.contains("implement `Clone` for `Node` by hand")), "{d:#?}");
     err_labeled(node, "it has fields that hold links", &["`prev` holds a link: `?&mut Node` stores `&mut Node`"]);
     err_labeled(
-        "@affine struct H(&i32 r)\n@impl(Clone)\n@affine struct O(i32 x, [H; 2] hs, []u8 bytes)\nu8 main() { 0 }",
+        "struct H(&i32 r)\n@impl(Clone)\nstruct O(i32 x, [H; 2] hs, []u8 bytes)\nu8 main() { 0 }",
         "`Clone` cannot be implemented for `O`",
         &["`hs` holds a link: `[H; 2]` stores `&i32`", "`bytes` holds a link (`[]u8`)"],
     );
-    err("@impl(Clone)\n@affine struct R(&i32 r)\nu8 main() { 0 }", "`Clone` cannot be implemented for `R`");
+    err("@impl(Clone)\nstruct R(&i32 r)\nu8 main() { 0 }", "`Clone` cannot be implemented for `R`");
     // owned objects are cloned by their own `Clone`
-    ok("@impl(Clone)\n@affine struct L(i32 v, ?*L next)\nu8 main() { 0 }");
+    ok("@impl(Clone)\nstruct L(i32 v, ?*L next)\nu8 main() { 0 }");
 }
 
 #[test]

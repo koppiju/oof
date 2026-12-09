@@ -3,9 +3,9 @@
 // group: `Payload` objects and the array storage have no header, the `Node` that `peer` links to does.
 copy struct Payload(i64 weight)
 
-@affine struct Node(i64 id, ?&Node peer, *Payload payload)
+struct Node(i64 id, ?&Node peer, *Payload payload)
 
-@affine struct Net([*mut Node] nodes)
+struct Net([*mut Node] nodes)
 
 u0 shrink(&mut Net net, usize keep) {
     while net.nodes.len > keep {

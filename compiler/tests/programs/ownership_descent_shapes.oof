@@ -4,9 +4,9 @@
 // check descends all of them looking for the destination; every install here is legal, in every lowering.
 use std.io
 
-@affine enum Kid(One(*Tree), Pair(*Tree, *Tree), Empty)
-@affine struct Slot(i32 tag, ?*Tree held)
-@affine struct Tree(
+enum Kid(One(*Tree), Pair(*Tree, *Tree), Empty)
+struct Slot(i32 tag, ?*Tree held)
+struct Tree(
     i32 v,
     Kid kid,
     [?*Tree; 2] fixed,

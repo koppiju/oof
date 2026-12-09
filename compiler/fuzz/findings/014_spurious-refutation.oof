@@ -9,8 +9,8 @@
 //   optimized/label: rejected: <program>:7:5: error: lifetime check L0002 always fails: overwriting `x7` destroys its old value, but `x9` still links into it
 // re-check: cargo run -p oof-fuzz --release -- check <this file>
 use std.io
-@affine struct S0(i32 v, i32 f1, [&S1] f2, ?&S0 f3)
-@affine struct S1(i32 v, ?&mut S0 f1, ?*S1 f2, ?*S0 f3, ?&mut S0 f4)
+struct S0(i32 v, i32 f1, [&S1] f2, ?&S0 f3)
+struct S1(i32 v, ?&mut S0 f1, ?*S1 f2, ?*S0 f3, ?&mut S0 f4)
 u8 main() {
     mut [i32] x7 = new [i32]
     mut []mut i32 x9 = &mut x7

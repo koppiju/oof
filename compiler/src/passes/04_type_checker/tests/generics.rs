@@ -140,9 +140,9 @@ fn generic_structs_take_copy_types() {
                     types; hint: remove `copy` from `W` to allow type arguments that are not copy types]";
     err("copy struct W[T](T v)\nu8 main() { W[*i32] a = W(new 1); 0 }", not_copy);
     err("copy struct W[T](T v)\nu0 f(W[*i32] w) { }\nu8 main() { 0 }", not_copy);
-    err("@affine struct C(i32 v)\ncopy struct W[T](T v)\nu8 main() { a := W(C(1)); 0 }", "the trait bound `C: Copy` is not satisfied");
+    err("struct C(i32 v)\ncopy struct W[T](T v)\nu8 main() { a := W(C(1)); 0 }", "the trait bound `C: Copy` is not satisfied");
     err("copy struct W[T](*T v)\nu8 main() { 0 }", "field `v` of the copy type `W` has type `*T`, which is not a copy type");
-    ok("@affine struct B[T](T v)\nu8 main() { a := B(new 1); b := B(1); 0 }");
+    ok("struct B[T](T v)\nu8 main() { a := B(new 1); b := B(1); 0 }");
     // the bound is implied by struct types in the header of an impl and in function signatures
     ok("copy struct W[T](T v)\nimpl W[T] { T .get() { this.v } }\nu8 main() { a := W(1); b := a.get(); c := a; 0 }");
     ok("copy struct W[T](T v)\nT get[T](W[T] w) { x := w; w.v }\nu8 main() { b := get(W(1)); 0 }");
@@ -175,7 +175,7 @@ fn impl_parameter_close_to_a_type_is_reported() {
 
 #[test]
 fn type_arguments_on_the_type_of_a_path() {
-    let decl = "@affine struct S[T](?T v)\nimpl S[T] { Self empty() { S(none) } S[U] other[U](&Self s) { S(none) } }\n";
+    let decl = "struct S[T](?T v)\nimpl S[T] { Self empty() { S(none) } S[U] other[U](&Self s) { S(none) } }\n";
     ok(&format!("{decl}u8 main() {{ a := S[u8]::empty(); b := S[u8]::other[i32](&a); S[i32] c = b; 0 }}"));
     // the type's arguments given twice: more type arguments than `empty` takes
     err(&format!("{decl}u8 main() {{ a := S[u8]::empty[u8](); 0 }}"), "`empty` takes 1 type argument but 2 given");

@@ -3,7 +3,6 @@
 // D132 with an explicit test: `curr.next == none` shows that the store destroys nothing.
 use std.io::println
 
-@affine
 pub struct Node (
     u32 value,
     ?*mut Node next,

@@ -5,7 +5,7 @@
 use std.io
 
 copy struct Item(i32 v)
-@affine struct Shelf([&Item] items)
+struct Shelf([&Item] items)
 
 impl Shelf {
     u0 mut.put(usize i, &Item x) { this.items[i] = x }

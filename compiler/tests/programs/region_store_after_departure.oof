@@ -5,7 +5,7 @@
 // destructor reads after `main`.)
 use std.io
 
-@affine struct Node(i32 v, ?&Node peer)
+struct Node(i32 v, ?&Node peer)
 
 impl Node {
     @implicit pub u0 drop(Self self) {

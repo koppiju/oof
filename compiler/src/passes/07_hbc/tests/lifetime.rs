@@ -43,7 +43,7 @@ fn local_link_stored_in_an_owned_object_is_followed() {
 /// link stored in a heap object the check stays, with a local link released by the same group it is proven.
 #[test]
 fn partially_moved_local_keeps_its_storage_check() {
-    let o = run("copy struct N(i32 v)\n@affine struct S(i32 a, *N b)\ncopy struct H(?&i32 r)\n\
+    let o = run("copy struct N(i32 v)\nstruct S(i32 a, *N b)\ncopy struct H(?&i32 r)\n\
          u0 keep(&mut H h) { s := S(1, new N(2))\n h.r = some(&s.a)\n x := s.b }\n\
          u8 main() { mut h := new H(none)\n keep(h)\n 0 }");
     assert!(o.reasons("keep", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink));
@@ -54,7 +54,7 @@ fn partially_moved_local_keeps_its_storage_check() {
 /// both checks are proven and `s` needs no header.
 #[test]
 fn partially_moved_local_with_local_link_is_proven() {
-    let o = run("use std.io\ncopy struct N(i32 v)\n@affine struct S(i32 a, *N b)\n\
+    let o = run("use std.io\ncopy struct N(i32 v)\nstruct S(i32 a, *N b)\n\
          u8 main() { s := S(1, new N(2))\n { r := &s.a\n io::println(f\"{*r}\") }\n x := s.b\n 0 }");
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
 }
@@ -103,7 +103,7 @@ fn links_to_buffer_handles_do_not_keep_relocation_checks() {
 
 #[test]
 fn stored_links_keep_heap_checks() {
-    let o = run("@affine struct N(i32 v, ?*N next, ?&N prev)\n\
+    let o = run("struct N(i32 v, ?*N next, ?&N prev)\n\
          u8 main() { mut a := new N(1, none, none)\n mut b := new N(2, none, none)\n b.prev = some(&*a)\n \
          a = new N(3, none, none)\n 0 }");
     assert!(o.reasons("main", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink));
@@ -113,7 +113,7 @@ fn stored_links_keep_heap_checks() {
 /// released before its check.
 #[test]
 fn links_between_objects_of_one_group_need_no_check() {
-    let o = run("@affine struct N(i32 v, ?*N next, ?&N prev)\n\
+    let o = run("struct N(i32 v, ?*N next, ?&N prev)\n\
          u8 main() { mut a := new N(1, none, none)\n mut b := new N(2, none, none)\n b.prev = some(&*a)\n 0 }");
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
 }

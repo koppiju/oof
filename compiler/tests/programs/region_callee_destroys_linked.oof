@@ -3,7 +3,7 @@
 // entry, so the check of the overwritten `b.p` in `reset` stays.
 use std.io
 copy struct N(i32 v)
-@affine struct Box(*mut N p)
+struct Box(*mut N p)
 u0 reset(&mut Box b) { b.p = new N(9) }
 u8 main() {
     mut x := Box(new N(1))

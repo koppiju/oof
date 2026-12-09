@@ -86,7 +86,7 @@ fn calls_of_functions_that_may_wait_inside_locks_are_errors() {
 
 #[test]
 fn isolation_of_values_without_links_is_proven() {
-    let o = run("@affine struct P(i32 x, *i32 y)\nu8 main() { v := P(1, new 2)\n p := context { w := v\n w.x }\n \
+    let o = run("struct P(i32 x, *i32 y)\nu8 main() { v := P(1, new 2)\n p := context { w := v\n w.x }\n \
                  i32 r = Promise::join(p)\n 0 }");
     assert!(o.all_proven("main", RtKind::IsolationCheck));
     // a link of the starting function still points into the moved object: the check stays, naming the holder

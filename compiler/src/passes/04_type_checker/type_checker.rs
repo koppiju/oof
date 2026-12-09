@@ -24,7 +24,7 @@
 //! - `signatures.rs`: signatures of structs, enums, functions and globals; enum and struct rules,
 //! - `structs.rs`: copy types versus move types: copy fields, implicit bounds of type parameters, `@impl(...)`
 //!   requests,
-//! - `affinity.rs`: affine and linear move types: `@affine`, provided and `@implicit` destructors, `Affine`,
+//! - `affinity.rs`: affine and `linear` move types, provided and `@implicit` destructors, `Affine`,
 //! - `ctors.rs`: user-defined constructors (`Self init(..)`): their signatures and how they are found,
 //! - `errsets.rs`: error sets, error set types and clauses, error ids,
 //! - `consts.rs`: constant evaluation (array lengths, discriminants) and constant initializers of globals,

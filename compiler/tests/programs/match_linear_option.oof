@@ -4,7 +4,7 @@
 use std.io
 use .modules.point::Point
 
-enum Option[T](Some(T v), None)
+linear enum Option[T](Some(T v), None)
 
 u0 show(Option[Point] o) {
     match o {

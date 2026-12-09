@@ -4,7 +4,7 @@ use super::*;
 use crate::passes::hbc::lifetime::regions;
 
 /// A box type and a heap object that stores a link to a `N`: links into `N` objects are counted by type.
-const BOX: &str = "copy struct N(i32 v)\n@affine struct Box(*mut N p)\ncopy struct Keep(?&N l)\n\
+const BOX: &str = "copy struct N(i32 v)\nstruct Box(*mut N p)\ncopy struct Keep(?&N l)\n\
                    u0 stored(&mut Keep k) { n := new N(0)\n k.l = some(&*n)\n k.l = none }\n";
 
 #[test]
@@ -105,7 +105,7 @@ fn summaries_of(src: &str, check: impl FnOnce(&dyn Fn(&str) -> regions::RegionSu
 
 #[test]
 fn region_summaries_describe_merges_openings_and_links() {
-    let src = "copy struct N(i32 v)\n@affine struct Box(*mut N p)\ncopy struct Keep(?&N l)\n\
+    let src = "copy struct N(i32 v)\nstruct Box(*mut N p)\ncopy struct Keep(?&N l)\n\
                u0 set(&mut Box b, *mut N n) { b.p = n }\n\
                i32 read(&Box b) { b.p.v }\n\
                &N get(&Box b) { &*b.p }\n\

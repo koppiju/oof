@@ -2,8 +2,8 @@
 // D121: a callee writing the matched value while the arm holds its view (here through an aliasing `&mut`) fails
 // the access check.
 use std.io
-@affine struct P(i32 x)
-@affine enum Opt(Some(P v), Nothing)
+struct P(i32 x)
+enum Opt(Some(P v), Nothing)
 
 u0 clear(&mut Opt o) { *o = Opt::Nothing }
 

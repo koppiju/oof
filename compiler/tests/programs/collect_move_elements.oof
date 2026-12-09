@@ -4,9 +4,9 @@
 // also when the number of iterations is known; consuming the source moves its elements into the loop.
 use std.io
 
-@affine struct Item(i32 id, []char name)
+struct Item(i32 id, []char name)
 
-@affine struct Box(*Item item, i32 weight)
+struct Box(*Item item, i32 weight)
 
 u8 main() {
     items := new [Item(1, "one"), Item(2, "two"), Item(3, "three")]

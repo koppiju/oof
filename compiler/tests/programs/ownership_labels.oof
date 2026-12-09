@@ -4,8 +4,8 @@
 // subtree: a stale label would make one of the (legal) appends below fail its ownership check.
 use std.io
 
-@affine struct Node(i32 v, ?*mut Node next)
-@affine struct Holder([?*mut Node] items)
+struct Node(i32 v, ?*mut Node next)
+struct Holder([?*mut Node] items)
 
 *mut Node chain(i32 from, i32 to) {
     mut ?*mut Node head = none

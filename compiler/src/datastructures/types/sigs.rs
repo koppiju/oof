@@ -29,8 +29,8 @@ pub struct Destructor {
     /// otherwise the destructor is only called explicitly (`T::drop(x)`), so values of the type must always be
     /// consumed explicitly
     pub implicit: bool,
-    /// provided by the compiler: the explicit, private, field-wise destructor of a struct or enum declared without
-    /// `copy`, `@affine` and a written destructor
+    /// provided by the compiler: the explicit, private, field-wise destructor of a struct or enum declared `linear`
+    /// without a written destructor
     pub provided: bool,
 }
 

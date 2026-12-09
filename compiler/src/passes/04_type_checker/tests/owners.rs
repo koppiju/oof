@@ -4,7 +4,7 @@
 use super::*;
 
 /// A singly linked list whose nodes own their successors mutably.
-const NODE: &str = "@affine struct Node(i32 v, ?*mut Node next)\n";
+const NODE: &str = "struct Node(i32 v, ?*mut Node next)\n";
 
 #[test]
 fn the_owner_type_decides_the_mutability_of_the_target() {
@@ -14,7 +14,7 @@ fn the_owner_type_decides_the_mutability_of_the_target() {
     err(&format!("{POINT}u8 main() {{ mut *Point p = new Point(1, 2); p.x = 3; 0 }}"), "read-only owner `*Point`");
     err(&format!("{POINT}u8 main() {{ *Point p = new Point(1, 2); p = new Point(3, 4); 0 }}"), "not declared `mut`");
     // a field holding a `*mut T` gives write access to its target, also in an immutable variable
-    ok(&format!("{POINT}@affine struct Box(*mut Point p)\nu8 main() {{ b := Box(new Point(1, 2)); b.p.x = 3; 0 }}"));
+    ok(&format!("{POINT}struct Box(*mut Point p)\nu8 main() {{ b := Box(new Point(1, 2)); b.p.x = 3; 0 }}"));
 }
 
 #[test]
@@ -47,7 +47,7 @@ fn everything_reached_through_a_read_only_owner_is_frozen() {
     let t = ok(&format!("{NODE}u8 main() {{ {list}\n if some(n) = &l.next {{ }}\n &Node r = l.next?!\n 0 }}"));
     assert_eq!(local_ty(&t, "n"), "&struct");
     // the freeze is deep through links too: a `&mut` field of a frozen value only reads
-    let src = "@affine struct C(&mut i32 r)\nu8 main() { mut x := 1\n *C c = new C(&mut x)\n *c.r = 2\n 0 }";
+    let src = "struct C(&mut i32 r)\nu8 main() { mut x := 1\n *C c = new C(&mut x)\n *c.r = 2\n 0 }";
     err(src, "link field `r`");
     // the frozen owner can still be replaced as a whole, if its own place is mutable
     ok(&format!("{NODE}u8 main() {{ mut *Node l = new Node(1, none)\n l = new Node(2, none)\n 0 }}"));
@@ -55,14 +55,14 @@ fn everything_reached_through_a_read_only_owner_is_frozen() {
 
 #[test]
 fn owners_behind_links_keep_their_type() {
-    let holder = format!("{POINT}@affine struct H(*Point ro, *mut Point rw)\n");
+    let holder = format!("{POINT}struct H(*Point ro, *mut Point rw)\n");
     ok(&format!("{holder}u0 f(&mut H h) {{ h.rw.x = 1 }}\nu8 main() {{ 0 }}"));
     err(&format!("{holder}u0 f(&mut H h) {{ h.ro.x = 1 }}\nu8 main() {{ 0 }}"), "read-only owner `*Point`");
     // through an immutable link, every owner is frozen
     err(&format!("{holder}u0 f(&H h) {{ h.rw.x = 1 }}\nu8 main() {{ 0 }}"), "reached through the immutable link `&H`");
     // a read-only owner bound through a mutable link is bound as an immutable link
     let t = ok(&format!(
-        "{POINT}@affine enum E(A(*Point p), B)\nu8 main() {{ mut e := E::A(new Point(1, 2))\n &mut E r = &mut e\n \
+        "{POINT}enum E(A(*Point p), B)\nu8 main() {{ mut e := E::A(new Point(1, 2))\n &mut E r = &mut e\n \
          match *r {{ E::A(p) => {{ }}, E::B => {{ }} }}\n 0 }}"
     ));
     assert_eq!(local_ty(&t, "p"), "&struct");
@@ -78,7 +78,7 @@ fn parts_moved_out_of_a_frozen_value_stay_frozen() {
     let t = ok(&format!("{NODE}u8 main() {{ {list}\n if some(n) = l.next {{ }}\n 0 }}"));
     assert_eq!(local_ty(&t, "n"), "*struct");
     let t = ok(&format!(
-        "{NODE}@affine struct Bag([*mut Node] items)\nu8 main() {{ *Bag b = new Bag(new [*mut Node])\n for n in b.items {{ }}\n 0 }}"
+        "{NODE}struct Bag([*mut Node] items)\nu8 main() {{ *Bag b = new Bag(new [*mut Node])\n for n in b.items {{ }}\n 0 }}"
     ));
     assert_eq!(local_ty(&t, "n"), "*struct");
     err(&format!("{NODE}u8 main() {{ {list}\n x := l.next\n x?!.v = 2\n 0 }}"), "read-only owner `*Node`");
@@ -89,7 +89,7 @@ fn parts_moved_out_of_a_frozen_value_stay_frozen() {
 
 #[test]
 fn generic_calls_freeze_inferred_owner_arguments_for_the_expected_type() {
-    let pair = "@affine struct Pair[A, B](A a, B b)\n";
+    let pair = "struct Pair[A, B](A a, B b)\n";
     let t = ok(&format!("{pair}u8 main() {{ Pair[u8, *i32] p = Pair(7, new 40)\n q := Pair(7, new 40)\n 0 }}"));
     assert_eq!(local_ty(&t, "q"), "struct");
     ok(&format!("{pair}T id[T](T x) {{ x }}\nu8 main() {{ *i32 a = id(new 1)\n 0 }}"));
@@ -99,7 +99,7 @@ fn generic_calls_freeze_inferred_owner_arguments_for_the_expected_type() {
 fn shared_mutable_owners_have_no_mut() {
     err_main("*mut smu i32 s = new 1", "an owner of shared-mutable storage is written `*smu T`");
     // shared-mutable storage is written through its lock, also inside a frozen value
-    ok("@affine struct Acc(i64 balance)\n@affine struct Bank(*smu Acc a)\n\
+    ok("struct Acc(i64 balance)\nstruct Bank(*smu Acc a)\n\
         u8 main() { *Bank b = new Bank(new Acc(1))\n lock *b.a as mut w { w.balance += 1 }\n 0 }");
 }
 
@@ -109,7 +109,7 @@ fn errors_on_frozen_places_label_the_read_only_owner() {
     let d = error_with(&src, "cannot assign to this place: it is the target of the read-only owner `*Node`");
     assert_eq!(d.labels_by_line(&src), vec!["4: this owner has the read-only type `*Node`", "3: `l` is declared here"]);
     assert_eq!(d.hints(), vec!["give the owner the type `*mut Node` to change its target"]);
-    let src = format!("{NODE}@affine struct List(?*Node head)\nu0 f(&mut List l) {{\n l.head?!.v = 2 }}\nu8 main() {{ 0 }}");
+    let src = format!("{NODE}struct List(?*Node head)\nu0 f(&mut List l) {{\n l.head?!.v = 2 }}\nu8 main() {{ 0 }}");
     let d = error_with(&src, "cannot assign to this place");
     assert_eq!(
         d.labels_by_line(&src),
@@ -135,11 +135,11 @@ fn the_freeze_is_deep_through_mutable_links() {
     assert_eq!((local_ty(&t, "r"), local_ty(&t, "s")), ("&i32".to_string(), "[]i32".to_string()));
     // also behind a mutable link reached from a frozen value
     err(
-        "@affine struct N(i32 v)\n@affine struct L(&mut N n)\nu0 f(&L l) { l.n.v = 1 }\nu8 main() { 0 }",
+        "struct N(i32 v)\nstruct L(&mut N n)\nu0 f(&L l) { l.n.v = 1 }\nu8 main() { 0 }",
         "link field `n`",
     );
     // shared-mutable storage stays writable through its lock
-    ok("@affine struct A(i64 b)\n@affine struct S(&smu A a)\n\
+    ok("struct A(i64 b)\nstruct S(&smu A a)\n\
         u0 f(&S s) { lock *s.a as mut w { w.b += 1 } }\nu8 main() { 0 }");
 }
 

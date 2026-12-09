@@ -3,7 +3,7 @@
 // partially moved value of a linear type must still be consumed.
 copy struct Leaf(i32 id)
 
-struct Ticket(Leaf seat)
+linear struct Ticket(Leaf seat)
 
 impl Ticket {
     u0 drop(Self self) {}

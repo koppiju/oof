@@ -3,7 +3,7 @@
 // `Stack::empty[u8]()`.
 use std.io
 
-@affine struct Stack[T]([T] items)
+struct Stack[T]([T] items)
 
 impl Stack[T] {
     Self empty() { Stack(new [T]) }

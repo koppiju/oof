@@ -4,7 +4,6 @@
 // nothing — no lifetime check, and no link counts that only the check would observe.
 use std.io::println
 
-@affine
 pub struct Node (
     u32 value,
     ?*mut Node next,

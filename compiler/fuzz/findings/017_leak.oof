@@ -9,9 +9,9 @@
 //   optimized/label: sanitizer: LeakSanitizer: detected memory leaks; AddressSanitizer: 144 byte(s) leaked in 1 allocation(s).
 // re-check: cargo run -p oof-fuzz --release -- check <this file>
 use std.io
-@affine struct S0(i32 v, *S1 f1, ?&mut i32 f2)
-@affine struct S1(i32 v, [*S0] f1, i32 f2, [&S1] f3, S2 f4)
-@affine struct S2(i32 v, [*S1] f1, ?*S1 f2, ?*S1 f3)
+struct S0(i32 v, *S1 f1, ?&mut i32 f2)
+struct S1(i32 v, [*S0] f1, i32 f2, [&S1] f3, S2 f4)
+struct S2(i32 v, [*S1] f1, ?*S1 f2, ?*S1 f3)
 i32 f1() {
     mut *S2 x8 = new S2(1, new [*S1], some(new S1(1, new [*S0], 1, new [&S1], S2(1, new [*S1], none, none))), some(new S1(1, new [*S0], 1, new [&S1], S2(1, new [*S1], none, none))))
     x8.v

@@ -1019,22 +1019,37 @@ fn structs_and_fields() {
 
 #[test]
 fn move_types() {
-    let item = only_item("@impl(Clone, Fmt) @affine pub struct List[T]([T] items, pub u32 len)");
+    let item = only_item("@impl(Clone, Fmt) pub struct List[T]([T] items, pub u32 len)");
     assert!(item.is_pub);
     assert_eq!(item.attrs[0].name.name, "impl");
     assert_eq!(item.attrs[0].args.iter().map(sx).collect::<Vec<_>>(), vec!["Clone", "Fmt"]);
-    assert_eq!(item.attrs[1].name.name, "affine");
     let ItemKind::Struct(s) = item.kind else { panic!() };
-    assert!(s.copy.is_none());
+    assert!(s.copy.is_none() && s.linear.is_none());
     assert_eq!((s.name.name.as_str(), s.generics.len(), s.fields.len()), ("List", 1, 2));
     assert_eq!(ty_str(&s.fields[0].ty), "[T]");
     let ItemKind::Enum(e) = only_item("copy enum Color(Red, Green)").kind else { panic!() };
     assert!(e.copy.is_some());
-    let ItemKind::Enum(e) = only_item("enum Mode(Fast, Slow)").kind else { panic!() };
-    assert!(e.copy.is_none());
-    // `copy` is a contextual keyword: elsewhere it is an identifier
+    let ItemKind::Enum(e) = only_item("linear enum Mode(Fast, Slow)").kind else { panic!() };
+    assert!(e.copy.is_none() && e.linear.is_some());
+    let ItemKind::Struct(s) = only_item("pub linear struct File(i32 fd)").kind else { panic!() };
+    assert!(s.linear.is_some());
+    // `copy` and `linear` are contextual keywords: elsewhere they are identifiers
     let ItemKind::Fn(f) = only_item("u32 copy(u32 copy) { copy }").kind else { panic!() };
     assert_eq!(f.sig.name.name, "copy");
+    let ItemKind::Fn(f) = only_item("u32 linear(u32 linear) { linear }").kind else { panic!() };
+    assert_eq!(f.sig.name.name, "linear");
+}
+
+/// A type is either `copy` or `linear` (D137): a second modifier is reported with a fix that removes it.
+#[test]
+fn copy_and_linear_exclude_each_other() {
+    let src = "copy linear struct P(i32 x)";
+    let (module, errors) = parse_module(src);
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].msg.starts_with("a type is either `copy` or `linear`"), "{}", errors[0].msg);
+    assert_eq!(errors[0].fixes[0].apply(src), "copy struct P(i32 x)");
+    let ItemKind::Struct(s) = &module.items[0].kind else { panic!() };
+    assert!(s.copy.is_some() && s.linear.is_none());
 }
 
 /// `class` is gone (D82b): it is reported with a fix and parsed as `struct`, so that checking continues.
@@ -1045,12 +1060,12 @@ fn class_is_reported_and_parsed_as_struct() {
     assert_eq!(errors.len(), 1);
     assert!(errors[0].msg.starts_with("`class` is gone: write `struct`"), "{}", errors[0].msg);
     let fixed: Vec<String> = errors[0].fixes.iter().map(|f| f.apply(src)).collect();
-    assert_eq!(fixed, vec!["pub struct Node(i32 v)", "@affine pub struct Node(i32 v)"]);
+    assert_eq!(fixed, vec!["pub struct Node(i32 v)", "pub linear struct Node(i32 v)"]);
     let ItemKind::Struct(s) = &module.items[0].kind else { panic!() };
     assert_eq!((s.name.name.as_str(), s.copy), ("Node", None));
     let (module, errors) = parse_module("copy class P(i32 x)");
     assert_eq!(errors.len(), 1);
-    // a copy type cannot be affine
+    // a copy type cannot be linear
     assert_eq!(errors[0].fixes.len(), 1);
     let ItemKind::Struct(s) = &module.items[0].kind else { panic!() };
     assert!(s.copy.is_some());
@@ -1061,7 +1076,7 @@ fn class_is_reported_and_parsed_as_struct() {
 
 #[test]
 fn enums() {
-    let ItemKind::Enum(en) = only_item("@affine pub enum H(Ok = 200, NotFound, Circle(f32, ?*H), Rect(f32 w, f32 h),)").kind else {
+    let ItemKind::Enum(en) = only_item("pub enum H(Ok = 200, NotFound, Circle(f32, ?*H), Rect(f32 w, f32 h),)").kind else {
         panic!()
     };
     assert_eq!(en.variants.len(), 4);
@@ -1069,7 +1084,7 @@ fn enums() {
     assert!(matches!(&en.variants[1].kind, VariantKind::Unit { discriminant: None }));
     assert!(matches!(&en.variants[2].kind, VariantKind::Tuple(ts) if ts.len() == 2));
     assert!(matches!(&en.variants[3].kind, VariantKind::Record(fs) if fs.len() == 2));
-    let ItemKind::Enum(en) = only_item("@affine enum List[T](Cons(T, ?*List[T]), Nil)").kind else { panic!() };
+    let ItemKind::Enum(en) = only_item("enum List[T](Cons(T, ?*List[T]), Nil)").kind else { panic!() };
     assert_eq!(en.generics.len(), 1);
     assert_eq!(module_errors("copy enum E(@x A)")[0].0, "attributes are not allowed on enum variants");
 }
@@ -1082,7 +1097,7 @@ fn enum_variants_in_braces() {
     let (module, errors) = parse_module(src);
     assert_eq!(errors.len(), 1);
     let error = &errors[0];
-    assert_eq!(error.msg, "enum variants are listed in parentheses: `enum Foo(A, B)`");
+    assert_eq!(error.msg, "enum variants are listed in parentheses: `linear enum Foo(A, B)`");
     assert_eq!(&src[error.span.lo..error.span.hi], "{");
     assert_eq!(&src[error.labels[0].0.lo..error.labels[0].0.hi], "}");
     assert_eq!(error.fixes[0].title, "replace `{` by `(` and `}` by `)`");

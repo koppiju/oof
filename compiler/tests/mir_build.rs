@@ -351,7 +351,7 @@ fn#0() -> i32 {
 #[test]
 fn owner_installed_into_heap_is_checked() {
     let b = build(
-        "@affine struct Node(i32 v, ?*Node next)\nu0 link(&mut Node from, *Node to) { from.next = some(to) }\nu8 main() { 0 }",
+        "struct Node(i32 v, ?*Node next)\nu0 link(&mut Node from, *Node to) { from.next = some(to) }\nu8 main() { 0 }",
     );
     let s = b.pretty("link");
     let ancestor = s.find("rt O0001 check_not_ancestor(").expect("O check");
@@ -507,7 +507,7 @@ fn immutable_variable_assigned_twice_is_an_error() {
 
 #[test]
 fn moving_a_field_partially_moves_the_struct() {
-    let src = "copy struct Point(i32 x, i32 y)\n@affine struct Pair(*Point a, *Point b)\nu0 consume(*Point p) { }\n";
+    let src = "copy struct Point(i32 x, i32 y)\nstruct Pair(*Point a, *Point b)\nu0 consume(*Point p) { }\n";
     let ok = build(&format!("{src}u8 main() {{\n p := Pair(new Point(1, 2), new Point(3, 4))\n consume(p.a)\n consume(p.b)\n 0\n}}"));
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
     let bad = build(&format!("{src}u8 main() {{\n p := Pair(new Point(1, 2), new Point(3, 4))\n consume(p.a)\n q := p\n 0\n}}"));
@@ -530,7 +530,7 @@ fn single_error(src: &str) -> String {
     errors[0].clone()
 }
 
-const NODE: &str = "@affine struct Node(i32 v, ?*Node next)\n@affine struct Holder(*Node n, ?*Node o)\n";
+const NODE: &str = "struct Node(i32 v, ?*Node next)\nstruct Holder(*Node n, ?*Node o)\n";
 
 /// D14: nothing can be moved out of a place reached through an immutable link, not even an optional.
 #[test]
@@ -549,8 +549,8 @@ fn moving_through_an_immutable_link_is_an_error() {
 /// reached through a link (taking an optional would change it).
 #[test]
 fn moving_out_of_frozen_values() {
-    let pair = "@affine struct Leaf(i32 v)\n@affine struct Pair(*mut Leaf a, ?*mut Leaf b)\n\
-                @affine struct Box(*Pair p)\n";
+    let pair = "struct Leaf(i32 v)\nstruct Pair(*mut Leaf a, ?*mut Leaf b)\n\
+                struct Box(*Pair p)\n";
     let e = single_error(&format!("{pair}u0 f(*Pair p) {{ Pair q = *p }}\nu8 main() {{ 0 }}"));
     assert!(e.contains("cannot move the value of the move type `Pair` out of `*p`: it is frozen by the read-only owner `*Pair` but stores mutable owners"), "{e}");
     assert!(e.contains("hint: take out its parts instead"), "{e}");
@@ -563,8 +563,8 @@ fn moving_out_of_frozen_values() {
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
     // the freeze is deep through links: values storing mutable links are not copied out of a frozen place, and
     // nothing is taken out of a place reached through a `&mut` link of a frozen value
-    let links = "@affine struct Leaf(i32 v)\ncopy struct H(&mut i32 r)\n\
-                 @affine struct T(?*mut Leaf o)\n@affine struct L(&mut T t)\n";
+    let links = "struct Leaf(i32 v)\ncopy struct H(&mut i32 r)\n\
+                 struct T(?*mut Leaf o)\nstruct L(&mut T t)\n";
     let e = single_error(&format!("{links}u0 f(&H h) {{ H c = *h }}\nu8 main() {{ 0 }}"));
     assert!(e.contains("cannot copy the value of type `H` out of `*h`: it is frozen by the immutable link `&H` but stores mutable links"), "{e}");
     let e = single_error(&format!("{links}u0 f(*L l) {{ ?*Leaf o = l.t.o }}\nu8 main() {{ 0 }}"));
@@ -634,19 +634,19 @@ fn implicit_destruction_of_linear_values_is_an_error() {
 /// variable to consume.
 #[test]
 fn linear_instance_errors_name_the_declaration_and_the_variable() {
-    let src = "@affine struct P(i32 x)\nenum Opt[T](Some(T v), Nothing)\nu8 main() {\n v := Opt::Some(P(1))\n 0\n}\n";
+    let src = "struct P(i32 x)\nlinear enum Opt[T](Some(T v), Nothing)\nu8 main() {\n v := Opt::Some(P(1))\n 0\n}\n";
     let e = single_error(src);
     assert!(e.starts_with("value of linear type `Opt[P]` must be consumed: call `Opt::drop`"), "{e}");
     let (labels, hints) = labels_and_hints(src);
     assert_eq!(labels, ["2: `Opt` is declared here"]);
-    assert_eq!(hints, ["consume `v` (e.g. `v->drop()`), or declare `Opt` `@affine` to destroy its values implicitly"]);
+    assert_eq!(hints, ["consume `v` (e.g. `v->drop()`), or remove `linear` from the declaration of `Opt` to destroy its values implicitly"]);
 }
 
 /// D117: the arm of a variant without payload unpacks a linear enum matched by value, so it is consumed on that path;
 /// an arm that does not unpack (`_`) leaves it to be destroyed implicitly.
 #[test]
 fn empty_variant_arms_consume_linear_enums() {
-    let opt = "@affine struct P(i32 x)\nenum Opt(Some(P v), Nothing)\n";
+    let opt = "struct P(i32 x)\nlinear enum Opt(Some(P v), Nothing)\n";
     let ok = build(&format!("{opt}u0 f(Opt o) {{ match o {{ Some(p) => {{}}, Nothing => {{}} }} }}\nu8 main() {{ 0 }}"));
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
     let e = single_error(&format!("{opt}u0 f(Opt o) {{ match o {{ Some(p) => {{}}, _ => {{}} }} }}\nu8 main() {{ 0 }}"));
@@ -854,10 +854,10 @@ fn#0(_1: i32) -> u0 {
 /// An explicit destructor's body destroys only the fields of `self`, which must not be linear themselves.
 #[test]
 fn explicit_destructors_destroy_the_fields_of_self() {
-    let src = "struct H(i32 fd, Promise[i32] p)\nimpl H {\n u0 drop(Self self) { }\n}\n\
+    let src = "linear struct H(i32 fd, Promise[i32] p)\nimpl H {\n u0 drop(Self self) { }\n}\n\
                u8 main() { H::drop(H(1, context { 2 }))\n 0 }";
     assert!(single_error(src).contains("value of linear type `Promise[i32]` must be consumed"));
-    let ok = build("struct H(i32 fd, Promise[i32] p)\nimpl H {\n u0 drop(Self self) { i32 r = Promise::join(self.p) }\n}\n\
+    let ok = build("linear struct H(i32 fd, Promise[i32] p)\nimpl H {\n u0 drop(Self self) { i32 r = Promise::join(self.p) }\n}\n\
                     u8 main() { H::drop(H(1, context { 2 }))\n 0 }");
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
 }
@@ -920,7 +920,7 @@ fn#7(_1: u32) -> fallible(u32 !errset(#4)) {
 }
 
 
-const ITEM: &str = "@affine struct Res(*i32 p)\n@affine enum Item(Pair(Res, Res), Nothing)\n";
+const ITEM: &str = "struct Res(*i32 p)\nenum Item(Pair(Res, Res), Nothing)\n";
 
 /// Moving a payload field out of an enum consumes the enum: it is moved into a temporary, the bindings take their
 /// fields from there, and the payload fields not moved out are destroyed right away (book: `expr/match.md`).
@@ -964,7 +964,7 @@ fn copying_an_enum_with_links_retains_them() {
 #[test]
 fn moving_out_of_an_owner_target_frees_its_storage() {
     snapshot(
-        "@affine struct P(*i32 a, *i32 b)\n*i32 f(*P p) { p.a }\nu8 main() { 0 }",
+        "struct P(*i32 a, *i32 b)\n*i32 f(*P p) { p.a }\nu8 main() { 0 }",
         "f",
         r"
 fn#3(_1: *struct#0) -> *i32 {
@@ -1058,7 +1058,7 @@ fn bindings_cannot_be_moved_or_changed_in_a_guard() {
 /// The drop flags of a parameter's paths start set: the parameter is initialized on entry.
 #[test]
 fn drop_flags_of_parameters_start_initialized() {
-    let b = build("@affine struct P(*i32 a, *i32 b)\nu0 f(*P p, u1 c) { if c { x := p.a } }\nu8 main() { 0 }");
+    let b = build("struct P(*i32 a, *i32 b)\nu0 f(*P p, u1 c) { if c { x := p.a } }\nu8 main() { 0 }");
     assert!(b.errors().is_empty(), "{:?}", b.errors());
     let f = b.pretty("f");
     let entry = f.split("bb0: {").nth(1).and_then(|s| s.lines().nth(1)).unwrap_or_default();
@@ -1067,7 +1067,7 @@ fn drop_flags_of_parameters_start_initialized() {
 }
 
 const PAIR_WITH_DESTRUCTOR: &str =
-    "@affine struct P(*i32 a, *i32 b)\nimpl P {\n    @implicit pub u0 drop(Self self) { x := *self.b }\n}\n";
+    "struct P(*i32 a, *i32 b)\nimpl P {\n    @implicit pub u0 drop(Self self) { x := *self.b }\n}\n";
 
 /// A partially moved struct with a destructor still runs it, told which fields are available; its remaining fields
 /// are destroyed after it (book: `hbc/destruction.md`, "Partially moved objects").
@@ -1124,7 +1124,7 @@ fn struct_built_field_by_field_runs_its_destructor() {
 /// parts needs destruction (book: `hbc/destruction.md`, "Partially moved objects").
 #[test]
 fn partially_moved_local_with_header_checks_its_storage() {
-    let b = build("@affine struct S(i32 a, *i32 b)\nu0 f() { s := S(1, new 2)\n r := &s.a\n x := s.b }\nu8 main() { 0 }");
+    let b = build("struct S(i32 a, *i32 b)\nu0 f() { s := S(1, new 2)\n r := &s.a\n x := s.b }\nu8 main() { 0 }");
     assert!(b.errors().is_empty(), "{:?}", b.errors());
     let f = b.pretty("f");
     let group = f.lines().find(|l| l.contains("storage(")).unwrap_or_default();
@@ -1150,7 +1150,7 @@ fn moving_a_field_the_destructor_reads_is_an_error() {
 /// allowed.
 #[test]
 fn moves_out_of_a_destructor_receiver_propose_unpacking_it() {
-    let src = |body: &str| format!("@affine struct R(*i32 a, *i32 b)\nimpl R {{\n    @implicit pub u0 drop(Self self) {{ {body} }}\n}}\nu8 main() {{ 0 }}");
+    let src = |body: &str| format!("struct R(*i32 a, *i32 b)\nimpl R {{\n    @implicit pub u0 drop(Self self) {{ {body} }}\n}}\nu8 main() {{ 0 }}");
     for body in ["x := self.a", "r := self"] {
         let b = build(&src(body));
         let [d] = b.mir.diags.as_slice() else { panic!("expected one error for `{body}`, got {:#?}", b.mir.diags) };
@@ -1166,7 +1166,7 @@ fn moves_out_of_a_destructor_receiver_propose_unpacking_it() {
 fn context_captures_follow_the_uses() {
     use oof::datastructures::ir::hir::CaptureMode::{self, *};
     let b = build(
-        "@affine struct S(i32 x, *i32 o)\n\
+        "struct S(i32 x, *i32 o)\n\
          u8 main() {\n n := 1\n r := S(2, new 3)\n mut w := S(4, new 5)\n m := S(6, new 7)\n smu i64 c = 0\n\
           p := context {\n  i32 a = n + r.x + *r.o\n  w.x = a\n  t := m\n  lock c as mut v { v += 1 }\n  t.x\n }\n\
           i32 res = Promise::join(p)\n 0\n}",
@@ -1223,7 +1223,7 @@ fn context_lifting_rejects_unstructured_uses() {
 fn contexts_capture_copy_values_by_value() {
     use oof::datastructures::ir::hir::CaptureMode::*;
     let b = build(
-        "use std.io\ncopy struct B(i32 v)\nimpl B { i32 .get() { this.v } }\n@affine struct M(i32 x)\n\
+        "use std.io\ncopy struct B(i32 v)\nimpl B { i32 .get() { this.v } }\nstruct M(i32 x)\n\
          Promise[i32] worker(u8 id) {\n b := B(2)\n m := M(3)\n \
          context {\n  io::print(f\"{id}\")\n  n := m\n  b.get() + n.x\n }\n}\n\
          u8 main() { i32 r = Promise::join(worker(1))\n 0 }",

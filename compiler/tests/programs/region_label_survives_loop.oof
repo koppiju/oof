@@ -3,7 +3,7 @@
 // start over at the end of an iteration while a holder is labelled with it, so the check of `list = none` stays.
 // The holder is used after the check, so the program is rejected at compile time (D124), as Rust rejects it.
 use std.io
-@affine struct Node(i32 v, ?*mut Node next)
+struct Node(i32 v, ?*mut Node next)
 u8 main() {
     mut ?*mut Node list = none
     mut ?&Node r = none

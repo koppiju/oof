@@ -2,18 +2,18 @@
 // Unpacking `self` hands the objects the value owns to the bindings, which destroy them with their lifetime
 // check when they end: a link into such an object from another value of the same destruction makes it panic.
 use std.io
-@affine struct Leaf(i32 id)
+struct Leaf(i32 id)
 impl Leaf {
     @implicit pub u0 drop(Self self) { io::println(f"drop leaf {self.id}") }
 }
-@affine struct Holder(*Leaf l, i32 k)
+struct Holder(*Leaf l, i32 k)
 impl Holder {
     @implicit pub u0 drop(Self self) {
         l, k := self
         io::println(f"holder unpacked {l.id} {k}")
     }
 }
-@affine struct Watcher(?&Leaf w)
+struct Watcher(?&Leaf w)
 impl Watcher {
     @implicit pub u0 drop(Self self) {
         match self.w { some(x) => io::println(f"watcher sees {x.id}"), none => io::println("none") }

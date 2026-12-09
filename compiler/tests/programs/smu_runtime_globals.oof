@@ -6,7 +6,7 @@
 use std.io
 use src.modules.registry::slots
 
-@affine struct Task(u32 id)
+struct Task(u32 id)
 
 impl Task {
     @implicit pub u0 drop(Self self) { io::println(f"drop task {self.id}") }

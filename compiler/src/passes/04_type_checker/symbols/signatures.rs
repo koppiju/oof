@@ -25,7 +25,7 @@ impl Signatures<'_> {
         let Some(sig) = self.typed.structs.get(&def) else { return format!("struct {}", s.name.name) };
         let fields: Vec<String> = sig.fields.iter().map(|f| self.field_decl(f.is_pub, f.ty, &f.name)).collect();
         let (kind, note) = self.affinity(sig.is_copy, sig.destructor);
-        format!("{kind} struct {}{}({}){note}", s.name.name, generics(&s.generics), fields.join(", "))
+        format!("{kind}struct {}{}({}){note}", s.name.name, generics(&s.generics), fields.join(", "))
     }
 
     /// `copy enum Color(Red, Green)`.
@@ -33,18 +33,19 @@ impl Signatures<'_> {
         let Some(sig) = self.typed.enums.get(&def) else { return format!("enum {}", e.name.name) };
         let variants: Vec<&str> = sig.variants.iter().map(|v| v.name.as_str()).collect();
         let (kind, note) = self.affinity(sig.is_copy, sig.destructor);
-        format!("{kind} enum {}{}({}){note}", e.name.name, generics(&e.generics), variants.join(", "))
+        format!("{kind}enum {}{}({}){note}", e.name.name, generics(&e.generics), variants.join(", "))
     }
 
-    /// The kind of a struct or enum (`copy`, `affine` or `linear`, decided like `type_checker::affinity`) and a note
-    /// for a type that is affine only inside its module (a private `@implicit` destructor).
+    /// The modifier of a struct or enum as written (`copy `, none for an affine type, `linear `; decided like
+    /// `type_checker::affinity`) and a note for a type that is affine only inside its module (a private
+    /// `@implicit` destructor).
     fn affinity(&self, is_copy: bool, destructor: Option<Destructor>) -> (&'static str, &'static str) {
         match destructor {
-            _ if is_copy => ("copy", ""),
-            None => ("affine", ""),
-            Some(d) if !d.implicit => ("linear", ""),
-            Some(d) if self.program.def(d.def).is_pub => ("affine", ""),
-            Some(_) => ("linear", " // affine inside its module"),
+            _ if is_copy => ("copy ", ""),
+            None => ("", ""),
+            Some(d) if !d.implicit => ("linear ", ""),
+            Some(d) if self.program.def(d.def).is_pub => ("", ""),
+            Some(_) => ("linear ", " // affine inside its module"),
         }
     }
 

@@ -3,7 +3,7 @@
 // explicit type arguments, generic enums, and owners inside generic types.
 use std.io
 
-@affine struct Pair[A, B](A first, B second)
+struct Pair[A, B](A first, B second)
 
 impl Pair[A, B] {
     Pair[B, A] swapped(Self p) {

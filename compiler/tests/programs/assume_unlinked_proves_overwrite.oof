@@ -4,7 +4,7 @@
 // temporary that it destroys, and the fact moves along with the value.
 use std.io
 
-@affine struct Node(i32 v, ?&Node peer)
+struct Node(i32 v, ?&Node peer)
 
 u0 link(&mut Node a, &Node b) { a.peer = some(b) }
 

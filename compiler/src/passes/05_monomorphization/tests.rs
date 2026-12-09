@@ -80,7 +80,7 @@ fn trait_calls_resolve_to_impls_and_provided_functions() {
 fn intrinsic_impls_are_synthesized() {
     let (p, t) = mono(
         "use std.cmp::max;\n\
-         @impl(Clone) @affine struct S(*i32 v)\n\
+         @impl(Clone) struct S(*i32 v)\n\
          u8 main() { m := max(1, 2); s := S(new 1); c := s.clone(); 0 }",
     );
     let names = body_names(&p, &t);

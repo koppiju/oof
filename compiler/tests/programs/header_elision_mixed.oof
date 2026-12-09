@@ -6,9 +6,9 @@ use std.io
 
 copy struct Payload(i64 weight)
 
-@affine struct Node(i64 id, ?&Node peer, *Payload payload)
+struct Node(i64 id, ?&Node peer, *Payload payload)
 
-@affine struct Net([*mut Node] nodes)
+struct Net([*mut Node] nodes)
 
 u0 connect(&mut Net net) {
     n := net.nodes.len

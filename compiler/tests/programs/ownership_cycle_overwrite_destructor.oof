@@ -6,7 +6,7 @@
 // destructor may install anything, so it is not proven statically).
 use std.io
 
-@affine struct Node(i32 v, ?*mut Node a, ?*mut Node b, ?&mut Node into, ?&mut Node from)
+struct Node(i32 v, ?*mut Node a, ?*mut Node b, ?&mut Node into, ?&mut Node from)
 
 impl Node {
     @implicit pub u0 drop(Self self) {

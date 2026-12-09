@@ -160,7 +160,7 @@ fn globals_with_run_time_initializers() {
 /// able to hold nothing (`?T`, `[T]`): such a linear global must be empty then (a static obligation, `hbc`).
 #[test]
 fn globals_must_be_destroyable() {
-    let conn = "struct Conn(u32 fd)\n";
+    let conn = "linear struct Conn(u32 fd)\n";
     let t = ok(&format!("{conn}[Conn] conns = new [Conn]\n@tls mut ?Conn c = none\nu8 main() {{ 0 }}"));
     assert_eq!(t.linear_globals.len(), 2);
     err_labeled(
@@ -168,7 +168,7 @@ fn globals_must_be_destroyable() {
         "the `@tls` global `c` of type `Conn` cannot be destroyed when its thread ends",
         &["`Conn` holds linear values"],
     );
-    ok("@affine struct Conn(u32 fd)\n@tls mut ?Conn c = none\n[Conn] conns = new [Conn]\nu8 main() { 0 }");
+    ok("struct Conn(u32 fd)\n@tls mut ?Conn c = none\n[Conn] conns = new [Conn]\nu8 main() { 0 }");
 }
 
 /// Immutable integer and `char` globals with constant initializers are folded (`Typed::static_consts`); mutable
@@ -227,7 +227,7 @@ fn call_errors_name_the_callee() {
 /// or copied for copy types); `.` keeps calling methods only, and each operator points to the other where it fits.
 #[test]
 fn move_calls() {
-    let src = "struct Tok(u32 n)\nimpl Tok {\n u32 redeem(Self self, u32 d) { n := self.n\n self->drop()\n n + d }\n \
+    let src = "linear struct Tok(u32 n)\nimpl Tok {\n u32 redeem(Self self, u32 d) { n := self.n\n self->drop()\n n + d }\n \
                u32 .peek() { this.n }\n Tok make() { Tok(1) }\n Tok next(Self self) { Tok(self.n + 1) }\n u0 drop(Self self) {}\n}\n";
     let t = ok(&format!(
         "{src}u8 main() {{\n t := Tok(1)\n u32 a = t.peek()\n u32 b = t->next()->next()->redeem(2)\n 0\n}}"
@@ -240,7 +240,7 @@ fn move_calls() {
     );
     // generic types and trait members
     ok(
-        "struct Box[T](T v)\nimpl Box[T] { T open(Self self) { self.v } }\nu8 main() { b := Box(3u32)\n u32 v = b->open()\n 0 }",
+        "linear struct Box[T](T v)\nimpl Box[T] { T open(Self self) { self.v } }\nu8 main() { b := Box(3u32)\n u32 v = b->open()\n 0 }",
     );
     ok(
         "trait Eat { u32 eat(Self self) }\ncopy struct A(u32 x)\nimpl Eat for A { u32 eat(Self self) { self.x } }\nu8 main() { a := A(1)\n u32 v = a->eat()\n 0 }",
@@ -276,7 +276,7 @@ fn owning_raw_pointers() {
     err_main("u8 x = 1\nignore x", "only owning raw pointers can be leaked with `ignore`");
     // through a frozen place the owning pointer only reads
     err(
-        "struct B(#own u8 data)\nimpl B { u0 .poke() { unsafe *this.data = 1 } u0 drop(Self self) { d := self.data\n ignore d } }\n\
+        "linear struct B(#own u8 data)\nimpl B { u0 .poke() { unsafe *this.data = 1 } u0 drop(Self self) { d := self.data\n ignore d } }\n\
          u8 main() { 0 }",
         "cannot assign to this place",
     );

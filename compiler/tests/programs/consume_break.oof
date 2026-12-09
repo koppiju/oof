@@ -1,7 +1,7 @@
 //@ run
 // consuming loop over an array of owners, left early: the remaining elements are destroyed
 use std.io
-@affine struct Item(i32 v, ?*Item child)
+struct Item(i32 v, ?*Item child)
 u8 main() {
     arr := [new Item(1, none), new Item(2, none), new Item(3, some(new Item(4, none)))]
     for it in arr {

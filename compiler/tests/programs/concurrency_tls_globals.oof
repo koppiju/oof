@@ -5,7 +5,7 @@
 // globals), in the reverse initialization order.
 use std.io
 
-@affine struct Log(u32 id)
+struct Log(u32 id)
 
 impl Log {
     @implicit pub u0 drop(Self self) { io::println(f"drop log {self.id}") }

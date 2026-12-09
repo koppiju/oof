@@ -3,7 +3,7 @@
 // is not isolated, and the isolation check `T` panics when the context starts.
 use std.io
 
-@affine struct Node(i32 value, ?*Node next)
+struct Node(i32 value, ?*Node next)
 
 u8 main() {
     mut head := new Node(1, some(new Node(2, none)))

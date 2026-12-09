@@ -4,7 +4,7 @@
 // (two words) but neither ownership parent nor availability mask. `Plain` objects have no header.
 use std.io
 
-@affine struct Cell(i64 v)
+struct Cell(i64 v)
 
 copy struct Plain(i64 v)
 

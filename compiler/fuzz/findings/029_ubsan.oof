@@ -9,8 +9,8 @@
 //   optimized/label: sanitizer: <work>/r-optimized-label.c.d/r-optimized-label.c:245:30: runtime error: member access within null pointer of type 'struct oof_S_6'
 // re-check: cargo run -p oof-fuzz --release -- check <this file>
 use std.io
-@affine struct S0(i32 v, *S1 f1, ?*S1 f2, ?&mut S1 f3, i32 f4)
-@affine struct S1(i32 v, [i32] f1, ?&mut i32 f2)
+struct S0(i32 v, *S1 f1, ?*S1 f2, ?&mut S1 f3, i32 f4)
+struct S1(i32 v, [i32] f1, ?&mut i32 f2)
 u8 main() {
     mut i32 cs = 0
     mut S0 x9 = S0(1, new S1(1, new [i32], some(&mut cs)), none, none, cs)

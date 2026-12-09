@@ -14,7 +14,7 @@ impl Point {
     Self init(u1 unit) { if unit { Point(1, 1) } else { Point(0, 0) } }
 }
 
-@affine struct Node(i32 value, ?*Node next)
+struct Node(i32 value, ?*Node next)
 
 impl Node {
     // a node without successor

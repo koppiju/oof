@@ -292,7 +292,7 @@ impl<'p> Checker<'p> {
         let required = match (implicit, is_copy) {
             (true, true) => format!("the type arguments of the copy type `{by}` must be copy types"),
             (true, false) => format!(
-                "the type arguments of the `@affine` type `{by}` must be affine: its implicit field-wise destructor \
+                "the type arguments of the affine type `{by}` must be affine: its implicit field-wise destructor \
                  destroys them"
             ),
             (false, _) => format!("required by a bound of `{}`", by),
@@ -303,14 +303,14 @@ impl<'p> Checker<'p> {
                 format!("hint: remove `copy` from `{by}` to allow type arguments that are not copy types")
             }
             _ if implicit => format!(
-                "hint: write an `@implicit pub u0 drop(Self self)` for `{by}` to allow type arguments that are not \
-                 affine"
+                "hint: declare `{by}` `linear`, or write an `@implicit pub u0 drop(Self self)` for it, to allow type \
+                 arguments that are not affine"
             ),
             _ if is_copy => "`Copy` cannot be implemented: the copy types are the primitive types, links, the types \
                 declared `copy`, and arrays and optionals of copy types"
                 .to_string(),
             _ if Some(ob.trait_) == self.lang.affine => "`Affine` cannot be implemented: the affine types are the copy \
-                types, `@affine` types and types with an `@implicit pub` destructor"
+                types, structs and enums declared without `linear`, and types with an `@implicit pub` destructor"
                 .to_string(),
             _ => format!("hint: implement it: `impl {} for {} {{ .. }}`", tr, ts),
         };
@@ -324,7 +324,7 @@ impl<'p> Checker<'p> {
     /// (`docs/language-reference/src/items/traits.md#intrinsic-traits`; primitive types implement `Eq` and `Ord` where the
     /// operators are built in), or by an `impl` (whose own bounds must hold for the matched type arguments).
     ///
-    /// Recursive types (`@impl(Clone) @affine struct Tree(?*Tree left)`) are handled coinductively: a goal that is already
+    /// Recursive types (`@impl(Clone) struct Tree(?*Tree left)`) are handled coinductively: a goal that is already
     /// being proven is assumed to hold.
     pub(super) fn implements(&mut self, ty: TyId, tr: DefId) -> bool {
         let ty = self.resolve(ty);

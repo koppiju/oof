@@ -3,7 +3,7 @@
 pub errset AmountErr ( NEGATIVE_CENTS, TOO_MANY_CENTS )
 
 // built outside this module only through `init`, which validates the amount
-@affine pub struct Account(i64 cents)
+pub struct Account(i64 cents)
 
 impl Account {
     pub Self init(i64 euros, i64 cents) !AmountErr {

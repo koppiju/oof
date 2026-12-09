@@ -1,0 +1,5 @@
+//@ compile-fail: the attribute `@affine` does not exist any more
+// D137: structs and enums are affine by default, so `@affine` was removed; its fix deletes the attribute.
+@affine struct Node(i32 v, ?*Node next)
+
+u8 main() { 0 }

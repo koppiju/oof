@@ -3,7 +3,7 @@
 // The holder is used after the check, so the program is rejected at compile time (D124), as Rust rejects it.
 use std.io
 copy struct N(i32 v)
-@affine struct Pair(*mut N a, *mut N b)
+struct Pair(*mut N a, *mut N b)
 u8 main() {
     a := new N(1)
     b := new N(2)

@@ -1,8 +1,8 @@
 //@ panic: runtime check O
 // Owners in enum payloads take part in the ownership forest: `a` owns `b` through a payload, so installing `a`
 // into `b` (through a link) would create a cycle.
-@affine enum Kid(Node(*Tree), Empty)
-@affine struct Tree(i32 v, Kid kid)
+enum Kid(Node(*Tree), Empty)
+struct Tree(i32 v, Kid kid)
 
 u0 put(&mut Tree t, *Tree k) { t.kid = Kid::Node(k) }
 

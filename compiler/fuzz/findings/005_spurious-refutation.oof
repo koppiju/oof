@@ -9,8 +9,8 @@
 //   optimized/label: rejected: <program>:7:5: error: lifetime check L0001 always fails: destroying `a temporary` at the end of the scope, but `x18` still links into it
 // re-check: cargo run -p oof-fuzz --release -- check <this file>
 use std.io
-@affine struct S0(i32 v, ?&S0 f1, [i32] f2, ?&S2 f3)
-@affine struct S2(i32 v, ?&mut S0 f1, ?&S0 f2, ?*S2 f3, ?*S2 f4)
+struct S0(i32 v, ?&S0 f1, [i32] f2, ?&S2 f3)
+struct S2(i32 v, ?&mut S0 f1, ?&S0 f2, ?*S2 f3, ?*S2 f4)
 u8 main() {
     [i32] x15 = new [i32]
     []i32 x18 = &x15

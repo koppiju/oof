@@ -2,7 +2,7 @@
 // The length read before a `push` through a link is stale afterwards: testing it proves nothing about the array.
 use std.io
 
-struct Tok(i32 id)
+linear struct Tok(i32 id)
 
 u8 main() {
     mut qs := new [Tok]

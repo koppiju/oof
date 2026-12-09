@@ -3,7 +3,7 @@
 // `replace` does.
 use std.io
 
-struct Conn(i32 id)
+linear struct Conn(i32 id)
 
 @tls mut ?Conn current = none
 

@@ -2,7 +2,7 @@
 // The `lock` block holds a view on the object owned by `p` (through the link `h`); the write through `p` inside the
 // block concerns the same region, so its check stays.
 use std.io
-@affine struct Cell(i32 v)
+struct Cell(i32 v)
 u8 main() {
     mut p := new Cell(1)
     h := &mut *p
