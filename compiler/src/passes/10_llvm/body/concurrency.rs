@@ -204,6 +204,16 @@ impl Ll<'_, '_> {
         Ok(())
     }
 
+    /// The access check `A` that the targets of each of the `pairs` are different roots (`check_distinct_locks`).
+    pub(crate) fn check_distinct_locks(&mut self, f: &mut FnLl, pairs: &[(Place, Place)], site: &Value) -> Gen<()> {
+        for (a, b) in pairs {
+            let mut roots = self.roots(f, &[a, b])?;
+            roots.push(site.clone());
+            self.rt(&mut f.b, "oofrt_check_distinct_locks", &roots);
+        }
+        Ok(())
+    }
+
     /// The release of the locks of a `lock` block (`unlock`).
     pub(crate) fn unlock(&mut self, f: &mut FnLl, targets: &[(Place, LockMode)]) -> Gen<()> {
         let places: Vec<&Place> = targets.iter().map(|(p, _)| p).collect();

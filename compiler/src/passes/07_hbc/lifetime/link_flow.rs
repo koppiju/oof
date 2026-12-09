@@ -463,6 +463,7 @@ pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
         RtOpKind::InnerMark { root, place, .. } => vec![root, place],
         RtOpKind::InnerLock { root, targets, .. } => std::iter::once(root).chain(targets.iter().map(|t| &t.place)).collect(),
         RtOpKind::CheckLockOrder { targets } => targets.iter().collect(),
+        RtOpKind::CheckDistinctLocks { pairs } => pairs.iter().flat_map(|(a, b)| [a, b]).collect(),
         // the receiver check of a destructor reads the mask passed to it, not the metadata of a root
         // the isolation check reads the counts of what the value owns, not the metadata of the root containing it
         RtOpKind::CheckIsolated { .. }

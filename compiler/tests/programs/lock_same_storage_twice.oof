@@ -1,0 +1,11 @@
+//@ compile-fail: `total` is locked twice by this `lock` block, which may write it
+// A `lock` block locks each storage once. Naming it twice would give the block two bindings to the same storage,
+// one of them for writing.
+sync i64 total = 0
+
+u8 main() {
+    lock total as mut a, total as b {
+        a += 1 + b
+    }
+    0
+}

@@ -1,0 +1,25 @@
+//@ panic: runtime check A0001 in transfer failed: two targets of the `lock` block are the same storage, and the block may write it
+//@ report: A0001  check           access
+//@ report: locking `*from` and `*to` in one block
+// `transfer` locks two accounts together. Whether its links name different accounts depends on its callers: the
+// check stays, and it fails for a transfer from an account to itself, where `a` and `b` would be two mutable
+// bindings to the same storage.
+use std.io
+
+struct Account(i64 balance)
+
+u0 transfer(&mut sync Account from, &mut sync Account to, i64 amount) {
+    lock *from as mut a, *to as mut b {
+        a.balance -= amount
+        b.balance += amount
+    }
+}
+
+u8 main() {
+    sync Account x = Account(10)
+    sync Account y = Account(0)
+    transfer(&mut x, &mut y, 3)
+    lock x as a, y as b { io::println(f"{a.balance} {b.balance}") }
+    transfer(&mut x, &mut x, 1)
+    0
+}

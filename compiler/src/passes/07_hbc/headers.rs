@@ -235,6 +235,10 @@ impl<'a> HeaderUses<'a> {
                 let roots = self.roots_of(body, targets.iter());
                 self.views.extend(&roots)
             }
+            RtOpKind::CheckDistinctLocks { pairs } => {
+                let roots = self.roots_of(body, pairs.iter().flat_map(|(a, b)| [a, b]));
+                self.views.extend(&roots)
+            }
             RtOpKind::SetParent { owner, parent_place } => self.add_ownership(body, owner, parent_place.as_ref()),
             RtOpKind::CheckNotAncestor { owner, destination } => self.add_ownership(body, owner, Some(destination)),
             // these read no header: lengths, the thread's lock count

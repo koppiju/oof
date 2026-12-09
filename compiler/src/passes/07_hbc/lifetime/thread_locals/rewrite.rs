@@ -194,6 +194,10 @@ impl Rewrite<'_> {
                 targets.iter_mut().for_each(|t| (self.place)(&mut t.place));
             }
             RtOpKind::CheckLockOrder { targets } => targets.iter_mut().for_each(|p| (self.place)(p)),
+            RtOpKind::CheckDistinctLocks { pairs } => pairs.iter_mut().for_each(|(a, b)| {
+                (self.place)(a);
+                (self.place)(b);
+            }),
             RtOpKind::FailAssumption { cond, text: _ } => (self.local)(cond),
             RtOpKind::CheckNoLocksHeld => {}
         }

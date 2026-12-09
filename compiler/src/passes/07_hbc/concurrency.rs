@@ -24,6 +24,7 @@
 
 mod alive;
 mod deadlocks;
+pub(crate) mod distinct;
 pub(crate) mod locks;
 pub(crate) mod order;
 mod passed;

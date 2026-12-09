@@ -12,7 +12,7 @@
 
 use super::Builder;
 use super::scopes::{HeldView, ScopeKind};
-use crate::datastructures::instrumentation::ViewHolder;
+use crate::datastructures::instrumentation::{ViewHolder, distinct_locks_operation};
 use crate::datastructures::ir::hir::{self, Capture, CaptureMode, Executor, ExprId, Intrinsic, LockTarget};
 use crate::datastructures::ir::mir::{
     Callee, LockMode, Operand, Place, Projection, RtKind, RtOpKind, Rvalue, Spawn, SpawnArg, TaskThread,
@@ -43,6 +43,7 @@ impl Builder<'_, '_> {
             let names: Vec<String> = locks.iter().map(|(p, _)| format!("`{}`", self.desc(p))).collect();
             let targets = locks.iter().map(|(p, _)| p.clone()).collect();
             let names = names.join(", ");
+            self.at_span(header, |b| b.distinct_locks_check(&locks));
             let desc = format!("lock order check: the lock of {names} must follow the locks the thread holds");
             self.at_span(header, |b| b.rt(RtKind::DeadlockCheck, RtOpKind::CheckLockOrder { targets }, desc));
             let desc = format!("blocking: acquire the lock of {names} (may wait for another thread)");
@@ -82,6 +83,41 @@ impl Builder<'_, '_> {
         }
         self.expr_into(dest, body);
         self.pop_scope();
+    }
+
+    /// The check `A` that the targets of a `lock` block on shared-mutable storage (`locks`) that may be the same
+    /// storage are not, where one of the two is not only read: the runtime locks a root named twice once, so the
+    /// two bindings would alias, one of them for writing. Storage named directly (a variable, or a field of one)
+    /// differs from other storage named directly, and from storage of another type.
+    fn distinct_locks_check(&mut self, locks: &[(Place, LockMode)]) {
+        let named = |p: &Place| p.projection.iter().all(|x| matches!(x, Projection::Field(_)));
+        let mut pairs = Vec::new();
+        for (i, (p, mode)) in locks.iter().enumerate() {
+            for (q, other) in &locks[..i] {
+                let read_only = *mode == LockMode::Read && *other == LockMode::Read;
+                let differ = named(p) && named(q) && p != q;
+                if !read_only && !differ && self.shared_ty(p) == self.shared_ty(q) {
+                    pairs.push((q.clone(), p.clone()));
+                }
+            }
+        }
+        if pairs.is_empty() {
+            return;
+        }
+        let pair = |(a, b): &(Place, Place)| format!("`{}` and `{}`", self.desc(a), self.desc(b));
+        let names: Vec<String> = pairs.iter().map(pair).collect();
+        let desc = format!("access check: {}", distinct_locks_operation(&names));
+        self.rt(RtKind::AccessCheck, RtOpKind::CheckDistinctLocks { pairs }, desc);
+    }
+
+    /// The type of the value in the shared-mutable storage at `p` (a `sync` variable, or the target of a link or
+    /// owner of shared-mutable storage).
+    fn shared_ty(&self, p: &Place) -> TyId {
+        let ty = self.place_ty_id(p);
+        match self.kind(ty) {
+            TyKind::Sync { inner, .. } => *inner,
+            _ => ty,
+        }
     }
 
     /// The header `lock a as x, ..` of a `lock` block with the `targets`: from the keyword to the last binding.

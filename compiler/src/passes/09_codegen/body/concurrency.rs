@@ -122,6 +122,16 @@ impl Cx<'_> {
         checks.join(" ")
     }
 
+    /// The access check `A` before the acquisition of the locks of a block that writes: the two targets of each of
+    /// the `pairs` are different roots.
+    pub(super) fn check_distinct_locks(&mut self, f: &FnCx, pairs: &[(Place, Place)], site: &str) -> String {
+        let checks: Vec<String> = pairs
+            .iter()
+            .map(|(a, b)| format!("oofrt_check_distinct_locks({}, {}, &{site});", self.root_of(f, a), self.root_of(f, b)))
+            .collect();
+        checks.join(" ")
+    }
+
     /// The level of the lock of the shared-mutable target `p` in the lock order (`mir::LockOrder`): the level of a
     /// global named directly; for a target reached through a link, the level of the linked global it is (compared
     /// by root address) or else `OOFRT_LEVEL_UNNAMED`, which is the level of all other storage.

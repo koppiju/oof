@@ -488,6 +488,8 @@ view. Inside the block the place is accessed through the binding, which denotes 
   [Deadlock freedom](#deadlock-freedom)).
 - Acquiring a lock that the *same* thread already holds can never succeed; it is a compile error or, if it cannot be
   detected statically, a panic.
+- The targets of one block are **different storage**, unless the block only reads them (see
+  [Targets are distinct](#targets-are-distinct)).
 - On ordinary storage (not `sync`), a lock block is a [held view](hbc/links-views.md#held-views): conflicts are rejected
   statically or panic, they never wait.
 
@@ -587,6 +589,42 @@ u8 main() {
 An access that may conflict with another view — a `lock` block on ordinary storage, a match arm that binds in place,
 a running task — keeps its check; the check also reads the lock state of `sync` storage, and the blocks on storage
 it may reach keep their locks (see [Locks that cost nothing](#locks-that-cost-nothing)).
+
+### Targets are distinct
+
+*Preview, fixes an unsound case.* A block locks each storage once, however many of its targets name it. If two
+targets were the same storage and the block could write it through one of them, their bindings would alias: two
+`mut` bindings, or a `mut` and a read-only one, to the same value. The targets of a block must therefore be
+different storage, unless both bindings only read (`lock x as a, x as b` is allowed, and so are two `&sync` links
+to the same storage locked for reading; a binding whose block takes [inner locks](#hierarchical-locks) through it
+counts as writing).
+
+- Naming the same storage twice is a compile error: ``error: `total` is locked twice by this `lock` block, which
+  may write it``.
+- Targets reached through links may be the same storage only at run time. The compiler proves them distinct
+  where it knows what they point to: variables named directly, links to different local variables, a local
+  variable and storage of the callers or the heap, storage of different types. Otherwise the block gets an access
+  check `A` before it acquires anything: it compares the targets and panics if two of them are the same. The check
+  is listed in the report with the pairs it compares.
+
+```oof
+u0 transfer(&mut sync Account from, &mut sync Account to, i64 amount) {
+    lock *from as mut a, *to as mut b {     // A: `*from` and `*to` must be different accounts
+        a.balance -= amount
+        b.balance += amount
+    }
+}
+
+sync Account x = Account(10)
+sync Account y = Account(0)
+lock x as mut a, y as mut b { .. }          // two variables: nothing to check
+transfer(&mut x, &mut y, 3)                 // passes
+transfer(&mut x, &mut x, 1)                 // panics: two targets of the `lock` block are the same storage
+```
+
+The check runs before the locks are taken, so a failing block holds nothing, and the [lock order](#nested-locks)
+is as before: the distinct targets are acquired together in the order of their keys. A function that must accept
+the same storage twice compares the links first (or takes one link) and locks once.
 
 ## Hierarchical locks
 
@@ -982,7 +1020,8 @@ The v1 implementation (compiler and runtime `oofrt`):
 - **Locks.** The reader-writer lock of shared-mutable storage is the access state in the metadata of its storage
   root ([Runtime checks](hbc/runtime-checks.md#where-the-metadata-lives)): `sync T` is laid out like `T`. A `lock`
   block locks all its `sync` targets in the lock order — by level (the inferred position of a global;
-  all other storage has the greatest level), then by address; a root named twice is locked once. Each thread keeps
+  all other storage has the greatest level), then by address; a root named twice (allowed for read-only targets,
+  see [Targets are distinct](#targets-are-distinct)) is locked once. Each thread keeps
   the greatest key it holds per `lock` block it is in (a small stack in thread-local storage, at most 64 nested
   blocks); the check `D` of a nested lock compares the new key with it. A lock through a link finds the level of
   its root by comparing it with the globals the program links (only those). Locks that cost nothing (see below)

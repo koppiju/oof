@@ -992,6 +992,10 @@ pub enum RtOpKind {
     /// `D`: the thread is about to acquire the locks of the targets of a `lock` block (before their `AcquireLocks`):
     /// each must come after every lock the thread holds in the lock order ([`LockOrder`])
     CheckLockOrder { targets: Vec<Place> },
+    /// `A`: the two targets of each pair, targets of one `lock` block on shared-mutable storage of which at least one
+    /// is not only read, are different storage: the bindings of a block that writes never alias (before the
+    /// block's `CheckLockOrder`)
+    CheckDistinctLocks { pairs: Vec<(Place, Place)> },
     /// `S`: the condition of an `assume` statement, evaluated into the `u1` local `cond`, is false: the program
     /// panics, naming the condition (its source `text`). The operation is the only statement of the block an `assume`
     /// branches to when its condition is false, so the analyses learn the condition from the branch.

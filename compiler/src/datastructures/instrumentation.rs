@@ -528,6 +528,20 @@ pub fn is_sync_move(operation: &str) -> bool {
 
 const SYNC_MOVE: &str = "moving ";
 
+/// The operation of the access check (`A`) that targets of a `lock` block are different storage, as the description
+/// of its site says it: `pairs` names the pairs of targets ("`*a` and `*b`").
+pub fn distinct_locks_operation(pairs: &[String]) -> String {
+    format!("{DISTINCT_LOCKS}{} in one block", pairs.join(", "))
+}
+
+/// Whether `operation` is the operation of an access check built by [`distinct_locks_operation`] (the other access
+/// checks are those of accesses while a view may be held).
+pub fn is_distinct_locks(operation: &str) -> bool {
+    operation.starts_with(DISTINCT_LOCKS)
+}
+
+const DISTINCT_LOCKS: &str = "locking ";
+
 /// Category of a report entry: the property that is checked (or assumed).
 pub fn category(kind: RtKind) -> &'static str {
     match kind {

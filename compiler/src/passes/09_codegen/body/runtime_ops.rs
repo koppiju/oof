@@ -184,6 +184,7 @@ impl Cx<'_> {
             RtOpKind::InnerLock { root, targets, .. } => self.inner_lock(f, root, targets, &site),
             RtOpKind::CheckNoLocksHeld => format!("oofrt_check_no_locks(&{site});"),
             RtOpKind::CheckLockOrder { targets } => self.check_lock_order(f, targets, &site),
+            RtOpKind::CheckDistinctLocks { pairs } => self.check_distinct_locks(f, pairs, &site),
             RtOpKind::FailAssumption { text, .. } => {
                 let msg = c_str(format!("the assumed condition `{text}` does not hold").as_bytes());
                 format!("oofrt_fail(&{site}, {msg});")

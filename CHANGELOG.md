@@ -17,6 +17,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   after the move is a compile error that names the link and its later use; otherwise an isolation check `T` stays and
   is reported. The server of `estd.web` keeps two such checks (a connection that is parked, and the array its expired
   connections are moved to), and its to-do example one more for the list it stores back.
+- Fixed an unsound case of `lock` blocks with several targets: two targets that were the same `sync` storage were
+  locked once and bound twice, so `lock *a as mut x, *b as mut y` with `a == b` handed out two mutable bindings to
+  one value. The targets of a block must be different storage unless both bindings only read. Naming the same
+  storage twice is a compile error; targets reached through links that the compiler cannot tell apart get an
+  access check `A` that compares them before the locks are acquired (reported; proven for variables named
+  directly, links to different local variables and storage of different types). The lock order is unchanged.
 - Fixed (memory safety): a function that moved an owned value between two places it reached only through links
   stored behind a parameter (`h.to.next = replace(&mut h.from.next, none)`, also in a destructor or with the holder
   passed by value) did not tell its callers. A link into the moved object was then not seen where its new owner

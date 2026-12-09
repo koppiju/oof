@@ -213,6 +213,9 @@ impl Cx<'_> {
                         RtOpKind::SetParent { parent_place: Some(p), .. } => places.push(p),
                         RtOpKind::AcquireLocks { targets } => places.extend(targets.iter().map(|(p, _)| p)),
                         RtOpKind::CheckLockOrder { targets } => places.extend(targets),
+                        RtOpKind::CheckDistinctLocks { pairs } => {
+                            places.extend(pairs.iter().flat_map(|(a, b)| [a, b]))
+                        }
                         // a check that only descends the moved value reads no header
                         RtOpKind::CheckNotAncestor { destination, .. } if self.ownership.reads_forest_words(op.id) => {
                             places.push(destination)

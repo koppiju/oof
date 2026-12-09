@@ -499,6 +499,7 @@ impl Hbc<'_, '_> {
             lock_order,
         );
         self.verdicts.extend(verdicts);
+        self.verdicts.extend(concurrency::distinct::classify(rel, &mir.bodies, &summaries));
         self.diags.extend(diags);
         self.prove_by_facts(&by_facts, &[RtKind::AccessCheck, RtKind::DeadlockCheck]);
         self.prove_subsumed(&subsumed);

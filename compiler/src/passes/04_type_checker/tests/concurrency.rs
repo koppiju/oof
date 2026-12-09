@@ -19,6 +19,21 @@ fn sync_and_lock() {
     err_main("sync i64 counter = 0\nlock counter as r { r += 1 }", "cannot write `r` here: it is only locked for reading");
 }
 
+/// A `lock` block locks each storage once: naming it twice is an error unless both bindings only read.
+#[test]
+fn lock_targets_name_different_storage() {
+    let twice = "`counter` is locked twice by this `lock` block, which may write it";
+    let d = error_with("u8 main() { sync i64 counter = 0\nlock counter as mut a, counter as b { a += b }\n0 }", twice);
+    let labels: Vec<&str> = d.labels.iter().map(|l| l.msg.as_str()).collect();
+    assert_eq!(labels, ["`counter` is locked here as `a`", "and here again as `b`"]);
+    assert!(d.notes.iter().any(|n| n.contains("`a` and `b` would be two bindings to the same storage")), "{d:?}");
+    err_main("sync i64 counter = 0\nlock counter as a, counter as mut b { b += a }", twice);
+    err_main("sync i64 counter = 0\nl := &mut counter\nlock *l as mut a, * l as mut b { a += b }", "`*l` is locked twice");
+    // read-only bindings may share their storage, and different variables are different storage
+    ok_main("sync i64 counter = 0\nlock counter as a, counter as b { i64 s = a + b }");
+    ok_main("sync i64 counter = 0\nsync i64 other = 0\nlock counter as mut a, other as mut b { a += b }");
+}
+
 #[test]
 fn lock_binding_is_an_alias() {
     let src = "use std.io\n@copy struct Stats(i64 hits)\nimpl Stats { u0 mut.hit() { this.hits += 1 }\n i64 .get() { this.hits } }\n";
