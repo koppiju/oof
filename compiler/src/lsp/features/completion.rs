@@ -1,7 +1,8 @@
 //! Completion: the names in scope at the position (visible locals, the items of the module, its imports and the
 //! prelude, primitive types and the keywords that may start a statement or item there), the fields and methods of the
 //! receiver after `.`, the functions taking the receiver by value after `->` (also offered after the `.` of a receiver
-//! that may be moved, as `->name`, D101), and the items of the module, enum, struct or error set before `::`.
+//! that may be moved, as `->name`, D101), the items of the module, enum, struct or error set before `::`, and the
+//! attributes after `@` / `@!` ([`attributes`]).
 //!
 //! Every item carries the declaration of what it names as detail (its signature, as hover shows it) and its doc
 //! comment. The client filters the items by the name being written.
@@ -21,6 +22,7 @@ use crate::passes::resolver::{Binding, ImplInfo};
 use super::FileView;
 use super::context::{BodyAt, Trigger, dereferenced, trigger};
 
+mod attributes;
 mod use_paths;
 
 /// The keywords that start a statement (besides expressions).
@@ -60,6 +62,9 @@ impl FileView<'_> {
         let Some(offset) = self.offset(position) else { return Vec::new() };
         let source = &self.analysis.program.module(self.module).source;
         let Some((start, trigger)) = trigger(source, offset) else { return Vec::new() };
+        if let Some(site) = attributes::attribute_site(source, start) {
+            return self.attribute_items(&site, start);
+        }
         if let Some(path) = use_paths::use_path(source, start) {
             return self.use_path_items(&path);
         }

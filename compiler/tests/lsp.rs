@@ -298,7 +298,7 @@ fn the_capabilities_include_the_navigation_and_editing_requests() {
     }
     let capabilities = &client.capabilities;
     assert_eq!(capabilities["renameProvider"]["prepareProvider"], json!(true));
-    assert_eq!(capabilities["completionProvider"]["triggerCharacters"], json!([".", ":", ">"]));
+    assert_eq!(capabilities["completionProvider"]["triggerCharacters"], json!([".", ":", ">", "@"]));
     assert_eq!(capabilities["semanticTokensProvider"]["full"], json!(true));
     client.shutdown();
 }
@@ -733,6 +733,46 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     assert_eq!(labels(&mut client, text, "use .util::"), ["answer"]);
     let text = "use .geo.shapes\nuse .geo.shapes::{ \nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "shapes::{ "), ["Circle"]);
+    client.shutdown();
+}
+
+/// Attributes are completed from the compiler's attribute table: after `@` the ones that apply to the next item (with
+/// a snippet for the arguments of `@impl`), after `@!` at the start of a module the inner ones, and the arguments
+/// inside `@impl(`; removed attributes such as `@affine` are never offered.
+#[test]
+fn completion_offers_the_attributes_valid_at_the_position() {
+    let main = uri(&workspace("completion_attributes").join("main.oof"));
+    let mut client = Client::start();
+    client.open(&main, "u8 main() { 0 }\n");
+    let mut version = 1;
+    let mut labels = |client: &mut Client, text: &str, needle: &str| -> Vec<String> {
+        version += 1;
+        client.change(&main, version, text);
+        let items = client.completions_after(&main, text, needle, 0);
+        let mut labels: Vec<String> = items.iter().map(|i| i.split(':').next().unwrap().to_string()).collect();
+        labels.sort();
+        labels
+    };
+    let text = "@\nstruct P(i32 x)\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "@"), ["impl"]);
+    let text = "@\nmut i32 counter = 0\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "@"), ["tls"]);
+    let text = "copy struct P(i32 x)\nimpl P {\n    @\n    u0 drop(Self self) {}\n}\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "    @"), ["implicit", "implicit_discardable", "static", "static(bounds)", "strict"]);
+    let text = "@!\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "@!"), ["static", "static(bounds)", "strict"]);
+    let text = "u8 main() { 0 }\n@!\n";
+    assert!(labels(&mut client, text, "@!").is_empty(), "inner attributes only at the start of a module");
+    let text = "@impl(\nstruct P(i32 x)\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "@impl("), ["Clone", "Fmt"]);
+    // the arguments of `@impl` are a snippet, every item says what the attribute does
+    let text = "@\nstruct P(i32 x)\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "@"), ["impl"]);
+    let offset = json!({ "line": 0, "character": 1 });
+    let result = client.request("textDocument/completion", json!({ "textDocument": { "uri": main }, "position": offset }));
+    let item = &result[0];
+    assert_eq!((item["insertText"].as_str(), item["insertTextFormat"].as_u64()), (Some("impl($1)"), Some(2)), "{item}");
+    assert!(item["documentation"].as_str().unwrap().contains("lets the compiler implement"), "{item}");
     client.shutdown();
 }
 

@@ -97,7 +97,12 @@ After an edit, the next request waits for the front end only (see above).
   `oof::`, the error ids of the enclosing function's error set are offered (qualified where two of its sets share
   a name), each with the declaration of its set. In a `use` or `extend` item, completion offers the roots `std`
   and `src`, after `std.` the modules of the standard library, after `.` or `src.` (and further components) the
-  modules and directories there, unsaved files included, and after `::` the public items of the module.
+  modules and directories there, unsaved files included, and after `::` the public items of the module. *Since
+  0.0.7* attributes are completed from the compiler's table of attributes: after `@` (which triggers completion)
+  the attributes that apply to the item that follows (`@impl` before a struct, `@tls` before a global, `@implicit`
+  in an `impl` block, ...), after `@!` at the start of a module the inner attributes, and inside `@impl(` the traits
+  the compiler can implement. Each entry says what the attribute does; `@impl` is inserted as `@impl(..)` with the
+  cursor between the parentheses, and `@static` is offered with and without `(bounds)`.
 - **Signature help** shows the declaration of the function, method, constructor (`Point(`) or variant called at
   the cursor and highlights the parameter of the argument being written, counted by the commas before the cursor
   (nested calls and brackets are skipped). In a move call `x->f(` the receiver is the first argument, so the second
