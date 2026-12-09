@@ -502,3 +502,20 @@ fn summary_counts_add_up() {
         assert_eq!(s.by_category.values().sum::<usize>(), s.checks, "{program}: {s:?}");
     }
 }
+
+/// The bookkeeping of explicit operations (here the view of a `lock` block, which an access in the called function
+/// may observe) is not listed without `--report=all`, but the summary still counts what remains of it.
+#[test]
+fn remaining_explicit_bookkeeping_is_counted() {
+    let run = |report: &str| {
+        let (stdout, stderr) = check_output("report_explicit_view_counted.oof", &[report]);
+        stdout + &stderr
+    };
+    let default = run("--report");
+    assert!(default.contains("0 bookkeeping operations (+2 for explicit operations, see --report=all)"), "{default}");
+    let all = run("--report=all");
+    assert!(all.contains("2 bookkeeping operations, "), "listed and counted as such: {all}");
+    let (stdout, _) = check_output("report_explicit_view_counted.oof", &["--report=json"]);
+    let json: serde_json::Value = serde_json::from_str(&stdout[stdout.find('{').expect("JSON")..]).expect("JSON");
+    assert_eq!(json["summary"]["explicit_bookkeeping"], 2, "{stdout}");
+}

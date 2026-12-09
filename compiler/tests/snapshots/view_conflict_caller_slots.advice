@@ -28,4 +28,4 @@ Advice: runtime check B0001 in `clear`: index into `*slots`, and the compiler ca
    │ Note 3: How to remove it: add the precondition `slots.len > 0` to the parameter `slots` of `clear` (`&mut [?E] slots: slots.len > 0`); the callers then show it where they call `clear`. Or, if callers may pass an empty `slots`, test `slots.len > 0` in `clear` and skip the operation otherwise.
 ───╯
 
-2 checks (1 access, 1 bounds), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 11 of 13 runtime operations eliminated statically
+2 checks (1 access, 1 bounds), 0 bookkeeping operations (+2 for explicit operations, see --report=all), 0 unsafe contexts, in 1 function; 11 of 13 runtime operations eliminated statically

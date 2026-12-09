@@ -90,6 +90,7 @@ pub fn build(
         // operations the program writes itself (D141, D157) are neither listed nor counted, unless asked for
         if !explicit && written(e) {
             summary.instrumented -= 1;
+            summary.explicit_bookkeeping += usize::from(hidden_bookkeeping(table, e));
             continue;
         }
         if table.disabled.contains(&e.info.id) {
@@ -104,6 +105,7 @@ pub fn build(
         // bookkeeping that only operations the program writes read exists only for them: hidden with them
         if readers.is_empty() && hidden_reader {
             summary.instrumented -= 1;
+            summary.explicit_bookkeeping += usize::from(hidden_bookkeeping(table, e));
             continue;
         }
         if !listed(e, explicit) {
@@ -353,6 +355,13 @@ pub fn error_releases(program: &Program, releases: &[ErrorRelease]) -> Vec<Repor
 /// views of `lock` blocks and match arms (D141), and the check of an `assume` with the tests in its condition (D157).
 fn written(e: &Classified) -> bool {
     matches!(e.info.role, SiteRole::Explicit | SiteRole::AssumedTest(_)) || e.info.id.kind == RtKind::Assumption
+}
+
+/// Whether `e`, an operation the report leaves out because the program writes it or only such operations read it,
+/// is bookkeeping that remains at run time: the summary still counts it (`explicit_bookkeeping`), since its cost
+/// is that of any other bookkeeping.
+fn hidden_bookkeeping(table: &InstrTable, e: &Classified) -> bool {
+    !e.erased() && !table.disabled.contains(&e.info.id) && entry_kind(e.info.id.kind) == EntryKind::Bookkeeping
 }
 
 /// Whether the remaining operation `e` has an entry of its own: not the tests of an `assume`, which are part of its

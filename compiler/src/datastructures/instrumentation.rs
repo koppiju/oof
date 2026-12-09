@@ -645,6 +645,11 @@ pub struct ReportSummary {
     /// checks that state an invariant of a data structure ([`EntryKind::InvariantCheck`])
     pub invariant: usize,
     pub bookkeeping: usize,
+    /// remaining bookkeeping of the operations the program writes itself (`lock` blocks, match arms that bind in
+    /// place, `assume`), which only `--report=all` lists: counted apart from `bookkeeping`, outside of
+    /// `instrumented`, so that its run-time cost stays visible
+    #[serde(skip_serializing_if = "is_zero")]
+    pub explicit_bookkeeping: usize,
     /// `unsafe` contexts (`U` entries)
     #[serde(rename = "unsafe")]
     pub unsafe_contexts: usize,
