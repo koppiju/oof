@@ -304,7 +304,13 @@ tokens.push(Token(0, 0))                // no check
 - Converting a link into a raw pointer (`&x as #T`, `l as #T`) makes the link escape: unsafe code may create a
   link from the pointer again, and the analysis cannot tell where it points. *Since 0.0.7*, a raw pointer that is
   only compared (`&*head as #Node == tail as #Node`) is an exception: it is never dereferenced, converted or stored,
-  so no link can come back from it, and converting a link to it is not an escape.
+  so no link can come back from it, and converting a link to it is not an escape. The same holds for a pointer
+  that only reaches [`@noescape`](../items/extern.md#noescape) foreign functions, also (*since 0.0.16, preview*)
+  through copies into other pointer variables and through tuples of pointers and numbers. A raw pointer gives
+  access to its target only where it is dereferenced or where its value reaches another value; the compiler
+  requires of every variable the value passes through that all its uses are a comparison, an argument of a
+  `@noescape` function, or the definition of another such variable, so by induction the value never reaches a
+  dereference, a place in memory or a function of the program.
 
 Links that point back into the variable's own region are followed the same way:
 

@@ -17,6 +17,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   somewhere (`peek(&f)`, `if some(f) = &route.after`) panicked with "call through a function pointer outside its target
   set" if another function was stored through a link, in an array or on the heap elsewhere: the functions passed to the
   parameter, built into the field or given to the global at its start were left out of the targets.
+- Hybrid borrow checking: a raw pointer made from a link stays contained on its way to a `@noescape` foreign
+  function or a comparison when it is copied into another pointer variable or travels in a tuple of pointers and
+  numbers (`k, d := (a as #u8, b as #u8)`), so the link does not escape and the checks on its target go away.
 - `std.fs::File` is affine (planned for 0.0.16; linear before): a file closes itself where it is destroyed (out of
   scope, overwritten, `discard f`, inside a destroyed struct or array, at an error exit), ignoring a failure to close,
   like a file object of Python. `f->close()` (panics on a failure) and `f->try_close()` (returns it) close a written

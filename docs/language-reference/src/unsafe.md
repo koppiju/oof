@@ -142,7 +142,8 @@ this tracking. Unsafe code must therefore maintain the following invariants:
    when a growable array relocates its elements, at the end of the function for a local. The report lists every
    exposure as link-count bookkeeping (`l`, "counts every link created from the raw pointer `p`"); it is removed
    like any other link count when no remaining check can observe the links, and when the pointer is only compared
-   or only passed to [`@noescape`](items/extern.md#noescape) foreign functions. A link created from an address
+   or only passed (directly, or through copies and tuples of pointers) to [`@noescape`](items/extern.md#noescape)
+   foreign functions. A link created from an address
    that lies in no exposed object is not counted.
 
    ```oof
