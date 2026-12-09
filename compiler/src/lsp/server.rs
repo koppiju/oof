@@ -1,4 +1,5 @@
-//! The state of the language server and the handling of the messages it understands.
+//! The state of the language server, the handling of the messages it understands and the scheduling of the
+//! analysis.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, Read, Write};
@@ -6,9 +7,10 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use lsp_types::{
-    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams, InitializeResult,
+    Diagnostic, DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams, InitializeResult,
     LogMessageParams, MessageType, PublishDiagnosticsParams, ServerInfo, Url,
 };
 use serde::de::DeserializeOwned;
@@ -16,7 +18,8 @@ use serde_json::Value;
 
 use crate::passes::resolver::Overlay;
 
-use super::analysis::{self, Analysis, BackEndResults, FileDiagnostics};
+use super::analysis::{FileDiagnostics, Snapshot};
+use super::background::{Kind, Outcome, Run};
 use super::requests::{self, Documents, RequestError, to_value};
 use super::settings::Settings;
 use super::transport::{
@@ -38,11 +41,64 @@ enum State {
 enum Event {
     /// the next message of the client (`None` at the end of the input)
     Message(io::Result<Option<Message>>),
-    /// the back end of the analysis `generation` finished (`None` if the compiler failed on it)
-    Checked { generation: u64, results: Option<BackEndResults> },
+    /// the run in the background for the texts of the generation `generation` ended
+    Finished { generation: u64, outcome: Outcome },
 }
 
-/// The language server: the open documents and the diagnostics published for them.
+/// The events of the main loop: the channel the reader thread and the runs send them to, and the events taken from
+/// it but not handled yet.
+struct Mailbox {
+    sender: mpsc::Sender<Event>,
+    inbox: mpsc::Receiver<Event>,
+    queue: VecDeque<Event>,
+}
+
+impl Mailbox {
+    fn new() -> Self {
+        let (sender, inbox) = mpsc::channel();
+        Mailbox { sender, inbox, queue: VecDeque::new() }
+    }
+
+    /// The next event that has arrived already, if any.
+    fn arrived(&mut self) -> Option<Event> {
+        self.queue.extend(self.inbox.try_iter());
+        self.queue.pop_front()
+    }
+
+    /// Waits for the next event, at most until `deadline` (`None` once it passed).
+    fn wait(&mut self, deadline: Option<Instant>) -> Option<Event> {
+        match deadline {
+            // the mailbox holds a sender, so the channel stays connected
+            Some(deadline) => self.inbox.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok(),
+            None => Some(self.inbox.recv().expect("the server holds a sender of its events")),
+        }
+    }
+
+    /// Waits for the end of the run in the background; the messages that arrive meanwhile stay queued.
+    fn wait_for_run(&mut self) -> (u64, Outcome) {
+        loop {
+            let position = self.queue.iter().position(|e| matches!(e, Event::Finished { .. }));
+            if let Some(Event::Finished { generation, outcome }) = position.and_then(|i| self.queue.remove(i)) {
+                return (generation, outcome);
+            }
+            let event = self.inbox.recv().expect("the server holds a sender of its events");
+            self.queue.push_back(event);
+        }
+    }
+
+    /// The callback that reports the outcome of a run for the texts of `generation` to the main loop.
+    fn notifier(&self, generation: u64) -> impl FnOnce(Outcome) + Send + 'static {
+        let sender = self.sender.clone();
+        // the server stops listening when it exits
+        move |outcome| drop(sender.send(Event::Finished { generation, outcome }))
+    }
+}
+
+/// The language server: the open documents, their last analysis and the diagnostics published for them.
+///
+/// Every edit counts as a new generation of the texts. The front end of the newest generation runs in the background
+/// right away; requests wait for it. The back end, which yields the diagnostics, starts once the texts stayed unchanged for
+/// the delay of the settings; an edit cancels the run of an older generation.
 pub struct Server {
     state: State,
     /// the contents of the open documents, which the pipeline reads instead of the files on disk
@@ -51,16 +107,18 @@ pub struct Server {
     open: BTreeMap<PathBuf, Url>,
     /// the files that currently have diagnostics in the editor
     published: BTreeSet<Url>,
-    /// the last analysis of the open documents, which answers the requests
-    analysis: Analysis,
-    /// whether the documents changed since the last analysis (its front end is out of date)
-    dirty: bool,
-    /// counts the analyses, so that the results of a back end that finished after the next analysis are dropped
-    generation: u64,
-    /// whether a back end runs in the background
-    checking: bool,
-    /// whether the diagnostics of the last analysis are yet to be published
-    unpublished: bool,
+    /// the last front end analysis, which answers the requests
+    current: Snapshot,
+    /// the generation of the texts in `overlay`: counts the changes of the documents
+    edits: u64,
+    /// the newest generation whose front end failed (it is not tried again)
+    failed: Option<u64>,
+    /// when the diagnostics of the newest texts are due (`None` once their check started)
+    due: Option<Instant>,
+    /// the run in the background, if any
+    run: Option<Run>,
+    /// the document edited last, whose diagnostics are published first
+    last_edited: Option<PathBuf>,
     /// the settings given by the client
     settings: Settings,
 }
@@ -72,11 +130,12 @@ impl Default for Server {
             overlay: Overlay::default(),
             open: BTreeMap::new(),
             published: BTreeSet::new(),
-            analysis: Analysis::default(),
-            dirty: false,
-            generation: 0,
-            checking: false,
-            unpublished: false,
+            current: Snapshot::default(),
+            edits: 0,
+            failed: None,
+            due: None,
+            run: None,
+            last_edited: None,
             settings: Settings::default(),
         }
     }
@@ -86,37 +145,40 @@ impl Server {
     /// Serves the client (messages from `input`, answers to `out`) until `exit` or the end of the input; returns the
     /// process exit code (0 after an orderly `shutdown`/`exit`, 1 otherwise).
     ///
-    /// The messages are read by a thread of their own, and the back end runs in the background, so that requests are
-    /// answered while hybrid borrow checking runs. A complete check starts once a burst of edits and requests has
-    /// been handled, not after every keystroke.
+    /// The messages are read by a thread of their own, and the analysis runs in the background, so that requests
+    /// are answered while the program is checked.
     pub fn serve<R: Read + Send + 'static, W: Write>(mut self, input: Receiver<R>, out: &mut Sender<W>) -> io::Result<i32> {
-        let (events, inbox) = mpsc::channel();
-        spawn_reader(input, events.clone());
-        let mut queue = VecDeque::new();
+        let mut mailbox = Mailbox::new();
+        spawn_reader(input, mailbox.sender.clone());
         loop {
-            queue.extend(inbox.try_iter());
-            if queue.is_empty() {
-                self.check_in_background(out, &events)?;
-                queue.push_back(inbox.recv().expect("the server holds a sender of its events"));
-            }
-            match queue.pop_front().expect("an event is queued") {
+            let event = match mailbox.arrived() {
+                Some(event) => event,
+                None => {
+                    self.schedule(out, &mailbox)?;
+                    match mailbox.wait(self.wake_up()) {
+                        Some(event) => event,
+                        None => continue,
+                    }
+                }
+            };
+            match event {
                 Event::Message(message) => match message? {
                     None => return Ok(1),
                     Some(message) => {
-                        if let Some(code) = self.message(out, message)? {
+                        if let Some(code) = self.message(out, &mut mailbox, message)? {
                             return Ok(code);
                         }
                     }
                 },
-                Event::Checked { generation, results } => self.checked(out, generation, results)?,
+                Event::Finished { generation, outcome } => self.finished(out, generation, outcome)?,
             }
         }
     }
 
     /// Handles a message; returns the exit code once the client exits.
-    fn message<W: Write>(&mut self, out: &mut Sender<W>, message: Message) -> io::Result<Option<i32>> {
+    fn message<W: Write>(&mut self, out: &mut Sender<W>, mailbox: &mut Mailbox, message: Message) -> io::Result<Option<i32>> {
         match message {
-            Message::Request { id, method, params } => self.request(out, id, &method, params)?,
+            Message::Request { id, method, params } => self.request(out, mailbox, id, &method, params)?,
             Message::Notification { method, .. } if method == "exit" => {
                 return Ok(Some(if self.state == State::ShutDown { 0 } else { 1 }));
             }
@@ -129,6 +191,7 @@ impl Server {
     fn request<W: Write>(
         &mut self,
         out: &mut Sender<W>,
+        mailbox: &mut Mailbox,
         id: Value,
         method: &str,
         params: Value,
@@ -152,30 +215,37 @@ impl Server {
             (State::Running, "initialize") => {
                 out.respond_error(id, INVALID_REQUEST, "the server is already initialized")
             }
-            (State::Running, _) if requests::is_document_request(method) => self.document_request(out, id, method, params),
+            (State::Running, _) if requests::is_document_request(method) => {
+                self.document_request(out, mailbox, id, method, params)
+            }
             (State::Running, _) => out.respond_error(id, METHOD_NOT_FOUND, &format!("unsupported request `{method}`")),
         }
     }
 
-    /// Answers a request about a document from the front end analysis of the current contents of the open documents
-    /// (which is brought up to date first; hybrid borrow checking runs later). If the server fails on the request, an
-    /// error is returned.
+    /// Answers a request about a document from the front end analysis of the newest texts (which is brought up to
+    /// date first; hybrid borrow checking runs later). If the server fails on the request, an error is returned.
     fn document_request<W: Write>(
         &mut self,
         out: &mut Sender<W>,
+        mailbox: &mut Mailbox,
         id: Value,
         method: &str,
         params: Value,
     ) -> io::Result<()> {
-        self.refresh(out)?;
-        let documents =
-            Documents { analysis: &self.analysis, open: &self.open, sources: &self.overlay, settings: self.settings };
-        match panic::catch_unwind(AssertUnwindSafe(|| documents.answer(method, params))) {
-            Ok(Ok(result)) => out.respond(id, result),
-            Ok(Err(RequestError::InvalidParams(message))) => out.respond_error(id, INVALID_PARAMS, &message),
-            Ok(Err(RequestError::Failed(message))) => out.respond_error(id, REQUEST_FAILED, &message),
-            Err(_) => out.respond_error(id, INTERNAL_ERROR, &format!("the server failed on the request `{method}`")),
-        }
+        self.refresh(out, mailbox)?;
+        let answer = self.answer(method, params);
+        respond(out, id, method, answer)
+    }
+
+    /// The answer to the document request `method` from the current analysis (`Err` if the server failed on it).
+    fn answer(&self, method: &str, params: Value) -> thread::Result<Result<Value, RequestError>> {
+        let documents = Documents {
+            analysis: &self.current.analysis,
+            open: &self.open,
+            sources: &self.current.sources,
+            settings: self.settings,
+        };
+        panic::catch_unwind(AssertUnwindSafe(|| documents.answer(method, params)))
     }
 
     /// Handles a notification; unknown notifications and notifications before `initialize` are ignored.
@@ -186,7 +256,7 @@ impl Server {
         match method {
             "textDocument/didOpen" => {
                 if let Some(p) = parse::<DidOpenTextDocumentParams>(params) {
-                    self.set_document(p.text_document.uri, p.text_document.text);
+                    self.set_document(p.text_document.uri, p.text_document.text, Duration::ZERO);
                 }
             }
             "textDocument/didChange" => {
@@ -194,7 +264,7 @@ impl Server {
                 if let Some(p) = parse::<DidChangeTextDocumentParams>(params)
                     && let Some(change) = p.content_changes.into_iter().last()
                 {
-                    self.set_document(p.text_document.uri, change.text);
+                    self.set_document(p.text_document.uri, change.text, self.settings.diagnostics_delay);
                 }
             }
             "textDocument/didClose" => {
@@ -203,7 +273,7 @@ impl Server {
                 }
             }
             // other modules of the program may have changed on disk
-            "textDocument/didSave" => self.dirty = true,
+            "textDocument/didSave" => self.changed(None, Duration::ZERO),
             "workspace/didChangeConfiguration" => {
                 if let Some(options) = params.pointer("/settings/oof") {
                     self.settings.update(options);
@@ -213,89 +283,138 @@ impl Server {
         }
     }
 
-    fn set_document(&mut self, uri: Url, text: String) {
+    /// Takes over the text of a document; its diagnostics are due after `delay`.
+    fn set_document(&mut self, uri: Url, text: String, delay: Duration) {
         let Ok(path) = uri.to_file_path() else { return };
         self.overlay.set(path.clone(), text);
-        self.open.insert(path, uri);
-        self.dirty = true;
+        self.open.insert(path.clone(), uri);
+        self.changed(Some(path), delay);
     }
 
     fn close_document(&mut self, uri: &Url) {
         let Ok(path) = uri.to_file_path() else { return };
         self.overlay.remove(&path);
         self.open.remove(&path);
-        self.dirty = true;
+        self.changed(None, Duration::ZERO);
     }
 
-    /// Runs the front end on the open documents if they changed since the last analysis. If the compiler fails on the
-    /// input, the last analysis stays and the failure is logged.
-    fn refresh<W: Write>(&mut self, out: &mut Sender<W>) -> io::Result<()> {
-        if !self.dirty {
+    /// Starts a new generation of the texts (after an edit of the document `edited`, if known): the run of the
+    /// older texts is cancelled, and the diagnostics are due after `delay`.
+    fn changed(&mut self, edited: Option<PathBuf>, delay: Duration) {
+        self.edits += 1;
+        self.due = Some(Instant::now() + delay);
+        if let Some(run) = &self.run {
+            run.cancel();
+        }
+        if edited.is_some() {
+            self.last_edited = edited;
+        }
+    }
+
+    /// The open documents, the roots of the analysed programs.
+    fn roots(&self) -> Vec<PathBuf> {
+        self.open.keys().cloned().collect()
+    }
+
+    /// Brings the analysis up to the newest texts for a request: waits for the front end of the newest texts if it
+    /// runs in the background, otherwise runs it here. If the compiler fails on the input, the last analysis stays
+    /// and the failure is logged.
+    fn refresh<W: Write>(&mut self, out: &mut Sender<W>, mailbox: &mut Mailbox) -> io::Result<()> {
+        let edits = self.edits;
+        let newest = |run: &Run| run.kind == Kind::FrontEnd && run.generation == edits;
+        while self.current.generation != self.edits && self.run.as_ref().is_some_and(newest) {
+            let (generation, outcome) = mailbox.wait_for_run();
+            self.finished(out, generation, outcome)?;
+        }
+        if self.current.generation == self.edits || self.failed == Some(self.edits) {
             return Ok(());
         }
-        self.dirty = false;
-        let roots = self.open.keys().map(PathBuf::as_path);
-        match panic::catch_unwind(AssertUnwindSafe(|| analysis::analyse(roots, &self.overlay))) {
-            Ok(analysis) => {
-                self.analysis = analysis;
-                self.generation += 1;
-                self.unpublished = true;
-                Ok(())
+        let (generation, roots, sources) = (self.edits, self.roots(), self.overlay.clone());
+        match panic::catch_unwind(AssertUnwindSafe(|| Snapshot::analyse(generation, &roots, sources))) {
+            Ok(snapshot) => self.current = snapshot,
+            Err(_) => self.front_end_failed(out, generation)?,
+        }
+        Ok(())
+    }
+
+    /// Starts the next run in the background, unless one is running: the front end of the newest texts if the
+    /// analysis is older, otherwise the back end once the diagnostics are due (or publishes the diagnostics if the
+    /// analysis needs no back end).
+    fn schedule<W: Write>(&mut self, out: &mut Sender<W>, mailbox: &Mailbox) -> io::Result<()> {
+        if self.run.is_some() {
+            return Ok(());
+        }
+        if self.current.generation != self.edits && self.failed != Some(self.edits) {
+            let notify = mailbox.notifier(self.edits);
+            self.run = Some(Run::analyse(self.edits, self.roots(), self.overlay.clone(), notify));
+            return Ok(());
+        }
+        if self.due.is_none_or(|due| due > Instant::now()) {
+            return Ok(());
+        }
+        self.due = None;
+        if self.current.generation != self.edits {
+            // the front end failed on the newest texts
+            return Ok(());
+        }
+        match self.current.analysis.back_end_job() {
+            Some(job) => self.run = Some(Run::check(self.edits, job, mailbox.notifier(self.edits))),
+            None => self.publish_diagnostics(out)?,
+        }
+        Ok(())
+    }
+
+    /// When the main loop has to wake up without an event: when the diagnostics are due while nothing runs.
+    fn wake_up(&self) -> Option<Instant> {
+        self.due.filter(|_| self.run.is_none())
+    }
+
+    /// Takes over the outcome of the run in the background (for the texts of `generation`): a newer analysis, or
+    /// the results of the back end of the newest texts, whose diagnostics are published.
+    fn finished<W: Write>(&mut self, out: &mut Sender<W>, generation: u64, outcome: Outcome) -> io::Result<()> {
+        self.run = None;
+        let newest = generation == self.edits && generation == self.current.generation;
+        match outcome {
+            Outcome::Analysed(snapshot) if snapshot.generation > self.current.generation => self.current = *snapshot,
+            Outcome::Analysed(_) | Outcome::Cancelled => {}
+            Outcome::Checked(results) if newest => {
+                self.current.analysis.apply(results);
+                self.publish_diagnostics(out)?;
             }
-            Err(_) => log_error(out, "the compiler failed on the open documents; the analysis is not up to date"),
-        }
-    }
-
-    /// Brings the analysis up to date and starts its back end in a thread (unless one is running), or publishes the
-    /// diagnostics of the analysis if it needs no back end.
-    fn check_in_background<W: Write>(&mut self, out: &mut Sender<W>, events: &mpsc::Sender<Event>) -> io::Result<()> {
-        if self.checking {
-            return Ok(());
-        }
-        self.refresh(out)?;
-        match self.analysis.back_end_job() {
-            Some(job) => {
-                self.checking = true;
-                let (generation, events) = (self.generation, events.clone());
-                thread::spawn(move || {
-                    let results = panic::catch_unwind(AssertUnwindSafe(|| job.run())).ok();
-                    // the server stops listening when it exits
-                    let _ = events.send(Event::Checked { generation, results });
-                });
-                Ok(())
+            Outcome::Checked(_) => {}
+            Outcome::Failed(Kind::FrontEnd) => self.front_end_failed(out, generation)?,
+            Outcome::Failed(Kind::BackEnd) => {
+                log_error(out, "the compiler failed on the open documents; the diagnostics are not complete")?;
+                if newest {
+                    self.publish_diagnostics(out)?;
+                }
             }
-            None if self.unpublished => self.publish_diagnostics(out),
-            None => Ok(()),
         }
+        Ok(())
     }
 
-    /// Takes over the results of a back end and publishes the diagnostics, unless the documents were analysed again
-    /// meanwhile.
-    fn checked<W: Write>(&mut self, out: &mut Sender<W>, generation: u64, results: Option<BackEndResults>) -> io::Result<()> {
-        self.checking = false;
-        if generation != self.generation {
-            return Ok(());
-        }
-        match results {
-            Some(results) => self.analysis.apply(results),
-            None => log_error(out, "the compiler failed on the open documents; the diagnostics are not complete")?,
-        }
-        self.publish_diagnostics(out)
+    /// Notes that the compiler failed on the texts of `generation` (so that their front end is not run again) and
+    /// logs the failure.
+    fn front_end_failed<W: Write>(&mut self, out: &mut Sender<W>, generation: u64) -> io::Result<()> {
+        self.failed = Some(generation);
+        log_error(out, "the compiler failed on the open documents; the analysis is not up to date")
     }
 
     /// Publishes the diagnostics of every open document and of every other file that has diagnostics now or had some
-    /// before (which clears them).
+    /// before (which clears them): the document edited last first, then the other open documents.
     fn publish_diagnostics<W: Write>(&mut self, out: &mut Sender<W>) -> io::Result<()> {
-        self.unpublished = false;
-        let files = self.analysis.diagnostics();
+        let files = self.current.analysis.diagnostics();
         let mut files: FileDiagnostics = files.into_iter().map(|(uri, d)| (self.client_uri(uri), d)).collect();
         let previous = std::mem::take(&mut self.published);
         for uri in &previous {
             files.entry(uri.clone()).or_default();
         }
-        for (uri, diagnostics) in files {
-            let is_open = uri.to_file_path().is_ok_and(|path| self.open.contains_key(&path));
-            if diagnostics.is_empty() && !previous.contains(&uri) && !is_open {
+        let mut files: Vec<(Option<PathBuf>, Url, Vec<Diagnostic>)> =
+            files.into_iter().map(|(uri, diagnostics)| (uri.to_file_path().ok(), uri, diagnostics)).collect();
+        let is_open = |path: &Option<PathBuf>| path.as_ref().is_some_and(|path| self.open.contains_key(path));
+        files.sort_by_key(|(path, ..)| (*path != self.last_edited, !is_open(path)));
+        for (path, uri, diagnostics) in files {
+            if diagnostics.is_empty() && !previous.contains(&uri) && !is_open(&path) {
                 continue;
             }
             if !diagnostics.is_empty() {
@@ -311,6 +430,21 @@ impl Server {
     /// differently), or `uri` itself for files that are not open.
     fn client_uri(&self, uri: Url) -> Url {
         requests::client_uri(&self.open, uri)
+    }
+}
+
+/// Responds to the document request `method` with its `answer` (see [`Server::answer`]).
+fn respond<W: Write>(
+    out: &mut Sender<W>,
+    id: Value,
+    method: &str,
+    answer: thread::Result<Result<Value, RequestError>>,
+) -> io::Result<()> {
+    match answer {
+        Ok(Ok(result)) => out.respond(id, result),
+        Ok(Err(RequestError::InvalidParams(message))) => out.respond_error(id, INVALID_PARAMS, &message),
+        Ok(Err(RequestError::Failed(message))) => out.respond_error(id, REQUEST_FAILED, &message),
+        Err(_) => out.respond_error(id, INTERNAL_ERROR, &format!("the server failed on the request `{method}`")),
     }
 }
 

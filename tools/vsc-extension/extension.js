@@ -34,6 +34,7 @@ function activate(context) {
           },
           implicitConversions: settings.get("inlayHints.implicitConversions", false),
         },
+        diagnostics: { delay: settings.get("diagnostics.delay", 200) },
       },
       synchronize: { configurationSection: "oof" },
     },

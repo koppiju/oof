@@ -14,6 +14,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   file where the result matters. The destructor is `@implicit pub` now, so `f->drop()` is an error: `discard f` closes
   a file early. The pipe ends of `std.process` are files and close themselves too; `sal.process::close`, which
   closed an optional pipe end, is gone. Destroying a file adds no runtime check.
+- Language server: the front end of an edited text runs in the background, and the diagnostics are checked once
+  the edits pause for `oof.diagnostics.delay` (200 ms by default); a newer edit cancels the check of an older text,
+  and the diagnostics of the file edited last are published first. On a 4,200-line module whose check takes 1.9 s,
+  the diagnostics after a burst of keystrokes arrive 2.2 s after the last one instead of 3.4 s.
 - Language server: completion names an imported module by the name its `use` binds (`parser` for
   `use src.parser`, `fs` for `use std.fs`), and an item imported with `as` by its new name. Accepting the item
   inserted the module path before (`src.parser`), which is valid only in `use` items.

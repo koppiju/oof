@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Setting `oof.diagnostics.delay` (default 200 ms): how long the files must stay unchanged after an edit before the
+  language server checks them for diagnostics.
 - The prefix `f` of an f-string (`f"x = {x}"`) is coloured like the modifier `mut`
   (`storage.modifier.format.oof`); the rest of the literal stays a string. `npm test` also checks that the committed
   grammar is the generated one.

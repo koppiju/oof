@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -2370,5 +2370,97 @@ fn union_enums_have_hover_completion_definitions_and_tokens() {
     let kinds: Vec<&str> = tokens.iter().filter(|(t, _, _)| t == "AppErr").map(|(_, k, _)| k.as_str()).collect();
     assert!(kinds.len() >= 3 && kinds.iter().all(|k| *k == "enum"), "{tokens:?}");
     assert!(tokens.iter().any(|(t, k, _)| t == "Gone" && k == "enumMember"), "{tokens:?}");
+    client.shutdown();
+}
+
+/// A program with `n` functions that keep a bounds check each, so that every version has diagnostics of its own and
+/// its check takes a while.
+fn checked_program(n: usize) -> String {
+    let mut text = String::from("u8 main() { 0 }\n");
+    for k in 0..n {
+        text += &format!("@allow(unused_item)\nu32 f{k}([]u32 a, usize i) {{\n    mut u32 s = 0\n    for x in a {{\n        s = s + x\n    }}\n    s + a[i]\n}}\n");
+    }
+    text
+}
+
+impl Client {
+    /// The diagnostics of every `publishDiagnostics` notification for `uri` until none arrived for `quiet`.
+    fn publishes_until_quiet(&mut self, uri: &str, quiet: Duration) -> Vec<Vec<Value>> {
+        let mut publishes = Vec::new();
+        while let Ok(message) = self.messages.recv_timeout(quiet) {
+            if message["method"] == json!("textDocument/publishDiagnostics") && message["params"]["uri"] == json!(uri) {
+                publishes.push(message["params"]["diagnostics"].as_array().unwrap().clone());
+            }
+        }
+        publishes
+    }
+}
+
+/// The diagnostics that a server which is given `text` right away publishes for `uri`.
+fn quiet_diagnostics(uri: &str, text: &str) -> Vec<Value> {
+    let mut client = Client::start();
+    client.open(uri, text);
+    let diagnostics = client.diagnostics(uri);
+    client.shutdown();
+    diagnostics
+}
+
+/// A burst of edits within the delay of the diagnostics is checked once, for the last text, with the diagnostics of
+/// a server that got the last text right away.
+#[test]
+fn a_burst_of_edits_is_checked_once() {
+    let main = uri(&workspace("burst").join("main.oof"));
+    let mut client = Client::start_with(json!({ "diagnostics": { "delay": 300 } }));
+    client.open(&main, &checked_program(1));
+    assert_eq!(client.diagnostics(&main).len(), 1);
+    for k in 2..=11 {
+        client.change(&main, k as i32, &checked_program(k));
+    }
+    let publishes = client.publishes_until_quiet(&main, Duration::from_secs(2));
+    assert_eq!(publishes.len(), 1, "{publishes:#?}");
+    assert_eq!(publishes[0].len(), 11);
+    assert_eq!(publishes[0], quiet_diagnostics(&main, &checked_program(11)));
+    client.shutdown();
+}
+
+/// Without a delay, every edit starts a new check and cancels the check of the older text: the diagnostics of an
+/// older text never follow those of a newer one, and the last ones are those of the last text.
+#[test]
+fn edits_cancel_the_check_of_older_texts() {
+    let main = uri(&workspace("cancel").join("main.oof"));
+    let mut client = Client::start_with(json!({ "diagnostics": { "delay": 0 } }));
+    client.open(&main, &checked_program(200));
+    assert_eq!(client.diagnostics(&main).len(), 200);
+    for k in 1..=6 {
+        client.change(&main, k + 1, &checked_program(200 + k as usize));
+        thread::sleep(Duration::from_millis(20));
+    }
+    let publishes = client.publishes_until_quiet(&main, Duration::from_secs(3));
+    let counts: Vec<usize> = publishes.iter().map(Vec::len).collect();
+    assert!(counts.is_sorted() && counts.last() == Some(&206), "{counts:?}");
+    assert_eq!(publishes.last().unwrap(), &quiet_diagnostics(&main, &checked_program(206)));
+    client.shutdown();
+}
+
+/// The diagnostics wait until the edits pause for the delay of the settings; requests are answered meanwhile.
+#[test]
+fn diagnostics_wait_for_a_pause_in_the_edits_but_requests_do_not() {
+    let main = uri(&workspace("delay").join("main.oof"));
+    let text = "u8 main() {\n    y := 1u32\n    0\n}\n";
+    let delay = Duration::from_millis(1000);
+    let mut client = Client::start_with(json!({ "diagnostics": { "delay": delay.as_millis() as u64 } }));
+    client.open(&main, text);
+    assert_eq!(client.diagnostics(&main).len(), 1, "the unused variable");
+    let edited = "u8 main() {\n    y := 1u32\n    true\n}\n";
+    let start = Instant::now();
+    client.change(&main, 2, edited);
+    let hover = client.hover(&main, edited, "y", 0).unwrap();
+    let answered = start.elapsed();
+    let diagnostics = client.diagnostics(&main);
+    let published = start.elapsed();
+    assert!(hover.contains("u32 y"), "{hover}");
+    assert!(answered < delay, "the hover waited {answered:?}");
+    assert!(published >= delay, "published after {published:?}");
+    assert_eq!(diagnostics, quiet_diagnostics(&main, edited));
     client.shutdown();
 }

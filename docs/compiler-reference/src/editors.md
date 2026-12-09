@@ -45,6 +45,20 @@ hover or completion right after an edit is answered in about 75 ms (it was 380 m
 for the whole pipeline); the diagnostics follow after about 340 ms. The runtime checks shown by hover are those of
 the last completed check.
 
+*Since 0.0.12 (preview).* Typing waits for the compiler as little as possible:
+
+- the front end of the edited text runs in the background right away, and requests wait only for it;
+- the diagnostics are checked once the edits pause for the delay of the setting `diagnostics.delay` (200 ms by
+  default, see below), so that a burst of keystrokes is checked once, for its last text;
+- an edit cancels the check of an older text: the passes stop at their next phase (or the next function of the
+  longest analyses) and the newest text is checked instead;
+- the diagnostics of the file edited last are published first, then those of the other open files.
+
+On the generated 4,200-line module `m3.oof` of the compile-time corpus (whose check takes about 1.9 s), after a burst of
+10 keystrokes 30 ms apart the diagnostics arrive 2.2 s after the last keystroke instead of 3.4 s (a single keystroke
+waits the delay longer for its diagnostics). Once the edits pause, the diagnostics are the same as those of a server that got the last text right
+away.
+
 ### Half-written code
 
 *(since 0.0.5)* A syntax error does not hide the diagnostics of the rest of the file:
@@ -106,7 +120,7 @@ functions and of their instances refer to the generic definitions.
 - **Document symbols** (the outline) lists the items of a file with their members: the fields of structs, the
   variants of enums and the functions of impls and traits.
 
-After an edit, the next request waits for the front end only (see above).
+After an edit, a request waits at most for the front end (see above).
 
 ### Navigating into the library
 
@@ -220,10 +234,11 @@ The settings of the language server:
 | `oof.inlayHints.types.enabled` | on | the type hints |
 | `oof.inlayHints.types.whenObvious` | off | type hints also where the initializer names the type: `cmd := Command(program)`, `s := Shape::Circle(1.0)`, `start := Instant::now()` (pattern bindings, `catch e` and `lock .. as v` get none either way) |
 | `oof.inlayHints.implicitConversions` | off | the implicit constructor calls as inlay hints |
+| `oof.diagnostics.delay` | 200 | *since 0.0.12 (preview)*: how many milliseconds the files must stay unchanged after an edit before they are checked for diagnostics (at most 10000; requests never wait for it) |
 
 The server takes its settings from the `initializationOptions` of `initialize` and from the `oof` section of
 `workspace/didChangeConfiguration`, in the form
-`{ "inlayHints": { "types": { "enabled": true, "whenObvious": false }, "implicitConversions": false } }`; other
+`{ "inlayHints": { "types": { "enabled": true, "whenObvious": false }, "implicitConversions": false }, "diagnostics": { "delay": 200 } }`; other
 clients pass them the same way (`"types": true` is short for `"types": { "enabled": true }`).
 
 ## Vim and Neovim

@@ -4,11 +4,12 @@
 //!
 //! The server is not a pass: on every change it reruns the pipeline over the edited programs with the unsaved
 //! contents of the open documents ([`crate::passes::resolver::Overlay`]). Requests are answered from the front end
-//! (through type checking and the symbol tables); the passes up to hybrid borrow checking run in the background and
-//! publish the diagnostics.
+//! (through type checking and the symbol tables); the passes up to hybrid borrow checking run in the background once
+//! the edits pause and publish the diagnostics. A run for texts that changed since is cancelled.
 //!
 //! - [`transport`]: the base protocol (JSON-RPC messages with `Content-Length` headers)
 //! - [`server`]: the lifecycle, the document notifications and the scheduling of the analysis
+//! - [`background`]: the runs of the front end and the back end in the background, which can be cancelled
 //! - [`requests`]: the capabilities and the dispatch of the document requests
 //! - [`analysis`]: running the pipeline, collecting the diagnostics of every file and keeping the front end output
 //! - [`features`]: the answers to the document requests
@@ -17,6 +18,7 @@
 //! - [`settings`]: the settings the client gives (e.g. which inlay hints to show)
 
 mod analysis;
+mod background;
 mod convert;
 mod features;
 mod library;
