@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use crate::datastructures::ir::mir::{Body, Local, LocalDecl, Place, Projection, StatementKind, TerminatorKind};
 use crate::datastructures::types::ty::TyId;
 use crate::passes::mir_build::{PTy, TyCx};
+use crate::utils::fx_hash::FxHashMap;
 
 #[derive(Debug)]
 pub(super) struct MovePath {
@@ -28,7 +29,7 @@ pub(super) struct MovePath {
 #[derive(Default)]
 pub(super) struct Paths {
     pub paths: Vec<MovePath>,
-    index: HashMap<(Local, Vec<Projection>), usize>,
+    index: FxHashMap<(Local, Vec<Projection>), usize>,
 }
 
 impl Paths {
