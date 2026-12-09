@@ -5,7 +5,7 @@
 //
 // The iterator traits (`Iterator`, `Iterable`, `IterableMut`, `IntoIterator`) are declared here: `for` loops call
 // them (D225).
-// The `pub use` items re-export the traits the compiler knows (`Eq`, `Ord`, `Fmt`, ..) and the byte stream traits
+// The `pub use` items re-export the traits and types the compiler knows (`Eq`, `Ord`, `Fmt`, `Range`, ..) and the byte stream traits
 // `Read` and `Write` (so that `f.read_to_end(&mut out)` needs no `use`, Q97); nothing in the prelude names them.
 // The modules of the compiler's traits are loaded into every program, the others (here and below) only into
 // programs that use one of their names or methods (`compiler/src/passes/03_resolver/prelude_index.rs`): a program
@@ -15,6 +15,7 @@
 @!allow(unused_import)
 
 pub use std.cmp::{Eq, Ord, Ordering}
+pub use std.range::Range
 pub use std.fmt::{Fmt, Formatter}
 pub use std.io::{Read, Write}
 

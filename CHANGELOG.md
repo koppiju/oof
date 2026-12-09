@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Ranges are values (planned for 0.0.16): `lo..hi` and `lo..=hi` outside of a `for` loop head, an index and `in`
+  make a `Range[T]` of the prelude (`std.range`), a copy struct with the fields `lo`, `hi` and `inclusive` that can be
+  stored, passed and returned. `for i in r` counts through an integer or `char` range like a written range, `x in r`
+  calls `r.contains(&x)`, `a[r]` slices with a `Range[usize]`, and `r.len()`, `r.is_empty()`, `==` and `{r}` work.
+  Loops, slices and `in` over written ranges still never build a value.
 - `@impl(Ord)` lets the compiler implement `Ord` for a struct or enum (planned for 0.0.16): the fields are compared
   in declaration order and the first that differs decides; an enum compares the positions of its variants first. So
   `<`, `.max`, `.min` and `.clamp` work on such types. Every field must implement `Ord`, and `Ord` does not imply

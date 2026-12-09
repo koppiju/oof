@@ -242,8 +242,9 @@ fn error_path_destructors_stay_explicit() {
 #[test]
 fn error_path_releases_may_be_any_consuming_method() {
     let t = ok("@linear struct F(i32 fd)\nimpl F {\n @implicit(on_error) u0 abort(Self self) { }\n}\nu8 main() { F(1)->abort()\n 0 }");
-    let d = t.structs.values().find_map(|s| s.destructor).expect("a destructor");
-    assert!(d.provided && !d.implicit && d.on_error.is_some_and(|m| m != d.def), "{d:?}");
+    // the only provided destructor with an error-path release (the library has written ones)
+    let d = t.structs.values().find_map(|s| s.destructor.filter(|d| d.provided && d.on_error.is_some())).expect("F's");
+    assert!(!d.implicit && d.on_error.is_some_and(|m| m != d.def), "{d:?}");
     let bad = "@linear struct F(i32 fd)\nimpl F {\n @implicit(on_err) u0 abort(Self self) { }\n}\nu8 main() { 0 }";
     err_labeled(bad, "the only argument of `@implicit` is `on_error`", &["in this attribute"]);
     let mutable = "@linear struct F(i32 fd)\nimpl F {\n @implicit(on_error) u0 abort(&mut Self self) { }\n}\nu8 main() { 0 }";

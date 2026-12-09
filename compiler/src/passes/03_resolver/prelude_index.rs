@@ -25,7 +25,7 @@
 //!
 //! An import is never deferred if it is not a plain list of items or a module (a glob), if its module declares items
 //! the compiler uses without their names appearing in the code ([`IMPLICIT_MODULES`]: the comparison and formatting
-//! traits), or if one of the modules it brings in implements a trait it does not declare for a type it does not
+//! traits, the type of range values), or if one of the modules it brings in implements a trait it does not declare for a type it does not
 //! declare (such an impl could be used through an operator or a generic bound in code that names neither).
 //!
 //! The index is built from the tokens of the modules, not their syntax trees: lexing is several times cheaper than
@@ -41,7 +41,7 @@ use crate::passes::lexer::{FPart, Keyword, Punct, Token, TokenKind, lex};
 
 /// The modules declaring the items the compiler uses implicitly (operators, f-strings, built-in methods; see
 /// `find_lang_items` of the type checker): the prelude always loads them.
-const IMPLICIT_MODULES: [&str; 3] = ["std.cmp", "std.fmt", "std.hash"];
+const IMPLICIT_MODULES: [&str; 4] = ["std.cmp", "std.fmt", "std.hash", "std.range"];
 
 /// The deferrable modules of a prelude, the names and members that make a program need them, and the deferrable
 /// modules that library modules need.

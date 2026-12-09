@@ -1,0 +1,58 @@
+//@ run
+// Ranges as values: `lo..hi` and `lo..=hi` outside of a `for` loop head, an index and `in` are `Range[T]` values
+// that can be stored, passed, returned and kept in fields. `for i in r` counts like a written range (also up to the
+// maximum of the type, and for characters), `x in r` calls `contains`, `a[r]` slices with a `Range[usize]`.
+use std.io
+
+struct Column([char] name, Range[usize] cells)
+
+Range[i32] around(i32 x, i32 d) { x - d..=x + d }
+
+i64 sum(Range[i64] r) {
+    mut s := 0i64
+    for i in r { s += i }
+    s
+}
+
+// generic code over the bounds
+T first[T](Range[T] r) { r.lo }
+
+u32 total([]u32 s) {
+    mut t := 0u32
+    for x in s { t += x }
+    t
+}
+
+u8 main() {
+    r := 0..5
+    io::println(f"{r} {r.len()} {r.is_empty()} {3 in r} {5 in r} {5 !in r} {r.contains(&4)} {r.lo} {r.hi} {r.inclusive}")
+    a := around(10, 2)
+    io::println(f"{a} {a.len()} {12 in a} {first(a)} {a == (8..=12)} {a == (8..12)}")
+    for i in a { io::print(f"{i} ") }
+    io::println("")
+    io::println(f"{sum(1..=100)} {sum(5..5)} {sum(5..=5)} {sum(-3..3)} {sum(3..-3)}")
+    // up to the maximum of the type without overflow
+    top := 250u8..=255
+    mut n := 0
+    for x in top { n += x as i32 }
+    io::println(f"{n} {top.len()} {(-100i8..100).len()} {(7u64..=7).len()} {(9..2).len()}")
+    letters := 'v'..='z'
+    for c in letters { io::print(f"{c}") }
+    io::println(f" {'x' in letters}")
+    // a range evaluated once, and changed afterwards
+    mut moving := 1..4
+    for i in moving { moving = 0..0; io::print(f"{i} ") }
+    io::println(f"{moving.is_empty()}")
+    // ranges of any ordered type answer `in`
+    unit := 0.0..1.0
+    io::println(f"{0.5 in unit} {1.0 in unit} {-0.5 in unit}")
+    // slicing with a `Range[usize]`
+    mut xs := [1u32, 2, 3, 4, 5, 6]
+    col := Column("b", 1..4)
+    io::println(f"{col.name} {xs[col.cells]} {total(xs[col.cells])}")
+    Range[usize] tail = 3..=5
+    []mut u32 m = xs[tail]
+    m[0] = 40
+    io::println(f"{xs} {xs[tail].len}")
+    0
+}

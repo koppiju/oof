@@ -140,6 +140,8 @@ pub struct LangItems {
     pub cmp_fn: Option<DefId>,
     /// the enum `std.cmp::Ordering` (`Less`, `Equal`, `Greater`)
     pub ordering: Option<DefId>,
+    /// `std.range::Range[T]`, the value of a range expression `lo..hi` outside of a `for` loop head, an index and `in`
+    pub range: Option<DefId>,
     /// `std.cmp::slice_contains`, the membership test `x in s` of arrays and slices (D129)
     pub slice_contains: Option<DefId>,
     /// `std.hash::Hash` and its member `hash`, and `std.hash::Hasher::write_u64` (for the variant of an enum), if
@@ -168,6 +170,14 @@ pub struct LangItems {
     pub num: NumMarkers,
     /// the iterator traits of `std.prelude`, which `for` loops use (D225)
     pub iter: IterItems,
+}
+
+/// The positions of the fields of `std.range::Range[T](T lo, T hi, u1 inclusive)`, which the compiler reads to
+/// iterate over a range value and to slice with one.
+pub mod range_fields {
+    pub const LO: u32 = 0;
+    pub const HI: u32 = 1;
+    pub const INCLUSIVE: u32 = 2;
 }
 
 /// The iterator traits of `std.prelude` and their members, which a `for` loop over a type that is not a range or a

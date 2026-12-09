@@ -7,14 +7,17 @@
 //! alternate form reaches nested values: `Option::Some(Color::Red)`. An optional is written as `none` or `some(..)`,
 //! an owner as its target (owned data is part of the value, and ownership is a forest), a link inside a derived
 //! `Fmt` shallowly as `&Name`, so that a back link cannot recurse (D156). An array, slice or growable array of other
-//! elements than characters is written as `[a, b, c]`, each element by its `Fmt` with the same formatter (D203).
+//! elements than characters is written as `[a, b, c]`, each element by its `Fmt` with the same formatter (D203). A
+//! `Range` value is written as it is written in code, `2..5` or `2..=5`.
 
 use super::Mono;
 use super::glue::Builder;
 use crate::datastructures::ir::hir::{
     Arm, BindingMode, Cond, ElemAccess, ExprId, ExprKind, ForIter, Intrinsic, Lit, LocalKind, PatKind, Stmt,
 };
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::display::render_ty;
+use crate::datastructures::types::generics::range_fields;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::format_spec::{FormatSpec, Piece, template};
 
@@ -36,6 +39,9 @@ impl Mono<'_> {
                     self.write_value(b, &mut w, place, f.ty);
                 }
                 w.pieces.push(Piece::Text(b")".to_vec()));
+            }
+            TyKind::Struct { def, .. } if Some(self.generic_def(def)) == self.generic.lang.range => {
+                self.write_range(b, &mut w, recv, def);
             }
             TyKind::Struct { def, .. } if self.generic.derived_fmt.contains(&self.generic_def(def)) => {
                 let name = self.program.def(self.generic_def(def)).name.clone();
@@ -116,7 +122,7 @@ impl Mono<'_> {
     }
 
     /// The generic struct an instance was made from (the struct itself if it is not an instance).
-    pub(super) fn generic_def(&self, def: crate::datastructures::types::def::DefId) -> crate::datastructures::types::def::DefId {
+    pub(super) fn generic_def(&self, def: DefId) -> DefId {
         self.adt_origin.get(&def).map(|(d, _)| *d).unwrap_or(def)
     }
 
@@ -249,6 +255,25 @@ impl Mono<'_> {
         ];
         let m = b.expr(ExprKind::Match { scrutinee: place, arms }, unit);
         w.stmts.push(Stmt::Expr(m));
+    }
+
+    /// `lo..hi` or `lo..=hi` for the value at `place` of the instance `def` of `std.range::Range`: the separator is
+    /// chosen by its field `inclusive`, `if inclusive { "..=" } else { ".." }`.
+    fn write_range(&mut self, b: &mut Builder, w: &mut FieldWriter, place: ExprId, def: DefId) {
+        let fields = self.typed.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();
+        let [Some(lo), Some(hi), Some(flag)] = [range_fields::LO, range_fields::HI, range_fields::INCLUSIVE]
+            .map(|i| fields.get(i as usize).map(|f| (b.expr(ExprKind::Field { base: place, field: Some(f.def), index: i }, f.ty), f.ty)))
+        else {
+            return;
+        };
+        self.write_value(b, w, lo.0, lo.1);
+        let str_ty = self.typed.types.intern(TyKind::Slice { mutable: false, elem: self.typed.common.char });
+        let then = b.expr(ExprKind::Str(b"..=".to_vec()), str_ty);
+        let else_ = b.expr(ExprKind::Str(b"..".to_vec()), str_ty);
+        let sep = b.expr(ExprKind::If { cond: Cond::Expr(flag.0), then, else_: Some(else_) }, str_ty);
+        w.pieces.push(Piece::Hole(FormatSpec::default()));
+        w.values.push(sep);
+        self.write_value(b, w, hi.0, hi.1);
     }
 
     /// `if out.alt { "Name::" } else { "" }`: the qualifier of a variant of the enum `name` in the alternate form.

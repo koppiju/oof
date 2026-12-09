@@ -92,10 +92,11 @@ fn the_library_needs_no_runtime_checks() {
         used.extend(Library::embedded().module_names().filter(|m| source.contains(&format!("use {m}"))).map(String::from));
     }
     assert!(offending.is_empty(), "runtime operations in library code:\n{}", offending.join("\n"));
-    // every module a program can use directly is exercised (`sal.sys` and `sal.codes` are internal to the port)
+    // every module a program can use directly is exercised (`sal.sys` and `sal.codes` are internal to the port;
+    // `std.range` is used through range values, without `use`)
     let missing: Vec<&str> = Library::embedded()
         .module_names()
-        .filter(|m| !used.contains(*m) && !["std.prelude", "std.fmt", "sal.sys", "sal.codes"].contains(m))
+        .filter(|m| !used.contains(*m) && !["std.prelude", "std.fmt", "std.range", "sal.sys", "sal.codes"].contains(m))
         .filter(|m| Layer::of_module(m) != Some(Layer::Cix))
         .collect();
     assert!(missing.is_empty(), "library modules no test program uses: {missing:?}");

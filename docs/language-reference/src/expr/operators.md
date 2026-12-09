@@ -279,6 +279,7 @@ parentheses.
 |---|---|
 | a range `lo..hi`, `lo..=hi`, `lo..`, `..hi`, `..=hi` | `x >= lo && x < hi` (`<= hi` for `..=`), with `x` evaluated once |
 | an array, a growable array or a slice (or an owner or link to one) | a linear scan for an element `== x` |
+| a [`Range[T]` value](#range-values) (*since 0.0.16*) | `r.contains(&x)`: the same test, with the end included if `r.inclusive` |
 | any other type | `c.contains(&x)`: the type declares a method `u1 .contains(&T x)` |
 
 `x` is compared by link: it is neither moved nor copied, so `p in points` works for a move type `Point`. Its type
@@ -419,9 +420,43 @@ A `?.` or `?->` at the start of a line continues the expression of the previous 
 if `a > b`. Iterating `a..=b` up to the maximum value of the type does not overflow. Both bounds have the same integer type or `char`. Either bound may be omitted where the range
 is used for indexing (`a..`, `..b`, `..`); omitted bounds default to `0` and the length.
 
-Ranges are not first-class values: a range expression may appear only as the iterand of a
-[`for` loop](control-flow.md#for), as the index of an [index expression](#postfix-operators), and as a
-[pattern](match.md).
+In three places a written range is used directly and never becomes a value: as the iterand of a
+[`for` loop](control-flow.md#for) (a counting loop), as the index of an [index expression](#postfix-operators) (a
+slice), and on the right side of [`in`](#membership) (two comparisons); in patterns, `a..=b` is a
+[range pattern](match.md).
+
+### Range values
+
+*Since 0.0.16.* Anywhere else, `a..b` and `a..=b` are values of the type `Range[T]` of the prelude (`std.range`), a
+copy struct `Range[T](T lo, T hi, u1 inclusive)`. A range can be stored, passed, returned and kept in fields:
+
+```oof
+Range[usize] middle(usize n) { 1..n - 1 }
+
+r := 2..5                      // Range[i32]: the bounds have a common type, untyped literals default to `i32`
+Range[u8] bytes = 0..=255      // an expected `Range[T]` gives the bounds the type `T`
+for i in r { .. }              // 2, 3, 4: the same counting loop as `for i in 2..5`
+u1 b = 4 in r                  // r.contains(&4)
+n := r.len()                   // 3
+s := a[middle(a.len)]          // slicing with a `Range[usize]`
+io::println(f"{r} {bytes}")    // 2..5 0..=255
+```
+
+1. The bounds are converted to a common type as in a `for` loop (or to the `T` of an expected `Range[T]`), and must
+   be copy values. Open ranges (`a..`, `..b`, `..`) are not values: a missing bound means the start or the end of a
+   sliced sequence, so they can only slice.
+2. `for i in r` counts through a range of integers or `char` like a written range: `r` is evaluated once, the loop
+   includes `r.hi` if `r.inclusive` is set, and counting up to the maximum of the type does not overflow. A loop over
+   a written range never builds a `Range` value, so its code is unchanged.
+3. `x in r` calls `r.contains(&x)`; it works for every ordered `T` (`0.5 in 0.0..1.0` written directly compares
+   twice, `x in r` with a stored range calls the method).
+4. `a[r]` with a `Range[usize]` is `a[r.lo..r.hi]` (`a[r.lo..=r.hi]` if inclusive), a slice like any other, mutable
+   where a `[]mut T` is expected. A stored range with untyped bounds is a `Range[i32]`, as `x := 1` is an `i32`:
+   declare `Range[usize] r = 1..4` to slice with it.
+5. `r.len()` (integer ranges) and `r.is_empty()` count the values; `==` compares ranges, and `{r}` writes them as
+   they are written in code. See [std.range](../../../stdlib-reference/book/range.html).
+
+`..` binds more weakly than the comparison operators: compare a range value with parentheses, `r == (2..5)`.
 
 ## Assignment
 
