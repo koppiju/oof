@@ -684,7 +684,7 @@ fn is_comparable(k: &TyKind) -> bool {
 }
 
 /// Whether `e` is computed from literals only (`3`, `-1`, `2 * 8`): it takes the type of the other operand.
-fn is_constant(e: &ast::Expr) -> bool {
+pub(super) fn is_constant(e: &ast::Expr) -> bool {
     use ast::ExprKind as K;
     match &e.kind {
         K::Paren(x) => is_constant(x),

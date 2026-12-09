@@ -225,3 +225,16 @@ string literals, meet in the slice type: `if c { "yes" } else { "no" }` has type
   immutable source remains undefined behavior ([Unsafe code](../unsafe.md#undefined-behavior)),
 - between a type created with [`ext`](../items/ext.md) and its representation, if the type is declared `@explicit`
   or `@implicit`, and always in the module that declares the type.
+
+An operand computed from untyped literals only (`300 as u8`, `(1 + 2) as f32`) takes the target type of a numeric
+conversion from `as` (`u8` for a conversion to `char`). Any other operand whose type is still untyped, such as a
+variable bound to an untyped literal or the variable of a `for` over an untyped range, keeps its type open: the cast
+does not decide it, its other uses do, or the default type (*since 0.0.16*):
+
+```oof
+a := [1.0, 2.0]
+for i in 0..2 {
+    x := i as f64           // `i` is not made `f64` by the cast ...
+    io::println(f"{a[i]} {x}")  // ... the index makes it `usize`
+}
+```

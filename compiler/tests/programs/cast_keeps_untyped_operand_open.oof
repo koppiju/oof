@@ -1,0 +1,18 @@
+//@ run
+// `as` gives its target type only to an operand computed from untyped literals; the variable of a `for` over an
+// untyped range keeps its type open, so that its use as an index makes it `usize` (and the integer default applies
+// otherwise).
+use std.io
+
+u8 main() {
+    a := [1.0, 2.0]
+    for i in 0..2 {
+        x := i as f64
+        io::println(f"{a[i]} {x}")
+    }
+    n := 3
+    half := n as f64 / 2.0
+    big := 300 as u8
+    io::println(f"{half} {big} {(1 + 2) as f32}")
+    0
+}
