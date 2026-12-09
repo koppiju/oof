@@ -35,17 +35,17 @@ u8 main() {
         l.value = 20
         c.left = some(l)
     }
-    io::println("% % %", t.value, c.value, c.tags.len)
-    if some(l) = t.left { io::println("left %", l.value) }
-    if some(l) = c.left { io::println("left %", l.value) }
-    io::println("% %", t.tags.len, c.tags[2])
+    io::println(f"{t.value} {c.value} {c.tags.len}")
+    if some(l) = t.left { io::println(f"left {l.value}") }
+    if some(l) = c.left { io::println(f"left {l.value}") }
+    io::println(f"{t.tags.len} {c.tags[2]}")
 
     h := new 5
     h2 := h.clone()
-    io::println("% %", *h, *h2)
+    io::println(f"{*h} {*h2}")
     arr := [new 1, new 2]
     arr2 := arr.clone()
-    io::println("%", *arr2[1])
-    io::println("% %", twice(&Counter(1)).n, twice(&41))
+    io::println(f"{*arr2[1]}")
+    io::println(f"{twice(&Counter(1)).n} {twice(&41)}")
     0
 }

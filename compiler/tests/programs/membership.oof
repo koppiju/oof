@@ -24,19 +24,19 @@ i32 counted(i32 v) {
 
 u8 main() {
     x := 7
-    io::println("% % % %", x in 0..10, x in 0..7, x in 0..=7, x !in 8..)
-    io::println("% %", 'q' in 'a'..='z', 'Q' in 'a'..='z')
-    io::println("%", counted(5) in 1..9)                   // evaluated once
-    io::println("calls %", calls)
+    io::println(f"{x in 0..10} {x in 0..7} {x in 0..=7} {x !in 8..}")
+    io::println(f"{'q' in 'a'..='z'} {'Q' in 'a'..='z'}")
+    io::println(f"{counted(5) in 1..9}")                   // evaluated once
+    io::println(f"calls {calls}")
     [i32; 4] a = [3, 1, 4, 1]
-    io::println("% %", 4 in a, 5 in a)
+    io::println(f"{4 in a} {5 in a}")
     mut [u8] v = new [10u8, 20]
     v.push(30)
-    io::println("% % %", 30 in v, 40 !in v, 20 in v[..1])
+    io::println(f"{30 in v} {40 !in v} {20 in v[..1]}")
     [Point; 2] ps = [Point(1, 2), Point(3, 4)]
-    io::println("% %", Point(3, 4) in ps, Point(4, 3) in ps)
+    io::println(f"{Point(3, 4) in ps} {Point(4, 3) in ps}")
     b := Bits(0b1010)
-    io::println("% %", 3u32 in b, 2u32 !in b)
+    io::println(f"{3u32 in b} {2u32 !in b}")
     if x in 5..10 && 1 in a { io::println("both") }
     0
 }

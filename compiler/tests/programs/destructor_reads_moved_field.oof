@@ -8,12 +8,12 @@ use std.io
 @affine struct Guarded(i32 id, Leaf a)
 
 impl Guarded {
-    @implicit pub u0 drop(Self self) { io::println("drop guarded % (a = %)", self.id, self.a.id) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop guarded {self.id} (a = {self.a.id})") }
 }
 
 u8 main() {
     g := Guarded(1, Leaf(10))
     x := g.a
-    io::println("took %", x.id)
+    io::println(f"took {x.id}")
     0
 }

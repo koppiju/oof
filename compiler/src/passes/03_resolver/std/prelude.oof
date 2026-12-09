@@ -4,6 +4,7 @@
 // (`docs/language-reference/src/hbc/assume.md`).
 
 use std.cmp::{Eq, Ord, Ordering}
+use std.fmt::{Fmt, Formatter}
 
 // The values of a copy type are duplicated bit by bit on every transfer (`docs/language-reference/src/items/traits.md#copy`).
 pub trait Copy {}

@@ -112,13 +112,21 @@ fn typeof_and_sizeof() {
 #[test]
 fn printing() {
     let src = "use std.io\n";
-    ok(&format!("{}u8 main() {{ io::println(\"% %\", 1, \"x\"); io::print(\"%\", 2.5); 0 }}", src));
-    err(
-        &format!("{}u8 main() {{ io::println(\"% %\", 1); 0 }}", src),
-        "the format string has 2 placeholders but 1 argument was given",
-    );
-    err(&format!("{}u8 main() {{ []char f = \"%\"; io::println(f, 1); 0 }}", src), "must be a string literal");
-    err(&format!("{}copy struct P(i32 x)\nu8 main() {{ io::println(\"%\", P(1)); 0 }}", src), "cannot be printed");
+    ok(&format!("{src}u8 main() {{ io::println(f\"{{1}} x {{2.5:.1}} {{'c':>3}}\"); io::print(7); io::println(\"100%\"); 0 }}"));
+    err(&format!("{src}copy struct P(i32 x)\nu8 main() {{ io::println(f\"{{P(1)}}\"); 0 }}"), "cannot be formatted");
+    ok(&format!("{src}@impl(Fmt) copy struct P(i32 x)\nu8 main() {{ io::println(f\"{{P(1)}}\"); [char] s = P(2).to_str(); 0 }}"));
+    err(&format!("{src}u8 main() {{ io::println(f\"{{1.5:x}}\"); 0 }}"), "does not apply to a value of type `f64`");
+    err(&format!("{src}u8 main() {{ s := f\"a\"; 0 }}"), "an f-string is not a value");
+}
+
+#[test]
+fn the_percent_form_is_replaced_by_f_strings() {
+    let src = "use std.io\nu8 main() {\n x := 1\n io::println(\"x = % and %, {ok}\", x + 1, \"text\")\n 0\n}\n";
+    let d = error_with(src, "`io::println` takes one value or f-string: the `%` form was removed");
+    assert!(d.fixed(src).contains("io::println(f\"x = {x + 1} and text, {{ok}}\")"), "{}", d.fixed(src));
+    // not mechanical: one argument too few
+    let d = error_with("use std.io\nu8 main() { io::println(\"% %\", 1); 0 }", "the `%` form was removed");
+    assert!(d.fixes.is_empty());
 }
 
 #[test]

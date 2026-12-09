@@ -10,6 +10,6 @@ u8 main() {
     r := &*x.p
     old := replace(&mut x.p, new N(2))
     discard old
-    io::println("%", r.v)
+    io::println(f"{r.v}")
     0
 }

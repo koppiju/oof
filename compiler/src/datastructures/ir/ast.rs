@@ -469,6 +469,8 @@ pub enum ExprKind {
     None,
     /// `some(e)`
     Some(Box<Expr>),
+    /// `f"text{e}text{e:spec}"` (D115)
+    FStr(Vec<FStrPart>),
     /// `[a, b, c]`
     List(Vec<Expr>),
     /// `[e; n]`
@@ -538,6 +540,13 @@ pub enum ExprKind {
     Lambda { params: Vec<LambdaParam>, body: Box<Expr> },
     Typeof(Box<Expr>),
     Sizeof(Type),
+}
+
+/// A part of an f-string: text, or a hole with the expression and its format specification.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FStrPart {
+    Text(Vec<u8>),
+    Hole { expr: Box<Expr>, spec: crate::utils::format_spec::FormatSpec },
 }
 
 /// One target of a `lock` block: `place as [mut] binding`.

@@ -9,7 +9,7 @@ use std.io
 
 impl Leaf {
     @implicit pub u0 drop(Self self) {
-        io::println("drop leaf %", self.id)
+        io::println(f"drop leaf {self.id}")
     }
 }
 
@@ -32,7 +32,7 @@ impl Leaf {
 u0 maybe_take(*Pair p, u1 take) {
     if take {
         x := p.b
-        io::println("took %", x.id)
+        io::println(f"took {x.id}")
     }
     io::println("end of maybe_take")
 }
@@ -47,21 +47,21 @@ i32 sum(*Shape s) {
 
 u8 main() {
     l := first(new Pair(new Leaf(1), new Leaf(2)))
-    io::println("first: %", l.id)
+    io::println(f"first: {l.id}")
     maybe_take(new Pair(new Leaf(3), new Leaf(4)), true)
     maybe_take(new Pair(new Leaf(5), new Leaf(6)), false)
-    io::println("sum: %", sum(new Shape::Two(new Leaf(7), new Leaf(8))))
-    io::println("sum: %", sum(new Shape::Dot))
+    io::println(f"sum: {sum(new Shape::Two(new Leaf(7), new Leaf(8)))}")
+    io::println(f"sum: {sum(new Shape::Dot)}")
 
     // overwriting an owner whose target was partially moved out
     mut p := new Pair(new Leaf(9), new Leaf(10))
     k := p.a
     p = new Pair(new Leaf(11), new Leaf(12))
-    io::println("kept %", k.id)
+    io::println(f"kept {k.id}")
 
     // moving the whole target out of a local owner
     q := new Pair(new Leaf(13), new Leaf(14))
     Pair inner = *q
-    io::println("moved out %", inner.a.id)
+    io::println(f"moved out {inner.a.id}")
     0
 }

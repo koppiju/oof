@@ -10,6 +10,6 @@ u8 main() {
     &mut N r = &mut *o
     N moved = *o
     *r = N(5, none, new [i32])
-    io::println("% %", moved.v, r.v)
+    io::println(f"{moved.v} {r.v}")
     0
 }

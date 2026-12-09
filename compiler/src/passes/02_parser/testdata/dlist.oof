@@ -56,7 +56,7 @@ impl List {
 u8 main() {
     mut List l = List::empty();
     for i in 0..10 { l.push_back(i); }
-    io::println("%", l.sum());
+    io::println(f"{l.sum()}");
     discard l.pop_front();
     return 0;
 }   // l destroyed: group destruction, internal prev links released first

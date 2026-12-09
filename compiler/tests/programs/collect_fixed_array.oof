@@ -25,25 +25,25 @@ i32 sum([]i32 xs) {
 
 u8 main() {
     squares := for i in 0..5 { i * i }
-    io::println("% sum %", typeof(squares), sum(&squares))
+    io::println(f"{typeof(squares)} sum {sum(&squares)}")
 
     indices := for i in 0..SIZE { i * 10 }
-    io::println("% last %", typeof(indices), indices[3])
+    io::println(f"{typeof(indices)} last {indices[3]}")
 
     letters := for c in 'a'..='e' { c }
-    for c in letters { io::print("%", c) }
+    for c in letters { io::print(f"{c}") }
     io::println("")
 
     base := [3, 1, 4]
     doubled := for x in &base { *x * 2 }
     points := for x in base { Point(x, -x) }
-    io::println("% % %", doubled[2], points[1].x, points[2].y)
+    io::println(f"{doubled[2]} {points[1].x} {points[2].y}")
 
     // the expected type decides: a growable array even though the count is known
     mut [i32] grown = for i in 0..3 { i + 1 }
     grown.push(4)
-    io::println("% len % sum %", typeof(grown), grown.len, sum(&grown))
+    io::println(f"{typeof(grown)} len {grown.len} sum {sum(&grown)}")
 
-    io::println("% %", last_square(9) ?? -1, last_square(2) ?? -1)
+    io::println(f"{last_square(9) ?? -1} {last_square(2) ?? -1}")
     0
 }

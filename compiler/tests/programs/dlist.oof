@@ -53,6 +53,6 @@ impl List {
 u8 main() {
     mut l := List::empty()
     for i in 1..=10 { l.push_back(i) }
-    io::println("% % %", l.len, l.sum(), l.sum_backwards())
+    io::println(f"{l.len} {l.sum()} {l.sum_backwards()}")
     0
 }   // l is destroyed as a group: the prev links inside the list do not prevent it

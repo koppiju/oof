@@ -8,13 +8,13 @@ errset E ( BAD )
 @affine struct Noisy(i32 id)
 
 impl Noisy {
-    @implicit pub u0 drop(Self self) { io::println("drop %", self.id) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") }
 }
 
 u0 check(Noisy n, u1 fail) !E {
-    io::println("check %", n.id)
+    io::println(f"check {n.id}")
     if fail { oof::BAD }
-    io::println("passed %", n.id)
+    io::println(f"passed {n.id}")
 }
 
 u32 add(Noisy a, u32 b) { b + 1 }
@@ -41,10 +41,10 @@ u32 level1(u1 fail) !E {
 
 u8 main() {
     io::println("-- success")
-    io::println("result %", level1(false)!!)
+    io::println(f"result {level1(false)!!}")
     io::println("-- failure")
     u32 r = level1(true) catch { 0 }
-    io::println("result %", r)
+    io::println(f"result {r}")
     io::println("-- parameter")
     check(Noisy(30), true) catch { io::println("caught") }
     0

@@ -18,7 +18,7 @@ impl Tok {
         n + bonus
     }
     u32 .peek() { this.n }
-    u0 drop(Self self) { io::println("drop %", self.n) }
+    u0 drop(Self self) { io::println(f"drop {self.n}") }
 }
 
 copy struct P(u32 x)
@@ -29,12 +29,12 @@ impl P {
 
 u8 main() {
     t := Tok(1)
-    io::println("peek %", t.peek())
-    io::println("redeemed %", t->next()->next()->redeem(10))
+    io::println(f"peek {t.peek()}")
+    io::println(f"redeemed {t->next()->next()->redeem(10)}")
     p := P(4)
-    io::println("twice % (p.x = % still)", p->twice(), p.x)
+    io::println(f"twice {p->twice()} (p.x = {p.x} still)")
     w := context { 40 }
-    io::println("joined %", w->join() + 2)
+    io::println(f"joined {w->join() + 2}")
     Tok(7)->drop()
     0
 }

@@ -41,9 +41,10 @@ fn generic_structs_become_concrete_structs() {
         "copy struct Pair[A, B](A first, B second)\n\
          u8 main() { p := Pair(1u8, true); q := Pair(p, 2); 0 }",
     );
+    // `Formatter` is the struct of the standard library that f-strings are written to
     let mut structs: Vec<&str> = t.structs.keys().map(|d| p.def(*d).name.as_str()).collect();
     structs.sort();
-    assert_eq!(structs, vec!["Pair[Pair[u8, u1], i32]", "Pair[u8, u1]"]);
+    assert_eq!(structs, vec!["Formatter", "Pair[Pair[u8, u1], i32]", "Pair[u8, u1]"]);
     for (d, s) in &t.structs {
         assert_eq!(p.def(*d).kind, DefKind::Struct);
         for f in &s.fields {

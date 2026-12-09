@@ -11,6 +11,6 @@ impl Point {
     }
 
     pub u0 .print() {
-        io::println("Point(x: %, y: %)", this.x, this.y)
+        io::println(f"Point(x: {this.x}, y: {this.y})")
     }
 }

@@ -14,7 +14,7 @@ u8 main() {
             mut ?*mut Node a = l.head
             k.next = a
             k.next = none
-            io::println("% %", h.v, k.v)
+            io::println(f"{h.v} {k.v}")
             discard b
         }
     }

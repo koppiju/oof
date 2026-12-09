@@ -12,6 +12,6 @@ u8 main() {
     a := A(1).get() catch { 0 }
     b := B(-1).get() catch e { 7 }
     c := total(&A(5)) catch { 0 }
-    io::println("% % %", a, b, c)
+    io::println(f"{a} {b} {c}")
     0
 }

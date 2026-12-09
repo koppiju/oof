@@ -1,0 +1,37 @@
+// Formatting (`docs/stdlib-reference/src/fmt.md`). The compiler turns an f-string into writes to a `Formatter`:
+// `io::print` and `io::println` write to standard output, `.to_str()` to a text buffer, and an implementation of
+// `Fmt` writes its value with `out.write(f"..")`.
+
+// Where formatted text goes: standard output (a null `sink`) or a text buffer of the runtime. Made by the compiler.
+pub copy struct Formatter(#mut u8 sink)
+
+// A value that can be written into a hole of an f-string (`{x}`). The numbers, `u1` and `char` implement it, and
+// `@impl(Fmt)` lets the compiler implement it for a struct (`Point(x: 1, y: 2)`).
+pub trait Fmt {
+    u0 .fmt(&mut Formatter out)
+
+    // The formatted value as a new string.
+    [char] .to_str() { f"{this}".to_str() }
+}
+
+extern "C" {
+    #mut u8 oofrt_text_new()
+    usize oofrt_text_len(#mut u8 text)
+    #char oofrt_text_data(#mut u8 text)
+    u0 oofrt_text_free(#mut u8 text)
+}
+
+// A formatter collecting the text in a new buffer of the runtime (for `.to_str()`). Called by the compiler with
+// `C = char`; generic so that it is only compiled where `.to_str()` is used.
+Formatter text_formatter[C]() { Formatter(unsafe oofrt_text_new()) }
+
+// The text collected by `f` (made by `text_formatter`) as a growable array; frees the buffer. Called by the compiler
+// with `C = char`.
+[C] text_finish[C](Formatter f) {
+    mut [C] s = new [C]
+    n := unsafe oofrt_text_len(f.sink)
+    #C data = unsafe oofrt_text_data(f.sink) as #C
+    for i in 0..n { s.push(unsafe *data[i]) }
+    unsafe oofrt_text_free(f.sink)
+    s
+}

@@ -8,7 +8,7 @@
 use super::types::looks_like_type;
 use super::{describe, Fatal, PResult, ParseError, Parser, DUMMY_ID};
 use crate::datastructures::ir::ast::*;
-use crate::passes::lexer::{Keyword, Punct, TokenKind};
+use crate::passes::lexer::{FPart, Keyword, Punct, TokenKind};
 use crate::datastructures::span::Span;
 use crate::utils::diag::{Edit, Fix};
 
@@ -192,7 +192,8 @@ impl Parser {
             | TokenKind::Int { .. }
             | TokenKind::Float { .. }
             | TokenKind::Char(_)
-            | TokenKind::Str(_) => true,
+            | TokenKind::Str(_)
+            | TokenKind::FStr(_) => true,
             TokenKind::Keyword(k) => matches!(
                 k,
                 Assume
@@ -659,6 +660,10 @@ impl Parser {
             TokenKind::Float { value, suffix } => lit(self, Lit::Float { value, suffix }),
             TokenKind::Char(c) => lit(self, Lit::Char(c)),
             TokenKind::Str(s) => lit(self, Lit::Str(s)),
+            TokenKind::FStr(parts) => {
+                let span = self.bump();
+                Ok(mk(ExprKind::FStr(self.fstring_parts(parts)), span))
+            }
             TokenKind::Keyword(Keyword::True) => lit(self, Lit::Bool(true)),
             TokenKind::Keyword(Keyword::False) => lit(self, Lit::Bool(false)),
             TokenKind::Ident(_) | TokenKind::Keyword(Keyword::SelfType) => self.path_expr(lo),
@@ -725,6 +730,25 @@ impl Parser {
     }
 
     /// `( e )` with line breaks insignificant inside.
+    /// The parts of an f-string: the tokens of every hole are parsed as an expression of their own.
+    fn fstring_parts(&mut self, parts: Vec<FPart>) -> Vec<FStrPart> {
+        let mut out = Vec::new();
+        for part in parts {
+            match part {
+                FPart::Text(t) => out.push(FStrPart::Text(t)),
+                FPart::Hole(hole) => {
+                    let outer = (std::mem::replace(&mut self.tokens, hole.tokens), std::mem::replace(&mut self.pos, 0));
+                    let expr = self.delimited(false, |p| p.expr().and_then(|e| p.expect_eof().map(|_| e)));
+                    (self.tokens, self.pos) = outer;
+                    if let Ok(expr) = expr {
+                        out.push(FStrPart::Hole { expr: Box::new(expr), spec: hole.spec });
+                    }
+                }
+            }
+        }
+        out
+    }
+
     fn paren_expr(&mut self) -> PResult<Expr> {
         self.delimited(false, |p| {
             p.expect(Punct::LParen)?;

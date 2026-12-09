@@ -6,7 +6,7 @@
 use std.io
 
 u0 drain(&mut [Promise[i32]] ps) {
-    while some(p) = ps.pop() { io::println("joined %", Promise::join(p)) }
+    while some(p) = ps.pop() { io::println(f"joined {Promise::join(p)}") }
 }
 
 u8 main() {

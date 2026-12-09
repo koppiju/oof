@@ -6,7 +6,7 @@ use std.io
 @affine struct Leaf(i32 id)
 
 impl Leaf {
-    @implicit pub u0 drop(Self self) { io::println("drop leaf %", self.id) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop leaf {self.id}") }
 }
 
 @affine enum E(A(*Leaf l), B)
@@ -14,13 +14,13 @@ impl Leaf {
 impl E {
     @implicit pub u0 drop(Self self) {
         match &self {
-            E::A(l) => io::println("drop E::A with leaf %", l.id),
+            E::A(l) => io::println(f"drop E::A with leaf {l.id}"),
             E::B => io::println("drop E::B"),
         }
     }
 }
 
-u0 sink(*Leaf l) { io::println("sink %", l.id) }
+u0 sink(*Leaf l) { io::println(f"sink {l.id}") }
 
 u8 main() {
     e := E::A(new Leaf(7))

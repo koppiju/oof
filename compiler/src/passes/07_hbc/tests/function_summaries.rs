@@ -77,7 +77,7 @@ fn summaries_of(src: &str, check: impl FnOnce(&summaries::Summaries, &dyn Fn(&st
 #[test]
 fn summaries_detect_metadata_uses_of_link_parameters() {
     let src = "use std.io\ncopy struct P(i32 x)\n\
-               u0 locked(&mut P p) { lock *p as mut v { io::println(\"%\", p.x) } }\n\
+               u0 locked(&mut P p) { lock *p as mut v { io::println(f\"{p.x}\") } }\n\
                u0 forward(&mut P p) { locked(p) }\ncopy struct Q(i32 x)\ni32 read(&Q q) { q.x }\nu8 main() { 0 }";
     summaries_of(src, |s, def| {
         assert_eq!(s.uses_metadata(def("locked"), 0), Some(true));

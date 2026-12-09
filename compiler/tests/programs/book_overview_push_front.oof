@@ -11,7 +11,7 @@ use std.io
 )
 
 impl Node {
-    @implicit pub u0 drop(Self self) { io::println("drop %", self.value) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.value}") }
 }
 
 u0 push_front(&mut ?*mut Node head, i32 value) {

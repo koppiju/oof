@@ -9,6 +9,6 @@ u8 main() {
     mut x := Box(new N(1))
     r := &*x.p
     reset(&mut x)
-    io::println("%", r.v)
+    io::println(f"{r.v}")
     0
 }

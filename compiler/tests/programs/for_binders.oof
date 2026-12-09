@@ -8,7 +8,7 @@ use std.io
 @affine struct Res(u32 id)
 
 impl Res {
-    @implicit pub u0 drop(Self self) { io::println("drop %", self.id) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") }
 }
 
 u32 first_above([Res] rs, u32 limit) {
@@ -29,22 +29,22 @@ u8 main() {
     mut total := 0u32
     for n in nums { total += n }
     for n in nums { total += n }
-    io::println("total % (len % still)", total, nums.len)
-    io::println("slice sum %", sum(nums[1..]))
+    io::println(f"total {total} (len {nums.len} still)")
+    io::println(f"slice sum {sum(nums[1..])}")
 
     mut rs := new [Res(10), Res(11)]
-    for &r in rs { io::println("see %", r.id) }
+    for &r in rs { io::println(f"see {r.id}") }
     for &mut r in rs { r.id += 100 }
     for mut r in rs {
         r.id += 1
-        io::println("got %", r.id)
+        io::println(f"got {r.id}")
     }
-    io::println("first above 2: %", first_above(new [Res(1), Res(5), Res(9)], 2))
+    io::println(f"first above 2: {first_above(new [Res(1), Res(5), Res(9)], 2)}")
     [Res; 3] arr = [Res(20), Res(21), Res(22)]
     for r in arr {
         if r.id == 21 { break }
     }
     owned := new [3u32, 4]
-    for x in owned { io::println("owned %", x) }
+    for x in owned { io::println(f"owned {x}") }
     0
 }

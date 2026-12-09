@@ -11,7 +11,7 @@ u8 main() {
     mut a := new Node(1, none)
     mut b := new Node(2, none)
     a.peer = some(&*b)
-    io::println("% links to %", a.v, a.peer?!.v)
+    io::println(f"{a.v} links to {a.peer?!.v}")
     a.peer = none
     assume unlinked(b)
     0

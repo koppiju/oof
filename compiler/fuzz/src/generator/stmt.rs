@@ -216,7 +216,7 @@ impl Gen {
         let (a, tag) = (self.fresh("a"), self.fresh("t"));
         let k = self.rng.below(2);
         self.line(format!("{a} := [&{}, &{}]", p.text, q.text));
-        self.line(format!("io::println(\"{tag} %\", {a}[{k}].v)"));
+        self.line(format!("io::println(f\"{tag} {{{a}[{k}].v}}\")"));
         true
     }
 
@@ -235,7 +235,7 @@ impl Gen {
         if self.cur.is_main && self.scope.visible("cs") && self.rng.chance(50) {
             self.line(format!("cs = (cs * 31 + {e}) % 100003"));
         } else {
-            self.line(format!("io::println(\"{tag} %\", {e})"));
+            self.line(format!("io::println(f\"{tag} {{{e}}}\")"));
         }
         true
     }

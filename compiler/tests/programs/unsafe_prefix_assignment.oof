@@ -9,6 +9,6 @@ u8 main() {
     unsafe *q = 7                   // `unsafe { *q = 7 }`
     unsafe *q += 1
     i32 y = unsafe *q * 2 + 1       // the whole initializer is in the unsafe context
-    io::println("% %", x, y)
+    io::println(f"{x} {y}")
     0
 }

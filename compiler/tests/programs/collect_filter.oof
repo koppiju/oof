@@ -17,17 +17,17 @@ i32 total([]i32 xs) {
 
 u8 main() {
     evens := for i in 0..10 { if i % 2 == 0 { i } }
-    io::println("% len % sum %", typeof(evens), evens.len, total(&evens))
+    io::println(f"{typeof(evens)} len {evens.len} sum {total(&evens)}")
 
     mut found := 0
     for i in 0..5 {
         ?i32 even = if i % 2 == 0 { i * 10 }
         if some(v) = even { found += v }
         x := if i == 3 { 'x' } else if i == 4 { 'y' }
-        if some(c) = x { io::println("% %", i, c) }
+        if some(c) = x { io::println(f"{i} {c}") }
     }
-    io::println("found %", found)
-    if some(d) = describe(1) { io::println("%", d) }
+    io::println(f"found {found}")
+    if some(d) = describe(1) { io::println(f"{d}") }
     if describe(-1) == none { io::println("none") }
 
     picked := for i in 0..10 {
@@ -35,12 +35,12 @@ u8 main() {
         if i == 6 { break }
         i
     }
-    io::println("% len % sum %", typeof(picked), picked.len, total(&picked))
+    io::println(f"{typeof(picked)} len {picked.len} sum {total(&picked)}")
 
     [?i32] marks = for i in 0..4 { if i != 2 { i } }
     for m in marks {
         match m {
-            some(v) => io::print("% ", v),
+            some(v) => io::print(f"{v} "),
             none => io::print("- "),
         }
     }

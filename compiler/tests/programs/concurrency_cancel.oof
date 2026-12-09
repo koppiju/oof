@@ -21,6 +21,6 @@ u8 main() {
     Promise::cancel(p)
     io::println("cancelled")
     q := context { context::cancelled() }
-    io::println("not cancelled: %", !Promise::join(q))
+    io::println(f"not cancelled: {!Promise::join(q)}")
     0
 }

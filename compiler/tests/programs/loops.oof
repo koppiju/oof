@@ -14,12 +14,12 @@ u8 main() {
         total += 1
         if total > 20 { break total * 2 }
     }
-    io::println("% %", total, x)
+    io::println(f"{total} {x}")
     mut n := 0u32
     while true {
         n += 1
         if n == 7 { break }
     }
-    io::println("n=%", n)
+    io::println(f"n={n}")
     0
 }

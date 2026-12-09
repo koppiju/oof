@@ -19,6 +19,6 @@ u8 main() {
         push(&mut *l, n)
     }
     clear(&mut *l)
-    if some(x) = r { io::println("%", x.v) }
+    if some(x) = r { io::println(f"{x.v}") }
     0
 }

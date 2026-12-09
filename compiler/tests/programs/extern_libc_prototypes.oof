@@ -15,7 +15,7 @@ u8 main() {
     #mut char back = (q as usize) as #mut char
     unsafe {
         *q = 42
-        io::println("% %", *q, abs(-3))
+        io::println(f"{*q} {abs(-3)}")
         free(back)
     }
     0

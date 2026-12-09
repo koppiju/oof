@@ -10,6 +10,6 @@ u8 main() {
         total
     }
     i64 all = Promise::join(sum) + 10
-    io::println("%", all)
+    io::println(f"{all}")
     0
 }

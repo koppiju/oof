@@ -5,7 +5,7 @@
 use std.io
 @affine struct Node(i32 v)
 u0 report(&Node n) {
-    if unlinked(*n) { io::println("% unlinked", n.v) } else { io::println("% linked", n.v) }
+    if unlinked(*n) { io::println(f"{n.v} unlinked") } else { io::println(f"{n.v} linked") }
 }
 u8 main() {
     x := Node(1)
@@ -13,6 +13,6 @@ u8 main() {
     a := &x
     report(&x)
     r := &x
-    io::println("% % %", unlinked(*r), unlinked(x), a.v)
+    io::println(f"{unlinked(*r)} {unlinked(x)} {a.v}")
     0
 }

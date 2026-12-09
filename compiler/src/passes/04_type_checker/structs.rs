@@ -62,8 +62,8 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Records the traits that `@impl(Trait, ...)` asks the compiler to implement. `Clone` is the only trait the
-    /// compiler implements on request; on a struct (and `Copy` on a struct) the request is redundant.
+    /// Records the traits that `@impl(Trait, ...)` asks the compiler to implement: `Clone` and `Fmt` (D115); `Clone`
+    /// (and `Copy`) on a copy struct is redundant.
     pub(super) fn collect_impl_requests(&mut self) {
         let items: Vec<_> = self.struct_items.iter().map(|(d, (m, i, s))| (*d, *m, *i, *s)).collect();
         for (def, module, item, s) in items {
@@ -116,9 +116,11 @@ impl<'p> Checker<'p> {
             self.diags.push(d);
         } else if Some(tr) == self.lang.clone {
             self.derived_clone.insert(def);
+        } else if Some(tr) == self.lang.fmt {
+            self.derived_fmt.insert(def);
         } else {
             let msg = format!("the compiler cannot implement `{}` for `{}`", tn, name);
-            let why = "only `Clone` can be requested with `@impl`";
+            let why = "only `Clone` and `Fmt` can be requested with `@impl`";
             self.error_because(arg.span, msg, why, format!("write `impl {} for {} {{ .. }}`", tn, name));
         }
     }
@@ -270,20 +272,21 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// `@impl(Clone)` on a move type (`docs/language-reference/src/items/structs.md#impl`): every field type must implement `Clone`
-    /// (fields whose type depends on a type parameter: for the instances that are clone types).
-    pub(super) fn check_derived_clone(&mut self, def: DefId, s: &ast::StructItem) {
-        let Some(clone) = self.lang.clone else { return };
+    /// `@impl(Tr)` of the trait `tr` (`Clone` or `Fmt`, `docs/language-reference/src/items/structs.md#impl`) on the
+    /// struct `def`: every field type must implement `tr` (fields whose type depends on a type parameter: for the
+    /// instances that do); `does` says what the implementation does with every field.
+    pub(super) fn check_derived_fields(&mut self, def: DefId, s: &ast::StructItem, tr: DefId, does: &str) {
         let sig = self.structs[&def].clone();
+        let tn = self.program.def(tr).name.clone();
         for (f, ast_f) in sig.fields.iter().zip(&s.fields) {
-            if !self.types.has_params(f.ty) && !self.implements(f.ty, clone) {
+            if !self.types.has_params(f.ty) && !self.implements(f.ty, tr) {
                 let ts = self.ty_str(f.ty);
-                let msg = format!("field `{}` of type `{}` does not implement `Clone`", f.name, ts);
+                let msg = format!("field `{}` of type `{}` does not implement `{tn}`", f.name, ts);
                 self.error_because(
                     ast_f.span,
-                    format!("`@impl(Clone)` is not possible for `{}`: {}", s.name.name, msg),
-                    "the implicit `clone` clones every field",
-                    format!("implement `Clone` for `{ts}`, or write `impl Clone for {} {{ .. }}` by hand", s.name.name),
+                    format!("`@impl({tn})` is not possible for `{}`: {}", s.name.name, msg),
+                    does,
+                    format!("implement `{tn}` for `{ts}`, or write `impl {tn} for {} {{ .. }}` by hand", s.name.name),
                 );
             }
         }

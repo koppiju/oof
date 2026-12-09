@@ -10,8 +10,8 @@ u8 main() {
     unsafe {
         *p[1] = 21
         *third += 1
-        io::println("% % %", *p[0], *p[1], *third)
+        io::println(f"{*p[0]} {*p[1]} {*third}")
     }
-    io::println("% %", a[1], third - p)
+    io::println(f"{a[1]} {third - p}")
     0
 }

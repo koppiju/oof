@@ -8,9 +8,9 @@ use std.io
 u8 main() {
     n := new Node(1)
     mut b := unlinked(n)
-    io::println("unlinked %", b)
+    io::println(f"unlinked {b}")
     l := &n.v
     b = unlinked(n)
-    io::println("unlinked % (l = %)", b, *l)
+    io::println(f"unlinked {b} (l = {*l})")
     0
 }

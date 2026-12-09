@@ -14,14 +14,14 @@ u8 main() {
         w := it.id * 10
         Box(new it, w)
     }
-    io::println("% len %", typeof(boxes), boxes.len)
+    io::println(f"{typeof(boxes)} len {boxes.len}")
 
     heavy := for b in boxes { if b.weight > 10 { b } }
-    for b in &heavy { io::println("% % %", b.item.id, b.item.name, b.weight) }
+    for b in &heavy { io::println(f"{b.item.id} {b.item.name} {b.weight}") }
 
     made := for i in 0..3 { Item(i, "made") }
-    io::println("% len %", typeof(made), made.len)
+    io::println(f"{typeof(made)} len {made.len}")
     ids := for m in made { m.id }
-    io::println("%", typeof(ids))
+    io::println(f"{typeof(ids)}")
     0
 }

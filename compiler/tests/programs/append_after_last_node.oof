@@ -28,7 +28,7 @@ impl Node
     pub u0 .print() {
         mut &Node curr = this
         while some(next) = &curr.next {
-            println("value = %", next.value)
+            println(f"value = {next.value}")
             curr = next
         }
     }

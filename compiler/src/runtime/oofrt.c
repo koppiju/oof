@@ -539,10 +539,123 @@ void oofrt_buffer_free(oofrt_buffer *buf, unsigned header_words) {
     *buf = (oofrt_buffer){0};
 }
 
-void oofrt_print_str(const char *bytes, size_t len) { fwrite(bytes, 1, len, stdout); }
-void oofrt_print_i64(int64_t v) { printf("%lld", (long long)v); }
-void oofrt_print_u64(uint64_t v) { printf("%llu", (unsigned long long)v); }
-void oofrt_print_f64(double v) { printf("%g", v); }
-void oofrt_print_bool(bool v) { fputs(v ? "true" : "false", stdout); }
-void oofrt_print_char(uint8_t c) { putchar(c); }
-void oofrt_print_newline(void) { putchar('\n'); }
+/* --------------------------------------------------------------------------------------------- */
+/* formatting                                                                                    */
+/* --------------------------------------------------------------------------------------------- */
+
+typedef struct oofrt_text {
+    char *data;
+    size_t len;
+    size_t cap;
+} oofrt_text;
+
+void *oofrt_text_new(void) { return oofrt_check_oom(calloc(1, sizeof(oofrt_text))); }
+size_t oofrt_text_len(void *text) { return ((oofrt_text *)text)->len; }
+const char *oofrt_text_data(void *text) { return ((oofrt_text *)text)->data; }
+
+void oofrt_text_free(void *text) {
+    free(((oofrt_text *)text)->data);
+    free(text);
+}
+
+void oofrt_out(void *sink, const char *bytes, size_t len) {
+    if (!sink) {
+        fwrite(bytes, 1, len, stdout);
+        return;
+    }
+    oofrt_text *t = sink;
+    if (t->len + len > t->cap) {
+        t->cap = (t->len + len) * 2 + 16;
+        t->data = oofrt_check_oom(realloc(t->data, t->cap));
+    }
+    memcpy(t->data + t->len, bytes, len);
+    t->len += len;
+}
+
+static void oofrt_fill(void *sink, uint8_t fill, size_t n) {
+    char c = (char)fill;
+    for (size_t i = 0; i < n; i++) {
+        oofrt_out(sink, &c, 1);
+    }
+}
+
+/* `bytes` padded to the width of `spec`; numbers are aligned to the right by default and may be padded with zeros
+ * after their sign */
+static void oofrt_out_padded(void *sink, const char *bytes, size_t len, const oofrt_spec *spec, bool numeric) {
+    if (!spec || spec->width <= len) {
+        oofrt_out(sink, bytes, len);
+        return;
+    }
+    size_t pad = spec->width - len;
+    if (numeric && spec->zero && spec->align == OOFRT_ALIGN_AUTO) {
+        size_t sign = len > 0 && (bytes[0] == '-' || bytes[0] == '+');
+        oofrt_out(sink, bytes, sign);
+        oofrt_fill(sink, '0', pad);
+        oofrt_out(sink, bytes + sign, len - sign);
+        return;
+    }
+    uint8_t align = spec->align == OOFRT_ALIGN_AUTO ? (numeric ? OOFRT_ALIGN_RIGHT : OOFRT_ALIGN_LEFT) : spec->align;
+    size_t before = align == OOFRT_ALIGN_RIGHT ? pad : align == OOFRT_ALIGN_CENTER ? pad / 2 : 0;
+    oofrt_fill(sink, spec->fill, before);
+    oofrt_out(sink, bytes, len);
+    oofrt_fill(sink, spec->fill, pad - before);
+}
+
+/* the digits of `v` in the radix of `spec` at the end of `buf` (of 65 bytes); returns the first one */
+static char *oofrt_digits(uint64_t v, const oofrt_spec *spec, char *end) {
+    unsigned radix = 10;
+    const char *digits = "0123456789abcdef";
+    switch (spec ? spec->radix : OOFRT_RADIX_DECIMAL) {
+    case OOFRT_RADIX_HEX: radix = 16; break;
+    case OOFRT_RADIX_HEX_UPPER: radix = 16; digits = "0123456789ABCDEF"; break;
+    case OOFRT_RADIX_OCTAL: radix = 8; break;
+    case OOFRT_RADIX_BINARY: radix = 2; break;
+    default: break;
+    }
+    char *p = end;
+    do {
+        *--p = digits[v % radix];
+        v /= radix;
+    } while (v);
+    return p;
+}
+
+void oofrt_fmt_u64(void *sink, uint64_t v, const oofrt_spec *spec) {
+    char buf[66];
+    char *p = oofrt_digits(v, spec, buf + sizeof buf);
+    oofrt_out_padded(sink, p, (size_t)(buf + sizeof buf - p), spec, true);
+}
+
+void oofrt_fmt_i64(void *sink, int64_t v, const oofrt_spec *spec) {
+    char buf[66];
+    uint64_t magnitude = v < 0 ? 0 - (uint64_t)v : (uint64_t)v;
+    char *p = oofrt_digits(magnitude, spec, buf + sizeof buf);
+    if (v < 0) {
+        *--p = '-';
+    }
+    oofrt_out_padded(sink, p, (size_t)(buf + sizeof buf - p), spec, true);
+}
+
+void oofrt_fmt_f64(void *sink, double v, const oofrt_spec *spec) {
+    char buf[512];
+    int n = spec && spec->precision >= 0 ? snprintf(buf, sizeof buf, "%.*f", (int)spec->precision, v)
+                                         : snprintf(buf, sizeof buf, "%g", v);
+    size_t len = n < 0 ? 0 : (size_t)n < sizeof buf ? (size_t)n : sizeof buf - 1;
+    oofrt_out_padded(sink, buf, len, spec, true);
+}
+
+void oofrt_fmt_bool(void *sink, bool v, const oofrt_spec *spec) {
+    oofrt_out_padded(sink, v ? "true" : "false", v ? 4 : 5, spec, false);
+}
+
+void oofrt_fmt_char(void *sink, uint8_t c, const oofrt_spec *spec) {
+    char b = (char)c;
+    oofrt_out_padded(sink, &b, 1, spec, false);
+}
+
+void oofrt_fmt_str(void *sink, const uint8_t *bytes, size_t len, const oofrt_spec *spec) {
+    if (spec && spec->precision >= 0 && (size_t)spec->precision < len) {
+        len = (size_t)spec->precision;
+    }
+    oofrt_out_padded(sink, (const char *)bytes, len, spec, false);
+}

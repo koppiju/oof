@@ -7,18 +7,18 @@ copy enum Color(Red, Green)
 
 u8 main() {
     ?i32 x = none
-    io::println("% %", x == some(3), x != some(3))
+    io::println(f"{x == some(3)} {x != some(3)}")
     mut ?i32 y = some(3)
-    io::println("% % %", y == some(3), y != some(4), x == y)
+    io::println(f"{y == some(3)} {y != some(4)} {x == y}")
     y = none
-    io::println("% %", x == y, x != y)
+    io::println(f"{x == y} {x != y}")
     ? ?i32 n = some(none)
     ? ?i32 m = some(some(1))
     ? ?i32 e = none
-    io::println("% % %", n == m, n == some(none), e != n)
+    io::println(f"{n == m} {n == some(none)} {e != n}")
     ?Color c = some(Color::Green)
-    io::println("% %", c == some(Color::Green), c == some(Color::Red))
+    io::println(f"{c == some(Color::Green)} {c == some(Color::Red)}")
     ?f64 f = some(1.5)
-    io::println("%", f == some(1.5))
+    io::println(f"{f == some(1.5)}")
     0
 }

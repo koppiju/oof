@@ -11,9 +11,9 @@ Shape G = Shape::Circle(1.0)
 Shape pick(u1 b) { if b { Shape::Circle(2.0) } else { Shape::Empty } }
 u8 main() {
     h := Holder(Shape::unit(), 3)
-    io::println("% % % %", h.s.area(), pick(true).area(), pick(false).area(), G.area())
+    io::println(f"{h.s.area()} {pick(true).area()} {pick(false).area()} {G.area()}")
     mut m := Shape::Empty
     m = Shape::Rect(2.0, 5.0)
-    io::println("%", m.area())
+    io::println(f"{m.area()}")
     0
 }

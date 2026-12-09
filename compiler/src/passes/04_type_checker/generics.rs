@@ -365,6 +365,9 @@ impl<'p> Checker<'p> {
         if (Some(tr) == lang.eq && self.supports_eq(ty)) || (Some(tr) == lang.ord && self.supports_ord(ty)) {
             return true;
         }
+        if Some(tr) == lang.fmt && self.is_intrinsic_fmt(ty) {
+            return true;
+        }
         self.find_impl(ty, tr).is_some()
     }
 
@@ -402,6 +405,21 @@ impl<'p> Checker<'p> {
     /// and growable arrays of clone types, arrays of clone types, optionals of copy types and of owners of clone types
     /// (an inline payload cannot be linked, so other optionals cannot be cloned), and move types declared `@impl(Clone)`
     /// whose fields are clone types.
+    /// Whether the language implements `Fmt` for `ty`: numbers, `u1`, `char`, strings (`[]char`, `[N]char`,
+    /// `[char]`), and the structs declared `@impl(Fmt)` whose fields implement it.
+    pub(super) fn is_intrinsic_fmt(&mut self, ty: TyId) -> bool {
+        let Some(fmt) = self.lang.fmt else { return false };
+        match self.kind_of(ty) {
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
+            TyKind::Slice { elem, .. } | TyKind::Array { elem, .. } | TyKind::Buffer(elem) => elem == self.common.char,
+            TyKind::Struct { def, args } if self.derived_fmt.contains(&def) => {
+                let fields = self.struct_field_tys(def, &args);
+                fields.into_iter().all(|f| self.implements(f, fmt))
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn is_intrinsic_clone(&mut self, ty: TyId) -> bool {
         if self.is_copy(ty) {
             return true;

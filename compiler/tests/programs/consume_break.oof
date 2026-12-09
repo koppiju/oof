@@ -5,7 +5,7 @@ use std.io
 u8 main() {
     arr := [new Item(1, none), new Item(2, none), new Item(3, some(new Item(4, none)))]
     for it in arr {
-        io::println("item %", it.v)
+        io::println(f"item {it.v}")
         if it.v == 1 { break }
     }
     0

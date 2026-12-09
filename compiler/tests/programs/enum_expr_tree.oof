@@ -20,7 +20,7 @@ i64 eval(&Expr e) {
 
 u0 show(&Expr e) {
     match *e {
-        Expr::Num(n) => io::print("%", n),
+        Expr::Num(n) => io::print(f"{n}"),
         Expr::Add(a, b) => { io::print("("); show(a); io::print(" + "); show(b); io::print(")") },
         Expr::Mul(a, b) => { io::print("("); show(a); io::print(" * "); show(b); io::print(")") },
         Expr::Neg(a) => { io::print("-"); show(a) },
@@ -60,9 +60,9 @@ u8 main() {
         new Expr::Add(num(0), new Expr::Mul(num(7), x)),
     )
     show(&*e)
-    io::println(" = %", eval(&*e))
+    io::println(f" = {eval(&*e)}")
     f := fold(e)
     show(&*f)
-    io::println(" = %", eval(&*f))
+    io::println(f" = {eval(&*f)}")
     0
 }

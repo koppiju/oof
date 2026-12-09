@@ -511,9 +511,11 @@ pub enum Handler {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Intrinsic {
-    /// `io::println(fmt, args..)`; `args[0]` is the format string (`ExprKind::Str`) with one `%` per further argument
+    /// writes formatted text (an f-string, D115): `args[0]` is the `std.fmt::Formatter` written to, `args[1]` the
+    /// template (`ExprKind::Str`, see `utils::format_spec`), the others the values of its holes (numbers, `u1`,
+    /// `char` and `[]char`); `Println` ends with a line break
     Println,
-    /// `io::print(fmt, args..)`
+    /// see `Println`, without the line break
     Print,
     /// `replace(&mut place, value)`
     Replace,

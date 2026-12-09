@@ -6,7 +6,7 @@ copy struct Point(i32 x, i32 y)
 @affine struct Pair(*Point a, *Point b, i32 n)
 
 u0 consume(*Point p) {
-    io::println("consumed % %", p.x, p.y)
+    io::println(f"consumed {p.x} {p.y}")
 }
 
 *Point make(i32 v) { new Point(v, v) }
@@ -29,19 +29,19 @@ u8 main() {
     mut ?*Point o = some(new Point(5, 6))
     ?*Point o2 = o
     if some(pp) = o2 {
-        io::println("o2 % %", pp.x, pp.y)
+        io::println(f"o2 {pp.x} {pp.y}")
     }
     pair := Pair(new Point(7, 7), new Point(8, 8), 3)
     consume(pair.a)
-    io::println("pair.b %", pair.b.x)
+    io::println(f"pair.b {pair.b.x}")
     pair2 := Pair(make(1), make(2), 4)
     a, _, n := pair2
-    io::println("a % n %", a.x, n)
+    io::println(f"a {a.x} n {n}")
     mut *Point late
     if n > 3 { late = make(10) } else { late = make(11) }
-    io::println("late %", late.x)
+    io::println(f"late {late.x}")
     late = make(12)
     discard make(13)
-    io::println("end %", p.x)
+    io::println(f"end {p.x}")
     0
 }

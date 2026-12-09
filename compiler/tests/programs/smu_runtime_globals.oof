@@ -9,12 +9,12 @@ use src.modules.registry::slots
 @affine struct Task(u32 id)
 
 impl Task {
-    @implicit pub u0 drop(Self self) { io::println("drop task %", self.id) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop task {self.id}") }
 }
 
 [Task] initial_tasks() {
     n := lock slots as s { s.len as u32 }
-    io::println("tasks: % slots", n)
+    io::println(f"tasks: {n} slots")
     for i in 0..n { Task(i) }
 }
 
@@ -37,6 +37,6 @@ u8 main() {
     // one worker after the other, so that the output is deterministic
     for i in 0..2 { sum += context { run_one() }->join() }
     lock tasks as mut t { t.push(Task(7)) }
-    lock done as d { io::println("ran % tasks, ids sum %", d, sum) }
+    lock done as d { io::println(f"ran {d} tasks, ids sum {sum}") }
     0
 }

@@ -107,9 +107,10 @@ pub const PRELUDE: &str = "std.prelude";
 fn std_module_source(name: &str) -> Option<&'static str> {
     match name {
         "std.io" => Some(
-            "// Input and output. `print` and `println` are implemented by the compiler:\n\
-             // they take a format string with `%` placeholders followed by one argument per placeholder.\n",
+            "// Input and output. `print` and `println` are implemented by the compiler: they write one value or an\n\
+             // f-string (`io::println(f\"x = {x}\")`) to standard output.\n",
         ),
+        "std.fmt" => Some(include_str!("std/fmt.oof")),
         PRELUDE => Some(include_str!("std/prelude.oof")),
         "std.cmp" => Some(include_str!("std/cmp.oof")),
         _ => None,
@@ -156,7 +157,7 @@ pub fn module_target(from: &ModuleData, src_dir: &FsPath, relative: bool, names:
 
 /// The modules of the embedded standard library (besides the prelude, loaded with every program, they are named
 /// by `use std.name`).
-pub const STD_MODULES: [&str; 3] = ["std.io", PRELUDE, "std.cmp"];
+pub const STD_MODULES: [&str; 4] = ["std.io", PRELUDE, "std.cmp", "std.fmt"];
 
 impl Program {
     /// The source root: the directory of the root module.

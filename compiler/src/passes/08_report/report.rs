@@ -122,7 +122,7 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
         hint: "free the memory instead (pass the pointer to the function that frees it), unless it must live until the \
                program ends",
     };
-    summary.leaks = add_source_entries(program, &mut items, leaks(typed), &leak_entry);
+    summary.leaks = add_source_entries(program, &mut items, leaks(program, typed), &leak_entry);
     let mut out: Vec<(DefId, ItemReport)> = items
         .into_iter()
         .map(|(item, mut entries)| {
@@ -351,15 +351,17 @@ fn add_source_entries(
     count
 }
 
-/// The bodies of the program: functions and initializers of globals.
-fn bodies(typed: &Typed) -> impl Iterator<Item = (&DefId, &hir::Body)> {
-    typed.bodies.iter().chain(typed.statics.iter().map(|(d, (_, b))| (d, b)))
+/// The bodies of the program outside of the standard library (whose unsafe code is trusted, not listed):
+/// functions and initializers of globals.
+fn bodies<'t>(program: &'t Program, typed: &'t Typed) -> impl Iterator<Item = (&'t DefId, &'t hir::Body)> {
+    let all = typed.bodies.iter().chain(typed.statics.iter().map(|(d, (_, b))| (d, b)));
+    all.filter(move |(d, _)| !program.module(def_module(program, **d)).name.starts_with("std."))
 }
 
 /// The deliberate leaks `ignore p` of all bodies (D128).
-fn leaks(typed: &Typed) -> Vec<SourceEntry> {
+fn leaks(program: &Program, typed: &Typed) -> Vec<SourceEntry> {
     let mut out = Vec::new();
-    for (def, body) in bodies(typed) {
+    for (def, body) in bodies(program, typed) {
         for e in &body.exprs {
             let ExprKind::Leak(address) = e.kind else { continue };
             let pointer = match body.expr(address).kind {
@@ -379,7 +381,7 @@ fn leaks(typed: &Typed) -> Vec<SourceEntry> {
 /// The `unsafe` contexts of all bodies (outermost ones only).
 fn unsafe_contexts(program: &Program, typed: &Typed) -> Vec<SourceEntry> {
     let mut out = Vec::new();
-    for (def, body) in bodies(typed) {
+    for (def, body) in bodies(program, typed) {
         let unsafes: Vec<(Span, &hir::Expr)> = body
             .exprs
             .iter()

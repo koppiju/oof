@@ -10,7 +10,7 @@ u8 main() {
         v.total += 5
     }
     add(acc, 2)
-    io::println("total %", acc.total)
+    io::println(f"total {acc.total}")
     lock *acc as mut v {
         add(acc, 1)
     }

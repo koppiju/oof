@@ -39,10 +39,10 @@ u8 main() {
         net.nodes.push(new Node(i as i64, none, new Payload(10 * i as i64)))
     }
     connect(&mut *net)
-    io::println("weight %", weight(&*net))
+    io::println(f"weight {weight(&*net)}")
     disconnect(&mut *net)
     while some(n) = net.nodes.pop() {
-        io::println("drop % %", n.id, n.payload.weight)
+        io::println(f"drop {n.id} {n.payload.weight}")
     }
     0
 }

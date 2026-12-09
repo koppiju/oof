@@ -14,14 +14,14 @@ u0 local_link() {
     s := S(1, new Node(2))
     r := &s.a
     x := s.b
-    io::println("local link % %", *r, x.v)
+    io::println(f"local link {*r} {x.v}")
 }
 
 u0 cleared(&mut Holder h, u1 fail) !E {
     s := S(3, new Node(4))
     h.r = some(&s.a)
     x := s.b
-    io::println("cleared %", x.v)
+    io::println(f"cleared {x.v}")
     h.r = none
     if fail { oof::BAD }
 }
@@ -31,7 +31,7 @@ u0 conditional(&mut Holder h, u1 take) {
     h.r = some(&s.a)
     if take {
         x := s.b
-        io::println("took %", x.v)
+        io::println(f"took {x.v}")
     }
     h.r = none
 }
@@ -43,7 +43,7 @@ u0 in_loop(&mut Holder h) {
         h.r = some(&s.a)
         if i != 1 {
             x := s.b
-            io::println("loop took %", x.v)
+            io::println(f"loop took {x.v}")
         }
         h.r = none
         i += 1

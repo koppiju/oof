@@ -249,6 +249,6 @@ mod tests {
     #[test]
     fn literals_are_simplified() {
         assert_eq!(literal_variants("x = f(17) % 1000"), vec!["x = f(1) % 1000", "x = f(0) % 1000"]);
-        assert!(literal_variants("io::println(\"t12 %\", x1)").is_empty());
+        assert!(literal_variants("io::println(f\"t12 {x1}\")").is_empty());
     }
 }

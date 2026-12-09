@@ -6,7 +6,8 @@
 //!   elements; for `?*T`, `none` or an owner of a clone; for a struct declared `@impl(Clone)`, the struct value of
 //!   the clones of its fields (`docs/language-reference/src/items/structs.md#impl`),
 //! - `Eq::eq` of the types with a built-in `==`: `*this == *other`,
-//! - `Ord::cmp` of the types with built-in `<`: `Less`, `Equal` or `Greater` by `<` and `==`.
+//! - `Ord::cmp` of the types with built-in `<`: `Less`, `Equal` or `Greater` by `<` and `==`,
+//! - `Fmt::fmt` of numbers, `u1`, `char` and strings, and of the structs declared `@impl(Fmt)` (`fmt_glue.rs`).
 //!
 //! The provided functions of `Eq` and `Ord` (`ne`, `lt`, ...) are instantiated from the trait as for any type.
 //!
@@ -25,8 +26,8 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
 /// A HIR body under construction.
-struct Builder {
-    body: Body,
+pub(super) struct Builder {
+    pub(super) body: Body,
     span: Span,
 }
 
@@ -44,14 +45,19 @@ impl Builder {
         Builder { body, span }
     }
 
-    fn local(&mut self, name: &str, ty: TyId, mutable: bool, kind: LocalKind) -> LocalId {
+    pub(super) fn local(&mut self, name: &str, ty: TyId, mutable: bool, kind: LocalKind) -> LocalId {
         let span = self.span;
         self.body.locals.push(LocalDecl { name: name.into(), ty, mutable, kind, smu: false, span });
         LocalId(self.body.locals.len() as u32 - 1)
     }
 
     /// A new expression; synthesized expressions get distinct origins (in creation order).
-    fn expr(&mut self, kind: ExprKind, ty: TyId) -> ExprId {
+    /// The type of the expression `e`.
+    pub(super) fn expr_ty(&self, e: ExprId) -> TyId {
+        self.body.exprs[e.0 as usize].ty
+    }
+
+    pub(super) fn expr(&mut self, kind: ExprKind, ty: TyId) -> ExprId {
         let origin = NodeId(self.body.exprs.len() as u32 + 1);
         self.body.exprs.push(crate::datastructures::ir::hir::Expr { kind, ty, span: self.span, origin });
         ExprId(self.body.exprs.len() as u32 - 1)
@@ -63,7 +69,7 @@ impl Builder {
         PatId(self.body.pats.len() as u32 - 1)
     }
 
-    fn block(&mut self, stmts: Vec<Stmt>, tail: Option<ExprId>, ty: TyId) -> ExprId {
+    pub(super) fn block(&mut self, stmts: Vec<Stmt>, tail: Option<ExprId>, ty: TyId) -> ExprId {
         self.expr(ExprKind::Block(Block { stmts, tail }), ty)
     }
 
@@ -101,6 +107,8 @@ impl Mono<'_> {
         let lang = self.generic.lang;
         let value = if Some(member) == lang.clone_fn {
             self.clone_value(&mut b, self_ty, ret)
+        } else if Some(member) == lang.fmt_fn {
+            self.fmt_value(&mut b, self_ty)
         } else if Some(member) == lang.eq_fn {
             let (l, r) = self.deref_params(&mut b, self_ty);
             let bool_ty = self.typed.common.bool;
@@ -196,7 +204,7 @@ impl Mono<'_> {
     }
 
     /// `*this`, the place of the receiver.
-    fn receiver_place(&mut self, b: &mut Builder, self_ty: TyId) -> ExprId {
+    pub(super) fn receiver_place(&mut self, b: &mut Builder, self_ty: TyId) -> ExprId {
         let this = b.body.params[0];
         let lt = b.body.locals[this.0 as usize].ty;
         let e = b.expr(ExprKind::Local(this), lt);
@@ -211,7 +219,7 @@ impl Mono<'_> {
     }
 
     /// A link `&place` to a place of type `ty`.
-    fn link(&mut self, b: &mut Builder, place: ExprId, ty: TyId, mutable: bool) -> ExprId {
+    pub(super) fn link(&mut self, b: &mut Builder, place: ExprId, ty: TyId, mutable: bool) -> ExprId {
         let lt = self.typed.types.link(mutable, ty);
         b.expr(ExprKind::Link { mutable, place }, lt)
     }

@@ -16,6 +16,6 @@ S escape(&mut Holder h) {
 u8 main() {
     mut h := new Holder(none)
     t := escape(h)
-    if some(r) = h.r { io::println("dangling %", *r) }
+    if some(r) = h.r { io::println(f"dangling {*r}") }
     0
 }

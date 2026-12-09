@@ -70,6 +70,12 @@ impl<'p> Checker<'p> {
         if call.op.moves {
             return self.check_move_call(call, ex, span, origin);
         }
+        if let ast::ExprKind::FStr(parts) = &super::unparen(call.receiver).kind
+            && call.name.name == "to_str"
+            && call.args.is_empty()
+        {
+            return self.fstring_to_str(parts, span, origin);
+        }
         let place = self.check_expr(call.receiver, Expect::None);
         self.method_call_on(place, call, ex, span, origin)
     }
@@ -93,6 +99,9 @@ impl<'p> Checker<'p> {
             let kind = self.kind_of(ty);
             match kind {
                 TyKind::Error => return self.reject_call(args, span, origin),
+                TyKind::Struct { def, .. } if name.name == "write" && Some(def) == self.lang.formatter => {
+                    return self.formatter_write(place, args, span, origin);
+                }
                 TyKind::Buffer(elem) if name.name == "push" || name.name == "pop" => {
                     return self.call_buffer_method(recv, elem, name, args, span, origin);
                 }

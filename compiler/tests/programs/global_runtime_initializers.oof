@@ -8,11 +8,11 @@ use src.modules.registry::slots
 @affine struct Table(u32 id, [u32] rows)
 
 impl Table {
-    @implicit pub u0 drop(Self self) { io::println("drop table % with % rows", self.id, self.rows.len) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop table {self.id} with {self.rows.len} rows") }
 }
 
 Table make(u32 id, u32 n) {
-    io::println("make table %", id)
+    io::println(f"make table {id}")
     Table(id, for i in 0..n { i })
 }
 
@@ -23,6 +23,6 @@ Table SECOND = make(2, TWICE)
 fn u32 (u32) SCALE = (u32 x) => x * TWICE
 
 u8 main() {
-    io::println("main: % % % %", FIRST.rows.len, SECOND.rows[3], TWICE, SCALE(5))
+    io::println(f"main: {FIRST.rows.len} {SECOND.rows[3]} {TWICE} {SCALE(5)}")
     0
 }

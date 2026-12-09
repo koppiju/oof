@@ -13,7 +13,7 @@ u0 escape(&mut Holder h, u1 fail) !E {
     s := S(1, new Node(2))
     h.r = some(&s.a)
     x := s.b
-    io::println("moved %", x.v)
+    io::println(f"moved {x.v}")
     if fail { oof::BAD }
     h.r = none
 }

@@ -3,22 +3,22 @@
 // field moved out and assigned again is available again.
 use std.io
 @affine struct Leaf(i32 id)
-impl Leaf { @implicit pub u0 drop(Self self) { io::println("drop leaf %", self.id) } }
+impl Leaf { @implicit pub u0 drop(Self self) { io::println(f"drop leaf {self.id}") } }
 @affine struct Inner(i32 id, Leaf a, Leaf b)
-impl Inner { @implicit pub u0 drop(Self self) { io::println("drop inner % (b = %)", self.id, self.b.id) } }
+impl Inner { @implicit pub u0 drop(Self self) { io::println(f"drop inner {self.id} (b = {self.b.id})") } }
 @affine struct Outer(i32 id, Inner i, *Leaf c)
-impl Outer { @implicit pub u0 drop(Self self) { io::println("drop outer % (c = %)", self.id, self.c.id) } }
+impl Outer { @implicit pub u0 drop(Self self) { io::println(f"drop outer {self.id} (c = {self.c.id})") } }
 u8 main() {
     {
         o := Outer(1, Inner(2, Leaf(3), Leaf(4)), new Leaf(5))
         x := o.i.a
-        io::println("took %", x.id)
+        io::println(f"took {x.id}")
     }
     {
         mut o := new Outer(6, Inner(7, Leaf(8), Leaf(9)), new Leaf(10))
         x := o.i.a
         o.i.a = Leaf(11)
-        io::println("took % and reassigned", x.id)
+        io::println(f"took {x.id} and reassigned")
     }
     0
 }

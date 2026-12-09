@@ -10,7 +10,7 @@ u8 main() {
     if some(h) = &mut l.head {
         if some(inner) = &h.next {
             h.next = none
-            io::println("%", inner.v)
+            io::println(f"{inner.v}")
         }
     }
     0

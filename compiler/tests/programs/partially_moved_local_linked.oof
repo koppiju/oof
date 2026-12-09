@@ -12,6 +12,6 @@ u8 main() {
     mut a := S(1, new Leaf(2))
     &mut S r = &mut a
     discard a.f
-    io::println("%", r.f.v)
+    io::println(f"{r.f.v}")
     0
 }

@@ -10,10 +10,10 @@ use std.io
 
 u8 main() {
     o := start(true)
-    if some(p) = o { io::println("joined %", Promise::join(p)) }
+    if some(p) = o { io::println(f"joined {Promise::join(p)}") }
     while some(q) = start(false) { Promise::cancel(q) }
     match start(true) {
-        some(r) => io::println("joined %", Promise::join(r)),
+        some(r) => io::println(f"joined {Promise::join(r)}"),
         none => io::println("nothing"),
     }
     0

@@ -8,7 +8,7 @@ trait Shape {
     Self unit()
     u1 .larger_than(&Self other) { this.area() > other.area() }
     f64 .unit_ratio() { this.area() / Self::unit().area() }
-    u0 .describe() { io::println("a shape of area %", this.area()) }
+    u0 .describe() { io::println(f"a shape of area {this.area()}") }
 }
 
 copy struct Square(f64 side)
@@ -22,12 +22,12 @@ impl Shape for Square {
 impl Shape for Rect {
     f64 .area() { this.w * this.h }
     Self unit() { Rect(1.0, 1.0) }
-    override u0 .describe() { io::println("a % by % rectangle", this.w, this.h) }
+    override u0 .describe() { io::println(f"a {this.w} by {this.h} rectangle") }
 }
 
 impl Square {
     // inherent methods come first in method lookup
-    u0 .describe() { io::println("a square of side %", this.side) }
+    u0 .describe() { io::println(f"a square of side {this.side}") }
 }
 
 f64 total_area[S: Shape]([]S shapes) {
@@ -41,12 +41,12 @@ u0 show[S: Shape](&S s) { s.describe() }
 u8 main() {
     s := Square(2.0)
     r := Rect(1.0, 3.0)
-    io::println("% %", s.larger_than(&Square(1.5)), r.larger_than(&Rect(2.0, 2.0)))
-    io::println("% %", s.unit_ratio(), Rect::unit().area())
+    io::println(f"{s.larger_than(&Square(1.5))} {r.larger_than(&Rect(2.0, 2.0))}")
+    io::println(f"{s.unit_ratio()} {Rect::unit().area()}")
     s.describe()
     Shape::describe(&s)
     show(&s)
     show(&r)
-    io::println("%", total_area(&[Square(1.0), Square(3.0)]))
+    io::println(f"{total_area(&[Square(1.0), Square(3.0)])}")
     0
 }

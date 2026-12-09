@@ -37,6 +37,6 @@ u8 main() {
         if i % 2 == 0 { t = take(&mut *a) } else { t = take(&mut *b) }
         check = (check + i) % 1000003
     }
-    io::println("subtree_move %", check)
+    io::println(f"subtree_move {check}")
     0
 }

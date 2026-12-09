@@ -3,7 +3,7 @@
 use std.io
 @affine struct Leaf(i32 id)
 impl Leaf {
-    @implicit pub u0 drop(Self self) { io::println("drop leaf %", self.id) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop leaf {self.id}") }
 }
 struct Conn(i32 id, *Leaf l)
 @tls mut ?Conn current = none
@@ -14,6 +14,6 @@ u8 main() {
     r := &mut current
     if some(c) = replace(r, none) { Conn::drop(c) }
     put(r)
-    io::println("still holds: %", current != none)
+    io::println(f"still holds: {current != none}")
     0
 }

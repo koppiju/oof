@@ -11,7 +11,7 @@ u8 main() {
     if some(c) = replace(&mut current, some(Conn(1))) { Conn::drop(c) }
     r := &mut current
     if some(c) = replace(r, none) {
-        io::println("conn %", c.id)
+        io::println(f"conn {c.id}")
         Conn::drop(c)
     }
     0

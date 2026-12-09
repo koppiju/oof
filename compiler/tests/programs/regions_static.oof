@@ -32,7 +32,7 @@ u8 main() {
         all := corners[..]
         mut xs := 0
         for p in &corners { xs += p.x }
-        io::println("% %", xs, sum(all))
+        io::println(f"{xs} {sum(all)}")
     }
     corners.push(Point(7, 7))               // the links above are gone
     mut a := Shape(1, corners, none)
@@ -43,10 +43,10 @@ u8 main() {
     mut b := new Shape(2, new [Point], none)
     fill(&mut b.corners, 2)
     a.next = some(b)
-    if some(n) = &a.next { io::println("% %", n.id, sum(n.corners[..])) }
+    if some(n) = &a.next { io::println(f"{n.id} {sum(n.corners[..])}") }
     if some(n) = &mut a.next { reset(n) }
     a.next = none                           // destroys the second shape: no link points into it any more
     discard a.corners.pop()
-    io::println("% %", a.id, sum(a.corners[..]))
+    io::println(f"{a.id} {sum(a.corners[..])}")
     0
 }

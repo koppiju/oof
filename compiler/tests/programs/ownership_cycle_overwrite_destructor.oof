@@ -10,7 +10,7 @@ use std.io
 
 impl Node {
     @implicit pub u0 drop(Self self) {
-        io::println("drop %", self.v)
+        io::println(f"drop {self.v}")
         if some(i) = self.into {
             if some(f) = self.from {
                 i.a = f.a

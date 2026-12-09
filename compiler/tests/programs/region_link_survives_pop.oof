@@ -9,6 +9,6 @@ u8 main() {
     v.push(new N(1))
     r := &*v[0]
     if some(e) = v.pop() { discard e }
-    io::println("%", r.v)
+    io::println(f"{r.v}")
     0
 }

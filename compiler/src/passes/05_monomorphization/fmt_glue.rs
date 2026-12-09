@@ -1,0 +1,102 @@
+//! `Fmt::fmt` as the language provides it (D115): a number, `u1`, `char` or string is written by the formatting
+//! intrinsic `Print`; a struct declared `@impl(Fmt)` as `Name(field: value, ..)`, its fields by their `fmt`.
+
+use super::Mono;
+use super::glue::Builder;
+use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic, Stmt};
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::utils::format_spec::{FormatSpec, Piece, template};
+
+impl Mono<'_> {
+    /// The body of `Fmt::fmt` for `self_ty`: `this` is the first parameter, the formatter link `out` the second.
+    pub(super) fn fmt_value(&mut self, b: &mut Builder, self_ty: TyId) -> ExprId {
+        let unit = self.typed.common.unit;
+        let recv = self.receiver_place(b, self_ty);
+        let mut w = FieldWriter { stmts: Vec::new(), pieces: Vec::new(), values: Vec::new() };
+        match self.typed.types.kind(self_ty).clone() {
+            TyKind::Struct { def, .. } if self.generic.derived_fmt.contains(&self.generic_def(def)) => {
+                let name = self.program.def(self.generic_def(def)).name.clone();
+                let fields = self.typed.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();
+                w.pieces.push(Piece::Text(format!("{name}(").into_bytes()));
+                for (i, f) in fields.iter().enumerate() {
+                    let sep = if i == 0 { "" } else { ", " };
+                    w.pieces.push(Piece::Text(format!("{sep}{}: ", f.name).into_bytes()));
+                    let place = b.expr(ExprKind::Field { base: recv, field: f.def, index: i as u32 }, f.ty);
+                    self.write_value(b, &mut w, place, f.ty);
+                }
+                w.pieces.push(Piece::Text(b")".to_vec()));
+            }
+            _ => self.write_value(b, &mut w, recv, self_ty),
+        }
+        self.flush(b, &mut w);
+        b.block(w.stmts, None, unit)
+    }
+
+    /// The generic struct an instance was made from (the struct itself if it is not an instance).
+    fn generic_def(&self, def: crate::datastructures::types::def::DefId) -> crate::datastructures::types::def::DefId {
+        self.adt_origin.get(&def).map(|(d, _)| *d).unwrap_or(def)
+    }
+
+    /// Writes the value at `place` of type `ty`: by the intrinsic if it is primitive or a string, else by its
+    /// `Fmt::fmt`.
+    fn write_value(&mut self, b: &mut Builder, w: &mut FieldWriter, place: ExprId, ty: TyId) {
+        let ch = self.typed.common.char;
+        let value = match self.typed.types.kind(ty).clone() {
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => Some(place),
+            TyKind::Slice { elem, .. } if elem == ch => Some(place),
+            TyKind::Array { elem, .. } | TyKind::Buffer(elem) if elem == ch => {
+                let slice = self.typed.types.intern(TyKind::Slice { mutable: false, elem: ch });
+                let kind = crate::datastructures::ir::hir::Coercion::ToSlice;
+                Some(b.expr(ExprKind::Coerce { kind, expr: place }, slice))
+            }
+            _ => None,
+        };
+        if let Some(v) = value {
+            w.pieces.push(Piece::Hole(FormatSpec::default()));
+            w.values.push(v);
+            return;
+        }
+        let (Some(fmt), Some(fmt_fn)) = (self.generic.lang.fmt, self.generic.lang.fmt_fn) else { return };
+        self.flush(b, w);
+        let callee = self.resolve_member(fmt, fmt_fn, ty);
+        let this = self.link(b, place, ty, false);
+        let out = self.out_param(b);
+        let unit = self.typed.common.unit;
+        let call = b.expr(ExprKind::Call { callee, ty_args: vec![], args: vec![this, out] }, unit);
+        w.stmts.push(Stmt::Expr(call));
+    }
+
+    /// The formatter link parameter `out`.
+    fn out_param(&mut self, b: &mut Builder) -> ExprId {
+        let out = b.body.params[1];
+        let ty = b.body.locals[out.0 as usize].ty;
+        b.expr(ExprKind::Local(out), ty)
+    }
+
+    /// Adds `Print(*out, template, values..)` for the pending pieces.
+    fn flush(&mut self, b: &mut Builder, w: &mut FieldWriter) {
+        if w.pieces.is_empty() {
+            return;
+        }
+        let out = self.out_param(b);
+        let formatter = match self.typed.types.kind(b.expr_ty(out)) {
+            TyKind::Link { target, .. } => *target,
+            _ => b.expr_ty(out),
+        };
+        let fv = b.expr(ExprKind::Deref(out), formatter);
+        let str_ty = self.typed.types.intern(TyKind::Slice { mutable: false, elem: self.typed.common.char });
+        let tmpl = b.expr(ExprKind::Str(template(&std::mem::take(&mut w.pieces))), str_ty);
+        let mut args = vec![fv, tmpl];
+        args.append(&mut w.values);
+        let unit = self.typed.common.unit;
+        let call = b.expr(ExprKind::Intrinsic { kind: Intrinsic::Print, args }, unit);
+        w.stmts.push(Stmt::Expr(call));
+    }
+}
+
+/// The statements of a `fmt` body under construction and the pieces and values of the next `Print`.
+struct FieldWriter {
+    stmts: Vec<Stmt>,
+    pieces: Vec<Piece>,
+    values: Vec<ExprId>,
+}

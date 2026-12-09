@@ -1,0 +1,11 @@
+x = 42, hex 2a 42####     42|000042
+pi = 3.14, oof!, {braces}, true, c
+42
+plain
+no newline ff 11111111    -5
+p = Point(x: 1, y: -2)
+Line(a: Point(x: 0, y: 0), b: Point(x: 1, y: -2), name: ab)
+42-Point(x: 1, y: -2)
+21.6°C / 21.6°C
+[7] [7]
+5

@@ -103,7 +103,7 @@ fn isolation_of_values_without_links_is_proven() {
     // an owner parameter whose object a caller still links into: the region is not closed on entry
     let o = run("use std.io\ncopy struct N(i32 x)\n\
                  i32 start(*mut N n) { p := context { m := n\n m.x }\n Promise::join(p) }\n\
-                 u8 main() { n := new N(1)\n &N l = &*n\n i32 r = start(n)\n io::println(\"%\", l.x)\n 0 }");
+                 u8 main() { n := new N(1)\n &N l = &*n\n i32 r = start(n)\n io::println(f\"{l.x}\")\n 0 }");
     assert!(o.reasons("start", RtKind::IsolationCheck).contains(&ReasonKind::HeapTarget));
 }
 

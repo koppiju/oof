@@ -13,6 +13,6 @@ u8 main() {
     assume n > 0 && xs.len == 1
     assume !(xs[0] == 0) || n < 2
     assume true
-    io::println("assumed % %", n, xs[0])
+    io::println(f"assumed {n} {xs[0]}")
     0
 }

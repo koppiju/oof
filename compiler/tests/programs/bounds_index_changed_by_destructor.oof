@@ -15,7 +15,7 @@ u8 main() {
     if i < a.len {
         { b := Bumper(&mut i) }
         x := a[i]
-        io::println("read %", x)
+        io::println(f"read {x}")
     }
     0
 }

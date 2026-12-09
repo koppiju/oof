@@ -23,7 +23,7 @@ fn smu_and_lock() {
 fn lock_binding_is_an_alias() {
     let src = "use std.io\ncopy struct Stats(i64 hits)\nimpl Stats { u0 mut.hit() { this.hits += 1 }\n i64 .get() { this.hits } }\n";
     ok(&format!(
-        "{}u8 main() {{\n smu stats := Stats(0)\n lock stats as s {{ io::println(\"%\", s.hits) }}\n lock stats as mut m {{ m.hits = 2; m.hit(); &mut Stats l = &mut m; &Stats k = &m; i64 g = m.get() }}\n 0\n}}",
+        "{}u8 main() {{\n smu stats := Stats(0)\n lock stats as s {{ io::println(f\"{{s.hits}}\") }}\n lock stats as mut m {{ m.hits = 2; m.hit(); &mut Stats l = &mut m; &Stats k = &m; i64 g = m.get() }}\n 0\n}}",
         src
     ));
     err(

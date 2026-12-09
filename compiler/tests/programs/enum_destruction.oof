@@ -4,7 +4,7 @@
 use std.io
 
 @affine struct Res(i32 id)
-impl Res { @implicit pub u0 drop(Self self) { io::println("drop res %", self.id) } }
+impl Res { @implicit pub u0 drop(Self self) { io::println(f"drop res {self.id}") } }
 
 @affine enum Slot(
     Full(Res, Res),
@@ -37,14 +37,14 @@ u8 main() {
         io::println("scope end")
     }
     io::println("---")
-    io::println("first %", take_first(Item::Pair(Res(10), Res(11))))
-    io::println("first %", take_first(Item::Boxed(new Res(12))))
-    io::println("first %", take_first(Item::Nothing))
+    io::println(f"first {take_first(Item::Pair(Res(10), Res(11)))}")
+    io::println(f"first {take_first(Item::Boxed(new Res(12)))}")
+    io::println(f"first {take_first(Item::Nothing)}")
     io::println("---")
     mut it := Item::Single(Res(20))
     it = Item::Pair(Res(21), Res(22))       // destroys the old payload
     if Item::Pair(x, y) = it {
-        io::println("pair % %", x.id, y.id)
+        io::println(f"pair {x.id} {y.id}")
     }
     io::println("end")
     0

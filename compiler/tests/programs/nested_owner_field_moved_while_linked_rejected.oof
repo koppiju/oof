@@ -11,6 +11,6 @@ u8 main() {
     o := new Outer(1, new Inner(2, new Leaf(3)))
     &Outer r = &*o
     leaf := o.inner.leaf
-    io::println("% %", leaf.v, r.inner.leaf.v)
+    io::println(f"{leaf.v} {r.inner.leaf.v}")
     0
 }

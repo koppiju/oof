@@ -32,9 +32,9 @@ u8 main() {
         link(h, new Node(2, none, new [*mut Node]))
         for i in 0..6 { adopt(h, new Node(10 * i as i64, none, new [*mut Node])) }
         if some(n) = &mut h.next { adopt(n, new Node(100, none, new [*mut Node])) }
-        io::println("sum %", sum(h))
+        io::println(f"sum {sum(h)}")
     }
     leaf := new Leaf(7)
-    io::println("leaf %", leaf.x)
+    io::println(f"leaf {leaf.x}")
     0
 }

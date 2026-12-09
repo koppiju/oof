@@ -194,6 +194,13 @@ impl Renumber {
         expr.id = self.id();
         match &mut expr.kind {
             ExprKind::Lit(_) | ExprKind::This | ExprKind::None | ExprKind::Continue => {}
+            ExprKind::FStr(parts) => {
+                for part in parts {
+                    if let FStrPart::Hole { expr, .. } = part {
+                        self.expr(expr);
+                    }
+                }
+            }
             ExprKind::Path { type_args, .. } => self.types(type_args),
             ExprKind::Some(e)
             | ExprKind::Paren(e)

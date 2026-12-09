@@ -153,6 +153,17 @@ fn sx(e: &Expr) -> String {
         ExprKind::NewBuffer(t) => format!("(newbuf {})", ty_str(t)),
         ExprKind::Discard(e) => format!("(discard {})", sx(e)),
         ExprKind::Ignore(e) => format!("(ignore {})", sx(e)),
+        ExprKind::FStr(parts) => {
+            let parts: Vec<String> = parts
+                .iter()
+                .map(|p| match p {
+                    FStrPart::Text(t) => format!("{:?}", String::from_utf8_lossy(t)),
+                    FStrPart::Hole { expr, spec } if spec.text().is_empty() => format!("{{{}}}", sx(expr)),
+                    FStrPart::Hole { expr, spec } => format!("{{{}:{}}}", sx(expr), spec.text()),
+                })
+                .collect();
+            format!("(f {})", parts.join(" "))
+        }
         ExprKind::Assume(e) => format!("(assume {})", sx(e)),
         ExprKind::Binary { op, lhs, rhs } => format!("({} {} {})", binop_str(*op), sx(lhs), sx(rhs)),
         ExprKind::In { negated, elem, seq } => format!("({} {} {})", if *negated { "!in" } else { "in" }, sx(elem), sx(seq)),
@@ -889,7 +900,7 @@ fn expression_statements_that_look_like_types() {
     assert_eq!(body("a[i] = 3;"), "{(= (idx a i) 3)}");
     assert_eq!(body("x * y;"), "{(* x y)}");
     assert_eq!(body("foo(x);"), "{(call foo x)}");
-    assert_eq!(body("io::println(\"%\", x);"), "{(call io::println \"%\" x)}");
+    assert_eq!(body("io::println(f\"x = {x:>4}!\");"), "{(call io::println (f \"x = \" {x:>4} \"!\"))}");
     assert_eq!(body("a.b = c;"), "{(= (. a b) c)}");
     assert_eq!(body("&x;"), "{(& x)}");
     assert_eq!(body("[1, 2];"), "{[1, 2]}");
@@ -1179,6 +1190,18 @@ fn traits_and_impls() {
 
     assert_eq!(module_errors("pub impl X {}")[0], ("`pub` is not permitted on `impl` and `extern` blocks".into(), "pub".into()));
     assert_eq!(module_errors("impl &X for Y {}")[0].0, "expected a trait name before `for`");
+}
+
+#[test]
+fn f_strings() {
+    assert_eq!(e("f\"a{x + 1}b{{c}}{y:08.2}\""), "(f \"a\" {(+ x 1)} \"b{c}\" {y:08.2})");
+    assert_eq!(e("f\"{f(\"s\")!!} {a::b}\""), "(f {(abort (call f \"s\"))} \" \" {a::b})");
+    assert_eq!(e("f\"{p in 0..2}\""), "(f {(in p (.. 0 2))})");
+    let errors = |src: &str| parse_expr(src).1.into_iter().map(|e| e.msg).collect::<Vec<_>>();
+    assert_eq!(errors("f\"a}\""), vec!["a single `}` in an f-string must be doubled"]);
+    assert_eq!(errors("f\"{x\""), vec!["unterminated hole in an f-string"]);
+    assert_eq!(errors("f\"{}\""), vec!["a hole in an f-string needs an expression"]);
+    assert!(errors("f\"{x:q}\"")[0].starts_with("invalid format specification: unknown format `q`"));
 }
 
 #[test]

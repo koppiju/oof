@@ -35,12 +35,12 @@ i32 sum(&?*mut Node list) {
 
 u8 main() {
     mut ?*mut Node h = none
-    io::println("% %", first(&h), sum(&h))
+    io::println(f"{first(&h)} {sum(&h)}")
     push_front(&mut h, 1)
     push_front(&mut h, 2)
     push_front(&mut h, 3)
-    io::println("% %", first(&h), sum(&h))
+    io::println(f"{first(&h)} {sum(&h)}")
     bump_first(&mut h)
-    io::println("% %", first(&h), sum(&h))
+    io::println(f"{first(&h)} {sum(&h)}")
     0
 }

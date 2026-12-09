@@ -8,6 +8,6 @@ u8 main() {
     t := Ticket::issue(1)
     u := Ticket::issue(2)
     Ticket::redeem(t)
-    if true { Ticket::redeem(u) } else { io::println("refund %", Ticket::refund(u)) }
+    if true { Ticket::redeem(u) } else { io::println(f"refund {Ticket::refund(u)}") }
     0
 }

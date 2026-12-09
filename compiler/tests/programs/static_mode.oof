@@ -41,6 +41,6 @@ u8 main() {
     values := [3u32, 9, 4]
     mut c := Counter(0)
     c.add(&values)
-    io::println("% % % %", c.total, at(&values, 1), *largest(&values), sum_parallel(10))
+    io::println(f"{c.total} {at(&values, 1)} {*largest(&values)} {sum_parallel(10)}")
     0
 }

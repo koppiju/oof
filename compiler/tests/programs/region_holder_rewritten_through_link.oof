@@ -23,6 +23,6 @@ u8 main() {
     &Node inner = child(&st)
     poke(&mut st)
     h.next = none
-    io::println("% %", h.v, inner.v)
+    io::println(f"{h.v} {inner.v}")
     0
 }

@@ -10,6 +10,6 @@ u8 main() {
     l := &n.v
     assume unlinked(n)
     n = new Node(2)
-    io::println("%", *l)
+    io::println(f"{*l}")
     0
 }

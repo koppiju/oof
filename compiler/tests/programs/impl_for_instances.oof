@@ -24,6 +24,6 @@ u8 main() {
     m := Node(-5i64)
     z := Node[u32]::zero()
     p := Pair(true, 7u8)
-    io::println("% % % % %", n.twice(), n.get(), m.get(), z.get(), p.tag())
+    io::println(f"{n.twice()} {n.get()} {m.get()} {z.get()} {p.tag()}")
     0
 }

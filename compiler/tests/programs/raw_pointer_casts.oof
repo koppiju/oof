@@ -13,7 +13,7 @@ u8 main() {
     unsafe {
         (*halves).lo = 1
         (*halves).hi = 2
-        io::println("% %", word == (2u64 << 32) + 1, *bytes)
+        io::println(f"{word == (2u64 << 32) + 1} {*bytes}")
     }
     0
 }

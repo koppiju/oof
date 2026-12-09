@@ -5,7 +5,7 @@
 use std.io
 
 @affine struct Buf(i32 size)
-impl Buf { @implicit pub u0 drop(Self self) { io::println("buf % freed", self.size) } }
+impl Buf { @implicit pub u0 drop(Self self) { io::println(f"buf {self.size} freed") } }
 
 struct File(i32 fd, *Buf buf)
 
@@ -17,7 +17,7 @@ struct Job[T](T work, i32 id)
 
 // a consuming function: takes the file by value and destroys it
 u0 close(File f) {
-    io::println("closing %", f.fd)
+    io::println(f"closing {f.fd}")
     File::drop(f)
 }
 
@@ -28,12 +28,12 @@ u8 main() {
     File::drop(b)
     // moving the fields out consumes the value like destructuring
     fd, buf := File(5, new Buf(64))
-    io::println("unpacked %", fd)
+    io::println(f"unpacked {fd}")
     m := Mode::Write(buf)
     Mode::drop(m)
     Mode::drop(Mode::Read)
     work, id := Job(context { 42 }, 9)
-    io::println("job % returned %", id, Promise::join(work))
+    io::println(f"job {id} returned {Promise::join(work)}")
     io::println("done")
     0
 }

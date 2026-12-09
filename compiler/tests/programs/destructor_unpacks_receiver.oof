@@ -8,7 +8,7 @@ use std.io
 @affine struct Leaf(i32 id)
 
 impl Leaf {
-    @implicit pub u0 drop(Self self) { io::println("drop leaf %", self.id) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop leaf {self.id}") }
 }
 
 struct Ticket(i32 n)
@@ -16,7 +16,7 @@ struct Ticket(i32 n)
 u0 redeem(Ticket t) {
     n := t.n
     Ticket::drop(t)
-    io::println("redeemed %", n)
+    io::println(f"redeemed {n}")
 }
 
 @affine struct Holder(*Leaf l, Leaf inline, Ticket t)
@@ -24,7 +24,7 @@ u0 redeem(Ticket t) {
 impl Holder {
     @implicit pub u0 drop(Self self) {
         l, inline, t := self
-        io::println("taking holder apart: % %", l.id, inline.id)
+        io::println(f"taking holder apart: {l.id} {inline.id}")
         redeem(t)
     }
 }
@@ -34,7 +34,7 @@ impl Holder {
 impl E {
     @implicit pub u0 drop(Self self) {
         match self {
-            E::A(l) => io::println("drop E::A with leaf %", l.id),
+            E::A(l) => io::println(f"drop E::A with leaf {l.id}"),
             E::B => io::println("drop E::B"),
         }
     }

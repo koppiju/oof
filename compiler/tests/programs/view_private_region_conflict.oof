@@ -10,6 +10,6 @@ u8 main() {
         p.v = 2
         v.v += 1
     }
-    io::println("%", p.v)
+    io::println(f"{p.v}")
     0
 }

@@ -102,6 +102,7 @@ impl<'p> Checker<'p> {
         };
         let (copy, clone, eq, ord) =
             (find("std.prelude", "Copy"), find("std.prelude", "Clone"), find("std.cmp", "Eq"), find("std.cmp", "Ord"));
+        let fmt = find("std.fmt", "Fmt");
         self.lang = LangItems {
             copy,
             affine: find("std.prelude", "Affine"),
@@ -113,6 +114,11 @@ impl<'p> Checker<'p> {
             cmp_fn: member(ord, "cmp"),
             ordering: find("std.cmp", "Ordering"),
             slice_contains: find("std.cmp", "slice_contains"),
+            fmt,
+            fmt_fn: member(fmt, "fmt"),
+            formatter: find("std.fmt", "Formatter"),
+            text_formatter: find("std.fmt", "text_formatter"),
+            text_finish: find("std.fmt", "text_finish"),
         };
     }
 

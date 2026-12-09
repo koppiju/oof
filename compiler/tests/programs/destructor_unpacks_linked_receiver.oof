@@ -7,7 +7,7 @@ use std.io
 impl Node {
     @implicit pub u0 drop(Self self) {
         match self.back {
-            some(h) => io::println("node sees holder k=% leaf=%", h.k, h.leaf.id),
+            some(h) => io::println(f"node sees holder k={h.k} leaf={h.leaf.id}"),
             none => io::println("node: no back link"),
         }
     }
@@ -16,7 +16,7 @@ impl Node {
 impl Holder {
     @implicit pub u0 drop(Self self) {
         l, leaf, k := self
-        io::println("unpacked holder %", k)
+        io::println(f"unpacked holder {k}")
     }
 }
 u8 main() {

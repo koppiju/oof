@@ -6,7 +6,7 @@ use std.io
 struct Conn(i32 id)
 
 u0 close(Conn c) {
-    io::println("close %", c.id)
+    io::println(f"close {c.id}")
     Conn::drop(c)
 }
 

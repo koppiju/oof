@@ -13,6 +13,6 @@ u8 main() {
         list = some(n)
     }
     list = none
-    if some(x) = r { io::println("%", x.v) }
+    if some(x) = r { io::println(f"{x.v}") }
     0
 }

@@ -138,7 +138,7 @@ fn parameter_regions_are_closed_if_every_call_passes_a_closed_region() {
     // one caller holds a link into the region it passes
     let o = run(&format!(
         "use std.io\n{BOX}{reset}u8 main() {{ mut k := new Keep(none)\n stored(&mut *k)\n mut x := Box(new N(1))\n \
-         reset(&mut x)\n mut y := Box(new N(2))\n r := &*y.p\n reset(&mut y)\n io::println(\"%\", r.v)\n 0 }}"
+         reset(&mut x)\n mut y := Box(new N(2))\n r := &*y.p\n reset(&mut y)\n io::println(f\"{{r.v}}\")\n 0 }}"
     ));
     assert!(o.reasons("reset", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink), "untracked: by type");
 }

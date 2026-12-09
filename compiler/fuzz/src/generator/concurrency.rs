@@ -162,7 +162,7 @@ impl Gen {
             self.line(format!("cs = (cs * 31 + {joined}) % 100003"));
         } else {
             let tag = self.fresh("t");
-            self.line(format!("io::println(\"{tag} %\", {joined})"));
+            self.line(format!("io::println(f\"{tag} {{{joined}}}\")"));
         }
     }
 
@@ -188,7 +188,7 @@ impl Gen {
         } else {
             let tag = self.fresh("t");
             self.line(format!("lock {} as {v} {{", p.text));
-            self.line(format!("    io::println(\"{tag} %\", {v})"));
+            self.line(format!("    io::println(f\"{tag} {{{v}}}\")"));
         }
         self.line("}");
         true

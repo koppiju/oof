@@ -1,0 +1,36 @@
+//@ run
+// f-strings (D115): holes with any expression and format specifications, `{{`/`}}`, single values, `Fmt` by
+// `@impl(Fmt)` and by hand, generic holes, and `.to_str()`.
+use std.io
+
+@impl(Fmt) copy struct Point(i32 x, i32 y)
+@impl(Fmt) @affine struct Line(Point a, Point b, [char] name)
+
+@affine struct Celsius(f64 deg)
+impl Fmt for Celsius {
+    u0 .fmt(&mut Formatter out) { out.write(f"{this.deg:.1}°C") }
+}
+
+T twice[T: Fmt](T x) { io::println(f"[{x}] [{x}]"); x }
+
+u8 main() {
+    x := 42
+    name := "oof"
+    io::println(f"x = {x}, hex {x:x} {x:#<6} {x:>6}|{x:06}")
+    io::println(f"pi = {3.14159:.2}, {name}!, {{braces}}, {true}, {'c'}")
+    io::println(x)
+    io::println("plain")
+    io::print(f"no newline ")
+    io::println(f"{-1i8:x} {255u8:b} {-5:5}")
+    p := Point(1, -2)
+    io::println(f"p = {p}")
+    l := Line(Point(0, 0), p, new ['a', 'b'])
+    io::println(f"{l}")
+    [char] s = f"{x}-{p}".to_str()
+    io::println(s)
+    t := Celsius(21.55)
+    io::println(f"{t} / {t.to_str()}")
+    discard twice(7)
+    io::println(5.to_str())
+    0
+}

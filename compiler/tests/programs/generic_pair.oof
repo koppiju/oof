@@ -31,16 +31,16 @@ T first_of[A, T](Pair[A, T] p) {
 u8 main() {
     p := Pair(1, true)
     q := Pair::swapped(p)
-    io::println("% %", q.first, q.second)
+    io::println(f"{q.first} {q.second}")
     Pair[u8, *i32] r = Pair(7, new 40)
-    io::println("% %", *r.left(), *r.second)
-    io::println("%", first_of(Pair('x', 2.5)))
-    io::println("%", or_else(Maybe::Just(3), 4))
+    io::println(f"{*r.left()} {*r.second}")
+    io::println(f"{first_of(Pair('x', 2.5))}")
+    io::println(f"{or_else(Maybe::Just(3), 4)}")
     Maybe[i64] none_yet = Maybe::Nothing
-    io::println("%", or_else(none_yet, 5))
-    io::println("%", or_else[u16](Maybe::Nothing, 6))
+    io::println(f"{or_else(none_yet, 5)}")
+    io::println(f"{or_else[u16](Maybe::Nothing, 6)}")
     owned := Pair(new 1, new 2)
     s := Pair::swapped(owned)
-    io::println("% %", *s.first, *s.second)
+    io::println(f"{*s.first} {*s.second}")
     0
 }

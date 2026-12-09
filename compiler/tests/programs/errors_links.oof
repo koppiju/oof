@@ -25,11 +25,11 @@ i32 twice(&Shelf s, i32 v) !E {
 u8 main() {
     shelf := Shelf([Item(1), Item(2)])
     &Item one = find(&shelf, 1)!!
-    io::println("found %", one.v)
+    io::println(f"found {one.v}")
     &Item other = find(&shelf, 9) catch { &shelf.items[1] }
-    io::println("fallback %", other.v)
-    io::println("twice %", twice(&shelf, 2)!!)
+    io::println(f"fallback {other.v}")
+    io::println(f"twice {twice(&shelf, 2)!!}")
     i32 missing = twice(&shelf, 5) catch { -1 }
-    io::println("missing %", missing)
+    io::println(f"missing {missing}")
     0
 }

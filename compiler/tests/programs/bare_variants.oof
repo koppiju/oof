@@ -24,7 +24,7 @@ u8 main() {
     h := Holder(OK(7))
     [Result[u32, u8]; 2] rs = [OK(1), foo(2)]
     ?Result[u32, u8] o = OK(9)
-    if OK(v) = foo(56) { io::println("ok %", v) }
-    io::println("% % % % %", value(a), value(b), value(h.r), value(rs[1]), value(OK(11)))
+    if OK(v) = foo(56) { io::println(f"ok {v}") }
+    io::println(f"{value(a)} {value(b)} {value(h.r)} {value(rs[1])} {value(OK(11))}")
     0
 }

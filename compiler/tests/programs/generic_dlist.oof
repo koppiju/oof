@@ -10,7 +10,7 @@ impl Eq for Name {
 }
 
 impl Name {
-    @implicit pub u0 drop(Self self) { io::println("drop name %", self.code) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop name {self.code}") }
 }
 
 @affine struct Node[T](
@@ -83,16 +83,16 @@ impl List[T: Eq] {
 u8 main() {
     mut List[i32] l = List::empty()
     for i in 1..=5 { l.push_back(i * i) }
-    io::println("% % % %", l.len, l.count_backwards(), l.contains(&16), l.contains(&15))
-    if some(v) = l.pop_front() { io::println("front %", v) }
-    io::println("% %", l.len, l.count_backwards())
+    io::println(f"{l.len} {l.count_backwards()} {l.contains(&16)} {l.contains(&15)}")
+    if some(v) = l.pop_front() { io::println(f"front {v}") }
+    io::println(f"{l.len} {l.count_backwards()}")
 
     mut List[*Name] names = List::empty()
     names.push_back(new Name(1))
     names.push_back(new Name(2))
     names.push_back(new Name(3))
-    io::println("%", names.count_backwards())
-    if some(n) = names.pop_front() { io::println("popped %", n.code) }
+    io::println(f"{names.count_backwards()}")
+    if some(n) = names.pop_front() { io::println(f"popped {n.code}") }
     io::println("end")
     0
 }

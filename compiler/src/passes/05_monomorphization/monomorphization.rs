@@ -23,6 +23,7 @@
 //! Instantiation must terminate: a generic function that calls itself with ever larger type arguments
 //! (`f[T]` calling `f[*T]`) is reported once the nesting of type arguments exceeds [`MAX_TYPE_DEPTH`].
 
+mod fmt_glue;
 mod glue;
 mod instances;
 mod resolve;

@@ -50,13 +50,13 @@ u8 main() {
         mut index := new Index(new [&Token], none)
         note(&mut *index, &*first)
         for t in &tokens { note(&mut *index, t) }
-        io::println("% % % % %", c.rest.len, c.moves, total, index.found.len, weigh(Pick::Nothing))
+        io::println(f"{c.rest.len} {c.moves} {total} {index.found.len} {weigh(Pick::Nothing)}")
     }
     tokens.push(Token(9, 9))                    // nothing links into `tokens` any more
     discard tokens.pop()
     tokens = new [Token]
     first = new Token(0, 0)
     last = new Token(0, 0)
-    io::println("% % %", tokens.len, first.kind, last.kind)
+    io::println(f"{tokens.len} {first.kind} {last.kind}")
     0
 }

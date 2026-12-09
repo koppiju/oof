@@ -95,6 +95,14 @@ pub struct LangItems {
     pub ordering: Option<DefId>,
     /// `std.cmp::slice_contains`, the membership test `x in s` of arrays and slices (D129)
     pub slice_contains: Option<DefId>,
+    /// `std.fmt::Fmt` and its member `fmt` (D115)
+    pub fmt: Option<DefId>,
+    pub fmt_fn: Option<DefId>,
+    /// `std.fmt::Formatter`, the struct f-strings are written to
+    pub formatter: Option<DefId>,
+    /// `std.fmt::text_formatter` and `std.fmt::text_finish`, which `.to_str()` of an f-string calls
+    pub text_formatter: Option<DefId>,
+    pub text_finish: Option<DefId>,
 }
 
 /// The generic part of the front end's output, consumed by monomorphization. After monomorphization, the
@@ -112,6 +120,8 @@ pub struct GenericItems {
     pub impls: Vec<TraitImpl>,
     /// the move types declared `@impl(Clone)` (field-wise clone, `docs/language-reference/src/items/structs.md#impl`)
     pub derived_clone: HashSet<DefId>,
+    /// the structs declared `@impl(Fmt)` (field-wise formatting `Point(x: 1, y: 2)`, D115)
+    pub derived_fmt: HashSet<DefId>,
     pub lang: LangItems,
 }
 

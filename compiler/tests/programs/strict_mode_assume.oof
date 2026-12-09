@@ -20,6 +20,6 @@ u8 main() {
         if o > 0 { apply(add_one) }
     }
     apply(add_one)
-    lock total as t { io::println("total %", t) }
+    lock total as t { io::println(f"total {t}") }
     0
 }

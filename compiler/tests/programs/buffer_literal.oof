@@ -16,13 +16,13 @@ i32 total([]i32 xs) {
 u8 main() {
     mut nums := new [1, 2, 3]
     nums.push(4)
-    io::println("nums len % sum % last %", nums.len, total(&nums), nums[3])
+    io::println(f"nums len {nums.len} sum {total(&nums)} last {nums[3]}")
 
     zeros := new [7; 5]
-    io::println("zeros len % sum %", zeros.len, total(&zeros))
+    io::println(f"zeros len {zeros.len} sum {total(&zeros)}")
 
     none_ := new [0u8; 0]
-    io::println("empty repeat len %", none_.len)
+    io::println(f"empty repeat len {none_.len}")
 
     n := new Node(10, none)
     mut nodes := new [n, new Node(20, some(new Node(21, none))), new Node(30, none)]
@@ -32,27 +32,27 @@ u8 main() {
         s += nd.v
         if some(c) = &nd.next { s += c.v }
     }
-    io::println("nodes len % sum %", nodes.len, s)
+    io::println(f"nodes len {nodes.len} sum {s}")
     while some(nd) = nodes.pop() {
-        io::println("popped %", nd.v)
+        io::println(f"popped {nd.v}")
         if nd.v == 30 { break }
     }
 
     pairs := new [Pair(1, new Node(100, none)), Pair(2, new Node(200, none))]
-    io::println("pair % %", pairs[1].k, pairs[1].n.v)
+    io::println(f"pair {pairs[1].k} {pairs[1].n.v}")
 
     a := 5
     b := 6
     links := new [&a, &b, &a]
     mut ls := 0
     for l in &links { ls += **l }
-    io::println("links sum %", ls)
+    io::println(f"links sum {ls}")
 
     reps := new [&b; 3]
-    io::println("repeated link % %", reps.len, *reps[2])
+    io::println(f"repeated link {reps.len} {*reps[2]}")
 
     // a literal moved into a struct field and consumed by a `for` loop
-    for x in new [3, 2, 1] { io::print("%", x) }
+    for x in new [3, 2, 1] { io::print(f"{x}") }
     io::println("")
     0
 }

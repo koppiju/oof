@@ -15,6 +15,6 @@ u8 main() {
     a.peer = none
     assume unlinked(b)
     b = new Node(3, none)
-    io::println("% %", a.v, b.v)
+    io::println(f"{a.v} {b.v}")
     0
 }

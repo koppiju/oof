@@ -14,7 +14,7 @@ u8 main() {
     mut Outer x = Outer(1, Inner(2, new [i32]))
     &mut i32 r = &mut x.inner.v
     n := measure(&mut x.inner) catch { consume(x.inner) }
-    io::println("% %", n, *r)
+    io::println(f"{n} {*r}")
     0
 }
 

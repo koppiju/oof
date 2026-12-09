@@ -516,15 +516,36 @@ static inline oofrt_header *oofrt_storage_root_of(oofrt_header *holder) {
 void oofrt_buffer_free(oofrt_buffer *buf, unsigned header_words);
 
 /* --------------------------------------------------------------------------------------------- */
-/* output                                                                                        */
+/* formatting                                                                                    */
 /* --------------------------------------------------------------------------------------------- */
 
-void oofrt_print_str(const char *bytes, size_t len);
-void oofrt_print_i64(int64_t v);
-void oofrt_print_u64(uint64_t v);
-void oofrt_print_f64(double v);
-void oofrt_print_bool(bool v);
-void oofrt_print_char(uint8_t c);
-void oofrt_print_newline(void);
+/* Formatted text goes to a sink: standard output (NULL) or a text buffer made by oofrt_text_new (the `sink` of a
+ * `std.fmt::Formatter`). The format specification of a hole (`{x:>8}`, book: `expr/format.md`); NULL is the default
+ * one. */
+typedef struct oofrt_spec {
+    uint8_t fill;
+    uint8_t align;  /* OOFRT_ALIGN_* */
+    uint8_t zero;   /* pad numbers with zeros after the sign */
+    uint8_t radix;  /* OOFRT_RADIX_* */
+    uint32_t width;
+    int32_t precision; /* -1: none */
+} oofrt_spec;
+
+enum { OOFRT_ALIGN_AUTO, OOFRT_ALIGN_LEFT, OOFRT_ALIGN_RIGHT, OOFRT_ALIGN_CENTER };
+enum { OOFRT_RADIX_DECIMAL, OOFRT_RADIX_HEX, OOFRT_RADIX_HEX_UPPER, OOFRT_RADIX_OCTAL, OOFRT_RADIX_BINARY };
+
+void oofrt_out(void *sink, const char *bytes, size_t len);
+void oofrt_fmt_i64(void *sink, int64_t v, const oofrt_spec *spec);
+void oofrt_fmt_u64(void *sink, uint64_t v, const oofrt_spec *spec);
+void oofrt_fmt_f64(void *sink, double v, const oofrt_spec *spec);
+void oofrt_fmt_bool(void *sink, bool v, const oofrt_spec *spec);
+void oofrt_fmt_char(void *sink, uint8_t c, const oofrt_spec *spec);
+void oofrt_fmt_str(void *sink, const uint8_t *bytes, size_t len, const oofrt_spec *spec);
+
+/* text buffers (`.to_str()`, used by `std.fmt`) */
+void *oofrt_text_new(void);
+size_t oofrt_text_len(void *text);
+const char *oofrt_text_data(void *text);
+void oofrt_text_free(void *text);
 
 #endif

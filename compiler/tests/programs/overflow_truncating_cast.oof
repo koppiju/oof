@@ -10,6 +10,6 @@ u8 low(i64 x) {
 }
 
 u8 main() {
-    io::println("%", low(250))
+    io::println(f"{low(250)}")
     low(300)
 }

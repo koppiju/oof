@@ -178,6 +178,7 @@ pub(super) struct Checker<'p> {
     module_static: HashMap<ModuleId, StaticDecl>,
     /// the move types declared `@impl(Clone)`
     derived_clone: HashSet<DefId>,
+    derived_fmt: HashSet<DefId>,
     lang: LangItems,
     /// the type parameters of every generic item
     item_generics: HashMap<DefId, Generics>,
@@ -232,6 +233,7 @@ impl<'p> Checker<'p> {
             module_static: HashMap::new(),
             trait_impls: Vec::new(),
             derived_clone: HashSet::new(),
+            derived_fmt: HashSet::new(),
             lang: LangItems::default(),
             item_generics: HashMap::new(),
             obligations: Vec::new(),
@@ -254,6 +256,7 @@ impl<'p> Checker<'p> {
             traits: self.traits,
             impls: self.trait_impls,
             derived_clone: self.derived_clone,
+            derived_fmt: self.derived_fmt,
             lang: self.lang,
             ..Default::default()
         };

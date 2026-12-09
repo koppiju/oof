@@ -20,6 +20,6 @@ u8 main() {
     for i in 0..h.items.len {
         if some(l) = &h.items[i].leaf { sum += l.v }
     }
-    io::println("%", sum)
+    io::println(f"{sum}")
     0
 }

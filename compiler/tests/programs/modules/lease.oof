@@ -9,7 +9,7 @@ use std.io
 impl Lease {
     @implicit pub u0 drop(Self self) {
         match &self {
-            Lease::Active(t) => io::println("returning token %", t.id),
+            Lease::Active(t) => io::println(f"returning token {t.id}"),
             Lease::Expired => io::println("expired"),
         }
     }

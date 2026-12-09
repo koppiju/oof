@@ -7,7 +7,7 @@ copy struct Node(i32 v)
 @affine struct S(i32 a, *Node b)
 
 impl S {
-    @implicit pub u0 drop(Self self) { io::println("drop s %", self.a) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop s {self.a}") }
 }
 
 copy struct Holder(?&S s)
@@ -16,7 +16,7 @@ u0 escape(&mut Holder h) {
     s := S(1, new Node(2))
     h.s = some(&s)
     x := s.b
-    io::println("moved %", x.v)
+    io::println(f"moved {x.v}")
 }
 
 u8 main() {

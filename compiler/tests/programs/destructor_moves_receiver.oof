@@ -8,7 +8,7 @@ use std.io
 
 @affine struct H(*Leaf l)
 
-u0 keep(H h) { io::println("kept %", h.l.id) }
+u0 keep(H h) { io::println(f"kept {h.l.id}") }
 
 impl H {
     @implicit pub u0 drop(Self self) { keep(self) }

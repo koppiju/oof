@@ -12,6 +12,6 @@ u8 main() {
     r := &*n
     set(&mut x, n)
     x.p = new N(3)
-    io::println("%", r.v)
+    io::println(f"{r.v}")
     0
 }

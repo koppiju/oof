@@ -5,7 +5,7 @@ use std.io
 
 u0 column([]i32 m, usize width, usize col, usize rows) {
     for i in 0..rows {
-        io::println("%", m[i * width + col])
+        io::println(f"{m[i * width + col]}")
     }
 }
 

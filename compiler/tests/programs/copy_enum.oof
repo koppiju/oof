@@ -11,13 +11,13 @@ u8 main() {
     d := c
     e := c
     match e {
-        Color::Rgb(r, g, b) => io::println("% % %", r, g, b),
+        Color::Rgb(r, g, b) => io::println(f"{r} {g} {b}"),
         _ => io::println("other"),
     }
     s := Shape::Line(new 4)
     t := s
     match t {
-        Shape::Line(l) => io::println("line %", *l),
+        Shape::Line(l) => io::println(f"line {*l}"),
         Shape::Dot => io::println("dot"),
     }
     0

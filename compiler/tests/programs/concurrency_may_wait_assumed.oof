@@ -21,6 +21,6 @@ u8 main() {
         outer(false)
     }
     outer(true)
-    lock total as t { io::println("total %", t) }
+    lock total as t { io::println(f"total {t}") }
     0
 }

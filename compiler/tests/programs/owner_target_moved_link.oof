@@ -23,6 +23,6 @@ u8 main() {
         h.r = some(&p.b)
         a := p.a        // moves out of `*p`: the storage of `*p` is freed at the end of the block
     }
-    if some(b) = h.r { io::println("%", *b) }
+    if some(b) = h.r { io::println(f"{*b}") }
     0
 }

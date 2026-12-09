@@ -7,7 +7,7 @@ use std.io
 
 u0 f(&mut Node x, &Node y) {
     x.next = none
-    io::println("%", y.value)
+    io::println(f"{y.value}")
 }
 
 u8 main() {

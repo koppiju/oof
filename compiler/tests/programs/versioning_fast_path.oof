@@ -35,10 +35,10 @@ u8 main() {
     fill(&mut a, 6)
     fill(&mut b, 6)
     multiply(&a, &b, &mut c, 6)
-    io::println("% % % %", c[0], c[7], c[35], trace(&c, 6))
+    io::println(f"{c[0]} {c[7]} {c[35]} {trace(&c, 6)}")
     // a loop that does not run, and one over a part of the matrix
     multiply(&a, &b, &mut c, 0)
     multiply(&a, &b, &mut c, 3)
-    io::println("% % % %", c[0], c[7], c[35], trace(&c, 3))
+    io::println(f"{c[0]} {c[7]} {c[35]} {trace(&c, 3)}")
     0
 }

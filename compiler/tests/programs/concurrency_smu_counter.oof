@@ -22,6 +22,6 @@ u8 main() {
     Promise::join(b)
     Promise::join(c)
     Promise::join(d)
-    lock counter as v, hits as h { io::println("counter % hits %", v, h) }
+    lock counter as v, hits as h { io::println(f"counter {v} hits {h}") }
     0
 }

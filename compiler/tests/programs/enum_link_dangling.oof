@@ -11,6 +11,6 @@ u8 main() {
     r := Ref::One(&*a)
     s := r
     a = new Node(2)                     // destroys the old node while `s` links to it
-    if Ref::One(n) = s { io::println("%", n.value) }
+    if Ref::One(n) = s { io::println(f"{n.value}") }
     0
 }

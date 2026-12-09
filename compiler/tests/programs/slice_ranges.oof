@@ -15,14 +15,14 @@ u0 double([]mut i32 s) {
 
 u8 main() {
     mut arr := [1, 2, 3, 4, 5, 6]
-    io::println("% % % % %", sum(arr[..]), sum(arr[3..5]), sum(arr[..2]), sum(arr[4..]), sum(arr[1..=2]))
+    io::println(f"{sum(arr[..])} {sum(arr[3..5])} {sum(arr[..2])} {sum(arr[4..])} {sum(arr[1..=2])}")
     double(arr[2..4])
-    io::println("% %", arr[2], arr[3])
+    io::println(f"{arr[2]} {arr[3]}")
     mut [i32] v = new [10, 20, 30]
     []i32 all = v[..]
-    io::println("% % %", all.len, sum(all[1..]), sum(v[1..2]))
+    io::println(f"{all.len} {sum(all[1..])} {sum(v[1..2])}")
     []mut i32 tail = v[1..]
     tail[0] = 7
-    io::println("%", v[1])
+    io::println(f"{v[1]}")
     0
 }

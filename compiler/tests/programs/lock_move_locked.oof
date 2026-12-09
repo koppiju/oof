@@ -10,7 +10,7 @@ u8 main() {
     x := S(1, new N(2))
     lock x as v {
         discard x
-        io::println("%", v.n.v)
+        io::println(f"{v.n.v}")
     }
     0
 }

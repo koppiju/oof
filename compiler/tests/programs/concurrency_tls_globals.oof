@@ -8,7 +8,7 @@ use std.io
 @affine struct Log(u32 id)
 
 impl Log {
-    @implicit pub u0 drop(Self self) { io::println("drop log %", self.id) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop log {self.id}") }
 }
 
 [u32] primes() {
@@ -35,10 +35,10 @@ u32 work(u32 k) {
 }
 
 u8 main() {
-    io::println("main: FIRST % seed %", FIRST, seed)
+    io::println(f"main: FIRST {FIRST} seed {seed}")
     a := context { work(1) }->join()
-    io::println("context: %", a)
-    io::println("main: % %", work(3), calls)
+    io::println(f"context: {a}")
+    io::println(f"main: {work(3)} {calls}")
     log = some(Log(1))
     0
 }

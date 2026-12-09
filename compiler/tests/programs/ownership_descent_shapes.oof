@@ -59,14 +59,14 @@ u8 main() {
     mut c := build(3, 1)
     mut d := build(4, 1)
     mut e := build(5, 2)
-    io::println("% % % % %", sum(&*a), sum(&*b), sum(&*c), sum(&*d), sum(&*e))
+    io::println(f"{sum(&*a)} {sum(&*b)} {sum(&*c)} {sum(&*d)} {sum(&*e)}")
     put_kid(&mut *a, b)
-    io::println("%", sum(&*a))
+    io::println(f"{sum(&*a)}")
     put_fixed(&mut *a, c)
-    io::println("%", sum(&*a))
+    io::println(f"{sum(&*a)}")
     put_slot(&mut a.slots[1], d)                // a link into the element storage of `a.slots`
-    io::println("%", sum(&*a))
+    io::println(f"{sum(&*a)}")
     put_pushed(&mut *a, e)
-    io::println("%", sum(&*a))
+    io::println(f"{sum(&*a)}")
     0
 }

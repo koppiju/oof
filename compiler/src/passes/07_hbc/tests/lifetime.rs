@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn local_link_is_uncounted() {
-    let o = run("use std.io\nu8 main() { x := 5\n &i32 r = &x\n io::println(\"%\", *r)\n 0 }");
+    let o = run("use std.io\nu8 main() { x := 5\n &i32 r = &x\n io::println(f\"{*r}\")\n 0 }");
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
     assert!(o.all_proven("main", RtKind::LinkCount));
     let body = &o.mir.bodies[&o.def("main")];
@@ -55,7 +55,7 @@ fn partially_moved_local_keeps_its_storage_check() {
 #[test]
 fn partially_moved_local_with_local_link_is_proven() {
     let o = run("use std.io\ncopy struct N(i32 v)\n@affine struct S(i32 a, *N b)\n\
-         u8 main() { s := S(1, new N(2))\n { r := &s.a\n io::println(\"%\", *r) }\n x := s.b\n 0 }");
+         u8 main() { s := S(1, new N(2))\n { r := &s.a\n io::println(f\"{*r}\") }\n x := s.b\n 0 }");
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
 }
 
@@ -65,7 +65,7 @@ fn partially_moved_local_with_local_link_is_proven() {
 fn link_outliving_its_target_in_a_loop() {
     let o = run("use std.io\nu8 main() { mut ?&i32 r = none\n for i in 0..3 { x := i\n r = some(&x) }\n 0 }");
     assert!(o.hbc.diags.is_empty() && o.all_proven("main", RtKind::LifetimeCheck));
-    let o = run("use std.io\nu8 main() { mut ?&i32 r = none\n for i in 0..3 {\n if some(v) = r { io::println(\"%\", *v) }\n \
+    let o = run("use std.io\nu8 main() { mut ?&i32 r = none\n for i in 0..3 {\n if some(v) = r { io::println(f\"{*v}\") }\n \
                  x := i\n r = some(&x) }\n 0 }");
     let errors: Vec<&str> = o.hbc.diags.iter().map(|d| d.msg.as_str()).collect();
     assert_eq!(errors, ["destroying `x` at the end of the scope, but `r` may still link into it and is used afterwards"]);
@@ -177,7 +177,7 @@ fn lifetime_check_on_an_error_path_is_kept() {
 #[test]
 fn local_linked_to_a_callee_using_its_metadata_keeps_its_header() {
     let o = run("use std.io\ncopy struct I(i32 v)\ncopy struct O(i32 id, I inner)\n\
-         u0 touch(&mut I p) { lock *p as mut v { io::println(\"%\", p.v) } }\n\
+         u0 touch(&mut I p) { lock *p as mut v { io::println(f\"{p.v}\") } }\n\
          copy struct Q(i32 v)\ni32 read(&Q q) { q.v }\n\
          u8 main() { mut o := O(1, I(2))\n touch(&mut o.inner)\n q := Q(3)\n k := read(&q)\n 0 }");
     let main = &o.mir.bodies[&o.def("main")];

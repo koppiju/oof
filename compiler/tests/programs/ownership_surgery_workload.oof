@@ -112,6 +112,6 @@ u8 main() {
             cur = n.next
         }
     }
-    io::println("surgery % % %", h, kept, sum)
+    io::println(f"surgery {h} {kept} {sum}")
     0
 }

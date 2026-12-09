@@ -9,7 +9,7 @@ use std.io
 
 impl Leaf {
     @implicit pub u0 drop(Self self) {
-        io::println("drop leaf %", self.id)
+        io::println(f"drop leaf {self.id}")
     }
 }
 
@@ -38,12 +38,12 @@ i32 weigh(Tree t) {
 i32 take(?*Leaf o) {
     match o {
         some(l) if l.id > 10 => {
-            io::println("big %", l.id)
+            io::println(f"big {l.id}")
             l.id
         },
         some(l) => {
             kept := l
-            io::println("small %", kept.id)
+            io::println(f"small {kept.id}")
             kept.id
         },
         none => -1,
@@ -61,14 +61,14 @@ i32 through_owner(*Tree t) {
 }
 
 u8 main() {
-    io::println("%", weigh(Tree::Pair(new Leaf(5), new Leaf(2))))
-    io::println("%", weigh(Tree::Pair(new Leaf(1), new Leaf(4))))
-    io::println("%", weigh(Tree::Leaf(new Leaf(0))))
-    io::println("%", weigh(Tree::Leaf(new Leaf(7))))
-    io::println("%", take(some(new Leaf(20))))
-    io::println("%", take(some(new Leaf(3))))
-    io::println("%", take(none))
-    io::println("%", through_owner(new Tree::Leaf(new Leaf(8))))
-    io::println("%", through_owner(new Tree::Pair(new Leaf(9), new Leaf(10))))
+    io::println(f"{weigh(Tree::Pair(new Leaf(5), new Leaf(2)))}")
+    io::println(f"{weigh(Tree::Pair(new Leaf(1), new Leaf(4)))}")
+    io::println(f"{weigh(Tree::Leaf(new Leaf(0)))}")
+    io::println(f"{weigh(Tree::Leaf(new Leaf(7)))}")
+    io::println(f"{take(some(new Leaf(20)))}")
+    io::println(f"{take(some(new Leaf(3)))}")
+    io::println(f"{take(none)}")
+    io::println(f"{through_owner(new Tree::Leaf(new Leaf(8)))}")
+    io::println(f"{through_owner(new Tree::Pair(new Leaf(9), new Leaf(10)))}")
     0
 }

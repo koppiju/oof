@@ -361,6 +361,13 @@ impl<'a> Walker<'a, '_> {
         use ast::ExprKind as K;
         match &e.kind {
             K::Lit(_) | K::None | K::Continue => {}
+            K::FStr(parts) => {
+                for part in parts {
+                    if let ast::FStrPart::Hole { expr, .. } = part {
+                        self.expr(expr);
+                    }
+                }
+            }
             K::Path { path, type_args } => {
                 self.value_path(e.id, path, None);
                 type_args.iter().for_each(|t| self.ty(t));

@@ -9,7 +9,7 @@ use std.io
 
 impl Node {
     @implicit pub u0 drop(Self self) {
-        if some(p) = self.peer { io::println("% links to %", self.v, p.v) }
+        if some(p) = self.peer { io::println(f"{self.v} links to {p.v}") }
     }
 }
 

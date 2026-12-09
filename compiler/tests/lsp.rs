@@ -655,7 +655,7 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     let text = "use src.geo.\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "use src.geo."), ["shapes"]);
     let text = "use std.\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "use std."), ["cmp", "io", "prelude"]);
+    assert_eq!(labels(&mut client, text, "use std."), ["cmp", "fmt", "io", "prelude"]);
     let text = "use \nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "use "), ["src", "std"]);
     // items: of a module that the program does not load yet, and of a loaded one

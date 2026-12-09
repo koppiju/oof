@@ -10,6 +10,6 @@ u8 main() {
         touch(&mut x)
         v.v += 1
     }
-    io::println("%", x.v)
+    io::println(f"{x.v}")
     0
 }

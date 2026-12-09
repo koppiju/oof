@@ -121,5 +121,6 @@ fn shared_mutable_objects_keep_the_full_header() {
         "{TREE}copy struct Counter(i64 n)\n\
          u8 main() {{ t := build(1)\n *smu Counter c = new Counter(0)\n lock *c as mut v {{ v.n += 1 }}\n 0 }}"
     ));
-    assert_eq!(layouts(&o), [("Tree".to_string(), HeaderLayout::None)]);
+    assert_eq!(layout(&o, "Tree"), HeaderLayout::None, "{:?}", layouts(&o));
+    assert_eq!(layout(&o, "Counter"), Full, "{:?}", layouts(&o));
 }

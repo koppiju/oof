@@ -9,11 +9,11 @@ u8 main() {
     &Point r = pick(&p, &q, false)
     v := View(r, 5)
     w := v
-    io::println("% % %", r.x, v.p.y, w.p.x)
+    io::println(f"{r.x} {v.p.y} {w.p.x}")
     mut arr := [1, 2, 3, 4]
     []mut i32 s = arr[1..=2]
     s[0] = 20
     for e in &mut arr { *e += 1 }
-    io::println("% % % %", arr[0], arr[1], arr[2], arr[3])
+    io::println(f"{arr[0]} {arr[1]} {arr[2]} {arr[3]}")
     0
 }

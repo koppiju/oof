@@ -50,7 +50,7 @@ u0 show(&?*mut Tree t) {
     if some(n) = t {
         io::print("(")
         show(&n.left)
-        io::print("%", n.v)
+        io::print(f"{n.v}")
         show(&n.right)
         io::print(")")
     } else {
@@ -61,9 +61,9 @@ u0 show(&?*mut Tree t) {
 u8 main() {
     mut list := new Node(1, some(new Node(2, some(new Node(3, some(new Node(4, none)))))))
     unlink_after(&mut *list)
-    io::println("%", digits(&*list))
+    io::println(f"{digits(&*list)}")
     unlink_after(&mut *list.next?!)
-    io::println("%", digits(&*list))
+    io::println(f"{digits(&*list)}")
 
     mut ?*mut Tree root = some(new Tree(4,
         some(new Tree(2, some(new Tree(1, none, none)), some(new Tree(3, none, none)))),

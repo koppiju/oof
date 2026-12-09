@@ -21,10 +21,10 @@ i32 classify(i32 n) {
 }
 
 u8 main() {
-    io::println("% % %", name(Color::Green), classify(5), classify(-3))
+    io::println(f"{name(Color::Green)} {classify(5)} {classify(-3)}")
     ?i32 o = some(4)
     match o {
-        some(v) => io::println("some %", v),
+        some(v) => io::println(f"some {v}"),
         none => io::println("none"),
     }
     b := true

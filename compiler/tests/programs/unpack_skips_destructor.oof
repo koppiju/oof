@@ -5,23 +5,23 @@
 use std.io
 @affine struct Leaf(i32 id)
 impl Leaf {
-    @implicit pub u0 drop(Self self) { io::println("drop leaf %", self.id) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop leaf {self.id}") }
 }
 struct Ticket(i32 n)
 u0 redeem(Ticket t) { n := t.n
  Ticket::drop(t)
- io::println("redeemed %", n) }
+ io::println(f"redeemed {n}") }
 @affine struct Pair(*Leaf a, Leaf b, ?Ticket t)
 impl Pair {
     @implicit pub u0 drop(Self self) {
-        io::println("drop pair % %", self.a.id, self.b.id)
+        io::println(f"drop pair {self.a.id} {self.b.id}")
         if some(t) = self.t { redeem(t) }
     }
 }
 u8 main() {
     p := Pair(new Leaf(1), Leaf(2), none)
     a, _, t := p
-    io::println("unpacked %", a.id)
+    io::println(f"unpacked {a.id}")
     if some(t) = t { redeem(t) }
     q := Pair(new Leaf(3), Leaf(4), some(Ticket(5)))
     io::println("end")

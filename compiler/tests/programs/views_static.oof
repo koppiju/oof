@@ -25,6 +25,6 @@ u8 main() {
         b.v += 1                            // `b` is never locked
     }
     total += scale(&mut *b, 2)
-    io::println("% % %", a.v, b.v, total)
+    io::println(f"{a.v} {b.v} {total}")
     0
 }

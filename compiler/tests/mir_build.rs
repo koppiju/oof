@@ -1225,7 +1225,7 @@ fn contexts_capture_copy_values_by_value() {
     let b = build(
         "use std.io\ncopy struct B(i32 v)\nimpl B { i32 .get() { this.v } }\n@affine struct M(i32 x)\n\
          Promise[i32] worker(u8 id) {\n b := B(2)\n m := M(3)\n \
-         context {\n  io::print(\"%\", id)\n  n := m\n  b.get() + n.x\n }\n}\n\
+         context {\n  io::print(f\"{id}\")\n  n := m\n  b.get() + n.x\n }\n}\n\
          u8 main() { i32 r = Promise::join(worker(1))\n 0 }",
     );
     let modes: Vec<_> = b.typed.contexts.values().cloned().collect();

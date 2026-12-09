@@ -12,7 +12,7 @@ u8 main() {
     Promise::join(p)
     lock pool as mut v {
         while some(c) = v.pop() {
-            io::println("conn %", c.id)
+            io::println(f"conn {c.id}")
             Conn::drop(c)
         }
     }

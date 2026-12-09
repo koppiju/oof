@@ -14,17 +14,17 @@ i32 sum(Point p) { p.x + p.y }
 u8 main() {
     p := Point(1, 2)
     q := p
-    io::println("% %", sum(p), sum(q))
+    io::println(f"{sum(p)} {sum(q)}")
     t := Tagged(p, 7)
     u := t
-    io::println("% %", t.value.x, u.tag)
+    io::println(f"{t.value.x} {u.tag}")
     mut corners := new [Point]
     corners.push(p)
     a := Polygon(Point(0, 0), corners)
     mut b := a.clone()
     b.corners.push(Point(5, 6))
-    io::println("% %", a.corners.len, b.corners.len)
+    io::println(f"{a.corners.len} {b.corners.len}")
     c := a
-    io::println("%", c.corners[0].y)
+    io::println(f"{c.corners[0].y}")
     0
 }

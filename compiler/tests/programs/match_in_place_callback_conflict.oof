@@ -11,7 +11,7 @@ u0 visit(&mut Opt a, &mut Opt b) {
     match a {
         Some(p) => {
             clear(b)
-            io::println("%", p.x)
+            io::println(f"{p.x}")
         }
         Nothing => {}
     }

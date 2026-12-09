@@ -49,7 +49,7 @@ impl Gen {
             let name = struct_name(i);
             out.push(format!("impl {name} {{"));
             if s.has_drop {
-                out.push(format!("    @implicit pub u0 drop(Self self) {{ io::println(\"drop {name} %\", self.v) }}"));
+                out.push(format!("    @implicit pub u0 drop(Self self) {{ io::println(f\"drop {name} {{self.v}}\") }}"));
             }
             for f in methods {
                 out.append(&mut bodies[f]);
@@ -245,7 +245,7 @@ impl Gen {
         let n = self.limits.statements.saturating_sub(self.emitted).max(6);
         self.limits.statements = self.emitted + n;
         self.stmts(n);
-        self.line("io::println(\"cs %\", cs)");
+        self.line("io::println(f\"cs {cs}\")");
         self.line("0");
         self.end_fn("u8 main()")
     }

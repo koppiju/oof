@@ -35,7 +35,7 @@ impl Vector[T] {
 u8 main() {
     mut v := Vector[i64]::with_capacity(16)
     for i in 0..10 { v.push(i * i) }
-    io::println("% % %", v.len, v.get(3), v.get(9))
+    io::println(f"{v.len} {v.get(3)} {v.get(9)}")
     v->drop()
     #own u8 kept = unsafe malloc(8)
     ignore kept                                 // a deliberate leak, listed in the report

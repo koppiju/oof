@@ -10,6 +10,6 @@ u8 main() {
     r := &*a
     t := Pair(a, b)
     discard t
-    io::println("%", r.v)
+    io::println(f"{r.v}")
     0
 }

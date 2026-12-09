@@ -16,10 +16,10 @@ u64 factorial(u64 n) {
 }
 
 u8 main() {
-    io::println("fib(20) = %", fib(20))
-    io::println("10! = %", factorial(10))
+    io::println(f"fib(20) = {fib(20)}")
+    io::println(f"10! = {factorial(10)}")
     x := 7
     y := 3
-    io::println("% % % %", x / y, x % y, -x / y, x * y)
+    io::println(f"{x / y} {x % y} {-x / y} {x * y}")
     0
 }

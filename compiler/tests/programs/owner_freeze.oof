@@ -6,7 +6,7 @@ use std.io
 @affine struct Node(i32 v, ?*mut Node next)
 
 impl Node {
-    @implicit pub u0 drop(Self self) { io::println("drop %", self.v) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.v}") }
 }
 
 *mut Node build(i32 n) {
@@ -27,10 +27,10 @@ u8 main() {
     *mut Node l = build(3)
     l.v = 10                               // the target of a `*mut Node` is mutable
     *Node frozen = l                       // freezing: from now on every node is read-only
-    io::println("sum %", sum(&*frozen))
+    io::println(f"sum {sum(&*frozen)}")
     v, rest := *frozen                     // the unique owner may take the frozen value apart
     if some(second) = rest {               // `rest` is a `?*Node`: still frozen
-        io::println("first % second %", v, second.v)
+        io::println(f"first {v} second {second.v}")
     }
     0
 }

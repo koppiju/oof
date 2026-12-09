@@ -12,7 +12,7 @@ Promise[u0] worker(u8 id) {
     context {
         for i in 0 .. 300 {
             lock x as mut r {
-                if VERBOSE { io::print("Thread[%]::Count[%]::r = %\n", id, i, r) }
+                if VERBOSE { io::print(f"Thread[{id}]::Count[{i}]::r = {r}\n") }
                 r += 1
             }
         }
@@ -22,6 +22,6 @@ Promise[u0] worker(u8 id) {
 u8 main() {
     workers := for i in 0 .. 10u8 { worker(i) }
     for w in workers { w->join() }
-    lock x as r { io::println("x = %", r) }
+    lock x as r { io::println(f"x = {r}") }
     0
 }

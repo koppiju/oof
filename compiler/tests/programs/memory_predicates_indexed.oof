@@ -9,8 +9,8 @@ u8 main() {
     a := [new Node(1), new Node(2)]
     l := &a[1].v
     mut i := 0usize
-    io::println("a[%]: %", i, unlinked(a[i]))
+    io::println(f"a[{i}]: {unlinked(a[i])}")
     i = 1
-    io::println("a[%]: % (l = %)", i, unlinked(a[i]), *l)
+    io::println(f"a[{i}]: {unlinked(a[i])} (l = {*l})")
     0
 }

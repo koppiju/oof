@@ -18,6 +18,6 @@ u8 main() {
     }
     bump(l)
     i32 r = Promise::join(p)
-    io::println("%", r)
+    io::println(f"{r}")
     0
 }

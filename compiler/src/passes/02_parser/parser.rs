@@ -633,6 +633,7 @@ pub(super) fn describe(kind: &TokenKind) -> String {
         TokenKind::Float { .. } => "floating point literal".to_string(),
         TokenKind::Char(_) => "character literal".to_string(),
         TokenKind::Str(_) => "string literal".to_string(),
+        TokenKind::FStr(_) => "f-string".to_string(),
         TokenKind::Punct(p) => format!("`{}`", punct_str(*p)),
         TokenKind::Error => "invalid token".to_string(),
         TokenKind::Eof => "end of input".to_string(),

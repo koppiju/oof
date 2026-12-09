@@ -4,19 +4,19 @@
 use std.io
 @affine struct Leaf(i32 id)
 impl Leaf {
-    @implicit pub u0 drop(Self self) { io::println("drop leaf %", self.id) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop leaf {self.id}") }
 }
 @affine struct Holder(*Leaf l, i32 k)
 impl Holder {
     @implicit pub u0 drop(Self self) {
         l, k := self
-        io::println("holder unpacked % %", l.id, k)
+        io::println(f"holder unpacked {l.id} {k}")
     }
 }
 @affine struct Watcher(?&Leaf w)
 impl Watcher {
     @implicit pub u0 drop(Self self) {
-        match self.w { some(x) => io::println("watcher sees %", x.id), none => io::println("none") }
+        match self.w { some(x) => io::println(f"watcher sees {x.id}"), none => io::println("none") }
     }
 }
 u8 main() {

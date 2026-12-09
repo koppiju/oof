@@ -10,6 +10,6 @@ u8 main() {
         x := new N(i)
         r = some(&*x)
     }
-    if some(l) = r { io::println("%", l.v) }
+    if some(l) = r { io::println(f"{l.v}") }
     0
 }

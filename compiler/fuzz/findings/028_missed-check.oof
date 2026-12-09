@@ -17,7 +17,7 @@ impl S0 {
     }
     u0 mut.reset() {
         *this = S0(2, new L(5), new L(6))
-        io::println("reset %", this.a.v)
+        io::println(f"reset {this.a.v}")
     }
 }
 u8 main() {

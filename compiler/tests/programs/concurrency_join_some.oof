@@ -11,7 +11,7 @@ u8 main() {
     }
     mut joined := 0
     while joined < 2 {
-        if some(p) = ps.pop() { io::println("joined %", p->join()) }
+        if some(p) = ps.pop() { io::println(f"joined {p->join()}") }
         joined += 1
     }
     0
