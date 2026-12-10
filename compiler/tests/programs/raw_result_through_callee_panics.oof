@@ -1,0 +1,46 @@
+//@ panic: R0001 in eat failed: the object is destroyed or relocated while links to it still exist
+// A link converted to a raw pointer escapes: `addr` returns the pointer its callee makes from the link it is given. The
+// caller makes a link into the heap storage of `h` from the pointer, so `eat`, which is given `h`, must keep the check
+// of its `pop` (`hbc/lifetime.md`, "Links into owned storage").
+use std.io
+struct View([]u8 bytes)
+struct Holder(?[u8] buf)
+
+impl Holder {
+    @implicit pub u0 drop(Self self) {
+        if some(b) = self.buf {
+            mut all := b
+            while some(x) = all.pop() { discard x }
+        }
+    }
+}
+
+u0 keep(&mut [View] vs, &[u8] b) { vs.push(View(b[..])) }
+
+Holder fresh() {
+    mut [u8] b = new [u8]
+    b.push(1)
+    b.push(2)
+    Holder(some(b))
+}
+#mut Holder inner(&mut Holder h) { h as #mut Holder }
+#mut Holder addr(&mut Holder h) { inner(h) }
+u0 eat(Holder h) {
+    if some(b) = h.buf {
+        mut all := b
+        while some(x) = all.pop() { discard x }
+    }
+}
+u8 main() {
+    mut [View] vs = new [View]
+    {
+        mut h := fresh()
+        hp := addr(&mut h)
+        unsafe { if some(b) = &(*hp).buf { keep(&mut vs, &b) } }
+        eat(h)
+    }
+    x := vs[0].bytes[0]
+    io::println(x)
+    discard vs
+    0
+}
