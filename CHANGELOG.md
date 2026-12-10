@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Fixed an unsound case of `sync` storage: a function that reached locked storage only through a link stored in a
+  value it was given (`put(&mut holder, y)` with `holder` built from `&mut d.items` inside the `lock` block) could
+  move `y` into the storage without the isolation check of values that move into `sync` storage. A link into `y`
+  taken before then read the storage outside of any lock. The value is now checked at the call like the argument
+  of a function that is given the link itself; a callee that could move in a value the caller cannot check is a
+  compile error.
 - Fixed (memory safety): a value taken out of storage that the caller of a function may still link into (an
   element popped from an array parameter) and then stored somewhere else by a callee — `add(&mut list, item)`,
   or a callee that reaches the list only through a link stored behind its parameter — lost that origin when the

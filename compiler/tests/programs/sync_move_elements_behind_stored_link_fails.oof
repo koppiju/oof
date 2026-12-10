@@ -1,0 +1,30 @@
+//@ panic: runtime check T0001 in store failed: the value is not isolated: a link from outside points into it
+//@ report: T0001  check           isolation
+// As `sync_move_behind_stored_link_fails`, with a callee that pushes the elements one by one.
+use std.io
+
+struct Todo(u64 id, [char] title)
+struct Todos([Todo] items, u64 next)
+struct Into(&mut [Todo] list)
+
+sync Todos todos = Todos(new [Todo], 1)
+
+u0 put(&mut Into h, [Todo] y) {
+    for t in y { h.list.push(t) }
+}
+
+u0 store([Todo] y) {
+    lock todos as mut d {
+        mut h := Into(&mut d.items)
+        put(&mut h, y)
+    }
+}
+
+u8 main() {
+    mut y := new [Todo]
+    y.push(Todo(1, "first".copy()))
+    first := &y[0]
+    store(y)
+    io::println(f"{first.id}")
+    0
+}

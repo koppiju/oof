@@ -566,8 +566,10 @@ ended, needs nothing. A link variable that still points into the value and is us
 above. Where the analysis cannot tell — the value is a parameter and the callers may still link into it, or links
 into it may be stored in other objects — an isolation check `T` stays: it reads the link counts of the storage the
 value owns when the value moves, panics if one is not zero, and is listed in the
-[report](hbc/report.md) like every check. A function that is lent locked storage for writing gets its value
-arguments (and the targets of its other `&mut` arguments, out of which it could move values) checked at the call;
+[report](hbc/report.md) like every check. A function that is lent locked storage for writing — it is given a
+mutable link into it, or a value that holds such a link (`put(&mut holder, y)` with a `holder` built from
+`&mut d.items`) — gets its value arguments (and the targets of its other `&mut` arguments, out of which it could
+move values) checked at the call;
 if it could move in a value that the caller cannot check — one it reaches through links stored in its arguments —
 the call is a compile error.
 
