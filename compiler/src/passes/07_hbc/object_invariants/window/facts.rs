@@ -27,7 +27,7 @@ impl<'r> Exec<'_, 'r> {
     /// Records the facts the window starts with ([`State::assume`]): the object the one local points to is owned by
     /// the object the other denotes.
     pub(super) fn assume(&mut self) -> Res<()> {
-        for (l, g) in std::mem::take(&mut self.st.assume_none) {
+        for (l, g) in std::mem::take(&mut self.st.pending.assume_none) {
             if !self.st.holding.contains(&l) {
                 continue;
             }
@@ -38,7 +38,7 @@ impl<'r> Exec<'_, 'r> {
             }
         }
         // the objects that were passed to the window are named (a case split of `denoted` executes this again)
-        for l in self.st.assume_transit.clone() {
+        for l in self.st.pending.assume_transit.clone() {
             if !self.st.holding.contains(&l) {
                 continue;
             }
@@ -52,9 +52,9 @@ impl<'r> Exec<'_, 'r> {
                 }
             }
         }
-        self.st.assume_transit.clear();
-        let emptied = self.st.assume_view.map(|v| v.value);
-        for r in std::mem::take(&mut self.st.assume) {
+        self.st.pending.assume_transit.clear();
+        let emptied = self.st.pending.assume_view.map(|v| v.value);
+        for r in std::mem::take(&mut self.st.pending.assume) {
             // (in the heap a view describes, its variable is empty)
             if !self.st.holding.contains(&r.below) || emptied == Some(r.below) || emptied == Some(r.holder) {
                 continue;
@@ -66,7 +66,7 @@ impl<'r> Exec<'_, 'r> {
                 self.st.within_start.push(fact);
             }
         }
-        for r in std::mem::take(&mut self.st.assume_fields) {
+        for r in std::mem::take(&mut self.st.pending.assume_fields) {
             if emptied.is_some_and(|e| r.names(e)) {
                 continue;
             }
@@ -78,7 +78,7 @@ impl<'r> Exec<'_, 'r> {
         }
         self.assume_carried()?;
         self.assume_ix()?;
-        if let Some(view) = self.st.assume_view.take() {
+        if let Some(view) = self.st.pending.assume_view.take() {
             // the heap is the one the view describes after `value = move obj.field`
             let field = self.view_field(view);
             self.statement(&StatementKind::Assign(Place::local(view.value), Rvalue::Use(Operand::Move(field.clone()))))?;

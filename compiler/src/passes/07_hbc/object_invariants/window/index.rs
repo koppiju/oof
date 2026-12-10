@@ -169,10 +169,10 @@ impl Window<'_> {
                 None
             }
             Candidate::ElemPlaced { place, .. } => {
-                live.flat_map(Self::kept_adds).all(|a| a.placed.contains(&place)).not_then("a link is stored in a bucket its key is not placed in")
+                live.flat_map(|ix| Self::kept_adds(ix)).all(|a| a.placed.contains(&place)).not_then("a link is stored in a bucket its key is not placed in")
             }
             Candidate::ElemDistinct { key, .. } => {
-                live.flat_map(Self::kept_adds).all(|a| a.fresh.contains(&key)).not_then("a link is stored into a bucket that may have its key already")
+                live.flat_map(|ix| Self::kept_adds(ix)).all(|a| a.fresh.contains(&key)).not_then("a link is stored into a bucket that may have its key already")
             }
             _ => None,
         }
@@ -226,7 +226,7 @@ impl<'r> Exec<'_, 'r> {
         let mut ix = Ix::new(k, o, self.st.objs[o].kind != Kind::New);
         // (a field that was written with something else than an index value is not followed)
         ix.tainted = self.st.lost.contains(&slot) || !self.st.is_unwritten(slot) || matches!(self.st.val(o, i), Some(v) if v != V::Unknown);
-        self.st.ixs.push(ix);
+        self.st.ixs.push(ix.into());
         let x = self.st.ixs.len() - 1;
         if !self.st.lost.contains(&slot) {
             if self.st.is_unwritten(slot) {
@@ -242,7 +242,7 @@ impl<'r> Exec<'_, 'r> {
     pub(super) fn new_index(&mut self, o: Sym, i: u32) -> V {
         let field = FieldRef { strukt: self.st.objs[o].ty, field: i };
         let k = self.w.inv.indexes.of_field(field).expect("an index field");
-        self.st.ixs.push(Ix::new(k, o, false));
+        self.st.ixs.push(Ix::new(k, o, false).into());
         V::Ix(self.st.ixs.len() - 1)
     }
 
@@ -518,7 +518,7 @@ impl<'r> Exec<'_, 'r> {
 
     /// Records the facts about indexes the window starts with ([`State::assume_ix`]).
     pub(super) fn assume_ix(&mut self) -> Res<()> {
-        for fact in self.st.assume_ix.clone() {
+        for fact in self.st.pending.assume_ix.clone() {
             if !fact.locals().iter().all(|l| self.names_local(*l)) {
                 continue;
             }
@@ -579,7 +579,7 @@ impl<'r> Exec<'_, 'r> {
                 }
             }
         }
-        self.st.assume_ix.clear();
+        self.st.pending.assume_ix.clear();
         Ok(())
     }
 

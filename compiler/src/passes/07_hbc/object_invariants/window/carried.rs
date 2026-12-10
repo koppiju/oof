@@ -299,7 +299,7 @@ impl<'r> Exec<'_, 'r> {
     pub(super) fn assume_carried(&mut self) -> Res<()> {
         let (rel, inv) = (self.w.rel, self.w.inv);
         // (first which locals point to the same object, before the other facts name what they point to)
-        for fact in self.st.assume_carried.clone() {
+        for fact in self.st.pending.assume_carried.clone() {
             let Carried::Same(a, b) = fact else { continue };
             let names = |st: &State, l: Local| st.holding.contains(&l) || self.w.link_parameter(l);
             if !names(&self.st, a) || !names(&self.st, b) {
@@ -315,9 +315,9 @@ impl<'r> Exec<'_, 'r> {
                 }
             }
         }
-        for fact in self.st.assume_carried.clone() {
+        for fact in self.st.pending.assume_carried.clone() {
             if let Carried::Ix(f) = fact {
-                self.st.assume_ix.push(f);
+                self.st.pending.assume_ix.push(f);
                 continue;
             }
             if matches!(fact, Carried::Same(..)) {
@@ -401,7 +401,7 @@ impl<'r> Exec<'_, 'r> {
                 }
             }
         }
-        self.st.assume_carried.clear();
+        self.st.pending.assume_carried.clear();
         Ok(())
     }
 
