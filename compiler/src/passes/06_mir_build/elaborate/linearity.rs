@@ -117,8 +117,9 @@ pub(super) struct LinearityChecker<'t, 'a> {
 /// The struct or enum whose explicit destructor or error-path destructor the body of `owner` is, if any: destroying
 /// the body's parameter `self` destroys only its fields or payload.
 pub(super) fn explicit_destructor_of(tcx: &TyCx, owner: DefId) -> Option<DefId> {
-    let destructor = tcx.typed.destructor_owner(owner).filter(|(_, d)| !d.implicit).map(|(owner, _)| owner);
-    destructor.or_else(|| tcx.typed.on_error_owner(owner))
+    let owners = tcx.destructor_owners();
+    let destructor = owners.destructor_owner(owner).filter(|(_, d)| !d.implicit).map(|(owner, _)| owner);
+    destructor.or_else(|| owners.on_error_owner(owner))
 }
 
 impl<'t, 'a> LinearityChecker<'t, 'a> {
@@ -127,10 +128,10 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             tcx,
             module,
             explicit_destructor_of: explicit_destructor_of(tcx, body.owner),
-            implicit_destructor_of: tcx.typed.implicit_destructor_owner(body.owner),
+            implicit_destructor_of: tcx.destructor_owners().implicit_destructor_owner(body.owner),
             reported: HashSet::new(),
             reported_members: HashSet::new(),
-            in_on_error_destructor: tcx.typed.on_error_owner(body.owner).is_some(),
+            in_on_error_destructor: tcx.destructor_owners().on_error_owner(body.owner).is_some(),
             diags: Vec::new(),
             releases: Vec::new(),
         }
@@ -278,7 +279,8 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         for a in parts {
             let Role::ErrorDrop { dtor, .. } = a.role else { continue };
             let method = tcx.program.def(dtor).name.clone();
-            let ty = tcx.typed.on_error_owner(dtor).map_or_else(|| method.clone(), |o| self.decl_name(o).to_string());
+            let owner = tcx.destructor_owners().on_error_owner(dtor);
+            let ty = owner.map_or_else(|| method.clone(), |o| self.decl_name(o).to_string());
             self.releases.push(ErrorRelease {
                 item: body.owner,
                 module: self.module,

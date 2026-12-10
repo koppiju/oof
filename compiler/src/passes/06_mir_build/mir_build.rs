@@ -151,12 +151,12 @@ fn add_lifted_fn(
 /// The type of a sized place of `body` (implicit dereferences of fields and indices included), for tools and tests
 /// that inspect the MIR.
 pub fn place_ty(program: &Program, typed: &Typed, body: &mir::Body, place: &mir::Place) -> Option<TyId> {
-    TyCx { program, typed }.place_ty_id(&body.locals, place)
+    TyCx::new(program, typed).place_ty_id(&body.locals, place)
 }
 
 /// Lowers every function body and every global initializer of the program to MIR.
 pub fn build(program: &Program, typed: &Typed) -> MirOutput {
-    let tcx = TyCx { program, typed };
+    let tcx = TyCx::new(program, typed);
     let held = lower::held_types(&tcx);
     let mut out = MirOutput::default();
 
@@ -200,7 +200,7 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
 /// copy type).
 pub fn check_linearity(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
     lift(program, typed);
-    let tcx = TyCx { program, typed };
+    let tcx = TyCx::new(program, typed);
     let held = lower::held_types(&tcx);
     let mut diags = Vec::new();
     for (def, hir_body, ret) in items(typed) {

@@ -99,7 +99,7 @@ fn summaries_of(src: &str, check: impl FnOnce(&dyn Fn(&str) -> regions::RegionSu
     let program = load_source(src, &mut diags);
     let typed = check_program(&program, &mut diags);
     let mir = mir_build::build(&program, &typed);
-    let tcx = TyCx { program: &program, typed: &typed };
+    let tcx = TyCx::new(&program, &typed);
     let rel = TypeRel::new(&tcx);
     let mut s = summaries::compute(&rel, &mir.bodies);
     regions::analyze(&rel, &mir.bodies, &mut s);

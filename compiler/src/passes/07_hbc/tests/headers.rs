@@ -7,7 +7,7 @@ use crate::datastructures::layout::HeaderLayout::{self, Count, Full, Views};
 /// The heap root types with less than the full header and their layouts: `T` for objects, `[E]` for element
 /// storage.
 fn layouts(o: &Out) -> Vec<(String, HeaderLayout)> {
-    let tcx = TyCx { program: &o.program, typed: &o.typed };
+    let tcx = TyCx::new(&o.program, &o.typed);
     let h = &o.hbc.headers;
     let objects = h.objects().map(|(t, l)| (tcx.ty_str(t), l));
     objects.chain(h.buffer_elems().map(|(t, l)| (format!("[{}]", tcx.ty_str(t)), l))).collect()
@@ -131,7 +131,7 @@ fn shared_mutable_objects_keep_the_full_header() {
 
 /// The names of the start root types.
 fn start_roots(o: &Out) -> Vec<String> {
-    let tcx = TyCx { program: &o.program, typed: &o.typed };
+    let tcx = TyCx::new(&o.program, &o.typed);
     o.hbc.headers.start_roots().map(|t| tcx.ty_str(t)).collect()
 }
 
@@ -156,7 +156,7 @@ fn objects_linked_only_as_a_whole_are_start_roots() {
 
 /// The names of the start link types (typed count updates).
 fn start_links(o: &Out) -> Vec<String> {
-    let tcx = TyCx { program: &o.program, typed: &o.typed };
+    let tcx = TyCx::new(&o.program, &o.typed);
     o.hbc.headers.start_links().map(|t| tcx.ty_str(t)).collect()
 }
 

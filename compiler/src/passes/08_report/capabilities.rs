@@ -52,7 +52,7 @@ pub fn violations(
     if !bodies.keys().any(|f| Capability::ALL.into_iter().any(|c| declares(*f, c))) {
         return Vec::new();
     }
-    let tcx = TyCx { program, typed };
+    let tcx = TyCx::new(program, typed);
     let rel = TypeRel::new(&tcx);
     let finder = Sites::new(&rel, table, stack, bodies);
     let sites: HashMap<DefId, Vec<Site>> = bodies.iter().map(|(f, b)| (*f, finder.of(b))).collect();
@@ -80,7 +80,7 @@ pub fn sites_text(
     stack: &StackPlan,
     cap: Capability,
 ) -> String {
-    let tcx = TyCx { program, typed };
+    let tcx = TyCx::new(program, typed);
     let rel = TypeRel::new(&tcx);
     let finder = Sites::new(&rel, table, stack, bodies);
     let mut lines = Vec::new();

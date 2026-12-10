@@ -28,7 +28,7 @@ fn scopes(o: &Out, f: &str) -> Vec<Option<DescentScope>> {
 
 /// The header of heap objects of the struct `name`.
 fn object_layout(o: &Out, name: &str) -> HeaderLayout {
-    let tcx = TyCx { program: &o.program, typed: &o.typed };
+    let tcx = TyCx::new(&o.program, &o.typed);
     let listed = o.hbc.headers.objects().find(|(t, _)| tcx.ty_str(*t) == name);
     listed.map_or(HeaderLayout::Full, |(_, l)| l)
 }
@@ -80,7 +80,7 @@ fn the_scope_of_a_descent_is_pruned_by_type() {
     );
     let o = run_repr(&src, HbcMode::Optimized, OwnershipRepr::Descent);
     let scope = scopes(&o, "link").remove(0).expect("a descent");
-    let tcx = TyCx { program: &o.program, typed: &o.typed };
+    let tcx = TyCx::new(&o.program, &o.typed);
     // (the generic parameters of the library are root types of their own; no value has such a type)
     let named = |set: &std::collections::BTreeSet<_>, name: &str| set.iter().any(|t| tcx.ty_str(*t) == name);
     assert!(!scope.any);

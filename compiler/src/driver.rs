@@ -489,7 +489,7 @@ fn dump_mir(checked: &Checked) {
             i.verdict
         );
     }
-    let tcx = mir_build::TyCx { program, typed };
+    let tcx = mir_build::TyCx::new(program, typed);
     for (t, layout) in hbc.headers.objects() {
         eprintln!("header {}: objects of type {}", layout.name(), tcx.ty_str(t));
     }

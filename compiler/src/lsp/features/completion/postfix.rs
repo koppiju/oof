@@ -65,7 +65,7 @@ impl FileView<'_> {
         if receiver.passing == Passing::Value && matches!(typed.types.kind(receiver.ty), TyKind::Raw { own: true, .. }) {
             let ignore = format!("ignore({})", receiver.text);
             calls.push(Call { def: None, name: "ignore".into(), text: ignore });
-            let tcx = TyCx { program: &self.analysis.program, typed };
+            let tcx = TyCx::new(&self.analysis.program, typed);
             for freer in tcx.raw_freers(self.module).into_iter().filter(|f| self.calls_by(f.def, &f.name)) {
                 let text = freer.call(&tcx, receiver.text, receiver.ty);
                 calls.push(Call { def: Some(freer.def), name: freer.name, text });

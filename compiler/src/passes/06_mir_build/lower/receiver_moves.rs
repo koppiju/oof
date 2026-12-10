@@ -45,7 +45,7 @@ pub(crate) fn moved_fields_read_by_destructors<'b>(
 ) -> Vec<Diag> {
     let mut reads: BTreeMap<DefId, (ModuleId, ReceiverReads)> = BTreeMap::new();
     for (module, body) in bodies.clone() {
-        if let Some(def) = tcx.typed.implicit_destructor_owner(body.owner) {
+        if let Some(def) = tcx.destructor_owners().implicit_destructor_owner(body.owner) {
             reads.insert(def, (module, receiver_reads(body)));
         }
     }
@@ -102,7 +102,7 @@ fn error(tcx: &TyCx, m: &FieldMove, dtor_module: ModuleId, read: Span, whole: bo
 
 /// The moves of `body` out of a (part of a) field of a struct with an implicit destructor, except takes of optionals.
 fn field_moves(tcx: &TyCx, module: ModuleId, body: &Body) -> Vec<FieldMove> {
-    let receiver_of_destructor = tcx.typed.implicit_destructor_owner(body.owner).is_some();
+    let receiver_of_destructor = tcx.destructor_owners().implicit_destructor_owner(body.owner).is_some();
     let mut out = Vec::new();
     for bb in &body.blocks {
         let stmts = bb.statements.iter().flat_map(|st| match &st.kind {

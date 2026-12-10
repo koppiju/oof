@@ -15,7 +15,7 @@ fn inverse_relations_agree_with_their_definitions() {
     let mut diags = Diags::default();
     let program = load_source(src, &mut diags);
     let typed = check_program(&program, &mut diags);
-    let tcx = TyCx { program: &program, typed: &typed };
+    let tcx = TyCx::new(&program, &typed);
     let rel = TypeRel::new(&tcx);
     let types: Vec<TyId> = (0..typed.types.len()).map(|i| TyId(i as u32)).collect();
     for &u in &types {
@@ -44,7 +44,7 @@ fn inner_destructors_run_inside_the_value() {
     let mut diags = Diags::default();
     let program = load_source(src, &mut diags);
     let typed = check_program(&program, &mut diags);
-    let tcx = TyCx { program: &program, typed: &typed };
+    let tcx = TyCx::new(&program, &typed);
     let rel = TypeRel::new(&tcx);
     let def = |name: &str| program.defs.iter().find(|(_, d)| d.name == name).expect("struct").0;
     let ty = |name: &str| {

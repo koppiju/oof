@@ -8,7 +8,7 @@ fn summaries_of(src: &str, check: impl FnOnce(&summaries::Summaries, &dyn Fn(&st
     let program = load_source(src, &mut diags);
     let typed = check_program(&program, &mut diags);
     let mir = mir_build::build(&program, &typed);
-    let tcx = TyCx { program: &program, typed: &typed };
+    let tcx = TyCx::new(&program, &typed);
     let rel = TypeRel::new(&tcx);
     let mut s = summaries::compute(&rel, &mir.bodies);
     summaries::compute_metadata_uses(&rel, &mir.bodies, &mut s);

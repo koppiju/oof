@@ -37,7 +37,7 @@ use crate::utils::items::def_module;
 /// the errors (uses a context cannot make, futures that may outlive the locals their context links to, links in
 /// shared-mutable storage).
 pub(super) fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
-    let mut diags = storage::sync_storage_rule(&TyCx { program, typed });
+    let mut diags = storage::sync_storage_rule(&TyCx::new(program, typed));
     let mut defs: Vec<DefId> = typed.bodies.keys().copied().collect();
     defs.sort();
     let mut queue: VecDeque<DefId> = defs.into();
@@ -61,7 +61,7 @@ pub(super) fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
     let mut defs: Vec<DefId> = typed.bodies.keys().copied().collect();
     defs.sort();
     for def in defs {
-        diags.extend(structured::check(&TyCx { program, typed }, &typed.bodies[&def], &typed.joined_params));
+        diags.extend(structured::check(&TyCx::new(program, typed), &typed.bodies[&def], &typed.joined_params));
     }
     for (def, (_, body)) in &typed.statics {
         if let Some(c) = body.find_outermost(is_context) {
@@ -88,7 +88,7 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, ctx: ExprId, n
     let module = def_module(program, def);
     let body = typed.bodies[&def].clone();
     let ExprKind::Context { body: inner, executor } = body.expr(ctx).kind else { unreachable!("not a context block") };
-    let captured = captures::classify(&TyCx { program, typed }, &body, inner)
+    let captured = captures::classify(&TyCx::new(program, typed), &body, inner)
         .map_err(|b| {
             Diag::error(module, b.span, b.msg)
                 .local_label(b.decl.0, b.decl.1)

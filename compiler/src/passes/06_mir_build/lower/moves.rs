@@ -325,7 +325,7 @@ impl Builder<'_, '_> {
 
     /// Whether the body is an `@implicit` destructor (whose receiver `self` is `Local(1)`).
     fn is_implicit_destructor(&self) -> bool {
-        self.tcx.typed.implicit_destructor_owner(self.owner).is_some()
+        self.tcx.destructor_owners().implicit_destructor_owner(self.owner).is_some()
     }
 
     /// `d` with a label at the declaration of the struct field `field`, proposing to make it optional.

@@ -42,7 +42,7 @@ pub(super) struct CallGraph<'p> {
 impl<'p> CallGraph<'p> {
     /// The call graph of the bodies (after hybrid borrow checking) of `program`.
     pub fn new(program: &'p Program, typed: &Typed, bodies: &HashMap<DefId, Body>) -> CallGraph<'p> {
-        let tcx = TyCx { program, typed };
+        let tcx = TyCx::new(program, typed);
         let rel = TypeRel::new(&tcx);
         let mut calls_of: HashMap<DefId, Vec<Call>> = HashMap::new();
         let mut returns_link = HashSet::new();

@@ -84,7 +84,7 @@ pub(crate) fn unpacked_linked_receivers<'b>(
         .iter()
         .zip(&bodies)
         .filter_map(|(module, body)| {
-            let def = tcx.typed.implicit_destructor_owner(body.owner)?;
+            let def = tcx.destructor_owners().implicit_destructor_owner(body.owner)?;
             let at = receiver_unpacking(body)?;
             Some(Unpacking { module: *module, def, ty: body.local(RECEIVER).ty, at })
         })
@@ -177,7 +177,7 @@ fn destruction_code(tcx: &TyCx, bodies: &[&Body]) -> Vec<bool> {
     let by_def: HashMap<DefId, usize> = bodies.iter().enumerate().map(|(b, body)| (body.owner, b)).collect();
     let mut addressed = Vec::new();
     let mut work: Vec<usize> =
-        (0..bodies.len()).filter(|b| tcx.typed.destructor_owner(bodies[*b].owner).is_some()).collect();
+        (0..bodies.len()).filter(|b| tcx.destructor_owners().destructor_owner(bodies[*b].owner).is_some()).collect();
     for body in bodies {
         let statements = body.blocks.iter().flat_map(|bb| &bb.statements);
         let mut operands: Vec<&Operand> = statements
