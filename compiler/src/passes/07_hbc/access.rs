@@ -169,7 +169,7 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>, regions: &R
         views.for_each_point(&mut |at, held| {
             let Some(StatementKind::Rt(op)) = body.blocks[at.0].statements.get(at.1).map(|st| &st.kind) else { return };
             let RtOpKind::CheckAccess { place, write, lent } = &op.kind else { return };
-            let held: Vec<&View> = held.iter().map(|v| &views.views[*v]).collect();
+            let held: Vec<&View> = held.views().iter().map(|v| &views.views[*v]).collect();
             // an access through the target of a foreign-free parameter runs under no view of the callers (D243)
             let own: Option<Param> = through_param(rel, &defs, place).map(|q| (d, q));
             let under = if own.is_some_and(|p| free.contains(&p)) { &none } else { under };
@@ -396,7 +396,9 @@ impl Timing {
         for d in sorted_defs(bodies) {
             let views = &views[&d];
             views.for_each_point(&mut |point, here| {
-                for id in at.get(&(d, point)).into_iter().flatten() {
+                let Some(ids) = at.get(&(d, point)) else { return };
+                let here = here.views();
+                for id in ids {
                     held.entry(*id).or_default().extend(here.iter().flat_map(|v| registrations(&views.views[*v])));
                 }
             });
@@ -644,7 +646,9 @@ pub(crate) fn erasable_context_views(
         // the views that may be held at each reader of this body
         let mut held_at: HashMap<InstrId, BTreeSet<usize>> = HashMap::new();
         views.for_each_point(&mut |at, held| {
-            for r in at_point.get(&(d, at)).into_iter().flatten() {
+            let Some(readers) = at_point.get(&(d, at)) else { return };
+            let held = held.views();
+            for r in readers {
                 held_at.entry(r.id).or_default().extend(held.iter().copied());
             }
         });
