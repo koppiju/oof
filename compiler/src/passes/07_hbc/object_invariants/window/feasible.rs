@@ -2,15 +2,20 @@
 //! window check and the questions about struct types behind them.
 
 use super::*;
+use crate::passes::hbc::object_invariants::state::KeyedPart;
 
 impl Window<'_> {
     /// Whether the state is possible: by its start part ([`Self::feasible_start`]), which is known without the check
     /// for a state whose start part is that of a state found feasible before (a feasible state remembers its start
     /// part), and by the candidates about keys ([`Self::feasible_keyed`]): what they rule out depends on scalars and
-    /// on the contents of indexes too, and is always checked.
+    /// on the contents of indexes too, and is checked whenever a part they look at was written
+    /// ([`KeyedPart`]).
     pub(super) fn feasible_known(&self, st: &mut State) -> bool {
-        if self.inv.keyed_start && !self.feasible_keyed(st) {
-            return false;
+        if self.inv.keyed_start && !st.feasible_keyed.as_ref().is_some_and(|part| part.matches(st)) {
+            if !self.feasible_keyed(st) {
+                return false;
+            }
+            st.feasible_keyed = Some(std::rc::Rc::new(KeyedPart::of(st)));
         }
         if st.feasible_start.as_ref().is_some_and(|part| part.matches(st)) {
             return true;

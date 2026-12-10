@@ -19,6 +19,11 @@ impl<T> Shared<T> {
     pub(super) fn new(value: T) -> Shared<T> {
         Shared(Rc::new(value))
     }
+
+    /// Whether the two are one part, shared: neither was written since one was copied from the other.
+    pub(super) fn shares(&self, other: &Shared<T>) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 /// (The writes of sets and maps that most often change nothing leave a shared part shared then.)
@@ -742,6 +747,9 @@ pub(super) struct State {
     /// the start part of a state that was found feasible, for states that copied it (most statements leave the
     /// start part as it is: [`StartPart`])
     pub feasible_start: Option<Rc<StartPart>>,
+    /// the keyed part of a state that the candidates about keys found possible, for states that copied it
+    /// ([`KeyedPart`])
+    pub feasible_keyed: Option<Rc<KeyedPart>>,
     /// the block the path came from when it arrived at the block it is in (a quiet loop head tells its entry from a
     /// way round by it, [`super::through::Through::quiet_loops`])
     pub came_from: Option<usize>,
@@ -784,6 +792,28 @@ impl StartPart {
             && self.bufs.len() == st.bufs.len()
             && self.bufs.iter().zip(&st.bufs).all(same_buf)
             && self.within_start == st.within_start
+    }
+}
+
+/// What the candidates about keys look at to tell whether a state is possible (`Window::feasible_keyed`): the
+/// objects, the arrays of owners, the indexes and the scalars. The parts are shared with the state they are taken
+/// of, so a state has this part exactly while it has written none of them.
+#[derive(Debug)]
+pub(super) struct KeyedPart {
+    objs: Shared<Vec<Rc<Obj>>>,
+    bufs: Shared<Vec<Shared<Buf>>>,
+    ixs: Shared<Vec<Shared<Ix>>>,
+    nums: Nums,
+}
+
+impl KeyedPart {
+    pub(super) fn of(st: &State) -> KeyedPart {
+        KeyedPart { objs: st.objs.clone(), bufs: st.bufs.clone(), ixs: st.ixs.clone(), nums: st.nums.clone() }
+    }
+
+    /// Whether `st` still shares every part.
+    pub(super) fn matches(&self, st: &State) -> bool {
+        self.objs.shares(&st.objs) && self.bufs.shares(&st.bufs) && self.ixs.shares(&st.ixs) && Rc::ptr_eq(&self.nums.0, &st.nums.0)
     }
 }
 
