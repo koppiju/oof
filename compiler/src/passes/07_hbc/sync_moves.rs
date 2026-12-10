@@ -56,13 +56,12 @@
 //! and a callee's own links into what it stores die when it returns, or are returned or stored where the link flow
 //! of the caller sees them as links derived from the binding (lodged links, `lock_links`).
 
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::lifetime::regions::{self, RegionSummary};
+use super::lifetime::regions::RegionSummary;
 use super::lifetime::{LinkFlow, Location, Point, Pts, Tgt, moved_from_variable};
 use super::sorted_defs;
-use super::summaries::{self, Summaries};
+use super::summaries;
 use super::types::TypeRel;
 use crate::datastructures::instrumentation::{InstrInfo, SiteRole, category, sync_move_operation};
 use crate::datastructures::ir::hir::Intrinsic;
@@ -106,23 +105,13 @@ pub(crate) fn plan(
     sums: &summaries::Shared,
 ) -> Plan {
     let mut plan = Plan { checks: BTreeMap::new(), diags: Vec::new() };
-    // the region summaries say what a callee may move into the storage it is lent: computed for the first call
-    // that lends locked storage
-    let regional: OnceCell<Summaries> = OnceCell::new();
-    let regions = || {
-        regional.get_or_init(|| {
-            let mut s = summaries::compute(rel, bodies);
-            regions::analyze(rel, bodies, &mut s);
-            s
-        })
-    };
     for d in sorted_defs(bodies) {
         let body = &bodies[&d];
         if !may_move_into_sync(rel, body) {
             continue;
         }
         let flow = LinkFlow::new(rel, body, sums.get()).scoping_locks();
-        let moves = Moves { rel, program, body, blocks: blocks(body), flow, regions: &regions };
+        let moves = Moves { rel, program, body, blocks: blocks(body), flow, sums };
         let (checks, diags) = moves.find();
         if !checks.is_empty() {
             plan.checks.insert(d, checks);
@@ -239,16 +228,18 @@ fn blocks(body: &Body) -> BTreeMap<Local, Block> {
 }
 
 /// The analysis of one body.
-struct Moves<'c, R: Fn() -> &'c Summaries> {
+struct Moves<'c> {
     rel: &'c TypeRel<'c>,
     program: &'c Program,
     body: &'c Body,
     blocks: BTreeMap<Local, Block>,
     flow: LinkFlow<'c>,
-    regions: &'c R,
+    /// the call summaries; their region summaries say what a callee may move into the storage it is lent (computed
+    /// for the first call that lends locked storage)
+    sums: &'c summaries::Shared<'c>,
 }
 
-impl<'c, R: Fn() -> &'c Summaries> Moves<'c, R> {
+impl<'c> Moves<'c> {
     fn find(&self) -> (Vec<Check>, Vec<Diag>) {
         let (mut checks, mut diags) = (Vec::new(), Vec::new());
         self.flow.before_each_at(&mut |s, at, point| match point {
@@ -394,7 +385,7 @@ impl<'c, R: Fn() -> &'c Summaries> Moves<'c, R> {
         let Some(first) = lent.iter().flatten().next().copied().or(found) else { return Ok(Vec::new()) };
         // an unknown callee may move in anything
         let summary = match callee {
-            Callee::Fn(f) => (self.regions)().region(*f),
+            Callee::Fn(f) => self.sums.with_regions().region(*f),
             _ => None,
         };
         let Some(summary) = summary else { return Err(first.binding) };

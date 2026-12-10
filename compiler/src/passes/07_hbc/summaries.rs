@@ -518,16 +518,27 @@ pub(crate) struct Shared<'r> {
     rel: &'r TypeRel<'r>,
     bodies: &'r HashMap<DefId, Body>,
     computed: OnceCell<Summaries>,
+    with_regions: OnceCell<Summaries>,
 }
 
 impl<'r> Shared<'r> {
     pub fn new(rel: &'r TypeRel<'r>, bodies: &'r HashMap<DefId, Body>) -> Shared<'r> {
-        Shared { rel, bodies, computed: OnceCell::new() }
+        Shared { rel, bodies, computed: OnceCell::new(), with_regions: OnceCell::new() }
     }
 
     /// The summaries ([`compute`]).
     pub fn get(&self) -> &Summaries {
         self.computed.get_or_init(|| timing::time("call summaries", || compute(self.rel, self.bodies)))
+    }
+
+    /// The summaries with the region summaries of the bodies (`lifetime::regions::analyze`), which start from those
+    /// of [`Self::get`]: they are computed once, not again for the regions.
+    pub fn with_regions(&self) -> &Summaries {
+        self.with_regions.get_or_init(|| {
+            let mut sums = self.get().clone();
+            timing::time("regions", || super::lifetime::regions::analyze(self.rel, self.bodies, &mut sums));
+            sums
+        })
     }
 }
 
