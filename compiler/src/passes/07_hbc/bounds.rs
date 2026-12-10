@@ -900,29 +900,37 @@ impl<'r> Bounds<'r> {
         forward_at(self.body, State::new(), &|b, acc, new| join(acc, new, heads[b], &unsigned), &transfer)
     }
 
-    /// Whether the body assigns a value `wanted` (the analysis need not run for a body without one).
-    fn assigns(&self, wanted: impl Fn(&Rvalue) -> bool) -> bool {
-        let statements = self.body.blocks.iter().flat_map(|bb| &bb.statements);
-        statements.into_iter().any(|st| matches!(&st.kind, StatementKind::Assign(_, rv) if wanted(rv)))
+    /// Calls `f` for every statement `wanted` selects in a reached block, with the facts before it, its block and
+    /// its index. The analysis runs only for a body with such a statement, and a block is executed only up to the
+    /// last one.
+    fn each_wanted(&self, wanted: impl Fn(&Statement) -> bool, mut f: impl FnMut(&State, usize, usize, &Statement)) {
+        if !self.body.blocks.iter().flat_map(|bb| &bb.statements).any(&wanted) {
+            return;
+        }
+        for (b, s) in self.block_states().into_iter().enumerate() {
+            let Some(mut s) = s else { continue };
+            let statements = &self.body.blocks[b].statements;
+            let Some(last) = statements.iter().rposition(&wanted) else { continue };
+            for (i, st) in statements[..=last].iter().enumerate() {
+                if wanted(st) {
+                    f(&s, b, i, st);
+                }
+                self.statement(&mut s, &st.kind);
+            }
+        }
     }
 
     /// The positions (block, statement) of the slices `p[lo..hi]` whose bounds are proven: `lo <= hi <= len`.
     fn proven_slices(&self) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
-        if !self.assigns(|rv| matches!(rv, Rvalue::SliceOf { .. })) {
-            return out;
-        }
-        for (b, s) in self.block_states().into_iter().enumerate() {
-            let Some(mut s) = s else { continue };
-            for (i, st) in self.body.blocks[b].statements.iter().enumerate() {
-                if let StatementKind::Assign(_, Rvalue::SliceOf { place, lo, hi, .. }) = &st.kind
-                    && self.slice_proven(&s, place, lo, hi.as_ref())
-                {
-                    out.push((b, i));
-                }
-                self.statement(&mut s, &st.kind);
+        let is_slice = |st: &Statement| matches!(&st.kind, StatementKind::Assign(_, Rvalue::SliceOf { .. }));
+        self.each_wanted(is_slice, |s, b, i, st| {
+            if let StatementKind::Assign(_, Rvalue::SliceOf { place, lo, hi, .. }) = &st.kind
+                && self.slice_proven(s, place, lo, hi.as_ref())
+            {
+                out.push((b, i));
             }
-        }
+        });
         out
     }
 
@@ -931,29 +939,21 @@ impl<'r> Bounds<'r> {
     /// result at most a product computed before ([`Self::bounded_by_product`]).
     fn proven_arithmetic(&self) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
-        let statements = || self.body.blocks.iter().flat_map(|bb| &bb.statements);
-        if !statements().any(|st| self.arithmetic_candidate(&st.kind).is_some()) {
-            return out;
-        }
-        for (b, s) in self.block_states().into_iter().enumerate() {
-            let Some(mut s) = s else { continue };
-            for (i, st) in self.body.blocks[b].statements.iter().enumerate() {
-                if let Some((d, op, x, y)) = self.arithmetic_candidate(&st.kind) {
-                    let order = Order::new(&s);
-                    let safe = match op {
-                        BinOp::Sub => order.holds(&y, &x, false),
-                        BinOp::Add if y == Val::C(1) => order.below_some_value(&x),
-                        BinOp::Add if x == Val::C(1) => order.below_some_value(&y),
-                        BinOp::Add | BinOp::Mul => self.bounded_by_product(&s, &order, d, op, &x, &y),
-                        _ => false,
-                    };
-                    if safe {
-                        out.push((b, i));
-                    }
-                }
-                self.statement(&mut s, &st.kind);
+        let is_candidate = |st: &Statement| self.arithmetic_candidate(&st.kind).is_some();
+        self.each_wanted(is_candidate, |s, b, i, st| {
+            let Some((d, op, x, y)) = self.arithmetic_candidate(&st.kind) else { return };
+            let order = Order::new(s);
+            let safe = match op {
+                BinOp::Sub => order.holds(&y, &x, false),
+                BinOp::Add if y == Val::C(1) => order.below_some_value(&x),
+                BinOp::Add if x == Val::C(1) => order.below_some_value(&y),
+                BinOp::Add | BinOp::Mul => self.bounded_by_product(s, &order, d, op, &x, &y),
+                _ => false,
+            };
+            if safe {
+                out.push((b, i));
             }
-        }
+        });
         out
     }
 
@@ -1068,21 +1068,13 @@ impl<'r> Bounds<'r> {
     fn each_check(&self, mut f: impl FnMut(&State, usize, InstrId, Option<(Val, Val)>)) {
         let is_check =
             |st: &Statement| matches!(&st.kind, StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckBounds { .. }));
-        if !self.body.blocks.iter().flat_map(|bb| &bb.statements).any(is_check) {
-            return;
-        }
-        for (b, s) in self.block_states().into_iter().enumerate() {
-            let Some(mut s) = s else { continue };
-            for st in &self.body.blocks[b].statements {
-                if let StatementKind::Rt(op) = &st.kind
-                    && let RtOpKind::CheckBounds { index, len } = &op.kind
-                {
-                    let values = self.val(index).zip(self.val(len));
-                    f(&s, b, op.id, values);
-                }
-                self.statement(&mut s, &st.kind);
+        self.each_wanted(is_check, |s, b, _, st| {
+            if let StatementKind::Rt(op) = &st.kind
+                && let RtOpKind::CheckBounds { index, len } = &op.kind
+            {
+                f(s, b, op.id, self.val(index).zip(self.val(len)));
             }
-        }
+        });
     }
 
     /// The passed check that proves `index < len` where the other facts do not: the first one that proves it alone

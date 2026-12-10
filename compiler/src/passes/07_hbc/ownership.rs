@@ -55,7 +55,8 @@ use super::summaries::Summaries;
 use super::types::{Crossing, TySet, TypeRel};
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, Statement, StatementKind,
+    TerminatorKind,
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
 use origins::{OriginFlow, Provenance};
@@ -485,6 +486,13 @@ impl<'r> Ownership<'r> {
 
     /// Verdicts of all ownership checks of the body.
     pub fn run(&self) -> HashMap<InstrId, Verdict> {
+        let is_check = |st: &Statement| {
+            matches!(&st.kind, StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckNotAncestor { .. }))
+        };
+        // (the analyses need not run for a body without one)
+        if !self.body.blocks.iter().flat_map(|bb| &bb.statements).any(is_check) {
+            return HashMap::new();
+        }
         let join = |acc: &mut Fresh, new: &Fresh| {
             let before = acc.clone();
             acc.retain(|k, _| new.contains_key(k));
@@ -508,7 +516,10 @@ impl<'r> Ownership<'r> {
         let mut out = HashMap::new();
         for (b, (s, o)) in ins.into_iter().zip(origin_ins).enumerate() {
             let (Some(mut s), Some(mut o)) = (s, o) else { continue };
-            for (k, st) in self.body.blocks[b].statements.iter().enumerate() {
+            // (only up to the last check of the block)
+            let statements = &self.body.blocks[b].statements;
+            let Some(last) = statements.iter().rposition(is_check) else { continue };
+            for (k, st) in statements[..=last].iter().enumerate() {
                 if let StatementKind::Rt(op) = &st.kind
                     && let RtOpKind::CheckNotAncestor { owner, destination } = &op.kind
                 {
