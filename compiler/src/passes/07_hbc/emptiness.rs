@@ -39,7 +39,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::dataflow::{Edges, Visit, calls_before, forward};
+use super::dataflow::{Edges, Visit, calls_before, forward, on_all_edges};
 use super::feasibility::feasible_blocks;
 use super::types::TypeRel;
 use crate::datastructures::ir::ast::BinOp;
@@ -50,7 +50,6 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::TyKind;
-use crate::passes::mir_build::successors;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::items::def_module;
@@ -366,7 +365,7 @@ impl<'r> Emptiness<'r> {
             }
             return vec![(*then, Some(yes)), (*else_, Some(no))];
         }
-        successors(&bb.terminator.kind).map(|x| (x, Some(s.clone()))).collect()
+        on_all_edges(&bb.terminator.kind, Some(s))
     }
 
     /// Why the obligation on the array at `p` is not met in state `s`; `None` if it is.
