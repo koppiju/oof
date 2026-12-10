@@ -1578,6 +1578,21 @@ static bool oofrt_is_smu_root(oofrt_header *h) {
     return oofrt_thread_views(__atomic_load_n(oofrt_views_of(h), __ATOMIC_RELAXED)) >= OOFRT_SMU;
 }
 
+/* Whether running tasks hold shared views on the root `h` (ordinary storage). Such a view rules out mutable links from
+ * outside into the objects the root owns: the start of its task found none (or they were proven absent), and the view
+ * makes every later write through the root, which a new mutable link needs, conflict. Only links that read can
+ * therefore point into those objects from outside, among them the links the readers hold while they run. */
+static bool oofrt_is_read_by_tasks(oofrt_header *h) {
+    int32_t thread = h ? oofrt_thread_views(oofrt_load_views(h, true)) : 0;
+    return thread > 0 && thread < OOFRT_SMU;
+}
+
+/* The isolation check `T` of a value whose objects `iso` lists: fails at `site` if a link of the value points
+ * outside of it, or if a counted link from outside points into one of its objects. A value used by link (`self`)
+ * whose root running tasks read needs only the first part, whatever the mode of the start: a start that writes the
+ * value never gets here, since the access check of its mutable link conflicts with the readers' views first; a start
+ * that reads it is not disturbed by links from outside, which can only read. Their counts change while the check
+ * runs, so comparing them would make the check depend on the schedule. */
 void oofrt_iso_finish(oofrt_iso *iso, const oofrt_site *site) {
     const char *why = NULL;
     if (iso->nroots) { /* no root: `roots` is NULL, which qsort must not be given */
@@ -1595,7 +1610,8 @@ void oofrt_iso_finish(oofrt_iso *iso, const oofrt_site *site) {
             why = "the value is not isolated: it contains a link to storage outside of it";
         }
     }
-    for (size_t i = 0; i < iso->nroots && !why; i++) {
+    bool read_by_tasks = oofrt_is_read_by_tasks(iso->self);
+    for (size_t i = 0; i < iso->nroots && !why && !read_by_tasks; i++) {
         if (oofrt_count_atomic(iso->roots[i]) != internal[i]) {
             why = "the value is not isolated: a link from outside points into it";
         }

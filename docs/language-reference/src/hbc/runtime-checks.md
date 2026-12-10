@@ -330,7 +330,9 @@ seen only by an operation that conflicts with it, at a time when it is held:
 
 - a remaining access check that writes (or, for an exclusive view, any remaining access check), or the registration
   of another view of which at least one of the two is exclusive — two shared views never conflict, not even two
-  executions of the same match arm in a recursive function;
+  executions of the same match arm in a recursive function — or, for the shared view of a task, a remaining isolation
+  check of a task that reads the same variable (it does not count the links of running readers, see
+  [Isolation](../concurrency.md#isolation));
 - and only if the view may be held while that operation runs: the operation's function holds it at that point, or
   the function is called (directly or through other calls, also by destructors) from a point where the view may be
   held. A function called through a pointer runs under every view, and in a program that starts tasks every

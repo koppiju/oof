@@ -67,6 +67,7 @@ use super::lifetime::regions::{Regions, ViewRoot};
 use super::{concurrency, sorted_defs};
 use super::types::{Crossing, TySet, TypeRel};
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict, ViewHolder};
+use crate::datastructures::ir::hir::CaptureMode;
 use crate::datastructures::ir::mir::{Body, Callee, InstrId, Lent, Place, RtOpKind, StatementKind, TerminatorKind};
 use crate::datastructures::types::def::DefId;
 
@@ -541,14 +542,18 @@ pub(crate) fn erasable_views(
     (out, kept)
 }
 
-/// An operation that reads the views held on a root: an access check, a view registration, or the view of a
-/// context start (which fails if a conflicting view is held).
+/// An operation that reads the views held on a root: an access check, a view registration, the view of a context
+/// start (which fails if a conflicting view is held), or the isolation check of a value a context start reads by link
+/// (which counts no link from outside while other contexts read the root, `oofrt_iso_finish`).
 struct Reader {
     id: InstrId,
+    /// the operation whose places are its roots ([`Regions::view_roots`]): itself, or for an isolation check the
+    /// view site of its argument
+    site: InstrId,
     at: Location,
     /// the possible root types of its place
     types: TySet,
-    /// it conflicts with views that only exclude writes: a write check or an exclusive registration
+    /// it reads views that only exclude writes: a write check, an exclusive registration or an isolation check
     writes: bool,
 }
 
@@ -572,20 +577,42 @@ fn readers(
                     _ => continue,
                 };
                 if !erased.contains(&op.id) {
-                    out.push(Reader { id: op.id, at: (b, k), types: place_roots(rel, body, place), writes });
+                    let types = place_roots(rel, body, place);
+                    out.push(Reader { id: op.id, site: op.id, at: (b, k), types, writes });
                 }
             }
         }
         for (_, at, view) in views[&d].context_views() {
-            out.push(Reader { id: view.ops[0].0, at, types: view.types.clone(), writes: view.exclusive });
+            let id = view.ops[0].0;
+            out.push(Reader { id, site: id, at, types: view.types.clone(), writes: view.exclusive });
         }
+        out.extend(read_isolation_checks(body, &views[&d], erased));
     }
     out
 }
 
+/// The remaining isolation checks of values that context starts of `body` read by link, as readers of the shared
+/// views of other contexts on the same roots: while such views are held, links from outside into the value are
+/// those of readers, and the check must not count them (whether they exist depends on the schedule).
+fn read_isolation_checks<'v>(
+    body: &'v Body,
+    views: &'v BodyViews,
+    erased: &'v HashSet<InstrId>,
+) -> impl Iterator<Item = Reader> + 'v {
+    views.context_views().flat_map(move |(_, at, view)| {
+        let TerminatorKind::Call { callee: Callee::Spawn(s), .. } = &body.blocks[at.0].terminator.kind else {
+            return None;
+        };
+        let site = view.ops[0].0;
+        let arg = s.args.iter().find(|a| a.view == Some(site) && a.mode == CaptureMode::Read)?;
+        let id = arg.isolation.filter(|id| !erased.contains(id))?;
+        Some(Reader { id, site, at, types: view.types.clone(), writes: true })
+    })
+}
+
 /// Erasable views of context starts (D149), with the observers of every kept one. A context view is observed by the
 /// remaining access checks and view registrations (including the views of other context starts) that conflict with
-/// it and
+/// it (a shared view also with the remaining isolation checks of values context starts read by link) and
 ///
 /// - lie in the starting function where the view may be held (from the start until the future is joined,
 ///   [`BodyViews`]) and may concern its root — the start itself among them, if it may run again while the view of
@@ -627,7 +654,7 @@ pub(crate) fn erasable_context_views(
                 if !(r.writes || view.exclusive) {
                     return false;
                 }
-                let roots = reader_roots[k].get_or_init(|| regions.view_roots(r.id, r.at));
+                let roots = reader_roots[k].get_or_init(|| regions.view_roots(r.site, r.at));
                 let shared = roots.contains(&ViewRoot::Shared) && r.types.intersects(&view.types);
                 let held = held_at.get(&r.id).is_some_and(|h| h.contains(&i));
                 shared || held && {
