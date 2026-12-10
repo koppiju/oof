@@ -1,0 +1,26 @@
+//@ panic: runtime check T0003 in main failed: the value is not isolated: a link from outside points into it
+// An element that moves into the storage of another `lock` block takes what it owns along: `k` is a slice of
+// the title that belongs to `second` after the swap.
+use std.io
+
+struct Todo(u64 id, [char] title)
+struct Todos([Todo] items, u64 next)
+
+sync Todos first = Todos(new [Todo], 1)
+sync Todos second = Todos(new [Todo], 1)
+
+u0 clear() {
+    lock second as mut b { b.items = new [Todo] }
+}
+
+u8 main() {
+    lock first as mut a { a.items.push(Todo(1, "first title".copy())) }
+    lock second as mut b { b.items.push(Todo(0, "zero".copy())) }
+    lock first as mut a {
+        k := a.items[0].title[..]
+        lock second as mut b { swap(&mut a.items[0], &mut b.items[0]) }
+        clear()
+        io::println(f"{k}")
+    }
+    0
+}

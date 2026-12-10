@@ -37,6 +37,13 @@
 //! static obligation of every lifetime check), and leaves a reported runtime check otherwise. A value read from
 //! locked storage needs no check when it is stored back directly.
 //!
+//! **Several blocks.** The storage of two `lock` blocks is released at different times, so a link derived from the
+//! binding of one block is no link of the other: storage that moves from the storage of one block into that of
+//! another (a `swap` between them in nested blocks, a callee that is lent both) is checked like a value that comes
+//! from outside, and a callee that may return a link into it is an error. The bindings of one block (`lock a as
+//! mut x, b as mut y`) hold their storage together: moves between them need nothing. A block is identified by
+//! its acquisition ([`blocks`]).
+//!
 //! **Errors.** A callee that may move into the lent storage a value this function cannot check — the elements
 //! behind a slice or the targets of stored links, a value of its own or of a global that it let a link escape
 //! into (an opened region), a value it finds behind stored links, anything an unknown callee reaches — is a compile
@@ -60,8 +67,8 @@ use super::types::TypeRel;
 use crate::datastructures::instrumentation::{InstrInfo, SiteRole, category, sync_move_operation};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Local, Operand, Origin, Place, Projection, RtKind, RtOp, RtOpKind, Rvalue, Statement,
-    StatementKind, TerminatorKind,
+    Body, Callee, InstrId, Local, LockMode, Operand, Origin, Place, Projection, RtKind, RtOp, RtOpKind, Rvalue,
+    Statement, StatementKind, TerminatorKind,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
@@ -115,7 +122,7 @@ pub(crate) fn plan(
             continue;
         }
         let flow = LinkFlow::new(rel, body, sums.get()).scoping_locks();
-        let moves = Moves { rel, program, body, flow, regions: &regions };
+        let moves = Moves { rel, program, body, blocks: blocks(body), flow, regions: &regions };
         let (checks, diags) = moves.find();
         if !checks.is_empty() {
             plan.checks.insert(d, checks);
@@ -182,14 +189,53 @@ fn may_move_into_sync(rel: &TypeRel, body: &Body) -> bool {
         })
 }
 
-/// The `sync` storage a place lies in, for messages.
+/// The `sync` storage a place lies in.
 enum Shared {
-    /// behind the binding of a `lock` block
-    Locked(Local),
+    /// behind the binding of a `lock` block (the one named in messages), with the block that holds all of it, if
+    /// one block does
+    Locked(Local, Option<Block>),
     /// a `sync` variable or global that is being initialized
     Variable(String),
     /// a new object behind a `*sync` owner
     Object,
+}
+
+/// The `lock` block of a binding: storage held by different blocks is released at different times, so a link
+/// derived from the binding of one may outlive the other.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Block {
+    /// the block that acquires its locks at this location (the bindings of one block are bound together)
+    Acquired(Location),
+    /// the block of this binding alone: an inner lock, or a block whose acquisition is not found
+    Of(Local),
+}
+
+/// The blocks of the bindings of a body: a binding is bound right after the acquisition that locks its place,
+/// before any other lock is acquired or released.
+fn blocks(body: &Body) -> BTreeMap<Local, Block> {
+    let mut out: BTreeMap<Local, Block> = body.sync_bindings.keys().map(|b| (*b, Block::Of(*b))).collect();
+    for (b, bb) in body.blocks.iter().enumerate() {
+        let mut acquired: Option<(Location, &Vec<(Place, LockMode)>)> = None;
+        for (k, st) in bb.statements.iter().enumerate() {
+            match &st.kind {
+                StatementKind::Rt(op) => match &op.kind {
+                    RtOpKind::AcquireLocks { targets } => acquired = Some(((b, k), targets)),
+                    RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. } => acquired = None,
+                    _ => {}
+                },
+                StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => acquired = None,
+                StatementKind::Assign(dest, Rvalue::Link { place, .. }) => {
+                    if let Some(binding) = dest.whole_local().filter(|l| body.sync_bindings.get(l) == Some(place))
+                        && let Some((at, _)) = acquired.filter(|(_, targets)| targets.iter().any(|(p, _)| p == place))
+                    {
+                        out.insert(binding, Block::Acquired(at));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
 }
 
 /// The analysis of one body.
@@ -197,6 +243,7 @@ struct Moves<'c, R: Fn() -> &'c Summaries> {
     rel: &'c TypeRel<'c>,
     program: &'c Program,
     body: &'c Body,
+    blocks: BTreeMap<Local, Block>,
     flow: LinkFlow<'c>,
     regions: &'c R,
 }
@@ -227,8 +274,9 @@ impl<'c, R: Fn() -> &'c Summaries> Moves<'c, R> {
                     }
                     Callee::Fn(_) | Callee::Indirect(_) => match self.lent_moves(s, callee, args, destination) {
                         Ok(moved) => {
-                            for (p, binding) in moved {
-                                checks.extend(self.check(s, at, false, &p, &Shared::Locked(binding), t.origin));
+                            for (p, lent) in moved {
+                                let shared = Shared::Locked(lent.binding, lent.block);
+                                checks.extend(self.check(s, at, false, &p, &shared, t.origin));
                             }
                         }
                         Err(unchecked) => diags.push(self.unchecked_error(callee, t.origin.span, &unchecked)),
@@ -249,6 +297,20 @@ impl<'c, R: Fn() -> &'c Summaries> Moves<'c, R> {
             _ => None,
         };
         targets.iter().filter_map(binding).collect()
+    }
+
+    /// The block that holds the storage of all the `bindings`, if one block does.
+    fn block_of(&self, bindings: &BTreeSet<Local>) -> Option<Block> {
+        let mut blocks = bindings.iter().map(|b| self.blocks[b]);
+        let first = blocks.next()?;
+        blocks.all(|b| b == first).then_some(first)
+    }
+
+    /// The locked storage among the targets of links: the binding named in messages, and its block.
+    fn locked(&self, targets: &BTreeSet<Tgt>) -> Option<Lent> {
+        let bindings = self.bindings(targets);
+        let binding = *bindings.first()?;
+        Some(Lent { binding, block: self.block_of(&bindings) })
     }
 
     fn owns(&self, ty: Option<TyId>) -> bool {
@@ -273,7 +335,7 @@ impl<'c, R: Fn() -> &'c Summaries> Moves<'c, R> {
         if self.body.local(dest.local).sync && !dest.projection.contains(&Projection::Deref) {
             return Some(Shared::Variable(self.flow.desc(&Place::local(dest.local))));
         }
-        self.bindings(&self.flow.link_root(s, dest)).into_iter().next().map(Shared::Locked)
+        self.locked(&self.flow.link_root(s, dest)).map(|l| Shared::Locked(l.binding, l.block))
     }
 
     /// `dest = new(v)` for an owner of a `sync` object.
@@ -305,63 +367,65 @@ impl<'c, R: Fn() -> &'c Summaries> Moves<'c, R> {
             }
             Intrinsic::Swap => {
                 let (Some(a), Some(b)) = (target(0), target(1)) else { return out };
-                match (self.shared(s, &a), self.shared(s, &b)) {
-                    (Some(shared), None) => out.push((b, shared)),
-                    (None, Some(shared)) => out.push((a, shared)),
-                    // both sides are locked storage, or none is
-                    _ => {}
-                }
+                // each side moves into the storage of the other (no check where one block holds both)
+                let (into_a, into_b) = (self.shared(s, &a), self.shared(s, &b));
+                out.extend(into_b.map(|shared| (a, shared)));
+                out.extend(into_a.map(|shared| (b, shared)));
             }
             _ => {}
         }
         out
     }
 
-    /// The values that the callee may move into locked storage it is lent for writing, with the binding of that
-    /// storage: its by-value arguments, and the targets of its other mutable link arguments, in the class of the
-    /// lent parameter. `Err` with a binding if the callee may move a value into its storage that no check before
-    /// the call covers.
+    /// The values that the callee may move into locked storage it is lent for writing, with that storage: its
+    /// by-value arguments, and the targets of its other mutable link arguments, in the class of the lent parameter.
+    /// Storage that another `lock` block holds is such an argument too. `Err` with a binding if the callee may move
+    /// a value into its storage that no check before the call covers.
     fn lent_moves(
         &self,
         s: &Pts,
         callee: &Callee,
         args: &[Operand],
         result: &Place,
-    ) -> Result<Vec<(Place, Local)>, Local> {
-        let lent: Vec<Option<Local>> = args.iter().map(|a| self.lent(s, a)).collect();
+    ) -> Result<Vec<(Place, Lent)>, Local> {
+        let lent: Vec<Option<Lent>> = args.iter().map(|a| self.lent(s, a)).collect();
         let behind: Vec<Behind> = args.iter().map(|a| self.lent_behind(s, a)).collect();
-        let found = behind.iter().find_map(|b| b.binding);
+        let found = behind.iter().find_map(|b| b.lent);
         let Some(first) = lent.iter().flatten().next().copied().or(found) else { return Ok(Vec::new()) };
         // an unknown callee may move in anything
         let summary = match callee {
             Callee::Fn(f) => (self.regions)().region(*f),
             _ => None,
         };
-        let Some(summary) = summary else { return Err(first) };
+        let Some(summary) = summary else { return Err(first.binding) };
         // a link the callee returns may point into storage it moved: it is not known as a link into locked storage
         let returns_links = self.rel.place_ty(&self.body.locals, result).is_none_or(|t| self.rel.carries_links(t));
+        // the storage of the block of `held` moves within that block, whatever the callee does with it
+        let stays = |slot: usize, held: &Lent| lent.get(slot).copied().flatten().is_some_and(|l| l.shares_block(held));
         let mut moved = Vec::new();
-        for (i, binding) in lent.iter().enumerate().filter_map(|(i, b)| Some((i, (*b)?))) {
-            for j in class_of(summary, i).ok_or(binding)? {
-                // storage of the same `lock` blocks, and the result (a value moved out), need no check
-                if let (Some(None), Some(a)) = (lent.get(j), args.get(j)) {
+        for (i, held) in lent.iter().enumerate().filter_map(|(i, l)| Some((i, (*l)?))) {
+            for j in class_of(summary, i).ok_or(held.binding)? {
+                // (the result is a value moved out)
+                if let Some(a) = args.get(j).filter(|_| !stays(j, &held)) {
                     let creates_links = returns_links && summary.links.get(j).copied().unwrap_or(true);
-                    moved.extend(self.source(a, creates_links).map_err(|()| binding)?.map(|p| (p, binding)));
+                    moved.extend(self.source(a, creates_links).map_err(|()| held.binding)?.map(|p| (p, held)));
                 }
             }
         }
         // locked storage the callee reaches through the links stored in what parameter `i` gives access to
-        for (i, binding) in behind.iter().enumerate().filter_map(|(i, b)| Some((i, b.binding?))) {
-            // a value of an opened region, or one found behind stored links that lead elsewhere, has no place
-            // to check
-            let shuffled = summary.shuffles.contains(&i) && summary.shuffles.iter().any(|k| !behind[*k].only_locked);
+        for (i, held) in behind.iter().enumerate().filter_map(|(i, b)| Some((i, b.lent?))) {
+            // a value of an opened region, or one found behind stored links that lead elsewhere (outside of locked
+            // storage, or into that of another block), has no place to check
+            let elsewhere =
+                |k: &usize| !behind[*k].one_block || behind[*k].lent.is_some_and(|l| !l.shares_block(&held));
+            let shuffled = summary.shuffles.contains(&i) && summary.shuffles.iter().any(elsewhere);
             if summary.stray_opens.contains(&i) || shuffled {
-                return Err(binding);
+                return Err(held.binding);
             }
             let result = summary.class.len() - 1;
             let strays = summary.strays.iter().filter(|(slot, there)| *there == i && *slot != result);
-            for a in strays.filter_map(|(slot, _)| args.get(*slot).filter(|_| lent[*slot].is_none())) {
-                moved.extend(self.source(a, returns_links).map_err(|()| binding)?.map(|p| (p, binding)));
+            for a in strays.filter_map(|(slot, _)| args.get(*slot).filter(|_| !stays(*slot, &held))) {
+                moved.extend(self.source(a, returns_links).map_err(|()| held.binding)?.map(|p| (p, held)));
             }
         }
         Ok(moved)
@@ -372,12 +436,13 @@ impl<'c, R: Fn() -> &'c Summaries> Moves<'c, R> {
     fn lent_behind(&self, s: &Pts, arg: &Operand) -> Behind {
         let carries = |p: &Place| self.rel.place_ty(&self.body.locals, p).is_none_or(|t| self.rel.carries_links(t));
         if !arg.place().is_some_and(carries) {
-            return Behind { binding: None, only_locked: true };
+            return Behind { lent: None, one_block: true };
         }
         let found = self.flow.found_through(s, arg);
         let bindings = self.bindings(&found);
-        let only_locked = found.iter().all(|t| matches!(t, Tgt::Local(l) | Tgt::Owned(l) if bindings.contains(l)));
-        Behind { binding: bindings.into_iter().next(), only_locked }
+        let locked = found.iter().all(|t| matches!(t, Tgt::Local(l) | Tgt::Owned(l) if bindings.contains(l)));
+        let lent = self.locked(&found);
+        Behind { lent, one_block: locked && lent.is_none_or(|l| l.block.is_some()) }
     }
 
     /// The place whose value a callee may move out of what the argument `a` gives it: the argument itself if it is
@@ -405,14 +470,14 @@ impl<'c, R: Fn() -> &'c Summaries> Moves<'c, R> {
         }
     }
 
-    /// The binding of the locked storage the argument lends for writing: the argument is (or carries) a mutable
-    /// link derived from the binding of a `lock` block.
-    fn lent(&self, s: &Pts, arg: &Operand) -> Option<Local> {
+    /// The locked storage the argument lends for writing: the argument is (or carries) a mutable link derived from
+    /// the binding of a `lock` block.
+    fn lent(&self, s: &Pts, arg: &Operand) -> Option<Lent> {
         let ty = self.rel.place_ty(&self.body.locals, arg.place()?)?;
         if !self.writes_through(ty) {
             return None;
         }
-        self.bindings(&self.flow.operand_targets(s, arg)?).into_iter().next()
+        self.locked(&self.flow.operand_targets(s, arg)?)
     }
 
     /// Whether a value of the type may give write access to the targets of its links: everything but a read-only
@@ -426,7 +491,8 @@ impl<'c, R: Fn() -> &'c Summaries> Moves<'c, R> {
     }
 
     /// The check of the value at `place`, which moves into `shared` by the statement or call at `at`; none for a
-    /// value that owns no heap storage or lies in the locked storage already.
+    /// value that owns no heap storage or lies in storage that the block of the destination holds already (storage
+    /// of another block is released at another time: a link derived from its binding is no link of this block).
     fn check(
         &self,
         s: &Pts,
@@ -440,12 +506,17 @@ impl<'c, R: Fn() -> &'c Summaries> Moves<'c, R> {
             return None;
         }
         let from = self.flow.link_root(s, place);
-        if !after_call && !from.is_empty() && self.bindings(&from).len() == from.len() {
+        let sources = self.bindings(&from);
+        let held = match shared {
+            Shared::Locked(_, block) => *block,
+            Shared::Variable(_) | Shared::Object => None,
+        };
+        if !after_call && held.is_some() && sources.len() == from.len() && self.block_of(&sources) == held {
             return None;
         }
         let value = self.value_name(place);
         let (into, related) = match shared {
-            Shared::Locked(b) => {
+            Shared::Locked(b, _) => {
                 let name = self.binding_name(*b);
                 let bound = format!("`{name}` is bound here: its block holds the lock of the `sync` storage");
                 (format!("the `sync` storage locked as `{name}`"), vec![(self.body.local(*b).span, bound)])
@@ -529,12 +600,28 @@ impl<'c, R: Fn() -> &'c Summaries> Moves<'c, R> {
     }
 }
 
+/// Locked storage that is lent to a callee.
+#[derive(Clone, Copy)]
+struct Lent {
+    /// a binding of the storage, named in messages
+    binding: Local,
+    /// the block that holds all of it, if one block does
+    block: Option<Block>,
+}
+
+impl Lent {
+    /// Whether one `lock` block holds this storage and that of `other`.
+    fn shares_block(&self, other: &Lent) -> bool {
+        self.block.is_some() && self.block == other.block
+    }
+}
+
 /// What a callee finds behind the links stored in what an argument gives access to.
 struct Behind {
-    /// the binding of locked storage it finds there
-    binding: Option<Local>,
-    /// it finds nothing but locked storage there
-    only_locked: bool,
+    /// the locked storage it finds there
+    lent: Option<Lent>,
+    /// it finds nothing but locked storage of one block there (or nothing)
+    one_block: bool,
 }
 
 /// The slots in the class of slot `i` of a callee (the other slots it may move owning values to or from), or `None`

@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Fixed an unsound case of nested `lock` blocks: storage could move from the storage of an outer block into that
+  of a block inside it (`swap(&mut a.items, &mut b.items)`, or a function that is lent both) without the isolation
+  check of values that move into `sync` storage. A link of the outer block into it then read the storage of the
+  inner block after that had released its lock: a data race. Such a move is now checked like a value that comes
+  from outside (proven where no link is in use), and a callee that may return a link into what it moves is a
+  compile error. Moves between the bindings of one block (`lock a as mut x, b as mut y`) are unaffected.
 - Fixed an unsound case of `sync` storage: a function that reached locked storage only through a link stored in a
   value it was given (`put(&mut holder, y)` with `holder` built from `&mut d.items` inside the `lock` block) could
   move `y` into the storage without the isolation check of values that move into `sync` storage. A link into `y`

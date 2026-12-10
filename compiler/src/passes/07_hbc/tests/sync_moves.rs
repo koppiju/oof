@@ -163,3 +163,40 @@ fn a_function_that_finds_locked_storage_behind_a_stored_link_gets_its_values_che
     assert!(o.errors().is_empty(), "{:?}", o.errors());
     assert!(moves(&o, "store").is_empty());
 }
+
+/// `main` moves storage between the lists of `shared` and `other` by `moved` (with `items` declared), in one
+/// `lock` block on both or in a block on `other` inside the block on `shared`.
+fn between_blocks(items: &str, moved: &str, nested: bool) -> Out {
+    let blocks = match nested {
+        true => format!("lock shared as mut a {{ lock other as mut b {{ {moved} }} }}"),
+        false => format!("lock shared as mut a, other as mut b {{ {moved} }}"),
+    };
+    checked(&format!("sync Data other = Data(new [i64], new [Item], 0)\n{items}\nu8 main() {{ {blocks}\n 0 }}"))
+}
+
+#[test]
+fn storage_that_moves_between_lock_blocks_is_checked() {
+    const SWAPS: &str = "u0 swaps(&mut [Item] x, &mut [Item] y) { swap(x, y) }";
+    let into = |a: &str, b: &str| {
+        let into = |name: &str| format!("moving `{name}.list` into the `sync` storage locked as");
+        [format!("{} `{b}`", into(a)), format!("{} `{a}`", into(b))]
+    };
+    for (items, moved) in [("", "swap(&mut a.list, &mut b.list)"), (SWAPS, "swaps(&mut a.list, &mut b.list)")] {
+        // the blocks release their storage at different times: a link of the outer one would outlive the inner one
+        let o = between_blocks(items, moved, true);
+        assert!(o.errors().is_empty(), "{moved}: {:?}", o.errors());
+        let mut moves = moves(&o, "main");
+        moves.sort();
+        assert_eq!(moves, into("a", "b"), "{moved}");
+        // one block holds both: its links end together
+        let o = between_blocks(items, moved, false);
+        assert!(o.errors().is_empty(), "{moved}: {:?}", o.errors());
+        assert_eq!(self::moves(&o, "main"), [""; 0], "{moved}");
+    }
+    // a link the callee returns into what it moved is no link of the block that holds the storage now
+    let links = "&Item links(&mut [Item] x, &mut [Item] y) { k := &x[0]\n swap(x, y)\n k }";
+    let o = between_blocks(links, "i64 id = links(&mut a.list, &mut b.list).id", true);
+    let errors = o.errors();
+    assert!(errors.iter().any(|e| e.contains("cannot be lent to `links` for writing")), "{errors:?}");
+    assert!(between_blocks(links, "i64 id = links(&mut a.list, &mut b.list).id", false).errors().is_empty());
+}

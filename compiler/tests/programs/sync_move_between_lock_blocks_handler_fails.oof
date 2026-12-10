@@ -1,0 +1,34 @@
+//@ panic: runtime check T0002 in handler failed: the value is not isolated: a link from outside points into it
+// The inner block locks storage the handler is given through a link: it is another block than the one on
+// `first`, whatever the link points to.
+use std.io
+
+struct Todo(u64 id, [char] title)
+struct Todos([Todo] items, u64 next)
+
+sync Todos first = Todos(new [Todo], 1)
+
+u0 grow(&mut sync Todos db) {
+    lock *db as mut b {
+        for i in 2..200 { b.items.push(Todo(i, "more".copy())) }
+    }
+}
+
+u0 handler(&mut sync Todos db) {
+    lock first as mut a {
+        a.items.push(Todo(1, "first title".copy()))
+        k := &a.items[0]
+        lock *db as mut b { swap(&mut a.items, &mut b.items) }
+        grow(db)
+        io::println(f"{k.id} {k.title}")
+    }
+}
+
+u0 other(&mut sync Todos db) { }
+
+u8 main() {
+    sync Todos mine = Todos(new [Todo], 1)
+    handlers := [handler, other]
+    for h in handlers { h(&mut mine) }
+    0
+}

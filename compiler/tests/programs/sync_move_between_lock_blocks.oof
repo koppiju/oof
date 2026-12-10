@@ -1,0 +1,31 @@
+// Storage may move between the storage of two `lock` blocks while no link points into it: the links of the
+// outer block are taken after the inner block, and the checks of the swap pass.
+use std.io
+
+struct Todo(u64 id, [char] title)
+struct Todos([Todo] items, u64 next)
+
+sync Todos first = Todos(new [Todo], 1)
+sync Todos second = Todos(new [Todo], 1)
+
+u0 grow() {
+    lock second as mut b {
+        for i in 2..200 { b.items.push(Todo(i, "more".copy())) }
+    }
+}
+
+u8 main() {
+    lock first as mut a { a.items.push(Todo(1, "first title".copy())) }
+    lock second as mut b { b.items.push(Todo(7, "second title".copy())) }
+    lock first as mut a {
+        lock second as mut b { swap(&mut a.items, &mut b.items) }
+        grow()
+        k := &a.items[0]
+        io::println(f"{k.id} {k.title}")
+    }
+    lock first as mut a, second as mut b {
+        swap(&mut a.items, &mut b.items)
+        io::println(f"{a.items.len} {b.items.len}")
+    }
+    0
+}
