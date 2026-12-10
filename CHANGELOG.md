@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Fixed (memory safety): the object invariants could keep a claim that a function no longer establishes. A
+  function with many copies of searches is checked again without them, and that body may take in the copies of
+  other small callees, with calls of their own; the check of the function was then not repeated when a fact of
+  such a callee fell (what a returned object holds), and its old result went on vouching for an invariant it
+  breaks. A lifetime check that relied on the invariant was removed and the program freed an object a link still
+  pointed to. The check of a body now depends on the body as it is executed at the time.
 - Fixed an unsound case of nested `lock` blocks: storage could move from the storage of an outer block into that
   of a block inside it (`swap(&mut a.items, &mut b.items)`, or a function that is lent both) without the isolation
   check of values that move into `sync` storage. A link of the outer block into it then read the storage of the

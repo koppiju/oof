@@ -2088,8 +2088,7 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
             eprintln!("{} executes through: {names:?}", rel.tcx.program.def(*d).name);
         }
     }
-    let spliced: HashMap<DefId, Body> = executed.iter().map(|(d, t)| (*d, t.body.clone())).collect();
-    let dependencies = Dependencies::of(rel, &spliced, &slots);
+    let mut dependencies = Dependencies::of(rel, bodies, &executed, &slots);
     let mut outcomes: HashMap<DefId, window::Outcome> = HashMap::new();
     // what holds when every body is executed as it is, once a decision needs it: executing callees through must
     // not lose any of that
@@ -2142,6 +2141,7 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
                     if trace {
                         eprintln!("{}: executed {how}", rel.tcx.program.def(*d).name);
                     }
+                    dependencies.follow(rel, &body.body, &slots);
                     executed.insert(*d, body);
                     outcome = outcome_of;
                 }
@@ -2173,6 +2173,7 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
                         let why = if outcome.given_up { "given up" } else { "establishes less" };
                         eprintln!("{}: executed as it is ({why} with its callees executed through)", rel.tcx.program.def(*d).name);
                     }
+                    dependencies.follow(rel, &plain.body, &slots);
                     executed.insert(*d, plain);
                     outcome = as_it_is;
                 }
@@ -2255,7 +2256,7 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
             debug_assert!(false, "a round of the invariant inference dropped nothing");
             return None;
         }
-        outcomes.retain(|d, _| !dependencies.concerned(&spliced[d], &dropped, &dropped_facts));
+        outcomes.retain(|d, _| !dependencies.concerned(&executed[d].body, &dropped, &dropped_facts));
     };
     proven.dropped = dropped_all;
     Some(Solved { proven, executed, exploded, rounds, windowless_wanted })
@@ -2336,18 +2337,25 @@ fn running(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Option<BTreeSet<DefI
 
 /// What the window check of a body may depend on, so that it is repeated only when that changes: the candidates
 /// about structs its values can reach, and the facts of the function and of the functions it calls.
+/// The body is the one the function is executed as *now*: it changes when the body is executed without the copies
+/// of its searches or as it is, and the copies of other callees may come in then ([`Self::follow`]).
 struct Dependencies {
     /// the group of every struct: two structs are in one group if a field of one mentions the other
     group: HashMap<TyId, TyId>,
-    /// the groups of the structs the locals of each body mention; `None` if the body may reach every struct (it
-    /// holds a link to storage that mentions no struct and may be a field of any)
+    /// the groups of the structs the locals of each body as executed mention; `None` if the body may reach every
+    /// struct (it holds a link to storage that mentions no struct and may be a field of any)
     reached: HashMap<DefId, Option<BTreeSet<TyId>>>,
 }
 
 impl Dependencies {
-    fn of(rel: &TypeRel, bodies: &HashMap<DefId, Body>, slots: &HashMap<TyId, Vec<FieldRef>>) -> Dependencies {
-        let is_struct = |t: &TyId| matches!(rel.kind(*t), TyKind::Struct { .. });
-        let structs_of = |t: TyId| scan::mentioned_types(rel, t).into_iter().filter(is_struct).collect::<Vec<TyId>>();
+    /// The groups of the structs of the program (the copies of callees in an executed body have the locals of
+    /// the callees, which are among `bodies`), and the dependencies of every body as it is executed first.
+    fn of(
+        rel: &TypeRel,
+        bodies: &HashMap<DefId, Body>,
+        executed: &HashMap<DefId, through::Through>,
+        slots: &HashMap<TyId, Vec<FieldRef>>,
+    ) -> Dependencies {
         // groups by union-find
         let mut group: HashMap<TyId, TyId> = HashMap::new();
         fn find(group: &mut HashMap<TyId, TyId>, t: TyId) -> TyId {
@@ -2361,7 +2369,7 @@ impl Dependencies {
         }
         for s in scan::structs(rel, bodies) {
             let root = find(&mut group, s);
-            for t in structs_of(s) {
+            for t in structs_mentioned(rel, s) {
                 let other = find(&mut group, t);
                 group.insert(other, root);
             }
@@ -2370,17 +2378,22 @@ impl Dependencies {
         for s in structs {
             find(&mut group, s);
         }
-        let mut reached = HashMap::new();
-        for (def, body) in bodies {
-            // a link to storage without a struct that may be a field
-            let free_slot = body.locals.iter().any(|l| match rel.kind(l.ty) {
-                TyKind::Link { target, .. } => structs_of(*target).is_empty() && slots.contains_key(target),
-                _ => false,
-            });
-            let groups = body.locals.iter().flat_map(|l| structs_of(l.ty)).filter_map(|s| group.get(&s).copied());
-            reached.insert(*def, (!free_slot).then(|| groups.collect()));
+        let mut dependencies = Dependencies { group, reached: HashMap::new() };
+        for through in executed.values() {
+            dependencies.follow(rel, &through.body, slots);
         }
-        Dependencies { group, reached }
+        dependencies
+    }
+
+    /// Takes the dependencies of the function of `body` from `body`, which it is executed as from now on.
+    fn follow(&mut self, rel: &TypeRel, body: &Body, slots: &HashMap<TyId, Vec<FieldRef>>) {
+        // a link to storage without a struct that may be a field
+        let free_slot = body.locals.iter().any(|l| match rel.kind(l.ty) {
+            TyKind::Link { target, .. } => structs_mentioned(rel, *target).is_empty() && slots.contains_key(target),
+            _ => false,
+        });
+        let groups = body.locals.iter().flat_map(|l| structs_mentioned(rel, l.ty)).filter_map(|s| self.group.get(&s).copied());
+        self.reached.insert(body.owner, (!free_slot).then(|| groups.collect()));
     }
 
     /// Whether the check of the body may change now that the candidates and the facts are dropped.
@@ -2406,6 +2419,11 @@ impl Dependencies {
             })
         }
     }
+}
+
+/// The struct types `t` mentions, itself included.
+fn structs_mentioned(rel: &TypeRel, t: TyId) -> Vec<TyId> {
+    scan::mentioned_types(rel, t).into_iter().filter(|t| matches!(rel.kind(*t), TyKind::Struct { .. })).collect()
 }
 
 /// The fields of the structs the bodies use, by their type.

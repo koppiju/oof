@@ -1,0 +1,238 @@
+//@ panic: runtime check L0001 in poke failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (stale outcome of a body whose callees change): `remove_vertex` makes so many copies of searches that it
+// is given up and checked with the copies of its direct searches only. That body has room for a copy of the small
+// `stash` (and with it a call of `mk`), the first body had not. `mk` loses its return fact ("the `next` of the
+// returned object is none") only after the facts of the chain `m1`..`m7` behind it fall, one per round; the outcome
+// of `remove_vertex` depends on that fact through its new call of `mk`, so it is checked again and refutes "the
+// target of `WH.w` has no `next`". Kept, that claim would let `poke` overwrite `w.next` without its check while
+// `wh.peek` links into it.
+// A directed graph whose vertices have unique ids (`add_vertex` refuses a known id): the ids are distinct in the
+// array of vertices, every edge leads to a vertex of the same graph, and the out-edges and back edges mirror each
+// other. So `unlink(p.out, id)` removes exactly the edge to the vertex `id`, and the vertex that `remove_vertex`
+// destroys has no edge left pointing to it: no lifetime check, no link count is left.
+use std.io
+
+struct Vertex(i64 id, i64 tag, [&mut Vertex] out, [&mut Vertex] inc, i64 mark)
+
+struct Graph([*mut Vertex] verts)
+
+struct W(i64 v, ?*mut W next)
+struct WH(?*mut W w, ?&mut W peek)
+
+// A chain of functions that are not executed through (their loops write a field): `mk` returns an object whose
+// `next` is none only if the one `m1` returns has none, and so on; only `m{depth}` fills it. So "`mk` returns an
+// object whose `next` is none" is refuted one round after the fact of the next function in the chain.
+*mut W mk(i64 k) {
+    z := new W(0, none)
+    mut i64 i = 0
+    while i < k { z.v += 1; i += 1 }
+    a := m1(k)
+    w := new W(k + z.v, none)
+    if some(n) = &a.next { w.next = new W(n.v, none) }
+    w
+}
+*mut W m1(i64 k) {
+    z := new W(0, none)
+    mut i64 i = 0
+    while i < k { z.v += 1; i += 1 }
+    a := m2(k)
+    w := new W(k + z.v, none)
+    if some(n) = &a.next { w.next = new W(n.v, none) }
+    w
+}
+*mut W m2(i64 k) {
+    z := new W(0, none)
+    mut i64 i = 0
+    while i < k { z.v += 1; i += 1 }
+    a := m3(k)
+    w := new W(k + z.v, none)
+    if some(n) = &a.next { w.next = new W(n.v, none) }
+    w
+}
+*mut W m3(i64 k) {
+    z := new W(0, none)
+    mut i64 i = 0
+    while i < k { z.v += 1; i += 1 }
+    a := m4(k)
+    w := new W(k + z.v, none)
+    if some(n) = &a.next { w.next = new W(n.v, none) }
+    w
+}
+*mut W m4(i64 k) {
+    z := new W(0, none)
+    mut i64 i = 0
+    while i < k { z.v += 1; i += 1 }
+    a := m5(k)
+    w := new W(k + z.v, none)
+    if some(n) = &a.next { w.next = new W(n.v, none) }
+    w
+}
+*mut W m5(i64 k) {
+    z := new W(0, none)
+    mut i64 i = 0
+    while i < k { z.v += 1; i += 1 }
+    a := m6(k)
+    w := new W(k + z.v, none)
+    if some(n) = &a.next { w.next = new W(n.v, none) }
+    w
+}
+*mut W m6(i64 k) {
+    z := new W(0, none)
+    mut i64 i = 0
+    while i < k { z.v += 1; i += 1 }
+    a := m7(k)
+    w := new W(k + z.v, none)
+    if some(n) = &a.next { w.next = new W(n.v, none) }
+    w
+}
+*mut W m7(i64 k) {
+    z := new W(0, none)
+    mut i64 i = 0
+    while i < k { z.v += 1; i += 1 }
+    w := new W(k + z.v, none)
+    if k > 2 { w.next = new W(k + 1, none) }
+    w
+}
+// small: executed through where the caller has room for its copy
+i64 idn(i64 x) { x }
+u0 stash(&mut WH wh, i64 k) {
+    j1 := idn(k)
+    j2 := idn(j1)
+    j3 := idn(j2)
+    j4 := idn(j3)
+    j5 := idn(j4)
+    j := idn(j5)
+    wh.w = mk(j)
+}
+
+u0 poke(&mut WH wh) {
+    // (relies on the target of `wh.w` having no `next`, and keeps it so)
+    if some(w) = &mut wh.w { w.next = new W(0, none); w.next = none }
+}
+
+u0 take_peek(&mut WH wh) {
+    if some(w) = &mut wh.w { if some(n) = &mut w.next { wh.peek = n } }
+}
+
+// removes one link to the vertex with key `key` from `links`
+u1 unlink(&mut [&mut Vertex] links, i64 key) {
+    for i in 0..links.len {
+        if links[i].id == key {
+            discard links.swap_remove(i)
+            return true
+        }
+    }
+    false
+}
+
+impl Graph {
+    Self empty() { Graph(new [*mut Vertex]) }
+
+    u0 mut.add_vertex(i64 id, i64 tag) {
+        if some(_) = this.index_of_id(id, tag) { return }
+        this.verts.push(new Vertex(id, tag, new [&mut Vertex], new [&mut Vertex], 0))
+    }
+
+    ?usize .index_of(i64 id) {
+        for i in 0..this.verts.len {
+            if this.verts[i].id == id { return i }
+        }
+        none
+    }
+
+    ?usize .index_of_id(i64 id, i64 tag) { this.index_of(id) }
+
+    ?usize .index_of_tag(i64 id, i64 tag) {
+        for i in 0..this.verts.len {
+            if this.verts[i].tag == tag { return i }
+        }
+        none
+    }
+
+    ?&mut Vertex mut.vertex(i64 id) {
+        i := this.index_of(id) else return none
+        &mut *this.verts[i]
+    }
+
+    u1 mut.add_edge(i64 from, i64 to) {
+        a := this.vertex(from) else return false
+        b := this.vertex(to) else return false
+        a.out.push(b)
+        b.inc.push(a)
+        true
+    }
+
+    // an edge between the vertices at two positions
+    u0 mut.add_edge_at(usize f: f < this.verts.len, usize t: t < this.verts.len) {
+        a := &mut *this.verts[f]
+        b := &mut *this.verts[t]
+        a.out.push(b)
+        b.inc.push(a)
+    }
+
+    u1 mut.remove_edge(i64 from, i64 to) {
+        a := this.vertex(from) else return false
+        b := this.vertex(to) else return false
+        if !unlink(&mut a.out, to) { return false }
+        discard unlink(&mut b.inc, from)
+        true
+    }
+
+    u1 mut.remove_vertex(i64 id, &mut WH wh) {
+        discard this.vertex(id + 200)
+        discard this.vertex(id + 201)
+        discard this.vertex(id + 202)
+        discard this.vertex(id + 203)
+        discard this.vertex(id + 204)
+        discard this.vertex(id + 205)
+        discard this.vertex(id + 206)
+        discard this.vertex(id + 207)
+        discard this.vertex(id + 208)
+        discard this.vertex(id + 209)
+        discard this.vertex(id + 210)
+        discard this.vertex(id + 211)
+        stash(wh, id)
+        discard this.index_of(id + 100)
+        discard this.index_of(id + 101)
+        discard this.index_of(id + 102)
+        discard this.index_of(id + 103)
+        i := this.index_of(id) else return false
+        v := &mut *this.verts[i]
+        // the back edges name every vertex that links to `v`
+        while some(p) = v.inc.pop() { discard unlink(&mut p.out, id) }
+        while some(s) = v.out.pop() { discard unlink(&mut s.inc, id) }
+        discard this.verts.swap_remove(i)       // destroys the vertex
+        true
+    }
+
+    u0 .show([]char what) {
+        mut i64 out = 0
+        mut i64 inc = 0
+        mut i64 h = 0
+        for &v in this.verts {
+            out += v.out.len as i64
+            inc += v.inc.len as i64
+            for w in v.out[..] { h = (h * 31 + v.id * 100 + w.id) % 1000003 }
+        }
+        io::println(f"{what}: {this.verts.len} vertices, {out} edges, {inc} back edges, hash {h}")
+    }
+}
+
+u8 main() {
+    mut g := Graph::empty()
+    g.add_vertex(5, 0)
+    g.add_vertex(7, 0)
+    g.add_vertex(1, 0)
+    discard g.add_edge(1, 5)
+    discard g.add_edge(7, 5)
+    discard g.add_edge(5, 1)
+    discard g.add_edge(5, 5)
+    discard g.add_edge(1, 7)
+    mut wh := WH(none, none)
+    io::println(f"remove {g.remove_vertex(5, &mut wh)}")
+    take_peek(&mut wh)
+    poke(&mut wh)
+    if some(p) = wh.peek { io::println(f"peek {p.v}") }
+    g.show("end")
+    0
+}
