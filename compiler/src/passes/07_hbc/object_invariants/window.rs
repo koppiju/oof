@@ -229,6 +229,7 @@ pub(super) fn check(rel: &TypeRel, through: &Through, inv: &Candidates) -> Outco
         viewed_facts: BTreeSet::new(),
         viewed_views: BTreeSet::new(),
         viewed_candidates: BTreeMap::new(),
+        head_facts: BTreeMap::new(),
     };
     if let Err(why) = window.run() {
         return Outcome { exploded: why == TOO_MANY_PATHS, ..given_up(rel, body, inv, why) };
@@ -292,6 +293,17 @@ struct Window<'r> {
     viewed_facts: BTreeSet<Fact>,
     viewed_views: BTreeSet<Fact>,
     viewed_candidates: BTreeMap<Candidate, String>,
+    /// the assumed facts of the loop heads the paths have reached ([`Window::head_facts`])
+    head_facts: BTreeMap<usize, std::rc::Rc<HeadFacts>>,
+}
+
+/// The assumed facts of a loop head: about owners, fields and indexes, and those that speak about locals the body
+/// does not have.
+struct HeadFacts {
+    owners: Vec<Rel>,
+    fields: Vec<FieldIs>,
+    indexes: Vec<IxFact>,
+    outside: Vec<Fact>,
 }
 
 impl Window<'_> {
@@ -520,25 +532,38 @@ impl Window<'_> {
     /// The facts of the loop head `b`: about owners, fields and indexes. (A fact about locals the body does not
     /// have — of a copy of a callee that this execution of the body does not have — fails.)
     fn head_facts(&mut self, b: usize, st: &State) -> (Vec<Rel>, Vec<FieldIs>, Vec<IxFact>) {
+        let at_head = match self.head_facts.get(&b) {
+            Some(at_head) => at_head.clone(),
+            None => {
+                let at_head = std::rc::Rc::new(self.facts_at_head(b));
+                self.head_facts.insert(b, at_head.clone());
+                at_head
+            }
+        };
+        for fact in &at_head.outside {
+            self.fail_fact(*fact, st);
+        }
+        (at_head.owners.clone(), at_head.fields.clone(), at_head.indexes.clone())
+    }
+
+    /// The assumed facts of the loop head `b`, sorted for [`Self::head_facts`].
+    fn facts_at_head(&self, b: usize) -> HeadFacts {
         let owner = self.body.owner;
-        let (facts, fields, ix_facts) =
-            (self.inv.contracts.at_head(owner, b), self.inv.contracts.fields_at_head(owner, b), self.inv.contracts.ix_at_head(owner, b));
+        let contracts = &self.inv.contracts;
         let n = self.body.locals.len();
         let inside = |ls: &[Local]| ls.iter().all(|l| (l.0 as usize) < n);
-        let (facts, outside): (Vec<Rel>, Vec<Rel>) = facts.into_iter().partition(|r| inside(&[r.below, r.holder]));
-        for r in outside {
-            self.fail_fact(Fact::Head(owner, b, r), st);
-        }
-        let (fields, outside): (Vec<FieldIs>, Vec<FieldIs>) =
-            fields.into_iter().partition(|r| inside(&[r.obj, r.value]) && r.guard.is_none_or(|g| inside(&[g])));
-        for r in outside {
-            self.fail_fact(Fact::HeadField(owner, b, r), st);
-        }
-        let (ix_facts, outside): (Vec<IxFact>, Vec<IxFact>) = ix_facts.into_iter().partition(|r| inside(&r.locals()));
-        for r in outside {
-            self.fail_fact(Fact::HeadIx(owner, b, r), st);
-        }
-        (facts, fields, ix_facts)
+        let (owners, outside): (Vec<Rel>, Vec<Rel>) =
+            contracts.at_head(owner, b).into_iter().partition(|r| inside(&[r.below, r.holder]));
+        let mut failing: Vec<Fact> = outside.into_iter().map(|r| Fact::Head(owner, b, r)).collect();
+        let (fields, outside): (Vec<FieldIs>, Vec<FieldIs>) = contracts
+            .fields_at_head(owner, b)
+            .into_iter()
+            .partition(|r| inside(&[r.obj, r.value]) && r.guard.is_none_or(|g| inside(&[g])));
+        failing.extend(outside.into_iter().map(|r| Fact::HeadField(owner, b, r)));
+        let (indexes, outside): (Vec<IxFact>, Vec<IxFact>) =
+            contracts.ix_at_head(owner, b).into_iter().partition(|r| inside(&r.locals()));
+        failing.extend(outside.into_iter().map(|r| Fact::HeadIx(owner, b, r)));
+        HeadFacts { owners, fields, indexes, outside: failing }
     }
 
     /// Records that the path to `st` does not establish the fact.
