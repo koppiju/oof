@@ -117,6 +117,13 @@ fn std_module_source(name: &str) -> Option<&'static str> {
     }
 }
 
+/// The source of the embedded standard library module `name` and the names of the intrinsic functions it declares
+/// (for tools that list a module's items without loading it).
+pub fn std_module(name: &str) -> Option<(&'static str, Vec<&'static str>)> {
+    let source = std_module_source(name)?;
+    Some((source, std_module_intrinsics(name).iter().map(|(n, _)| *n).collect()))
+}
+
 /// Intrinsic functions declared by embedded standard library modules.
 fn std_module_intrinsics(name: &str) -> &'static [(&'static str, Intrinsic)] {
     match name {

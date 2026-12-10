@@ -715,7 +715,7 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     let labels = |client: &mut Client, text: &str, needle: &str| -> Vec<String> {
         client.change(&main, 2, text);
         let items = client.completions_after(&main, text, needle, 0);
-        let mut labels: Vec<String> = items.iter().map(|i| i.split(':').next().unwrap().to_string()).collect();
+        let mut labels: Vec<String> = items.iter().map(|i| i.split(": ").next().unwrap().to_string()).collect();
         labels.sort();
         labels
     };
@@ -733,6 +733,28 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     assert_eq!(labels(&mut client, text, "use .util::"), ["answer"]);
     let text = "use .geo.shapes\nuse .geo.shapes::{ \nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "shapes::{ "), ["Circle"]);
+    // the items of a module after a `.`, as `::name`; the submodules after `::`, as `.name`
+    let text = "use .util.\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "use .util."), ["::answer"]);
+    let text = "use std.io.\nu8 main() { 0 }\n";
+    assert!(labels(&mut client, text, "use std.io.").contains(&"::println".to_string()));
+    let text = "use std::\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "use std::"), [".cmp", ".fmt", ".io", ".prelude"]);
+    // accepting one writes the name and corrects the separator
+    let edit = |client: &mut Client, text: &str, needle: &str, label: &str| -> (Value, Value) {
+        client.change(&main, 2, text);
+        let offset = text.find(needle).unwrap() + needle.len();
+        let position = json!({ "line": 0, "character": offset });
+        let result = client.request("textDocument/completion", json!({ "textDocument": { "uri": main }, "position": position }));
+        let item = result.as_array().unwrap().iter().find(|i| i["label"] == label).cloned().expect(label);
+        (item["insertText"].clone(), item["additionalTextEdits"][0].clone())
+    };
+    let (insert, fix) = edit(&mut client, "use .util.\nu8 main() { 0 }\n", "use .util.", "::answer");
+    assert_eq!(insert, json!("answer"));
+    assert_eq!(fix, json!({ "range": { "start": { "line": 0, "character": 9 }, "end": { "line": 0, "character": 10 } }, "newText": "::" }));
+    let (insert, fix) = edit(&mut client, "use std::\nu8 main() { 0 }\n", "use std::", ".io");
+    assert_eq!(insert, json!("io"));
+    assert_eq!(fix, json!({ "range": { "start": { "line": 0, "character": 7 }, "end": { "line": 0, "character": 9 } }, "newText": "." }));
     client.shutdown();
 }
 

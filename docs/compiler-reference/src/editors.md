@@ -98,7 +98,9 @@ After an edit, the next request waits for the front end only (see above).
   a name), each with the declaration of its set. In a `use` or `extend` item, completion offers the roots `std`
   and `src`, after `std.` the modules of the standard library, after `.` or `src.` (and further components) the
   modules and directories there, unsaved files included, and after `::` the public items of the module. *Since
-  0.0.7* attributes are completed from the compiler's table of attributes: after `@` (which triggers completion)
+  0.0.7* the separator is corrected on the way: after `use .geo.` the public items of `geo` are offered as well,
+  labelled `::Point`, and accepting one writes `use .geo::Point`; after `use std::` the submodules are offered as
+  `.io`, and accepting one writes `use std.io`. Also *since 0.0.7*, attributes are completed from the compiler's table of attributes: after `@` (which triggers completion)
   the attributes that apply to the item that follows (`@impl` before a struct, `@tls` before a global, `@implicit`
   in an `impl` block, ...), after `@!` at the start of a module the inner attributes, and inside `@impl(` the traits
   the compiler can implement. Each entry says what the attribute does; `@impl` is inserted as `@impl(..)` with the

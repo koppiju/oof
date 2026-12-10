@@ -2,12 +2,17 @@
 //! module path (`use std.`, `use .`, `use src.net.`), and the public items of a module after `::` (`use .geo::`,
 //! `use .geo::{ Point, `). Module paths are resolved like the resolver resolves them ([`module_target`]), and the
 //! directories are listed through the program's [`SourceProvider`], so unsaved files count.
+//!
+//! The separators are corrected on the way (0.0.7): after `use .geo.` the public items of `geo` are offered too, as
+//! `::Point`, and accepting one replaces the `.` by `::`; after `use std::` the submodules of `std` are offered as
+//! `.io`, and accepting one replaces the `::` by `.`.
 
-use lsp_types::{CompletionItem, CompletionItemKind};
+use lsp_types::{CompletionItem, CompletionItemKind, TextEdit};
 
 use crate::datastructures::ir::ast::{self, ItemKind};
+use crate::datastructures::span::Span;
 use crate::passes::parser::parse_module;
-use crate::passes::resolver::{STD_MODULES, module_target};
+use crate::passes::resolver::{STD_MODULES, module_target, std_module};
 
 use super::super::FileView;
 use super::super::context::is_name_char;
@@ -22,6 +27,8 @@ pub(super) struct UsePath<'s> {
     segments: Vec<&'s str>,
     /// after `::`: the items of the module `segments`; otherwise the modules after them
     items: bool,
+    /// the trailing separator (`.`, or `::` directly before the name), as a span of the source
+    separator: Option<Span>,
 }
 
 /// The module path being written in the `use` or `extend` item that the line of `start` (the start of the name
@@ -49,21 +56,49 @@ pub(super) fn use_path(source: &str, start: usize) -> Option<UsePath<'_>> {
     let body = path.strip_prefix('.').unwrap_or(path);
     let segments: Vec<&str> = if body.is_empty() { Vec::new() } else { body.split('.').collect() };
     let names = segments.iter().all(|s| !s.is_empty() && s.chars().all(is_name_char));
-    (names && (relative || !segments.is_empty() || !items)).then_some(UsePath { relative, segments, items })
+    let separator = match items {
+        true if rest.ends_with("::") => Some(Span::new(start - 2, start)),
+        false if rest.ends_with('.') && !segments.is_empty() => Some(Span::new(start - 1, start)),
+        _ => None,
+    };
+    (names && (relative || !segments.is_empty() || !items)).then_some(UsePath { relative, segments, items, separator })
 }
 
 impl FileView<'_> {
     /// The completions of the module path `path` of a `use` or `extend` item.
     pub(super) fn use_path_items(&self, path: &UsePath) -> Vec<CompletionItem> {
-        if path.items {
-            self.module_item_names(path)
-        } else {
-            self.module_names(path)
+        let mut items = if path.items { self.module_item_names(path) } else { self.module_names(path) };
+        if let Some(separator) = path.separator {
+            let (other, right) = match path.items {
+                true => (self.module_names(path), "."),
+                false => (self.module_item_names(path), "::"),
+            };
+            items.extend(self.with_separator(other, separator, right));
         }
+        items
+    }
+
+    /// The `items` offered after the wrong separator at `separator`: labelled with the right one (`::Point`,
+    /// `.io`), which accepting an item writes in place of the wrong one.
+    fn with_separator(&self, items: Vec<CompletionItem>, separator: Span, right: &str) -> Vec<CompletionItem> {
+        let Some(range) = self.range(separator) else { return Vec::new() };
+        let edit = TextEdit { range, new_text: right.to_string() };
+        let corrected = |item: CompletionItem| CompletionItem {
+            label: format!("{right}{}", item.label),
+            filter_text: Some(item.label.clone()),
+            insert_text: Some(item.label.clone()),
+            additional_text_edits: Some(vec![edit.clone()]),
+            ..item
+        };
+        // directories are no modules: only these can follow a `.`
+        items.into_iter().filter(|i| i.kind != Some(CompletionItemKind::FOLDER)).map(corrected).collect()
     }
 
     /// The modules (and directories) that may follow the components of `path`.
     fn module_names(&self, path: &UsePath) -> Vec<CompletionItem> {
+        if path.items && path.segments.is_empty() {
+            return Vec::new();
+        }
         let module = |name: &str, detail: &str| plain_item(name, CompletionItemKind::MODULE, detail, Rank::Item);
         if !path.relative && path.segments.is_empty() {
             return vec![module("std", "the standard library"), module("src", "the source root")];
@@ -99,10 +134,19 @@ impl FileView<'_> {
         if let Some(m) = program.module_named(&dotted) {
             return self.module_items(m);
         }
+        if let Some((source, intrinsics)) = std_module(&dotted) {
+            let function = |name: &&str| plain_item(name, CompletionItemKind::FUNCTION, "function", Rank::Item);
+            return intrinsics.iter().map(function).chain(public_items(source)).collect();
+        }
         let Ok(source) = self.sources.read(&file) else { return Vec::new() };
-        let (module, _) = parse_module(&source);
-        module.items.iter().filter(|i| i.is_pub).filter_map(item_completion).collect()
+        public_items(&source).collect()
     }
+}
+
+/// The completions of the public items declared in `source`.
+fn public_items(source: &str) -> impl Iterator<Item = CompletionItem> {
+    let (module, _) = parse_module(source);
+    module.items.into_iter().filter(|i| i.is_pub).filter_map(|i| item_completion(&i))
 }
 
 /// The completion of a public item of a module that the program does not load (yet).
@@ -123,13 +167,14 @@ fn item_completion(item: &ast::Item) -> Option<CompletionItem> {
 mod tests {
     use super::*;
 
-    fn at_end(src: &str) -> Option<UsePath<'_>> {
-        use_path(src, src.len())
+    /// The path being written at the end of `src`, without its separator.
+    fn at_end(src: &str) -> Option<(bool, Vec<&str>, bool)> {
+        use_path(src, src.len()).map(|p| (p.relative, p.segments, p.items))
     }
 
     #[test]
     fn module_paths_of_use_items() {
-        let path = |relative, segments: &[&'static str], items| Some(UsePath { relative, segments: segments.to_vec(), items });
+        let path = |relative, segments: &[&'static str], items| Some((relative, segments.to_vec(), items));
         assert_eq!(at_end("use "), path(false, &[], false));
         assert_eq!(at_end("use std."), path(false, &["std"], false));
         assert_eq!(at_end("x\n  use ."), path(true, &[], false));
@@ -142,5 +187,13 @@ mod tests {
         assert_eq!(at_end("x := use."), None);
         assert_eq!(at_end("use .a::b::"), None);
         assert_eq!(at_end("user."), None);
+        // the trailing separator
+        fn separator(src: &str) -> Option<&str> {
+            use_path(src, src.len()).and_then(|p| p.separator).map(|s| &src[s.lo..s.hi])
+        }
+        assert_eq!(separator("use std.io."), Some("."));
+        assert_eq!(separator("use std::"), Some("::"));
+        assert_eq!(separator("use std.io::{ x, "), None);
+        assert_eq!(separator("use ."), None);
     }
 }
