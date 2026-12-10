@@ -100,6 +100,7 @@ pub(crate) mod futures;
 pub(crate) mod resizes;
 pub(crate) mod preconditions;
 pub(crate) mod ranges;
+pub(crate) mod release_order;
 pub(crate) mod returned_links;
 pub mod stack;
 pub(crate) mod start_roots;
@@ -317,6 +318,8 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     if settings.pins {
         timing::time("pins", || pins::plan(&rel, &mut mir.bodies, settings.metadata));
     }
+    // after every analysis: changes the order of count updates only, no verdict
+    timing::time("release order", || release_order::release_after_retains(&tcx, &mut mir.bodies));
     let stack = timing::time("stack plan", || stack::plan(program, typed, &mir.bodies));
     HbcOutput {
         table: InstrTable {

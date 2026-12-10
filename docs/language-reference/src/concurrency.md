@@ -1028,13 +1028,16 @@ time — values moved into a task change threads only when the task starts and i
 accesses — and keep plain (non-atomic) bookkeeping.
 
 The owner of a shared-mutable object may destroy or move it while other threads hold counted links to it, and it
-does not lock the object for that. Two rules keep this free of data races (*preview*):
+does not lock the object for that. Three rules keep this free of data races (*preview*):
 
 - a lifetime check `L` on shared storage reads the count of the object itself first, with acquire order, and only then
   the fields that lead to the objects and array storage it owns: once the count is zero, no other thread can reach
   the object any more, and a release (release order) of each link made every access through it visible;
 - the place in the ownership forest (the ownership parent or root label) of a root is read and written atomically:
   another thread reads it under the lock (e.g. when an array in the object grows) while the owner moves the object;
+- a link that ends at its last use, where its value is copied into another place (an argument, say), is released
+  only after the copy is counted. Releasing it first left the target uncounted for a moment, and a lifetime check on
+  another thread could find the count zero and destroy the object the copy still links to.
 
 ## Implementation
 
