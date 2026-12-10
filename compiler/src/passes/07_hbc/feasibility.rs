@@ -70,11 +70,10 @@ pub(crate) fn feasible_blocks(body: &Body, free: &HashSet<DefId>) -> Vec<bool> {
         }
         feasible[b] = true;
         let bb = &body.blocks[b];
-        let next = match success_edge(bb, &results) {
-            Some(only) => vec![only],
-            None => successors(&bb.terminator.kind),
-        };
-        stack.extend(next.into_iter().map(|s| s.0 as usize));
+        match success_edge(bb, &results) {
+            Some(only) => stack.push(only.0 as usize),
+            None => stack.extend(successors(&bb.terminator.kind).map(|s| s.0 as usize)),
+        }
     }
     feasible
 }

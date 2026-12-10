@@ -240,7 +240,7 @@ impl<'c> BodyCheck<'c> {
             if mentions_of_terminator(&block.terminator).contains(&holder) {
                 return Some(block.terminator.origin.span);
             }
-            todo.extend(successors(&block.terminator.kind).into_iter().map(|s| (s.0 as usize, 0)));
+            todo.extend(successors(&block.terminator.kind).map(|s| (s.0 as usize, 0)));
         }
         None
     }

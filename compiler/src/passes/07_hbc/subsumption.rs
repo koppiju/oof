@@ -141,7 +141,7 @@ impl Subsumption<'_> {
             self.statement(&mut s, &st.kind);
         }
         self.terminator(&mut s, &bb.terminator.kind);
-        successors(&bb.terminator.kind).into_iter().map(|x| (x, Some(s.clone()))).collect()
+        successors(&bb.terminator.kind).map(|x| (x, Some(s.clone()))).collect()
     }
 
     /// An access check `op`: the check that subsumes it, if one does (the smallest id, for a deterministic report);

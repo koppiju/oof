@@ -46,7 +46,7 @@ pub(crate) fn end_links_at_last_use(tcx: &TyCx, body: &mut Body, keep: &HashSet<
         if !live[b] {
             continue;
         }
-        let succs = successors(&bb.terminator.kind);
+        let succs: Vec<BlockId> = successors(&bb.terminator.kind).collect();
         // live at the end of the block, or mentioned by the terminator
         let mut out: BTreeSet<Local> = succs.iter().flat_map(|s| live_in[s.0 as usize].iter().copied()).collect();
         out.extend(mentions_of_terminator(&bb.terminator).into_iter().filter(|l| ending.contains(l)));
@@ -112,7 +112,7 @@ fn live_in(body: &Body, ending: &BTreeSet<Local>) -> Vec<BTreeSet<Local>> {
         changed = false;
         for (b, bb) in body.blocks.iter().enumerate().rev() {
             let mut live: BTreeSet<Local> =
-                successors(&bb.terminator.kind).iter().flat_map(|s| ins[s.0 as usize].iter().copied()).collect();
+                successors(&bb.terminator.kind).flat_map(|s| ins[s.0 as usize].iter().copied()).collect();
             terminator_effect(&bb.terminator, &mut live, ending);
             for st in bb.statements.iter().rev() {
                 statement_effect(&st.kind, &mut live, ending);

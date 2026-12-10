@@ -322,7 +322,7 @@ impl Analysis<'_, '_> {
             self.clear_some(&mut none, p);
             return vec![(*then, s), (*else_, none)];
         }
-        successors(&bb.terminator.kind).into_iter().map(|b| (b, s.clone())).collect()
+        successors(&bb.terminator.kind).map(|b| (b, s.clone())).collect()
     }
 
     /// Transfer function of a terminator; returns the paths that became constructed (see [`Self::complete`]).

@@ -853,7 +853,7 @@ impl<'r> Bounds<'r> {
                 let taken = |value: bool| !s.contains(&if value { Fact::False(c.local) } else { Fact::True(c.local) });
                 vec![(*then, taken(true).then_some(t)), (*else_, taken(false).then_some(e))]
             }
-            k => crate::passes::mir_build::successors(k).into_iter().map(|x| (x, Some(s.clone()))).collect(),
+            k => crate::passes::mir_build::successors(k).map(|x| (x, Some(s.clone()))).collect(),
         }
     }
 

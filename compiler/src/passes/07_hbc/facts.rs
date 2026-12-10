@@ -807,7 +807,7 @@ impl Facts<'_> {
             };
             return vec![(*then, Some(taken(true))), (*else_, Some(taken(false)))];
         }
-        successors(&bb.terminator.kind).into_iter().map(|x| (x, Some(s.clone()))).collect()
+        successors(&bb.terminator.kind).map(|x| (x, Some(s.clone()))).collect()
     }
 }
 

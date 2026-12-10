@@ -366,7 +366,7 @@ impl<'r> Emptiness<'r> {
             }
             return vec![(*then, Some(yes)), (*else_, Some(no))];
         }
-        successors(&bb.terminator.kind).into_iter().map(|x| (x, Some(s.clone()))).collect()
+        successors(&bb.terminator.kind).map(|x| (x, Some(s.clone()))).collect()
     }
 
     /// Why the obligation on the array at `p` is not met in state `s`; `None` if it is.

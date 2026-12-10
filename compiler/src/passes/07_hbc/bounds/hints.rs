@@ -286,7 +286,7 @@ impl<'b, 'r> Hints<'b, 'r> {
 fn blocks_on_cycles_through(body: &Body, block: usize) -> Vec<usize> {
     let reach = |from: usize| {
         let mut seen = vec![false; body.blocks.len()];
-        let next = |b: usize| successors(&body.blocks[b].terminator.kind).into_iter().map(|s| s.0 as usize);
+        let next = |b: usize| successors(&body.blocks[b].terminator.kind).map(|s| s.0 as usize);
         let mut work: Vec<usize> = next(from).collect();
         while let Some(b) = work.pop() {
             if !std::mem::replace(&mut seen[b], true) {

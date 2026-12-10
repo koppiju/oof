@@ -219,7 +219,7 @@ impl Paths<'_> {
         let mut todo = vec![from];
         while let Some(b) = todo.pop() {
             if !std::mem::replace(&mut seen[b], true) {
-                todo.extend(successors(&self.body.blocks[b].terminator.kind).into_iter().map(|s| s.0 as usize));
+                todo.extend(successors(&self.body.blocks[b].terminator.kind).map(|s| s.0 as usize));
             }
         }
         seen

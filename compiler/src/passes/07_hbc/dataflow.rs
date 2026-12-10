@@ -69,7 +69,7 @@ pub(crate) fn forward_at<S: Clone>(
 /// cycle of the control-flow graph goes through at least one of them.
 pub(crate) fn loop_heads(body: &Body) -> Vec<bool> {
     let n = body.blocks.len();
-    let succ = |b: usize| successors(&body.blocks[b].terminator.kind).into_iter().map(|s| s.0 as usize);
+    let succ = |b: usize| successors(&body.blocks[b].terminator.kind).map(|s| s.0 as usize);
     let mut heads = vec![false; n];
     let (mut visited, mut on_path) = (vec![false; n], vec![false; n]);
     // the path of the traversal: each block with its successors not yet followed
@@ -97,7 +97,7 @@ pub(crate) fn loop_heads(body: &Body) -> Vec<bool> {
 
 /// Successor edges of a block, each paired with a copy of `state`.
 pub(crate) fn same_on_all_edges<S: Clone>(body: &Body, b: usize, state: Option<S>) -> Vec<(BlockId, Option<S>)> {
-    successors(&body.blocks[b].terminator.kind).into_iter().map(|s| (s, state.clone())).collect()
+    successors(&body.blocks[b].terminator.kind).map(|s| (s, state.clone())).collect()
 }
 
 /// Blocks that lie on a cycle of the control-flow graph (inside a loop).
@@ -106,7 +106,7 @@ pub(crate) fn in_cycle(body: &Body) -> Vec<bool> {
     let succ: Vec<Vec<usize>> = body
         .blocks
         .iter()
-        .map(|b| successors(&b.terminator.kind).into_iter().map(|s| s.0 as usize).collect())
+        .map(|b| successors(&b.terminator.kind).map(|s| s.0 as usize).collect())
         .collect();
     (0..n)
         .map(|start| {

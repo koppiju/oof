@@ -765,7 +765,7 @@ impl<'r> Ranges<'r> {
         };
         match branch {
             Some((c, then, else_)) => vec![(then, self.branch(&s, c, true)), (else_, self.branch(&s, c, false))],
-            None => successors(&bb.terminator.kind).into_iter().map(|x| (x, Some(s.clone()))).collect(),
+            None => successors(&bb.terminator.kind).map(|x| (x, Some(s.clone()))).collect(),
         }
     }
 
