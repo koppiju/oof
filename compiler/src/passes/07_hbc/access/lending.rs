@@ -50,6 +50,7 @@ use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::destroyed_places;
 use crate::passes::hbc::targets::address_taken;
 use crate::passes::hbc::types::{Crossing, TypeRel};
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// What lends the link in a local: the holder of the view registered by an `enter_view`, or the caller that passed
 /// the parameter the link comes from.
@@ -105,7 +106,7 @@ struct BodyLending<'b> {
     views: BodyViews<'b>,
     /// the views (indices into `views.views`) that may be held at the points the analysis asks about; points that
     /// are never reached are missing
-    held: HashMap<Location, BTreeSet<usize>>,
+    held: FxHashMap<Location, BTreeSet<usize>>,
     /// the assignments to whole locals: copies or links that stay in the root of the local they come from, or
     /// something else (`None`)
     derived: Vec<(Local, Option<Local>)>,
@@ -116,7 +117,7 @@ struct BodyLending<'b> {
 impl<'b> BodyLending<'b> {
     fn new(rel: &'b TypeRel<'b>, body: &'b Body) -> BodyLending<'b> {
         let views = BodyViews::new(rel, body);
-        let mut points = HashSet::new();
+        let mut points = FxHashSet::default();
         for (b, bb) in body.blocks.iter().enumerate() {
             for (k, st) in bb.statements.iter().enumerate() {
                 if matches!(&st.kind, StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckAccess { .. })) {
@@ -127,7 +128,7 @@ impl<'b> BodyLending<'b> {
                 points.insert((b, bb.statements.len()));
             }
         }
-        let mut held = HashMap::new();
+        let mut held = FxHashMap::default();
         views.for_each_point(&mut |at, h| {
             if points.contains(&at) {
                 held.insert(at, h.views());

@@ -35,6 +35,7 @@ use crate::datastructures::types::sigs::{JoinedParams, Typed};
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::mir_build::TyCx;
 use crate::utils::diag::Diag;
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::def_module;
 
 const WHY_STRUCTURED: &str = "a task that uses local variables by link, or copies links, must finish while they \
@@ -159,14 +160,14 @@ impl Linked {
 
 /// The parent of every expression and the scope (declaring expression) of every local of a body.
 struct Tree {
-    parent: HashMap<ExprId, ExprId>,
+    parent: FxHashMap<ExprId, ExprId>,
     /// the expression declaring the local (a block, or the expression whose pattern binds it); parameters have none
-    scope: HashMap<LocalId, ExprId>,
+    scope: FxHashMap<LocalId, ExprId>,
 }
 
 impl Tree {
     fn new(body: &Body) -> Tree {
-        let mut t = Tree { parent: HashMap::new(), scope: HashMap::new() };
+        let mut t = Tree { parent: FxHashMap::default(), scope: FxHashMap::default() };
         let mut stack = vec![body.value];
         while let Some(e) = stack.pop() {
             let kind = &body.expr(e).kind;

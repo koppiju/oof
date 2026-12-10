@@ -1,6 +1,5 @@
 //! Type queries on MIR places, shared by lowering, drop elaboration, hybrid borrow checking and the code generator.
 
-use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use crate::datastructures::ir::mir::{self, Local, Operand, Place, Projection, Rvalue};
@@ -9,6 +8,7 @@ use crate::datastructures::types::display::render_ty;
 use crate::datastructures::types::sigs::{DestructorOwners, FieldSig, Typed, VariantSig};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Program;
+use crate::utils::fx_hash::FxHashSet;
 use crate::utils::items;
 
 /// Read-only access to the front end's type information.
@@ -128,7 +128,7 @@ impl<'a> TyCx<'a> {
     /// The first type (depth-first: the type itself, then the types stored in it, see [`Self::children`]) whose kind
     /// satisfies `pred`.
     pub fn find_stored(&self, ty: TyId, through_owners: bool, pred: &dyn Fn(&TyKind) -> bool) -> Option<TyId> {
-        self.find_from(ty, through_owners, pred, &mut HashSet::new())
+        self.find_from(ty, through_owners, pred, &mut FxHashSet::default())
     }
 
     fn find_from(
@@ -136,7 +136,7 @@ impl<'a> TyCx<'a> {
         ty: TyId,
         through_owners: bool,
         pred: &dyn Fn(&TyKind) -> bool,
-        seen: &mut HashSet<TyId>,
+        seen: &mut FxHashSet<TyId>,
     ) -> Option<TyId> {
         if !seen.insert(ty) {
             return None;
@@ -212,7 +212,7 @@ impl<'a> TyCx<'a> {
     /// value cannot be moved or copied out of a frozen place, as it would give write access to what the frozen
     /// value reaches (book: `types/indirection.md`, "Frozen values").
     pub fn stores_mutable_handles(&self, ty: TyId) -> bool {
-        fn go(cx: &TyCx, ty: TyId, seen: &mut HashSet<TyId>) -> bool {
+        fn go(cx: &TyCx, ty: TyId, seen: &mut FxHashSet<TyId>) -> bool {
             if !seen.insert(ty) {
                 return false;
             }
@@ -224,7 +224,7 @@ impl<'a> TyCx<'a> {
                 _ => cx.children(ty, false).into_iter().any(|c| go(cx, c, seen)),
             }
         }
-        go(self, ty, &mut HashSet::new())
+        go(self, ty, &mut FxHashSet::default())
     }
 
     /// Whether `a` and `b` are equal except that owners, links or slices in `b` may be read-only where they are
@@ -294,7 +294,7 @@ impl<'a> TyCx<'a> {
     /// growable arrays counts as well: its element storage records the root holding its handle (book:
     /// `hbc/ownership-forest.md`, "Ownership parents"), which matters once handles can be stored into it.
     pub fn holds_owners(&self, ty: TyId) -> bool {
-        fn go(cx: &TyCx, ty: TyId, seen: &mut HashSet<TyId>) -> bool {
+        fn go(cx: &TyCx, ty: TyId, seen: &mut FxHashSet<TyId>) -> bool {
             if !seen.insert(ty) {
                 return false;
             }
@@ -306,7 +306,7 @@ impl<'a> TyCx<'a> {
                 _ => cx.children(ty, false).into_iter().any(|c| go(cx, c, seen)),
             }
         }
-        go(self, ty, &mut HashSet::new())
+        go(self, ty, &mut FxHashSet::default())
     }
 
     pub fn static_ty(&self, def: DefId) -> TyId {
