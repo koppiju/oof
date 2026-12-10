@@ -14,7 +14,7 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::types::def::DefId;
 use super::places::Pos;
-use super::regions::RegionSummary;
+use super::regions::{RegionSummary, disturbed_before, reaches_across};
 use crate::passes::hbc::summaries::destroyed_places;
 
 type Sink<'e> = &'e mut dyn FnMut(Event);
@@ -147,7 +147,7 @@ impl LinkFlow<'_> {
     }
 
     /// The region events of a statement, in the state before it: moves of owning values, and the user destructors
-    /// run by destructions (implicit calls that are given the destroyed value).
+    /// run by destructions (implicit calls that are given the destroyed value, [`Self::destructor_sites`]).
     pub(super) fn region_statement(&self, s: &Pts, st: &StatementKind, ev: Sink) {
         if let StatementKind::Assign(dest, rv) = st
             && self.owns(dest)
@@ -174,8 +174,11 @@ impl LinkFlow<'_> {
             ev(Event::ViewPlace { op: op.id, targets: self.link_root(s, place) });
         }
         if let Some((places, _)) = destroyed_places(st) {
-            for p in places {
-                let destructors = self.rel.place_ty(&self.body.locals, p).map(|t| self.rel.destructors(t));
+            let destructors: Vec<Option<BTreeSet<DefId>>> =
+                places.iter().map(|p| self.rel.place_ty(&self.body.locals, p).map(|t| self.rel.destructors(t))).collect();
+            let across = destructors.iter().any(|ds| ds.as_ref().is_none_or(|ds| reaches_across(self.rel, ds)));
+            for (p, destructors) in places.iter().zip(destructors) {
+                self.destructor_sites(s, p, destructors.as_ref(), across, ev);
                 let opens = destructors.as_ref().is_none_or(|ds| ds.iter().any(|d| self.opens_parameter(*d, 0)));
                 let reach = self.place_reach(s, p);
                 if opens && !reach.roots.is_empty() {
@@ -190,6 +193,33 @@ impl LinkFlow<'_> {
                     self.opens_found(s, &Operand::Move(p.clone()), ev);
                 }
             }
+        }
+    }
+
+    /// The destruction of the value at `p` is a call site of every `@implicit` destructor it may run
+    /// (`destructors`; `None`: the type is not known, so any of them, given foreign storage). Each is given the
+    /// destroyed value or a part of it, which lies in the regions of the value: the argument is the value moved out
+    /// of `p`. The holders are those before the statement, so the links stored in the destroyed value count too.
+    ///
+    /// The destructors of one destruction run one after the other, each on what the ones before left: the receiver
+    /// of a destructor is a copy of the value, whose parts are destroyed after it returns. A destructor that ran
+    /// before on storage containing the part ([`disturbed_before`]) may have stored a link into it, which no holder
+    /// accounts for; such a destructor is given foreign storage. So is every destructor of the statement if one of
+    /// them may reach storage outside the value it is given (`across`, [`reaches_across`]): through a link in its
+    /// receiver it may link into a value the statement destroys after it (a later field, another member of the
+    /// group, another element).
+    fn destructor_sites(&self, s: &Pts, p: &Place, destructors: Option<&BTreeSet<DefId>>, across: bool, ev: Sink) {
+        let foreign = ArgReach { reach: Reach::foreign(), ..ArgReach::default() };
+        let (callees, arg) = match destructors {
+            Some(ds) if ds.is_empty() => return,
+            Some(ds) => (ds.clone(), self.arg_reach(s, &Operand::Move(p.clone()))),
+            None => (self.rel.implicit_destructors(), foreign.clone()),
+        };
+        let holders = self.heap_holders(s);
+        for callee in &callees {
+            let disturbed = across || disturbed_before(self.rel, self.summaries, *callee, &callees);
+            let arg = if disturbed { foreign.clone() } else { arg.clone() };
+            ev(Event::DestructorSite(CallSite { callee: *callee, args: vec![arg], holders: holders.clone() }));
         }
     }
 

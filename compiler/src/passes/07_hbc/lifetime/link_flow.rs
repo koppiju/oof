@@ -307,6 +307,9 @@ pub(crate) enum Event {
     Install(Install),
     /// a call of a known function, for the facts about its parameters
     CallSite(CallSite),
+    /// a destruction runs the `@implicit` destructor `callee`: a call site of it whose one argument is the destroyed
+    /// value (foreign storage if its type is not known), for the facts about the destructor's parameter
+    DestructorSite(CallSite),
     /// the region of a local is empty again (its storage is dead) and no holder is labelled with it
     Fresh(Root),
     /// the binding of a `lock` block on `sync` storage links to storage of these regions

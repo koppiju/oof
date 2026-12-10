@@ -1,0 +1,28 @@
+//@ panic: T0001 in main failed: the value is not isolated: a link from outside points into it
+// Destructor parameter facts (`hbc/lifetime.md`, "Links into owned storage"): every destruction is a call site of the
+// `@implicit` destructors it runs. `Holder::drop` empties the `[u8]` it owns (R0001) and destroys it (L0001);
+// links into `[u8]` are counted because `keep` stores a slice of one.
+// The same for a linked `[u8]` that moves into the `Holder` of a `sync` global.
+struct View([]u8 bytes)
+struct Holder(?[u8] buf)
+
+impl Holder {
+    @implicit pub u0 drop(Self self) {
+        if some(b) = self.buf {
+            mut all := b
+            while some(x) = all.pop() { discard x }
+        }
+    }
+}
+
+u0 keep(&mut [View] vs, &[u8] b) { vs.push(View(b[..])) }
+
+sync Holder S = Holder(none)
+u8 main() {
+    mut [u8] raw = new [u8]
+    raw.push(5)
+    mut [View] vs = new [View]
+    keep(&mut vs, &raw)
+    lock S as mut s { s.buf = some(raw) }
+    0
+}

@@ -1,0 +1,39 @@
+//@ run
+//@ exit: 5
+//@ report: 2 checks (2 bounds), 0 bookkeeping operations
+// Destructor parameter facts (`hbc/lifetime.md`, "Links into owned storage"): every destruction is a call site of the
+// `@implicit` destructors it runs. `Holder::drop` empties the `[u8]` it owns (R0001) and destroys it (L0001);
+// links into `[u8]` are counted because `keep` stores a slice of one.
+// The only `Holder` destroyed is the `sync` global `S`, after `main`: no `lock` block is open and no task
+// runs then, so nothing links into its heap storage and both checks of the destructor are proven.
+struct View([]u8 bytes)
+struct Holder(?[u8] buf)
+
+impl Holder {
+    @implicit pub u0 drop(Self self) {
+        if some(b) = self.buf {
+            mut all := b
+            while some(x) = all.pop() { discard x }
+        }
+    }
+}
+
+u0 keep(&mut [View] vs, &[u8] b) { vs.push(View(b[..])) }
+
+Holder fresh() {
+    mut [u8] b = new [u8]
+    b.push(1)
+    b.push(2)
+    Holder(some(b))
+}
+sync Holder S = fresh()
+u8 main() {
+    mut [u8] raw = new [u8]
+    raw.push(5)
+    mut [View] vs = new [View]
+    keep(&mut vs, &raw)
+    lock S as mut s { if some(b) = &mut s.buf { b.push(3) } }
+    x := vs[0].bytes[0]
+    discard vs
+    x
+}

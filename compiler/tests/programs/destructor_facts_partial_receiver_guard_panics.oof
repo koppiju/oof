@@ -1,0 +1,45 @@
+//@ panic: R0001 in Holder::drop failed: the object is destroyed or relocated while links to it still exist
+// Destructor parameter facts (`hbc/lifetime.md`, "Links into owned storage"): every destruction is a call site of the
+// `@implicit` destructors it runs. One destruction runs the destructors of several values one after the other:
+// `p` is destroyed partially moved (`spare` was taken out); its field `g` links to its later field `h`.
+// `Guard::drop` runs first and stores a slice of the `Holder` its link points to, so `Holder::drop` must keep its check.
+use std.io
+struct View([]u8 bytes)
+struct Holder(?[u8] buf)
+
+impl Holder {
+    @implicit pub u0 drop(Self self) {
+        if some(b) = self.buf {
+            mut all := b
+            while some(x) = all.pop() { discard x }
+        }
+    }
+}
+
+u0 keep(&mut [View] vs, &[u8] b) { vs.push(View(b[..])) }
+
+Holder fresh() {
+    mut [u8] b = new [u8]
+    b.push(1)
+    b.push(2)
+    Holder(some(b))
+}
+struct Guard(&mut Holder h, &mut [View] vs)
+impl Guard {
+    @implicit pub u0 drop(Self self) {
+        if some(b) = &self.h.buf { keep(self.vs, &b) }
+    }
+}
+struct Three(?Guard g, Holder h, ?[u8] spare)
+u8 main() {
+    mut [View] vs = new [View]
+    {
+        mut p := Three(none, fresh(), some(new [u8]))
+        p.g = some(Guard(&mut p.h, &mut vs))
+        if some(s) = p.spare { discard s }
+    }
+    x := vs[0].bytes[0]
+    io::println(x)
+    discard vs
+    0
+}

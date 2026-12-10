@@ -1,0 +1,44 @@
+//@ panic: T0001 in Guard::drop failed: the value is not isolated: a link from outside points into it
+// Destructor parameter facts (`hbc/lifetime.md`, "Links into owned storage"): every destruction is a call site of the
+// `@implicit` destructors it runs, and one runs the destructors of several values one after the other. The `Guard`
+// holds a link to a `sync` object `o` destroyed after it and a raw pointer to the array `raw`, which `vs` links into;
+// `Guard::drop` installs that array into `o`: the isolation check of the install keeps the program safe.
+use std.io
+struct View([]u8 bytes)
+struct Holder(?[u8] buf)
+
+impl Holder {
+    @implicit pub u0 drop(Self self) {
+        if some(b) = self.buf {
+            mut all := b
+            while some(x) = all.pop() { discard x }
+        }
+    }
+}
+
+u0 keep(&mut [View] vs, &[u8] b) { vs.push(View(b[..])) }
+
+struct Guard(&mut sync Holder l, #mut [u8] src)
+impl Guard {
+    @implicit pub u0 drop(Self self) {
+        [u8] e = new [u8]
+        [u8] got = unsafe replace(&mut *self.src, e)
+        lock *self.l as mut s { s.buf = some(got) }
+    }
+}
+// (the guard is only there to be destroyed)
+@allow(unused_variable)
+u8 main() {
+    mut [u8] raw = new [u8]
+    raw.push(9)
+    mut [View] vs = new [View]
+    keep(&mut vs, &raw)
+    {
+        *mut sync Holder o = new Holder(none)
+        g := Guard(&mut *o, &mut raw as #mut [u8])
+    }
+    x := vs[0].bytes[0]
+    io::println(x)
+    discard vs
+    0
+}

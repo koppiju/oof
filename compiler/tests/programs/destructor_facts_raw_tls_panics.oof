@@ -1,0 +1,52 @@
+//@ panic: R0001 in Holder::drop failed: the object is destroyed or relocated while links to it still exist
+// Destructor parameter facts (`hbc/lifetime.md`, "Links into owned storage"): every destruction is a call site of the
+// `@implicit` destructors it runs, and one runs the destructors of several values one after the other. The `Guard`
+// holds no pointer, but its destructor reads addresses that `note` made from links and stored in thread-local globals;
+// it stores a slice of the `Holder` behind one, so `Holder::drop` must keep its check.
+use std.io
+struct View([]u8 bytes)
+struct Holder(?[u8] buf)
+
+impl Holder {
+    @implicit pub u0 drop(Self self) {
+        if some(b) = self.buf {
+            mut all := b
+            while some(x) = all.pop() { discard x }
+        }
+    }
+}
+
+u0 keep(&mut [View] vs, &[u8] b) { vs.push(View(b[..])) }
+
+Holder fresh() {
+    mut [u8] b = new [u8]
+    b.push(1)
+    b.push(2)
+    Holder(some(b))
+}
+@tls mut usize HP = 0
+@tls mut usize VP = 0
+struct Guard(i32 k)
+impl Guard {
+    @implicit pub u0 drop(Self self) {
+        hp := HP as #mut Holder
+        vp := VP as #mut [View]
+        unsafe { if some(b) = &(*hp).buf { keep(&mut *vp, &b) } }
+    }
+}
+u0 note(&mut Holder h, &mut [View] v) { HP = h as #mut Holder as usize
+ VP = v as #mut [View] as usize }
+// (the guard is only there to be destroyed)
+@allow(unused_variable)
+u8 main() {
+    mut [View] vs = new [View]
+    {
+        mut h := fresh()
+        note(&mut h, &mut vs)
+        g := Guard(1)
+    }
+    x := vs[0].bytes[0]
+    io::println(x)
+    discard vs
+    0
+}

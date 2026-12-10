@@ -1,0 +1,42 @@
+//@ panic: L0002 in Node::drop failed: the object is destroyed or relocated while links to it still exist
+// Destructor parameter facts (`hbc/lifetime.md`, "Links into owned storage"): every destruction is a call site of the
+// `@implicit` destructors it runs. A `Node` may own a `Node`: `Node::drop` runs on the outer one first, which stores
+// a slice of the inner one's array in the inner one (at its end), and then on the inner one, which replaces that
+// array and reads the slice (before it links anything itself).
+use std.io
+struct View([]u8 bytes)
+struct Slot(?Node n)
+struct Node(?[u8] buf, *mut Slot next, ?View v)
+impl Node {
+    @implicit pub u0 drop(Self self) {
+        if some(b) = self.buf {
+            mut all := b
+            all = new [u8]
+            discard all
+        }
+        if some(v) = self.v { io::println(f"{v.bytes[0]}") }
+        mut ?View w = none
+        if some(n) = &self.next.n { if some(b) = &n.buf { w = some(View(b[..])) } }
+        if some(n) = &mut self.next.n { n.v = w }
+    }
+}
+u0 keep(&mut [View] vs, &[u8] b) { vs.push(View(b[..])) }
+[u8] bytes(u8 x) {
+    mut [u8] b = new [u8]
+    b.push(x)
+    b
+}
+u8 main() {
+    mut [u8] raw = new [u8]
+    raw.push(5)
+    mut [View] vs = new [View]
+    keep(&mut vs, &raw)
+    {
+        child := Node(some(bytes(7)), new Slot(none), none)
+        n := Node(some(bytes(6)), new Slot(some(child)), none)
+        discard n
+    }
+    x := vs[0].bytes[0]
+    discard vs
+    x
+}

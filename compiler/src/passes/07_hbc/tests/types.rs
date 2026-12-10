@@ -30,3 +30,33 @@ fn inverse_relations_agree_with_their_definitions() {
     assert_eq!(rel.owning_roots(&TySet::default()), TySet::default());
     assert!(rel.owning_roots(&TySet::all()).all);
 }
+
+/// `inner_destructors` lists the destructors that run inside a value after its own: those of its fields and of the
+/// objects it owns, and its own only if the value may own a value of its type.
+#[test]
+fn inner_destructors_run_inside_the_value() {
+    let src = "struct Leaf(i32 v)\nimpl Leaf { @implicit pub u0 drop(Self self) {} }\n\
+               struct Pair(Leaf a, *mut Leaf b)\nimpl Pair { @implicit pub u0 drop(Self self) {} }\n\
+               struct Node(Leaf l, ?*mut Node next)\nimpl Node { @implicit pub u0 drop(Self self) {} }\n\
+               struct Ptr(#mut Leaf p)\nstruct Link(&mut Leaf l)\nstruct Shared(&mut sync Leaf s)\n\
+               u0 take(Ptr a, Link b, Shared c) {}\n\
+               u8 main() { p := Pair(Leaf(1), new Leaf(2))\n n := Node(Leaf(3), none)\n 0 }";
+    let mut diags = Diags::default();
+    let program = load_source(src, &mut diags);
+    let typed = check_program(&program, &mut diags);
+    let tcx = TyCx { program: &program, typed: &typed };
+    let rel = TypeRel::new(&tcx);
+    let def = |name: &str| program.defs.iter().find(|(_, d)| d.name == name).expect("struct").0;
+    let ty = |name: &str| {
+        let types = (0..typed.types.len()).map(|i| TyId(i as u32));
+        types.into_iter().find(|t| matches!(rel.kind(*t), TyKind::Struct { def: d, .. } if *d == def(name))).expect("type")
+    };
+    let dtor = |name: &str| typed.implicit_destructor(def(name)).expect("destructor");
+    assert!(rel.inner_destructors(ty("Leaf")).is_empty());
+    assert_eq!(rel.inner_destructors(ty("Pair")), [dtor("Leaf")].into());
+    assert_eq!(rel.inner_destructors(ty("Node")), [dtor("Leaf"), dtor("Node")].into());
+    assert_eq!(rel.destructors(ty("Pair")), [dtor("Leaf"), dtor("Pair")].into());
+    // what a destructor may reach outside the value it is given
+    assert!(rel.reaches_outside(ty("Ptr")) && rel.reaches_outside(ty("Link")));
+    assert!(!rel.reaches_outside(ty("Pair")) && !rel.reaches_outside(ty("Shared")), "owned or shared storage only");
+}
