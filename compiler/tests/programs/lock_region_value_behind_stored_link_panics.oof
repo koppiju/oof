@@ -1,0 +1,38 @@
+//@ panic: runtime check T0001 in work failed
+//@ report: 5 checks (2 bounds, 1 isolation, 2 lifetime; 1 invariant)
+// Values that reach `sync` storage through a link stored in another argument take their links along as well:
+// `put` finds the locked array behind `h`, so every element it stores is checked where `work` lends the holder.
+// Without that check the writes of `grow` would be proven inside its lock region and `first` would dangle.
+use std.io
+
+struct Todo(u64 id, [char] title)
+struct Todos([Todo] items, u64 next)
+struct Holder(&mut [Todo] into)
+
+sync Todos todos = Todos(new [Todo], 1)
+
+u0 put(&mut Holder h, Todo t) { h.into.push(t) }
+
+u0 work([Todo] y) {
+    mut z := y
+    lock todos as mut d {
+        mut h := Holder(&mut d.items)
+        while some(t) = z.pop() { put(&mut h, t) }
+    }
+}
+
+u0 grow() {
+    lock todos as mut d {
+        for i in 0..d.items.len { d.items[i].title = "x".copy() }
+    }
+}
+
+u8 main() {
+    mut y := new [Todo]
+    y.push(Todo(1, "first".copy()))
+    first := &y[0].title[0]
+    work(y)
+    grow()
+    io::println(f"{*first}")
+    0
+}

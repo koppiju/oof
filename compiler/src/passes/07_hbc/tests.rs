@@ -17,6 +17,7 @@ mod headers;
 mod invariants;
 mod lifetime;
 mod lock_links;
+mod lock_regions;
 mod locked_facts;
 mod lock_order;
 mod mirrors;

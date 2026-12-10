@@ -1,0 +1,24 @@
+//@ panic: runtime check T0001 in main failed
+//@ report: 3 checks (1 isolation, 1 lifetime, 1 relocation)
+// As `lock_region_result_of_call_panics`, with the call through a function pointer.
+use std.io
+
+struct Todo(u64 id, [char] title)
+struct Todos([Todo] items, u64 next)
+u0 grow(&mut sync Todos db) {
+    lock *db as mut d {
+        for i in 2..200 { d.items.push(Todo(i, "more".copy())) }
+    }
+}
+
+Todos build([Todo] y) { Todos(y, 1) }
+u8 main() {
+    mut y := new [Todo]
+    y.push(Todo(1, "first".copy()))
+    first := &y[0]
+    h := build
+    sync Todos todos = h(y)
+    grow(&mut todos)
+    io::println(f"{first.id} {first.title}")
+    0
+}

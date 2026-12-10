@@ -1,0 +1,15 @@
+//@ panic: runtime check L0001 in mem::[*mut sync Box]::clear failed
+// Clearing the array that owns the locked object destroys it while its block runs: the lifetime check of `clear` stays.
+use std.io
+struct Box([i64] items)
+u8 main() {
+    mut [*mut sync Box] v = new [*mut sync Box]
+    v.push(new Box(new [i64]))
+    lock *v[0] as mut x {
+        x.items.push(1)
+        v.clear()
+        for i in 0..100 { x.items.push(i) }
+        io::println(f"{x.items.len}")
+    }
+    0
+}

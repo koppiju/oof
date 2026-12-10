@@ -1,0 +1,14 @@
+//@ compile-fail: lifetime check L0002 always fails: overwriting `p` destroys the `mut sync Box` it holds
+// Control: overwriting the owner of the locked object in its block is an error, with or without lock regions.
+use std.io
+struct Box([i64] items)
+u8 main() {
+    mut *mut sync Box p = new Box(new [i64])
+    lock *p as mut x {
+        x.items.push(1)
+        p = new Box(new [i64])
+        for i in 0..100 { x.items.push(i) }
+        io::println(f"{x.items.len}")
+    }
+    0
+}

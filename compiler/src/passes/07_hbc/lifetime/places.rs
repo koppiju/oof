@@ -41,7 +41,9 @@ impl LinkFlow<'_> {
     /// write to may contain any link that exists outside the tracked regions.
     pub(super) fn held(&self, s: &Pts, x: Local) -> BTreeSet<Tgt> {
         let unexposed = |t: &Tgt| if *t == Tgt::Exposed { Tgt::Other } else { *t };
-        s.get(&x).into_iter().flatten().map(unexposed).collect()
+        // what a lock value held when its block began is not known
+        let unseen = self.lock_values.contains(&x).then_some(Tgt::Other);
+        s.get(&x).into_iter().flatten().map(unexposed).chain(unseen).collect()
     }
 
     /// Whether the local is a carrier that keeps links in heap storage it owns (not only in its frame storage).

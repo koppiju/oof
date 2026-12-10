@@ -307,6 +307,11 @@ pub(crate) enum Event {
     CallSite(CallSite),
     /// the region of a local is empty again (its storage is dead) and no holder is labelled with it
     Fresh(Root),
+    /// the binding of a `lock` block on `sync` storage links to storage of these regions
+    LockTarget(BTreeSet<Root>),
+    /// the block of the lock value `value` ends (`lock_regions`): the regions that some holder or carrier is
+    /// labelled with at that point
+    LockEnd { value: Local, labelled: BTreeSet<Root> },
     /// the storage root a view registration, an access check or the view of a context start concerns, as the
     /// targets of a link to the place (or of the link given to the context)
     ViewPlace {
@@ -427,6 +432,8 @@ pub(crate) struct LinkFlow<'r> {
     /// the link parameters their functions seal (`sealed`): such a callee stores into what the argument gives
     /// access to only links into that storage. Only the analysis of sealed regions sets it
     sealing: Option<&'r Sealing>,
+    /// the lock values of an owning body (`lock_regions`): locals that stand for `sync` storage locked for writing
+    pub(super) lock_values: BTreeSet<Local>,
 }
 
 /// What the analysis of sealed regions (`sealed`) knows about the functions of the program.
@@ -480,6 +487,7 @@ impl<'r> LinkFlow<'r> {
         let (futures, contained) = (Futures::new(rel, body), contained_pointers(rel, body));
         let lodging = summaries.settles(body.owner);
         let (pin_in_place, pinned_results, scope_locks, sealing) = (false, None, false, None);
+        let lock_values = BTreeSet::new();
         LinkFlow {
             rel,
             body,
@@ -491,7 +499,15 @@ impl<'r> LinkFlow<'r> {
             contained,
             lodging,
             sealing,
+            lock_values,
         }
+    }
+
+    /// The analysis of an owning body with the given lock values (`lock_regions`). A lock value starts with what
+    /// the locked storage holds, which the body does not show: the links read from it are of unknown origin (they
+    /// are `&sync` links, the only ones `sync` storage stores).
+    pub(super) fn owning_locks(self, lock_values: BTreeSet<Local>) -> LinkFlow<'r> {
+        LinkFlow { lock_values, ..self }
     }
 
     /// The analysis with the labels of the links that sealing callees store (see [`Self::sealed_stores`]).

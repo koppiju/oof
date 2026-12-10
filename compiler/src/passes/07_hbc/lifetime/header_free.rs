@@ -138,6 +138,8 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
         | Event::Install(_)
         | Event::CallSite(_)
         | Event::Fresh(_)
+        | Event::LockEnd { .. }
+        | Event::LockTarget(_)
         | Event::StoredIn { .. }
         | Event::StoredBehind { .. }
         | Event::OwnersOut(_)

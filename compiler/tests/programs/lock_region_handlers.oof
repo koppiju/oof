@@ -1,0 +1,97 @@
+//@ run
+//@ report: 2 checks (2 lifetime)
+// `sync` storage held for writing is a region of its block: the handlers are called through pointers by several
+// tasks, links into the elements are taken in other blocks (`find`, `total`) and stored elsewhere (`keep`), and
+// still the pushes, overwrites and moves in the write blocks need no check. Only `keep` has a check (its links
+// are stored in an object), and `main` one for the tasks that use `db`.
+use std.io
+use std.thread
+
+struct Todo(u64 id, [char] title, u1 done)
+struct Todos([Todo] items, u64 next)
+struct Keep(?&Todo l)
+
+u0 keep(&mut Keep k) {
+    mut xs := new [Todo]
+    xs.push(Todo(0, "kept".copy(), false))
+    k.l = some(&xs[0])
+    k.l = none
+}
+
+u0 create(&mut sync Todos db, u64 n) {
+    for i in 0..n {
+        lock *db as mut d {
+            t := Todo(d.next, f"todo {i}".to_str(), false)
+            d.next += 1
+            d.items.push(t)
+        }
+    }
+}
+
+u0 put_in(&mut [Todo] xs, Todo t) { xs.push(t) }
+
+u0 create_by_callee(&mut sync Todos db, u64 n) {
+    for _ in 0..n {
+        lock *db as mut d {
+            id := d.next
+            d.next += 1
+            put_in(&mut d.items, Todo(id, "by callee".copy(), false))
+        }
+    }
+}
+
+u0 finish(&mut sync Todos db, u64 step) {
+    lock *db as mut d {
+        for &mut t in d.items {
+            if t.id % step == 0 {
+                t.title = "done".copy()
+                t.done = true
+            }
+        }
+    }
+}
+
+u0 remove_done(&mut sync Todos db, u64 unused) {
+    lock *db as mut d {
+        mut kept := new [Todo]
+        for t in replace(&mut d.items, new [Todo]) {
+            if !t.done { kept.push(t) }
+        }
+        d.items = kept
+    }
+}
+
+u64 total(&mut sync Todos db) {
+    mut u64 n = 0
+    lock *db as d {
+        for &t in d.items { n += t.title.len as u64 }
+    }
+    n
+}
+
+?u64 find(&mut sync Todos db, u64 id) {
+    lock *db as d {
+        for &t in d.items {
+            if t.id == id { return some(t.title.len as u64) }
+        }
+    }
+    none
+}
+
+u8 main() {
+    k := new Keep(none)
+    keep(&mut *k)
+    sync Todos db = Todos(new [Todo], 1)
+    handlers := [create, create_by_callee, finish, remove_done]
+    for round in 0..3 {
+        tasks := for h in handlers { thread::spawn h(&mut db, 40 + round as u64) }
+        for t in tasks { t->join() }
+    }
+    finish(&mut db, 2)
+    remove_done(&mut db, 0)
+    mut u64 left = 0
+    lock db as d { left = d.items.len as u64 }
+    found := find(&mut db, 1) else 0
+    io::println(f"{left > 0} {total(&mut db) > 0} {found == 0 || found > 3}")
+    0
+}

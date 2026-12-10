@@ -1,0 +1,20 @@
+//@ compile-fail: overwriting `h.p` destroys the `mut sync Box` it holds, but `x` may still link into it
+// Overwriting the owner of the locked object inside its block (on one path) destroys the storage `x` links into; the
+// pushes after it would write freed memory.
+use std.io
+struct Box([i64] items)
+struct Holder(*mut sync Box p)
+u0 work(&mut Holder h, u1 c) {
+    lock *h.p as mut x {
+        x.items.push(1)
+        if c { h.p = new Box(new [i64]) }
+        for i in 0..100 { x.items.push(i) }
+        io::println(f"{x.items.len}")
+    }
+}
+u8 main() {
+    mut h := Holder(new Box(new [i64]))
+    work(&mut h, false)
+    work(&mut h, true)
+    0
+}

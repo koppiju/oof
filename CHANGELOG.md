@@ -54,6 +54,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   somewhere (`peek(&f)`, `if some(f) = &route.after`) panicked with "call through a function pointer outside its target
   set" if another function was stored through a link, in an array or on the heap elsewhere: the functions passed to the
   parameter, built into the field or given to the global at its start were left out of the targets.
+- Hybrid borrow checking: `sync` storage locked for writing is a region of its `lock` block, like a local: no link
+  into it exists when the block starts, since links taken through a binding end with their block. Pushes onto its
+  arrays, overwritten fields and values moved out are proven without checks, also in functions the binding is
+  passed to, and a value taken out of a block and returned is tracked by the caller. The storage is not treated
+  this way if a value that may still be linked is stored into `sync` storage of its types somewhere in the program
+  (a `sync` variable initialized with the result of a call counts as such),
+  if it owns `sync` objects, or if it is locked through another binding (an inner lock).
 - Hybrid borrow checking: a raw pointer made from a link stays contained on its way to a `@noescape` foreign
   function or a comparison when it is copied into another pointer variable or travels in a tuple of pointers and
   numbers (`k, d := (a as #u8, b as #u8)`), so the link does not escape and the checks on its target go away.

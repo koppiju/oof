@@ -1,0 +1,32 @@
+//@ panic: runtime check T0001 in main failed
+//@ report: 3 checks (1 isolation, 1 lifetime, 1 relocation)
+// A link taken before its target moved into `sync` storage would read that storage in this thread while another
+// thread writes it under the lock: the isolation check of the creation fails before the thread starts.
+use std.io
+use std.thread
+
+struct Todo(u64 id, [char] title)
+struct Todos([Todo] items, u64 next)
+u0 grow(&mut sync Todos db) {
+    lock *db as mut d {
+        for i in 2..200000 { d.items.push(Todo(i, "more".copy())) }
+    }
+}
+u64 reader(&Todo t) {
+    mut u64 n = 0
+    for _ in 0..40000000 { n += t.id + t.title.len as u64 }
+    n
+}
+
+Todos build([Todo] y) { Todos(y, 1) }
+u8 main() {
+    mut y := new [Todo]
+    y.push(Todo(1, "first".copy()))
+    first := &y[0]
+    sync Todos todos = build(y)
+    g := thread::spawn grow(&mut todos)
+    n := reader(first)
+    g->join()
+    io::println(f"{n}")
+    0
+}

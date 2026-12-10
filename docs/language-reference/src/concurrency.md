@@ -600,6 +600,12 @@ u8 main() {
 }
 ```
 
+**The locked storage is the block's.** *Preview.* For the same reason, no link into the heap storage of a `sync`
+variable exists when its write lock is acquired. A block that holds the variable for writing therefore changes it
+like a local of its own: growing an array, overwriting an owner or moving a value out needs no lifetime or
+relocation check unless a link of the block itself is in the way
+(see [Storage locked for writing](hbc/lifetime.md#storage-locked-for-writing)).
+
 An access that may conflict with another view — a `lock` block on ordinary storage, a match arm that binds in place,
 a running task — keeps its check; the check also reads the lock state of `sync` storage, and the blocks on storage
 it may reach keep their locks (see [Locks that cost nothing](#locks-that-cost-nothing)).
