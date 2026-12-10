@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Fixed (memory safety): a value taken out of storage that the caller of a function may still link into (an
+  element popped from an array parameter) and then stored somewhere else by a callee — `add(&mut list, item)`,
+  or a callee that reaches the list only through a link stored behind its parameter — lost that origin when the
+  temporary it travelled in ended. The list then counted as storage nothing links into, and the lifetime check
+  where it destroyed what the value owns was removed: the caller's link dangled. The destination now stays as
+  closed as the storage the value came from.
 - Fixed an unsound case of `sync` storage: a link taken before a value moved into `sync` storage kept reaching the
   value afterwards, outside of any lock (`l := &y[0]`, then `lock shared as mut d { d.items = y }`, then `*l`: a data
   race). A value that owns heap storage now moves into `sync` storage only while no link points into what it owns: by

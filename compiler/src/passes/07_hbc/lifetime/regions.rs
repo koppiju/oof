@@ -25,7 +25,9 @@
 //!   region it came from (a parameter region is closed by a fact about the callers). That outlives `a`: when the
 //!   region of `a` is empty again and starts over as a class of its own ([`Step::Fresh`], a temporary at the end of
 //!   its life), `b` inherits from what `a` inherited from and from the class `a` leaves (the result of
-//!   `this.queue.pop()` is of the class of `this`; the task moved out of it stays as closed as that class).
+//!   `this.queue.pop()` is of the class of `this`; the task moved out of it stays as closed as that class). The
+//!   class `a` leaves inherits from what `a` inherited from as well: a callee that was given `a` and a link into
+//!   that class may have stored the value there (`add(&mut list, item)` with an `item` taken from elsewhere).
 //! - **Opening.** A class is *open* from the point on (flow-sensitive, a forward analysis) at which
 //!   - a link into one of its regions escapes ([`Event::Escape`]: stored into a field, a heap object, a global, an
 //!     aggregate, a raw pointer, a context that is not quiet, passed to a callee that keeps it, or returned while
@@ -358,12 +360,16 @@ impl State {
     }
 
     /// The region of `r` is empty again and has left its class (`left`: a region of that class, if `r` was not
-    /// alone): it inherits from nothing, and what received storage from it inherits from its sources and from the
-    /// class it was in instead. The storage `r` handed on was as closed as that class (the region of a parameter
-    /// without a fact, for the result of a call that returns storage of an argument), whatever becomes of `r`.
+    /// alone): it inherits from nothing; the class it leaves inherits from its sources, and so does what received
+    /// storage from it, which inherits from that class as well. The storage `r` handed on was as closed as that
+    /// class (the region of a parameter without a fact, for the result of a call that returns storage of an
+    /// argument), whatever becomes of `r`.
     fn forget_inheritance(&mut self, r: Root, left: Option<Root>) {
-        let own = self.inherits.iter().filter(|(b, _)| *b == r).map(|(_, a)| *a);
-        let sources: Vec<Root> = own.chain(left).collect();
+        let own: Vec<Root> = self.inherits.iter().filter(|(b, _)| *b == r).map(|(_, a)| *a).collect();
+        // while they were one class, the storage `r` had received may have moved on into the regions it leaves
+        // (a callee given `r` by value and a link into one of them stores the value there)
+        self.inherits.extend(left.iter().flat_map(|l| own.iter().map(|a| (*l, *a))));
+        let sources: Vec<Root> = own.into_iter().chain(left).collect();
         let heirs: Vec<Root> = self.inherits.iter().filter(|(_, a)| *a == r).map(|(b, _)| *b).collect();
         self.inherits.retain(|(b, a)| *b != r && *a != r);
         self.inherits.extend(heirs.iter().flat_map(|b| sources.iter().map(|a| (*b, *a))));
