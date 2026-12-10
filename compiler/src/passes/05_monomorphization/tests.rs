@@ -65,6 +65,22 @@ fn generic_structs_become_concrete_structs() {
 }
 
 #[test]
+fn shared_mutable_types_name_instances() {
+    // `&mut sync Box[i64]` names the instance `Box[i64]` like the `sync` local it links to: the analyses that find the
+    // storage a lock or a link may concern by its type see one type, not a generic one beside its instance
+    let (p, t) = mono(
+        "struct Box[T](T v)\nu0 bump(&mut sync Box[i64] d) {}\n\
+         u8 main() { sync Box[i64] d = Box(0i64)\n bump(&mut d)\n 0 }",
+    );
+    let bump = t.fns.iter().find(|(d, _)| p.def(**d).name == "bump").map(|(_, s)| s).expect("bump");
+    let TyKind::Link { target, .. } = t.types.kind(bump.params[0].ty) else { panic!("a link parameter") };
+    let TyKind::Sync { inner, .. } = t.types.kind(*target) else { panic!("a link to `sync` storage") };
+    let TyKind::Struct { def, args } = t.types.kind(*inner) else { panic!("a struct") };
+    assert!(args.is_empty(), "the generic struct is replaced by its instance");
+    assert_eq!(p.def(*def).name, "Box[i64]");
+}
+
+#[test]
 fn trait_calls_resolve_to_impls_and_provided_functions() {
     let (p, t) = mono(
         "@copy struct P(i32 v)\n\
