@@ -1,0 +1,50 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// A search that holds the slice of the out-edges of a vertex while it pushes their targets onto a local work list
+// of the same type. Nothing links into the work list, so its growth relocates no buffer the slice may point into:
+// the slice needs no link count, and the relocation checks of the edge arrays (in `link`) need none either.
+use std.io
+
+struct Vertex(i64 id, [&mut Vertex] out, i64 mark)
+
+struct Graph([*mut Vertex] verts)
+
+impl Graph {
+    // the slice of the edges is held while its targets are pushed onto a local work list of the same type
+    i64 mut.reach(usize start) {
+        if start >= this.verts.len { return 0 }
+        mut queue := new [&mut Vertex]
+        s := &mut *this.verts[start]
+        s.mark = 1
+        queue.push(s)
+        mut usize next = 0
+        mut i64 n = 0
+        while next < queue.len {
+            v := queue[next]
+            next += 1
+            n += 1
+            for w in v.out[..] {
+                if w.mark == 0 {
+                    w.mark = 1
+                    queue.push(w)
+                }
+            }
+        }
+        n
+    }
+
+    u0 mut.link(usize a, usize b) {
+        if a >= this.verts.len || b >= this.verts.len { return }
+        y := &mut *this.verts[b]
+        this.verts[a].out.push(y)
+    }
+}
+
+u8 main() {
+    mut g := Graph(new [*mut Vertex])
+    for i in 0..6 { g.verts.push(new Vertex(i, new [&mut Vertex], 0)) }
+    for i in 0..5 { g.link(i as usize, (i + 1) as usize) }
+    g.link(0, 3)
+    io::println(f"reach {g.reach(0)}")
+    0
+}

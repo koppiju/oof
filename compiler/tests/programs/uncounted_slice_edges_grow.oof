@@ -1,0 +1,27 @@
+//@ panic: runtime check R0002 in grow failed
+// NEGATIVE (a slice held while a local array of the same type grows): the edges the slice points into grow too,
+// through another link to the same vertex. The work list exposes no holder, the other array does: its check fails.
+use std.io
+
+struct Vertex(i64 id, [&mut Vertex] out, i64 mark)
+
+// pushes onto the very array the slice points into, reached through another link
+i64 grow(&mut Vertex v, &mut Vertex same, &mut Vertex x) {
+    mut i64 n = 0
+    mut work := new [&mut Vertex]
+    for w in v.out[..] {
+        n += w.id
+        work.push(w)
+        if n < 100 { for _ in 0..40 { same.out.push(x) } }
+    }
+    n
+}
+
+u8 main() {
+    a := new Vertex(1, new [&mut Vertex], 0)
+    b := new Vertex(2, new [&mut Vertex], 0)
+    a.out.push(&mut *b)
+    l := &mut *a
+    io::println(f"{grow(l, l, &mut *b)}")
+    0
+}

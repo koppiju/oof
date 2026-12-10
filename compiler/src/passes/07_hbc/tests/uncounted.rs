@@ -136,3 +136,45 @@ fn a_worklist_used_as_a_whole_is_counted() {
         assert!(!uncounted_local(&o, "f", "q"), "{f}");
     }
 }
+
+/// A vertex with its out-edges, and two vertices of which the first links to the second.
+const EDGES: &str = "struct V(i64 id, [&mut V] out)\n";
+const TWO_VERTICES: &str = "mut a := new V(1, new [&mut V])\n mut b := new V(2, new [&mut V])\n a.out.push(&mut *b)\n";
+
+#[test]
+fn a_slice_held_while_a_work_list_of_its_type_grows_is_uncounted() {
+    // `work` is an array of the type of the edges, but nothing links into it: its growth relocates no buffer the
+    // slice may point into, so the slice needs no count and the edge arrays no relocation check
+    let o = run(&format!(
+        "{EDGES}i64 reach(&mut V v) {{ mut work := new [&mut V]\n mut i64 n = 0\n s := v.out[..]\n \
+         for w in s {{ n += w.id\n work.push(w) }}\n n + work.len as i64 }}\n\
+         u8 main() {{ {TWO_VERTICES} discard reach(&mut *a)\n 0 }}"
+    ));
+    assert!(uncounted_local(&o, "reach", "s"));
+    assert!(o.all_proven("reach", RtKind::LinkCount));
+    assert!(o.all_proven("main", RtKind::RelocationCheck));
+}
+
+#[test]
+fn a_slice_held_while_the_array_that_took_its_buffer_grows_is_counted() {
+    // `work` takes over the buffer the slice points into: a region with foreign storage is not tracked
+    let o = run(&format!(
+        "{EDGES}i64 steal(&mut V v, &mut V x) {{ s := v.out[..]\n mut work := replace(&mut v.out, new [&mut V])\n \
+         work.push(x)\n mut i64 n = 0\n for w in s {{ n += w.id }}\n v.out = work\n n }}\n\
+         u8 main() {{ {TWO_VERTICES} discard steal(&mut *a, &mut *b)\n 0 }}"
+    ));
+    assert!(!uncounted_local(&o, "steal", "s"));
+    assert!(!o.all_proven("steal", RtKind::RelocationCheck));
+}
+
+#[test]
+fn a_slice_held_while_edges_of_another_vertex_grow_is_counted() {
+    // the other vertex may be the one whose edges the slice points into
+    let o = run(&format!(
+        "{EDGES}i64 copy(&mut V v, &mut V to) {{ mut i64 n = 0\n s := v.out[..]\n \
+         for w in s {{ n += w.id\n to.out.push(w) }}\n n }}\n\
+         u8 main() {{ {TWO_VERTICES} discard copy(&mut *a, &mut *b)\n 0 }}"
+    ));
+    assert!(!uncounted_local(&o, "copy", "s"));
+    assert!(!o.all_proven("copy", RtKind::RelocationCheck));
+}

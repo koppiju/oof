@@ -333,6 +333,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - A local growable array of links that is only pushed, popped, indexed and destroyed (the queue of a breadth-first
   search) holds its links uncounted, like a variable: the retains of the links pushed into it and the release walk
   when it is destroyed go.
+- A link or slice held while a local array grows stays uncounted if nothing links into that array: the slice of the
+  out-edges of a vertex that a breadth-first search holds while it pushes their targets onto its queue (an array of
+  the type of the edges) no longer keeps the relocation checks of every edge array in the program, nor the link
+  counts they read. A graph with unique ids is left with its bounds checks only.
 - Object invariants about the elements of growable arrays: the objects of an array of owners have distinct keys
   where an object is added only after a search for its key found none, the links of an element lead to elements of
   the same holder, and two arrays of links mirror each other (out-edges and back edges). `remove_vertex` of a graph
