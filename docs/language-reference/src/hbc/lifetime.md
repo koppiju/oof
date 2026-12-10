@@ -279,8 +279,9 @@ impl Guard {
 }   // `g` is destroyed first, then `h`: `Holder::drop` must keep its checks
 ```
 
-So if one of the destructors a destruction runs belongs to a type whose values may hold links, slices, raw pointers
-or values of a type parameter, none of the destructors it runs gets a tracked parameter region there.
+So if one of the destructors a destruction runs belongs to a type whose values may hold links, slices or values of
+a type parameter, none of the destructors it runs gets a tracked parameter region there. (A raw pointer into the
+value was made from a link, which escaped there: the value has no tracked region from then on.)
 
 The globals are destroyed after `main` has returned. No task runs then (futures must be joined, and no global
 holds one) and no `lock` block is open, so nothing links into the heap storage of a `sync` global

@@ -1009,7 +1009,7 @@ fn destroyed_at_exit(rel: &TypeRel, summaries: &Summaries) -> HashSet<DefId> {
 }
 
 /// Whether one of the `destructors` of a destruction may reach storage outside the value it is given: its receiver
-/// may hold a link (or slice, raw pointer, value of unknown type) to other storage ([`TypeRel::reaches_outside`]).
+/// may hold a link (or slice, value of unknown type) to other storage ([`TypeRel::reaches_outside`]).
 /// One destruction runs its destructors one after the other — on the fields of a value in their order, on the
 /// members of a destruction group, on the elements of an array — and such a destructor may create a link into a
 /// value that is destroyed after it, which no holder accounts for (`Guard(&mut h)` and `h` in one scope).
