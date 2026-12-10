@@ -54,9 +54,9 @@
 //!   cursor of a search: `before.next` is `cur`).
 //!
 //! The head of a *quiet* loop — one that changes nothing but variables of the function and runs no destructor, a
-//! search ([`through::quiet_heads`]) — is no sync point: the path goes on through it with the state it entered the
-//! loop with, the variables the loop assigns forgotten and the facts of the head assumed; the facts are proven on
-//! entering and on every way round. A way round is an arrival from a block of the head's own loop
+//! search ([`through::Through::quiet_loops`]) — is no sync point: the path goes on through it with the state it
+//! entered the loop with, the variables the loop assigns forgotten and the facts of the head assumed; the facts are
+//! proven on entering and on every way round. A way round is an arrival from a block of the head's own loop
 //! ([`through::loop_blocks`]): from the loop around it a path *enters* the head, and what follows a loop inside it
 //! is executed like the rest of its body. So what a search finds is known where its result is used, and a callee
 //! with such a loop can be executed through ([`through`]).
@@ -846,7 +846,7 @@ impl Contracts {
             // (of the body as it is executed: the loops of the copies of callees are its loops too)
             let own = (body.blocks.len(), body.locals.len());
             match executed.get(def) {
-                Some(t) => facts.extend(Contracts::head_facts(rel, *def, &t.body, &t.heads(), invariants, own)),
+                Some(t) => facts.extend(Contracts::head_facts(rel, *def, &t.body, t.heads(), invariants, own)),
                 None => facts.extend(Contracts::head_facts(rel, *def, body, &super::dataflow::loop_heads(body), invariants, own)),
             }
         }

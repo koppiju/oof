@@ -215,6 +215,7 @@ pub(super) fn check(rel: &TypeRel, through: &Through, inv: &Candidates) -> Outco
         body,
         calls: &through.calls,
         heads: through.heads(),
+        quiet: through.quiet_loops(rel),
         loop_copies: through.has_loops(),
         copied_from: &through.copied_from,
         current: std::cell::Cell::new(0),
@@ -266,7 +267,9 @@ struct Window<'r> {
     /// the calls that are executed through, by their block: the first block of the copy
     calls: &'r BTreeMap<usize, usize>,
     /// the loop heads of the body as it is executed, copies included ([`Through::heads`])
-    heads: Vec<bool>,
+    heads: &'r [bool],
+    /// the quiet loops among them, by their heads, with their blocks ([`Through::quiet_loops`])
+    quiet: &'r BTreeMap<usize, Vec<usize>>,
     /// some copy of a callee has a loop ([`Through::has_loops`])
     loop_copies: bool,
     /// the function each block of a copy is a block of ([`Through::copied_from`])
@@ -295,12 +298,7 @@ impl Window<'_> {
     /// Executes all paths. `Err` if the body is given up.
     fn run(&mut self) -> Result<(), &'static str> {
         let body = self.body;
-        let heads = self.heads.clone();
-        let entries: Vec<usize> = self.calls.values().copied().collect();
-        let quiet = super::through::quiet_heads(self.rel, body, &entries, &heads);
-        // the blocks of the loops of the quiet heads
-        let loops: BTreeMap<usize, Vec<usize>> =
-            (0..body.blocks.len()).filter(|b| quiet[*b]).map(|b| (b, super::through::loop_blocks(body, &entries, b))).collect();
+        let (heads, quiet) = (self.heads, self.quiet);
         // the states without objects that have entered each block
         let mut seen: HashSet<(usize, Blank)> = HashSet::new();
         let params = (1..=body.arg_count).map(|i| Local(i as u32)).collect();
@@ -332,7 +330,7 @@ impl Window<'_> {
             self.current.set(b);
             let retry = |states: Vec<State>, arrives: bool| states.into_iter().map(move |s| (b, i, arrives, s));
             if arrives {
-                if quiet[b] {
+                if let Some(blocks) = quiet.get(&b) {
                     // a quiet loop head is no sync point: its facts hold on every way in, and the path goes on
                     // with the state it entered the loop with, what the loop assigns forgotten
                     let (facts, fields, ix_facts) = self.head_facts(b, &st);
@@ -360,7 +358,6 @@ impl Window<'_> {
                         }
                         self.fail_fact(Fact::HeadIx(body.owner, b, r), &st);
                     }
-                    let blocks = &loops[&b];
                     if super::trace() == Some(5) {
                         eprintln!("quiet head {b} from {:?} (loop {blocks:?}), {} objects", st.came_from, st.objs.len());
                     }
