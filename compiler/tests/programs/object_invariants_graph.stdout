@@ -1,0 +1,6 @@
+built: 8 vertices, 20 edges, 20 back edges, hash 424593
+remove edge true false true
+remove vertex true false true true
+removed: 5 vertices, 7 edges, 7 back edges, hash 884623
+add true true
+grown: 6 vertices, 9 edges, 9 back edges, hash 135175

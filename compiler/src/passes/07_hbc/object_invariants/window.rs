@@ -18,6 +18,7 @@ mod facts;
 mod feasible;
 mod free;
 mod index;
+mod keyed;
 mod places;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -34,7 +35,6 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::hbc::dataflow::loop_heads;
 use crate::passes::hbc::facts::is_transparent;
 use crate::passes::hbc::summaries::{destroyed_places, runs_destructors};
 use crate::passes::hbc::types::TypeRel;
@@ -46,6 +46,9 @@ const MAX_STEPS: usize = 16_000;
 
 /// The same for a body with callees that are executed through: given up, it is executed again as it is.
 const MAX_STEPS_THROUGH: usize = 80_000;
+
+/// The same for a body with copies of callees that have (quiet) loops: given up, it is executed again without them.
+const MAX_STEPS_LOOPS: usize = 20_000;
 
 /// Why a body that exceeds the limits is given up.
 const TOO_MANY_PATHS: &str = "too many paths";
@@ -89,8 +92,8 @@ enum Loc {
     Slot(Slot),
     /// the whole object (the target of a pointer)
     Obj(Sym),
-    /// an element (which one is not known) of the array of owners
-    Elem(usize),
+    /// an element of the array of owners: the one at a position (a scalar), if known
+    Elem(usize, Option<u32>),
     /// a part of an index field ([`State::ixs`])
     Ix(usize, Part),
     Unmodeled,
@@ -163,7 +166,7 @@ fn disturbs(rel: &TypeRel, body: &Body, c: &Candidates) -> bool {
     // (a body that may hold an object with a `Detached` candidate in a variable has to show its link `none` at
     // its sync points)
     let passes = !c.detached.is_empty() && body.locals.iter().any(|l| !c.detached_free(rel, l.ty).is_empty());
-    passes || c.touches_elements(body) || body.blocks.iter().any(|bb| {
+    passes || c.touches_elements(body) || c.touches_keyed(body) || body.blocks.iter().any(|bb| {
         bb.statements.iter().any(|st| c.disturbs(rel, body, &st.kind))
             || matches!(&bb.terminator.kind, TerminatorKind::Call { destination, args, .. }
                 if c.call_disturbs(rel, body, destination, args))
@@ -192,6 +195,8 @@ pub(super) fn check(rel: &TypeRel, through: &Through, inv: &Candidates) -> Outco
         rel,
         body,
         calls: &through.calls,
+        heads: through.heads(),
+        loop_copies: through.has_loops(),
         copied_from: &through.copied_from,
         current: std::cell::Cell::new(0),
         copied: BTreeMap::new(),
@@ -241,6 +246,10 @@ struct Window<'r> {
     body: &'r Body,
     /// the calls that are executed through, by their block: the first block of the copy
     calls: &'r BTreeMap<usize, usize>,
+    /// the loop heads of the body as it is executed, copies included ([`Through::heads`])
+    heads: Vec<bool>,
+    /// some copy of a callee has a loop ([`Through::has_loops`])
+    loop_copies: bool,
     /// the function each block of a copy is a block of ([`Through::copied_from`])
     copied_from: &'r [Option<crate::datastructures::types::def::DefId>],
     /// the block whose statement is executed
@@ -267,7 +276,12 @@ impl Window<'_> {
     /// Executes all paths. `Err` if the body is given up.
     fn run(&mut self) -> Result<(), &'static str> {
         let body = self.body;
-        let heads = loop_heads(body);
+        let heads = self.heads.clone();
+        let entries: Vec<usize> = self.calls.values().copied().collect();
+        let quiet = super::through::quiet_heads(self.rel, body, &entries, &heads);
+        // the blocks of the loops of the quiet heads
+        let loops: BTreeMap<usize, Vec<usize>> =
+            (0..body.blocks.len()).filter(|b| quiet[*b]).map(|b| (b, super::through::loop_blocks(body, &entries, b))).collect();
         // the states without objects that have entered each block
         let mut seen: HashSet<(usize, Blank)> = HashSet::new();
         let params = (1..=body.arg_count).map(|i| Local(i as u32)).collect();
@@ -281,7 +295,11 @@ impl Window<'_> {
         let mut steps = 0;
         while let Some((b, i, arrives, mut st)) = work.pop() {
             steps += 1;
-            let max_steps = if self.calls.is_empty() { MAX_STEPS } else { MAX_STEPS_THROUGH };
+            let max_steps = match (self.calls.is_empty(), self.loop_copies) {
+                (true, _) => MAX_STEPS,
+                (false, true) => MAX_STEPS_LOOPS,
+                (false, false) => MAX_STEPS_THROUGH,
+            };
             if steps > max_steps || work.len() > MAX_PENDING || st.objs.len() > MAX_OBJECTS {
                 if super::trace().is_some() {
                     eprintln!("{}: gave up after {steps} steps, {} pending, {} objects", self.rel.tcx.program.def(body.owner).name, work.len(), st.objs.len());
@@ -295,18 +313,58 @@ impl Window<'_> {
             self.current.set(b);
             let retry = |states: Vec<State>, arrives: bool| states.into_iter().map(move |s| (b, i, arrives, s));
             if arrives {
-                if heads[b] {
+                if quiet[b] {
+                    // a quiet loop head is no sync point: its facts hold on every way in, and the path goes on
+                    // with the state it entered the loop with, what the loop assigns forgotten
+                    let (facts, fields, ix_facts) = self.head_facts(b, &st);
+                    let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
+                    let proven = (|| Ok((exec.prove(&facts)?, exec.prove_fields(&fields)?, exec.prove_ix(&ix_facts)?)))();
+                    let (failed, failed_fields, failed_ix) = match proven {
+                        Ok(failed) => failed,
+                        Err(Stop::Fork(states)) => {
+                            work.extend(retry(states, true));
+                            continue;
+                        }
+                        Err(Stop::Infeasible) => continue,
+                        Err(Stop::GiveUp(why)) => return Err(why),
+                    };
+                    let seen_as = exec.done().0;
+                    for r in failed {
+                        self.fail_fact(Fact::Head(body.owner, b, r), &st);
+                    }
+                    for r in failed_fields {
+                        self.fail_fact(Fact::HeadField(body.owner, b, r), &st);
+                    }
+                    for r in failed_ix {
+                        if super::trace() == Some(4) {
+                            eprintln!("-- {r:?} fails at the quiet loop head {b}\n{seen_as:#?}");
+                        }
+                        self.fail_fact(Fact::HeadIx(body.owner, b, r), &st);
+                    }
+                    let blocks = &loops[&b];
+                    if super::trace() == Some(5) {
+                        eprintln!("quiet head {b} from {:?} (loop {blocks:?}), {} objects", st.came_from, st.objs.len());
+                    }
+                    if st.came_from.is_some_and(|p| blocks.contains(&p)) {
+                        // (a way round: the state is one the state of the entry describes)
+                        continue;
+                    }
+                    // (what the facts about owners say holds now, not at the start of the window: they are not
+                    // recorded as ownership facts of the start)
+                    let _ = facts;
+                    st = self.widen(seen_as, blocks);
+                    st.assume_fields = fields;
+                    st.assume_ix = ix_facts;
+                } else if heads[b] {
                     // the facts of the loop head hold when it is reached, and are all that is known in the loop;
                     // with a view, they hold of the heap the view describes
-                    let facts = self.inv.contracts.at_head(body.owner, b);
-                    let view = self.inv.contracts.view_at(body.owner, b);
+                    let (facts, fields, ix_facts) = self.head_facts(b, &st);
+                    let view = self.inv.contracts.view_at(body.owner, b).filter(|v| self.local_in_body(v.obj) && self.local_in_body(v.value));
                     let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
                     let entered = match view {
                         Some(v) => exec.enter_view(v),
                         None => Ok(true),
                     };
-                    let fields = self.inv.contracts.fields_at_head(body.owner, b);
-                    let ix_facts = self.inv.contracts.ix_at_head(body.owner, b);
                     let proven = entered.and_then(|ok| Ok((ok, exec.prove(&facts)?, exec.prove_fields(&fields)?, exec.prove_ix(&ix_facts)?)));
                     let (seen_as, failed, failed_fields, failed_ix) = match proven {
                         Ok((true, failed, failed_fields, failed_ix)) => (exec.done().0, failed, failed_fields, failed_ix),
@@ -416,6 +474,7 @@ impl Window<'_> {
                     }
                 }
                 let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: Some(stmt.origin.span) };
+                exec.st.started = true;
                 let done = exec.statement(&stmt.kind).map(|()| exec.done());
                 done.map(|(next, proofs)| {
                     for (id, proof) in proofs {
@@ -424,7 +483,15 @@ impl Window<'_> {
                     vec![(b, i + 1, false, next)]
                 })
             } else {
-                self.terminator(b, &st).map(|next| next.into_iter().map(|(t, s)| (t, 0, true, s)).collect())
+                self.terminator(b, &st).map(|next| {
+                    next.into_iter()
+                        .map(|(t, mut s)| {
+                            s.came_from = Some(b);
+                            s.started = true;
+                            (t, 0, true, s)
+                        })
+                        .collect()
+                })
             };
             match step {
                 Ok(next) => work.extend(next),
@@ -437,6 +504,47 @@ impl Window<'_> {
             eprintln!("{}: {steps} steps", self.rel.tcx.program.def(body.owner).name);
         }
         Ok(())
+    }
+
+    /// The state in which a path goes on behind the entry of a quiet loop (with head `blocks[..]`'s blocks): what
+    /// the loop's statements assign holds anything — a scalar a new named scalar — and the rest is as it was.
+    fn widen(&self, mut st: State, blocks: &[usize]) -> State {
+        for l in super::through::assigned_in(self.body, blocks) {
+            let ty = self.body.locals[l.0 as usize].ty;
+            let scalar = matches!(self.rel.kind(ty), TyKind::Int(_) | TyKind::Char);
+            let v = if scalar { V::Num(st.nums.fresh()) } else { V::Unknown };
+            st.locals.insert(l, v);
+        }
+        st
+    }
+
+    /// Whether the local is one of the body as it is executed.
+    fn local_in_body(&self, l: Local) -> bool {
+        (l.0 as usize) < self.body.locals.len()
+    }
+
+    /// The facts of the loop head `b`: about owners, fields and indexes. (A fact about locals the body does not
+    /// have — of a copy of a callee that this execution of the body does not have — fails.)
+    fn head_facts(&mut self, b: usize, st: &State) -> (Vec<Rel>, Vec<FieldIs>, Vec<IxFact>) {
+        let owner = self.body.owner;
+        let (facts, fields, ix_facts) =
+            (self.inv.contracts.at_head(owner, b), self.inv.contracts.fields_at_head(owner, b), self.inv.contracts.ix_at_head(owner, b));
+        let n = self.body.locals.len();
+        let inside = |ls: &[Local]| ls.iter().all(|l| (l.0 as usize) < n);
+        let (facts, outside): (Vec<Rel>, Vec<Rel>) = facts.into_iter().partition(|r| inside(&[r.below, r.holder]));
+        for r in outside {
+            self.fail_fact(Fact::Head(owner, b, r), st);
+        }
+        let (fields, outside): (Vec<FieldIs>, Vec<FieldIs>) =
+            fields.into_iter().partition(|r| inside(&[r.obj, r.value]) && r.guard.is_none_or(|g| inside(&[g])));
+        for r in outside {
+            self.fail_fact(Fact::HeadField(owner, b, r), st);
+        }
+        let (ix_facts, outside): (Vec<IxFact>, Vec<IxFact>) = ix_facts.into_iter().partition(|r| inside(&r.locals()));
+        for r in outside {
+            self.fail_fact(Fact::HeadIx(owner, b, r), st);
+        }
+        (facts, fields, ix_facts)
     }
 
     /// Records that the path to `st` does not establish the fact.
@@ -918,6 +1026,16 @@ impl<'r> Exec<'_, 'r> {
         };
         let rel = self.w.rel;
         let (loc, ty) = self.resolve(place)?;
+        // (the payload of an optional scalar that is known not to be `none`)
+        if place.projection.last() == Some(&Projection::Payload)
+            && let Loc::Slot(s) = loc
+            && let Some(V::SomeNum(n)) = self.st.get(s)
+        {
+            if moved {
+                self.st.set(s, V::Unknown);
+            }
+            return Ok(V::Num(n));
+        }
         let owned = matches!(ty, PTy::Ty(t) if self.is_owner(t) || matches!(rel.kind(t), TyKind::Struct { .. }));
         let v = match (loc, ty) {
             // an element of an index is a link; a bucket is moved out only to be destroyed ([`super::index`])
@@ -933,7 +1051,7 @@ impl<'r> Exec<'_, 'r> {
                 V::Unknown
             }
             (Loc::Obj(o), _) if moved => V::Agg(o),
-            (Loc::Elem(k), _) => match self.elem(k, moved, false)? {
+            (Loc::Elem(k, pos), _) => match self.elem(k, pos, moved, false)? {
                 Some(e) => V::Ptr(e),
                 None => V::Unknown,
             },
@@ -953,6 +1071,10 @@ impl<'r> Exec<'_, 'r> {
                 (Some(target), _) => return self.split_pointer(s, target, is_optional(rel, t)),
                 // an array of owners moves with what the state knows of its elements; it is not copied
                 (None, _) if moved && self.tracked_array(ty).is_some() => self.buf_at(s, ty).map_or(V::Unknown, V::Buf),
+                // a link to a bucket the window has not seen yet
+                (None, None | Some(V::Unknown)) if !self.st.lost.contains(&s) && self.bucket_link(t).is_some() => {
+                    return self.split_bucket(s, self.bucket_link(t).expect("checked by the guard"));
+                }
                 (None, Some(V::Buf(_))) => V::Unknown,
                 (None, None | Some(V::Unknown)) if self.names_scalar(s, t) => self.name_scalar(s),
                 (None, v) => v.unwrap_or(V::Unknown),
@@ -1010,6 +1132,7 @@ impl<'r> Exec<'_, 'r> {
             Rvalue::Use(o) => self.operand(o)?,
             Rvalue::Some(o) => match self.operand(o)? {
                 v @ (V::Ptr(_) | V::At(_)) => v,
+                V::Num(n) => V::SomeNum(n),
                 v => {
                     self.escape(v);
                     V::Some
@@ -1041,7 +1164,7 @@ impl<'r> Exec<'_, 'r> {
                 let ty = rel.place_ty(&self.w.body.locals, dest).map(PTy::Ty);
                 match ty.and_then(|t| self.tracked_array(t)) {
                     Some(ty) => {
-                        V::Buf(self.st.add_buf(Buf { ty, start_of: None, all_known: true, now: Vec::new(), start: Vec::new(), tainted: false }))
+                        V::Buf(self.st.add_buf(Buf::new(ty, None, true)))
                     }
                     None => V::Unknown,
                 }
@@ -1056,12 +1179,29 @@ impl<'r> Exec<'_, 'r> {
                     _ => V::Unknown,
                 }
             }
-            Rvalue::Len(place) if self.w.place_reaches_index(place) || matches!(self.st.get(Slot::Local(place.local)), Some(V::Bucket(..))) => {
+            Rvalue::Len(place)
+                if self.w.place_reaches_index(place)
+                    || matches!(self.st.get(Slot::Local(place.local)), Some(V::Bucket(..)))
+                    || (place.projection[..] == [Projection::Deref] && self.bucket_link(self.local_ty(place.local)).is_some()) =>
+            {
                 match self.resolve(place)?.0 {
                     Loc::Ix(x, part @ (Part::Whole | Part::Bucket(_))) => V::Num(self.ix_len(x, part)),
                     Loc::Slot(s) => match self.st.get(s) {
                         Some(V::Bucket(x, b)) => V::Num(self.ix_len(x, Part::Bucket(b))),
                         _ => V::Unknown,
+                    },
+                    _ => V::Unknown,
+                }
+            }
+            // the length of an array of owners
+            Rvalue::Len(place) if self.tracked_array(PTy::Ty(rel.place_ty(&self.w.body.locals, place).unwrap_or(TyId(u32::MAX)))).is_some() => {
+                match self.resolve(place)?.0 {
+                    Loc::Slot(s) => match self.st.get(s) {
+                        Some(V::Buf(k)) => V::Num(self.buf_len(k)),
+                        _ => match self.buf_at(s, PTy::Ty(rel.place_ty(&self.w.body.locals, place).expect("checked by the guard"))) {
+                            Some(k) => V::Num(self.buf_len(k)),
+                            None => V::Unknown,
+                        },
                     },
                     _ => V::Unknown,
                 }
@@ -1078,7 +1218,7 @@ impl<'r> Exec<'_, 'r> {
                     self.operand(o)?;
                 }
                 match self.resolve(place)?.0 {
-                    Loc::Elem(k) => V::Elem(k),
+                    Loc::Elem(k, _) => V::Elem(k),
                     Loc::Slot(s) => match self.st.get(s) {
                         Some(V::Buf(k) | V::Elem(k)) => V::Elem(k),
                         _ => V::Unknown,
@@ -1092,7 +1232,7 @@ impl<'r> Exec<'_, 'r> {
                     (Loc::Obj(o), _) => V::Ptr(o),
                     (Loc::Ix(x, Part::Bucket(b)), _) => V::Bucket(x, b),
                     (Loc::Ix(..), _) => V::Some,
-                    (Loc::Elem(k), None) => V::Elem(k),
+                    (Loc::Elem(k, _), None) => V::Elem(k),
                     (Loc::Slot(_), Some(t)) => V::Ptr(self.object_at(loc, t)?),
                     (Loc::Slot(s), None) => {
                         if let Slot::Local(l) = s
@@ -1159,6 +1299,14 @@ impl<'r> Exec<'_, 'r> {
         })
     }
 
+    /// The bucket type (a flat array of index links) the type links to, if it is a link to a bucket.
+    pub(super) fn bucket_link(&self, t: TyId) -> Option<TyId> {
+        match self.w.rel.kind(t) {
+            TyKind::Link { target, .. } if self.w.inv.indexes.buffers.contains(target) => Some(*target),
+            _ => None,
+        }
+    }
+
     /// Writes `v` to the place.
     fn store(&mut self, dest: &Place, v: V) -> Res<()> {
         let (loc, _) = self.resolve(dest)?;
@@ -1192,7 +1340,7 @@ impl<'r> Exec<'_, 'r> {
                 }
                 self.st.set(s, v);
             }
-            Loc::Elem(k) => self.push(k, v)?,
+            Loc::Elem(k, _) => self.push(k, v, false)?,
             // a bucket (a flat index) is replaced only by an empty array ([`super::index`])
             Loc::Ix(x, Part::Bucket(b)) => self.ix_empty(x, b),
             Loc::Ix(x, _) => self.st.ixs[x].tainted = true,

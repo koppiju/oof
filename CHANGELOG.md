@@ -333,6 +333,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - A local growable array of links that is only pushed, popped, indexed and destroyed (the queue of a breadth-first
   search) holds its links uncounted, like a variable: the retains of the links pushed into it and the release walk
   when it is destroyed go.
+- Object invariants about the elements of growable arrays: the objects of an array of owners have distinct keys
+  where an object is added only after a search for its key found none, the links of an element lead to elements of
+  the same holder, and two arrays of links mirror each other (out-edges and back edges). `remove_vertex` of a graph
+  with unique ids destroys its vertex without a lifetime check. A graph whose ids may repeat keeps the check: with
+  two vertices of one id, removing an edge by id may take the edge to the other one.
 - Count updates of links whose target type is a start root type, and that only ever come from `&*owner` or `&*link`,
   go straight to the count byte of the link's address: no root lookup in the table (dlist −2.8 %, lru −4.4 %,
   graphdel −9 % instructions). `--runtime-asserts` builds the runtime with its internal assertions, under which

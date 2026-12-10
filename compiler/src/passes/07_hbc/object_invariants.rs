@@ -18,7 +18,11 @@
 //! - `MirrorAny(T.b → U.{n1, n2, ..})`: like `Mirror` with several owner fields, one of which points back (a node
 //!   whose `parent` is `p` is `p.left` or `p.right`),
 //! - `Owned(S.f)`: the target of the link in `f` is owned, through owner fields, by the object that holds the link
-//!   (the tail is a node of its list), so the only `f` link into a subtree is that of the `S` object above it.
+//!   (the tail is a node of its list), so the only `f` link into a subtree is that of the `S` object above it,
+//! - the invariants about the elements of growable arrays ([`index`]): of arrays of links (`ElemOwned`,
+//!   `ElemPlaced`, `ElemDistinct` of the index of a cache; `ElemMirror`: the out-edges and the back edges of a
+//!   graph mirror each other with multiplicities; `ElemIn`: an edge of a vertex leads to a vertex of the same graph)
+//!   and of arrays of owners (`ArrDistinct`: the vertices of a graph have distinct ids).
 //!
 //! # Claim and proof scheme
 //!
@@ -48,6 +52,14 @@
 //!   else fails any more;
 //! - [`FieldIs`]: a field of the object one variable denotes holds what another variable holds (the trailing
 //!   cursor of a search: `before.next` is `cur`).
+//!
+//! The head of a *quiet* loop — one that changes nothing but variables of the function and runs no destructor, a
+//! search ([`through::quiet_heads`]) — is no sync point: the path goes on through it with the state it entered the
+//! loop with, the variables the loop assigns forgotten and the facts of the head assumed; the facts are proven on
+//! entering and on every way round. A way round is an arrival from a block of the head's own loop
+//! ([`through::loop_blocks`]): from the loop around it a path *enters* the head, and what follows a loop inside it
+//! is executed like the rest of its body. So what a search finds is known where its result is used, and a callee
+//! with such a loop can be executed through ([`through`]).
 //!
 //! # Links to slots
 //!
@@ -151,6 +163,17 @@ pub(crate) enum Candidate {
     /// no two elements of one bucket of this index field (of a flat one: of the array) link to objects with equal
     /// `key`s: the first element with a key is the only one
     ElemDistinct { index: FieldRef, key: u32 },
+    /// no two elements of this growable array of owners ([`index::ArrayField`]) own objects with equal `key`s: the
+    /// vertex a graph finds by its id is the only one with that id
+    ArrDistinct { array: FieldRef, key: u32 },
+    /// every link in the (flat) index field `index` of an object that is an element of the array of owners `array`
+    /// of some object points to an element of that object's array `into`: the edges of a vertex lead to vertices of
+    /// the same graph
+    ElemIn { index: FieldRef, array: FieldRef, into: FieldRef },
+    /// the (flat) index fields `fwd` and `back` mirror each other with multiplicities: an object `x` links to `y` in
+    /// `fwd` exactly as often as `y` links to `x` in `back` (out-edges and back edges of a graph). So the only `fwd`
+    /// links to `y` are those of the objects in `y.back`, and an object with an empty `back` has no `fwd` link to it
+    ElemMirror { fwd: FieldRef, back: FieldRef },
 }
 
 /// The field numbers in a set of fields ([`Candidate::MirrorAny`]).
@@ -174,8 +197,16 @@ impl Candidate {
             | Candidate::OwnedOrFree(_)
             | Candidate::ElemOwned(_)
             | Candidate::ElemPlaced { .. }
-            | Candidate::ElemDistinct { .. } => None,
+            | Candidate::ElemDistinct { .. }
+            | Candidate::ArrDistinct { .. }
+            | Candidate::ElemIn { .. }
+            | Candidate::ElemMirror { .. } => None,
         }
+    }
+
+    /// Whether the candidate speaks about the elements of an array of owners: their keys, or the links between them.
+    fn about_owned_elements(&self) -> bool {
+        matches!(self, Candidate::ArrDistinct { .. } | Candidate::ElemIn { .. } | Candidate::ElemMirror { .. })
     }
 
     /// The fields whose values the invariant speaks about.
@@ -198,6 +229,9 @@ impl Candidate {
                 let forwards = field_set(fields).map(|field| FieldRef { strukt: forward, field });
                 [back].into_iter().chain(forwards).collect()
             }
+            Candidate::ArrDistinct { array, .. } => vec![array],
+            Candidate::ElemIn { index, array, into } => vec![index, array, into],
+            Candidate::ElemMirror { fwd, back } => vec![fwd, back],
         }
     }
 
@@ -213,7 +247,10 @@ impl Candidate {
             | Candidate::OwnedOrFree(f)
             | Candidate::ElemOwned(f)
             | Candidate::ElemPlaced { index: f, .. }
-            | Candidate::ElemDistinct { index: f, .. } => f.strukt,
+            | Candidate::ElemDistinct { index: f, .. }
+            | Candidate::ArrDistinct { array: f, .. }
+            | Candidate::ElemIn { array: f, .. }
+            | Candidate::ElemMirror { fwd: f, .. } => f.strukt,
             Candidate::Mirror { back, .. } | Candidate::MirrorAny { back, .. } => back.strukt,
         }
     }
@@ -255,6 +292,9 @@ pub(crate) struct Candidates {
     everywhere: Vec<Candidate>,
     /// the link fields of each struct with an `Up` or a `Detached` candidate
     up_fields: FxHashMap<TyId, Vec<u32>>,
+    /// whether a candidate rules out states by what a path knows of keys and of the contents of indexes
+    /// (`ArrDistinct`, `ElemMirror`): whether a state is possible then depends on more than its start part
+    keyed_start: bool,
     /// the functions every call of which is executed through ([`inlined_callees`]): their return is no sync point
     inlined: std::rc::Rc<BTreeSet<DefId>>,
     /// the functions among `inlined` that have no window of their own: their calls are no sync points either, and
@@ -350,6 +390,19 @@ pub(crate) enum IxFact {
     Scanned { obj: Local, index: u16, bucket: Option<Local>, counter: Local, key: u32, value: Local },
     /// every bucket at a position below the value of `counter` is empty
     Cleared { obj: Local, index: u16, counter: Local },
+    /// the (flat) index is empty
+    Empty { obj: Local, index: u16 },
+    /// the key field `key` of the object `obj` points to holds the value of the scalar local `value` (`index` is
+    /// unused)
+    KeyIs { obj: Local, key: u32, value: Local },
+    /// the local `len` holds the number of elements of the array of owners `array` ([`index::Indexes::arrays`]) of
+    /// the object `obj` denotes
+    ArrLen { obj: Local, array: u16, len: Local },
+    /// no element of the array at a position below the value of `counter` owns an object whose key field `key`
+    /// holds the value of `value`
+    ArrScanned { obj: Local, array: u16, counter: Local, key: u32, value: Local },
+    /// the element of the array at the position in `pos` owns the object the local `elem` points to
+    ArrAt { obj: Local, array: u16, pos: Local, elem: Local },
 }
 
 impl IxFact {
@@ -361,7 +414,12 @@ impl IxFact {
             | IxFact::Slice { obj, .. }
             | IxFact::Placed { obj, .. }
             | IxFact::Scanned { obj, .. }
-            | IxFact::Cleared { obj, .. } => obj,
+            | IxFact::Cleared { obj, .. }
+            | IxFact::Empty { obj, .. }
+            | IxFact::KeyIs { obj, .. }
+            | IxFact::ArrLen { obj, .. }
+            | IxFact::ArrScanned { obj, .. }
+            | IxFact::ArrAt { obj, .. } => obj,
         }
     }
 
@@ -374,6 +432,11 @@ impl IxFact {
             IxFact::Placed { obj, bucket, value, .. } => vec![obj, bucket, value],
             IxFact::Scanned { obj, bucket, counter, value, .. } => [obj, counter, value].into_iter().chain(bucket).collect(),
             IxFact::Cleared { obj, counter, .. } => vec![obj, counter],
+            IxFact::Empty { obj, .. } => vec![obj],
+            IxFact::KeyIs { obj, value, .. } => vec![obj, value],
+            IxFact::ArrLen { obj, len, .. } => vec![obj, len],
+            IxFact::ArrScanned { obj, counter, value, .. } => vec![obj, counter, value],
+            IxFact::ArrAt { obj, pos, elem, .. } => vec![obj, pos, elem],
         }
     }
 }
@@ -629,9 +692,54 @@ impl Contracts {
 
     /// Every fact that may hold, by the types of the locals: a link to a struct that the struct of the holder owns
     /// through a tree of owner fields ([`owns_by_fields`]).
+    /// The facts the loop heads of a body may have: about indexes ([`index::Indexes::head_facts`]), views, cursors,
+    /// and which variable's object holds which other variable's target.
+    ///
+    /// `own`: the number of blocks and locals of the function's own body. The facts of its own loop heads speak about
+    /// its own locals only (the body may also be executed without the copies of its callees).
+    fn head_facts(rel: &TypeRel, def: DefId, body: &Body, heads: &[bool], invariants: &Candidates, own: (usize, usize)) -> Vec<Fact> {
+        let mut facts: Vec<Fact> = invariants.indexes.head_facts(rel, body, heads).into_iter().map(|(b, r)| Fact::HeadIx(def, b, r)).collect();
+        let views = Contracts::views(rel, body);
+        let cursors = if heads.contains(&true) { Contracts::cursors(rel, body) } else { Vec::new() };
+        let ty = |l: Local| body.locals[l.0 as usize].ty;
+        let link_to = |l: Local| pointee(rel, ty(l)).filter(|_| rel.is_linkish(ty(l)));
+        let holder_of = |l: Local| match rel.kind(ty(l)) {
+            TyKind::Struct { .. } => Some(ty(l)),
+            TyKind::Link { .. } | TyKind::Owner { .. } => pointee(rel, ty(l)),
+            _ => None,
+        };
+        let fits = |below: Local, holder: Local| {
+            below != holder && matches!((link_to(below), holder_of(holder)), (Some(t), Some(s)) if owns_by_fields(rel, s, t))
+        };
+        let locals = || (0..body.locals.len() as u32).map(Local);
+        for (b, _) in heads.iter().enumerate().filter(|(_, h)| **h) {
+            // (of variables and parameters: a temporary does not live across a loop head)
+            let named = |l: &Local| body.locals[l.0 as usize].name.is_some() || (1..=body.arg_count as u32).contains(&l.0);
+            for below in locals().filter(named) {
+                let holders = locals().filter(named).filter(|h| fits(below, *h));
+                facts.extend(holders.map(|holder| Fact::Head(def, b, Rel { below, holder })));
+            }
+            facts.extend(views.iter().map(|v| Fact::View(def, b, *v)));
+            facts.extend(cursors.iter().map(|c| Fact::HeadField(def, b, *c)));
+        }
+        let (own_blocks, own_locals) = own;
+        facts.retain(|fact| {
+            let (block, locals): (usize, Vec<Local>) = match *fact {
+                Fact::Head(_, b, r) => (b, vec![r.below, r.holder]),
+                Fact::HeadField(_, b, r) => (b, [r.obj, r.value].into_iter().chain(r.guard).collect()),
+                Fact::View(_, b, v) => (b, vec![v.obj, v.value]),
+                Fact::HeadIx(_, b, r) => (b, r.locals()),
+                _ => return true,
+            };
+            block >= own_blocks || locals.iter().all(|l| (l.0 as usize) < own_locals)
+        });
+        facts
+    }
+
     fn candidates(
         rel: &TypeRel,
         bodies: &HashMap<DefId, Body>,
+        executed: &HashMap<DefId, through::Through>,
         runs: &dyn Fn(&DefId) -> bool,
         invariants: &Candidates,
     ) -> Contracts {
@@ -658,7 +766,6 @@ impl Contracts {
                 below != holder
                     && matches!((link_to(below), holder_of(holder)), (Some(t), Some(s)) if owns_by_fields(rel, s, t))
             };
-            let locals = || (0..body.locals.len() as u32).map(Local);
             let params = || (1..=body.arg_count as u32).map(Local);
             // a parameter that always denotes the object it was passed
             let assigned: BTreeSet<Local> = body
@@ -736,19 +843,11 @@ impl Contracts {
                 }
             }
             facts.extend(invariants.indexes.return_facts(rel, body, &fixed).into_iter().map(|r| Fact::ReturnIx(*def, r)));
-            let heads = super::dataflow::loop_heads(body);
-            facts.extend(invariants.indexes.head_facts(rel, body, &heads).into_iter().map(|(b, r)| Fact::HeadIx(*def, b, r)));
-            let views = Contracts::views(rel, body);
-            let cursors = if heads.contains(&true) { Contracts::cursors(rel, body) } else { Vec::new() };
-            for (b, _) in heads.iter().enumerate().filter(|(_, h)| **h) {
-                // (of variables and parameters: a temporary does not live across a loop head)
-                let named = |l: &Local| body.locals[l.0 as usize].name.is_some() || (1..=body.arg_count as u32).contains(&l.0);
-                for below in locals().filter(named) {
-                    let holders = locals().filter(named).filter(|h| fits(below, *h));
-                    facts.extend(holders.map(|holder| Fact::Head(*def, b, Rel { below, holder })));
-                }
-                facts.extend(views.iter().map(|v| Fact::View(*def, b, *v)));
-                facts.extend(cursors.iter().map(|c| Fact::HeadField(*def, b, *c)));
+            // (of the body as it is executed: the loops of the copies of callees are its loops too)
+            let own = (body.blocks.len(), body.locals.len());
+            match executed.get(def) {
+                Some(t) => facts.extend(Contracts::head_facts(rel, *def, &t.body, &t.heads(), invariants, own)),
+                None => facts.extend(Contracts::head_facts(rel, *def, body, &super::dataflow::loop_heads(body), invariants, own)),
             }
         }
         let mut contracts = Contracts::default();
@@ -1125,6 +1224,7 @@ impl Candidates {
                 up_fields.entry(f.strukt).or_default().push(f.field);
             }
         }
+        let keyed_start = set.iter().any(|c| matches!(c, Candidate::ArrDistinct { .. } | Candidate::ElemMirror { .. }));
         Candidates {
             set,
             by_field,
@@ -1137,6 +1237,7 @@ impl Candidates {
             by_struct,
             everywhere,
             up_fields,
+            keyed_start,
             ..Candidates::default()
         }
     }
@@ -1308,7 +1409,7 @@ impl Candidates {
         if self.destructions.is_empty() {
             return Vec::new();
         }
-        let calling = callers::Callers::new(rel, bodies);
+        let calling = callers::Callers::new(rel, bodies, &self.indexes.buffers);
         let mut unbound: HashMap<DefId, TySet> = HashMap::new();
         let mut callers: HashMap<DefId, Vec<TyId>> = HashMap::new();
         let mut holds = |id: &InstrId, p: &window::Premises| {
@@ -1367,6 +1468,37 @@ impl Candidates {
     fn in_arrays(&self, rel: &TypeRel, strukt: TyId) -> bool {
         let fields = self.holder_fields.get(&strukt).into_iter().flatten();
         fields.into_iter().any(|f| field_ty(rel, f.strukt, f.field).is_some_and(|t| owner_array(rel, t).is_some()))
+    }
+
+    /// Whether the body may change the contents of an index field or of an array of owners that a candidate about
+    /// elements speaks about ([`index`]): it pushes, pops, replaces, swaps, calls `swap_remove`, or writes an indexed
+    /// place.
+    fn touches_keyed(&self, body: &Body) -> bool {
+        use crate::datastructures::ir::hir::Intrinsic;
+        let about_elements = self.set.iter().any(|c| {
+            matches!(
+                c,
+                Candidate::ElemOwned(_)
+                    | Candidate::ElemPlaced { .. }
+                    | Candidate::ElemDistinct { .. }
+                    | Candidate::ArrDistinct { .. }
+                    | Candidate::ElemIn { .. }
+                    | Candidate::ElemMirror { .. }
+            )
+        });
+        if !about_elements {
+            return false;
+        }
+        let indexed = |p: &Place| p.projection.iter().any(|x| matches!(x, Projection::Index(_) | Projection::ConstIndex(_)));
+        body.blocks.iter().any(|bb| {
+            let writes = bb.statements.iter().any(|st| matches!(&st.kind, StatementKind::Assign(dest, _) | StatementKind::SetNone(dest) if indexed(dest)));
+            let calls = match &bb.terminator.kind {
+                TerminatorKind::Call { callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Replace | Intrinsic::Swap, .. }, .. } => true,
+                TerminatorKind::Call { callee: Callee::Fn(f), .. } => self.indexes.swap_remove.contains(f),
+                _ => false,
+            };
+            writes || calls
+        })
     }
 
     /// Whether the body works on elements of arrays in a way an `Up` candidate may depend on: it pushes, pops or
@@ -1904,7 +2036,7 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
         }
     };
     let holders = std::rc::Rc::new(holder_fields(rel, bodies));
-    let indexes = std::rc::Rc::new(index::Indexes::of(rel, bodies));
+    let indexes = std::rc::Rc::new(index::Indexes::of(rel, bodies, entries(rel, bodies).as_ref()));
     live.extend(indexes.candidates(rel, bodies));
     let poisoned = scan::poisoned(rel, bodies, &Candidates::new(rel, live.clone(), &holders));
     drop(&mut live, poisoned, &HashMap::new(), 0);
@@ -1918,11 +2050,7 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
     let slots = std::rc::Rc::new(slot_fields(rel, bodies));
     let types = std::rc::Rc::new(TypeMemo::default());
     let writes = std::rc::Rc::new(writes::Writes::of(rel, bodies, &slots));
-    let mut contracts = {
-        let mut known = Candidates::new(rel, live.clone(), &holders);
-        known.indexes = indexes.clone();
-        Contracts::candidates(rel, bodies, &runs, &known)
-    };
+
     if trace {
         for f in &indexes.fields {
             let placements: Vec<&str> = f.placements.iter().map(|(d, ..)| rel.tcx.program.def(*d).name.as_str()).collect();
@@ -1936,11 +2064,21 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
     // The check of a body is repeated only after something it may depend on was dropped ([`Dependencies`]).
     // The bodies as they are executed: with the callees that are executed through, or — once such a body was given
     // up — as they are.
-    let as_executed = |d: &DefId| match through {
-        true => through::Through::of(&bodies[d], bodies),
-        false => through::Through::plain(&bodies[d]),
+    // (Copies of searches pay where a candidate speaks about what a search finds, the keys and edges of the elements
+    // of arrays of owners; elsewhere only the searches a body calls directly are copied, and the call of a callee
+    // that is executed with a copy of a search is a window end.)
+    let searches = live.iter().any(Candidate::about_owned_elements);
+    let as_executed = |d: &DefId| match (through, searches) {
+        (true, true) => through::Through::of(rel, &bodies[d], bodies),
+        (true, false) => through::Through::without_loops(rel, &bodies[d], bodies),
+        (false, _) => through::Through::plain(&bodies[d]),
     };
     let mut executed: HashMap<DefId, through::Through> = all_defs.iter().map(|d| (*d, as_executed(d))).collect();
+    let mut contracts = {
+        let mut known = Candidates::new(rel, live.clone(), &holders);
+        known.indexes = indexes.clone();
+        Contracts::candidates(rel, bodies, &executed, &runs, &known)
+    };
     if trace {
         for d in &defs {
             let names: Vec<String> = executed[d].calls.keys().filter_map(|b| match &executed[d].body.blocks[*b].terminator.kind {
@@ -1984,10 +2122,30 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
                 continue;
             }
             // (a body with too many paths has no fewer when less is assumed: it is given up again unseen)
-            let mut outcome = match exploded.contains(d) {
-                true => window::given_up(rel, &bodies[d], &assumed, "too many paths (before)"),
-                false => window::check(rel, &executed[d], &assumed),
+            // (nor is a body with many copies of searches tried with all of them)
+            let mut outcome = match (exploded.contains(d), executed[d].has_many_loops()) {
+                (true, _) => window::given_up(rel, &bodies[d], &assumed, "too many paths (before)"),
+                (false, true) => window::given_up(rel, &bodies[d], &assumed, "too many copies of searches"),
+                (false, false) => window::check(rel, &executed[d], &assumed),
             };
+            // (copies of searches multiply the paths: without them first — or as it is, if that fails no more)
+            if outcome.given_up && executed[d].has_loops() {
+                let fewer = through::Through::without_loops(rel, &bodies[d], bodies);
+                let checked = window::check(rel, &fewer, &assumed);
+                if !checked.given_up {
+                    let plain = through::Through::plain(&bodies[d]);
+                    let as_it_is = window::check(rel, &plain, &assumed);
+                    let no_more = !as_it_is.given_up
+                        && as_it_is.failed.iter().all(|(c, _)| checked.failed.iter().any(|(x, _)| x == c))
+                        && as_it_is.failed_facts.iter().all(|f| checked.failed_facts.contains(f));
+                    let (body, outcome_of, how) = if no_more { (plain, as_it_is, "as it is") } else { (fewer, checked, "with the copies of direct searches only") };
+                    if trace {
+                        eprintln!("{}: executed {how}", rel.tcx.program.def(*d).name);
+                    }
+                    executed.insert(*d, body);
+                    outcome = outcome_of;
+                }
+            }
             // A body that is given up with its callees executed through, or that fails that way what it establishes
             // as it is (the copy of a callee is executed in a state with more named objects, which the check may
             // know less about), is executed as it is from now on — if what it fails holds at all when every body is
@@ -2303,6 +2461,15 @@ fn describe(rel: &TypeRel, c: &Candidate) -> String {
         Candidate::ElemDistinct { index, key } => {
             format!("no two elements of a bucket of {} have the same {}", field(index), key_name(rel, index, key))
         }
+        Candidate::ArrDistinct { array, key } => {
+            let target = field_ty(rel, array.strukt, array.field).and_then(|t| owner_array(rel, t)).map(|(_, t)| t);
+            let key = target.map_or_else(|| key.to_string(), |t| format!("{}.{}", rel.name(t), field_name(rel, FieldRef { strukt: t, field: key })));
+            format!("no two elements of {} have the same {key}", field(array))
+        }
+        Candidate::ElemIn { index, array, into } => {
+            format!("every link in {} of an element of {} points to an element of {} of the same object", field(index), field(array), field(into))
+        }
+        Candidate::ElemMirror { fwd, back } => format!("{} and {} mirror each other", field(fwd), field(back)),
     }
 }
 

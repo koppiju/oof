@@ -42,7 +42,7 @@ impl Window<'_> {
     }
 
     /// The scalar in the key field of the object, if the path has named it.
-    fn key_of(st: &State, o: Sym, key: u32) -> Option<u32> {
+    pub(super) fn key_of(st: &State, o: Sym, key: u32) -> Option<u32> {
         match st.val(o, key) {
             Some(V::Num(n)) => Some(n),
             _ => None,
@@ -50,7 +50,7 @@ impl Window<'_> {
     }
 
     /// Whether the key of `o` is known to differ from `key`.
-    fn key_differs(st: &State, o: Sym, field: u32, key: u32) -> bool {
+    pub(super) fn key_differs(st: &State, o: Sym, field: u32, key: u32) -> bool {
         Self::key_of(st, o, field).is_some_and(|n| st.nums.equal(n, key) == Some(false))
     }
 
@@ -68,7 +68,7 @@ impl Window<'_> {
 
     /// The links stored in this window. (One that was taken out again counts too: which of two links to one object
     /// a removal takes is not followed.)
-    fn kept_adds<'s>(ix: &'s Ix) -> impl Iterator<Item = &'s IxAdd> + 's {
+    pub(super) fn kept_adds<'s>(ix: &'s Ix) -> impl Iterator<Item = &'s IxAdd> + 's {
         ix.added.iter()
     }
 
@@ -102,6 +102,11 @@ impl Window<'_> {
         let scanned = ix.scanned.iter().any(|(x, c, g, n)| {
             *g == field && same_key(*n) && same(*x) && ix.lens.iter().any(|(y, len)| same(*y) && st.nums.below(*c, *len) == Some(false))
         });
+        // (an empty bucket has no element)
+        let empty = ix.lens.iter().any(|(y, len)| same(*y) && st.nums.is(*len, 0));
+        if empty {
+            return true;
+        }
         // an emptied bucket holds what was stored since, and those links have other keys
         let emptied = ix.emptied.iter().any(|x| same(*x)) || Self::all_emptied(st, ix);
         let stored_apart = ix.added.iter().all(|a| Self::same_bucket(st, a.bucket, b) == Some(false) || Self::key_differs(st, a.obj, field, key));
@@ -251,7 +256,7 @@ impl<'r> Exec<'_, 'r> {
     }
 
     /// The scalar in the key field of `o`, named now if it was not.
-    fn key_num(&mut self, o: Sym, key: u32) -> u32 {
+    pub(super) fn key_num(&mut self, o: Sym, key: u32) -> u32 {
         match self.st.val(o, key) {
             Some(V::Num(n)) => n,
             _ => {
@@ -322,6 +327,9 @@ impl<'r> Exec<'_, 'r> {
         self.st.ixs[x].reads.push((b, pos, o));
         if !from_start {
             return Ok(o);
+        }
+        if b.is_none() {
+            self.read_from_start(k, holder, o);
         }
         if self.w.inv.contains(&Candidate::ElemOwned(f.field)) && o != holder {
             let fact = Within { below: o, above: holder, holder };
@@ -433,12 +441,38 @@ impl<'r> Exec<'_, 'r> {
         if !inside {
             return Ok(V::None);
         }
+        let o = self.take_elem(x, b, pos)?;
+        Ok(V::Ptr(o))
+    }
+
+    /// `pop(&mut bucket)`: the last element is taken out (and returned), or the bucket is empty and nothing changes
+    /// (`none`).
+    pub(super) fn ix_pop(&mut self, x: usize, b: Bkt) -> Res<V> {
+        let len = self.ix_len(x, Part::Bucket(b));
+        let zero = self.st.nums.constant(0);
+        // (a case split: the bucket has an element, or not)
+        if self.pick(vec![0], None, true)?.is_none() {
+            return if self.st.nums.equate(len, zero) { Ok(V::None) } else { Err(Stop::Infeasible) };
+        }
+        let last = self.st.nums.fresh();
+        let after = self.st.nums.term(Op::Succ, vec![last]);
+        if !self.st.nums.separate(len, zero) || !self.st.nums.equate(after, len) {
+            return Err(Stop::Infeasible);
+        }
+        let o = self.take_elem(x, b, last)?;
+        // (the bucket is one shorter)
+        self.st.ixs[x].lens.push((b, last));
+        Ok(V::Ptr(o))
+    }
+
+    /// Takes the element at position `pos` (inside the bucket) out of bucket `b`: the object it links to. With
+    /// `ElemDistinct`, it was the only element of its bucket with its key — if every link stored into the bucket in
+    /// this window had a key the bucket did not have.
+    fn take_elem(&mut self, x: usize, b: Bkt, pos: u32) -> Res<Sym> {
         self.note_ix_write(x);
         let o = self.read_elem(x, b, pos)?;
         let k = self.st.ixs[x].field;
         let f = self.w.inv.indexes.fields[k].clone();
-        // with `ElemDistinct`, the taken element was the only one of its bucket with its key — if every link stored
-        // into the bucket in this window had a key the bucket did not have
         for key in f.keys.iter().copied() {
             let distinct = self.w.inv.contains(&Candidate::ElemDistinct { index: f.field, key });
             let stored_fresh = self.st.ixs[x].added.iter().all(|a| Window::same_bucket(&self.st, a.bucket, b) == Some(false) || a.fresh.contains(&key));
@@ -449,7 +483,7 @@ impl<'r> Exec<'_, 'r> {
         }
         self.st.ixs[x].removed.push((b, o));
         self.touch(x, b, true);
-        Ok(V::Ptr(o))
+        Ok(o)
     }
 
     /// Bucket `b` (of a flat index: the array) is replaced by an empty array.
@@ -487,6 +521,11 @@ impl<'r> Exec<'_, 'r> {
         for fact in self.st.assume_ix.clone() {
             if !fact.locals().iter().all(|l| self.names_local(*l)) {
                 continue;
+            }
+            match self.assume_keyed(&fact)? {
+                Some(true) => continue,
+                Some(false) => return Err(Stop::Infeasible),
+                None => {}
             }
             let Some(x) = self.fact_ix(&fact)? else { continue };
             let nested = self.w.index_field(self.st.ixs[x].field).nested;
@@ -535,6 +574,9 @@ impl<'r> Exec<'_, 'r> {
                     let c = self.local_scalar(counter);
                     self.st.ixs[x].emptied_below = Some(c);
                 }
+                IxFact::Empty { .. } | IxFact::KeyIs { .. } | IxFact::ArrLen { .. } | IxFact::ArrScanned { .. } | IxFact::ArrAt { .. } => {
+                    unreachable!("assumed by `assume_keyed`")
+                }
             }
         }
         self.st.assume_ix.clear();
@@ -550,8 +592,20 @@ impl<'r> Exec<'_, 'r> {
             | IxFact::Placed { index, .. }
             | IxFact::Scanned { index, .. }
             | IxFact::Cleared { index, .. } => index as usize,
+            IxFact::Empty { .. } | IxFact::KeyIs { .. } | IxFact::ArrLen { .. } | IxFact::ArrScanned { .. } | IxFact::ArrAt { .. } => return Ok(None),
         };
-        let Ok(Some(o)) = self.denoted(fact.obj())? else { return Ok(None) };
+        // (a fact about the bucket a link local points to: of a flat index, the local stands for the holder)
+        let obj = fact.obj();
+        if let Some(target) = self.bucket_link(self.local_ty(obj)) {
+            let slot = Slot::Local(obj);
+            return Ok(match self.st.get(slot) {
+                Some(V::Bucket(x, None)) if self.st.ixs[x].field == index => Some(x),
+                Some(V::Bucket(..)) => None,
+                _ if self.st.lost.contains(&slot) => None,
+                _ => return self.split_bucket(slot, target),
+            });
+        }
+        let Ok(Some(o)) = self.denoted(obj)? else { return Ok(None) };
         let f = self.w.inv.indexes.fields[index].field;
         if self.st.objs[o].ty != f.strukt {
             return Ok(None);
@@ -581,6 +635,9 @@ impl<'r> Exec<'_, 'r> {
 
     /// Whether the state shows the fact.
     fn holds_ix(&mut self, fact: &IxFact) -> Res<bool> {
+        if let Some(holds) = self.holds_keyed(fact)? {
+            return Ok(holds);
+        }
         let Some(x) = self.fact_ix(fact)? else { return Ok(true) };
         if self.st.ixs[x].tainted {
             return Ok(false);
@@ -631,6 +688,9 @@ impl<'r> Exec<'_, 'r> {
             IxFact::Cleared { counter, .. } => {
                 let c = scalar(self, counter);
                 self.cleared_below(x, c)
+            }
+            IxFact::Empty { .. } | IxFact::KeyIs { .. } | IxFact::ArrLen { .. } | IxFact::ArrScanned { .. } | IxFact::ArrAt { .. } => {
+                unreachable!("shown by `holds_keyed`")
             }
         })
     }
@@ -821,15 +881,31 @@ impl Window<'_> {
                 if *kind == Intrinsic::Push {
                     let v = exec.operand(&args[1])?;
                     exec.ix_push(x, b, v)?;
+                    exec.store(destination, V::Unknown)?;
                 } else {
-                    exec.st.ixs[x].tainted = true;
+                    let v = exec.ix_pop(x, b)?;
+                    exec.store(destination, v)?;
                 }
-                exec.store(destination, V::Unknown)?;
             }
             Callee::Fn(f) if self.inv.indexes.swap_remove.contains(f) => {
-                let to_bucket = args.first().and_then(place_of).and_then(|p| self.rel.place_ty(&self.body.locals, &p)).is_some_and(|t| {
+                let arg_ty = args.first().and_then(place_of).and_then(|p| self.rel.place_ty(&self.body.locals, &p));
+                let to_bucket = arg_ty.is_some_and(|t| {
                     matches!(self.rel.kind(t), TyKind::Link { target, .. } if self.inv.indexes.buffers.contains(target))
                 });
+                // on an array of owners the state follows: one operation too
+                let to_array = arg_ty.and_then(|t| match self.rel.kind(t) {
+                    TyKind::Link { target, .. } if super::super::owner_array(self.rel, *target).is_some() => Some(*target),
+                    _ => None,
+                });
+                if let (Some(array_ty), Some(link)) = (to_array, args.first().and_then(place_of)) {
+                    let (loc, _) = exec.resolve(&link.clone().project(Projection::Deref))?;
+                    let Loc::Slot(s) = loc else { return Ok(None) };
+                    let Some(k) = exec.buf_at(s, PTy::Ty(array_ty)) else { return Ok(None) };
+                    let pos = exec.scalar_operand(&args[1])?;
+                    let v = exec.arr_swap_remove(k, pos)?;
+                    exec.store(destination, v)?;
+                    return Ok(Some(exec.done().0));
+                }
                 if !to_bucket {
                     return Ok(None);
                 }

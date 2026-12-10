@@ -29,11 +29,14 @@ pub(super) struct Callers<'a> {
     held: OnceCell<FxHashMap<DefId, CallHolders>>,
     /// the holders of every body that are links
     linked: OnceCell<FxHashMap<DefId, CallHolders>>,
+    /// the types of arrays of links that are counted as links held by the variable that holds the array (bags,
+    /// [`super::index`])
+    bags: &'a BTreeSet<TyId>,
 }
 
 impl<'a> Callers<'a> {
-    pub(super) fn new(rel: &'a TypeRel<'a>, bodies: &'a HashMap<DefId, Body>) -> Callers<'a> {
-        Callers { rel, bodies, callers: OnceCell::new(), held: OnceCell::new(), linked: OnceCell::new() }
+    pub(super) fn new(rel: &'a TypeRel<'a>, bodies: &'a HashMap<DefId, Body>, bags: &'a BTreeSet<TyId>) -> Callers<'a> {
+        Callers { rel, bodies, callers: OnceCell::new(), held: OnceCell::new(), linked: OnceCell::new(), bags }
     }
 
     /// The functions from which `f` is reached by direct calls and by the destructors that destructions run (`f`
@@ -92,11 +95,15 @@ impl<'a> Callers<'a> {
     /// or through other functions) may point into: the possible roots (by the link's target type) of every counted
     /// holder that may hold a link at a call from which `f` can be reached (a call through a pointer, or a
     /// destructor run, may reach every function). A destruction check of `f` on other roots reads counts to which
-    /// only stored links and the locals of `f` contribute; the window check accounts for both.
+    /// only stored links and the locals of `f` contribute; the window check accounts for both. (A bag is such a
+    /// holder too; its links may point anywhere.)
     pub(super) fn unbound_roots(&'a self, f: DefId) -> TySet {
         let reaching = self.reaching(f);
         let rel = self.rel;
-        let linkish = |body: &Body, l: Local| rel.is_linkish(body.locals[l.0 as usize].ty);
+        let linkish = |body: &Body, l: Local| {
+            let ty = body.locals[l.0 as usize].ty;
+            rel.is_linkish(ty) || self.bags.contains(&ty)
+        };
         let mut out = TySet::default();
         for (d, holders) in self.holders(&self.linked, &linkish) {
             let body = &self.bodies[d];

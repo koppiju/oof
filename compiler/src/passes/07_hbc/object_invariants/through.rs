@@ -12,7 +12,7 @@
 //! own. Its calls are no sync points, and its destruction checks are judged in its copies, each in the state of its
 //! caller ([`Through::copied_from`]; a check is proven if it is proven in every copy).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::datastructures::ir::mir::{
     BasicBlock, BlockId, Body, Callee, Local, Operand, PartialMember, Place, Projection, RETURN_PLACE, RtOpKind, Rvalue,
@@ -20,10 +20,16 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::types::def::DefId;
 use crate::passes::hbc::dataflow::loop_heads;
+use crate::passes::hbc::summaries::runs_destructors;
+use crate::passes::mir_build::successors;
+use crate::passes::hbc::types::TypeRel;
 
 /// The blocks a callee may have to be executed through, and the blocks all copies in one body may add.
 const MAX_CALLEE_BLOCKS: usize = 24;
 const MAX_ADDED_BLOCKS: usize = 160;
+/// The copies of loops (of callees that search) with which a body is executed; with more, only the searches it
+/// calls directly are copied ([`Through::without_loops`]).
+const MAX_SEARCH_COPIES: usize = 6;
 /// How many calls deep callees are executed through.
 const MAX_DEPTH: usize = 3;
 
@@ -39,6 +45,40 @@ pub(super) struct Through {
 }
 
 impl Through {
+    /// The loop heads of the body as it is executed: its own, and those of the copies, which a call that is executed
+    /// through enters.
+    pub(super) fn heads(&self) -> Vec<bool> {
+        let body = &self.body;
+        let n = body.blocks.len();
+        let succ = |b: usize| -> Vec<usize> {
+            let mut out: Vec<usize> = crate::passes::mir_build::successors(&body.blocks[b].terminator.kind).into_iter().map(|t| t.0 as usize).collect();
+            out.extend(self.calls.get(&b));
+            out
+        };
+        let mut heads = vec![false; n];
+        let (mut visited, mut on_path) = (vec![false; n], vec![false; n]);
+        let mut path: Vec<(usize, Vec<usize>)> = Vec::new();
+        if n > 0 {
+            (visited[0], on_path[0]) = (true, true);
+            path.push((0, succ(0)));
+        }
+        while let Some((b, pending)) = path.last_mut() {
+            match pending.pop() {
+                Some(s) if on_path[s] => heads[s] = true,
+                Some(s) if !visited[s] => {
+                    (visited[s], on_path[s]) = (true, true);
+                    path.push((s, succ(s)));
+                }
+                Some(_) => {}
+                None => {
+                    on_path[*b] = false;
+                    path.pop();
+                }
+            }
+        }
+        heads
+    }
+
     /// The body as it is, with every call a window end.
     pub(super) fn plain(body: &Body) -> Through {
         Through { body: body.clone(), calls: BTreeMap::new(), copied_from: vec![None; body.blocks.len()] }
@@ -46,12 +86,36 @@ impl Through {
 
     /// The body with a copy of every callee that can be executed through ([`fits`]); the copies are those of the
     /// callees' bodies as they are executed themselves, a few calls deep.
-    pub(super) fn of(body: &Body, bodies: &HashMap<DefId, Body>) -> Through {
-        Through::nested(body, bodies, &mut vec![body.owner])
+    pub(super) fn of(rel: &TypeRel, body: &Body, bodies: &HashMap<DefId, Body>) -> Through {
+        Through::nested(rel, body, bodies, &mut vec![body.owner], true)
+    }
+
+    /// [`Through::of`] without the callees that are themselves executed with copies of searches (a body whose
+    /// copies of searches make too many paths). A search that the body calls directly is still executed through:
+    /// one copy per call, where the nested ones multiply — and what a removal proves depends on the searches it
+    /// calls itself.
+    pub(super) fn without_loops(rel: &TypeRel, body: &Body, bodies: &HashMap<DefId, Body>) -> Through {
+        Through::nested(rel, body, bodies, &mut vec![body.owner], false)
+    }
+
+    /// Whether a (quiet) loop is executed in a copy: a callee that searches is executed through.
+    pub(super) fn has_loops(&self) -> bool {
+        self.search_copies() > 0
+    }
+
+    /// Whether the body has more copies of loops than the check tries: every copy of a search multiplies the paths,
+    /// and a body with many of them is given up after a long execution.
+    pub(super) fn has_many_loops(&self) -> bool {
+        self.search_copies() > MAX_SEARCH_COPIES
+    }
+
+    fn search_copies(&self) -> usize {
+        self.heads().iter().zip(&self.copied_from).filter(|(h, from)| **h && from.is_some()).count()
     }
 
     /// [`Through::of`] for a body that is reached through the calls of `stack` (which ends with its function).
-    fn nested(body: &Body, bodies: &HashMap<DefId, Body>, stack: &mut Vec<DefId>) -> Through {
+    /// `loops`: callees with quiet loops are executed through too.
+    fn nested(rel: &TypeRel, body: &Body, bodies: &HashMap<DefId, Body>, stack: &mut Vec<DefId>, loops: bool) -> Through {
         let mut out = Through::plain(body);
         let own_blocks = body.blocks.len();
         for b in 0..own_blocks {
@@ -59,12 +123,17 @@ impl Through {
             else {
                 continue;
             };
-            let Some(callee) = bodies.get(f).filter(|c| !stack.contains(f) && stack.len() <= MAX_DEPTH && fits(c)) else {
+            let Some(callee) = bodies.get(f).filter(|c| !stack.contains(f) && stack.len() <= MAX_DEPTH && fits(rel, c)) else {
                 continue;
             };
             stack.push(*f);
-            let callee = Through::nested(callee, bodies, stack);
+            let callee = Through::nested(rel, callee, bodies, stack, loops);
             stack.pop();
+            // (without loops, a callee that is itself executed with a copy of a search is called; a search called
+            // directly keeps its copy: its own loop is no copy)
+            if !loops && callee.has_loops() {
+                continue;
+            }
             let added = out.body.blocks.len() - own_blocks + callee.body.blocks.len();
             if args.len() != callee.body.arg_count || added > MAX_ADDED_BLOCKS {
                 continue;
@@ -116,20 +185,169 @@ impl Through {
     }
 }
 
-/// Whether the callee can be executed through: it is small, has no loop (a loop head ends the window anyway), and
-/// uses nothing whose copy would not mean the same in the caller.
-fn fits(callee: &Body) -> bool {
+/// Whether the callee can be executed through: it is small, has no loop but quiet ones (any other loop head ends the
+/// window anyway), and uses nothing whose copy would not mean the same in the caller.
+fn fits(rel: &TypeRel, callee: &Body) -> bool {
     let plain = |st: &Statement| match &st.kind {
         StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => false,
         StatementKind::DestroyGroup { partial, .. } => !partial.iter().any(|m| matches!(m.1, PartialMember::Destructor(_))),
         _ => true,
     };
     let known = |t: &TerminatorKind| !matches!(t, TerminatorKind::Call { callee: Callee::Spawn(_) | Callee::Indirect(_), .. });
+    let heads = loop_heads(callee);
+    let quiet = quiet_heads(rel, callee, &[], &heads);
     callee.blocks.len() <= MAX_CALLEE_BLOCKS
         && callee.lenders.is_empty()
         && callee.lending_flags.is_empty()
-        && !loop_heads(callee).contains(&true)
+        && heads.iter().zip(&quiet).all(|(h, q)| !h || *q)
         && callee.blocks.iter().all(|bb| bb.statements.iter().all(plain) && known(&bb.terminator.kind))
+}
+
+/// The *quiet* loop heads of the body: the heads of loops that change nothing but variables of the function (a
+/// search). Such a head is no sync point ([`super::window`]): the state behind it is that of the path when it enters
+/// the loop, with what the loop's statements assign forgotten and the facts of the head assumed, which the head
+/// must have on entering and on every way round. Every block of the loop ([`loop_blocks`], the loops inside it
+/// included) assigns only whole variables (no link to a variable is taken), calls nothing but intrinsics that
+/// change nothing, and destroys nothing that owns heap storage or has a destructor: a destructor is user code,
+/// which changes what it reaches. `entries` as for [`loop_blocks`].
+pub(super) fn quiet_heads(rel: &TypeRel, body: &Body, entries: &[usize], heads: &[bool]) -> Vec<bool> {
+    let plain_local = |p: &Place| p.global.is_none() && p.projection.is_empty();
+    let no_heap = |p: &Place| {
+        plain_local(p) && {
+            let t = body.locals[p.local.0 as usize].ty;
+            rel.heap_roots_of_value(t).is_empty() && !rel.holds_indirection(t)
+        }
+    };
+    // (a value is moved only out of a temporary of the loop: a move out of other storage takes what it holds)
+    let moves_ok = |rv: &Rvalue, assigned: &BTreeSet<Local>| {
+        rv.operands().into_iter().all(|o| match o {
+            Operand::Move(p) => p.whole_local().is_some_and(|l| assigned.contains(&l)),
+            _ => true,
+        })
+    };
+    let quiet_statement = |st: &Statement, assigned: &BTreeSet<Local>| match &st.kind {
+        // (a link into storage behind a pointer is no write; one to a variable may be written through later)
+        StatementKind::Assign(dest, rv) => {
+            plain_local(dest)
+                && moves_ok(rv, assigned)
+                && match rv {
+                    Rvalue::Link { place, .. } => place.projection.contains(&Projection::Deref),
+                    Rvalue::RawAddr { .. } | Rvalue::New(_) | Rvalue::NewBuffer => false,
+                    _ => true,
+                }
+        }
+        StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop => true,
+        StatementKind::Rt(op) => !matches!(op.kind, RtOpKind::CheckUnlinked { .. }),
+        // (a destructor is a call: it may change anything it reaches, through a global too)
+        StatementKind::Drop(p) => no_heap(p) && !runs_destructors(rel, body, &st.kind),
+        StatementKind::DestroyGroup { places, partial, check: None } => {
+            partial.is_empty() && places.iter().all(no_heap) && !runs_destructors(rel, body, &st.kind)
+        }
+        _ => false,
+    };
+    let operand_ok = |o: &Operand, assigned: &BTreeSet<Local>| match o {
+        Operand::Move(p) => p.whole_local().is_some_and(|l| assigned.contains(&l)),
+        _ => true,
+    };
+    let quiet_terminator = |t: &TerminatorKind, assigned: &BTreeSet<Local>| match t {
+        TerminatorKind::Goto(_) => true,
+        TerminatorKind::If { cond: o, .. } | TerminatorKind::Switch { value: o, .. } => operand_ok(o, assigned),
+        TerminatorKind::Call { callee, destination, args, .. } => {
+            crate::passes::hbc::facts::is_transparent(callee) && plain_local(destination) && args.iter().all(|a| operand_ok(a, assigned))
+        }
+        _ => false,
+    };
+    (0..body.blocks.len())
+        .map(|h| {
+            if !heads[h] {
+                return false;
+            }
+            let blocks = loop_blocks(body, entries, h);
+            let assigned = assigned_in(body, &blocks);
+            closed_loop(body, &blocks, h) && blocks.iter().all(|b| {
+                let bb = &body.blocks[*b];
+                bb.statements.iter().all(|st| quiet_statement(st, &assigned)) && quiet_terminator(&bb.terminator.kind, &assigned)
+            })
+        })
+        .collect()
+}
+
+/// The blocks of the loop with head `h` (its natural loop): the blocks the head dominates from which it is reached
+/// again without leaving them. A loop around it is no part of it, a loop inside it is. `entries`: the blocks besides
+/// the first at which the execution of the body may start (the first blocks of the copies of callees).
+pub(super) fn loop_blocks(body: &Body, entries: &[usize], h: usize) -> Vec<usize> {
+    let succ = |b: usize| successors(&body.blocks[b].terminator.kind).into_iter().map(|t| t.0 as usize);
+    // (the blocks that are reached without the head are not dominated by it)
+    let roots = std::iter::once(0).chain(entries.iter().copied()).filter(|r| *r != h && *r < body.blocks.len());
+    let mut outside: BTreeSet<usize> = roots.collect();
+    let mut work: Vec<usize> = outside.iter().copied().collect();
+    while let Some(b) = work.pop() {
+        for t in succ(b).filter(|t| *t != h) {
+            if outside.insert(t) {
+                work.push(t);
+            }
+        }
+    }
+    let mut forward = BTreeSet::from([h]);
+    let mut work = vec![h];
+    while let Some(b) = work.pop() {
+        for t in succ(b).filter(|t| !outside.contains(t)) {
+            if forward.insert(t) {
+                work.push(t);
+            }
+        }
+    }
+    // (those of them from which the head is reachable)
+    let mut back = BTreeSet::from([h]);
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &b in &forward {
+            if !back.contains(&b) && succ(b).any(|t| back.contains(&t)) {
+                back.insert(b);
+                changed = true;
+            }
+        }
+    }
+    back.into_iter().collect()
+}
+
+/// Whether every way back to the head `h` comes from its loop `blocks`: no cycle through the head enters it from a
+/// block the head does not dominate (which a body built from structured loops never has).
+fn closed_loop(body: &Body, blocks: &[usize], h: usize) -> bool {
+    let succ = |b: usize| successors(&body.blocks[b].terminator.kind).into_iter().map(|t| t.0 as usize);
+    let mut reached = BTreeSet::new();
+    let mut work = vec![h];
+    while let Some(b) = work.pop() {
+        for t in succ(b) {
+            if reached.insert(t) {
+                work.push(t);
+            }
+        }
+    }
+    reached.iter().all(|b| blocks.contains(b) || !succ(*b).any(|t| t == h))
+}
+
+/// The locals the blocks assign as a whole: by an assignment, as the destination of a call, or by giving up their
+/// storage.
+pub(super) fn assigned_in(body: &Body, blocks: &[usize]) -> BTreeSet<Local> {
+    let mut out = BTreeSet::new();
+    for b in blocks {
+        let bb = &body.blocks[*b];
+        for st in &bb.statements {
+            match &st.kind {
+                StatementKind::Assign(dest, _) => out.extend(dest.whole_local()),
+                StatementKind::StorageLive(l) | StatementKind::StorageDead(l) => {
+                    out.insert(*l);
+                }
+                _ => {}
+            }
+        }
+        if let TerminatorKind::Call { destination, .. } = &bb.terminator.kind {
+            out.extend(destination.whole_local());
+        }
+    }
+    out
 }
 
 /// The renaming of the locals and blocks of a callee in its copy.
