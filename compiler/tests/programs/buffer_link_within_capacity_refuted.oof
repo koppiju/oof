@@ -1,0 +1,14 @@
+//@ compile-fail: `push` onto `values` may relocate its buffer, but `first` still links into its elements and is used afterwards
+// D236 is a static obligation, not a failure of every run: the array has room for the second element, so this
+// `push` would not move the first one, and the program is rejected all the same (the link would dangle as soon as
+// the capacity were smaller). The fully instrumented build proves no obligations and leaves the relocation check to
+// run time, where it passes: the twin `buffer_link_within_capacity.oof`.
+use std.io
+u8 main() {
+    mut [i32] values = new [i32]
+    values.push(20)
+    &mut i32 first = &mut values[0]
+    values.push(*first + 1)
+    io::println(f"{*first} {values.len}")
+    0
+}

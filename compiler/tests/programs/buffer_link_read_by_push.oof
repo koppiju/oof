@@ -1,0 +1,17 @@
+//@ hbc: full
+//@ panic: runtime check B
+// The twin of `buffer_link_read_by_push_refuted.oof` with full instrumentation, which rejects nothing that the
+// optimized analysis would have to prove (D236 is such an obligation): the program compiles, and the first check
+// that fails is the bounds check of `values[0]` on the empty array, before the relocation check of the `push`.
+use std.io
+i32 twice() {
+    mut [i32] values = new [i32]
+    &mut i32 first = &mut values[0]
+    values.push(*first)
+    i32 again = *first
+    again
+}
+u8 main() {
+    io::println(f"{twice()}")
+    0
+}

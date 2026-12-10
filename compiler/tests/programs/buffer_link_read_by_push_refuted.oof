@@ -1,0 +1,18 @@
+//@ compile-fail: `push` onto `values` may relocate its buffer, but `first` still links into its elements and is used afterwards
+// D236 where the `push` itself reads the link for its argument and the link is read again afterwards: the use in the
+// argument comes before the relocation, the later one is what makes the link live across it. The array is still
+// empty where the link is taken, so a run would fail the bounds check of `values[0]` first; the rejection does not
+// depend on that. The fully instrumented build compiles such a program and leaves every check to run time (the
+// twin `buffer_link_read_by_push.oof`).
+use std.io
+i32 twice() {
+    mut [i32] values = new [i32]
+    &mut i32 first = &mut values[0]
+    values.push(*first)
+    i32 again = *first
+    again
+}
+u8 main() {
+    io::println(f"{twice()}")
+    0
+}

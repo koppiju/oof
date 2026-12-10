@@ -9,7 +9,8 @@
 //! analysis may reject at compile time (`... always fails`, or an access that conflicts with a running task) a
 //! program on which the full instrumentation panics, and may reject a program whose static obligations it cannot
 //! prove (a call of a function that may wait while a lock is held, a link variable used after what it may link to
-//! is destroyed or moved); and the compiler never crashes, hangs or emits invalid C.
+//! is destroyed or moved, or after a `push` or `pop` on the array it links into); and the compiler never crashes,
+//! hangs or emits invalid C.
 
 mod run;
 
@@ -206,12 +207,14 @@ impl Outcome {
     }
 
     /// The optimized analysis rejected the program because it does not prove a static obligation that the full
-    /// instrumentation leaves to run time (D104: a function that may wait is called while a lock is held; D124: a
-    /// link variable that may link into destroyed or moved storage is used afterwards). Such a program may run
-    /// without failing; the rejection is legitimate either way.
+    /// instrumentation leaves to run time (D104 and D45: a potential deadlock, such as a function that may wait
+    /// called while a lock is held; D124: a link variable that may link into destroyed or moved storage is used
+    /// afterwards; D236: a link into the elements of a growable array is used after a `push` or `pop` on it). Such
+    /// a program may run without failing; the rejection is legitimate either way.
     pub fn is_obligation(&self) -> bool {
-        matches!(self, Outcome::Rejected(d) if d.contains("may wait (lock or join), but it is called while")
-            || d.contains("may still link into it and") && d.contains("used afterwards"))
+        let Outcome::Rejected(d) = self else { return false };
+        let used_after = |links: &str| d.contains(links) && d.contains("used afterwards");
+        d.contains("potential deadlock: ") || used_after("may still link into it and") || used_after("into its elements and")
     }
 }
 
@@ -490,6 +493,34 @@ fn stdout_diff(a: &str, b: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rejected(diagnostic: &str) -> Outcome {
+        Outcome::Rejected(format!("<program>:8:5: error: {diagnostic}"))
+    }
+
+    #[test]
+    fn static_obligations_are_no_refutations() {
+        let obligations = [
+            "potential deadlock: `f` may lock `a`, but it is called while a lock that comes later in the lock order is held",
+            "destroying `x` at the end of the scope, but `r` may still link into it and is used afterwards",
+            "`push` onto `b` may relocate its buffer, but `r` still links into its elements and is used afterwards",
+            "`pop` from `b` removes an element of its buffer, but `r`, `s` still link into its elements and are used afterwards",
+            "`add` may push onto `b` and relocate its buffer, but `r` still links into its elements and is used afterwards",
+        ];
+        for d in obligations {
+            assert!(rejected(d).is_obligation(), "{d}");
+            assert!(!rejected(d).is_refutation(), "{d}");
+        }
+    }
+
+    #[test]
+    fn refutations_and_other_errors_are_no_obligations() {
+        let refuted =
+            rejected("lifetime check L0001 always fails: destroying `x` at the end of the scope, but `r` still links into it");
+        assert!(refuted.is_refutation() && !refuted.is_obligation());
+        let other = rejected("mismatched types: expected `i32`, found `u1`");
+        assert!(!other.is_refutation() && !other.is_obligation());
+    }
 
     fn marker(indent: &str) -> String {
         format!("{indent}io::println(\"{REACHED_MARKER}\")")
