@@ -661,26 +661,53 @@ pub enum Rvalue {
     SizeOf(TyId),
 }
 
+/// The operands of an rvalue ([`Rvalue::operands`]), without collecting them: the analyses ask for them at every
+/// statement they execute. Up to two operands of its own, then those of an aggregate.
+#[derive(Clone, Copy)]
+pub struct Operands<'a> {
+    first: Option<&'a Operand>,
+    second: Option<&'a Operand>,
+    rest: &'a [Operand],
+}
+
+impl<'a> Operands<'a> {
+    /// The operands, in order.
+    pub fn iter(&self) -> <Self as IntoIterator>::IntoIter {
+        self.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for Operands<'a> {
+    type Item = &'a Operand;
+    type IntoIter = std::iter::Chain<
+        std::iter::Chain<std::option::IntoIter<&'a Operand>, std::option::IntoIter<&'a Operand>>,
+        std::slice::Iter<'a, Operand>,
+    >;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.first.into_iter().chain(self.second).chain(self.rest)
+    }
+}
+
 impl Rvalue {
-    /// The operands the rvalue reads (and, for `Move` operands, moves out of).
-    pub fn operands(&self) -> Vec<&Operand> {
-        match self {
+    /// The operands the rvalue reads (and, for `Move` operands, moves out of), in order.
+    pub fn operands(&self) -> Operands<'_> {
+        let (first, second, rest): (Option<&Operand>, Option<&Operand>, &[Operand]) = match self {
             Rvalue::Use(o)
             | Rvalue::Unary(_, o)
             | Rvalue::Cast(o, _)
             | Rvalue::Some(o)
             | Rvalue::New(o)
             | Rvalue::Repeat(o, _)
-            | Rvalue::Failure(o, _) => vec![o],
-            Rvalue::Binary(_, a, b) | Rvalue::UncheckedBinary(_, a, b) | Rvalue::Overflows(_, a, b) => vec![a, b],
-            Rvalue::Aggregate(_, ops) => ops.iter().collect(),
-            Rvalue::SliceOf { lo, hi, .. } => {
-                let mut v = vec![lo];
-                v.extend(hi.iter());
-                v
+            | Rvalue::Failure(o, _) => (Some(o), None, &[]),
+            Rvalue::Binary(_, a, b) | Rvalue::UncheckedBinary(_, a, b) | Rvalue::Overflows(_, a, b) => {
+                (Some(a), Some(b), &[])
             }
-            _ => vec![],
-        }
+            Rvalue::Aggregate(_, ops) => (None, None, ops),
+            Rvalue::SliceOf { lo, hi, .. } => (Some(lo), hi.as_ref(), &[]),
+            _ => (None, None, &[]),
+        };
+        Operands { first, second, rest }
     }
 
     /// The place the rvalue names directly (not through an operand): the target of a link, raw address or slice,
