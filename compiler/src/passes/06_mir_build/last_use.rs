@@ -27,7 +27,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use super::{TyCx, reachable, successors};
 use crate::datastructures::ir::mir::{
-    BlockId, Body, Callee, Local, Operand, Origin, Place, Projection, RtOpKind, Rvalue, Statement,
+    BasicBlock, BlockId, Body, Callee, Local, Operand, Origin, Place, Projection, RtOpKind, Rvalue, Statement,
     StatementKind, Terminator, TerminatorKind,
 };
 
@@ -106,17 +106,14 @@ fn ending_locals(tcx: &TyCx, body: &Body, keep: &HashSet<Local>, destructor: boo
 
 /// The ending locals live at the start of every block (a backward dataflow to the fixpoint).
 fn live_in(body: &Body, ending: &BTreeSet<Local>) -> Vec<BTreeSet<Local>> {
+    let transfers: Vec<BlockTransfer> = body.blocks.iter().map(|bb| BlockTransfer::of(bb, ending)).collect();
     let mut ins: Vec<BTreeSet<Local>> = vec![BTreeSet::new(); body.blocks.len()];
     let mut changed = true;
     while changed {
         changed = false;
         for (b, bb) in body.blocks.iter().enumerate().rev() {
-            let mut live: BTreeSet<Local> =
-                successors(&bb.terminator.kind).flat_map(|s| ins[s.0 as usize].iter().copied()).collect();
-            terminator_effect(&bb.terminator, &mut live, ending);
-            for st in bb.statements.iter().rev() {
-                statement_effect(&st.kind, &mut live, ending);
-            }
+            let out = successors(&bb.terminator.kind).flat_map(|s| ins[s.0 as usize].iter().copied()).collect();
+            let live = transfers[b].apply(out);
             if live != ins[b] {
                 ins[b] = live;
                 changed = true;
@@ -165,23 +162,83 @@ fn assigned(kind: &StatementKind) -> Option<Local> {
     }
 }
 
+/// What the liveness transfers act on: the live locals at a point, or the transfer of a sequence of statements.
+trait Live {
+    /// The local is defined or ended as a whole: it is not live before.
+    fn define(&mut self, l: Local);
+    /// The local is used: it is live before.
+    fn use_local(&mut self, l: Local);
+}
+
+impl Live for BTreeSet<Local> {
+    fn define(&mut self, l: Local) {
+        self.remove(&l);
+    }
+
+    fn use_local(&mut self, l: Local) {
+        self.insert(l);
+    }
+}
+
+/// The liveness transfer of a whole block (backward), composed from those of its terminator and statements: the
+/// locals live at its start are those live at its end that it does not define before using them, and those it uses
+/// before defining them. Each round of [`live_in`] applies it instead of replaying the block.
+#[derive(Default)]
+struct BlockTransfer {
+    defined: BTreeSet<Local>,
+    used: BTreeSet<Local>,
+}
+
+impl BlockTransfer {
+    fn of(bb: &BasicBlock, ending: &BTreeSet<Local>) -> BlockTransfer {
+        let mut transfer = BlockTransfer::default();
+        terminator_effect(&bb.terminator, &mut transfer, ending);
+        for st in bb.statements.iter().rev() {
+            statement_effect(&st.kind, &mut transfer, ending);
+        }
+        transfer
+    }
+
+    /// The live locals at the start of the block, given those at its end.
+    fn apply(&self, mut live: BTreeSet<Local>) -> BTreeSet<Local> {
+        live.retain(|l| !self.defined.contains(l));
+        live.extend(&self.used);
+        live
+    }
+}
+
+impl Live for BlockTransfer {
+    fn define(&mut self, l: Local) {
+        self.defined.insert(l);
+        self.used.remove(&l);
+    }
+
+    fn use_local(&mut self, l: Local) {
+        self.used.insert(l);
+    }
+}
+
 /// The liveness transfer of a statement (backward): definitions end the liveness, uses start it.
-fn statement_effect(kind: &StatementKind, live: &mut BTreeSet<Local>, ending: &BTreeSet<Local>) {
+fn statement_effect(kind: &StatementKind, live: &mut impl Live, ending: &BTreeSet<Local>) {
     let (used, defined) = effect_of(kind);
     for l in defined {
-        live.remove(&l);
+        live.define(l);
     }
-    live.extend(used.into_iter().filter(|l| ending.contains(l)));
+    for l in used.into_iter().filter(|l| ending.contains(l)) {
+        live.use_local(l);
+    }
 }
 
 /// The liveness transfer of a terminator (backward).
-fn terminator_effect(term: &Terminator, live: &mut BTreeSet<Local>, ending: &BTreeSet<Local>) {
+fn terminator_effect(term: &Terminator, live: &mut impl Live, ending: &BTreeSet<Local>) {
     if let TerminatorKind::Call { destination, .. } = &term.kind
         && let Some(l) = destination.whole_local()
     {
-        live.remove(&l);
+        live.define(l);
     }
-    live.extend(mentions_of_terminator(term).into_iter().filter(|l| ending.contains(l)));
+    for l in mentions_of_terminator(term).into_iter().filter(|l| ending.contains(l)) {
+        live.use_local(l);
+    }
 }
 
 /// The locals a statement uses (reads, writes into or through, or names in a runtime operation) and the locals it
