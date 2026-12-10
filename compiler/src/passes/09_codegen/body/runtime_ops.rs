@@ -86,6 +86,12 @@ impl Cx<'_> {
                 continue;
             }
             for (pc, ty, member) in &pcs {
+                // a destructor member destroys no storage: the storage of its remaining parts is checked by their
+                // own members; the root is checked before its parts (see `Phase::Check`)
+                if phase == Phase::Check && pc.root != "NULL" && !matches!(member, Member::Destructor(_)) {
+                    let sfx = self.atomic_suffix(*ty);
+                    let _ = writeln!(out, "    oofrt_check_unlinked{sfx}({}, {site_arg});", pc.root);
+                }
                 match member {
                     Member::Shell => {
                         let target = match self.kind(*ty) {
@@ -112,12 +118,6 @@ impl Cx<'_> {
                             let _ = writeln!(out, "    {g}(&{}, {site_arg});", pc.expr);
                         }
                     }
-                }
-                // a destructor member destroys no storage: the storage of its remaining parts is checked by their
-                // own members
-                if phase == Phase::Check && pc.root != "NULL" && !matches!(member, Member::Destructor(_)) {
-                    let sfx = self.atomic_suffix(*ty);
-                    let _ = writeln!(out, "    oofrt_check_unlinked{sfx}({}, {site_arg});", pc.root);
                 }
             }
         }
@@ -293,18 +293,19 @@ impl Cx<'_> {
     fn check_unlinked(&mut self, f: &FnCx, place: &Place, site: &str, path: u64) -> String {
         let pc = self.place(f, place);
         let Some(ty) = self.place_ty(&pc) else { return String::new() };
-        let mut out = String::new();
-        if let Some(g) = self.phase_glue(Phase::Check, ty) {
-            let _ = write!(out, "{g}(&{}, {site}); ", pc.expr);
-        }
+        let mut checks = Vec::new();
+        // the root before its parts (see `Phase::Check`)
         if pc.root != "NULL" && place.is_whole_root() {
             let sfx = self.atomic_suffix(ty);
-            match path {
-                0 => _ = write!(out, "oofrt_check_unlinked{sfx}({}, {site});", pc.root),
-                n => _ = write!(out, "oofrt_check_linked_at_most{sfx}({}, {n}, {site});", pc.root),
-            }
+            checks.push(match path {
+                0 => format!("oofrt_check_unlinked{sfx}({}, {site});", pc.root),
+                n => format!("oofrt_check_linked_at_most{sfx}({}, {n}, {site});", pc.root),
+            });
         }
-        out
+        if let Some(g) = self.phase_glue(Phase::Check, ty) {
+            checks.push(format!("{g}(&{}, {site});", pc.expr));
+        }
+        checks.join(" ")
     }
 
     /// The isolation check `T` of the value at `place`, which moves into shared-mutable storage: the isolation walk

@@ -25,7 +25,10 @@ pub(crate) enum Phase {
     Hooks,
     /// release the counts of all links stored in the group
     Release,
-    /// lifetime check of every heap root in the group
+    /// lifetime check of every heap root in the group. A root is checked before its parts are read: once the
+    /// count of a `sync` object is found zero (an acquire load), no other thread links to it any more, so its
+    /// fields (the data pointer of an array in it, the objects it owns) are no longer written concurrently. Reading
+    /// them first raced with a thread that still holds a link and writes them in a `lock` block.
     Check,
     /// free all heap roots
     Free,
@@ -275,16 +278,14 @@ impl<'a> Cx<'a> {
             let tcty = self.cty_ref(target);
             let _ = writeln!(b, "    {tcty} *o = *p;\n    if (o) {{");
             let header = self.object_header(target, "o");
+            // the object's own lifetime check comes before its parts (see `Phase::Check`)
+            if let (Phase::Check, Some(h)) = (phase, &header) {
+                let sfx = self.atomic_suffix(target);
+                let _ = writeln!(b, "        oofrt_check_unlinked{sfx}({h}, site);");
+            }
             self.phase_part(&mut b, phase, Part { ty: target, ptr: "o", indent: "        " });
-            match (phase, &header) {
-                (Phase::Check, Some(h)) => {
-                    let sfx = self.atomic_suffix(target);
-                    let _ = writeln!(b, "        oofrt_check_unlinked{sfx}({h}, site);");
-                }
-                (Phase::Free, _) => {
-                    let _ = writeln!(b, "        {}\n        *p = NULL;", self.free_call(target, "o"));
-                }
-                _ => {}
+            if phase == Phase::Free {
+                let _ = writeln!(b, "        {}\n        *p = NULL;", self.free_call(target, "o"));
             }
             b.push_str("    }\n");
         } else {
@@ -301,17 +302,15 @@ impl<'a> Cx<'a> {
                     self.destructor_then_parts(&mut b, def, &parts);
                 }
                 TyKind::Buffer(elem) => {
+                    // the storage's own lifetime check comes before the elements (see `Phase::Check`)
+                    if phase == Phase::Check {
+                        let sfx = self.atomic_suffix(elem);
+                        let storage = self.storage_root(elem, "p->data");
+                        let _ = writeln!(b, "    oofrt_check_unlinked{sfx}({storage}, site);");
+                    }
                     self.visit_parts(ty, &mut b, &mut |cx, b, part| cx.phase_part(b, phase, part));
-                    match phase {
-                        Phase::Check => {
-                            let sfx = self.atomic_suffix(elem);
-                            let storage = self.storage_root(elem, "p->data");
-                            let _ = writeln!(b, "    oofrt_check_unlinked{sfx}({storage}, site);");
-                        }
-                        Phase::Free => {
-                            let _ = writeln!(b, "    {}", self.buffer_free_call(elem, "p"));
-                        }
-                        _ => {}
+                    if phase == Phase::Free {
+                        let _ = writeln!(b, "    {}", self.buffer_free_call(elem, "p"));
                     }
                 }
                 _ => self.visit_parts(ty, &mut b, &mut |cx, b, part| cx.phase_part(b, phase, part)),

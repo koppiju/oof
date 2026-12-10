@@ -253,8 +253,8 @@ impl<'a> Cx<'a> {
     }
 
     /// Name of the work item `oof_<phase>_N_item(o, _, site)` of the recursive owner type `ty` (with target `target`):
-    /// the phase on the object `o`, then its lifetime check (`check`) or its release (`free`). The item of a chain
-    /// link follows the chain in a loop instead ([`Self::chain_item`]).
+    /// the phase on the object `o` and its lifetime check (`check`, first) or its release (`free`, last). The item
+    /// of a chain link follows the chain in a loop instead ([`Self::chain_item`]).
     fn object_item(&mut self, phase: Phase, ty: TyId, target: TyId) -> String {
         let name = format!("oof_{}_{}{WORK_ITEM_SUFFIX}", phase.name(), ty.0);
         if self.chain_link(target) == Some(ty) {
@@ -263,18 +263,22 @@ impl<'a> Cx<'a> {
         }
         let tcty = self.cty_ref(target);
         let mut body = format!("    {tcty} *o = p;\n");
-        if let Some(g) = self.part_glue(phase, target) {
-            let _ = writeln!(body, "    {g}(o, site);");
-        }
-        if let Some(done) = self.object_done(phase, target, "o") {
-            let _ = writeln!(body, "    {done}");
-        }
+        let done = self.object_done(phase, target, "o").map(|d| format!("    {d}\n")).unwrap_or_default();
+        let parts = self.part_glue(phase, target).map(|g| format!("    {g}(o, site);\n")).unwrap_or_default();
+        body.push_str(&Self::in_phase_order(phase, &done, &parts));
         self.emit_work_item(&name, &body);
         name
     }
 
-    /// The statement that ends the phase on the object `o` of type `target` once its parts are done: its lifetime
-    /// check (`check`) or its release (`free`).
+    /// `done` (the statement of `object_done`) and `parts` (the phase on the parts) in the order of the phase: the
+    /// lifetime check of an object precedes the checks of its parts (see `Phase::Check`), its release follows the
+    /// release of its parts.
+    fn in_phase_order(phase: Phase, done: &str, parts: &str) -> String {
+        if phase == Phase::Check { format!("{done}{parts}") } else { format!("{parts}{done}") }
+    }
+
+    /// The statement that ends the phase on the object `o` of type `target`: its lifetime check (`check`, before
+    /// its parts) or its release (`free`, after its parts).
     fn object_done(&self, phase: Phase, target: TyId, o: &str) -> Option<String> {
         match phase {
             Phase::Check => {
@@ -309,9 +313,10 @@ impl<'a> Cx<'a> {
     ///
     /// Without the loop, the item of an object would push the item of the next object as its only work item, and
     /// `oofrt_work_run` would run that one directly after it. The loop runs the objects in exactly that order, but
-    /// without a round trip through the work list per object: the parts of each object (none of them recursive),
-    /// then its check or release, then the next object. It takes constant stack space like the work list does. The
-    /// owner field is not cleared before a release: its object is freed in the same iteration.
+    /// without a round trip through the work list per object: the check of each object, its parts (none of them
+    /// recursive) and its release, in the order of the phase, then the next object. It takes constant stack space
+    /// like the work list does. The owner field is not cleared before a release: its object is freed in the same
+    /// iteration.
     fn chain_item(&mut self, name: &str, phase: Phase, ty: TyId, target: TyId) {
         let tcty = self.cty_ref(target);
         let mut parts = String::new();
@@ -324,36 +329,33 @@ impl<'a> Cx<'a> {
         });
         let parts: String = parts.lines().map(|l| format!("    {l}\n")).collect();
         let done = self.object_done(phase, target, "p").map(|d| format!("        {d}\n")).unwrap_or_default();
+        let object = Self::in_phase_order(phase, &done, &parts);
         let sig = format!("{INTERNAL} void {name}(void *oof_first, uintptr_t aux, const oofrt_site *site)");
         let _ = writeln!(self.glue_protos, "{sig};");
         self.define_glue(format!(
             "{sig} {{\n    (void)aux;\n    {tcty} *p = oof_first;\n    do {{\n        \
-             {tcty} *oof_next = NULL;\n{parts}{done}        p = oof_next;\n    }} while (p);\n}}\n"
+             {tcty} *oof_next = NULL;\n{object}        p = oof_next;\n    }} while (p);\n}}\n"
         ));
     }
 
     /// Name of the work item `oof_<phase>_N_item(data, len, site)` of the recursive growable array type `ty` (with
-    /// element type `elem`): the phase on the `len` elements at `data`, then the lifetime check (`check`) or the
-    /// release (`free`) of their storage.
+    /// element type `elem`): the phase on the `len` elements at `data` and the lifetime check (`check`, first) or the
+    /// release (`free`, last) of their storage.
     fn storage_item(&mut self, phase: Phase, ty: TyId, elem: TyId) -> String {
         let name = format!("oof_{}_{}{WORK_ITEM_SUFFIX}", phase.name(), ty.0);
         let ecty = self.cty(elem);
         let storage = self.storage_root(elem, "d");
         let mut body = format!("    {ecty} *d = p;\n");
-        if !self.is_zst(elem)
-            && let Some(g) = self.part_glue(phase, elem)
-        {
-            let _ = writeln!(body, "    for (uint64_t i = 0; i < aux; i++) {g}(&d[i], site);");
-        }
-        match phase {
-            Phase::Check => {
-                let _ = writeln!(body, "    oofrt_check_unlinked{}({storage}, site);", self.atomic_suffix(elem));
-            }
-            Phase::Free => {
-                let _ = writeln!(body, "    {}", self.storage_free_call(elem, "d"));
-            }
-            _ => {}
-        }
+        let elems = match self.part_glue(phase, elem) {
+            Some(g) if !self.is_zst(elem) => format!("    for (uint64_t i = 0; i < aux; i++) {g}(&d[i], site);\n"),
+            _ => String::new(),
+        };
+        let done = match phase {
+            Phase::Check => format!("    oofrt_check_unlinked{}({storage}, site);\n", self.atomic_suffix(elem)),
+            Phase::Free => format!("    {}\n", self.storage_free_call(elem, "d")),
+            _ => String::new(),
+        };
+        body.push_str(&Self::in_phase_order(phase, &done, &elems));
         self.emit_work_item(&name, &body);
         name
     }

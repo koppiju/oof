@@ -1027,6 +1027,15 @@ whose types are shared too, so every thread uses atomic operations on it; all ot
 time — values moved into a task change threads only when the task starts and is joined, which orders the
 accesses — and keep plain (non-atomic) bookkeeping.
 
+The owner of a shared-mutable object may destroy or move it while other threads hold counted links to it, and it
+does not lock the object for that. Two rules keep this free of data races (*preview*):
+
+- a lifetime check `L` on shared storage reads the count of the object itself first, with acquire order, and only then
+  the fields that lead to the objects and array storage it owns: once the count is zero, no other thread can reach
+  the object any more, and a release (release order) of each link made every access through it visible;
+- the place in the ownership forest (the ownership parent or root label) of a root is read and written atomically:
+  another thread reads it under the lock (e.g. when an array in the object grows) while the owner moves the object;
+
 ## Implementation
 
 The v1 implementation (compiler and runtime `oofrt`):

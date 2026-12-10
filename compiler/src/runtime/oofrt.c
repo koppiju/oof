@@ -400,7 +400,7 @@ void oofrt_count_widen(oofrt_header *h, int change, bool atomic) {
         uint8_t old = __atomic_load_n(cell, __ATOMIC_SEQ_CST);
         if ((old & OOFRT_COUNT_WIDE) == OOFRT_COUNT_WIDE) {
             if (atomic) {
-                __atomic_add_fetch(wide, (uint64_t)(int64_t)change, __ATOMIC_RELAXED);
+                __atomic_add_fetch(wide, (uint64_t)(int64_t)change, __ATOMIC_ACQ_REL);
             } else {
                 *wide += (uint64_t)(int64_t)change;
             }
