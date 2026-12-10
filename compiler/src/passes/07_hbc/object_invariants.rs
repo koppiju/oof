@@ -1960,6 +1960,10 @@ fn prove_destructions(rel: &TypeRel, bodies: &HashMap<DefId, Body>, solved: &mut
     let windowless = proven.windowless.clone();
     let mut copied: HashMap<InstrId, Vec<(DefId, window::Premises)>> = HashMap::new();
     for d in super::sorted_defs(bodies).iter().filter(|d| !solved.exploded.contains(d) && !windowless.contains(d)) {
+        // (only a destruction check that is executed has an entry in the outcome)
+        if check_ids(&solved.executed[d].body).is_empty() {
+            continue;
+        }
         let outcome = window::check(rel, &solved.executed[d], proven);
         proven.destructions.extend(outcome.proven);
         proven.hints.extend(outcome.hints);
@@ -2101,6 +2105,8 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
     // not lose any of that
     let mut baseline: Option<Option<(BTreeSet<Candidate>, Contracts)>> = None;
     let mut exploded: BTreeSet<DefId> = BTreeSet::new();
+    // the bodies that are executed with the copies of the searches they call directly only
+    let mut direct_only: BTreeSet<DefId> = BTreeSet::new();
     let mut rounds = 0;
     let entries = entries(rel, bodies);
     let mut inlined = std::rc::Rc::new(inlined_callees(&defs, &executed, entries.as_ref()));
@@ -2130,27 +2136,41 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
             // (a body with too many paths has no fewer when less is assumed: it is given up again unseen)
             // (nor is a body with many copies of searches tried with all of them)
             let mut outcome = match (exploded.contains(d), executed[d].has_many_loops()) {
-                (true, _) => window::given_up(rel, &bodies[d], &assumed, "too many paths (before)"),
+                (true, _) => window::given_up(rel, &bodies[d], &assumed, window::TOO_MANY_PATHS),
                 (false, true) => window::given_up(rel, &bodies[d], &assumed, "too many copies of searches"),
                 (false, false) => window::check(rel, &executed[d], &assumed),
             };
+            // the body as it is with its check, where this round has it already
+            let mut as_it_is: Option<(through::Through, window::Outcome)> = None;
             // (copies of searches multiply the paths: without them first — or as it is, if that fails no more)
             if outcome.given_up && executed[d].has_loops() {
-                let fewer = through::Through::without_loops(rel, &bodies[d], bodies);
-                let checked = window::check(rel, &fewer, &assumed);
+                // (a body that is executed that way already is not built again)
+                let built = (!direct_only.contains(d)).then(|| through::Through::without_loops(rel, &bodies[d], bodies));
+                let checked = window::check(rel, built.as_ref().unwrap_or(&executed[d]), &assumed);
                 if !checked.given_up {
                     let plain = through::Through::plain(&bodies[d]);
-                    let as_it_is = window::check(rel, &plain, &assumed);
-                    let no_more = !as_it_is.given_up
-                        && as_it_is.failed.iter().all(|(c, _)| checked.failed.iter().any(|(x, _)| x == c))
-                        && as_it_is.failed_facts.iter().all(|f| checked.failed_facts.contains(f));
-                    let (body, outcome_of, how) = if no_more { (plain, as_it_is, "as it is") } else { (fewer, checked, "with the copies of direct searches only") };
+                    let plainly = window::check(rel, &plain, &assumed);
+                    let no_more = !plainly.given_up
+                        && plainly.failed.iter().all(|(c, _)| checked.failed.iter().any(|(x, _)| x == c))
+                        && plainly.failed_facts.iter().all(|f| checked.failed_facts.contains(f));
                     if trace {
+                        let how = if no_more { "as it is" } else { "with the copies of direct searches only" };
                         eprintln!("{}: executed {how}", rel.tcx.program.def(*d).name);
                     }
-                    dependencies.follow(rel, &body.body, &slots);
-                    executed.insert(*d, body);
-                    outcome = outcome_of;
+                    if no_more {
+                        direct_only.remove(d);
+                        dependencies.follow(rel, &plain.body, &slots);
+                        executed.insert(*d, plain);
+                        outcome = plainly;
+                    } else {
+                        if let Some(fewer) = built {
+                            direct_only.insert(*d);
+                            dependencies.follow(rel, &fewer.body, &slots);
+                            executed.insert(*d, fewer);
+                        }
+                        outcome = checked;
+                        as_it_is = Some((plain, plainly));
+                    }
                 }
             }
             // A body that is given up with its callees executed through, or that fails that way what it establishes
@@ -2161,8 +2181,11 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
             if (outcome.given_up || !outcome.failed.is_empty() || !outcome.failed_facts.is_empty())
                 && !executed[d].calls.is_empty()
             {
-                let plain = through::Through::plain(&bodies[d]);
-                let as_it_is = window::check(rel, &plain, &assumed);
+                let (plain, as_it_is) = as_it_is.unwrap_or_else(|| {
+                    let plain = through::Through::plain(&bodies[d]);
+                    let outcome = window::check(rel, &plain, &assumed);
+                    (plain, outcome)
+                });
                 let lost: Vec<Candidate> =
                     outcome.failed.iter().map(|(c, _)| *c).filter(|c| !as_it_is.failed.iter().any(|(x, _)| x == c)).collect();
                 let lost_facts: Vec<Fact> =
@@ -2180,6 +2203,7 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
                         let why = if outcome.given_up { "given up" } else { "establishes less" };
                         eprintln!("{}: executed as it is ({why} with its callees executed through)", rel.tcx.program.def(*d).name);
                     }
+                    direct_only.remove(d);
                     dependencies.follow(rel, &plain.body, &slots);
                     executed.insert(*d, plain);
                     outcome = as_it_is;
@@ -2192,11 +2216,12 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
         }
         // A function that is no longer executed through at every call returns to a caller that assumes the
         // invariants there: its return is a sync point again, and it is checked again.
-        // (Its callers no longer go on through its copies without a sync point either: every body is checked
-        // again.)
+        // (Its callers no longer go on through its copies without a sync point either: they are checked again
+        // too. No other check asks whether the function has a window, [`through::Through::executes`].)
         let still = inlined_callees(&defs, &executed, entries.as_ref());
         if still != *inlined {
-            outcomes.clear();
+            let changed: BTreeSet<DefId> = still.symmetric_difference(&inlined).copied().collect();
+            outcomes.retain(|d, _| !executed[d].executes(&changed));
             windowless = std::rc::Rc::new(windowless.intersection(&still).copied().collect());
             inlined = std::rc::Rc::new(still);
             continue;
@@ -2205,7 +2230,8 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
         let mut failed: Vec<(Candidate, String)> = all().flat_map(|o| o.failed.iter().cloned()).collect();
         let mut failed_facts: Vec<Fact> = all().flat_map(|o| o.failed_facts.iter().copied()).collect();
         // A candidate that fails only at sync points before calls of such functions, when nothing else fails: the
-        // functions lose their windows, and every body is checked again (nothing is dropped for this round).
+        // functions lose their windows, and the bodies that execute them are checked again (nothing is dropped
+        // for this round).
         let failing: BTreeSet<Candidate> = failed.iter().map(|(c, _)| *c).collect();
         let wanted: BTreeSet<DefId> = all()
             .flat_map(|o| o.windowless.iter())
@@ -2219,7 +2245,7 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
                 let saved: BTreeSet<String> = all().flat_map(|o| o.windowless.iter()).map(|(c, _)| describe(rel, c)).collect();
                 eprintln!("without a window of their own: {names:?}, for {saved:?}");
             }
-            outcomes.clear();
+            outcomes.retain(|d, _| !executed[d].executes(&wanted));
             windowless = std::rc::Rc::new(windowless.union(&wanted).copied().collect());
             continue;
         }
@@ -2346,7 +2372,8 @@ fn running(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Option<BTreeSet<DefI
 }
 
 /// What the window check of a body may depend on, so that it is repeated only when that changes: the candidates
-/// about structs its values can reach, and the facts of the function and of the functions it calls.
+/// about structs its values can reach, the facts of the function, and the entry and return facts of the functions
+/// it calls.
 /// The body is the one the function is executed as *now*: it changes when the body is executed without the copies
 /// of its searches or as it is, and the copies of other callees may come in then ([`Self::follow`]).
 struct Dependencies {
@@ -2419,13 +2446,12 @@ impl Dependencies {
                 | Fact::EntryNone(f, ..)
                 | Fact::Return(f, _)
                 | Fact::ReturnNone(f, _)
-                | Fact::Head(f, ..)
-                | Fact::HeadField(f, ..)
-                | Fact::View(f, ..)
                 | Fact::ReturnKey(f, ..)
                 | Fact::ReturnLinked(f, ..)
-                | Fact::HeadIx(f, ..)
                 | Fact::ReturnIx(f, _) => near.contains(f),
+                // (the facts of a loop head are asked for by the check of the body the head is in only: the loop
+                // heads of the copy of a callee are heads of the caller)
+                Fact::Head(f, ..) | Fact::HeadField(f, ..) | Fact::View(f, ..) | Fact::HeadIx(f, ..) => *f == body.owner,
             })
         }
     }
