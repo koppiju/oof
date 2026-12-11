@@ -797,7 +797,9 @@ impl<'r> LinkFlow<'r> {
             _ => None,
         });
         let into_heap = reached.iter().any(|t| matches!(t, Tgt::Owned(_)) && self.may_store_links(*t));
-        linked.chain(s.keys().filter(|x| into_heap && self.heap_carrier(*x))).collect()
+        // (the holders of the state are only looked at with a link into heap storage: most calls pass none)
+        let carriers = into_heap.then(|| s.keys().filter(|x| self.heap_carrier(*x))).into_iter().flatten();
+        linked.chain(carriers).collect()
     }
 
     /// Whether the links in the function's result point only to values that carry no links (`?&mut Json` for a
