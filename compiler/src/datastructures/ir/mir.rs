@@ -382,7 +382,9 @@ impl Place {
     }
 
     /// Whether the two places may overlap: they have the same base and the projections of one are a prefix of the
-    /// other's (indices may be equal). Meaningful for places that are not reached through links.
+    /// other's (indices may be equal). Meaningful for places that are not reached through links. (Inlined: the move
+    /// paths of elaboration ask it for every pair of places of a body.)
+    #[inline]
     pub fn may_overlap(&self, other: &Place) -> bool {
         let is_index = |x: &Projection| matches!(x, Projection::Index(_) | Projection::ConstIndex(_));
         let same = |x: &Projection, y: &Projection| match (x, y) {
