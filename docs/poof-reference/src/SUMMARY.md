@@ -8,4 +8,5 @@
 - [Modes](modes.md)
 - [Dependencies](dependencies.md)
 - [Libraries](libraries.md)
+- [Formatting](formatting.md)
 - [Troubleshooting](troubleshooting.md)

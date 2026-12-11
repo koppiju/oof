@@ -415,3 +415,54 @@ fn packages_link_the_native_libraries_they_declare() {
     assert!(err.contains("because the package `crc` (`[native]` in `"), "{err}");
     assert!(err.contains("hint: install the development package of `liboof_no_such_library`"), "{err}");
 }
+
+const UNFORMATTED: &str = "use std.io\n\nu8 main(){\nx:=1+2\n  io::println(f\"{x}\")  // three\n0\n}\n";
+const FORMATTED: &str = "use std.io\n\nu8 main() {\n    x := 1 + 2\n    io::println(f\"{x}\")  // three\n    0\n}\n";
+
+#[test]
+fn fmt_check_and_diff_change_nothing() {
+    let dir = project("fmt-check", "[package]\nname = \"f\"\n", UNFORMATTED);
+    let out = poof(&dir, &["fmt", "--check"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stdout(&out), "would reformat main.oof\n");
+    assert!(stderr(&out).contains("1 of 1 files would be reformatted"), "{}", stderr(&out));
+    let out = poof(&dir, &["fmt", "--diff"]);
+    assert_eq!(out.status.code(), Some(1));
+    let diff = stdout(&out);
+    assert!(diff.starts_with("--- a/main.oof\n+++ b/main.oof\n@@ -1,7 +1,7 @@\n"), "{diff}");
+    assert!(diff.contains("-x:=1+2\n") && diff.contains("+    x := 1 + 2\n"), "{diff}");
+    assert_eq!(std::fs::read_to_string(dir.join("main.oof")).unwrap(), UNFORMATTED);
+}
+
+#[test]
+fn fmt_formats_the_package_with_its_configuration() {
+    let manifest = "[package]\nname = \"f\"\n\n[fmt]\nindent = 2\nselect = [\"sort-uses\"]\n";
+    let dir = project("fmt-write", manifest, "use std.io\nuse std.fs\n\nu8 main(){\n0\n}\n");
+    write_files(&dir, &[("lib/util.oof", "u8 one(){\n1\n}\n"), ("target/gen.oof", "u8 x(){\n0\n}\n")]);
+    let out = poof(&dir, &["fmt"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "formatted lib/util.oof\nformatted main.oof\n");
+    assert_eq!(std::fs::read_to_string(dir.join("main.oof")).unwrap(), "use std.fs\nuse std.io\n\nu8 main() {\n  0\n}\n");
+    assert_eq!(std::fs::read_to_string(dir.join("target/gen.oof")).unwrap(), "u8 x(){\n0\n}\n");
+    let out = poof(&dir, &["fmt", "--check"]);
+    assert!(out.status.success() && stdout(&out).is_empty(), "{}", stdout(&out));
+    // a path given formats only that file, even outside a project
+    let file = scratch("fmt-single").join("one.oof");
+    std::fs::write(&file, UNFORMATTED).unwrap();
+    let out = poof(file.parent().unwrap(), &["fmt", "one.oof"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), FORMATTED);
+}
+
+#[test]
+fn fmt_reports_syntax_errors_and_configuration_errors() {
+    let dir = project("fmt-errors", "[package]\nname = \"f\"\n", "u8 main() {\n");
+    let out = poof(&dir, &["fmt"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("main.oof:") && stderr(&out).contains("without syntax errors"), "{}", stderr(&out));
+    assert_eq!(std::fs::read_to_string(dir.join("main.oof")).unwrap(), "u8 main() {\n");
+    std::fs::write(dir.join("poof.toml"), "[package]\nname = \"f\"\n[fmt]\nselect = [\"sort-use\"]\n").unwrap();
+    let out = poof(&dir, &["fmt"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("unknown rule `sort-use`") && stderr(&out).contains("did you mean `sort-uses`?"));
+}

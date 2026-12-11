@@ -26,6 +26,8 @@ pub enum Command {
     Remove(String),
     /// `poof update [<name>]`: resolve the git dependencies (or the one named) again
     Update(Option<String>),
+    /// `poof fmt [<paths>] [--check] [--diff]`: format the package's sources (or the paths given)
+    Fmt(FmtArgs),
     Help,
 }
 
@@ -44,6 +46,17 @@ pub struct AddArgs {
     /// `--as <name>`: the name of the dependency (default: the last component of the directory)
     pub name: Option<String>,
     pub pin: Pin,
+}
+
+/// The arguments of `poof fmt`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FmtArgs {
+    /// the files and directories to format (none: the package's sources)
+    pub paths: Vec<String>,
+    /// `--check`: name the files that are not formatted instead of formatting them
+    pub check: bool,
+    /// `--diff`: print the changes instead of making them
+    pub diff: bool,
 }
 
 /// A parsed command line.
@@ -78,6 +91,10 @@ commands:
                    directory; options --as <name>, --tag <tag>, --branch <branch>, --rev <commit>
   remove <name>    remove the dependency <name>
   update [<name>]  fetch the git dependencies (or <name>) again and pin their newest commits in poof.lock
+  fmt [<paths>] [--check] [--diff]
+                   format the package's sources (or the files and directories given) as configured in [fmt] of
+                   poof.toml; --check names the files that are not formatted, --diff prints the changes (both
+                   change no file and fail if a file is not formatted)
   help             print this help
 
 options:
@@ -102,6 +119,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
         "help" | "--help" | "-h" => Command::Help,
         "new" | "init" => return parse_create(name, rest),
         "add" | "remove" | "update" => return parse_dependency_command(name, rest),
+        "fmt" => return parse_fmt(rest),
         _ => return Err(format!("error: unknown command `{name}`\n\n{USAGE}")),
     };
     let mut inv = Invocation { command, mode: None, compiler_flags: Vec::new(), run_args: Vec::new() };
@@ -137,6 +155,20 @@ fn parse_create(name: &str, rest: &[String]) -> Result<Invocation, String> {
         _ => return Err(format!("error: unexpected arguments of `poof {name}`\n\n{USAGE}")),
     };
     Ok(Invocation { command, mode: None, compiler_flags: Vec::new(), run_args: Vec::new() })
+}
+
+/// Parses the arguments of `poof fmt`.
+fn parse_fmt(rest: &[String]) -> Result<Invocation, String> {
+    let mut args = FmtArgs::default();
+    for arg in rest {
+        match arg.as_str() {
+            "--check" => args.check = true,
+            "--diff" => args.diff = true,
+            _ if arg.starts_with('-') => return Err(format!("error: unexpected argument `{arg}` of `poof fmt`\n\n{USAGE}")),
+            _ => args.paths.push(arg.clone()),
+        }
+    }
+    Ok(Invocation { command: Command::Fmt(args), mode: None, compiler_flags: Vec::new(), run_args: Vec::new() })
 }
 
 /// Parses the arguments of `poof add`, `poof remove` and `poof update`.
@@ -223,6 +255,18 @@ mod tests {
         assert!(parse_args(&["add", "x", "--as"]).unwrap_err().contains("`--as` needs a value"));
         assert!(parse_args(&["remove", "a", "b"]).is_err());
         assert!(parse_args(&["update", "--as", "x"]).is_err());
+    }
+
+    #[test]
+    fn parses_fmt() {
+        let fmt = |args: &[&str]| match parse_args(args).map(|inv| inv.command) {
+            Ok(Command::Fmt(args)) => Ok(args),
+            other => Err(format!("{other:?}")),
+        };
+        assert_eq!(fmt(&["fmt"]).unwrap(), FmtArgs::default());
+        let args = fmt(&["fmt", "src", "--check", "a.oof", "--diff"]).unwrap();
+        assert_eq!(args, FmtArgs { paths: vec!["src".into(), "a.oof".into()], check: true, diff: true });
+        assert!(fmt(&["fmt", "--release"]).unwrap_err().contains("unexpected argument `--release`"));
     }
 
     #[test]

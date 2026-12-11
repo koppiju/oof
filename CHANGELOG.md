@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Added `poof fmt [<paths>] [--check] [--diff]`, a source formatter: indentation, spacing, one statement per line,
+  braces of multi-line blocks and breaking of over-long lines, keeping comments and blank lines; optional rules
+  `trailing-comma` (on by default), `sort-uses` and `blank-lines`, configured in `[fmt]` of `poof.toml`. The
+  formatter checks that the formatted text keeps the program's tokens and parses before it writes a file.
 - Fixed (memory safety): the object invariants could keep a claim that a function no longer establishes. A
   function with many copies of searches is checked again without them, and that body may take in the copies of
   other small callees, with calls of their own; the check of the function was then not repeated when a fact of
