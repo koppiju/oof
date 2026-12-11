@@ -1,0 +1,22 @@
+//@ panic: runtime check A0001 in h failed: access conflicts with a held view
+// The view is on a field of a parameter's target; the target lies inside a struct that another parameter links to.
+// The root of the view may be any value that stores a `T` inline, so the write through the outer link is checked.
+use std.io
+struct T([i64] v, i64 b)
+struct W(T t, i64 c)
+u0 h(&mut W w) { w.t.v = [] }
+u0 run(&mut T p, &mut W q, usize i) {
+    lock p.v as x {
+        if i < x.len {
+            h(q)
+            io::println(f"{x[i]}")
+        }
+    }
+}
+u8 main() {
+    mut W w = W(T([1, 2, 3, 4, 5, 6, 7, 8], 2), 3)
+    l := &mut w.t
+    m := &mut w
+    run(l, m, 5)
+    0
+}

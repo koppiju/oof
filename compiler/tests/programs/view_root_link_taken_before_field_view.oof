@@ -1,0 +1,17 @@
+//@ panic: runtime check A0001 in h failed: access conflicts with a held view
+// A view on a field is held on the root of the struct: a link to the whole struct, taken before `lock u.a`, is
+// used to overwrite the field while the block's binding still points to it. The write is checked although no
+// `lock` block names the type `T` itself.
+use std.io
+struct A(i64 x)
+struct T(A a, i64 b)
+u0 h(&mut T t) { t.a = A(99) }
+u8 main() {
+    mut T u = T(A(1), 2)
+    l := &mut u
+    lock u.a as mut x {
+        h(l)
+        io::println(f"{x.x}")
+    }
+    0
+}
