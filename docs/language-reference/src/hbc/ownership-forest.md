@@ -85,6 +85,10 @@ The compiler proves the rule where it can. It always succeeds when
   The proof is kept across the statements in between as long as they cannot make X own the target of `b`:
 
   - owners installed into X (or, through a link, anywhere) must themselves have been taken from below `b`;
+  - a new object counts as taken from below every `b` that already had its value when it was allocated (*since
+    0.0.16, preview*): it owns nothing older than itself. So a block allocated in the function, given the old
+    successor of `b` (taken from `b.next`) and then installed as `b.next`, needs no check, even if a link to it was
+    stored somewhere; a `b` assigned after the allocation may point into the new object and proves nothing for it;
   - no function is called and no user destructor runs (they could install anything); `replace(l, v)` is no
     such call (*since 0.0.16, preview*) if `l` is a variable of link type and the result goes into a local
     variable or temporary: it moves the old value out of the target of `l` and installs `v` there, so the value

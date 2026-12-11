@@ -1,0 +1,16 @@
+//@ panic: runtime check O
+// `x` is new, but it takes in `r`, and `b`, made after both objects, points into `r`: installing `x` below `b` would
+// make `r` own `x`, which owns `r`.
+use std.io
+
+struct Node(i32 v, ?*mut Node next)
+
+u8 main() {
+    r := new Node(1, none)
+    x := new Node(2, none)
+    &mut Node b = &mut *r
+    x.next = some(r)
+    b.next = some(x)
+    io::println("unreachable")
+    0
+}

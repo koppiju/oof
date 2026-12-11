@@ -30,15 +30,25 @@ fn ownership_fresh_object_with_local_link() {
     assert!(o.all_proven("append", RtKind::OwnershipCheck));
 }
 
+/// A link into the new object escapes into another object: the object is not fresh any more, but it still owns
+/// nothing older than itself, so it may be installed below the parameter `n`. Installed below the escaped link, read
+/// back after the object was built, it would own itself: that check stays.
 #[test]
 fn ownership_escaped_link_is_not_fresh() {
     let main = exposing_main("append", "fn u0 (&mut Node, &mut Holder, i32)");
     let o = run(&format!(
-        "{NODE}u0 keep(&Node r) {{ }}\n@copy struct Holder(?&Node r)\n\
-         u0 append(&mut Node n, &mut Holder h, i32 v) {{ mut x := new Node(v, none)\n h.r = some(&*x)\n n.next = some(x) }}\n\
+        "{NODE}struct Holder(?&mut Node r)\n\
+         u0 append(&mut Node n, &mut Holder h, i32 v) {{ x := new Node(v, none)\n h.r = some(&mut *x)\n n.next = some(x) }}\n\
          {main}"
     ));
-    assert!(!o.reasons("append", RtKind::OwnershipCheck).is_empty());
+    assert!(o.all_proven("append", RtKind::OwnershipCheck), "{:?}", o.reasons("append", RtKind::OwnershipCheck));
+    let main = exposing_main("tie", "fn u0 (&mut Holder, i32)");
+    let o = run(&format!(
+        "{NODE}struct Holder(?&mut Node r)\n\
+         u0 tie(&mut Holder h, i32 v) {{ x := new Node(v, none)\n h.r = some(&mut *x)\n \
+         if some(r) = h.r {{ r.next = some(x) }} }}\n{main}"
+    ));
+    assert!(!o.reasons("tie", RtKind::OwnershipCheck).is_empty());
 }
 
 #[test]
@@ -458,4 +468,31 @@ fn ownership_swap_with_an_access_check_between_the_links() {
          bump(&mut t)\n match &mut t { Obj(members) => drop_first(&mut members), _ => {} }\n 0\n}");
     assert!(!o.verdicts("drop_first", RtKind::AccessCheck).is_empty());
     assert!(o.all_proven("drop_first", RtKind::OwnershipCheck), "{:?}", o.reasons("drop_first", RtKind::OwnershipCheck));
+}
+
+/// A new object owns nothing that existed before it: it may take in owners moved out from below a link and be
+/// installed below that link (splitting a block of a free list behind `b`), although a link to it escaped into its
+/// successor.
+#[test]
+fn ownership_new_object_holding_an_owner_from_below_the_destination() {
+    let main = exposing_main("split", "fn u0 (&mut Block, usize)");
+    let o = run(&format!(
+        "struct Block(usize size, ?*mut Block next, ?&mut Block prev)\n\
+         u0 split(&mut Block b, usize size) {{\n \
+         mut rest := new Block(b.size - size, none, some(b))\n \
+         if some(mut after) = b.next {{\n after.prev = some(&mut *rest)\n rest.next = some(after)\n }}\n \
+         b.next = some(rest)\n b.size = size\n}}\n{main}"
+    ));
+    assert!(o.all_proven("split", RtKind::OwnershipCheck), "{:?}", o.reasons("split", RtKind::OwnershipCheck));
+}
+
+/// The other side: a link made after the new objects existed points into `r`, and `x` takes in `r`: installing `x`
+/// below the link would make `r` own `x`, which owns `r`. The check stays.
+#[test]
+fn ownership_new_object_holding_the_target_of_a_later_link_stays() {
+    let o = run(&format!(
+        "{NODE}u0 wrap() {{\n r := new Node(1, none)\n x := new Node(0, none)\n &mut Node b = &mut *r\n \
+         x.next = some(r)\n b.next = some(x)\n}}\nu8 main() {{\n wrap()\n 0\n}}"
+    ));
+    assert!(!o.reasons("wrap", RtKind::OwnershipCheck).is_empty());
 }

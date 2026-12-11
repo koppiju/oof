@@ -25,6 +25,10 @@
 //! - **Moving between locals**, `x = move y`, `x = some(move y)`, `x = new T(move y, ..)`, aggregates: the value
 //!   of `x` owns what the moved operands owned (and a new object, which is none of the older roots), so it has the
 //!   bases all owner-holding operands have.
+//! - **Values built from no owners**, `x = new T(..)` with no owner among the operands, `x = none`: the value owns
+//!   at most a new object, which owns nothing yet. Every base `b` already holds its pointer, so `C(b)` existed
+//!   before the new object and is not it: `x` has every base ([`OriginFlow::pointers`]). A base assigned later
+//!   loses its facts at that assignment, so `x` never keeps a base that may point into its own new object.
 //!
 //! # What keeps them
 //!
@@ -219,10 +223,25 @@ pub(super) struct OriginFlow<'r> {
     pub rel: &'r TypeRel<'r>,
     pub body: &'r Body,
     /// the locals whose own storage is linked
-    pub addressed: &'r HashSet<Local>,
+    addressed: &'r HashSet<Local>,
+    /// the locals that can be bases (they hold a link or an owner, possibly optional): the bases of a value built
+    /// from no owners
+    pointers: BTreeSet<Local>,
 }
 
-impl OriginFlow<'_> {
+impl<'r> OriginFlow<'r> {
+    pub fn new(rel: &'r TypeRel<'r>, body: &'r Body, addressed: &'r HashSet<Local>) -> Self {
+        let pointer = |l: &Local| {
+            let kind = match rel.kind(body.local(*l).ty) {
+                TyKind::Optional(inner) => rel.kind(*inner),
+                kind => kind,
+            };
+            matches!(kind, TyKind::Link { .. } | TyKind::Owner { .. })
+        };
+        let pointers = (0..body.locals.len() as u32).map(Local).filter(pointer).collect();
+        OriginFlow { rel, body, addressed, pointers }
+    }
+
     /// The in-state of every block (`None`: not reached).
     pub fn run(&self) -> Vec<Option<Provenance>> {
         let join = |acc: &mut Provenance, new: &Provenance| acc.meet(new);
@@ -305,12 +324,16 @@ impl OriginFlow<'_> {
         }
     }
 
-    /// A value with the bases `outside` (F) and `below` (B) is written into the own storage of the local of `dest`.
-    fn write_local(s: &mut Provenance, dest: &Place, outside: Option<BTreeSet<Local>>, below: BTreeSet<Local>) {
+    /// A value with the bases `outside` (F; `None`: the value holds no owners) and `below` (B) is written into the
+    /// own storage of the local of `dest`.
+    fn write_local(&self, s: &mut Provenance, dest: &Place, outside: Option<BTreeSet<Local>>, below: BTreeSet<Local>) {
         let d = dest.local;
         let whole = dest.whole_local().is_some();
         let mut outside = match (whole, outside) {
-            (true, value) => value.unwrap_or_default(),
+            (true, Some(value)) => value,
+            // (only for a local that may later hold owners: the facts of the others are never asked for)
+            (true, None) if self.holds_owners(dest) => self.pointers.clone(),
+            (true, None) => BTreeSet::new(),
             // the local owns what it owned and what the written part owns
             (false, value) => {
                 let mut old = s.outside.get(&d).cloned().unwrap_or_default();
@@ -353,7 +376,7 @@ impl OriginFlow<'_> {
                 let below = self.link_derivation(s, rv);
                 self.detach(s, rv);
                 if self.in_local(dest) {
-                    Self::write_local(s, dest, outside, below);
+                    self.write_local(s, dest, outside, below);
                 } else if let Some(value) = outside {
                     self.install(s, dest, &value);
                 }
@@ -420,6 +443,6 @@ impl OriginFlow<'_> {
         if let Some(installed) = self.operand_origins(s, value) {
             self.install(s, target, &installed);
         }
-        Self::write_local(s, destination, old, BTreeSet::new());
+        self.write_local(s, destination, old, BTreeSet::new());
     }
 }

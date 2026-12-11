@@ -512,7 +512,7 @@ impl<'r> Ownership<'r> {
             same_on_all_edges(self.body, b, Some(s))
         };
         let ins = forward(self.body, Fresh::new(), &join, &transfer);
-        let origin_flow = OriginFlow { rel: self.rel, body: self.body, addressed: &self.addressed };
+        let origin_flow = OriginFlow::new(self.rel, self.body, &self.addressed);
         let origin_ins = origin_flow.run();
         let mut out = HashMap::new();
         for (b, (s, o)) in ins.into_iter().zip(origin_ins).enumerate() {
