@@ -120,7 +120,7 @@ use std::collections::{HashMap, HashSet};
 use crate::datastructures::instrumentation::{
     Classified, HbcMode, InstrTable, OwnershipRepr, Reason, ReasonKind, Verdict, needed_by,
 };
-use crate::datastructures::ir::mir::{Body, InstrId, RtKind, RtOpKind, Statement, StatementKind};
+use crate::datastructures::ir::mir::{Body, Callee, InstrId, RtKind, RtOpKind, Statement, StatementKind, TerminatorKind};
 use crate::datastructures::layout::{Metadata, MirrorPlan, MirrorTier, OwnershipPlan, RootHeaders};
 use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::DefId;
@@ -391,6 +391,31 @@ pub(crate) fn sorted_defs(bodies: &HashMap<DefId, Body>) -> Vec<DefId> {
     let mut defs: Vec<DefId> = bodies.keys().copied().collect();
     defs.sort();
     defs
+}
+
+/// The bodies in an order in which every callee comes before its callers, except along cycles of the call graph (a
+/// direct call, by depth-first search from the bodies in [`sorted_defs`] order). A pass over the bodies in this order
+/// sees the final summary of every callee off the cycles; a fixpoint visits most bodies once.
+pub(crate) fn callees_first(bodies: &HashMap<DefId, Body>) -> Vec<DefId> {
+    fn visit(d: DefId, bodies: &HashMap<DefId, Body>, seen: &mut HashSet<DefId>, out: &mut Vec<DefId>) {
+        if !seen.insert(d) {
+            return;
+        }
+        let Some(body) = bodies.get(&d) else { return };
+        for bb in &body.blocks {
+            if let TerminatorKind::Call { callee: Callee::Fn(f), .. } = &bb.terminator.kind {
+                visit(*f, bodies, seen, out);
+            }
+        }
+        out.push(d);
+    }
+    let mut defs: Vec<DefId> = bodies.keys().copied().collect();
+    defs.sort();
+    let (mut seen, mut out) = (HashSet::new(), Vec::new());
+    for d in defs {
+        visit(d, bodies, &mut seen, &mut out);
+    }
+    out
 }
 
 impl Hbc<'_, '_> {

@@ -103,6 +103,7 @@ use std::collections::{HashMap, HashSet};
 
 use aliasing::{Aliasing, Seat, link_creation};
 
+use super::callees_first;
 use super::dataflow::{Edges, forward_at, on_all_edges};
 use super::object_invariants::Invariants;
 use super::summaries::runs_destructors;
@@ -171,6 +172,7 @@ pub(crate) fn proven(
     let mut returns = HashMap::new();
     let mut out = HashSet::new();
     let writes = empty_slots.then(|| writes::summaries(rel, bodies));
+    // (a call whose callee comes later, along a cycle, uses no `Returned` summary)
     for def in callees_first(bodies) {
         let body = &bodies[&def];
         let aliasing = Aliasing::new(rel, body);
@@ -285,30 +287,6 @@ fn fixed_links(rel: &TypeRel, body: &Body, aliasing: &Aliasing) -> HashSet<Local
     }
     let is_link = |l: &Local| matches!(rel.kind(body.local(*l).ty), TyKind::Link { .. });
     body.args().filter(|l| is_link(l) && !assigned.contains(l) && !aliasing.slot_linked(*l)).collect()
-}
-
-/// The bodies in an order in which every callee comes before its callers, except along cycles of the call graph (a
-/// call whose callee comes later uses no [`Returned`] summary).
-fn callees_first(bodies: &HashMap<DefId, Body>) -> Vec<DefId> {
-    fn visit(d: DefId, bodies: &HashMap<DefId, Body>, seen: &mut HashSet<DefId>, out: &mut Vec<DefId>) {
-        if !seen.insert(d) {
-            return;
-        }
-        let Some(body) = bodies.get(&d) else { return };
-        for bb in &body.blocks {
-            if let TerminatorKind::Call { callee: Callee::Fn(f), .. } = &bb.terminator.kind {
-                visit(*f, bodies, seen, out);
-            }
-        }
-        out.push(d);
-    }
-    let mut defs: Vec<DefId> = bodies.keys().copied().collect();
-    defs.sort();
-    let (mut seen, mut out) = (HashSet::new(), Vec::new());
-    for d in defs {
-        visit(d, bodies, &mut seen, &mut out);
-    }
-    out
 }
 
 /// The fact a test or check establishes when it succeeds (facts are tracked for places of locals only: globals may
