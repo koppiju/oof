@@ -446,7 +446,7 @@ impl<'p> Checker<'p> {
     ) -> ExprId {
         if module.name == "context" {
             let d = self
-                .err(module.span, "`thread::cancelled()` is now `thread::cancelled()`")
+                .err(module.span, format!("`context::{0}()` is now `thread::{0}()`", name.name))
                 .note("`context` blocks are replaced by `thread::spawn { .. }`")
                 .fix(Fix::replace("write `thread`", module.span, "thread"));
             self.emit(d);
