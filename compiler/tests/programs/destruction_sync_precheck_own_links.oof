@@ -1,0 +1,32 @@
+//@ run
+// The check of a `sync` object before the destructors of its parts allows the links the destroyed group stores
+// itself: here twenty guards in an array, destroyed together with the object they link to (more than the runtime
+// keeps without allocating). The destructors run, then the links are released and the object is checked again.
+use std.io
+struct Holder(?[u8] buf)
+impl Holder {
+    @implicit pub u0 drop(Self self) {
+        if some(b) = self.buf { io::println(b.len) }
+    }
+}
+struct Guard(&mut sync Holder l)
+impl Guard {
+    @implicit pub u0 drop(Self self) {
+        lock *self.l as mut s {
+            if some(b) = s.buf {
+                mut c := b
+                c.push(1)
+                s.buf = some(c)
+            }
+        }
+    }
+}
+@allow(unused_variable)
+u0 finish(*mut sync Holder p, [Guard] gs) { }
+u8 main() {
+    *mut sync Holder o = new Holder(some(new [u8]))
+    mut [Guard] gs = new [Guard]
+    for _ in 0..20 { gs.push(Guard(&mut *o)) }
+    finish(o, gs)
+    0
+}

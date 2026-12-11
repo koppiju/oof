@@ -459,6 +459,43 @@ void oofrt_work_grow(void) {
     oofrt_works.cap = cap;
 }
 
+#define OOFRT_TALLY_INLINE 8
+static OOFPORT_TLS oofrt_header *oofrt_tally_inline[OOFRT_TALLY_INLINE];
+OOFPORT_TLS oofrt_tally oofrt_group_tally;
+
+void oofrt_tally_link(oofrt_header *root) {
+    oofrt_tally *t = &oofrt_group_tally;
+    if (!root) {
+        return;
+    }
+    if (t->len == t->cap) {
+        if (!t->roots) {
+            t->roots = oofrt_tally_inline;
+            t->cap = OOFRT_TALLY_INLINE;
+        } else {
+            size_t cap = t->cap * 2;
+            oofrt_header **roots;
+            if (t->roots == oofrt_tally_inline) {
+                roots = oofrt_check_oom(malloc(cap * sizeof *roots));
+                memcpy(roots, oofrt_tally_inline, sizeof oofrt_tally_inline);
+            } else {
+                roots = oofrt_check_oom(realloc(t->roots, cap * sizeof *roots));
+            }
+            t->roots = roots;
+            t->cap = cap;
+        }
+    }
+    t->roots[t->len++] = root;
+}
+
+void oofrt_tally_end(void) {
+    oofrt_tally *t = &oofrt_group_tally;
+    if (t->roots && t->roots != oofrt_tally_inline) {
+        free(t->roots);
+    }
+    *t = (oofrt_tally){0};
+}
+
 void oofrt_work_run(size_t mark) {
     while (oofrt_works.len > mark) {
         /* copied out: running the item may push and grow the list */
