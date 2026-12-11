@@ -1,0 +1,54 @@
+//@ run
+// No warning for cancelling tasks that can observe the cancellation: one checks `thread::cancelled()` in its loop,
+// one through a helper function, one by joining a task of its own (a join passes the cancellation on), and one
+// runs a function given as a value, which the compiler does not follow. A future given as a parameter comes from
+// code the compiler does not follow either.
+use std.io
+use std.thread
+
+sync u64 counter = 0
+
+u0 count() { lock counter as mut c { c += 1 } }
+
+u0 checking() {
+    for _ in 0..100000 {
+        if thread::cancelled() { return }
+        count()
+    }
+}
+
+u1 stop() { thread::cancelled() }
+
+u0 through_helper() {
+    for _ in 0..100000 {
+        if stop() { return }
+        count()
+    }
+}
+
+u0 joining() {
+    inner := thread::spawn count()
+    inner->join()
+}
+
+u0 call(fn() f) { f() }
+
+u0 stop_all(Future[u0] f) { f->cancel() }
+
+u8 main() {
+    a := thread::spawn checking()
+    a->cancel()
+    b := thread::spawn through_helper()
+    b->cancel()
+    c := thread::spawn joining()
+    c->cancel()
+    d := thread::spawn call(count)
+    d->cancel()
+    e := thread::spawn {
+        while !thread::cancelled() { }
+    }
+    e->cancel()
+    stop_all(thread::spawn count())
+    io::println("done")
+    0
+}

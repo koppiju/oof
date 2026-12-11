@@ -93,7 +93,7 @@ mod traits;
 mod types;
 mod union_enums;
 
-pub use self::lints::{lint_modules, lint_program};
+pub use self::lints::{Lint, allowed_at, lint_modules, lint_program};
 pub use self::queries::{
     ConstantInstance, QueryReceiver, QueryScope, assoc_constant_instance, primitive_assoc_fns, receiver_methods,
 };

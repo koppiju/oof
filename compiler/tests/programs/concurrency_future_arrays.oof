@@ -1,4 +1,5 @@
 //@ run
+//@ warning: this `cancel` waits for the task to finish, like a `join`
 // Futures of contexts that use locals by link may be collected in an array literal or pushed onto a growable
 // array, which a consuming `for` loop joins (D149): after the loop every context has finished, so the locals are
 // used again.

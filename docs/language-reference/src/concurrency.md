@@ -106,6 +106,39 @@ f := thread::spawn {
 f->cancel()
 ```
 
+Why not stop the task from outside? A thread that is stopped at an arbitrary instruction may be in the middle of a
+`lock` block: the lock would never be released, so every other task that needs it would wait forever; an update such
+as `c += 1` might be half done, leaving the shared value inconsistent; and the destructors of the task's values would
+never run. Each of these breaks a guarantee of the language — freedom from data races, freedom from deadlocks, memory
+safety — so a task only stops at a point it chooses, where all its blocks are closed.
+
+The flip side: a task that never checks `thread::cancelled()` cannot stop early, and cancelling it waits for all of
+its work, exactly like a join. *Preview, not in a released version yet:* the compiler warns about such a `cancel`
+(warning `cancel_without_check`, see [Warnings](../../compiler-reference/book/warnings.html)) when it knows every
+task the future may belong to (the future comes from a `thread::spawn` in the same function) and none of them, nor
+any function they call, calls `thread::cancelled()` or joins or cancels a task (a join passes the cancellation on,
+so the joined task might check it). Code the compiler does not follow (a call through a function value, an `extern`
+function, a future passed in as a parameter) counts as checking, so the warning raises no false alarms:
+
+```oof
+use std.thread
+
+sync u64 counter = 0
+
+u0 work() {
+    for _ in 0..100000 { lock counter as mut c { c += 1 } }    // never checks `thread::cancelled()`
+}
+
+u8 main() {
+    workers := for _ in 0..4 { thread::spawn work() }
+    for w in workers { w->cancel() }    // warning: this `cancel` waits for the task to finish, like a `join`
+    0
+}
+```
+
+Checking in the loop (`if thread::cancelled() { return }`) lets the cancel stop the workers early; if waiting for
+them is what is meant, `join` says so.
+
 ### Structured tasks
 
 Tasks are *structured*: a future whose task uses variables of the enclosing function by link cannot be moved out of
