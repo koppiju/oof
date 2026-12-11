@@ -1,0 +1,19 @@
+//@ panic: runtime check A0001 in put failed: access conflicts with a held view
+// D243 parameter roots: one call passes a link into the struct whose field the callee locks through its other
+// parameter, so the root types of `*out` include the struct's, and the write is still checked.
+use std.io
+struct W([char] s, i64 b)
+u0 put(&mut [char] out, &mut W v) {
+    lock v.b as mut x {
+        out.push('x')
+        x += 1
+    }
+}
+u8 main() { mut w := W("ab".to_str(), 1)
+ mut out := new [char]
+ put(&mut out, &mut w)
+ l := &mut w.s
+ m := &mut w
+ put(l, m)
+ io::println(w.s[..])
+ 0 }

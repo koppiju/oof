@@ -1,0 +1,17 @@
+//@ panic: runtime check A0001 in put failed: access conflicts with a held view
+// D243 parameter roots: the output link points into a struct that stores the locked one; its root type is the
+// outer struct, which a link to the inner one may point into, so the write is checked.
+struct W([char] s, i64 b)
+u0 put(&mut [char] out, &mut W v) {
+    lock v.b as mut x {
+        out.push('x')
+        x += 1
+    }
+}
+struct O(W w, i64 c)
+u0 both(&mut O o, &mut W v) { put(&mut o.w.s, v) }
+u8 main() { mut o := O(W("ab".to_str(), 1), 2)
+ l := &mut o
+ m := &mut o.w
+ both(l, m)
+ 0 }
