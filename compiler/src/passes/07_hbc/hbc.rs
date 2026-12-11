@@ -126,6 +126,7 @@ use crate::passes::mir_build::{MirOutput, TyCx, pretty};
 use crate::passes::resolver::Program;
 use crate::utils::cancel;
 use crate::utils::diag::Diag;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::items::item_path;
 use crate::utils::timing;
 
@@ -217,7 +218,7 @@ impl From<HbcMode> for Settings {
 /// Classifies every runtime operation of `mir` and, in optimized mode, erases the proven ones from the bodies.
 /// Without cycle checks, the ownership checks are removed in both modes.
 pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Settings) -> HbcOutput {
-    let mut verdicts: HashMap<InstrId, Verdict> = HashMap::new();
+    let mut verdicts: FxHashMap<InstrId, Verdict> = FxHashMap::default();
     let mut observers: HashMap<InstrId, Vec<InstrId>> = HashMap::new();
     let mut subsumed = subsumption::Subsumed::new();
     let tcx = TyCx::new(program, typed);
@@ -372,7 +373,7 @@ struct Hbc<'h, 'r> {
     rel: &'r TypeRel<'r>,
     /// the lowering of the ownership checks
     plan: &'h OwnershipPlan,
-    verdicts: &'h mut HashMap<InstrId, Verdict>,
+    verdicts: &'h mut FxHashMap<InstrId, Verdict>,
     /// the checks that observe each kept bookkeeping operation (D133)
     observers: &'h mut HashMap<InstrId, Vec<InstrId>>,
     /// the checks erased by subsumption, with the check that subsumes each
@@ -389,7 +390,7 @@ pub(crate) fn sorted_defs(bodies: &HashMap<DefId, Body>) -> Vec<DefId> {
 
 impl Hbc<'_, '_> {
     /// The operations proven so far.
-    fn proven(&self) -> HashSet<InstrId> {
+    fn proven(&self) -> FxHashSet<InstrId> {
         self.verdicts.iter().filter(|(_, v)| **v == Verdict::Proven).map(|(id, _)| *id).collect()
     }
 

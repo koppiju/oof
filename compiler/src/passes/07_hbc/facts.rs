@@ -114,6 +114,7 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
+use crate::utils::fx_hash::FxHashSet;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Fact {
@@ -146,7 +147,7 @@ impl Fact {
 type Cond = (Local, bool);
 
 /// The facts that hold: unconditionally (`None`), or if the condition holds (the result of a test).
-type State = HashSet<(Option<Cond>, Fact)>;
+type State = FxHashSet<(Option<Cond>, Fact)>;
 
 /// Whether the facts `s` entail the fact `e`: it is in `s`, it holds unconditionally, or its condition is false.
 fn entails(s: &State, e: &(Option<Cond>, Fact)) -> bool {

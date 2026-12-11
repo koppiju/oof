@@ -59,6 +59,7 @@ pub(crate) mod lending;
 pub(crate) mod views;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::hash::BuildHasher;
 
 use self::foreign::{Definitions, Param, foreign_free, through_param};
 use self::views::{BodyViews, CallUnderViews, CallerKind, Callers, Under, View, calls_under_views, under_views};
@@ -471,10 +472,10 @@ fn under_registrations(
 /// registration needs no test for re-entry. The relation between registrations is symmetric (two views conflict if
 /// either is entered while the other is held), so a registration erased for that reason never was the observer
 /// that keeps another one.
-pub(crate) fn erasable_views(
+pub(crate) fn erasable_views<S: BuildHasher>(
     rel: &TypeRel,
     bodies: &HashMap<DefId, Body>,
-    erased: &HashSet<InstrId>,
+    erased: &HashSet<InstrId, S>,
 ) -> (HashSet<InstrId>, HashMap<InstrId, Vec<InstrId>>) {
     let checks: Vec<ModeSite> = mode_sites(rel, bodies, &|op| match op {
         RtOpKind::CheckAccess { place, write, lent: Lent::No | Lent::IfLent(_) } => Some((place, *write)),
@@ -561,11 +562,11 @@ struct Reader {
 
 /// The access checks and view registrations of all bodies that are not erased, and the views of their context
 /// starts.
-fn readers(
+fn readers<S: BuildHasher>(
     rel: &TypeRel,
     bodies: &HashMap<DefId, Body>,
     views: &HashMap<DefId, BodyViews>,
-    erased: &HashSet<InstrId>,
+    erased: &HashSet<InstrId, S>,
 ) -> Vec<Reader> {
     let mut out = Vec::new();
     for d in sorted_defs(bodies) {
@@ -596,10 +597,10 @@ fn readers(
 /// The remaining isolation checks of values that context starts of `body` read by link, as readers of the shared
 /// views of other contexts on the same roots: while such views are held, links from outside into the value are
 /// those of readers, and the check must not count them (whether they exist depends on the schedule).
-fn read_isolation_checks<'v>(
+fn read_isolation_checks<'v, S: BuildHasher>(
     body: &'v Body,
     views: &'v BodyViews,
-    erased: &'v HashSet<InstrId>,
+    erased: &'v HashSet<InstrId, S>,
 ) -> impl Iterator<Item = Reader> + 'v {
     views.context_views().flat_map(move |(_, at, view)| {
         let TerminatorKind::Call { callee: Callee::Spawn(s), .. } = &body.blocks[at.0].terminator.kind else {
@@ -624,11 +625,11 @@ fn read_isolation_checks<'v>(
 ///
 /// A view that none of them observes is erased: no operation that runs while it is held reads it. (A conflicting
 /// view held when the context starts is found by the access check of the link the context is given.)
-pub(crate) fn erasable_context_views(
+pub(crate) fn erasable_context_views<S: BuildHasher>(
     rel: &TypeRel,
     bodies: &HashMap<DefId, Body>,
     regions: &Regions,
-    erased: &HashSet<InstrId>,
+    erased: &HashSet<InstrId, S>,
 ) -> (HashSet<InstrId>, HashMap<InstrId, Vec<InstrId>>) {
     let views: HashMap<DefId, BodyViews> = bodies.iter().map(|(d, b)| (*d, BodyViews::new(rel, b))).collect();
     let readers = readers(rel, bodies, &views, erased);

@@ -20,8 +20,6 @@
 //! start until a step ends them; such a step happens only when the context has finished, or when the holder can no
 //! longer contain the future. Facts that are lost are kept for good by the analyses.
 
-use std::collections::HashSet;
-
 use super::concurrency::joins_argument;
 use super::types::TypeRel;
 use crate::datastructures::ir::hir::Intrinsic;
@@ -29,6 +27,7 @@ use crate::datastructures::ir::mir::{
     Body, Callee, Local, Operand, Place, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::utils::fx_hash::FxHashSet;
 
 /// What a statement or call does with the facts of the futures in a holder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +47,7 @@ pub(crate) struct Futures<'r> {
     types: Vec<TyId>,
     holders: Vec<bool>,
     /// holders a link is created to: what is stored in them may move without a step
-    linked: HashSet<Local>,
+    linked: FxHashSet<Local>,
 }
 
 impl<'r> Futures<'r> {
@@ -59,7 +58,7 @@ impl<'r> Futures<'r> {
                 l != RETURN_PLACE.0 as usize && holds_futures(rel, ty) && !rel.carries_links(ty)
             })
             .collect();
-        let mut linked = HashSet::new();
+        let mut linked = FxHashSet::default();
         for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
             if let StatementKind::Assign(_, rv) = &st.kind
                 && let Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } | Rvalue::RawAddr { place, .. } = rv
