@@ -1,6 +1,7 @@
 //! Signatures (phase 2): struct fields, enum discriminants, function signatures and overload sets, the types
 //! of global variables, and the struct rules that need all signatures.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
 
 use super::Checker;
@@ -58,6 +59,7 @@ impl<'p> Checker<'p> {
                 fields.push(FieldSig { def: fd, name: f.name.name.clone(), ty, is_pub: f.is_pub });
             }
             self.structs.insert(def, StructSig { fields, is_copy: s.copy.is_some(), destructor: None, is_tuple: false });
+            self.implicit_destructors = OnceCell::new();
         }
     }
 
@@ -75,6 +77,7 @@ impl<'p> Checker<'p> {
             let variants = self.enum_variants(module, e);
             let repr = self.enum_repr(e, &variants);
             self.enums.insert(def, EnumSig { variants, repr, is_copy: e.copy.is_some(), destructor: None });
+            self.implicit_destructors = OnceCell::new();
         }
     }
 
@@ -275,12 +278,7 @@ impl<'p> Checker<'p> {
                     self.report_mut_implicit_receiver(&sig.params[0]);
                 }
                 // the error-path destructor is attached once all signatures are known (`on_error.rs`)
-                let dtor = Some(Destructor { def, implicit, on_error: None, provided });
-                if let Some(s) = self.structs.get_mut(&sd) {
-                    s.destructor = dtor;
-                } else if let Some(e) = self.enums.get_mut(&sd) {
-                    e.destructor = dtor;
-                }
+                self.set_destructor(sd, Some(Destructor { def, implicit, on_error: None, provided }));
             }
         }
         let module_static = self.module_static.get(&module).copied().unwrap_or_default();

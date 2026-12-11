@@ -138,11 +138,6 @@ impl Checker<'_> {
             self.emit(d);
             return;
         };
-        let dtor = Some(Destructor { on_error: Some(mark.method), ..dtor });
-        if let Some(s) = self.structs.get_mut(&ty) {
-            s.destructor = dtor;
-        } else if let Some(e) = self.enums.get_mut(&ty) {
-            e.destructor = dtor;
-        }
+        self.set_destructor(ty, Some(Destructor { on_error: Some(mark.method), ..dtor }));
     }
 }
