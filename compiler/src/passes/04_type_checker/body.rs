@@ -1,7 +1,5 @@
 //! State of the body being checked (locals, scopes, loops) and its finalization into a `hir::Body`.
 
-use std::collections::{HashMap, HashSet};
-
 use super::Checker;
 use crate::datastructures::capabilities::Caps;
 use crate::datastructures::ir::ast::NodeId;
@@ -11,6 +9,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
 use crate::passes::resolver::Binding;
 use crate::utils::diag::{Diag, Fix, Label};
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// Facts about a local that only the type checker needs.
 #[derive(Debug, Default)]
@@ -78,7 +77,7 @@ pub(super) struct BodyCx {
     /// see [`hir::Body::folded_constants`]
     pub folded_constants: Vec<(ExprId, DefId)>,
     pub params: Vec<LocalId>,
-    pub scopes: Vec<HashMap<String, LocalId>>,
+    pub scopes: Vec<FxHashMap<String, LocalId>>,
     pub loops: Vec<LoopCx>,
     pub unsafe_depth: u32,
     pub this_local: Option<LocalId>,
@@ -94,7 +93,7 @@ pub(super) struct BodyCx {
     /// the `lock` blocks around the code being checked, innermost last (inner locks, D142)
     pub held_locks: Vec<super::expr::inner_locks::HeldBlock>,
     /// the uses of `lock` bindings that name the places of inner locks (D142)
-    pub navigations: HashSet<ExprId>,
+    pub navigations: FxHashSet<ExprId>,
     /// the bindings of the inner read locks checked so far that lock further, with the binding of their root lock
     pub inner_frames: Vec<(LocalId, LocalId)>,
     /// the innermost enclosing lambda
@@ -106,9 +105,9 @@ pub(super) struct BodyCx {
     /// the bindings that hold a value a pattern moved out of a place (the span of the matched place, D173)
     pub moved_out_bindings: Vec<(LocalId, Span)>,
     /// what the `OptBind` nodes of the optional chains being checked stand for (`expr/optionals.rs`)
-    pub chain_payloads: HashMap<NodeId, ChainPayload>,
+    pub chain_payloads: FxHashMap<NodeId, ChainPayload>,
     /// the bindings of `catch e { .. }`: their errors have error traces whatever their type (D227)
-    pub caught_errors: HashSet<LocalId>,
+    pub caught_errors: FxHashSet<LocalId>,
     /// the operand of the `catch` being checked if it is an operation whose last operand may be the call meant
     /// (`*s.get(7) catch ..`, `a + f() catch ..`): its unhandled calls explain that the `catch` applies to the whole
     /// operand (D241)
@@ -151,7 +150,7 @@ impl BodyCx {
     }
 
     pub(super) fn push_scope(&mut self) {
-        self.scopes.push(HashMap::new());
+        self.scopes.push(FxHashMap::default());
     }
 
     pub(super) fn pop_scope(&mut self) {

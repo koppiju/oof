@@ -6,12 +6,12 @@
 //! references and document symbol requests from it. Uses inside generic functions refer to the generic
 //! definitions (the table is built before monomorphization).
 
-use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use crate::datastructures::ir::hir::LocalId;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// Index of a [`Symbol`] in its [`SymbolTable`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -112,14 +112,14 @@ pub struct SymbolTable {
     entities: Vec<Entity>,
     references: Vec<Reference>,
     /// the locations of the references
-    referenced: HashSet<(ModuleId, Span)>,
+    referenced: FxHashSet<(ModuleId, Span)>,
     /// the positions in `references` of the uses of each symbol, in order (built on the first request after the
     /// last reference was added: the lints and the language server ask for the uses of many symbols)
     uses: OnceLock<Vec<Vec<usize>>>,
-    defs: HashMap<DefId, SymbolId>,
+    defs: FxHashMap<DefId, SymbolId>,
     /// the locals of every function (and global initializer), by the definition owning them
-    locals: HashMap<(DefId, LocalId), SymbolId>,
-    modules: HashMap<ModuleId, SymbolId>,
+    locals: FxHashMap<(DefId, LocalId), SymbolId>,
+    modules: FxHashMap<ModuleId, SymbolId>,
 }
 
 /// What a symbol is the symbol of, for [`SymbolTable::add`].

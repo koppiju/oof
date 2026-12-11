@@ -29,8 +29,6 @@ mod move_paths;
 mod plan;
 mod rewrite;
 
-use std::collections::HashMap;
-
 use self::dataflow::Analysis;
 use self::diagnostics::UseChecker;
 use self::linearity::LinearityChecker;
@@ -45,6 +43,7 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::types::def::ModuleId;
 use crate::utils::diag::Diag;
+use crate::utils::fx_hash::FxHashMap;
 
 /// Whether the statement makes the function fail: it assigns a failure to the return place, and the scope exits
 /// that follow leave the function with the error.
@@ -73,8 +72,8 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
     // diagnostics and drop plans
     let mut checker = UseChecker::new(&cx, body, module);
     let mut linearity = LinearityChecker::new(tcx, body, module);
-    let mut plans: HashMap<(usize, usize), Plan> = HashMap::new();
-    let mut completions: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut plans: FxHashMap<(usize, usize), Plan> = FxHashMap::default();
+    let mut completions: FxHashMap<(usize, usize), Vec<usize>> = FxHashMap::default();
     let mut flagged: Vec<usize> = Vec::new();
     for (b, bb) in body.blocks.iter().enumerate() {
         if !live[b] {
@@ -113,7 +112,7 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
 
     // drop flags
     let bool_ty = tcx.typed.common.bool;
-    let mut flag_of: HashMap<usize, Local> = HashMap::new();
+    let mut flag_of: FxHashMap<usize, Local> = FxHashMap::default();
     for f in &flagged {
         body.locals.push(LocalDecl { ty: bool_ty, mutable: true, sync: false, name: None, span: body.span, cond: None });
         flag_of.insert(*f, Local(body.locals.len() as u32 - 1));
@@ -129,7 +128,7 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
         completions: &completions,
         locals: std::mem::take(&mut body.locals),
         out: (0..blocks.len()).map(|_| None).collect(),
-        prefix: HashMap::new(),
+        prefix: FxHashMap::default(),
     };
     for (b, bb) in blocks.into_iter().enumerate() {
         rw.block(b, bb, &plans);

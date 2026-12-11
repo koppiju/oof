@@ -9,13 +9,14 @@
 //! Names inside function bodies (locals, paths in expressions) are resolved later by the type checker,
 //! using the module namespaces built here (`Program::lookup`).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 
 use crate::datastructures::dependencies::{DEPENDENCY_ROOT, Dependencies, dependency_module_name, package_of};
 use crate::datastructures::types::def::{Def, DefId, DefKind, Defs, ModuleId};
 use crate::utils::diag::{Diag, Diags};
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::suggest::closest;
 use crate::utils::timing;
 use crate::datastructures::ir::hir::Intrinsic;
@@ -63,14 +64,14 @@ pub struct ModuleData {
     pub source: String,
     /// the syntax tree, shared with the cache of parsed library modules
     pub ast: Arc<ast::Module>,
-    pub names: HashMap<String, Binding>,
+    pub names: FxHashMap<String, Binding>,
     /// modules whose public items are imported with `use M::*`
     pub globs: Vec<ModuleId>,
     /// the modules named by the `use` items of the module (each once), in source order
     pub uses: Vec<ModuleId>,
     /// the names bound by its `pub use` items: re-exported, part of the module's interface (a private `use`
     /// binds a name only inside the module)
-    pub exports: HashSet<String>,
+    pub exports: FxHashSet<String>,
 }
 
 impl ModuleData {
@@ -112,14 +113,14 @@ pub struct Program {
     pub modules: Vec<ModuleData>,
     pub defs: Defs,
     /// the definition created for an AST node (items, fields, variants, methods)
-    pub node_defs: HashMap<(ModuleId, NodeId), DefId>,
+    pub node_defs: FxHashMap<(ModuleId, NodeId), DefId>,
     /// struct → fields, enum → variants
-    pub children: HashMap<DefId, Vec<DefId>>,
+    pub children: FxHashMap<DefId, Vec<DefId>>,
     pub impls: Vec<ImplInfo>,
     /// type alias or `ext` type → the type it is made from (D150; lowered by the type checker)
-    pub type_targets: HashMap<DefId, TypeTarget>,
+    pub type_targets: FxHashMap<DefId, TypeTarget>,
     /// functions of the embedded standard library that the compiler implements directly
-    pub intrinsics: HashMap<DefId, Intrinsic>,
+    pub intrinsics: FxHashMap<DefId, Intrinsic>,
     /// the module containing `main`
     pub root: ModuleId,
     /// the prelude module ([`PRELUDE`]), loaded with every program
@@ -131,7 +132,7 @@ pub struct Program {
     pub dependencies: Dependencies,
     /// the functions of the inherent impls by the type they name ([`Program::inherent_fns`]), indexed once the
     /// imports are resolved (until then the impls' self types may not resolve yet)
-    inherent: std::sync::OnceLock<HashMap<DefId, Vec<DefId>>>,
+    inherent: std::sync::OnceLock<FxHashMap<DefId, Vec<DefId>>>,
 }
 
 /// The first component of the dotted names of the program's own modules: the source root, the directory of the root
@@ -426,7 +427,7 @@ impl Program {
     /// Indexes the functions of the inherent impls by their self types (once all names are bound: after that a
     /// lookup does not resolve the self type of every impl again).
     fn index_inherent_fns(&self) {
-        let mut index: HashMap<DefId, Vec<DefId>> = HashMap::new();
+        let mut index: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
         for (ty, fns) in self.inherent_impls() {
             index.entry(ty).or_default().extend(fns.iter().copied());
         }
@@ -550,7 +551,7 @@ fn load_source_here(source: &str, library: &Library, diags: &mut Diags) -> Progr
 
 struct Loader<'a> {
     program: Program,
-    by_name: HashMap<String, ModuleId>,
+    by_name: FxHashMap<String, ModuleId>,
     src_dir: PathBuf,
     sources: &'a dyn SourceProvider,
     library: &'a Library,
@@ -569,7 +570,7 @@ impl<'a> Loader<'a> {
         prelude_modules: PreludeModules,
         diags: &'a mut Diags,
     ) -> Self {
-        let (program, by_name, deferred) = (Program::default(), HashMap::new(), BTreeSet::new());
+        let (program, by_name, deferred) = (Program::default(), FxHashMap::default(), BTreeSet::new());
         Loader { program, by_name, src_dir, sources, library, prelude_modules, deferred, diags }
     }
 
@@ -713,10 +714,10 @@ impl<'a> Loader<'a> {
             file,
             source,
             ast,
-            names: HashMap::new(),
+            names: FxHashMap::default(),
             globs: Vec::new(),
             uses: Vec::new(),
-            exports: HashSet::new(),
+            exports: FxHashSet::default(),
         });
         id
     }

@@ -37,7 +37,7 @@ impl World {
             file: PathBuf::from("test.oof"),
             source: source.to_string(),
             ast: Default::default(),
-            names: HashMap::new(),
+            names: Default::default(),
             globs: vec![],
             uses: vec![],
             exports: Default::default(),

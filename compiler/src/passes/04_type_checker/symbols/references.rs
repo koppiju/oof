@@ -5,8 +5,6 @@
 //! created from, so the expression of a path tells whether it named a local, and the expression of a call, method
 //! call or field access tells which overload, method or field was chosen.
 
-use std::collections::HashMap;
-
 use crate::datastructures::ir::ast::{self, ItemKind, NodeId};
 use crate::datastructures::ir::hir::{self, ExprId};
 use crate::datastructures::span::Span;
@@ -14,12 +12,13 @@ use crate::datastructures::symbols::{Entity, SymbolTable};
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::resolver::{Binding, Program};
+use crate::utils::fx_hash::FxHashMap;
 
 use super::bodies;
 
 /// Records the references of every module of `program` in `table`, whose declarations are complete.
 pub(super) fn record(program: &Program, typed: &Typed, table: &mut SymbolTable) {
-    let bodies: HashMap<DefId, &hir::Body> = bodies(typed).collect();
+    let bodies: FxHashMap<DefId, &hir::Body> = bodies(typed).collect();
     for module in &program.modules {
         let mut walker = Walker { program, bodies: &bodies, table, module: module.id, self_def: None, body: None };
         walker.items(&module.ast.items);
@@ -31,14 +30,14 @@ struct BodyScope<'a> {
     owner: DefId,
     body: &'a hir::Body,
     /// the HIR expressions created from each AST node
-    origins: HashMap<NodeId, Vec<ExprId>>,
+    origins: FxHashMap<NodeId, Vec<ExprId>>,
     /// the variant that the HIR pattern created from each AST pattern node matches
-    pattern_variants: HashMap<NodeId, DefId>,
+    pattern_variants: FxHashMap<NodeId, DefId>,
 }
 
 impl<'a> BodyScope<'a> {
     fn new(owner: DefId, body: &'a hir::Body) -> Self {
-        let mut origins: HashMap<NodeId, Vec<ExprId>> = HashMap::new();
+        let mut origins: FxHashMap<NodeId, Vec<ExprId>> = FxHashMap::default();
         for (i, e) in body.exprs.iter().enumerate() {
             origins.entry(e.origin).or_default().push(ExprId(i as u32));
         }
@@ -67,7 +66,7 @@ impl<'a> BodyScope<'a> {
 
 struct Walker<'a, 't> {
     program: &'a Program,
-    bodies: &'a HashMap<DefId, &'a hir::Body>,
+    bodies: &'a FxHashMap<DefId, &'a hir::Body>,
     table: &'t mut SymbolTable,
     module: ModuleId,
     /// `Self` in the code being walked (the struct or enum of an inherent impl)
