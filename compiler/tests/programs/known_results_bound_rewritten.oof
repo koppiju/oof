@@ -1,0 +1,10 @@
+//@ panic: integer overflow
+// `k` is at most the old `m`; after `m` is rewritten `m - k` may be negative
+usize gap(usize m, usize w, usize z) {
+    k := w.min(m)
+    mut n := m
+    n = z
+    n - k
+}
+
+u8 main() { gap(10, 7, 3) as u8 }

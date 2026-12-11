@@ -1,0 +1,5 @@
+//@ panic: division by zero
+// `clamp(0, 10)` may return 0
+u32 per(u32 t, u32 x) { t / x.clamp(0, 10) }
+
+u8 main() { per(5, 0) as u8 }

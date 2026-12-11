@@ -1,0 +1,5 @@
+//@ panic: integer overflow
+// the result of `max` is one of its arguments: up to 255 for a `u8`, so `+ 1` keeps its check
+u8 f(u8 x) { x.max(1) + 1 }
+
+u8 main() { f(255) }

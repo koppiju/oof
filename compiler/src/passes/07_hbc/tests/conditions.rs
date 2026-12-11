@@ -410,3 +410,21 @@ fn facts_through_link_parameters_reach_calls_that_pass_them_on() {
     // a write through a copy of the link
     rejected(&f("if ts.pointer < ts.tokens.len { t := ts\nt.pointer += 1\ndiscard next(ts) }"), unproven);
 }
+
+/// The integer results of the compiler-known functions are known from their arguments (`known_results`): `n.max(1)`
+/// is at least 1, `n.clamp(2, 9)` at least 2, a power of 10 is positive. A result that may be 0 (`min`, a base
+/// that may be 0) or -1 (a negative base, a signed divisor) keeps the check.
+#[test]
+fn results_of_known_functions_prove_divisors() {
+    let out = run("u32 fa(u32 t, u32 n) { t / n.max(1) }\nu32 fb(u32 t, u32 n) { t / n.clamp(2, 9) }\n\
+                   u64 fc(u64 t, u32 k) { t / 10u64.saturating_pow(k) }\n\
+                   u32 fd(u32 t, u32 n) { mut m := n\n m = m.max(1)\n t / m }\ni32 fe(i32 t, i32 n) { t / n.max(1) }\n\
+                   u32 ff(u32 t, u32 n) { t / n.min(1) }\nu32 fg(u32 t, u32 n, u32 x) { t / x.saturating_pow(n) }\n\
+                   i32 fh(i32 t, u32 k) { t / (-1i32).saturating_pow(k) }\nu8 main() { 0 }");
+    for f in ["fa", "fb", "fc", "fd", "fe"] {
+        assert_eq!(divisions(&out, f), vec![false], "{f}");
+    }
+    for f in ["ff", "fg", "fh"] {
+        assert_eq!(divisions(&out, f), vec![true], "{f}");
+    }
+}

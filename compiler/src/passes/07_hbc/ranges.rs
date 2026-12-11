@@ -8,15 +8,17 @@
 //!
 //! Intervals come from constants (immutable constant globals included), copies, casts (`u8 as i64` is in
 //! `0..=255`), interval arithmetic, remainders and divisions by positive divisors, masks, right shifts, the lengths
-//! of arrays, the ranges of the values functions return and of the values of fields ([`Summaries`]), and from
+//! of arrays, the ranges of the values functions return and of the values of fields ([`Summaries`]), the results of
+//! the compiler-known functions `max`, `min`, `clamp` and `saturating_pow` ([`super::known_results`]), and from
 //! branches.
 //! Everything else has the range of its type. Three kinds of facts connect branches with intervals ([`State`]):
 //!
 //! - *comparisons*: a boolean holds `a rel b` ([`Cmp`]). On the edges of a branch on it both operands are refined
 //!   (`i < n` gives `i <= max(n) - 1` on the true edge, which is why a loop counter below a bound of its own type
 //!   is incremented without a check);
-//! - *orders* `a <= b` between locals, from the same edges and from copies: what intervals cannot express about two
-//!   unknown values (`b - a` is not negative; `a != b` then means `a < b`, as at the end of `for i in a..=b`);
+//! - *orders* `a <= b` between locals, from the same edges, from copies, from `d = a + y` / `d = a - y` with `y` not
+//!   negative (`a <= d` / `d <= a`) and from the arguments of `max` and `min`: what intervals cannot express about
+//!   two unknown values (`b - a` is not negative; `a != b` then means `a < b`, as at the end of `for i in a..=b`);
 //! - *implied intervals*: what holds whenever a boolean has a certain value, for the conditions `a && b` and
 //!   `a || b`, whose value is computed on two paths.
 //!
@@ -49,6 +51,7 @@ use self::fields::{Field, Unanalysed, declared_int, int_field};
 use self::interval::Interval;
 use self::lookups::{Lookups, Reads};
 use super::dataflow::{Edges, forward_at, loop_heads, on_all_edges};
+use super::known_results::{KnownResult, known_result};
 use super::local_map::LocalMap;
 use super::types::TypeRel;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
@@ -622,6 +625,26 @@ impl<'r> Ranges<'r> {
         Some(Negation { cmp, value, implied })
     }
 
+    /// The order between the tracked local `d` and a tracked operand `x` of `d = x + y` or `d = x - y` with `y`
+    /// not negative: `(x, d)` (`x <= d`) for the sum, `(d, x)` for the difference. The result is exact (a checked
+    /// operation panics instead of wrapping, an unchecked one is proven not to overflow), so `used + 1` is at least
+    /// `used`. (Computed before the assignment; none if `x` is `d`.)
+    fn offset_order(&self, s: &State, d: Local, rv: &Rvalue) -> Option<(Local, Local)> {
+        let (Rvalue::Binary(op @ (BinOp::Add | BinOp::Sub), a, b) | Rvalue::UncheckedBinary(op @ (BinOp::Add | BinOp::Sub), a, b)) = rv
+        else {
+            return None;
+        };
+        self.tracked[d.0 as usize]?;
+        let local = |o: &Operand| o.place().and_then(|p| self.tracked_local(p)).map(|(l, _)| l).filter(|l| *l != d);
+        let not_negative = |o: &Operand| self.operand(s, o).is_some_and(|(_, r)| r.lo >= 0);
+        match op {
+            BinOp::Add if not_negative(b) => local(a).map(|x| (x, d)),
+            BinOp::Add if not_negative(a) => local(b).map(|x| (x, d)),
+            BinOp::Sub if not_negative(b) => local(a).map(|x| (d, x)),
+            _ => None,
+        }
+    }
+
     fn statement(&self, s: &mut State, st: &StatementKind) {
         match st {
             StatementKind::Assign(dest, rv) => {
@@ -633,6 +656,7 @@ impl<'r> Ranges<'r> {
                     _ => None,
                 };
                 let negation = self.negation(s, d, rv);
+                let offset = self.offset_order(s, d, rv);
                 match self.tracked[d.0 as usize] {
                     Some(int) => Self::assign(s, d, int, range),
                     None => Self::forget(s, d),
@@ -642,6 +666,9 @@ impl<'r> Ranges<'r> {
                 }
                 if let Some(negation) = negation {
                     negation.apply(s, d);
+                }
+                if let Some((a, b)) = offset {
+                    s.order(Val::Local(a), Val::Local(b));
                 }
                 if let Rvalue::Use(o) = rv
                     && let Some((source, _)) = o.place().and_then(|p| self.tracked_local(p))
@@ -671,13 +698,46 @@ impl<'r> Ranges<'r> {
         }
     }
 
-    fn terminator(&self, s: &mut State, t: &TerminatorKind) {
-        let TerminatorKind::Call { callee, destination, .. } = t else { return };
+    /// The call ending block `b`, if any, assigns its destination.
+    fn terminator(&self, s: &mut State, b: usize) {
+        let TerminatorKind::Call { callee, args, destination, .. } = &self.body.blocks[b].terminator.kind else { return };
         let Some(d) = destination.whole_local() else { return };
-        match self.tracked[d.0 as usize] {
-            Some(int) => Self::assign(s, d, int, self.returned(callee)),
-            None => Self::forget(s, d),
+        let Some(int) = self.tracked[d.0 as usize] else { return Self::forget(s, d) };
+        let Some(known) = known_result(self.rel, callee) else { return Self::assign(s, d, int, self.returned(callee)) };
+        // (from the arguments before the assignment, which may be to one of them: `n = n.max(1)`)
+        let arguments: Vec<Option<(Interval, Option<Local>)>> = args.iter().map(|a| self.argument(s, b, a)).collect();
+        let arg = |i: usize| arguments.get(i).copied().flatten();
+        let range = known_range(known, &arg, int);
+        let range = self.returned(callee).map_or(Some(range), |r| r.meet(range));
+        Self::assign(s, d, int, range);
+        let others = |i: usize| arg(i).and_then(|(_, l)| l).filter(|l| *l != d);
+        match known {
+            KnownResult::Max => [others(0), others(1)].into_iter().flatten().for_each(|l| s.order(Val::Local(l), Val::Local(d))),
+            KnownResult::Min => [others(0), others(1)].into_iter().flatten().for_each(|l| s.order(Val::Local(d), Val::Local(l))),
+            KnownResult::Clamp | KnownResult::SaturatingPow => {}
         }
+    }
+
+    /// The interval of the value an argument of the call ending block `b` passes, with the tracked local holding it:
+    /// the operand, or for a link `&x` to a tracked local `x` taken in the block (the receiver of a method), `x`. A
+    /// tracked local changes only by assignments to it, so `*link` is `x` unless the block assigns `x` after the
+    /// link is taken.
+    fn argument(&self, s: &State, b: usize, a: &Operand) -> Option<(Interval, Option<Local>)> {
+        let Some(link) = a.place().and_then(Place::whole_local).filter(|l| matches!(self.rel.kind(self.body.locals[l.0 as usize].ty), TyKind::Link { .. })) else {
+            let (_, range) = self.operand(s, a)?;
+            return Some((range, a.place().and_then(|p| self.tracked_local(p)).map(|(l, _)| l)));
+        };
+        let statements = &self.body.blocks[b].statements;
+        let assigns = |st: &StatementKind, l: Local| match st {
+            StatementKind::Assign(p, _) => p.local == l && p.global.is_none(),
+            StatementKind::StorageLive(x) | StatementKind::StorageDead(x) => *x == l,
+            _ => false,
+        };
+        let at = statements.iter().rposition(|st| assigns(&st.kind, link))?;
+        let StatementKind::Assign(_, Rvalue::Link { place, .. }) = &statements[at].kind else { return None };
+        let (x, int) = self.tracked_local(place)?;
+        statements[at + 1..].iter().all(|st| !assigns(&st.kind, x)).then_some(())?;
+        Some((self.local(s, x, int), Some(x)))
     }
 
     /// The interval of a comparison operand.
@@ -758,7 +818,7 @@ impl<'r> Ranges<'r> {
         for st in &bb.statements {
             self.statement(&mut s, &st.kind);
         }
-        self.terminator(&mut s, &bb.terminator.kind);
+        self.terminator(&mut s, b);
         let branch = match &bb.terminator.kind {
             TerminatorKind::If { cond, then, else_ } => {
                 cond.place().and_then(Place::whole_local).map(|c| (c, *then, *else_))
@@ -910,6 +970,21 @@ impl<'r> Ranges<'r> {
         }
         summary.returned = summary.returned.filter(|r| returns.is_some_and(|int| !Interval::of(int).within(*r)));
         (summary, sites)
+    }
+}
+
+/// The interval of the value a compiler-known function returns, from those of its arguments (`arg`; see
+/// [`KnownResult`]), which have the type `int` of the result (an argument without an interval may be any value of
+/// it: `this.score.min(20)` is at most 20).
+fn known_range(known: KnownResult, arg: &dyn Fn(usize) -> Option<(Interval, Option<Local>)>, int: IntTy) -> Interval {
+    let all = Interval::of(int);
+    let range = |i: usize| arg(i).map_or(all, |(r, _)| r);
+    match known {
+        KnownResult::Max => Interval { lo: range(0).lo.max(range(1).lo), hi: range(0).hi.max(range(1).hi) },
+        KnownResult::Min => Interval { lo: range(0).lo.min(range(1).lo), hi: range(0).hi.min(range(1).hi) },
+        KnownResult::Clamp => range(1).hull(range(2)),
+        KnownResult::SaturatingPow if range(0).lo >= 1 => Interval { lo: 1, hi: all.hi },
+        KnownResult::SaturatingPow => all,
     }
 }
 

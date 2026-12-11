@@ -409,3 +409,28 @@ fn ranges_repeated_length_reads() {
         assert_eq!(checked(src), vec![Sub], "{src}");
     }
 }
+
+/// The results of the compiler-known functions (`known_results`): `max` and `min` return one of their arguments and
+/// are ordered with them, `clamp` lies between its bounds.
+#[test]
+fn ranges_results_of_known_functions() {
+    assert!(proven("u64 f(u32 s) { 150 - (s.min(20) * 5) as u64 }"));
+    assert!(proven("usize f(usize m, usize w) { m - w.min(m) }"));
+    assert!(proven("u8 f(u8 x) { x.min(100) + x.clamp(0, 100) + 50 }"));
+    // a receiver read from a field may be any value of its type: the minimum is still at most 20
+    assert!(proven("struct G(u32 score)\nu64 f(&G g) { 150 - (g.score.min(20) * 5) as u64 }"));
+    // `used + 1 <= max`, and `used <= used + 1`
+    assert_eq!(checked("usize f(usize w, usize u) { (w / 2).max(u + 1) - u }"), vec![Add]);
+}
+
+#[test]
+fn ranges_results_of_known_functions_keep_what_they_cannot_prove() {
+    // the larger of two `u8` values may be 255
+    assert_eq!(checked("u8 f(u8 x) { x.max(1) + 1 }"), vec![Add]);
+    // `k <= m` ends where the copy of `m` is rewritten
+    assert_eq!(checked("usize f(usize m, usize w) { k := w.min(m)\n mut n := m\n n = pick(0)\n n - k }"), vec![Sub]);
+    // `n = n.max(1)` is at least 1, not at least the old `n`
+    assert_eq!(checked("usize f(usize n0, usize w) { mut n := n0\n mut v := n\n n = n.max(1)\n n - v }"), vec![Sub]);
+    // a function of the program is no known function
+    assert_eq!(checked("usize min(usize a, usize b) { b }\nusize f(usize m, usize w) { m - min(w, m) }"), vec![Sub]);
+}

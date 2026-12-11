@@ -97,6 +97,10 @@ point of a function:
 - copies (`y := x`), lengths (of arrays: their constant length), whole slices (`xs[..].len` is `xs.len`) and
   checked arithmetic with constants (`n - 1` is exactly one less than `n`; it would panic otherwise);
 - the function's own preconditions and the conditions of the variables it reads;
+- the results of the standard functions `max`, `min`, `clamp` and `saturating_pow` on integers (since 0.0.9):
+  `n.max(1)` is at least 1 and at least `n`, `a.min(b)` at most both, `x.clamp(2, 9)` between 2 and 9, and a power
+  of a nonzero base is not 0. The same results remove division checks (`t / n.max(1)`) and overflow checks
+  (`m - k.min(m)`);
 - for a `context` block: the facts about the values it captures by value at its start.
 
 A fact holds until an action that *might* change a value it mentions: an assignment to (a part of) the variable, a
