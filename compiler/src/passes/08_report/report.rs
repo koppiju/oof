@@ -8,6 +8,7 @@
 
 mod attribution;
 pub mod capabilities;
+pub mod checked_operations;
 pub mod groups;
 mod held_views;
 pub mod json;

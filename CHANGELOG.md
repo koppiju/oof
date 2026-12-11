@@ -8,6 +8,9 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The language server shows the arithmetic checks that remain (overflow, division by zero, shift amount, negation)
+  as hints with the code `arithmetic`, and slices whose bounds are not proven as information notes like bounds
+  checks; the hover explains each check and how to make it static, with the missing precondition as a quick fix.
 - Added `poof fmt [<paths>] [--check] [--diff]`, a source formatter: indentation, spacing, one statement per line,
   braces of multi-line blocks and breaking of over-long lines, keeping comments and blank lines; optional rules
   `trailing-comma` (on by default), `sort-uses` and `blank-lines`, configured in `[fmt]` of `poof.toml`. The

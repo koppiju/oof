@@ -22,6 +22,23 @@ While you type, the server checks the open files, including changes that are not
 
 Bookkeeping and blocking operations that remain are shown the same way; entries of `unsafe` contexts are not shown.
 
+*Since 0.0.12 (preview).* The checks of operations that are no entries of the instrumentation report are shown too:
+
+- a **slice** `a[lo..hi]` whose bounds are not proven: severity *information*, like a bounds check;
+- an **arithmetic check**: an overflow of `+`, `-`, `*` or of the negation of a signed integer, a division or
+  remainder by a divisor that may be 0 (or `MIN / -1`), a shift by an amount that may be out of range. These have
+  severity *hint* and the diagnostic code `arithmetic`, so editors show them unobtrusively (VS Code: faint dots
+  under the operation) and clients can style them apart. They are the integer operations that `--report=panics`
+  lists ([capabilities](../../language-reference/book/items/capabilities.html#reports)); an arithmetic check
+  panics but never makes the program unsafe, so they can usually be neglected.
+
+Their hover explains what is checked and why it is not proven, and names a way to make the check static: the
+missing precondition (with a quick fix where it is one insertion, ``add the precondition `b != 0` ``), else a test
+before the operation (`if s <= 1000 && x <= 1000`, `if d != 0`, `if s < 32`), a mask (`s & 31`), a wider type
+(`a as u64 + b as u64`) or the [wrapping and saturating
+operators](../../language-reference/book/expr/operators.html#wrapping-and-saturating-arithmetic) (`+%`, `+|`). The
+instances of a generic function share one note per operation; the functions of liboof get none.
+
 Editors show the message of a diagnostic in the hover as plain text, next to the hover of the server. So that
 nothing is shown twice, the notes of a diagnostic go where they are shown once: a diagnostic whose notes the hover
 shows (a remaining runtime check) has only its headline as message, and the hover shows the notes as a formatted

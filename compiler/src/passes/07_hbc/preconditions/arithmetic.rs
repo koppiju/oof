@@ -21,6 +21,7 @@ use super::{Advice, Candidate, Term, alternative, assumed, moved, searched, sugg
 use crate::datastructures::instrumentation::Remedy;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{Body, Const, Local, Operand, Place, Rvalue, StatementKind};
+use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{IntTy, TyKind};
 use crate::passes::hbc::bounds::proves_arithmetic;
@@ -252,12 +253,17 @@ impl<'a, 'r> Arithmetic<'a, 'r> {
     /// The operation as written (`` `a + b` ``), or "the operation" if its source text is long.
     fn expression(&self, body: &Body, block: usize, statement: usize) -> String {
         let span = body.blocks[block].statements[statement].origin.span;
-        let source = &self.rel.tcx.program.module(self.rel.tcx.def_module(body.owner)).source;
-        let text = source.get(span.lo..span.hi).unwrap_or_default();
-        match text.contains('\n') || text.is_empty() || text.len() > 40 {
-            true => "the operation".to_string(),
-            false => format!("`{text}`"),
-        }
+        quoted_operation(&self.rel.tcx.program.module(self.rel.tcx.def_module(body.owner)).source, span)
+    }
+}
+
+/// The source text at `span` of `source` quoted (`` `a + b` ``), or "the operation" if it is empty, spans lines or
+/// is too long to read in a sentence.
+pub(crate) fn quoted_operation(source: &str, span: Span) -> String {
+    let text = source.get(span.lo..span.hi).unwrap_or_default();
+    match text.contains('\n') || text.is_empty() || text.len() > 40 {
+        true => "the operation".to_string(),
+        false => format!("`{text}`"),
     }
 }
 

@@ -23,8 +23,8 @@ impl FileView<'_> {
         let symbol = self.table().at(self.module, offset).filter(|(_, name)| !self.operator_after(*name, offset));
         let residual: Vec<(String, Span)> = self
             .analysis
-            .residual
-            .iter()
+            .runtime_notes()
+            .map(|(d, _)| d)
             .filter(|d| self.covers(d, offset))
             .filter_map(|d| Some((residual_text(d)?, d.span)))
             .collect();
