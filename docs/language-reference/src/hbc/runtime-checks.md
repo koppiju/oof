@@ -274,7 +274,9 @@ change the length of a growable array or a slice in a variable that no link poin
 the length of a slice is part of the slice, so only a write of the slice changes it); `push` and `pop` change only
 the length of their own array (and, through a link, possibly of another array of the same type reached through a
 link). An unsigned remainder `x % n` is below `n`, so `v[i % v.len]` and `for i in 0..n { .. v[(i * 7 + 3) % n] .. }`
-with `n := v.len` need no check.
+with `n := v.len` need no check. A slice of a fixed array stored in a variable (`a[..]`) points into the variable
+like a link: once one is taken, writes through slices and calls may change the array's elements (and the lengths
+of growable arrays stored in it).
 
 Where a bounds check is not proven only because the function does not state a fact about a parameter that its
 callers know (`players.len > 0`, `i < a.len`), the report names that fact as a precondition and offers it as a quick

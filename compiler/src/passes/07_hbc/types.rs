@@ -278,11 +278,12 @@ impl<'a> TypeRel<'a> {
         *self.resizes.borrow_mut() = Some(summaries);
     }
 
-    /// Whether a call of `f` keeps the length of the caller's sequence at `q` (of type `ty`): `f`'s summary is known
-    /// and does not change it.
-    pub fn call_keeps_length(&self, f: DefId, q: &Place, ty: Option<TyId>) -> bool {
+    /// Whether a call of `f` keeps the length of a caller's sequence of type `ty`, reached through a pointer or not
+    /// (`through_pointer`, [`super::lengths::Lengths::through_pointer`]): `f`'s summary is known and does not change
+    /// it.
+    pub fn call_keeps_length(&self, f: DefId, through_pointer: bool, ty: Option<TyId>) -> bool {
         let summaries = self.resizes.borrow();
-        matches!(summaries.as_ref().and_then(|m| m.get(&f)), Some(Some(r)) if r.keeps(q, ty))
+        matches!(summaries.as_ref().and_then(|m| m.get(&f)), Some(Some(r)) if r.keeps(through_pointer, ty))
     }
 
     pub fn kind(&self, t: TyId) -> &'a TyKind {

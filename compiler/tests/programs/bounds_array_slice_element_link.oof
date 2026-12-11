@@ -1,0 +1,18 @@
+//@ panic: runtime check B0002 in main failed
+// A link to an element of a slice of a fixed array local points into the array: the callee writes `a[0]`
+// through it.
+use std.io
+
+u0 put(&mut u64 p) { *p = 100000 }
+
+u8 main() {
+    mut a := [0 as u64, 0, 0, 0]
+    []mut u64 s = a[..]
+    w := new [1 as u64, 2, 3]
+    usize k = 0
+    if (a[0] as usize) < w.len {
+        put(&mut s[k])
+        io::println(f"{w[a[0] as usize]}")
+    }
+    0
+}

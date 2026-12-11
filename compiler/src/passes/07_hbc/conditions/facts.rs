@@ -10,21 +10,20 @@
 //! | `Points(l, P)` | `l = &P`; `l = q` of a link `q` (`P` is `*q`) (`*l` is `P`: places through `*l` are read as places of `P`) | an assignment to `l`; any action that may change a link or owner that `P` is reached through (a write to a link `q` with `P` = `*q..` first restates the facts about `P` through `*l`) |
 //!
 //! A value may change by an assignment to (or a move out of, or `StorageLive` of) a place it overlaps, and — if it is
-//! reached through a dereference, is a global or is a local that a `mut` link or raw address is taken of
-//! ([`Body::writable_through_links`]; shared links cannot write) — by a write through a
-//! dereference, a call (other than printing or `len`), a destruction that runs a user destructor, and the
-//! acquisition or release of locks (other threads; shared-mutable storage changes only while its lock is held).
-//! A `StorageDead` ends the comparisons and implications that depend on the dead local (only a branch on the
-//! local, or its negation, uses them). A `u1` local a fact depends on is its condition and, for an implied fact,
-//! also that of the fact it implies (`Implied { c, .., Cmp { q, .. } }` from a join): writing either ends it.
-//! Values reached through index projections are not tracked. Lengths follow the
-//! rules the bounds analysis uses ([`super::super::lengths`]): a write into an element, a write through a link of a
-//! value without sequences or links in it, and a call keep the lengths that cannot change by them; `push` and `pop`
-//! end only the lengths of their array. A slice made from a link to a sequence, and a copy of a link to one, have its
-//! length; an unsigned remainder is below the divisor. A new growable array is empty and a `push` adds one to the
-//! length of its array; assigning a constant to a local restates the constant lengths relative to it, so that a loop
-//! pushing once per round of its counter keeps `len = counter`. A midpoint `lo + (hi - lo) / 2` of unsigned values
-//! lies between them.
+//! reached through a dereference, is a global or is a local that a `mut` link, `mut` slice or raw address is taken of
+//! ([`Body::writable_through_links`]; shared links cannot write) — by a write through a dereference (or into an element
+//! of a slice, which names the slice's target without one), a call (other than printing or `len`), a destruction that
+//! runs a user destructor, and the acquisition or release of locks (other threads; shared-mutable storage changes only
+//! while its lock is held). A `StorageDead` ends the comparisons and implications that depend on the dead local (only a
+//! branch on the local, or its negation, uses them). A `u1` local a fact depends on is its condition and, for an
+//! implied fact, also that of the fact it implies (`Implied { c, .., Cmp { q, .. } }` from a join): writing either ends
+//! it. Values reached through index projections are not tracked. Lengths follow the rules the bounds analysis uses
+//! ([`super::super::lengths`]): a write into an element, a write through a link of a value without sequences or links
+//! in it, and a call keep the lengths that cannot change by them; `push` and `pop` end only the lengths of their array.
+//! A slice made from a link to a sequence, and a copy of a link to one, have its length; an unsigned remainder is below
+//! the divisor. A new growable array is empty and a `push` adds one to the length of its array; assigning a constant to
+//! a local restates the constant lengths relative to it, so that a loop pushing once per round of its counter keeps
+//! `len = counter`. A midpoint `lo + (hi - lo) / 2` of unsigned values lies between them.
 //!
 //! Integer constants (and `u1`, `char`) are [`Val::Int`]; facts between integers are normalized to non-strict
 //! constraints (`a < b` is `a <= b - 1`).
@@ -384,7 +383,7 @@ impl<'r> Facts<'r> {
     /// Whether the value at `p` may change without an assignment naming its place: through links, by callees or
     /// other threads.
     fn volatile(&self, p: &Place) -> bool {
-        p.global.is_some() || p.has_deref() || self.addressed.contains(&p.local) || self.sync(p)
+        p.global.is_some() || self.lengths.through_pointer(p) || self.addressed.contains(&p.local) || self.sync(p)
     }
 
     /// Whether the length of the sequence at `p` may change without an assignment naming its place: the volatile
@@ -395,7 +394,8 @@ impl<'r> Facts<'r> {
     }
 
     /// Whether links may point to (a part of) the storage of `p`, which is not reached through a dereference: a
-    /// global, a local that a link (shared or `mut`) or raw address is taken of, or shared-mutable storage.
+    /// global, a local that a link (shared or `mut`), a slice of its array or a raw address is taken of, or
+    /// shared-mutable storage.
     fn linkable(&self, p: &Place) -> bool {
         p.global.is_some() || self.linked.contains(&p.local) || self.sync(p)
     }
@@ -425,7 +425,7 @@ impl<'r> Facts<'r> {
             v => v.place().is_some_and(|q| q.may_overlap(&p) || reached(q)),
         };
         kill(s, &overwritten, &|l| Some(l) == local);
-        if p.has_deref() {
+        if self.lengths.through_pointer(&p) {
             self.kill_aliased(s, self.lengths.write_may_resize(&p));
         }
     }
@@ -553,7 +553,7 @@ impl<'r> Facts<'r> {
         let v = Val::At(target.clone());
         let condition = |f: &Fact| f.conditions().any(|c| Some(c) == target.whole_local());
         let about = take_about(s, &v, &condition);
-        if target.has_deref() {
+        if self.lengths.through_pointer(target) {
             self.kill_volatile(s);
         }
         s.extend(shifted(about, &v, k));
