@@ -82,9 +82,9 @@ Since 0.0.6 the kind is called *unsafe*; before, it was called *assumption*.
 
 ## Deliberate leaks
 
-*Since 0.0.7.* Every `ignore p`, which gives up an [owning raw pointer](../types/indirection.md#owning-raw-pointers)
-without freeing its memory, is an entry of kind *leak* with the code `M` (category *memory*). Like unsafe contexts,
-leaks cause no runtime work; they are listed so that every place where memory is deliberately not freed can be found.
+*Since 0.0.7.* `ignore(p)`, which gives up an [owning raw pointer](../types/indirection.md#owning-raw-pointers)
+without freeing its memory, is written in the source like the [explicit operations](#explicit-operations) below,
+so it is not an entry of the report.
 
 ## Explicit operations
 

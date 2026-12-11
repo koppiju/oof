@@ -152,7 +152,6 @@ fn sx(e: &Expr) -> String {
         ExprKind::New(e) => format!("(new {})", sx(e)),
         ExprKind::NewBuffer(t) => format!("(newbuf {})", ty_str(t)),
         ExprKind::Discard(e) => format!("(discard {})", sx(e)),
-        ExprKind::Ignore(e) => format!("(ignore {})", sx(e)),
         ExprKind::FStr(parts) => {
             let parts: Vec<String> = parts
                 .iter()
@@ -420,7 +419,6 @@ fn prefix_operators() {
     assert_eq!(e("- -a"), "(neg (neg a))");
     assert_eq!(e("-a * b"), "(* (neg a) b)");
     assert_eq!(e("discard f()"), "(discard (call f))");
-    assert_eq!(e("ignore p"), "(ignore p)");
     // the type arguments of an associated function's type (D127)
     assert_eq!(e("Vector[u8]::empty()"), "(call Vector::empty::[u8])");
     assert_eq!(e("Pair[i32, u1]::make(1, true)"), "(call Pair::make::[i32, u1] 1 true)");

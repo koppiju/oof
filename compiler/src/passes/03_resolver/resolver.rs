@@ -131,6 +131,7 @@ fn std_module_intrinsics(name: &str) -> &'static [(&'static str, Intrinsic)] {
         PRELUDE => &[
             ("replace", Intrinsic::Replace),
             ("swap", Intrinsic::Swap),
+            ("ignore", Intrinsic::Ignore),
             ("unlinked", Intrinsic::Unlinked),
             ("owns", Intrinsic::Owns),
             ("unviewed", Intrinsic::Unviewed),

@@ -746,6 +746,7 @@ impl<'r> LinkFlow<'r> {
             | Intrinsic::Print
             | Intrinsic::Len
             | Intrinsic::Cancelled
+            | Intrinsic::Ignore
             | Intrinsic::Unlinked
             | Intrinsic::Owns
             | Intrinsic::Unviewed

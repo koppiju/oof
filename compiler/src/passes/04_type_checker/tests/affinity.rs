@@ -56,9 +56,9 @@ fn affine_types_without_destructor_need_affine_fields() {
     // D128: an owning raw pointer must be consumed by code the programmer writes
     err(
         "struct Buf(#own u8 data)\nu8 main() { 0 }",
-        "an owning raw pointer `#own T` must be freed, passed on or `ignore`d explicitly",
+        "an owning raw pointer `#own T` must be freed, passed on or given up with `ignore(p)` explicitly",
     );
-    ok("linear struct Buf(#own u8 data)\nimpl Buf { u0 drop(Self self) { ignore self.data } }\nu8 main() { 0 }");
+    ok("linear struct Buf(#own u8 data)\nimpl Buf { u0 drop(Self self) { ignore(self.data) } }\nu8 main() { 0 }");
     err_labeled(
         "linear struct L(i32 v)\nimpl L { @implicit u0 drop(Self self) {} }\nstruct A(*L l)\nu8 main() { 0 }",
         "the values of `A` cannot be destroyed implicitly: field `l` cannot",

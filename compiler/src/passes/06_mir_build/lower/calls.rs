@@ -111,6 +111,8 @@ impl Builder<'_, '_> {
             Intrinsic::Unlinked | Intrinsic::Owns | Intrinsic::Unviewed | Intrinsic::Unlocked => {
                 self.predicate_into(dest, kind, args)
             }
+            // the type checker lowers `ignore(p)` to `ExprKind::Leak`
+            Intrinsic::Ignore => {}
         }
     }
 

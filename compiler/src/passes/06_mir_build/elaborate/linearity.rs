@@ -294,7 +294,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
     /// its type.
     fn how_to_consume(&self, rule: &Rule) -> String {
         if let Rule::OwnRaw = rule {
-            return "pass it on (to the function that frees it) or give it up with `ignore`".to_string();
+            return "pass it on (to the function that frees it) or give it up with `ignore(p)`".to_string();
         }
         let (fns, owner) = match rule {
             Rule::Promise => (vec!["Promise::join".to_string(), "Promise::cancel".to_string()], None),
@@ -380,7 +380,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
                 let p = named.unwrap_or("p");
                 return format!(
                     "hint: pass `{p}` to the function that frees the memory (e.g. `free({p})`), return or store it, or \
-                     leak the memory deliberately with `ignore {p}`"
+                     leak the memory deliberately with `ignore({p})`"
                 );
             }
             Rule::Explicit(s) | Rule::Private(s) => *s,

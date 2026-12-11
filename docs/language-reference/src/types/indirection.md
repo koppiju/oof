@@ -146,8 +146,9 @@ raw pointer is *linear*. Every `#own T` value must be consumed exactly once, by
 
 - passing it by value (to `free`, to a function that stores it, ...), returning it, or storing it in a field or
   variable, or
-- `ignore p`, a deliberate leak of the memory, which the [instrumentation report](../hbc/report.md) lists (entry
-  kind *leak*, `M`).
+- `ignore(p)` (or `p->ignore()`), a function of the prelude that gives the pointer up without freeing its memory:
+  a deliberate leak, written in the source (and therefore not an entry of the
+  [instrumentation report](../hbc/report.md)).
 
 Letting it go out of scope is a compile error with these options as hints. `#own T` is always mutable (there is no
 `#own mut T`). Using it as an address does not consume it: arithmetic (`p + 1`), indexing (`p[i]`, an address, see

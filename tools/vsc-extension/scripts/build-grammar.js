@@ -24,7 +24,7 @@ const alt = (words) => words.join('|');
 /** All reserved words of the lexer. */
 const KEYWORDS = [
     'as', 'assume', 'break', 'catch', 'class', 'context', 'continue', 'discard', 'else', 'enum', 'errset', 'extend',
-    'extern', 'false', 'fn', 'for', 'if', 'ignore', 'impl', 'in', 'lock', 'loop', 'match', 'mut', 'new', 'none', 'oof',
+    'extern', 'false', 'fn', 'for', 'if', 'impl', 'in', 'lock', 'loop', 'match', 'mut', 'new', 'none', 'oof',
     'override', 'pub', 'return', 'Self', 'sizeof', 'some', 'static', 'struct', 'this', 'trait', 'true', 'typeof',
     'unsafe', 'use', 'while',
 ];
@@ -327,7 +327,6 @@ const repository = {
             { name: 'keyword.control.import.oof', match: '\\b(?:use|extend)\\b' },
             // `discard` has the colour of control flow (0.0.7)
             { name: 'keyword.control.discard.oof', match: '\\bdiscard\\b' },
-            { name: 'keyword.other.ignore.oof', match: '\\bignore\\b' },
             // `unsafe` has the colour of control flow (D126)
             { name: 'keyword.control.unsafe.oof', match: '\\bunsafe\\b' },
             { name: 'storage.type.$0.oof', match: '\\b(?:struct|enum|trait|impl|errset|extern)\\b' },

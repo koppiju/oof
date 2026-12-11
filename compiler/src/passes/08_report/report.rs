@@ -41,8 +41,7 @@ const TEST_HINT: &str = "the test reads at run time what is recorded about links
 /// Order of the entries of an item: source position, category code, ordinal.
 type SortKey = (usize, u8, u32);
 
-/// An `unsafe` context or a deliberate leak: an entry of kind *unsafe* or *leak* that does not come from the
-/// instrumentation table.
+/// An `unsafe` context: an entry of kind *unsafe* that does not come from the instrumentation table.
 struct SourceEntry {
     item: DefId,
     span: Span,
@@ -121,15 +120,6 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, explicit: boo
         hint: "the programmer is responsible for the safety of this code (see 'Unsafe code and FFI')",
     };
     summary.unsafe_contexts = add_source_entries(program, &mut items, unsafe_contexts(program, typed), &unsafe_entry);
-    let leak_entry = SourceKind {
-        code: 'M',
-        kind: EntryKind::Leak,
-        category: "memory",
-        reason: "the memory of the owning raw pointer is never freed",
-        hint: "free the memory instead (pass the pointer to the function that frees it), unless it must live until the \
-               program ends",
-    };
-    summary.leaks = add_source_entries(program, &mut items, leaks(program, typed), &leak_entry);
     let mut out: Vec<(DefId, ItemReport)> = items
         .into_iter()
         .map(|(item, mut entries)| {
@@ -296,26 +286,6 @@ fn bodies<'t>(program: &'t Program, typed: &'t Typed) -> impl Iterator<Item = (&
     all.filter(move |(d, _)| !program.module(def_module(program, **d)).name.starts_with("std."))
 }
 
-/// The deliberate leaks `ignore p` of all bodies (D128).
-fn leaks(program: &Program, typed: &Typed) -> Vec<SourceEntry> {
-    let mut out = Vec::new();
-    for (def, body) in bodies(program, typed) {
-        for e in &body.exprs {
-            let ExprKind::Leak(address) = e.kind else { continue };
-            let pointer = match body.expr(address).kind {
-                ExprKind::Cast(p) => body.expr(p),
-                _ => body.expr(address),
-            };
-            let operation = match pointer.kind {
-                ExprKind::Local(l) => format!("deliberate leak (`ignore`) of the owning raw pointer `{}`", body.local(l).name),
-                _ => "deliberate leak (`ignore`) of an owning raw pointer".to_string(),
-            };
-            out.push(SourceEntry { item: *def, span: e.span, operation });
-        }
-    }
-    out
-}
-
 /// The `unsafe` contexts of all bodies (outermost ones only).
 fn unsafe_contexts(program: &Program, typed: &Typed) -> Vec<SourceEntry> {
     let mut out = Vec::new();
@@ -363,12 +333,8 @@ pub fn summary_line(report: &Report) -> String {
         0 => String::new(),
         n => format!(", {}", plural(n, "blocking operation", "blocking operations")),
     };
-    let leaks = match s.leaks {
-        0 => String::new(),
-        n => format!(", {}", plural(n, "deliberate leak", "deliberate leaks")),
-    };
     format!(
-        "hbc: {} ({assumed}with {}), {}{blocking}{tests}{leaks} in {}; {} of {} runtime operations eliminated \
+        "hbc: {} ({assumed}with {}), {}{blocking}{tests} in {}; {} of {} runtime operations eliminated \
          statically{mode}{}",
         plural(s.checks, "check", "checks"),
         plural(s.bookkeeping, "bookkeeping operation", "bookkeeping operations"),

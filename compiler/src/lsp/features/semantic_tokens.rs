@@ -7,7 +7,7 @@
 //! `keyword.control`); the others have token types of their own (declaring, modifying and constant keywords, the
 //! modifiers `pub`, `copy` and `linear`), which the VS Code extension maps to the TextMate scopes its grammar gives
 //! them, so both colour a word alike. `as` and the contextual `own` of `#own T` are modifying keywords like `mut` (0.0.7). The
-//! keywords that are operators (`new`, `typeof`, `sizeof`), `this`, `Self`, `ignore` and the reserved words
+//! keywords that are operators (`new`, `typeof`, `sizeof`), `this`, `Self` and the reserved words
 //! are left to the grammar. Keywords in the holes of f-strings are classified too.
 //!
 //! Names are classified by the symbol table (uses and declarations), primitive types and type parameters by their
@@ -271,7 +271,7 @@ fn keyword_token_type(k: Keyword) -> Option<TokenType> {
         K::Mut | K::Override | K::As => TokenType::ModifierKeyword,
         K::Pub => TokenType::VisibilityModifier,
         K::True | K::False | K::None | K::Some => TokenType::ConstantKeyword,
-        K::New | K::Typeof | K::Sizeof | K::This | K::SelfType | K::Ignore | K::Class | K::Static => {
+        K::New | K::Typeof | K::Sizeof | K::This | K::SelfType | K::Class | K::Static => {
             return None;
         }
     })

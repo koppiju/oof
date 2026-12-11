@@ -251,8 +251,8 @@ pub enum ExprKind {
     New(ExprId),
     NewBuffer,
     Discard(ExprId),
-    /// `ignore e` (D128): `e` is an owning raw pointer converted to its address (`Cast` to `usize`), which consumes
-    /// it without freeing the memory; the address is dropped. Listed in the instrumentation report as a leak.
+    /// `ignore(e)` (D128): `e` is an owning raw pointer converted to its address (`Cast` to `usize`), which consumes
+    /// it without freeing the memory; the address is dropped. Written in the source, so not a report entry.
     Leak(ExprId),
     /// `assume cond` (type `u0`): `cond` is a `u1` expression without side effects, checked at run time and a fact
     /// for the static analyses afterwards (D104)
@@ -522,6 +522,9 @@ pub enum Intrinsic {
     Print,
     /// `replace(&mut place, value)`
     Replace,
+    /// `ignore(p)` / `p->ignore()` (D128): gives up the owning raw pointer `p` without freeing its memory; the type
+    /// checker lowers it to [`ExprKind::Leak`]
+    Ignore,
     /// `swap(&mut a, &mut b)`
     Swap,
     /// `x.len` of arrays, slices and buffers; `args[0]` is the array place, the slice link or the growable
@@ -558,6 +561,7 @@ impl Intrinsic {
             Intrinsic::Print => "io::print",
             Intrinsic::Replace => "replace",
             Intrinsic::Swap => "swap",
+            Intrinsic::Ignore => "ignore",
             Intrinsic::Len => "len",
             Intrinsic::Push => "push",
             Intrinsic::Pop => "pop",

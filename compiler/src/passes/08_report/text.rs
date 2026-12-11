@@ -78,13 +78,12 @@ pub fn summary(sum: &ReportSummary) -> String {
     };
     let optional = |n: usize, one: &str, many: &str| if n == 0 { String::new() } else { format!(", {}", plural(n, one, many)) };
     format!(
-        "{} ({assumed}with {}), {} unsafe{}{}{} in {}{}\n",
+        "{} ({assumed}with {}), {} unsafe{}{} in {}{}\n",
         plural(sum.checks, "check", "checks"),
         plural(sum.bookkeeping, "bookkeeping operation", "bookkeeping operations"),
         sum.unsafe_contexts,
         optional(sum.blocking, "blocking", "blocking"),
         optional(sum.tests, "test", "tests"),
-        optional(sum.leaks, "leak", "leaks"),
         plural(sum.functions, "function", "functions"),
         disabled_note(sum),
     )

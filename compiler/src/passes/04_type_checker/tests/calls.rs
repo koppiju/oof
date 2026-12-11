@@ -270,13 +270,14 @@ fn owning_raw_pointers() {
                  #mut u8 s = p\n unsafe free(p)\n 0 }}"));
     // a plain pointer becomes owning only in an unsafe context
     err(
-        &format!("{ext}u8 main() {{ mut u8 x = 1\n &mut u8 l = &mut x\n #mut u8 q = l as #mut u8\n #own u8 p = q as #own u8\n ignore p\n 0 }}"),
+        &format!("{ext}u8 main() {{ mut u8 x = 1\n &mut u8 l = &mut x\n #mut u8 q = l as #mut u8\n #own u8 p = q as #own u8\n ignore(p)\n 0 }}"),
         "requires an unsafe context",
     );
-    err_main("u8 x = 1\nignore x", "only owning raw pointers can be leaked with `ignore`");
+    err_main("u8 x = 1\nignore(x)", "only owning raw pointers can be leaked with `ignore`");
+    err_main("ignore()", "`ignore` takes one owning raw pointer, found 0 arguments");
     // through a frozen place the owning pointer only reads
     err(
-        "linear struct B(#own u8 data)\nimpl B { u0 .poke() { unsafe *this.data = 1 } u0 drop(Self self) { d := self.data\n ignore d } }\n\
+        "linear struct B(#own u8 data)\nimpl B { u0 .poke() { unsafe *this.data = 1 } u0 drop(Self self) { d := self.data\n d->ignore() } }\n\
          u8 main() { 0 }",
         "cannot assign to this place",
     );

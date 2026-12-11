@@ -152,7 +152,7 @@ impl<'p> Checker<'p> {
                     ));
                 if linear.iter().any(|m| self.is_owning_raw(m.ty)) {
                     d = d.note(
-                        "an owning raw pointer `#own T` must be freed, passed on or `ignore`d explicitly: only code \
+                        "an owning raw pointer `#own T` must be freed, passed on or given up with `ignore(p)` explicitly: only code \
                          you write can do that",
                     );
                 }

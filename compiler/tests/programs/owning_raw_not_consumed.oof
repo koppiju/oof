@@ -1,5 +1,5 @@
 //@ compile-fail: value of linear type `#own u8` must be consumed
-// An owning raw pointer must be freed, passed on or given up with `ignore` (D128).
+// An owning raw pointer must be freed, passed on or given up with `ignore(p)` (D128).
 extern "C" {
     #own u8 malloc(usize bytes)
 }

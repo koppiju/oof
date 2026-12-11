@@ -32,7 +32,7 @@ change when the server starts. In VS Code's default dark themes (Dark Modern, Da
 | `mut` `smu` `override` `as` `own` (of `#own T`) | `storage.modifier.*` | `modifierKeyword` (`smu`: grammar only) | dark blue `#569CD6` |
 | `true` `false` `none` `some` | `constant.language.*` | `constantKeyword` | dark blue `#569CD6` |
 | `pub` `copy` `linear` | `storage.modifier.* variable.other.enummember.oof` | `visibilityModifier` | light blue `#4FC1FF` (like variants) |
-| `new` `typeof` `sizeof`, `this`, `Self`, `ignore` | `keyword.operator.*`, `variable.language.this`, `entity.name.type.self`, `keyword.other.ignore` | none (grammar only) | as the theme colours these scopes |
+| `new` `typeof` `sizeof`, `this`, `Self` | `keyword.operator.*`, `variable.language.this`, `entity.name.type.self` | none (grammar only) | as the theme colours these scopes |
 | attributes with their arguments: `@tls`, `@impl(Clone, Fmt)`, `@!static(bounds)` | `entity.other.attribute-name.oof` (one token) | `attribute` (one token) | violet `#B180D7`, bold (a default of the extension) |
 | f-string holes `f"x = {x:>8}"` | `meta.embedded.line.oof` (code), `constant.other.placeholder.oof` (`:>8`) | the words in the hole | as code |
 

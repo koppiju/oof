@@ -97,6 +97,8 @@ impl Cx<'_> {
             Intrinsic::Unlinked | Intrinsic::Owns | Intrinsic::Unviewed | Intrinsic::Unlocked => {
                 "/* memory predicates are tests */".to_string()
             }
+            // the type checker lowers `ignore(p)` to a leak
+            Intrinsic::Ignore => String::new(),
             Intrinsic::Swap => {
                 let (Some(a), Some(b)) = (args.first(), args.get(1)) else { return "/* malformed swap */".into() };
                 let aty = self.operand_ty(f, a);

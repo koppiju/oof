@@ -312,6 +312,7 @@ impl LinkFlow<'_> {
             | Intrinsic::Print
             | Intrinsic::Len
             | Intrinsic::Cancelled
+            | Intrinsic::Ignore
             | Intrinsic::Unlinked
             | Intrinsic::Owns
             | Intrinsic::Unviewed

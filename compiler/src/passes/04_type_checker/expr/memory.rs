@@ -61,10 +61,22 @@ impl<'p> Checker<'p> {
         self.add_derived_expr(ExprKind::Coerce { kind: Coercion::RawAddress, expr: v }, plain, v)
     }
 
-    /// `ignore e` (D128): the owning raw pointer `e` is consumed without freeing its memory, a deliberate leak that
-    /// the instrumentation report lists. Other values are destroyed or consumed as their type says.
-    pub(super) fn check_ignore(&mut self, inner: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
-        let v = self.check_expr(inner, Expect::None);
+    /// `ignore(p)` (D128): the owning raw pointer `p` is consumed without freeing its memory, a deliberate leak
+    /// written in the source (so not a report entry, like the explicit operations of D141).
+    pub(super) fn call_ignore(&mut self, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
+        let [arg] = args else {
+            let d = self
+                .err(span, format!("`ignore` takes one owning raw pointer, found {} arguments", args.len()))
+                .note("`ignore(p)` gives up the owning raw pointer `p` (`#own T`) without freeing its memory")
+                .hint("write `ignore(p)` or `p->ignore()`");
+            return self.reject(d, origin);
+        };
+        let v = self.check_expr(&arg.value, Expect::None);
+        self.ignore_value(v, arg.value.span, span, origin)
+    }
+
+    /// The leak of the value `v` (written at `at`) by `ignore` (at `span`), also for `v->ignore()`.
+    pub(super) fn ignore_value(&mut self, v: ExprId, at: Span, span: Span, origin: ast::NodeId) -> ExprId {
         let t = self.ety_default(v);
         let unit = self.common.unit;
         match self.kind_of(t) {
@@ -78,8 +90,8 @@ impl<'p> Checker<'p> {
                 let ts = self.ty_str(t);
                 let d = self
                     .err(span, format!("only owning raw pointers can be leaked with `ignore`, found `{ts}`"))
-                    .local_label(inner.span, format!("this has type `{ts}`"))
-                    .note("`ignore p` gives up an owning raw pointer `#own T` without freeing its memory")
+                    .local_label(at, format!("this has type `{ts}`"))
+                    .note("`ignore(p)` gives up an owning raw pointer `#own T` without freeing its memory")
                     .hint("destroy the value with `discard`, or consume it with its destructor");
                 self.reject(d, origin)
             }

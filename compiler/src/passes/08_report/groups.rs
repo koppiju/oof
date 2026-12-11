@@ -1,7 +1,7 @@
 //! The report grouped by check (D133): every remaining check (or test of a memory predicate) with the bookkeeping
 //! operations that exist only so that it can see what they maintain. A bookkeeping operation needed by several checks
 //! belongs to each of them; one whose checks are not in the report (full instrumentation keeps everything) stands on
-//! its own, like unsafe contexts, leaks and blocking operations.
+//! its own, like unsafe contexts and blocking operations.
 
 use std::collections::{HashMap, HashSet};
 

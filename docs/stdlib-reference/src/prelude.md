@@ -31,8 +31,12 @@ pub trait Clone {
 ```oof
 T replace[T](&mut T place, T value)    // stores `value` in `place` and returns the previous value
 u0 swap[T](&mut T a, &mut T b)         // exchanges the values of `a` and `b`
+u0 ignore[T](#own T p)                 // gives up the owning raw pointer `p` without freeing its memory
 ```
 
-Both are intrinsics. They are the way to move a value out of a place the compiler cannot leave moved-out, such as the
+`ignore` (*since 0.0.7*) consumes an [owning raw pointer](../../language-reference/book/types/indirection.html#owning-raw-pointers)
+as a deliberate leak; it is also called as `p->ignore()`.
+
+`replace` and `swap` are intrinsics. They are the way to move a value out of a place the compiler cannot leave moved-out, such as the
 target of a link: `old := replace(&mut node.next, none)`
 ([explicit moves and swaps](../../language-reference/book/ownership/copy-move.html#explicit-moves-and-swaps)).

@@ -493,8 +493,6 @@ pub enum ExprKind {
     NewBuffer(Type),
     /// `discard e`
     Discard(Box<Expr>),
-    /// `ignore e`: the owning raw pointer `e` is consumed without freeing its memory, a deliberate leak (D128)
-    Ignore(Box<Expr>),
     /// `assume cond`: the condition is checked at run time (a panic if it is false) and is a fact for the static
     /// analyses afterwards (D104)
     Assume(Box<Expr>),

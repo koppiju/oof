@@ -1,6 +1,6 @@
 //! The report as source excerpts (`--report`, unless `--diagnostics=plain`): an advice per check at its site, with
 //! the bookkeeping it needs as labelled locations (D133), what it checks, why it is needed, why it is not proven and
-//! the hints as notes and help; entries without a check (unsafe contexts, leaks, blocking operations) get an advice of
+//! the hints as notes and help; entries without a check (unsafe contexts, blocking operations) get an advice of
 //! their own. The [summary](super::text::summary) follows.
 //!
 //! ```text
