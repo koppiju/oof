@@ -214,12 +214,18 @@ fn isolation_of_storage_lent_to_quiet_contexts_is_proven() {
                 i64 r = Future::join(p) + Future::join(q)\n 0 }";
     let o = run(&format!("@copy struct View([]i64 s)\n{sum}{}", main.replace("CALLEE", "sum")));
     assert!(o.all_proven("main", RtKind::IsolationCheck));
-    // a context that takes a slice of the array is not quiet: while it runs, the count of the array is not zero
+    // a context that takes a slice of the array is not quiet: while it runs, the count of the array is not zero; but
+    // it is bounded by its join, and the only links into the array are those of contexts that read it, so the second
+    // start (whose check does not count the links of running readers) is proven as well
     let first = "i64 first(&[i64] v) { s := v[..]\n s[0] }\n";
     let o = run(&format!("@copy struct View([]i64 s)\n{first}{}", main.replace("CALLEE", "first")));
     let v = o.verdicts("main", RtKind::IsolationCheck);
-    assert_eq!(v[0], Verdict::Proven, "no context runs yet");
-    assert!(matches!(v[1], Verdict::Residual(_)), "the first context may hold a slice: {v:?}");
+    assert_eq!(v, vec![Verdict::Proven, Verdict::Proven], "only readers link into the array");
+    // a context lent the array for writing keeps the check of a later reader
+    let poke = "i64 poke(&mut [i64] v) { v[0] = 1\n 0 }\n";
+    let main_w = main.replace("q := thread::spawn { CALLEE(&d) }", "q := thread::spawn { poke(&mut d) }");
+    let o = run(&format!("@copy struct View([]i64 s)\n{first}{poke}{}", main_w.replace("CALLEE", "first")));
+    assert_eq!(o.verdicts("main", RtKind::IsolationCheck)[0], Verdict::Proven, "no context runs yet");
 }
 
 /// A linear handle owning an `N` (with [`BOX`]): its error-path destructor destroys the `N`, a lifetime check on the

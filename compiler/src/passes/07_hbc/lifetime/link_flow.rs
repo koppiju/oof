@@ -609,6 +609,11 @@ impl<'r> LinkFlow<'r> {
         s.get(&RETURN_PLACE).into_iter().flatten().copied().filter(|t| matches!(t, Tgt::Owned(_)))
     }
 
+    /// Whether the local holds futures, whose contexts it holds the links lent to until they are joined.
+    pub(crate) fn future_holder(&self, l: Local) -> bool {
+        self.futures.holder(l)
+    }
+
     /// Whether the local is a holder.
     pub fn holder(&self, l: Local) -> bool {
         l != RETURN_PLACE && self.rel.is_linkish(self.body.local(l).ty)

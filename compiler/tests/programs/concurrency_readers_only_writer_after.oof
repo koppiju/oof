@@ -1,0 +1,37 @@
+//@ run
+//@ report: 3 checks (3 bounds)
+// The second reader starts while the first holds a slice of the array: only readers link into it, so the start's
+// isolation check is proven (the running reader's links are not counted by it). A writer started after both joins
+// does not change that: it cannot run before the readers' starts.
+use std.io
+use std.thread
+
+i64 first(&[i64] v) {
+    s := v[1..]
+    mut i64 n = 0
+    for _ in 0..20000 { n += s[0] }
+    n
+}
+
+i64 total(&[i64] items) {
+    mut i64 n = 0
+    for &it in items { n += *it }
+    n
+}
+
+i64 poke(&mut [i64] v) {
+    v[0] = 9
+    0
+}
+
+u8 main() {
+    mut items := new [1i64, 2, 3]
+    t := thread::spawn first(&items)
+    u := thread::spawn total(&items)
+    a := t->join()
+    b := u->join()
+    w := thread::spawn poke(&mut items)
+    c := w->join()
+    io::println(f"{a} {b} {c} {items[0]}")
+    0
+}

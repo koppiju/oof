@@ -513,7 +513,9 @@ L0002  check  lifetime  overwriting `a` destroys its old value, and the compiler
 ```
 
 The isolation check of a task start (see [Concurrency](../concurrency.md)) is discharged the same way: a value
-that lies in a tracked region into which no link points is isolated. So is the isolation check of a value that
+that lies in a tracked region into which no link points is isolated. *Preview:* so is a variable that a task
+uses for reading while the only links into what it owns are those of other tasks that read it and are bounded by
+their join ([Isolation](../concurrency.md#isolation)). So is the isolation check of a value that
 moves into [`sync` storage](../concurrency.md#lock-blocks); there, a link variable that may point into the value
 and is used after the move is a compile error, like a link used after the destruction of its target.
 

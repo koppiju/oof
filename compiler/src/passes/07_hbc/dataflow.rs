@@ -1,7 +1,7 @@
 //! A small forward dataflow solver over MIR control-flow graphs, and a backward search for the calls that explain
 //! a diagnostic.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use crate::datastructures::ir::mir::{BlockId, Body, TerminatorKind};
 use crate::datastructures::span::Span;
@@ -167,6 +167,29 @@ fn on_cycle(succ: &[Vec<usize>]) -> Vec<bool> {
         }
     }
     cyclic
+}
+
+/// The blocks reachable from the end of each block in `from` (a block itself only if it lies on a cycle).
+pub(crate) fn reachable_from(body: &Body, from: impl Iterator<Item = usize>) -> HashMap<usize, Vec<bool>> {
+    let n = body.blocks.len();
+    let succ: Vec<Vec<usize>> = body
+        .blocks
+        .iter()
+        .map(|b| successors(&b.terminator.kind).map(|s| s.0 as usize).collect())
+        .collect();
+    from
+        .map(|start| {
+            let mut seen = vec![false; n];
+            let mut stack: Vec<usize> = succ[start].clone();
+            while let Some(x) = stack.pop() {
+                if !seen[x] {
+                    seen[x] = true;
+                    stack.extend(succ[x].iter().copied());
+                }
+            }
+            (start, seen)
+        })
+        .collect()
 }
 
 /// What a backward search does at a terminator.

@@ -322,7 +322,11 @@ variables of its own — and since then only functions that keep it sealed were 
 into its objects is left in another variable. A function keeps its link parameter sealed if every link it stores
 through the parameter points into objects the parameter's target owns (among them the objects the function moves
 there), it keeps no such link elsewhere, moves no object away, and has no other parameter with links or owners.
-`push_back` of the list below is such a function, so the list needs no check. Otherwise isolation is checked when the
+`push_back` of the list below is such a function, so the list needs no check. *Preview:* a variable used by a
+task for reading is isolated as well if the only links into its objects can be those of other running tasks that
+read it, each [bounded by its join](hbc/lifetime.md#tasks-bounded-by-their-join), and no task that writes it can
+have been started before: the check does not count the links of running readers, and once they are joined, their
+links have ended. Otherwise isolation is checked when the
 task starts, and the check is listed in the report with the code `T`: the check visits the value's ownership
 subtree, discounts the links between its objects, and fails if a counted link from outside points into it or one of
 its links points outside.

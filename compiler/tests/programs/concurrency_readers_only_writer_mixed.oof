@@ -1,0 +1,43 @@
+//@ run
+//@ report: 3 checks (2 bounds, 1 isolation)
+// A writer lent an element of the array and two readers lent the whole array are started in one loop. When the
+// second reader starts, the first one runs and links into the array; the writer's start may have run before (in
+// an earlier iteration), and a writer's links would be counted, so the check of the second start stays. (Here the
+// writer is joined before the readers start, and the check passes.)
+use std.io
+use std.thread
+
+i64 bump(&mut i64 c) {
+    for _ in 0..1000 { *c += 1 }
+    *c
+}
+
+i64 first(&[i64] v) {
+    s := v[1..]
+    mut i64 n = 0
+    for _ in 0..1000 { n += s[0] }
+    n
+}
+
+i64 peek(&[i64] a) {
+    mut i64 n = 0
+    for &x in a { n += *x }
+    n
+}
+
+u8 main() {
+    mut a := new [0i64, 1]
+    mut i64 t = 0
+    for i in 0..2 {
+        if i == 0 {
+            w := thread::spawn bump(&mut a[0])
+            t += w->join()
+        } else {
+            r := thread::spawn first(&a)
+            q := thread::spawn peek(&a)
+            t += r->join() + q->join()
+        }
+    }
+    io::println(f"{t}")
+    0
+}
