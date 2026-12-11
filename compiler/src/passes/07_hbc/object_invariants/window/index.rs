@@ -86,7 +86,7 @@ impl Window<'_> {
 
     /// The arguments of the term of a placement function with the holder at position `h` and the key at `kp`.
     fn term_args(st: &State, h: usize, kp: usize, holder: Sym, key: u32) -> Option<Vec<u32>> {
-        let ident = *st.idents.get(&holder)?;
+        let ident = *st.rare.idents.get(&holder)?;
         let mut args = vec![0; h.max(kp) + 1];
         args[h] = ident;
         args[kp] = key;
@@ -163,7 +163,7 @@ impl Window<'_> {
                         return Some("a stored link points to an object the index's holder may not own");
                     }
                 }
-                if !st.cuts.iter().all(|(q, p)| self.cut_unindexed(st, k, *q, *p)) {
+                if !st.rare.cuts.iter().all(|(q, p)| self.cut_unindexed(st, k, *q, *p)) {
                     return Some("an object left its holder while an index of an object above it may link to it");
                 }
                 None
@@ -225,10 +225,10 @@ impl<'r> Exec<'_, 'r> {
         let slot = Slot::Field(o, i);
         let mut ix = Ix::new(k, o, self.st.objs[o].kind != Kind::New);
         // (a field that was written with something else than an index value is not followed)
-        ix.tainted = self.st.lost.contains(&slot) || !self.st.is_unwritten(slot) || matches!(self.st.val(o, i), Some(v) if v != V::Unknown);
+        ix.tainted = self.st.rare.lost.contains(&slot) || !self.st.is_unwritten(slot) || matches!(self.st.val(o, i), Some(v) if v != V::Unknown);
         self.st.ixs.push(ix.into());
         let x = self.st.ixs.len() - 1;
-        if !self.st.lost.contains(&slot) {
+        if !self.st.rare.lost.contains(&slot) {
             if self.st.is_unwritten(slot) {
                 self.st.refine(self.w.inv, slot, V::Ix(x));
             } else {
@@ -333,9 +333,9 @@ impl<'r> Exec<'_, 'r> {
         }
         if self.w.inv.contains(&Candidate::ElemOwned(f.field)) && o != holder {
             let fact = Within { below: o, above: holder, holder };
-            if !self.st.within.contains(&fact) {
-                self.st.within.push(fact);
-                self.st.within_start.push(fact);
+            if !self.st.rare.within.contains(&fact) {
+                self.st.rare.within.push(fact);
+                self.st.rare.within_start.push(fact);
             }
         }
         if let Some(b) = b {
@@ -518,7 +518,7 @@ impl<'r> Exec<'_, 'r> {
 
     /// Records the facts about indexes the window starts with ([`State::assume_ix`]).
     pub(super) fn assume_ix(&mut self) -> Res<()> {
-        for fact in self.st.pending.assume_ix.clone() {
+        for fact in self.st.rare.pending.assume_ix.clone() {
             if !fact.locals().iter().all(|l| self.names_local(*l)) {
                 continue;
             }
@@ -579,7 +579,7 @@ impl<'r> Exec<'_, 'r> {
                 }
             }
         }
-        self.st.pending.assume_ix.clear();
+        self.st.rare.pending.assume_ix.clear();
         Ok(())
     }
 
@@ -601,7 +601,7 @@ impl<'r> Exec<'_, 'r> {
             return Ok(match self.st.get(slot) {
                 Some(V::Bucket(x, None)) if self.st.ixs[x].field == index => Some(x),
                 Some(V::Bucket(..)) => None,
-                _ if self.st.lost.contains(&slot) => None,
+                _ if self.st.rare.lost.contains(&slot) => None,
                 _ => return self.split_bucket(slot, target),
             });
         }
@@ -871,7 +871,7 @@ impl Window<'_> {
             Operand::Copy(p) | Operand::Move(p) => Some(p.clone()),
             Operand::Const(_) => None,
         };
-        let mut exec = Exec { w: self, pre: st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at };
+        let mut exec = Exec::new(self, st, at);
         match callee {
             Callee::Intrinsic { kind: kind @ (Intrinsic::Push | Intrinsic::Pop), .. } => {
                 let Some(place) = args.first().and_then(place_of).filter(|p| self.place_reaches_index(p)) else { return Ok(None) };

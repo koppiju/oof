@@ -40,7 +40,7 @@ impl Window<'_> {
             }
             // (an object the start had `c` below, with no object of `s` in between by the types)
             let between = |a: Sym| self.inv.may_hold(st.objs[a].ty, s) && self.inv.may_hold(s, st.objs[c].ty);
-            let by_fact = st.within_start.iter().filter(|w| w.below == c && !between(w.above)).map(|w| w.above);
+            let by_fact = st.rare.within_start.iter().filter(|w| w.below == c && !between(w.above)).map(|w| w.above);
             for a in st.parent(&owner, c, When::Start).into_iter().chain(by_fact).collect::<Vec<_>>() {
                 if !out.contains(&a) {
                     out.push(a);
@@ -64,7 +64,7 @@ impl Window<'_> {
             }
             // (an object the start had `top` below, with no object of `s` in between by the types)
             let between = |a: Sym| self.inv.may_hold(st.objs[a].ty, s) && self.inv.may_hold(s, st.objs[top].ty);
-            let by_fact = || st.within_start.iter().filter(|w| w.below == top && !between(w.above)).map(|w| w.above).next();
+            let by_fact = || st.rare.within_start.iter().filter(|w| w.below == top && !between(w.above)).map(|w| w.above).next();
             match st.parent(&owner, top, When::Start).or_else(by_fact).filter(|a| !seen.contains(a)) {
                 Some(a) => {
                     seen.push(a);
@@ -141,7 +141,7 @@ impl Window<'_> {
             }
         }
         // what left its holder
-        if !st.cuts.iter().all(|(q, p)| self.cut_repaired(st, f, t, *q, *p)) {
+        if !st.rare.cuts.iter().all(|(q, p)| self.cut_repaired(st, f, t, *q, *p)) {
             return Some("an object left its holder and is neither below it again nor free with nothing below it");
         }
         // what came to be held: a link of any object may have pointed to an object that no object held
@@ -206,7 +206,7 @@ impl<'r> Exec<'_, 'r> {
                 let ty = field_ty(rel, f.strukt, f.field);
                 if self.st.get(link).is_none_or(|v| !matches!(v, V::None | V::Ptr(_)))
                     && self.st.is_unwritten(link)
-                    && !self.st.lost.contains(&link)
+                    && !self.st.rare.lost.contains(&link)
                     && let Some(target) = ty.and_then(|t| pointee(rel, t))
                 {
                     return self.split_pointer(link, target, ty.is_some_and(|t| is_optional(rel, t)));
@@ -217,18 +217,18 @@ impl<'r> Exec<'_, 'r> {
         match self.st.objs[q].init.get(&i).copied() {
             Some(V::None) => {}
             Some(V::Ptr(p) | V::Agg(p)) => {
-                if !self.st.cuts.contains(&(q, p)) {
-                    self.st.cuts.push((q, p));
+                if !self.st.rare.cuts.contains(&(q, p)) {
+                    self.st.rare.cuts.push((q, p));
                 }
             }
             // the owner in the field is named first
-            None | Some(V::Some) if !self.st.lost.contains(&slot) && self.w.owner(above, i) => {
+            None | Some(V::Some) if !self.st.rare.lost.contains(&slot) && self.w.owner(above, i) => {
                 let optional = field_ty(rel, above, i).is_some_and(|t| is_optional(rel, t));
                 return self.split_pointer(slot, held, optional);
             }
             _ => {
-                self.st.violated.extend(concerned.into_iter().map(Candidate::OwnedOrFree));
-                self.st.violated.extend(indexed);
+                self.st.rare.violated.extend(concerned.into_iter().map(Candidate::OwnedOrFree));
+                self.st.rare.violated.extend(indexed);
             }
         }
         Ok(())

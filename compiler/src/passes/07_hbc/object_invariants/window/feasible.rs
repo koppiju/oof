@@ -68,7 +68,7 @@ impl Window<'_> {
                 }
             }
         }
-        if owned.iter().any(|c| st.objs[*c].rooted) || st.within_start.iter().any(|w| st.objs[w.below].rooted) {
+        if owned.iter().any(|c| st.objs[*c].rooted) || st.rare.within_start.iter().any(|w| st.objs[w.below].rooted) {
             return false;
         }
         let start_none = |o: Sym, f: u32| st.objs[o].init.get(&f) == Some(&V::None);
@@ -76,19 +76,19 @@ impl Window<'_> {
             [f] => Some(f),
             _ => None,
         };
-        for w in &st.within_start {
+        for w in &st.rare.within_start {
             if chain_field(w.above, w.below).is_some_and(|f| start_none(w.above, f)) {
                 return false;
             }
         }
-        if st.within_start.iter().any(|w| !self.has_parent(st, w)) {
+        if st.rare.within_start.iter().any(|w| !self.has_parent(st, w)) {
             return false;
         }
         if (0..st.objs.len()).any(|m| !self.back_fits_owner(st, m)) {
             return false;
         }
-        for (i, a) in st.within_start.iter().enumerate() {
-            for b in &st.within_start[..i] {
+        for (i, a) in st.rare.within_start.iter().enumerate() {
+            for b in &st.rare.within_start[..i] {
                 let same_chain = a.holder == b.holder && a.below != b.below && st.objs[a.below].ty == st.objs[b.below].ty;
                 if same_chain
                     && self.linear(st.objs[a.holder].ty, st.objs[a.below].ty)
@@ -190,20 +190,20 @@ impl Window<'_> {
         let relevant = |ty: TyId, below: TyId| self.relevant(ty, below);
         // in a chain, the object that ends it is below every other one
         let mut ends = Vec::new();
-        for e in &st.within {
+        for e in &st.rare.within {
             let ty = st.objs[e.below].ty;
             let [n] = self.relevant(ty, ty)[..] else { continue };
             let is_end = st.objs[e.below].init.get(&n) == Some(&V::None) && !st.objs[e.below].cur.contains_key(&n);
             if !is_end || !self.linear(st.objs[e.holder].ty, ty) {
                 continue;
             }
-            let others = st.within.iter().filter(|p| p.holder == e.holder && p.below != e.below && st.objs[p.below].ty == ty);
+            let others = st.rare.within.iter().filter(|p| p.holder == e.holder && p.below != e.below && st.objs[p.below].ty == ty);
             ends.extend(others.map(|p| Within { below: e.below, above: p.below, holder: e.holder }));
         }
         for fact in ends {
-            if !st.within.contains(&fact) {
-                st.within.push(fact);
-                st.within_start.push(fact);
+            if !st.rare.within.contains(&fact) {
+                st.rare.within.push(fact);
+                st.rare.within_start.push(fact);
             }
         }
         st.sharpen(&owner, &relevant);

@@ -41,7 +41,7 @@ impl<'r> Exec<'_, 'r> {
         for f in owned {
             match above.iter().copied().find(|x| self.st.objs[*x].ty == f.strukt) {
                 None if in_variable || all_above.is_some() => {}
-                None => self.st.violated.push(Candidate::Owned(f)),
+                None => self.st.rare.violated.push(Candidate::Owned(f)),
                 Some(x) => {
                     // the holder's link must be known before the ways to its target are forgotten
                     let link = Slot::Field(x, f.field);
@@ -51,7 +51,7 @@ impl<'r> Exec<'_, 'r> {
                     {
                         return self.split_pointer(link, target, true);
                     }
-                    self.st.moved_below.insert((x, f.field));
+                    self.st.rare.moved_below.insert((x, f.field));
                 }
             }
         }
@@ -71,8 +71,8 @@ impl<'r> Exec<'_, 'r> {
                 || other_tree
                 || all_above.as_ref().is_some_and(|all| !all.contains(&w.above))
         };
-        let kept: Vec<Within> = st.within.iter().filter(|w| keep(w)).copied().collect();
-        self.st.within = kept.into();
+        let kept: Vec<Within> = st.rare.within.iter().filter(|w| keep(w)).copied().collect();
+        self.st.rare.within = kept.into();
         Ok(())
     }
 
@@ -106,7 +106,7 @@ impl<'r> Exec<'_, 'r> {
         let mut states = Vec::new();
         // (an object that a variable held was held by no object: its `Detached` links are `none`, unless it was just
         // passed to the window)
-        let transit = matches!(slot, Slot::Local(l) if pre.pending.assume_transit.contains(&l));
+        let transit = matches!(slot, Slot::Local(l) if pre.rare.pending.assume_transit.contains(&l));
         let detached = |ty: TyId| inv.set.iter().filter_map(move |c| match c {
             Candidate::Detached(f) if f.strukt == ty => Some(f.field),
             _ => None,
@@ -144,8 +144,8 @@ impl<'r> Exec<'_, 'r> {
         }
         // (the same for a cell or a linked variable of a type that overlaps with the target's)
         let overlaps = |t: TyId| t != target && (self.part_of(t, target) || self.part_of(target, t));
-        let linked = pre.linked.iter().map(|l| self.w.body.locals[l.0 as usize].ty);
-        if pre.cells.iter().copied().chain(linked).any(overlaps) {
+        let linked = pre.rare.linked.iter().map(|l| self.w.body.locals[l.0 as usize].ty);
+        if pre.rare.cells.iter().copied().chain(linked).any(overlaps) {
             return Err(Stop::GiveUp("links to storage of overlapping types"));
         }
         let from_start = pre.is_unwritten(slot);
@@ -164,10 +164,10 @@ impl<'r> Exec<'_, 'r> {
             alternative(s, V::At(Slot::Field(n, f.field)));
         }
         let locals = self.w.body.locals.len();
-        for l in pre.linked.iter().filter(|l| self.w.body.locals[l.0 as usize].ty == target) {
+        for l in pre.rare.linked.iter().filter(|l| self.w.body.locals[l.0 as usize].ty == target) {
             alternative(pre.clone(), V::At(Slot::Local(*l)));
         }
-        for k in (0..pre.cells.len()).filter(|k| pre.cells[*k] == target) {
+        for k in (0..pre.rare.cells.len()).filter(|k| pre.rare.cells[*k] == target) {
             alternative(pre.clone(), V::At(State::cell(locals, k)));
         }
         let mut s = pre.clone();
@@ -204,7 +204,7 @@ impl<'r> Exec<'_, 'r> {
             };
             let named = pre.may_be(f.field.strukt, from_start).into_iter().map(|h| (pre.clone(), h));
             for (s, holder) in named.chain([fresh]) {
-                let mut exec = Exec { w: self.w, pre: &s, st: s.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
+                let mut exec = Exec::new(self.w, &s, None);
                 let x = exec.ix_at(holder, f.field.field);
                 let bucket = f.nested.then(|| exec.st.nums.fresh());
                 let mut s = exec.st;
@@ -293,7 +293,7 @@ impl<'r> Exec<'_, 'r> {
             Loc::Slot(s) => match self.st.get(s) {
                 Some(V::Agg(o)) => Ok(o),
                 Some(V::Ptr(_) | V::None | V::Bool(_) | V::Num(_) | V::At(_) | V::Buf(_) | V::Elem(_)) => Err(Stop::GiveUp("a struct value is expected")),
-                _ if self.st.lost.contains(&s) => self.found(ty),
+                _ if self.st.rare.lost.contains(&s) => self.found(ty),
                 _ => self.split_value(s, ty),
             },
             Loc::Unmodeled | Loc::Elem(..) | Loc::Ix(..) => self.found(ty),
@@ -325,12 +325,12 @@ impl<'r> Exec<'_, 'r> {
                     (Some(V::Bucket(x, b)), _) => (Loc::Ix(x, Part::Bucket(b)), after),
                     (Some(V::Elem(k)), _) => (Loc::Elem(k, None), after),
                     (Some(V::None), _) => return Err(Stop::Infeasible),
-                    (None | Some(V::Unknown), Some(t)) if !self.st.lost.contains(&s) && self.w.inv.indexes.buffers.contains(&t) => {
+                    (None | Some(V::Unknown), Some(t)) if !self.st.rare.lost.contains(&s) && self.w.inv.indexes.buffers.contains(&t) => {
                         return self.split_bucket(s, t);
                     }
                     // (storage of a type that contains a field's type, or is a part of one, is not followed: a link
                     // to it and a link to that field could name the same storage twice)
-                    (None | Some(V::Unknown | V::Some), Some(t)) if !self.st.lost.contains(&s) && !self.overlaps_field(t) => {
+                    (None | Some(V::Unknown | V::Some), Some(t)) if !self.st.rare.lost.contains(&s) && !self.overlaps_field(t) => {
                         return self.split_slot(s, t);
                     }
                     _ => (Loc::Unmodeled, after),
@@ -343,7 +343,7 @@ impl<'r> Exec<'_, 'r> {
                 Some(V::Ptr(o)) => Loc::Obj(o),
                 Some(V::None) => return Err(Stop::Infeasible),
                 Some(V::Agg(_) | V::Bool(_) | V::Num(_) | V::At(_) | V::Buf(_) | V::Elem(_)) => return Err(Stop::GiveUp("a pointer is expected")),
-                _ if self.st.lost.contains(&s) => Loc::Obj(self.found(target)?),
+                _ if self.st.rare.lost.contains(&s) => Loc::Obj(self.found(target)?),
                 _ => return self.split_pointer(s, target, false),
             },
             Loc::Obj(_) => return Err(Stop::GiveUp("a pointer is expected")),
@@ -585,7 +585,7 @@ impl<'r> Exec<'_, 'r> {
             };
             named.extend(st.may_be(buf.ty, false).into_iter().filter(unseen));
             // (an owner that was stored blindly in this window may be an element the path has not seen)
-            let old = buf.start_of.is_some() && self.st.blind.is_empty();
+            let old = buf.start_of.is_some() && self.st.rare.blind.is_empty();
             fresh = Some((buf.ty, if old { Kind::Old } else { Kind::Any }));
         }
         let none = none && buf.now.is_empty();
@@ -600,7 +600,7 @@ impl<'r> Exec<'_, 'r> {
             // an element the window did not put there: it was one at the start, unless it was stored blindly
             self.st.bufs[k].now.push(e);
             let obj = &self.st.objs[e];
-            let since_start = self.st.blind.is_empty() && !obj.moved && obj.kind != Kind::New;
+            let since_start = self.st.rare.blind.is_empty() && !obj.moved && obj.kind != Kind::New;
             if since_start && !self.st.bufs[k].start.contains(&e) {
                 self.st.bufs[k].start.push(e);
             }
@@ -681,7 +681,7 @@ impl<'r> Exec<'_, 'r> {
                 Some(k) => self.push(k, v, true)?,
                 None => {
                     if blind {
-                        self.st.blind.push((elem, v));
+                        self.st.rare.blind.push((elem, v));
                     }
                     self.escape(v);
                 }
@@ -721,7 +721,7 @@ impl<'r> Exec<'_, 'r> {
     /// The type of a local of the body or of a cell.
     pub(super) fn local_ty(&self, l: Local) -> TyId {
         let locals = &self.w.body.locals;
-        locals.get(l.0 as usize).map_or_else(|| self.st.cells[l.0 as usize - locals.len()], |decl| decl.ty)
+        locals.get(l.0 as usize).map_or_else(|| self.st.rare.cells[l.0 as usize - locals.len()], |decl| decl.ty)
     }
 
     /// A write to (or a move out of) storage the state does not model. If it may be a variable or a field of an

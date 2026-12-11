@@ -87,7 +87,7 @@ impl Window<'_> {
     fn broken_distinct(&self, st: &State, array: FieldRef, key: u32) -> Option<&'static str> {
         let Some(a) = self.inv.indexes.of_array(array) else { return Some("the field is no array of owners") };
         let target = self.inv.indexes.arrays[a].target;
-        if st.blind.iter().any(|(t, _)| *t == target) {
+        if st.rare.blind.iter().any(|(t, _)| *t == target) {
             return Some("an owner is stored into an array the state does not know");
         }
         for h in (0..st.objs.len()).filter(|h| st.objs[*h].ty == array.strukt && !st.objs[*h].dead) {
@@ -123,7 +123,7 @@ impl Window<'_> {
             return Some("the fields are not followed");
         };
         let (t, u) = (indexes.arrays[a].target, indexes.arrays[b].target);
-        if st.blind.iter().any(|(ty, _)| *ty == t || *ty == u) || st.unseen_free.contains(&u) {
+        if st.rare.blind.iter().any(|(ty, _)| *ty == t || *ty == u) || st.rare.unseen_free.contains(&u) {
             return Some("an owner is stored into, or taken out of, an array the state does not know");
         }
         let s = array.strukt;
@@ -315,7 +315,7 @@ impl<'r> Exec<'_, 'r> {
                         if !st.bufs[kb].start.contains(&o) {
                             st.bufs[kb].start.push(o);
                         }
-                        let since = st.blind.is_empty() && !st.objs[o].moved && !st.unseen_free.contains(&st.objs[o].ty);
+                        let since = st.rare.blind.is_empty() && !st.objs[o].moved && !st.rare.unseen_free.contains(&st.objs[o].ty);
                         if since && !st.bufs[kb].now.contains(&o) {
                             st.bufs[kb].now.push(o);
                         }

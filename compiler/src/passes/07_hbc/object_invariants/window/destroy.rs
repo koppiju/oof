@@ -41,7 +41,7 @@ impl<'r> Exec<'_, 'r> {
         let Slot::Field(o, i) = slot else { return };
         let unknown = self.st.get(slot).is_none_or(|v| v == V::Some) && self.st.is_unwritten(slot);
         let pointer = field_ty(self.w.rel, self.st.objs[o].ty, i).is_some_and(|t| pointee(self.w.rel, t).is_some());
-        if unknown && pointer && !self.st.lost.contains(&slot) {
+        if unknown && pointer && !self.st.rare.lost.contains(&slot) {
             self.wanted.set(Some(slot));
         }
     }
@@ -403,7 +403,7 @@ impl<'r> Exec<'_, 'r> {
         let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
         // (what came to be held without the state knowing is judged at the end of the window; a destruction before
         // that must not rely on it)
-        if st.blind.iter().any(|(s, _)| *s == t) || self.w.unseen_holder(st, t).is_some() {
+        if st.rare.blind.iter().any(|(s, _)| *s == t) || self.w.unseen_holder(st, t).is_some() {
             return Err(None);
         }
         // the link of `y` points to no member
@@ -444,7 +444,7 @@ impl<'r> Exec<'_, 'r> {
                         apart(*y)?;
                     }
                 }
-                None if plain && !st.lost.contains(&Slot::Local(l)) => {
+                None if plain && !st.rare.lost.contains(&Slot::Local(l)) => {
                     self.wanted.set(Some(Slot::Local(l)));
                     return Err(None);
                 }

@@ -22,9 +22,9 @@ impl Window<'_> {
             (l.0 as usize) < self.body.locals.len()
                 && *l != destination.local
                 && !moved(*l)
-                && !st.linked.contains(l)
-                && !st.exposed.contains(l)
-                && !st.lost.contains(&Slot::Local(*l))
+                && !st.rare.linked.contains(l)
+                && !st.rare.exposed.contains(l)
+                && !st.rare.lost.contains(&Slot::Local(*l))
         };
         let dead = st.locals.keys().filter(|l| !st.holding.contains(l) && self.link_parameter(*l));
         st.holding.iter().chain(dead).filter(stable).collect()
@@ -203,7 +203,7 @@ impl<'r> Exec<'_, 'r> {
     /// locals only).
     pub(super) fn names_scalar(&self, slot: Slot, t: TyId) -> bool {
         matches!(self.rel().kind(t), TyKind::Int(_) | TyKind::Char)
-            && !self.st.lost.contains(&slot)
+            && !self.st.rare.lost.contains(&slot)
             && (matches!(slot, Slot::Field(..)) || !self.st.objs.is_empty())
     }
 
@@ -299,7 +299,7 @@ impl<'r> Exec<'_, 'r> {
     pub(super) fn assume_carried(&mut self) -> Res<()> {
         let (rel, inv) = (self.w.rel, self.w.inv);
         // (first which locals point to the same object, before the other facts name what they point to)
-        for fact in self.st.pending.assume_carried.clone() {
+        for fact in self.st.rare.pending.assume_carried.clone() {
             let Carried::Same(a, b) = fact else { continue };
             let names = |st: &State, l: Local| st.holding.contains(&l) || self.w.link_parameter(l);
             if !names(&self.st, a) || !names(&self.st, b) {
@@ -315,9 +315,9 @@ impl<'r> Exec<'_, 'r> {
                 }
             }
         }
-        for fact in self.st.pending.assume_carried.clone() {
+        for fact in self.st.rare.pending.assume_carried.clone() {
             if let Carried::Ix(f) = fact {
-                self.st.pending.assume_ix.push(f);
+                self.st.rare.pending.assume_ix.push(f);
                 continue;
             }
             if matches!(fact, Carried::Same(..)) {
@@ -365,7 +365,7 @@ impl<'r> Exec<'_, 'r> {
                     let p = match self.st.get(slot) {
                         Some(V::Ptr(p)) => p,
                         Some(V::None) => return Err(Stop::Infeasible),
-                        _ if self.st.lost.contains(&slot) => continue,
+                        _ if self.st.rare.lost.contains(&slot) => continue,
                         _ => {
                             let ty = field_ty(rel, self.st.objs[o].ty, g);
                             let Some(target) = ty.and_then(|t| pointee(rel, t)) else { continue };
@@ -401,7 +401,7 @@ impl<'r> Exec<'_, 'r> {
                 }
             }
         }
-        self.st.pending.assume_carried.clear();
+        self.st.rare.pending.assume_carried.clear();
         Ok(())
     }
 
@@ -451,7 +451,7 @@ impl<'r> Exec<'_, 'r> {
             return Ok(false);
         }
         let above = st.above_at_start(&owner, h);
-        if st.cuts.iter().any(|(_, c)| above.contains(c)) {
+        if st.rare.cuts.iter().any(|(_, c)| above.contains(c)) {
             return Ok(false);
         }
         let obj = &st.objs[p];
