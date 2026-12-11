@@ -690,7 +690,7 @@ pub(crate) fn erasable_context_views<S: BuildHasher>(
 ) -> (HashSet<InstrId>, HashMap<InstrId, Vec<InstrId>>) {
     let views: HashMap<DefId, BodyViews> = bodies.iter().map(|(d, b)| (*d, BodyViews::new(rel, b))).collect();
     let readers = readers(rel, bodies, &views, erased);
-    let mut at_point: HashMap<(DefId, Location), Vec<&Reader>> = HashMap::new();
+    let mut at_point: FxHashMap<(DefId, Location), Vec<&Reader>> = FxHashMap::default();
     for r in &readers {
         at_point.entry((r.id.item, r.at)).or_default().push(r);
     }
@@ -704,7 +704,7 @@ pub(crate) fn erasable_context_views<S: BuildHasher>(
     for d in sorted_defs(bodies) {
         let views = &views[&d];
         // the views that may be held at each reader of this body
-        let mut held_at: HashMap<InstrId, ViewSet> = HashMap::new();
+        let mut held_at: FxHashMap<InstrId, ViewSet> = FxHashMap::default();
         views.for_each_point(&mut |at, held| {
             let Some(readers) = at_point.get(&(d, at)) else { return };
             let held = held.views();

@@ -241,7 +241,7 @@ pub(crate) struct Regions {
     /// per lifetime, relocation and isolation check: the tracking of every inspected place (in the order of the
     /// members of a destruction group; one place for the other checks)
     checks: HashMap<InstrId, Vec<Tracking>>,
-    bodies: HashMap<DefId, FnRegions>,
+    bodies: FxHashMap<DefId, FnRegions>,
     /// the isolation checks of sealed locals moved into contexts ([`sealed`])
     isolated: HashSet<InstrId>,
     /// the ownership checks of installations whose destination lies outside what the installed value owns
@@ -327,7 +327,7 @@ pub(crate) struct RootsAt<'r> {
     regions: &'r Regions,
     at: Location,
     /// the state at the point in the bodies asked about so far
-    points: RefCell<HashMap<DefId, Point>>,
+    points: RefCell<FxHashMap<DefId, Point>>,
 }
 
 impl RootsAt<'_> {
@@ -544,7 +544,7 @@ struct FnRegions {
     /// the regions of the parameters (see [`slots`])
     params: Vec<Root>,
     /// the targets of the places of view operations and access checks
-    view_places: HashMap<InstrId, BTreeSet<Tgt>>,
+    view_places: FxHashMap<InstrId, BTreeSet<Tgt>>,
     /// the regions into whose heap storage some holder may link
     heap_linked: BTreeSet<Root>,
     checks: Vec<JudgedCheck>,
@@ -722,7 +722,7 @@ impl FnRegions {
         let body = flow.body;
         let mut steps: Vec<(Location, Step)> = Vec::new();
         let mut heap_linked: BTreeSet<Root> = BTreeSet::new();
-        let mut view_places = HashMap::new();
+        let mut view_places = FxHashMap::default();
         let (mut checks, mut calls, mut installs) = (Vec::new(), Vec::new(), Vec::new());
         let (mut lock_ends, mut lock_targets) = (Vec::new(), BTreeSet::new());
         let mut destructions = Vec::new();
@@ -1007,7 +1007,7 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, summaries:
     let defs = sorted_defs(bodies);
     let order = callees_first(bodies);
     let mut locks = LockRegions::new(rel, bodies);
-    let (mut analyses, mut owning): (HashMap<DefId, FnRegions>, HashMap<DefId, FnRegions>) = Default::default();
+    let (mut analyses, mut owning): (FxHashMap<DefId, FnRegions>, FxHashMap<DefId, FnRegions>) = Default::default();
     // the lock values, the summaries and the parameter facts depend on each other: bindings only ever lose their
     // lock values, and the summaries are computed again without them (once, unless the program stores linked
     // values into `sync` storage)
@@ -1085,8 +1085,8 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, summaries:
 /// The region analyses that judge the calls of the functions: of the owning body of a function that has one
 /// (`lock_regions`), of its body otherwise.
 struct Judged<'a> {
-    plain: &'a HashMap<DefId, FnRegions>,
-    owning: &'a HashMap<DefId, FnRegions>,
+    plain: &'a FxHashMap<DefId, FnRegions>,
+    owning: &'a FxHashMap<DefId, FnRegions>,
 }
 
 impl Judged<'_> {
