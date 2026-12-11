@@ -317,11 +317,11 @@ impl LinkFlow<'_> {
     /// where the other arguments are computed by calls (`h.add(Item(x).named(y))`).
     ///
     /// A reborrow of the holder's whole target (`t = &mut *h`, how a `mut` link is passed on) is such a copy too: it
-    /// is a link to the very place the holder's link points at. A holder a link is taken of is none: it may be
-    /// changed through that link (`*pp = ..`) without an assignment to it, and then points elsewhere than the
+    /// is a link to the very place the holder's link points at. A holder (or temporary) a link is taken of is none: it
+    /// may be changed through that link (`*pp = ..`) without an assignment to it, and then points elsewhere than the
     /// argument.
     pub(super) fn copied_from(&self, b: usize, arg: &Operand) -> Option<Local> {
-        let temp = arg.place()?.whole_local()?;
+        let temp = arg.place()?.whole_local().filter(|t| !self.addressed().contains(t))?;
         let assigns = |st: &StatementKind, l: Local| matches!(st, StatementKind::Assign(d, _) if d.local == l && d.global.is_none());
         let blocks = &self.body.blocks;
         // the blocks of the path back to the assignment of `temp`, the call's block first

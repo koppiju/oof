@@ -18,6 +18,13 @@ impl []mut T {
     pub ?&mut T mut.get_mut(usize i) { if i < this.len { some(&mut this[i]) } else { none } }
 }
 
+/// The same for growable arrays, whose receiver is then the array itself rather than a slice of it: no temporary
+/// slice is made for the call, so the link to the element is the only link the caller keeps from it.
+impl [T] {
+    /// A mutable link to the element at index `i`, or `none` if `i` is not below the length.
+    pub ?&mut T mut.get_mut(usize i) { if i < this.len { some(&mut this[i]) } else { none } }
+}
+
 /// Searching and comparing: the elements are compared with `==`.
 impl []T: Eq {
     /// The index of the first element equal to `x`, or `none`.

@@ -1,0 +1,21 @@
+//@ panic: runtime check R0001 in Node::grow failed
+// a link into the elements obtained through `get_mut` is alive at a call through the held link that grows them:
+// the relocation check of the push stays and fails
+use std.io
+
+struct Node(u32 v, [Node] kids)
+
+impl Node {
+    u0 mut.grow(u32 d) { for _ in 0..64 { this.kids.push(Node(d, new [Node])) } }
+}
+
+u8 main() {
+    mut root := Node(0, new [Node])
+    root.kids.push(Node(1, new [Node]))
+    h := &mut root
+    if some(k) = h.kids.get_mut(0) {
+        h.grow(7)
+        io::println(f"{k.v}")
+    }
+    0
+}
