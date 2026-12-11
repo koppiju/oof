@@ -102,8 +102,9 @@ After an edit, the next request waits for the front end only (see above).
   labelled `::Point`, and accepting one writes `use .geo::Point`; after `use std::` the submodules are offered as
   `.io`, and accepting one writes `use std.io`. Also *since 0.0.7*, attributes are completed from the compiler's table of attributes: after `@` (which triggers completion)
   the attributes that apply to the item that follows (`@impl` before a struct, `@tls` before a global, `@implicit`
-  in an `impl` block, ...), after `@!` at the start of a module the inner attributes, and inside `@impl(` the traits
-  the compiler can implement. Each entry says what the attribute does; `@impl` is inserted as `@impl(..)` with the
+  in an `impl` block, ...), after `@!` at the start of a module the inner attributes, and inside `@impl(` (and after
+  each `,` there; `(` and `,` trigger completion only in attribute arguments) the traits the compiler can implement
+  that the attribute does not list yet, without `Clone` for a type with link fields. Each entry says what the attribute does; `@impl` is inserted as `@impl(..)` with the
   cursor between the parentheses, and `@static` is offered with and without `(bounds)`.
 - **Signature help** shows the declaration of the function, method, constructor (`Point(`) or variant called at
   the cursor and highlights the parameter of the argument being written, counted by the commas before the cursor

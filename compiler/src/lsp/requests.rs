@@ -64,7 +64,7 @@ pub fn capabilities() -> ServerCapabilities {
         references_provider: Some(OneOf::Left(true)),
         document_symbol_provider: Some(OneOf::Left(true)),
         completion_provider: Some(CompletionOptions {
-            trigger_characters: Some(vec![".".into(), ":".into(), ">".into(), "@".into()]),
+            trigger_characters: Some(vec![".".into(), ":".into(), ">".into(), "@".into(), "(".into(), ",".into()]),
             ..CompletionOptions::default()
         }),
         signature_help_provider: Some(SignatureHelpOptions {
@@ -137,7 +137,8 @@ impl Documents<'_> {
             "textDocument/completion" => {
                 let p: CompletionParams = request_params(params)?;
                 let at = p.text_document_position;
-                let items = self.with_file(&at.text_document.uri, |file| file.completion(at.position));
+                let typed = p.context.and_then(|c| c.trigger_character);
+                let items = self.with_file(&at.text_document.uri, |file| file.completion(at.position, typed.as_deref()));
                 to_value(items.map(CompletionResponse::Array))
             }
             "textDocument/signatureHelp" => {

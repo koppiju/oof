@@ -298,7 +298,7 @@ fn the_capabilities_include_the_navigation_and_editing_requests() {
     }
     let capabilities = &client.capabilities;
     assert_eq!(capabilities["renameProvider"]["prepareProvider"], json!(true));
-    assert_eq!(capabilities["completionProvider"]["triggerCharacters"], json!([".", ":", ">", "@"]));
+    assert_eq!(capabilities["completionProvider"]["triggerCharacters"], json!([".", ":", ">", "@", "(", ","]));
     assert_eq!(capabilities["semanticTokensProvider"]["full"], json!(true));
     client.shutdown();
 }
@@ -805,6 +805,11 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     assert!(labels(&mut client, text, "@!").is_empty(), "inner attributes only at the start of a module");
     let text = "@impl(\nstruct P(i32 x)\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "@impl("), ["Clone", "Eq", "Fmt"]);
+    // the traits already listed are not offered again, nor `Clone` for a type with link fields (D138)
+    let text = "@impl(Clone, )\nstruct P(i32 x)\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "@impl(Clone, "), ["Eq", "Fmt"]);
+    let text = "@impl()\nstruct P(&i32 r)\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "@impl("), ["Eq", "Fmt"]);
     // the arguments of `@impl` are a snippet, every item says what the attribute does
     let text = "@\nstruct P(i32 x)\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "@"), ["impl"]);
@@ -813,6 +818,14 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     let item = &result[0];
     assert_eq!((item["insertText"].as_str(), item["insertTextFormat"].as_u64()), (Some("impl($1)"), Some(2)), "{item}");
     assert!(item["documentation"].as_str().unwrap().contains("lets the compiler implement"), "{item}");
+    // `(` and `,` trigger completion only in the arguments of an attribute
+    let text = "u8 f(u8 a, u8 b) { a }\nu8 main() { f(1, 2) }\n";
+    client.change(&main, 99, text);
+    let position = json!({ "line": 1, "character": 14 });
+    let context = json!({ "triggerKind": 2, "triggerCharacter": "(" });
+    let params = json!({ "textDocument": { "uri": main }, "position": position, "context": context });
+    let result = client.request("textDocument/completion", params);
+    assert!(result.as_array().is_some_and(|a| a.is_empty()), "{result}");
     client.shutdown();
 }
 

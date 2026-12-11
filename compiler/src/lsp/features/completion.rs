@@ -58,12 +58,18 @@ enum Rank {
 
 impl FileView<'_> {
     /// The completions at `position`.
-    pub fn completion(&self, position: Position) -> Vec<CompletionItem> {
+    /// The completions at `position`; `typed` is the character that triggered the request, if one did. `(` and `,`
+    /// trigger completion only inside the arguments of an attribute (`@impl(`).
+    pub fn completion(&self, position: Position, typed: Option<&str>) -> Vec<CompletionItem> {
         let Some(offset) = self.offset(position) else { return Vec::new() };
         let source = &self.analysis.program.module(self.module).source;
         let Some((start, trigger)) = trigger(source, offset) else { return Vec::new() };
-        if let Some(site) = attributes::attribute_site(source, start) {
+        let site = attributes::attribute_site(source, start);
+        if let Some(site) = site {
             return self.attribute_items(&site, start);
+        }
+        if matches!(typed, Some("(" | ",")) {
+            return Vec::new();
         }
         if let Some(path) = use_paths::use_path(source, start) {
             return self.use_path_items(&path);

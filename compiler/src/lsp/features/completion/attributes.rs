@@ -19,8 +19,8 @@ pub(super) enum AttrSite<'s> {
     Outer,
     /// the name of an inner attribute, after `@!`
     Inner,
-    /// an argument of the attribute `name`, inside its parentheses
-    Args(&'s str),
+    /// an argument of the attribute `name`, inside its parentheses, after the arguments `written`
+    Args { name: &'s str, written: Vec<&'s str> },
 }
 
 /// The attribute position at `start` (the start of the name being written), if it is one.
@@ -38,7 +38,8 @@ pub(super) fn attribute_site(source: &str, start: usize) -> Option<AttrSite<'_>>
     let rest = line[at + 1..].strip_prefix('!').unwrap_or(&line[at + 1..]);
     let (name, args) = rest.split_once('(')?;
     let simple = |s: &str| s.chars().all(|c| is_name_char(c) || c == ',' || c.is_whitespace());
-    (!name.is_empty() && name.chars().all(is_name_char) && simple(args)).then_some(AttrSite::Args(name))
+    let written = args.split(',').map(str::trim).filter(|a| !a.is_empty()).collect();
+    (!name.is_empty() && name.chars().all(is_name_char) && simple(args)).then_some(AttrSite::Args { name, written })
 }
 
 impl FileView<'_> {
@@ -58,11 +59,39 @@ impl FileView<'_> {
                 attributes_for(AttrTarget::Module).flat_map(attribute_items).collect()
             }
             AttrSite::Inner => Vec::new(),
-            AttrSite::Args(name) => {
+            AttrSite::Args { name, written } => {
                 let Some(spec) = attribute(name) else { return Vec::new() };
+                let unusable = self.underivable(start);
                 let item = |arg: &&str| plain_item(arg, CompletionItemKind::VALUE, &format!("@{name}({arg})"), Rank::Item);
-                spec.args.iter().map(item).collect()
+                let open = spec.args.iter().filter(|a| !written.contains(*a) && !unusable.contains(*a));
+                open.map(item).collect()
             }
+        }
+    }
+
+    /// The arguments of `@impl` that the struct or enum the attribute at `start` belongs to cannot take: `Clone` if a
+    /// field holds a link (D138).
+    fn underivable(&self, start: usize) -> Vec<&'static str> {
+        let ast = &self.analysis.program.module(self.module).ast;
+        let Some(item) = ast.items.iter().find(|i| i.attrs.iter().any(|a| a.span.lo <= start && start <= a.span.hi)) else {
+            return Vec::new();
+        };
+        let fields: Vec<&ast::Type> = match &item.kind {
+            ItemKind::Struct(s) => s.fields.iter().map(|f| &f.ty).collect(),
+            ItemKind::Enum(e) => e
+                .variants
+                .iter()
+                .flat_map(|v| match &v.kind {
+                    ast::VariantKind::Unit { .. } => Vec::new(),
+                    ast::VariantKind::Tuple(tys) => tys.iter().collect(),
+                    ast::VariantKind::Record(fs) => fs.iter().map(|f| &f.ty).collect(),
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        match fields.into_iter().any(holds_link) {
+            true => vec!["Clone"],
+            false => Vec::new(),
         }
     }
 
@@ -123,6 +152,15 @@ enum Target {
     Unknown,
 }
 
+/// Whether a field of the written type `ty` holds a link inline (itself, or in an optional or array).
+fn holds_link(ty: &ast::Type) -> bool {
+    match &ty.kind {
+        ast::TypeKind::Link { .. } | ast::TypeKind::Slice { .. } => true,
+        ast::TypeKind::Optional(t) | ast::TypeKind::Array { elem: t, .. } => holds_link(t),
+        _ => false,
+    }
+}
+
 /// `text` (starting at the name of the attribute being written) after that name, its arguments and the attributes
 /// that follow it.
 fn skip_attributes(text: &str) -> &str {
@@ -177,8 +215,8 @@ mod tests {
         }
         assert_eq!(site("@"), Some(AttrSite::Outer));
         assert_eq!(site("x\n@!"), Some(AttrSite::Inner));
-        assert_eq!(site("@impl("), Some(AttrSite::Args("impl")));
-        assert_eq!(site("@impl(Clone, "), Some(AttrSite::Args("impl")));
+        assert_eq!(site("@impl("), Some(AttrSite::Args { name: "impl", written: vec![] }));
+        assert_eq!(site("@impl(Clone, "), Some(AttrSite::Args { name: "impl", written: vec!["Clone"] }));
         assert_eq!(site("f(x, "), None);
         assert_eq!(site("a.b"), None);
     }
