@@ -268,7 +268,10 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         rel.set_resizes(resizes::summaries(&rel, &mir.bodies));
     }
     // the calls are final now (devirtualized): the arguments tell where parameters' targets lie
+    // (this must stay after `targets::devirtualize` above: `place_roots` narrows through the parameter roots only
+    // once they are set, and an analysis that runs before sees no narrowing, which is safe but less precise)
     timing::time("parameter roots", || rel.set_param_roots(access::foreign::param_roots(&rel, &mir.bodies)));
+    // (the access checks are judged after this: their caller facts read the lending flags of the calls)
     timing::time("lent accesses", || access::lending::mark_lent_accesses(&rel, &mut mir.bodies));
     let plan = timing::time("ownership descent", || ownership::descent::plan(&rel, &mir.bodies, settings.ownership_repr));
     if settings.mode == HbcMode::Optimized {

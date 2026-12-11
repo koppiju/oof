@@ -1,0 +1,30 @@
+//@ panic: runtime check A0002 in touch failed: write conflicts with the shared view of a running task
+// D243 lexically free parameters: the views of tasks still count for a link that is not lent
+use std.io
+use std.thread
+struct C(i64 n)
+struct K(?C tls, C other)
+// an access through a parameter, the receiver chain of a method
+u0 touch(&mut C c) { c.n += 1 }
+u0 inner(&mut C c) { touch(c) }
+// a lock somewhere on the struct makes the accesses to a `C` candidates for checks
+u0 hold(&mut K k) { lock k.other as x { io::println(f"{x.n}") } }
+// one call lends the arm's binding, the other passes a fresh local
+u0 trust(&mut K k) {
+    if some(c) = &mut k.tls { inner(&mut c) }
+    mut C d = C(0)
+    inner(&mut d)
+}
+// a task reads the struct while a lent call and a fresh call run: the task's view still counts for other links
+u0 read(&K k) { mut i64 s = 0
+ for _ in 0..100000 { s += k.other.n }
+ io::println(f"{s}") }
+&mut C other(&mut K k) { &mut k.other }
+u8 main() { mut k := K(some(C(1)), C(2))
+ trust(&mut k)
+ hold(&mut k)
+ l := other(&mut k)
+ t := thread::spawn read(&k)
+ inner(l)
+ t->join()
+ 0 }

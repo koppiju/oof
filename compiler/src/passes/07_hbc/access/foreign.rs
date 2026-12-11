@@ -24,6 +24,19 @@
 //! ([`through_param`]) ignores the views of the callers ([`super::Access::verdict`]); the function's own views and
 //! the locks of shared-mutable storage still count.
 //!
+//! **Lexically free parameters** ([`ParamFacts::lexically_free`]). The same fixpoint, but only the views of `lock`
+//! blocks and match arms count as foreign, and a call that lends the link (D193: it sets the callee's lending flag,
+//! [`Lent::Yes`]) keeps the fact whatever the caller holds. An access through such a parameter ignores the `lock`
+//! and arm views of the callers (the views of contexts still count): a callee that a holder lends its binding to
+//! on one path and that gets a fresh link on another, such as a method called on `this` inside `if some(c) = &mut
+//! x.opt { c.m() }` and on a local elsewhere, is judged statically.
+//!
+//! *Soundness.* A lexical view `W` of somebody else held during the access lies on the access's root `R` (the
+//! access stays in the root of the parameter's target). Follow the calls that passed the link down to the function:
+//! either one of them lends it — then the lender's view `V` on `R` is held, and `W` is compatible with `V` and
+//! with every access through a link `V` lends (D193, [`super::lending`]) — or the chain starts in a frame with no
+//! lexical view of any caller on the target at any call, and the frame argument above applies to `W`.
+//!
 //! **Root types** ([`param_roots`]). The same call sites tell where a parameter's target may lie: in a variable of
 //! a caller (whose type is known exactly), or where a parameter of a caller points, transitively. A place reached
 //! through the target stays in that root, so its root types are those of the place and those of the arguments; they
@@ -47,7 +60,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use super::views::BodyViews;
 use super::place_roots;
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, InstrId, Lent, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
@@ -273,15 +286,27 @@ pub(crate) fn param_roots(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> FxHas
     roots.into_iter().filter(|(p, r)| !r.all && fixed.contains(p)).collect()
 }
 
-/// The foreign-free parameters of all functions (see the module documentation).
-pub(crate) fn foreign_free(
+/// The caller facts of D243 on the parameters of all functions (see the module documentation).
+pub(crate) struct ParamFacts {
+    /// the parameters whose targets are under no foreign view while the function runs
+    pub free: HashSet<Param>,
+    /// the parameters whose targets are under no foreign view of a `lock` block or match arm while the function
+    /// runs, as far as the accesses through them are concerned (a superset of `free`): at every call the link
+    /// passed is foreign-free as far as those views go, or lent by the holder of a view (D193), with which every
+    /// other such view on the same root is compatible
+    pub lexically_free: HashSet<Param>,
+}
+
+/// The foreign-free and lexically free parameters of all functions (see the module documentation): greatest
+/// fixpoints over the call graph.
+pub(crate) fn param_facts(
     rel: &TypeRel,
     bodies: &HashMap<DefId, Body>,
     views: &HashMap<DefId, BodyViews>,
     regions: &Regions,
-) -> HashSet<Param> {
+) -> ParamFacts {
     let unknown = unknown_callers(rel, bodies);
-    let mut free: HashSet<Param> = bodies
+    let all: HashSet<Param> = bodies
         .iter()
         .filter(|(d, _)| !unknown.contains(d))
         .flat_map(|(d, b)| b.args().map(move |a| (*d, a)))
@@ -290,22 +315,38 @@ pub(crate) fn foreign_free(
         .into_iter()
         .map(|d| (d, passed_links(rel, bodies, d, &views[&d], regions)))
         .collect();
+    let free = greatest_fixpoint(&sites, all.clone(), &|link| link.foreign_lexical || link.foreign_context, &|_| false);
+    let lexically_free = greatest_fixpoint(&sites, all, &|link| link.foreign_lexical, &|link| link.lent);
+    ParamFacts { free, lexically_free }
+}
+
+/// The parameters of `start` that keep the property at every call: the link passed is `lent`, or none of the
+/// caller's views held at the call that count (`foreign`) may lie on its target and it points into the caller's
+/// frame or into the target of a parameter of the caller that keeps the property.
+fn greatest_fixpoint(
+    sites: &[(DefId, Vec<PassedLink>)],
+    mut keep: HashSet<Param>,
+    foreign: &dyn Fn(&PassedLink) -> bool,
+    lent: &dyn Fn(&PassedLink) -> bool,
+) -> HashSet<Param> {
     loop {
-        let before = free.len();
-        for (caller, links) in &sites {
+        let before = keep.len();
+        for (caller, links) in sites {
             for link in links {
-                let ok = match link.source {
-                    LinkSource::Frame(_) => !link.foreign_view,
-                    LinkSource::Param(q) => !link.foreign_view && free.contains(&(*caller, q)),
-                    LinkSource::Unknown => false,
-                };
+                let ok = lent(link)
+                    || !foreign(link)
+                        && match link.source {
+                            LinkSource::Frame(_) => true,
+                            LinkSource::Param(q) => keep.contains(&(*caller, q)),
+                            LinkSource::Unknown => false,
+                        };
                 if !ok {
-                    free.remove(&link.param);
+                    keep.remove(&link.param);
                 }
             }
         }
-        if free.len() == before {
-            return free;
+        if keep.len() == before {
+            return keep;
         }
     }
 }
@@ -315,8 +356,12 @@ struct PassedLink {
     /// the parameter it is passed to
     param: Param,
     source: LinkSource,
-    /// a view of the caller held at the call may lie on its target (or a task start gives it without a view)
-    foreign_view: bool,
+    /// a view of a `lock` block or match arm of the caller held at the call may lie on its target
+    foreign_lexical: bool,
+    /// a view of a context the caller started may lie on its target (or a task start gives it without a view)
+    foreign_context: bool,
+    /// it is lent by the holder of a view at the call (D193: the call sets the callee's lending flag)
+    lent: bool,
 }
 
 /// The arguments of the calls and task starts of a body.
@@ -335,7 +380,7 @@ fn passed_links(
         if at.1 != bb.statements.len() {
             return;
         }
-        let TerminatorKind::Call { callee, args, .. } = &bb.terminator.kind else { return };
+        let TerminatorKind::Call { callee, args, lent, .. } = &bb.terminator.kind else { return };
         let (callee, unviewed): (DefId, Vec<bool>) = match callee {
             Callee::Fn(f) => (*f, vec![false; args.len()]),
             Callee::Spawn(s) => (s.func, s.args.iter().map(|a| a.view.is_none()).collect()),
@@ -348,9 +393,16 @@ fn passed_links(
             let source = defs.source(rel, op);
             let mutable = writable(rel, target.local(param).ty);
             let types = source_types(rel, body, &source);
-            let foreign_view = unviewed.get(i).copied().unwrap_or(true)
-                || held.iter().any(|v| held_on(&roots_at, &views.views[v], &source, &types, mutable));
-            out.push(PassedLink { param: (callee, param), source, foreign_view });
+            let (mut foreign_lexical, mut foreign_context) = (false, unviewed.get(i).copied().unwrap_or(true));
+            for v in held.iter().map(|v| &views.views[v]) {
+                if held_on(&roots_at, v, &source, &types, mutable) {
+                    *(if v.is_lexical() { &mut foreign_lexical } else { &mut foreign_context }) = true;
+                }
+            }
+            // the flags follow the callee's flagged parameters
+            let flag = target.lending_flags.iter().position(|f| *f == param).and_then(|k| lent.get(k));
+            let lent = flag == Some(&Lent::Yes);
+            out.push(PassedLink { param: (callee, param), source, foreign_lexical, foreign_context, lent });
         }
     });
     out

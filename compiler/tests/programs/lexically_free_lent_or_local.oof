@@ -1,0 +1,23 @@
+//@ run
+// D243 lexically free parameters: every call of `inner` lends the binding of a match arm or passes a fresh local,
+// so its accesses are not checked against the arms and locks of the callers
+use std.io
+struct C(i64 n)
+struct K(?C tls, C other)
+// an access through a parameter, the receiver chain of a method
+u0 touch(&mut C c) { c.n += 1 }
+u0 inner(&mut C c) { touch(c) }
+// a lock somewhere on the struct makes the accesses to a `C` candidates for checks
+u0 hold(&mut K k) { lock k.other as x { io::println(f"{x.n}") } }
+// one call lends the arm's binding, the other passes a fresh local
+u0 trust(&mut K k) {
+    if some(c) = &mut k.tls { inner(&mut c) }
+    mut C d = C(0)
+    inner(&mut d)
+}
+// every call lends the binding of the arm or passes a fresh local: no check
+u8 main() { mut k := K(some(C(1)), C(2))
+ trust(&mut k)
+ hold(&mut k)
+ if some(c) = &k.tls { io::println(f"{c.n}") }
+ 0 }
