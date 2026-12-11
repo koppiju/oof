@@ -580,11 +580,11 @@ impl<'r> Ranges<'r> {
     /// Records that the tracked local `l` of type `int` holds a value in `range` (the interval is stored only if it
     /// says more than the type). Facts about its value are unaffected: used as is for refinements, after
     /// [`Self::forget`] for assignments.
-    fn narrow(s: &mut State, l: Local, int: IntTy, range: Interval) {
+    fn narrow(ranges: &mut LocalRanges, l: Local, int: IntTy, range: Interval) {
         if Interval::of(int).within(range) {
-            s.ranges.remove(&l);
+            ranges.remove(&l);
         } else {
-            s.ranges.insert(l, range);
+            ranges.insert(l, range);
         }
     }
 
@@ -592,7 +592,7 @@ impl<'r> Ranges<'r> {
     /// range of its type (the operation panicked otherwise).
     fn assign(s: &mut State, l: Local, int: IntTy, range: Option<Interval>) {
         Self::forget(s, l);
-        Self::narrow(s, l, int, in_type(range, int));
+        Self::narrow(&mut s.ranges, l, int, in_type(range, int));
     }
 
     /// The operand of a comparison fact.
@@ -740,75 +740,87 @@ impl<'r> Ranges<'r> {
         Some((self.local(s, x, int), Some(x)))
     }
 
-    /// The interval of a comparison operand.
-    fn val_range(&self, s: &State, v: Val) -> Interval {
+    /// The interval of a comparison operand, given the intervals of the tracked locals.
+    fn interval(&self, ranges: &LocalRanges, v: Val) -> Interval {
         match v {
             Val::Const(c) => Interval::point(c),
-            Val::Local(l) => self.local(s, l, self.int(l)),
+            Val::Local(l) => ranges.get(&l).copied().unwrap_or(Interval::of(self.int(l))),
         }
     }
 
-    /// Restricts `v` to `lo..=hi`; `false` if no value remains.
-    fn restrict(&self, s: &mut State, v: Val, lo: i128, hi: i128) -> bool {
-        let Some(range) = Interval::new(lo, hi).and_then(|r| r.meet(self.val_range(s, v))) else { return false };
+    /// Restricts `v` to `lo..=hi` in `ranges`; `false` if no value remains.
+    fn restrict(&self, ranges: &mut LocalRanges, v: Val, lo: i128, hi: i128) -> bool {
+        let Some(range) = Interval::new(lo, hi).and_then(|r| r.meet(self.interval(ranges, v))) else { return false };
         if let Val::Local(l) = v {
-            Self::narrow(s, l, self.int(l), range);
+            Self::narrow(ranges, l, self.int(l), range);
         }
         true
     }
 
-    /// The state in which the comparison holds, with both operands refined; `None` if it cannot hold.
-    fn assume(&self, s: &State, cmp: Cmp) -> Option<State> {
-        let mut s = s.clone();
+    /// Refines the intervals `ranges` of the state `s` by the comparison: both operands are restricted. Returns the
+    /// comparison as it was applied (`a != b` of ordered locals is `a < b`), `None` if it cannot hold.
+    fn refine(&self, s: &State, ranges: &mut LocalRanges, cmp: Cmp) -> Option<Cmp> {
         // `a != b` is `a < b` where `a <= b` holds
-        let Cmp { rel, a, b } = match (cmp.rel, cmp.a, cmp.b) {
+        let cmp = match (cmp.rel, cmp.a, cmp.b) {
             (Rel::Ne, Val::Local(a), Val::Local(b)) if s.ordered(a, b) => Cmp { rel: Rel::Lt, ..cmp },
             (Rel::Ne, Val::Local(a), Val::Local(b)) if s.ordered(b, a) => Cmp { rel: Rel::Lt, a: cmp.b, b: cmp.a },
             _ => cmp,
         };
-        let (x, y) = (self.val_range(&s, a), self.val_range(&s, b));
+        let Cmp { rel, a, b } = cmp;
+        let (x, y) = (self.interval(ranges, a), self.interval(ranges, b));
         let feasible = match rel {
-            Rel::Lt => self.restrict(&mut s, a, x.lo, y.hi - 1) && self.restrict(&mut s, b, x.lo + 1, y.hi),
-            Rel::Le => self.restrict(&mut s, a, x.lo, y.hi) && self.restrict(&mut s, b, x.lo, y.hi),
+            Rel::Lt => self.restrict(ranges, a, x.lo, y.hi - 1) && self.restrict(ranges, b, x.lo + 1, y.hi),
+            Rel::Le => self.restrict(ranges, a, x.lo, y.hi) && self.restrict(ranges, b, x.lo, y.hi),
             Rel::Eq => {
                 let (lo, hi) = (x.lo.max(y.lo), x.hi.min(y.hi));
-                self.restrict(&mut s, a, lo, hi) && self.restrict(&mut s, b, lo, hi)
+                self.restrict(ranges, a, lo, hi) && self.restrict(ranges, b, lo, hi)
             }
-            Rel::Ne => self.exclude(&mut s, a, y) && self.exclude(&mut s, b, x),
+            Rel::Ne => self.exclude(ranges, a, y) && self.exclude(ranges, b, x),
         };
-        if matches!(rel, Rel::Lt | Rel::Le | Rel::Eq) {
-            s.order(a, b);
-        }
-        if rel == Rel::Eq {
-            s.order(b, a);
-        }
-        feasible.then_some(s)
+        feasible.then_some(cmp)
     }
 
     /// Restricts `v` to the values different from the single value of `other` (if it is one and a bound of `v`).
-    fn exclude(&self, s: &mut State, v: Val, other: Interval) -> bool {
-        let range = self.val_range(s, v);
+    fn exclude(&self, ranges: &mut LocalRanges, v: Val, other: Interval) -> bool {
+        let range = self.interval(ranges, v);
         if other.lo != other.hi {
             return true;
         }
         let lo = if range.lo == other.lo { range.lo + 1 } else { range.lo };
         let hi = if range.hi == other.lo { range.hi - 1 } else { range.hi };
-        self.restrict(s, v, lo, hi)
+        self.restrict(ranges, v, lo, hi)
     }
 
     /// The state on an edge of a branch on the boolean `c`, taken when `c` holds `taken`: refined by the comparison
-    /// `c` holds and by the intervals its value implies. `None` if the edge cannot be taken.
-    fn branch(&self, s: &State, c: Local, taken: bool) -> Option<State> {
-        let mut s = match s.cmps.get(&c) {
-            Some(cmp) => self.assume(s, if taken { *cmp } else { cmp.negated() })?,
-            None => s.clone(),
-        };
+    /// `c` holds (with its order facts) and by the intervals its value implies. `None` if the edge cannot be taken.
+    fn branch(&self, mut s: State, c: Local, taken: bool) -> Option<State> {
+        let (ranges, cmp) = self.branch_ranges(&s, c, taken)?;
+        s.ranges = ranges;
+        if let Some(Cmp { rel, a, b }) = cmp {
+            if matches!(rel, Rel::Lt | Rel::Le | Rel::Eq) {
+                s.order(a, b);
+            }
+            if rel == Rel::Eq {
+                s.order(b, a);
+            }
+        }
+        Some(s)
+    }
+
+    /// The intervals on an edge of a branch on the boolean `c` ([`Self::branch`]), with the comparison it applied;
+    /// `None` if the edge cannot be taken. (Only the intervals of the state are copied.)
+    fn branch_ranges(&self, s: &State, c: Local, taken: bool) -> Option<(LocalRanges, Option<Cmp>)> {
         if s.bools.get(&c) == Some(&!taken) {
             return None;
         }
-        let implied = s.implied.get(&(c, taken)).cloned().unwrap_or_default();
-        let feasible = implied.iter().all(|(l, r)| self.restrict(&mut s, Val::Local(l), r.lo, r.hi));
-        feasible.then_some(s)
+        let mut ranges = s.ranges.clone();
+        let cmp = match s.cmps.get(&c) {
+            Some(cmp) => Some(self.refine(s, &mut ranges, if taken { *cmp } else { cmp.negated() })?),
+            None => None,
+        };
+        let mut implied = s.implied.get(&(c, taken)).into_iter().flat_map(|i| i.iter());
+        let feasible = implied.all(|(l, r)| self.restrict(&mut ranges, Val::Local(l), r.lo, r.hi));
+        feasible.then_some((ranges, cmp))
     }
 
     /// The states leaving block `b` (entered with `s`): refined on the edges of a branch.
@@ -826,7 +838,7 @@ impl<'r> Ranges<'r> {
             _ => None,
         };
         match branch {
-            Some((c, then, else_)) => vec![(then, self.branch(&s, c, true)), (else_, self.branch(&s, c, false))],
+            Some((c, then, else_)) => vec![(then, self.branch(s.clone(), c, true)), (else_, self.branch(s, c, false))],
             None => on_all_edges(&bb.terminator.kind, Some(s)),
         }
     }
@@ -870,7 +882,7 @@ impl<'r> Ranges<'r> {
             .collect();
         let changed = !joined.is_empty();
         for (l, int, range) in joined {
-            Self::narrow(acc, l, int, range);
+            Self::narrow(&mut acc.ranges, l, int, range);
         }
         changed
     }
@@ -883,7 +895,7 @@ impl<'r> Ranges<'r> {
             s.implied.keys().copied().chain(s.bools.iter().map(|(c, v)| (*c, !*v))).collect()
         };
         let conditions: BTreeSet<(Local, bool)> = conditions(acc).into_iter().chain(conditions(new)).collect();
-        let when = |s: &State, (c, v): (Local, bool)| self.branch(s, c, v).map(|s| s.ranges);
+        let when = |s: &State, (c, v): (Local, bool)| self.branch_ranges(s, c, v).map(|(ranges, _)| ranges);
         let joined = conditions.into_iter().filter_map(|condition| {
             let ranges = match (when(acc, condition), when(new, condition)) {
                 (Some(a), Some(n)) => a.iter().filter_map(|(l, r)| Some((l, r.hull(*n.get(&l)?)))).collect(),
