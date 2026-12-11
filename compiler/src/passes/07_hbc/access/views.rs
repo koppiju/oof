@@ -60,6 +60,53 @@ impl View {
     }
 }
 
+/// A set of views of a body (indices into [`BodyViews::views`]) as a bit set: built without sorting or allocating per
+/// view, and iterated in increasing order (a body with many tasks holds about as many views at most points).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ViewSet(Vec<u64>);
+
+impl ViewSet {
+    pub(crate) fn insert(&mut self, v: usize) {
+        let (word, bit) = (v / 64, v % 64);
+        if self.0.len() <= word {
+            self.0.resize(word + 1, 0);
+        }
+        self.0[word] |= 1 << bit;
+    }
+
+    pub(crate) fn contains(&self, v: usize) -> bool {
+        self.0.get(v / 64).is_some_and(|w| w & (1 << (v % 64)) != 0)
+    }
+
+    /// Adds the views of `o`.
+    pub(crate) fn union_with(&mut self, o: &ViewSet) {
+        if self.0.len() < o.0.len() {
+            self.0.resize(o.0.len(), 0);
+        }
+        self.0.iter_mut().zip(&o.0).for_each(|(a, b)| *a |= b);
+    }
+
+    /// The views, in increasing order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        self.0.iter().enumerate().flat_map(|(i, w)| {
+            let mut rest = *w;
+            std::iter::from_fn(move || {
+                let bit = (rest != 0).then(|| rest.trailing_zeros() as usize)?;
+                rest &= rest - 1;
+                Some(i * 64 + bit)
+            })
+        })
+    }
+}
+
+impl FromIterator<usize> for ViewSet {
+    fn from_iter<I: IntoIterator<Item = usize>>(it: I) -> ViewSet {
+        let mut out = ViewSet::default();
+        it.into_iter().for_each(|v| out.insert(v));
+        out
+    }
+}
+
 /// The views that may be held at a point, as indices into the views of the body ([`BodyViews::views`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Held {
@@ -74,7 +121,7 @@ pub(crate) struct Held {
 
 impl Held {
     /// The indices of the views.
-    pub(crate) fn views(&self) -> BTreeSet<usize> {
+    pub(crate) fn views(&self) -> ViewSet {
         self.lexical_views().chain(self.promised.values().flatten().copied()).chain(self.loose.iter().copied()).collect()
     }
 
@@ -322,7 +369,7 @@ impl Callers {
 
 /// A call, a task start (the task's function), or a destructor run by a destruction (`None`: an unknown callee),
 /// with the views of the caller that may be held at it.
-pub(crate) type CallUnderViews = (Option<DefId>, BTreeSet<usize>);
+pub(crate) type CallUnderViews = (Option<DefId>, ViewSet);
 
 /// The calls of a body with the views that may be held at them.
 pub(crate) fn calls_under_views(rel: &TypeRel, views: &BodyViews) -> Vec<CallUnderViews> {
@@ -383,7 +430,7 @@ pub(crate) fn under_views(
                 // an unknown callee is one of the functions that already run under everything
                 let Some(callee) = *callee else { continue };
                 let mut u = under[caller].clone();
-                held.iter().for_each(|v| u.add(&views[caller].views[*v]));
+                held.iter().for_each(|v| u.add(&views[caller].views[v]));
                 let Some(target) = under.get_mut(&callee) else { continue };
                 let before = target.clone();
                 target.extend(&u);
@@ -393,5 +440,19 @@ pub(crate) fn under_views(
         if !changed {
             return under;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ViewSet;
+
+    #[test]
+    fn view_sets_iterate_their_views_in_increasing_order() {
+        let mut a: ViewSet = [130, 3, 64, 3, 0].into_iter().collect();
+        assert_eq!(a.iter().collect::<Vec<_>>(), vec![0, 3, 64, 130]);
+        assert!(a.contains(64) && !a.contains(65) && !a.contains(1000));
+        a.union_with(&[1, 200].into_iter().collect());
+        assert_eq!(a.iter().collect::<Vec<_>>(), vec![0, 1, 3, 64, 130, 200]);
     }
 }

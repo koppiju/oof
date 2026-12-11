@@ -64,7 +64,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::BuildHasher;
 
 use self::foreign::{Definitions, Param, foreign_free, through_param};
-use self::views::{BodyViews, CallUnderViews, CallerKind, Callers, Under, View, calls_under_views, under_views};
+use self::views::{
+    BodyViews, CallUnderViews, CallerKind, Callers, Under, View, ViewSet, calls_under_views, under_views,
+};
 use super::lifetime::Location;
 use super::lifetime::regions::{PrivateAnchors, Regions, RootsAt, ViewRoot};
 use super::{concurrency, sorted_defs};
@@ -175,7 +177,7 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>, regions: &R
             let Some(StatementKind::Rt(op)) = body.blocks[at.0].statements.get(at.1).map(|st| &st.kind) else { return };
             let RtOpKind::CheckAccess { place, write, lent } = &op.kind else { return };
             let held: Vec<(&View, &OnceCell<PrivateAnchors>)> =
-                held.views().iter().map(|v| (&views.views[*v], &anchors[*v])).collect();
+                held.views().iter().map(|v| (&views.views[v], &anchors[v])).collect();
             // an access through the target of a foreign-free parameter runs under no view of the callers (D243)
             let own: Option<Param> = through_param(rel, &defs, place).map(|q| (d, q));
             let under = if own.is_some_and(|p| free.contains(&p)) { &none } else { under };
@@ -425,7 +427,7 @@ impl Timing {
                 let Some(ids) = at.get(&(d, point)) else { return };
                 let here = here.views();
                 for id in ids {
-                    held.entry(*id).or_default().extend(here.iter().flat_map(|v| registrations(&views.views[*v])));
+                    held.entry(*id).or_default().extend(here.iter().flat_map(|v| registrations(&views.views[v])));
                 }
             });
         }
@@ -463,7 +465,7 @@ fn under_registrations(
                 // an unknown callee is one of the functions that already run under every view
                 let Some(callee) = *callee else { continue };
                 let from: Option<HashSet<InstrId>> = under[caller].clone().map(|mut u| {
-                    u.extend(held.iter().flat_map(|v| registrations(&views[caller].views[*v])));
+                    u.extend(held.iter().flat_map(|v| registrations(&views[caller].views[v])));
                     u
                 });
                 let Some(target) = under.get_mut(&callee) else { continue };
@@ -672,12 +674,12 @@ pub(crate) fn erasable_context_views<S: BuildHasher>(
     for d in sorted_defs(bodies) {
         let views = &views[&d];
         // the views that may be held at each reader of this body
-        let mut held_at: HashMap<InstrId, BTreeSet<usize>> = HashMap::new();
+        let mut held_at: HashMap<InstrId, ViewSet> = HashMap::new();
         views.for_each_point(&mut |at, held| {
             let Some(readers) = at_point.get(&(d, at)) else { return };
             let held = held.views();
             for r in readers {
-                held_at.entry(r.id).or_default().extend(held.iter().copied());
+                held_at.entry(r.id).or_default().union_with(&held);
             }
         });
         for (i, _, view) in views.context_views() {
@@ -689,7 +691,7 @@ pub(crate) fn erasable_context_views<S: BuildHasher>(
                 }
                 let roots = reader_roots[k].get_or_init(|| reader_at[k].view_roots(r.site));
                 let shared = roots.contains(&ViewRoot::Shared) && r.types.intersects(&view.types);
-                let held = held_at.get(&r.id).is_some_and(|h| h.contains(&i));
+                let held = held_at.get(&r.id).is_some_and(|h| h.contains(i));
                 // (a private root of the reader lies under the view only if they may share one)
                 let same_private = || {
                     let reader = reader_anchors[k].get_or_init(|| regions.private_anchors([r.site]));
