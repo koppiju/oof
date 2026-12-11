@@ -255,7 +255,10 @@ impl Hbc<'_, '_> {
             "the view may be registered again while it is held (recursion)".to_string()
         } else {
             let names: Vec<String> = observers.iter().map(|o| self.code(*o)).collect();
-            format!("the check {} needs it", names.join(", the check "))
+            match names.as_slice() {
+                [one] => format!("the check {one} needs it"),
+                _ => format!("the checks {} need it", names.join(", ")),
+            }
         };
         self.verdicts.insert(id, Verdict::Residual(vec![Reason::new(kind, detail)]));
         if first != id {

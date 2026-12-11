@@ -618,6 +618,7 @@ fn completion_offers_the_names_in_scope() {
     // at the top level: item keywords
     let items = client.completions_after(&main, &text, "}\ncopy", 0);
     assert!(items.contains(&"struct: keyword".to_string()), "{items:#?}");
+    assert!(items.contains(&"linear: keyword".to_string()), "the modifier of linear types (D137): {items:#?}");
     client.shutdown();
 }
 

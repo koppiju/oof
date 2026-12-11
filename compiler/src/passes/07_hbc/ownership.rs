@@ -389,7 +389,8 @@ impl<'r> Ownership<'r> {
                 ));
             }
         } else if cs.iter().any(|(_, c)| matches!(c, Crossing::Link(_) | Crossing::Unknown)) {
-            reasons.push(Reason::new(ReasonKind::StoredLink, "the destination is reached through a stored link"));
+            let what = "the destination is reached through a link stored in another object";
+            reasons.push(Reason::new(ReasonKind::StoredLink, what));
         }
         match owner_local {
             Some(t) if self.from_param.contains(&t) => reasons.push(Reason::new(
