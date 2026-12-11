@@ -20,7 +20,8 @@ syn match oofOperator display '?!\|??\|!!\|:=\|::\|\.\.=\|\.\.'
 " Keywords
 syn keyword oofConditional if else match
 syn keyword oofRepeat      while for loop
-syn keyword oofStatement   return break continue discard ignore assume unsafe
+syn keyword oofStatement   return break continue discard assume unsafe
+syn keyword oofKeyword     ignore
 syn keyword oofKeyword     catch context lock in new oof use fn typeof sizeof
 syn keyword oofStructure   struct enum errset trait impl extend extern
 " `class` (replaced by `struct`, 0.0.5) and `static` (0.0.2) are reserved without meaning: shown as errors.

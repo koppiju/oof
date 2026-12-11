@@ -533,7 +533,7 @@ fn semantic_tokens_tell_types_from_values() {
 fn semantic_tokens_colour_as_own_and_unsafe_and_f_string_holes() {
     let main = uri(&workspace("semantic_tokens_0_0_7").join("main.oof"));
     let text = "use std.io\nu8 main() {\n    x := 5\n    #own u8 p = unsafe (&x as #u8) as #own u8\n    \
-                io::println(f\"{x as u8} {x}\")\n    ignore p\n    0\n}\n";
+                io::println(f\"{x as u8} {x}\")\n    ignore p\n    discard x\n    0\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
     let tokens = semantic_tokens(&mut client, &main, text);
@@ -543,6 +543,8 @@ fn semantic_tokens_colour_as_own_and_unsafe_and_f_string_holes() {
     assert_eq!(kinds("as"), vec!["modifierKeyword"; 3], "{tokens:?}");
     assert_eq!(kinds("own"), vec!["modifierKeyword"; 2], "{tokens:?}");
     assert_eq!(kinds("unsafe"), vec!["keyword"], "{tokens:?}");
+    // `discard` has the colour of control flow too
+    assert_eq!(kinds("discard"), vec!["keyword"], "{tokens:?}");
     client.shutdown();
 }
 

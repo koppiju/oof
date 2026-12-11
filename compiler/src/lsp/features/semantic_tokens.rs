@@ -3,11 +3,11 @@
 //! plus keywords, the contextual modifiers `copy` and `linear` and attributes (one token each, with their arguments,
 //! of the custom type `attribute`). Functions called with `->` are methods, like the ones called with `.`.
 //!
-//! Only the control-flow keywords (and `unsafe`, D126) are sent as `keyword` (which VS Code colours like
+//! Only the control-flow keywords (and `unsafe`, D126, and `discard`, 0.0.7) are sent as `keyword` (which VS Code colours like
 //! `keyword.control`); the others have token types of their own (declaring, modifying and constant keywords, the
 //! modifiers `pub`, `copy` and `linear`), which the VS Code extension maps to the TextMate scopes its grammar gives
 //! them, so both colour a word alike. `as` and the contextual `own` of `#own T` are modifying keywords like `mut` (0.0.7). The
-//! keywords that are operators (`new`, `typeof`, `sizeof`), `this`, `Self`, `discard`, `ignore` and the reserved words
+//! keywords that are operators (`new`, `typeof`, `sizeof`), `this`, `Self`, `ignore` and the reserved words
 //! are left to the grammar. Keywords in the holes of f-strings are classified too.
 //!
 //! Names are classified by the symbol table (uses and declarations), primitive types and type parameters by their
@@ -264,12 +264,14 @@ fn keyword_token_type(k: Keyword) -> Option<TokenType> {
     use Keyword as K;
     Some(match k {
         K::If | K::Else | K::Match | K::While | K::For | K::Loop | K::In | K::Return | K::Break | K::Continue
-        | K::Oof | K::Catch | K::Assume | K::Context | K::Lock | K::Use | K::Extend | K::Unsafe => TokenType::Keyword,
+        | K::Oof | K::Catch | K::Assume | K::Context | K::Lock | K::Use | K::Extend | K::Unsafe | K::Discard => {
+            TokenType::Keyword
+        }
         K::Struct | K::Enum | K::Trait | K::Impl | K::Errset | K::Extern | K::Fn => TokenType::DeclarationKeyword,
         K::Mut | K::Override | K::As => TokenType::ModifierKeyword,
         K::Pub => TokenType::VisibilityModifier,
         K::True | K::False | K::None | K::Some => TokenType::ConstantKeyword,
-        K::New | K::Typeof | K::Sizeof | K::This | K::SelfType | K::Discard | K::Ignore | K::Class | K::Static => {
+        K::New | K::Typeof | K::Sizeof | K::This | K::SelfType | K::Ignore | K::Class | K::Static => {
             return None;
         }
     })

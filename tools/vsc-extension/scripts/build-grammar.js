@@ -325,7 +325,9 @@ const repository = {
             { name: 'keyword.control.assume.oof', match: '\\bassume\\b' },
             { name: 'keyword.control.concurrency.oof', match: '\\b(?:context|lock)\\b' },
             { name: 'keyword.control.import.oof', match: '\\b(?:use|extend)\\b' },
-            { name: 'keyword.other.discard.oof', match: '\\b(?:discard|ignore)\\b' },
+            // `discard` has the colour of control flow (0.0.7)
+            { name: 'keyword.control.discard.oof', match: '\\bdiscard\\b' },
+            { name: 'keyword.other.ignore.oof', match: '\\bignore\\b' },
             // `unsafe` has the colour of control flow (D126)
             { name: 'keyword.control.unsafe.oof', match: '\\bunsafe\\b' },
             { name: 'storage.type.$0.oof', match: '\\b(?:struct|enum|trait|impl|errset|extern)\\b' },

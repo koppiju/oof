@@ -557,8 +557,12 @@
           "match": "\\b(?:use|extend)\\b"
         },
         {
-          "name": "keyword.other.discard.oof",
-          "match": "\\b(?:discard|ignore)\\b"
+          "name": "keyword.control.discard.oof",
+          "match": "\\bdiscard\\b"
+        },
+        {
+          "name": "keyword.other.ignore.oof",
+          "match": "\\bignore\\b"
         },
         {
           "name": "keyword.control.unsafe.oof",
