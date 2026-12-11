@@ -57,7 +57,7 @@ impl FnRegions {
     /// holder or carrier is labelled with: no link into the heap storage the value owns exists.
     fn moves_unlinked(&self, at: Location, closed: &[bool]) -> bool {
         let point = self.point(at, false, closed);
-        let mut steps = self.steps.iter().filter(|(l, _)| *l == at).peekable();
+        let mut steps = self.steps.in_block(at.0).filter(|(l, _)| *l == at).peekable();
         steps.peek().is_some() && steps.all(|(_, step)| match step {
             Step::Move { from, labelled, .. } => {
                 let sources = point.state.classes_of(from);
