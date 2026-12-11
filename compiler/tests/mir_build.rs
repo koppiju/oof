@@ -1410,6 +1410,25 @@ fn context_lifting_numbers_blocks_around_errors() {
     assert_eq!(main.exprs.len(), main.extract(main.value).exprs.len(), "unreached expressions are left in `main`");
 }
 
+/// A lifted task or lambda keeps only the locals it names: its parameters and the locals declared inside, in the
+/// order of the enclosing body.
+#[test]
+fn lifted_bodies_keep_only_their_locals() {
+    let src = "u8 main() {\n a := 1\n mut b := 2\n c := 3\n p := thread::spawn { x := c + 1\n x }\n \
+               f := (i32 y) => { z := y\n z }\n i32 r = Future::join(p) + f(a) + b\n 0\n}";
+    let mut diags = Diags::default();
+    let mut program = load_source(&with_thread_import(src), &mut diags);
+    let mut typed = check_program(&program, &mut diags);
+    assert!(!diags.has_errors(), "{:?}", diags.list);
+    assert!(mir_build::lift(&mut program, &mut typed).is_empty());
+    let locals = |name: &str| -> Vec<String> {
+        let (_, body) = typed.bodies.iter().find(|(d, _)| program.def(**d).name == name).expect(name);
+        body.locals.iter().map(|l| l.name.clone()).collect()
+    };
+    assert_eq!(locals("task#1"), ["c", "x"]);
+    assert_eq!(locals("lambda#1"), ["y", "z"]);
+}
+
 /// D95: a task captures the copy values it reads in place (printed, fields read, receivers) by value, so its
 /// future may leave the scope; writing such a copy is an error. Move types are still moved, and explicit links
 /// keep the structured rule (see `context_lifting_rejects_unstructured_uses`).

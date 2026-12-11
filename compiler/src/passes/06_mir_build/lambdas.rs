@@ -59,8 +59,8 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, lambda: ExprId
     let ret = fn_ty.ret;
     let caps = fn_ty.caps;
     let error_ty = fn_ty.error_ty;
-    let mut lifted_body = body.extract(*value);
-    lifted_body.params = params.clone();
+    // (the lifted body names only the locals of the lambda: it keeps only those)
+    let mut lifted_body = body.extract_function(*value, params.clone());
     let name = |b: &TermBase| match *b {
         TermBase::Arg(i) => fn_ty.names.0.get(i as usize).cloned().flatten().unwrap_or_default(),
         _ => String::new(),
@@ -69,7 +69,8 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, lambda: ExprId
         let expr = fn_ty.conds.get(i).cloned().flatten()?;
         Some(Condition { text: expr.render(&name), expr, span: body.expr(lambda).span })
     };
-    let param_sigs: Vec<ParamSig> = params
+    let param_sigs: Vec<ParamSig> = lifted_body
+        .params
         .iter()
         .enumerate()
         .map(|(i, l)| {

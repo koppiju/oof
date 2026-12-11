@@ -118,9 +118,11 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, ctx: ExprId, n
 
     // the lifted body: the block, with the captured locals as parameters
     let span = body.expr(ctx).span;
-    let mut lifted_body = body.extract(inner);
-    lifted_body.params = captured.iter().map(|c| c.local).collect();
-    let params: Vec<ParamSig> = captured.iter().map(|c| make_parameter(&mut lifted_body, c, typed)).collect();
+    // (the lifted body names only the locals of the block: it keeps only those, renumbered)
+    let mut lifted_body = body.extract_function(inner, captured.iter().map(|c| c.local).collect());
+    let params: Vec<ParamSig> = (lifted_body.params.clone().into_iter().zip(&captured))
+        .map(|(local, c)| make_parameter(&mut lifted_body, local, c.mode, typed))
+        .collect();
     let ret = lifted_body.expr(lifted_body.value).ty;
     let ret = if ret == typed.common.never { typed.common.unit } else { ret };
     let lifted = super::add_lifted_fn(program, typed, def, format!("task#{n}"), span, params, ret);
@@ -136,24 +138,24 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, ctx: ExprId, n
     Ok(lifted)
 }
 
-/// Turns the captured local of the lifted body into a parameter of the type it is passed with (a link for captures
-/// by link, whose uses then go through the link); returns its signature.
-fn make_parameter(body: &mut hir::Body, c: &captures::Captured, typed: &mut Typed) -> ParamSig {
-    let decl = &body.locals[c.local.0 as usize];
-    let ty = match c.mode {
+/// Turns the parameter `local` of the lifted body, captured with `mode`, into a parameter of the type it is passed
+/// with (a link for captures by link, whose uses then go through the link); returns its signature.
+fn make_parameter(body: &mut hir::Body, local: hir::LocalId, mode: CaptureMode, typed: &mut Typed) -> ParamSig {
+    let decl = &body.locals[local.0 as usize];
+    let ty = match mode {
         CaptureMode::Copy | CaptureMode::Move => decl.ty,
-        CaptureMode::Read | CaptureMode::Write => typed.types.link(c.mode == CaptureMode::Write, decl.ty),
+        CaptureMode::Read | CaptureMode::Write => typed.types.link(mode == CaptureMode::Write, decl.ty),
         CaptureMode::Sync => {
             let sync = typed.types.intern(TyKind::Sync { writable: decl.mutable, inner: decl.ty });
             typed.types.link(false, sync)
         }
     };
     // a moved value is owned by the context (and as mutable as declared); a link parameter is not reassigned
-    let mutable = decl.mutable && c.mode == CaptureMode::Move;
-    if c.mode.by_link() {
-        deref_uses(body, c.local, ty, typed);
+    let mutable = decl.mutable && mode == CaptureMode::Move;
+    if mode.by_link() {
+        deref_uses(body, local, ty, typed);
     }
-    let decl = &mut body.locals[c.local.0 as usize];
+    let decl = &mut body.locals[local.0 as usize];
     decl.ty = ty;
     decl.mutable = mutable;
     decl.kind = LocalKind::Param;

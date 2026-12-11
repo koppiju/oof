@@ -18,7 +18,7 @@ use crate::datastructures::types::ty::TyId;
 use crate::datastructures::ir::ast::{BinOp, NodeId, UnOp};
 use crate::datastructures::span::Span;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// A local variable (parameter, binding or temporary) of a body: an index into [`Body::locals`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -87,12 +87,42 @@ impl Body {
     /// A body consisting of the expression `root` of this body and everything it refers to (the locals are kept,
     /// expressions and patterns are renumbered in visiting order). Used to split a body into parts.
     pub fn extract(&self, root: ExprId) -> Body {
+        let mut part = self.extract_exprs(root);
+        part.locals = self.locals.clone();
+        part
+    }
+
+    /// The body of a function made of the expression `root` of this body, with the parameters `params` (locals of
+    /// this body): like [`Self::extract`], but with only the locals the part names (its parameters, and those its
+    /// expressions and patterns name), in their old order and renumbered.
+    pub fn extract_function(&self, root: ExprId, params: Vec<LocalId>) -> Body {
+        let mut part = self.extract_exprs(root);
+        part.params = params;
+        let mut named = BTreeSet::new();
+        let mut mark = |x: &mut LocalId| {
+            named.insert(*x);
+        };
+        part.params.iter_mut().for_each(&mut mark);
+        part.exprs.iter_mut().for_each(|e| e.kind.visit_locals_mut(&mut mark));
+        part.pats.iter_mut().for_each(|p| p.kind.visit_locals_mut(&mut mark));
+        let new_ids: HashMap<LocalId, LocalId> =
+            named.iter().enumerate().map(|(i, old)| (*old, LocalId(i as u32))).collect();
+        part.locals = named.iter().map(|old| self.local(*old).clone()).collect();
+        let mut renumber = |x: &mut LocalId| *x = new_ids[x];
+        part.params.iter_mut().for_each(&mut renumber);
+        part.exprs.iter_mut().for_each(|e| e.kind.visit_locals_mut(&mut renumber));
+        part.pats.iter_mut().for_each(|p| p.kind.visit_locals_mut(&mut renumber));
+        part
+    }
+
+    /// The expressions and patterns of [`Self::extract`], without locals.
+    fn extract_exprs(&self, root: ExprId) -> Body {
         let mut x = Extractor { src: self, exprs: Vec::new(), pats: Vec::new(), expr_map: HashMap::new(), pat_map: HashMap::new() };
         let value = x.expr(root);
         Body {
             owner: self.owner,
             params: self.params.clone(),
-            locals: self.locals.clone(),
+            locals: Vec::new(),
             exprs: x.exprs.into_iter().map(|e| e.expect("copied expression")).collect(),
             pats: x.pats.into_iter().map(|p| p.expect("copied pattern")).collect(),
             value,
@@ -539,6 +569,90 @@ impl ExprKind {
         }
     }
 
+    /// Calls `l` for every local the expression names itself (uses, declarations, bindings and captures; not those
+    /// of its sub-expressions and patterns); the callback may replace the ids.
+    pub fn visit_locals_mut(&mut self, l: &mut dyn FnMut(&mut LocalId)) {
+        match self {
+            ExprKind::Local(x) => l(x),
+            ExprKind::For { binding, iter, .. } => {
+                if let ForIter::Next { state, .. } = iter {
+                    l(state);
+                }
+                l(binding)
+            }
+            ExprKind::Lock { targets, .. } => {
+                for t in targets {
+                    l(&mut t.binding);
+                    t.inner.iter_mut().for_each(&mut *l);
+                }
+            }
+            ExprKind::Lambda { params, .. } => params.iter_mut().for_each(l),
+            ExprKind::Spawn { captures, .. } => captures.iter_mut().for_each(|c| l(&mut c.local)),
+            ExprKind::PanicWithError { text, .. } => text.iter_mut().for_each(|t| l(&mut t.binding)),
+            ExprKind::Handle { handler, .. } => match handler {
+                Handler::Catch { binding, .. } => binding.iter_mut().for_each(l),
+                Handler::AbortWithText(ErrorText { binding, .. })
+                | Handler::ForwardConverted { binding, .. }
+                | Handler::ReturnFromError { binding, .. } => l(binding),
+                Handler::Forward | Handler::Abort => {}
+            },
+            ExprKind::Block(b) => {
+                for st in &mut b.stmts {
+                    match st {
+                        Stmt::Local { local, .. } => l(local),
+                        Stmt::Unpack { targets, .. } => targets.iter_mut().flatten().for_each(&mut *l),
+                        Stmt::Expr(_) => {}
+                    }
+                }
+            }
+            ExprKind::Lit(_)
+            | ExprKind::Str(_)
+            | ExprKind::FnRef { .. }
+            | ExprKind::Static(_)
+            | ExprKind::Const(_)
+            | ExprKind::None
+            | ExprKind::Some(_)
+            | ExprKind::List(_)
+            | ExprKind::Repeat { .. }
+            | ExprKind::Unsafe(_)
+            | ExprKind::Unary { .. }
+            | ExprKind::Link { .. }
+            | ExprKind::Deref(_)
+            | ExprKind::New(_)
+            | ExprKind::NewBuffer
+            | ExprKind::Discard(_)
+            | ExprKind::Leak(_)
+            | ExprKind::Assume(_)
+            | ExprKind::Binary { .. }
+            | ExprKind::Assign { .. }
+            | ExprKind::Cast(_)
+            | ExprKind::Coerce { .. }
+            | ExprKind::Call { .. }
+            | ExprKind::CallIndirect { .. }
+            | ExprKind::StructInit { .. }
+            | ExprKind::Tuple(_)
+            | ExprKind::VariantInit { .. }
+            | ExprKind::Intrinsic { .. }
+            | ExprKind::Field { .. }
+            | ExprKind::Index { .. }
+            | ExprKind::Slice { .. }
+            | ExprKind::Unwrap(_)
+            | ExprKind::If { .. }
+            | ExprKind::Loop { .. }
+            | ExprKind::While { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::Context { .. }
+            | ExprKind::SizeOf(_)
+            | ExprKind::Return(_)
+            | ExprKind::Break { .. }
+            | ExprKind::Continue
+            | ExprKind::CallValue
+            | ExprKind::Throw(_)
+            | ExprKind::PanicNamed(_)
+            | ExprKind::Error => {}
+        }
+    }
+
     /// The expressions and patterns the expression refers to directly, in source order.
     pub fn children(&self) -> (Vec<ExprId>, Vec<PatId>) {
         let (mut es, mut ps) = (Vec::new(), Vec::new());
@@ -597,6 +711,13 @@ impl PatKind {
             PatKind::Some(x) => p(x),
             PatKind::Variant { fields: xs, .. } | PatKind::Tuple(xs) | PatKind::Or(xs) => xs.iter_mut().for_each(p),
             _ => {}
+        }
+    }
+
+    /// Calls `l` for the local a binding pattern binds (the callback may replace the id).
+    pub fn visit_locals_mut(&mut self, l: &mut dyn FnMut(&mut LocalId)) {
+        if let PatKind::Binding { local, .. } = self {
+            l(local)
         }
     }
 
