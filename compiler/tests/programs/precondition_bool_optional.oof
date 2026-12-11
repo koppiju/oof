@@ -1,0 +1,12 @@
+//@ compile-fail: the precondition `x != 0` of `div` is not known to hold here
+// A test stored in an optional and read back is another value: it proves nothing.
+u32 div(u32 a, u32 b: b != 0) { a / b }
+
+u32 f(u32 x) {
+    ?u1 maybe = some(x != 0)
+    ok := maybe else false
+    if ok { return div(10, x) }
+    0
+}
+
+u8 main() { f(5) as u8 }

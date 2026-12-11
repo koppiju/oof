@@ -1,0 +1,13 @@
+//@ compile-fail: the precondition `x != 0` of `div` is not known to hold here
+// A test computed by another function says nothing at the call site: `nonzero` returns a `u1`, not a fact.
+u32 div(u32 a, u32 b: b != 0) { a / b }
+
+u1 nonzero(u32 x) { x != 0 }
+
+u32 f(u32 x) {
+    ok := nonzero(x)
+    if ok { return div(10, x) }
+    0
+}
+
+u8 main() { f(5) as u8 }

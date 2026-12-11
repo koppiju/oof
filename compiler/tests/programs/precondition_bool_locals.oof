@@ -1,0 +1,71 @@
+//@ run
+// A test stored in a `u1` variable proves what the test itself would: the comparison is carried through the copy
+// into the variable, its negation and `&&` / `||` stored in variables, as long as neither the variable nor the
+// compared values are written in between (D86).
+use std.io
+
+u32 div(u32 a, u32 b: b != 0) { a / b }
+
+u32 get([]u32 xs, usize i: i < xs.len) { xs[i] }
+
+u32 ratio(u32 x, u32 y) {
+    ok := x != 0
+    if ok { return div(y, x) }
+    0
+}
+
+u32 at([]u32 xs, usize i) {
+    inside := i < xs.len
+    if inside { return get(xs, i) }
+    0
+}
+
+u32 unless_zero(u32 x) {
+    bad := x == 0
+    if !bad { return div(100, x) }
+    0
+}
+
+u32 both(u32 x, u32 y) {
+    ok := x != 0 && y != 0
+    if ok { return div(100, x) + div(100, y) }
+    0
+}
+
+u32 neither(u32 x, u32 y) {
+    bad := x == 0 || y == 0
+    if bad { return 0 }
+    div(100, x) - div(10, y)
+}
+
+u32 copied(u32 x) {
+    ok := x != 0
+    again := ok
+    if again { return div(7, x) }
+    0
+}
+
+u32 matched(u32 x) {
+    ok := x != 0
+    match ok {
+        true => div(9, x),
+        false => 0,
+    }
+}
+
+f32 at_least_one(f32 b: b >= 1.0) { b }
+
+f32 scaled(f32 x) {
+    big := x >= 1.0
+    again := big
+    if again { return at_least_one(x) }
+    0.0
+}
+
+u8 main() {
+    xs := [3u32, 5, 7]
+    io::println(f"{ratio(2, 10)} {ratio(0, 10)} {at(xs[..], 2)} {at(xs[..], 3)}")
+    io::println(f"{unless_zero(4)} {unless_zero(0)} {both(4, 5)} {both(4, 0)} {neither(4, 5)} {neither(0, 5)}")
+    io::println(f"{copied(7)} {copied(0)} {matched(3)} {matched(0)} {scaled(2.0)} {scaled(0.5)}")
+    0
+}

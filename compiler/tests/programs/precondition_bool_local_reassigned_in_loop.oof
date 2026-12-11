@@ -1,0 +1,15 @@
+//@ compile-fail: the precondition `x != 0` of `div` is not known to hold here
+// A stored test reassigned in a loop holds another comparison from the second round on.
+u32 div(u32 a, u32 b: b != 0) { a / b }
+
+u32 f(u32 x, u32 y) {
+    mut sum := 0u32
+    mut ok := x != 0
+    for _ in 0..3 {
+        if ok { sum += div(10, x) }
+        ok = y == 0
+    }
+    sum
+}
+
+u8 main() { f(5, 0) as u8 }

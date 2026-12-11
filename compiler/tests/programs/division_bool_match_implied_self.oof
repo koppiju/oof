@@ -1,0 +1,18 @@
+//@ panic: division by zero
+// A `match` on a stored test after the copy `c = q` of the join's implication about the old `c`: the arm `true`
+// keeps the check of `10 / x`.
+u32 f(u32 x, u32 y) {
+    mut c := false
+    mut q := false
+    if y > 5 {
+        c = x != 0
+        q = true
+    }
+    c = q
+    match c {
+        true => 10 / x,
+        false => 0,
+    }
+}
+
+u8 main() { f(0, 9) as u8 }

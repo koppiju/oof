@@ -1,0 +1,14 @@
+//@ compile-fail: the precondition `x != 0` of `div` never holds here
+// A write through a link to a compared value ends what the stored test says about it.
+u32 div(u32 a, u32 b: b != 0) { a / b }
+
+u32 f(u32 x0) {
+    mut x := x0
+    ok := x != 0
+    r := &mut x
+    *r = 0
+    if ok { return div(10, x) }
+    0
+}
+
+u8 main() { f(5) as u8 }
