@@ -710,8 +710,9 @@ impl Hbc<'_, '_> {
         timing::time("6. overflow ranges", || ranges::elide_overflow_checks(rel, &mut mir.bodies));
         let phase = timing::phase("6. division, ordered overflow and slice checks");
         timing::time("divisions", || conditions::elide_division_checks(rel, &mut mir.bodies));
-        timing::time("ordered overflow", || bounds::elide_ordered_overflow_checks(rel, &mut mir.bodies));
-        timing::time("slices", || bounds::elide_slice_checks(rel, &mut mir.bodies));
+        timing::time("ordered overflow and slices", || {
+            bounds::elide_ordered_overflow_and_slice_checks(rel, &mut mir.bodies)
+        });
         drop(phase);
 
         // 7. loop versioning (the versioned bounds checks keep their verdicts: they remain in the original loops)
