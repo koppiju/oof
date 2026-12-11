@@ -1,0 +1,16 @@
+//@ panic: runtime check A0001 in h failed: access conflicts with a held view
+// The view is on a field of a parameter's target, which lies in an element of a growable array: its root is that
+// array's buffer, and a write through a link to the struct holding the array is checked.
+use std.io
+struct A(i64 x)
+struct T(A a, i64 b)
+struct W([T] ts)
+u0 h(&mut W w) { w.ts[0].a = A(99) }
+u0 run(&mut T p, &mut W q) { lock p.a as mut x { h(q); io::println(f"{x.x}") } }
+u8 main() {
+    mut W w = W([T(A(1), 2)])
+    p := &mut w.ts[0]
+    q := &mut w
+    run(p, q)
+    0
+}

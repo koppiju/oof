@@ -74,10 +74,33 @@ impl Builder<'_, '_> {
         out
     }
 
+    /// The types that identify the storage roots of the elements `p` reaches through a growable array or a slice:
+    /// at every dereference of one, the buffer's type `[T]` (its elements are a root of their own), or for a slice
+    /// the element type `T` (it may point into a buffer or into a fixed array, of any value storing `T` inline).
+    fn element_root_types(&self, p: &Place) -> Vec<TyId> {
+        let p = self.tcx.explicit_derefs(&self.body.locals, p);
+        let mut out = Vec::new();
+        let mut cur = Place::local(p.local);
+        for proj in &p.projection {
+            if matches!(proj, Projection::Deref)
+                && let PTy::Ty(base) = self.place_ty(&cur)
+            {
+                match self.kind(base) {
+                    TyKind::Buffer(_) => out.push(base),
+                    TyKind::Slice { elem, .. } => out.push(*elem),
+                    _ => {}
+                }
+            }
+            cur = cur.project(proj.clone());
+        }
+        out
+    }
+
     /// Whether an access to `p` may conflict with a held view: it may reach a root of a type in the held-type set,
     /// and not through the binding of a `lock` block (or a context's parameter holding its view). The base local is
     /// such a root if its type is held; the target of a link (or of an owner) may lie inside a root of any type
-    /// that stores it inline, so it counts if one of those is held (a link to a field of a struct that a `lock`
+    /// that stores it inline, so it counts if one of those is held, and so do the elements of a growable array
+    /// ([`Self::element_root_types`]) (a link to a field of a struct that a `lock`
     /// block or a running task views may have been taken before the view).
     fn needs_access_check(&self, p: &Place) -> bool {
         if p.global.is_some() || self.lock_bindings.contains(&p.local) {
@@ -97,6 +120,7 @@ impl Builder<'_, '_> {
             }
         };
         path.iter().enumerate().any(|(i, (_, t))| held(i, *t) || ((i > 0 || named) && self.stores_matched(*t)))
+            || self.element_root_types(p).into_iter().any(|t| held(1, t))
     }
 
     /// Whether a value of the type stores a value that an arm with in-place bindings may hold a view of (D121):

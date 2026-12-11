@@ -1,0 +1,12 @@
+//@ panic: runtime check A0001 in w2 failed: access conflicts with a held view
+// A view on an element of an inner growable array is held on the inner buffer: a link to the outer array
+// overwrites the element.
+use std.io
+struct A(i64 x)
+u0 w2(&mut [[A]] a) { a[0][0] = A(7) }
+u8 main() {
+    mut [[A]] v = [[A(1)]]
+    l := &mut v
+    lock v[0][0] as mut x { w2(l); io::println(f"{x.x}") }
+    0
+}

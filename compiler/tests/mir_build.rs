@@ -1586,3 +1586,16 @@ fn a_link_to_the_root_of_a_viewed_place_is_checked() {
     let buffer = "u0 h(&mut [A] a) { a[0] = A(9) }\nu8 main() { mut [A] v = [A(1)]\n lock v[0] as x { }\n h(&mut v)\n 0 }";
     assert!(access_checks(&build(&format!("{types}{buffer}")), "h") > 0);
 }
+
+/// The elements of a growable array are a root of their own: after `lock h.v[0]`, a write to `h.v[0]` through a
+/// `&mut H` is checked, and so is one through a slice; a view through a slice may be held on any buffer of its
+/// element type.
+#[test]
+fn a_view_on_buffer_elements_checks_writes_into_buffers() {
+    let types = "struct A(i64 x)\nstruct H([A] v, i64 b)\n";
+    let field = "u0 w(&mut H h) { h.v[0] = A(9) }\nu8 main() { mut H h = H([A(1)], 2)\n lock h.v[0] as x { }\n w(&mut h)\n 0 }";
+    assert_eq!(access_checks(&build(&format!("{types}{field}")), "w"), 1);
+    let slice = "u0 w(&mut [A] a) { a[0] = A(9) }\nu0 f([]mut A s) { lock s[0] as x { } }\n";
+    let slice = build(&format!("{types}{slice}u8 main() {{ mut [A] v = [A(1)]\n f(v[..])\n w(&mut v)\n 0 }}"));
+    assert!(access_checks(&slice, "w") > 0);
+}

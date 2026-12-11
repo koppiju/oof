@@ -1,0 +1,15 @@
+//@ panic: runtime check A0001 in w failed: access conflicts with a held view
+// A view on a field of an element of a growable array, written through a slice of the array: the slice points
+// into the buffer, which is the root the view is held on.
+use std.io
+struct A(i64 x)
+struct T(A a, i64 b)
+u0 w([]mut T s) { s[0] = T(A(99), 0) }
+u0 run(&mut T p, []mut T s) { lock p.a as mut x { w(s); io::println(f"{x.x}") } }
+u8 main() {
+    mut [T] v = [T(A(1), 2)]
+    []mut T s = v[..]
+    p := &mut v[0]
+    run(p, s)
+    0
+}

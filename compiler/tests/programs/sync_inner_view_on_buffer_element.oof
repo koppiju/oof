@@ -1,0 +1,12 @@
+//@ panic: runtime check A0001 in h failed: access conflicts with a held view
+// Under a write lock on shared-mutable storage, an inner view on an element of an array field registers a view on
+// the array's buffer: passing the root binding to a function that overwrites the element fails the access check.
+use std.io
+struct A(i64 x)
+struct T([A] v, i64 b)
+sync T G = T([A(1)], 2)
+u0 h(&mut T t) { t.v[0] = A(99) }
+u8 main() {
+    lock G as mut w { lock w.v[0] as mut x { h(&mut w); io::println(f"{x.x}") } }
+    0
+}

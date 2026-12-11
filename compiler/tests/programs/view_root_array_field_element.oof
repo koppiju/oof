@@ -1,0 +1,13 @@
+//@ panic: runtime check A0001 in w failed: access conflicts with a held view
+// A view on an element of an array field is held on the array's buffer, which is a root of its own: a link to the
+// whole struct, taken before the view, overwrites the element.
+use std.io
+struct A(i64 x)
+struct H([A] v, i64 b)
+u0 w(&mut H h) { h.v[0] = A(99) }
+u8 main() {
+    mut H h = H([A(1)], 2)
+    l := &mut h
+    lock h.v[0] as mut x { w(l); io::println(f"{x.x}") }
+    0
+}

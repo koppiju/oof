@@ -1,0 +1,14 @@
+//@ panic: runtime check A0001 in w failed: access conflicts with a held view
+// A view on an element reached through a slice is held on the buffer the slice points into: a link to the array
+// overwrites the element.
+use std.io
+struct A(i64 x)
+u0 w(&mut [A] a) { a[0] = A(99) }
+u0 run([]mut A s, &mut [A] a) { lock s[0] as mut x { w(a); io::println(f"{x.x}") } }
+u8 main() {
+    mut [A] v = [A(1), A(2)]
+    []mut A s = v[..]
+    l := &mut v
+    run(s, l)
+    0
+}
