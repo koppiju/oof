@@ -59,6 +59,9 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Bo
     let mut out = Vec::new();
     for d in defs {
         let body = &bodies[d];
+        if !Pins::may_have(rel, body, &pinned) {
+            continue;
+        }
         let flow = LinkFlow::new(rel, body, sums).pinning_in_place(&pinned);
         let pins = Pins::of(&flow, &pinned);
         if pins.by_source.is_empty() {
@@ -111,9 +114,12 @@ fn pinned_results(rel: &TypeRel, bodies: &HashMap<DefId, Body>, sums: &Summaries
 /// For each parameter of `body`: the enum types whose variants a link it returns may depend on, inside the storage
 /// the parameter points into (with the summaries `pinned` of the callees so far).
 fn returned_pins(rel: &TypeRel, body: &Body, sums: &Summaries, pinned: &PinnedResults) -> Vec<BTreeSet<TyId>> {
+    let mut out = vec![BTreeSet::new(); body.arg_count];
+    if !Pins::may_have(rel, body, pinned) {
+        return out;
+    }
     let flow = LinkFlow::new(rel, body, sums).pinning_in_place(pinned);
     let pins = Pins::of(&flow, pinned);
-    let mut out = vec![BTreeSet::new(); body.arg_count];
     if pins.by_source.is_empty() {
         return out;
     }
@@ -159,6 +165,28 @@ struct Pins {
 }
 
 impl Pins {
+    /// Whether `body` has a statement or a call that [`Pins::of`] may find a pin source at (without the link flow:
+    /// a body without one has no pins).
+    fn may_have(rel: &TypeRel, body: &Body, pinned: &PinnedResults) -> bool {
+        let pins_result = |f: &DefId| pinned.get(f).is_some_and(|v| v.iter().any(|e| !e.is_empty()));
+        body.blocks.iter().any(|bb| {
+            let linked = bb.statements.iter().any(|st| match &st.kind {
+                StatementKind::Assign(dest, Rvalue::Link { place, .. }) => {
+                    dest.whole_local().is_some_and(|b| body.in_place.contains(&b))
+                        && !inline_enums(rel, body, place).is_empty()
+                }
+                _ => false,
+            });
+            let call = match &bb.terminator.kind {
+                TerminatorKind::Call { callee: Callee::Fn(f), destination, .. } => {
+                    destination.whole_local().is_some() && pins_result(f)
+                }
+                _ => false,
+            };
+            linked || call
+        })
+    }
+
     fn of(flow: &LinkFlow, pinned: &PinnedResults) -> Pins {
         let body = flow.body;
         let mut by_source: BTreeMap<Local, Pin> = BTreeMap::new();
