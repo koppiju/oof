@@ -207,7 +207,7 @@ impl<'r> Exec<'_, 'r> {
                 let mut exec = Exec::new(self.w, &s, None);
                 let x = exec.ix_at(holder, f.field.field);
                 let bucket = f.nested.then(|| exec.st.nums.fresh());
-                let mut s = exec.st;
+                let mut s = *exec.st;
                 if s.refine(self.w.inv, slot, V::Bucket(x, bucket)) {
                     states.push(s);
                 }
