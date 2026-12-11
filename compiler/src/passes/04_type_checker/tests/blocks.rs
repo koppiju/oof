@@ -62,3 +62,22 @@ fn unpacking() {
     err("copy struct V3(f32 x, f32 y, f32 z)\nu8 main() { a, b := V3(1, 2, 3); 0 }", "2 targets for 3 fields");
     err_main("a, b := 5", "unpacking requires a value of a struct type");
 }
+
+/// D145: unpacking through a link binds links to the fields (`&mut` through a mutable link), also through owners
+/// and nested; nothing is moved.
+#[test]
+fn unpacking_through_links() {
+    let t = ok(
+        "struct Point(u8 x, u8 y)\nstruct Line(Point a, Point b)\nu8 main() {\n p := Point(1, 3)\n x, y := &p\n \
+         mut q := Point(5, 6)\n a, _ := &mut q\n *a = 9\n o := new Point(7, 8)\n _, oy := &*o\n \
+         l := Line(Point(1, 2), Point(3, 4))\n first, .. := &l\n fx, fy := first\n 0\n}\n",
+    );
+    assert_eq!(local_ty(&t, "x"), "&u8");
+    assert_eq!(local_ty(&t, "a"), "&mut u8");
+    assert_eq!(local_ty(&t, "oy"), "&u8");
+    assert_eq!(local_ty(&t, "first"), "&struct");
+    assert_eq!(local_ty(&t, "fy"), "&u8");
+    // the value is still usable: nothing was moved
+    ok("struct P(*i32 v, u8 n)\nu8 main() {\n p := P(new 1, 2)\n v, n := &p\n q := p\n 0\n}\n");
+    err("struct P(u8 x, u8 y)\nu8 main() {\n p := P(1, 2)\n a, b := &mut p\n 0\n}\n", "mutable");
+}

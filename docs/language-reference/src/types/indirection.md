@@ -126,6 +126,9 @@ object while links to it still exist, the compiler rejects the program, or — i
 the program panics at run time *before* the object is destroyed. The rules, and the way the compiler reports every
 such runtime check, are described in [Memory safety: hybrid borrow checking](../hbc/index.md).
 
+Links to several fields at once come from unpacking through a link (*since 0.0.7*): `x, y := &a` binds `x` to `&a.x`
+and `y` to `&a.y` (see [Unpacking](../expr/blocks.md#unpacking)).
+
 Mutability of the link and of the link variable are independent: `mut &Point r` can be redirected to another point
 but cannot modify the point; `&mut Point r` can modify the point but cannot be redirected.
 

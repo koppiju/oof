@@ -1,0 +1,25 @@
+//@ run
+// D145: unpacking through a link binds links to the fields (`&mut` through a mutable link), also through an owner
+// and nested; nothing is moved.
+use std.io
+
+struct Point(u8 x, u8 y)
+struct Line(Point a, Point b)
+
+u8 main() {
+    p := Point(x: 1u8, y: 3u8)
+    x, y := &p
+    io::println(f"{x} {y} {typeof(x)}")
+    mut q := Point(5, 6)
+    a, _ := &mut q
+    *a = 9
+    io::println(f"{q.x} {q.y}")
+    o := new Point(7, 8)
+    _, oy := &*o
+    io::println(f"{oy}")
+    l := Line(Point(1, 2), Point(3, 4))
+    first, .. := &l
+    fx, fy := first
+    io::println(f"{fx} {fy}")
+    0
+}

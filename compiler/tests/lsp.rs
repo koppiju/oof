@@ -323,6 +323,13 @@ fn hover_shows_types_signatures_docs_and_remaining_checks() {
     assert!(p.contains("Point p") && p.contains("*local variable* in `main`"), "{p}");
     let i = client.hover(&main, text, "i <", 0).unwrap();
     assert!(i.contains("mut usize i"), "{i}");
+    // D145: unpacking through a link binds links
+    let unpack = uri(&workspace("hover_unpack").join("main.oof"));
+    let text2 = "copy struct Point(i32 x, i32 y)\nu8 main() {\n    p := Point(1, 2)\n    px, py := &p\n    0\n}\n";
+    client.open(&unpack, text2);
+    client.diagnostics(&unpack);
+    let px = client.hover(&unpack, text2, "px", 0).unwrap();
+    assert!(px.contains("&i32 px"), "{px}");
     // the bounds check that remains at `a[i]`
     let index = client.hover(&main, text, "a[i]", 0).unwrap();
     assert!(index.contains("runtime bounds check B0001 remains in `main`"), "{index}");
