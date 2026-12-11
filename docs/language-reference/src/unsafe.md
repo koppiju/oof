@@ -69,13 +69,18 @@ A raw pointer made from a shared link may be written through (`&c.x as #usize as
 `Atomic` stores into a value all threads reach by shared links. The target must be writable storage: not an immutable
 global and not a string literal, which may lie in read-only memory. Making a raw pointer of a shared link *exposes*
 it: casting a shared link or slice to a raw pointer, taking a raw address of a place reached through one, or making a
-raw pointer to storage that holds one. A `#T` pointer that is only handed to foreign functions for reading, like the
-C functions std prints and parses text with, is no exposure, provided the call cannot hand it back: it returns no raw
-pointer (`strchr`), all its other arguments are plain data or `#T` pointers (any `#mut` argument, whatever it is
-declared to point to, may receive the address: `strtol`'s `endptr`, or an integer the address is stored as), and the
-program has no function that foreign code may call with a raw pointer (a function whose address is taken and that
-has a parameter holding one). Foreign code must not write through a pointer it was given as `#T`, nor keep it to
-hand it back from another call.
+raw pointer to storage that holds one. Handing such a `#T` pointer to foreign code is an exposure too, whatever the
+types of the call: foreign code may keep the pointer, or store it where the program reads it back writable, by
+means no type shows (an out-parameter of any type, an address passed as an integer, a slot it was told about in an
+earlier call).
+
+What foreign code may do with a pointer it is given as `#T`: it must never write through it. It may keep it and
+hand it back by any means; the exposure accounts for that. The one exception is the foreign functions of std's
+runtime and SAL ports declared `@readonly`, through which std prints, parses and sends text: they only read
+through the pointer, during the call, and neither keep it nor make it reachable for writing by oof code, so
+passing a `#T` to them (possibly after casts to other `#T` pointers, and if they return no raw pointer) is no
+exposure. `@readonly` is a contract between the compiler and its own library, not a safety annotation: programs
+cannot use it (`@readonly` outside the `extern` blocks of the library is an error).
 
 Once a program exposes a shared link anywhere, the compiler assumes that the targets of shared links may change
 (*preview*): in a function that exposes one, may hold a raw pointer (a variable, or a global it uses, holds or
@@ -123,9 +128,8 @@ about what it does, before or after that point. Undefined behavior can be caused
 - writing through a raw pointer derived from an immutable owner `*T`, into an immutable global, or into the static
   storage of a string literal; writing through one derived from an immutable link `&T` is allowed only as described
   under [Raw pointers](#raw-pointers) (the compiler then assumes the target may change),
-- writing, in foreign code, through a pointer it was given as `#T`, or keeping such a pointer and handing it back as
-  a writable one from another call (handing it back from the same call, as its result, through a `#mut` argument
-  or to a callback, is allowed: the compiler then counts the pointer as exposed),
+- writing, in foreign code, through a pointer it was given as `#T` (keeping it and handing it back is allowed: the
+  pointer is exposed, see [Raw pointers](#raw-pointers)),
 - reading a value that is not valid for its type: uninitialized memory; a `u1` other than 0 or 1; an enum
   discriminant that names no variant; a link, owner or function pointer that is null or does not point to a valid
   object of its type,

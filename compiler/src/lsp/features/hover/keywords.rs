@@ -713,6 +713,7 @@ pub const ATTRIBUTE_DOCS: &[AttrDoc] = &[
         "language-reference/src/items/extern.md#noescape",
         "since 0.0.8",
     ),
+    attr("readonly", "", "language-reference/src/unsafe.md#raw-pointers", ""),
     attr("tls", "@tls\nmut u64 request_count = 0", "language-reference/src/items/globals.md#tls", ""),
     attr("intrinsic", "", "language-reference/src/stdlib/cix.md#declarations", "since 0.0.8"),
     attr(
