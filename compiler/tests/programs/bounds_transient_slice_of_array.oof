@@ -1,0 +1,21 @@
+//@ run
+//@ report: 0 checks
+// The only slices of the fixed array `a` are the arguments of single calls (`fill(a[..])`) whose callee keeps nothing
+// derived from them. After the test `a[1] < w.len`, the call `note(&mut log, ..)` writes through its own link only:
+// it cannot reach `a`, so `a[1]` still bounds the index into `w`.
+use std.io
+
+u0 fill([]mut u64 s) { for i in 0..s.len { s[i] = i as u64 } }
+u0 note(&mut [u64] log, u64 x) { log.push(x) }
+
+u8 main() {
+    mut a := [7 as u64, 7, 7, 7]
+    w := new [10 as u64, 20, 30, 40, 50]
+    mut [u64] log = new [u64]
+    fill(a[..])
+    if (a[1] as usize) < w.len {
+        note(&mut log, 1)
+        io::println(f"{w[a[1] as usize]} {log.len}")
+    }
+    0
+}

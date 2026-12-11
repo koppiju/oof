@@ -1,0 +1,46 @@
+//@ run
+//@ report: 0 checks
+// Every link to `fds`, `ring` and `set` is an argument of a single call whose callee keeps nothing derived from it:
+// no link to them exists outside those calls. `add` resizes `[i32]` arrays behind links, but only a call given a link
+// to `fds` (or `ring`) can reach it, so its length stays known across the calls of `add` and the loops over it need
+// no bounds check. The receiver of `ring.fill` is such a link too, and so is the shared link given to `total`: like a
+// `mut` one, it may change what the length summary of `total` allows (no length of `[i32]` arrays).
+use std.io
+
+u0 collect(&mut [i32] fds) {
+    for i in 0..4 { fds.push(i as i32) }
+}
+
+u0 add(&mut [i32] set, i32 fd) { set.push(fd) }
+
+i32 total(&[i32] v) {
+    mut i32 t = 0
+    for x in v { t += x }
+    t
+}
+
+struct Ring([i32] items)
+
+impl Ring {
+    u0 mut.fill(i32 k) {
+        for i in 0..k { this.items.push(i) }
+    }
+}
+
+u8 main() {
+    mut [i32] fds = new [i32]
+    collect(&mut fds)
+    mut [i32] set = new [i32]
+    for fd in fds { add(&mut set, fd) }
+    mut ring := Ring(new [i32])
+    ring.fill(3)
+    for x in ring.items { add(&mut set, x) }
+    mut i32 s = 0
+    mut [i32] sums = new [i32]
+    for x in set {
+        s += x
+        add(&mut sums, total(&set))
+    }
+    io::println(f"{s} {sums.len}")
+    0
+}

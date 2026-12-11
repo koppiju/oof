@@ -1,0 +1,20 @@
+//@ panic: runtime check B0001 in main failed
+// The same with a fixed array field (inline storage of the local).
+use std.io
+
+struct Pair(?&mut u64 r, [u64; 2] buf)
+
+u0 tie(&mut Pair p) { p.r = some(&mut p.buf[0]) }
+
+u8 main() {
+    mut l := Pair(none, [0 as u64, 0])
+    tie(&mut l)
+    mut w := new [u64]
+    w.push(1)
+    w.push(2)
+    if (l.buf[0] as usize) < w.len {
+        if some(e) = l.r { *e = 100000 }
+        io::println(f"{w[l.buf[0] as usize]}")
+    }
+    0
+}

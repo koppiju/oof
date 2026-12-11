@@ -1,0 +1,21 @@
+//@ panic: runtime check B0001 in main failed
+// A recursive callee keeps the link in a global only at depth 0 of the recursion, the last call.
+use std.io
+
+@tls mut ?&mut usize KEPT = none
+u0 down(&mut usize x, u32 k) { if k == 0 { KEPT = some(x) } else { down(x, k - 1) } }
+u0 poke() { if some(p) = KEPT { *p = 100000 } }
+
+u8 main() {
+    mut usize i = 0
+    down(&mut i, 3)
+    mut v := new [u64]
+    v.push(1)
+    v.push(2)
+    v.push(3)
+    if i < v.len {
+        poke()
+        io::println(f"{v[i]}")
+    }
+    0
+}

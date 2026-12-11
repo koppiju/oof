@@ -1,0 +1,16 @@
+//@ panic: runtime check B0001 in main failed
+// The callee returns the link inside a new heap object: the link outlives the call, and the pop through it shrinks
+// `a`.
+struct H(&mut [i32] r)
+
+*mut H wrap(&mut [i32] a) { new H(a) }
+
+u8 main() {
+    mut [i32] a = new [i32]
+    a.push(1)
+    a.push(2)
+    n := a.len
+    h := wrap(&mut a)
+    discard h.r.pop()
+    a[n - 1] as u8
+}

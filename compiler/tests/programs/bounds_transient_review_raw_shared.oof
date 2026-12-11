@@ -1,0 +1,18 @@
+//@ panic: runtime check B0001 in main failed
+// A shared link turned into a raw pointer and written in the callee (unsafe).
+use std.io
+
+u0 poke(&usize x) { unsafe { p := x as #usize; q := p as #mut usize; *q = 100000 } }
+
+u8 main() {
+    usize i = 0
+    mut v := new [u64]
+    v.push(1)
+    v.push(2)
+    v.push(3)
+    if i < v.len {
+        poke(&i)
+        io::println(f"{v[i]}")
+    }
+    0
+}

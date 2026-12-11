@@ -1,0 +1,20 @@
+//@ panic: runtime check B0002 in main failed
+// A struct holding a slice of a growable array of arrays, linked once transiently; another call clears the inner
+// array the slice reaches.
+use std.io
+
+struct View([]mut [u64] s)
+
+usize touch(&View w) { w.s.len }
+u0 wipe(&mut [[u64]] b) { b[0].clear() }
+
+u8 main() {
+    mut b := new [[u64]]
+    b.push(new [1 as u64, 2, 3])
+    w := View(b[..])
+    k := touch(&w)
+    n := w.s[0].len
+    wipe(&mut b)
+    io::println(f"{w.s[0][n - 1]} {k}")
+    0
+}

@@ -1,0 +1,18 @@
+//@ compile-fail: the precondition `(n - 1) < v.len` of `at` is not known to hold here
+// The conditions pass judges preconditions without the links that live for one call: after `shrink(&mut v)`, the
+// length read before the call does not establish `i < v.len` for `at`, whose precondition is unproven.
+use std.io
+
+u0 shrink(&mut [i32] v) { discard v.pop() }
+
+i32 at(&[i32] v, usize i: i < v.len) { v[i] }
+
+u8 main() {
+    mut [i32] v = new [i32]
+    v.push(1)
+    v.push(2)
+    n := v.len
+    shrink(&mut v)
+    io::println(f"{at(&v, n - 1)}")
+    0
+}

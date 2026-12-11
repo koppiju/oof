@@ -1,0 +1,19 @@
+//@ panic: runtime check B0001 in main failed
+// The callee replaces the whole struct (with a growable array field) behind its link with `replace`, and also a
+// struct-valued write; the caller's known length of the field must end.
+use std.io
+
+struct Bag([u64] items, u32 tag)
+
+u0 renew(&mut Bag b) { _old := replace(b, Bag(new [u64], 0)) }
+
+u8 main() {
+    mut b := Bag(new [u64], 0)
+    b.items.push(1)
+    b.items.push(2)
+    b.items.push(3)
+    n := b.items.len
+    renew(&mut b)
+    io::println(f"{b.items[n - 1]}")
+    0
+}

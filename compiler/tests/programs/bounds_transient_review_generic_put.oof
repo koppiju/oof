@@ -1,0 +1,20 @@
+//@ panic: runtime check B0002 in main failed
+// A generic callee stores the link (T = &mut usize) into an array behind another parameter.
+use std.io
+
+u0 put[T](&mut [T] list, T x) { list.push(x) }
+
+u8 main() {
+    mut usize i = 0
+    mut holders := new [&mut usize]
+    put(&mut holders, &mut i)
+    mut v := new [u64]
+    v.push(1)
+    v.push(2)
+    v.push(3)
+    if i < v.len {
+        *holders[0] = 100000
+        io::println(f"{v[i]}")
+    }
+    0
+}

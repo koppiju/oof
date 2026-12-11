@@ -1,0 +1,17 @@
+//@ panic: runtime check B0001 in main failed
+// The only link to `a` lives for one call each round, but the callee shrinks the array: the length the loop read
+// before does not bound the element after the call, which is checked, and fails.
+u0 shrink(&mut [i32] a) { discard a.pop() }
+
+u8 main() {
+    mut [i32] a = new [i32]
+    a.push(1)
+    a.push(2)
+    a.push(3)
+    mut i32 s = 0
+    for x in a {
+        shrink(&mut a)
+        s += x
+    }
+    s as u8
+}

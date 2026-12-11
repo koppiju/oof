@@ -30,6 +30,7 @@
 //! | [`resizes`] | length effect summaries: the array types each function may resize for its callers |
 //! | [`lengths`] | what may change the length of a sequence (shared by `bounds` and `conditions`) |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence, an earlier check of the same values) |
+//! | [`transient_links`] | locals linked only by the arguments of single calls whose callees keep nothing (for `bounds`) |
 //! | [`assumptions`] | `S` (the checks of `assume` statements: proven if the condition is known to be true) |
 //! | [`facts`] | `L`, `R`, `A`, `D` proven by an earlier test or check of the same predicate (`assume unlinked(x)`) |
 //! | [`subsumption`] | `A` proven by an earlier access check of the same root that dominates it and still holds (reported with that check; `B` checks subsumed by `bounds` are reported the same way) |
@@ -112,6 +113,7 @@ pub(crate) mod subsumption;
 pub(crate) mod summaries;
 pub(crate) mod sync_moves;
 pub(crate) mod targets;
+pub(crate) mod transient_links;
 pub(crate) mod types;
 pub(crate) mod uncounted;
 pub(crate) mod versioning;
@@ -518,7 +520,7 @@ impl Hbc<'_, '_> {
             cancel::checkpoint();
             let body = &mir.bodies[d];
             self.verdicts.extend(ownership::Ownership::new(rel, body, &summaries).run());
-            let (verdicts, subsumed) = bounds::Bounds::new(rel, body).run();
+            let (verdicts, subsumed) = bounds::Bounds::with_summaries(rel, body, &summaries).run();
             self.verdicts.extend(verdicts);
             self.subsumed.extend(subsumed);
         }

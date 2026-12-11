@@ -1,0 +1,22 @@
+//@ panic: runtime check B0001 in main failed
+// A call through a function pointer: the callee shrinks `a`.
+u0 shrink(&mut [i32] a) { discard a.pop() }
+
+u0 grow(&mut [i32] a) { a.push(0) }
+
+u8 main() {
+    mut [i32] a = new [i32]
+    a.push(1)
+    a.push(2)
+    n := a.len
+    mut f := grow
+    if n > 1 { f = shrink }
+    f(&mut a)
+    mut i32 s = 0
+    mut usize i = 0
+    while i < n {
+        s += a[i]
+        i += 1
+    }
+    s as u8
+}

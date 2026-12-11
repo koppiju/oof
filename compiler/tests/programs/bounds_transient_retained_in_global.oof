@@ -1,0 +1,30 @@
+//@ panic: runtime check B0001 in main failed
+// The callee keeps the link in a thread-local global (it retains it): a later call shrinks `a` through it.
+@tls
+mut ?&mut [i32] KEPT = none
+
+u0 stash(&mut [i32] a) { KEPT = some(a) }
+
+u0 drain() {
+    if some(r) = KEPT {
+        discard r.pop()
+        discard r.pop()
+    }
+    KEPT = none
+}
+
+u8 main() {
+    mut [i32] a = new [i32]
+    a.push(1)
+    a.push(2)
+    n := a.len
+    stash(&mut a)
+    drain()
+    mut i32 s = 0
+    mut usize i = 0
+    while i < n {
+        s += a[i]
+        i += 1
+    }
+    s as u8
+}

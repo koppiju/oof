@@ -1,0 +1,19 @@
+//@ panic: runtime check B0001 in main failed
+// The link temporary of `shrink(&mut v)` is assigned anew in each round of the loop; each link lives for its call
+// only, but the call shrinks `v`, so the length read before the loop bounds nothing after the first round.
+use std.io
+
+u0 shrink(&mut [i32] v) { discard v.pop() }
+
+u8 main() {
+    mut [i32] v = new [i32]
+    for i in 0..3 { v.push(i) }
+    n := v.len
+    mut i32 s = 0
+    for k in 0..2 {
+        shrink(&mut v)
+        s += v[n - 1 - k]
+    }
+    io::println(f"{s}")
+    0
+}

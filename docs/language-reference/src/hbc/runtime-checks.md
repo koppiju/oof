@@ -278,6 +278,32 @@ with `n := v.len` need no check. A slice of a fixed array stored in a variable (
 like a link: once one is taken, writes through slices and calls may change the array's elements (and the lengths
 of growable arrays stored in it).
 
+A link that lives for one call does not count as a link that points into the variable (*preview*). If every link or
+slice into a variable is written as the argument of a call (`fill(&mut v)`, `zap(a[..])`, or the receiver of a
+method, `v.sort()`) whose callee keeps nothing derived from it — it does not store the link, or a link into what it
+points to, anywhere that outlives the call (a global, a task, behind another parameter) and does not return one —
+then no link to the variable exists before or after each such call. Only these calls and the statements that name
+the variable can change it. A call given such a link may change anything in the variable except the lengths of the
+growable arrays and slices in it that the callee's length summary keeps (it resizes or overwrites none of their
+type). That holds for a shared link too: unsafe code may write through one (`Atomic` does). So the length of `fds`
+below stays known across the calls of `add`, which resize `[i32]` arrays behind their links but cannot reach `fds`:
+
+```oof
+u0 collect(&mut [i32] fds) { for i in 0..4 { fds.push(i as i32) } }
+u0 add(&mut [i32] set, i32 fd) { set.push(fd) }
+
+u0 watch() {
+    mut [i32] fds = new [i32]
+    collect(&mut fds)                       // the only link to `fds`, for this call
+    mut [i32] set = new [i32]
+    for fd in fds { add(&mut set, fd) }     // no bounds check
+}
+```
+
+A link held in a variable (`l := &mut v`), stored in a value (`put(Holder(&mut v))`), turned into a raw pointer,
+given to a task, or passed to a call through a function pointer keeps the variable reachable through links for the
+whole function, and every call then ends what is known about it.
+
 Where a bounds check is not proven only because the function does not state a fact about a parameter that its
 callers know (`players.len > 0`, `i < a.len`), the report names that fact as a precondition and offers it as a quick
 fix (*preview*, [missing preconditions](report.md#missing-preconditions)).

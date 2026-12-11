@@ -1,0 +1,18 @@
+//@ panic: runtime check B0001 in main failed
+// A call given the only link to `a` empties it: the length read before the call is stale afterwards.
+u0 clear(&mut [i32] a) { while some(x) = a.pop() { discard x } }
+
+u8 main() {
+    mut [i32] a = new [i32]
+    a.push(1)
+    a.push(2)
+    n := a.len
+    clear(&mut a)
+    mut i32 s = 0
+    mut usize i = 0
+    while i < n {
+        s += a[i]
+        i += 1
+    }
+    s as u8
+}

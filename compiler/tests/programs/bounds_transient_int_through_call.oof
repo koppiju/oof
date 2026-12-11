@@ -1,0 +1,15 @@
+//@ panic: runtime check B0001 in main failed
+// Through the only link to the integer `i`, the callee changes it: the comparison before the call does not
+// bound the index after it.
+u0 bump(&mut usize p) { *p = 100 }
+
+u8 main() {
+    a := [1, 2, 3]
+    mut i := 0usize
+    mut u8 x = 0
+    if i < a.len {
+        bump(&mut i)
+        x = a[i] as u8
+    }
+    x
+}

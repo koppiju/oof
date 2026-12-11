@@ -1,0 +1,27 @@
+//@ panic: runtime check B0001 in main failed
+// The same, but the read-only link is passed on to a helper that does the store (no raw cast of the parameter in
+// the method itself).
+use std.io
+use cix.atomic
+use cix.atomic::{Ordering}
+
+struct MyAtomic(u64 value)
+
+u0 put(&u64 x, u64 v) { unsafe atomic::store(x as #u64 as #mut u64, v, Ordering::SeqCst) }
+
+impl MyAtomic {
+    u0 .store(u64 v) { put(&this.value, v) }
+}
+
+u8 main() {
+    a := MyAtomic(0)
+    mut v := new [u64]
+    v.push(1)
+    v.push(2)
+    v.push(3)
+    if (a.value as usize) < v.len {
+        a.store(100000)
+        io::println(f"{v[a.value as usize]}")
+    }
+    0
+}

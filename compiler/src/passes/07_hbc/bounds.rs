@@ -120,7 +120,8 @@ use self::preconditions::Search;
 use super::dataflow::{forward_at, loop_heads};
 use super::lengths::{Lengths, Overwrite, Resize, replaces};
 use super::midpoint::{Form, Midpoints};
-use super::summaries::{destroyed_places, runs_destructors};
+use super::summaries::{Summaries, destroyed_places, runs_destructors};
+use super::transient_links::TransientLinks;
 use super::types::TypeRel;
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
 use crate::datastructures::ir::ast::{BinOp, UnOp};
@@ -432,12 +433,26 @@ pub(crate) struct Bounds<'r> {
     /// the bindings of `lock` blocks on shared-mutable storage whose locks keep facts about the locked place while
     /// the block is open ([`Fact::Held`]), with what they keep
     holds: HashMap<Local, Hold>,
+    /// the locals linked only for the duration of single calls (none without the call summaries)
+    transient: TransientLinks,
 }
 
 impl<'r> Bounds<'r> {
+    /// The analysis without call summaries: every local whose address is taken may change at every call.
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body) -> Bounds<'r> {
         let holds = holds(body);
-        Bounds { rel, body, lengths: Lengths::new(rel, body), midpoints: Midpoints::new(rel, body), holds }
+        let (lengths, midpoints) = (Lengths::new(rel, body), Midpoints::new(rel, body));
+        Bounds { rel, body, lengths, midpoints, holds, transient: TransientLinks::default() }
+    }
+
+    /// The analysis with the call summaries: a local whose links each live for one call only is changed by those
+    /// calls ([`Self::transient_call`]) and by statements naming it, not by other calls or writes through links
+    /// ([`super::transient_links`]).
+    pub fn with_summaries(rel: &'r TypeRel<'r>, body: &'r Body, summaries: &Summaries) -> Bounds<'r> {
+        let lengths = Lengths::new(rel, body);
+        let transient = TransientLinks::find(rel, body, summaries);
+        let lengths = lengths.without_transient(&transient.locals());
+        Bounds { rel, body, lengths, midpoints: Midpoints::new(rel, body), holds: holds(body), transient }
     }
 
     /// The operand as a value of the order facts: a whole local, or an integer constant that is not negative
@@ -843,8 +858,9 @@ impl<'r> Bounds<'r> {
         matches!(self.rel.kind(self.body.local(l).ty), TyKind::Int(i) if !i.is_signed())
     }
 
-    fn terminator(&self, s: &mut State, t: &TerminatorKind) {
+    fn terminator(&self, s: &mut State, b: usize, t: &TerminatorKind) {
         if let TerminatorKind::Call { callee, args, destination, .. } = t {
+            self.transient_call(s, b, callee);
             let printing = callee.keeps_facts();
             if let Some(resize) = self.lengths.resize(callee, args) {
                 let push = matches!(callee, Callee::Intrinsic { kind: Intrinsic::Push, .. });
@@ -864,13 +880,35 @@ impl<'r> Bounds<'r> {
         }
     }
 
+    /// The call ending block `b` is given the only links to the transiently linked locals of
+    /// [`TransientLinks::at_call`]. Through such a link (a shared one too: unsafe code may write through it) it may
+    /// change everything in the local except the lengths of the growable arrays and slices in its own storage (not
+    /// reached through a pointer) that its length summary keeps.
+    fn transient_call(&self, s: &mut State, b: usize, callee: &Callee) {
+        for &l in self.transient.at_call(b) {
+            // the values of places in the local, and every other fact about it
+            self.overwrite_values(s, &Place::local(l));
+            let kept = |q: &Place| {
+                q.global.is_none()
+                    && q.local == l
+                    && !self.lengths.through_pointer(q)
+                    && matches!(
+                        self.rel.place_ty(&self.body.locals, q).map(|t| self.rel.kind(t)),
+                        Some(TyKind::Buffer(_) | TyKind::Slice { .. })
+                    )
+                    && self.lengths.survives_call(callee, q)
+            };
+            s.retain(|f| !mentions_local(f, l) || len_fact(f).is_some_and(kept));
+        }
+    }
+
     fn edges(&self, b: usize, s: &State) -> Vec<(BlockId, Option<State>)> {
         let mut s = s.clone();
         let bb = &self.body.blocks[b];
         for st in &bb.statements {
             self.statement(&mut s, &st.kind);
         }
-        self.terminator(&mut s, &bb.terminator.kind);
+        self.terminator(&mut s, b, &bb.terminator.kind);
         match &bb.terminator.kind {
             TerminatorKind::If { cond: Operand::Copy(c) | Operand::Move(c), then, else_ }
                 if c.global.is_none() && c.projection.is_empty() =>

@@ -1,0 +1,20 @@
+//@ run
+//@ report: 0 check
+// Positive control: a fixed array element value through a transient link and an unrelated call.
+use std.io
+
+u0 keep(&mut [u64; 2] p) { p[1] = 0 }
+u0 other() { io::println("other") }
+
+u8 main() {
+    mut a := [0 as u64, 0]
+    keep(&mut a)
+    mut w := new [u64]
+    w.push(1)
+    w.push(2)
+    if (a[0] as usize) < w.len {
+        other()
+        io::println(f"{w[a[0] as usize]}")
+    }
+    0
+}

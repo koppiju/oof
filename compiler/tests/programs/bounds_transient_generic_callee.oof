@@ -1,0 +1,29 @@
+//@ panic: runtime check B0002 in main failed
+//@ report: 2 checks (2 bounds)
+// Generic callees: `shrink[i32]` pops from the array, and `keep[&mut [i32]]` stores the link behind its other
+// parameter, through which `drain` pops.
+struct Slot[T](?T v)
+
+u0 shrink[T](&mut [T] a) { discard a.pop() }
+
+u0 keep[T](&mut Slot[T] s, T x) { s.v = some(x) }
+
+u0 drain(&mut Slot[&mut [i32]] s) {
+    if some(r) = s.v { discard r.pop() }
+}
+
+u8 main() {
+    mut [i32] a = new [i32]
+    a.push(1)
+    a.push(2)
+    a.push(3)
+    n := a.len
+    shrink(&mut a)
+    mut i32 s = a[n - 2]
+    m := a.len
+    mut slot := Slot[&mut [i32]](none)
+    keep(&mut slot, &mut a)
+    drain(&mut slot)
+    s += a[m - 1]
+    s as u8
+}

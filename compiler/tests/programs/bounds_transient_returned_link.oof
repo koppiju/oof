@@ -1,0 +1,20 @@
+//@ panic: runtime check B0001 in main failed
+// The callee returns the link it is given: the link outlives the call, and the pops through it shrink `a`.
+&mut [i32] pass(&mut [i32] a) { a }
+
+u8 main() {
+    mut [i32] a = new [i32]
+    a.push(1)
+    a.push(2)
+    n := a.len
+    l := pass(&mut a)
+    discard l.pop()
+    discard l.pop()
+    mut i32 s = 0
+    mut usize i = 0
+    while i < n {
+        s += a[i]
+        i += 1
+    }
+    s as u8
+}

@@ -1,0 +1,21 @@
+//@ panic: runtime check B0002 in main failed
+// The callee keeps a slice of the buffer it is given in a global; a later call writes v[0] through it.
+use std.io
+
+@tls mut ?[]mut u64 KEPT = none
+u0 keep(&mut [u64] p) { KEPT = some(p[..]) }
+u0 poke() { if some(s) = KEPT { s[0] = 100000 } }
+
+u8 main() {
+    mut v := new [u64]
+    v.push(0)
+    keep(&mut v)
+    mut w := new [u64]
+    w.push(1)
+    w.push(2)
+    if (v[0] as usize) < w.len {
+        poke()
+        io::println(f"{w[v[0] as usize]}")
+    }
+    0
+}

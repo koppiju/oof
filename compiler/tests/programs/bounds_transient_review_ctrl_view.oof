@@ -1,0 +1,23 @@
+//@ run
+//@ report: 0 check
+// A callee given a read-only link shortens a slice in the local through a raw pointer derived from it; the caller
+// still knows the old length.
+use std.io
+
+struct View([]u64 s)
+
+u0 shrink(&View w) { io::println(f"{w.s.len}") }
+
+u8 main() {
+    mut b := new [u64]
+    b.push(1)
+    b.push(2)
+    b.push(3)
+    w := View(b[..])
+    n := w.s.len
+    shrink(&w)
+    mut u64 t = 0
+    for i in 0..n { t += w.s[i] }
+    io::println(f"{t}")
+    0
+}

@@ -1,0 +1,21 @@
+//@ run
+//@ report: 0 check
+// Positive control: an integer linked only for one call; another call between check and index.
+use std.io
+
+u0 keep(&mut usize x) { *x += 0 }
+u0 other() { io::println("other") }
+
+u8 main() {
+    mut usize i = 0
+    keep(&mut i)
+    mut v := new [u64]
+    v.push(1)
+    v.push(2)
+    v.push(3)
+    if i < v.len {
+        other()
+        io::println(f"{v[i]}")
+    }
+    0
+}

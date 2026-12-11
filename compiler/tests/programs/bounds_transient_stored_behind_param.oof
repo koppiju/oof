@@ -1,0 +1,30 @@
+//@ panic: runtime check B0001 in main failed
+// The callee stores the link behind its other parameter (it mixes it into `h`): a later call shrinks `a` through
+// `h`.
+struct Holder(?&mut [i32] r)
+
+u0 put(&mut Holder h, &mut [i32] a) { h.r = some(a) }
+
+u0 drain(&mut Holder h) {
+    if some(r) = h.r {
+        discard r.pop()
+        discard r.pop()
+    }
+}
+
+u8 main() {
+    mut [i32] a = new [i32]
+    a.push(1)
+    a.push(2)
+    n := a.len
+    mut h := Holder(none)
+    put(&mut h, &mut a)
+    drain(&mut h)
+    mut i32 s = 0
+    mut usize i = 0
+    while i < n {
+        s += a[i]
+        i += 1
+    }
+    s as u8
+}

@@ -1,0 +1,19 @@
+//@ panic: runtime check B0002 in main failed
+// The callee puts the link into a new growable array and returns it.
+use std.io
+
+[&mut usize] collect(&mut usize x) { mut out := new [&mut usize]; out.push(x); out }
+
+u8 main() {
+    mut usize i = 0
+    out := collect(&mut i)
+    mut v := new [u64]
+    v.push(1)
+    v.push(2)
+    v.push(3)
+    if i < v.len {
+        *out[0] = 100000
+        io::println(f"{v[i]}")
+    }
+    0
+}
