@@ -1,0 +1,21 @@
+//@ run
+//@ report: R0001
+// the holder is redirected through a link to it (`*pp = ..`) after the receiver was reborrowed from it: it is
+// no copy of the argument, so the relocation check of the push in the callee stays
+use std.io
+
+struct Node(u32 v, [Node] kids)
+
+impl Node {
+    u0 mut.grow(u32 d) { this.kids.push(Node(d, new [Node])) }
+}
+
+u8 main() {
+    mut root := Node(0, new [Node])
+    root.kids.push(Node(1, new [Node]))
+    mut h := &mut root
+    pp := &mut h
+    h.grow({ *pp = &mut root.kids[0]; 7 })
+    io::println(f"{h.v}")
+    0
+}

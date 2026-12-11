@@ -1,0 +1,23 @@
+//@ panic: runtime check R0001 in Node::grow failed
+// the first call through a held link stores a link into the elements in a struct of the caller; the second call
+// through the same held link grows them: the relocation check stays and fails
+use std.io
+
+struct Node(u32 v, [Node] kids)
+struct Spot(?&mut Node n)
+
+impl Node {
+    u0 mut.lodge(&mut Spot s) { s.n = some(&mut this.kids[0]) }
+    u0 mut.grow(u32 d) { for _ in 0..64 { this.kids.push(Node(d, new [Node])) } }
+}
+
+u8 main() {
+    mut root := Node(0, new [Node])
+    root.kids.push(Node(1, new [Node]))
+    mut spot := Spot(none)
+    h := &mut root
+    h.lodge(&mut spot)
+    h.grow(7)
+    if some(n) = spot.n { io::println(f"{n.v}") }
+    0
+}

@@ -312,15 +312,24 @@ impl LinkFlow<'_> {
     }
 
     /// The holder the link in the argument `arg` was copied from in the block of the call, if that holder still
-    /// contains it at the call: `t = copy h; ..; f(move t)` with no assignment to `h` in between.
+    /// contains it at the call: `t = copy h; ..; f(move t)` with no assignment to `h` in between. A reborrow of the
+    /// holder's whole target (`t = &mut *h`, how a `mut` link is passed on) is such a copy too: it is a link to the
+    /// very place the holder's link points at. A holder a link is taken of is none: it may be changed through that
+    /// link (`*pp = ..`) without an assignment to it, and then points elsewhere than the argument.
     pub(super) fn copied_from(&self, block: &BasicBlock, arg: &Operand) -> Option<Local> {
         let temp = arg.place()?.whole_local()?;
         let assigns = |st: &StatementKind, l: Local| matches!(st, StatementKind::Assign(d, _) if d.local == l && d.global.is_none());
         let k = block.statements.iter().rposition(|st| assigns(&st.kind, temp))?;
-        let StatementKind::Assign(_, Rvalue::Use(Operand::Copy(source))) = &block.statements[k].kind else {
-            return None;
+        let source = match &block.statements[k].kind {
+            StatementKind::Assign(_, Rvalue::Use(Operand::Copy(source))) => source.clone(),
+            StatementKind::Assign(_, Rvalue::Link { place, .. })
+                if place.global.is_none() && place.projection == [Projection::Deref] =>
+            {
+                Place::local(place.local)
+            }
+            _ => return None,
         };
-        let holder = self.held_link(source)?;
+        let holder = self.held_link(&source).filter(|h| !self.addressed().contains(h))?;
         let unchanged = block.statements[k + 1..].iter().all(|st| !assigns(&st.kind, holder));
         unchanged.then_some(holder)
     }
