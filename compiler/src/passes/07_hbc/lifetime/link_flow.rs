@@ -56,7 +56,9 @@
 //! that escaped, or one into an opened region). The user destructors run by a destruction are calls given the
 //! destroyed value.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Deref;
 
 use super::places::Pos;
 use crate::datastructures::ir::ast::BinOp;
@@ -197,7 +199,96 @@ impl Reach {
 pub(crate) type Location = (usize, usize);
 
 /// The possible targets of the links in every holder and carrier (those without an entry contain no link).
-pub(crate) type Pts = BTreeMap<Local, BTreeSet<Tgt>>;
+///
+/// Reads go through the map ([`Deref`]); every write goes through a method of `Pts` itself, so that a state can
+/// record the holders written since the last [`take_written`](Pts::take_written) (see [`LinkFlow::all_targets`]). The
+/// transfer functions only write through these methods (none replaces the state as a whole).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Pts {
+    map: BTreeMap<Local, BTreeSet<Tgt>>,
+    /// The holders written since recording started (with repetitions), if the state records them. Boxed: the
+    /// states of the solvers, which never record, are moved and cloned often, and a pointer keeps them small (an
+    /// unboxed `Vec` costs ~0.8 % more instructions on the large benchmarks).
+    #[allow(clippy::box_collection)]
+    written: Option<Box<Vec<Local>>>,
+}
+
+impl PartialEq for Pts {
+    fn eq(&self, o: &Pts) -> bool {
+        self.map == o.map
+    }
+}
+
+impl Eq for Pts {}
+
+impl Deref for Pts {
+    type Target = BTreeMap<Local, BTreeSet<Tgt>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.map
+    }
+}
+
+impl<'a> IntoIterator for &'a Pts {
+    type Item = (&'a Local, &'a BTreeSet<Tgt>);
+    type IntoIter = std::collections::btree_map::Iter<'a, Local, BTreeSet<Tgt>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.map.iter()
+    }
+}
+
+impl FromIterator<(Local, BTreeSet<Tgt>)> for Pts {
+    fn from_iter<I: IntoIterator<Item = (Local, BTreeSet<Tgt>)>>(it: I) -> Pts {
+        Pts { map: it.into_iter().collect(), written: None }
+    }
+}
+
+impl Pts {
+    /// The state in which no holder contains a link.
+    pub fn new() -> Pts {
+        Pts::default()
+    }
+
+    /// Records that holder `x` is written, if the state records writes.
+    fn note(&mut self, x: Local) {
+        if let Some(w) = &mut self.written {
+            w.push(x);
+        }
+    }
+
+    /// The entry of holder `x`, for writing (recorded as written).
+    pub fn entry(&mut self, x: Local) -> Entry<'_, Local, BTreeSet<Tgt>> {
+        self.note(x);
+        self.map.entry(x)
+    }
+
+    /// Replaces the targets of holder `x`.
+    pub fn insert(&mut self, x: Local, t: BTreeSet<Tgt>) -> Option<BTreeSet<Tgt>> {
+        self.note(x);
+        self.map.insert(x, t)
+    }
+
+    /// Removes holder `x`: it contains no link.
+    pub fn remove(&mut self, x: &Local) -> Option<BTreeSet<Tgt>> {
+        self.note(*x);
+        self.map.remove(x)
+    }
+
+    /// Starts recording the written holders.
+    fn record_writes(&mut self) {
+        self.written = Some(Box::default());
+    }
+
+    /// Moves the holders written since recording started or since the last call (with repetitions) into `out`,
+    /// which is cleared first (and whose buffer the state keeps recording into).
+    fn take_written(&mut self, out: &mut Vec<Local>) {
+        out.clear();
+        if let Some(w) = &mut self.written {
+            std::mem::swap(&mut **w, out);
+        }
+    }
+}
 
 /// How a link escapes the holders and carriers of its function.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1457,23 +1548,39 @@ impl<'r> LinkFlow<'r> {
         self.terminator(s, &bb.terminator.kind, ev);
     }
 
-    /// The targets each holder may contain at some point of the body (the union of the converged states).
+    /// The targets each holder may contain at some point of the body (the union of the converged states after
+    /// every statement and terminator).
+    ///
+    /// Only the first point of a block adds its whole state: at every later point, a holder not written since the
+    /// previous point has the same targets as there, so adding the written holders adds the whole state.
     pub fn all_targets(&self) -> Pts {
         let mut out = self.entry();
-        let mut add = |s: &Pts| {
-            for (h, t) in s {
-                out.entry(*h).or_default().extend(t.iter().copied());
+        let mut written = Vec::new();
+        let mut add = |s: &Pts, holders: &mut dyn Iterator<Item = &Local>| {
+            for h in holders {
+                if let Some(t) = s.get(h) {
+                    out.entry(*h).or_default().extend(t.iter().copied());
+                }
             }
         };
         for (b, s) in self.solve().into_iter().enumerate() {
             let Some(mut s) = s else { continue };
             let bb = &self.body.blocks[b];
+            let mut first = true;
+            let mut point = |s: &mut Pts| {
+                s.take_written(&mut written);
+                match std::mem::take(&mut first) {
+                    true => add(s, &mut s.keys()),
+                    false => add(s, &mut written.iter()),
+                }
+            };
+            s.record_writes();
             for st in &bb.statements {
                 self.statement(&mut s, &st.kind, &mut |_| {});
-                add(&s);
+                point(&mut s);
             }
             self.terminator(&mut s, &bb.terminator.kind, &mut |_| {});
-            add(&s);
+            point(&mut s);
         }
         out
     }
@@ -1729,4 +1836,28 @@ pub(super) fn owned_only(crossings: &[(usize, Crossing)]) -> bool {
 /// leaves `none`, or of a fallible call's result, which is not used afterwards).
 pub(super) fn moved_holder(p: &Place) -> Option<Local> {
     (p.global.is_none() && p.projection.iter().all(|x| matches!(x, Projection::Payload))).then_some(p.local)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Pts, Tgt};
+    use crate::datastructures::ir::mir::Local;
+
+    #[test]
+    fn states_record_every_written_holder() {
+        let mut s: Pts = [(Local(1), [Tgt::Param(0)].into()), (Local(2), [Tgt::Other].into())].into_iter().collect();
+        s.entry(Local(3)).or_default().insert(Tgt::Exposed);
+        let mut written = vec![Local(9)];
+        s.take_written(&mut written);
+        assert!(written.is_empty(), "nothing is recorded before recording starts");
+        s.record_writes();
+        s.entry(Local(1)).or_default().insert(Tgt::Other);
+        s.insert(Local(4), [Tgt::Exposed].into());
+        s.remove(&Local(2));
+        s.take_written(&mut written);
+        assert_eq!(written, vec![Local(1), Local(4), Local(2)]);
+        s.take_written(&mut written);
+        assert!(written.is_empty(), "taking the written holders resets them");
+        assert_eq!(s.keys().copied().collect::<Vec<_>>(), vec![Local(1), Local(3), Local(4)]);
+    }
 }
