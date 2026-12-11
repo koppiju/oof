@@ -698,6 +698,14 @@ fn completion_offers_the_errors_a_function_may_raise() {
     let empty = items.iter().find(|i| i["label"] == "EMPTY").unwrap();
     let docs = empty["documentation"]["value"].as_str().unwrap();
     assert!(docs.contains("errset ParseErr") && docs.contains("Parsing failed."), "{docs}");
+    // D144: in a function without an error set, the ids of every visible set (for `oof::ID!!`)
+    let text = "errset ParseErr ( EMPTY, BAD )\nerrset Other ( X )\nu8 main() {\n    oof::\n}\n";
+    client.change(&main, 2, text);
+    let offset = json!({ "line": 3, "character": 9 });
+    let result = client.request("textDocument/completion", json!({ "textDocument": { "uri": main }, "position": offset }));
+    let mut labels: Vec<&str> = result.as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap()).collect();
+    labels.sort();
+    assert!(labels.starts_with(&["BAD", "EMPTY"]) && labels.contains(&"X"), "{labels:?}");
     client.shutdown();
 }
 

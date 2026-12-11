@@ -322,6 +322,8 @@ pub enum ExprKind {
     Throw(ExprId),
     /// `oof::E!!` / `oof e!!`: a panic naming the error id `error`
     PanicWithError(ExprId),
+    /// `oof::NAME!!` with a name that is no error id of the function's set (D144): a panic printing the name
+    PanicNamed(String),
     Error,
 }
 
@@ -349,6 +351,7 @@ impl ExprKind {
             | ExprKind::Continue
             | ExprKind::CallValue
             | ExprKind::Spawn { .. }
+            | ExprKind::PanicNamed(_)
             | ExprKind::Error => {}
             ExprKind::Some(x)
             | ExprKind::Repeat { elem: x, .. }

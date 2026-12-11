@@ -251,8 +251,9 @@ fn panicking_with_errors() {
     assert_eq!(panics, 2);
     // an unqualified id is looked up in the function's own set
     ok(&with_sets("u32 f() !IoErr { oof::DENIED!! }\nu8 main() { 0 }"));
-    err(&with_sets("u8 main() { oof::OVERFLOW!!\n 0 }"), "qualify it with its error set");
-    err(&with_sets("u32 f() !IoErr { oof::OVERFLOW!! }\nu8 main() { 0 }"), "qualify it with its error set");
+    // D144: another unqualified name panics with that name (see `panics_may_name_undeclared_error_ids`)
+    ok(&with_sets("u8 main() { oof::OVERFLOW!!\n 0 }"));
+    ok(&with_sets("u32 f() !IoErr { oof::OVERFLOW!! }\nu8 main() { 0 }"));
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -323,4 +324,15 @@ fn error_handling_errors_name_the_clause() {
     let src = "u8 main() {\n a := [1, true]\n 0 }";
     let d = error_with(src, "the elements of an array literal must have the same type");
     assert_eq!(d.labels.len(), 2, "{:?}", d.labels);
+}
+
+/// D144: `oof::NAME!!` may name an id that no error set declares (it panics printing the name); a throw still needs an
+/// id of the function's error set.
+#[test]
+fn panics_may_name_undeclared_error_ids() {
+    let t = ok("u8 main() {\n oof::SHOULD_NOT_HAPPEN!!\n}\n");
+    assert!(main_body(&t).exprs.iter().any(|e| matches!(&e.kind, ExprKind::PanicNamed(n) if n == "SHOULD_NOT_HAPPEN")));
+    ok("errset E ( BAD )\nu8 f() !E {\n oof::ELSEWHERE!!\n}\nu8 main() { 0 }");
+    err("u8 main() {\n oof::NOPE\n}\n", "cannot find error id `NOPE`: this function has no error set clause");
+    err("errset E ( BAD )\nu8 f() !E {\n oof::NOPE\n}\nu8 main() { 0 }", "or panic with `oof::NOPE!!`");
 }

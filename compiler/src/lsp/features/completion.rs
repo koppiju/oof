@@ -155,18 +155,19 @@ impl FileView<'_> {
         }
     }
 
-    /// The error ids that `oof::` may raise in the function the position lies in: those of its error set.
+    /// The error ids after `oof::`: those of the enclosing function's error set, or, in a function without an error
+    /// set, the ids of every error set visible here (for a panic `oof::ID!!`, D144).
     fn raised_error_items(&self, body: Option<&BodyAt>) -> Vec<CompletionItem> {
         let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
-        let errset = body.and_then(|b| fn_sig(typed, b.owner)).and_then(|s| s.errset);
-        errset.map(|e| self.error_id_items(e)).unwrap_or_default()
+        match body.and_then(|b| fn_sig(typed, b.owner)).and_then(|s| s.errset) {
+            Some(errset) => self.error_id_items(errset),
+            None => self.ids_items(typed.errors.ids.clone()),
+        }
     }
 
-    /// The error ids of the error set type `ty`, each with the declaration of its set as documentation; an id whose
-    /// name occurs in several of the sets is offered qualified (`Set::ID`), as it must be written.
+    /// The error ids of the error set type `ty` (see [`Self::ids_items`]).
     fn error_id_items(&self, ty: TyId) -> Vec<CompletionItem> {
         let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
-        let program = &self.analysis.program;
         let ids: Vec<DefId> = match typed.types.kind(ty) {
             TyKind::Errset(ErrsetTy::All) => typed.errors.ids.clone(),
             TyKind::Errset(ErrsetTy::Union(sets)) => {
@@ -175,6 +176,13 @@ impl FileView<'_> {
             }
             _ => Vec::new(),
         };
+        self.ids_items(ids)
+    }
+
+    /// The error ids `ids`, each with the declaration of its set as documentation; an id whose name occurs in several
+    /// of the sets is offered qualified (`Set::ID`), as it must be written.
+    fn ids_items(&self, ids: Vec<DefId>) -> Vec<CompletionItem> {
+        let program = &self.analysis.program;
         let name = |d: &DefId| program.def(*d).name.as_str();
         let ambiguous = |d: &DefId| ids.iter().filter(|e| name(e) == name(d)).count() > 1;
         let mut items = Vec::new();

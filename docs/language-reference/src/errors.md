@@ -222,10 +222,14 @@ Panics are caused by:
 
 `oof::E!!` panics with error `E`. Unlike a throw:
 
-1. `E` can be any error id visible in the current module, in any error set. An unqualified name is looked up in the
-   current function's error set. If the function has none, or the set does not contain the name, the id must be
-   qualified (`oof::MathErr::DIV_ZERO!!`).
+1. `E` can be any error id visible in the current module, in any error set (qualified: `oof::MathErr::DIV_ZERO!!`).
+   An unqualified name is looked up in the current function's error set. *Since 0.0.7 (D144)*, an unqualified name
+   that the function's set does not contain (or in a function without an error set) need not be declared at all:
+   `oof::THIS_SHOULD_NOT_HAPPEN!!` panics with that name, `panic: error THIS_SHOULD_NOT_HAPPEN`. The name only
+   documents why the program stops; without `!!` an undeclared name stays a compile error.
 2. It does not require an error set clause, and it does not make the function fallible.
+3. Editors complete after `oof::` the ids of the function's error set; in a function without an error set, the ids of
+   every error set visible there.
 
 ```oof
 f32 hard_div(f32 a, f32 b) {
