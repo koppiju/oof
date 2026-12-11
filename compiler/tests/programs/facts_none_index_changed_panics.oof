@@ -1,0 +1,22 @@
+//@ panic: runtime check L
+// `a[i]` is moved out, but the index changes before the write: the slot written still holds an object, which
+// `keep` links to.
+use std.io
+
+struct N(i32 v)
+
+struct Keep(?&N at)
+
+u8 main() {
+    mut a := new [?*mut N]
+    a.push(some(new N(1)))
+    a.push(some(new N(2)))
+    keep := new Keep(a[1])
+    mut usize i = 0
+    x := a[i]
+    i = i + 1
+    a[i] = some(new N(3))
+    if some(n) = x { io::println(f"{n.v}") }
+    if some(n) = keep.at { io::println(f"{n.v}") }
+    0
+}

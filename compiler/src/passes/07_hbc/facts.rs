@@ -11,6 +11,8 @@
 //! - `IsNone(P)`: the optional at `P` is `none` (D132), so destroying it destroys nothing,
 //! - `Points(l, P)`: the link local `l` points to `P` (to translate facts about `*l` into facts about `P`),
 //! - `Const(c, v)`: the `u1` local `c` holds `v` (to join facts conditional on `c` with paths that set it),
+//! - `Same(a, b)`: the integer local `a` holds the value of the integer local `b` (to restate `IsNone` of an element
+//!   indexed with one for the element indexed with the other),
 //! - `Fresh(x)`: the local `x` holds the owner of an object allocated by `new` in this body, and no link into `x` was
 //!   created since (D188 E: to know the fields of fresh objects `none` across calls).
 //!
@@ -24,7 +26,11 @@
 //! = ..`; through a link `l` with `Points(l, Q)` also for the place in `Q`), from `P = none` and from `SetNone(P)`,
 //! and for the fields of a constructed value (D188 E): a struct value built from `none` arguments has `none` fields,
 //! `new` carries the facts of the value into the new object, and a move carries the facts of the moved value and its
-//! parts; `x = new ..` makes `x` `Fresh`. A call of a function whose every return yields a `Fresh` owner (or a value
+//! parts; `x = new ..` makes `x` `Fresh`. A copy `a = b` of an integer local makes `Same(a, b)`, and while it holds,
+//! `IsNone` of a place indexed with one is also a fact about the place indexed with the other (the element moved
+//! out of `t.buckets[slot]` into a new entry is `none` for the store `t.buckets[slot] = some(e)`, whose index is
+//! another copy of `slot`). Both places name the same element as long as both locals keep their values, and each
+//! restated fact ends when its own index locals change. A call of a function whose every return yields a `Fresh` owner (or a value
 //! with `IsNone` parts) establishes the same for the variable receiving the result ([`Returned`]; bodies are
 //! analysed callees first, a call along a cycle of the call graph uses no summary).
 //! A condition is a `u1` local and the value it must have; assigning a constant to a `u1` local makes the facts
@@ -46,6 +52,7 @@
 //! | `IsNone(P)` | an assignment to, move out of or the end of `P`'s local (or of an index local of `P`), a write through a dereference (it may reach `P`), a write to a local that a link may point into (for `P` found through a link), a call other than printing or a length, a destruction that may run a destructor, a lock acquisition or release; except (D188 E) writes the place cannot see and code that cannot reach it, and writes and calls that cannot change it by type (below) |
 //! | `Fresh(x)` | a link creation naming a place of `x`, a copy of `x`, a whole assignment to, move out of or the end of `x`, a lock acquisition or release |
 //! | `Points(l, P)`, `Const(c, v)` | the same as `IsNone`, for `l` / `c` and the locals `P` depends on |
+//! | `Same(a, b)` | an assignment to, move out of or the end of `a` or `b`, a write elsewhere if a link may point into the frame storage of `a` or `b`, a call other than printing or a length, a destruction that may run a destructor |
 //!
 //! *Soundness.* Counts only grow by `l` retains, which follow every counted link creation in the body; a callee or
 //! destructor could create links through links it is given or holds, so calls and destructors kill the fact; other
@@ -127,6 +134,9 @@ enum Fact {
     Const(Local, bool),
     /// the local holds an owner allocated by `new` in this body, and no link into the local was created since
     Fresh(Local),
+    /// the integer local `.0` holds the value of the integer local `.1` (it was copied from it, and neither changed
+    /// since): a place indexed with one is the place indexed with the other
+    Same(Local, Local),
     /// every object satisfies the object invariants of the program ([`super::object_invariants`]): nothing that may
     /// break one was done since the last sync point (the function's entry, the return of a call that is one)
     Clean,
@@ -139,6 +149,7 @@ impl Fact {
             Fact::Unlinked(p) | Fact::Unviewed(p) | Fact::IsNone(p) => p.uses_local(l),
             Fact::Points(x, p) => *x == l || p.uses_local(l),
             Fact::Const(c, _) | Fact::Fresh(c) => *c == l,
+            Fact::Same(a, b) => *a == l || *b == l,
             Fact::Unlocked | Fact::Clean => false,
         }
     }
@@ -369,7 +380,7 @@ fn is_unlinked(f: &Fact) -> bool {
 /// points into), or the root a place reached through a link lies in (the link may be overwritten).
 fn about_values(f: &Fact) -> bool {
     match f {
-        Fact::IsNone(_) | Fact::Points(..) | Fact::Const(..) => true,
+        Fact::IsNone(_) | Fact::Points(..) | Fact::Const(..) | Fact::Same(..) => true,
         Fact::Unviewed(p) => p.has_deref(),
         Fact::Unlinked(_) | Fact::Unlocked | Fact::Fresh(_) | Fact::Clean => false,
     }
@@ -500,6 +511,8 @@ impl Facts<'_> {
                 s.extend(moved);
                 s.extend(created);
                 s.extend(constructed);
+                s.extend(self.copied_index(dest, rv));
+                equate(s);
                 self.disturbed(s, st);
             }
             StatementKind::SetNone(p) => {
@@ -507,6 +520,7 @@ impl Facts<'_> {
                 if p.global.is_none() {
                     s.insert((None, Fact::IsNone(p.clone())));
                 }
+                equate(s);
                 self.disturbed(s, st);
             }
             StatementKind::StorageDead(l) if self.fixed.contains(l) => released(s, *l),
@@ -518,6 +532,15 @@ impl Facts<'_> {
             StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => kill(s, not_unlocked),
             StatementKind::EmptyObligation(_) | StatementKind::CondObligation(_) | StatementKind::Nop => {}
         }
+    }
+
+    /// `Same(a, b)` for a copy `a = b` of one integer local into another: indexing with `a` then names the element
+    /// indexing with `b` names.
+    fn copied_index(&self, dest: &Place, rv: &Rvalue) -> Option<(Option<Cond>, Fact)> {
+        let (Some(a), Rvalue::Use(Operand::Copy(src))) = (dest.whole_local(), rv) else { return None };
+        let b = src.whole_local().filter(|b| src.global.is_none() && *b != a)?;
+        let int = |l: Local| self.rel.is_int(self.body.local(l).ty);
+        (int(a) && int(b)).then_some((None, Fact::Same(a, b)))
     }
 
     /// Ends `Clean` if the statement may break an object invariant.
@@ -616,6 +639,10 @@ impl Facts<'_> {
                         || self.kept_by_write(written.as_ref(), dest, q, in_local)
                 }
                 Fact::Fresh(_) => partial && !conditional,
+                // a write elsewhere changes a local only through a link into its frame storage
+                Fact::Same(a, b) => {
+                    !in_local && !conditional && !self.aliasing.slot_linked(*a) && !self.aliasing.slot_linked(*b)
+                }
                 _ => false,
             }
         });
@@ -625,7 +652,7 @@ impl Facts<'_> {
     fn behind_link(&self, f: &Fact) -> bool {
         match f {
             Fact::IsNone(p) | Fact::Unviewed(p) | Fact::Points(_, p) => self.aliasing.behind_link(p),
-            Fact::Unlinked(_) | Fact::Unlocked | Fact::Const(..) | Fact::Fresh(_) | Fact::Clean => false,
+            Fact::Unlinked(_) | Fact::Unlocked | Fact::Const(..) | Fact::Same(..) | Fact::Fresh(_) | Fact::Clean => false,
         }
     }
 
@@ -852,6 +879,54 @@ fn rebased<'s>(s: &'s State, src: &'s Place, dest: &'s Place) -> impl Iterator<I
             Some((*c, Fact::IsNone(dest.project_all(&q.projection[src.projection.len()..]))))
         }
         _ => None,
+    })
+}
+
+/// Restates the `none` facts about places indexed with one of two locals that hold the same value (`Same`) for the
+/// places indexed with the other, until nothing new follows. Each restated fact depends on its own index locals, so
+/// it ends when they change, like every fact about a place.
+fn equate(s: &mut State) {
+    let pairs: Vec<(Local, Local)> = s
+        .iter()
+        .filter_map(|e| match e {
+            (None, Fact::Same(a, b)) => Some((*a, *b)),
+            _ => None,
+        })
+        .collect();
+    if pairs.is_empty() {
+        return;
+    }
+    loop {
+        let mut new = Vec::new();
+        for (c, f) in s.iter() {
+            let Fact::IsNone(q) = f else { continue };
+            for &(a, b) in &pairs {
+                for (from, to) in [(a, b), (b, a)] {
+                    if let Some(r) = reindexed(q, from, to) {
+                        let e = (*c, Fact::IsNone(r));
+                        if !s.contains(&e) {
+                            new.push(e);
+                        }
+                    }
+                }
+            }
+        }
+        if new.is_empty() {
+            return;
+        }
+        s.extend(new);
+    }
+}
+
+/// The place `q` with every index by the local `from` replaced by an index by `to`, if it has one.
+fn reindexed(q: &Place, from: Local, to: Local) -> Option<Place> {
+    q.projection.contains(&Projection::Index(from)).then(|| {
+        let projection = q
+            .projection
+            .iter()
+            .map(|x| if *x == Projection::Index(from) { Projection::Index(to) } else { x.clone() })
+            .collect();
+        Place { projection, ..q.clone() }
     })
 }
 
