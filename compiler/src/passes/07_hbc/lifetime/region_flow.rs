@@ -9,7 +9,7 @@ use super::link_flow::{
 };
 use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
 use crate::datastructures::ir::mir::{
-    BasicBlock, Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, Spawn, StatementKind,
+    Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, Spawn, StatementKind,
     TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
@@ -311,16 +311,37 @@ impl LinkFlow<'_> {
         ev(Event::RegionCheck(RegionCheck { check, places, holders, through, after_effects: false }));
     }
 
-    /// The holder the link in the argument `arg` was copied from in the block of the call, if that holder still
-    /// contains it at the call: `t = copy h; ..; f(move t)` with no assignment to `h` in between. A reborrow of the
-    /// holder's whole target (`t = &mut *h`, how a `mut` link is passed on) is such a copy too: it is a link to the
-    /// very place the holder's link points at. A holder a link is taken of is none: it may be changed through that
-    /// link (`*pp = ..`) without an assignment to it, and then points elsewhere than the argument.
-    pub(super) fn copied_from(&self, block: &BasicBlock, arg: &Operand) -> Option<Local> {
+    /// The holder the link in the argument `arg` of the call ending block `b` was copied from, if that holder still
+    /// contains it at the call: `t = copy h; ..; f(move t)` with no assignment to `h` in between. The copy may lie in
+    /// an earlier block of a straight path to the call (each block on it the only predecessor of the next), as
+    /// where the other arguments are computed by calls (`h.add(Item(x).named(y))`).
+    ///
+    /// A reborrow of the holder's whole target (`t = &mut *h`, how a `mut` link is passed on) is such a copy too: it
+    /// is a link to the very place the holder's link points at. A holder a link is taken of is none: it may be
+    /// changed through that link (`*pp = ..`) without an assignment to it, and then points elsewhere than the
+    /// argument.
+    pub(super) fn copied_from(&self, b: usize, arg: &Operand) -> Option<Local> {
         let temp = arg.place()?.whole_local()?;
         let assigns = |st: &StatementKind, l: Local| matches!(st, StatementKind::Assign(d, _) if d.local == l && d.global.is_none());
-        let k = block.statements.iter().rposition(|st| assigns(&st.kind, temp))?;
-        let source = match &block.statements[k].kind {
+        let blocks = &self.body.blocks;
+        // the blocks of the path back to the assignment of `temp`, the call's block first
+        let mut path = vec![b];
+        let k = loop {
+            let at = *path.last().expect("the path starts with the call's block");
+            if let Some(k) = blocks[at].statements.iter().rposition(|st| assigns(&st.kind, temp)) {
+                break k;
+            }
+            let &[p] = self.predecessors()[at].as_slice() else { return None };
+            if !matches!(blocks[p].terminator.kind, TerminatorKind::Call { .. } | TerminatorKind::Goto(_)) {
+                return None;
+            }
+            if path.contains(&p) || destination_is(&blocks[p].terminator.kind, temp) {
+                return None;
+            }
+            path.push(p);
+        };
+        let first = *path.last().expect("the path is not empty");
+        let source = match &blocks[first].statements[k].kind {
             StatementKind::Assign(_, Rvalue::Use(Operand::Copy(source))) => source.clone(),
             StatementKind::Assign(_, Rvalue::Link { place, .. })
                 if place.global.is_none() && place.projection == [Projection::Deref] =>
@@ -330,7 +351,11 @@ impl LinkFlow<'_> {
             _ => return None,
         };
         let holder = self.held_link(&source).filter(|h| !self.addressed().contains(h))?;
-        let unchanged = block.statements[k + 1..].iter().all(|st| !assigns(&st.kind, holder));
+        let later = path.iter().map(|&q| (q, if q == first { k + 1 } else { 0 }));
+        let unchanged = later.into_iter().all(|(q, from)| {
+            let kept = blocks[q].statements[from..].iter().all(|st| !assigns(&st.kind, holder));
+            kept && (q == b || !destination_is(&blocks[q].terminator.kind, holder))
+        });
         unchanged.then_some(holder)
     }
 
@@ -372,7 +397,7 @@ impl LinkFlow<'_> {
         let Some(summary) = self.summaries.region(f) else { return self.unknown_call(s, args, dest, ev) };
         let mut reaches: Vec<ArgReach> = args.iter().map(|a| self.arg_reach(s, a)).collect();
         for (reach, arg) in reaches.iter_mut().zip(args).filter(|(r, _)| r.link) {
-            reach.copied_from = self.copied_from(point.block, arg);
+            reach.copied_from = self.copied_from(point.at.0, arg);
         }
         let result = summary.class.len() - 1;
         let mut classes: Vec<usize> = summary.class.clone();
@@ -529,4 +554,9 @@ struct Call<'c> {
     args: &'c [Operand],
     reaches: &'c [ArgReach],
     dest: &'c BTreeSet<Root>,
+}
+
+/// Whether the terminator is a call whose result is stored into the whole local `l`.
+fn destination_is(t: &TerminatorKind, l: Local) -> bool {
+    matches!(t, TerminatorKind::Call { destination, .. } if destination.local == l && destination.global.is_none())
 }
