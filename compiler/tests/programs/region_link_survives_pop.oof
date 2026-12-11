@@ -3,7 +3,8 @@
 // stay (the regions of `v` and of the popped value are merged).
 // The holder is used after the check, so the program is rejected at compile time (D124), as Rust rejects it.
 use std.io
-copy struct N(i32 v)
+@copy
+struct N(i32 v)
 u8 main() {
     mut v := new [*mut N]
     v.push(new N(1))

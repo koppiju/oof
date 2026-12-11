@@ -21,7 +21,7 @@ fn smu_and_lock() {
 
 #[test]
 fn lock_binding_is_an_alias() {
-    let src = "use std.io\ncopy struct Stats(i64 hits)\nimpl Stats { u0 mut.hit() { this.hits += 1 }\n i64 .get() { this.hits } }\n";
+    let src = "use std.io\n@copy struct Stats(i64 hits)\nimpl Stats { u0 mut.hit() { this.hits += 1 }\n i64 .get() { this.hits } }\n";
     ok(&format!(
         "{}u8 main() {{\n smu stats := Stats(0)\n lock stats as s {{ io::println(f\"{{s.hits}}\") }}\n lock stats as mut m {{ m.hits = 2; m.hit(); &mut Stats l = &mut m; &Stats k = &m; i64 g = m.get() }}\n 0\n}}",
         src
@@ -115,7 +115,7 @@ fn smu_globals_with_run_time_initializers() {
     assert!(!t.runtime_inits.contains(&t.init_order[0]), "the constant global `K` comes first");
     assert!(t.init_order[1] < t.init_order[2], "then `b` and `a` in declaration order");
     err_labeled(
-        "linear struct Conn(u32 fd)\nsmu Conn c = Conn(1)\nu8 main() { 0 }",
+        "@linear struct Conn(u32 fd)\nsmu Conn c = Conn(1)\nu8 main() { 0 }",
         "the `smu` global `c` of type `Conn` cannot be destroyed when the program ends",
         &["`Conn` holds linear values"],
     );

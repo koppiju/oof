@@ -66,6 +66,21 @@ impl AttrSpec {
 /// Every attribute of the language.
 pub const ATTRIBUTES: &[AttrSpec] = &[
     AttrSpec {
+        name: "copy",
+        targets: &[AttrTarget::Struct, AttrTarget::Enum],
+        args: &[],
+        optional_args: false,
+        doc: "a copy type: values are duplicated on every transfer; it holds copy types only and has no destructor",
+    },
+    AttrSpec {
+        name: "linear",
+        targets: &[AttrTarget::Struct, AttrTarget::Enum],
+        args: &[],
+        optional_args: false,
+        doc: "a linear type: values are never destroyed implicitly but must be consumed explicitly (`T::drop(x)`, a \
+              consuming function, a move)",
+    },
+    AttrSpec {
         name: "impl",
         targets: &[AttrTarget::Struct, AttrTarget::Enum],
         args: &["Clone", "Fmt", "Eq"],

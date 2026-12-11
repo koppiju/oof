@@ -1,7 +1,8 @@
 //@ run
 use std.io
 
-copy enum Color(Red, Green, Blue)
+@copy
+enum Color(Red, Green, Blue)
 
 []char name(Color c) {
     match c {

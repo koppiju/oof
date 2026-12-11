@@ -1,8 +1,9 @@
 //@ run
-// `copy enum` declares a copy type (payloads must be copy types); an enum without `copy` is moved.
+// `@copy enum` declares a copy type (payloads must be copy types); an enum without `copy` is moved.
 use std.io
 
-copy enum Color(Red, Green, Rgb(u8 r, u8 g, u8 b))
+@copy
+enum Color(Red, Green, Rgb(u8 r, u8 g, u8 b))
 
 enum Shape(Dot, Line(*i32 len))
 

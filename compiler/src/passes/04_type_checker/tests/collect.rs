@@ -96,7 +96,7 @@ fn move_and_link_elements_collect_into_growable_array() {
     );
     err_main("a := 1\n[&i32; 2] l = for i in 0..2 { &a }", "elements of type `&i32` are not plain copy values");
     // a copy struct holding a link is not plain data either
-    let src = "copy struct R(&i32 r)\nu8 main() {\na := 1\nrs := for i in 0..2 { R(&a) }\n0\n}";
+    let src = "@copy struct R(&i32 r)\nu8 main() {\na := 1\nrs := for i in 0..2 { R(&a) }\n0\n}";
     assert_eq!(local_ty(&ok(src), "rs"), "[struct]");
     let t = ok(&format!("{POINT}u8 main() {{\nps := for i in 0..2 {{ Point(i, i) }}\n0\n}}"));
     assert_eq!(local_ty(&t, "ps"), "[struct; 2]");

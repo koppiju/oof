@@ -203,8 +203,10 @@ unpack_target = [ modifier ] identifier | "_" | ".." ;
   ```
 
 ```oof
-copy struct Point(i32 x, i32 y)
-copy struct Vec3(f32 x, f32 y, f32 z)
+@copy
+struct Point(i32 x, i32 y)
+@copy
+struct Vec3(f32 x, f32 y, f32 z)
 
 p := Point(23, 54)
 x, y := p                       // x = 23, y = 54

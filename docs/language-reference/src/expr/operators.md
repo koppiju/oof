@@ -218,7 +218,8 @@ compared with `==`, so their type must support it (built in or `Eq`); range boun
 scan:
 
 ```oof
-copy struct Bits(u64 mask)
+@copy
+struct Bits(u64 mask)
 
 impl Bits {
     u1 .contains(&u32 n) { *n < 64 && (this.mask >> *n as u64) & 1 == 1 }

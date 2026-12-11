@@ -3,8 +3,10 @@
 // function arguments, array elements, optionals of the enum), its variants are named without the enum.
 use std.io
 
-copy enum Result[T, E](OK(T v), ERR(E e))
-copy struct Holder(Result[u32, u8] r)
+@copy
+enum Result[T, E](OK(T v), ERR(E e))
+@copy
+struct Holder(Result[u32, u8] r)
 
 Result[u32, u8] foo(u32 x) {
     if x > 10 { OK(x) } else { ERR(0) }

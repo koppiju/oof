@@ -122,7 +122,7 @@ fn errors_on_frozen_places_label_the_read_only_owner() {
 
 #[test]
 fn the_freeze_is_deep_through_mutable_links() {
-    let holder = "copy struct H(&mut i32 r, []mut i32 s)\n";
+    let holder = "@copy struct H(&mut i32 r, []mut i32 s)\n";
     let f = |body: &str| format!("{holder}u0 f(&H h) {{ {body} }}\nu8 main() {{ 0 }}");
     err(&f("*h.r = 1"), "it is reached through the link field `r`, which only reads in a frozen value");
     err(&f("h.s[0] = 1"), "link field `s`");
@@ -145,7 +145,7 @@ fn the_freeze_is_deep_through_mutable_links() {
 
 #[test]
 fn writes_through_frozen_link_fields_label_the_field_and_the_freezing_value() {
-    let src = "copy struct H(&mut i32 r)\nu0 f(&H h) {\n *h.r = 1 }\nu8 main() { 0 }";
+    let src = "@copy struct H(&mut i32 r)\nu0 f(&H h) {\n *h.r = 1 }\nu8 main() { 0 }";
     let d = error_with(src, "cannot assign to this place");
     assert_eq!(
         d.labels_by_line(src),

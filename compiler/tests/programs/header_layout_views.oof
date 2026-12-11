@@ -6,7 +6,8 @@ use std.io
 
 struct Cell(i64 v)
 
-copy struct Plain(i64 v)
+@copy
+struct Plain(i64 v)
 
 u0 touch(&mut Cell c) { c.v += 1 }
 

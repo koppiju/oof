@@ -4,7 +4,7 @@
 //!
 //! A value cannot be destroyed implicitly in a module if destroying it would run a destructor that is
 //! - explicit (not `@implicit`: only ever called explicitly, `T::drop(x)`; this includes the destructor the compiler
-//!   provides for a struct or enum declared `linear`), or
+//!   provides for a struct or enum declared `@linear`), or
 //! - private to another module (values of such a type must be moved back into their module to be destroyed);
 //!
 //! promises (`Promise[T]`) behave as if their destructor were private to the standard library: they are consumed
@@ -394,7 +394,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         };
         match rule {
             Rule::Explicit(_) if dtor.provided => {
-                format!("hint: {consume}, or remove `linear` from the declaration of `{n}` to destroy its values implicitly")
+                format!("hint: {consume}, or remove `@linear` from the declaration of `{n}` to destroy its values implicitly")
             }
             Rule::Explicit(_) => format!("hint: {consume}, or mark the destructor of `{n}` `@implicit`"),
             _ => format!(
@@ -417,7 +417,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             Rule::Explicit(s) if tcx.typed.destructor(*s).is_some_and(|d| d.provided) => {
                 let n = self.decl_name(*s);
                 let m = tcx.program.module(tcx.def_module(*s)).display_name();
-                format!("`{n}` is declared `linear`: its values are destroyed only by calling `{n}::drop` in module \
+                format!("`{n}` is declared `@linear`: its values are destroyed only by calling `{n}::drop` in module \
                          `{m}`")
             }
             Rule::Explicit(s) => {

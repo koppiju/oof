@@ -109,7 +109,7 @@ fn operator_errors() {
 /// `e == none` tests any optional for emptiness, also optionals whose payload has no `==`.
 #[test]
 fn compare_with_none() {
-    let src = "copy struct Node(i32 v)\n";
+    let src = "@copy struct Node(i32 v)\n";
     let t = ok(&format!(
         "{}u8 main() {{ ?*Node n = none\nu1 a = n == none\nu1 b = none != n\n?&i32 l = none\nu1 c = (l) == none\n0 }}",
         src
@@ -157,9 +157,9 @@ fn membership() {
     ok_main("x := 7\nu1 a = x in 0..10\nu1 b = x !in ..=3\n[i32; 3] xs = [1, 2, 3]\nu1 c = 2 in xs\nu1 d = 'c' in 'a'..='z'");
     err_main("[i32; 3] xs = [1, 2, 3]\nu1 c = 2u32 in xs", "mismatched types");
     err_main("u1 c = 2 in 5", "`in` cannot look for elements in a value of type `i32`");
-    err("copy struct P(i32 x)\nu8 main() { [P; 1] ps = [P(1)]\n u1 c = P(1) in ps\n 0 }", "elements of type `P` cannot be compared");
-    err("copy struct P(i32 x)\nu8 main() { u1 c = P(1) in P(0)..P(2)\n 0 }", "values of type `P` have no order");
+    err("@copy struct P(i32 x)\nu8 main() { [P; 1] ps = [P(1)]\n u1 c = P(1) in ps\n 0 }", "elements of type `P` cannot be compared");
+    err("@copy struct P(i32 x)\nu8 main() { u1 c = P(1) in P(0)..P(2)\n 0 }", "values of type `P` have no order");
     // a type answers `in` with its method `contains`
-    ok("copy struct Evens(u32 max)\nimpl Evens { u1 .contains(&u32 n) { *n % 2 == 0 && *n <= this.max } }\n\
+    ok("@copy struct Evens(u32 max)\nimpl Evens { u1 .contains(&u32 n) { *n % 2 == 0 && *n <= this.max } }\n\
         u8 main() { u1 c = 4u32 in Evens(10)\n 0 }");
 }

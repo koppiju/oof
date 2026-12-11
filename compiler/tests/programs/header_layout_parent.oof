@@ -5,7 +5,8 @@
 // and have no header.
 use std.io
 
-copy struct Leaf(i64 x)
+@copy
+struct Leaf(i64 x)
 
 struct Node(i64 v, ?*mut Node next, [*mut Node] kids)
 

@@ -1,6 +1,7 @@
 //@ compile-fail: shared-mutable storage of type `Holder` cannot hold links
 // Shared-mutable storage holds no links to other storage: any thread could follow them under the lock.
-copy struct Holder(&i32 target)
+@copy
+struct Holder(&i32 target)
 
 u8 main() {
     x := 5

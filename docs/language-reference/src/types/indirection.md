@@ -69,7 +69,8 @@ Only two things end a freeze: shared-mutable storage (`*smu T`, `&smu T`), which
 whoever reaches it, and mutable raw pointers (`#mut T`), whose use is `unsafe`.
 
 ```oof
-copy struct Cursor(&mut i32 pos)
+@copy
+struct Cursor(&mut i32 pos)
 
 u0 peek(&Cursor c) {
     i32 p = *c.pos         // ok: reading
@@ -175,7 +176,8 @@ extern "C" {
     u0 free(#own u8 p)
 }
 
-linear struct Vector[T](#own T data, usize len, usize cap)
+@linear
+struct Vector[T](#own T data, usize len, usize cap)
 
 impl Vector[T] {
     Self empty() { Vector(unsafe malloc(16 * sizeof(T)) as #own T, 0, 16) }

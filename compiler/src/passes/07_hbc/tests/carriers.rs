@@ -4,8 +4,8 @@
 use super::*;
 
 /// A boxed object to link into, values that hold links, and a global to lose links in.
-const TYPES: &str = "copy struct N(i32 v)\nstruct Box(*mut N p)\ncopy struct Pair(&N a, i32 n)\n\
-                     copy enum Pick(One(&N), Nothing)\nstruct Shelf([&N] items, ?&N best)\n\
+const TYPES: &str = "@copy struct N(i32 v)\nstruct Box(*mut N p)\n@copy struct Pair(&N a, i32 n)\n\
+                     @copy enum Pick(One(&N), Nothing)\nstruct Shelf([&N] items, ?&N best)\n\
                      @tls\nmut ?&N G = none\n";
 
 /// `main` with a box `x` whose object is replaced after `body`.

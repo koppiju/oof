@@ -29,7 +29,7 @@ pub struct Destructor {
     /// otherwise the destructor is only called explicitly (`T::drop(x)`), so values of the type must always be
     /// consumed explicitly
     pub implicit: bool,
-    /// provided by the compiler: the explicit, private, field-wise destructor of a struct or enum declared `linear`
+    /// provided by the compiler: the explicit, private, field-wise destructor of a struct or enum declared `@linear`
     /// without a written destructor
     pub provided: bool,
 }
@@ -37,7 +37,7 @@ pub struct Destructor {
 #[derive(Debug, Clone)]
 pub struct StructSig {
     pub fields: Vec<FieldSig>,
-    /// implements `Copy`: declared `copy struct`
+    /// implements `Copy`: declared `@copy struct`
     pub is_copy: bool,
     pub destructor: Option<Destructor>,
 }
@@ -58,7 +58,7 @@ pub struct EnumSig {
     pub variants: Vec<VariantSig>,
     /// integer type of the discriminant
     pub repr: TyId,
-    /// implements `Copy`: declared `copy enum` (`docs/language-reference/src/items/enums.md`)
+    /// implements `Copy`: declared `@copy enum` (`docs/language-reference/src/items/enums.md`)
     pub is_copy: bool,
     pub destructor: Option<Destructor>,
 }

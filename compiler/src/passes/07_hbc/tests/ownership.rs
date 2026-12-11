@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn ownership_type_level() {
-    let o = run("copy struct Leaf(i32 x)\nstruct Tree(?*Leaf leaf)\n\
+    let o = run("@copy struct Leaf(i32 x)\nstruct Tree(?*Leaf leaf)\n\
                  u0 put(&mut Tree t, *Leaf l) { t.leaf = some(l) }\nu8 main() { 0 }");
     assert!(o.all_proven("put", RtKind::OwnershipCheck));
 }
@@ -27,7 +27,7 @@ fn ownership_fresh_object_with_local_link() {
 #[test]
 fn ownership_escaped_link_is_not_fresh() {
     let o = run(&format!(
-        "{NODE}u0 keep(&Node r) {{ }}\ncopy struct Holder(?&Node r)\n\
+        "{NODE}u0 keep(&Node r) {{ }}\n@copy struct Holder(?&Node r)\n\
          u0 append(&mut Node n, &mut Holder h, i32 v) {{ mut x := new Node(v, none)\n h.r = some(&*x)\n n.next = some(x) }}\n\
          u8 main() {{ 0 }}"
     ));
@@ -230,7 +230,7 @@ fn ownership_through_a_link_into_element_storage() {
 /// checked unless the payload types of the enum cannot own the destination (type-level, over all variants).
 #[test]
 fn ownership_of_owners_in_enum_payloads() {
-    let src = "copy struct Leaf(i32 x)\nenum Kid(Leaf(*Leaf), Node(*mut Tree), Empty)\nenum Leaves(One(*Leaf), Two(*Leaf, *Leaf))\n\
+    let src = "@copy struct Leaf(i32 x)\nenum Kid(Leaf(*Leaf), Node(*mut Tree), Empty)\nenum Leaves(One(*Leaf), Two(*Leaf, *Leaf))\n\
                struct Tree(Kid kid, Leaves leaves)\n";
     let o = run(&format!("{src}u0 put(&mut Tree t, *mut Tree k) {{ t.kid = Kid::Node(k) }}\nu8 main() {{ 0 }}"));
     assert!(!o.reasons("put", RtKind::OwnershipCheck).is_empty());

@@ -127,7 +127,8 @@ overlap (`impl Node[T]` and `impl Node[u32]` both cover `Node[u32]`): there is n
 labels both definitions. Impls of disjoint instances (`impl Node[u8]`, `impl Node[u32]`) may use the same names.
 
 ```oof
-copy struct Node[T](T value)
+@copy
+struct Node[T](T value)
 
 impl Node[T] {
     T .get() { this.value }
@@ -149,17 +150,20 @@ types are.
 ## Generic structs
 
 A copy struct is a copy type, also when it is generic. The type parameters of a generic copy struct (or copy enum)
-are therefore implicitly bounded by `Copy`: `copy struct Pair[A, B]` means `copy struct Pair[A: Copy, B: Copy]`,
+are therefore implicitly bounded by `Copy`: `@copy struct Pair[A, B]` means `@copy struct Pair[A: Copy, B: Copy]`,
 inside the struct (so a field `A first` is a copy type) and at every use. An instantiation with a type argument that
-is not a copy type is a compile error, which suggests removing `copy`. Likewise, the type parameters of an affine
-struct or enum (declared without `copy` and `linear`) without a written destructor are implicitly bounded by
+is not a copy type is a compile error, which suggests removing `@copy`. Likewise, the type parameters of an affine
+struct or enum (declared without `@copy` and `@linear`) without a written destructor are implicitly bounded by
 [`Affine`](../items/traits.md#affine) (*since 0.0.5*), so that its field-wise destructor can destroy every field. A
-linear struct has no implicit bound:
+@linear
+struct has no implicit bound:
 
 ```oof
-copy struct Pair[A, B](A first, B second)
+@copy
+struct Pair[A, B](A first, B second)
 struct Couple[A, B](A first, B second)
-linear struct Duo[A, B](A first, B second)
+@linear
+struct Duo[A, B](A first, B second)
 
 Pair[u8, u1] p = Pair(1, true)        // ok
 Pair[u8, *i32] q = Pair(1, new 2)       // error: the trait bound `*i32: Copy` is not satisfied

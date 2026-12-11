@@ -40,7 +40,7 @@ shapes.push(Shape(2))                   // valid: no link into the elements exis
 ```
 
 The same holds for local values whose destruction does nothing but end their links: structs, enums, optionals and
-arrays of links without owners, growable arrays and destructors (`copy struct Cursor([]Token rest, i32 moves)`). A
+arrays of links without owners, growable arrays and destructors (`@copy struct Cursor([]Token rest, i32 moves)`). A
 link keeps the extent it had before 0.0.6 where its end is part of what the program means:
 
 - links stored in fields of heap objects, in growable arrays and in globals live until they are overwritten or
@@ -182,7 +182,8 @@ compiler knows which storage the links *somewhere in the variable's region* may 
 the variable is destroyed, moved away or ends.
 
 ```oof
-copy struct Cursor([]Token rest, i32 moves)
+@copy
+struct Cursor([]Token rest, i32 moves)
 
 mut tokens := new [Token]
 ...

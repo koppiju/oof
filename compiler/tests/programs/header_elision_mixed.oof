@@ -4,7 +4,8 @@
 // and the storage of the array holding the nodes need none.
 use std.io
 
-copy struct Payload(i64 weight)
+@copy
+struct Payload(i64 weight)
 
 struct Node(i64 id, ?&Node peer, *Payload payload)
 

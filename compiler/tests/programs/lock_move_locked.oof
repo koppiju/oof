@@ -3,7 +3,8 @@
 // end of the block.
 use std.io
 
-copy struct N(i32 v)
+@copy
+struct N(i32 v)
 struct S(i32 v, *N n)
 
 u8 main() {

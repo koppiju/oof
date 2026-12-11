@@ -5,7 +5,8 @@
 `Formatter` are re-exported by the [prelude](prelude.md).
 
 ```oof
-pub copy struct Formatter(#mut u8 sink)
+@copy
+pub struct Formatter(#mut u8 sink)
 
 pub trait Fmt {
     u0 .fmt(&mut Formatter out)
@@ -20,7 +21,8 @@ pub trait Fmt {
   `@impl(Fmt)` for a struct whose fields implement it (written `Point(x: 1, y: -2)`), and by hand:
 
 ```oof
-@impl(Fmt) copy struct Point(i32 x, i32 y)
+@copy
+@impl(Fmt) struct Point(i32 x, i32 y)
 
 struct Celsius(f64 degrees)
 

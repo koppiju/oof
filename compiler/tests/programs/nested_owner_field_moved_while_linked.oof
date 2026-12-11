@@ -5,7 +5,8 @@
 // before the move (D13).
 use std.io
 
-copy struct Leaf(i32 v)
+@copy
+struct Leaf(i32 v)
 struct Inner(i32 v, *Leaf leaf)
 struct Outer(i32 v, *Inner inner)
 

@@ -3,7 +3,8 @@
 // (optimized mode), with the results of the checked program.
 use std.io
 
-copy struct Rng(u64 state)
+@copy
+struct Rng(u64 state)
 
 impl Rng {
     u64 mut.next() {

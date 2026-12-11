@@ -5,7 +5,8 @@
 // of the same types elsewhere (book: hbc/lifetime.md, "Links into owned storage").
 use std.io
 
-copy struct Point(i32 x, i32 y)
+@copy
+struct Point(i32 x, i32 y)
 struct Shape(i32 id, [Point] corners, ?*mut Shape next)
 
 i32 sum([]Point ps) {

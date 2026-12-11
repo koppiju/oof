@@ -12,19 +12,26 @@ pub extend std.io::{ Path, File as Log };
 extend u64 as Meters;
 extend .geo::{ @explicit Color as Hue };
 
-copy struct Vec2(f32 x, f32 y)
+@copy
+struct Vec2(f32 x, f32 y)
 
-pub copy struct Rgb(pub u8 r, pub u8 g, pub u8 b,)
+@copy
+pub struct Rgb(pub u8 r, pub u8 g, pub u8 b,)
 
-copy struct Marker()
-copy struct Pair[A, B](A first, B second)
+@copy
+struct Marker()
+@copy
+struct Pair[A, B](A first, B second)
 struct Node(u32 v, ?*Node next)
 @impl(Clone)
 pub struct Buf[T]([T] items,)
 
-copy enum Color(Red, Green, Blue)
-pub copy enum HttpStatus(Ok = 200, NotFound = 404, Teapot = 418,)
-copy enum Shape(Circle(f32), Rect(f32 w, f32 h), Empty)
+@copy
+enum Color(Red, Green, Blue)
+@copy
+pub enum HttpStatus(Ok = 200, NotFound = 404, Teapot = 418,)
+@copy
+enum Shape(Circle(f32), Rect(f32 w, f32 h), Empty)
 enum List[T](Cons(T, ?*List[T]), Nil)
 
 errset IoErr ( NOT_FOUND, DENIED, BROKEN_PIPE )

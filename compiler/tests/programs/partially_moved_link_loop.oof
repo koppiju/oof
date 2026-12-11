@@ -3,9 +3,11 @@
 // it fails the lifetime check of the local's frame storage.
 use std.io
 
-copy struct Node(i32 v)
+@copy
+struct Node(i32 v)
 struct S(i32 a, *Node b)
-copy struct Holder(?&i32 r)
+@copy
+struct Holder(?&i32 r)
 
 u8 main() {
     mut h := new Holder(none)

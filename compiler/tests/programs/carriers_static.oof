@@ -5,9 +5,12 @@
 // when the values that hold links into the affected storage are gone.
 use std.io
 
-copy struct Token(i32 kind, i32 value)
-copy struct Cursor([]Token rest, i32 moves)
-copy enum Pick(One(&Token), Two(&Token, &Token), Nothing)
+@copy
+struct Token(i32 kind, i32 value)
+@copy
+struct Cursor([]Token rest, i32 moves)
+@copy
+enum Pick(One(&Token), Two(&Token, &Token), Nothing)
 struct Index([&Token] found, ?&Token best)
 
 i32 weigh(Pick p) {

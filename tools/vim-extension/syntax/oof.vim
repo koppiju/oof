@@ -27,9 +27,7 @@ syn keyword oofStructure   struct enum errset trait impl extend extern
 syn keyword oofObsolete    class static
 " `as` and `mut` share the colour of modifiers (0.0.7), `unsafe` that of control flow (D126)
 syn keyword oofModifier    mut pub override as
-" Contextual modifiers: `copy` and `linear` before `struct` and `enum`, `smu` before a declared type or name
-" (`smu i64 x`, `&smu T`).
-syn match   oofModifier    '\<\%(copy\|linear\)\ze\_s\+\%(struct\|enum\)\>'
+" Contextual modifier: `smu` before a declared type or name (`smu i64 x`, `&smu T`).
 syn match   oofModifier    '\<smu\ze\s\+[[:alpha:]_?*&#[]'
 " `own` after `#`: the owning raw pointer `#own T` (0.0.7)
 syn match   oofModifier    '\%(#\s*\)\@<=own\ze\s\+[[:alpha:]_?*&#[]'

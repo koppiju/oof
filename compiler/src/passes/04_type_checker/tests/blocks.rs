@@ -55,11 +55,11 @@ fn assignment_rules() {
 #[test]
 fn unpacking() {
     let t = ok(
-        "copy struct Point(i32 x, i32 y)\ncopy struct V3(f32 x, f32 y, f32 z)\nu8 main() {\n p := Point(23, 54)\n x, y := p\n a, _, c := V3(1, 2, 3)\n .., mut last := V3(4, 5, 6)\n last = 1.0\n 0\n}\n",
+        "@copy struct Point(i32 x, i32 y)\n@copy struct V3(f32 x, f32 y, f32 z)\nu8 main() {\n p := Point(23, 54)\n x, y := p\n a, _, c := V3(1, 2, 3)\n .., mut last := V3(4, 5, 6)\n last = 1.0\n 0\n}\n",
     );
     assert_eq!(local_ty(&t, "x"), "i32");
     assert_eq!(local_ty(&t, "last"), "f32");
-    err("copy struct V3(f32 x, f32 y, f32 z)\nu8 main() { a, b := V3(1, 2, 3); 0 }", "2 targets for 3 fields");
+    err("@copy struct V3(f32 x, f32 y, f32 z)\nu8 main() { a, b := V3(1, 2, 3); 0 }", "2 targets for 3 fields");
     err_main("a, b := 5", "unpacking requires a value of a struct type");
 }
 

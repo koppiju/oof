@@ -2,7 +2,8 @@
 // The owner `a` moves into the aggregate `t`; the link `r` into its object makes the check of `t` stay.
 // The holder is used after the check, so the program is rejected at compile time (D124), as Rust rejects it.
 use std.io
-copy struct N(i32 v)
+@copy
+struct N(i32 v)
 struct Pair(*mut N a, *mut N b)
 u8 main() {
     a := new N(1)

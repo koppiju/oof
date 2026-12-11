@@ -3,7 +3,8 @@
 // destroyed. The regions of `x` and `old` are merged, so the check on `old` sees the holder `r` and stays.
 // The holder is used after the check, so the program is rejected at compile time (D124), as Rust rejects it.
 use std.io
-copy struct N(i32 v)
+@copy
+struct N(i32 v)
 struct Box(*mut N p)
 u8 main() {
     mut x := Box(new N(1))

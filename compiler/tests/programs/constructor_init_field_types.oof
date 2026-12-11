@@ -3,7 +3,8 @@
 // field-wise constructor.
 use std.io
 
-copy struct Point(i32 x, i32 y)
+@copy
+struct Point(i32 x, i32 y)
 
 impl Point {
     Self init(i32 x, i32 y) { Self(x * 10, y * 10) }

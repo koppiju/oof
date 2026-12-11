@@ -306,14 +306,14 @@ fn the_capabilities_include_the_navigation_and_editing_requests() {
 #[test]
 fn hover_shows_types_signatures_docs_and_remaining_checks() {
     let main = uri(&workspace("hover").join("main.oof"));
-    let text = "/// A point on the grid.\ncopy struct Point(i32 x, i32 y)\n\n/// Adds the coordinates.\ni32 sum(Point p) {\n    return p.x + p.y\n}\n\n\
+    let text = "/// A point on the grid.\n@copy struct Point(i32 x, i32 y)\n\n/// Adds the coordinates.\ni32 sum(Point p) {\n    return p.x + p.y\n}\n\n\
                 u8 main() {\n    a := [1, 2, 3]\n    p := Point(1, 2)\n    mut i := 0usize\n    while i < 5 { x := a[i]; i += 1 }\n    return sum(p) as u8\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
     // the remaining runtime checks are known once the diagnostics are published
     assert_eq!(client.diagnostics(&main).len(), 1);
     let point = client.hover(&main, text, "Point", 2).unwrap();
-    assert!(point.contains("copy struct Point(i32 x, i32 y)") && point.contains("A point on the grid."), "{point}");
+    assert!(point.contains("@copy struct Point(i32 x, i32 y)") && point.contains("A point on the grid."), "{point}");
     let sum = client.hover(&main, text, "sum", 1).unwrap();
     assert!(sum.contains("i32 sum(Point p)") && sum.contains("Adds the coordinates."), "{sum}");
     let field = client.hover(&main, text, "x", 1).unwrap();
@@ -325,7 +325,7 @@ fn hover_shows_types_signatures_docs_and_remaining_checks() {
     assert!(i.contains("mut usize i"), "{i}");
     // D145: unpacking through a link binds links
     let unpack = uri(&workspace("hover_unpack").join("main.oof"));
-    let text2 = "copy struct Point(i32 x, i32 y)\nu8 main() {\n    p := Point(1, 2)\n    px, py := &p\n    0\n}\n";
+    let text2 = "@copy struct Point(i32 x, i32 y)\nu8 main() {\n    p := Point(1, 2)\n    px, py := &p\n    0\n}\n";
     client.open(&unpack, text2);
     client.diagnostics(&unpack);
     let px = client.hover(&unpack, text2, "px", 0).unwrap();
@@ -379,7 +379,7 @@ fn definitions_and_references_span_the_modules_of_the_program() {
 #[test]
 fn document_symbols_are_nested() {
     let main = uri(&workspace("document_symbols").join("main.oof"));
-    let text = "copy enum Color(Red, Green)\ncopy struct C(u32 n)\nimpl C {\n    u32 .get() { this.n }\n}\nu8 main() { 0 }\n";
+    let text = "@copy enum Color(Red, Green)\n@copy struct C(u32 n)\nimpl C {\n    u32 .get() { this.n }\n}\nu8 main() { 0 }\n";
     let mut client = Client::start();
     client.open(&main, text);
     let symbols = client.request("textDocument/documentSymbol", json!({ "textDocument": { "uri": main } }));
@@ -400,7 +400,7 @@ fn document_symbols_are_nested() {
 fn half_written_code_keeps_the_symbols_and_diagnostics_of_intact_functions() {
     let main = uri(&workspace("half_written").join("main.oof"));
     // `draw` is being written: its block is not closed and its last statement is incomplete
-    let text = "copy struct Point(i32 x, i32 y)\n\nu0 draw(Point p) {\n    if p.x > 0 {\n        q := p.\n\n\
+    let text = "@copy struct Point(i32 x, i32 y)\n\nu0 draw(Point p) {\n    if p.x > 0 {\n        q := p.\n\n\
                 i32 sum(Point p) {\n    return p.x + true\n}\n\nu8 main() {\n    return sum(Point(1, 2)) as u8\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
@@ -439,13 +439,13 @@ fn fixes_of_diagnostics_are_quick_fixes() {
     let titles: Vec<&str> = actions.iter().map(|a| a["title"].as_str().unwrap()).collect();
     assert_eq!(
         titles,
-        vec!["Replace `class` by `struct`", "Replace `class` by `linear struct` if values must be destroyed explicitly"]
+        vec!["Replace `class` by `struct`", "Replace `class` by `struct` and add `@linear` if values must be destroyed explicitly"]
     );
     assert_eq!(actions[0]["kind"], json!("quickfix"));
     assert_eq!(actions[0]["isPreferred"], json!(true));
     assert!(actions[0]["diagnostics"][0]["message"].as_str().unwrap().starts_with("`class` is gone"));
     let edits = &actions[1]["edit"]["changes"][&main];
-    assert_eq!(edits[0]["newText"], json!("linear struct"));
+    assert_eq!((edits[0]["newText"].clone(), edits[1]["newText"].clone()), (json!("@linear\n"), json!("struct")));
     // the second line: remove `static`
     let range = json!({ "start": { "line": 1, "character": 3 }, "end": { "line": 1, "character": 3 } });
     let params = json!({ "textDocument": { "uri": main }, "range": range, "context": { "diagnostics": [] } });
@@ -500,7 +500,7 @@ fn semantic_tokens(client: &mut Client, uri: &str, text: &str) -> Vec<(String, S
 #[test]
 fn semantic_tokens_tell_types_from_values() {
     let main = uri(&workspace("semantic_tokens").join("main.oof"));
-    let text = "copy struct Point(i32 x, i32 y)\n@impl(Clone) linear struct Cell[T](T value)\nT first[T](T a) { a }\n\
+    let text = "@copy struct Point(i32 x, i32 y)\n@impl(Clone) @linear struct Cell[T](T value)\nT first[T](T a) { a }\n\
                 pub u8 main() {\n    mut p := Point(1, 2)\n    p.x = first[i32](3)\n    o := none\n    return 0\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
@@ -512,8 +512,8 @@ fn semantic_tokens_tell_types_from_values() {
     };
     let strings = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     // keywords other than control flow have token types of their own, mapped to the grammar's scopes by the extension
-    assert_eq!(find("copy", 0), ("visibilityModifier".into(), vec![]));
-    assert_eq!(find("linear", 0), ("visibilityModifier".into(), vec![]));
+    assert_eq!(find("@copy", 0), ("attribute".into(), vec![]));
+    assert_eq!(find("@linear", 0), ("attribute".into(), vec![]));
     assert_eq!(find("pub", 0), ("visibilityModifier".into(), vec![]));
     assert_eq!(find("struct", 0), ("declarationKeyword".into(), vec![]));
     assert_eq!(find("mut", 0), ("modifierKeyword".into(), vec![]));
@@ -577,7 +577,7 @@ fn semantic_tokens_colour_attributes_as_one_token() {
 fn completion_works_in_the_holes_of_f_strings() {
     let main = uri(&workspace("completion_fstrings").join("main.oof"));
     let mut client = Client::start();
-    let text = "use std.io\ncopy struct Point(i32 x, i32 y)\nu8 main() {\n    p := Point(1, 2)\n    \
+    let text = "use std.io\n@copy struct Point(i32 x, i32 y)\nu8 main() {\n    p := Point(1, 2)\n    \
                 io::println(f\"at {p.}\")\n    0\n}\n";
     client.open(&main, text);
     let items = client.completions_after(&main, text, "{p.", 0);
@@ -599,8 +599,8 @@ impl Client {
     }
 }
 
-const COMPLETION_PROGRAM: &str = "/// A point on the grid.\ncopy struct Point(i32 x, i32 y)\nimpl Point {\n    \
-    i32 .sum() { this.x + this.y }\n    Point origin() { Point(0, 0) }\n}\ncopy enum Color(Red, Green)\n\
+const COMPLETION_PROGRAM: &str = "/// A point on the grid.\n@copy struct Point(i32 x, i32 y)\nimpl Point {\n    \
+    i32 .sum() { this.x + this.y }\n    Point origin() { Point(0, 0) }\n}\n@copy enum Color(Red, Green)\n\
     i32 twice(i32 n) { n * 2 }\n\nu8 main() {\n    p := Point(1, 2)\n    for k in [1, 2] {\n        inner := k\n    }\n";
 
 #[test]
@@ -612,7 +612,7 @@ fn completion_offers_the_names_in_scope() {
     let items = client.completions_after(&main, &text, "    tw", 0);
     assert!(items.contains(&"p: Point p".to_string()), "{items:#?}");
     assert!(items.contains(&"twice: i32 twice(i32 n)".to_string()), "{items:#?}");
-    assert!(items.contains(&"Point: copy struct Point(i32 x, i32 y)".to_string()), "{items:#?}");
+    assert!(items.contains(&"Point: @copy struct Point(i32 x, i32 y)".to_string()), "{items:#?}");
     assert!(items.contains(&"return: keyword".to_string()) && items.contains(&"u32: primitive type".to_string()));
     // the prelude
     assert!(items.iter().any(|i| i.starts_with("swap: ")), "{items:#?}");
@@ -625,9 +625,11 @@ fn completion_offers_the_names_in_scope() {
     assert!(items.contains(&"k: i32 k".to_string()) && items.contains(&"p: Point p".to_string()), "{items:#?}");
     assert!(!items.contains(&"return: keyword".to_string()), "no statement keywords inside an expression");
     // at the top level: item keywords
-    let items = client.completions_after(&main, &text, "}\ncopy", 0);
+    let text = format!("{COMPLETION_PROGRAM}}}\nst\n");
+    client.change(&main, 2, &text);
+    let items = client.completions_after(&main, &text, "}\nst", 0);
     assert!(items.contains(&"struct: keyword".to_string()), "{items:#?}");
-    assert!(items.contains(&"linear: keyword".to_string()), "the modifier of linear types (D137): {items:#?}");
+    assert!(!items.contains(&"copy: keyword".to_string()), "`@copy` is an attribute (D146): {items:#?}");
     client.shutdown();
 }
 
@@ -657,7 +659,7 @@ fn completion_offers_members_and_path_items_in_half_written_code() {
 #[test]
 fn completion_offers_the_variants_of_the_matched_enum_in_patterns() {
     let main = uri(&workspace("completion_patterns").join("main.oof"));
-    let text = "copy enum Opt(Some(u32 v), Nothing)\nu32 f(&Opt o) {\n    match o {\n        Some(v) => v,\n        N => 0\n    }\n}\n\
+    let text = "@copy enum Opt(Some(u32 v), Nothing)\nu32 f(&Opt o) {\n    match o {\n        Some(v) => v,\n        N => 0\n    }\n}\n\
                 u8 main() { 0 }\n";
     let mut client = Client::start();
     client.open(&main, text);
@@ -674,7 +676,7 @@ fn completion_offers_the_variants_of_the_matched_enum_in_patterns() {
 #[test]
 fn completion_offers_the_variants_of_the_expected_enum() {
     let main = uri(&workspace("completion_expected").join("main.oof"));
-    let text = "copy enum Res(OK(u32 v), FAILED)\nu0 take(Res r) {}\nu8 main() {\n    Res r = FA\n    take(O)\n    0\n}\n";
+    let text = "@copy enum Res(OK(u32 v), FAILED)\nu0 take(Res r) {}\nu8 main() {\n    Res r = FA\n    take(O)\n    0\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
     let items = client.completions_after(&main, text, "= FA", 0);
@@ -725,7 +727,7 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     let dir = workspace("completion_use");
     std::fs::create_dir_all(dir.join("geo")).unwrap();
     std::fs::write(dir.join("util.oof"), "pub u8 answer() { 42 }\nu8 hidden() { 0 }\n").unwrap();
-    std::fs::write(dir.join("geo").join("shapes.oof"), "pub copy struct Circle(f32 r)\n").unwrap();
+    std::fs::write(dir.join("geo").join("shapes.oof"), "@copy pub struct Circle(f32 r)\n").unwrap();
     std::fs::write(dir.join("notes.md"), "").unwrap();
     let (main, draft) = (uri(&dir.join("main.oof")), uri(&dir.join("draft.oof")));
     let mut client = Client::start();
@@ -794,10 +796,13 @@ fn completion_offers_the_attributes_valid_at_the_position() {
         labels
     };
     let text = "@\nstruct P(i32 x)\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@"), ["impl"]);
+    assert_eq!(labels(&mut client, text, "@"), ["copy", "impl", "linear"]);
+    // D146: a type is either `@copy` or `@linear`
+    let text = "@copy\n@\nstruct P(i32 x)\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "@copy\n@"), ["impl"]);
     let text = "@\nmut i32 counter = 0\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "@"), ["tls"]);
-    let text = "copy struct P(i32 x)\nimpl P {\n    @\n    u0 drop(Self self) {}\n}\nu8 main() { 0 }\n";
+    let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    u0 drop(Self self) {}\n}\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "    @"), ["implicit", "implicit_discardable", "static", "static(bounds)", "strict"]);
     let text = "@!\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "@!"), ["static", "static(bounds)", "strict"]);
@@ -812,10 +817,10 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     assert_eq!(labels(&mut client, text, "@impl("), ["Eq", "Fmt"]);
     // the arguments of `@impl` are a snippet, every item says what the attribute does
     let text = "@\nstruct P(i32 x)\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@"), ["impl"]);
+    assert_eq!(labels(&mut client, text, "@"), ["copy", "impl", "linear"]);
     let offset = json!({ "line": 0, "character": 1 });
     let result = client.request("textDocument/completion", json!({ "textDocument": { "uri": main }, "position": offset }));
-    let item = &result[0];
+    let item = result.as_array().unwrap().iter().find(|i| i["label"] == "impl").expect("`impl`");
     assert_eq!((item["insertText"].as_str(), item["insertTextFormat"].as_u64()), (Some("impl($1)"), Some(2)), "{item}");
     assert!(item["documentation"].as_str().unwrap().contains("lets the compiler implement"), "{item}");
     // `(` and `,` trigger completion only in the arguments of an attribute
@@ -829,8 +834,8 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     client.shutdown();
 }
 
-const MOVE_PROGRAM: &str = "linear struct Tok(u32 n)\nimpl Tok {\n    u32 redeem(Self self, u32 bonus) { n := self.n\n self->drop()\n n + bonus }\n    \
-    u32 .peek() { this.n }\n    u0 drop(Self self) {}\n}\ncopy struct P(u32 x)\nimpl P {\n    u32 twice(Self self) { self.x * 2 }\n}\n\
+const MOVE_PROGRAM: &str = "@linear struct Tok(u32 n)\nimpl Tok {\n    u32 redeem(Self self, u32 bonus) { n := self.n\n self->drop()\n n + bonus }\n    \
+    u32 .peek() { this.n }\n    u0 drop(Self self) {}\n}\n@copy struct P(u32 x)\nimpl P {\n    u32 twice(Self self) { self.x * 2 }\n}\n\
     u8 main() {\n    t := Tok(1)\n    l := &t\n    c := P(1)\n    w := context { 1 }\n";
 
 /// D101: after the `.` of a receiver that may be moved, the functions taking it by value are offered as `->name`, and
@@ -905,7 +910,7 @@ impl Client {
 #[test]
 fn signature_help_shows_the_parameter_of_the_argument_being_written() {
     let main = uri(&workspace("signature_help").join("main.oof"));
-    let program = "copy struct Point(i32 x, i32 y)\nimpl Point {\n    i32 .scaled(i32 k, i32 m) { this.x * k * m }\n}\n\
+    let program = "@copy struct Point(i32 x, i32 y)\nimpl Point {\n    i32 .scaled(i32 k, i32 m) { this.x * k * m }\n}\n\
                    i32 add(i32 a, i32 b) { a + b }\nu8 main() {\n    p := Point(1, 2)\n";
     let mut client = Client::start();
     assert_eq!(client.capabilities["signatureHelpProvider"]["triggerCharacters"], json!(["(", ","]));
@@ -948,7 +953,7 @@ fn edits(edit: &Value) -> Vec<(String, Value, String)> {
 #[test]
 fn rename_changes_every_occurrence_in_the_program() {
     let dir = workspace("rename");
-    let util_text = "pub copy struct Cell(pub u8 v)\npub trait Get {\n    u8 .get()\n}\nimpl Get for Cell {\n    \
+    let util_text = "@copy pub struct Cell(pub u8 v)\npub trait Get {\n    u8 .get()\n}\nimpl Get for Cell {\n    \
                      u8 .get() { this.v }\n}\npub u8 answer(u8 base) {\n    return base + 1\n}\n";
     std::fs::write(dir.join("util.oof"), util_text).unwrap();
     let (main, util) = (uri(&dir.join("main.oof")), uri(&dir.join("util.oof")));
@@ -1023,7 +1028,7 @@ fn rename_refuses_names_that_cannot_change() {
 fn completion_offers_only_the_methods_of_impls_covering_the_instance() {
     let main = uri(&workspace("completion_instances").join("main.oof"));
     let mut client = Client::start();
-    let program = "copy struct Node[T](T v)\nimpl Node[T] { T .get() { this.v } }\nimpl Node[u32] { u32 .twice() { this.v * 2 } }\n\
+    let program = "@copy struct Node[T](T v)\nimpl Node[T] { T .get() { this.v } }\nimpl Node[u32] { u32 .twice() { this.v * 2 } }\n\
                    u8 main() {\n    a := Node(1u32)\n    b := Node(1i64)\n";
     let text = format!("{program}    x := a.\n    0\n}}\n");
     client.open(&main, &text);

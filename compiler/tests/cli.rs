@@ -141,13 +141,13 @@ fn check_report_shows_the_sites_of_the_remaining_checks() {
     assert_eq!(code, Some(0));
     let header = "Advice: runtime bounds check B0001 remains in `at`: index into `values`\n";
     assert!(stdout.starts_with(header), "{stdout}");
-    assert!(stdout.contains("tests/programs/static_mode.oof:17:33 ]"), "{stdout}");
+    assert!(stdout.contains("tests/programs/static_mode.oof:18:33 ]"), "{stdout}");
     assert!(stdout.contains("╰────── bounds check"), "{stdout}");
     assert!(stdout.contains("Help: iterate with `for x in a`"), "{stdout}");
     assert!(stdout.ends_with("2 checks (with 0 bookkeeping operations), 0 unsafe in 2 functions\n"), "{stdout}");
 
     let (_, stdout, _) = check_with(file, &["--report", "--diagnostics=plain"]);
-    assert!(stdout.contains("  B0001  check           bounds          static_mode.oof:17:33\n"), "{stdout}");
+    assert!(stdout.contains("  B0001  check           bounds          static_mode.oof:18:33\n"), "{stdout}");
 }
 
 /// D141: the locks and views of `lock` blocks are written by the program, so the report lists them only with

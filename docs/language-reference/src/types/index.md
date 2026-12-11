@@ -44,9 +44,9 @@ assigned, passed or returned; the source stays usable. Values of move types are 
 (or `none`, for optionals; see [Copy, move and clone](../ownership/copy-move.md)).
 
 The copy types are: all primitive types except `u0`, links `&T` / `&mut T` and slice links, raw pointers, function
-pointers, arrays and optionals of copy types, and the structs and enums declared `copy` (*since 0.0.5*; before, every
+pointers, arrays and optionals of copy types, and the structs and enums declared `@copy` (*since 0.0.5*; before, every
 struct and every enum with copy payloads was a copy type).
-All other types — in particular owners `*T`, buffers `[T]`, structs and enums declared without `copy`, and every type containing one — are move types.
+All other types — in particular owners `*T`, buffers `[T]`, structs and enums declared without `@copy`, and every type containing one — are move types.
 
 ## Type equality
 

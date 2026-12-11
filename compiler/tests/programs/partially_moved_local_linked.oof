@@ -5,7 +5,8 @@
 // time (`partially_moved_local_linked_refuted.oof`).
 use std.io
 
-copy struct Leaf(i32 v)
+@copy
+struct Leaf(i32 v)
 struct S(i32 v, *Leaf f)
 
 u8 main() {

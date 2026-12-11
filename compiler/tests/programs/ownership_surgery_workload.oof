@@ -13,7 +13,8 @@ i64 MOD = 1000000007
 struct Tree(i64 key, ?*mut Tree left, ?*mut Tree right)
 struct Node(i64 v, ?*mut Node next)
 
-copy struct Rng(u64 state)
+@copy
+struct Rng(u64 state)
 
 impl Rng {
     u64 mut.next() {

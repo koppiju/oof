@@ -156,10 +156,10 @@ impl<'p> Checker<'p> {
                         item.span,
                         "`Copy` cannot be implemented explicitly",
                         vec![
-                            "the copy types are the primitive types, links, the types declared `copy`, and arrays \
+                            "the copy types are the primitive types, links, the types declared `@copy`, and arrays \
                              and optionals of copy types"
                                 .into(),
-                            "hint: declare the type as `copy struct` or `copy enum` to make it a copy type".into(),
+                            "hint: declare the type as `@copy struct` or `@copy enum` to make it a copy type".into(),
                         ],
                     );
                     continue;
@@ -170,9 +170,9 @@ impl<'p> Checker<'p> {
                         "`Affine` cannot be implemented explicitly",
                         vec![
                             "a type is affine if its values may be destroyed implicitly everywhere: copy types, \
-                             structs and enums declared without `linear`, and types with an `@implicit pub` destructor"
+                             structs and enums declared without `@linear`, and types with an `@implicit pub` destructor"
                                 .into(),
-                            "hint: remove `linear` from the type's declaration, or give it an `@implicit pub u0 \
+                            "hint: remove `@linear` from the type's declaration, or give it an `@implicit pub u0 \
                              drop(Self self)`"
                                 .into(),
                         ],

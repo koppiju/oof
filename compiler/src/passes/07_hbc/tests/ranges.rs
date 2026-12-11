@@ -231,7 +231,7 @@ fn loop_heads_are_the_targets_of_back_edges() {
 // ---- field range invariants ----
 
 /// A generator whose state every store keeps below 2^31, and code using it.
-const RNG: &str = "copy struct Rng(u64 state)\n\
+const RNG: &str = "@copy struct Rng(u64 state)\n\
                    impl Rng { u64 mut.next() { this.state = (this.state * 1103515245 + 12345) % 2147483648\n \
                    this.state >> 4 } }\n";
 
@@ -297,7 +297,7 @@ fn ranges_of_fields_written_behind_the_analysis_are_unknown() {
 /// Invariants belong to a field of a type, not to a field name.
 #[test]
 fn ranges_of_fields_are_per_type() {
-    let o = run("copy struct A(u8 n)\ncopy struct B(u8 n)\n\
+    let o = run("@copy struct A(u8 n)\n@copy struct B(u8 n)\n\
                  u8 fa(&A a) { a.n + 1 }\nu8 fb(&B b) { b.n + 1 }\n\
                  u8 main() { a := A(10)\n b := B(255)\n 0 }");
     assert!(o.all_unchecked("fa"));
@@ -308,12 +308,12 @@ fn ranges_of_fields_are_per_type() {
 /// a parameter type has none.
 #[test]
 fn ranges_of_fields_of_generic_structs() {
-    let o = run("copy struct Tagged[T](T value, u8 tag)\n\
+    let o = run("@copy struct Tagged[T](T value, u8 tag)\n\
                  u8 tag(&Tagged[u8] t) { t.tag + 1 }\nu8 value(&Tagged[u8] t) { t.value + 1 }\n\
                  u8 main() { a := Tagged[u8](1, 10)\n b := Tagged[i64](7, 20)\n 0 }");
     assert!(o.all_unchecked("tag"));
     assert_eq!(o.checked("value"), vec![Add]);
-    let wide = run("copy struct Tagged[T](T value, u8 tag)\nu8 tag(&Tagged[u8] t) { t.tag + 1 }\n\
+    let wide = run("@copy struct Tagged[T](T value, u8 tag)\nu8 tag(&Tagged[u8] t) { t.tag + 1 }\n\
                     u8 main() { a := Tagged[u8](1, 10)\n b := Tagged[i64](7, 255)\n 0 }");
     assert_eq!(wide.checked("tag"), vec![Add]);
 }

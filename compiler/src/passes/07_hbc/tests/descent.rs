@@ -68,7 +68,7 @@ fn checks_descend_only_with_the_descending_representations() {
 /// destination roots: the leaves and the boxes of a node are skipped.
 #[test]
 fn the_scope_of_a_descent_is_pruned_by_type() {
-    let src = "copy struct Leaf(i32 x)\nstruct Crate(?*mut Node inner)\n\
+    let src = "@copy struct Leaf(i32 x)\nstruct Crate(?*mut Node inner)\n\
                struct Node(i32 v, ?*mut Node next, ?*Leaf leaf, ?*Crate crate)\n\
                u0 link(&mut Node from, *mut Node to) { from.next = some(to) }\nu8 main() { 0 }";
     let o = run_repr(src, HbcMode::Optimized, OwnershipRepr::Descent);

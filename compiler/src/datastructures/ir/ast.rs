@@ -104,7 +104,7 @@ pub struct GenericParam {
     pub bounds: Vec<Path>,
 }
 
-/// A `struct` (`docs/language-reference/src/items/structs.md`): a move type, or a copy type if declared `copy struct`.
+/// A `struct` (`docs/language-reference/src/items/structs.md`): a move type, or a copy type if declared `@copy struct`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructItem {
     /// the span of the `copy` modifier of a copy type
@@ -125,7 +125,7 @@ pub struct FieldDef {
     pub span: Span,
 }
 
-/// An `enum` (`docs/language-reference/src/items/enums.md`): a move type, or a copy type if declared `copy enum`.
+/// An `enum` (`docs/language-reference/src/items/enums.md`): a move type, or a copy type if declared `@copy enum`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumItem {
     /// the span of the `copy` modifier of a copy type

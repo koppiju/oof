@@ -4,9 +4,11 @@
 // lifetime check `L` must fail: the stored link would dangle (book: hbc/destruction.md, "Partially moved objects").
 use std.io
 
-copy struct Node(i32 v)
+@copy
+struct Node(i32 v)
 struct S(i32 a, *Node b)
-copy struct Holder(?&i32 r)
+@copy
+struct Holder(?&i32 r)
 
 u0 escape(&mut Holder h) {
     s := S(1, new Node(2))

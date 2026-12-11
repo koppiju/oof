@@ -10,8 +10,9 @@ enum Option[T](Some(T value), Nothing)
 @impl(Fmt, Clone, Eq)
 enum Shape(Circle(f64), Rect(f64 w, f64 h), Point)
 
+@copy
 @impl(Fmt, Eq)
-copy struct Pair(i32 a, u1 b)
+struct Pair(i32 a, u1 b)
 
 @impl(Clone)
 enum Tree(Leaf(i32), Node(*Tree, *Tree))

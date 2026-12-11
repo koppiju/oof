@@ -3,7 +3,8 @@
 // `@impl(Fmt)` and by hand, generic holes, and `.to_str()`.
 use std.io
 
-@impl(Fmt) copy struct Point(i32 x, i32 y)
+@copy
+@impl(Fmt) struct Point(i32 x, i32 y)
 @impl(Fmt) struct Line(Point a, Point b, [char] name)
 
 struct Celsius(f64 deg)

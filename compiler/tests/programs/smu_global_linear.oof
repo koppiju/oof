@@ -1,7 +1,8 @@
 //@ compile-fail: the global `conns` holds linear values and may not be empty when `main` ends
 // `smu` globals are destroyed after `main` returns, so a linear one must be empty then: `main` leaves a `Conn` in
 // `conns`.
-linear struct Conn(u32 fd)
+@linear
+struct Conn(u32 fd)
 
 smu [Conn] conns = new [Conn]
 

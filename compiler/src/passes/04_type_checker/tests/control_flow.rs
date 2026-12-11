@@ -47,7 +47,7 @@ fn for_loops() {
 /// (the container stays usable) and move elements are moved out of the consumed container.
 #[test]
 fn for_loop_binders() {
-    let src = "linear struct T(u32 n)\nimpl T { u32 .get() { this.n }\n u0 drop(Self self) {} }\nu8 main() {\n";
+    let src = "@linear struct T(u32 n)\nimpl T { u32 .get() { this.n }\n u0 drop(Self self) {} }\nu8 main() {\n";
     let t = ok(&format!(
         "{src}mut ts := new [T(1), T(2)]\nfor &t in ts {{ u32 a = t.get() }}\nfor &mut m in ts {{ m.n = 3 }}\n\
          for &mut T w in ts {{ w.n = 4 }}\nfor v in ts {{ v->drop() }}\nmut xs := new [1u32]\nfor x in xs {{ xs.push(x) }}\n\
@@ -137,7 +137,7 @@ fn match_unreachable_arm_warning() {
 
 #[test]
 fn match_on_enums() {
-    let src = "copy enum Color(Red, Green, Blue)\n";
+    let src = "@copy enum Color(Red, Green, Blue)\n";
     ok(&format!(
         "{}[]char name(Color c) {{ match c {{ Color::Red => \"red\", Color::Green => \"green\", Color::Blue => \"blue\" }} }}\nu8 main() {{ 0 }}",
         src
@@ -225,7 +225,7 @@ fn branch_mismatches_name_the_branches() {
 /// A name bound twice in a pattern names the first binding.
 #[test]
 fn duplicate_pattern_bindings_name_the_first_one() {
-    let src = "copy struct P(i32 a, i32 b)\nlinear enum E(Two(i32, i32))\nu8 main() {\n e := E::Two(1, 2)\n \
+    let src = "@copy struct P(i32 a, i32 b)\n@linear enum E(Two(i32, i32))\nu8 main() {\n e := E::Two(1, 2)\n \
                match e {\n E::Two(x, x) => 1 }\n 0 }";
     let d = error_with(src, "`x` is bound more than once");
     assert_eq!(d.labels_by_line(src), vec!["6: `x` is first bound here"]);

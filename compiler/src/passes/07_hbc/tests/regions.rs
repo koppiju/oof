@@ -4,7 +4,7 @@ use super::*;
 use crate::passes::hbc::lifetime::regions;
 
 /// A box type and a heap object that stores a link to a `N`: links into `N` objects are counted by type.
-const BOX: &str = "copy struct N(i32 v)\nstruct Box(*mut N p)\ncopy struct Keep(?&N l)\n\
+const BOX: &str = "@copy struct N(i32 v)\nstruct Box(*mut N p)\n@copy struct Keep(?&N l)\n\
                    u0 stored(&mut Keep k) { n := new N(0)\n k.l = some(&*n)\n k.l = none }\n";
 
 #[test]
@@ -40,7 +40,7 @@ fn a_holder_not_used_after_the_check_has_ended() {
 #[test]
 fn relocation_checks_follow_the_array_not_its_type() {
     // a slice of one `[i32]` is stored in a heap object; the other array is never linked
-    let o = run("copy struct View([]i32 s)\n\
+    let o = run("@copy struct View([]i32 s)\n\
          u8 main() { mut a := new [i32]\n a.push(1)\n v := new View(a[..])\n mut b := new [i32]\n b.push(2)\n \
          a.push(3)\n 0 }");
     let v = o.verdicts("main", RtKind::RelocationCheck);
@@ -105,7 +105,7 @@ fn summaries_of(src: &str, check: impl FnOnce(&dyn Fn(&str) -> regions::RegionSu
 
 #[test]
 fn region_summaries_describe_merges_openings_and_links() {
-    let src = "copy struct N(i32 v)\nstruct Box(*mut N p)\ncopy struct Keep(?&N l)\n\
+    let src = "@copy struct N(i32 v)\nstruct Box(*mut N p)\n@copy struct Keep(?&N l)\n\
                u0 set(&mut Box b, *mut N n) { b.p = n }\n\
                i32 read(&Box b) { b.p.v }\n\
                &N get(&Box b) { &*b.p }\n\
@@ -169,11 +169,11 @@ fn isolation_of_storage_lent_to_quiet_contexts_is_proven() {
     let main = "u8 main() { mut data := new [i64]\n data.push(1)\n keep := new View(data[..])\n discard keep\n \
                 mut d := new [i64]\n d.push(2)\n p := context { F(&d) }\n q := context { F(&d) }\n \
                 i64 r = Promise::join(p) + Promise::join(q)\n 0 }";
-    let o = run(&format!("copy struct View([]i64 s)\n{sum}{}", main.replace('F', "sum")));
+    let o = run(&format!("@copy struct View([]i64 s)\n{sum}{}", main.replace('F', "sum")));
     assert!(o.all_proven("main", RtKind::IsolationCheck));
     // a context that takes a slice of the array is not quiet: while it runs, the count of the array is not zero
     let first = "i64 first(&[i64] v) { s := v[..]\n s[0] }\n";
-    let o = run(&format!("copy struct View([]i64 s)\n{first}{}", main.replace('F', "first")));
+    let o = run(&format!("@copy struct View([]i64 s)\n{first}{}", main.replace('F', "first")));
     let v = o.verdicts("main", RtKind::IsolationCheck);
     assert_eq!(v[0], Verdict::Proven, "no context runs yet");
     assert!(matches!(v[1], Verdict::Residual(_)), "the first context may hold a slice: {v:?}");

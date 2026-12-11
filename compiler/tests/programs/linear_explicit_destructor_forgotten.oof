@@ -1,6 +1,7 @@
 //@ compile-fail: value of linear type `Handle` must be consumed: call `Handle::drop`
 // Values of a type with an explicit destructor are never destroyed implicitly, also not in its own module.
-linear struct Handle(i32 fd)
+@linear
+struct Handle(i32 fd)
 impl Handle {
     u0 drop(Self self) { }
 }

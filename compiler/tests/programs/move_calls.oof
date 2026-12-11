@@ -4,7 +4,8 @@
 // `p->join()`. Explicit destructors are called the same way: `t->drop()`.
 use std.io
 
-linear struct Tok(u32 n)
+@linear
+struct Tok(u32 n)
 
 impl Tok {
     Tok next(Self self) {
@@ -21,7 +22,8 @@ impl Tok {
     u0 drop(Self self) { io::println(f"drop {self.n}") }
 }
 
-copy struct P(u32 x)
+@copy
+struct P(u32 x)
 
 impl P {
     u32 twice(Self self) { self.x * 2 }

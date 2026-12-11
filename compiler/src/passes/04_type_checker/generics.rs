@@ -300,17 +300,17 @@ impl<'p> Checker<'p> {
         let note = match self.kind_of(ob.ty) {
             TyKind::Param { name, .. } => format!("hint: add the bound to the type parameter: `{}: {}`", name, tr),
             _ if implicit && is_copy => {
-                format!("hint: remove `copy` from `{by}` to allow type arguments that are not copy types")
+                format!("hint: remove `@copy` from `{by}` to allow type arguments that are not copy types")
             }
             _ if implicit => format!(
-                "hint: declare `{by}` `linear`, or write an `@implicit pub u0 drop(Self self)` for it, to allow type \
+                "hint: declare `{by}` `@linear`, or write an `@implicit pub u0 drop(Self self)` for it, to allow type \
                  arguments that are not affine"
             ),
             _ if is_copy => "`Copy` cannot be implemented: the copy types are the primitive types, links, the types \
-                declared `copy`, and arrays and optionals of copy types"
+                declared `@copy`, and arrays and optionals of copy types"
                 .to_string(),
             _ if Some(ob.trait_) == self.lang.affine => "`Affine` cannot be implemented: the affine types are the copy \
-                types, structs and enums declared without `linear`, and types with an `@implicit pub` destructor"
+                types, structs and enums declared without `@linear`, and types with an `@implicit pub` destructor"
                 .to_string(),
             _ => format!("hint: implement it: `impl {} for {} {{ .. }}`", tr, ts),
         };

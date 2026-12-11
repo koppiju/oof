@@ -7,7 +7,8 @@ struct Leaf(i32 id)
 impl Leaf {
     @implicit pub u0 drop(Self self) { io::println(f"drop leaf {self.id}") }
 }
-linear struct Ticket(i32 n)
+@linear
+struct Ticket(i32 n)
 u0 redeem(Ticket t) { n := t.n
  Ticket::drop(t)
  io::println(f"redeemed {n}") }

@@ -4,7 +4,8 @@
 use std.io
 use src.modules.bank::{ Account, AmountErr, PinCode }
 
-copy struct Point(i32 x, i32 y)
+@copy
+struct Point(i32 x, i32 y)
 
 impl Point {
     // a point on the diagonal

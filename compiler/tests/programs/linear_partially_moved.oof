@@ -1,9 +1,11 @@
 //@ compile-fail: value of linear type `Ticket` must be consumed
 // Destroying a partially moved value runs its destructor (book: hbc/destruction.md, "Partially moved objects"), so a
 // partially moved value of a linear type must still be consumed.
-copy struct Leaf(i32 id)
+@copy
+struct Leaf(i32 id)
 
-linear struct Ticket(Leaf seat)
+@linear
+struct Ticket(Leaf seat)
 
 impl Ticket {
     u0 drop(Self self) {}

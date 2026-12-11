@@ -148,7 +148,8 @@ initialized, and even if the remaining parts need no destruction at all:
 
 ```oof
 struct S(i32 a, *Leaf b)
-copy struct Holder(?&i32 r)
+@copy
+struct Holder(?&i32 r)
 
 u0 escape(&mut Holder h) {
     s := S(1, new Leaf(2))

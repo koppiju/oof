@@ -3,7 +3,7 @@
 An enum is a nominal type whose values are one of a fixed set of named *variants*.
 
 ```text
-enum_decl     = [ "copy" | "linear" ] "enum" identifier [ generic_params ]
+enum_decl     = { attribute } [ "pub" ] "enum" identifier [ generic_params ]
                 "(" variant { "," variant } [ "," ] ")" ;
 variant       = identifier [ "=" const_expr ]                       // unit variant
               | identifier "(" type { "," type } [ "," ] ")"         // tuple variant
@@ -16,12 +16,12 @@ written in braces: `enum Color { Red, Green }`, which is now an error with the f
 An enum whose variants are all unit variants is a *C-like enum*. Enums with tuple or record variants are
 *sum types*. They are described [below](#sum-types).
 
-Like a struct, an enum is a copy type only if it is declared `copy enum` (*since 0.0.5*; before, an enum was a copy
+Like a struct, an enum is a copy type only if it is declared `@copy enum` (*since 0.0.5*; before, an enum was a copy
 type if all its payloads were). Every other enum is a move type with a destructor: affine by default and linear if
-declared `linear enum` (*since 0.0.7*; before, linear by default and affine if declared `@affine`), with the same
+declared `@linear enum` (*since 0.0.7*; before, linear by default and affine if declared `@affine`), with the same
 rules as for [structs](structs.md#choosing-the-kind):
 
-| | `copy enum` | `enum` | `linear enum` |
+| | `@copy enum` | `enum` | `@linear enum` |
 |---|---|---|---|
 | transfer | copied | moved | moved |
 | payload types | copy types only | affine types (others need a written destructor) | any type except `u0` |
@@ -29,20 +29,24 @@ rules as for [structs](structs.md#choosing-the-kind):
 | going out of scope | allowed | allowed everywhere | an error: the value must be consumed |
 | type parameters | implicitly bounded by `Copy` | implicitly bounded by `Affine` (without a written destructor) | no implicit bound |
 
-The rule is uniform: also an enum without payloads is moved unless it is declared `copy`.
+The rule is uniform: also an enum without payloads is moved unless it is declared `@copy`.
 
 ```oof
-copy enum Color(Red, Green, Blue)              // plain data: copied
+@copy
+enum Color(Red, Green, Blue)              // plain data: copied
 enum Tree(Leaf, Node(*Tree, *Tree))            // affine: destroyed where it goes out of scope
-linear enum Request(Pending, Answered(i32))    // linear: every request must be consumed, e.g. `Request::drop(r)`
+@linear
+enum Request(Pending, Answered(i32))    // linear: every request must be consumed, e.g. `Request::drop(r)`
 ```
 
 ## C-like enums
 
 ```oof
-copy enum Color(Red, Green, Blue)
+@copy
+enum Color(Red, Green, Blue)
 
-pub copy enum HttpStatus(
+@copy
+pub enum HttpStatus(
     Ok = 200,
     NotFound = 404,
     Teapot = 418,
@@ -60,7 +64,7 @@ pub copy enum HttpStatus(
    discriminant are a compile error.
 4. A C-like enum is represented as the first type of `u8`, `u16`, `u32`, `u64` that can hold all discriminants.
    If a discriminant is negative, it is the first type of `i8`, `i16`, `i32`, `i64` that can hold them all.
-5. A C-like enum declared `copy` is a copy type and cannot have a destructor. Without `copy` it is a move type like
+5. A C-like enum declared `@copy` is a copy type and cannot have a destructor. Without `@copy` it is a move type like
    any other enum.
 6. Values of the same enum type can be compared with `==` and `!=`. Other operators are not defined.
 7. `e as I` converts to any integer type `I` and yields the discriminant (truncated or extended like an integer
@@ -94,7 +98,8 @@ A variant can carry a *payload*. A tuple variant has unnamed fields, which are a
 A record variant has named fields:
 
 ```oof
-copy enum Shape(
+@copy
+enum Shape(
     Circle(f32),
     Rect(f32 w, f32 h),
     Empty,
@@ -109,9 +114,9 @@ copy enum Shape(
 2. Discriminants (`= c`) are allowed only on C-like enums. The representation of a sum type (a tag plus storage
    for the largest payload) is unspecified, and a sum type cannot be converted with `as`.
 3. Record-variant fields have the visibility of the enum. `pub` on them is not allowed.
-4. Every payload type of a `copy enum` must be a copy type. A sum type without `copy` is a move type, whatever its
+4. Every payload type of a `@copy enum` must be a copy type. A sum type without `@copy` is a move type, whatever its
    payloads.
-5. A sum type without `copy` has a destructor (`u0 drop(Self self)` in an inherent impl, or the provided one), like a
+5. A sum type without `@copy` has a destructor (`u0 drop(Self self)` in an inherent impl, or the provided one), like a
    struct. Destroying a value runs an `@implicit` destructor, then destroys the payload of the variant the value
    holds (and only that one).
 6. Values of a sum type cannot be compared with `==` unless the enum implements `Eq`; they are inspected with

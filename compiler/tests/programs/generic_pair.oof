@@ -14,7 +14,8 @@ impl Pair[A, B] {
     &A .left() { &this.first }
 }
 
-copy enum Maybe[T](Nothing, Just(T))
+@copy
+enum Maybe[T](Nothing, Just(T))
 
 T or_else[T](Maybe[T] m, T fallback) {
     match m {

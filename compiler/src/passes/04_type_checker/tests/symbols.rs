@@ -67,7 +67,7 @@ fn shadowed_locals_resolve_to_the_innermost_declaration() {
 #[test]
 fn fields_resolve_through_links_and_owners() {
     let s = symbols(
-        "copy struct Point(i32 x, i32 y)\ni32 f(&Point p, *Point q, &mut Point r) {\n    r.y = 1\n    return p.x + q.x + r.y\n}\n",
+        "@copy struct Point(i32 x, i32 y)\ni32 f(&Point p, *Point q, &mut Point r) {\n    r.y = 1\n    return p.x + q.x + r.y\n}\n",
     );
     let x = s.resolves("x", 1, 0);
     assert_eq!((x.kind, x.signature.as_str()), (SymbolKind::Field, "i32 x"));
@@ -83,7 +83,7 @@ fn fields_resolve_through_links_and_owners() {
 #[test]
 fn methods_overloads_and_named_arguments() {
     let s = symbols(
-        "copy struct C(u32 n)\nimpl C {\n    u0 mut.inc() { this.n += 1 }\n    u32 .get() { return this.n }\n    C make(u32 start) { return C(n: start) }\n}\n\
+        "@copy struct C(u32 n)\nimpl C {\n    u0 mut.inc() { this.n += 1 }\n    u32 .get() { return this.n }\n    C make(u32 start) { return C(n: start) }\n}\n\
          u32 add(u32 a) { a }\nu32 add(u32 a, u32 b) { a + b }\n\
          u8 main() {\n    mut c := C::make(start: 1)\n    c.inc()\n    discard add(1, 2) + add(3)\n    return c.get() as u8\n}\n",
     );
@@ -109,7 +109,7 @@ fn methods_overloads_and_named_arguments() {
 #[test]
 fn uses_in_generic_code_and_of_instances_refer_to_the_generic_definitions() {
     let s = symbols(
-        "linear struct Box[T](T value)\nT unbox[T](Box[T] b) { return b.value }\n\
+        "@linear struct Box[T](T value)\nT unbox[T](Box[T] b) { return b.value }\n\
          u8 main() {\n    x := unbox(Box(5u8))\n    y := unbox[u1](Box(true))\n    Box[i32] z = Box(value: 3)\n    return x + z.value as u8\n}\n",
     );
     let unbox = s.resolves("unbox", 1, 0);
@@ -118,7 +118,7 @@ fn uses_in_generic_code_and_of_instances_refer_to_the_generic_definitions() {
     s.resolves("value", 1, 0);
     s.resolves("value", 2, 0);
     s.resolves("value", 3, 0);
-    assert_eq!(s.at("Box", 0).signature, "linear struct Box[T](T value)");
+    assert_eq!(s.at("Box", 0).signature, "@linear struct Box[T](T value)");
     assert_eq!(s.uses("Box", 0), 5);
     assert_eq!(s.at("x", 0).signature, "u8 x");
 }
@@ -126,13 +126,13 @@ fn uses_in_generic_code_and_of_instances_refer_to_the_generic_definitions() {
 #[test]
 fn variants_error_ids_modules_and_globals() {
     let s = symbols(
-        "use std.io\ncopy enum Color(Red, Rgb(u8 r, u8 g, u8 b))\nerrset IoErr ( NOT_FOUND )\nmut u32 COUNT = 0\n\
+        "use std.io\n@copy enum Color(Red, Rgb(u8 r, u8 g, u8 b))\nerrset IoErr ( NOT_FOUND )\nmut u32 COUNT = 0\n\
          u32 f(Color c) !IoErr {\n    match c {\n        Color::Rgb(r, _, _) => io::println(f\"{r}\"),\n        Color::Red => oof::NOT_FOUND,\n    }\n    COUNT += 1\n    return COUNT\n}\n",
     );
     assert_eq!(s.resolves("Rgb", 1, 0).signature, "Color::Rgb(u8 r, u8 g, u8 b)");
     assert_eq!(s.resolves("Red", 1, 0).signature, "Color::Red");
     s.resolves("Color", 2, 0);
-    assert_eq!(s.at("Color", 0).signature, "copy enum Color(Red, Rgb)");
+    assert_eq!(s.at("Color", 0).signature, "@copy enum Color(Red, Rgb)");
     assert_eq!(s.at("IoErr", 1).signature, "errset IoErr ( NOT_FOUND )");
     assert_eq!(s.resolves("NOT_FOUND", 1, 0).signature, "IoErr::NOT_FOUND");
     assert_eq!(s.resolves("COUNT", 2, 0).signature, "mut u32 COUNT");
@@ -146,13 +146,13 @@ fn variants_error_ids_modules_and_globals() {
 #[test]
 fn signatures_show_the_kind_of_types_and_doc_comments() {
     let s = symbols(
-        "/// A point.\n/// On a grid.\ncopy struct P(i32 x)\nstruct A(i32 a)\nlinear struct L(i32 l)\n\
+        "/// A point.\n/// On a grid.\n@copy struct P(i32 x)\nstruct A(i32 a)\n@linear struct L(i32 l)\n\
          /// Fails.\nunsafe u32 g(mut u32 n) !all { n }\n",
     );
     let p = s.at("P", 0);
-    assert_eq!((p.signature.as_str(), p.docs.as_deref()), ("copy struct P(i32 x)", Some("A point.\nOn a grid.")));
+    assert_eq!((p.signature.as_str(), p.docs.as_deref()), ("@copy struct P(i32 x)", Some("A point.\nOn a grid.")));
     assert_eq!(s.at("A", 1).signature, "struct A(i32 a)");
-    assert_eq!(s.at("L", 0).signature, "linear struct L(i32 l)");
+    assert_eq!(s.at("L", 0).signature, "@linear struct L(i32 l)");
     let g = s.at("g", 0);
     assert_eq!((g.signature.as_str(), g.docs.as_deref()), ("unsafe u32 g(mut u32 n) !all", Some("Fails.")));
     assert_eq!(s.at("x", 0).docs, None);
@@ -172,7 +172,7 @@ fn programs_with_errors_keep_their_symbols() {
 #[test]
 fn bare_variant_names_resolve_to_the_variants() {
     let s = symbols(
-        "copy enum Res(OK(u32 v), ERR, NONE)\nu32 OK(u32 x) { x }\nRes f() { OK(1) }\nRes g() { NONE }\n\
+        "@copy enum Res(OK(u32 v), ERR, NONE)\nu32 OK(u32 x) { x }\nRes f() { OK(1) }\nRes g() { NONE }\n\
          u32 h(Res r) {\n    match r {\n        OK(v) => v,\n        ERR => 0,\n        NONE => 1,\n    }\n}\n",
     );
     assert_eq!(s.resolves("OK", 2, 0).kind, SymbolKind::Variant);

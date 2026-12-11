@@ -63,8 +63,8 @@ functions and of their instances refer to the generic definitions.
 
 - **Hover** shows the declaration of the name under the cursor in source syntax: the type of a local or parameter
   (also an inferred one, `mut usize i`), the type of a field, the signature of a function or method
-  (`u0 mut.shift(i32 d)`), the kind of a type (`copy struct Point(i32 x, i32 y)`, `affine struct`, `linear struct`,
-  `copy enum Color(Red, Green)`), variants, error sets and error ids, globals and modules, where it is declared
+  (`u0 mut.shift(i32 d)`), the kind of a type (`@copy struct Point(i32 x, i32 y)`, `affine struct`, `@linear struct`,
+  `@copy enum Color(Red, Green)`), variants, error sets and error ids, globals and modules, where it is declared
   (*field* in `Point`) and its doc comment (the `///` lines before the declaration). At an operation with a
   remaining runtime check, the hover also shows the entry of the instrumentation report with its reasons and hints.
 - **Go to definition** jumps to the declaration of a local, parameter, item, field, method, variant, error id, or
@@ -119,19 +119,19 @@ After an edit, the next request waits for the front end only (see above).
 - **Semantic tokens** classify every name by what it denotes, so that types and values are told apart where the
   syntax cannot (`f[x]` applies a generic function to the type `x` or indexes the array `f`): structs, enums,
   traits, type parameters, primitive types, functions, methods, fields, parameters, locals and globals, variants
-  and error ids, modules; besides keywords, the contextual modifiers `copy` and `linear` and attributes (`@impl(Clone)`). Mutable
+  and error ids, modules; besides keywords, attributes (`@copy`, `@impl(Clone)`). Mutable
   variables (`mut`, `smu`) carry the modifier `mutable`, declarations `declaration`, names of the standard library
   `defaultLibrary`. A function called with `->` is a method, like one called with `.`. Only the control-flow
   keywords (`if`, `match`, `return`, `use`, ...), `unsafe` and `discard` (*since 0.0.7*) have the type `keyword`; the others
   have types of their own that editors can colour separately: `declarationKeyword` (`struct`, `enum`, `trait`,
   `impl`, `errset`, `extern`, `fn`), `modifierKeyword` (`mut`, `override`, and since 0.0.7 `as` and the `own` of
-  `#own T`), `visibilityModifier` (`pub`, `copy`, `linear`) and `constantKeyword` (`true`, `false`, `none`, `some`). The
+  `#own T`), `visibilityModifier` (`pub`) and `constantKeyword` (`true`, `false`, `none`, `some`). The
   operator words (`new`, `typeof`, `sizeof`), `this` and `Self` are left to the editor's syntax
   colouring. Keywords in the holes of f-strings are classified like any others. The VS Code extension maps these
   types to the scopes its grammar uses for the same words.
 - **Code actions** offer the mechanical fixes of diagnostics as quick fixes: replacing `class` by `struct` (or
-  `linear struct`), removing the removed attribute `@affine`, declaring a struct `linear` whose fields cannot be
-  destroyed implicitly, removing `static` from a global, replacing the braces of an enum's variant list by parentheses,
+  adding `@linear`), removing the removed attribute `@affine`, declaring a struct `@linear` whose fields cannot be
+  destroyed implicitly, rewriting the prefixes `copy struct` / `linear struct` to the attributes `@copy` / `@linear`, removing `static` from a global, replacing the braces of an enum's variant list by parentheses,
   removing `@explicit` or a misplaced `@implicit`, replacing `!!` on an optional by `?!`, and removing `!` or `!!`
   after a value that cannot fail. The same fixes appear as hints in the output of `oofc check`.
 

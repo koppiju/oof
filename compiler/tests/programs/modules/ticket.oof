@@ -2,7 +2,8 @@
 // must be consumed by `Ticket::redeem` (or `Ticket::refund`).
 use std.io
 
-pub linear struct Ticket(i32 id)
+@linear
+pub struct Ticket(i32 id)
 
 impl Ticket {
     @implicit u0 drop(Self self) { io::println(f"ticket {self.id} destroyed") }

@@ -69,7 +69,7 @@ fn bounds_index_changed_by_a_destructor_stays() {
 /// The facts of a loop condition survive the death of its temporaries (the length read by the condition).
 #[test]
 fn bounds_while_loop_over_field_length() {
-    let o = run("copy struct O(i64 id)\nstruct S([O] v)\n\
+    let o = run("@copy struct O(i64 id)\nstruct S([O] v)\n\
                  impl S { u1 .has(i64 id) { mut usize i = 0\n while i < this.v.len { if this.v[i].id == id { return true }\n i += 1 }\n false } }\n\
                  u8 main() { 0 }");
     assert!(o.all_proven("has", RtKind::BoundsCheck));

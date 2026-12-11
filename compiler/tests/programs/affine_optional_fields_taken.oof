@@ -3,7 +3,8 @@
 // runs on a copy of the destroyed value, so it can only take optional fields out of `self` (leaving `none`).
 use std.io
 
-linear struct Lease(i32 id)
+@linear
+struct Lease(i32 id)
 
 struct Worker(i32 id, ?Lease lease, ?Promise[i32] job, ?[Promise[i32]] helpers)
 

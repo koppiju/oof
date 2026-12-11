@@ -3,7 +3,8 @@
 // obligation (here by `replace(.., none)`, by popping until `none` inside a `lock` block, and by an `assume`).
 use std.io
 
-linear struct Conn(i32 id)
+@linear
+struct Conn(i32 id)
 
 u0 close(Conn c) {
     io::println(f"close {c.id}")

@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn summaries_detect_retained_parameters() {
     // `hold` only puts the link into a local of its own, which ends with the call
-    let src = "copy struct P(i32 x)\ncopy struct H(?&P p)\nu0 keep(&P p, &mut H h) { h.p = some(p) }\n\
+    let src = "@copy struct P(i32 x)\n@copy struct H(?&P p)\nu0 keep(&P p, &mut H h) { h.p = some(p) }\n\
                i32 read(&P p) { p.x }\nu0 hold(&P p) { h := new H(some(p)) }\n\
                u0 forward(&P p, &mut H h) { keep(p, h) }\nu0 peek(&H h, &mut H g) { g.p = h.p }\n\
                @tls\nmut ?&P G = none\nu0 stash(&P p) { G = some(p) }\nu0 leak(&H h) { G = h.p }\n\
@@ -40,7 +40,7 @@ fn summaries_detect_retained_parameters() {
 
 #[test]
 fn summaries_destroys_include_callees_and_destructors() {
-    let src = "struct Node(i32 v, ?*mut Node next)\ncopy struct Guard(i32 id)\n\
+    let src = "struct Node(i32 v, ?*mut Node next)\n@copy struct Guard(i32 id)\n\
                @tls\nmut ?*mut Node G = none\n\
                impl Guard { @implicit pub u0 drop(Self self) { G = none } }\n\
                u0 clear(&mut Node n) { n.next = none }\nu0 outer(&mut Node n) { clear(n) }\n\
@@ -76,9 +76,9 @@ fn summaries_of(src: &str, check: impl FnOnce(&summaries::Summaries, &dyn Fn(&st
 
 #[test]
 fn summaries_detect_metadata_uses_of_link_parameters() {
-    let src = "use std.io\ncopy struct P(i32 x)\n\
+    let src = "use std.io\n@copy struct P(i32 x)\n\
                u0 locked(&mut P p) { lock *p as mut v { io::println(f\"{p.x}\") } }\n\
-               u0 forward(&mut P p) { locked(p) }\ncopy struct Q(i32 x)\ni32 read(&Q q) { q.x }\nu8 main() { 0 }";
+               u0 forward(&mut P p) { locked(p) }\n@copy struct Q(i32 x)\ni32 read(&Q q) { q.x }\nu8 main() { 0 }";
     summaries_of(src, |s, def| {
         assert_eq!(s.uses_metadata(def("locked"), 0), Some(true));
         assert_eq!(s.uses_metadata(def("forward"), 0), Some(true), "uses of callees are included");

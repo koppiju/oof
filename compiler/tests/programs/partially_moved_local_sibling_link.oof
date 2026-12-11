@@ -3,7 +3,8 @@
 // field, so the move needs no lifetime check (only links to overlapping places are considered, D13).
 use std.io
 
-copy struct Leaf(i32 v)
+@copy
+struct Leaf(i32 v)
 struct S(i32 v, *Leaf f)
 
 u8 main() {

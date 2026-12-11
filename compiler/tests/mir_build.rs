@@ -63,7 +63,7 @@ fn snapshot(src: &str, name: &str, expected: &str) {
     }
 }
 
-const POINT: &str = "copy struct Point(i32 x, i32 y)\nu0 consume(*Point p) { }\n";
+const POINT: &str = "@copy struct Point(i32 x, i32 y)\nu0 consume(*Point p) { }\n";
 
 #[test]
 fn arithmetic_is_one_statement() {
@@ -507,7 +507,7 @@ fn immutable_variable_assigned_twice_is_an_error() {
 
 #[test]
 fn moving_a_field_partially_moves_the_struct() {
-    let src = "copy struct Point(i32 x, i32 y)\nstruct Pair(*Point a, *Point b)\nu0 consume(*Point p) { }\n";
+    let src = "@copy struct Point(i32 x, i32 y)\nstruct Pair(*Point a, *Point b)\nu0 consume(*Point p) { }\n";
     let ok = build(&format!("{src}u8 main() {{\n p := Pair(new Point(1, 2), new Point(3, 4))\n consume(p.a)\n consume(p.b)\n 0\n}}"));
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
     let bad = build(&format!("{src}u8 main() {{\n p := Pair(new Point(1, 2), new Point(3, 4))\n consume(p.a)\n q := p\n 0\n}}"));
@@ -563,7 +563,7 @@ fn moving_out_of_frozen_values() {
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
     // the freeze is deep through links: values storing mutable links are not copied out of a frozen place, and
     // nothing is taken out of a place reached through a `&mut` link of a frozen value
-    let links = "struct Leaf(i32 v)\ncopy struct H(&mut i32 r)\n\
+    let links = "struct Leaf(i32 v)\n@copy struct H(&mut i32 r)\n\
                  struct T(?*mut Leaf o)\nstruct L(&mut T t)\n";
     let e = single_error(&format!("{links}u0 f(&H h) {{ H c = *h }}\nu8 main() {{ 0 }}"));
     assert!(e.contains("cannot copy the value of type `H` out of `*h`: it is frozen by the immutable link `&H` but stores mutable links"), "{e}");
@@ -634,19 +634,19 @@ fn implicit_destruction_of_linear_values_is_an_error() {
 /// variable to consume.
 #[test]
 fn linear_instance_errors_name_the_declaration_and_the_variable() {
-    let src = "struct P(i32 x)\nlinear enum Opt[T](Some(T v), Nothing)\nu8 main() {\n v := Opt::Some(P(1))\n 0\n}\n";
+    let src = "struct P(i32 x)\n@linear enum Opt[T](Some(T v), Nothing)\nu8 main() {\n v := Opt::Some(P(1))\n 0\n}\n";
     let e = single_error(src);
     assert!(e.starts_with("value of linear type `Opt[P]` must be consumed: call `Opt::drop`"), "{e}");
     let (labels, hints) = labels_and_hints(src);
     assert_eq!(labels, ["2: `Opt` is declared here"]);
-    assert_eq!(hints, ["consume `v` (e.g. `v->drop()`), or remove `linear` from the declaration of `Opt` to destroy its values implicitly"]);
+    assert_eq!(hints, ["consume `v` (e.g. `v->drop()`), or remove `@linear` from the declaration of `Opt` to destroy its values implicitly"]);
 }
 
 /// D117: the arm of a variant without payload unpacks a linear enum matched by value, so it is consumed on that path;
 /// an arm that does not unpack (`_`) leaves it to be destroyed implicitly.
 #[test]
 fn empty_variant_arms_consume_linear_enums() {
-    let opt = "struct P(i32 x)\nlinear enum Opt(Some(P v), Nothing)\n";
+    let opt = "struct P(i32 x)\n@linear enum Opt(Some(P v), Nothing)\n";
     let ok = build(&format!("{opt}u0 f(Opt o) {{ match o {{ Some(p) => {{}}, Nothing => {{}} }} }}\nu8 main() {{ 0 }}"));
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
     let e = single_error(&format!("{opt}u0 f(Opt o) {{ match o {{ Some(p) => {{}}, _ => {{}} }} }}\nu8 main() {{ 0 }}"));
@@ -854,10 +854,10 @@ fn#0(_1: i32) -> u0 {
 /// An explicit destructor's body destroys only the fields of `self`, which must not be linear themselves.
 #[test]
 fn explicit_destructors_destroy_the_fields_of_self() {
-    let src = "linear struct H(i32 fd, Promise[i32] p)\nimpl H {\n u0 drop(Self self) { }\n}\n\
+    let src = "@linear struct H(i32 fd, Promise[i32] p)\nimpl H {\n u0 drop(Self self) { }\n}\n\
                u8 main() { H::drop(H(1, context { 2 }))\n 0 }";
     assert!(single_error(src).contains("value of linear type `Promise[i32]` must be consumed"));
-    let ok = build("linear struct H(i32 fd, Promise[i32] p)\nimpl H {\n u0 drop(Self self) { i32 r = Promise::join(self.p) }\n}\n\
+    let ok = build("@linear struct H(i32 fd, Promise[i32] p)\nimpl H {\n u0 drop(Self self) { i32 r = Promise::join(self.p) }\n}\n\
                     u8 main() { H::drop(H(1, context { 2 }))\n 0 }");
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
 }
@@ -935,14 +935,14 @@ fn moving_a_payload_consumes_the_enum() {
     let bad = build(&format!("{ITEM}u0 f(Item it) {{ if Item::Pair(a, _) = it {{ }}\n x := it }}\nu8 main() {{ 0 }}"));
     assert_eq!(bad.errors(), vec!["use of moved value `it`"]);
     // copies leave the enum intact
-    let ok = build("copy enum Pt(P(i32, i32))\nu0 f(Pt p) { if Pt::P(x, _) = p { }\n q := p }\nu8 main() { 0 }");
+    let ok = build("@copy enum Pt(P(i32, i32))\nu0 f(Pt p) { if Pt::P(x, _) = p { }\n q := p }\nu8 main() { 0 }");
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
 }
 
 /// A copy of an enum holding links retains the links of the variant held: the retain names the whole value.
 #[test]
 fn copying_an_enum_with_links_retains_them() {
-    let b = build("copy struct N(i32 v)\ncopy enum R(One(&N), Nothing)\nu0 f(&N n) { r := R::One(n)\n s := r }\nu8 main() { 0 }");
+    let b = build("@copy struct N(i32 v)\n@copy enum R(One(&N), Nothing)\nu0 f(&N n) { r := R::One(n)\n s := r }\nu8 main() { 0 }");
     let f = b.body("f");
     let retains: Vec<String> = f
         .blocks
@@ -988,7 +988,7 @@ fn#3(_1: *struct#0) -> *i32 {
 #[test]
 fn guard_reads_bindings_in_place_and_moves_after_success() {
     snapshot(
-        "copy struct B(i32 v)\ni32 f(?*B o) { match o { some(b) if b.v > 0 => b.v, _ => 0 } }\nu8 main() { 0 }",
+        "@copy struct B(i32 v)\ni32 f(?*B o) { match o { some(b) if b.v > 0 => b.v, _ => 0 } }\nu8 main() { 0 }",
         "f",
         r"
 fn#2(_1: ?*struct#0) -> i32 {
@@ -1042,7 +1042,7 @@ fn#2(_1: ?*struct#0) -> i32 {
 
 #[test]
 fn bindings_cannot_be_moved_or_changed_in_a_guard() {
-    let leaf = "copy struct L(i32 v)\nu1 eat(*mut L l) { true }\nu0 bump(&mut L l) { }\n";
+    let leaf = "@copy struct L(i32 v)\nu1 eat(*mut L l) { true }\nu0 bump(&mut L l) { }\n";
     let cases = [
         ("some(l) if eat(l) => {}", "cannot move out of the binding `l` in a guard"),
         ("some(mut l) if { l.v = 1; true } => {}", "cannot assign to a part of the binding `l` in a guard"),
@@ -1192,7 +1192,7 @@ fn lift_contexts(src: &str) -> Vec<Diag> {
 fn context_lifting_rejects_unstructured_uses() {
     let lift = lift_contexts;
     let msgs = |src: &str| lift(src).into_iter().map(|d| d.msg).collect::<Vec<_>>();
-    let src = "copy struct B(i32 v)\nu8 main() { mut Promise[i32] p = context { 0 }\n {\n b := B(1)\n \
+    let src = "@copy struct B(i32 v)\nu8 main() { mut Promise[i32] p = context { 0 }\n {\n b := B(1)\n \
                p = context { &B l = &b\n l.v } }\n \
                i32 r = Promise::join(p)\n 0 }";
     let (labels, hints) = labels_of(src, &lift(src)[0]);
@@ -1202,14 +1202,14 @@ fn context_lifting_rejects_unstructured_uses() {
     ]);
     assert!(hints[0].starts_with("consume its promise with `Promise::join`"), "{hints:?}");
     let lift = msgs;
-    let errs = lift("copy struct B(i32 v)\nPromise[i32] f() { b := B(1)\n context { &B l = &b\n l.v } }\n\
+    let errs = lift("@copy struct B(i32 v)\nPromise[i32] f() { b := B(1)\n context { &B l = &b\n l.v } }\n\
                      u8 main() { i32 r = Promise::join(f())\n 0 }");
     assert!(errs.iter().any(|e| e.contains("must be stored in a local variable or joined right away")), "{errs:?}");
-    let errs = lift("copy struct B(i32 v)\nu0 g(Promise[i32] p) { i32 r = Promise::join(p) }\n\
+    let errs = lift("@copy struct B(i32 v)\nu0 g(Promise[i32] p) { i32 r = Promise::join(p) }\n\
                      u8 main() { b := B(1)\n p := context { &B l = &b\n l.v }\n g(p)\n 0 }");
     assert!(errs.iter().any(|e| e.contains("can only be joined or cancelled")), "{errs:?}");
     // copies and moves only: the promise may go anywhere
-    let errs = lift("copy struct B(i32 v)\nPromise[i32] f() { b := B(1)\n context { c := b\n c.v } }\n\
+    let errs = lift("@copy struct B(i32 v)\nPromise[i32] f() { b := B(1)\n context { c := b\n c.v } }\n\
                      u8 main() { i32 r = Promise::join(f())\n 0 }");
     assert!(errs.is_empty(), "{errs:?}");
     let errs = lift("u8 main() { x := 1\n &i32 l = &x\n p := context { *l }\n i32 r = Promise::join(p)\n 0 }");
@@ -1223,7 +1223,7 @@ fn context_lifting_rejects_unstructured_uses() {
 fn contexts_capture_copy_values_by_value() {
     use oof::datastructures::ir::hir::CaptureMode::*;
     let b = build(
-        "use std.io\ncopy struct B(i32 v)\nimpl B { i32 .get() { this.v } }\nstruct M(i32 x)\n\
+        "use std.io\n@copy struct B(i32 v)\nimpl B { i32 .get() { this.v } }\nstruct M(i32 x)\n\
          Promise[i32] worker(u8 id) {\n b := B(2)\n m := M(3)\n \
          context {\n  io::print(f\"{id}\")\n  n := m\n  b.get() + n.x\n }\n}\n\
          u8 main() { i32 r = Promise::join(worker(1))\n 0 }",

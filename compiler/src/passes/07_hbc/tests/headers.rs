@@ -65,7 +65,7 @@ fn views_through_links_keep_the_view_state() {
 #[test]
 fn uncounted_roots_of_a_checked_group_lose_their_header() {
     // the group destroyed in `f` also owns a `Leaf`, but no link ever points into a `Leaf`
-    let o = run("copy struct Leaf(i32 x)\nstruct N(i32 v, ?*N next, ?*Leaf leaf)\n\
+    let o = run("@copy struct Leaf(i32 x)\nstruct N(i32 v, ?*N next, ?*Leaf leaf)\n\
          u0 f(&mut N x, &N y) { x.next = none\n i32 k = y.v }\n\
          u8 main() { mut a := new N(1, some(new N(2, none, some(new Leaf(3)))), none)\n f(&mut *a, &*a.next?!)\n 0 }");
     assert!(!has(&o, "N"), "{:?}", layouts(&o));
@@ -77,7 +77,7 @@ fn ownership_operations_keep_the_headers_of_the_whole_tree() {
     // the `O` check in `link` walks the ancestors of `from`: `Node`, and `List`, which can own a `Node`; the
     // unrelated `Leaf` is in no ownership tree with them
     let o = run(&format!(
-        "{NODE}struct List(?*mut Node head)\ncopy struct Leaf(i32 x)\n\
+        "{NODE}struct List(?*mut Node head)\n@copy struct Leaf(i32 x)\n\
          u0 link(&mut Node from, *mut Node to) {{ from.next = some(to) }}\n\
          u8 main() {{ mut l := new List(some(new Node(1, none)))\n link(&mut *l.head?!, new Node(2, none))\n\
          leaf := new Leaf(1)\n 0 }}"
@@ -92,7 +92,7 @@ fn element_storage_loses_its_header_unless_a_relocation_check_remains() {
     let o = run("u8 main() { mut b := new [i32]\n b.push(1)\n b.push(2)\n 0 }");
     assert!(has(&o, "[i32]"), "{:?}", layouts(&o));
     // a slice of the array is stored in a heap object while the array grows
-    let o = run("copy struct Keep([]i32 s)\nu0 grow(&mut [i32] b, &Keep k) { b.push(k.s[0]) }\n\
+    let o = run("@copy struct Keep([]i32 s)\nu0 grow(&mut [i32] b, &Keep k) { b.push(k.s[0]) }\n\
          u8 main() { mut b := new [i32]\n b.push(1)\n k := new Keep(b[..])\n grow(&mut b, &*k)\n 0 }");
     assert!(!o.all_proven("grow", RtKind::RelocationCheck));
     assert_eq!(layout(&o, "[i32]"), Count, "{:?}", layouts(&o));
@@ -118,7 +118,7 @@ fn programs_with_contexts_keep_every_header_full() {
 #[test]
 fn shared_mutable_objects_keep_the_full_header() {
     let o = run(&format!(
-        "{TREE}copy struct Counter(i64 n)\n\
+        "{TREE}@copy struct Counter(i64 n)\n\
          u8 main() {{ t := build(1)\n *smu Counter c = new Counter(0)\n lock *c as mut v {{ v.n += 1 }}\n 0 }}"
     ));
     assert_eq!(layout(&o, "Tree"), HeaderLayout::None, "{:?}", layouts(&o));

@@ -36,7 +36,7 @@ pub(super) fn add_provided_destructors(module: &mut ast::Module) {
     }
 }
 
-/// The name and type parameters of a struct or enum item declared `linear`.
+/// The name and type parameters of a struct or enum item declared `@linear`.
 fn linear_type_head(item: &Item) -> Option<(&ast::Ident, &[ast::GenericParam])> {
     let (linear, name, generics) = match &item.kind {
         ItemKind::Struct(s) => (s.linear, &s.name, &s.generics),
@@ -143,7 +143,7 @@ mod tests {
 
     #[test]
     fn linear_types_without_destructor_get_one() {
-        let p = load("linear struct L(i32 v)\nlinear enum E(A, B)\nlinear struct G[T, U: Eq](T t, U u)\nimpl L { u0 f() {} }\n");
+        let p = load("@linear struct L(i32 v)\n@linear enum E(A, B)\n@linear struct G[T, U: Eq](T t, U u)\nimpl L { u0 f() {} }\n");
         assert_eq!(drops(&p, "L"), [true]);
         assert_eq!(drops(&p, "E"), [true]);
         assert_eq!(drops(&p, "G"), [true]);
@@ -152,7 +152,7 @@ mod tests {
     #[test]
     fn copy_affine_and_written_destructors_get_none() {
         let p = load(
-            "copy struct C(i32 v)\nstruct A(i32 v)\ncopy enum K(X)\nlinear struct W(i32 v)\n\
+            "@copy struct C(i32 v)\nstruct A(i32 v)\n@copy enum K(X)\n@linear struct W(i32 v)\n\
              impl W { u0 drop(Self self) {} }\nstruct V[T](T v)\nimpl V[T] { @implicit pub u0 drop(Self self) {} }\n",
         );
         assert!(drops(&p, "C").is_empty());

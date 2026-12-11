@@ -190,8 +190,8 @@ mod tests {
         let labels: Vec<_> = s.parameters.unwrap().into_iter().map(|p| p.label).collect();
         assert_eq!(labels, vec![ParameterLabel::LabelOffsets([11, 14]), ParameterLabel::LabelOffsets([16, 30])]);
         assert_eq!(signature("u8 main()", "main").unwrap().parameters, Some(vec![]));
-        assert!(signature("copy enum Color(Red)", "Red").is_none());
+        assert!(signature("@copy enum Color(Red)", "Red").is_none());
         // the name as a whole word: not the `o` of `copy`
-        assert_eq!(signature("copy struct o(i32 v)", "o").unwrap().parameters.unwrap().len(), 1);
+        assert_eq!(signature("@copy struct o(i32 v)", "o").unwrap().parameters.unwrap().len(), 1);
     }
 }

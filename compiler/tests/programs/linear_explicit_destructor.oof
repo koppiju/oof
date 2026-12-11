@@ -6,7 +6,8 @@ use std.io
 struct Inner(i32 v)
 impl Inner { @implicit pub u0 drop(Self self) { io::println(f"inner {self.v} destroyed") } }
 
-linear struct Handle(i32 fd, *Inner inner)
+@linear
+struct Handle(i32 fd, *Inner inner)
 impl Handle {
     u0 drop(Self self) { io::println(f"closing {self.fd}") }
 }

@@ -2,7 +2,8 @@
 // The caller holds a link into the region it passes to `reset`: the region of the parameter is not closed on
 // entry, so the check of the overwritten `b.p` in `reset` stays.
 use std.io
-copy struct N(i32 v)
+@copy
+struct N(i32 v)
 struct Box(*mut N p)
 u0 reset(&mut Box b) { b.p = new N(9) }
 u8 main() {

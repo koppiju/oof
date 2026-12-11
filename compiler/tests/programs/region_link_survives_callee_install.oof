@@ -3,7 +3,8 @@
 // while `n` owned the object, makes the check of the overwritten `x.p` stay.
 // The holder is used after the check, so the program is rejected at compile time (D124), as Rust rejects it.
 use std.io
-copy struct N(i32 v)
+@copy
+struct N(i32 v)
 struct Box(*mut N p)
 u0 set(&mut Box b, *mut N n) { b.p = n }
 u8 main() {

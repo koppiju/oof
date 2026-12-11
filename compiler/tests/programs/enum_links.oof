@@ -2,9 +2,11 @@
 // Enums holding links: links in payloads are counted like other stored links, also when an enum value is copied.
 use std.io
 
-copy struct Node(i32 value)
+@copy
+struct Node(i32 value)
 
-copy enum Ref(
+@copy
+enum Ref(
     One(&Node),
     Two(&Node, &Node),
     Nothing,

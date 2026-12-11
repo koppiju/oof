@@ -34,7 +34,7 @@ fn waits_while_holding_a_lock_are_refuted() {
 
 #[test]
 fn view_conflicts_name_the_context_start() {
-    let src = "copy struct Acc(i64 total)\nu8 main() { mut acc := Acc(1)\n \
+    let src = "@copy struct Acc(i64 total)\nu8 main() { mut acc := Acc(1)\n \
                p := context { &Acc l = &acc\n l.total * 2 }\n \
                acc.total = 7\n i64 r = Promise::join(p)\n 0 }";
     let d = &run(src).hbc.diags[0];
@@ -90,18 +90,18 @@ fn isolation_of_values_without_links_is_proven() {
                  i32 r = Promise::join(p)\n 0 }");
     assert!(o.all_proven("main", RtKind::IsolationCheck));
     // a link of the starting function still points into the moved object: the check stays, naming the holder
-    let o = run("copy struct N(i32 x)\nu8 main() { n := new N(1)\n &N l = &*n\n i32 a = l.x\n \
+    let o = run("@copy struct N(i32 x)\nu8 main() { n := new N(1)\n &N l = &*n\n i32 a = l.x\n \
                  p := context { m := n\n m.x }\n i32 r = Promise::join(p)\n 0 }");
     assert!(o.all_proven("main", RtKind::IsolationCheck), "`l` is not used again: it ends at its last use");
-    let o = run("copy struct N(i32 x)\nu8 main() { n := new N(1)\n &N l = &*n\n \
+    let o = run("@copy struct N(i32 x)\nu8 main() { n := new N(1)\n &N l = &*n\n \
                  p := context { m := n\n m.x }\n i32 r = Promise::join(p) + l.x\n 0 }");
     assert_eq!(o.reasons("main", RtKind::IsolationCheck), vec![ReasonKind::PathJoin], "`l` is used afterwards");
     // the link ends before the context starts: no link of the program points into the moved object
-    let o = run("copy struct N(i32 x)\nu8 main() { n := new N(1)\n { &N l = &*n\n i32 a = l.x }\n \
+    let o = run("@copy struct N(i32 x)\nu8 main() { n := new N(1)\n { &N l = &*n\n i32 a = l.x }\n \
                  p := context { m := n\n m.x }\n i32 r = Promise::join(p)\n 0 }");
     assert!(o.all_proven("main", RtKind::IsolationCheck));
     // an owner parameter whose object a caller still links into: the region is not closed on entry
-    let o = run("use std.io\ncopy struct N(i32 x)\n\
+    let o = run("use std.io\n@copy struct N(i32 x)\n\
                  i32 start(*mut N n) { p := context { m := n\n m.x }\n Promise::join(p) }\n\
                  u8 main() { n := new N(1)\n &N l = &*n\n i32 r = start(n)\n io::println(f\"{l.x}\")\n 0 }");
     assert!(o.reasons("start", RtKind::IsolationCheck).contains(&ReasonKind::HeapTarget));
@@ -109,11 +109,11 @@ fn isolation_of_values_without_links_is_proven() {
 
 #[test]
 fn context_views_stay_and_definite_conflicts_are_refuted() {
-    let o = run("copy struct A(i32 t)\nu8 main() { mut a := A(1)\n p := context { &A l = &a\n l.t }\n i32 b = a.t\n \
+    let o = run("@copy struct A(i32 t)\nu8 main() { mut a := A(1)\n p := context { &A l = &a\n l.t }\n i32 b = a.t\n \
                  i32 r = Promise::join(p)\n a.t = 2\n 0 }");
     assert!(o.reasons("main", RtKind::ViewRegistration).contains(&ReasonKind::Threads));
     assert!(errors(&o).is_empty(), "reads and accesses after the join are fine: {:?}", errors(&o));
-    let o = run("copy struct A(i32 t)\nu8 main() { mut a := A(1)\n \
+    let o = run("@copy struct A(i32 t)\nu8 main() { mut a := A(1)\n \
                  p := context { &mut A l = &mut a\n l.t = 3 }\n i32 b = a.t\n \
                  Promise::join(p)\n 0 }");
     assert!(errors(&o).iter().any(|e| e.contains("`a` cannot be read here: a running context uses it")));

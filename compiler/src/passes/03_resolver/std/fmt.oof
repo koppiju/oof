@@ -3,7 +3,8 @@
 // `Fmt` writes its value with `out.write(f"..")`.
 
 // Where formatted text goes: standard output (a null `sink`) or a text buffer of the runtime. Made by the compiler.
-pub copy struct Formatter(#mut u8 sink)
+@copy
+pub struct Formatter(#mut u8 sink)
 
 // A value that can be written into a hole of an f-string (`{x}`). The numbers, `u1` and `char` implement it, and
 // `@impl(Fmt)` lets the compiler implement it for a struct (`Point(x: 1, y: 2)`).

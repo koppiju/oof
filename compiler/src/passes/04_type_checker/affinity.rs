@@ -1,6 +1,6 @@
 //! Affine and linear move types (`docs/language-reference/src/ownership/lifecycle.md#destructors`, D82b).
 //!
-//! A struct or enum declared without `copy` is a move type. Whether its values may be destroyed implicitly
+//! A struct or enum declared without `@copy` is a move type. Whether its values may be destroyed implicitly
 //! (*affine*) or must be consumed explicitly (*linear*) depends on its modifier and destructor (D137):
 //!
 //! - declared without a modifier and without a written destructor: the type is affine; its implicit, public,
@@ -8,10 +8,10 @@
 //!   `Affine`),
 //! - without a modifier and with a written destructor: it must be `@implicit pub` (it consumes the fields that are
 //!   not affine, e.g. an owning raw pointer `#own T`),
-//! - declared `linear` without a written destructor: the compiler provides an explicit, private, field-wise
+//! - declared `@linear` without a written destructor: the compiler provides an explicit, private, field-wise
 //!   destructor (`resolver::destructors`); it destroys the fields implicitly, so every field must be affine in the
 //!   declaring module,
-//! - declared `linear` with a written destructor: explicit unless it is `@implicit`; a (private) `@implicit`
+//! - declared `@linear` with a written destructor: explicit unless it is `@implicit`; a (private) `@implicit`
 //!   destructor makes the type affine inside its module only, a public one is an error.
 //!
 //! The marker trait `Affine` holds for the types that are affine everywhere; it cannot be implemented by hand.
@@ -134,11 +134,10 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// An affine type (declared without `copy` and `linear`, D137): without a written destructor, every member must
+    /// An affine type (declared without `@copy` and `@linear`, D137): without a written destructor, every member must
     /// be affine; a written destructor must be `@implicit pub`.
     fn check_affine_type(&mut self, def: DefId, members: &[Member]) {
         let (n, name_span) = (self.program.def(def).name.clone(), self.program.def(def).span);
-        let keyword = self.type_keyword(def);
         let Some(dtor) = self.destructor_of(def) else {
             let linear = self.members_not_affine(members, None);
             if !linear.is_empty() {
@@ -147,7 +146,7 @@ impl<'p> Checker<'p> {
                 let mut d = self
                     .with_member_labels(Diag::error(self.module, name_span, msg), &linear)
                     .note(format!(
-                        "`{n}` is declared without `linear`, so it is affine: the compiler destroys its values \
+                        "`{n}` is declared without `@linear`, so it is affine: the compiler destroys its values \
                          implicitly, field by field, which needs every member to be affine"
                     ));
                 if linear.iter().any(|m| self.is_owning_raw(m.ty)) {
@@ -156,9 +155,9 @@ impl<'p> Checker<'p> {
                          you write can do that",
                     );
                 }
-                let title = format!("declare `linear {keyword} {n}` so that its values are consumed explicitly");
+                let title = format!("declare `{n}` `@linear` so that its values are consumed explicitly");
                 let d = d
-                    .fix(Fix::replace(title, self.keyword_span(def), "linear "))
+                    .fix(self.linear_attribute_fix(def, title))
                     .hint(format!(
                         "or keep `{n}` affine with an `@implicit pub u0 drop(Self self) {{ .. }}` in an `impl {n}` \
                          that consumes {names}"
@@ -169,15 +168,15 @@ impl<'p> Checker<'p> {
         };
         let decl = self.program.def(dtor.def);
         let (module, span, is_pub) = (decl.module, decl.span, decl.is_pub);
-        let declared = format!("`{n}` is declared without `linear`, so its values are destroyed implicitly");
+        let declared = format!("`{n}` is declared without `@linear`, so its values are destroyed implicitly");
         if !dtor.implicit {
             let msg = format!("the destructor of the affine type `{n}` must be `@implicit`");
             let d = Diag::error(module, span, msg)
                 .label(self.module, name_span, declared)
                 .note(format!("an explicit destructor runs only where `{n}::drop(x)` is called"))
                 .note(format!(
-                    "hint: write `@implicit pub u0 drop(Self self)`, or declare `linear {keyword} {n}` if values must \
-                     be destroyed explicitly"
+                    "hint: write `@implicit pub u0 drop(Self self)`, or declare `{n}` `@linear` if values must be \
+                     destroyed explicitly"
                 ));
             self.diags.push(d);
         } else if !is_pub {
@@ -186,14 +185,14 @@ impl<'p> Checker<'p> {
                 .label(self.module, name_span, declared)
                 .note(format!("a private destructor cannot run outside of the module that declares `{n}`"))
                 .note(format!(
-                    "hint: write `@implicit pub u0 drop(Self self)`, or declare `linear {keyword} {n}` to make it \
-                     affine only inside its module"
+                    "hint: write `@implicit pub u0 drop(Self self)`, or declare `{n}` `@linear` to make it affine \
+                     only inside its module"
                 ));
             self.diags.push(d);
         }
     }
 
-    /// A linear type (declared `linear` at `linear`): a provided destructor must be able to destroy every member, and
+    /// A linear type (declared `@linear` at `linear`): a provided destructor must be able to destroy every member, and
     /// a written implicit destructor must be private (a public one would make the type affine everywhere).
     fn check_linear_type(&mut self, def: DefId, linear: Span, members: &[Member]) {
         let Some(dtor) = self.destructor_of(def) else { return };
@@ -206,11 +205,11 @@ impl<'p> Checker<'p> {
             let n = self.program.def(def).name.clone();
             let (module, span) = (decl.module, decl.span);
             let msg = format!("the linear type `{n}` cannot have a public implicit destructor");
-            let removal = self.removal("remove `linear`", linear);
+            let removal = self.removal("remove `@linear`", linear);
             let d = Diag::error(module, span, msg)
-                .label(self.module, linear, format!("`{n}` is declared `linear` here"))
+                .label(self.module, linear, format!("`{n}` is declared `@linear` here"))
                 .note("a public implicit destructor destroys values everywhere, so the type would not be linear")
-                .note("hint: remove `linear` to make the type affine, or make `drop` private to keep it linear outside of its module")
+                .note("hint: remove `@linear` to make the type affine, or make `drop` private to keep it linear outside of its module")
                 .fix(removal);
             self.diags.push(d);
         }
@@ -241,25 +240,17 @@ impl<'p> Checker<'p> {
         self.diags.push(d);
     }
 
-    /// `struct` or `enum`: the keyword of the declaration of `def`.
-    fn type_keyword(&self, def: DefId) -> &'static str {
-        if self.enum_items.contains_key(&def) { "enum" } else { "struct" }
-    }
-
-    /// The span of the keyword `struct` / `enum` of the declaration of `def` (where `linear` is inserted).
-    fn keyword_span(&self, def: DefId) -> Span {
-        let item_span = match (self.struct_items.get(&def), self.enum_items.get(&def)) {
-            (Some((_, item, _)), _) | (None, Some((_, item, _))) => item.span,
-            (None, None) => return Span::default(),
+    /// The fix (titled `title`) that declares the struct or enum `def` `@linear`: the attribute on a line of its own
+    /// before the declaration.
+    fn linear_attribute_fix(&self, def: DefId, title: String) -> Fix {
+        let item_lo = match (self.struct_items.get(&def), self.enum_items.get(&def)) {
+            (Some((_, item, _)), _) | (None, Some((_, item, _))) => item.span.lo,
+            (None, None) => self.program.def(def).span.lo,
         };
-        let name = self.program.def(def).span;
         let source = &self.program.module(self.module).source;
-        let keyword = self.type_keyword(def);
-        let head = &source[item_span.lo..name.lo];
-        match head.rfind(keyword) {
-            Some(at) => Span::new(item_span.lo + at, item_span.lo + at),
-            None => Span::new(name.lo, name.lo),
-        }
+        let line_start = source[..item_lo].rfind('\n').map_or(0, |i| i + 1);
+        let indent: String = source[line_start..item_lo].chars().take_while(|c| c.is_whitespace()).collect();
+        Fix::replace(title, Span::new(item_lo, item_lo), format!("@linear\n{indent}"))
     }
 
     /// Whether `ty` is (or holds inline) an owning raw pointer `#own T`.

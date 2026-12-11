@@ -5,7 +5,8 @@ struct Leaf(i32 id)
 impl Leaf {
     @implicit pub u0 drop(Self self) { io::println(f"drop leaf {self.id}") }
 }
-linear struct Conn(i32 id, *Leaf l)
+@linear
+struct Conn(i32 id, *Leaf l)
 @tls mut ?Conn current = none
 u0 put(&mut ?Conn r) {
     if some(c) = replace(r, some(Conn(7, new Leaf(8)))) { Conn::drop(c) }

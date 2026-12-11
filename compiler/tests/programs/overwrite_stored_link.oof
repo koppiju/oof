@@ -4,7 +4,8 @@
 // so the old link was never released and the lifetime check failed.)
 use std.io
 
-copy struct Item(i32 v)
+@copy
+struct Item(i32 v)
 struct Shelf([&Item] items)
 
 impl Shelf {

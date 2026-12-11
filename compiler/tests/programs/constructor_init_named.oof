@@ -1,6 +1,7 @@
 //@ compile-fail: the constructor `Point::init` cannot be named
 // A constructor is only called through its type: `Point(..)`, never `Point::init(..)`.
-copy struct Point(i32 x, i32 y)
+@copy
+struct Point(i32 x, i32 y)
 
 impl Point {
     Self init(i32 v) { Self(v, v) }

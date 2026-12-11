@@ -57,7 +57,7 @@ fn errset_declaration_rules() {
     err("errset E ( A )\nerrset U = all | E\nu8 main() { 0 }", "`all` cannot be an operand of an error set union");
     err("errset E ( A )\nerrset U = empty | E\nu8 main() { 0 }", "`empty` cannot be an operand");
     err("errset E ( A )\nerrset U = E | Nope\nu8 main() { 0 }", "cannot find error set `Nope`");
-    err("copy struct S(u32 x)\nerrset E ( A )\nerrset U = E | S\nu8 main() { 0 }", "`S` is not an error set");
+    err("@copy struct S(u32 x)\nerrset E ( A )\nerrset U = E | S\nu8 main() { 0 }", "`S` is not an error set");
     err(
         "errset E ( A )\nerrset F ( B )\npub errset U = E | F\nu8 main() { 0 }",
         "the public error set `U` cannot contain the private error set `E`",
@@ -132,7 +132,7 @@ fn fallible_calls_must_be_handled() {
     err(&with_sets("u8 main() { discard div(1, 2)\n 0 }"), "unhandled errors of `MathErr`");
     err(
         &with_sets(
-            "copy struct S(u32 x)\nimpl S { u32 .get() !IoErr { this.x } }\nu8 main() { s := S(1)\n x := s.get() + 1\n 0 }",
+            "@copy struct S(u32 x)\nimpl S { u32 .get() !IoErr { this.x } }\nu8 main() { s := S(1)\n x := s.get() + 1\n 0 }",
         ),
         "unhandled errors of `IoErr` from call to `get`",
     );
@@ -265,7 +265,7 @@ fn functions_that_cannot_have_error_sets() {
     err(&with_sets("u8 main() !MathErr { 0 }"), "`main` cannot have an error set clause");
     ok(&with_sets("u8 main() !empty { 0 }"));
     err(
-        &with_sets("copy struct S(u32 x)\nimpl S { @implicit pub u0 drop(Self self) !MathErr { } }\nu8 main() { 0 }"),
+        &with_sets("@copy struct S(u32 x)\nimpl S { @implicit pub u0 drop(Self self) !MathErr { } }\nu8 main() { 0 }"),
         "a destructor cannot have an error set clause",
     );
     err(

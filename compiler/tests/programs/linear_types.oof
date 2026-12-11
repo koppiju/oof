@@ -7,13 +7,16 @@ use std.io
 struct Buf(i32 size)
 impl Buf { @implicit pub u0 drop(Self self) { io::println(f"buf {self.size} freed") } }
 
-linear struct File(i32 fd, *Buf buf)
+@linear
+struct File(i32 fd, *Buf buf)
 
-linear enum Mode(Read, Write(*Buf))
+@linear
+enum Mode(Read, Write(*Buf))
 
-// a generic linear struct has no implicit bound: it may hold a promise, as long as its values are consumed without
+// a generic @linear struct has no implicit bound: it may hold a promise, as long as its values are consumed without
 // its provided destructor (which could not destroy the promise)
-linear struct Job[T](T work, i32 id)
+@linear
+struct Job[T](T work, i32 id)
 
 // a consuming function: takes the file by value and destroys it
 u0 close(File f) {

@@ -5,7 +5,8 @@ use std.io
 use std.cmp::{max, min as smallest}
 
 /// A point on the grid (a doc comment).
-copy struct Point(i32 x, i32 y)
+@copy
+struct Point(i32 x, i32 y)
 
 @impl(Clone)
 struct Node(
@@ -14,13 +15,15 @@ struct Node(
     [*mut Node] kids,
 )
 
-copy enum Shape(
+@copy
+enum Shape(
     Circle(f64 r),
     Rect(f64 w, f64 h),
     Dot,
 )
 
-copy enum Level(Low = 1, High = 2)
+@copy
+enum Level(Low = 1, High = 2)
 
 errset ParseErr ( EMPTY, BAD_DIGIT )
 errset RangeErr ( TOO_BIG )
@@ -53,7 +56,8 @@ struct Stack[T](
 )
 
 // a linear type: every ticket must be consumed explicitly
-linear struct Ticket(u32 seat)
+@linear
+struct Ticket(u32 seat)
 
 impl Stack[T] {
     Self empty() { Stack(new [T]) }

@@ -6,7 +6,8 @@ use std.io
 
 usize SIZE = 2 * 2
 
-copy struct Point(i32 x, i32 y)
+@copy
+struct Point(i32 x, i32 y)
 
 i32 sum([]i32 xs) {
     mut s := 0

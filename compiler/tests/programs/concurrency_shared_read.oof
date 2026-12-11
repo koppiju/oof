@@ -3,7 +3,8 @@
 // value, and the context's result is moved out at the join.
 use std.io
 
-copy struct Config(i32 base, i32 step)
+@copy
+struct Config(i32 base, i32 step)
 
 u8 main() {
     config := Config(10, 3)

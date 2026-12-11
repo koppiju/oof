@@ -3,7 +3,8 @@
 // and the installed objects' parents survive relocations of the element storage.
 use std.io
 
-copy struct Leaf(i32 v)
+@copy
+struct Leaf(i32 v)
 struct Elem(i32 v, ?*Leaf leaf)
 struct Holder([Elem] items)
 

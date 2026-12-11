@@ -10,7 +10,7 @@ use std.fmt::{Fmt, Formatter}
 pub trait Copy {}
 
 // The values of an affine type may be destroyed implicitly everywhere: copy types, structs and enums declared without
-// `linear`, and types with an `@implicit pub` destructor (`docs/language-reference/src/items/traits.md#affine`). Implemented by the compiler only.
+// `@linear`, and types with an `@implicit pub` destructor (`docs/language-reference/src/items/traits.md#affine`). Implemented by the compiler only.
 pub trait Affine {}
 
 // An independent duplicate of a value, including the resources it owns (`docs/language-reference/src/items/traits.md#clone`).

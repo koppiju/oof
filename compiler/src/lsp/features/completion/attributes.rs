@@ -47,7 +47,16 @@ impl FileView<'_> {
     pub(super) fn attribute_items(&self, site: &AttrSite, start: usize) -> Vec<CompletionItem> {
         match site {
             AttrSite::Outer => match self.attributed_target(start) {
-                Target::Known(t) => attributes_for(t).flat_map(attribute_items).collect(),
+                Target::Known(t) => {
+                    let written = self.written_attributes(start);
+                    // a type is either `@copy` or `@linear` (D146)
+                    let excluded = |a: &&AttrSpec| {
+                        written.contains(&a.name)
+                            || a.name == "copy" && written.contains(&"linear")
+                            || a.name == "linear" && written.contains(&"copy")
+                    };
+                    attributes_for(t).filter(|a| !excluded(a)).flat_map(attribute_items).collect()
+                }
                 Target::None => Vec::new(),
                 Target::Unknown => ATTRIBUTES
                     .iter()
@@ -93,6 +102,24 @@ impl FileView<'_> {
             true => vec!["Clone"],
             false => Vec::new(),
         }
+    }
+
+    /// The names of the other attributes written before the item the attribute at `start` belongs to (on the item's
+    /// lines up to its keyword).
+    fn written_attributes(&self, start: usize) -> Vec<&'static str> {
+        let source = &self.analysis.program.module(self.module).source;
+        let mut line_start = source[..start].rfind('\n').map_or(0, |i| i + 1);
+        // and the attribute lines above
+        while line_start > 0 {
+            let prev = source[..line_start - 1].rfind('\n').map_or(0, |i| i + 1);
+            if !source[prev..line_start].trim_start().starts_with('@') {
+                break;
+            }
+            line_start = prev;
+        }
+        let after = skip_attributes(&source[start..]);
+        let around = &source[line_start..source.len() - after.len()];
+        ATTRIBUTES.iter().map(|a| a.name).filter(|n| around.contains(&format!("@{n}"))).collect()
     }
 
     /// Whether `start` lies before the first item of the module (where inner attributes are written).
