@@ -98,7 +98,10 @@ and has not joined) and those its callers hold at the call.
   access to such a root is checked only against the function's own views *on that root*: a loop counter is not
   checked because some other integer is locked.
 - An access to any other root (through a link parameter, a stored link) is checked if the function itself or one of
-  its (transitive) callers may hold a conflicting view on a root of a matching type at that point. Functions that
+  its (transitive) callers may hold a conflicting view on a root of a matching type at that point. The root a link
+  points into has the type of the link's target or of any value that stores the target inline: a `&mut i64` may
+  point to a field of a struct that a `lock` block or a running task views, even if the link was taken before the
+  view was (*preview*; before, such an access was not checked unless some view was held on an `i64`). Functions that
   are called through function pointers are assumed to run under every view of the program.
 - *Preview.* A function run as a task runs under the views held where the task is started (and those the starting
   code runs under), like a called function, not under every view of the program. Another thread's `lock` block or

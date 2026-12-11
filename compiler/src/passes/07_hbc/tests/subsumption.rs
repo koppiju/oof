@@ -70,12 +70,12 @@ fn invalidators_end_subsumption() {
 }
 
 /// A store of a value without links, owners or arrays through a link cannot redirect a link: the access after it
-/// is subsumed.
+/// is subsumed. (The store has a check of its own: `n` may point to a field of an `A`.)
 #[test]
 fn a_store_of_plain_data_through_a_link_keeps_subsumption() {
     let f = "u0 f(&mut A a, &mut i64 n) { a.t = 1\n *n = 5\n a.t = 2 }\n";
     let o = run(&format!("{ACC}{f}{}", caller("mut i64 k = 0\n f(&mut *y, &mut k)")));
-    assert_eq!(o.subsumed("f"), [(1, 0)]);
+    assert_eq!(o.subsumed("f"), [(2, 0)]);
 }
 
 /// The loop may run zero times: a check in its body does not subsume the check after it, and the check in the body

@@ -96,18 +96,26 @@ pub(crate) struct HeldTypes {
     /// link to it, and also through the storage that holds it (the struct with the field, the array with the
     /// element): accesses to places of types that store one of these types get access checks
     pub matched: HashSet<TyId>,
+    /// the types stored inline (fields, payloads, elements of fixed arrays) in the targets of `lock` blocks and in
+    /// the locals contexts use by link, the types themselves among them: the types of the
+    /// targets of links that may point into a root on which such a view may be held. (A link into the payload of a
+    /// value an arm matches in place is not followed: the view of the arm keeps the payload where it is, which
+    /// only writes to the storage that holds the matched value can change, [`Self::matched`].)
+    pub inline: HashSet<TyId>,
 }
 
 /// The held-type sets of the program.
 pub(crate) fn held_types(tcx: &TyCx) -> HeldTypes {
     let mut held = HeldTypes::default();
+    // the types of the targets of `lock` blocks and contexts that hold views
+    let mut viewed: Vec<TyId> = Vec::new();
     let bodies = tcx.typed.bodies.values().chain(tcx.typed.statics.values().map(|(_, b)| b));
     for body in bodies {
         for e in &body.exprs {
             if let ExprKind::Lock { targets, .. } = &e.kind {
                 for t in targets {
                     let ty = body.expr(t.place).ty;
-                    held.all.insert(match tcx.kind(ty) {
+                    viewed.push(match tcx.kind(ty) {
                         TyKind::Sync { inner, .. } => *inner,
                         _ => ty,
                     });
@@ -115,13 +123,20 @@ pub(crate) fn held_types(tcx: &TyCx) -> HeldTypes {
             }
             for c in concurrency::view_captures(&e.kind) {
                 let ty = body.local(c.local).ty;
-                held.all.insert(ty);
+                viewed.push(ty);
                 held.contexts.insert(ty);
             }
         }
         let matched = in_place_view_types(body);
         held.all.extend(matched.iter().copied());
         held.matched.extend(matched);
+    }
+    held.all.extend(viewed.iter().copied());
+    let mut stack: Vec<TyId> = viewed;
+    while let Some(t) = stack.pop() {
+        if held.inline.insert(t) {
+            stack.extend(tcx.children(t, false));
+        }
     }
     held
 }

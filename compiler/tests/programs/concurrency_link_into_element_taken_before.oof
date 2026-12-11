@@ -1,0 +1,20 @@
+//@ compile-fail: the link `l` to `a` cannot be passed to `bump` here: a running task reads `a`
+// A link into an element of a fixed array is taken before a task reads the array by link. Writing through it while
+// the task runs would race with the task's reads: the link's target lies in the array the task views, although the
+// link's type (`&mut i64`) is not the array's.
+use std.io
+use std.thread
+i64 slow(&[i64; 4] a) {
+    mut i64 s = 0
+    for _ in 0..1000 { s += a[1] }
+    s
+}
+u0 bump(&mut i64 x) { *x += 1 }
+u8 main() {
+    mut a := [1i64, 2, 3, 4]
+    l := &mut a[1]
+    t := thread::spawn slow(&a)
+    bump(l)
+    io::println(f"{Future::join(t)}")
+    0
+}

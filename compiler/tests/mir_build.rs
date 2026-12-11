@@ -1549,3 +1549,25 @@ fn marker_bounded_instances_are_the_concrete_code() {
     let body = |name: &str| b.pretty(name).split_once('\n').map(|(_, rest)| rest.to_string()).unwrap_or_default();
     assert_eq!(body("f[u8]"), body("g"));
 }
+
+/// The number of access checks (`A`) in the body of `name`.
+fn access_checks(b: &Built, name: &str) -> usize {
+    let statements = b.body(name).blocks.iter().flat_map(|bb| &bb.statements);
+    let check = |st: &&mir::Statement| matches!(&st.kind, StatementKind::Rt(op) if matches!(op.kind, mir::RtOpKind::CheckAccess { .. }));
+    statements.filter(check).count()
+}
+
+/// The target of a link may lie inside a root of any type that stores it inline: the read and the write of
+/// `*x += 1` through a `&mut i64` are checked once a `lock` block or a task holds a view on a struct with an `i64`
+/// field (the link may have been taken before the view), and not without such a view.
+#[test]
+fn a_link_into_a_viewed_struct_is_checked() {
+    let bump = "struct U(i64 n, i64 m)\nu0 bump(&mut i64 x) { *x += 1 }\n";
+    let locked = build(&format!("{bump}u8 main() {{ mut u := U(0, 0)\n l := &mut u.n\n lock u as v {{ bump(l) }}\n 0 }}"));
+    assert_eq!(access_checks(&locked, "bump"), 2);
+    let read = format!("{bump}i64 get(&U u) {{ u.n }}\n");
+    let task = build(&format!("{read}u8 main() {{ mut u := U(0, 0)\n t := thread::spawn get(&u)\n n := Future::join(t)\n n as u8 }}"));
+    assert_eq!(access_checks(&task, "bump"), 2);
+    let none = build(&format!("{bump}u8 main() {{ mut u := U(0, 0)\n bump(&mut u.n)\n 0 }}"));
+    assert_eq!(access_checks(&none, "bump"), 0);
+}
