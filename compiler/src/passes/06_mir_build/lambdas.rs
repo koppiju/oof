@@ -25,10 +25,14 @@ pub(super) fn lift(program: &mut Program, typed: &mut Typed) {
     defs.sort();
     let mut queue: VecDeque<DefId> = defs.into();
     while let Some(def) = queue.pop_front() {
-        let mut count = 0;
-        while let Some(lambda) = body(typed, def).find_outermost(|k| matches!(k, ExprKind::Lambda { .. })) {
-            count += 1;
-            queue.push_back(lift_one(program, typed, def, lambda, count));
+        // (in source order; the lifted lambdas leave their expressions behind until the body is compacted once)
+        let lambdas: Vec<ExprId> = body(typed, def).outermost(|k| matches!(k, ExprKind::Lambda { .. })).collect();
+        for (n, lambda) in lambdas.iter().enumerate() {
+            queue.push_back(lift_one(program, typed, def, *lambda, n + 1));
+        }
+        if !lambdas.is_empty() {
+            let body = body_mut(typed, def);
+            *body = body.extract(body.value);
         }
     }
 }
@@ -86,9 +90,8 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, lambda: ExprId
     lifted_body.owner = lifted;
     typed.bodies.insert(lifted, lifted_body);
 
-    // the enclosing body refers to the lifted function instead
-    let body = body_mut(typed, def);
-    body.exprs[lambda.0 as usize].kind = ExprKind::FnRef { def: lifted, ty_args: vec![] };
-    *body = body.extract(body.value);
+    // the enclosing body refers to the lifted function instead (the lambda's expressions stay until the caller
+    // compacts the body)
+    body_mut(typed, def).exprs[lambda.0 as usize].kind = ExprKind::FnRef { def: lifted, ty_args: vec![] };
     lifted
 }

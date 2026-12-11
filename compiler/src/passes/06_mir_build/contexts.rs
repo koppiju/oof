@@ -42,18 +42,38 @@ pub(super) fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
     defs.sort();
     let mut queue: VecDeque<DefId> = defs.into();
     while let Some(def) = queue.pop_front() {
-        let mut count = 0;
-        while let Some(ctx) = typed.bodies[&def].find_outermost(is_context) {
-            count += 1;
-            match lift_one(program, typed, def, ctx, count) {
-                Ok(lifted) => queue.push_back(lifted),
+        // The blocks are lifted in source order. A lifted block leaves its expressions behind in the body, unused,
+        // until the body is compacted ([`hir::Body::extract`]): once at the end, and before a block that cannot be
+        // lifted is dropped (as if the body were compacted after each block).
+        let mut contexts: Vec<ExprId> = typed.bodies[&def].outermost(is_context).collect();
+        let mut compacted = true;
+        let mut next = 0;
+        while let Some(&ctx) = contexts.get(next) {
+            next += 1;
+            match lift_one(program, typed, def, ctx, next) {
+                Ok(lifted) => {
+                    queue.push_back(lifted);
+                    compacted = false;
+                }
                 Err(d) => {
                     diags.push(d);
-                    // drop the block so that the remaining contexts of the body are still checked
                     let body = typed.bodies.get_mut(&def).expect("body");
+                    let mut ctx = ctx;
+                    if !compacted {
+                        *body = body.extract(body.value);
+                        compacted = true;
+                        // (the blocks before this one are lifted or dropped: this one is the first left)
+                        contexts.splice(next - 1.., body.outermost(is_context));
+                        ctx = contexts[next - 1];
+                    }
+                    // drop the block so that the remaining contexts of the body are still checked
                     body.exprs[ctx.0 as usize].kind = ExprKind::Error;
                 }
             }
+        }
+        if !compacted {
+            let body = typed.bodies.get_mut(&def).expect("body");
+            *body = body.extract(body.value);
         }
     }
     // the structured-context rule needs the joins of all bodies, the lifted ones included
@@ -86,9 +106,9 @@ fn is_context(kind: &ExprKind) -> bool {
 /// Lifts the context block `ctx` (the `n`-th of its body) out of the body of `def`; returns the lifted function.
 fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, ctx: ExprId, n: usize) -> Result<DefId, Diag> {
     let module = def_module(program, def);
-    let body = typed.bodies[&def].clone();
+    let body = &typed.bodies[&def];
     let ExprKind::Context { body: inner, executor } = body.expr(ctx).kind else { unreachable!("not a context block") };
-    let captured = captures::classify(&TyCx::new(program, typed), &body, inner)
+    let captured = captures::classify(&TyCx::new(program, typed), body, inner)
         .map_err(|b| {
             Diag::error(module, b.span, b.msg)
                 .local_label(b.decl.0, b.decl.1)
@@ -97,22 +117,22 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, ctx: ExprId, n
         })?;
 
     // the lifted body: the block, with the captured locals as parameters
+    let span = body.expr(ctx).span;
     let mut lifted_body = body.extract(inner);
     lifted_body.params = captured.iter().map(|c| c.local).collect();
     let params: Vec<ParamSig> = captured.iter().map(|c| make_parameter(&mut lifted_body, c, typed)).collect();
     let ret = lifted_body.expr(lifted_body.value).ty;
     let ret = if ret == typed.common.never { typed.common.unit } else { ret };
-    let span = body.expr(ctx).span;
     let lifted = super::add_lifted_fn(program, typed, def, format!("task#{n}"), span, params, ret);
     lifted_body.owner = lifted;
     typed.contexts.insert(lifted, captured.iter().map(|c| c.mode).collect());
     typed.bodies.insert(lifted, lifted_body);
 
-    // the enclosing body starts the lifted function instead
+    // the enclosing body starts the lifted function instead (the block's expressions stay until the caller
+    // compacts the body)
     let body = typed.bodies.get_mut(&def).expect("body");
     let captures = captured.iter().map(|c| Capture { local: c.local, mode: c.mode }).collect();
     body.exprs[ctx.0 as usize].kind = ExprKind::Spawn { func: lifted, captures, executor };
-    *body = body.extract(body.value);
     Ok(lifted)
 }
 
