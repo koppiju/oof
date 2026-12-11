@@ -359,7 +359,7 @@ fn written_by_call(program: &Program, flow: &LinkFlow, s: &Pts, t: &TerminatorKi
         out.extend(Written::place(flow, s, p, format!("moving out of `{}`", flow.desc(p))));
     }
     // what the callee can write through the links it is given (shared links and slices only read, unless unsafe code
-    // the call runs gains write access from them: `shared_writes`)
+    // the call runs may write through them: `shared_writes`)
     let shared_written = rel.call_may_write_shared(callee);
     for (a, p) in args.iter().filter_map(|a| Some((a, a.place()?))) {
         let Some(ty) = rel.place_ty(&flow.body.locals, p) else { continue };

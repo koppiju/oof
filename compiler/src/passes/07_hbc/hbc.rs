@@ -29,7 +29,7 @@
 //! | [`midpoint`] | midpoints `lo + (hi - lo) / 2` and `(lo + hi) / 2` of unsigned values (for `bounds`, `conditions`) |
 //! | [`resizes`] | length effect summaries: the array types each function may resize for its callers |
 //! | [`lengths`] | what may change the length of a sequence (shared by `bounds` and `conditions`) |
-//! | [`shared_writes`] | the functions that may write through shared links (unsafe casts to `#mut`) |
+//! | [`shared_writes`] | the functions that may write through shared links (exposed to unsafe code as raw pointers) |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence, an earlier check of the same values) |
 //! | [`transient_links`] | locals linked only by the arguments of single calls whose callees keep nothing (for `bounds`) |
 //! | [`assumptions`] | `S` (the checks of `assume` statements: proven if the condition is known to be true) |

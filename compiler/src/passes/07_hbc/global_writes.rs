@@ -4,16 +4,17 @@
 //!
 //! A body writes a global *directly* by assigning to (a part of) it, emptying or destroying a place in it, creating
 //! a mutable link (or slice, or raw address) into it — a `lock g as mut v` block does so — or acquiring its lock for
-//! writing. A function *may write* a global if it writes it directly or calls, starts as a context, or destroys a
-//! value whose destructor is, a function that may write it; a call through a function pointer may write every
-//! global. A context writes its own instances of the `@tls` globals, so its writes of them are not the starting
-//! function's. The effect is a least fixpoint over the call graph, path-insensitive like the deadlock rule's
-//! "may wait".
+//! writing. Once the program exposes a shared link to unsafe code (`shared_writes`), a shared link (or slice, or
+//! raw address) into a global counts as a mutable one: a `#mut` pointer may come from it. A function *may write* a
+//! global if it writes it directly or calls, starts as a context, or destroys a value whose destructor is, a
+//! function that may write it; a call through a function pointer may write every global. A context writes its own
+//! instances of the `@tls` globals, so its writes of them are not the starting function's. The effect is a least
+//! fixpoint over the call graph, path-insensitive like the deadlock rule's "may wait".
 //!
-//! A mutable link into a global lets code write the global without naming it. Within a body, the locals that may
-//! hold one are found flow-insensitively ([`mutable_links`]); a global *escapes* if such a link may leave the body
-//! that created it — passed to a call, stored anywhere but in a local, returned — after which any call or write
-//! through a dereference may write it ([`GlobalWrites::escapes`]).
+//! A mutable link into a global (or such a shared one) lets code write the global without naming it. Within a body,
+//! the locals that may hold one are found flow-insensitively ([`mutable_links`]); a global *escapes* if such a link
+//! may leave the body that created it — passed to a call, stored anywhere but in a local, returned — after which any
+//! call or write through a dereference may write it ([`GlobalWrites::escapes`]).
 //!
 //! A context's thread first runs the initializers of the `@tls` globals: starting a context may also write what they
 //! may write.
@@ -88,9 +89,10 @@ impl GlobalWrites {
     pub fn compute(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> GlobalWrites {
         let defs = sorted_defs(bodies);
         let calls: HashMap<DefId, Calls> = defs.iter().map(|d| (*d, calls(rel, &bodies[d]))).collect();
+        let shared = rel.shared_links_write_globals();
         let mut out = GlobalWrites::default();
         for d in &defs {
-            let direct = Globals { all: calls[d].indirect, set: direct_writes(&bodies[d]) };
+            let direct = Globals { all: calls[d].indirect, set: direct_writes(&bodies[d], shared) };
             out.writes.insert(*d, direct);
         }
         let tls = &rel.tcx.typed.tls_statics;
@@ -113,7 +115,8 @@ impl GlobalWrites {
                 break;
             }
         }
-        out.escaping = defs.iter().flat_map(|d| escaping(&bodies[d], &mutable_links(rel.tcx, &bodies[d]))).collect();
+        let escapes = |d: &DefId| escaping(&bodies[d], &mutable_links(rel.tcx, &bodies[d], shared));
+        out.escaping = defs.iter().flat_map(escapes).collect();
         out.joins = defs.iter().copied().filter(|d| calls[d].joins || calls[d].indirect).collect();
         loop {
             let found: Vec<DefId> = defs
@@ -175,14 +178,19 @@ impl GlobalWrites {
 
 }
 
-/// The globals the statement writes directly (see the module documentation).
-pub(crate) fn written_global(st: &StatementKind) -> Vec<DefId> {
+/// The globals the statement writes directly (see the module documentation); `shared`: a shared link into a global
+/// counts as a mutable one ([`TypeRel::shared_links_write_globals`]).
+pub(crate) fn written_global(st: &StatementKind, shared: bool) -> Vec<DefId> {
     match st {
         StatementKind::Assign(dest, rv) => {
             let linked = match rv {
-                Rvalue::Link { mutable: true, place }
-                | Rvalue::RawAddr { mutable: true, place }
-                | Rvalue::SliceOf { mutable: true, place, .. } => place.global,
+                Rvalue::Link { mutable, place }
+                | Rvalue::RawAddr { mutable, place }
+                | Rvalue::SliceOf { mutable, place, .. }
+                    if *mutable || shared =>
+                {
+                    place.global
+                }
                 _ => None,
             };
             dest.global.into_iter().chain(linked).collect()
@@ -199,12 +207,13 @@ pub(crate) fn written_global(st: &StatementKind) -> Vec<DefId> {
     }
 }
 
-/// The globals a body writes directly: by its statements, and by `push`/`pop` on an array in a global.
-fn direct_writes(body: &Body) -> BTreeSet<DefId> {
+/// The globals a body writes directly: by its statements, and by `push`/`pop` on an array in a global (`shared`:
+/// see [`written_global`]).
+fn direct_writes(body: &Body, shared: bool) -> BTreeSet<DefId> {
     let mut out = BTreeSet::new();
     for bb in &body.blocks {
         for st in &bb.statements {
-            out.extend(written_global(&st.kind));
+            out.extend(written_global(&st.kind, shared));
         }
         if let TerminatorKind::Call { callee: Callee::Intrinsic { .. }, args, destination, .. } = &bb.terminator.kind {
             out.extend(args.iter().filter_map(|a| a.place()).filter_map(|p| p.global));
@@ -242,12 +251,14 @@ fn calls(rel: &TypeRel, body: &Body) -> Calls {
 
 /// The locals of `body` that may hold a mutable link into a global (or a value containing one), with the globals:
 /// the destinations of mutable links (or slices, or raw addresses) into a global, and of every assignment or call
-/// that reads such a local.
-pub(crate) fn mutable_links(tcx: &TyCx, body: &Body) -> HashMap<Local, BTreeSet<DefId>> {
+/// that reads such a local (`shared`: shared ones count too, see [`written_global`]).
+pub(crate) fn mutable_links(tcx: &TyCx, body: &Body, shared: bool) -> HashMap<Local, BTreeSet<DefId>> {
     // only locals whose type can hold a mutable link
     let can_hold = |l: Local| {
         tcx.reaches(body.local(l).ty, true, &|k| match k {
-            TyKind::Link { mutable, .. } | TyKind::Slice { mutable, .. } | TyKind::Raw { mutable, .. } => *mutable,
+            TyKind::Link { mutable, .. } | TyKind::Slice { mutable, .. } | TyKind::Raw { mutable, .. } => {
+                *mutable || shared
+            }
             _ => false,
         })
     };
@@ -263,7 +274,7 @@ pub(crate) fn mutable_links(tcx: &TyCx, body: &Body) -> HashMap<Local, BTreeSet<
         for bb in &body.blocks {
             for st in &bb.statements {
                 let StatementKind::Assign(dest, rv) = &st.kind else { continue };
-                let linked = written_global(&st.kind).into_iter().filter(|g| dest.global != Some(*g));
+                let linked = written_global(&st.kind, shared).into_iter().filter(|g| dest.global != Some(*g));
                 let mut gs: BTreeSet<DefId> = linked.collect();
                 gs.extend(read_locals(rv).iter().flat_map(|l| out.get(l).cloned().unwrap_or_default()));
                 if !gs.is_empty() && dest.global.is_none() && can_hold(dest.local) {

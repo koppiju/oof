@@ -278,7 +278,7 @@ impl<'r> Ownership<'r> {
         for (i, a) in args.iter().enumerate() {
             let Some(f) = self.held_by(s, a) else { continue };
             // the callee may install owners not known to be fresh into the subtree through a mutable link
-            if self.may_install_through(a) {
+            if self.may_install_through(callee, a) {
                 Self::kill(s, Some(f));
                 continue;
             }
@@ -323,19 +323,19 @@ impl<'r> Ownership<'r> {
         }
     }
 
-    /// Whether a callee receiving the operand (a holder of a link into a fresh subtree) may store owners into
-    /// that subtree: the link is mutable and its target may contain owners.
-    fn may_install_through(&self, op: &Operand) -> bool {
+    /// Whether `callee` receiving the operand (a holder of a link into a fresh subtree) may store owners into that
+    /// subtree: the link's target may contain owners, and the link is mutable or the callee may write through shared
+    /// links (`shared_writes`).
+    fn may_install_through(&self, callee: &Callee, op: &Operand) -> bool {
         let (Operand::Copy(p) | Operand::Move(p)) = op else { return false };
         let Some(mut t) = self.ty(p) else { return true };
         if let TyKind::Optional(inner) = self.rel.kind(t) {
             t = *inner;
         }
         match self.rel.kind(t) {
-            TyKind::Link { mutable: true, target: x } | TyKind::Slice { mutable: true, elem: x } => {
-                self.rel.has_owners(*x)
+            TyKind::Link { mutable, target: x } | TyKind::Slice { mutable, elem: x } => {
+                (*mutable || self.rel.call_may_write_shared(callee)) && self.rel.has_owners(*x)
             }
-            TyKind::Link { mutable: false, .. } | TyKind::Slice { mutable: false, .. } => false,
             _ => true,
         }
     }

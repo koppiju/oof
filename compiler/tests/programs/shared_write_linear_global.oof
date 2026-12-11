@@ -1,0 +1,23 @@
+//@ compile-fail: the global `slot` holds linear values and may not be empty when `main` ends
+// `fill` stores a linear value into the global `slot` through a shared link cast to `#mut` (the pattern of std's
+// `Atomic`): once the program writes through shared links, a link taken of a global may write it, so `slot` may
+// hold a `Conn` at the end of `main`.
+use std.io
+
+@linear
+struct Conn(i32 id)
+
+@tls mut ?Conn slot = none
+
+u0 fill(&?Conn s) {
+    unsafe {
+        p := s as #?Conn as #mut ?Conn
+        *p = some(Conn(7))
+    }
+}
+
+u8 main() {
+    fill(&slot)
+    io::println("done")
+    0
+}

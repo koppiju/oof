@@ -1,0 +1,22 @@
+//@ panic: integer overflow
+// `poke` copies the bytes of the `#u8` made of its shared link into a `#mut u8` with `mem::copy` and writes `x`
+// through that: the range of `x` does not survive the call, so `x + 10` keeps its overflow check, which fails.
+use std.io
+use cix.mem
+
+u0 poke(&u8 p) {
+    unsafe {
+        src := p as #u8
+        mut dst := 0usize as #mut u8
+        mem::copy(&mut dst as #mut #mut u8 as #mut u8, &src as ##u8 as #u8, 8)
+        *dst = 250
+    }
+}
+
+u8 main() {
+    x := 0u8
+    poke(&x)
+    y := x + 10
+    io::println(f"{y}")
+    0
+}
