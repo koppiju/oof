@@ -278,11 +278,46 @@ impl Regions {
         out
     }
 
+    /// What may give the view operations or access checks `ops` a private storage root at some point
+    /// ([`PrivateAnchors`]).
+    pub(crate) fn private_anchors(&self, ops: impl IntoIterator<Item = InstrId>) -> PrivateAnchors {
+        let mut out = PrivateAnchors::default();
+        for op in ops {
+            let targets = self.bodies.get(&op.item).and_then(|body| body.view_places.get(&op));
+            for t in targets.into_iter().flatten() {
+                match t {
+                    Tgt::Local(x) => out.frames.push(*x),
+                    Tgt::Owned(_) => out.owned = true,
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+
     /// The storage roots of view operations and access checks judged at the point `at` (a view is judged where an
     /// access is checked against it, not where it was registered: a link that escapes in between makes its root
     /// shared). The state at the point is computed once per body, for all the operations asked about.
     pub(crate) fn at(&self, at: Location) -> RootsAt<'_> {
         RootsAt { regions: self, at, points: RefCell::default() }
+    }
+}
+
+/// What may give view operations or access checks a private storage root ([`ViewRoot::Frame`] or
+/// [`ViewRoot::Region`]) at some point ([`Point::view_root`]): their frame targets, which give the frame of their
+/// local, and their owned targets, which give a region. It does not depend on the point, so it tells without
+/// computing the roots at a point that two operations share no private root.
+#[derive(Debug, Default)]
+pub(crate) struct PrivateAnchors {
+    frames: Vec<Local>,
+    owned: bool,
+}
+
+impl PrivateAnchors {
+    /// Whether the operations of `self` and of `o` may lie in the same private root at some point: only the frame of
+    /// the same local, or the regions of owned targets on both sides, can be one.
+    pub(crate) fn may_meet(&self, o: &PrivateAnchors) -> bool {
+        (self.owned && o.owned) || self.frames.iter().any(|x| o.frames.contains(x))
     }
 }
 
@@ -298,13 +333,22 @@ impl RootsAt<'_> {
     /// The storage roots the place of the view operation or access check `op` may lie in, judged at the point (in
     /// the body of `op`).
     pub(crate) fn view_roots(&self, op: InstrId) -> BTreeSet<ViewRoot> {
-        let shared: BTreeSet<ViewRoot> = [ViewRoot::Shared].into();
-        let Some(body) = self.regions.bodies.get(&op.item) else { return shared };
-        let Some(targets) = body.view_places.get(&op) else { return shared };
+        let mut out = BTreeSet::new();
+        self.any_view_root(op, |r| {
+            out.insert(r);
+            false
+        });
+        out
+    }
+
+    /// Whether one of the roots of `op` ([`view_roots`](Self::view_roots)) satisfies `f`, without collecting them.
+    pub(crate) fn any_view_root(&self, op: InstrId, mut f: impl FnMut(ViewRoot) -> bool) -> bool {
+        let Some(body) = self.regions.bodies.get(&op.item) else { return f(ViewRoot::Shared) };
+        let Some(targets) = body.view_places.get(&op) else { return f(ViewRoot::Shared) };
         // parameter facts do not matter: a class with a parameter region is never private
         let mut points = self.points.borrow_mut();
         let point = points.entry(op.item).or_insert_with(|| body.point(self.at, false, &[]));
-        targets.iter().map(|t| point.view_root(*t, &body.params)).collect()
+        targets.iter().any(|t| f(point.view_root(*t, &body.params)))
     }
 }
 
@@ -1177,5 +1221,20 @@ fn param_facts(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &Summari
         for (f, i) in refuted {
             facts.get_mut(&f).expect("facts of a function with a body")[i] = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PrivateAnchors;
+    use crate::datastructures::ir::mir::Local;
+
+    #[test]
+    fn anchors_meet_on_the_frame_of_one_local_or_on_owned_targets() {
+        let frames = |ls: &[u32], owned| PrivateAnchors { frames: ls.iter().map(|l| Local(*l)).collect(), owned };
+        assert!(frames(&[1, 2], false).may_meet(&frames(&[2], false)));
+        assert!(!frames(&[1], false).may_meet(&frames(&[2], true)), "a frame never lies in a region");
+        assert!(frames(&[], true).may_meet(&frames(&[3], true)), "regions may merge into one class");
+        assert!(!frames(&[], false).may_meet(&frames(&[], false)), "operations with only shared roots");
     }
 }

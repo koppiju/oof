@@ -269,39 +269,43 @@ fn passed_links(
         for (i, (op, param)) in args.iter().zip(target.args()).enumerate() {
             let source = defs.source(rel, op);
             let mutable = writable(rel, target.local(param).ty);
+            let types = source_types(rel, body, &source);
             let foreign_view = unviewed.get(i).copied().unwrap_or(true)
-                || held.iter().any(|v| held_on(rel, body, &roots_at, &views.views[*v], &source, mutable));
+                || held.iter().any(|v| held_on(&roots_at, &views.views[*v], &source, &types, mutable));
             out.push(PassedLink { param: (callee, param), source, foreign_view });
         }
     });
     out
 }
 
-/// Whether the view `view` of the body, held at the point of `roots_at`, may lie on the target of a link from
-/// `source` and conflict with the accesses through it (writes if `mutable`).
-fn held_on(
-    rel: &TypeRel,
-    body: &Body,
-    roots_at: &RootsAt,
-    view: &super::views::View,
-    source: &LinkSource,
-    mutable: bool,
-) -> bool {
-    if !(mutable || view.exclusive) {
-        return false;
-    }
-    let roots: BTreeSet<ViewRoot> = view.ops.iter().flat_map(|(op, _)| roots_at.view_roots(*op)).collect();
-    let shared = roots.contains(&ViewRoot::Shared);
+/// The root types the target of a link from `source` may have, as [`held_on`] matches them against the types of a
+/// view (empty for an unknown source, which every view may lie on).
+fn source_types(rel: &TypeRel, body: &Body, source: &LinkSource) -> TySet {
     match source {
         LinkSource::Frame(p) => {
             let mut types = place_roots(rel, body, p);
             types.extend(&rel.place_ty(&body.locals, p).map_or_else(TySet::all, TySet::one));
-            (shared || roots.contains(&ViewRoot::Frame(p.local))) && view.types.intersects(&types)
+            types
         }
-        LinkSource::Param(q) => {
-            let target = Place::local(*q).project(Projection::Deref);
-            shared && view.types.intersects(&place_roots(rel, body, &target))
+        LinkSource::Param(q) => place_roots(rel, body, &Place::local(*q).project(Projection::Deref)),
+        LinkSource::Unknown => TySet::default(),
+    }
+}
+
+/// Whether the view `view` of the body, held at the point of `roots_at`, may lie on the target of a link from
+/// `source` (of the root types `types`, [`source_types`]) and conflict with the accesses through it (writes if
+/// `mutable`).
+fn held_on(roots_at: &RootsAt, view: &super::views::View, source: &LinkSource, types: &TySet, mutable: bool) -> bool {
+    if !(mutable || view.exclusive) {
+        return false;
+    }
+    // (the types first: they are cheaper than the roots of the view at the point)
+    let lies_in = |on: &dyn Fn(ViewRoot) -> bool| view.ops.iter().any(|(op, _)| roots_at.any_view_root(*op, on));
+    match source {
+        LinkSource::Frame(p) => {
+            view.types.intersects(types) && lies_in(&|r| r == ViewRoot::Shared || r == ViewRoot::Frame(p.local))
         }
+        LinkSource::Param(_) => view.types.intersects(types) && lies_in(&|r| r == ViewRoot::Shared),
         LinkSource::Unknown => true,
     }
 }
