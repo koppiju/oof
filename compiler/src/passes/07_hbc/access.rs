@@ -28,6 +28,9 @@
 //! while the function runs: its own, by the same forward analysis, and those of every chain of callers, by the
 //! fixpoint over the call graph (context functions and functions called through pointers: all views).
 //!
+//! **Context views.** The view of a context start is erased like a registration if no remaining operation that runs
+//! while it is held reads it ([`erasable_context_views`], D149).
+//!
 //! **Registration.** A view registration (`enter_view`/`exit_view`) is observable by access checks on
 //! intersecting roots and by registrations on intersecting roots (a conflicting `lock` fails). It is erased if no
 //! remaining access check and no *other* registration may concern its root, and its own site cannot be entered
@@ -278,6 +281,104 @@ pub(crate) fn erasable_views(
             enters.iter().any(|e| !out.contains(&e.id) && e.id.item == x.id.item && e.roots.intersects(&x.roots));
         if !kept_here && erasable_roots.iter().any(|(f, r)| *f == x.id.item && r == &x.roots) {
             out.insert(x.id);
+        }
+    }
+    (out, kept)
+}
+
+/// An operation that reads the views held on a root: an access check, a view registration, or the view of a
+/// context start (which fails if a conflicting view is held).
+struct Reader {
+    id: InstrId,
+    at: Location,
+    /// the possible root types of its place
+    types: TySet,
+    /// it conflicts with views that only exclude writes: a write check or an exclusive registration
+    writes: bool,
+}
+
+/// The access checks and view registrations of all bodies that are not erased, and the views of their context
+/// starts.
+fn readers(
+    rel: &TypeRel,
+    bodies: &HashMap<DefId, Body>,
+    views: &HashMap<DefId, BodyViews>,
+    erased: &HashSet<InstrId>,
+) -> Vec<Reader> {
+    let mut out = Vec::new();
+    for d in sorted_defs(bodies) {
+        let body = &bodies[&d];
+        for (b, bb) in body.blocks.iter().enumerate() {
+            for (k, st) in bb.statements.iter().enumerate() {
+                let StatementKind::Rt(op) = &st.kind else { continue };
+                let (place, writes) = match &op.kind {
+                    RtOpKind::CheckAccess { place, write } => (place, *write),
+                    RtOpKind::EnterView { place, mutable } => (place, *mutable),
+                    _ => continue,
+                };
+                if !erased.contains(&op.id) {
+                    out.push(Reader { id: op.id, at: (b, k), types: place_roots(rel, body, place), writes });
+                }
+            }
+        }
+        for (_, at, view) in views[&d].context_views() {
+            out.push(Reader { id: view.ops[0], at, types: view.types.clone(), writes: view.exclusive });
+        }
+    }
+    out
+}
+
+/// Erasable views of context starts (D149), with the observers of every kept one. A context view is observed by the
+/// remaining access checks and view registrations (including the views of other context starts) that conflict with
+/// it and
+///
+/// - lie in the starting function where the view may be held (from the start until the promise is joined,
+///   [`BodyViews`]) and may concern its root — the start itself among them, if it may run again while the view of
+///   an earlier run is held; or
+/// - concern a shared root of an intersecting root type anywhere: code that reached the root through a link (a
+///   callee, another context, a recursive call of the function).
+///
+/// A view that none of them observes is erased: no operation that runs while it is held reads it. (A conflicting
+/// view held when the context starts is found by the access check of the link the context is given.)
+pub(crate) fn erasable_context_views(
+    rel: &TypeRel,
+    bodies: &HashMap<DefId, Body>,
+    regions: &Regions,
+    erased: &HashSet<InstrId>,
+) -> (HashSet<InstrId>, HashMap<InstrId, Vec<InstrId>>) {
+    let views: HashMap<DefId, BodyViews> = bodies.iter().map(|(d, b)| (*d, BodyViews::new(rel, b))).collect();
+    let readers = readers(rel, bodies, &views, erased);
+    let mut out = HashSet::new();
+    let mut kept = HashMap::new();
+    for d in sorted_defs(bodies) {
+        let views = &views[&d];
+        // the views that may be held at each reader of this body
+        let mut held_at: HashMap<InstrId, BTreeSet<usize>> = HashMap::new();
+        views.for_each_point(&mut |at, held| {
+            for r in readers.iter().filter(|r| r.id.item == d && r.at == at) {
+                held_at.entry(r.id).or_default().extend(held.iter().copied());
+            }
+        });
+        for (i, _, view) in views.context_views() {
+            let site = view.ops[0];
+            let observes = |r: &Reader| {
+                if !(r.writes || view.exclusive) {
+                    return false;
+                }
+                let roots = regions.view_roots(r.id, r.at);
+                let shared = roots.contains(&ViewRoot::Shared) && r.types.intersects(&view.types);
+                let held = held_at.get(&r.id).is_some_and(|h| h.contains(&i));
+                shared || held && {
+                    let on = regions.view_roots(site, r.at);
+                    roots.iter().any(|x| *x == ViewRoot::Shared || on.contains(x))
+                }
+            };
+            let observers: Vec<InstrId> = readers.iter().filter(|r| observes(r)).map(|r| r.id).collect();
+            if observers.is_empty() {
+                out.insert(site);
+            } else {
+                kept.insert(site, observers);
+            }
         }
     }
     (out, kept)

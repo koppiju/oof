@@ -195,6 +195,18 @@ impl<'b> BodyViews<'b> {
         }
     }
 
+    /// The views of the context starts of the body: the index, the location of the start (its terminator) and the
+    /// view.
+    pub(crate) fn context_views(&self) -> impl Iterator<Item = (usize, Location, &View)> {
+        let mut starts: Vec<(usize, Location)> = self
+            .started
+            .iter()
+            .flat_map(|(b, vs)| vs.iter().map(|v| (*v, (*b, self.body.blocks[*b].statements.len()))))
+            .collect();
+        starts.sort();
+        starts.into_iter().map(|(v, at)| (v, at, &self.views[v]))
+    }
+
     /// Calls `visit(location, views)` with the views that may be held before every statement and terminator of the
     /// reached blocks.
     pub(crate) fn for_each_point(&self, visit: &mut dyn FnMut(Location, &BTreeSet<usize>)) {

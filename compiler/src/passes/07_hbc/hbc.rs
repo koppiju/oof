@@ -24,8 +24,8 @@
 //! |---|---|
 //! | [`ownership`] | `O` (type-level reachability, freshness, disjoint local roots, origin), `o`, lowering of `O` |
 //! | [`lifetime`] | `L`, `R` (links into locals, regions of owned heap storage, counted heap root types, refutation), `l` |
-//! | [`access`] | `A` (the views that may be held on the root of the access: private roots, root types), `a` |
-//! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `a` of contexts, `A` conflicting with contexts |
+//! | [`access`] | `A` (the views that may be held on the root of the access: private roots, root types), `a` (also of contexts) |
+//! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `A` conflicting with contexts |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
 //! | [`assumptions`] | `S` (the checks of `assume` statements: proven if the condition is known to be true) |
 //! | [`facts`] | `L`, `R`, `A`, `D` proven by an earlier test or check of the same predicate (`assume unlinked(x)`) |
@@ -316,7 +316,11 @@ impl Hbc<'_, '_> {
         for id in views {
             self.verdicts.insert(id, Verdict::Proven);
         }
-        for (id, o) in kept {
+        let (views, context_kept) = access::erasable_context_views(rel, &mir.bodies, &regions, &self.proven());
+        for id in views {
+            self.verdicts.insert(id, Verdict::Proven);
+        }
+        for (id, o) in kept.into_iter().chain(context_kept) {
             self.observed_by(id, o);
         }
         self.erase(mir);

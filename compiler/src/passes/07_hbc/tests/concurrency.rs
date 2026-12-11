@@ -107,11 +107,28 @@ fn isolation_of_values_without_links_is_proven() {
     assert!(o.reasons("start", RtKind::IsolationCheck).contains(&ReasonKind::HeapTarget));
 }
 
+/// D149: the view of a context is bookkeeping for the access checks that may run while it is held; accesses after
+/// the join do not read it.
 #[test]
-fn context_views_stay_and_definite_conflicts_are_refuted() {
+fn context_views_without_observers_are_erased() {
+    let owner = "struct Point(u32 x, u32 y)\nu8 main() { mut p := Point(23, 56)\n promise := context { p.x += 1 }\n \
+                 promise->join()\n p.x += 1\n 0 }";
+    let o = run(owner);
+    assert!(o.all_proven("main", RtKind::ViewRegistration));
+    assert!(o.all_proven("main", RtKind::AccessCheck));
+    // a write through a link that may point to `p` while the context runs is checked against the view
+    let o = run("struct Point(u32 x, u32 y)\nu0 f(u1 b) { mut p := Point(23, 56)\n mut q := Point(1, 2)\n \
+                 &mut Point l = if b { &mut p } else { &mut q }\n promise := context { p.x += 1 }\n \
+                 l.y += 1\n promise->join() }\nu8 main() { f(true)\n 0 }");
+    assert!(o.verdicts("f", RtKind::ViewRegistration).iter().all(|v| matches!(v, Verdict::Residual(_))));
+    assert!(o.verdicts("f", RtKind::AccessCheck).iter().any(|v| matches!(v, Verdict::Residual(_))));
+}
+
+#[test]
+fn context_views_and_definite_conflicts() {
     let o = run("@copy struct A(i32 t)\nu8 main() { mut a := A(1)\n p := context { &A l = &a\n l.t }\n i32 b = a.t\n \
                  i32 r = Promise::join(p)\n a.t = 2\n 0 }");
-    assert!(o.reasons("main", RtKind::ViewRegistration).contains(&ReasonKind::Threads));
+    assert!(o.all_proven("main", RtKind::ViewRegistration), "a read does not conflict with a shared view");
     assert!(errors(&o).is_empty(), "reads and accesses after the join are fine: {:?}", errors(&o));
     let o = run("@copy struct A(i32 t)\nu8 main() { mut a := A(1)\n \
                  p := context { &mut A l = &mut a\n l.t = 3 }\n i32 b = a.t\n \

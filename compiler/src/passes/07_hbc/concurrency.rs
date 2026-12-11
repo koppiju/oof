@@ -2,7 +2,8 @@
 //! context starts, lock acquisitions on shared-mutable storage, deadlock checks, and accesses that definitely
 //! conflict with the view of a running context.
 //!
-//! - **Context views** (`a` of a context start) stay: they protect the locals a context uses by link while it runs.
+//! - **Context views** (`a` of a context start) protect the locals a context uses by link while it runs; they are
+//!   bookkeeping, erased with the other views where no remaining check observes them (`access`).
 //! - **Isolation** (`T`) is proven for a value whose type stores no links (except to shared-mutable storage) and
 //!   owns no heap objects of a type that any link of the program may point into (`lifetime::linkable_roots`): then
 //!   no link can connect the value with other storage.
@@ -86,10 +87,6 @@ pub(crate) fn classify(
         for (b, bb) in body.blocks.iter().enumerate() {
             if let TerminatorKind::Call { callee: Callee::Spawn(s), args, .. } = &bb.terminator.kind {
                 for (a, op) in s.args.iter().zip(args) {
-                    if let Some(id) = a.view {
-                        let detail = "the context holds this view on the variable until its promise is joined";
-                        verdicts.insert(id, Verdict::Residual(vec![Reason::new(ReasonKind::Threads, detail)]));
-                    }
                     if let Some(id) = a.isolation {
                         let tracking = regions.tracking(id, 0);
                         let held = |holders: &[Local]| {
