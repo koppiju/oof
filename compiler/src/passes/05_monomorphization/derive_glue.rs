@@ -1,0 +1,139 @@
+//! The trait functions that `@impl(..)` asks the compiler to implement for enums (D143) and `Eq` for structs:
+//!
+//! - `Clone::clone` of an enum: `match *this { V(a, b) => V(clone(a), clone(b)), U => U }`,
+//! - `Fmt::fmt` of an enum: the variant's name, and its payload in parentheses (`Some(1)`, `Rect(w: 1, h: 2)`),
+//! - `Eq::eq` of a struct: every field compared with `Eq::eq`, in order; of an enum: the variants, then the payload
+//!   fields, `match *this { V(a, b) => match *other { V(c, d) => eq(a, c) && eq(b, d), _ => false }, .. }`.
+//!
+//! The payload fields are bound by link (`a: &T`), so nothing is moved out of the matched values.
+
+use super::Mono;
+use super::glue::Builder;
+use crate::datastructures::ir::ast::BinOp;
+use crate::datastructures::ir::hir::{Arm, BindingMode, ExprId, ExprKind, Lit, LocalKind, PatKind};
+use crate::datastructures::types::sigs::VariantSig;
+use crate::datastructures::types::ty::{TyId, TyKind};
+
+/// The body of the arm of a variant, given links to its payload fields with their types.
+type VariantArm<'f, 'm> = dyn FnMut(&mut Mono<'m>, &mut Builder, &VariantSig, Vec<(ExprId, TyId)>) -> ExprId + 'f;
+
+impl<'m> Mono<'m> {
+    /// `match place { V(a, ..) => arm(V, [a, ..]), .. }` over the variants of the enum `enum_ty`, with links to
+    /// the payload fields of each variant (to the target of an owner field) and the field types; `ty` is the type
+    /// of the arms.
+    pub(super) fn match_variants(
+        &mut self,
+        b: &mut Builder,
+        place: ExprId,
+        enum_ty: TyId,
+        ty: TyId,
+        arm: &mut VariantArm<'_, 'm>,
+    ) -> ExprId {
+        let TyKind::Enum { def, .. } = *self.typed.types.kind(enum_ty) else { return place };
+        let variants = self.typed.enums.get(&def).map(|e| e.variants.clone()).unwrap_or_default();
+        let mut arms = Vec::new();
+        for v in &variants {
+            let mut links = Vec::new();
+            let pat = if v.fields.is_empty() {
+                b.pat(PatKind::Const(v.def), enum_ty)
+            } else {
+                let mut fields = Vec::new();
+                for (i, &field) in v.fields.iter().enumerate() {
+                    // a binding by link to an owner links to its target
+                    let linked = match *self.typed.types.kind(field) {
+                        TyKind::Owner { target, .. } => target,
+                        _ => field,
+                    };
+                    let link_ty = self.typed.types.link(false, linked);
+                    let local = b.local(&format!("f{i}"), link_ty, false, LocalKind::Binding);
+                    let mode = BindingMode::Link { mutable: false, in_place: false };
+                    fields.push(b.pat(PatKind::Binding { local, mode }, field));
+                    links.push((b.expr(ExprKind::Local(local), link_ty), field));
+                }
+                b.pat(PatKind::Variant { def: v.def, fields }, enum_ty)
+            };
+            let body = arm(self, b, v, links);
+            arms.push(Arm { pat, guard: None, body });
+        }
+        b.expr(ExprKind::Match { scrutinee: place, arms }, ty)
+    }
+
+    /// The clone of the enum value at `recv` of type `enum_ty`: the same variant with clones of its payload.
+    pub(super) fn clone_enum(&mut self, b: &mut Builder, recv: ExprId, enum_ty: TyId) -> ExprId {
+        self.match_variants(b, recv, enum_ty, enum_ty, &mut |this, b, v, links| {
+            let clone = |this: &mut Self, b: &mut Builder, (link, ty): (ExprId, TyId)| match *this.typed.types.kind(ty) {
+                // the binding links to the owner's target: a new owner of its clone
+                TyKind::Owner { target, .. } => {
+                    let value = this.clone_call(b, target, link);
+                    b.expr(ExprKind::New(value), ty)
+                }
+                _ => this.clone_call(b, ty, link),
+            };
+            let fields = links.into_iter().map(|l| clone(this, b, l)).collect();
+            b.expr(ExprKind::VariantInit { variant: v.def, fields }, enum_ty)
+        })
+    }
+
+    /// Whether `ty` is (an instance of) a struct or enum declared `@impl(Eq)`.
+    pub(super) fn is_derived_eq(&self, ty: TyId) -> bool {
+        match self.typed.types.kind(ty) {
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.generic.derived_eq.contains(&self.generic_def(*def)),
+            _ => false,
+        }
+    }
+
+    /// `Eq::eq(&*this, &*other)` field by field for a struct or enum declared `@impl(Eq)`.
+    pub(super) fn eq_derived(&mut self, b: &mut Builder, self_ty: TyId) -> ExprId {
+        let bool_ty = self.typed.common.bool;
+        let (this, other) = self.deref_params(b, self_ty);
+        match self.typed.types.kind(self_ty).clone() {
+            TyKind::Struct { def, .. } => {
+                let fields = self.typed.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();
+                let mut pairs = Vec::new();
+                for (i, f) in fields.iter().enumerate() {
+                    let field = |b: &mut Builder, base| b.expr(ExprKind::Field { base, field: f.def, index: i as u32 }, f.ty);
+                    let (l, r) = (field(b, this), field(b, other));
+                    let (l, r) = (self.link(b, l, f.ty, false), self.link(b, r, f.ty, false));
+                    pairs.push((l, r, f.ty));
+                }
+                self.all_equal(b, pairs)
+            }
+            TyKind::Enum { .. } => self.match_variants(b, this, self_ty, bool_ty, &mut |this_, b, v, mine| {
+                let variant = v.def;
+                this_.match_variants(b, other, self_ty, bool_ty, &mut |m, b, w, theirs| {
+                    if w.def != variant {
+                        return b.expr(ExprKind::Lit(Lit::Bool(false)), bool_ty);
+                    }
+                    let pairs = mine.iter().zip(theirs).map(|(&(l, ty), (r, _))| (l, r, ty)).collect();
+                    m.all_equal(b, pairs)
+                })
+            }),
+            // the type checker admits no other types
+            _ => b.expr(ExprKind::Lit(Lit::Bool(false)), bool_ty),
+        }
+    }
+
+    /// `eq(l1, r1) && eq(l2, r2) && ..` for the links `l`, `r` to values of type `ty`; `true` for none.
+    fn all_equal(&mut self, b: &mut Builder, pairs: Vec<(ExprId, ExprId, TyId)>) -> ExprId {
+        let bool_ty = self.typed.common.bool;
+        let mut result: Option<ExprId> = None;
+        for (l, r, ty) in pairs {
+            let eq = self.eq_call(b, ty, l, r);
+            result = Some(match result {
+                None => eq,
+                Some(acc) => b.expr(ExprKind::Binary { op: BinOp::And, lhs: acc, rhs: eq }, bool_ty),
+            });
+        }
+        result.unwrap_or_else(|| b.expr(ExprKind::Lit(Lit::Bool(true)), bool_ty))
+    }
+
+    /// `Eq::eq(l, r)` for links to values of type `ty`.
+    fn eq_call(&mut self, b: &mut Builder, ty: TyId, l: ExprId, r: ExprId) -> ExprId {
+        let bool_ty = self.typed.common.bool;
+        let (Some(eq), Some(eq_fn)) = (self.generic.lang.eq, self.generic.lang.eq_fn) else {
+            return b.expr(ExprKind::Lit(Lit::Bool(false)), bool_ty);
+        };
+        let callee = self.resolve_member(eq, eq_fn, ty);
+        b.expr(ExprKind::Call { callee, ty_args: vec![], args: vec![l, r] }, bool_ty)
+    }
+}

@@ -114,7 +114,21 @@ copy enum Shape(
 5. A sum type without `copy` has a destructor (`u0 drop(Self self)` in an inherent impl, or the provided one), like a
    struct. Destroying a value runs an `@implicit` destructor, then destroys the payload of the variant the value
    holds (and only that one).
-6. Values of a sum type cannot be compared with `==`; they are inspected with `match`.
+6. Values of a sum type cannot be compared with `==` unless the enum implements `Eq`; they are inspected with
+   `match`.
+7. *Since 0.0.7 (D143).* `@impl(Clone, Fmt, Eq)` asks the compiler to implement these traits from the payload
+   fields of all variants, as for structs ([Compiler-implemented traits](traits.md#compiler-implemented-traits)):
+   `Clone` clones the payload of the value's variant (no field may hold a link), `Fmt` writes `Circle(1.5)`,
+   `Rect(w: 2, h: 3.5)` or `Point`, and `Eq` compares the variants, then the payload fields. A generic enum
+   implements a trait for the instances whose payload types implement it:
+
+   ```oof
+   @impl(Fmt, Eq)
+   enum Option[T](Some(T value), Nothing)
+
+   io::println(f"{Option::Some(5)}")             // Some(value: 5)
+   u1 same = Option::Some(1) == Option::Some(1)   // true
+   ```
 
 ### Construction
 

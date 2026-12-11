@@ -787,7 +787,7 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     let text = "u8 main() { 0 }\n@!\n";
     assert!(labels(&mut client, text, "@!").is_empty(), "inner attributes only at the start of a module");
     let text = "@impl(\nstruct P(i32 x)\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@impl("), ["Clone", "Fmt"]);
+    assert_eq!(labels(&mut client, text, "@impl("), ["Clone", "Eq", "Fmt"]);
     // the arguments of `@impl` are a snippet, every item says what the attribute does
     let text = "@\nstruct P(i32 x)\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "@"), ["impl"]);

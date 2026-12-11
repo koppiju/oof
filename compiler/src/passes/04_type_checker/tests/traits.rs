@@ -117,7 +117,7 @@ fn clone_and_copy() {
     err("struct C(i32 v)\nimpl Copy for C {}\nu8 main() { 0 }", "`Copy` cannot be implemented explicitly");
 }
 
-/// `@impl(Trait, ...)` asks the compiler to implement traits; it can implement `Clone`
+/// `@impl(Trait, ...)` asks the compiler to implement traits; it can implement `Clone`, `Fmt` and `Eq`
 /// (`docs/language-reference/src/items/traits.md#impl`).
 #[test]
 fn impl_requests() {
@@ -125,7 +125,9 @@ fn impl_requests() {
          `Clone` from `@impl`]");
     warn("@impl(Copy)\ncopy struct S(i32 v)\nu8 main() { 0 }", "`@impl(Copy)` is redundant");
     err("@impl(Copy)\nstruct C(i32 v)\nu8 main() { 0 }", "the move type `C` cannot implement `Copy`");
-    err("@impl(Eq)\nstruct C(i32 v)\nu8 main() { 0 }", "the compiler cannot implement `Eq` for `C` [only `Clone`");
+    err("@impl(Ord)\nstruct C(i32 v)\nu8 main() { 0 }", "the compiler cannot implement `Ord` for `C` [only `Clone`, `Fmt` and `Eq`");
+    // D143: `@impl(Eq)` compares the fields with `==`
+    ok("@impl(Eq)\ncopy struct P(i32 x, u1 y)\nu8 main() { a := P(1, true) == P(1, true); 0 }");
     err("@impl(Clone, Nope)\nstruct C(i32 v)\nu8 main() { 0 }", "cannot find trait `Nope`");
     err("copy struct P(i32 x)\n@impl(P)\nstruct C(i32 v)\nu8 main() { 0 }", "`P` is not a trait");
     err("@impl(Clone[i32])\nstruct C(i32 v)\nu8 main() { 0 }", "the arguments of `@impl` must be trait names");

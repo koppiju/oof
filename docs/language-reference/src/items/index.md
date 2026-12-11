@@ -88,7 +88,7 @@ editors complete from, and suggests the closest name for a misspelled one).
 
 | Attribute | Applies to | Meaning | Described in |
 |---|---|---|---|
-| `@impl(Trait, ...)` | struct | the compiler implements the traits (`Clone`, `Fmt`) | [Traits](traits.md#compiler-implemented-traits) |
+| `@impl(Trait, ...)` | struct, enum (*since 0.0.7*) | the compiler implements the traits (`Clone`, `Fmt`, `Eq`) | [Traits](traits.md#compiler-implemented-traits) |
 | `@implicit_discardable` | function, method | result may be ignored | [Functions](functions.md#discarding-results) |
 | `@implicit` | `drop` | the destructor runs implicitly (*since 0.0.5*; destructors are explicit otherwise) | [Object lifecycle](../ownership/lifecycle.md#destructors) |
 | `@implicit` | `init` constructor (planned), `extend` entry | enables implicit conversions | [Structs](structs.md#implicit-constructors), [`extend`](extend.md) |

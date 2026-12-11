@@ -356,8 +356,8 @@ impl<'p> Checker<'p> {
         self.diags.push(d);
     }
 
-    /// Impls of the intrinsic traits that the language already provides: `Clone` of copy types and of structs
-    /// declared `@impl(Clone)`, `Eq` of types with a built-in `==`.
+    /// Impls of the intrinsic traits that the language already provides: `Clone` of copy types, `Eq` of types with a
+    /// built-in `==`, and `Clone` and `Eq` of the structs and enums declared `@impl(..)` with them.
     fn check_intrinsic_conflict(&mut self, def: DefId, tr: DefId, self_ty: TyId) {
         let span = self.program.def(def).span;
         let ts = self.ty_str(self_ty);
@@ -368,16 +368,12 @@ impl<'p> Checker<'p> {
                     .note("copy types are cloned by copying")
                     .hint("remove the impl");
                 self.emit(d);
-            } else if let TyKind::Struct { def, .. } = self.kind_of(self_ty)
-                && self.derived_clone.contains(&def)
-            {
-                let label = self.def_label(def, format!("`{ts}` is declared here"));
-                let d = self
-                    .err(span, format!("`{ts}` is declared `@impl(Clone)` and cannot implement `Clone` explicitly too"))
-                    .with_label(label)
-                    .hint("remove `Clone` from `@impl(..)`, or remove this impl");
-                self.emit(d);
+            } else {
+                self.report_derived_and_explicit(def, tr, self_ty, &self.derived_clone.clone());
             }
+        }
+        if Some(tr) == self.lang.eq {
+            self.report_derived_and_explicit(def, tr, self_ty, &self.derived_eq.clone());
         }
         if Some(tr) == self.lang.eq && self.supports_eq(self_ty) && !self.is_error_or_never(self_ty) {
             let d = self
@@ -385,6 +381,22 @@ impl<'p> Checker<'p> {
                 .hint("remove the impl");
             self.emit(d);
         }
+    }
+
+    /// The impl `def` of the trait `tr` for a struct or enum `self_ty` that `@impl(..)` asks the compiler to
+    /// implement (`derived`): the type would implement it twice.
+    fn report_derived_and_explicit(&mut self, def: DefId, tr: DefId, self_ty: TyId, derived: &HashSet<DefId>) {
+        let (TyKind::Struct { def: ty_def, .. } | TyKind::Enum { def: ty_def, .. }) = self.kind_of(self_ty) else { return };
+        if !derived.contains(&ty_def) {
+            return;
+        }
+        let (ts, tn) = (self.ty_str(self_ty), self.program.def(tr).name.clone());
+        let label = self.def_label(ty_def, format!("`{ts}` is declared here"));
+        let d = self
+            .err(self.program.def(def).span, format!("`{ts}` is declared `@impl({tn})` and cannot implement `{tn}` explicitly too"))
+            .with_label(label)
+            .hint(format!("remove `{tn}` from `@impl(..)`, or remove this impl"));
+        self.emit(d);
     }
 
     /// At most one impl of a trait for a type (`docs/language-reference/src/items/traits.md#the-orphan-rule`, rule 4). Impls

@@ -67,11 +67,11 @@ impl AttrSpec {
 pub const ATTRIBUTES: &[AttrSpec] = &[
     AttrSpec {
         name: "impl",
-        targets: &[AttrTarget::Struct],
-        args: &["Clone", "Fmt"],
+        targets: &[AttrTarget::Struct, AttrTarget::Enum],
+        args: &["Clone", "Fmt", "Eq"],
         optional_args: false,
-        doc: "lets the compiler implement the listed traits field by field: `Clone` (a deep copy) and `Fmt` (formatting \
-              as `Point(x: 1, y: 2)`)",
+        doc: "lets the compiler implement the listed traits field by field: `Clone` (a deep copy), `Fmt` (formatting \
+              as `Point(x: 1, y: 2)` or `Some(1)`) and `Eq` (`==`: the variant, then every field)",
     },
     AttrSpec {
         name: "implicit",

@@ -21,6 +21,14 @@ use crate::datastructures::attributes::{ATTRIBUTES, AttrTarget, attribute, attri
 use crate::utils::diag::Diag;
 use crate::utils::suggest::closest;
 
+/// A struct or enum with an `@impl(..)` request: its definition, name, `copy` modifier and keyword.
+struct DeclaredType<'a> {
+    def: DefId,
+    name: &'a ast::Ident,
+    copy: Option<Span>,
+    keyword: &'static str,
+}
+
 /// How a struct or enum is declared (D137), with the span of its modifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TypeDecl {
@@ -149,11 +157,13 @@ impl<'p> Checker<'p> {
         self.emit(d);
     }
 
-    /// Records the traits that `@impl(Trait, ...)` asks the compiler to implement: `Clone` and `Fmt` (D115); `Clone`
-    /// (and `Copy`) on a copy struct is redundant.
+    /// Records the traits that `@impl(Trait, ...)` asks the compiler to implement for structs and enums (D143):
+    /// `Clone`, `Fmt` (D115) and `Eq`; `Clone` (and `Copy`) on a copy type is redundant.
     pub(super) fn collect_impl_requests(&mut self) {
-        let items: Vec<_> = self.struct_items.iter().map(|(d, (m, i, s))| (*d, *m, *i, *s)).collect();
-        for (def, module, item, s) in items {
+        let structs = self.struct_items.iter().map(|(d, (m, i, s))| (*d, *m, *i, &s.name, s.copy, "struct"));
+        let enums = self.enum_items.iter().map(|(d, (m, i, e))| (*d, *m, *i, &e.name, e.copy, "enum"));
+        let items: Vec<_> = structs.chain(enums).collect();
+        for (def, module, item, name, copy, keyword) in items {
             self.enter_module(module);
             for a in item.attrs.iter().filter(|a| a.name.name == "impl") {
                 if a.args.is_empty() {
@@ -161,7 +171,8 @@ impl<'p> Checker<'p> {
                 }
                 for arg in &a.args {
                     if let Some(tr) = self.requested_trait(arg) {
-                        self.impl_request(def, s, tr, arg);
+                        let ty = DeclaredType { def, name, copy, keyword };
+                        self.impl_request(&ty, tr, arg);
                     }
                 }
             }
@@ -183,10 +194,10 @@ impl<'p> Checker<'p> {
         self.resolve_trait(path, arg.span)
     }
 
-    /// `@impl(tr)` on the struct `def`.
-    fn impl_request(&mut self, def: DefId, s: &ast::StructItem, tr: DefId, arg: &ast::Expr) {
-        let (name, tn) = (&s.name.name, self.program.def(tr).name.clone());
-        if let Some(copy) = s.copy
+    /// `@impl(tr)` on the struct or enum `ty`.
+    fn impl_request(&mut self, ty: &DeclaredType, tr: DefId, arg: &ast::Expr) {
+        let (def, name, tn) = (ty.def, &ty.name.name, self.program.def(tr).name.clone());
+        if let Some(copy) = ty.copy
             && (Some(tr) == self.lang.clone || Some(tr) == self.lang.copy)
         {
             let msg = format!("`@impl({})` is redundant: `{}` is a copy type", tn, name);
@@ -198,17 +209,19 @@ impl<'p> Checker<'p> {
         } else if Some(tr) == self.lang.copy {
             let msg = format!("the move type `{}` cannot implement `Copy`", name);
             let d = Diag::error(self.module, arg.span, msg)
-                .label(self.module, s.name.span, format!("`{}` is declared without `copy`", name))
-                .note(format!("hint: declare `copy struct {}` if all its fields are copy types", name));
+                .label(self.module, ty.name.span, format!("`{}` is declared without `copy`", name))
+                .note(format!("hint: declare `copy {} {}` if all its fields are copy types", ty.keyword, name));
             self.diags.push(d);
         } else if Some(tr) == self.lang.clone {
             self.derived_clone.insert(def);
             self.clone_requests.insert(def, arg.span);
         } else if Some(tr) == self.lang.fmt {
             self.derived_fmt.insert(def);
+        } else if Some(tr) == self.lang.eq {
+            self.derived_eq.insert(def);
         } else {
             let msg = format!("the compiler cannot implement `{}` for `{}`", tn, name);
-            let why = "only `Clone` and `Fmt` can be requested with `@impl`";
+            let why = "only `Clone`, `Fmt` and `Eq` can be requested with `@impl`";
             self.error_because(arg.span, msg, why, format!("write `impl {} for {} {{ .. }}`", tn, name));
         }
     }
@@ -356,49 +369,64 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// `@impl(Tr)` of the trait `tr` (`Clone` or `Fmt`, `docs/language-reference/src/items/structs.md#impl`) on the
-    /// struct `def`: every field type must implement `tr` (fields whose type depends on a type parameter: for the
-    /// instances that do); `does` says what the implementation does with every field.
-    pub(super) fn check_derived_fields(&mut self, def: DefId, s: &ast::StructItem, tr: DefId, does: &str) {
-        let sig = self.structs[&def].clone();
+    /// `@impl(Tr)` of the trait `tr` (`Clone`, `Fmt` or `Eq`, `docs/language-reference/src/items/structs.md#impl`)
+    /// on the struct or enum `def` named `name` with the `members` (fields, or the payload fields of all variants):
+    /// every member type must implement `tr` (members whose type depends on a type parameter: for the instances that
+    /// do); `does` says what the implementation does with every member.
+    pub(super) fn check_derived_fields(&mut self, name: &str, members: &[Member], tr: DefId, does: &str) {
         let tn = self.program.def(tr).name.clone();
-        for (f, ast_f) in sig.fields.iter().zip(&s.fields) {
-            if !self.types.has_params(f.ty) && !self.implements(f.ty, tr) {
-                let ts = self.ty_str(f.ty);
-                let msg = format!("field `{}` of type `{}` does not implement `{tn}`", f.name, ts);
+        for m in members {
+            if !self.types.has_params(m.ty) && !self.implements(m.ty, tr) {
+                let ts = self.ty_str(m.ty);
+                let msg = format!("{} of type `{}` does not implement `{tn}`", m.desc, ts);
                 self.error_because(
-                    ast_f.span,
-                    format!("`@impl({tn})` is not possible for `{}`: {}", s.name.name, msg),
+                    m.span,
+                    format!("`@impl({tn})` is not possible for `{name}`: {msg}"),
                     does,
-                    format!("implement `{tn}` for `{ts}`, or write `impl {tn} for {} {{ .. }}` by hand", s.name.name),
+                    format!("implement `{tn}` for `{ts}`, or write `impl {tn} for {name} {{ .. }}` by hand"),
                 );
             }
         }
     }
 
-    /// `@impl(Clone)` on the struct `def` (D138): no field may hold a link (or slice), also not inside an
+    /// The traits requested with `@impl(..)` of the struct or enum `def` named `name` with the `members`, checked
+    /// against its members (`Clone` also against links, D138).
+    pub(super) fn check_derived_traits(&mut self, def: DefId, name: &ast::Ident, members: &[Member]) {
+        if let Some(clone) = self.lang.clone.filter(|_| self.derived_clone.contains(&def))
+            && !self.check_derived_clone_links(def, name, members)
+        {
+            self.check_derived_fields(&name.name, members, clone, "the implicit `clone` clones every field");
+        }
+        if let Some(fmt) = self.lang.fmt.filter(|_| self.derived_fmt.contains(&def)) {
+            self.check_derived_fields(&name.name, members, fmt, "the implicit `fmt` writes every field");
+        }
+        if let Some(eq) = self.lang.eq.filter(|_| self.derived_eq.contains(&def)) {
+            self.check_derived_fields(&name.name, members, eq, "the implicit `eq` compares every field");
+        }
+    }
+
+    /// `@impl(Clone)` on the struct or enum `def` (D138): no member may hold a link (or slice), also not inside an
     /// optional, an array or an inline struct or enum. A clone made field by field would link into the original
     /// value (a cloned list node's `prev` points into the old list), and copying a `&mut` link out of the
     /// read-only `&Self` would give write access through it. The error is reported at `Clone` in the attribute,
-    /// with a label on every such field. Returns whether it was reported.
-    pub(super) fn check_derived_clone_links(&mut self, def: DefId, s: &ast::StructItem) -> bool {
-        let sig = self.structs[&def].clone();
+    /// with a label on every such member. Returns whether it was reported.
+    fn check_derived_clone_links(&mut self, def: DefId, name: &ast::Ident, members: &[Member]) -> bool {
         let mut linking = Vec::new();
-        for (f, ast_f) in sig.fields.iter().zip(&s.fields) {
-            if let Some(link) = self.link_stored_inline(f.ty, &mut Vec::new()) {
-                let (ty, link) = (self.ty_str(f.ty), self.ty_str(link));
+        for m in members {
+            if let Some(link) = self.link_stored_inline(m.ty, &mut Vec::new()) {
+                let (ty, link) = (self.ty_str(m.ty), self.ty_str(link));
                 let label = match ty == link {
-                    true => format!("`{}` holds a link (`{ty}`)", f.name),
-                    false => format!("`{}` holds a link: `{ty}` stores `{link}`", f.name),
+                    true => format!("{} holds a link (`{ty}`)", m.desc),
+                    false => format!("{} holds a link: `{ty}` stores `{link}`", m.desc),
                 };
-                linking.push((ast_f.span, label));
+                linking.push((m.span, label));
             }
         }
         if linking.is_empty() {
             return false;
         }
-        let name = &s.name.name;
-        let at = self.clone_requests.get(&def).copied().unwrap_or(s.name.span);
+        let name = &name.name;
+        let at = self.clone_requests.get(&def).copied().unwrap_or(self.program.def(def).span);
         let msg = format!("`Clone` cannot be implemented for `{name}`: it has fields that hold links");
         let mut d = self.err(at, msg);
         for (span, label) in linking {

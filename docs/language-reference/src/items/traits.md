@@ -291,7 +291,7 @@ case `e` is cloned `N - 1` times.
 
 ## Compiler-implemented traits
 
-The attribute `@impl(Trait, ...)` on a struct asks the compiler to implement the listed traits, instead of
+The attribute `@impl(Trait, ...)` on a struct or (*since 0.0.7*) an enum asks the compiler to implement the listed traits, instead of
 writing the impls by hand:
 
 ```oof
@@ -299,8 +299,8 @@ writing the impls by hand:
 struct Document([char] title, [[char]] paragraphs)
 ```
 
-1. The arguments are paths to traits. `@impl` is allowed only on structs; an `@impl` without arguments
-   is a compile error.
+1. The arguments are paths to traits. `@impl` is allowed on structs and enums; an `@impl` without arguments
+   is a compile error. On an enum, the *fields* below are the payload fields of all its variants (D143).
 2. `@impl(Clone)` on a struct without `copy` synthesizes a field-wise `clone`: `Self(f1.clone(), ..., fn.clone())`. Every field type
    must implement `Clone` (copy types do); otherwise each offending field is reported. A field whose type depends
    on a type parameter is checked per instance: `clone` exists for the instances whose fields are clone types.
@@ -311,8 +311,22 @@ struct Document([char] title, [[char]] paragraphs)
    compiler warns. `@impl(Copy)` on a struct without `copy` is a compile error.
 4. `@impl(Fmt)` (*since 0.0.7*) synthesizes a `fmt` that writes `Name(field: value, ..)`, each field by its own
    formatting; every field type must implement [`Fmt`](../expr/format.md). It is allowed on copy structs too.
-5. In general, the compiler can implement a trait for a type only if every field implements that trait. Currently
-   it can implement `Clone` and `Fmt`; other traits (`Eq`, `Ord`, ...) in `@impl` are compile errors and are
+5. `@impl(Eq)` (*since 0.0.7*) synthesizes `eq`, so that `==` and `!=` compare the values: a struct field by
+   field, an enum by its variant and then the payload fields. Every field type must implement `Eq`.
+6. On an enum, `Clone` clones the payload of the value's variant (through owners: a new owner of a clone of the
+   target), and `Fmt` writes the variant's name with its payload in parentheses, `Some(1)`, `Rect(w: 2, h: 3.5)` for
+   a record variant, `Point` for a variant without payload:
+
+   ```oof
+   @impl(Fmt, Clone, Eq)
+   enum Option[T](Some(T value), Nothing)
+
+   a := Option::Some(5)
+   io::println(f"{a} {a == a.clone()}")    // Some(value: 5) true
+   ```
+
+7. In general, the compiler can implement a trait for a type only if every field implements that trait. Currently
+   it can implement `Clone`, `Fmt` and `Eq`; other traits (`Ord`, ...) in `@impl` are compile errors and are
    implemented with an `impl` block.
 
 ## Comparison traits

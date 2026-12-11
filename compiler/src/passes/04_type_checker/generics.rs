@@ -362,7 +362,9 @@ impl<'p> Checker<'p> {
         if Some(tr) == lang.clone && self.is_intrinsic_clone(ty) {
             return true;
         }
-        if (Some(tr) == lang.eq && self.supports_eq(ty)) || (Some(tr) == lang.ord && self.supports_ord(ty)) {
+        if Some(tr) == lang.eq && (self.supports_eq(ty) || self.is_derived_eq(ty))
+            || Some(tr) == lang.ord && self.supports_ord(ty)
+        {
             return true;
         }
         if Some(tr) == lang.fmt && self.is_intrinsic_fmt(ty) {
@@ -412,11 +414,36 @@ impl<'p> Checker<'p> {
         match self.kind_of(ty) {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
             TyKind::Slice { elem, .. } | TyKind::Array { elem, .. } | TyKind::Buffer(elem) => elem == self.common.char,
-            TyKind::Struct { def, args } if self.derived_fmt.contains(&def) => {
-                let fields = self.struct_field_tys(def, &args);
+            TyKind::Struct { def, args } | TyKind::Enum { def, args } if self.derived_fmt.contains(&def) => {
+                let fields = self.member_tys(def, &args);
                 fields.into_iter().all(|f| self.implements(f, fmt))
             }
             _ => false,
+        }
+    }
+
+    /// Whether the language implements `Eq` for `ty` beyond the built-in `==`: the structs and enums declared
+    /// `@impl(Eq)` whose fields (payload fields) implement it (D143).
+    pub(super) fn is_derived_eq(&mut self, ty: TyId) -> bool {
+        let Some(eq) = self.lang.eq else { return false };
+        match self.kind_of(ty) {
+            TyKind::Struct { def, args } | TyKind::Enum { def, args } if self.derived_eq.contains(&def) => {
+                let fields = self.member_tys(def, &args);
+                fields.into_iter().all(|f| self.implements(f, eq))
+            }
+            _ => false,
+        }
+    }
+
+    /// The field types of the struct, or the payload types of every variant of the enum, `def` with type arguments
+    /// `args`.
+    fn member_tys(&mut self, def: DefId, args: &[TyId]) -> Vec<TyId> {
+        match self.enums.get(&def) {
+            Some(e) => {
+                let tys: Vec<TyId> = e.variants.iter().flat_map(|v| v.fields.iter().copied()).collect();
+                tys.into_iter().map(|t| self.types.subst(t, args)).collect()
+            }
+            None => self.struct_field_tys(def, args),
         }
     }
 
@@ -433,8 +460,8 @@ impl<'p> Checker<'p> {
                 TyKind::Owner { target, .. } => self.implements(target, clone),
                 _ => false,
             },
-            TyKind::Struct { def, args } if self.derived_clone.contains(&def) => {
-                let fields = self.struct_field_tys(def, &args);
+            TyKind::Struct { def, args } | TyKind::Enum { def, args } if self.derived_clone.contains(&def) => {
+                let fields = self.member_tys(def, &args);
                 fields.into_iter().all(|f| self.implements(f, clone))
             }
             _ => false,

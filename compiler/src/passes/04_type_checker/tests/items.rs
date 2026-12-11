@@ -35,6 +35,25 @@ fn user_defined_constructors_overload_the_field_wise_one() {
     ok(&format!("{}u8 main() {{ q := Q(s: 1); r := Q(v: 1); 0 }}", q));
 }
 
+/// D143: `@impl(..)` on enums derives `Clone`, `Fmt` and `Eq` from the payload fields of every variant; `Clone`
+/// rejects link fields (D138), naming the variant's field.
+#[test]
+fn derived_traits_of_enums() {
+    ok("@impl(Clone, Fmt, Eq)\nenum E(A(i32), B(i32 x, u1 y), C)\nu8 main() { e := E::A(1); f := e.clone(); u1 s = e == f; 0 }");
+    ok("@impl(Fmt, Eq)\nenum O[T](S(T v), N)\nu8 main() { a := O::S(1); u1 s = a == O::S(2); 0 }");
+    err_labeled(
+        "@impl(Clone)\nenum E(A(i32), L(&i32 r))\nu8 main() { 0 }",
+        "`Clone` cannot be implemented for `E`: it has fields that hold links",
+        &["field `r` of variant `L` holds a link (`&i32`)"],
+    );
+    err("@impl(Eq)\nenum E(A(*i32))\nu8 main() { 0 }", "payload 1 of variant `A` of type `*i32` does not implement `Eq`");
+    err(
+        "use std.cmp\n@impl(Eq)\nenum E(A(i32))\nimpl cmp::Eq for E { u1 .eq(&Self o) { true } }\nu8 main() { 0 }",
+        "`E` is declared `@impl(Eq)` and cannot implement `Eq` explicitly too",
+    );
+    err("@impl(Ord)\nenum E(A(i32))\nu8 main() { 0 }", "only `Clone`, `Fmt` and `Eq` can be requested");
+}
+
 /// D140: an `init` with exactly the field types replaces the field-wise constructor for every call `T(..)` (also in
 /// the type's module and with `new`); `Self(..)` stays the field-wise constructor, and `T(..)` inside the `init` that
 /// it would call again is warned about.
@@ -157,7 +176,7 @@ fn removed_and_misplaced_type_attributes() {
     err("@copy\ncopy struct S(i32 v)\nu8 main() { 0 }", "hint: declare a copy type");
     err("@clone\nstruct C(*i32 v)\nu8 main() { 0 }", "hint: write `@impl(Clone)`");
     err("@copy\ncopy enum E(A)\nu8 main() { 0 }", "the attribute `@copy` does not exist");
-    err("@impl(Clone)\ncopy enum E(A)\nu8 main() { 0 }", "`@impl` cannot be written on enums [`@impl` applies to structs");
+    warn("@impl(Clone)\ncopy enum E(A)\nu8 main() { 0 }", "`@impl(Clone)` is redundant: `E` is a copy type");
     err("@impl(Clone)\nu8 main() { 0 }", "`@impl` cannot be written on functions");
     // the attribute table (`datastructures::attributes`): unknown attributes and attributes in the wrong place
     err("@tls\nstruct S(i32 v)\nu8 main() { 0 }", "`@tls` cannot be written on structs [`@tls` applies to global variables");

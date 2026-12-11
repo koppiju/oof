@@ -1,0 +1,42 @@
+//@ run
+// D143: `@impl(..)` on enums. `Fmt` writes the variant and its payload, `Clone` clones the payload (deeply, through
+// owners), `Eq` compares the variants and then the payload fields; generic enums derive them for every instance
+// whose payload types implement the trait.
+use std.io
+
+@impl(Fmt, Clone, Eq)
+enum Option[T](Some(T value), Nothing)
+
+@impl(Fmt, Clone, Eq)
+enum Shape(Circle(f64), Rect(f64 w, f64 h), Point)
+
+@impl(Fmt, Eq)
+copy struct Pair(i32 a, u1 b)
+
+@impl(Clone)
+enum Tree(Leaf(i32), Node(*Tree, *Tree))
+
+i32 sum(&Tree t) {
+    match t {
+        Tree::Leaf(v) => v,
+        Tree::Node(l, r) => sum(&*l) + sum(&*r),
+    }
+}
+
+u8 main() {
+    a := Option::Some(5)
+    n := Option[i32]::Nothing
+    io::println(f"{a} {n}")
+    r := Shape::Rect(2.0, 3.5)
+    io::println(f"{r} {Shape::Circle(1.5)} {Shape::Point}")
+    copy := r.clone()
+    io::println(f"{copy == r} {copy == Shape::Point} {a == Option::Some(5)} {a == n} {a != Option::Some(6)}")
+    p := Pair(1, true)
+    io::println(f"{p} {p == Pair(1, true)} {p == Pair(1, false)}")
+    t := Tree::Node(new Tree::Leaf(1), new Tree::Node(new Tree::Leaf(2), new Tree::Leaf(3)))
+    u := t.clone()
+    io::println(f"{sum(&t)} {sum(&u)}")
+    nested := Option::Some(Option::Some(r))
+    io::println(f"{nested}")
+    0
+}
