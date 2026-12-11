@@ -1,0 +1,16 @@
+//@ run
+//@ report: 0 checks
+//@ report: 4 of 4 runtime operations eliminated statically
+// a thread-local global no view is ever held on gets no access checks (not even ones proven statically), even
+// though a `lock` block views a local of its type: only the operations on the local remain
+use std.io
+struct C(i64 a)
+@tls mut C T = C(1)
+u0 bump() { T.a += 1 }
+u8 main() {
+    mut C l = C(5)
+    lock l as mut x { x.a += 1 }
+    bump()
+    io::println(f"{l.a} {T.a}")
+    0
+}

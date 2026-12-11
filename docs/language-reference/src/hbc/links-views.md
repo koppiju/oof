@@ -108,6 +108,13 @@ and has not joined) and those its callers hold at the call.
   writes to its elements through a link to the struct holding the array, or through a slice, are checked
   (*preview*). Functions that are called through function pointers are assumed to run under every view of the
   program.
+- A mutable global variable (`mut`, thread-local) is a root of its own type. A view on it (a `lock` block on it, an
+  arm binding in place into it) is held on that root, so an access to the global is checked when a conflicting view
+  may be held on it, also in a function that names the global directly or reaches it through a link (*preview*;
+  before, such conflicts went unnoticed). Such a global carries the metadata of a root, like a shared-mutable one,
+  if a view on it is registered or a link to it is created somewhere in the program; otherwise no view can be held
+  on it and its accesses are not checked. An immutable global is never written, so no view on it can be broken:
+  its accesses are never checked, and threads may lock and link it at the same time.
 - *Preview.* A function run as a task runs under the views held where the task is started (and those the starting
   code runs under), like a called function, not under every view of the program. Another thread's `lock` block or
   match arm can only hold a view on storage that thread reaches: a task reaches its own storage, `sync` storage

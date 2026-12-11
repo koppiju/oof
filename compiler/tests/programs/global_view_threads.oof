@@ -1,0 +1,26 @@
+//@ run
+// Views on thread-local globals (each a storage root of its own): every thread has its own copies with their own
+// views. Functions that write the globals outside the views of their callers, also in another thread, pass their
+// checks; a link to a global given to a function that matches it in place registers the view on the global's root.
+use std.io
+use std.thread
+struct C(i64 n)
+@tls mut ?C T = some(C(1))
+@tls mut C U = C(0)
+u0 reset() {
+    T = some(C(10))
+    U = C(5)
+}
+u0 bump(&mut ?C t) { if some(c) = &mut *t { c.n += 1 } }
+i64 run() {
+    reset()
+    bump(&mut T)
+    lock U as mut u { u.n += 1 }
+    if some(c) = &T { return c.n + U.n }
+    0
+}
+u8 main() {
+    t := thread::spawn run()
+    io::println(f"{run()} {t->join()}")
+    0
+}

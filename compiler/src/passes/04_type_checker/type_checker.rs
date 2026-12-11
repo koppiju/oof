@@ -427,6 +427,12 @@ impl<'p> Checker<'p> {
                 .filter(|(_, (_, item, _))| Self::has_attr(&item.attrs, "tls"))
                 .map(|(d, _)| *d)
                 .collect(),
+            mut_statics: self
+                .static_items
+                .iter()
+                .filter(|(_, (_, _, s))| s.modifier == ast::DeclModifier::Mut)
+                .map(|(d, _)| *d)
+                .collect(),
             statics: self.statics,
             static_conds: self.static_conds,
             contexts: HashMap::new(),

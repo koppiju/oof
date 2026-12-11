@@ -80,12 +80,19 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::types::def::DefId;
 
-/// Possible root types of the storage root containing `p` (empty for globals, which carry no metadata). A place
+/// Possible root types of the storage root containing `p`: for a global it does not leave, the global's type if it
+/// is declared `mut` (a `lock` block or an arm on it holds a view on it); none for a `sync` global, whose accesses
+/// hold its lock, and for an immutable one, which is never written, so that no view on it can be broken. A place
 /// reached through the target of a link parameter ([`foreign::through_param`]) lies in a root of the types its
 /// arguments point into as well ([`TypeRel::param_target_roots`], [`foreign::param_roots`]).
 pub(crate) fn place_roots(rel: &TypeRel, body: &Body, p: &Place) -> TySet {
-    if p.global.is_some() && rel.first_crossing(&body.locals, p).1 == Crossing::None {
-        return TySet::default();
+    if let Some(g) = p.global
+        && rel.first_crossing(&body.locals, p).1 == Crossing::None
+    {
+        return match rel.tcx.typed.mut_statics.contains(&g) {
+            true => TySet::one(rel.tcx.static_ty(g)),
+            false => TySet::default(),
+        };
     }
     let types = match rel.crossing_roots(&rel.last_crossing(&body.locals, p)) {
         Some(r) => r,
@@ -270,7 +277,7 @@ impl Access<'_> {
             let view_roots: BTreeSet<ViewRoot> =
                 view.ops.iter().flat_map(|(op, _)| roots_at.view_roots(*op)).collect();
             let same_private = roots.iter().any(|r| *r != ViewRoot::Shared && view_roots.contains(r));
-            // a root without metadata (a global) carries no views
+            // a root without metadata (a `sync` global: no root types) carries no views
             if (same_private && !types.is_empty()) || (shared && view_roots.contains(&ViewRoot::Shared) && view.types.intersects(&types)) {
                 reasons.extend(self.own_view_reasons(rel, body, view, same_private));
             }

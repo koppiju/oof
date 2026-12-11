@@ -1,0 +1,23 @@
+//@ run
+// an immutable global is never written, so a view on it is never broken: threads lock it and link it at the same
+// time without metadata on it (no false access conflict with full instrumentation)
+use std.io
+use std.thread
+struct C(i64 a, i64 b)
+C G = C(2, 3)
+i64 get(&C c) { c.a + c.b }
+i64 work() {
+    mut i64 s = 0
+    for _ in 0..20000 {
+        lock G as x { s += x.a }
+        s += get(&G)
+    }
+    s
+}
+u8 main() {
+    t1 := thread::spawn work()
+    t2 := thread::spawn work()
+    s := work()
+    io::println(f"{s + t1->join() + t2->join()}")
+    0
+}

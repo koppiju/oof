@@ -24,9 +24,10 @@
 //!    maybe-moved per move path), diagnostics for uses of uninitialized or moved places, and the elaboration of
 //!    drops: drops of definitely uninitialized places are removed, drops of maybe-initialized places get drop
 //!    flags, partially moved structs run their destructor (told which fields are available), scope-exit groups get
-//!    their lifetime check `L`, overwrites destroy the old value as a group of its own;
-//! 4. per body, finalization: unreachable blocks are removed ([`cfg`]) and instrumentation ids get their final
-//!    ordinals ([`sites`]).
+//!    their lifetime check `L`, overwrites destroy the old value as a group of its own; then unreachable blocks are
+//!    removed ([`cfg`]);
+//! 4. finalization: the access checks on globals no view is held on are removed ([`viewed_globals`]), and per body
+//!    instrumentation ids get their final ordinals ([`sites`]).
 //!
 //! **Invariants of the output:** every block is reachable; every `DestroyGroup` is elaborated (only places that
 //! are definitely initialized where it runs, or guarded by a drop flag); no `Drop` marker of an initialized place
@@ -47,6 +48,7 @@
 //!   calls of fallible functions, `oof`), `access` and `receiver_moves`,
 //! - `elaborate.rs`: drop elaboration, with the sub-modules in `elaborate/`: `move_paths`, `dataflow`,
 //!   `diagnostics`, `plan` and `rewrite`,
+//! - `viewed_globals.rs`: the globals a view may be held on,
 //! - `sites.rs`: instrumentation sites and their final numbering,
 //! - `cfg.rs`: control-flow graph helpers (successors, reachability),
 //! - `pretty.rs`: the textual form of MIR (debugging, snapshot tests, `OOFC_DUMP_MIR`).
@@ -62,6 +64,7 @@ mod lower;
 pub mod pretty;
 mod sites;
 mod ty_cx;
+mod viewed_globals;
 
 use std::collections::HashMap;
 
@@ -81,6 +84,7 @@ pub(crate) use self::cfg::{predecessors, reachable, successors, successors_mut};
 pub(crate) use self::last_use::{effect_of, mentions_of_terminator};
 pub(crate) use self::sites::Sites;
 pub(crate) use self::ty_cx::{PTy, TyCx};
+pub(crate) use self::viewed_globals::viewed_globals;
 
 /// The MIR of a program.
 #[derive(Debug, Default)]
@@ -173,7 +177,8 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
     // phase 2: over all bodies
     out.diags.extend(lower::moved_fields_read_by_destructors(&tcx, lowered.iter().map(|(m, body, _)| (*m, body))));
     out.diags.extend(lower::unpacked_linked_receivers(&tcx, lowered.iter().map(|(m, body, _)| (*m, body))));
-    // phases 3-4 per body
+    // phase 3 per body
+    let mut elaborated_bodies = Vec::new();
     for (module, mut body, mut sites) in lowered {
         cancel::checkpoint();
         let elaborated = elaborate::elaborate(&tcx, &mut body, &mut sites, module);
@@ -186,6 +191,12 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
             }
         }
         cfg::remove_unreachable(&mut body);
+        elaborated_bodies.push((body, sites));
+    }
+    // phase 4
+    let viewed = viewed_globals(typed, elaborated_bodies.iter().map(|(body, _)| body));
+    for (mut body, sites) in elaborated_bodies {
+        viewed_globals::strip_unviewed(&tcx, &mut body, &viewed);
         sites::renumber(&mut body, &sites, &mut out.instrs);
         out.bodies.insert(body.owner, body);
     }

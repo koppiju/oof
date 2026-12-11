@@ -7,6 +7,11 @@
 //! thread runs when it starts — the main thread after `oof_init_globals`, the thread of a context through the hooks
 //! of the runtime (`oofrt_thread_hooks`). They are destroyed in the reverse order: `oof_drop_tls` when a thread
 //! ends (the main thread's after `main` returns), then `oof_drop_globals`.
+//!
+//! A `sync` global, and a mutable global that a `lock` block or an arm with in-place bindings may hold a view on
+//! ([`viewed_globals`](crate::passes::mir_build::viewed_globals)), is *rooted*: a storage root of its own with
+//! metadata next to its value (`oof_g_N.v`), for its lock, or for the views, which the access checks of any function
+//! that uses the global directly read.
 
 use std::fmt::Write as _;
 
@@ -99,9 +104,24 @@ impl<'a> Cx<'a> {
         self.typed.init_order.iter().copied().filter(|d| self.typed.tls_statics.contains(d) == tls).collect()
     }
 
-    /// The C expression of the storage of the global `def` (a `sync` global's value is next to its header).
+    /// Whether the global `def` is a storage root of its own (see the module documentation).
+    pub(crate) fn rooted_global(&self, def: DefId) -> bool {
+        self.typed.sync_statics.contains(&def)
+            || self.viewed_globals.contains(&def) && !self.is_zst(self.typed.statics[&def].0)
+    }
+
+    /// The rooted globals of the group (`@tls` ones if `tls`), in the order of their definitions.
+    fn rooted_in_group(&self, tls: bool) -> Vec<DefId> {
+        let mut rooted: Vec<DefId> = self.typed.sync_statics.iter().chain(&self.viewed_globals).copied().collect();
+        rooted.retain(|d| self.rooted_global(*d) && self.typed.tls_statics.contains(d) == tls);
+        rooted.sort();
+        rooted.dedup();
+        rooted
+    }
+
+    /// The C expression of the storage of the global `def` (a rooted global's value is next to its header).
     fn global_value(&self, def: DefId) -> String {
-        let field = if self.typed.sync_statics.contains(&def) { ".v" } else { "" };
+        let field = if self.rooted_global(def) { ".v" } else { "" };
         format!("oof_g_{}{field}", def.0)
     }
 
@@ -109,12 +129,8 @@ impl<'a> Cx<'a> {
     fn init_fn(&mut self, tls: bool) -> String {
         let name = if tls { "oof_init_tls" } else { "oof_init_globals" };
         let mut out = format!("static void {name}(void) {{\n");
-        if !tls {
-            let mut sync: Vec<DefId> = self.typed.sync_statics.iter().copied().collect();
-            sync.sort();
-            for enter in sync.into_iter().filter_map(|def| self.sync_global_enter(def)) {
-                let _ = writeln!(out, "    {enter}");
-            }
+        for enter in self.rooted_in_group(tls).into_iter().filter_map(|def| self.rooted_global_enter(def)) {
+            let _ = writeln!(out, "    {enter}");
         }
         for def in self.group(tls) {
             if self.typed.static_consts.contains_key(&def) || !self.bodies.contains_key(&def) {
@@ -143,13 +159,15 @@ impl<'a> Cx<'a> {
             let g = self.glue(ty);
             let _ = writeln!(out, "    {g}(&{});", self.global_value(def));
         }
+        for leave in self.rooted_in_group(tls).into_iter().filter_map(|def| self.rooted_global_leave(def)) {
+            let _ = writeln!(out, "    {leave}");
+        }
         out.push_str("}\n\n");
         out
     }
 
     /// The C definition of the global `def`: a constant for a folded one, otherwise zero-initialized storage —
-    /// thread-local for a `@tls` global, with the header holding the lock for a `sync` global (a storage root of its
-    /// own).
+    /// thread-local for a `@tls` global, next to its metadata for a rooted one.
     fn declare_global(&mut self, def: DefId) {
         let ty = self.typed.statics[&def].0;
         if let Some(&value) = self.typed.static_consts.get(&def) {
@@ -162,8 +180,8 @@ impl<'a> Cx<'a> {
             return;
         }
         let cty = self.cty(ty);
-        let data = if self.typed.sync_statics.contains(&def) {
-            self.sync_global(def, &cty)
+        let data = if self.rooted_global(def) {
+            self.rooted_global_def(def, &cty)
         } else {
             let storage = if self.typed.tls_statics.contains(&def) { "OOFPORT_TLS " } else { "" };
             DataDef::internal(format!("{storage}{cty} oof_g_{}", def.0), None)
