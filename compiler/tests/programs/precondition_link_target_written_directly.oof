@@ -1,0 +1,17 @@
+//@ compile-fail: the precondition `(*r) != 0` of `div` is not known to hold here
+// The test of `*r` says nothing after a direct write to `x`, which `r` (returned by a call) may lead to.
+u32 div(u32 a, u32 b: b != 0) { a / b }
+
+&mut u32 id(&mut u32 p) { p }
+
+u32 f(u32 x0) {
+    mut x := x0
+    r := id(&mut x)
+    if *r != 0 {
+        x = 0
+        return div(10, *r)
+    }
+    0
+}
+
+u8 main() { f(5) as u8 }

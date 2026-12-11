@@ -1,0 +1,16 @@
+//@ panic: division by zero
+// `r` comes from a call, so the compiler does not know that `*r` is `x`: the direct write `x = 0` must end the
+// test of `*r`, and `10 / *r` keeps its check.
+&mut u32 id(&mut u32 p) { p }
+
+u32 f(u32 x0) {
+    mut x := x0
+    r := id(&mut x)
+    if *r != 0 {
+        x = 0
+        return 10 / *r
+    }
+    0
+}
+
+u8 main() { f(5) as u8 }

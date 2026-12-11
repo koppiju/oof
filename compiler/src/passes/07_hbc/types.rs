@@ -302,6 +302,24 @@ impl<'a> TypeRel<'a> {
         g || set.contains(&u)
     }
 
+    /// Whether a write to a place of type `w` that is not reached through a link (a part of a local or a global)
+    /// may change what is read at `q` through a link whose target is not known: the value (or length) at `q`, or a
+    /// link on the way to it after the first dereference. A place reached through a link may lie in the written
+    /// value (its type is stored inline in `w`, for `[E]` also in the elements) or contain it (`w` is stored inline
+    /// in its type); a place before the first dereference is a part of a local or global, which the write changes
+    /// only if it overlaps (the caller's check). Unknown types may be reached.
+    pub fn write_may_reach(&self, locals: &[LocalDecl], q: &Place, w: TyId) -> bool {
+        let Some(first) = q.projection.iter().position(|x| *x == Projection::Deref) else { return false };
+        let len = q.projection.len();
+        let read = (first + 1..=len).filter(|k| *k == len || q.projection[*k] == Projection::Deref);
+        read.map(|k| Place { projection: q.projection[..k].to_vec(), ..q.clone() }).any(|part| {
+            self.place_ty(locals, &part).is_none_or(|t| {
+                let (inside, g) = (&self.inline[t.0 as usize], self.generic[t.0 as usize]);
+                self.inline_in(t, w) || g || inside.contains(&w)
+            })
+        })
+    }
+
     /// All root types a link to a value of type `u` may point into.
     pub fn containers(&self, u: TyId) -> TySet {
         self.containers.get(u, || {
