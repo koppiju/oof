@@ -1,0 +1,124 @@
+//@ panic: runtime check L0001 in Graph::remove_vertex failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: `object_invariants_graph_id_rewritten` with the id written through a reinterpreted raw pointer: `rename`
+// makes a raw pointer of a shared link to `v.id` and writes its low byte through a `#mut u8`, so the write names no
+// field and has another type than the field. A cast to a raw pointer counts as a write to storage of the type the
+// converted pointer points to (`i64`): the ids are no keys, and the lifetime check of `remove_vertex` is kept and
+// fails.
+use std.io
+
+struct Vertex(i64 id, i64 tag, [&mut Vertex] out, [&mut Vertex] inc, i64 mark)
+
+struct Graph([*mut Vertex] verts)
+
+// removes one link to the vertex with key `key` from `links`
+u1 unlink(&mut [&mut Vertex] links, i64 key) {
+    for i in 0..links.len {
+        if links[i].id == key {
+            discard links.swap_remove(i)
+            return true
+        }
+    }
+    false
+}
+
+impl Graph {
+    Self empty() { Graph(new [*mut Vertex]) }
+
+    u0 mut.add_vertex(i64 id, i64 tag) {
+        if some(_) = this.index_of_id(id, tag) { return }
+        this.verts.push(new Vertex(id, tag, new [&mut Vertex], new [&mut Vertex], 0))
+    }
+
+    ?usize .index_of(i64 id) {
+        for i in 0..this.verts.len {
+            if this.verts[i].id == id { return i }
+        }
+        none
+    }
+
+    ?usize .index_of_id(i64 id, i64 tag) { this.index_of(id) }
+
+    ?usize .index_of_tag(i64 id, i64 tag) {
+        for i in 0..this.verts.len {
+            if this.verts[i].tag == tag { return i }
+        }
+        none
+    }
+
+    ?&mut Vertex mut.vertex(i64 id) {
+        i := this.index_of(id) else return none
+        &mut *this.verts[i]
+    }
+
+    u1 mut.add_edge(i64 from, i64 to) {
+        a := this.vertex(from) else return false
+        b := this.vertex(to) else return false
+        a.out.push(b)
+        b.inc.push(a)
+        true
+    }
+
+    // an edge between the vertices at two positions
+    u0 mut.add_edge_at(usize f: f < this.verts.len, usize t: t < this.verts.len) {
+        a := &mut *this.verts[f]
+        b := &mut *this.verts[t]
+        a.out.push(b)
+        b.inc.push(a)
+    }
+
+    u1 mut.remove_edge(i64 from, i64 to) {
+        a := this.vertex(from) else return false
+        b := this.vertex(to) else return false
+        if !unlink(&mut a.out, to) { return false }
+        discard unlink(&mut b.inc, from)
+        true
+    }
+
+    u1 mut.remove_vertex(i64 id) {
+        i := this.index_of(id) else return false
+        v := &mut *this.verts[i]
+        // the back edges name every vertex that links to `v`
+        while some(p) = v.inc.pop() { discard unlink(&mut p.out, id) }
+        while some(s) = v.out.pop() { discard unlink(&mut s.inc, id) }
+        discard this.verts.swap_remove(i)       // destroys the vertex
+        true
+    }
+
+    u0 .show([]char what) {
+        mut i64 out = 0
+        mut i64 inc = 0
+        mut i64 h = 0
+        for &v in this.verts {
+            out += v.out.len as i64
+            inc += v.inc.len as i64
+            for w in v.out[..] { h = (h * 31 + v.id * 100 + w.id) % 1000003 }
+        }
+        io::println(f"{what}: {this.verts.len} vertices, {out} edges, {inc} back edges, hash {h}")
+    }
+
+    u0 mut.rename(i64 old, i64 fresh) {
+        v := this.vertex(old) else return
+        // BROKEN: no look-up of `fresh`; the low byte of the id is overwritten through a pointer made of a shared
+        // link and cast to `#mut u8`
+        unsafe {
+            p := &v.id as #i64 as #mut u8
+            *p = fresh as u8
+        }
+    }
+}
+
+u8 main() {
+    mut g := Graph::empty()
+    g.add_vertex(1, 0)
+    g.add_vertex(5, 1)
+    g.add_vertex(6, 2)
+    g.rename(6, 5)
+    if g.verts.len > 2 {
+        g.add_edge_at(0, 2)            // 1 -> the second vertex with id 5
+        g.add_edge_at(0, 1)            // 1 -> the first one
+    }
+    g.show("built")
+    io::println(f"remove vertex {g.remove_vertex(5)}")
+    g.show("removed")
+    0
+}
