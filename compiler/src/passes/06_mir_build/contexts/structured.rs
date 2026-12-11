@@ -9,12 +9,17 @@
 //! (or a scope nested in it) that is used only in these ways. Since promises are linear, the variable is consumed
 //! before its scope ends, hence before the linked locals are destroyed.
 //!
+//! The local variable may also hold an array or a growable array of promises (an array literal of them, or promises
+//! pushed onto it) that is used only by `push`, `len` and a consuming `for` loop whose variable is used in these
+//! ways. An array of linear elements must be empty (or moved out) when its scope ends (D100), and the loop is the
+//! only way out of it, so every promise in it is joined in the scope as well.
+//!
 //! A context that copies a link (to shared-mutable storage, the only links it may copy) is structured as well: the
 //! link may point to a local of this or a calling function (rule (S5) of the structured-contexts model).
 
 use std::collections::HashMap;
 
-use crate::datastructures::ir::hir::{Body, CaptureMode, ExprId, ExprKind, Intrinsic, LocalId, Stmt};
+use crate::datastructures::ir::hir::{Body, CaptureMode, ExprId, ExprKind, ForIter, Intrinsic, LocalId, Stmt};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::{JoinedParams, Typed};
@@ -80,12 +85,16 @@ fn uses_of(body: &Body, l: LocalId) -> impl Iterator<Item = ExprId> + '_ {
     uses.filter(move |(_, e)| matches!(e.kind, ExprKind::Local(x) if x == l)).map(|(i, _)| ExprId(i as u32))
 }
 
-/// A violation of the structured-context rule: the location, the message and the related locations.
+/// A violation of the structured-context rule: the location, the message, the related locations and the hint (the
+/// general one if `None`).
 struct Unstructured {
     span: Span,
     msg: String,
     labels: Vec<(ModuleId, Span, String)>,
+    hint: Option<&'static str>,
 }
+
+const HINT_ARRAY: &str = "join the promises of the array with a consuming loop: `for p in promises { p->join() }`";
 
 /// The structured-context rule for the spawns of one body (`joined`: the promise parameters functions join).
 pub(super) fn check(tcx: &TyCx, body: &Body, joined: &JoinedParams) -> Vec<Diag> {
@@ -111,7 +120,7 @@ pub(super) fn check(tcx: &TyCx, body: &Body, joined: &JoinedParams) -> Vec<Diag>
         }
         if let Err(u) = rule.consumed_in_scope(ExprId(i as u32), &linked) {
             let d = u.labels.into_iter().fold(Diag::error(module, u.span, u.msg), |d, (m, s, l)| d.label(m, s, l));
-            out.push(d.note(WHY_STRUCTURED).hint(HINT_STRUCTURED));
+            out.push(d.note(WHY_STRUCTURED).hint(u.hint.unwrap_or(HINT_STRUCTURED)));
         }
     }
     out
@@ -229,6 +238,9 @@ enum Consumer {
     Joined,
     /// it is stored in a local variable
     Stored(LocalId),
+    /// it becomes an element of the array (or growable array) in a local variable: an element of an array literal
+    /// that initializes it, or pushed onto it
+    Collected(LocalId),
     /// it is passed to parameter `param` of `callee`, which does not join it
     NotJoinedBy { callee: DefId, param: usize },
     Other,
@@ -241,6 +253,13 @@ struct Rule<'a> {
     module: ModuleId,
     tree: Tree,
     joined: &'a JoinedParams,
+}
+
+/// The locals a context uses by link, described for messages, and the location of its start.
+struct Started<'l> {
+    linked: &'l [Linked],
+    uses: String,
+    span: Span,
 }
 
 impl Rule<'_> {
@@ -268,7 +287,55 @@ impl Rule<'_> {
                 ExprKind::Local(l) => Consumer::Stored(l),
                 _ => Consumer::Other,
             },
+            // an element of an array literal (or of `new [..]`) that is stored in a local variable
+            ExprKind::List(_) => {
+                let list = tree.consumer(body, c).filter(|n| matches!(body.expr(*n).kind, ExprKind::New(_)));
+                match self.consumer(list.unwrap_or(c)) {
+                    Consumer::Stored(a) => Consumer::Collected(a),
+                    _ => Consumer::Other,
+                }
+            }
+            ExprKind::Intrinsic { kind: Intrinsic::Push, args } if args.len() == 2 && tree.within(e, args[1]) => {
+                self.local_of(args[0]).map_or(Consumer::Other, Consumer::Collected)
+            }
             _ => Consumer::Other,
+        }
+    }
+
+    /// The local variable the place expression `e` names, through links and conversions.
+    fn local_of(&self, mut e: ExprId) -> Option<LocalId> {
+        loop {
+            match self.body.expr(e).kind {
+                ExprKind::Local(l) => return Some(l),
+                ExprKind::Link { place: x, .. } | ExprKind::Coerce { expr: x, .. } => e = x,
+                _ => return None,
+            }
+        }
+    }
+
+    /// Whether the local holds an array or a growable array of promises.
+    fn promise_array(&self, l: LocalId) -> bool {
+        let elem = match self.tcx.kind(self.body.local(l).ty) {
+            TyKind::Array { elem, .. } | TyKind::Buffer(elem) => *elem,
+            _ => return false,
+        };
+        matches!(self.tcx.kind(elem), TyKind::Promise(_))
+    }
+
+    /// How the use `e` of an array of promises keeps its promises joined: `Some(None)` if it pushes onto the array
+    /// or reads its length, `Some(Some(x))` if it is consumed by a `for` loop whose variable `x` holds each element.
+    fn array_use(&self, e: ExprId) -> Option<Option<LocalId>> {
+        let (body, tree) = (self.body, &self.tree);
+        let mut c = tree.consumer(body, e)?;
+        if matches!(body.expr(c).kind, ExprKind::Link { .. }) {
+            c = tree.consumer(body, c)?;
+        }
+        match &body.expr(c).kind {
+            ExprKind::Intrinsic { kind: Intrinsic::Push | Intrinsic::Len, args } if tree.within(e, *args.first()?) => {
+                Some(None)
+            }
+            ExprKind::For { binding, iter: ForIter::Consume { seq }, .. } if tree.within(e, *seq) => Some(Some(*binding)),
+            _ => None,
         }
     }
 
@@ -290,26 +357,35 @@ impl Rule<'_> {
     /// their scope (see the module documentation).
     fn consumed_in_scope(&self, spawn: ExprId, linked: &[Linked]) -> Result<(), Unstructured> {
         let body = self.body;
-        let span = body.expr(spawn).span;
         let uses: Vec<String> = linked.iter().map(|l| l.describe(body)).collect();
-        let uses = uses.join(", ");
-        let p = match self.consumer(spawn) {
-            Consumer::Joined => return Ok(()),
-            Consumer::Stored(p) => p,
+        let start = Started { linked, uses: uses.join(", "), span: body.expr(spawn).span };
+        match self.consumer(spawn) {
+            Consumer::Joined => Ok(()),
+            Consumer::Stored(p) | Consumer::Collected(p) => self.held_in_scope(p, &start),
             c => {
                 let msg = format!(
-                    "the promise of a context that uses {uses} must be stored in a local variable or joined right away"
+                    "the promise of a context that uses {} must be stored in a local variable or joined right away",
+                    start.uses
                 );
                 let mut labels: Vec<_> = linked.iter().map(|l| self.here(l.label(body))).collect();
                 if let Consumer::NotJoinedBy { callee, param } = c {
                     labels.extend(self.not_joined_label(callee, param));
                 }
-                return Err(Unstructured { span, msg, labels });
+                Err(Unstructured { span: start.span, msg, labels, hint: None })
             }
-        };
+        }
+    }
+
+    /// Checks that the promises stored in the local `p` (a promise variable, or an array of promises) are joined in
+    /// the scope of the locals the context `start` uses by link: `p` is declared there, and every use of it joins
+    /// them or keeps them in such a local.
+    fn held_in_scope(&self, p: LocalId, start: &Started) -> Result<(), Unstructured> {
+        let body = self.body;
+        let array = self.promise_array(p);
         let pname = &body.local(p).name;
+        let what = if array { format!("the promises in `{pname}`") } else { format!("the promise `{pname}`") };
         let holder = (body.local(p).span, format!("the promise is stored in `{pname}`, declared here"));
-        for l in linked {
+        for l in start.linked {
             let fits = match (self.tree.scope.get(&p), self.tree.scope.get(&l.local)) {
                 (_, None) => true,
                 (Some(ps), Some(ls)) => self.tree.within(*ps, *ls),
@@ -318,27 +394,53 @@ impl Rule<'_> {
             if !fits {
                 let name = &body.local(l.local).name;
                 let why = if l.copied_link { "a link its context copies" } else { "which its context uses by link" };
-                let msg = format!("the promise `{pname}` may outlive `{name}`, {why}");
+                let msg = format!("{what} may outlive `{name}`, {why}");
                 let mut outlived = l.label(body);
                 outlived.1 = format!("`{name}` is declared here, in a scope that ends before the one of `{pname}`");
-                return Err(Unstructured { span, msg, labels: vec![self.here(holder), self.here(outlived)] });
+                let labels = vec![self.here(holder), self.here(outlived)];
+                return Err(Unstructured { span: start.span, msg, labels, hint: None });
             }
         }
         for e in uses_of(body, p) {
-            let c = self.consumer(e);
-            if matches!(c, Consumer::Joined) {
-                continue;
-            }
-            let msg = format!(
-                "the promise `{pname}` of a context that uses {uses} can only be joined or cancelled, or passed to a \
-                 function that joins it"
-            );
-            let started = (span, "the context is started here".to_string());
+            let c = if array {
+                match self.array_use(e) {
+                    Some(None) => continue,
+                    Some(Some(x)) => {
+                        self.held_in_scope(x, start)?;
+                        continue;
+                    }
+                    None => Consumer::Other,
+                }
+            } else {
+                match self.consumer(e) {
+                    Consumer::Joined => continue,
+                    Consumer::Collected(a) => {
+                        self.held_in_scope(a, start)?;
+                        continue;
+                    }
+                    c => c,
+                }
+            };
+            let msg = if array {
+                format!(
+                    "the array `{pname}` of promises of a context that uses {} can only be pushed to and consumed by a \
+                     `for` loop that joins its elements",
+                    start.uses
+                )
+            } else {
+                format!(
+                    "the promise `{pname}` of a context that uses {} can only be joined or cancelled, or passed to a \
+                     function that joins it",
+                    start.uses
+                )
+            };
+            let started = (start.span, "the context is started here".to_string());
             let mut labels = vec![self.here(started), self.here(holder.clone())];
             if let Consumer::NotJoinedBy { callee, param } = c {
                 labels.extend(self.not_joined_label(callee, param));
             }
-            return Err(Unstructured { span: body.expr(e).span, msg, labels });
+            let hint = array.then_some(HINT_ARRAY);
+            return Err(Unstructured { span: body.expr(e).span, msg, labels, hint });
         }
         Ok(())
     }

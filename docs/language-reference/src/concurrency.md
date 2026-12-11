@@ -89,6 +89,18 @@ mut point := Point(23, 56)
 promise := context { point.x += 1 }
 finish(promise)                       // joins the context
 point.x += 1                          // fine: the context has finished
+```
+
+Such promises may also be collected in an array literal or pushed onto a growable array declared in the scope, if
+the array is only pushed to and finally consumed by a `for` loop that joins (or cancels) its elements
+(*since 0.0.7*). Since an array of promises must be empty when its scope ends, every context has finished then:
+
+```oof
+mut workers := new [Promise[u0]]
+workers.push(context { a.x += 1 })
+workers.push(context { b.x += 1 })
+for w in workers { w->join() }        // every context has finished after the loop
+a.x += 1
 ``` The same holds for a context that copies a link to `smu` storage (`&smu T`): the link may point to
 a local `smu` variable, so the promise must be joined or cancelled in the scope of the link variable; while the context
 runs, the copied link is counted like any other stored link. A promise whose context only uses copies of values

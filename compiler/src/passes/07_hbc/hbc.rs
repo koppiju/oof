@@ -32,6 +32,7 @@
 //! | [`in_place`] | static obligation of in-place payload bindings: no link into them outlives their arm (D121) |
 //! | [`emptiness`] | static emptiness obligations of arrays of linear elements (D100; in every mode, not in the table) |
 //! | [`linear_globals`] | static obligations of linear globals: empty when their thread ends (in every mode); [`global_writes`]: the globals functions may write |
+//! | [`promises`] | how promises move from the start of their context to its join (for the views and links of contexts) |
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters, `destroys` root types) |
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
 //! | [`ranges`] | integer overflow checks (ranges of integer locals, returned values and fields; not in the table) |
@@ -71,6 +72,7 @@ pub(crate) mod global_writes;
 pub(crate) mod lifetime;
 pub(crate) mod linear_globals;
 pub(crate) mod ownership;
+pub(crate) mod promises;
 pub(crate) mod ranges;
 pub(crate) mod summaries;
 pub(crate) mod types;

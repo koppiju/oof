@@ -74,14 +74,18 @@ impl Builder<'_, '_> {
             }
             ForIter::Consume { seq } => {
                 // the sequence is moved into an unscoped temporary; its elements are moved out one by one, the
-                // elements not reached (after `break`) are destroyed after the loop
-                // (a consumed buffer is emptied after the loop and then destroyed with its scope, which frees
-                // its storage)
+                // elements not reached (after `break`) are destroyed after the loop, where the storage of the
+                // temporary ends (a consumed buffer is emptied after the loop and then destroyed with its scope,
+                // which frees its storage)
                 let sty = self.ty(*seq);
-                let s =
-                    if matches!(self.kind(sty), TyKind::Buffer(_)) { self.temp(sty) } else { self.temp_unscoped(sty) };
+                let buffer = matches!(self.kind(sty), TyKind::Buffer(_));
+                let s = if buffer { self.temp(sty) } else { self.temp_unscoped(sty) };
                 self.temp_scope(|this| this.expr_into(&Place::local(s), *seq));
                 self.elements_loop(Place::local(s), binding, ElemMode::Move, body, blocks);
+                if !buffer {
+                    self.cur = blocks.exit;
+                    self.push(StatementKind::StorageDead(s));
+                }
             }
         }
         self.cur = blocks.exit;

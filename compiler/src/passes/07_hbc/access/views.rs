@@ -5,8 +5,10 @@
 //! - *lexically*: by a `lock` block, from its `enter_view` to its `exit_view`. Views are identified by their place
 //!   and mode; the analysis counts how many registrations of each may be open (blocks nest);
 //! - *by a context*: on the storage it uses by link, from its start until its promise is joined. The analysis
-//!   follows the promise while it stays in a local of the body (the destination of the start, moves between locals);
-//!   a promise that goes anywhere else (an array, a field, a call) keeps its views for the rest of the body.
+//!   follows the promise through the promise holders of the body ([`promises`]: locals, arrays of promises, calls
+//!   that join it); a promise that goes anywhere else keeps its views for the rest of the body.
+//!
+//! [`promises`]: crate::passes::hbc::promises
 //!
 //! Both are *may* facts (a forward analysis; at joins the larger counts and the unions).
 //!
@@ -20,13 +22,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use super::place_roots;
 use crate::datastructures::ir::hir::CaptureMode;
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Local, Operand, Place, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, InstrId, Local, Place, RtOpKind, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
-use crate::passes::hbc::concurrency::joins_argument;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::lifetime::Location;
+use crate::passes::hbc::promises::{Promises, Step};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::destroyed_places;
 use crate::passes::hbc::types::{TySet, TypeRel};
@@ -77,21 +79,27 @@ impl Held {
         *self != before
     }
 
-    /// The promise in `p` is used: joined (its views end), moved into the local `to`, or lost.
-    fn promise_moved(&mut self, p: Local, to: Option<Local>) {
-        if let Some(vs) = self.promised.remove(&p) {
-            match to {
-                Some(q) => self.promised.entry(q).or_default().extend(vs),
-                None => self.loose.extend(vs),
+    /// The views of the promises in a holder move with them, end, or are lost (kept for the rest of the body).
+    fn step(&mut self, step: Step) {
+        match step {
+            Step::Move { from, to, keep } => {
+                let vs = if keep { self.promised.get(&from).cloned() } else { self.promised.remove(&from) };
+                if let Some(vs) = vs {
+                    self.promised.entry(to).or_default().extend(vs);
+                }
             }
+            Step::End(l) => {
+                self.promised.remove(&l);
+            }
+            Step::Lost(l) => self.loose.extend(self.promised.remove(&l).unwrap_or_default()),
         }
     }
 }
 
 /// The views of one body and where they may be held.
 pub(crate) struct BodyViews<'b> {
-    rel: &'b TypeRel<'b>,
     body: &'b Body,
+    promises: Promises<'b>,
     pub views: Vec<View>,
     /// lexical views by place and mode
     lexical: Vec<(Place, bool)>,
@@ -104,7 +112,7 @@ pub(crate) struct BodyViews<'b> {
 impl<'b> BodyViews<'b> {
     pub(crate) fn new(rel: &'b TypeRel<'b>, body: &'b Body) -> BodyViews<'b> {
         let (views, lexical, started) = (Vec::new(), Vec::new(), HashMap::new());
-        let mut out = BodyViews { rel, body, views, lexical, started, ins: Vec::new() };
+        let mut out = BodyViews { body, promises: Promises::new(rel, body), views, lexical, started, ins: Vec::new() };
         // lexical views first: their indices are those of `lexical`
         for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
             if let StatementKind::Rt(op) = &st.kind
@@ -153,14 +161,10 @@ impl<'b> BodyViews<'b> {
     /// terminator.
     fn block(&self, b: usize, s: &mut Held, at: &mut dyn FnMut(usize, &Held)) {
         let bb = &self.body.blocks[b];
-        let whole = |o: &Operand| match o {
-            Operand::Move(p) => p.whole_local(),
-            _ => None,
-        };
         for (k, st) in bb.statements.iter().enumerate() {
             at(k, s);
-            match &st.kind {
-                StatementKind::Rt(op) => match &op.kind {
+            if let StatementKind::Rt(op) = &st.kind {
+                match &op.kind {
                     RtOpKind::EnterView { place, mutable } => {
                         if let Some(v) = self.lexical.iter().position(|(p, m)| p == place && m == mutable) {
                             let n = s.lexical.entry(v).or_insert(0);
@@ -175,35 +179,18 @@ impl<'b> BodyViews<'b> {
                         }
                     }
                     _ => {}
-                },
-                StatementKind::Assign(dest, rv) => {
-                    // a promise moves between locals, or leaves them
-                    let to = match rv {
-                        Rvalue::Use(_) => dest.whole_local(),
-                        _ => None,
-                    };
-                    for p in rv.operands().into_iter().filter_map(whole) {
-                        s.promise_moved(p, to);
-                    }
                 }
-                StatementKind::StorageDead(l) => s.promise_moved(*l, None),
-                _ => {}
             }
+            self.promises.statement(&st.kind).into_iter().for_each(|step| s.step(step));
         }
         at(bb.statements.len(), s);
-        if let TerminatorKind::Call { callee, args, destination, .. } = &bb.terminator.kind {
-            for (i, p) in args.iter().enumerate().filter_map(|(i, a)| Some((i, whole(a)?))) {
-                if joins_argument(self.rel, callee, i) {
-                    s.promised.remove(&p);
-                } else {
-                    s.promise_moved(p, None);
-                }
-            }
-            if let Some(views) = self.started.get(&b) {
-                match destination.whole_local() {
-                    Some(p) => s.promised.entry(p).or_default().extend(views.iter().copied()),
-                    None => s.loose.extend(views.iter().copied()),
-                }
+        self.promises.terminator(&bb.terminator.kind).into_iter().for_each(|step| s.step(step));
+        if let TerminatorKind::Call { destination, .. } = &bb.terminator.kind
+            && let Some(views) = self.started.get(&b)
+        {
+            match destination.whole_local().filter(|p| self.promises.holder(*p)) {
+                Some(p) => s.promised.entry(p).or_default().extend(views.iter().copied()),
+                None => s.loose.extend(views.iter().copied()),
             }
         }
     }
