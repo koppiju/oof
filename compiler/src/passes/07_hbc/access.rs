@@ -64,7 +64,7 @@ use std::hash::BuildHasher;
 use self::foreign::{Definitions, Param, foreign_free, through_param};
 use self::views::{BodyViews, CallUnderViews, CallerKind, Callers, Under, View, calls_under_views, under_views};
 use super::lifetime::Location;
-use super::lifetime::regions::{Regions, ViewRoot};
+use super::lifetime::regions::{Regions, RootsAt, ViewRoot};
 use super::{concurrency, sorted_defs};
 use super::types::{Crossing, TySet, TypeRel};
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict, ViewHolder};
@@ -212,14 +212,15 @@ impl Access<'_> {
         // the generic stand-ins of a monomorphic program are no root's type: a view shares the root only through a
         // concrete one (an intersection with the concrete part is an intersection with a concrete type of the view)
         let types = if self.monomorphic { rel.concrete_roots(&types) } else { types };
-        let roots = regions.view_roots(self.id, self.at);
+        let roots_at = regions.at(self.at);
+        let roots = roots_at.view_roots(self.id);
         let shared = roots.contains(&ViewRoot::Shared);
         let lent = self.lent == Lent::Yes;
         let mut reasons = Vec::new();
         // the views of this function on the same root (of a lent access: those of its contexts only)
         for view in held.iter().filter(|v| (self.write || v.exclusive) && !(lent && v.is_lexical())) {
             let view_roots: BTreeSet<ViewRoot> =
-                view.ops.iter().flat_map(|(op, _)| regions.view_roots(*op, self.at)).collect();
+                view.ops.iter().flat_map(|(op, _)| roots_at.view_roots(*op)).collect();
             let same_private = roots.iter().any(|r| *r != ViewRoot::Shared && view_roots.contains(r));
             // a root without metadata (a global) carries no views
             if (same_private && !types.is_empty()) || (shared && view_roots.contains(&ViewRoot::Shared) && view.types.intersects(&types)) {
@@ -550,7 +551,7 @@ pub(crate) fn erasable_views<S: BuildHasher>(
 /// (which counts no link from outside while other contexts read the root, `oofrt_iso_finish`).
 struct Reader {
     id: InstrId,
-    /// the operation whose places are its roots ([`Regions::view_roots`]): itself, or for an isolation check the
+    /// the operation whose places are its roots ([`RootsAt::view_roots`]): itself, or for an isolation check the
     /// view site of its argument
     site: InstrId,
     at: Location,
@@ -637,9 +638,11 @@ pub(crate) fn erasable_context_views<S: BuildHasher>(
     for r in &readers {
         at_point.entry((r.id.item, r.at)).or_default().push(r);
     }
-    // the roots of the views of each reader, computed once for all the context views that test it
+    // the roots of the views of each reader, computed once for all the context views that test it, and the roots
+    // of the views judged at each reader
     let reader_roots: Vec<std::cell::OnceCell<BTreeSet<ViewRoot>>> =
         readers.iter().map(|_| Default::default()).collect();
+    let reader_at: Vec<RootsAt> = readers.iter().map(|r| regions.at(r.at)).collect();
     let mut out = HashSet::new();
     let mut kept = HashMap::new();
     for d in sorted_defs(bodies) {
@@ -659,11 +662,11 @@ pub(crate) fn erasable_context_views<S: BuildHasher>(
                 if !(r.writes || view.exclusive) {
                     return false;
                 }
-                let roots = reader_roots[k].get_or_init(|| regions.view_roots(r.site, r.at));
+                let roots = reader_roots[k].get_or_init(|| reader_at[k].view_roots(r.site));
                 let shared = roots.contains(&ViewRoot::Shared) && r.types.intersects(&view.types);
                 let held = held_at.get(&r.id).is_some_and(|h| h.contains(&i));
                 shared || held && {
-                    let on = regions.view_roots(site, r.at);
+                    let on = reader_at[k].view_roots(site);
                     roots.iter().any(|x| *x == ViewRoot::Shared || on.contains(x))
                 }
             };

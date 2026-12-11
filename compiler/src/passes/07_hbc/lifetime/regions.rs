@@ -132,6 +132,7 @@ mod sealed;
 mod steps;
 mod unclean;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use self::steps::Steps;
@@ -277,15 +278,32 @@ impl Regions {
         out
     }
 
-    /// The storage roots the place of the view operation or access check `op` may lie in, judged at the point `at`
-    /// of the body of `op` (a view is judged where an access is checked against it, not where it was registered: a
-    /// link that escapes in between makes its root shared).
-    pub(crate) fn view_roots(&self, op: InstrId, at: Location) -> BTreeSet<ViewRoot> {
+    /// The storage roots of view operations and access checks judged at the point `at` (a view is judged where an
+    /// access is checked against it, not where it was registered: a link that escapes in between makes its root
+    /// shared). The state at the point is computed once per body, for all the operations asked about.
+    pub(crate) fn at(&self, at: Location) -> RootsAt<'_> {
+        RootsAt { regions: self, at, points: RefCell::default() }
+    }
+}
+
+/// The view roots of operations judged at one point ([`Regions::at`]).
+pub(crate) struct RootsAt<'r> {
+    regions: &'r Regions,
+    at: Location,
+    /// the state at the point in the bodies asked about so far
+    points: RefCell<HashMap<DefId, Point>>,
+}
+
+impl RootsAt<'_> {
+    /// The storage roots the place of the view operation or access check `op` may lie in, judged at the point (in
+    /// the body of `op`).
+    pub(crate) fn view_roots(&self, op: InstrId) -> BTreeSet<ViewRoot> {
         let shared: BTreeSet<ViewRoot> = [ViewRoot::Shared].into();
-        let Some(body) = self.bodies.get(&op.item) else { return shared };
+        let Some(body) = self.regions.bodies.get(&op.item) else { return shared };
         let Some(targets) = body.view_places.get(&op) else { return shared };
         // parameter facts do not matter: a class with a parameter region is never private
-        let point = body.point(at, false, &[]);
+        let mut points = self.points.borrow_mut();
+        let point = points.entry(op.item).or_insert_with(|| body.point(self.at, false, &[]));
         targets.iter().map(|t| point.view_root(*t, &body.params)).collect()
     }
 }

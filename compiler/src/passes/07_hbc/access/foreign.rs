@@ -45,8 +45,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::hbc::lifetime::Location;
-use crate::passes::hbc::lifetime::regions::{Regions, ViewRoot};
+use crate::passes::hbc::lifetime::regions::{Regions, RootsAt, ViewRoot};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::destroyed_places;
 use crate::passes::hbc::types::{Crossing, TySet, TypeRel};
@@ -266,32 +265,32 @@ fn passed_links(
         };
         let Some(target) = bodies.get(&callee) else { return };
         let held = held.views();
+        let roots_at = regions.at(at);
         for (i, (op, param)) in args.iter().zip(target.args()).enumerate() {
             let source = defs.source(rel, op);
             let mutable = writable(rel, target.local(param).ty);
             let foreign_view = unviewed.get(i).copied().unwrap_or(true)
-                || held.iter().any(|v| held_on(rel, body, regions, &views.views[*v], &source, mutable, at));
+                || held.iter().any(|v| held_on(rel, body, &roots_at, &views.views[*v], &source, mutable));
             out.push(PassedLink { param: (callee, param), source, foreign_view });
         }
     });
     out
 }
 
-/// Whether the view `view` of the body, held at `at`, may lie on the target of a link from `source` and conflict
-/// with the accesses through it (writes if `mutable`).
+/// Whether the view `view` of the body, held at the point of `roots_at`, may lie on the target of a link from
+/// `source` and conflict with the accesses through it (writes if `mutable`).
 fn held_on(
     rel: &TypeRel,
     body: &Body,
-    regions: &Regions,
+    roots_at: &RootsAt,
     view: &super::views::View,
     source: &LinkSource,
     mutable: bool,
-    at: Location,
 ) -> bool {
     if !(mutable || view.exclusive) {
         return false;
     }
-    let roots: BTreeSet<ViewRoot> = view.ops.iter().flat_map(|(op, _)| regions.view_roots(*op, at)).collect();
+    let roots: BTreeSet<ViewRoot> = view.ops.iter().flat_map(|(op, _)| roots_at.view_roots(*op)).collect();
     let shared = roots.contains(&ViewRoot::Shared);
     match source {
         LinkSource::Frame(p) => {
