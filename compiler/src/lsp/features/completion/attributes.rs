@@ -48,7 +48,11 @@ impl FileView<'_> {
         match site {
             AttrSite::Outer => match self.attributed_target(start) {
                 Target::Known(t) => {
-                    let written = self.written_attributes(start);
+                    let mut written = self.written_attributes(start);
+                    // a constructor's result is never discarded
+                    if t == AttrTarget::Fn && self.before_constructor(start) {
+                        written.push("implicit_discardable");
+                    }
                     // a type is either `@copy` or `@linear` (D146)
                     let excluded = |a: &&AttrSpec| {
                         written.contains(&a.name)
@@ -120,6 +124,15 @@ impl FileView<'_> {
         let after = skip_attributes(&source[start..]);
         let around = &source[line_start..source.len() - after.len()];
         ATTRIBUTES.iter().map(|a| a.name).filter(|n| around.contains(&format!("@{n}"))).collect()
+    }
+
+    /// Whether the item after the attribute at `start` is a constructor `Self init(..)`.
+    fn before_constructor(&self, start: usize) -> bool {
+        let source = &self.analysis.program.module(self.module).source;
+        let after = skip_attributes(&source[start..]);
+        let line = after.lines().next().unwrap_or("");
+        let head = line.split('(').next().unwrap_or("");
+        head.split_whitespace().last() == Some("init")
     }
 
     /// Whether `start` lies before the first item of the module (where inner attributes are written).

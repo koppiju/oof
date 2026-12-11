@@ -804,6 +804,9 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     assert_eq!(labels(&mut client, text, "@"), ["tls"]);
     let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    u0 drop(Self self) {}\n}\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "    @"), ["implicit", "implicit_discardable", "static", "static(bounds)", "strict"]);
+    // a constructor's result is never discarded
+    let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    Self init(u8 a) { Self(1) }\n}\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "    @"), ["implicit", "static", "static(bounds)", "strict"]);
     let text = "@!\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "@!"), ["static", "static(bounds)", "strict"]);
     let text = "u8 main() { 0 }\n@!\n";

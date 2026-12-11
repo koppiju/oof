@@ -162,7 +162,8 @@ u0 example(&mut [u32] v) {
 }
 ```
 
-`@implicit_discardable` is not allowed on functions returning `u0`. The name says what the attribute changes:
+`@implicit_discardable` is not allowed on functions returning `u0`, nor on constructors `Self init(..)` (*since
+0.0.7*): a constructor's whole purpose is the value it returns. The name says what the attribute changes:
 every result can be discarded explicitly with `discard`; the attribute only lets `;` discard it implicitly.
 (Before 0.0.2 the attribute was called `@discardable`.)
 

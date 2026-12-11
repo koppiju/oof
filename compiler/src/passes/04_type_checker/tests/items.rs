@@ -82,6 +82,9 @@ fn malformed_constructors_are_reported() {
         "@copy struct P(i32 x)\nimpl P { @implicit\n Self init(u8 a) { Self(1) } }\nu8 main() { 0 }",
         "`@implicit` constructors are not supported yet",
     );
+    let src = "@copy struct P(i32 x)\nimpl P { @implicit_discardable\n Self init(u8 a) { Self(1) } }\nu8 main() { 0 }";
+    err(src, "a constructor cannot be `@implicit_discardable` [a constructor's whole purpose is the value it returns");
+    assert_eq!(fixed(src, "@implicit_discardable"), "@copy struct P(i32 x)\nimpl P { \n Self init(u8 a) { Self(1) } }\nu8 main() { 0 }");
 }
 
 #[test]

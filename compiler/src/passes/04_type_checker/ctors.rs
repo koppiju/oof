@@ -68,8 +68,8 @@ impl<'p> Checker<'p> {
     }
 
     /// Checks the signature of the constructor `def` (registered in `fns`): declared for a struct, as an
-    /// associated function returning `Self`, and without `@implicit` (implicit conversions by constructors are not
-    /// supported yet).
+    /// associated function returning `Self`, without `@implicit` (implicit conversions by constructors are not
+    /// supported yet) and without `@implicit_discardable`.
     pub(super) fn check_ctor_sig(&mut self, def: DefId) {
         let info = &self.fn_items[&def];
         let (item, sig) = (info.item, &info.f.sig);
@@ -92,6 +92,13 @@ impl<'p> Checker<'p> {
         }
         if let Some(a) = item.attrs.iter().find(|a| a.name.name == "implicit") {
             self.unsupported(a.span, "`@implicit` constructors are");
+        }
+        if let Some(a) = item.attrs.iter().find(|a| a.name.name == "implicit_discardable") {
+            let d = self
+                .err(a.span, "a constructor cannot be `@implicit_discardable`")
+                .note("a constructor's whole purpose is the value it returns: discarding it silently is always a mistake")
+                .fix(self.removal("remove `@implicit_discardable`", a.span));
+            self.emit(d);
         }
     }
 
