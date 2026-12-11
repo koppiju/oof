@@ -1,0 +1,48 @@
+//@ run
+//@ panic: runtime check L0001 in kill failed: the object is destroyed or relocated while links to it still exist
+// A task destroys a `sync` object whose part has a destructor while another task still links to it and replaces
+// that part in `lock` blocks. The lifetime check comes before the destructors: run after them, it let the destructor
+// free the array the other task was freeing in its `lock` block at the same time.
+use std.thread
+sync u1 started = false
+sync u1 killed = false
+struct Holder(?[u8] buf)
+impl Holder {
+    @implicit pub u0 drop(Self self) {
+        if some(b) = self.buf {
+            mut all := b
+            while some(x) = all.pop() { discard x }
+        }
+    }
+}
+Holder fresh() {
+    mut [u8] b = new [u8]
+    b.push(1)
+    Holder(some(b))
+}
+struct Box(Holder h)
+u0 work(&mut sync Box l) {
+    lock started as mut s { s = true }
+    mut u1 done = false
+    while !done {
+        lock *l as mut x { x.h = fresh() }
+        lock killed as k { done = k }
+    }
+}
+u0 kill(*mut sync Box p) {
+    mut u1 go = false
+    while !go { lock started as s { go = s } }
+}
+u8 main() {
+    *mut sync Box p = new Box(fresh())
+    &mut sync Box l = &mut *p
+    t1 := thread::spawn work(l)
+    t2 := thread::spawn {
+        kill(p)
+        lock killed as mut k { k = true }
+        0
+    }
+    discard t2->join()
+    t1->join()
+    0
+}

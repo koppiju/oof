@@ -274,7 +274,7 @@ impl<'a> Cx<'a> {
     /// lifetime check of an object precedes the checks of its parts (see `Phase::Check`), its release follows the
     /// release of its parts.
     fn in_phase_order(phase: Phase, done: &str, parts: &str) -> String {
-        if phase == Phase::Check { format!("{done}{parts}") } else { format!("{parts}{done}") }
+        if phase.checks() { format!("{done}{parts}") } else { format!("{parts}{done}") }
     }
 
     /// The statement that ends the phase on the object `o` of type `target`: its lifetime check (`check`, before
@@ -282,6 +282,10 @@ impl<'a> Cx<'a> {
     fn object_done(&self, phase: Phase, target: TyId, o: &str) -> Option<String> {
         match phase {
             Phase::Check => {
+                let h = self.object_header(target, o)?;
+                Some(format!("oofrt_check_unlinked{}({h}, site);", self.atomic_suffix(target)))
+            }
+            Phase::Precheck if matches!(self.kind(target), TyKind::Sync { .. }) => {
                 let h = self.object_header(target, o)?;
                 Some(format!("oofrt_check_unlinked{}({h}, site);", self.atomic_suffix(target)))
             }
