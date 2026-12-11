@@ -1040,7 +1040,7 @@ fn int_suffix(s: &str) -> Option<IntSuffix> {
 /// The length of the comment at the start of `rest`: a line comment `//` up to (not including) the line break, or a
 /// block comment `/* */`, which nests. `None` if `rest` starts with no comment; `Err(len)` for a block comment that is
 /// not closed and runs to the end (`len` is then `rest.len()`). Shared by the lexer and the formatter
-/// ([`crate::utils::formatter::trivia`]), which scans the comments between tokens.
+/// (`utils::formatter::trivia`), which scans the comments between tokens.
 pub fn comment_len(rest: &[u8]) -> Option<Result<usize, usize>> {
     match rest {
         [b'/', b'/', ..] => Some(Ok(rest.iter().position(|c| *c == b'\n').unwrap_or(rest.len()))),
