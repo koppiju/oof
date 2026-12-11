@@ -103,10 +103,10 @@ struct Params {
 /// The lending analysis of one body.
 struct BodyLending<'b> {
     body: &'b Body,
-    views: BodyViews<'b>,
-    /// the views (indices into `views.views`) that may be held at the points the analysis asks about; points that
-    /// are never reached are missing
-    held: FxHashMap<Location, BTreeSet<usize>>,
+    /// the registrations of the lexical views that may be held at the points the analysis asks about (only they can
+    /// be the views of lenders, [`Body::lenders`]); points that are never reached are missing, and there are none
+    /// if the body has no lenders
+    held: FxHashMap<Location, BTreeSet<InstrId>>,
     /// the assignments to whole locals: copies or links that stay in the root of the local they come from, or
     /// something else (`None`)
     derived: Vec<(Local, Option<Local>)>,
@@ -116,24 +116,7 @@ struct BodyLending<'b> {
 
 impl<'b> BodyLending<'b> {
     fn new(rel: &'b TypeRel<'b>, body: &'b Body) -> BodyLending<'b> {
-        let views = BodyViews::new(rel, body);
-        let mut points = FxHashSet::default();
-        for (b, bb) in body.blocks.iter().enumerate() {
-            for (k, st) in bb.statements.iter().enumerate() {
-                if matches!(&st.kind, StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckAccess { .. })) {
-                    points.insert((b, k));
-                }
-            }
-            if matches!(bb.terminator.kind, TerminatorKind::Call { .. }) {
-                points.insert((b, bb.statements.len()));
-            }
-        }
-        let mut held = FxHashMap::default();
-        views.for_each_point(&mut |at, h| {
-            if points.contains(&at) {
-                held.insert(at, h.views());
-            }
-        });
+        let held = if body.lenders.is_empty() { FxHashMap::default() } else { held_registrations(rel, body) };
         let mut derived = Vec::new();
         for bb in &body.blocks {
             for st in &bb.statements {
@@ -154,7 +137,7 @@ impl<'b> BodyLending<'b> {
                 derived.push((d, None));
             }
         }
-        BodyLending { body, views, held, derived, addressed: body.addressed_locals() }
+        BodyLending { body, held, derived, addressed: body.addressed_locals() }
     }
 
     /// The parameters of link type that are never assigned and whose address is never taken.
@@ -217,9 +200,7 @@ impl<'b> BodyLending<'b> {
             Some(Lender::Param(p)) if always.contains(p) => Lent::Yes,
             Some(Lender::Param(p)) => Lent::IfLent(*p),
             Some(Lender::View(id)) => {
-                let held = self.held.get(&at).is_none_or(|held| {
-                    held.iter().any(|v| self.views.views[*v].ops.iter().any(|(op, _)| op == id))
-                });
+                let held = self.held.get(&at).is_none_or(|held| held.contains(id));
                 if held { Lent::Yes } else { Lent::No }
             }
         }
@@ -242,6 +223,31 @@ impl<'b> BodyLending<'b> {
         }
         out
     }
+}
+
+/// The registrations of the lexical views that may be held at every access check and call of the body (unreached
+/// points are missing).
+fn held_registrations(rel: &TypeRel, body: &Body) -> FxHashMap<Location, BTreeSet<InstrId>> {
+    let mut points = FxHashSet::default();
+    for (b, bb) in body.blocks.iter().enumerate() {
+        for (k, st) in bb.statements.iter().enumerate() {
+            if matches!(&st.kind, StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckAccess { .. })) {
+                points.insert((b, k));
+            }
+        }
+        if matches!(bb.terminator.kind, TerminatorKind::Call { .. }) {
+            points.insert((b, bb.statements.len()));
+        }
+    }
+    let views = BodyViews::new(rel, body);
+    let mut held = FxHashMap::default();
+    views.for_each_point(&mut |at, h| {
+        if points.contains(&at) {
+            let ops = h.lexical_views().flat_map(|v| views.views[v].ops.iter().map(|(op, _)| *op));
+            held.insert(at, ops.collect());
+        }
+    });
+    held
 }
 
 /// The functions whose parameters cannot be lent: they may be called through pointers (their address is taken),
