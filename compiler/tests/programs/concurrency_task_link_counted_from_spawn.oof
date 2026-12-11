@@ -1,0 +1,23 @@
+//@ run
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// A task gets a link to a `sync` object, and `main` overwrites the owner of the object while the task runs. The link
+// the task is started with is counted from the start on, by `main`: its last use in `main` is the start, so a count
+// taken only by the task left the object uncounted until the task ran, the overwrite passed its lifetime check and
+// freed the object the task then used. The task waits until `main` is past the overwrite: the check fails every time.
+use std.thread
+sync u1 overwritten = false
+struct Box([i64] items)
+u0 work(&mut sync Box l, i64 n) {
+    mut u1 go = false
+    while !go { lock overwritten as o { go = o } }
+    lock *l as mut x { for i in 0..n { x.items.push(i) } }
+}
+u8 main() {
+    mut *mut sync Box p = new Box(new [i64])
+    &mut sync Box l = &mut *p
+    t := thread::spawn work(l, 3)
+    p = new Box(new [i64])
+    lock overwritten as mut o { o = true }
+    t->join()
+    0
+}
