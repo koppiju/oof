@@ -65,5 +65,10 @@ ErrorTrace error_trace(u32 error) {
 }
 
 impl Fmt for ErrorTrace {
-    u0 .fmt(&mut Formatter out) { unsafe oofrt_trace_fmt(out.sink, &this.sites as #u32, this.len, this.state) }
+    u0 .fmt(&mut Formatter out) {
+        // (a copy: a raw pointer made of the shared `this`, passed along with the writable sink, would count as an
+        // exposure of a shared link in every program)
+        mut sites := this.sites
+        unsafe oofrt_trace_fmt(out.sink, &mut sites as #mut u32 as #u32, this.len, this.state)
+    }
 }

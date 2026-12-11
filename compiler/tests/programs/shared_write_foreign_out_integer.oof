@@ -1,0 +1,25 @@
+//@ panic: integer overflow
+// `shared_write_foreign_out_parameter` with `strtol`'s `endptr` declared as `#mut usize`: C stores the address of
+// the text it reads as an integer, and `poke` turns the integer into a `#mut u8` to `x`. Foreign code given any
+// `#mut` pointer, whatever its declared target, is not trusted with a pointer made of a shared link, so the range of
+// `x` does not survive the call and `x + 10` keeps its overflow check.
+use std.io
+
+extern "C" { i64 strtol(#u8 s, #mut usize endptr, i32 base) }
+
+u0 poke(&u8 p) {
+    unsafe {
+        mut a := 0usize
+        discard strtol(p as #u8, &mut a as #mut usize, 10)
+        e := a as #mut u8
+        *e = 250
+    }
+}
+
+u8 main() {
+    x := 0u8
+    poke(&x)
+    y := x + 10
+    io::println(f"{y}")
+    0
+}

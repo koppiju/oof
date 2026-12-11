@@ -17,8 +17,8 @@
 //! pointer after the exposure is not followed: the rule is exact by being conservative about all of it. The one
 //! use that is no exposure is handing read-only data to C: a `#T` pointer that is only passed (possibly after casts
 //! to other `#T` pointers) to foreign code that cannot hand it back ([`confined`]: the call returns no raw
-//! pointer, is given no out-parameter a raw pointer may be stored through, and no callback of the program takes
-//! one), as std does to print, parse and send text.
+//! pointer, is given no `#mut` pointer it may store one through, and no callback of the program takes one), as
+//! std does to print, parse and send text.
 //!
 //! **Writers.** If no body of the program exposes a shared link, no function is a writer. Otherwise a function is
 //! a *writer* if
@@ -44,7 +44,7 @@
 //! and makes `f` a writer; a call given a shared link writes its target likewise only by running one. Trusted:
 //! foreign code and intrinsics honour `#T`: they never write through a pointer they were given as `#T`, nor keep
 //! it to hand it back writable from another call (the unsafe rules of the book). A call that may hand it back
-//! itself (its result, an out-parameter, a callback that takes a raw pointer) is not trusted with it.
+//! itself (its result, a `#mut` argument, a callback that takes a raw pointer) is not trusted with it.
 //!
 //! The rule is per function, not per link: a writer counts every linked local as writable, also those whose links
 //! reach none of the exposures. Programs without exposures are unaffected; std's `Atomic` is the usual exposure.
@@ -196,9 +196,10 @@ fn raw_of_shared(rel: &TypeRel, body: &Body, rv: &Rvalue) -> bool {
 /// Whether the `#T` pointer assigned to `dest` is only passed to foreign code (a function without body, or an
 /// intrinsic) that cannot hand it back, possibly after casts to other `#T` pointers (`depth` counts them): the
 /// passing of read-only data to C (`oofrt_parse_f64(text as #char, text.len)`). Foreign code is trusted to honour
-/// `#T`, but not with handing the pointer back writable: the call must return no raw pointer (`strchr`), be given
-/// no other argument through which it may store one (an out-parameter, `strtol`'s `endptr`), and the program must
-/// have no callback that foreign code may call with a raw pointer ([`Foreign::raw_callbacks`]).
+/// `#T`, but not with handing the pointer back writable: the call must return no raw pointer (`strchr`), all its
+/// arguments must be plain data or `#T` pointers ([`writable_argument`]: through a `#mut` argument, whatever its
+/// declared target, C may store the address, as `strtol` does through `endptr`), and the program must have no
+/// callback that foreign code may call with a raw pointer ([`Foreign::raw_callbacks`]).
 fn confined(rel: &TypeRel, foreign: &Foreign, body: &Body, dest: &Place, depth: u32) -> bool {
     const MAX_CASTS: u32 = 4;
     let Some(t) = dest.whole_local() else { return false };
@@ -233,9 +234,9 @@ fn confined(rel: &TypeRel, foreign: &Foreign, body: &Body, dest: &Place, depth: 
                 let returns_raw = rel
                     .place_ty(&body.locals, destination)
                     .is_none_or(|ty| reaches_raw(rel, ty, &mut FxHashSet::default()));
-                let receives = |ty: TyId| may_receive_raw(rel, ty, &mut FxHashSet::default());
+                let writable = |ty: TyId| writable_argument(rel, ty);
                 let out_parameter =
-                    args.iter().filter_map(Operand::place).any(|p| rel.place_ty(&body.locals, p).is_none_or(receives));
+                    args.iter().filter_map(Operand::place).any(|p| rel.place_ty(&body.locals, p).is_none_or(writable));
                 to_foreign && !returns_raw && !out_parameter
             }
             _ => true,
@@ -310,24 +311,11 @@ fn used_globals(body: &Body) -> FxHashSet<DefId> {
     out
 }
 
-/// Whether foreign code given a value of the type may store a raw pointer through it: the value holds or reaches a
-/// `#mut` pointer to storage that holds or reaches a raw pointer (`#mut #mut u8`, an out-parameter; `seen`: the
-/// types visited).
-fn may_receive_raw(rel: &TypeRel, ty: TyId, seen: &mut FxHashSet<TyId>) -> bool {
-    if !seen.insert(ty) {
-        return false;
-    }
-    let mut next = rel.tcx.children(ty, true);
-    match rel.kind(ty) {
-        TyKind::Raw { mutable: true, target, .. } if reaches_raw(rel, *target, &mut FxHashSet::default()) => {
-            return true;
-        }
-        TyKind::Link { target, .. } | TyKind::Slice { elem: target, .. } | TyKind::Raw { target, .. } => {
-            next.push(*target)
-        }
-        _ => {}
-    }
-    next.into_iter().any(|t| may_receive_raw(rel, t, seen))
+/// Whether foreign code given a value of the type may write through it: the value is or stores a `#mut` pointer.
+/// Its declared target does not matter: C may store an address through any of them (as an integer through a
+/// `#mut usize`, as a pointer through a `#mut u8` that points to a pointer variable).
+fn writable_argument(rel: &TypeRel, ty: TyId) -> bool {
+    rel.tcx.reaches(ty, true, &|k| matches!(k, TyKind::Raw { mutable: true, .. }))
 }
 
 /// Whether a value of the type is or stores a raw pointer, or reaches one through the links, slices and owners it
