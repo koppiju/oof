@@ -36,7 +36,7 @@
 //! turned back into a link anywhere, and a context, an intrinsic or a function pointer has no summary that bounds what
 //! it keeps: each of those keeps the local addressed.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use super::lengths::linked_in_place;
 use super::summaries::Summaries;
@@ -46,20 +46,21 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::types::def::DefId;
 use crate::passes::mir_build::{effect_of, mentions_of_terminator};
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// The transiently linked locals of a body, by the calls that are given their links (see the module documentation).
 #[derive(Debug, Default)]
 pub(crate) struct TransientLinks {
     /// per block whose terminator is a call: the transiently linked locals that the call is given a link or slice to
-    at_calls: HashMap<usize, Vec<Local>>,
+    at_calls: FxHashMap<usize, Vec<Local>>,
 }
 
 impl TransientLinks {
     /// The transiently linked locals of `body`, judged with the call summaries.
     pub fn find(rel: &TypeRel, body: &Body, summaries: &Summaries) -> TransientLinks {
         let mentions = Mentions::of(body);
-        let mut transient: HashMap<Local, Vec<usize>> = HashMap::new();
-        let mut lasting: HashSet<Local> = HashSet::new();
+        let mut transient: FxHashMap<Local, Vec<usize>> = FxHashMap::default();
+        let mut lasting: FxHashSet<Local> = FxHashSet::default();
         for (b, bb) in body.blocks.iter().enumerate() {
             for st in &bb.statements {
                 let Some(local) = linked_in_place(rel, body, &st.kind) else { continue };
@@ -79,7 +80,7 @@ impl TransientLinks {
                 }
             }
         }
-        let mut at_calls: HashMap<usize, Vec<Local>> = HashMap::new();
+        let mut at_calls: FxHashMap<usize, Vec<Local>> = FxHashMap::default();
         for (local, calls) in transient.into_iter().filter(|(l, _)| !lasting.contains(l)) {
             for b in calls {
                 at_calls.entry(b).or_default().push(local);
@@ -103,15 +104,15 @@ impl TransientLinks {
 /// it. Counted in one pass over the body, so that judging every link temporary stays linear in the body's size.
 struct Mentions {
     /// per local: the number of statements that mention it ([`statement_mentions`])
-    statements: HashMap<Local, usize>,
+    statements: FxHashMap<Local, usize>,
     /// per local: the blocks whose terminator mentions it (also as the destination of a call)
-    terminators: HashMap<Local, Vec<usize>>,
+    terminators: FxHashMap<Local, Vec<usize>>,
 }
 
 impl Mentions {
     fn of(body: &Body) -> Mentions {
-        let mut statements: HashMap<Local, usize> = HashMap::new();
-        let mut terminators: HashMap<Local, Vec<usize>> = HashMap::new();
+        let mut statements: FxHashMap<Local, usize> = FxHashMap::default();
+        let mut terminators: FxHashMap<Local, Vec<usize>> = FxHashMap::default();
         for (b, bb) in body.blocks.iter().enumerate() {
             for st in &bb.statements {
                 for l in statement_mentions(&st.kind) {
@@ -142,9 +143,10 @@ impl Mentions {
     }
 }
 
-/// The locals a statement reads or assigns. Ending a local (its storage, its destruction, alone or in a group) and
-/// updating the link count of the link a local holds do not read the link's target, so they are no mentions of it.
-fn statement_mentions(st: &StatementKind) -> HashSet<Local> {
+/// The locals a statement reads or assigns, each once. Ending a local (its storage, its destruction, alone or in a
+/// group) and updating the link count of the link a local holds do not read the link's target, so they are no
+/// mentions of it.
+fn statement_mentions(st: &StatementKind) -> Vec<Local> {
     let (used, _) = effect_of(st);
     let count_update = match st {
         StatementKind::Rt(op) if op.test.is_none() => match &op.kind {
@@ -157,17 +159,22 @@ fn statement_mentions(st: &StatementKind) -> HashSet<Local> {
         StatementKind::Assign(dest, _) => dest.whole_local(),
         _ => None,
     };
-    used.into_iter().filter(|l| Some(*l) != count_update).chain(assigned).collect()
+    let mut mentioned: Vec<Local> = used.into_iter().filter(|l| Some(*l) != count_update).chain(assigned).collect();
+    mentioned.sort_unstable();
+    mentioned.dedup();
+    mentioned
 }
 
-/// The locals a terminator mentions (also as the destination of a call).
-fn terminator_mentions(term: &Terminator) -> HashSet<Local> {
-    let mut mentioned: HashSet<Local> = mentions_of_terminator(term).into_iter().collect();
+/// The locals a terminator mentions (also as the destination of a call), each once.
+fn terminator_mentions(term: &Terminator) -> Vec<Local> {
+    let mut mentioned = mentions_of_terminator(term);
     if let TerminatorKind::Call { destination, .. } = &term.kind
         && destination.global.is_none()
     {
-        mentioned.insert(destination.local);
+        mentioned.push(destination.local);
     }
+    mentioned.sort_unstable();
+    mentioned.dedup();
     mentioned
 }
 
