@@ -25,7 +25,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use super::{TyCx, reachable, successors};
+use super::{TyCx, predecessors, reachable, successors};
 use crate::datastructures::ir::mir::{
     BasicBlock, BlockId, Body, Callee, Local, Operand, Origin, Place, Projection, RtOpKind, Rvalue, Statement,
     StatementKind, Terminator, TerminatorKind,
@@ -35,8 +35,8 @@ use crate::datastructures::ir::mir::{
 /// documentation). `keep`: locals that keep their scope extent whatever their type (held views, context links);
 /// `destructor`: the body is a destructor (its receiver is not destroyed by the body).
 pub(crate) fn end_links_at_last_use(tcx: &TyCx, body: &mut Body, keep: &HashSet<Local>, destructor: bool) {
-    let ending = ending_locals(tcx, body, keep, destructor);
-    if ending.is_empty() {
+    let ending = Ending::new(ending_locals(tcx, body, keep, destructor), body.locals.len());
+    if ending.locals.is_empty() {
         return;
     }
     let live_in = live_in(body, &ending);
@@ -48,13 +48,13 @@ pub(crate) fn end_links_at_last_use(tcx: &TyCx, body: &mut Body, keep: &HashSet<
         }
         let succs: Vec<BlockId> = successors(&bb.terminator.kind).collect();
         // live at the end of the block, or mentioned by the terminator
-        let mut out: BTreeSet<Local> = succs.iter().flat_map(|s| live_in[s.0 as usize].iter().copied()).collect();
-        out.extend(mentions_of_terminator(&bb.terminator).into_iter().filter(|l| ending.contains(l)));
+        let mut out = ending.live_out(&succs, &live_in);
+        mentions_of_terminator(&bb.terminator).into_iter().for_each(|l| out.use_local(l));
         for s in &succs {
-            for l in out.iter().filter(|l| !live_in[s.0 as usize].contains(l)) {
+            for l in out.locals().filter(|l| !live_in[s.0 as usize].contains(*l)) {
                 let starts = &mut at_start[s.0 as usize];
-                if !starts.iter().any(|(x, _)| x == l) {
-                    starts.push((*l, bb.terminator.origin));
+                if !starts.iter().any(|(x, _)| *x == l) {
+                    starts.push((l, bb.terminator.origin));
                 }
             }
         }
@@ -104,19 +104,109 @@ fn ending_locals(tcx: &TyCx, body: &Body, keep: &HashSet<Local>, destructor: boo
         .collect()
 }
 
-/// The ending locals live at the start of every block (a backward dataflow to the fixpoint).
-fn live_in(body: &Body, ending: &BTreeSet<Local>) -> Vec<BTreeSet<Local>> {
+/// The ending locals, numbered densely in increasing order: the sets of the liveness analysis are bit sets over
+/// these numbers (most locals of a body are not ending).
+struct Ending {
+    /// the ending locals, in increasing order
+    locals: Vec<Local>,
+    /// the number of every local of the body among `locals`, [`Ending::NONE`] for the locals that are not ending
+    number: Vec<u32>,
+}
+
+impl Ending {
+    const NONE: u32 = u32::MAX;
+
+    fn new(ending: BTreeSet<Local>, local_count: usize) -> Ending {
+        let locals: Vec<Local> = ending.into_iter().collect();
+        let mut number = vec![Ending::NONE; local_count];
+        for (i, l) in locals.iter().enumerate() {
+            number[l.0 as usize] = i as u32;
+        }
+        Ending { locals, number }
+    }
+
+    /// The number of `l`, if it is ending.
+    fn number(&self, l: Local) -> Option<usize> {
+        self.number.get(l.0 as usize).copied().filter(|n| *n != Ending::NONE).map(|n| n as usize)
+    }
+
+    fn contains(&self, l: Local) -> bool {
+        self.number(l).is_some()
+    }
+
+    /// An empty set of ending locals.
+    fn empty(&self) -> LiveSet<'_> {
+        LiveSet { ending: self, bits: vec![0; self.locals.len().div_ceil(64)] }
+    }
+
+    /// The ending locals live at the end of a block with the successors `succs`.
+    fn live_out<'e>(&'e self, succs: &[BlockId], live_in: &[LiveSet<'e>]) -> LiveSet<'e> {
+        let mut out = self.empty();
+        for s in succs {
+            out.union(&live_in[s.0 as usize]);
+        }
+        out
+    }
+}
+
+/// A set of ending locals (a bit set over their numbers in [`Ending`]).
+#[derive(Clone)]
+struct LiveSet<'e> {
+    ending: &'e Ending,
+    bits: Vec<u64>,
+}
+
+/// (Only sets of one body's ending locals are compared.)
+impl PartialEq for LiveSet<'_> {
+    fn eq(&self, other: &LiveSet<'_>) -> bool {
+        self.bits == other.bits
+    }
+}
+
+impl LiveSet<'_> {
+    fn contains(&self, l: Local) -> bool {
+        self.ending.number(l).is_some_and(|n| self.bits[n / 64] & (1 << (n % 64)) != 0)
+    }
+
+    fn union(&mut self, other: &LiveSet<'_>) {
+        self.bits.iter_mut().zip(&other.bits).for_each(|(a, b)| *a |= b);
+    }
+
+    /// The locals of the set, in increasing order (word by word: the set is small, the ending locals may be many).
+    fn locals(&self) -> impl Iterator<Item = Local> + '_ {
+        self.bits.iter().enumerate().flat_map(move |(w, word)| {
+            let mut rest = *word;
+            std::iter::from_fn(move || {
+                (rest != 0).then(|| {
+                    let b = rest.trailing_zeros() as usize;
+                    rest &= rest - 1;
+                    self.ending.locals[w * 64 + b]
+                })
+            })
+        })
+    }
+}
+
+/// The ending locals live at the start of every block (a backward dataflow to the fixpoint, by a work list: a block
+/// is visited again only when the start of one of its successors changed).
+fn live_in<'e>(body: &Body, ending: &'e Ending) -> Vec<LiveSet<'e>> {
     let transfers: Vec<BlockTransfer> = body.blocks.iter().map(|bb| BlockTransfer::of(bb, ending)).collect();
-    let mut ins: Vec<BTreeSet<Local>> = vec![BTreeSet::new(); body.blocks.len()];
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for (b, bb) in body.blocks.iter().enumerate().rev() {
-            let out = successors(&bb.terminator.kind).flat_map(|s| ins[s.0 as usize].iter().copied()).collect();
-            let live = transfers[b].apply(out);
-            if live != ins[b] {
-                ins[b] = live;
-                changed = true;
+    let preds = predecessors(body);
+    let mut ins: Vec<LiveSet> = vec![ending.empty(); body.blocks.len()];
+    // the blocks are visited from the last one backwards first, as the liveness flows
+    let mut work: Vec<usize> = (0..body.blocks.len()).collect();
+    let mut queued = vec![true; body.blocks.len()];
+    while let Some(b) = work.pop() {
+        queued[b] = false;
+        let succs: Vec<BlockId> = successors(&body.blocks[b].terminator.kind).collect();
+        let live = transfers[b].apply(ending.live_out(&succs, &ins));
+        if live != ins[b] {
+            ins[b] = live;
+            for &p in &preds[b] {
+                if !queued[p] {
+                    queued[p] = true;
+                    work.push(p);
+                }
             }
         }
     }
@@ -127,19 +217,19 @@ fn live_in(body: &Body, ending: &BTreeSet<Local>) -> Vec<BTreeSet<Local>> {
 fn with_drops_after_last_uses(
     stmts: Vec<Statement>,
     term: &Terminator,
-    live_in: &[BTreeSet<Local>],
+    live_in: &[LiveSet<'_>],
     succs: &[BlockId],
-    ending: &BTreeSet<Local>,
+    ending: &Ending,
 ) -> Vec<Statement> {
-    let mut live: BTreeSet<Local> = succs.iter().flat_map(|s| live_in[s.0 as usize].iter().copied()).collect();
-    terminator_effect(term, &mut live, ending);
+    let mut live = ending.live_out(succs, live_in);
+    terminator_effect(term, &mut live);
     let mut out: Vec<Statement> = Vec::with_capacity(stmts.len());
     for st in stmts.into_iter().rev() {
         let (used, _) = effect_of(&st.kind);
         let mut ended: Vec<Local> = used
             .iter()
             .chain(&assigned(&st.kind))
-            .filter(|l| ending.contains(l) && !live.contains(l))
+            .filter(|l| ending.contains(**l) && !live.contains(**l))
             .copied()
             .collect();
         ended.sort();
@@ -147,7 +237,7 @@ fn with_drops_after_last_uses(
         for l in ended.into_iter().rev() {
             out.push(end_of(l, st.origin));
         }
-        statement_effect(&st.kind, &mut live, ending);
+        statement_effect(&st.kind, &mut live);
         out.push(st);
     }
     out.reverse();
@@ -163,6 +253,7 @@ fn assigned(kind: &StatementKind) -> Option<Local> {
 }
 
 /// What the liveness transfers act on: the live locals at a point, or the transfer of a sequence of statements.
+/// Both keep only ending locals: the others are never live.
 trait Live {
     /// The local is defined or ended as a whole: it is not live before.
     fn define(&mut self, l: Local);
@@ -170,73 +261,77 @@ trait Live {
     fn use_local(&mut self, l: Local);
 }
 
-impl Live for BTreeSet<Local> {
+impl Live for LiveSet<'_> {
     fn define(&mut self, l: Local) {
-        self.remove(&l);
+        if let Some(n) = self.ending.number(l) {
+            self.bits[n / 64] &= !(1 << (n % 64));
+        }
     }
 
     fn use_local(&mut self, l: Local) {
-        self.insert(l);
+        if let Some(n) = self.ending.number(l) {
+            self.bits[n / 64] |= 1 << (n % 64);
+        }
     }
 }
 
 /// The liveness transfer of a whole block (backward), composed from those of its terminator and statements: the
 /// locals live at its start are those live at its end that it does not define before using them, and those it uses
-/// before defining them. Each round of [`live_in`] applies it instead of replaying the block.
-#[derive(Default)]
-struct BlockTransfer {
-    defined: BTreeSet<Local>,
-    used: BTreeSet<Local>,
+/// before defining them. Each visit of a block by [`live_in`] applies it instead of replaying the block.
+struct BlockTransfer<'e> {
+    defined: LiveSet<'e>,
+    used: LiveSet<'e>,
 }
 
-impl BlockTransfer {
-    fn of(bb: &BasicBlock, ending: &BTreeSet<Local>) -> BlockTransfer {
-        let mut transfer = BlockTransfer::default();
-        terminator_effect(&bb.terminator, &mut transfer, ending);
+impl<'e> BlockTransfer<'e> {
+    fn of(bb: &BasicBlock, ending: &'e Ending) -> BlockTransfer<'e> {
+        let mut transfer = BlockTransfer { defined: ending.empty(), used: ending.empty() };
+        terminator_effect(&bb.terminator, &mut transfer);
         for st in bb.statements.iter().rev() {
-            statement_effect(&st.kind, &mut transfer, ending);
+            statement_effect(&st.kind, &mut transfer);
         }
         transfer
     }
 
     /// The live locals at the start of the block, given those at its end.
-    fn apply(&self, mut live: BTreeSet<Local>) -> BTreeSet<Local> {
-        live.retain(|l| !self.defined.contains(l));
-        live.extend(&self.used);
+    fn apply(&self, mut live: LiveSet<'e>) -> LiveSet<'e> {
+        for ((l, d), u) in live.bits.iter_mut().zip(&self.defined.bits).zip(&self.used.bits) {
+            *l = (*l & !d) | u;
+        }
         live
     }
 }
 
-impl Live for BlockTransfer {
+impl Live for BlockTransfer<'_> {
     fn define(&mut self, l: Local) {
-        self.defined.insert(l);
-        self.used.remove(&l);
+        self.defined.use_local(l);
+        self.used.define(l);
     }
 
     fn use_local(&mut self, l: Local) {
-        self.used.insert(l);
+        self.used.use_local(l);
     }
 }
 
 /// The liveness transfer of a statement (backward): definitions end the liveness, uses start it.
-fn statement_effect(kind: &StatementKind, live: &mut impl Live, ending: &BTreeSet<Local>) {
+fn statement_effect(kind: &StatementKind, live: &mut impl Live) {
     let (used, defined) = effect_of(kind);
     for l in defined {
         live.define(l);
     }
-    for l in used.into_iter().filter(|l| ending.contains(l)) {
+    for l in used {
         live.use_local(l);
     }
 }
 
 /// The liveness transfer of a terminator (backward).
-fn terminator_effect(term: &Terminator, live: &mut impl Live, ending: &BTreeSet<Local>) {
+fn terminator_effect(term: &Terminator, live: &mut impl Live) {
     if let TerminatorKind::Call { destination, .. } = &term.kind
         && let Some(l) = destination.whole_local()
     {
         live.define(l);
     }
-    for l in mentions_of_terminator(term).into_iter().filter(|l| ending.contains(l)) {
+    for l in mentions_of_terminator(term) {
         live.use_local(l);
     }
 }
