@@ -41,16 +41,15 @@
 
 mod fields;
 mod interval;
-mod local_ranges;
 mod lookups;
 
 use std::collections::{BTreeSet, HashMap};
 
 use self::fields::{Field, Unanalysed, declared_int, int_field};
 use self::interval::Interval;
-use self::local_ranges::LocalRanges;
 use self::lookups::{Lookups, Reads};
 use super::dataflow::{Edges, forward_at, loop_heads, on_all_edges};
+use super::local_map::LocalMap;
 use super::types::TypeRel;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::mir::{
@@ -59,6 +58,10 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::utils::fx_hash::FxHashMap;
+
+/// The intervals of locals, in a map that is cheap to clone ([`LocalMap`]): the analysis clones its state for every
+/// block and every branch edge, and a function with many calls tracks a local per call.
+type LocalRanges = LocalMap<Interval>;
 
 /// How often the in-state of a loop head may grow towards landmarks before growing bounds jump to the bounds of the
 /// type.
@@ -793,7 +796,7 @@ impl<'r> Ranges<'r> {
                 let int = self.int(l);
                 let all = Interval::of(int);
                 let mut joined = old.hull(self.local(new, l, int));
-                if joined == old {
+                if joined == *old {
                     return None;
                 }
                 if widen && joined.lo < old.lo {

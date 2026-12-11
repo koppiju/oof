@@ -67,9 +67,10 @@
 //! runtime failures do not depend on the precision of the analysis.
 //!
 //! **Files:** one module per analysis (table above, `lifetime/` has sub-modules per sub-analysis), plus `types.rs`
-//! (type-level relations: root types, containment, ownership reachability, crossings of places), `dataflow.rs`
-//! (the forward dataflow solver), `feasibility.rs` (blocks reachable only through failure edges of calls that cannot
-//! fail, where nothing is refuted), `erase.rs` (removal of erased operations) and `tests.rs`.
+//! (type-level relations: root types, containment, ownership reachability, crossings of places), `dataflow.rs` (the
+//! forward dataflow solver), `local_map.rs` (maps of locals that clones share, for dataflow states), `feasibility.rs`
+//! (blocks reachable only through failure edges of calls that cannot fail, where nothing is refuted), `erase.rs`
+//! (removal of erased operations) and `tests.rs`.
 
 pub(crate) mod access;
 pub(crate) mod assumable;
@@ -90,6 +91,7 @@ pub(crate) mod global_writes;
 pub(crate) mod lengths;
 pub(crate) mod lifetime;
 pub(crate) mod linear_globals;
+pub(crate) mod local_map;
 pub(crate) mod lock_links;
 pub(crate) mod midpoint;
 pub(crate) mod mirrors;
