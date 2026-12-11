@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// What a destruction proof misses when a destroyed value is a growable array of owners in a variable.
+const UNFOLLOWED_ARRAY: &str = "the invariant check does not follow a growable array of owners in a variable";
+
 impl<'r> Exec<'_, 'r> {
     /// Whether every place is a local that holds `none`.
     pub(super) fn all_none(&mut self, places: &[Place]) -> Res<bool> {
@@ -75,7 +78,7 @@ impl<'r> Exec<'_, 'r> {
         let mut root_types = BTreeSet::new();
         let mut locals = BTreeSet::new();
         for (k, (loc, ty)) in at.iter().enumerate() {
-            let PTy::Ty(t) = *ty else { return Err(None) };
+            let PTy::Ty(t) = *ty else { return Err(Gap::default()) };
             let is_struct = matches!(rel.kind(t), TyKind::Struct { .. });
             let owned = rel.heap_roots_of_value(t);
             // (the check of a place that is a part of a root also inspects that root: not followed)
@@ -89,7 +92,8 @@ impl<'r> Exec<'_, 'r> {
                             roots.push(o);
                             root_types.insert(t);
                         }
-                        _ => return Err(None),
+                        Some(V::Buf(_)) => return Err(Gap::missing(UNFOLLOWED_ARRAY.to_string())),
+                        _ => return Err(Gap::default()),
                     }
                     locals.insert(l);
                 }
@@ -98,7 +102,7 @@ impl<'r> Exec<'_, 'r> {
                     match st.get(Slot::Local(l)) {
                         Some(V::None) => {}
                         Some(V::Ptr(g)) if self.is_owner(t) => roots.push(g),
-                        _ => return Err(None),
+                        _ => return Err(Gap::default()),
                     }
                     locals.insert(l);
                 }
@@ -107,15 +111,15 @@ impl<'r> Exec<'_, 'r> {
                 (Some(PartialMember::Storage), Loc::Slot(Slot::Local(l))) => {
                     match st.get(Slot::Local(l)) {
                         Some(V::Agg(o)) => roots.push(o),
-                        _ if is_struct => return Err(None),
+                        _ if is_struct => return Err(Gap::default()),
                         _ => {}
                     }
                     locals.insert(l);
                 }
-                _ => return Err(None),
+                _ => return Err(Gap::default()),
             }
             if owned.all {
-                return Err(None);
+                return Err(Gap::default());
             }
             root_types.extend(owned.set);
         }
@@ -144,7 +148,7 @@ impl<'r> Exec<'_, 'r> {
                         members.extend(buf.now.iter().copied().filter(|e| !members.contains(e)).collect::<Vec<_>>());
                         open |= !buf.all_known || buf.tainted;
                     }
-                    Some(_) if owner && st.objs[q].cur.contains_key(&i) => return Err(None),
+                    Some(_) if owner && st.objs[q].cur.contains_key(&i) => return Err(Gap::default()),
                     // a field that is not followed: what it owns (an array, a tuple, ..) may be a member that
                     // a link class of the roots points into
                     _ => open |= owner || field_ty(rel, ty, i).is_some_and(|t| self.owns_linked(t, &root_types)),
@@ -166,11 +170,11 @@ impl<'r> Exec<'_, 'r> {
             let apart = match st.locals.get(&l) {
                 Some(V::None) => true,
                 Some(V::Ptr(p)) if group.members.contains(p) => {
-                    return Err(self.w.body.locals[l.0 as usize].name.as_ref().map(|n| format!("`{n}`")));
+                    return Err(Gap::link(self.w.body.locals[l.0 as usize].name.as_ref().map(|n| format!("`{n}`"))));
                 }
                 Some(V::Ptr(p)) => !group.open || st.objs[*p].kind == Kind::New || self.above_roots(&group).contains(p),
                 // a link to a field of an object
-                Some(V::At(Slot::Field(q, _))) if group.members.contains(q) => return Err(None),
+                Some(V::At(Slot::Field(q, _))) if group.members.contains(q) => return Err(Gap::default()),
                 Some(V::At(Slot::Field(q, _))) => {
                     !group.open || st.objs[*q].kind == Kind::New || self.above_roots(&group).contains(q)
                 }
@@ -184,27 +188,35 @@ impl<'r> Exec<'_, 'r> {
                 None => true,
             };
             if !apart && reaches() {
-                return Err(None);
+                let name = self.w.body.locals[l.0 as usize].name.as_ref();
+                return Err(Gap::missing(match name {
+                    Some(n) => format!("the variable `{n}` may hold a link into it"),
+                    None => "a temporary may hold a link into it".to_string(),
+                }));
             }
         }
         let mut owners = BTreeSet::new();
         for r in &root_types {
             if inv.links.wild.all || inv.links.wild.set.contains(r) {
-                return Err(None);
+                return Err(Gap::default());
             }
             for class in inv.links.fields.get(r).map_or(&[][..], Vec::as_slice) {
-                let bound = self.bounded(*class, *r, &group);
+                let bound = self.bounded(*class, *r, &group, None);
                 if bound.is_err() && super::super::trace() == Some(3) {
                     eprintln!("-- the links of {} may point into the group", super::super::field_name(rel, *class));
                 }
-                owners.extend(bound?);
+                match bound {
+                    Ok(owner) => owners.extend(owner),
+                    Err(Some(link)) => return Err(Gap::link(Some(link))),
+                    Err(None) => return Err(self.unbounded(*class, &root_types, &group)),
+                }
             }
             for k in inv.indexes.linking_into(*r) {
                 let bound = self.bounded_index(k, &group).or_else(|e| self.bounded_mirror(k, &group).map_err(|_| e));
                 if bound.is_err() && super::super::trace() == Some(3) {
                     eprintln!("-- the links of index field {k} may point into the group");
                 }
-                bound?;
+                bound.map_err(Gap::link)?;
             }
         }
         Ok(Premises { roots: root_types, locals, owners })
@@ -217,11 +229,64 @@ impl<'r> Exec<'_, 'r> {
         slots.flat_map(|q| self.st.above_at_start(&owner, q)).collect()
     }
 
+    /// Why no proof bounds the links of `class` (the first link class of the roots `root_types` that fails) into the
+    /// group: in words, and the dropped candidates that would have bounded every failing class, each on its own.
+    /// The classes after `class` are tried too, which leaves the value the proof wants ([`Exec::want`]) as it is.
+    fn unbounded(&self, class: FieldRef, root_types: &BTreeSet<TyId>, group: &Group) -> Gap {
+        let (rel, inv) = (self.w.rel, self.w.inv);
+        let field = format!("{}.{}", rel.name(class.strukt), super::super::field_name(rel, class));
+        let missing = if group.open {
+            format!(
+                "the destroyed objects include some that the invariant check cannot name (held in a growable array, \
+                 or in a field it does not follow), and no invariant bounds the links in `{field}` into those"
+            )
+        } else {
+            format!("no invariant bounds the links in `{field}` into the destroyed objects")
+        };
+        // (the candidates are known once the fixpoint is solved: the check of the final set names them. A candidate
+        // that bounds a class by an `Up` invariant leaves a premise about the variables of calling functions, which
+        // is not decided here)
+        if inv.dropped.is_empty() {
+            return Gap::missing(missing);
+        }
+        let wanted = self.wanted.take();
+        let mut cures: Option<BTreeSet<Candidate>> = None;
+        for r in root_types {
+            let unbounded_index = |k: usize| self.bounded_index(k, group).is_err() && self.bounded_mirror(k, group).is_err();
+            if inv.links.wild.all || inv.links.wild.set.contains(r) || inv.indexes.linking_into(*r).any(unbounded_index) {
+                cures = Some(BTreeSet::new());
+                break;
+            }
+            for c in inv.links.fields.get(r).map_or(&[][..], Vec::as_slice) {
+                if self.bounded(*c, *r, group, None).is_ok() {
+                    continue;
+                }
+                let curing = inv.dropped.iter().map(|d| d.candidate).filter(|d| d.bounds(*c));
+                let here: BTreeSet<Candidate> = curing.filter(|d| self.bounded(*c, *r, group, Some(*d)).is_ok()).collect();
+                cures = Some(match cures {
+                    Some(before) => before.intersection(&here).copied().collect(),
+                    None => here,
+                });
+            }
+        }
+        self.wanted.set(wanted);
+        Gap { cures, ..Gap::missing(missing) }
+    }
+
     /// Whether no object outside the group holds a link into it in its field `class` (a link to objects of the
     /// struct type `r`). `Some` with the struct of the class if the proof is that of an `Up` invariant, which leaves
-    /// a premise about the variables of calling functions ([`Premises::owners`]).
-    pub(super) fn bounded(&self, class: FieldRef, r: TyId, group: &Group) -> Result<Option<TyId>, Option<String>> {
+    /// a premise about the variables of calling functions ([`Premises::owners`]). With `assumed`, the proof treats
+    /// that candidate as an invariant too: whether a dropped candidate would have bounded the class
+    /// ([`Exec::unbounded`]).
+    pub(super) fn bounded(
+        &self,
+        class: FieldRef,
+        r: TyId,
+        group: &Group,
+        assumed: Option<Candidate>,
+    ) -> Result<Option<TyId>, Option<String>> {
         let (rel, inv, st) = (self.w.rel, self.w.inv, &self.st);
+        let holds = |c: &Candidate| inv.contains(c) || assumed.as_ref() == Some(c);
         let h = class.field;
         let outside: Vec<Sym> = (0..st.objs.len())
             .filter(|y| st.objs[*y].ty == class.strukt && !st.objs[*y].dead)
@@ -242,13 +307,15 @@ impl<'r> Exec<'_, 'r> {
         }
         let targets = || group.members.iter().copied().filter(|q| st.objs[*q].ty == r);
         // the forward fields of the root type that the class mirrors (one of them points back)
-        let mirror = inv.set.iter().find_map(|c| match *c {
+        let forwards = |c: &Candidate| match *c {
             Candidate::Mirror { back, forward } if back == class && forward.strukt == r => Some(vec![forward.field]),
             Candidate::MirrorAny { back, forward, fields } if back == class && forward == r => {
                 Some(super::super::field_set(fields).collect::<Vec<u32>>())
             }
             _ => None,
-        });
+        };
+        // (the first in the order of the set)
+        let mirror = inv.set.iter().chain(&assumed).filter_map(|c| Some((*c, forwards(c)?))).min_by_key(|(c, _)| *c).map(|(_, f)| f);
         if let Some(forwards) = mirror {
             if forwards.iter().all(|n| self.w.owner(r, *n)) && !group.moved {
                 // a back link to a member comes from an object the member owns in a forward field: a member too,
@@ -288,7 +355,7 @@ impl<'r> Exec<'_, 'r> {
             let all_known = targets().all(|q| forwards.iter().all(|n| known(q, *n)));
             return if !group.open && all_known { Ok(None) } else { Err(None) };
         }
-        if inv.contains(&Candidate::Owned(class)) {
+        if holds(&Candidate::Owned(class)) {
             let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
             // the group is what hung below its roots at the start, and new objects
             let hung = |m: &Sym| {
@@ -341,12 +408,12 @@ impl<'r> Exec<'_, 'r> {
             }
             return Ok(None);
         }
-        if inv.contains(&Candidate::OwnedOrFree(class)) {
+        if holds(&Candidate::OwnedOrFree(class)) {
             return self.bounded_free(class, r, group, &outside).map(|()| None);
         }
-        if inv.contains(&Candidate::Up(class)) && !group.moved {
+        if holds(&Candidate::Up(class)) && !group.moved {
             // (with `Detached`, the objects in the variables of calling functions have no link)
-            let detached = inv.contains(&Candidate::Detached(class));
+            let detached = holds(&Candidate::Detached(class));
             return self.bounded_up(class, group, detached).map(|()| (!detached).then_some(class.strukt));
         }
         Err(None)

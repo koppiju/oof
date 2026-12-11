@@ -182,6 +182,20 @@ fn field_set(fields: u32) -> impl Iterator<Item = u32> {
 }
 
 impl Candidate {
+    /// Whether the candidate bounds the links of `class`: the destruction proof uses it to show that no link of the
+    /// class outside a destroyed group points into it ([`window`], `Exec::bounded`).
+    fn bounds(&self, class: FieldRef) -> bool {
+        match *self {
+            Candidate::Mirror { back, .. }
+            | Candidate::MirrorAny { back, .. }
+            | Candidate::Owned(back)
+            | Candidate::Up(back)
+            | Candidate::Detached(back)
+            | Candidate::OwnedOrFree(back) => back == class,
+            _ => false,
+        }
+    }
+
     /// The structs whose live named objects are all that the check at the end of a window looks at for this
     /// candidate (`window::broken`): a state without a live named object of these structs does not break it.
     /// `None` for candidates whose check also looks at arrays, at objects the state does not follow or at holders.
@@ -267,8 +281,8 @@ pub(crate) struct Candidates {
     /// the destruction checks into whose group no stored link points, as the window check has shown, each with the
     /// premises of the proof ([`Candidates::proven_checks`])
     destructions: Vec<(InstrId, window::Premises)>,
-    /// for destruction checks that are not proven: a stored link that may still point into the destroyed object
-    hints: FxHashMap<InstrId, String>,
+    /// for destruction checks that are not proven: why not ([`window::Gap`])
+    gaps: FxHashMap<InstrId, window::Gap>,
     /// the candidates that do not hold, for the report ([`Candidates::advice`])
     dropped: Vec<Dropped>,
     /// where the program stores links
@@ -1305,12 +1319,24 @@ impl Candidates {
     /// For destruction checks that stay: the stored link (or variable) that still points into the destroyed object
     /// on some path, where the window check saw one.
     pub(crate) fn hints(&self) -> impl Iterator<Item = (InstrId, &str)> {
-        self.hints.iter().map(|(id, hint)| (*id, hint.as_str()))
+        self.gaps.iter().filter_map(|(id, gap)| Some((*id, gap.link.as_deref()?)))
+    }
+
+    /// Notes why the destruction check `id` is not proven in one more body (a check in a function without a window of
+    /// its own is judged in every copy): of the links that several bodies name, the last one is kept.
+    fn note_gap(&mut self, id: InstrId, gap: window::Gap) {
+        let joined = match self.gaps.remove(&id) {
+            Some(before) => gap.join(before),
+            None => gap,
+        };
+        self.gaps.insert(id, joined);
     }
 
     /// For a lifetime check that stays: the candidate that would have proven it had it held, with the write that
     /// breaks it, and for an overwritten slot the `assume` that states what the candidate would have shown (the
-    /// slot is empty). Of several candidates the one that was dropped last is named.
+    /// slot is empty). Of several candidates the one that was dropped last is named. A candidate that bounds the
+    /// links into the destroyed object is named only if the proof, executed again with it, bounds them on every
+    /// path ([`window::Gap::cures`]); where none does, the advice says what the proof misses instead.
     pub(crate) fn advice(&self, rel: &TypeRel, body: &Body, id: InstrId) -> Option<Advice> {
         let tcx = rel.tcx;
         let (block, at, places) = body.blocks.iter().find_map(|bb| {
@@ -1344,15 +1370,10 @@ impl Candidates {
             (Candidate::End { target, .. }, Some(f)) => target == f,
             _ => false,
         };
-        let bounds = |c: &Candidate| match *c {
-            Candidate::Mirror { back, .. }
-            | Candidate::MirrorAny { back, .. }
-            | Candidate::Owned(back)
-            | Candidate::Up(back)
-            | Candidate::Detached(back)
-            | Candidate::OwnedOrFree(back) => classes.contains(&back),
-            _ => false,
-        };
+        let bounds = |c: &Candidate| classes.iter().any(|class| c.bounds(*class));
+        // (a bounding candidate is named only if the proof would have gone through with it on every path)
+        let gap = self.gaps.get(&id);
+        let cures = |c: &Candidate| gap.and_then(|g| g.cures.as_ref()).is_some_and(|cures| cures.contains(c));
         // Candidates that every program with a chain of nodes breaks at once are not worth a sentence: an owned
         // object that owns nothing in turn, a neighbour without a neighbour, fields of a node that are `none`
         // together, a field that mirrors itself.
@@ -1370,10 +1391,18 @@ impl Candidates {
             let dropped = self.dropped.iter().filter(|d| d.round > 0 && !chain(d) && wanted(&d.candidate));
             dropped.max_by_key(|d| d.round)
         };
-        let (dropped, shows) = match (last(&empties), last(&bounds)) {
-            (Some(d), _) => (d, "the slot would be known to be empty"),
-            (None, Some(d)) => (d, "the links into the destroyed object would be known"),
-            (None, None) => return None,
+        // what the proof misses, where it failed in a way that it can tell
+        let missing = gap.and_then(|g| g.missing.as_ref());
+        let (dropped, shows) = match (last(&empties), last(&|c| bounds(c) && cures(c)), missing) {
+            (Some(d), ..) => (d, "the slot would be known to be empty if this held everywhere:"),
+            (None, Some(d), _) => (d, "the links into the destroyed object would be known if this held everywhere:"),
+            // a candidate that bounds the links fell, but it would not have been enough
+            (None, None, Some(missing)) => {
+                last(&bounds)?;
+                return Some(Advice { detail: format!("the proof fails because {missing}"), remedy: None });
+            }
+            // the proof did not get as far as the links: whether the candidate would be enough is not known
+            (None, None, None) => (last(&bounds)?, "one invariant that would bound some of these links does not hold:"),
         };
         // the candidate may have fallen because one it rests on fell before: that one is what a write breaks
         let cause = self.cause(dropped);
@@ -1386,7 +1415,7 @@ impl Candidates {
             false => format!("which rests on: {} ", describe(rel, &cause.candidate)),
         };
         let detail = format!(
-            "{shows} if this held everywhere: {} {rests_on}(it does not: {}{})",
+            "{shows} {} {rests_on}(it does not: {}{})",
             describe(rel, &dropped.candidate),
             cause.why,
             write.unwrap_or_default()
@@ -1990,14 +2019,13 @@ fn prove_destructions(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, solved: &m
         }
         let outcome = window::check(rel, &solved.executed[d], proven);
         proven.destructions.extend(outcome.proven);
-        proven.hints.extend(outcome.hints);
+        for (id, gap) in outcome.gaps {
+            proven.note_gap(id, gap);
+        }
         for (id, proof) in outcome.copied {
             match proof {
                 Ok(premises) => copied.entry(id).or_default().push((*d, premises)),
-                Err(Some(hint)) => {
-                    proven.hints.insert(id, hint);
-                }
-                Err(None) => {}
+                Err(gap) => proven.note_gap(id, gap),
             }
         }
     }
