@@ -1,10 +1,12 @@
-//! Maps from the locals of a body to values, cheap to clone.
+//! Maps from the locals of a body to values, and sets of locals, cheap to clone.
 //!
 //! Forward analyses clone their state for every block and every branch edge. A state that maps many locals (one
 //! per call, one per started task) copied all entries with every clone: quadratic in the size of the function.
 //! [`LocalMap`] keeps a few entries in a sorted vector (one allocation, copied whole by a clone: most bodies map
 //! only a handful of locals) and more of them in chunks of consecutive locals that clones share until one of them
 //! writes into a chunk (copy on write), so a clone copies one pointer per chunk and a write copies one chunk.
+//! [`LocalSet`] is a bit set of locals, for sets that a state copies before it changes them (one small allocation
+//! instead of the nodes of a tree).
 
 use std::rc::Rc;
 
@@ -259,11 +261,88 @@ impl<V: Clone> FromIterator<(Local, V)> for LocalMap<V> {
     }
 }
 
+/// A set of locals, as a bit set: a copy is one allocation of a word per 64 locals (the sets of locals of a body
+/// are copied often and change little at a time). Iteration visits the locals in increasing order.
+#[derive(Clone, Default)]
+pub(crate) struct LocalSet(Vec<u64>);
+
+impl LocalSet {
+    pub(crate) fn contains(&self, l: &Local) -> bool {
+        let (w, b) = bit(*l);
+        self.0.get(w).is_some_and(|word| word & b != 0)
+    }
+
+    /// Adds `l`; returns whether it was not in the set.
+    pub(crate) fn insert(&mut self, l: Local) -> bool {
+        let (w, b) = bit(l);
+        if self.0.len() <= w {
+            self.0.resize(w + 1, 0);
+        }
+        let added = self.0[w] & b == 0;
+        self.0[w] |= b;
+        added
+    }
+
+    /// Removes `l`; returns whether it was in the set.
+    pub(crate) fn remove(&mut self, l: &Local) -> bool {
+        let (w, b) = bit(*l);
+        let Some(word) = self.0.get_mut(w) else { return false };
+        let removed = *word & b != 0;
+        *word &= !b;
+        removed
+    }
+
+    /// The locals of the set, in increasing order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = Local> + '_ {
+        self.0.iter().enumerate().flat_map(|(w, word)| {
+            (0..64).filter(move |b| word & (1 << b) != 0).map(move |b| Local((w * 64 + b) as u32))
+        })
+    }
+}
+
+/// The word of a [`LocalSet`] that holds `l`, and its bit there.
+fn bit(l: Local) -> (usize, u64) {
+    let i = l.0 as usize;
+    (i / 64, 1 << (i % 64))
+}
+
+/// Equal if they hold the same locals (however many words they have).
+impl PartialEq for LocalSet {
+    fn eq(&self, other: &LocalSet) -> bool {
+        let (short, long) = if self.0.len() <= other.0.len() { (self, other) } else { (other, self) };
+        long.0.iter().enumerate().all(|(w, word)| short.0.get(w).copied().unwrap_or(0) == *word)
+    }
+}
+
+impl Eq for LocalSet {}
+
+impl std::fmt::Debug for LocalSet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_set().entries(self.iter()).finish()
+    }
+}
+
+impl FromIterator<Local> for LocalSet {
+    fn from_iter<I: IntoIterator<Item = Local>>(iter: I) -> LocalSet {
+        let mut set = LocalSet::default();
+        set.extend(iter);
+        set
+    }
+}
+
+impl Extend<Local> for LocalSet {
+    fn extend<I: IntoIterator<Item = Local>>(&mut self, iter: I) {
+        for l in iter {
+            self.insert(l);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{LocalMap, SMALL};
+    use super::{LocalMap, LocalSet, SMALL};
     use crate::datastructures::ir::mir::Local;
 
     /// A map past the size of the sorted vector: the value `i` for the local `2 * i`.
@@ -338,5 +417,17 @@ mod tests {
         a.remove(&Local(4));
         assert!(a.is_empty());
         assert_eq!(a, LocalMap::default());
+    }
+
+    #[test]
+    fn sets_iterate_in_order_and_compare_by_their_locals() {
+        let mut a: LocalSet = [Local(130), Local(2), Local(64)].into_iter().collect();
+        assert_eq!(a.iter().collect::<Vec<_>>(), [Local(2), Local(64), Local(130)]);
+        assert!(!a.insert(Local(2)) && a.insert(Local(3)));
+        assert!(a.remove(&Local(130)) && !a.remove(&Local(130)) && !a.remove(&Local(1000)));
+        assert!(a.contains(&Local(64)) && !a.contains(&Local(130)) && !a.contains(&Local(5000)));
+        let b: LocalSet = [Local(3), Local(64), Local(2)].into_iter().collect();
+        assert_eq!(a, b);
+        assert_eq!(format!("{b:?}"), "{Local(2), Local(3), Local(64)}");
     }
 }

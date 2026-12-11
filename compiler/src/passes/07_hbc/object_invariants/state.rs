@@ -9,6 +9,7 @@ use crate::datastructures::ir::mir::Local;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::TyId;
+use crate::passes::hbc::local_map::{LocalMap, LocalSet};
 
 /// A part of a state that the copies of the state share until one of them writes it (copy on write): a state is
 /// copied before every statement, and a statement changes few of its parts.
@@ -32,14 +33,32 @@ impl<T: Ord + Clone> Shared<BTreeSet<T>> {
         !self.0.contains(&value) && Rc::make_mut(&mut self.0).insert(value)
     }
 
-    pub(super) fn remove(&mut self, value: &T) -> bool {
-        self.0.contains(value) && Rc::make_mut(&mut self.0).remove(value)
-    }
-
     pub(super) fn extend(&mut self, values: impl IntoIterator<Item = T>) {
         for value in values {
             self.insert(value);
         }
+    }
+}
+
+impl<T: Clone + PartialEq> Shared<LocalMap<T>> {
+    pub(super) fn insert(&mut self, l: Local, value: T) {
+        if self.0.get(&l) != Some(&value) {
+            Rc::make_mut(&mut self.0).insert(l, value);
+        }
+    }
+
+    pub(super) fn remove(&mut self, l: &Local) -> Option<T> {
+        self.0.contains_key(l).then(|| Rc::make_mut(&mut self.0).remove(l)).flatten()
+    }
+}
+
+impl Shared<LocalSet> {
+    pub(super) fn insert(&mut self, l: Local) -> bool {
+        !self.0.contains(&l) && Rc::make_mut(&mut self.0).insert(l)
+    }
+
+    pub(super) fn remove(&mut self, l: &Local) -> bool {
+        self.0.contains(l) && Rc::make_mut(&mut self.0).remove(l)
     }
 }
 
@@ -673,7 +692,7 @@ pub(super) struct State {
     /// (shared with the states the path was copied from until written: [`State::obj_mut`])
     pub objs: Shared<Vec<Rc<Obj>>>,
     /// the values of the locals; a local without an entry holds what it held at the start of the window
-    pub locals: Shared<BTreeMap<Local, V>>,
+    pub locals: Shared<LocalMap<V>>,
     /// the objects found in unmodelled storage by the statement being executed, in the order of their use (a
     /// statement is executed again after a case split)
     pub scratch: Vec<Sym>,
@@ -707,7 +726,7 @@ pub(super) struct State {
     pub viewed: Option<Fact>,
     /// the locals that hold a value: assigned (or a parameter) and not moved out of, given up or dead since. Kept
     /// from window to window.
-    pub holding: Shared<BTreeSet<Local>>,
+    pub holding: Shared<LocalSet>,
     /// the locals a link to which may exist that the state does not see: nothing is known about their values. At the
     /// start of a window these are the `exposed` locals and those a live holder links to (`linker`); a link that
     /// is created in the window adds its local.
@@ -819,7 +838,7 @@ impl KeyedPart {
 
 impl State {
     /// The state a window starts in: nothing is known but which locals hold a value.
-    pub(super) fn start(holding: BTreeSet<Local>, linked: BTreeSet<Local>) -> State {
+    pub(super) fn start(holding: LocalSet, linked: BTreeSet<Local>) -> State {
         let lost = linked.iter().map(|l| Slot::Local(*l)).collect();
         State { holding: holding.into(), linked: linked.into(), lost, ..State::default() }
     }
@@ -840,13 +859,13 @@ impl State {
         let in_cells = self.locals.iter().filter(|(l, _)| !real(l)).map(|(_, v)| v);
         exposed.extend(stored.chain(in_cells).filter_map(target));
         let mut linker = BTreeMap::new();
-        for h in self.holding.iter().filter(|h| real(h)) {
-            let links = match self.locals.get(h) {
+        for h in self.holding.iter().filter(real) {
+            let links = match self.locals.get(&h) {
                 Some(v) => target(v),
-                None => self.linker.get(h).copied(),
+                None => self.linker.get(&h).copied(),
             };
             if let Some(l) = links {
-                linker.insert(*h, l);
+                linker.insert(h, l);
             }
         }
         // a link in a holder that is exposed itself may be copied without the state seeing it

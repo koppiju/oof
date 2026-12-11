@@ -223,7 +223,7 @@ impl<'r> Exec<'_, 'r> {
         let moved = |l: Local| args.iter().any(|o| matches!(o, Operand::Move(p) if p.whole_local() == Some(l)));
         let fits = |l: &Local| !moved(*l) && !self.st.linked.contains(l) && self.st.holding.contains(l);
         let home = self.st.objs[x].home.filter(|l| self.st.locals.get(l) == Some(&V::Agg(x)));
-        let same = self.st.locals.iter().filter(|(_, v)| **v == V::Ptr(x)).map(|(l, _)| *l).find(|l| fits(l));
+        let same = self.st.locals.iter().filter(|(_, v)| **v == V::Ptr(x)).map(|(l, _)| l).find(|l| fits(l));
         home.filter(|l| !moved(*l)).or(same)
     }
 }

@@ -26,8 +26,8 @@ impl Window<'_> {
                 && !st.exposed.contains(l)
                 && !st.lost.contains(&Slot::Local(*l))
         };
-        let dead = st.locals.keys().copied().filter(|l| !st.holding.contains(l) && self.link_parameter(*l));
-        st.holding.iter().copied().chain(dead).filter(stable).collect()
+        let dead = st.locals.keys().filter(|l| !st.holding.contains(l) && self.link_parameter(*l));
+        st.holding.iter().chain(dead).filter(stable).collect()
     }
 
     /// The named objects whose link of the class may point to `o` now, if the state knows them all: the objects
