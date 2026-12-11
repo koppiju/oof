@@ -584,7 +584,7 @@ into it would still be used after the inner block has given up its lock. The bin
 x, b as mut y { ... }`) hold their storage together, so values move between them freely.
 
 **No checks for the lock.** *Preview.* Because of these rules, every access to `sync` storage holds its lock, and the
-compiler inserts no runtime check for it. Such storage can only be reached through the binding of a `lock` block on
+compiler inserts no runtime check for it, also not with `--hbc=full`. Such storage can only be reached through the binding of a `lock` block on
 it (a `sync` place or an `&sync` link offers nothing else), and every link derived from the binding ends in the block,
 in the thread that holds the lock. So an access through such a link — in the block itself, or in a function it
 calls, which cannot keep the link — runs while the lock is held, whoever else calls that function. A read lock only

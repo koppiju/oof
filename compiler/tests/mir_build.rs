@@ -1587,6 +1587,21 @@ fn a_link_to_the_root_of_a_viewed_place_is_checked() {
     assert!(access_checks(&build(&format!("{types}{buffer}")), "h") > 0);
 }
 
+/// Shared-mutable storage is accessed only under its lock, so locking it registers no view: locking a `sync i64`
+/// makes no access to other `i64` values checked, and neither do inner locks under a frame (a read lock whose inner
+/// locks write). Inner locks that only read register views on the places they lock.
+#[test]
+fn types_only_locked_as_sync_storage_are_not_checked() {
+    let global = "sync i64 G = 0\nu0 bump(&mut i64 x) { *x += 1 }\n";
+    let b = build(&format!("{global}u8 main() {{ mut i64 a = 0\n bump(&mut a)\n lock G as mut g {{ bump(&mut g) }}\n 0 }}"));
+    assert_eq!(access_checks(&b, "bump"), 0);
+    let world = "struct S(u64 hits)\nstruct W([S] ps)\nsync W w = W([S(0)])\nu64 get(&S s) { s.hits }\n";
+    let frame = build(&format!("{world}u8 main() {{ lock w as r {{ lock r.ps[0] as mut p {{ p.hits = get(&p) }} }}\n 0 }}"));
+    assert_eq!(access_checks(&frame, "get"), 0);
+    let read = build(&format!("{world}u8 main() {{ mut u64 n = 0\n lock w as r {{ lock r.ps[0] as p {{ n = get(&p) }} }}\n 0 }}"));
+    assert_eq!(access_checks(&read, "get"), 1);
+}
+
 /// The elements of a growable array are a root of their own: after `lock h.v[0]`, a write to `h.v[0]` through a
 /// `&mut H` is checked, and so is one through a slice; a view through a slice may be held on any buffer of its
 /// element type.

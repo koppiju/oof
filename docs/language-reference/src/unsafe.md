@@ -177,9 +177,15 @@ this tracking. Unsafe code must therefore maintain the following invariants:
 8. **Metadata.** The bookkeeping data that the compiler maintains for runtime checks (link counts, access states,
    parent pointers; see [Runtime checks](hbc/runtime-checks.md)) must not be read or modified through raw pointers.
    Its layout is not part of the language.
+9. **Shared-mutable storage.** [`sync`](concurrency.md#lock-blocks) storage may be read through a raw pointer only
+   while the thread holds a lock that covers the place: a read or write lock on the storage, or, under a
+   [frame](concurrency.md#hierarchical-locks), an inner read or write lock of the place. It may be written only under
+   a write lock on the storage or an inner write lock of the place. Safe code reaches such storage only through the
+   binding of a `lock` block, which is why the compiler inserts no check for the lock in any mode (not even with
+   `--hbc=full`): a raw access outside the block, or a raw pointer kept past it, is a data race that nothing detects.
 
-Code in [static mode](hbc/static-mode.md) has no runtime bookkeeping to protect, but obligations 1–7 apply all the same:
-the compiler's static proofs assume them.
+Code in [static mode](hbc/static-mode.md) has no runtime bookkeeping to protect, but obligations 1–7 and 9 apply all the
+same: the compiler's static proofs assume them.
 
 ## Interfacing with C
 

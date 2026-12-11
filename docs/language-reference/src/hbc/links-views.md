@@ -132,7 +132,9 @@ and has not joined) and those its callers hold at the call.
   is made through a link derived from the binding of a `lock` block on it, and no such link outlives the block (a
   compile error), so the access runs while its thread holds the lock — also in a function called from the block,
   whatever its other callers pass. A function called both inside and outside of `lock` blocks on `sync` storage has
-  no check for them.
+  no check for them. Locking `sync` storage of a type therefore does not make accesses to other values of that type
+  checked in any mode (before, every access through a link to such a type was instrumented and checked with
+  `--hbc=full`).
 
 ```oof
 i64 scale(&mut Cell c, i64 by) {

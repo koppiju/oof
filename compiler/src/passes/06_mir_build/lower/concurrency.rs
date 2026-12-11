@@ -222,7 +222,7 @@ pub(crate) fn view_captures(e: &hir::ExprKind) -> impl Iterator<Item = &Capture>
 
 /// The mode in which the `lock` target `t` on shared-mutable storage holds its root's lock: a read lock whose inner
 /// locks write is a frame (D142).
-fn lock_mode(t: &LockTarget) -> LockMode {
+pub(super) fn lock_mode(t: &LockTarget) -> LockMode {
     match (t.mutable, t.frame) {
         (false, Some(true)) => LockMode::Frame,
         (mutable, _) => LockMode::of(mutable),
