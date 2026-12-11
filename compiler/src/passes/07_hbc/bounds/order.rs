@@ -267,6 +267,13 @@ impl Order {
         held.chain(bounds).collect()
     }
 
+    /// The sequences whose length is at least the value `a` (`a <= len(seq)` follows from the facts).
+    pub(super) fn lengths_at_least(&self, a: &Val) -> Vec<&Place> {
+        let held = self.lens.iter().filter(|(v, _)| self.holds(a, v, false)).flat_map(|(_, seqs)| seqs);
+        let bounded = self.below_lengths.iter().filter(|(x, _, _)| self.holds(a, x, false)).map(|(_, seq, _)| seq);
+        held.chain(bounded).collect()
+    }
+
     /// The values the facts put directly above (`up`) or below the value `a`, each with whether the order is strict:
     /// the other locals equal to it and its constant (not strict), and the other ends of the order facts about it.
     /// Every other bound of `a` follows from these and the facts about them. The result names canonical values, of

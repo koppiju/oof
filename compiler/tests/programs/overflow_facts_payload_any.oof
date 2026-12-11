@@ -1,0 +1,10 @@
+//@ panic: integer overflow
+// a function returning `?usize` of any value: its payload has no room above it
+?usize pick(usize x) { some(x) }
+
+usize next(usize x) {
+    c := pick(x) else return 0
+    c + 1
+}
+
+u8 main() { next(18446744073709551615) as u8 }

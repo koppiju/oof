@@ -1,0 +1,8 @@
+//@ panic: integer overflow
+// a length cast to a narrower type wraps: it is not bounded by the length bound
+u8 last([]u8 a) { a.len as u8 + 255 }
+
+u8 main() {
+    a := [1u8, 2, 3]
+    last(a[..])
+}

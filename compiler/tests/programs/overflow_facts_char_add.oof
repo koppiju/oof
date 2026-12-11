@@ -1,0 +1,8 @@
+//@ panic: integer overflow
+// `c <= 'z'` bounds the byte by 122, which leaves no room for 200
+char shift(char c) {
+    if c <= 'z' { return (c as u8 + 200) as char }
+    c
+}
+
+u8 main() { shift('z') as u8 }

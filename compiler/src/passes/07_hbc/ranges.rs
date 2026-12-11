@@ -8,9 +8,18 @@
 //!
 //! Intervals come from constants (immutable constant globals included), copies, casts (`u8 as i64` is in
 //! `0..=255`), interval arithmetic, remainders and divisions by positive divisors, masks, right shifts, the lengths
-//! of arrays, the ranges of the values functions return and of the values of fields ([`Summaries`]), the results of
-//! the compiler-known functions `max`, `min`, `clamp` and `saturating_pow` ([`super::known_results`]), and from
-//! branches.
+//! of arrays (constant) and of other sequences (at most `isize::MAX` for elements that occupy memory:
+//! [`super::length_bound`]), the ranges of the values functions return and of the values of fields ([`Summaries`]),
+//! the results of the compiler-known functions `max`, `min`, `clamp` and `saturating_pow`
+//! ([`super::known_results`]), and from branches. Characters are bytes: a `char` has the interval of a `u8`
+//! (`c <= 'Z'` bounds `c as u8 + 32`; no arithmetic is defined on `char` itself).
+//!
+//! *Optional payloads.* A stable local of an optional integer type (`?usize`) has an interval too: it holds the
+//! payload whenever the local holds one (for `none` any interval is right; the analysis uses the point 0). It comes
+//! from `some(x)`, copies and calls (the summary of a function returning `?usize` is the hull of the payloads it
+//! returns: `find_char` returns indices below a length), and it is read only through the payload projection
+//! (`c := t.find_char(':') else ..` makes `c + 1` safe). The whole optional is never an operand of comparisons or
+//! arithmetic; a write into it (to its payload) ends its interval.
 //! Everything else has the range of its type. Three kinds of facts connect branches with intervals ([`State`]):
 //!
 //! - *comparisons*: a boolean holds `a rel b` ([`Cmp`]). On the edges of a branch on it both operands are refined
@@ -52,11 +61,13 @@ use self::interval::Interval;
 use self::lookups::{Lookups, Reads};
 use super::dataflow::{Edges, forward_at, loop_heads, on_all_edges};
 use super::known_results::{KnownResult, known_result};
+use super::length_bound::{MAX_LEN, bounded_length};
 use super::local_map::LocalMap;
 use super::types::TypeRel;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::mir::{
-    AggregateKind, Body, Callee, Const, Local, Operand, Place, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
+    AggregateKind, Body, Callee, Const, Local, Operand, Place, Projection, RETURN_PLACE, Rvalue, StatementKind,
+    TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
@@ -224,6 +235,7 @@ fn around(i: Interval) -> [i128; 6] {
 fn constant(rel: &TypeRel, o: &Operand) -> Option<i128> {
     match o {
         Operand::Const(Const::Int { value, .. }) => Some(*value as i128),
+        Operand::Const(Const::Char(c)) => Some(i128::from(*c)),
         Operand::Const(_) => None,
         Operand::Copy(p) | Operand::Move(p) => {
             let global = p.global.filter(|_| p.projection.is_empty())?;
@@ -415,6 +427,9 @@ struct Ranges<'r> {
     summaries: Lookups<'r>,
     /// the integer type of every tracked local (see the module documentation)
     tracked: Vec<Option<IntTy>>,
+    /// the payload type of every stable optional integer local (`?usize`): its interval holds the payload if the
+    /// local holds one (see the module documentation)
+    payloads: Vec<Option<IntTy>>,
     /// the locals that change only by assignments to the whole local: the tracked locals and the booleans that may
     /// hold comparison facts
     stable: Vec<bool>,
@@ -431,30 +446,51 @@ impl<'r> Ranges<'r> {
         let addressed = body.writable_through_links();
         let stable: Vec<bool> =
             body.locals.iter().enumerate().map(|(i, d)| !d.sync && !addressed.contains(&Local(i as u32))).collect();
-        let int_of = |i: usize| match rel.kind(body.locals[i].ty) {
-            TyKind::Int(int) if stable[i] => Some(*int),
+        let int_of = |i: usize| int_kind(rel.kind(body.locals[i].ty)).filter(|_| stable[i]);
+        let tracked = (0..body.locals.len()).map(int_of).collect();
+        let payload_of = |i: usize| match rel.kind(body.locals[i].ty) {
+            TyKind::Optional(inner) if stable[i] => int_kind(rel.kind(*inner)),
             _ => None,
         };
-        let tracked = (0..body.locals.len()).map(int_of).collect();
+        let payloads = (0..body.locals.len()).map(payload_of).collect();
         let type_landmarks: BTreeSet<i128> = INT_TYPES.iter().flat_map(|int| around(Interval::of(*int))).collect();
         let summaries = Lookups::new(summaries);
         let mut landmarks = body_landmarks(rel, body, &summaries);
         landmarks.extend(&type_landmarks);
-        Ranges { rel, body, summaries, tracked, stable, landmarks, type_landmarks, loop_heads: loop_heads(body) }
+        let loop_heads = loop_heads(body);
+        Ranges { rel, body, summaries, tracked, payloads, stable, landmarks, type_landmarks, loop_heads }
     }
 
     // ---- values ----
 
     fn int_of(&self, ty: TyId) -> Option<IntTy> {
-        match self.rel.kind(ty) {
-            TyKind::Int(int) => Some(*int),
-            _ => None,
-        }
+        int_kind(self.rel.kind(ty))
     }
 
-    /// The type of a tracked local (the locals with intervals and the operands of comparison facts are tracked).
+    /// The type of a tracked local (the locals with intervals and the operands of comparison facts are tracked), or
+    /// the payload type of an optional local with an interval.
     fn int(&self, l: Local) -> IntTy {
-        self.tracked[l.0 as usize].expect("a tracked local")
+        self.tracked[l.0 as usize].or(self.payloads[l.0 as usize]).expect("a local with an interval")
+    }
+
+    /// The optional local with a payload interval whose payload the place is (`(o as some)`), with the payload type.
+    fn payload_of(&self, p: &Place) -> Option<(Local, IntTy)> {
+        (p.global.is_none() && p.projection == [Projection::Payload]).then_some(())?;
+        Some((p.local, self.payloads[p.local.0 as usize]?))
+    }
+
+    /// The interval of the payload `rv` assigns to an optional local with a payload interval: that of `some(x)`, of
+    /// the copy of another such local, and for `none` the point 0 (there is no payload: any interval holds).
+    fn payload_rvalue(&self, s: &State, rv: &Rvalue) -> Option<Interval> {
+        match rv {
+            Rvalue::Some(o) => Some(self.operand(s, o)?.1),
+            Rvalue::Use(Operand::Const(Const::None { .. })) => Some(Interval::point(0)),
+            Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) => {
+                let q = p.whole_local().filter(|q| self.payloads[q.0 as usize].is_some())?;
+                Some(self.local(s, q, self.int(q)))
+            }
+            _ => None,
+        }
     }
 
     /// The tracked local a place is, with its type.
@@ -470,13 +506,13 @@ impl<'r> Ranges<'r> {
 
     /// The type and interval of an integer operand (`None` for operands of other types).
     fn operand(&self, s: &State, o: &Operand) -> Option<(IntTy, Interval)> {
-        let ty = match o {
-            Operand::Const(Const::Int { ty, .. }) => *ty,
+        let int = match o {
+            Operand::Const(Const::Int { ty, .. }) => self.int_of(*ty)?,
+            Operand::Const(Const::Char(_)) => IntTy::U8,
             Operand::Const(_) => return None,
-            Operand::Copy(p) | Operand::Move(p) => self.rel.place_ty(&self.body.locals, p)?,
+            Operand::Copy(p) | Operand::Move(p) => self.int_of(self.rel.place_ty(&self.body.locals, p)?)?,
         };
-        let int = self.int_of(ty)?;
-        if let Some((l, _)) = o.place().and_then(|p| self.tracked_local(p)) {
+        if let Some((l, _)) = o.place().and_then(|p| self.tracked_local(p).or(self.payload_of(p))) {
             return Some((int, self.local(s, l, int)));
         }
         let field = o.place().and_then(|p| int_field(self.rel, self.body, p));
@@ -532,10 +568,13 @@ impl<'r> Ranges<'r> {
                 int.is_signed().then_some(Interval { lo: -range.hi, hi: -range.lo })
             }
             Rvalue::Binary(op, a, b) | Rvalue::UncheckedBinary(op, a, b) => Some(self.arith(s, *op, a, b)?.1),
-            Rvalue::Len(p) => match self.rel.kind(self.rel.place_ty(&self.body.locals, p)?) {
-                TyKind::Array { len, .. } => Some(Interval::point((*len).into())),
-                _ => None,
-            },
+            Rvalue::Len(p) => {
+                let ty = self.rel.place_ty(&self.body.locals, p)?;
+                match self.rel.kind(ty) {
+                    TyKind::Array { len, .. } => Some(Interval::point((*len).into())),
+                    _ => bounded_length(self.rel, ty).then_some(Interval { lo: 0, hi: MAX_LEN as i128 }),
+                }
+            }
             _ => None,
         }
     }
@@ -648,7 +687,17 @@ impl<'r> Ranges<'r> {
     fn statement(&self, s: &mut State, st: &StatementKind) {
         match st {
             StatementKind::Assign(dest, rv) => {
-                let Some(d) = dest.whole_local() else { return };
+                let Some(d) = dest.whole_local() else {
+                    // a write into an optional local (its payload) changes its payload
+                    if dest.global.is_none() && self.payloads[dest.local.0 as usize].is_some() {
+                        Self::forget(s, dest.local);
+                    }
+                    return;
+                };
+                if let Some(int) = self.payloads[d.0 as usize] {
+                    let range = self.payload_rvalue(s, rv);
+                    return Self::assign(s, d, int, range);
+                }
                 // computed from the values before the assignment (`i = i + 1`)
                 let range = self.rvalue(s, rv);
                 let cmp = match rv {
@@ -685,6 +734,13 @@ impl<'r> Ranges<'r> {
             }
             // a dead local keeps its value until its storage is live again (as in the bounds analysis)
             StatementKind::StorageLive(l) => Self::forget(s, *l),
+            // an optional local without a payload
+            StatementKind::SetNone(p) if p.global.is_none() && self.payloads[p.local.0 as usize].is_some() => {
+                match p.whole_local() {
+                    Some(l) => Self::assign(s, l, self.int(l), Some(Interval::point(0))),
+                    None => Self::forget(s, p.local),
+                }
+            }
             // no other statement changes a stable local
             _ => {}
         }
@@ -702,6 +758,9 @@ impl<'r> Ranges<'r> {
     fn terminator(&self, s: &mut State, b: usize) {
         let TerminatorKind::Call { callee, args, destination, .. } = &self.body.blocks[b].terminator.kind else { return };
         let Some(d) = destination.whole_local() else { return };
+        if let Some(int) = self.payloads[d.0 as usize] {
+            return Self::assign(s, d, int, self.returned(callee));
+        }
         let Some(int) = self.tracked[d.0 as usize] else { return Self::forget(s, d) };
         let Some(known) = known_result(self.rel, callee) else { return Self::assign(s, d, int, self.returned(callee)) };
         // (from the arguments before the assignment, which may be to one of them: `n = n.max(1)`)
@@ -957,7 +1016,7 @@ impl<'r> Ranges<'r> {
     fn results(&self) -> (BodySummary, Vec<(usize, usize)>) {
         let mut summary = BodySummary::default();
         let mut sites = Vec::new();
-        let returns = self.tracked[RETURN_PLACE.0 as usize];
+        let returns = self.tracked[RETURN_PLACE.0 as usize].or(self.payloads[RETURN_PLACE.0 as usize]);
         for (b, s) in self.solve().into_iter().enumerate() {
             let (Some(mut s), bb) = (s, &self.body.blocks[b]) else { continue };
             for (i, st) in bb.statements.iter().enumerate() {
@@ -997,6 +1056,17 @@ fn known_range(known: KnownResult, arg: &dyn Fn(usize) -> Option<(Interval, Opti
         KnownResult::Clamp => range(1).hull(range(2)),
         KnownResult::SaturatingPow if range(0).lo >= 1 => Interval { lo: 1, hi: all.hi },
         KnownResult::SaturatingPow => all,
+    }
+}
+
+/// The integer type whose values a type has, for the analysis: an integer type, or `char`, whose values are the
+/// bytes (`u8`; `c <= 'Z'` bounds `c as u8 + 32`). No arithmetic is defined on `char`: only its comparisons, casts and
+/// copies use the intervals.
+fn int_kind(kind: &TyKind) -> Option<IntTy> {
+    match kind {
+        TyKind::Int(int) => Some(*int),
+        TyKind::Char => Some(IntTy::U8),
+        _ => None,
     }
 }
 

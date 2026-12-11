@@ -1,0 +1,5 @@
+//@ panic: integer overflow
+// a constant above the room left by a length (2^63) keeps the check
+usize far([]char t) { t.len + 18446744073709551614 }
+
+u8 main() { far("abc") as u8 }

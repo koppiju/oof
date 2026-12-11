@@ -97,6 +97,7 @@ use std::collections::{BTreeSet, HashMap};
 mod computed;
 mod hints;
 mod join;
+mod length_sums;
 mod order;
 mod preconditions;
 mod shared;
@@ -955,7 +956,8 @@ impl<'r> Bounds<'r> {
                 BinOp::Sub => order.holds(&y, &x, false),
                 BinOp::Add if y == Val::C(1) => order.below_some_value(&x),
                 BinOp::Add if x == Val::C(1) => order.below_some_value(&y),
-                BinOp::Add | BinOp::Mul => self.bounded_by_product(s, &order, d, op, &x, &y),
+                BinOp::Add => self.sum_beside_lengths(&order, d, &x, &y) || self.bounded_by_product(s, &order, d, op, &x, &y),
+                BinOp::Mul => self.bounded_by_product(s, &order, d, op, &x, &y),
                 _ => false,
             };
             if safe {

@@ -1,0 +1,41 @@
+//@ run
+// the arithmetic the length bound, the byte intervals and the payload intervals prove: the same results with and
+// without checks
+use std.io
+
+u8 sextet(u8 b) {
+    if b >= 'A' as u8 && b <= 'Z' as u8 { return b - 'A' as u8 }
+    if b >= 'a' as u8 && b <= 'z' as u8 { return b - 'a' as u8 + 26 }
+    if b >= '0' as u8 && b <= '9' as u8 { return b - '0' as u8 + 52 }
+    63
+}
+
+char lower(char c) { if c >= 'A' && c <= 'Z' { return (c as u8 + 32) as char }
+ c }
+
+char hex(u8 v) { if v < 10 { return ('0' as u8 + v) as char }
+ if v < 16 { return ('a' as u8 + v - 10) as char }
+ '?' }
+
+usize after([]char t) { colon := t.find_char(':') else return 0
+ t[colon + 1..].len }
+
+usize before_last([]char t) { slash := t.rfind_char('/') else 0
+ t[..slash + 1].len }
+
+usize steps([]char t) { mut i := 0usize
+ mut k := 0usize
+ while i + 1 < t.len { k = k + (t[i + 1] as u8 % 2) as usize
+ i += 2 }
+ i + k }
+
+usize sizes([]u8 a, []char b) { a.len + b.len + 2 }
+
+u8 main() {
+    io::println(f"{sextet('A' as u8)} {sextet('z' as u8)} {sextet('7' as u8)} {sextet('+' as u8)}")
+    io::println(f"{lower('Q')} {lower('q')} {lower('@')} {hex(3)}{hex(12)}{hex(99)}")
+    io::println(f"{after(\"key:value\")} {after(\"none\")} {after(\"end:\")} {before_last(\"a/b/c\")} {before_last(\"abc\")}")
+    bytes := [1u8, 2, 3, 4, 5]
+    io::println(f"{steps(\"abcdefg\")} {steps(\"\")} {sizes(bytes[..], \"xyz\")}")
+    0
+}

@@ -1852,6 +1852,11 @@ void oofrt_buffer_reserve_one(oofrt_buffer *buf, size_t elem_size, size_t elem_a
     /* no link reaches the storage, so it may move. Elements beyond the length stay uninitialized: after a push they
        are written before being read. */
     uint64_t cap = buf->cap ? buf->cap * 2 : 4;
+    /* no buffer holds more than PTRDIFF_MAX bytes (nor elements): `cap * elem_size` and the doubling cannot wrap, and
+       the length of an array stays at most PTRDIFF_MAX, which the overflow analyses rely on (`length_bound`) */
+    if (cap > (uint64_t)PTRDIFF_MAX / (elem_size ? elem_size : 1)) {
+        oofrt_check_oom(NULL);
+    }
     buf->data = oofrt_realloc(buf->data, cap * elem_size, elem_align, header_words);
     if (header_words >= OOFRT_PARENT_WORDS) {
         oofrt_set_owner(oofrt_header_at(buf->data, header_words), storage_owner);
@@ -1895,7 +1900,15 @@ void oofrt_out(void *sink, const char *bytes, size_t len) {
     }
     oofrt_text *t = sink;
     if (t->len + len > t->cap) {
-        t->cap = (t->len + len) * 2 + 16;
+        /* a text, like a buffer, holds at most PTRDIFF_MAX bytes: its length is the length of the array it becomes.
+           Callers pass the length of an existing object (at most PTRDIFF_MAX bytes: obligation 10 of the unsafe
+           chapter for handles made by unsafe code), so `t->len + len` does not wrap; a larger `len` could make it
+           wrap and pass the test below */
+        size_t need = t->len + len;
+        if (need > (size_t)PTRDIFF_MAX) {
+            oofrt_check_oom(NULL);
+        }
+        t->cap = need <= ((size_t)PTRDIFF_MAX - 16) / 2 ? need * 2 + 16 : (size_t)PTRDIFF_MAX;
         t->data = oofrt_check_oom(oofport_realloc(t->data, t->cap));
     }
     memcpy(t->data + t->len, bytes, len);
