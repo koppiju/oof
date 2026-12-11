@@ -1,0 +1,27 @@
+//@ run
+//@ report: B0001
+// a foreign function may write every value whose address the program converts to a raw pointer, whatever type
+// the pointer has when it is passed (here the handle of `rows`, as bytes): the index keeps its check
+use std.io
+
+extern "C" {
+    #mut u8 memset(#mut u8 p, i32 c, usize n)
+}
+
+struct Grid([[u8]] rows, u8 cell)
+
+impl Grid {
+    u8 mut.first(usize i) {
+        if i < this.rows.len {
+            discard unsafe memset(&mut this.rows as #mut [[u8]] as #mut u8, 0, 0)
+            this.rows[i].len as u8
+        } else { 0 }
+    }
+}
+
+u8 main() {
+    mut g := Grid(new [[u8]], 0)
+    g.rows.push(new [u8])
+    io::println(f"{g.first(0)}")
+    0
+}

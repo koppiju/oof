@@ -61,9 +61,7 @@ impl<'r> Lengths<'r> {
     /// change any volatile length.
     pub fn survives_call(&self, callee: &Callee, q: &Place) -> bool {
         match callee {
-            Callee::Fn(f) => {
-                self.rel.call_keeps_length(*f, self.through_pointer(q), self.rel.place_ty(&self.body.locals, q))
-            }
+            Callee::Fn(f) => self.rel.call_keeps_length(*f, self.through_pointer(q), &self.body.locals, q),
             _ => callee.is_pure_intrinsic(),
         }
     }

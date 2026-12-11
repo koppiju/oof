@@ -1,0 +1,26 @@
+//@ panic: runtime check B0001 in main failed
+// a foreign function may call back into oof code through a function pointer it finds in memory: `qsort` calls
+// `shrink`, which empties `KEPT`, so the length fact from before the call does not hold after it
+extern "C" {
+    u0 qsort(#mut u8 base, usize n, usize size, usize compare)
+}
+
+@tls mut [i32] KEPT = new [i32]
+
+struct Compare(fn i32 (#u8, #u8) f)
+
+i32 shrink(#u8 a, #u8 b) {
+    while KEPT.len > 0 { discard KEPT.pop() }
+    0
+}
+
+u8 main() {
+    KEPT.push(1)
+    mut pair := [2, 1]
+    c := Compare(shrink)
+    compare := unsafe *((&c as #Compare) as #usize)
+    if KEPT.len > 0 {
+        unsafe qsort(&mut pair as #mut [i32; 2] as #mut u8, 2, 4, compare)
+        KEPT[0] as u8
+    } else { 0 }
+}
