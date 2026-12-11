@@ -303,6 +303,7 @@ impl<'p> Checker<'p> {
                 .collect(),
             statics: self.statics,
             contexts: HashMap::new(),
+            joined_params: HashMap::new(),
             static_consts: self.static_consts,
             linear_globals: self.linear_globals,
             init_order: self.init_order,

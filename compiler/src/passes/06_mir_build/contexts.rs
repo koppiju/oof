@@ -6,8 +6,9 @@
 //! - **Captures** ([`captures`]): each used local is passed as a copy, moved, or by link (`&x` for reads, `&mut x`
 //!   for writes, `&smu x` for shared-mutable variables). In the lifted body, the uses of a local captured by link
 //!   are uses of the target of its parameter (`x` becomes `*x`).
-//! - **Structured contexts** ([`structured`]): a promise whose context uses locals by link must be consumed in the
-//!   scope of those locals, so that the context never outlives what it links to.
+//! - **Structured contexts** ([`structured`]): a promise whose context uses locals by link must be joined in the
+//!   scope of those locals (directly, or by a function it is passed to), so that the context never outlives what it
+//!   links to.
 //! - **Storage rules** ([`storage`]): `smu` storage must not contain links to other storage (a link stored there
 //!   could be used by any thread without a view of its target), and neither `smu` storage nor globals hold promises.
 //!
@@ -54,7 +55,13 @@ pub(super) fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
                 }
             }
         }
-        diags.extend(structured::check(&TyCx { program, typed }, &typed.bodies[&def]));
+    }
+    // the structured-context rule needs the joins of all bodies, the lifted ones included
+    typed.joined_params = structured::joined_params(typed);
+    let mut defs: Vec<DefId> = typed.bodies.keys().copied().collect();
+    defs.sort();
+    for def in defs {
+        diags.extend(structured::check(&TyCx { program, typed }, &typed.bodies[&def], &typed.joined_params));
     }
     for (def, (_, body)) in &typed.statics {
         if let Some(c) = body.find_outermost(is_context) {

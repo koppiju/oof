@@ -78,7 +78,18 @@ p->cancel()
 
 Contexts are therefore *structured*: a promise whose context uses variables of the enclosing function by link cannot be
 moved out of the scope that owns those variables — it must be joined or cancelled there, so the context never outlives
-what it links to. The same holds for a context that copies a link to `smu` storage (`&smu T`): the link may point to
+what it links to. Instead of joining it itself, the scope may pass the promise to a function that joins it
+(*since 0.0.7*): a function *joins* a promise parameter if every use of it is `join`, `cancel`, or passing it on to a
+function that joins it (also to itself, recursively); when such a call returns, the context has finished.
+
+```oof
+u0 finish(Promise[u0] p) { p->join() }
+
+mut point := Point(23, 56)
+promise := context { point.x += 1 }
+finish(promise)                       // joins the context
+point.x += 1                          // fine: the context has finished
+``` The same holds for a context that copies a link to `smu` storage (`&smu T`): the link may point to
 a local `smu` variable, so the promise must be joined or cancelled in the scope of the link variable; while the context
 runs, the copied link is counted like any other stored link. A promise whose context only uses copies of values
 without links, moved (isolated) values and `smu` globals may be moved and returned freely.

@@ -18,12 +18,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::place_roots;
-use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
+use crate::datastructures::ir::hir::CaptureMode;
 use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, Local, Operand, Place, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
+use crate::passes::hbc::concurrency::joins_argument;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::lifetime::Location;
 use crate::passes::hbc::sorted_defs;
@@ -89,6 +90,7 @@ impl Held {
 
 /// The views of one body and where they may be held.
 pub(crate) struct BodyViews<'b> {
+    rel: &'b TypeRel<'b>,
     body: &'b Body,
     pub views: Vec<View>,
     /// lexical views by place and mode
@@ -100,9 +102,9 @@ pub(crate) struct BodyViews<'b> {
 }
 
 impl<'b> BodyViews<'b> {
-    pub(crate) fn new(rel: &TypeRel, body: &'b Body) -> BodyViews<'b> {
+    pub(crate) fn new(rel: &'b TypeRel<'b>, body: &'b Body) -> BodyViews<'b> {
         let (views, lexical, started) = (Vec::new(), Vec::new(), HashMap::new());
-        let mut out = BodyViews { body, views, lexical, started, ins: Vec::new() };
+        let mut out = BodyViews { rel, body, views, lexical, started, ins: Vec::new() };
         // lexical views first: their indices are those of `lexical`
         for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
             if let StatementKind::Rt(op) = &st.kind
@@ -190,9 +192,8 @@ impl<'b> BodyViews<'b> {
         }
         at(bb.statements.len(), s);
         if let TerminatorKind::Call { callee, args, destination, .. } = &bb.terminator.kind {
-            let joins = matches!(callee, Callee::Intrinsic { kind: Intrinsic::Join | Intrinsic::Cancel, .. });
-            for p in args.iter().filter_map(whole) {
-                if joins {
+            for (i, p) in args.iter().enumerate().filter_map(|(i, a)| Some((i, whole(a)?))) {
+                if joins_argument(self.rel, callee, i) {
                     s.promised.remove(&p);
                 } else {
                     s.promise_moved(p, None);

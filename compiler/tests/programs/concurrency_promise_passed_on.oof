@@ -1,0 +1,16 @@
+//@ compile-fail: `pass` does not only join or cancel `p`
+// A promise of a context that uses a local by link can only be passed to a function that joins it: `pass` returns
+// it, so the context could outlive `point`.
+struct Point(u32 x, u32 y)
+
+Promise[u0] pass(Promise[u0] p) {
+    p
+}
+
+u8 main() {
+    mut point := Point(23, 56)
+    promise := context { point.x += 1 }
+    other := pass(promise)
+    other->join()
+    0
+}

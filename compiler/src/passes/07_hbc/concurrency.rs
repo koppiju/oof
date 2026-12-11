@@ -112,7 +112,7 @@ pub(crate) fn classify(
     }
     deadlocks(rel, program, bodies, (infeasible, by_facts), &mut verdicts, &mut diags);
     for d in sorted_defs(bodies) {
-        view_conflicts(program, &bodies[&d], instrs, infeasible, &mut verdicts, &mut diags);
+        view_conflicts(rel, program, &bodies[&d], instrs, infeasible, &mut verdicts, &mut diags);
     }
     (verdicts, diags)
 }
@@ -368,6 +368,7 @@ fn check_span(bodies: &HashMap<DefId, Body>, id: InstrId) -> Option<Span> {
 /// Refutes the access checks of a body on locals on which a context started in the body definitely holds a
 /// conflicting view (see the module documentation).
 fn view_conflicts(
+    rel: &TypeRel,
     program: &Program,
     body: &Body,
     instrs: &[InstrInfo],
@@ -405,7 +406,7 @@ fn view_conflicts(
                 }
             }
         }
-        TerminatorKind::Call { callee: Callee::Intrinsic { kind: Intrinsic::Join | Intrinsic::Cancel, .. }, .. } => {
+        TerminatorKind::Call { callee, args, .. } if (0..args.len()).any(|i| joins_argument(rel, callee, i)) => {
             s.clear()
         }
         _ => {}
@@ -446,6 +447,17 @@ fn view_conflicts(
             );
             verdicts.insert(op.id, Verdict::Refuted(msg));
         }
+    }
+}
+
+/// Whether a call of `callee` joins or cancels the promise it is given as argument `i` (D149): `Promise::join`,
+/// `Promise::cancel`, or a function that joins that parameter (`Typed::joined_params`). The context has finished
+/// when the call returns.
+pub(crate) fn joins_argument(rel: &TypeRel, callee: &Callee, i: usize) -> bool {
+    match callee {
+        Callee::Intrinsic { kind: Intrinsic::Join | Intrinsic::Cancel, .. } => i == 0,
+        Callee::Fn(f) => rel.tcx.typed.joined_params.get(f).and_then(|v| v.get(i)).copied().unwrap_or(false),
+        Callee::Indirect(_) | Callee::Spawn(_) | Callee::Intrinsic { .. } => false,
     }
 }
 
