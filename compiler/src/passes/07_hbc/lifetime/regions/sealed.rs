@@ -467,7 +467,7 @@ fn seals_fresh(flow: &LinkFlow, regions: &FnRegions, v: Local, step: &Step) -> b
         _ => false,
     };
     if fresh_result {
-        return own_links_only && !step.after.keys().any(|h| *h != v && labelled(*h));
+        return own_links_only && !step.after.keys().any(|h| h != v && labelled(h));
     }
     let assigned = match step.site {
         Site::Statement(StatementKind::Assign(dest, _)) => dest.whole_local() == Some(v),
@@ -515,7 +515,7 @@ impl SealedLocals {
         let mut linked: HashSet<(Location, Local)> = HashSet::new();
         walk(flow, &mut |step| {
             for v in &watched {
-                if step.before.iter().any(|(h, t)| h != v && t.contains(&Tgt::Owned(*v))) {
+                if step.before.iter().any(|(h, t)| h != *v && t.contains(&Tgt::Owned(*v))) {
                     linked.insert((step.at, *v));
                 }
                 if unseals(flow, regions, *v, step) {

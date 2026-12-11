@@ -231,8 +231,8 @@ impl Pins {
             if !pin.call && s.contains_key(src) {
                 continue;
             }
-            let holds = |(h, ts): (&Local, &BTreeSet<Tgt>)| {
-                (*h != RETURN_PLACE && (pin.call || h != src) && ts.contains(&Tgt::Local(*src))).then_some(*h)
+            let holds = |(h, ts): (Local, &BTreeSet<Tgt>)| {
+                (h != RETURN_PLACE && (pin.call || h != *src) && ts.contains(&Tgt::Local(*src))).then_some(h)
             };
             let holders: Vec<Local> = s.iter().filter_map(holds).collect();
             if !holders.is_empty() {
