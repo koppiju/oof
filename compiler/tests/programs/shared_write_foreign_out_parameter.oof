@@ -1,0 +1,24 @@
+//@ panic: integer overflow
+// C's `strtol` takes a `const char *` and stores a `char *` into the same text through its out-parameter `endptr`
+// (with no digits, the pointer it was given): `poke` gets a `#mut u8` to `x` back from the `#u8` it hands over. A
+// foreign function given a place where it can store a raw pointer is not trusted with a pointer made of a shared
+// link, so the range of `x` does not survive the call and `x + 10` keeps its overflow check.
+use std.io
+
+extern "C" { i64 strtol(#u8 s, #mut #mut u8 endptr, i32 base) }
+
+u0 poke(&u8 p) {
+    unsafe {
+        mut e := 0usize as #mut u8
+        discard strtol(p as #u8, &mut e as #mut #mut u8, 10)
+        *e = 250
+    }
+}
+
+u8 main() {
+    x := 0u8
+    poke(&x)
+    y := x + 10
+    io::println(f"{y}")
+    0
+}

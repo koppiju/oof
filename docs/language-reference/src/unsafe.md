@@ -69,15 +69,19 @@ A raw pointer made from a shared link may be written through (`&c.x as #usize as
 `Atomic` stores into a value all threads reach by shared links. The target must be writable storage: not an immutable
 global and not a string literal, which may lie in read-only memory. Making a raw pointer of a shared link *exposes*
 it: casting a shared link or slice to a raw pointer, taking a raw address of a place reached through one, or making a
-raw pointer to storage that holds one. A `#T` pointer that is only handed to foreign functions for reading (functions
-that return no raw pointer, like the C functions std prints and parses text with) is no exposure; foreign code must
-not write through a pointer it was given as `#T`, nor hand it back later as a writable one.
+raw pointer to storage that holds one. A `#T` pointer that is only handed to foreign functions for reading, like the
+C functions std prints and parses text with, is no exposure, provided the call cannot hand it back: it returns no raw
+pointer (`strchr`), it is given no other argument through which it may store one (an out-parameter like `strtol`'s
+`endptr`, of a type such as `#mut #u8`), and the program has no function that foreign code may call with a raw pointer
+(a function whose address is taken and that has a parameter holding one). Foreign code must not write through a
+pointer it was given as `#T`, nor keep it to hand it back from another call.
 
 Once a program exposes a shared link anywhere, the compiler assumes that the targets of shared links may change
-(*preview*): in a function that exposes one, may hold a raw pointer (a variable holds or reaches one), calls foreign
-code or a function pointer, or calls, starts as a context or destroys values with such a function, a variable a shared
-link is taken of counts as changeable by the calls its links reach, like one a `mut` link is taken of; a call given a
-shared link may write its target if it runs such a function; and a link taken of a global may write it. Facts about
+(*preview*): in a function that exposes one, may hold a raw pointer (a variable, or a global it uses, holds or
+reaches one), calls foreign code or a function pointer, or calls, starts as a context or destroys values with such a
+function, a variable a shared link is taken of counts as changeable by the calls its links reach, like one a `mut`
+link is taken of; a call given a shared link may write its target if it runs such a function; and a link taken of a
+global may write it. Facts about
 these places (preconditions, integer ranges, recursion bounds, the freshness of new objects, the emptiness of linear
 globals) do not carry across such calls. Programs without an exposure keep them.
 
@@ -118,8 +122,9 @@ about what it does, before or after that point. Undefined behavior can be caused
 - writing through a raw pointer derived from an immutable owner `*T`, into an immutable global, or into the static
   storage of a string literal; writing through one derived from an immutable link `&T` is allowed only as described
   under [Raw pointers](#raw-pointers) (the compiler then assumes the target may change),
-- writing, in foreign code, through a pointer it was given as `#T`, or handing such a pointer back as a writable one
-  later,
+- writing, in foreign code, through a pointer it was given as `#T`, or keeping such a pointer and handing it back as
+  a writable one from another call (handing it back from the same call, as its result, through an out-parameter or
+  to a callback, is allowed: the compiler then counts the pointer as exposed),
 - reading a value that is not valid for its type: uninitialized memory; a `u1` other than 0 or 1; an enum
   discriminant that names no variant; a link, owner or function pointer that is null or does not point to a valid
   object of its type,
