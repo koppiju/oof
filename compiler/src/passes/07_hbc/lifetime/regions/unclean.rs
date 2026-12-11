@@ -31,7 +31,9 @@ pub(super) fn restrict(
         }
     }
     dirty.extend(&Created::new(rel, bodies).unclean(rel, summaries, locks, judged, facts));
-    !locks.restrict(rel, bodies, &dirty).is_empty()
+    // the regions of `sync` locals of clean types were judged with the dirty types found before
+    let grew = locks.absorb(&dirty);
+    !locks.restrict(rel, bodies, &dirty).is_empty() || grew
 }
 
 impl FnRegions {

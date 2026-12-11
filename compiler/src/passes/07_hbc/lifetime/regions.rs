@@ -45,7 +45,8 @@
 //!   the lodged links with them. The caller's invariant holds again with these labels (mechanized:
 //!   `LodgedLinks.lean`), which is all it relies on.
 //!
-//!   The regions of shared-mutable locals are open from the start.
+//!   The regions of shared-mutable locals are open from the start, unless their types are clean (see "Sync locals"
+//!   below).
 //! - **Parameters.** What a parameter gives access to was built by the callers: the region of an owner parameter and
 //!   the region a link parameter points into are closed on entry only if *every* call site passes a closed region
 //!   that no holder of the caller links into and that no other argument of the call reaches ([`ParamFacts`], a
@@ -69,6 +70,18 @@
 //! the context has returned), so do the links of the context. The isolation check of a context start that reads a
 //! local into which only such holders link, for the local's own region, is decided in `concurrency::readers`
 //! ([`Regions::only_lent`]).
+//!
+//! # Sync locals
+//!
+//! The heap storage of a `sync` local whose type is clean (`LockRegions::clean_sync`: no heap root type it may own is
+//! dirty or unjudged, and it owns no `sync` objects) is linked only by links of `lock` blocks, which end with them
+//! (`lock_regions`, kind 1). Another thread can be inside a block on the local only through a link to the local
+//! that left the holders of the body, and such an escape opens the region where it happens; a link lent to a
+//! context bounded by its join is held by its future holder until the join. So the region of such a local is closed
+//! from the start like that of any local: where the function itself holds the write lock, no other thread is inside a
+//! block on it; at its destruction, outside the function's blocks and with every lending future ended, no thread is.
+//! Reading it in a block of the function's own (a read lock, beside other readers) changes nothing it owns, so no
+//! check on its storage runs there.
 //!
 //! # Summaries
 //!
@@ -129,7 +142,7 @@ use super::link_flow::{
 };
 use crate::datastructures::ir::mir::{Body, Callee, InstrId, Local, RETURN_PLACE, TerminatorKind};
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::TyKind;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::{Summaries, fixpoint_by_reads};
@@ -640,8 +653,9 @@ fn sole_access(state: &State, call: &CallSite) -> Option<Local> {
 }
 
 impl FnRegions {
-    /// Runs the link-flow analysis of a body and derives its regions.
-    fn new(flow: &LinkFlow) -> FnRegions {
+    /// Runs the link-flow analysis of a body and derives its regions. `clean_sync`: whether the storage a `sync` local
+    /// of the type owns is linked only by the bindings of `lock` blocks (`LockRegions::clean_sync`).
+    fn new(flow: &LinkFlow, clean_sync: &dyn Fn(TyId) -> bool) -> FnRegions {
         let body = flow.body;
         let mut steps: Vec<(Location, Step)> = Vec::new();
         let mut heap_linked: BTreeSet<Root> = BTreeSet::new();
@@ -649,9 +663,15 @@ impl FnRegions {
         let (mut checks, mut calls, mut installs) = (Vec::new(), Vec::new(), Vec::new());
         let (mut lock_ends, mut lock_targets) = (Vec::new(), BTreeSet::new());
         let mut destructions = Vec::new();
-        // shared-mutable storage is reachable from other threads
+        // shared-mutable storage is reachable from other threads. The heap storage of a `sync` local of a clean type
+        // is not, before a link to the local leaves the holders of the body (where it opens like any region): other
+        // threads reach it only through such a link, and only in `lock` blocks, whose links into it end with them.
+        // So it is a region like that of any local (see "Sync locals" in the module documentation).
         for l in (0..body.locals.len() as u32).map(Local).filter(|l| body.local(*l).sync) {
-            steps.extend([Opened::Region(Root::Local(l)), Opened::Frame(l)].map(|o| ((0, 0), Step::Open(o))));
+            steps.push(((0, 0), Step::Open(Opened::Frame(l))));
+            if !clean_sync(body.local(l).ty) {
+                steps.push(((0, 0), Step::Open(Opened::Region(Root::Local(l)))));
+            }
         }
         flow.run_with_regions(&mut |at, e| match e {
             Event::Owners { into, from, labelled } => {
@@ -937,11 +957,12 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &
         // whose reads did not change keeps its analysis)
         fixpoint_by_reads(&defs, summaries, |summaries, d| {
             let flow = LinkFlow::new(rel, &bodies[&d], summaries);
-            let regions = FnRegions::new(&flow);
+            let clean_sync = |ty: TyId| locks.clean_sync(rel, ty);
+            let regions = FnRegions::new(&flow, &clean_sync);
             let summary = match locks.of(d) {
                 Some(o) => {
                     let flow = LinkFlow::new(rel, &o.body, summaries).owning_locks(o.lock_values());
-                    let held = FnRegions::new(&flow);
+                    let held = FnRegions::new(&flow, &clean_sync);
                     let summary = held.summary(&slots(&flow), &regions.stored_into_locked());
                     owning.insert(d, held);
                     summary

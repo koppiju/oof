@@ -1,5 +1,5 @@
 //@ panic: runtime check R0002 in grow failed
-//@ report: 2 checks (1 lifetime, 1 relocation)
+//@ report: 1 check (1 relocation)
 // Inside the block the links of the block are followed as for a local: `first` is alive over the pushes of the
 // loop, so their relocation check stays and fails when the array grows; the push before it needs none.
 use std.io

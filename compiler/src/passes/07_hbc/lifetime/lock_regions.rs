@@ -146,6 +146,8 @@ pub(super) struct LockRegions {
     unjudged: TySet,
     /// a thread-local global may give access to owners of `sync` objects (see [`Binding::lasting`])
     tls_owners: bool,
+    /// the dirty root types found so far (the union of every set given to [`Self::absorb`])
+    dirty: TySet,
 }
 
 impl LockRegions {
@@ -155,7 +157,8 @@ impl LockRegions {
         let mut tls: Vec<DefId> = typed.tls_statics.iter().copied().collect();
         tls.sort();
         let tls_owners = tls.into_iter().any(|g| reaches_sync_owners(rel, rel.tcx.static_ty(g)));
-        let mut out = LockRegions { owning: HashMap::new(), unjudged: TySet::default(), tls_owners };
+        let (owning, unjudged, dirty) = (HashMap::new(), TySet::default(), TySet::default());
+        let mut out = LockRegions { owning, unjudged, tls_owners, dirty };
         for d in sorted_defs(bodies).into_iter().filter(|d| !bodies[d].sync_bindings.is_empty()) {
             out.build(rel, d, &bodies[&d], &TySet::default());
         }
@@ -183,6 +186,25 @@ impl LockRegions {
     /// stored through them.
     pub(super) fn unjudged(&self) -> &TySet {
         &self.unjudged
+    }
+
+    /// Adds the root types to the dirty ones; whether that made the set grow.
+    pub(super) fn absorb(&mut self, dirty: &TySet) -> bool {
+        let before = self.dirty.clone();
+        self.dirty.extend(dirty);
+        self.dirty != before
+    }
+
+    /// Whether every link into heap storage that a `sync` variable of type `ty` owns is a link of a binding, which
+    /// ends with its block (kind 1 of the module documentation): its heap root types are neither dirty (as far as
+    /// found so far) nor unjudged, and it owns no `sync` objects. Without owning bodies the dirty types were never
+    /// computed, and nothing is clean.
+    pub(super) fn clean_sync(&self, rel: &TypeRel, ty: TyId) -> bool {
+        let roots = rel.heap_roots_of_value(ty);
+        !self.is_empty()
+            && !owns_sync_objects(rel, &roots)
+            && !roots.intersects(&self.dirty)
+            && !roots.intersects(&self.unjudged)
     }
 
     /// Takes the lock values away from the bindings whose storage may own heap storage of a `dirty` root type.
