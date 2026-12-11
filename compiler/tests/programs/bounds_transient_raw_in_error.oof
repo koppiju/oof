@@ -1,0 +1,20 @@
+//@ panic: runtime check B0001 in main failed
+// As `bounds_transient_raw_returned`, with the raw pointer carried out in the error value (error types cannot
+// hold links, D228, but raw pointers may): the `catch` path keeps `i` addressed too.
+use std.io
+
+struct Leak(#mut usize p)
+
+u0 leak(&mut usize p) !Leak { unsafe { oof Leak(p as #mut usize) } }
+
+u8 main() {
+    a := [1, 2, 3]
+    mut i := 0usize
+    mut #mut usize q = 0usize as #mut usize
+    leak(&mut i) catch e { q = e.p }
+    if i < a.len {
+        unsafe { *q = 100000 }
+        io::println(f"{a[i]}")
+    }
+    0
+}

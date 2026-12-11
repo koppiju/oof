@@ -29,6 +29,7 @@
 //! | [`midpoint`] | midpoints `lo + (hi - lo) / 2` and `(lo + hi) / 2` of unsigned values (for `bounds`, `conditions`) |
 //! | [`resizes`] | length effect summaries: the array types each function may resize for its callers |
 //! | [`lengths`] | what may change the length of a sequence (shared by `bounds` and `conditions`) |
+//! | [`shared_writes`] | the functions that may write through shared links (unsafe casts to `#mut`) |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence, an earlier check of the same values) |
 //! | [`transient_links`] | locals linked only by the arguments of single calls whose callees keep nothing (for `bounds`) |
 //! | [`assumptions`] | `S` (the checks of `assume` statements: proven if the condition is known to be true) |
@@ -107,6 +108,7 @@ pub(crate) mod preconditions;
 pub(crate) mod ranges;
 pub(crate) mod release_order;
 pub(crate) mod returned_links;
+pub(crate) mod shared_writes;
 pub mod stack;
 pub(crate) mod start_roots;
 pub(crate) mod subsumption;
@@ -231,6 +233,8 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let rel = TypeRel::new(&tcx);
     timing::note(|| format!("{} functions", mir.bodies.len()));
     timing::time("resize summaries", || rel.set_resizes(resizes::summaries(&rel, &mir.bodies)));
+    let shared = timing::time("shared writes", || shared_writes::SharedWrites::of_program(&rel, &mir.bodies));
+    rel.set_shared_writes(shared);
     // static obligations hold in every mode
     let obligations = timing::phase("static obligations");
     let failure_free = timing::time("failure-free functions", || feasibility::failure_free(&rel, &mir.bodies));
@@ -332,7 +336,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     }
     // after every analysis: changes the order of count updates only, no verdict
     timing::time("release order", || release_order::release_after_retains(&tcx, &mut mir.bodies));
-    let stack = timing::time("stack plan", || stack::plan(program, typed, &mir.bodies));
+    let stack = timing::time("stack plan", || stack::plan(&rel, &mir.bodies));
     HbcOutput {
         table: InstrTable {
             mode: settings.mode,

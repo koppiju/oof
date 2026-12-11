@@ -11,19 +11,20 @@
 //!
 //! A value may change by an assignment to (or a move out of, or `StorageLive` of) a place it overlaps, and — if it is
 //! reached through a dereference, is a global or is a local that a `mut` link, `mut` slice or raw address is taken of
-//! ([`Body::writable_through_links`]; shared links cannot write) — by a write through a dereference (or into an element
-//! of a slice, which names the slice's target without one), a call (other than printing or `len`), a destruction that
-//! runs a user destructor, and the acquisition or release of locks (other threads; shared-mutable storage changes only
-//! while its lock is held). A `StorageDead` ends the comparisons and implications that depend on the dead local (only a
-//! branch on the local, or its negation, uses them). A `u1` local a fact depends on is its condition and, for an
-//! implied fact, also that of the fact it implies (`Implied { c, .., Cmp { q, .. } }` from a join): writing either ends
-//! it. Values reached through index projections are not tracked. Lengths follow the rules the bounds analysis uses
-//! ([`super::super::lengths`]): a write into an element, a write through a link of a value without sequences or links
-//! in it, and a call keep the lengths that cannot change by them; `push` and `pop` end only the lengths of their array.
-//! A slice made from a link to a sequence, and a copy of a link to one, have its length; an unsigned remainder is below
-//! the divisor. A new growable array is empty and a `push` adds one to the length of its array; assigning a constant to
-//! a local restates the constant lengths relative to it, so that a loop pushing once per round of its counter keeps
-//! `len = counter`. A midpoint `lo + (hi - lo) / 2` of unsigned values lies between them.
+//! ([`TypeRel::writable_through_links`]; also a shared link or slice where unsafe code may write through it) — by a
+//! write through a dereference (or into an element of a slice, which names the slice's target without one), a call
+//! (other than printing or `len`), a destruction that runs a user destructor, and the acquisition or release of locks
+//! (other threads; shared-mutable storage changes only while its lock is held). A `StorageDead` ends the comparisons
+//! and implications that depend on the dead local (only a branch on the local, or its negation, uses them). A `u1`
+//! local a fact depends on is its condition and, for an implied fact, also that of the fact it implies (`Implied { c,
+//! .., Cmp { q, .. } }` from a join): writing either ends it. Values reached through index projections are not tracked.
+//! Lengths follow the rules the bounds analysis uses ([`super::super::lengths`]): a write into an element, a write
+//! through a link of a value without sequences or links in it, and a call keep the lengths that cannot change by them;
+//! `push` and `pop` end only the lengths of their array. A slice made from a link to a sequence, and a copy of a link
+//! to one, have its length; an unsigned remainder is below the divisor. A new growable array is empty and a `push` adds
+//! one to the length of its array; assigning a constant to a local restates the constant lengths relative to it, so
+//! that a loop pushing once per round of its counter keeps `len = counter`. A midpoint `lo + (hi - lo) / 2` of unsigned
+//! values lies between them.
 //!
 //! Integer constants (and `u1`, `char`) are [`Val::Int`]; facts between integers are normalized to non-strict
 //! constraints (`a < b` is `a <= b - 1`).
@@ -252,7 +253,7 @@ impl<'r> Facts<'r> {
         Facts {
             rel,
             body,
-            addressed: body.writable_through_links(),
+            addressed: rel.writable_through_links(body),
             linked: body.addressed_locals(),
             lengths: Lengths::new(rel, body),
             midpoints: Midpoints::new(rel, body),

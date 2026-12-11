@@ -9,7 +9,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::datastructures::ir::mir::{Body, Local, LocalDecl, Place, Projection};
+use crate::datastructures::ir::mir::{Body, Callee, Local, LocalDecl, Place, Projection};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::{PTy, TyCx};
@@ -183,6 +183,8 @@ pub(crate) struct TypeRel<'a> {
     escaping: RefCell<Option<HashSet<DefId>>>,
     /// what each function may change of its callers' array lengths (`resizes`); `None` before they are computed
     resizes: RefCell<Option<super::resizes::Summaries>>,
+    /// the functions that may write through shared links (`shared_writes`); `None` before they are computed
+    shared_writes: RefCell<Option<super::shared_writes::SharedWrites>>,
     /// the root types of the targets of link parameters, by their arguments (`access::foreign::param_roots`);
     /// empty before they are computed
     param_roots: RefCell<FxHashMap<(DefId, Local), TySet>>,
@@ -244,6 +246,7 @@ impl<'a> TypeRel<'a> {
             owned_buffers,
             escaping: Default::default(),
             resizes: Default::default(),
+            shared_writes: Default::default(),
             param_roots: Default::default(),
         }
     }
@@ -271,6 +274,27 @@ impl<'a> TypeRel<'a> {
     /// (`None`: any type).
     pub fn param_target_roots(&self, def: DefId, param: Local) -> Option<TySet> {
         self.param_roots.borrow().get(&(def, param)).cloned()
+    }
+
+    /// Records the functions that may write through shared links ([`super::shared_writes`]).
+    pub fn set_shared_writes(&self, writes: super::shared_writes::SharedWrites) {
+        *self.shared_writes.borrow_mut() = Some(writes);
+    }
+
+    /// The locals of `body` that may change through links without an assignment naming them
+    /// ([`super::shared_writes::SharedWrites::writable`]); before the writers are known, every local a link, slice or
+    /// raw address is taken of.
+    pub fn writable_through_links(&self, body: &Body) -> HashSet<Local> {
+        match &*self.shared_writes.borrow() {
+            Some(writes) => writes.writable(body),
+            None => body.addressed_locals(),
+        }
+    }
+
+    /// Whether the call may write through the shared links it is given
+    /// ([`super::shared_writes::SharedWrites::call_may_write`]); before the writers are known, every call may.
+    pub fn call_may_write_shared(&self, callee: &Callee) -> bool {
+        self.shared_writes.borrow().as_ref().is_none_or(|writes| writes.call_may_write(callee))
     }
 
     /// Records the length effect summaries of the functions ([`super::resizes`]).

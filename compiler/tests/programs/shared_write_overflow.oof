@@ -1,0 +1,19 @@
+//@ panic: integer overflow
+// `poke` writes 250 into `x` through a shared link cast to `#mut u8`: the range of `x` does not survive the call,
+// so `x + 10` keeps its overflow check, which fails.
+use std.io
+
+u0 poke(&u8 p) {
+    unsafe {
+        q := p as #u8 as #mut u8
+        *q = 250
+    }
+}
+
+u8 main() {
+    x := 0u8
+    poke(&x)
+    y := x + 10
+    io::println(f"{y}")
+    0
+}
