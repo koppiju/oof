@@ -1,0 +1,34 @@
+//@ panic: runtime check L
+// A pair of links to two elements of the worklist `q` is swapped, and then one of them with a local variable: a link
+// leaves the worklist into `out`, and the object behind it is destroyed while `out` still links to it.
+use std.io
+
+struct N(i32 v)
+
+struct Keep(?&N at)
+
+u0 f(&N m, &mut Keep out) {
+    mut q := new [&N]
+    q.push(m)
+    q.push(m)
+    &mut &N a = &mut q[0]
+    &mut &N b = &mut q[1]
+    swap(a, b)
+    if some(o) = out.at {
+        mut &N h = o
+        swap(a, &mut h)
+        out.at = some(h)
+    }
+}
+
+u8 main() {
+    mut pool := new [?*mut N]
+    pool.push(some(new N(1)))
+    pool.push(some(new N(2)))
+    out := new Keep(pool[1])
+    ?&N m0 = pool[0]
+    if some(m) = m0 { f(m, &mut *out) }
+    pool[0] = none
+    if some(k) = out.at { io::println(f"{k.v}") }
+    0
+}

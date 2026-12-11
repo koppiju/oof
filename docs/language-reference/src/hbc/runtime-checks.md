@@ -423,7 +423,8 @@ A local growable array of links that a function only pushes to, pops from, reads
 (a worklist, `mut [&Node] queue`) holds links the way a variable does (*preview*): the links pushed into it and
 popped from it need no count while nothing destroys or relocates what they may point to, and destroying it
 releases nothing. Moving it, passing it to another function, linking or slicing it, or writing an element counts
-its links as before.
+its links as before; exchanging two of its elements with `swap(&mut queue[i], &mut queue[j])` (sorting it) does not
+(*since 0.0.16, preview*), as long as the two links to the elements are used for nothing else.
 
 Counting that is removed this way disappears from the instrumentation report. Links into storage that several
 threads can reach at the same time (shared-mutable storage and the variables tasks use) are always counted.

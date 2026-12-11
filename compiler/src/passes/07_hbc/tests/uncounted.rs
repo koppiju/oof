@@ -178,3 +178,31 @@ fn a_slice_held_while_edges_of_another_vertex_grow_is_counted() {
     assert!(!uncounted_local(&o, "copy", "s"));
     assert!(!o.all_proven("copy", RtKind::RelocationCheck));
 }
+
+/// Sorting a worklist by swapping its elements keeps it uncounted: the two links to element slots name the slots for
+/// the `swap` only, which exchanges two of its values. A swap with an element of another array moves a value out of
+/// it (also after the same slot link was swapped within the worklist), and a slot link used for something else may
+/// store anything there: both make it counted.
+#[test]
+fn a_worklist_sorted_by_swaps_is_uncounted() {
+    let sort = "i32 f(&Node m, &Node n) { mut q := new [&Node]\n q.push(m)\n q.push(n)\n \
+                if q[1].v < q[0].v { swap(&mut q[0], &mut q[1]) }\n q[0].v }\n";
+    let o = run(&format!("{NODE}{sort}u8 main() {{ a := new Node(1, none)\n b := new Node(2, none)\n discard f(&*a, &*b)\n 0 }}"));
+    assert!(uncounted_local(&o, "f", "q"), "sorted by swaps");
+    let uses = [
+        // a swap with an element of another worklist
+        "i32 f(&Node m, &Node n) { mut q := new [&Node]\n q.push(m)\n mut p := new [&Node]\n p.push(n)\n \
+         swap(&mut q[0], &mut p[0])\n q[0].v }\n",
+        // a pair of slot links swapped, then one of them with an element of another worklist
+        "i32 f(&Node m, &Node n) { mut q := new [&Node]\n q.push(m)\n q.push(m)\n mut p := new [&Node]\n p.push(n)\n \
+         &mut &Node a = &mut q[0]\n &mut &Node b = &mut q[1]\n &mut &Node c = &mut p[0]\n swap(a, b)\n swap(a, c)\n \
+         q[0].v }\n",
+        // a slot link written through after the swap
+        "i32 f(&Node m, &Node n) { mut q := new [&Node]\n q.push(m)\n q.push(n)\n &mut &Node s = &mut q[0]\n \
+         swap(s, &mut q[1])\n *s = n\n q[0].v }\n",
+    ];
+    for f in uses {
+        let o = run(&format!("{NODE}{f}u8 main() {{ a := new Node(1, none)\n b := new Node(2, none)\n discard f(&*a, &*b)\n 0 }}"));
+        assert!(!uncounted_local(&o, "f", "q"), "{f}");
+    }
+}

@@ -1,0 +1,20 @@
+//@ panic: runtime check L
+// An array of links sorted by swapping its elements is a container like any other: an object it links to is
+// destroyed while the array still holds the link.
+use std.io
+
+struct N(i32 v)
+
+u8 main() {
+    mut pool := new [?*mut N]
+    for v in 0..3 { pool.push(some(new N(v as i32))) }
+    mut order := new [&N]
+    for i in 0..pool.len {
+        ?&N cur = pool[i]
+        if some(n) = cur { order.push(n) }
+    }
+    swap(&mut order[0], &mut order[2])
+    pool[0] = none
+    io::println(f"{order[2].v}")
+    0
+}
