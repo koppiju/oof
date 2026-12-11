@@ -373,9 +373,23 @@ The v1 implementation (compiler and runtime `oofrt`):
   memory); waiting spins briefly and then yields the processor. A `lock` block locks all its `smu` targets in the
   order of their addresses; a root named twice is locked once.
 - **Contexts as calls.** For the analyses of the enclosing function, starting a context is like calling a function
-  that keeps the links it is given: the variables a context uses by link keep their metadata and the links into them
-  stay counted; their lifetime checks at the end of their scope stay in the report (the promise is joined before,
-  but the analysis does not use this yet).
+  that keeps the links it is given until its promise is joined (*since 0.0.7*, D149): the promise holds them like a
+  link variable while it is moved between variables, into arrays of promises and to functions that join it, and
+  they end at the join. A variable used by link therefore needs no lifetime check where it is destroyed after the
+  join, and the view of the context needs no registration at run time unless an access that may conflict with it
+  can run between the start and the join (one that definitely conflicts is a compile error). The owner's example
+  has no runtime operation left:
+
+  ```oof
+  mut p := Point(23, 56)
+  promise := context { p.x += 1 }
+  promise->join()
+  p.x += 1                  // 0 checks: the view and the link of the context ended at the join
+  ```
+
+  The value of a joined context may contain links derived from those it was given, so the result of the join is
+  treated like the result of a call. Where the analysis cannot follow the promise, its links and views are kept at
+  run time as before.
 - **Shared-mutable storage** is a local variable, a global or a heap object (`*smu T`); `smu` struct fields are not
   supported yet.
 - **Cancellation** is only observed through `context::cancelled()`; a cancelled context does not stop at waits.
@@ -387,5 +401,5 @@ The v1 implementation (compiler and runtime `oofrt`):
 - Unstructured (detached) contexts that may outlive their scope, restricted to isolated and `smu` captures.
 - Cancellation at wait points, and the behaviour of panics inside contexts (currently: the whole program aborts).
 - `smu` struct fields: a lock per field (a nested storage root) or per object.
-- Using the structured join to prove the lifetime checks of variables used by contexts, and fewer access checks on
-  storage that is shared-mutable (links taken in a `lock` block that provably end in the block).
+- Fewer access checks on storage that is shared-mutable (links taken in a `lock` block that provably end in the
+  block).

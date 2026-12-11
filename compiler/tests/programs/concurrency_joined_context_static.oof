@@ -1,0 +1,16 @@
+//@ run
+//@ report: 0 checks (with 0 bookkeeping operations)
+// D149: a context writes `p.x` and is joined; then the enclosing code writes `p.x` again. The context's view and
+// link end at the join, so nothing is checked or counted at run time.
+use std.io
+
+struct Point(u32 x, u32 y)
+
+u8 main() {
+    mut p := Point(23, 56)
+    promise := context { p.x += 1 }
+    promise->join()
+    p.x += 1
+    io::println(f"{p.x} {p.y}")
+    0
+}

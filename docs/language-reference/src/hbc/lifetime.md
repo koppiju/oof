@@ -48,7 +48,9 @@ link keeps the extent it had before 0.0.6 where its end is part of what the prog
   owns heap storage;
 - the binding of a `lock` block and an in-place binding of a `match` arm (and the views they hold) last until the
   end of their block or arm;
-- a link a context uses lives until the context is joined;
+- a link a context uses lives until the context is joined: the promise holds it, and it ends where the promise is
+  joined or cancelled — in the function, by a function the promise is passed to, or by a consuming loop over an
+  array of promises (*since 0.0.7*);
 - a link variable that another link points into (`&r`) lives until the end of its scope.
 
 Ending links early only removes failures: a lifetime check fails only while a link into the checked storage exists,

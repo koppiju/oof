@@ -1,0 +1,20 @@
+//@ hbc: full
+//@ panic: the object is destroyed or relocated while links to it still exist
+// The value of a joined context may contain links derived from those it was given: `keep` gets a link to `p` from
+// the join and outlives `p`. The lifetime check at the end of the inner block catches it at run time; the optimized
+// analysis rejects the program (`concurrency_context_returns_link_refuted.oof`).
+use std.io
+
+struct Point(u32 x, u32 y)
+
+u8 main() {
+    other := Point(1, 2)
+    mut &Point keep = &other
+    {
+        mut p := Point(23, 56)
+        pr := context { &p }
+        keep = pr->join()
+    }
+    io::println(f"{keep.x}")
+    0
+}

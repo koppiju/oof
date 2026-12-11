@@ -332,7 +332,7 @@ impl Hbc<'_, '_> {
         let mut refutations = Vec::new();
         for d in &defs {
             let body = &mir.bodies[d];
-            let flow = LinkFlow { rel, body, summaries: &summaries, pin_in_place: false };
+            let flow = LinkFlow::new(rel, body, &summaries);
             links.insert(*d, lifetime::local_links(&flow, &names));
             let refuted = MustLinks::new(rel, body).refutations().into_iter();
             refutations.extend(refuted.filter(|r| !infeasible.contains(&r.check)).map(|r| (*d, r)));

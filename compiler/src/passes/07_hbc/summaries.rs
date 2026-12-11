@@ -296,7 +296,7 @@ fn marked_params(
     param: fn(Tgt) -> Option<u32>,
     pick: &dyn Fn(&Event) -> Option<&BTreeSet<Tgt>>,
 ) -> Vec<usize> {
-    let flow = LinkFlow { rel, body, summaries: sums, pin_in_place: false };
+    let flow = LinkFlow::new(rel, body, sums);
     let mut out = Vec::new();
     flow.run(&mut |_, e| out.extend(pick(&e).into_iter().flatten().filter_map(|t| param(*t)).map(|i| i as usize)));
     out
@@ -322,14 +322,14 @@ fn stored_into(e: &Event) -> Option<&BTreeSet<Tgt>> {
 /// summaries of the callees).
 fn departs(rel: &TypeRel, body: &Body, sums: &Summaries) -> bool {
     let mut found = false;
-    LinkFlow { rel, body, summaries: sums, pin_in_place: false }.run(&mut |_, e| found |= matches!(e, Event::Departs));
+    LinkFlow::new(rel, body, sums).run(&mut |_, e| found |= matches!(e, Event::Departs));
     found
 }
 
 /// For every parameter `j` of `body`, the parameters behind which a link given through `j` may be stored (the
 /// `mixes` summary, with the current summaries of the callees).
 fn mixed_params(rel: &TypeRel, body: &Body, sums: &Summaries) -> Vec<Mixed> {
-    let flow = LinkFlow { rel, body, summaries: sums, pin_in_place: false };
+    let flow = LinkFlow::new(rel, body, sums);
     let mut out = vec![Mixed::default(); body.arg_count];
     flow.run(&mut |_, e| {
         let Event::Mixes { from, into } = e else { return };

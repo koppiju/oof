@@ -32,7 +32,7 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Bo
         if body.in_place.is_empty() {
             continue;
         }
-        let flow = LinkFlow { rel, body, summaries: &sums, pin_in_place: true };
+        let flow = LinkFlow::new(rel, body, &sums).pinning_in_place();
         let mut found: Vec<(Local, String)> = Vec::new();
         flow.run(&mut |_, e| {
             if let Event::Escape(targets, how) = e {
