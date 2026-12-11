@@ -239,7 +239,8 @@ mut c := new Point(1, 2)         // *mut Point, constructed in a new heap alloca
 ```
 
 The field-wise constructor can be called inside the declaring module, and in other modules only if the type and all
-its fields are `pub` (see [Visibility](visibility.md#construction)).
+its fields are `pub` (see [Visibility](visibility.md#construction)). An `init` with the field types replaces it
+(see [User-defined constructors](#user-defined-constructors), rule 4).
 
 ### User-defined constructors
 
@@ -275,9 +276,22 @@ f := Point(1, 2)       // the field-wise constructor
    `init`.
 3. All `init` constructors of a type form one overload set: they must differ in their parameter types and have the
    same visibility ([Overloading](functions.md#overloading)).
-4. An `init` whose parameter types are the field types, in order, is a compile error: it would be ambiguous with
-   the field-wise constructor (and could recurse into it). The field-wise constructor cannot be replaced; a type
-   that must validate its fields makes them private and offers an `init` with different parameters.
+4. *Since 0.0.7 (D140).* An `init` whose parameter types are the field types, in order, *replaces* the field-wise
+   constructor: every call `T(..)` — with positional or named arguments, `new T(..)`, also in the type's own
+   module — calls that `init`, so it can validate or normalise its arguments. Inside the impls of the type,
+   `Self(..)` still denotes the field-wise constructor, which the `init` uses to build the value. A call `T(..)`
+   inside that `init` would call it again; the compiler warns and suggests `Self(..)`. (Before 0.0.7 such an
+   `init` was a compile error.)
+
+   ```oof
+   pub copy struct Vec2(i32 x, i32 y)          // private fields
+
+   impl Vec2 {
+       pub Self init(i32 x, i32 y) { Self(abs(x), abs(y)) }   // replaces the field-wise constructor
+   }
+
+   v := Vec2(-1, 2)        // in any module: calls init, v is Vec2(1, 2)
+   ```
 5. A constructor with an error set clause (`Self init(..) !E`) is fallible. Like every call of a fallible function,
    `T(args)` must then be handled with `!`, `!!` or `catch` (see [Error handling](../errors.md)). Since nothing has
    been constructed when it fails, failure needs no cleanup beyond the values `init` itself created.

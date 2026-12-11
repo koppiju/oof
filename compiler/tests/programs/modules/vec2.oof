@@ -1,0 +1,10 @@
+// A struct with private fields whose public constructor has the field types (D140, for
+// `constructor_with_field_types.oof`): it replaces the field-wise constructor and normalises its arguments.
+pub copy struct Vec2(i32 x, i32 y)
+
+impl Vec2 {
+    pub Self init(i32 x, i32 y) { Self(abs(x), abs(y)) }
+    pub i32 .sum() { this.x + this.y }
+}
+
+i32 abs(i32 v) { if v < 0 { -v } else { v } }

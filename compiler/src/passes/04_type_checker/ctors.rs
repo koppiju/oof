@@ -1,7 +1,8 @@
 //! User-defined constructors (D71, `docs/language-reference/src/items/structs.md#constructors`): associated functions
 //! `Self init(params) [!E]` in an inherent impl of a struct. They are called as `T(args)` (and
 //! `new T(args)`) together with the field-wise constructor, by the usual overload resolution (`expr/calls.rs`);
-//! `init` is never called by name.
+//! `init` is never called by name. An `init` with exactly the field types replaces the field-wise constructor for
+//! `T(..)` (D140); `Self(..)` inside the type's impls stays the field-wise one.
 
 use super::Checker;
 use crate::datastructures::ir::ast;
@@ -17,8 +18,6 @@ enum CtorProblem {
     NotAStruct,
     /// a method, or not returning `Self`
     Malformed,
-    /// the parameter types are the field types
-    FieldTys,
 }
 
 /// The name of user-defined constructors.
@@ -50,23 +49,27 @@ impl<'p> Checker<'p> {
     fn ctor_problem(&mut self, def: DefId) -> Option<CtorProblem> {
         let sig = self.fns[&def].clone();
         let self_def = self.fn_items[&def].self_def.expect("inherent impl");
-        let Some(fields) = self.structs.get(&self_def).map(|s| s.fields.iter().map(|f| f.ty).collect::<Vec<_>>())
-        else {
+        if !self.structs.contains_key(&self_def) {
             return Some(CtorProblem::NotAStruct);
-        };
-        let self_ty = sig.self_ty.expect("inherent impl");
-        if sig.receiver.is_some() || sig.ret != self_ty {
-            Some(CtorProblem::Malformed)
-        } else if self.has_field_tys(self_ty, &fields, &sig) {
-            Some(CtorProblem::FieldTys)
-        } else {
-            None
         }
+        let self_ty = sig.self_ty.expect("inherent impl");
+        (sig.receiver.is_some() || sig.ret != self_ty).then_some(CtorProblem::Malformed)
+    }
+
+    /// The `init` of the struct `def` with exactly its field types, if it has one: it replaces the field-wise
+    /// constructor for calls `T(..)` (D140).
+    pub(super) fn replacing_ctor(&mut self, def: DefId) -> Option<DefId> {
+        let fields: Vec<TyId> = self.structs.get(&def)?.fields.iter().map(|f| f.ty).collect();
+        self.ctors_of(def).into_iter().find(|f| {
+            let sig = self.fns[f].clone();
+            let self_ty = sig.self_ty.expect("inherent impl");
+            self.has_field_tys(self_ty, &fields, &sig)
+        })
     }
 
     /// Checks the signature of the constructor `def` (registered in `fns`): declared for a struct, as an
-    /// associated function returning `Self`, with parameter types that differ from the field types, and without
-    /// `@implicit` (implicit conversions by constructors are not supported yet).
+    /// associated function returning `Self`, and without `@implicit` (implicit conversions by constructors are not
+    /// supported yet).
     pub(super) fn check_ctor_sig(&mut self, def: DefId) {
         let info = &self.fn_items[&def];
         let (item, sig) = (info.item, &info.f.sig);
@@ -84,12 +87,6 @@ impl<'p> Checker<'p> {
                 "a constructor must be declared as `Self init(..)`",
                 "a constructor is an associated function that returns the new value",
                 "declare it as `Self init(..)` and build the value with the field-wise constructor `Self(..)`",
-            ),
-            Some(CtorProblem::FieldTys) => self.error_because(
-                sig.span,
-                "the parameter types of this constructor are the field types",
-                "it would be ambiguous with the field-wise constructor",
-                "give it different parameter types, or use the field-wise constructor",
             ),
             None => {}
         }

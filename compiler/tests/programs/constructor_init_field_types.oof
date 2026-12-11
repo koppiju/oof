@@ -1,9 +1,17 @@
-//@ compile-fail: the parameter types of this constructor are the field types
-// A constructor with the field types as parameter types would be ambiguous with the field-wise constructor.
+//@ run
+// D140: also in the type's own module, `Point(..)` calls the `init` with the field types; `Self(..)` inside it is the
+// field-wise constructor.
+use std.io
+
 copy struct Point(i32 x, i32 y)
 
 impl Point {
-    Self init(i32 a, i32 b) { Self(a, b) }
+    Self init(i32 x, i32 y) { Self(x * 10, y * 10) }
 }
 
-u8 main() { 0 }
+u8 main() {
+    p := Point(1, 2)
+    q := Point(y: 4, x: 3)
+    io::println(f"{p.x} {p.y} {q.x} {q.y}")
+    0
+}

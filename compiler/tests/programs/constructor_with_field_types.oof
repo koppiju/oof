@@ -1,0 +1,13 @@
+//@ run
+// D140: a public `init` with exactly the field types replaces the field-wise constructor of a struct with private
+// fields, for positional and named arguments and for `new`, also in another module.
+use std.io
+use .modules.vec2::Vec2
+
+u8 main() {
+    a := Vec2(-1, 2)
+    b := Vec2(y: -3, x: 4)
+    c := new Vec2(-5, -6)
+    io::println(f"{a.sum()} {b.sum()} {c.sum()}")
+    0
+}

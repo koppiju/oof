@@ -35,9 +35,23 @@ fn user_defined_constructors_overload_the_field_wise_one() {
     ok(&format!("{}u8 main() {{ q := Q(s: 1); r := Q(v: 1); 0 }}", q));
 }
 
+/// D140: an `init` with exactly the field types replaces the field-wise constructor for every call `T(..)` (also in
+/// the type's module and with `new`); `Self(..)` stays the field-wise constructor, and `T(..)` inside the `init` that
+/// it would call again is warned about.
+#[test]
+fn constructors_with_the_field_types_replace_the_field_wise_one() {
+    let src = "copy struct P(i32 x, i32 y)\nimpl P { Self init(i32 x, i32 y) { Self(x * 2, y) } }\n";
+    let t = ok(&format!("{src}u8 main() {{ a := P(1, 2); b := P(y: 2, x: 1); c := new P(3, 4); 0 }}"));
+    let b = main_body(&t);
+    assert_eq!(b.exprs.iter().filter(|e| matches!(e.kind, ExprKind::Call { .. })).count(), 3, "every call goes to `init`");
+    assert!(!b.exprs.iter().any(|e| matches!(e.kind, ExprKind::StructInit { .. })));
+    let recursive = "copy struct P(i32 x)\nimpl P { Self init(i32 x) { P(x) } }\nu8 main() { 0 }";
+    warn(recursive, "`P(..)` calls this constructor itself [a constructor with the field types replaces the field-wise one");
+    ok("copy struct P(i32 x)\nimpl P { Self init(i32 x) { Self(x) } }\nu8 main() { p := P(1); 0 }");
+}
+
 #[test]
 fn malformed_constructors_are_reported() {
-    err("copy struct P(i32 x)\nimpl P { Self init(i32 a) { Self(a) } }\nu8 main() { 0 }", "are the field types");
     err("copy struct P(i32 x)\nimpl P { u0 mut.init(u8 a) {} }\nu8 main() { 0 }", "must be declared as `Self init(..)`");
     err("copy struct P(i32 x)\nimpl P { i32 init(u8 a) { 1 } }\nu8 main() { 0 }", "must be declared as `Self init(..)`");
     err("copy enum E(A)\nimpl E { Self init(u8 a) { E::A } }\nu8 main() { 0 }", "only structs can declare a constructor");

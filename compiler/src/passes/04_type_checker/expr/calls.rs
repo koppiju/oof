@@ -534,6 +534,17 @@ impl<'p> Checker<'p> {
         Some(self.resolve_ctor_call(def, &cands, args, span, origin))
     }
 
+    /// `T(..)` (at `span`) inside the constructor it calls: an endless recursion, most likely meant as `Self(..)`.
+    fn warn_recursive_ctor(&mut self, name: &str, span: Span) {
+        let msg = format!("`{name}(..)` calls this constructor itself");
+        let d = Diag::warning(self.module, span, msg)
+            .note(format!(
+                "a constructor with the field types replaces the field-wise one, so `{name}(..)` calls it again (D140)"
+            ))
+            .hint("did you mean `Self(..)`? Inside the type's impls it is always the field-wise constructor");
+        self.emit(d);
+    }
+
     /// True if the field-wise constructor of the struct `def` may be called outside its module: the struct and all
     /// its fields are `pub`.
     fn ctor_is_public(&self, def: DefId) -> bool {
@@ -576,6 +587,9 @@ impl<'p> Checker<'p> {
         if chosen == def {
             return self.finish_field_wise_ctor(def, resolved, span, origin);
         }
+        if self.b.owner == Some(chosen) {
+            self.warn_recursive_ctor(&name, span);
+        }
         self.check_unsafe_call(chosen, &name, span);
         self.finish_call(chosen, resolved, vec![], span, origin)
     }
@@ -593,11 +607,14 @@ impl<'p> Checker<'p> {
             let cands = if d.is_pub || d.module == self.module { &mut accessible } else { &mut hidden };
             cands.push(self.cand_of(f, false, known, ex));
         }
-        let field_wise = self.field_wise_cand(def, known, ex);
-        if self.program.def(def).module == self.module || self.ctor_is_public(def) {
-            accessible.push(field_wise);
-        } else {
-            hidden.push(field_wise);
+        // an `init` with the field types replaces the field-wise constructor (D140)
+        if self.replacing_ctor(def).is_none() {
+            let field_wise = self.field_wise_cand(def, known, ex);
+            if self.program.def(def).module == self.module || self.ctor_is_public(def) {
+                accessible.push(field_wise);
+            } else {
+                hidden.push(field_wise);
+            }
         }
         if accessible.iter().any(|c| accepts_args(c, args)) {
             return accessible;
