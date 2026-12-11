@@ -53,12 +53,14 @@
 mod fields;
 mod interval;
 mod lookups;
+mod refined;
 
 use std::collections::{BTreeSet, HashMap};
 
 use self::fields::{Field, Unanalysed, declared_int, int_field};
 use self::interval::Interval;
 use self::lookups::{Lookups, Reads};
+use self::refined::{Intervals, Refined};
 use super::dataflow::{Edges, forward_at, loop_heads, on_all_edges};
 use super::known_results::{KnownResult, known_result};
 use super::length_bound::{MAX_LEN, bounded_length};
@@ -619,12 +621,8 @@ impl<'r> Ranges<'r> {
     /// Records that the tracked local `l` of type `int` holds a value in `range` (the interval is stored only if it
     /// says more than the type). Facts about its value are unaffected: used as is for refinements, after
     /// [`Self::forget`] for assignments.
-    fn narrow(ranges: &mut LocalRanges, l: Local, int: IntTy, range: Interval) {
-        if Interval::of(int).within(range) {
-            ranges.remove(&l);
-        } else {
-            ranges.insert(l, range);
-        }
+    fn narrow(ranges: &mut impl Intervals, l: Local, int: IntTy, range: Interval) {
+        ranges.set(l, (!Interval::of(int).within(range)).then_some(range));
     }
 
     /// The tracked local `l` is assigned a value in `range` (any value of its type if `None`), which is in the
@@ -800,15 +798,15 @@ impl<'r> Ranges<'r> {
     }
 
     /// The interval of a comparison operand, given the intervals of the tracked locals.
-    fn interval(&self, ranges: &LocalRanges, v: Val) -> Interval {
+    fn interval(&self, ranges: &impl Intervals, v: Val) -> Interval {
         match v {
             Val::Const(c) => Interval::point(c),
-            Val::Local(l) => ranges.get(&l).copied().unwrap_or(Interval::of(self.int(l))),
+            Val::Local(l) => ranges.interval_of(l).unwrap_or(Interval::of(self.int(l))),
         }
     }
 
     /// Restricts `v` to `lo..=hi` in `ranges`; `false` if no value remains.
-    fn restrict(&self, ranges: &mut LocalRanges, v: Val, lo: i128, hi: i128) -> bool {
+    fn restrict(&self, ranges: &mut impl Intervals, v: Val, lo: i128, hi: i128) -> bool {
         let Some(range) = Interval::new(lo, hi).and_then(|r| r.meet(self.interval(ranges, v))) else { return false };
         if let Val::Local(l) = v {
             Self::narrow(ranges, l, self.int(l), range);
@@ -818,7 +816,7 @@ impl<'r> Ranges<'r> {
 
     /// Refines the intervals `ranges` of the state `s` by the comparison: both operands are restricted. Returns the
     /// comparison as it was applied (`a != b` of ordered locals is `a < b`), `None` if it cannot hold.
-    fn refine(&self, s: &State, ranges: &mut LocalRanges, cmp: Cmp) -> Option<Cmp> {
+    fn refine(&self, s: &State, ranges: &mut impl Intervals, cmp: Cmp) -> Option<Cmp> {
         // `a != b` is `a < b` where `a <= b` holds
         let cmp = match (cmp.rel, cmp.a, cmp.b) {
             (Rel::Ne, Val::Local(a), Val::Local(b)) if s.ordered(a, b) => Cmp { rel: Rel::Lt, ..cmp },
@@ -840,7 +838,7 @@ impl<'r> Ranges<'r> {
     }
 
     /// Restricts `v` to the values different from the single value of `other` (if it is one and a bound of `v`).
-    fn exclude(&self, ranges: &mut LocalRanges, v: Val, other: Interval) -> bool {
+    fn exclude(&self, ranges: &mut impl Intervals, v: Val, other: Interval) -> bool {
         let range = self.interval(ranges, v);
         if other.lo != other.hi {
             return true;
@@ -854,7 +852,9 @@ impl<'r> Ranges<'r> {
     /// `c` holds (with its order facts) and by the intervals its value implies. `None` if the edge cannot be taken.
     fn branch(&self, mut s: State, c: Local, taken: bool) -> Option<State> {
         let (ranges, cmp) = self.branch_ranges(&s, c, taken)?;
-        s.ranges = ranges;
+        for (l, range) in ranges.into_changes() {
+            s.ranges.set(l, range);
+        }
         if let Some(Cmp { rel, a, b }) = cmp {
             if matches!(rel, Rel::Lt | Rel::Le | Rel::Eq) {
                 s.order(a, b);
@@ -867,12 +867,12 @@ impl<'r> Ranges<'r> {
     }
 
     /// The intervals on an edge of a branch on the boolean `c` ([`Self::branch`]), with the comparison it applied;
-    /// `None` if the edge cannot be taken. (Only the intervals of the state are copied.)
-    fn branch_ranges(&self, s: &State, c: Local, taken: bool) -> Option<(LocalRanges, Option<Cmp>)> {
+    /// `None` if the edge cannot be taken. (Only the intervals it changes are recorded, on top of the state's.)
+    fn branch_ranges<'s>(&self, s: &'s State, c: Local, taken: bool) -> Option<(Refined<'s>, Option<Cmp>)> {
         if s.bools.get(&c) == Some(&!taken) {
             return None;
         }
-        let mut ranges = s.ranges.clone();
+        let mut ranges = Refined::new(&s.ranges);
         let cmp = match s.cmps.get(&c) {
             Some(cmp) => Some(self.refine(s, &mut ranges, if taken { *cmp } else { cmp.negated() })?),
             None => None,
@@ -915,13 +915,11 @@ impl<'r> Ranges<'r> {
         next.copied().unwrap_or(limit)
     }
 
-    /// Replaces the intervals of `acc` by their hulls with those of `new`, widened if `widen`; returns whether an
-    /// interval changed.
-    fn join_ranges(&self, acc: &mut State, new: &State, widen: bool) -> bool {
+    /// The hulls of the intervals of `acc` with those of `new`, widened if `widen`: the locals whose interval changes,
+    /// with their type and the new interval (to be stored with [`Self::narrow`]).
+    fn joined_ranges(&self, acc: &State, new: &State, widen: bool) -> Vec<(Local, IntTy, Interval)> {
         let exhausted = acc.growths >= WIDENING_STEPS;
-        // (each interval is joined on its own: the new ones are computed first, then stored)
-        let joined: Vec<(Local, IntTy, Interval)> = acc
-            .ranges
+        acc.ranges
             .iter()
             .filter_map(|(l, old)| {
                 let int = self.int(l);
@@ -938,40 +936,68 @@ impl<'r> Ranges<'r> {
                 }
                 Some((l, int, joined))
             })
-            .collect();
-        let changed = !joined.is_empty();
-        for (l, int, range) in joined {
-            Self::narrow(&mut acc.ranges, l, int, range);
-        }
-        changed
+            .collect()
     }
 
     /// The intervals that hold after the join of two states whenever a boolean has a value: for every boolean
     /// that is a constant in one of the states (or has implied intervals already), the hull of what holds on the
-    /// edges of a branch on it in each state. Nothing needs to hold in a state where it never has the value.
-    fn joined_implied(&self, acc: &State, new: &State) -> FxHashMap<(Local, bool), LocalRanges> {
-        let conditions = |s: &State| -> Vec<(Local, bool)> {
-            s.implied.keys().copied().chain(s.bools.iter().map(|(c, v)| (*c, !*v))).collect()
-        };
-        let conditions: BTreeSet<(Local, bool)> = conditions(acc).into_iter().chain(conditions(new)).collect();
-        let when = |s: &State, (c, v): (Local, bool)| self.branch_ranges(s, c, v).map(|(ranges, _)| ranges);
-        let joined = conditions.into_iter().filter_map(|condition| {
+    /// edges of a branch on it in each state. Nothing needs to hold in a state where it never has the value. Where
+    /// both states have the value, only the intervals [`State::prune_implied`] may keep are computed.
+    /// (`joined`: the intervals the join changes, [`Self::joined_ranges`].)
+    fn joined_implied<'s>(
+        &self,
+        acc: &'s State,
+        new: &'s State,
+        joined: &[(Local, IntTy, Interval)],
+    ) -> FxHashMap<(Local, bool), LocalRanges> {
+        let conditions = |s: &'s State| s.implied.keys().copied().chain(s.bools.iter().map(|(c, v)| (*c, !*v)));
+        let mut conditions: Vec<(Local, bool)> = conditions(acc).chain(conditions(new)).collect();
+        if conditions.is_empty() {
+            return FxHashMap::default();
+        }
+        conditions.sort_unstable();
+        conditions.dedup();
+        let when = |s, (c, v): (Local, bool)| self.branch_ranges(s, c, v).map(|(ranges, _)| ranges);
+        // Of a local that neither refinement changes and that both states bound, the hull is that of the intervals of
+        // the states, which the join stores as the local's interval: [`State::prune_implied`] drops it, unless the join
+        // forgets the interval because the hull holds every value of the type.
+        let unbounded: Vec<(Local, Interval)> = joined
+            .iter()
+            .filter(|(l, int, hull)| new.ranges.contains_key(l) && Interval::of(*int).within(*hull))
+            .map(|(l, _, hull)| (*l, *hull))
+            .collect();
+        let implied = conditions.into_iter().filter_map(|condition| {
             let ranges = match (when(acc, condition), when(new, condition)) {
-                (Some(a), Some(n)) => a.iter().filter_map(|(l, r)| Some((l, r.hull(*n.get(&l)?)))).collect(),
-                (Some(r), None) | (None, Some(r)) => r,
+                (Some(a), Some(n)) => {
+                    let mut changed: Vec<Local> = a.changed().chain(n.changed()).collect();
+                    changed.sort_unstable();
+                    changed.dedup();
+                    let refined = changed.iter().filter_map(|l| Some((*l, a.interval_of(*l)?.hull(n.interval_of(*l)?))));
+                    let kept = unbounded.iter().filter(|(l, _)| changed.binary_search(l).is_err()).copied();
+                    let mut ranges = LocalRanges::default();
+                    for (l, range) in refined.chain(kept) {
+                        ranges.insert(l, range);
+                    }
+                    ranges
+                }
+                (Some(r), None) | (None, Some(r)) => r.to_ranges(),
                 (None, None) => return None,
             };
             Some((condition, ranges))
         });
-        joined.collect()
+        implied.collect()
     }
 
     /// Merges `new` into the in-state `acc` of block `b`; returns whether `acc` changed. Implied intervals do not
     /// live across loop heads (they are not widened).
     fn join(&self, b: usize, acc: &mut State, new: &State) -> bool {
         let head = self.loop_heads[b];
-        let implied = if head { FxHashMap::default() } else { self.joined_implied(acc, new) };
-        let mut changed = self.join_ranges(acc, new, head);
+        let joined = self.joined_ranges(acc, new, head);
+        let implied = if head { FxHashMap::default() } else { self.joined_implied(acc, new, &joined) };
+        let mut changed = !joined.is_empty();
+        for (l, int, range) in joined {
+            Self::narrow(&mut acc.ranges, l, int, range);
+        }
         let old_implied = std::mem::replace(&mut acc.implied, implied);
         acc.prune_implied();
         changed |= acc.implied != old_implied;
