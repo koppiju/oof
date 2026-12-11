@@ -50,9 +50,9 @@ pub struct Settings {
 }
 
 /// A key of a settings table and what it sets (for the notes of diagnostics).
-struct Key {
-    name: &'static str,
-    about: &'static str,
+pub(crate) struct Key {
+    pub(crate) name: &'static str,
+    pub(crate) about: &'static str,
 }
 
 /// The keys of a settings table.
@@ -202,9 +202,9 @@ fn unknown_key(key: &str, span: Range<usize>, table_name: &str) -> Diag {
 }
 
 /// The value of a settings key, being parsed.
-struct Value<'v, 'i> {
-    key: &'static Key,
-    value: &'v Spanned<DeValue<'i>>,
+pub(crate) struct Value<'v, 'i> {
+    pub(crate) key: &'v Key,
+    pub(crate) value: &'v Spanned<DeValue<'i>>,
 }
 
 impl Value<'_, '_> {
@@ -216,12 +216,12 @@ impl Value<'_, '_> {
     }
 
     /// The error that the value (described as `found`) is not `expected`, with the hint to write that.
-    fn mismatch(&self, found: &str, expected: &str) -> Diag {
+    pub(crate) fn mismatch(&self, found: &str, expected: &str) -> Diag {
         self.invalid(found, expected).hint(format!("write {expected}"))
     }
 
     /// The type of the value, for messages.
-    fn found(&self) -> String {
+    pub(crate) fn found(&self) -> String {
         match self.value.get_ref() {
             DeValue::String(s) => format!("`\"{s}\"`"),
             other => format!("of type {}", other.type_str()),
@@ -243,7 +243,7 @@ impl Value<'_, '_> {
         })
     }
 
-    fn boolean(&self) -> Result<bool, Diag> {
+    pub(crate) fn boolean(&self) -> Result<bool, Diag> {
         self.value.get_ref().as_bool().ok_or_else(|| self.mismatch(&self.found(), "`true` or `false`"))
     }
 
@@ -262,13 +262,19 @@ impl Value<'_, '_> {
 
     /// `opt-level`: an integer from 0 to 3.
     fn opt_level(&self) -> Result<u8, Diag> {
-        let level = self.value.get_ref().as_integer().and_then(|i| u8::from_str_radix(i.as_str(), i.radix()).ok());
-        level.filter(|n| *n <= 3).ok_or_else(|| {
-            let found = match self.value.get_ref().as_integer() {
+        Ok(u8::try_from(self.integer(0, 3)?).expect("from 0 to 3"))
+    }
+
+    /// An integer from `min` to `max`.
+    pub(crate) fn integer(&self, min: i64, max: i64) -> Result<i64, Diag> {
+        let value = self.value.get_ref().as_integer();
+        let number = value.and_then(|i| i64::from_str_radix(i.as_str(), i.radix()).ok());
+        number.filter(|n| (min..=max).contains(n)).ok_or_else(|| {
+            let found = match value {
                 Some(i) => format!("`{}`", i.as_str()),
                 None => self.found(),
             };
-            self.mismatch(&found, "an integer from 0 to 3")
+            self.mismatch(&found, &format!("an integer from {min} to {max}"))
         })
     }
 
