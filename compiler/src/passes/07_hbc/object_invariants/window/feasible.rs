@@ -11,7 +11,7 @@ impl Window<'_> {
     /// on the contents of indexes too, and is checked whenever a part they look at was written
     /// ([`KeyedPart`]).
     pub(super) fn feasible_known(&self, st: &mut State) -> bool {
-        if self.inv.keyed_start && !st.feasible_keyed.as_ref().is_some_and(|part| part.matches(st)) {
+        if !self.inv.keyed.is_empty() && !st.feasible_keyed.as_ref().is_some_and(|part| part.matches(st)) {
             if !self.feasible_keyed(st) {
                 return false;
             }
@@ -59,8 +59,7 @@ impl Window<'_> {
             }
         }
         // `Up`: the link of an object that another one held pointed to that one
-        for c in &self.inv.set {
-            let Candidate::Up(f) = *c else { continue };
+        for f in &self.inv.ups {
             for (m, obj) in st.objs.iter().enumerate().filter(|(_, o)| o.ty == f.strukt) {
                 if let Some(V::Ptr(p)) = obj.init.get(&f.field)
                     && st.parent(&owner, m, When::Start).is_some_and(|q| q != *p)

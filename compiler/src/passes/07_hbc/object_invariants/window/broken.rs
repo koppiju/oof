@@ -57,12 +57,7 @@ impl Window<'_> {
                     .then_some("the field is filled in an object that may be the target of an unknown holder")
             }
             // an object has one owner (an optional owner field that was moved out of holds `none`)
-            Candidate::Unique(f)
-                if self.owner(f.strukt, f.field)
-                    && field_ty(self.rel, f.strukt, f.field).is_some_and(|t| is_optional(self.rel, t)) =>
-            {
-                None
-            }
+            Candidate::Unique(f) if self.inv.types.optional_owner(self.rel, f.strukt, f.field) => None,
             Candidate::Unique(f) => {
                 for x in live(f.strukt).filter(|x| written(*x, f.field)) {
                     let ok = match st.val(x, f.field) {

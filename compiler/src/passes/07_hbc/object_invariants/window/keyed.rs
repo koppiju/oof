@@ -206,7 +206,7 @@ impl Window<'_> {
     /// Whether the state is possible by the invariants of this module at the start of the window: two elements of
     /// one array with distinct keys, and an object that a mirror says is in an index but whose key is absent from it.
     pub(super) fn feasible_keyed(&self, st: &State) -> bool {
-        for c in &self.inv.set {
+        for c in &self.inv.keyed {
             match *c {
                 Candidate::ArrDistinct { array, key } => {
                     for buf in st.bufs.iter().filter(|b| b.start_of.is_some_and(|(_, f)| f == array.field) && b.ty == self.array_target(array)) {

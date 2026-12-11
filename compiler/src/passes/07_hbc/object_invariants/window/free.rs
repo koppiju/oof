@@ -124,7 +124,7 @@ impl Window<'_> {
 
     /// Why `OwnedOrFree(f)` may not hold of the state at the end of a window, if so.
     pub(super) fn broken_free(&self, st: &State, f: FieldRef) -> Option<&'static str> {
-        let Some(t) = field_ty(self.rel, f.strukt, f.field).and_then(|ty| pointee(self.rel, ty)) else {
+        let Some(t) = self.inv.types.target(self.rel, f.strukt, f.field) else {
             return Some("the field holds no pointer");
         };
         let owner = |ty: TyId, i: u32| self.owner(ty, i);
@@ -177,7 +177,7 @@ impl<'r> Exec<'_, 'r> {
         let concerned: Vec<FieldRef> = inv
             .owned_or_free()
             .filter(|f| {
-                let target = field_ty(rel, f.strukt, f.field).and_then(|t| pointee(rel, t));
+                let target = inv.types.target(rel, f.strukt, f.field);
                 (above == f.strukt || inv.may_hold(f.strukt, above))
                     && target.is_some_and(|t| held == t || inv.may_hold(held, t))
             })

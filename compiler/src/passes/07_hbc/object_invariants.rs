@@ -292,9 +292,13 @@ pub(crate) struct Candidates {
     everywhere: Vec<Candidate>,
     /// the link fields of each struct with an `Up` or a `Detached` candidate
     up_fields: FxHashMap<TyId, Vec<u32>>,
-    /// whether a candidate rules out states by what a path knows of keys and of the contents of indexes
-    /// (`ArrDistinct`, `ElemMirror`): whether a state is possible then depends on more than its start part
-    keyed_start: bool,
+    /// the fields of the `Up` candidates, in the order of the set (what [`window`]'s feasibility check of the start
+    /// part asks about every state)
+    ups: Vec<FieldRef>,
+    /// the candidates that rule out states by what a path knows of keys and of the contents of indexes
+    /// (`ArrDistinct`, `ElemMirror`), in the order of the set: if there are any, whether a state is possible depends
+    /// on more than its start part
+    keyed: Vec<Candidate>,
     /// the functions every call of which is executed through ([`inlined_callees`]): their return is no sync point
     inlined: std::rc::Rc<BTreeSet<DefId>>,
     /// the functions among `inlined` that have no window of their own: their calls are no sync points either, and
@@ -940,6 +944,8 @@ type Memo<K, V> = std::cell::RefCell<crate::utils::fx_hash::FxHashMap<K, V>>;
 struct TypeMemo {
     owned: Memo<TyId, std::rc::Rc<BTreeSet<TyId>>>,
     owner: Memo<(TyId, u32), bool>,
+    optional_owner: Memo<(TyId, u32), bool>,
+    target: Memo<(TyId, u32), Option<TyId>>,
     relevant: Memo<(TyId, TyId), std::rc::Rc<Vec<u32>>>,
     above: Memo<TyId, std::rc::Rc<BTreeSet<TyId>>>,
     free: Memo<TyId, std::rc::Rc<FreeStructs>>,
@@ -969,6 +975,21 @@ impl TypeMemo {
     /// Whether field `i` of the struct type `ty` holds an owner.
     fn owner(&self, rel: &TypeRel, ty: TyId, i: u32) -> bool {
         *self.owner.borrow_mut().entry((ty, i)).or_insert_with(|| is_owner(rel, field_ty(rel, ty, i)))
+    }
+
+    /// Whether field `i` of the struct type `ty` holds an optional owner.
+    fn optional_owner(&self, rel: &TypeRel, ty: TyId, i: u32) -> bool {
+        if let Some(known) = self.optional_owner.borrow().get(&(ty, i)) {
+            return *known;
+        }
+        let optional = self.owner(rel, ty, i) && field_ty(rel, ty, i).is_some_and(|t| is_optional(rel, t));
+        self.optional_owner.borrow_mut().insert((ty, i), optional);
+        optional
+    }
+
+    /// The struct type the pointer in field `i` of the struct type `ty` points to, if it holds one.
+    fn target(&self, rel: &TypeRel, ty: TyId, i: u32) -> Option<TyId> {
+        *self.target.borrow_mut().entry((ty, i)).or_insert_with(|| field_ty(rel, ty, i).and_then(|t| pointee(rel, t)))
     }
 
     /// The owner fields of the struct type `ty` through which it may own an object of struct type `below`.
@@ -1231,7 +1252,9 @@ impl Candidates {
                 up_fields.entry(f.strukt).or_default().push(f.field);
             }
         }
-        let keyed_start = set.iter().any(|c| matches!(c, Candidate::ArrDistinct { .. } | Candidate::ElemMirror { .. }));
+        let ups = set.iter().filter_map(|c| match *c { Candidate::Up(f) => Some(f), _ => None }).collect();
+        let keyed = set.iter().filter(|c| matches!(c, Candidate::ArrDistinct { .. } | Candidate::ElemMirror { .. }));
+        let keyed = keyed.copied().collect();
         Candidates {
             set,
             by_field,
@@ -1244,7 +1267,8 @@ impl Candidates {
             by_struct,
             everywhere,
             up_fields,
-            keyed_start,
+            ups,
+            keyed,
             ..Candidates::default()
         }
     }
@@ -2378,10 +2402,10 @@ fn running(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Option<BTreeSet<DefI
 /// of its searches or as it is, and the copies of other callees may come in then ([`Self::follow`]).
 struct Dependencies {
     /// the group of every struct: two structs are in one group if a field of one mentions the other
-    group: HashMap<TyId, TyId>,
+    group: FxHashMap<TyId, TyId>,
     /// the groups of the structs the locals of each body as executed mention; `None` if the body may reach every
     /// struct (it holds a link to storage that mentions no struct and may be a field of any)
-    reached: HashMap<DefId, Option<BTreeSet<TyId>>>,
+    reached: FxHashMap<DefId, Option<BTreeSet<TyId>>>,
 }
 
 impl Dependencies {
@@ -2394,8 +2418,8 @@ impl Dependencies {
         slots: &HashMap<TyId, Vec<FieldRef>>,
     ) -> Dependencies {
         // groups by union-find
-        let mut group: HashMap<TyId, TyId> = HashMap::new();
-        fn find(group: &mut HashMap<TyId, TyId>, t: TyId) -> TyId {
+        let mut group: FxHashMap<TyId, TyId> = FxHashMap::default();
+        fn find(group: &mut FxHashMap<TyId, TyId>, t: TyId) -> TyId {
             let parent = *group.entry(t).or_insert(t);
             if parent == t {
                 return t;
@@ -2415,7 +2439,7 @@ impl Dependencies {
         for s in structs {
             find(&mut group, s);
         }
-        let mut dependencies = Dependencies { group, reached: HashMap::new() };
+        let mut dependencies = Dependencies { group, reached: FxHashMap::default() };
         for through in executed.values() {
             dependencies.follow(rel, &through.body, slots);
         }
