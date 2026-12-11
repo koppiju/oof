@@ -271,11 +271,24 @@ impl Summaries {
     /// outlive the context), lodges no link, and leaves the region the link points into alone
     /// ([`RegionSummary::untouched`]).
     pub fn quiet_context(&self, f: DefId, i: usize) -> bool {
-        let keeps_nothing = self.retains(f, i) == Some(false)
+        self.keeps_nothing_after(f, i) && self.region(f).is_some_and(|r| r.untouched(i))
+    }
+
+    /// Whether the context function `f` is *bounded by its join* for its link parameter `i`: it keeps nothing it
+    /// derives from the parameter beyond its return, like a quiet context, and leaves the region the link points
+    /// into alone except that it may create links into its heap storage ([`RegionSummary::touched_by_links_only`]).
+    /// Those links live in the context's activation, so they end, at the latest, when its future is joined.
+    pub fn join_bounded_context(&self, f: DefId, i: usize) -> bool {
+        self.keeps_nothing_after(f, i) && self.region(f).is_some_and(|r| r.touched_by_links_only(i))
+    }
+
+    /// Whether `f` keeps nothing it derives from its link parameter `i` once it returns: neither the link nor a link
+    /// it finds behind it, not behind another parameter, and lodges no link.
+    fn keeps_nothing_after(&self, f: DefId, i: usize) -> bool {
+        self.retains(f, i) == Some(false)
             && self.leaks(f, i) == Some(false)
             && self.mixes(f, i).is_empty()
-            && self.lodges(f).is_empty();
-        keeps_nothing && self.region(f).is_some_and(|r| r.untouched(i))
+            && self.lodges(f).is_empty()
     }
 
     /// Root types `f` may destroy or relocate; all types for unknown callees.

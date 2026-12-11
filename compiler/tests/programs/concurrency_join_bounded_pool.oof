@@ -1,0 +1,30 @@
+//@ run
+//@ report: 1 check (1 isolation)
+// More readers than the pool has threads: queued readers start while others run, each bounded by its join. After
+// the joins, overwriting the name needs no check.
+use std.io
+use std.thread
+
+struct Site([char] name, usize n)
+struct Part([]char text)
+
+usize parts(&Site s) {
+    mut [Part] ps = new [Part]
+    for _ in 0..1000 { ps.push(Part(s.name[..])) }
+    ps.len
+}
+
+u0 run(Site site0) {
+    mut site := site0
+    pool := thread::pool(2)
+    mut usize total = 0
+    workers := for _ in 0..16 { pool.spawn parts(&site) }
+    for w in workers { total += w->join() }
+    site.name = "xyz".to_str()
+    io::println(f"{total} {site.name.len}")
+}
+
+u8 main() {
+    run(Site("abc".to_str(), 1))
+    0
+}

@@ -1,8 +1,9 @@
 //@ run
-//@ report: 2 checks (1 isolation, 1 lifetime)
+//@ report: 1 check (1 isolation)
 // A task runs under the views held where it is started, not under every view of the program: `total` reads the
 // items of the list it is given while `grow` holds an in-place view of an item's shape elsewhere (never while a
-// worker runs), and needs no access check.
+// worker runs), and needs no access check. The destruction of `items` comes after both joins: the readers' links
+// into the items have ended, so it needs no check.
 use std.io
 use std.thread
 

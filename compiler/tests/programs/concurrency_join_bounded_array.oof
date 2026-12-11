@@ -1,0 +1,25 @@
+//@ run
+//@ report: 2 checks (1 bounds, 1 isolation)
+// Readers that take slices of the array they are lent (they link into its heap storage, so they are not quiet) are
+// bounded by their join: their futures, kept in an array, hold the links until the join loop has joined every one.
+// The pushes after the loop relocate the array and need no check.
+use std.io
+use std.thread
+
+i64 first(&[i64] v) {
+    s := v[1..]
+    mut i64 n = 0
+    for _ in 0..2000 { n += s[0] }
+    n
+}
+
+u8 main() {
+    mut items := new [1i64, 2, 3]
+    mut ws := new [Future[i64]]
+    for _ in 0..4 { ws.push(thread::spawn first(&items)) }
+    mut i64 t = 0
+    for w in ws { t += w->join() }
+    for i in 0..100 { items.push(i) }
+    io::println(f"{t} {items.len}")
+    0
+}

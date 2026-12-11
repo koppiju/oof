@@ -217,6 +217,16 @@ pub(crate) enum Escape {
     Context { quiet: bool },
 }
 
+/// How a context start lends a link argument to the holder of its future ([`LinkFlow::lend`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lending {
+    /// a quiet context (`Summaries::quiet_context`): the holder takes the links into the frame storage of locals
+    Quiet,
+    /// a context bounded by its join (`Summaries::join_bounded_context`): the holder also takes the links into the
+    /// heap storage of the targets, which the context may link into until it returns
+    UntilJoin,
+}
+
 /// Where a link escaping by [`Escape::Stored`] is stored. The transfer functions only record it; it is named for
 /// messages by [`LinkFlow::sink_desc`], when a diagnostic or a reason is produced (naming a temporary searches the
 /// body, and the analysis stores far more often than links escape).
@@ -726,25 +736,44 @@ impl<'r> LinkFlow<'r> {
         }
     }
 
-    /// Links with the `targets` are given to a quiet context whose future is in the holder `future` (D149). The
-    /// links into the frame storage of locals stay with the future, which holds them like a link variable until
-    /// it is joined (see [`Self::future_steps`]); everything else escapes as for any quiet context.
-    fn lend(&self, s: &mut Pts, targets: &BTreeSet<Tgt>, future: Local, ev: &mut dyn FnMut(Event)) {
-        let (frames, rest): (BTreeSet<Tgt>, BTreeSet<Tgt>) =
-            targets.iter().partition(|t| matches!(t, Tgt::Local(_)));
+    /// Links with the `targets` are given to a context whose future is in the holder `future`, lent as `how` says.
+    /// The links into the frame storage of locals stay with the future, which holds them like a link variable until
+    /// it is joined (see [`Self::future_steps`]). A context bounded by its join also leaves the links into the heap
+    /// storage of the targets and of the locals with the future: it stands for the links the context creates there.
+    /// Everything else escapes as for any context (quiet or not).
+    ///
+    /// *Soundness* of [`Lending::UntilJoin`]. The context keeps nothing it derives from the links beyond its return
+    /// and opens no region they point into (it merges none and moves no owning value in or out), so while it runs
+    /// every link it holds into these regions is accounted for by the holder, as the links of a callee are by the
+    /// holder they came from; and the holder keeps them until the futures end ([`Self::future_steps`]): at a join,
+    /// which returns only after the context has returned (a panic in the context aborts the program), or where the
+    /// futures go out of sight, where they escape.
+    fn lend(&self, s: &mut Pts, targets: &BTreeSet<Tgt>, future: Local, how: Lending, ev: &mut dyn FnMut(Event)) {
+        let (kept, rest): (BTreeSet<Tgt>, BTreeSet<Tgt>) = targets.iter().partition(|t| match how {
+            Lending::Quiet => matches!(t, Tgt::Local(_)),
+            Lending::UntilJoin => matches!(t, Tgt::Local(_) | Tgt::Owned(_)),
+        });
         // the context may write to what it reaches until it is joined
         let reached = self.reachable(s, targets);
         for x in self.writable(s, &reached) {
             s.entry(x).or_default().insert(Tgt::Exposed);
         }
         if !rest.is_empty() {
-            ev(Event::Escape(rest, Escape::Context { quiet: true }));
+            ev(Event::Escape(rest, Escape::Context { quiet: how == Lending::Quiet }));
         }
         let beyond: BTreeSet<Tgt> = reached.difference(targets).copied().collect();
         if !beyond.is_empty() {
             ev(Event::Escape(beyond, Escape::Context { quiet: false }));
         }
-        s.entry(future).or_default().extend(frames);
+        let lent: BTreeSet<Tgt> = match how {
+            Lending::Quiet => kept,
+            Lending::UntilJoin => kept.iter().flat_map(|t| [*t, t.owned()]).collect(),
+        };
+        let heap: BTreeSet<Root> = lent.iter().filter(|t| t.in_heap()).filter_map(|t| t.root()).collect();
+        if !heap.is_empty() {
+            ev(Event::HeapLink(heap));
+        }
+        s.entry(future).or_default().extend(lent);
     }
 
     /// The links a future holder holds for contexts move with its futures ([`Futures`]): to another holder; or
@@ -1331,12 +1360,14 @@ impl<'r> LinkFlow<'r> {
                     if self.summaries.stores_into(sp.func, i) != Some(false) {
                         self.foreign_stores(s, &a.targets, ev);
                     }
-                    match future.filter(|_| self.summaries.quiet_context(sp.func, i)) {
-                        Some(p) => self.lend(s, &a.targets, p, ev),
-                        None => {
-                            let quiet = self.summaries.quiet_context(sp.func, i);
-                            self.escape(s, &a.targets, Escape::Context { quiet }, ev);
-                        }
+                    let quiet = self.summaries.quiet_context(sp.func, i);
+                    let how = match quiet {
+                        true => Some(Lending::Quiet),
+                        false => self.summaries.join_bounded_context(sp.func, i).then_some(Lending::UntilJoin),
+                    };
+                    match (future, how) {
+                        (Some(p), Some(how)) => self.lend(s, &a.targets, p, how, ev),
+                        _ => self.escape(s, &a.targets, Escape::Context { quiet }, ev),
                     }
                 }
             }

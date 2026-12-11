@@ -59,6 +59,15 @@
 //! A region is **tracked** at a point if its class is not open there and contains no parameter region without
 //! such a fact.
 //!
+//! # Contexts bounded by their join
+//!
+//! A context that keeps nothing it derives from a link argument and leaves the region the link points into alone,
+//! except that it may create links into its heap storage, is *bounded by its join*
+//! (`Summaries::join_bounded_context`). Its future holder takes the links lent to it together with the labels of the
+//! heap storage behind them (`LinkFlow::lend`, `Lending::UntilJoin`): while the future may be live, the holder links
+//! into the region, and the region stays closed. Where the futures end (a join or cancel, which returns only after
+//! the context has returned), so do the links of the context.
+//!
 //! # Summaries
 //!
 //! [`RegionSummary`] says what a function does to the regions of its parameters and of its result, in terms of
@@ -171,10 +180,17 @@ impl RegionSummary {
     /// Whether the function leaves the region of slot `i` alone: it merges it with no other slot, does not open it,
     /// creates no link into its heap storage, and moves no owning value out of it or through the links found in it.
     pub(crate) fn untouched(&self, i: usize) -> bool {
+        self.touched_by_links_only(i) && self.links.get(i) == Some(&false)
+    }
+
+    /// Whether the function leaves the region of slot `i` alone except that it may create links into its heap
+    /// storage: it merges it with no other slot, does not open it, and moves no owning value out of it or through
+    /// the links found in it.
+    pub(crate) fn touched_by_links_only(&self, i: usize) -> bool {
         let alone = self.class.iter().filter(|c| Some(*c) == self.class.get(i)).count() == 1;
         let strays = self.strays.iter().any(|(slot, behind)| *slot == i || *behind == i);
-        let unchanged = self.open.get(i) == Some(&false) && self.links.get(i) == Some(&false);
-        alone && unchanged && !strays && !self.stray_opens.contains(&i) && !self.shuffles.contains(&i)
+        alone && self.open.get(i) == Some(&false) && !strays && !self.stray_opens.contains(&i)
+            && !self.shuffles.contains(&i)
     }
 }
 

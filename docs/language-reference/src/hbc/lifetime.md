@@ -193,8 +193,9 @@ A region stays tracked as long as the compiler knows where every link into it is
 stay (with the reason of the report), from the point on where
 
 - a link into it is stored in a global variable or in storage the function reaches only through a link whose
-  origin it does not know, kept by a called function, given to a task that keeps links or creates links into
-  what the storage owns, or returned (unless the link is *lodged*, see below);
+  origin it does not know, kept by a called function, given to a task that keeps links beyond its end or changes
+  the storage in ways the compiler cannot follow ([below](#tasks-bounded-by-their-join)), or returned (unless the
+  link is *lodged*, see below);
 - an owning value that comes from storage the compiler does not track (a global variable, a place behind a stored
   link, the value of a task) is stored into it;
 - a function whose effects are not known (a function pointer, an `extern` function) is given access to it.
@@ -229,6 +230,35 @@ from one such place to another (`h.to.next = replace(&mut h.from.next, none)` wi
 caller treats all regions it finds behind that argument as one, because a link into the moved object now points
 into storage that the other variable owns. A destructor that moves owned values through the links stored in the
 value it destroys, and a function whose effects are not known, open the regions found there.
+
+#### Tasks bounded by their join
+
+*Preview.* A task that is given a link to a variable may create links into what the variable owns (a slice of its
+array, objects that link into its elements) without opening the variable's region, if none of them outlives the
+task: the task function keeps nothing it derives from the link once it returns (it stores no such link in a global,
+behind another parameter or anywhere else that outlives it; only its result may carry one, see below), and it
+neither merges the region with another nor moves owned values into or out of it. Its future then stands for those
+links: from the start on, the variable's region counts as linked, and the links end where the future ends — at the
+join or `cancel` (both return only after the task has returned), in a function the future is passed to that joins
+it, or in a consuming join loop over an array of futures. A future that leaves the function without being joined
+opens the region where it does. A panic in a task ends the whole program, so no code after the join runs with a link
+of the task left.
+
+```oof
+i64 first(&[i64] v) {
+    s := v[1..]                         // a link into the elements: ends when `first` returns
+    s[0]
+}
+
+mut items := new [1i64, 2, 3]
+workers := for _ in 0..4 { thread::spawn first(&items) }
+mut i64 t = 0
+for w in workers { t += w->join() }
+items.push(4)                           // no check: every task that linked into the elements was joined
+```
+
+The value of the join is the task's result: if it may link into what the task was lent, the caller's variable
+that holds it does so too, like the result of a called function.
 
 What a parameter gives access to was built by the callers. The region of an owner parameter, and the region a link
 parameter points into, are tracked only if every call passes a tracked region into which no link variable of the

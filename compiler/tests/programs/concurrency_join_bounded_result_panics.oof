@@ -1,0 +1,25 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// A context returns heap objects that link into the name it was lent: the joined result keeps the links, so
+// replacing the name stays checked, and the check fails.
+use std.io
+use std.thread
+
+struct Site([char] name, usize n)
+struct Part([]char text)
+
+[Part] parts(&Site s) {
+    mut [Part] ps = new [Part]
+    ps.push(Part(s.name[..]))
+    ps
+}
+
+u0 keep([Part] ps) { io::println(f"{ps.len}") }
+
+u8 main() {
+    mut site := Site("abc".to_str(), 1)
+    f := thread::spawn parts(&site)
+    ps := f->join()
+    site.name = "xyz".to_str()
+    keep(ps)
+    0
+}
