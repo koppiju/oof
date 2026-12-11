@@ -13,8 +13,6 @@
 //! a zero test exactly when the true count does, as long as one more counted link exists (`fusion`, "Covered
 //! links").
 
-use std::collections::HashMap;
-
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, RtOpKind, StatementKind, TerminatorKind};
 use crate::datastructures::types::def::DefId;
@@ -22,6 +20,7 @@ use crate::passes::hbc::lifetime::{buffer_roots, group_inspected, owned_roots, u
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::callees;
 use crate::passes::hbc::types::{TySet, TypeRel};
+use crate::utils::fx_hash::FxHashMap;
 
 /// The root types whose link counts some operations may read.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -58,18 +57,18 @@ impl Observed {
 /// destructors it runs.
 #[derive(Debug, Default)]
 pub(crate) struct Observers {
-    of_fn: HashMap<DefId, Observed>,
+    of_fn: FxHashMap<DefId, Observed>,
 }
 
 impl Observers {
     /// The least fixpoint over the call graph, starting from the reads of each body's own statements.
-    pub fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Observers {
+    pub fn compute(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Observers {
         let defs = sorted_defs(bodies);
         let mut out = Observers::default();
         for d in &defs {
             out.of_fn.insert(*d, out.of_body(rel, &bodies[d]));
         }
-        let calls: HashMap<DefId, Vec<Option<DefId>>> = defs.iter().map(|d| (*d, callees(rel, &bodies[d]))).collect();
+        let calls: FxHashMap<DefId, Vec<Option<DefId>>> = defs.iter().map(|d| (*d, callees(rel, &bodies[d]))).collect();
         loop {
             let mut changed = false;
             for d in &defs {

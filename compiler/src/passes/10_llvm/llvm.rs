@@ -38,14 +38,13 @@ mod ir;
 mod layout;
 mod module;
 
-use std::collections::HashMap;
-
 use crate::datastructures::ir::mir;
 use crate::datastructures::layout::{MirrorPlan, OwnershipPlan, RootHeaders};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::codegen::{self, CFunction, CProgram, Cx, Diagnostics};
 use crate::passes::resolver::Program;
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items;
 
 use self::bridge::Bridge;
@@ -88,7 +87,7 @@ pub struct LlvmProgram {
 pub fn emit_program(
     program: &Program,
     typed: &Typed,
-    bodies: &HashMap<DefId, mir::Body>,
+    bodies: &FxHashMap<DefId, mir::Body>,
     ownership: &OwnershipPlan,
     headers: &RootHeaders,
     mirrors: &MirrorPlan,

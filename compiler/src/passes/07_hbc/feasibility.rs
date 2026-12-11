@@ -13,8 +13,6 @@
 //! otherwise (a residual check, never an erased one: feasibility only ever suppresses compile errors). Book:
 //! `hbc/report.md`, "Refuted checks".
 
-use std::collections::{HashMap, HashSet};
-
 use super::sorted_defs;
 use super::types::TypeRel;
 use crate::datastructures::ir::mir::{
@@ -24,12 +22,13 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::mir_build::successors;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// The fallible functions of the program that cannot fail (see the module documentation).
-pub(crate) fn failure_free(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashSet<DefId> {
+pub(crate) fn failure_free(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> FxHashSet<DefId> {
     let defs = sorted_defs(bodies);
     let fallible = |d: &DefId| matches!(rel.tcx.kind(bodies[d].local(RETURN_PLACE).ty), TyKind::Result { .. });
-    let mut free: HashSet<DefId> = defs.iter().copied().filter(fallible).collect();
+    let mut free: FxHashSet<DefId> = defs.iter().copied().filter(fallible).collect();
     loop {
         let failing: Vec<DefId> = defs
             .iter()
@@ -60,7 +59,7 @@ fn assigns_return_place(bb: &BasicBlock) -> bool {
 
 /// The blocks of `body` that are reachable from the entry without taking a failure edge after a call to a function
 /// in `free`.
-pub(crate) fn feasible_blocks(body: &Body, free: &HashSet<DefId>) -> Vec<bool> {
+pub(crate) fn feasible_blocks(body: &Body, free: &FxHashSet<DefId>) -> Vec<bool> {
     let results = failure_free_results(body, free);
     let mut feasible = vec![false; body.blocks.len()];
     let mut stack = vec![0usize];
@@ -79,7 +78,7 @@ pub(crate) fn feasible_blocks(body: &Body, free: &HashSet<DefId>) -> Vec<bool> {
 }
 
 /// The instrumentation sites in infeasible blocks of `body` (see [`feasible_blocks`]).
-pub(crate) fn infeasible_sites(body: &Body, free: &HashSet<DefId>) -> HashSet<InstrId> {
+pub(crate) fn infeasible_sites(body: &Body, free: &FxHashSet<DefId>) -> FxHashSet<InstrId> {
     let feasible = feasible_blocks(body, free);
     body.blocks
         .iter()
@@ -90,9 +89,9 @@ pub(crate) fn infeasible_sites(body: &Body, free: &HashSet<DefId>) -> HashSet<In
 }
 
 /// The locals that hold the result of a call to a function that cannot fail, and are assigned nowhere else.
-fn failure_free_results(body: &Body, free: &HashSet<DefId>) -> HashSet<Local> {
-    let mut assignments: HashMap<Local, usize> = HashMap::new();
-    let mut results = HashSet::new();
+fn failure_free_results(body: &Body, free: &FxHashSet<DefId>) -> FxHashSet<Local> {
+    let mut assignments: FxHashMap<Local, usize> = FxHashMap::default();
+    let mut results = FxHashSet::default();
     for bb in &body.blocks {
         for st in &bb.statements {
             if let StatementKind::Assign(p, _) = &st.kind {
@@ -114,7 +113,7 @@ fn failure_free_results(body: &Body, free: &HashSet<DefId>) -> HashSet<Local> {
 
 /// The only feasible successor of a block that switches on the discriminant of a call result in `results` (the
 /// success target, discriminant 0); `None` if the block is no such switch.
-fn success_edge(bb: &BasicBlock, results: &HashSet<Local>) -> Option<BlockId> {
+fn success_edge(bb: &BasicBlock, results: &FxHashSet<Local>) -> Option<BlockId> {
     let TerminatorKind::Switch { value: Operand::Copy(v) | Operand::Move(v), targets, otherwise } =
         &bb.terminator.kind
     else {

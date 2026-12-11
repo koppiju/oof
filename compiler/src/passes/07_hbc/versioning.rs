@@ -46,8 +46,6 @@
 //! **Report:** a versioned bounds check keeps its site, verdict and report entry: it still exists, in the original
 //! loop.
 
-use std::collections::{HashMap, HashSet};
-
 use super::dataflow::{forward, loop_heads, same_on_all_edges};
 use super::types::TypeRel;
 use crate::datastructures::ir::ast::BinOp;
@@ -58,13 +56,14 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::{predecessors, successors_mut};
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// Loops with more statements are not copied.
 const MAX_LOOP_STATEMENTS: usize = 200;
 
 /// Versions the loops of all bodies whose index arithmetic is monotone in the loop counter (see the module
 /// documentation).
-pub(crate) fn version_loops(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) {
+pub(crate) fn version_loops(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) {
     for body in bodies.values_mut() {
         let facts = BodyFacts::new(rel, body);
         // the loops are disjoint (innermost), and versioning one only adds blocks and redirects its entry edges
@@ -89,7 +88,7 @@ struct BodyFacts {
     sized: Vec<bool>,
     usize: TyId,
     /// the locals definitely assigned at the start of every block (`None` for unreachable blocks)
-    assigned_at: Vec<Option<HashSet<Local>>>,
+    assigned_at: Vec<Option<FxHashSet<Local>>>,
 }
 
 impl BodyFacts {
@@ -125,13 +124,13 @@ impl BodyFacts {
 
 /// For every reachable block, the locals that hold a value on every path to its start: parameters and locals
 /// assigned as a whole (or by a call) since their storage last started.
-pub(crate) fn definitely_assigned(body: &Body) -> Vec<Option<HashSet<Local>>> {
-    let join = |acc: &mut HashSet<Local>, new: &HashSet<Local>| {
+pub(crate) fn definitely_assigned(body: &Body) -> Vec<Option<FxHashSet<Local>>> {
+    let join = |acc: &mut FxHashSet<Local>, new: &FxHashSet<Local>| {
         let before = acc.len();
         acc.retain(|l| new.contains(l));
         acc.len() != before
     };
-    let transfer = |b: usize, assigned: &HashSet<Local>| {
+    let transfer = |b: usize, assigned: &FxHashSet<Local>| {
         let (mut assigned, bb) = (assigned.clone(), &body.blocks[b]);
         for st in &bb.statements {
             match &st.kind {
@@ -400,9 +399,9 @@ fn index_of<T: PartialEq>(items: &mut Vec<T>, item: T) -> usize {
 #[derive(Default)]
 struct BlockValues {
     /// temporaries holding the result of a term (by index)
-    terms: HashMap<Local, usize>,
+    terms: FxHashMap<Local, usize>,
     /// temporaries holding the length of the array or slice in a local
-    lengths: HashMap<Local, Local>,
+    lengths: FxHashMap<Local, Local>,
 }
 
 /// The search for the terms and bounds checks of a loop.

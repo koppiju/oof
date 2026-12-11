@@ -148,6 +148,7 @@ use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::{callees_first, sorted_defs};
 use crate::passes::hbc::summaries::{Summaries, fixpoint_by_reads};
 use crate::passes::hbc::types::TypeRel;
+use crate::utils::fx_hash::FxHashMap;
 
 /// The effect of a function on the regions of its *slots*: parameter `i` is slot `i` (the region of an owner or
 /// value parameter, or the region a link parameter points into), the result is the last slot.
@@ -1002,7 +1003,7 @@ fn slots(flow: &LinkFlow) -> Vec<Root> {
 
 /// Computes the region summaries of all functions (stored in `summaries`) and judges every check that reads link
 /// counts of heap storage.
-pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &mut Summaries) -> Regions {
+pub(crate) fn analyze(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, summaries: &mut Summaries) -> Regions {
     let defs = sorted_defs(bodies);
     let order = callees_first(bodies);
     let mut locks = LockRegions::new(rel, bodies);
@@ -1099,7 +1100,7 @@ impl Judged<'_> {
 /// ([`destroyed_at_exit`]). Otherwise an `@implicit` destructor runs where a body destroys a value, which is a call
 /// site of it (`FnRegions::destructions`). An explicit destructor, also an error-path one, runs only where a call
 /// names it (drop elaboration emits the calls of error-path destructors before this analysis).
-fn unknown_callers(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &Summaries) -> HashSet<DefId> {
+fn unknown_callers(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, summaries: &Summaries) -> HashSet<DefId> {
     let mut out = rel.called_indirectly(bodies);
     out.extend(destroyed_at_exit(rel, summaries));
     for body in bodies.values() {
@@ -1192,7 +1193,7 @@ pub(super) fn disturbed_before(rel: &TypeRel, summaries: &Summaries, d: DefId, d
 /// destroyed storage (the regions the destruction opens because a destructor may open its parameter) is there
 /// when a later one runs. Its holders are those before the statement (`Event::DestructorSite`), and none is
 /// harmless.
-fn param_facts(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &Summaries, analyses: &Judged) -> ParamFacts {
+fn param_facts(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, summaries: &Summaries, analyses: &Judged) -> ParamFacts {
     let unknown = unknown_callers(rel, bodies, summaries);
     let mut facts: ParamFacts = bodies.iter().map(|(d, b)| (*d, vec![!unknown.contains(d); b.arg_count])).collect();
     let no_harmless = [BTreeSet::new()];

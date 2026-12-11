@@ -16,6 +16,7 @@ use oof::datastructures::types::sigs::{Destructor, FieldSig, StructSig, Typed};
 use oof::datastructures::types::ty::{TyId, TyKind, Types};
 use oof::datastructures::ir::ast::{self, BinOp, NodeId};
 use oof::datastructures::span::Span;
+use oof::utils::fx_hash::FxHashMap;
 
 // ------------------------------------------------------------------------------------------------
 // PROGRAM / TYPED SCAFFOLDING
@@ -24,7 +25,7 @@ use oof::datastructures::span::Span;
 struct World {
     program: Program,
     typed: Typed,
-    bodies: HashMap<DefId, Body>,
+    bodies: FxHashMap<DefId, Body>,
     repr: OwnershipRepr,
 }
 
@@ -48,7 +49,7 @@ impl World {
             aliases: Default::default(),
             types,
             common,
-            structs: HashMap::new(),
+            structs: FxHashMap::default(),
             enums: HashMap::new(),
             exts: HashMap::new(),
             fns: HashMap::new(),
@@ -74,7 +75,7 @@ impl World {
             main: None,
             generic: Default::default(),
         };
-        World { program, typed, bodies: HashMap::new(), repr: OwnershipRepr::Parent }
+        World { program, typed, bodies: FxHashMap::default(), repr: OwnershipRepr::Parent }
     }
 
     fn def(&mut self, kind: DefKind, name: &str, parent: Option<DefId>) -> DefId {

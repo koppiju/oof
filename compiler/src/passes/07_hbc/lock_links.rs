@@ -25,7 +25,7 @@
 //! Where the analysis cannot tell (a link of several possible origins), it assumes the link may be tracked: the
 //! check rejects rather than accepts. Checked in every mode; not in the instrumentation table.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::datastructures::ir::mir::{
     Body, Local, Place, Projection, RETURN_PLACE, Rvalue, StatementKind,
@@ -38,6 +38,7 @@ use crate::passes::hbc::types::TypeRel;
 use crate::passes::mir_build::{effect_of, mentions_of_terminator, successors};
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::def_module;
 
 /// The errors of links derived from bindings of `lock` blocks on shared-mutable storage that outlive their blocks,
@@ -45,7 +46,7 @@ use crate::utils::items::def_module;
 pub(crate) fn check(
     rel: &TypeRel,
     program: &Program,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     sums: &summaries::Shared,
 ) -> Vec<Diag> {
     let mut defs: Vec<&DefId> = bodies.iter().filter(|(_, b)| !b.sync_bindings.is_empty()).map(|(d, _)| d).collect();

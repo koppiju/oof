@@ -20,12 +20,13 @@
 //!   of an `extern` function;
 //! - every field, if the program makes a raw pointer from an integer (it may point anywhere).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 
 use crate::datastructures::ir::mir::{Body, Const, Operand, Place, Projection, Rvalue, StatementKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::passes::hbc::types::TypeRel;
+use crate::utils::fx_hash::FxHashMap;
 
 /// A field of a struct: the declaration of the type and the index of the field. The instances of a
 /// generic type share their fields.
@@ -83,7 +84,7 @@ pub(super) struct Unanalysed {
 }
 
 impl Unanalysed {
-    pub fn of_program(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Unanalysed {
+    pub fn of_program(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Unanalysed {
         let mut this = Unanalysed::default();
         let externs = rel.tcx.typed.fns.values().filter(|sig| sig.is_extern);
         for ty in externs.flat_map(|sig| sig.params.iter().map(|p| p.ty).chain([sig.result])) {

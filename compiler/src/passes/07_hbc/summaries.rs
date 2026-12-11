@@ -66,7 +66,7 @@
 
 use std::cell::{OnceCell, RefCell};
 use crate::utils::fx_hash::FxHashMap;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 mod effects;
 
@@ -394,7 +394,7 @@ fn local_destroys(rel: &TypeRel, body: &Body) -> TySet {
 /// its summaries ([`Effects`]); they are applied in a fixed order, and a later one is read from a new run when an
 /// earlier change may alter the flow: whether the function settles (which decides its lodged links), or any summary
 /// of a function that calls itself.
-pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries {
+pub(crate) fn compute(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Summaries {
     let defs = callees_first(bodies);
     let mut sums = Summaries {
         retains: no_params(bodies),
@@ -413,10 +413,10 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
         reads: RefCell::default(),
     };
     add_noescape_externs(rel, &mut sums);
-    let reads: HashMap<DefId, BTreeSet<DefId>> = defs.iter().map(|d| (*d, flow_inputs(rel, &bodies[d]))).collect();
+    let reads: FxHashMap<DefId, BTreeSet<DefId>> = defs.iter().map(|d| (*d, flow_inputs(rel, &bodies[d]))).collect();
     // per function: the step of its last analysis, and the last step in which its summaries changed
-    let mut analysed: HashMap<DefId, usize> = HashMap::new();
-    let mut changed_in: HashMap<DefId, usize> = HashMap::new();
+    let mut analysed: FxHashMap<DefId, usize> = FxHashMap::default();
+    let mut changed_in: FxHashMap<DefId, usize> = FxHashMap::default();
     let (mut rounds, mut runs, mut step) = (0, 0, 0);
     loop {
         rounds += 1;
@@ -497,13 +497,13 @@ fn flow_inputs(rel: &TypeRel, body: &Body) -> BTreeSet<DefId> {
 
 /// The `destroys` summaries of all functions with a body (least fixpoint): the root types a body destroys itself,
 /// and those of every function it calls. They do not depend on the link flow.
-pub(crate) fn destroyed_types(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> FxHashMap<DefId, TySet> {
+pub(crate) fn destroyed_types(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> FxHashMap<DefId, TySet> {
     let defs = sorted_defs(bodies);
     let mut destroys: FxHashMap<DefId, TySet> = defs.iter().map(|d| (*d, local_destroys(rel, &bodies[d]))).collect();
     // `@noescape` functions destroy nothing (`add_noescape_externs`); other functions without a body anything
     let noescape = rel.tcx.typed.fns.iter().filter(|(_, sig)| sig.noescape);
     destroys.extend(noescape.map(|(d, _)| (*d, TySet::default())));
-    let calls: HashMap<DefId, Vec<Option<DefId>>> = defs.iter().map(|d| (*d, callees(rel, &bodies[d]))).collect();
+    let calls: FxHashMap<DefId, Vec<Option<DefId>>> = defs.iter().map(|d| (*d, callees(rel, &bodies[d]))).collect();
     loop {
         let mut changed = false;
         for d in &defs {
@@ -529,13 +529,13 @@ pub(crate) fn destroyed_types(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> F
 /// the same bodies.
 pub(crate) struct Shared<'r> {
     rel: &'r TypeRel<'r>,
-    bodies: &'r HashMap<DefId, Body>,
+    bodies: &'r FxHashMap<DefId, Body>,
     computed: OnceCell<Summaries>,
     with_regions: OnceCell<Summaries>,
 }
 
 impl<'r> Shared<'r> {
-    pub fn new(rel: &'r TypeRel<'r>, bodies: &'r HashMap<DefId, Body>) -> Shared<'r> {
+    pub fn new(rel: &'r TypeRel<'r>, bodies: &'r FxHashMap<DefId, Body>) -> Shared<'r> {
         Shared { rel, bodies, computed: OnceCell::new(), with_regions: OnceCell::new() }
     }
 
@@ -572,7 +572,7 @@ fn add_noescape_externs(rel: &TypeRel, sums: &mut Summaries) {
 }
 
 /// Computes the `uses_metadata` summaries (least fixpoint) from the runtime operations remaining in `bodies`.
-pub(crate) fn compute_metadata_uses(rel: &TypeRel, bodies: &HashMap<DefId, Body>, sums: &mut Summaries) {
+pub(crate) fn compute_metadata_uses(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, sums: &mut Summaries) {
     let defs = callees_first(bodies);
     sums.uses_metadata = no_params(bodies);
     fixpoint_by_reads(&defs, sums, |sums, d| {
@@ -595,8 +595,8 @@ pub(crate) fn fixpoint_by_reads(
 ) {
     // per function: the step of its last analysis with the functions whose summaries it read, and the last step in
     // which its own summary changed
-    let mut analysed: HashMap<DefId, (usize, Vec<DefId>)> = HashMap::new();
-    let mut changed_in: HashMap<DefId, usize> = HashMap::new();
+    let mut analysed: FxHashMap<DefId, (usize, Vec<DefId>)> = FxHashMap::default();
+    let mut changed_in: FxHashMap<DefId, usize> = FxHashMap::default();
     let mut step = 0;
     loop {
         let mut changed = false;
@@ -622,7 +622,7 @@ pub(crate) fn fixpoint_by_reads(
 }
 
 /// "No effect on any parameter" for every function with a body.
-fn no_params(bodies: &HashMap<DefId, Body>) -> FxHashMap<DefId, Vec<bool>> {
+fn no_params(bodies: &FxHashMap<DefId, Body>) -> FxHashMap<DefId, Vec<bool>> {
     bodies.iter().map(|(d, b)| (*d, vec![false; b.arg_count])).collect()
 }
 

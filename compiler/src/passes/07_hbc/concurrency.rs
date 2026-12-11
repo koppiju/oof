@@ -54,13 +54,14 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::def_module;
 
 /// Verdicts and errors of the concurrency operations of all bodies.
 pub(crate) fn classify(
     rel: &TypeRel,
     program: &Program,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     instrs: &[InstrInfo],
     (infeasible, by_facts): (&HashSet<InstrId>, &HashSet<InstrId>),
     regions: &Regions,
@@ -153,7 +154,7 @@ fn isolation(
 fn view_conflicts(
     rel: &TypeRel,
     program: &Program,
-    (bodies, body): (&HashMap<DefId, Body>, &Body),
+    (bodies, body): (&FxHashMap<DefId, Body>, &Body),
     instrs: &[InstrInfo],
     infeasible: &HashSet<InstrId>,
     accesses: &HashMap<foreign::Param, Vec<foreign::ParamAccess>>,
@@ -260,7 +261,7 @@ pub(crate) fn joins_argument(rel: &TypeRel, callee: &Callee, i: usize) -> bool {
 
 /// The root types on which context starts hold views (the targets of the links they are given for reading or
 /// writing; only for writing if `exclusive`).
-pub(crate) fn context_view_roots(rel: &TypeRel, bodies: &HashMap<DefId, Body>, exclusive: bool) -> TySet {
+pub(crate) fn context_view_roots(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, exclusive: bool) -> TySet {
     let mut out = TySet::default();
     for body in bodies.values() {
         for bb in &body.blocks {

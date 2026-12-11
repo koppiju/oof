@@ -54,6 +54,7 @@ use crate::datastructures::ir::mir::{
     Body, InstrId, Lent, Local, Operand, Place, Projection, RtOp, RtOpKind, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
+use crate::utils::fx_hash::FxHashMap;
 
 /// The access checks erased by subsumption, each with the check that subsumes it.
 pub(crate) type Subsumed = HashMap<InstrId, InstrId>;
@@ -93,7 +94,7 @@ impl Passed {
 type State = HashSet<Passed>;
 
 /// The access checks of all bodies that an earlier check subsumes, with the subsuming check.
-pub(crate) fn subsumed(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Subsumed {
+pub(crate) fn subsumed(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Subsumed {
     let mut out = Subsumed::new();
     for d in sorted_defs(bodies) {
         Subsumption { rel, body: &bodies[&d] }.run(&mut out);

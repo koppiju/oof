@@ -34,6 +34,7 @@ use crate::passes::mir_build::TyCx;
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Fix};
 use super::wording::how_to_remove;
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::{def_module, item_path, short_location};
 
 /// At most this many sites of the function itself and this many calls are labelled in one error.
@@ -44,7 +45,7 @@ const MAX_LABELS: usize = 6;
 pub fn violations(
     program: &Program,
     typed: &Typed,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     table: &InstrTable,
     stack: &StackPlan,
 ) -> Vec<Diag> {
@@ -58,7 +59,7 @@ pub fn violations(
     let sites: HashMap<DefId, Vec<Site>> = bodies.iter().map(|(f, b)| (*f, finder.of(b))).collect();
     let mut diags = Vec::new();
     for cap in Capability::ALL {
-        let check = Check { program, rel: &rel, bodies, finder: &finder, sites: &sites, cap, summary: Summary::new() };
+        let check = Check { program, rel: &rel, bodies, finder: &finder, sites: &sites, cap, summary: Summary::default() };
         let own = |b: &Body| check.own(b.owner).map(|s| ((), s.span)).collect();
         let summary = call_summaries::summarize(&rel, bodies, &own, &|g| declares(g, cap));
         let check = Check { summary, ..check };
@@ -75,7 +76,7 @@ pub fn violations(
 pub fn sites_text(
     program: &Program,
     typed: &Typed,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     table: &InstrTable,
     stack: &StackPlan,
     cap: Capability,
@@ -108,7 +109,7 @@ fn plural_sites(n: usize) -> String {
 struct Check<'c> {
     program: &'c Program,
     rel: &'c TypeRel<'c>,
-    bodies: &'c HashMap<DefId, Body>,
+    bodies: &'c FxHashMap<DefId, Body>,
     finder: &'c Sites<'c>,
     sites: &'c HashMap<DefId, Vec<Site>>,
     cap: Capability,

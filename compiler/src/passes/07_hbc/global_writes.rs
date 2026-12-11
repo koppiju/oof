@@ -35,6 +35,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::mir_build::TyCx;
+use crate::utils::fx_hash::FxHashMap;
 
 /// A set of globals, or all of them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -84,7 +85,7 @@ struct Calls {
 
 impl GlobalWrites {
     /// The effects of the functions of `bodies` (see the module documentation).
-    pub fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> GlobalWrites {
+    pub fn compute(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> GlobalWrites {
         let defs = sorted_defs(bodies);
         let calls: HashMap<DefId, Calls> = defs.iter().map(|d| (*d, calls(rel, &bodies[d]))).collect();
         let mut out = GlobalWrites::default();

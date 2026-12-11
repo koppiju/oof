@@ -40,7 +40,7 @@
 //! through a dereference (a replacement of its type); a slice in a local no link points into cannot change by a call
 //! at all, which [`super::lengths::Lengths::volatile`] says.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use super::lengths::Lengths;
 use super::summaries::{callees, destroyed_places};
@@ -49,6 +49,7 @@ use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::utils::fx_hash::FxHashMap;
 
 /// What a function may change of the lengths of its callers' arrays.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -99,12 +100,12 @@ impl Resizes {
 }
 
 /// The summary of every function with a body (`None`: unknown).
-pub(crate) type Summaries = HashMap<DefId, Option<Resizes>>;
+pub(crate) type Summaries = FxHashMap<DefId, Option<Resizes>>;
 
 /// The summaries of all bodies: their own effects, joined with those of their callees until nothing changes.
-pub(crate) fn summaries(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries {
+pub(crate) fn summaries(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Summaries {
     let foreign = foreign_effects(rel, bodies);
-    let mut own: HashMap<DefId, (Option<Resizes>, Vec<Option<DefId>>)> =
+    let mut own: FxHashMap<DefId, (Option<Resizes>, Vec<Option<DefId>>)> =
         bodies.iter().map(|(d, b)| (*d, (own_effects(rel, b, &foreign), callees(rel, b)))).collect();
     let mut callbacks: Vec<Option<DefId>> = rel.called_indirectly(bodies).into_iter().map(Some).collect();
     callbacks.sort();
@@ -207,7 +208,7 @@ fn own_effects(rel: &TypeRel, body: &Body, foreign: &Resizes) -> Option<Resizes>
 /// mutable slices, owners and the elements of growable arrays: each value there may be replaced ([`replaced`]).
 /// The values are known by type: those of the places a raw address is taken of, and the targets of the links,
 /// slices and pointers converted to or from raw pointers.
-fn foreign_effects(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Resizes {
+fn foreign_effects(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Resizes {
     let mut memory: Vec<TyId> = Vec::new();
     let externs = rel.tcx.typed.fns.iter().filter(|(f, sig)| sig.is_extern && !bodies.contains_key(f));
     for (_, sig) in externs {

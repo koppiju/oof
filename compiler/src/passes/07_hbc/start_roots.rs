@@ -58,7 +58,7 @@
 //! update, which the lifetime checks guarantee for every link whose count is applied; the runtime asserts the whole
 //! precondition when the program is built with `--runtime-asserts` (`OOFRT_ASSERTS`).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use super::lifetime::link_target;
 use super::types::{TySet, TypeRel};
@@ -70,6 +70,7 @@ use crate::datastructures::layout::{HeaderLayout, RootHeaders};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
+use crate::utils::fx_hash::FxHashMap;
 
 /// Where links that may point elsewhere than to the first byte of a heap object come from: the target type of the
 /// links (`None`: not known) and the root types they may point into (none for a link to a variable).
@@ -90,14 +91,14 @@ pub(crate) struct StartRoots {
 
 /// The start root types and start link types of the program consisting of `bodies` (as code generation will
 /// translate them), whose heap roots have the headers `headers`. See the module documentation.
-pub(crate) fn of_headers(rel: &TypeRel, bodies: &HashMap<DefId, Body>, headers: &RootHeaders) -> StartRoots {
+pub(crate) fn of_headers(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, headers: &RootHeaders) -> StartRoots {
     let count_only: Vec<TyId> = headers.objects().filter(|(_, l)| *l == HeaderLayout::Count).map(|(t, _)| t).collect();
     start_roots(rel, bodies, &count_only)
 }
 
 /// The start root types and start link types among `candidates` (heap object types whose header is the count
 /// alone).
-fn start_roots(rel: &TypeRel, bodies: &HashMap<DefId, Body>, candidates: &[TyId]) -> StartRoots {
+fn start_roots(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, candidates: &[TyId]) -> StartRoots {
     if candidates.is_empty() {
         return StartRoots::default();
     }
@@ -122,7 +123,7 @@ fn start_roots(rel: &TypeRel, bodies: &HashMap<DefId, Body>, candidates: &[TyId]
 }
 
 /// The target types of the links that the remaining retains count (all types if one of them is not known).
-fn counted_targets(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> TySet {
+fn counted_targets(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> TySet {
     let mut out = TySet::default();
     let mut add = |body: &Body, link: &Place| match rel.place_ty(&body.locals, link).map(|t| rel.carried_link_targets(t)) {
         Some(Some(targets)) => out.set.extend(targets),
@@ -142,7 +143,7 @@ fn counted_targets(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> TySet {
 }
 
 /// The origins of the links that may point elsewhere than to the first byte of a heap object.
-fn origins(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Vec<Origin> {
+fn origins(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Vec<Origin> {
     let mut out = Vec::new();
     // links in a value of the type that come from code the analysis does not see
     let foreign = |ty: Option<TyId>, out: &mut Vec<Origin>| match ty.map(|t| rel.carried_link_targets(t)) {
@@ -186,7 +187,7 @@ fn origins(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Vec<Origin> {
 
 /// Whether the links in the result of the call were made by the bodies of the program: the callee has a body, or
 /// is an intrinsic that returns no link or one that was stored before (`pop`, `replace`).
-fn returns_known_links(bodies: &HashMap<DefId, Body>, callee: &Callee) -> bool {
+fn returns_known_links(bodies: &FxHashMap<DefId, Body>, callee: &Callee) -> bool {
     match callee {
         Callee::Fn(f) => bodies.contains_key(f),
         Callee::Intrinsic { kind: Intrinsic::Cix(_), .. } | Callee::Indirect(_) => false,

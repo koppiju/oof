@@ -99,7 +99,7 @@
 mod aliasing;
 mod writes;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use aliasing::{Aliasing, Seat, link_creation};
 
@@ -115,7 +115,7 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
-use crate::utils::fx_hash::FxHashSet;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Fact {
@@ -165,18 +165,18 @@ fn entails(s: &State, e: &(Option<Cond>, Fact)) -> bool {
 /// ([`Aliasing::kept`], [`writes`]).
 pub(crate) fn proven(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     invariants: &Invariants,
     empty_slots: bool,
 ) -> HashSet<InstrId> {
-    let mut returns = HashMap::new();
+    let mut returns = FxHashMap::default();
     let mut out = HashSet::new();
     let writes = empty_slots.then(|| writes::summaries(rel, bodies));
     // (a call whose callee comes later, along a cycle, uses no `Returned` summary)
     for def in callees_first(bodies) {
         let body = &bodies[&def];
         let aliasing = Aliasing::new(rel, body);
-        let fixed = if empty_slots { fixed_links(rel, body, &aliasing) } else { HashSet::new() };
+        let fixed = if empty_slots { fixed_links(rel, body, &aliasing) } else { FxHashSet::default() };
         let facts = Facts { rel, body, aliasing, returns: &returns, invariants, writes: writes.as_ref(), fixed };
         let (proven, returned) = facts.run();
         out.extend(proven);
@@ -234,7 +234,7 @@ struct AtReturn {
     /// the `u1` value returned here, if it is known
     result: Option<bool>,
     /// the places in the targets that are `none`: always, or if the given value is returned
-    none: HashSet<(Option<bool>, Place)>,
+    none: FxHashSet<(Option<bool>, Place)>,
 }
 
 impl AtReturn {
@@ -266,8 +266,8 @@ fn targets_at_returns(returns: &[AtReturn]) -> Vec<(Option<bool>, Place)> {
 /// The link parameters of the body that hold the link they were called with for the whole body: never assigned,
 /// and no link points to the variable. Releasing such a parameter, or the end of its storage, changes neither its
 /// value nor what is known about the storage it points to.
-fn fixed_links(rel: &TypeRel, body: &Body, aliasing: &Aliasing) -> HashSet<Local> {
-    let mut assigned: HashSet<Local> = HashSet::new();
+fn fixed_links(rel: &TypeRel, body: &Body, aliasing: &Aliasing) -> FxHashSet<Local> {
+    let mut assigned: FxHashSet<Local> = FxHashSet::default();
     let mut assign = |p: &Place| {
         if p.global.is_none() && !rel.tcx.explicit_derefs(&body.locals, p).has_deref() {
             assigned.insert(p.local);
@@ -382,7 +382,7 @@ fn not_unlocked(f: &Fact) -> bool {
 }
 
 /// The locals whose owner targets are fresh in `s` (unconditionally).
-fn fresh_locals(s: &State) -> HashSet<Local> {
+fn fresh_locals(s: &State) -> FxHashSet<Local> {
     s.iter()
         .filter_map(|e| match e {
             (None, Fact::Fresh(l)) => Some(*l),
@@ -397,14 +397,14 @@ struct Facts<'r> {
     body: &'r Body,
     aliasing: Aliasing<'r>,
     /// the summaries of the callees analysed so far
-    returns: &'r HashMap<DefId, Returned>,
+    returns: &'r FxHashMap<DefId, Returned>,
     /// the object invariants of the program
     invariants: &'r Invariants,
     /// what every function may write in memory; `None`: writes and calls are not told apart by type
     writes: Option<&'r writes::Summaries>,
     /// the link parameters that hold the link of their argument for the whole body ([`fixed_links`]; none without
     /// the type rule)
-    fixed: HashSet<Local>,
+    fixed: FxHashSet<Local>,
 }
 
 impl Facts<'_> {

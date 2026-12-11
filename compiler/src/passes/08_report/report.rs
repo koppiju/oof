@@ -17,7 +17,7 @@ pub mod static_mode;
 pub mod text;
 pub mod wording;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use self::attribution::{Call, CallGraph};
 use self::held_views::Registrations;
@@ -36,6 +36,7 @@ use crate::datastructures::types::sigs::Typed;
 use crate::passes::mir_build::pretty::instr_id;
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Fix, Severity};
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::{def_module, item_path, short_location};
 
 /// Output format of `--report`.
@@ -69,7 +70,7 @@ pub fn build(
     typed: &Typed,
     table: &InstrTable,
     stack_plan: &StackPlan,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     explicit: bool,
 ) -> Report {
     let graph = CallGraph::new(program, typed, bodies);
@@ -372,7 +373,7 @@ fn listed(e: &Classified, explicit: bool) -> bool {
 
 /// The reported operations that read at run time what a bookkeeping operation maintains (D133).
 struct Readers<'t> {
-    by_id: HashMap<InstrId, &'t Classified>,
+    by_id: FxHashMap<InstrId, &'t Classified>,
     explicit: bool,
     mode: HbcMode,
 }

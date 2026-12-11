@@ -123,6 +123,7 @@ use crate::datastructures::types::sigs::{EnumSig, VariantIds, ExtSig, FnSig, Str
 use crate::datastructures::types::ty::{Common, TyId, Types};
 use crate::passes::resolver::{Binding, Program};
 use crate::utils::diag::{Diag, Diags, Edit, Fix};
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::timing;
 
 /// Type-checks a loaded program. Errors are reported to `diags`; the result is complete (with error types and
@@ -207,7 +208,7 @@ pub(super) struct Checker<'p> {
     common: Common,
     infer: InferTable,
 
-    structs: HashMap<DefId, StructSig>,
+    structs: FxHashMap<DefId, StructSig>,
     enums: HashMap<DefId, EnumSig>,
     /// the `@implicit` destructors of the structs and enums (built on the first request, reset by every change of
     /// `structs` or `enums`: [`Self::is_implicit_destructor`])
@@ -319,7 +320,7 @@ impl<'p> Checker<'p> {
             types,
             common,
             infer: InferTable::default(),
-            structs: HashMap::new(),
+            structs: FxHashMap::default(),
             enums: HashMap::new(),
             implicit_destructors: OnceCell::new(),
             fns: HashMap::new(),

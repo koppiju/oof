@@ -31,8 +31,6 @@
 //! The rule is per function, not per link: a writer counts every linked local as writable, also those whose links
 //! reach none of the casts. Programs without such casts (std's `Atomic` is the usual one) are unaffected.
 
-use std::collections::{HashMap, HashSet};
-
 use super::summaries::callees;
 use super::types::TypeRel;
 use crate::datastructures::ir::mir::{
@@ -40,21 +38,22 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// The functions that may write through shared links while they run (see the module documentation).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SharedWrites {
     /// the writers
-    writers: HashSet<DefId>,
+    writers: FxHashSet<DefId>,
     /// whether some function of the program gains write access from a value that cannot write
     any: bool,
 }
 
 impl SharedWrites {
     /// The writers among the functions with `bodies`: the fixpoint of the rule over the call graph.
-    pub fn of_program(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> SharedWrites {
+    pub fn of_program(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> SharedWrites {
         let any = bodies.values().any(|b| gains_write_access(rel, b));
-        let mut writers: HashSet<DefId> = bodies
+        let mut writers: FxHashSet<DefId> = bodies
             .iter()
             .filter(|(_, b)| gains_write_access(rel, b) || (any && escapes(rel, b)))
             .map(|(d, _)| *d)
@@ -91,7 +90,7 @@ impl SharedWrites {
 
     /// The locals of `body` that may change through links without an assignment naming them: in a writer, every
     /// local a link, slice or raw address is taken of; otherwise those of [`Body::writable_through_links`].
-    pub fn writable(&self, body: &Body) -> HashSet<Local> {
+    pub fn writable(&self, body: &Body) -> FxHashSet<Local> {
         match self.may_write(body.owner) {
             true => body.addressed_locals(),
             false => body.writable_through_links(),

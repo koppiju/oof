@@ -1,7 +1,7 @@
 //! The transfer functions of count fusion: what every statement and terminator does to the classes and tokens
 //! (see the module documentation of `fusion` for the rules and why they are sound).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 
 use super::observers::{Observed, Observers};
 use super::slots::{Slot, Slots};
@@ -17,6 +17,7 @@ use crate::passes::hbc::dataflow::Edges;
 use crate::passes::hbc::lifetime::link_target_roots;
 use crate::passes::hbc::types::{TySet, TypeRel};
 use crate::passes::mir_build::successors;
+use crate::utils::fx_hash::FxHashMap;
 
 /// What the analysis of a body found out about the items.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,7 +35,7 @@ pub(crate) enum Event {
 /// What is known about the whole program.
 pub(crate) struct Program<'a> {
     pub rel: &'a TypeRel<'a>,
-    pub bodies: &'a HashMap<DefId, Body>,
+    pub bodies: &'a FxHashMap<DefId, Body>,
     pub observers: &'a Observers,
     /// the types of the roots other threads may check at any time
     pub shared: &'a HashSet<TyId>,

@@ -260,7 +260,7 @@ impl Candidate {
 #[derive(Debug, Default)]
 pub(crate) struct Candidates {
     set: BTreeSet<Candidate>,
-    by_field: HashMap<FieldRef, Vec<Candidate>>,
+    by_field: FxHashMap<FieldRef, Vec<Candidate>>,
     holders: BTreeSet<TyId>,
     /// the owner fields a write of which may change what the objects of a struct with an `Owned` candidate own
     paths: BTreeSet<FieldRef>,
@@ -268,13 +268,13 @@ pub(crate) struct Candidates {
     /// premises of the proof ([`Candidates::proven_checks`])
     destructions: Vec<(InstrId, window::Premises)>,
     /// for destruction checks that are not proven: a stored link that may still point into the destroyed object
-    hints: HashMap<InstrId, String>,
+    hints: FxHashMap<InstrId, String>,
     /// the candidates that do not hold, for the report ([`Candidates::advice`])
     dropped: Vec<Dropped>,
     /// where the program stores links
     links: LinkClasses,
     /// the fields of all structs of the program by their type: what a link to storage of that type may point to
-    slots: std::rc::Rc<HashMap<TyId, Vec<FieldRef>>>,
+    slots: std::rc::Rc<FxHashMap<TyId, Vec<FieldRef>>>,
     /// the types of the fields the candidates speak about
     slot_types: BTreeSet<TyId>,
     types: std::rc::Rc<TypeMemo>,
@@ -504,7 +504,7 @@ impl Fact {
 #[derive(Debug, Default, Clone)]
 struct Contracts {
     /// the facts of each function ([`Fact::function`])
-    facts: HashMap<DefId, std::rc::Rc<BTreeSet<Fact>>>,
+    facts: FxHashMap<DefId, std::rc::Rc<BTreeSet<Fact>>>,
 }
 
 impl Contracts {
@@ -716,7 +716,7 @@ impl Contracts {
         let named = |l: &Local| body.locals[l.0 as usize].name.is_some() || (1..=body.arg_count as u32).contains(&l.0);
         let locals = || (0..body.locals.len() as u32).map(Local).filter(named);
         // the pairs of a link and a holder whose struct may own the link's target; they are the same at every head
-        let mut owns: HashMap<(TyId, TyId), bool> = HashMap::new();
+        let mut owns: FxHashMap<(TyId, TyId), bool> = FxHashMap::default();
         let mut owners = Vec::new();
         if heads.contains(&true) {
             let links: Vec<(Local, TyId)> = locals().filter_map(|l| Some((l, link_to(l)?))).collect();
@@ -749,8 +749,8 @@ impl Contracts {
 
     fn candidates(
         rel: &TypeRel,
-        bodies: &HashMap<DefId, Body>,
-        executed: &HashMap<DefId, through::Through>,
+        bodies: &FxHashMap<DefId, Body>,
+        executed: &FxHashMap<DefId, through::Through>,
         runs: &dyn Fn(&DefId) -> bool,
         invariants: &Candidates,
     ) -> Contracts {
@@ -871,7 +871,7 @@ impl Contracts {
 #[derive(Debug, Default, Clone)]
 struct LinkClasses {
     /// the struct fields of link type whose target type is the root type itself
-    fields: HashMap<TyId, Vec<FieldRef>>,
+    fields: FxHashMap<TyId, Vec<FieldRef>>,
     /// the root types that links stored elsewhere (elements, payloads, slices) or links to a part of the root may
     /// point into
     wild: TySet,
@@ -880,7 +880,7 @@ struct LinkClasses {
 impl LinkClasses {
     /// The link classes of the program. The links in index fields that the window check follows (`indexes`) are no
     /// class here: [`window`] bounds them with the element invariants.
-    fn of(rel: &TypeRel, bodies: &HashMap<DefId, Body>, indexes: &index::Indexes) -> LinkClasses {
+    fn of(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, indexes: &index::Indexes) -> LinkClasses {
         let mut out = LinkClasses::default();
         let strip = |t: TyId| match rel.kind(t) {
             TyKind::Optional(inner) => *inner,
@@ -1008,7 +1008,7 @@ impl TypeMemo {
 }
 
 /// The fields that hold objects of a struct, by the struct.
-type Holders = HashMap<TyId, Vec<FieldRef>>;
+type Holders = FxHashMap<TyId, Vec<FieldRef>>;
 
 /// If `t` is a growable array of owners of struct objects (`[*mut T]`): the owner type and the struct.
 fn owner_array(rel: &TypeRel, t: TyId) -> Option<(TyId, TyId)> {
@@ -1030,8 +1030,8 @@ fn held_in(rel: &TypeRel, t: TyId) -> Option<TyId> {
 }
 
 /// The fields of the structs the bodies use that hold objects of a struct ([`held_in`]).
-fn holder_fields(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Holders {
-    let mut out = Holders::new();
+fn holder_fields(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Holders {
+    let mut out = Holders::default();
     for strukt in scan::structs(rel, bodies) {
         for field in 0..field_count(rel, strukt) {
             let Some(t) = field_ty(rel, strukt, field) else { continue };
@@ -1061,7 +1061,7 @@ fn held_by(holders: &Holders, s: TyId) -> BTreeSet<TyId> {
 /// The structs whose objects may live in heap storage that is no holder field ([`holder_fields`]): in elements of
 /// other arrays, in payloads of enums, in tuples or optionals stored in fields, in globals. (An object in such
 /// storage is held by no object, but by no variable either.)
-fn held_elsewhere(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> TySet {
+fn held_elsewhere(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> TySet {
     #[derive(Clone, Copy, PartialEq)]
     enum At {
         Field,
@@ -1190,7 +1190,7 @@ pub(crate) type Invariants = Candidates;
 
 impl Candidates {
     fn new(rel: &TypeRel, set: BTreeSet<Candidate>, holder_fields: &std::rc::Rc<Holders>) -> Candidates {
-        let mut by_field: HashMap<FieldRef, Vec<Candidate>> = HashMap::new();
+        let mut by_field: FxHashMap<FieldRef, Vec<Candidate>> = FxHashMap::default();
         let mut paths = BTreeSet::new();
         for c in &set {
             let mut fields = c.fields();
@@ -1434,15 +1434,15 @@ impl Candidates {
     pub(crate) fn proven_checks(
         &self,
         rel: &TypeRel,
-        bodies: &HashMap<DefId, Body>,
+        bodies: &FxHashMap<DefId, Body>,
         links: &HashMap<DefId, super::lifetime::LocalLinks>,
     ) -> Vec<InstrId> {
         if self.destructions.is_empty() {
             return Vec::new();
         }
         let calling = callers::Callers::new(rel, bodies, &self.indexes.buffers);
-        let mut unbound: HashMap<DefId, TySet> = HashMap::new();
-        let mut callers: HashMap<DefId, Vec<TyId>> = HashMap::new();
+        let mut unbound: FxHashMap<DefId, TySet> = FxHashMap::default();
+        let mut callers: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
         let mut holds = |id: &InstrId, p: &window::Premises| {
             let free = p.roots.is_empty() || {
                 let unbound = unbound.entry(id.item).or_insert_with(|| calling.unbound_roots(id.item));
@@ -1746,7 +1746,7 @@ fn is_optional(rel: &TypeRel, t: TyId) -> bool {
 const MAX_OPTIONAL_FIELDS: usize = 8;
 
 /// Every invariant shape over the optional fields of the struct types the bodies use.
-fn candidates(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> BTreeSet<Candidate> {
+fn candidates(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> BTreeSet<Candidate> {
     let mut out = BTreeSet::new();
     // `Up` for the link fields of structs that are held in arrays of owners, and nowhere the check does not follow
     let holders = holder_fields(rel, bodies);
@@ -1835,7 +1835,7 @@ fn holds_plainly(rel: &TypeRel, t: TyId, s: TyId) -> bool {
 /// Whether some function takes or returns an object of struct `s` that no object holds inside a value in which the
 /// window check cannot name it (an array of owners, a tuple, a payload): a `Detached` candidate, which does not
 /// speak about the objects that are passed at a sync point, could not be checked for them afterwards.
-fn passed_unnamed(rel: &TypeRel, bodies: &HashMap<DefId, Body>, s: TyId) -> bool {
+fn passed_unnamed(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, s: TyId) -> bool {
     bodies.values().any(|body| {
         body.locals[..=body.arg_count].iter().any(|l| may_hold_free(rel, l.ty, s) && !holds_plainly(rel, l.ty, s))
     })
@@ -1930,7 +1930,7 @@ fn link_target(rel: &TypeRel, t: TyId) -> Option<TyId> {
 
 /// The invariants of the program (see the module documentation). `OOFC_TRACE_INVARIANTS` prints the candidates
 /// that are dropped, with the reason, and those that are proven.
-pub(crate) fn infer(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Invariants {
+pub(crate) fn infer(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Invariants {
     let trace = trace().is_some();
     let started = std::time::Instant::now();
     if timing::time("scan", || scan::unsupported(rel, bodies)) {
@@ -1968,7 +1968,7 @@ pub(crate) fn infer(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Invariants 
 }
 
 /// The destruction checks the invariants of the solution prove ([`Candidates::destructions`]).
-fn prove_destructions(rel: &TypeRel, bodies: &HashMap<DefId, Body>, solved: &mut Solved, trace: bool) {
+fn prove_destructions(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, solved: &mut Solved, trace: bool) {
     let proven = &mut solved.proven;
     if trace {
         for c in &proven.set {
@@ -1982,7 +1982,7 @@ fn prove_destructions(rel: &TypeRel, bodies: &HashMap<DefId, Body>, solved: &mut
     }
     proven.links = LinkClasses::of(rel, bodies, &proven.indexes);
     let windowless = proven.windowless.clone();
-    let mut copied: HashMap<InstrId, Vec<(DefId, window::Premises)>> = HashMap::new();
+    let mut copied: FxHashMap<InstrId, Vec<(DefId, window::Premises)>> = FxHashMap::default();
     for d in super::sorted_defs(bodies).iter().filter(|d| !solved.exploded.contains(d) && !windowless.contains(d)) {
         // (only a destruction check that is executed has an entry in the outcome)
         if check_ids(&solved.executed[d].body).is_empty() {
@@ -2046,7 +2046,7 @@ struct Solved {
     /// the candidates and facts that are left, with the dropped ones for the report
     proven: Candidates,
     /// the bodies as they were executed
-    executed: HashMap<DefId, through::Through>,
+    executed: FxHashMap<DefId, through::Through>,
     /// the bodies that were given up for their size
     exploded: BTreeSet<DefId>,
     rounds: usize,
@@ -2057,10 +2057,10 @@ struct Solved {
 /// The greatest set of candidates and facts that every body re-establishes when it assumes them: all candidates
 /// first, then without what fails, until nothing fails. `through`: small callees are executed through
 /// ([`through`]); without it every body is executed as it is. `None` if nothing can be claimed.
-fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bool, trace: bool) -> Option<Solved> {
+fn solve(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, through: bool, rescue: bool, trace: bool) -> Option<Solved> {
     let mut live = candidates(rel, bodies);
     let mut dropped_all: Vec<Dropped> = Vec::new();
-    let mut drop = |live: &mut BTreeSet<Candidate>, failed: Vec<(Candidate, String)>, at: &HashMap<Candidate, (DefId, Span)>, round: usize| {
+    let mut drop = |live: &mut BTreeSet<Candidate>, failed: Vec<(Candidate, String)>, at: &FxHashMap<Candidate, (DefId, Span)>, round: usize| {
         for (candidate, why) in failed {
             if live.remove(&candidate) {
                 if trace {
@@ -2074,7 +2074,7 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
     let indexes = std::rc::Rc::new(index::Indexes::of(rel, bodies, entries(rel, bodies).as_ref()));
     live.extend(indexes.candidates(rel, bodies));
     let poisoned = scan::poisoned(rel, bodies, &Candidates::new(rel, live.clone(), &holders));
-    drop(&mut live, poisoned, &HashMap::new(), 0);
+    drop(&mut live, poisoned, &FxHashMap::default(), 0);
     // Functions that cannot run take no part in the fixpoint: no sync point of theirs occurs in an execution, so
     // what they would break is not broken, and what they would have to establish is not needed. (Their destruction
     // checks are judged with the result like all others: the claim is true of every execution that reaches them.)
@@ -2108,7 +2108,7 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
         (true, false) => through::Through::without_loops(rel, &bodies[d], bodies),
         (false, _) => through::Through::plain(&bodies[d]),
     };
-    let mut executed: HashMap<DefId, through::Through> = all_defs.iter().map(|d| (*d, as_executed(d))).collect();
+    let mut executed: FxHashMap<DefId, through::Through> = all_defs.iter().map(|d| (*d, as_executed(d))).collect();
     let mut contracts = {
         let mut known = Candidates::new(rel, live.clone(), &holders);
         known.indexes = indexes.clone();
@@ -2124,7 +2124,7 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
         }
     }
     let mut dependencies = Dependencies::of(rel, bodies, &executed, &slots);
-    let mut outcomes: HashMap<DefId, window::Outcome> = HashMap::new();
+    let mut outcomes: FxHashMap<DefId, window::Outcome> = FxHashMap::default();
     // what holds when every body is executed as it is, once a decision needs it: executing callees through must
     // not lose any of that
     let mut baseline: Option<Option<(BTreeSet<Candidate>, Contracts)>> = None;
@@ -2304,7 +2304,7 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
             }
         }
         let dropped: Vec<Candidate> = failed.iter().map(|(c, _)| *c).filter(|c| live.contains(c)).collect();
-        let at: HashMap<Candidate, (DefId, Span)> =
+        let at: FxHashMap<Candidate, (DefId, Span)> =
             defs.iter().flat_map(|d| outcomes[d].failed_at.iter().map(|(c, span)| (*c, (written_in(bodies, *d, *span), *span)))).collect();
         drop(&mut live, failed, &at, rounds);
         // (Every failure of a round is the failure of something that is assumed, so each round drops something.
@@ -2324,7 +2324,7 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
 
 /// The function a write at `span` belongs to, found while the body of `d` was executed: `d`, or the callee that was
 /// executed through ([`through`]) — the innermost function whose body contains the span.
-fn written_in(bodies: &HashMap<DefId, Body>, d: DefId, span: Span) -> DefId {
+fn written_in(bodies: &FxHashMap<DefId, Body>, d: DefId, span: Span) -> DefId {
     let contains = |b: &Body| b.span.lo <= span.lo && span.hi <= b.span.hi;
     if bodies.get(&d).is_some_and(contains) {
         return d;
@@ -2337,7 +2337,7 @@ fn written_in(bodies: &HashMap<DefId, Body>, d: DefId, span: Span) -> DefId {
 /// caller lives on through their statements, and no window starts behind their return. `defs`: the functions that
 /// can run, `executed`: their bodies as they are executed, `entries`: the functions that are called from outside
 /// the bodies ([`entries`]; `None`: any function may be).
-fn inlined_callees(defs: &[DefId], executed: &HashMap<DefId, through::Through>, entries: Option<&BTreeSet<DefId>>) -> BTreeSet<DefId> {
+fn inlined_callees(defs: &[DefId], executed: &FxHashMap<DefId, through::Through>, entries: Option<&BTreeSet<DefId>>) -> BTreeSet<DefId> {
     let Some(entries) = entries else { return BTreeSet::new() };
     let (mut through, mut plain) = (BTreeSet::new(), BTreeSet::new());
     for d in defs {
@@ -2356,7 +2356,7 @@ fn inlined_callees(defs: &[DefId], executed: &HashMap<DefId, through::Through>, 
 
 /// The functions that are called by something else than a call of a body: `main`, tests, contexts, `pub` functions,
 /// the functions that calls through pointers may reach, destructors. `None` in a program without `main`.
-fn entries(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Option<BTreeSet<DefId>> {
+fn entries(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Option<BTreeSet<DefId>> {
     let program = rel.tcx.program;
     let is_main = |d: &DefId| program.def(*d).name == "main" && program.def(*d).module == program.root;
     let main = bodies.keys().copied().find(|d| is_main(d))?;
@@ -2379,7 +2379,7 @@ fn entries(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Option<BTreeSet<DefI
 /// every `pub` function) by direct calls and destructor runs, every function that may be called through a pointer,
 /// and what those reach. `None` if there is
 /// no `main` (a library that is checked without its users: every function may be called).
-fn running(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Option<BTreeSet<DefId>> {
+fn running(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Option<BTreeSet<DefId>> {
     // (a `pub` function may be called by code that is not there yet, so it takes part although nothing calls it;
     // the destructors among the entries are reached by the destructions that run them anyway)
     let mut work: Vec<DefId> = entries(rel, bodies)?.into_iter().collect();
@@ -2413,9 +2413,9 @@ impl Dependencies {
     /// the callees, which are among `bodies`), and the dependencies of every body as it is executed first.
     fn of(
         rel: &TypeRel,
-        bodies: &HashMap<DefId, Body>,
-        executed: &HashMap<DefId, through::Through>,
-        slots: &HashMap<TyId, Vec<FieldRef>>,
+        bodies: &FxHashMap<DefId, Body>,
+        executed: &FxHashMap<DefId, through::Through>,
+        slots: &FxHashMap<TyId, Vec<FieldRef>>,
     ) -> Dependencies {
         // groups by union-find
         let mut group: FxHashMap<TyId, TyId> = FxHashMap::default();
@@ -2447,7 +2447,7 @@ impl Dependencies {
     }
 
     /// Takes the dependencies of the function of `body` from `body`, which it is executed as from now on.
-    fn follow(&mut self, rel: &TypeRel, body: &Body, slots: &HashMap<TyId, Vec<FieldRef>>) {
+    fn follow(&mut self, rel: &TypeRel, body: &Body, slots: &FxHashMap<TyId, Vec<FieldRef>>) {
         // a link to storage without a struct that may be a field
         let free_slot = body.locals.iter().any(|l| match rel.kind(l.ty) {
             TyKind::Link { target, .. } => structs_mentioned(rel, *target).is_empty() && slots.contains_key(target),
@@ -2487,8 +2487,8 @@ fn structs_mentioned(rel: &TypeRel, t: TyId) -> Vec<TyId> {
 }
 
 /// The fields of the structs the bodies use, by their type.
-fn slot_fields(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashMap<TyId, Vec<FieldRef>> {
-    let mut out: HashMap<TyId, Vec<FieldRef>> = HashMap::new();
+fn slot_fields(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> FxHashMap<TyId, Vec<FieldRef>> {
+    let mut out: FxHashMap<TyId, Vec<FieldRef>> = FxHashMap::default();
     for strukt in scan::structs(rel, bodies) {
         for field in 0..field_count(rel, strukt) {
             if let Some(t) = field_ty(rel, strukt, field) {

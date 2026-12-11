@@ -227,7 +227,7 @@ impl From<HbcMode> for Settings {
 /// Without cycle checks, the ownership checks are removed in both modes.
 pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Settings) -> HbcOutput {
     let mut verdicts: FxHashMap<InstrId, Verdict> = FxHashMap::default();
-    let mut observers: HashMap<InstrId, Vec<InstrId>> = HashMap::new();
+    let mut observers: FxHashMap<InstrId, Vec<InstrId>> = FxHashMap::default();
     let mut subsumed = subsumption::Subsumed::new();
     let tcx = TyCx::new(program, typed);
     let rel = TypeRel::new(&tcx);
@@ -359,7 +359,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
 pub fn ownership_plan(
     program: &Program,
     typed: &Typed,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     repr: OwnershipRepr,
 ) -> OwnershipPlan {
     let tcx = TyCx::new(program, typed);
@@ -390,14 +390,14 @@ struct Hbc<'h, 'r> {
     plan: &'h OwnershipPlan,
     verdicts: &'h mut FxHashMap<InstrId, Verdict>,
     /// the checks that observe each kept bookkeeping operation (D133)
-    observers: &'h mut HashMap<InstrId, Vec<InstrId>>,
+    observers: &'h mut FxHashMap<InstrId, Vec<InstrId>>,
     /// the checks erased by subsumption, with the check that subsumes each
     subsumed: &'h mut subsumption::Subsumed,
     diags: &'h mut Vec<Diag>,
 }
 
 /// The items of the bodies, sorted (the analyses visit bodies in a deterministic order).
-pub(crate) fn sorted_defs(bodies: &HashMap<DefId, Body>) -> Vec<DefId> {
+pub(crate) fn sorted_defs(bodies: &FxHashMap<DefId, Body>) -> Vec<DefId> {
     let mut defs: Vec<DefId> = bodies.keys().copied().collect();
     defs.sort();
     defs
@@ -406,8 +406,8 @@ pub(crate) fn sorted_defs(bodies: &HashMap<DefId, Body>) -> Vec<DefId> {
 /// The bodies in an order in which every callee comes before its callers, except along cycles of the call graph (a
 /// direct call, by depth-first search from the bodies in [`sorted_defs`] order). A pass over the bodies in this order
 /// sees the final summary of every callee off the cycles; a fixpoint visits most bodies once.
-pub(crate) fn callees_first(bodies: &HashMap<DefId, Body>) -> Vec<DefId> {
-    fn visit(d: DefId, bodies: &HashMap<DefId, Body>, seen: &mut HashSet<DefId>, out: &mut Vec<DefId>) {
+pub(crate) fn callees_first(bodies: &FxHashMap<DefId, Body>) -> Vec<DefId> {
+    fn visit(d: DefId, bodies: &FxHashMap<DefId, Body>, seen: &mut FxHashSet<DefId>, out: &mut Vec<DefId>) {
         if !seen.insert(d) {
             return;
         }
@@ -421,7 +421,7 @@ pub(crate) fn callees_first(bodies: &HashMap<DefId, Body>) -> Vec<DefId> {
     }
     let mut defs: Vec<DefId> = bodies.keys().copied().collect();
     defs.sort();
-    let (mut seen, mut out) = (HashSet::new(), Vec::new());
+    let (mut seen, mut out) = (FxHashSet::default(), Vec::new());
     for d in defs {
         visit(d, bodies, &mut seen, &mut out);
     }
@@ -494,7 +494,7 @@ impl Hbc<'_, '_> {
     fn optimize(
         &mut self,
         mir: &mut MirOutput,
-        failure_free: &HashSet<DefId>,
+        failure_free: &FxHashSet<DefId>,
         settings: Settings,
         (lock_order, disabled): (&concurrency::order::Inferred, &mut HashSet<InstrId>),
     ) -> (TySet, concurrency::locks::Lowered) {

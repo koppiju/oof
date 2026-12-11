@@ -133,11 +133,12 @@ use crate::passes::hbc::lifetime::link_flow::Escape;
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::{Summaries, destroyed_places};
 use crate::passes::hbc::types::TypeRel;
+use crate::utils::fx_hash::FxHashMap;
 
 /// The isolation checks of context starts that move a sealed local which nothing else links into.
 pub(super) fn analyze(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     summaries: &Summaries,
     analyses: &HashMap<DefId, FnRegions>,
 ) -> HashSet<InstrId> {
@@ -246,7 +247,7 @@ fn destroyed(st: &StatementKind) -> Vec<&Place> {
 /// on other functions hold, as a greatest fixpoint.
 fn sealed_params(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     summaries: &Summaries,
     analyses: &HashMap<DefId, FnRegions>,
 ) -> HashMap<DefId, Vec<bool>> {

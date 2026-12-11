@@ -17,8 +17,6 @@
 //! ([`super::assumed`]): the interval analysis (`ranges`), the order facts of the bounds analysis (`b <= a` for an
 //! unsigned `a - b`) and the facts of the conditions (divisions).
 
-use std::collections::HashMap;
-
 use super::{Advice, Candidate, Term, alternative, assumed, moved, searched, suggestion, unchanged_parameters};
 use crate::datastructures::instrumentation::Remedy;
 use crate::datastructures::ir::ast::BinOp;
@@ -29,6 +27,7 @@ use crate::passes::hbc::bounds::proves_arithmetic;
 use crate::passes::hbc::conditions::proves_division;
 use crate::passes::hbc::ranges::OverflowProver;
 use crate::passes::hbc::types::TypeRel;
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::item_path;
 
 /// The search for the missing preconditions of the integer operations of a program's bodies.
@@ -48,7 +47,7 @@ struct Site<'b> {
 
 impl<'a, 'r> Arithmetic<'a, 'r> {
     /// The search with the range summaries of the program `bodies`.
-    pub(crate) fn new(rel: &'a TypeRel<'r>, bodies: &HashMap<DefId, Body>) -> Arithmetic<'a, 'r> {
+    pub(crate) fn new(rel: &'a TypeRel<'r>, bodies: &FxHashMap<DefId, Body>) -> Arithmetic<'a, 'r> {
         Arithmetic { rel, overflow: OverflowProver::new(rel, bodies) }
     }
 

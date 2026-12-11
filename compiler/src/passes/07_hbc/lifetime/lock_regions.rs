@@ -110,6 +110,7 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use super::link_flow::Location;
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::types::{TySet, TypeRel};
+use crate::utils::fx_hash::FxHashMap;
 
 /// The owning body of a function (see the module documentation).
 pub(super) struct Owning {
@@ -152,7 +153,7 @@ pub(super) struct LockRegions {
 
 impl LockRegions {
     /// The owning bodies of all functions with write bindings whose storage may be a region.
-    pub(super) fn new(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> LockRegions {
+    pub(super) fn new(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> LockRegions {
         let typed = rel.tcx.typed;
         let mut tls: Vec<DefId> = typed.tls_statics.iter().copied().collect();
         tls.sort();
@@ -209,7 +210,7 @@ impl LockRegions {
 
     /// Takes the lock values away from the bindings whose storage may own heap storage of a `dirty` root type.
     /// Returns the functions whose owning body changed (or is gone).
-    pub(super) fn restrict(&mut self, rel: &TypeRel, bodies: &HashMap<DefId, Body>, dirty: &TySet) -> Vec<DefId> {
+    pub(super) fn restrict(&mut self, rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, dirty: &TySet) -> Vec<DefId> {
         let stained = |o: &Owning| o.values.values().any(|t| rel.heap_roots_of_value(*t).intersects(dirty));
         let mut changed: Vec<DefId> = self.owning.iter().filter(|(_, o)| stained(o)).map(|(d, _)| *d).collect();
         changed.sort();

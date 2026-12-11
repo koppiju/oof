@@ -124,7 +124,7 @@ impl BodyResults {
 
 /// Turns every integer `Add`, `Sub` and `Mul` of the bodies that is proven not to overflow, and every shift whose
 /// amount is proven in range, into [`Rvalue::UncheckedBinary`].
-pub(crate) fn elide_overflow_checks(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) {
+pub(crate) fn elide_overflow_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) {
     let (summaries, mut results) = summaries_with_results(rel, bodies);
     for (def, body) in bodies.iter_mut() {
         let sites = match results.remove(def) {
@@ -155,7 +155,7 @@ pub(crate) struct OverflowProver {
 
 impl OverflowProver {
     /// The prover with the summaries of the program `bodies`.
-    pub(crate) fn new(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> OverflowProver {
+    pub(crate) fn new(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> OverflowProver {
         OverflowProver { summaries: summaries_with_results(rel, bodies).0 }
     }
 
@@ -179,7 +179,7 @@ impl OverflowProver {
 ///
 /// Also returns the results of the last analysis of every body. A body is analysed again in a round only if a
 /// summary entry it read changed ([`lookups`]): with the same entries it gives the same results.
-fn summaries_with_results(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> (Summaries, HashMap<DefId, BodyResults>) {
+fn summaries_with_results(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> (Summaries, HashMap<DefId, BodyResults>) {
     let unanalysed = Unanalysed::of_program(rel, bodies);
     let mut summaries = Summaries::default();
     let mut results: HashMap<DefId, BodyResults> = HashMap::new();

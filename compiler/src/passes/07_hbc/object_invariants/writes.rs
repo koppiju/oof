@@ -2,7 +2,7 @@
 //! functions it reaches may assign, move out of or build. What a caller knows about a field outside that set, of
 //! an object that the call cannot destroy, is still true when the call returns ([`super::state::Carried`]).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use super::{FieldRef, Written, field_count, field_ty, written};
 use crate::datastructures::ir::mir::{AggregateKind, Body, Callee, Operand, Place, Rvalue, StatementKind, TerminatorKind};
@@ -10,6 +10,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::summaries::{callees, destroyed_places};
 use crate::passes::hbc::types::TypeRel;
+use crate::utils::fx_hash::FxHashMap;
 
 /// The fields a function may write; `None`: any field.
 type Fields = Option<FieldSet>;
@@ -38,15 +39,15 @@ impl FieldSet {
 /// The fields each function may write, by itself and through the functions and destructors it reaches.
 #[derive(Debug, Default)]
 pub(super) struct Writes {
-    by_function: HashMap<DefId, Fields>,
+    by_function: FxHashMap<DefId, Fields>,
     /// the type of every field that is a slot ([`super::slot_fields`]): written by a write to a storage of its type
-    slot_ty: HashMap<FieldRef, TyId>,
+    slot_ty: FxHashMap<FieldRef, TyId>,
 }
 
 impl Writes {
-    pub(super) fn of(rel: &TypeRel, bodies: &HashMap<DefId, Body>, slots: &HashMap<TyId, Vec<FieldRef>>) -> Writes {
-        let mut by_function: HashMap<DefId, Fields> = bodies.iter().map(|(d, body)| (*d, own(rel, body))).collect();
-        let reached: HashMap<DefId, Vec<Option<DefId>>> = bodies.iter().map(|(d, body)| (*d, callees(rel, body))).collect();
+    pub(super) fn of(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, slots: &FxHashMap<TyId, Vec<FieldRef>>) -> Writes {
+        let mut by_function: FxHashMap<DefId, Fields> = bodies.iter().map(|(d, body)| (*d, own(rel, body))).collect();
+        let reached: FxHashMap<DefId, Vec<Option<DefId>>> = bodies.iter().map(|(d, body)| (*d, callees(rel, body))).collect();
         // (the least fixpoint: a function writes what the functions it reaches write)
         let mut changed = true;
         while changed {

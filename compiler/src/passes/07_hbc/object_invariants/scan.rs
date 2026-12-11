@@ -2,7 +2,7 @@
 //! fields that may be written without being named, about structs that are copied, reached by raw pointers or
 //! foreign code, or stored in globals.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use super::{Candidate, Candidates, FieldRef, Written, field_ty, written};
 use crate::datastructures::ir::hir::Intrinsic;
@@ -12,6 +12,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::types::TypeRel;
+use crate::utils::fx_hash::FxHashMap;
 
 /// The types a value of type `t` mentions, through every type constructor (pointers included). Returns whether a
 /// generic parameter is among them.
@@ -65,7 +66,7 @@ pub(super) fn mentioned_types(rel: &TypeRel, t: TyId) -> BTreeSet<TyId> {
 }
 
 /// The types the bodies use (mentioned by the types of their locals).
-pub(super) fn types(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> BTreeSet<TyId> {
+pub(super) fn types(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> BTreeSet<TyId> {
     let mut seen = BTreeSet::new();
     for l in bodies.values().flat_map(|b| &b.locals) {
         mentioned(rel, l.ty, &mut seen);
@@ -77,14 +78,14 @@ pub(super) fn types(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> BTreeSet<Ty
 }
 
 /// The struct types the bodies use.
-pub(super) fn structs(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Vec<TyId> {
+pub(super) fn structs(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Vec<TyId> {
     types(rel, bodies).into_iter().filter(|t| matches!(rel.kind(*t), TyKind::Struct { .. })).collect()
 }
 
 /// Whether the program uses something the claim of the module does not cover: threads (another thread's window
 /// could be open at this thread's sync point), or types that are not known (generic code that was not
 /// monomorphized).
-pub(super) fn unsupported(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> bool {
+pub(super) fn unsupported(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> bool {
     let mut seen = BTreeSet::new();
     bodies.values().any(|body| {
         let threads = body.blocks.iter().any(|bb| {
@@ -259,7 +260,7 @@ impl Scan<'_> {
         }
     }
 
-    fn body(&mut self, bodies: &HashMap<DefId, Body>, body: &Body) {
+    fn body(&mut self, bodies: &FxHashMap<DefId, Body>, body: &Body) {
         let locals = &body.locals;
         let element_links = element_links(self.rel, body);
         for bb in &body.blocks {
@@ -377,7 +378,7 @@ fn element_links(rel: &TypeRel, body: &Body) -> BTreeSet<Local> {
 /// The candidates the window check cannot be trusted with, each with the reason.
 pub(super) fn poisoned(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     candidates: &Candidates,
 ) -> Vec<(Candidate, String)> {
     // (the fields the candidates depend on: those they speak about, and those whose writes change what an object

@@ -18,7 +18,7 @@
 //!
 //! [`LockKey`] is what the analyses know about the key of a `lock` target, [`compare`] what follows for two keys.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::dataflow::{forward, same_on_all_edges};
 use super::super::sorted_defs;
@@ -35,6 +35,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::{def_module, item_path};
 
 /// What the analyses know about the key of the storage a `lock` target names.
@@ -94,7 +95,7 @@ pub(super) fn keys(rel: &TypeRel, body: &Body, targets: &[Place], order: &LockOr
 }
 
 /// The shared-mutable globals of which the program takes a `&sync` link.
-fn linked_globals(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> BTreeSet<DefId> {
+fn linked_globals(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> BTreeSet<DefId> {
     let mut out = BTreeSet::new();
     for body in bodies.values() {
         for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
@@ -271,7 +272,7 @@ struct Nesting {
 
 /// Infers the levels of the shared-mutable globals from the nestings of their `lock` blocks; the errors name the
 /// nestings of every cycle.
-pub(crate) fn infer(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Body>) -> (Inferred, Vec<Diag>) {
+pub(crate) fn infer(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, Body>) -> (Inferred, Vec<Diag>) {
     let linked = linked_globals(rel, bodies);
     let mut order = LockOrder { levels: BTreeMap::new(), linked };
     let locks = waits::locks(rel, bodies, &Default::default(), &order);
@@ -381,7 +382,7 @@ fn shortest_cycle<I: Iterator<Item = DefId>>(
 pub(super) struct Explain<'e, 'r> {
     pub rel: &'e TypeRel<'r>,
     pub program: &'e Program,
-    pub bodies: &'e HashMap<DefId, Body>,
+    pub bodies: &'e FxHashMap<DefId, Body>,
     pub order: &'e LockOrder,
     pub locks: &'e Summary<LockKey>,
 }

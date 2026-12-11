@@ -33,6 +33,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::{def_module, item_path};
 
 type Events = HashMap<DefId, Vec<(Held, Location, Event)>>;
@@ -43,7 +44,7 @@ type Events = HashMap<DefId, Vec<(Held, Location, Event)>>;
 pub(super) fn classify(
     rel: &TypeRel,
     program: &Program,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     (infeasible, by_facts): (&HashSet<InstrId>, &HashSet<InstrId>),
     inferred: &Inferred,
     verdicts: &mut HashMap<InstrId, Verdict>,
@@ -82,7 +83,7 @@ pub(super) fn classify(
 }
 
 /// The functions lifted from blocks spawned on a serial executor (`ts.spawn { .. }`, D232).
-fn serial_tasks(bodies: &HashMap<DefId, Body>) -> HashSet<DefId> {
+fn serial_tasks(bodies: &FxHashMap<DefId, Body>) -> HashSet<DefId> {
     let spawns = bodies.values().flat_map(|b| &b.blocks).filter_map(|bb| match &bb.terminator.kind {
         TerminatorKind::Call { callee: Callee::Spawn(s), .. } if s.thread == TaskThread::Serial => Some(s.func),
         _ => None,
@@ -91,7 +92,7 @@ fn serial_tasks(bodies: &HashMap<DefId, Body>) -> HashSet<DefId> {
 }
 
 /// The locks the callers of every function may hold when they call it (see the module documentation).
-fn entry_locks(rel: &TypeRel, bodies: &HashMap<DefId, Body>, events: &Events) -> HashMap<DefId, BTreeSet<LockKey>> {
+fn entry_locks(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, events: &Events) -> HashMap<DefId, BTreeSet<LockKey>> {
     let address_taken = rel.called_indirectly(bodies);
     let mut out: HashMap<DefId, BTreeSet<LockKey>> = HashMap::new();
     let defs = sorted_defs(bodies);

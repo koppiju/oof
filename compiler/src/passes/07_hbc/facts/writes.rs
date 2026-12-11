@@ -22,7 +22,7 @@
 //! named that storage before. Printing writes characters to the sink of its formatter, through a raw pointer that
 //! the formatter's functions set up: no optional lies there (as for [`super::is_transparent`]).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use super::aliasing::Aliasing;
 use super::super::summaries::{callees, destroyed_places};
@@ -33,6 +33,7 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::utils::fx_hash::FxHashMap;
 
 /// A part of an object, by type: the type of the object and the fields and payloads that lead to the part (the
 /// whole object if there are none).
@@ -131,13 +132,13 @@ impl Writes {
 }
 
 /// The summary of every function with a body (`None`: unknown).
-pub(super) type Summaries = HashMap<DefId, Option<Writes>>;
+pub(super) type Summaries = FxHashMap<DefId, Option<Writes>>;
 
 /// The summaries of all bodies: their own writes, joined with those of their callees until nothing changes.
-pub(super) fn summaries(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries {
+pub(super) fn summaries(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Summaries {
     let mut defs: Vec<DefId> = bodies.keys().copied().collect();
     defs.sort();
-    let called: HashMap<DefId, Vec<Option<DefId>>> = defs.iter().map(|d| (*d, callees(rel, &bodies[d]))).collect();
+    let called: FxHashMap<DefId, Vec<Option<DefId>>> = defs.iter().map(|d| (*d, callees(rel, &bodies[d]))).collect();
     let mut out: Summaries = defs.iter().map(|d| (*d, own_writes(rel, &bodies[d]))).collect();
     loop {
         let mut changed = false;

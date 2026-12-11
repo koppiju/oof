@@ -16,6 +16,7 @@ use crate::passes::hbc::call_summaries::calls_and_destructions;
 use crate::passes::hbc::types::TypeRel;
 use crate::passes::mir_build::TyCx;
 use crate::passes::resolver::Program;
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::{def_module, item_path, short_location};
 
 /// A call of a function with a body: by name, or a destruction that runs it as a destructor.
@@ -41,7 +42,7 @@ pub(super) struct CallGraph<'p> {
 
 impl<'p> CallGraph<'p> {
     /// The call graph of the bodies (after hybrid borrow checking) of `program`.
-    pub fn new(program: &'p Program, typed: &Typed, bodies: &HashMap<DefId, Body>) -> CallGraph<'p> {
+    pub fn new(program: &'p Program, typed: &Typed, bodies: &FxHashMap<DefId, Body>) -> CallGraph<'p> {
         let tcx = TyCx::new(program, typed);
         let rel = TypeRel::new(&tcx);
         let mut calls_of: HashMap<DefId, Vec<Call>> = HashMap::new();

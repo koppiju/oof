@@ -35,6 +35,7 @@ use crate::passes::hbc::local_map::LocalMap;
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::destroyed_places;
 use crate::passes::hbc::types::{TySet, TypeRel};
+use crate::utils::fx_hash::FxHashMap;
 
 /// More open registrations of one view than this are not counted: the view then stays held.
 const MAX_NESTING: u8 = 8;
@@ -344,7 +345,7 @@ pub(crate) struct Callers {
 }
 
 impl Callers {
-    pub(crate) fn new(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Callers {
+    pub(crate) fn new(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Callers {
         let mut tasks = HashSet::new();
         for bb in bodies.values().flat_map(|b| &b.blocks) {
             if let TerminatorKind::Call { callee: Callee::Spawn(s), .. } = &bb.terminator.kind {
@@ -414,7 +415,7 @@ pub(crate) fn calls_under_views(rel: &TypeRel, views: &BodyViews) -> Vec<CallUnd
 /// start is one of its views there.
 pub(crate) fn under_views(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     views: &HashMap<DefId, BodyViews>,
     everything: &Under,
 ) -> HashMap<DefId, Under> {

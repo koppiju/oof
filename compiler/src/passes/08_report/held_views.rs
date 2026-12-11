@@ -2,17 +2,16 @@
 //! function that the reasons of the check name (the `lock` block, the matched expression and the bindings of a match
 //! arm, the context start), and the in-place bindings of the arms, which the hints name.
 
-use std::collections::HashMap;
-
 use crate::datastructures::instrumentation::{Classified, InstrTable, Reason};
 use crate::datastructures::ir::mir::InstrId;
 use crate::datastructures::span::Span;
+use crate::utils::fx_hash::FxHashMap;
 
 use super::operation_text;
 
 /// The registrations of the views of a program, by id.
 pub(super) struct Registrations<'t> {
-    by_id: HashMap<InstrId, &'t Classified>,
+    by_id: FxHashMap<InstrId, &'t Classified>,
 }
 
 /// What the views named by the reasons of an access check add to its entry.

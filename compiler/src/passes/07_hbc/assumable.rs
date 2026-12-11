@@ -18,9 +18,10 @@ use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, Lent, Operand, Place, RtOpKind, Statement, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
+use crate::utils::fx_hash::FxHashMap;
 
 /// The assumable predicate of every remaining check of `bodies` that has one.
-pub(crate) fn predicates(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashMap<InstrId, Assumable> {
+pub(crate) fn predicates(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> HashMap<InstrId, Assumable> {
     let mut out = HashMap::new();
     for body in bodies.values() {
         for bb in &body.blocks {

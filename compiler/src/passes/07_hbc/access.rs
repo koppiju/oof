@@ -79,6 +79,7 @@ use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, Lent, Place, Projection, RtOpKind, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
+use crate::utils::fx_hash::FxHashMap;
 
 /// Possible root types of the storage root containing `p`: for a global it does not leave, the global's type if it
 /// is declared `mut` (a `lock` block or an arm on it holds a view on it); none for a `sync` global, whose accesses
@@ -119,7 +120,7 @@ pub(crate) struct Site {
 /// The sites of one kind of operation in all bodies.
 pub(crate) fn sites(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     pick: &dyn Fn(&RtOpKind) -> Option<&Place>,
 ) -> Vec<Site> {
     mode_sites(rel, bodies, &|op| pick(op).map(|p| (p, false))).into_iter().map(|s| s.site).collect()
@@ -128,7 +129,7 @@ pub(crate) fn sites(
 /// The sites of the operations `pick` selects in all bodies, with the mode `pick` reports for each.
 fn mode_sites(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     pick: &dyn Fn(&RtOpKind) -> Option<(&Place, bool)>,
 ) -> Vec<ModeSite> {
     let mut out = Vec::new();
@@ -165,7 +166,7 @@ pub(crate) fn access_checks(op: &RtOpKind) -> Option<&Place> {
 
 /// The views of the whole program by root type (the views every access was checked against before the per-root
 /// analysis; still what functions with unknown callers run under).
-fn all_views(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Under {
+fn all_views(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Under {
     let mut all = Under::default();
     for holder in [ViewHolder::Lock, ViewHolder::Arm] {
         for exclusive in [false, true] {
@@ -181,7 +182,7 @@ fn all_views(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Under {
 }
 
 /// Verdicts of all access checks (see the module documentation).
-pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>, regions: &Regions) -> HashMap<InstrId, Verdict> {
+pub(crate) fn classify(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, regions: &Regions) -> HashMap<InstrId, Verdict> {
     let everything = all_views(rel, bodies);
     let views: HashMap<DefId, BodyViews> = bodies.iter().map(|(d, b)| (*d, BodyViews::new(rel, b))).collect();
     let under = under_views(rel, bodies, &views, &everything);
@@ -384,7 +385,7 @@ fn type_names(rel: &TypeRel, types: &TySet) -> String {
 
 /// Functions that may be (indirectly) recursive, including through destructors run by destruction glue; all
 /// functions if the program makes indirect calls.
-pub(crate) fn recursive(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Option<HashSet<DefId>> {
+pub(crate) fn recursive(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Option<HashSet<DefId>> {
     let mut callees: HashMap<DefId, Vec<DefId>> = HashMap::new();
     for (d, body) in bodies {
         let v: Option<Vec<DefId>> = super::summaries::callees(rel, body).into_iter().collect();
@@ -439,7 +440,7 @@ impl Timing {
     /// The timing of the views at the operations `sites`, or `None` if the program starts tasks: a view of a task may
     /// then be held while code of another thread runs, which the calls do not show, and every operation is taken to
     /// run while every view is held.
-    fn new(rel: &TypeRel, bodies: &HashMap<DefId, Body>, sites: &[&ModeSite]) -> Option<Timing> {
+    fn new(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, sites: &[&ModeSite]) -> Option<Timing> {
         let mut terminators = bodies.values().flat_map(|b| &b.blocks).map(|bb| &bb.terminator.kind);
         if terminators.any(|t| matches!(t, TerminatorKind::Call { callee: Callee::Spawn(_), .. })) {
             return None;
@@ -479,7 +480,7 @@ fn registrations(view: &View) -> impl Iterator<Item = InstrId> + '_ {
 /// The registrations every function may run under (see [`Timing`]).
 fn under_registrations(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     views: &HashMap<DefId, BodyViews>,
 ) -> HashMap<DefId, Option<HashSet<InstrId>>> {
     let unknown = Callers::new(rel, bodies);
@@ -530,7 +531,7 @@ fn under_registrations(
 /// that keeps another one.
 pub(crate) fn erasable_views<S: BuildHasher>(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     erased: &HashSet<InstrId, S>,
 ) -> (HashSet<InstrId>, HashMap<InstrId, Vec<InstrId>>) {
     let checks: Vec<ModeSite> = mode_sites(rel, bodies, &|op| match op {
@@ -620,7 +621,7 @@ struct Reader {
 /// starts.
 fn readers<S: BuildHasher>(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     views: &HashMap<DefId, BodyViews>,
     erased: &HashSet<InstrId, S>,
 ) -> Vec<Reader> {
@@ -683,7 +684,7 @@ fn read_isolation_checks<'v, S: BuildHasher>(
 /// view held when the context starts is found by the access check of the link the context is given.)
 pub(crate) fn erasable_context_views<S: BuildHasher>(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     regions: &Regions,
     erased: &HashSet<InstrId, S>,
 ) -> (HashSet<InstrId>, HashMap<InstrId, Vec<InstrId>>) {

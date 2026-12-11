@@ -69,10 +69,11 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries;
 use crate::passes::hbc::types::TypeRel;
+use crate::utils::fx_hash::FxHashMap;
 
 /// The region analysis of the threaded program (see the module documentation); `None` if no thread-local global
 /// can be threaded, so that it would say nothing new.
-pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Option<Regions> {
+pub(crate) fn analyze(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Option<Regions> {
     let threaded = threaded_program(rel, bodies)?;
     let mut summaries = summaries::compute(rel, &threaded);
     Some(regions::analyze(rel, &threaded, &mut summaries))
@@ -80,7 +81,7 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Option<Re
 
 /// The threaded program: the bodies of the program with every eligible thread-local global handed down as a link
 /// parameter. `None` if there is no such global.
-fn threaded_program(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Option<HashMap<DefId, Body>> {
+fn threaded_program(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Option<FxHashMap<DefId, Body>> {
     let candidates = candidates(rel, bodies);
     if candidates.is_empty() {
         return None;
@@ -118,7 +119,7 @@ fn threaded_program(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Option<Hash
 
 /// The thread-local globals worth threading, with the type of a link to each: globals with an initializer body
 /// whose value may own heap storage (the checks on other storage do not read link counts of a region).
-fn candidates(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> BTreeMap<DefId, TyId> {
+fn candidates(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> BTreeMap<DefId, TyId> {
     let typed = rel.tcx.typed;
     let link_types: HashMap<TyId, TyId> = (0..typed.types.len() as u32)
         .map(TyId)
@@ -148,7 +149,7 @@ struct CallGraph {
 }
 
 impl CallGraph {
-    fn new(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> CallGraph {
+    fn new(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> CallGraph {
         let typed = rel.tcx.typed;
         let mut callers: HashMap<DefId, BTreeSet<DefId>> = HashMap::new();
         let mut roots: HashSet<DefId> = typed.main.into_iter().collect();
@@ -195,7 +196,7 @@ impl CallGraph {
 }
 
 /// The globals each body names in its places. (The rewriting visits every place; the places stay as they are.)
-fn named_globals(bodies: &mut HashMap<DefId, Body>) -> HashMap<DefId, BTreeSet<DefId>> {
+fn named_globals(bodies: &mut FxHashMap<DefId, Body>) -> HashMap<DefId, BTreeSet<DefId>> {
     let globals_of = |body: &mut Body| {
         let mut named = BTreeSet::new();
         Rewrite { place: &mut |p: &mut Place| named.extend(p.global), local: &mut |_| {} }.body(body);

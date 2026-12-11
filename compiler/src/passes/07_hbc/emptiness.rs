@@ -37,7 +37,7 @@
 //! may change through other threads or links at any time and never get facts. The join is set intersection, so a
 //! fact holds at an obligation only if it holds on every path to it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use super::dataflow::{Edges, Visit, calls_before, forward, on_all_edges};
 use super::feasibility::feasible_blocks;
@@ -52,6 +52,7 @@ use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::items::def_module;
 
 /// An emptiness obligation: its source span (the destruction), the array and the block it is in.
@@ -416,8 +417,8 @@ impl<'r> Emptiness<'r> {
 pub(crate) fn check(
     rel: &TypeRel,
     program: &Program,
-    bodies: &HashMap<DefId, Body>,
-    failure_free: &HashSet<DefId>,
+    bodies: &FxHashMap<DefId, Body>,
+    failure_free: &FxHashSet<DefId>,
 ) -> Vec<Diag> {
     let mut diags = Vec::new();
     for (d, body) in bodies {
@@ -431,7 +432,7 @@ pub(crate) fn check(
 }
 
 /// Removes the emptiness obligations from `bodies` once they are checked: they generate no code.
-pub(crate) fn remove_obligations(bodies: &mut HashMap<DefId, Body>) {
+pub(crate) fn remove_obligations(bodies: &mut FxHashMap<DefId, Body>) {
     for bb in bodies.values_mut().flat_map(|b| b.blocks.iter_mut()) {
         bb.statements.retain(|st| !matches!(st.kind, StatementKind::EmptyObligation(_)));
     }

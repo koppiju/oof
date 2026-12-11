@@ -34,7 +34,7 @@
 //! states are ordered sets, so that every choice made while iterating over a state (the value a dead one is renamed
 //! to in [`kill`], the target of a link in [`Facts::normalize`]) is the same in every run.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::summaries::{destroyed_places, runs_destructors};
 use super::super::known_results::{KnownResult, known_result};
@@ -48,6 +48,7 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::types::conditions::{ArithOp, CmpOp, CondExpr, Term, TermBase};
 use crate::datastructures::types::ty::TyKind;
+use crate::utils::fx_hash::FxHashSet;
 
 /// A value the analysis reasons about.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -236,9 +237,9 @@ pub(crate) struct Facts<'r> {
     pub rel: &'r TypeRel<'r>,
     pub body: &'r Body,
     /// locals that a `mut` link or raw address is taken of: they may change through links
-    addressed: HashSet<Local>,
+    addressed: FxHashSet<Local>,
     /// locals that any link or raw address is taken of: links may read them
-    linked: HashSet<Local>,
+    linked: FxHashSet<Local>,
     /// what may change the lengths of the body's sequences (the rules of the bounds analysis)
     lengths: Lengths<'r>,
     /// the midpoints of unsigned values the body computes

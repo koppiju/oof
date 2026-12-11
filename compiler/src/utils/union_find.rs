@@ -1,17 +1,18 @@
 //! A union-find structure over arbitrary keys (disjoint sets with path compression).
 
-use std::collections::HashMap;
 use std::hash::Hash;
+
+use crate::utils::fx_hash::FxHashMap;
 
 /// Disjoint sets of keys; a key that was never united with another one is a set of its own.
 #[derive(Debug, Clone)]
 pub struct UnionFind<T> {
-    parent: HashMap<T, T>,
+    parent: FxHashMap<T, T>,
 }
 
 impl<T> Default for UnionFind<T> {
     fn default() -> Self {
-        UnionFind { parent: HashMap::new() }
+        UnionFind { parent: FxHashMap::default() }
     }
 }
 

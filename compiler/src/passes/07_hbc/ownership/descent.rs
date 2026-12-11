@@ -38,9 +38,10 @@ use crate::datastructures::ir::mir::{Body, Place, RtOpKind, StatementKind};
 use crate::datastructures::layout::{DescentScope, OwnershipPlan};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::utils::fx_hash::FxHashMap;
 
 /// Decides for every ownership check in `bodies` whether it descends the moved value.
-pub(crate) fn plan(rel: &TypeRel, bodies: &HashMap<DefId, Body>, repr: OwnershipRepr) -> OwnershipPlan {
+pub(crate) fn plan(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, repr: OwnershipRepr) -> OwnershipPlan {
     let mut descents = HashMap::new();
     if repr.descends() {
         for def in sorted_defs(bodies) {
