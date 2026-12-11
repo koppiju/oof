@@ -1,0 +1,16 @@
+//@ panic: integer overflow
+// a `u8` counter incremented once per element of a slice with 300 elements: the loop's counter bounds it, but not
+// below 256, so its increment keeps the overflow check
+u8 count([]u8 s) {
+    mut u8 n = 0
+    for b in s {
+        if b == 1 { n += 1 }
+    }
+    n
+}
+
+u8 main() {
+    mut a := new [u8]
+    for _ in 0..300 { a.push(1) }
+    count(a[..])
+}

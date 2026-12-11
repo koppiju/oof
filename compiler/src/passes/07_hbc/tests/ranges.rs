@@ -477,3 +477,22 @@ fn ranges_payloads_of_optionals() {
         vec![Add]
     );
 }
+
+#[test]
+fn ranges_counters_once_per_round() {
+    // a counter incremented at most once per round stays at most the loop's counter, which is below the length
+    assert!(proven("usize f([]u8 s) { mut n := 0usize\n for b in s { if b == 0 { n += 1 } }\n n }"));
+    assert!(proven("usize f([]u8 s) { mut n := 0usize\n for b in s { x := b\n n += 1 }\n n }"));
+    assert!(proven("usize f([]u8 s) { mut n := 0usize\n for i in 0..s.len { if s[i] > 0 { n += 1 } }\n n }"));
+    let while_loop = "mut i := 0usize\n while i < s.len { if any() { n += 1 }\n i += 1 }";
+    assert!(proven(&format!("usize f([]u8 s) {{ mut n := 0usize\n {while_loop}\n n }}")));
+    // twice a round, by two, nested loops, a start above 0: the bound does not follow
+    let twice = "usize f([]u8 s) { mut n := 0usize\n for b in s { n += 1\n n += 1 }\n n }";
+    assert_eq!(checked(twice), vec![Add, Add]);
+    assert_eq!(checked("usize f([]u8 s) { mut n := 0usize\n for b in s { n += 2 }\n n }"), vec![Add]);
+    let nested = "for b in s { for c in s { n += 1 } }";
+    assert_eq!(checked(&format!("usize f([]u8 s) {{ mut n := 0usize\n {nested}\n n }}")), vec![Add]);
+    assert_eq!(checked("usize f([]u8 s, usize k) { mut n := k\n for b in s { n += 1 }\n n }"), vec![Add]);
+    // the loop's counter bounds the value, not its type: a `u8` counter over a long slice may overflow
+    assert_eq!(checked("u8 f([]u8 s) { mut n := 0u8\n for b in s { n += 1 }\n n }"), vec![Add]);
+}

@@ -37,6 +37,10 @@ pub(super) struct Order {
     below: BTreeMap<Val, Vec<Bound>>,
     /// `(x, seq, strict)`: the canonical value `x` is below (strict) or at most the length of `seq`
     below_lengths: Vec<(Val, Place, bool)>,
+    /// `(x, y)`: the canonical value `x` is at most `y + 1` (`AtMostNext`)
+    next: Vec<(Val, Val)>,
+    /// the locals that a fact names as strictly below another value (`i < n`, a passed check of `i`)
+    strictly_bounded: Vec<Local>,
     /// the classes of index locals by which places are compared
     indices: Indices,
 }
@@ -146,12 +150,18 @@ impl Order {
         let canon: BTreeMap<Local, Val> = named.map(|l| (l, canonical_of(l))).filter(|(l, v)| Val::L(*l) != *v).collect();
         let loaded = loaders.into_iter().map(|(q, ls)| (q.into_owned(), ls[0])).collect();
         let (lens, above, below) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
-        let mut o = Order { canon, loaded, lens, above, below, below_lengths: Vec::new(), indices: indices.clone() };
+        let (below_lengths, next, strictly_bounded) = (Vec::new(), Vec::new(), Vec::new());
+        let indices = indices.clone();
+        let mut o = Order { canon, loaded, lens, above, below, below_lengths, next, strictly_bounded, indices };
         for f in s {
             match f {
                 Fact::LenOf(a, seq) => o.lens.entry(o.canonical(&Val::L(*a))).or_default().push(seq.clone()),
                 Fact::Lt(x, y) | Fact::Le(x, y) | Fact::Checked { index: x, len: y, .. } => {
-                    o.edge(x, y, !matches!(f, Fact::Le(..)))
+                    let strict = !matches!(f, Fact::Le(..));
+                    if let (true, Val::L(l)) = (strict, x) {
+                        o.strictly_bounded.push(*l);
+                    }
+                    o.edge(x, y, strict)
                 }
                 // a value below a length is below every local that holds that length
                 Fact::BelowLen { x, seq, strict } => {
@@ -162,10 +172,49 @@ impl Order {
                 Fact::LenIs { seq, base: Some(c), k } if *k >= 1 => {
                     lengths(seq).iter().for_each(|a| o.edge(&Val::L(*c), &Val::L(*a), true))
                 }
+                Fact::AtMostNext(x, y) => o.next.push((o.canonical(x), o.canonical(y))),
                 _ => {}
             }
         }
+        o.add_successor_bounds();
         o
+    }
+
+    /// For every `x <= y + 1`: `x <= z` for the values `z` above `y` with a strict order on the way (`y + 1 <= z`),
+    /// and `x <= len(seq)` for the lengths strictly above `y`. (Only the facts that are not themselves of this form
+    /// are followed, so the result does not depend on the order of the facts.)
+    fn add_successor_bounds(&mut self) {
+        let mut edges = Vec::new();
+        let mut lengths = Vec::new();
+        for (x, y) in &self.next {
+            if let Val::C(c) = y {
+                edges.push((x.clone(), Val::C(c.saturating_add(1))));
+            }
+            let reached = self.reached_from(y);
+            edges.extend(reached.iter().filter(|(_, strict)| *strict).map(|(z, _)| (x.clone(), z.clone())));
+            for (v, seq, below_strict) in &self.below_lengths {
+                if reached.iter().any(|(z, strict)| z == v && (*strict || *below_strict)) {
+                    lengths.push((x.clone(), seq.clone()));
+                }
+            }
+        }
+        for (x, z) in edges {
+            self.edge(&x, &z, false);
+        }
+        self.below_lengths.extend(lengths.into_iter().map(|(x, seq)| (x, seq, false)));
+    }
+
+    /// The canonical values reached from the canonical value `a` by the order facts (and `a` itself), each with
+    /// whether a strict order is on the way (a value reached both ways is listed both ways).
+    fn reached_from(&self, a: &Val) -> BTreeSet<Bound> {
+        let mut seen: BTreeSet<Bound> = BTreeSet::new();
+        let mut work = vec![(a.clone(), false)];
+        while let Some((v, through_strict)) = work.pop() {
+            if seen.insert((v.clone(), through_strict)) {
+                work.extend(self.successors(&v).map(|(y, strict)| (y, through_strict || strict)));
+            }
+        }
+        seen
     }
 
     /// Adds the order fact `x < y` (`strict`) or `x <= y`.
@@ -301,6 +350,26 @@ impl Order {
         members.chain([class.clone()]).filter(|v| v != a).collect()
     }
 
+    /// The other locals known to hold the constant that the value `a` holds (none if it holds none).
+    pub(super) fn same_constant(&self, a: &Val) -> Vec<Val> {
+        let class = self.canonical(a);
+        if !matches!(class, Val::C(_)) {
+            return Vec::new();
+        }
+        let members = self.canon.iter().filter(|(_, v)| **v == class).map(|(l, _)| Val::L(*l));
+        members.filter(|v| v != a).collect()
+    }
+
+    /// Whether a fact puts the local `v` strictly below some value (`i < n`, a passed check of `i`): a loop counter.
+    /// (Also through its class of equal locals, but not through a constant it holds: that would make every local
+    /// holding the constant one.)
+    pub(super) fn strictly_bounded(&self, v: &Val) -> bool {
+        let named = matches!(v, Val::L(l) if self.strictly_bounded.contains(l));
+        let canonical = self.canonical(v);
+        let strict_edge = || self.above.get(&canonical).is_some_and(|ys| ys.iter().any(|(_, strict)| *strict));
+        named || !matches!(canonical, Val::C(_)) && strict_edge()
+    }
+
     /// Whether an order fact names the local (nothing but `l <= l` follows about any other local).
     pub(super) fn names(&self, l: Local) -> bool {
         let v = Val::L(l);
@@ -308,6 +377,7 @@ impl Order {
             || self.lens.contains_key(&v)
             || self.above.contains_key(&v)
             || self.below.contains_key(&v)
+            || self.next.iter().any(|(x, y)| *x == v || *y == v)
     }
 
     /// Whether the two values are known to be the same value.
@@ -328,9 +398,39 @@ impl Order {
         self.lens.get(&self.canonical(v)).and_then(|ps| ps.first())
     }
 
-    /// Whether `a < y` holds for some value `y` (of the type of `a`, as the operands of a comparison have one type):
-    /// then `a + 1` cannot overflow.
-    pub(super) fn below_some_value(&self, a: &Val) -> bool {
-        self.above.get(&self.canonical(a)).is_some_and(|ys| ys.iter().any(|(_, strict)| *strict))
+    /// Whether `a < y` follows for some value `y` that `fits` (at most the largest value of the type of `a`): then
+    /// `a + 1` cannot overflow. The order may pass through values of other types, so the caller checks the value
+    /// reached.
+    pub(super) fn below_fitting_value(&self, a: &Val, fits: impl Fn(&Val) -> bool) -> bool {
+        let a = self.canonical(a);
+        let direct = self.above.get(&a).is_some_and(|ys| ys.iter().any(|(y, strict)| *strict && fits(y)));
+        direct || self.reached_from(&a).iter().any(|(y, strict)| *strict && fits(y))
+    }
+
+    /// Whether `x <= y + 1` follows: from a fact `x <= y + 1` about the same values, from two constants, or from
+    /// `x <= y`.
+    pub(super) fn at_most_next(&self, x: &Val, y: &Val) -> bool {
+        self.successor_bound(x, y) || self.holds(x, y, false)
+    }
+
+    /// Whether `x <= y + 1` is a fact about the two values (or they are constants in that order): cheaper than
+    /// [`Self::at_most_next`], for a candidate `x <= y` that does not hold.
+    pub(super) fn successor_bound(&self, x: &Val, y: &Val) -> bool {
+        let (x, y) = (self.canonical(x), self.canonical(y));
+        match (&x, &y) {
+            (Val::C(p), Val::C(q)) => *p <= q.saturating_add(1),
+            _ => self.next.iter().any(|(a, b)| *a == x && *b == y),
+        }
+    }
+
+    /// The values `x` with a fact `x <= a + 1` about the value `a` (`below`), or the values `y` with a fact
+    /// `a <= y + 1`: the facts an assignment to `a` may carry over ([`super::updates`]).
+    pub(super) fn successor_facts(&self, a: &Val, below: bool) -> Vec<Val> {
+        let a = self.canonical(a);
+        let pick = |(x, y): &(Val, Val)| {
+            let (end, other) = if below { (y, x) } else { (x, y) };
+            (*end == a).then(|| other.clone())
+        };
+        self.next.iter().filter_map(pick).filter(|v| *v != a).collect()
     }
 }

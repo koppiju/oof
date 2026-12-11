@@ -22,6 +22,10 @@
 //! the length of a sequence and moves down stays at most that length (`mut hi := a.len`, then `hi = mid` or
 //! `hi -= 1`), and the values below it stay below the length ([`below_lengths`]).
 //!
+//! A counter that grows by one while another value stays keeps a bound by that value plus one ([`Fact::AtMostNext`],
+//! [`successor_bounds`]), which becomes an order again when the other value grows: `n <= i` survives a round of a
+//! loop that increments `n` at most once and its counter `i` once.
+//!
 //! (Mechanized as arithmetic lemmas: `OrderUpdates` of the bounds model.)
 
 use super::join::ordered;
@@ -112,6 +116,9 @@ impl Bounds<'_> {
         let step = self.step(d, rv);
         out.extend(below_lengths(order, d, &below, step.as_ref()));
         let Some(step) = step else { return out };
+        let ty = self.body.local(d).ty;
+        let same_type = |v: &Val| matches!(v, Val::L(l) if self.body.local(*l).ty == ty);
+        out.extend(successor_bounds(order, &dv, &step, &above, &same_type));
         let (behind, ahead) = if step.up { (below, above) } else { (above, below) };
         // the bound `v` of the old value, on the side the step moves away from (`behind`) or towards
         let bound = |v: Val, strict: bool, behind: bool| {
@@ -123,6 +130,44 @@ impl Bounds<'_> {
         }
         out
     }
+}
+
+/// The facts `x <= y + 1` ([`Fact::AtMostNext`]) that an update `step` of `d` leaves, where the old value of `d` is at
+/// most the values `above` it:
+///
+/// - `d` grows by one: `d <= y + 1` for every loop counter `y` (a local below some value) of the type of `d` that the
+///   old value was at most (not below: that gives `d <= y`), also where both held the same constant;
+/// - `d` grows by at least one: `x <= d` for every `x <= d + 1` of the old value; by any amount: `x <= d + 1` stays;
+/// - `d` shrinks: `d <= y + 1` of the old value stays, and becomes `d <= y` if it shrank by at least one.
+///
+/// So a counter `n <= i` that grows by one in a round of a loop, before the loop's counter `i` does, is at most
+/// `i + 1` in between and at most `i` again after `i += 1`.
+fn successor_bounds(
+    order: &Order,
+    d: &Val,
+    step: &Step,
+    above: &[Bound],
+    same_type: &dyn Fn(&Val) -> bool,
+) -> Vec<Fact> {
+    let mut out = Vec::new();
+    if step.up {
+        let below = order.successor_facts(d, true).into_iter();
+        out.extend(below.map(|x| if step.strict { Fact::Le(x, d.clone()) } else { Fact::AtMostNext(x, d.clone()) }));
+        if step.by_one {
+            // Only loop counters `y` (locals below some value) of the type of `d` are kept, where `d + 1` may be proven
+            // from `d <= y < n`: the facts cost time. Locals holding the same constant count (`n` and `i` both start
+            // at 0); a constant bound `d <= c + 1` is one of intervals, which the range analysis has.
+            let at_most = above.iter().filter(|(y, strict)| !*strict && y != d).map(|(y, _)| y.clone());
+            let wanted = |y: &Val| same_type(y) && order.strictly_bounded(y);
+            let at_most = at_most.chain(order.same_constant(d)).filter(wanted);
+            out.extend(at_most.map(|y| Fact::AtMostNext(d.clone(), y)));
+        }
+    } else {
+        let above_next = order.successor_facts(d, false).into_iter();
+        let bound = |y: Val| if step.strict { Fact::Le(d.clone(), y) } else { Fact::AtMostNext(d.clone(), y) };
+        out.extend(above_next.map(bound));
+    }
+    out
 }
 
 /// `d = x + 1` (`up`) or `d = x - 1`, for the amount `c = 1`: `d` is still at most every value above `x` (at least

@@ -6,7 +6,8 @@
 //! the right operand of `a || b`). A fact of the state reached first that the other state lacks is not simply
 //! dropped: it is a *candidate*, and so are its weakenings,
 //!
-//! - an order fact `x < y` / `x <= y` (also of a passed check): itself, and `x <= y` for `x < y`,
+//! - an order fact `x < y` / `x <= y` (also of a passed check): itself, `x <= y` for `x < y`, and `x <= y + 1` for
+//!   `x <= y` where the other state has that fact (its path incremented `x` once: [`Fact::AtMostNext`]),
 //! - an equality `x = y` or a constant `x = c`: the order facts between `x` (and `y`) and the values the first state
 //!   puts directly above or below it (`x <= y`, `y <= x`, `x < n` if `y < n`, `c <= x`, ...),
 //! - a length `x = len(P)`: `x <= len(P)`; a bound by a length: itself, or `x <= len(P)` for `x < len(P)`,
@@ -150,7 +151,7 @@ fn invariants(acc: &State, new: &State, lost: &[Fact], unsigned: &dyn Fn(Local) 
 /// bound by that length.
 fn weakened(f: &Fact) -> Option<Fact> {
     match f {
-        Fact::Lt(..) | Fact::Le(..) | Fact::BelowLen { .. } => Some(f.clone()),
+        Fact::Lt(..) | Fact::Le(..) | Fact::AtMostNext(..) | Fact::BelowLen { .. } => Some(f.clone()),
         Fact::Checked { index, len, .. } => Some(Fact::Lt(index.clone(), len.clone())),
         Fact::LenOf(a, seq) => Some(Fact::BelowLen { x: Val::L(*a), seq: seq.clone(), strict: false }),
         _ => None,
@@ -202,7 +203,9 @@ impl<'a> Known<'a> {
         let below = order.neighbours(&l, false).into_iter().map(|(x, strict)| ordered(x, l.clone(), strict));
         let lengths = order.lengths_above(&l).into_iter();
         let below_lengths = lengths.map(|(seq, strict)| Fact::BelowLen { x: l.clone(), seq: seq.clone(), strict });
-        above.chain(below).chain(below_lengths).collect()
+        let next_above = order.successor_facts(&l, false).into_iter().map(|y| Fact::AtMostNext(l.clone(), y));
+        let next_below = order.successor_facts(&l, true).into_iter().map(|x| Fact::AtMostNext(x, l.clone()));
+        above.chain(below).chain(below_lengths).chain(next_above).chain(next_below).collect()
     }
 
     /// Whether `x < y` (`strict`) or `x <= y` follows in this state.
@@ -218,6 +221,9 @@ impl<'a> Known<'a> {
         match f {
             Fact::Lt(x, y) if self.holds(&x, &y, true) => Some(Fact::Lt(x, y)),
             Fact::Lt(x, y) | Fact::Le(x, y) if self.holds(&x, &y, false) => Some(Fact::Le(x, y)),
+            // `x <= y` of one path and `x <= y + 1` of the other (which incremented `x`)
+            Fact::Le(x, y) if self.order.successor_bound(&x, &y) => Some(Fact::AtMostNext(x, y)),
+            Fact::AtMostNext(x, y) if self.order.at_most_next(&x, &y) => Some(Fact::AtMostNext(x, y)),
             Fact::BelowLen { x, seq, strict } => [strict, false]
                 .into_iter()
                 .find(|strict| self.order.below_length(&x, &seq, *strict))
