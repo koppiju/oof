@@ -9,7 +9,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::datastructures::ir::mir::{Body, LocalDecl, Place, Projection};
+use crate::datastructures::ir::mir::{Body, Local, LocalDecl, Place, Projection};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::{PTy, TyCx};
@@ -183,6 +183,9 @@ pub(crate) struct TypeRel<'a> {
     escaping: RefCell<Option<HashSet<DefId>>>,
     /// what each function may change of its callers' array lengths (`resizes`); `None` before they are computed
     resizes: RefCell<Option<super::resizes::Summaries>>,
+    /// the root types of the targets of link parameters, by their arguments (`access::foreign::param_roots`);
+    /// empty before they are computed
+    param_roots: RefCell<FxHashMap<(DefId, Local), TySet>>,
 }
 
 impl<'a> TypeRel<'a> {
@@ -241,6 +244,7 @@ impl<'a> TypeRel<'a> {
             owned_buffers,
             escaping: Default::default(),
             resizes: Default::default(),
+            param_roots: Default::default(),
         }
     }
 
@@ -256,6 +260,17 @@ impl<'a> TypeRel<'a> {
     /// Records the functions calls through pointers that stayed may call ([`Self::called_indirectly`]).
     pub fn set_escaping(&self, escaping: HashSet<DefId>) {
         *self.escaping.borrow_mut() = Some(escaping);
+    }
+
+    /// Records the root types of the targets of link parameters (`access::foreign::param_roots`).
+    pub fn set_param_roots(&self, roots: FxHashMap<(DefId, Local), TySet>) {
+        *self.param_roots.borrow_mut() = roots;
+    }
+
+    /// The types the storage root of the target of the parameter `param` of `def` may have, if its arguments tell
+    /// (`None`: any type).
+    pub fn param_target_roots(&self, def: DefId, param: Local) -> Option<TySet> {
+        self.param_roots.borrow().get(&(def, param)).cloned()
     }
 
     /// Records the length effect summaries of the functions ([`super::resizes`]).

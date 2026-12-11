@@ -1,0 +1,20 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations, 0 unsafe contexts, in 0 functions
+// D243 parameter roots for views: `hold` locks a field of its parameter's target, and every caller passes a local
+// `W`, so the view lies in no `O`: the writes `poke` makes through a link to an `O` need no checks, and the view
+// no registration. A match arm binding in place through a parameter whose callers pass a local optional, likewise.
+use std.io
+struct W(i64 a, i64 b)
+struct O(W w, i64 c)
+u0 poke(&mut O o) { o.c += 1
+ o.w.a += 1 }
+u0 hold(&mut W v, &mut O o) { lock v.b as mut x { poke(o)
+ x += 1 } }
+u0 arm(&?W v, &mut O o) { if some(x) = &*v { poke(o)
+ io::println(f"{x.a}") } }
+u8 main() { mut w := W(1, 2)
+ mut o := O(W(3, 4), 5)
+ hold(&mut w, &mut o)
+ ?W ow = some(W(5, 6))
+ arm(&ow, &mut o)
+ 0 }
