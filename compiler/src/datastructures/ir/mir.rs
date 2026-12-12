@@ -388,9 +388,10 @@ pub enum Rvalue {
     Unary(UnOp, Operand),
     /// arithmetic is checked: the operation panics on overflow / division by zero
     Binary(BinOp, Operand, Operand),
-    /// `Add`, `Sub` or `Mul` of integers proven not to overflow by the range analysis (`passes::hbc::ranges`): the
-    /// code generator emits it without the overflow check. Only these three operators are ever unchecked; the
-    /// checks of divisions (by zero, `MIN / -1`) and of shift amounts are never removed
+    /// `Add`, `Sub` or `Mul` of integers proven not to overflow by the range analysis (`passes::hbc::ranges`), or
+    /// `Div` or `Rem` whose divisor is known not to be zero (nor `-1` with the smallest dividend) from the facts of
+    /// conditions (`passes::hbc::conditions`, D86): the code generator emits it without the check. The checks of
+    /// shift amounts are never removed
     UncheckedBinary(BinOp, Operand, Operand),
     /// whether the integer `Add`, `Sub` or `Mul` of the operands overflows (a `u1`; nothing panics). Used by the
     /// guards of versioned loops (`passes::hbc::versioning`)

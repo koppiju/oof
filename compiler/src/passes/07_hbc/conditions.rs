@@ -34,7 +34,10 @@ use self::facts::{Facts, State, Val, negated, relation};
 use super::dataflow::{forward_at, loop_heads};
 use super::types::TypeRel;
 use crate::datastructures::instrumentation::StaticMode;
-use crate::datastructures::ir::mir::{Body, CondObligation, ObligationReason, Place, StatementKind, TerminatorKind};
+use crate::datastructures::ir::ast::BinOp;
+use crate::datastructures::ir::mir::{
+    Body, CondObligation, Const, ObligationReason, Operand, Place, Rvalue, StatementKind, TerminatorKind,
+};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermStep};
 use crate::datastructures::types::def::DefId;
@@ -68,6 +71,61 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Bo
         }
     }
     diags
+}
+
+/// Turns every integer division and remainder whose divisor is known not to be zero (and, for signed integers, not
+/// `-1` or the dividend not the smallest value) into [`Rvalue::UncheckedBinary`]: the facts that prove
+/// preconditions also remove the checks of divisions (`b: b != 0` → `a / b` unchecked).
+pub(crate) fn elide_division_checks(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) {
+    for body in bodies.values_mut() {
+        let proven = proven_divisions(rel, body);
+        for (b, i) in proven {
+            let StatementKind::Assign(_, rv) = &mut body.blocks[b].statements[i].kind else { continue };
+            if let Rvalue::Binary(op, x, y) = rv {
+                *rv = Rvalue::UncheckedBinary(*op, x.clone(), y.clone());
+            }
+        }
+    }
+}
+
+/// The divisions and remainders of the body (block, statement) that cannot fail.
+fn proven_divisions(rel: &TypeRel, body: &Body) -> Vec<(usize, usize)> {
+    let is_division = |st: &StatementKind| matches!(st, StatementKind::Assign(_, Rvalue::Binary(BinOp::Div | BinOp::Rem, ..)));
+    if !body.blocks.iter().flat_map(|bb| &bb.statements).any(|st| is_division(&st.kind)) {
+        return Vec::new();
+    }
+    let cx = Facts::new(rel, body);
+    let ins = solve(&cx);
+    let mut proven = Vec::new();
+    for (b, bb) in body.blocks.iter().enumerate() {
+        let Some(mut s) = ins[b].clone() else { continue };
+        for (i, st) in bb.statements.iter().enumerate() {
+            if let StatementKind::Assign(_, Rvalue::Binary(BinOp::Div | BinOp::Rem, x, y)) = &st.kind
+                && division_cannot_fail(&cx, &s, x, y)
+            {
+                proven.push((b, i));
+            }
+            statement(&cx, &mut s, &st.kind);
+        }
+    }
+    proven
+}
+
+/// Whether `x / y` (or `x % y`) of integers cannot fail: `y != 0`, and for signed integers `y != -1` or `x` is not
+/// the smallest value.
+fn division_cannot_fail(cx: &Facts, s: &State, x: &Operand, y: &Operand) -> bool {
+    let int = |o: &Operand| match o {
+        Operand::Const(Const::Int { ty, .. }) => Some(*ty),
+        Operand::Copy(p) | Operand::Move(p) => cx.rel.place_ty(&cx.body.locals, p),
+        _ => None,
+    };
+    let Some(TyKind::Int(it)) = int(x).or_else(|| int(y)).map(|t| cx.rel.kind(t)) else { return false };
+    let (Some(vx), Some(vy)) = (cx.val(s, x), cx.val(s, y)) else { return false };
+    let k = known(cx, s, &[&vx, &vy]);
+    let holds = |op, a: &Val, b: &Val| k.compare(op, a, b, false) == Truth::Holds;
+    let nonzero = holds(CmpOp::Ne, &vy, &Val::Int(0));
+    let no_overflow = !it.is_signed() || holds(CmpOp::Ne, &vy, &Val::Int(-1)) || holds(CmpOp::Ne, &vx, &Val::Int(it.range().0));
+    nonzero && no_overflow
 }
 
 /// Removes the obligations of all bodies (after [`check`]).

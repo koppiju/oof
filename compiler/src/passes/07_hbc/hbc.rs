@@ -383,8 +383,9 @@ impl Hbc<'_, '_> {
         self.diags.extend(warnings);
         self.erase(mir);
 
-        // 6. overflow checks (not instrumentation sites: they have no verdicts and are not reported)
+        // 6. overflow and division checks (not instrumentation sites: they have no verdicts and are not reported)
         ranges::elide_overflow_checks(rel, &mut mir.bodies);
+        conditions::elide_division_checks(rel, &mut mir.bodies);
 
         // 7. loop versioning (the versioned bounds checks keep their verdicts: they remain in the original loops)
         versioning::version_loops(rel, &mut mir.bodies);

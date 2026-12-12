@@ -1,6 +1,8 @@
 //! Conditions (D86): obligations of preconditions at calls, facts in callees.
 
 use super::*;
+use crate::datastructures::ir::ast::BinOp;
+use crate::datastructures::ir::mir::{Rvalue, StatementKind};
 
 /// Compiles `src` and returns the messages of the condition errors.
 fn condition_errors(src: &str) -> Vec<String> {
@@ -65,9 +67,33 @@ fn lengths_of_arrays_and_slices() {
 }
 
 #[test]
-fn preconditions_remove_bounds_checks() {
-    let out = run("u32 get([]u32 xs, usize i: i < xs.len) { xs[i] }\nu8 main() { 0 }");
+fn preconditions_remove_bounds_and_division_checks() {
+    let out = run("u32 get([]u32 xs, usize i: i < xs.len) { xs[i] }\nu32 per(u32 t, u32 n: n > 0) { t / n }\nu8 main() { 0 }");
     assert!(out.all_proven("get", RtKind::BoundsCheck));
+    let statements = out.mir.bodies[&out.def("per")].blocks.iter().flat_map(|bb| &bb.statements);
+    let divisions: Vec<bool> = statements
+        .filter_map(|st| match &st.kind {
+            StatementKind::Assign(_, Rvalue::Binary(BinOp::Div, ..)) => Some(true),
+            StatementKind::Assign(_, Rvalue::UncheckedBinary(BinOp::Div, ..)) => Some(false),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(divisions, vec![false]);
+}
+
+#[test]
+fn signed_divisions_need_more_than_a_nonzero_divisor() {
+    let out = run("i32 f(i32 a, i32 b: b != 0) { a / b }\ni32 g(i32 a, i32 b: b > 0) { a / b }\nu8 main() { 0 }");
+    let checked = |f: &str| {
+        out.mir.bodies[&out.def(f)]
+            .blocks
+            .iter()
+            .flat_map(|bb| &bb.statements)
+            .any(|st| matches!(st.kind, StatementKind::Assign(_, Rvalue::Binary(BinOp::Div, ..))))
+    };
+    // `i32::MIN / -1` overflows
+    assert!(checked("f"));
+    assert!(!checked("g"));
 }
 
 #[test]
