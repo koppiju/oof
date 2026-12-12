@@ -1,0 +1,77 @@
+//@ run
+// `@nopanic` code may call every `try_` function of std (D-2026-12-12d): they report all failures as errors,
+// running out of memory included, and are `@nopanic` themselves.
+
+use std.io
+use std.env
+use std.fs::{ File, Path }
+use std.net::{ SocketAddr, TcpListener, TcpStream, UdpSocket, UnixListener, UnixStream }
+use std.process::{ Child }
+use std.random
+use std.random::{ Rng }
+use std.term
+use std.time::{ Duration }
+
+@nopanic
+pub u0 console() {
+    out := io::stdout()
+    out.try_write("text") catch {}
+    bytes := [104u8, 105]
+    out.try_write(&bytes) catch {}
+    out.try_write_line("") catch {}
+    out.try_flush() catch {}
+    input := io::stdin()
+    mut [u8; 4] buf = [0; 4]
+    discard input.try_read(&mut buf) catch { 0 }
+    mut [char; 4] text = ['\0'; 4]
+    discard input.try_read(&mut text) catch { 0 }
+    mut line := new [char]
+    discard input.try_read_line(&mut line) catch { false }
+    discard io::try_readln() catch { none }
+    discard io::try_readln("> ") catch { none }
+    discard io::try_read() catch { new [char] }
+    discard term::try_wait_input(Duration::from_nanos(0)) catch { false }
+}
+
+@nopanic
+pub u0 files(Path p) {
+    mut f := File::create(p) catch { return }
+    f.try_write_text("text") catch {}
+    bytes := [1u8, 2]
+    f.try_write_bytes(&bytes) catch {}
+    discard f.try_read_text() catch { new [char] }
+    discard f.try_read_bytes() catch { new [u8] }
+    g := f.try_clone() catch { return }
+    g->try_close() catch {}
+    f->try_close() catch {}
+}
+
+@nopanic
+pub u0 sockets(SocketAddr a) {
+    s := TcpStream::connect(a) catch { return }
+    s->try_close() catch {}
+    l := TcpListener::bind(a) catch { return }
+    l->try_close() catch {}
+    u := UdpSocket::bind(a) catch { return }
+    u->try_close() catch {}
+    us := UnixStream::connect("/nonexistent/socket") catch { return }
+    us->try_close() catch {}
+    ul := UnixListener::bind("/nonexistent/socket") catch { return }
+    ul->try_close() catch {}
+}
+
+@nopanic
+pub u0 system(Child child) {
+    discard env::try_current_dir() catch { new [char] }
+    mut [u8; 8] b = [0; 8]
+    random::try_fill(&mut b) catch {}
+    discard random::try_u64_value() catch { 0 }
+    discard Rng::try_from_entropy() catch { Rng::seeded(1) }
+    discard child->try_wait() catch { return }
+}
+
+u8 main() {
+    console()
+    files("try_functions_nopanic.txt")
+    0
+}

@@ -16,9 +16,11 @@ pub u0 fill([]mut u8 buf) { try_fill(buf)!! }
 pub u64 u64_value() { try_u64_value()!! }
 
 /// Like `fill`: fills all of `buf` with random bytes of the operating system. Errors: `Unsupported`, `Other`.
+@nopanic
 pub u0 try_fill([]mut u8 buf) !RandomErr { random::fill(buf)! }
 
 /// Like `u64_value`: a random number of the operating system. Errors: `Unsupported`, `Other`.
+@nopanic
 pub u64 try_u64_value() !RandomErr {
     mut [u8; 8] b = [0; 8]
     random::fill(&mut b)!
@@ -47,6 +49,7 @@ impl Rng {
     pub Rng from_entropy() { Rng::try_from_entropy()!! }
 
     /// Like `from_entropy`: a generator seeded by the operating system. Errors: those of `try_u64_value`.
+    @nopanic
     pub Rng try_from_entropy() !RandomErr { Rng::seeded(try_u64_value()!) }
 
     /// The next number, uniformly distributed over all `u64` values except 0.

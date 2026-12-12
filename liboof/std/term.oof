@@ -62,6 +62,7 @@ pub usize RESET_CAP = console::LEAVE_CAP
 pub u1 wait_input(Duration timeout) { try_wait_input(timeout)!! }
 
 /// Like `wait_input`, but returns the error if the system cannot wait.
+@nopanic
 pub u1 try_wait_input(Duration timeout) !ConsoleErr { console::wait_input(nanos(timeout))! }
 
 /// Whether the size of the terminal changed since the last call while raw mode was on; ask `size` for the new one.

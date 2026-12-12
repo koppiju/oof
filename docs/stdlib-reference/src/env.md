@@ -20,7 +20,7 @@ A program that never uses the arguments gets no code for them: only a program th
 | `pub usize arg_count()` | The number of command-line arguments, including the program name. |
 | `pub ?[char] var([]char name)` | A copy of the value of the environment variable `name`, or `none` if it is not set (or `name` is not a valid name). |
 | `pub [char] current_dir()` | The absolute path of the current working directory. Panics if it cannot be determined, which is rare (*since 0.0.9*, D218). |
-| `pub [char] try_current_dir() !EnvErr` | The same, returning the error: `NotFound` if the directory was removed, `Denied` if a directory on its path cannot be read, `Other` otherwise. *Since 0.0.9*; `current_dir` returned it before. |
+| `@nopanic pub [char] try_current_dir() !EnvErr \| HeapErr` | The same, returning the error: `NotFound` if the directory was removed, `Denied` if a directory on its path cannot be read, `Other` otherwise, `HeapErr::OutOfMemory` if no memory is left for the path (*since 0.0.12, preview*). Never panics. *Since 0.0.9*; `current_dir` returned it before. |
 
 ## Example
 

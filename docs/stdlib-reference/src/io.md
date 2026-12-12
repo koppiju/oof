@@ -33,7 +33,7 @@ methods of the prelude's traits: `s.write_all(bytes)` on a `TcpStream` is `TcpSt
 | Item | Description |
 |---|---|
 | `@copy pub enum EndErr(UnexpectedEnd)` | Why a stream ended too early: `read_exact` reached the end before its buffer was full. |
-| `pub enum IoErr = FsErr \| NetErr \| ConsoleErr \| EndErr` | Why a stream operation failed: the union enum of the error enums of all streams. Variants with the same name in several of them (`Interrupted`, `Invalid`, `Other`, ...) are named through their own enum: `FsErr::Interrupted`; the others bare: `UnexpectedEnd`. |
+| `pub enum IoErr = FsErr \| NetErr \| ConsoleErr \| EndErr \| HeapErr` | Why a stream operation failed: the union enum of the error enums of all streams, and `HeapErr` of [`std.mem`](mem.md) (`OutOfMemory`: no memory left for what was read; *since 0.0.12, preview*). Variants with the same name in several of them (`Interrupted`, `Invalid`, `Other`, ...) are named through their own enum: `FsErr::Interrupted`; the others bare: `UnexpectedEnd`. |
 | `pub trait Read` | A source of bytes. |
 | `usize mut.read([]mut u8 buf) !IoErr` | Required. Reads into the start of `buf`; returns the number of bytes read, 0 only at the end of the stream (or for an empty `buf`), possibly fewer than `buf.len` before the end. |
 | `u0 mut.read_exact([]mut u8 buf) !IoErr` | Fills all of `buf`, repeating partial reads; `UnexpectedEnd` if the stream ends first. |
@@ -96,7 +96,10 @@ line. At a terminal, the user ends a line with Enter and the input with Ctrl+D (
 redirected input ends with the pipe or file. Both return empty text at the end of the input, so an empty result
 from `readln` is either an empty line or the end; code that must tell them apart, such as a loop over the lines of a
 piped file, uses `io::try_readln()`, which returns `none` at the end. Reading standard input rarely fails, so
-`readln` and `read` panic if it does; `io::try_readln()` and `io::try_read()` return the error instead.
+`readln` and `read` panic if it does; `io::try_readln()` and `io::try_read()` return the error instead. Like every
+`try_` function of `std`, they never panic (they are `@nopanic`, *since 0.0.12, preview*, D-2026-12-12d): running out
+of memory for the text is the error `OutOfMemory` (of `HeapErr`, part of `IoErr`), so `@nopanic` code may read
+input.
 
 ```oof
 name := io::readln()    // one line: waits for Enter
@@ -118,9 +121,9 @@ name := io::readln(f"name of player {i} > ")
 | `pub [char] readln()` | The next line of standard input without its line break (`\n` or `\r\n`); a last line without a line break is read too; empty at the end of the input (like an empty line). Panics if reading fails. |
 | `pub [char] read()` | All of the rest of standard input, as text: reads until the end of the input (EOF), not one line; at a terminal until the user presses Ctrl+D, with piped input until the pipe or file ends. Empty if the input has ended already. For one line use `readln`. Panics if reading fails. |
 | `pub [char] readln([]char prompt)` | Writes `prompt` to standard output (no line break) and flushes it, then reads the next line like `readln()`. Empty at the end of the input. Panics if writing or reading fails. |
-| `pub ?[char] try_readln() !IoErr` | Like `readln`, but `none` at the end of the input (an empty line is `some("")`), and failing with the error of the console instead of panicking. |
-| `pub ?[char] try_readln([]char prompt) !IoErr` | Like `readln(prompt)` (shows the prompt, then reads a line), but `none` at the end of the input, and failing with the error of the console, from writing the prompt or reading, instead of panicking. |
-| `pub [char] try_read() !IoErr` | Like `read` (all of the input until its end, Ctrl+D at a terminal), failing with the error of the console instead of panicking. |
+| `@nopanic pub ?[char] try_readln() !IoErr` | Like `readln`, but `none` at the end of the input (an empty line is `some("")`), and failing with the error of the console, or `HeapErr::OutOfMemory` if no memory is left for the line, instead of panicking. |
+| `@nopanic pub ?[char] try_readln([]char prompt) !IoErr` | Like `readln(prompt)` (shows the prompt, then reads a line), but `none` at the end of the input, and failing with the error of the console, from writing the prompt or reading, or `OutOfMemory`, instead of panicking. |
+| `@nopanic pub [char] try_read() !IoErr` | Like `read` (all of the input until its end, Ctrl+D at a terminal), failing with the error of the console, or `OutOfMemory`, instead of panicking. |
 
 The functions share one buffer: standard input is read in chunks of `BUFFER_SIZE` bytes, so many lines cost few system
 calls. The buffer is per thread (a thread-local fixed array, so the functions need no lock and no runtime check): a
@@ -182,15 +185,15 @@ forms (*since 0.0.9*, D218): the plain one panics with the error and the call, t
 | `pub u0 .write([]char text)`, `.write([]u8 bytes)` | Writes all of `text` (or `bytes`), repeating partial writes. Panics if writing fails. |
 | `pub u0 .write_line([]char text)` | Writes `text` and a line break. Panics if writing fails. |
 | `pub u0 .flush()` | Writes the buffered output now; does nothing for standard error. Panics if writing fails. |
-| `pub u0 .try_write([]char text) !ConsoleErr`, `.try_write([]u8 bytes)` | Like `write`, returning the error: `BrokenPipe` if the reader has gone, or another id of `ConsoleErr`. |
-| `pub u0 .try_write_line([]char text) !ConsoleErr` | Like `write_line`, returning the error. |
-| `pub u0 .try_flush() !ConsoleErr` | Like `flush`, returning the error. |
+| `@nopanic pub u0 .try_write([]char text) !ConsoleErr`, `.try_write([]u8 bytes)` | Like `write`, returning the error: `BrokenPipe` if the reader has gone, or another id of `ConsoleErr`. |
+| `@nopanic pub u0 .try_write_line([]char text) !ConsoleErr` | Like `write_line`, returning the error. |
+| `@nopanic pub u0 .try_flush() !ConsoleErr` | Like `flush`, returning the error. |
 | `@copy pub struct Reader()` | The reader of standard input. Implements `Read`. |
 | `pub Reader stdin()` | The reader of standard input. |
 | `pub usize .read([]mut u8 buf)` | Reads into the start of `buf`, after flushing standard output. Returns the number of bytes read, 0 at the end of the input; it may be fewer than are available. Panics if reading fails. |
 | `pub usize .read([]mut char buf)` | The same for text. |
-| `pub usize .try_read([]mut u8 buf) !ConsoleErr`, `.try_read([]mut char buf)` | Like `read`, returning the error. |
-| `pub u1 .try_read_line(&mut [char] line) !ConsoleErr` | Like `read_line`, returning the error. |
+| `@nopanic pub usize .try_read([]mut u8 buf) !ConsoleErr`, `.try_read([]mut char buf)` | Like `read`, returning the error. |
+| `@nopanic pub u1 .try_read_line(&mut [char] line) !ConsoleErr \| HeapErr` | Like `read_line`, returning the error, or `OutOfMemory` if no memory is left for the line. |
 | `pub u1 .read_line(&mut [char] line)` | Reads the next line of standard input into `line`, replacing its contents, without the line break (`\n` or `\r\n`); a last line without a line break is read too. Returns `false` at the end of the input. Reads byte by byte, so nothing after the line is consumed (a started program or a later `BufReader` sees the rest); for many lines `io::try_readln()` or a `BufReader` is faster. Panics if reading fails. *Since 0.0.9*; replaces the function `io::read_line()`. |
 
 ## Buffered streams

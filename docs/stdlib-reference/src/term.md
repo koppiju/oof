@@ -47,7 +47,7 @@ write `\r\n`). Only one `RawMode` can exist at a time. Read the keys with `io::s
 | `pub u1 is_terminal()` | Whether standard input and standard output are both terminals, not files or pipes. |
 | `pub ?Size size()` | The size of the terminal; `none` if the program does not run in one. |
 | `pub u1 wait_input(Duration timeout)` | Waits until standard input has a key (or any input), at most `timeout`, after writing the buffered output. False after the timeout and when a signal interrupted the wait, such as a change of the terminal's size in raw mode. Panics if the system cannot wait (rare). |
-| `pub u1 try_wait_input(Duration timeout) !ConsoleErr` | Like `wait_input`, but returns the error. |
+| `@nopanic pub u1 try_wait_input(Duration timeout) !ConsoleErr` | Like `wait_input`, but returns the error. |
 | `pub u1 size_changed()` | Whether the size of the terminal changed since the last call while raw mode was on. |
 | `pub usize RESET_CAP` | The longest reset sequence `enter_with` accepts (256 bytes). |
 

@@ -12,6 +12,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `v.try_append(items)` fail with `HeapErr::OutOfMemory` (re-exported by `std.mem` from `sal.heap`) when no memory
   is left, and leave the array unchanged; `push` and `append` still panic. A `push` onto an array that a successful
   reservation made room for is known not to allocate, so `@nopanic` code can grow arrays (D-2026-12-12d).
+- Every `try_` function of `std` is `@nopanic` and reports all failures as errors, running out of memory included
+  (D-2026-12-12d), so `@nopanic` code may call `io::try_readln`, the `try_` methods of files, sockets and the
+  console, `env::try_current_dir`, `random::try_fill`, ... The plain forms (`readln`, ...) still panic.
+  **Breaking:** `File::try_read_text` and `try_read_bytes` fail with `FsErr | HeapErr`, `env::try_current_dir` with
+  `EnvErr | HeapErr` (also `sal.env::current_dir`), `io::Reader::try_read_line` with `ConsoleErr | HeapErr`, and
+  `IoErr` includes `HeapErr` (`OutOfMemory`): a function that forwards these errors with `!` adds `HeapErr` to its
+  error type, and an exhaustive `match` on `IoErr` gets the arm `OutOfMemory`.
 - Arithmetic that panics whenever it runs is a compile error also when its operands are variables: the range
   analysis that removes overflow checks reports `x + 3` after `u32 x = u32::MAX`, a division by a variable that is
   always 0, a shift by a variable that is always out of range and the negation of a variable that is always the

@@ -9,7 +9,7 @@ function states such a promise, and the compiler checks it:
 | Attribute | The function, and everything it may call, never ... |
 |---|---|
 | `@nowait` | blocks: no `lock` block that another thread may hold, no join or cancel of a task, no task start, no blocking system call (sleeping, reading the console or a file, waiting on an address or for a process) |
-| `@nopanic` | panics: no runtime check that may fail, no integer operation whose overflow (or division by zero, or out-of-range shift) is not excluded, no `!!` or `oof e!!`, no allocation (an allocation panics when memory is exhausted) |
+| `@nopanic` | panics: no runtime check that may fail, no integer operation whose overflow (or division by zero, or out-of-range shift) is not excluded, no `!!` or `oof e!!`, no allocation that panics when memory is exhausted (the fallible growth `try_push`, `try_reserve`, `try_append` reports it as an error instead, *since 0.0.12, preview*) |
 | `@noalloc` | allocates heap memory: no `new`, no growth of a growable array (`push`), no task start (its task), no formatted output (its text buffer), no destruction of a recursive structure (the runtime's work list may grow) |
 
 ```oof
@@ -135,7 +135,12 @@ helpers of `std.num` and `std.bits`, the float helpers of `std.math` and every o
 `sal.thread::yield_now` are `@nopanic @noalloc` but may wait. Of `sal.net`, the functions that only create,
 configure, inspect or close sockets are `@nowait @nopanic @noalloc`; accepting, connecting, the transfers, `poll`
 and `resolve` may wait. The SAL interface declares them, so every port keeps
-them. The compiler checks the declarations of the library like those of the program.
+them. Every `try_` function of `std` is `@nopanic` (*since 0.0.12, preview*, D-2026-12-12d): it reports every
+failure as an error, memory exhaustion included (`HeapErr::OutOfMemory`), so `@nopanic` code may read input
+(`io::try_readln`), files, sockets and the environment. The plain forms (`io::readln`, ...) still panic. The growth
+methods `try_push`, `try_reserve` and `try_append` are not `@nopanic` themselves, as their relocation check (no link
+into the elements) depends on the caller; a `@nopanic` caller whose checks are proven may call them. The compiler
+checks the declarations of the library like those of the program.
 
 ## Interrupt handlers
 

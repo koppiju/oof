@@ -31,9 +31,10 @@ the error before). Both consume the file. The methods of `Path` that open files 
 
 ```oof
 use std.fs::{ File, FsErr, Path }
+use std.mem::{ HeapErr }
 
 // The text of the file `p`. The file is closed when `f` goes out of scope, also where `try_read_text` fails.
-[char] text_of(Path p) !FsErr {
+[char] text_of(Path p) !FsErr | HeapErr {
     mut f := File::open(p)!
     f.try_read_text()!
 }
@@ -126,7 +127,7 @@ mut f := fs::OpenOptions().read().write().create_new().mode(Permissions::from_mo
 | Function | Description |
 |---|---|
 | `pub u0 close(Self f)` | `f->close()`: closes the file, consuming the handle, which is released also when closing fails. Panics if closing fails, which rarely happens but means that written data may be lost. |
-| `pub u0 try_close(Self f) !FsErr` | `f->try_close()`: the same, returning the error (from `sal.fs`). |
+| `@nopanic pub u0 try_close(Self f) !FsErr` | `f->try_close()`: the same, returning the error (from `sal.fs`). |
 | `@implicit pub u0 drop(Self self)` | Closes the file and ignores a failure; runs by itself wherever a file is destroyed (*since 0.0.16*; before, only where an error left a function, and `f->drop()` called it). `discard f` runs it early. |
 
 A call of `close` with `!`, `!!` or `catch` is an error whose fix calls `try_close`.
@@ -136,7 +137,7 @@ A call of `close` with `!`, `!!` or `catch` is an error whose fix calls `try_clo
 | Function | Description |
 |---|---|
 | `pub File .clone()` | `g := f.clone()`: a second handle to the same open file, closed on its own; both share the position and the open flags, and the file stays open until both are closed. Panics if the process has no descriptor left, which rarely happens (D218). *Since 0.0.9.* |
-| `pub File .try_clone() !FsErr` | The same, returning the error (`TooMany`, `Other`; from `sal.fs`). |
+| `@nopanic pub File .try_clone() !FsErr` | The same, returning the error (`TooMany`, `Other`; from `sal.fs`). |
 
 `clone` is an ordinary method, not the `Clone` trait: `File` does not implement `Clone`, since the
 new handle shares the open file instead of being an independent copy, so generic code bounded by `T: Clone` does not
@@ -178,10 +179,10 @@ two
 | `pub [u8] mut.read_bytes()` | The rest of the file, from its position to its end. Panics if reading fails. |
 | `pub u0 mut.write_text([]char text)` | Writes all of `text` at the position (at the end in append mode), repeating partial writes. Panics if writing fails. |
 | `pub u0 mut.write_bytes([]u8 bytes)` | Writes all of `bytes`, like `write_text`. Panics if writing fails. |
-| `pub [char] mut.try_read_text() !FsErr` | Like `read_text`, returning the error (`IsDir`, `Invalid` for a file not open for reading, `Other`); the text read before it is lost. |
-| `pub [u8] mut.try_read_bytes() !FsErr` | Like `read_bytes`, returning the error. |
-| `pub u0 mut.try_write_text([]char text) !FsErr` | Like `write_text`, returning the error (`NoSpace`, `Invalid` for a file not open for writing, `Other`); an unknown part has been written then. |
-| `pub u0 mut.try_write_bytes([]u8 bytes) !FsErr` | Like `write_bytes`, returning the error. |
+| `@nopanic pub [char] mut.try_read_text() !FsErr \| HeapErr` | Like `read_text`, returning the error (`IsDir`, `Invalid` for a file not open for reading, `Other`, or `HeapErr::OutOfMemory` if no memory is left for the text); the text read before it is lost. Never panics. |
+| `@nopanic pub [u8] mut.try_read_bytes() !FsErr \| HeapErr` | Like `read_bytes`, returning the error. Never panics. |
+| `@nopanic pub u0 mut.try_write_text([]char text) !FsErr` | Like `write_text`, returning the error (`NoSpace`, `Invalid` for a file not open for writing, `Other`); an unknown part has been written then. |
+| `@nopanic pub u0 mut.try_write_bytes([]u8 bytes) !FsErr` | Like `write_bytes`, returning the error. |
 
 ### Streams
 

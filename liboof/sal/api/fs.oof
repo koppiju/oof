@@ -224,10 +224,12 @@ impl File {
     /// A second handle to the same open file, which the caller owns: both share the position, so a
     /// read or seek through one moves it for the other, and the open flags (append mode). The file stays open until
     /// both are closed. The new descriptor is not inherited by started programs. Errors: `TooMany`, `Other`.
+    @nopanic
     pub File .try_clone() !FsErr
 
     /// Closes the file: `f->try_close()`. Consumes the handle, which is released also when closing fails; an error
     /// then means that written data may be lost. `std.fs` adds `f->close()`, which panics on that rare failure.
+    @nopanic
     pub u0 try_close(Self f) !FsErr
 
     /// Closes the file and ignores a failure: runs by itself wherever a file is destroyed (it goes out of scope, is
@@ -307,6 +309,7 @@ impl Dir {
     pub ?DirEntry mut.next([]mut char name) !FsErr
 
     /// Closes the directory: `d->try_close()`. Consumes the handle, which is released also when closing fails.
+    @nopanic
     pub u0 try_close(Self d) !FsErr
 
     /// Closes the directory and ignores a failure: runs by itself wherever a directory is destroyed (it goes out of
@@ -348,6 +351,7 @@ impl DirHandle {
     pub u0 mut.remove_dir([]char name) !FsErr
 
     /// Closes the handle: `h->try_close()`. Consumes it, which is released also when closing fails.
+    @nopanic
     pub u0 try_close(Self h) !FsErr
 
     /// Closes the handle and ignores a failure: runs by itself wherever a handle is destroyed (it goes out of scope, is

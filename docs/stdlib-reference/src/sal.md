@@ -194,7 +194,7 @@ its path cannot be read; `Invalid`: the request is invalid on this system; `Othe
 | `pub usize arg_count()` | The number of command-line arguments, including the program name. |
 | `pub ?[char] arg(usize i)` | A copy of the command-line argument `i` (0: the program name as it was started), or `none` if there are fewer arguments. |
 | `pub ?[char] var([]char name)` | A copy of the value of the environment variable `name`, or `none` if it is not set (or `name` is no valid name). |
-| `pub [char] current_dir() !EnvErr` | The current working directory. |
+| `@nopanic pub [char] current_dir() !EnvErr \| HeapErr` | The current working directory; `HeapErr::OutOfMemory` (of `sal.heap`) if no memory is left for it (*since 0.0.12, preview*). |
 
 The arguments cost nothing in programs that do not use them: the posix port's `sal.env` receives them through an
 *entry hook*, which the compiler emits (with a C `main(int argc, char **argv)`) only in programs that use the
