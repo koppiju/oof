@@ -34,11 +34,13 @@ pub struct Limits {
     pub statements: usize,
     /// maximum nesting depth of blocks
     pub block_depth: usize,
+    /// the weight of context blocks among the statements that may nest
+    pub context_weight: usize,
 }
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { statements: 36, block_depth: 3 }
+        Limits { statements: 36, block_depth: 3, context_weight: 5 }
     }
 }
 

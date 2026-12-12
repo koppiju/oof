@@ -87,7 +87,7 @@ impl Gen {
             (Replace, 6),
             (Swap, 6),
             (Relink, 8),
-            (Context, if nest { 5 } else { 0 }),
+            (Context, if nest { self.limits.context_weight } else { 0 }),
             (SmuLet, 1),
             (SmuLock, 4),
         ];

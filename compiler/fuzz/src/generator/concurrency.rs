@@ -19,8 +19,9 @@ use super::scope::Place;
 use super::types::{SLOT, Ty};
 
 /// Helper items of programs with contexts: `fz_signal(&f)` sets a flag, `fz_wait(&f)` spins until it is set and
-/// clears it.
+/// clears it; `fz_join(p)` joins a promise passed to it (D149: the join of the caller's context is visible there).
 pub const SYNC_HELPERS: &[&str] = &[
+    "i32 fz_join(Promise[i32] p) { p->join() }",
     "u0 fz_signal(&smu u1 f) { lock *f as mut s { s = true } }",
     "u0 fz_wait(&smu u1 f) {",
     "    mut waiting := true",
@@ -152,7 +153,10 @@ impl Gen {
 
     /// Joins `promise` and uses its value.
     fn join(&mut self, promise: &str, result: Ty) {
-        let joined = format!("Promise::join({promise})");
+        let joined = match result == Ty::Int && self.rng.chance(40) {
+            true => format!("fz_join({promise})"),
+            false => format!("Promise::join({promise})"),
+        };
         if result != Ty::Int {
             let name = self.fresh("x");
             let mutable = self.rng.chance(50);
