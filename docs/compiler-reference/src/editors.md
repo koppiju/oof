@@ -28,7 +28,8 @@ Bookkeeping and blocking operations that remain are shown the same way; entries 
 - an **arithmetic check**: an overflow of `+`, `-`, `*` or of the negation of a signed integer, a division or
   remainder by a divisor that may be 0 (or `MIN / -1`), a shift by an amount that may be out of range. These have
   severity *hint* and the diagnostic code `arithmetic`, so editors show them unobtrusively (VS Code: faint dots
-  under the operation) and clients can style them apart. They are the integer operations that `--report=panics`
+  under the operation) and clients can style them apart; their range is the operation itself (`s + x` of
+  `s = s + x`, the whole `s += x`). They are the integer operations that `--report=panics`
   lists ([capabilities](../../language-reference/book/items/capabilities.html#reports)); an arithmetic check
   panics but never makes the program unsafe, so they can usually be neglected.
 

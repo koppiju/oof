@@ -272,8 +272,8 @@ enum NoteKind {
     Arithmetic,
 }
 
-/// The message of the only diagnostic of `text`, checked to be a note of a remaining runtime check of `kind` at
-/// `needle`.
+/// The message of the only diagnostic of `text`, checked to be a note of a remaining runtime check of `kind` that
+/// marks exactly `needle` (for an operation: the operation, not the assignment it is part of).
 fn only_note(client: &mut Client, main: &str, text: &str, needle: &str, kind: NoteKind) -> String {
     let diagnostics = client.diagnostics(main);
     assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
@@ -283,7 +283,7 @@ fn only_note(client: &mut Client, main: &str, text: &str, needle: &str, kind: No
         NoteKind::Arithmetic => (json!(4), json!("arithmetic")),
     };
     assert_eq!((&d["severity"], &d["code"], &d["source"]), (&severity, &code, &json!("oof-hbc")), "{d}");
-    assert_eq!(d["range"]["start"], position(text, needle, 0), "{d}");
+    assert_eq!(d["range"], range_of(text, needle, 0), "{d}");
     d["message"].as_str().unwrap().to_string()
 }
 
@@ -296,18 +296,33 @@ fn unproven_overflow_checks_are_reported() {
     let text = "u32 sum([]u32 a) {\n    mut u32 s = 0\n    for x in a { s = s + x }\n    s\n}\n\
                 u8 main() {\n    _x := sum([1, 2])\n    0\n}\n";
     client.open(&main, text);
-    let message = only_note(&mut client, &main, text, "s = s + x", NoteKind::Arithmetic);
-    let headline = "runtime check in `sum`: `s = s + x` may overflow, and the compiler cannot prove that the result fits in \
+    let message = only_note(&mut client, &main, text, "s + x", NoteKind::Arithmetic);
+    let headline = "runtime check in `sum`: `s + x` may overflow, and the compiler cannot prove that the result fits in \
                     `u32`";
     assert_eq!(message, headline);
-    let hover = client.hover(&main, text, "s = s + x", 0).unwrap();
-    assert!(hover.contains("- What is checked: the program checks at run time that the result of `s = s + x` fits"), "{hover}");
+    let hover = client.hover(&main, text, "s + x", 0).unwrap();
+    assert!(hover.contains("- What is checked: the program checks at run time that the result of `s + x` fits"), "{hover}");
     assert!(hover.contains("- Why it can't be proven: the compiler follows the ranges"), "{hover}");
     assert!(hover.contains("compute in a wider type (`a as u64 + b as u64`)"), "{hover}");
     assert!(hover.contains("the wrapping `+%` or the saturating `+|`"), "{hover}");
     let guarded = text.replace("s = s + x }", "if s <= 1000 && x <= 1000 { s = s + x } }");
     client.change(&main, 2, &guarded);
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    client.shutdown();
+}
+
+/// The note of an arithmetic check marks its own operation: each operation of a nested expression separately, and
+/// a compound assignment as a whole (it is the operation).
+#[test]
+fn arithmetic_notes_mark_their_operation() {
+    let main = uri(&workspace("operation_ranges").join("main.oof"));
+    let mut client = Client::start();
+    let text = "u32 f(u32 a, u32 b, u32 c) {\n    mut u32 s = 0\n    s = a * b + c\n    s += c\n    s\n}\n\
+                u8 main() {\n    _x := f(1, 2, 3)\n    0\n}\n";
+    client.open(&main, text);
+    let mut ranges: Vec<Value> = client.diagnostics(&main).iter().map(|d| d["range"].clone()).collect();
+    ranges.sort_by_key(|r| (r["start"]["line"].as_u64(), r["start"]["character"].as_u64(), r["end"]["character"].as_u64()));
+    assert_eq!(ranges, [range_of(text, "a * b", 0), range_of(text, "a * b + c", 0), range_of(text, "s += c", 0)]);
     client.shutdown();
 }
 
@@ -683,6 +698,13 @@ fn position(text: &str, needle: &str, n: usize) -> Value {
     let line_start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
     let line = text[..offset].matches('\n').count();
     json!({ "line": line, "character": text[line_start..offset].encode_utf16().count() })
+}
+
+/// The LSP range of the `n`-th occurrence of `needle` (on one line) in `text`.
+fn range_of(text: &str, needle: &str, n: usize) -> Value {
+    let start = position(text, needle, n);
+    let end = start["character"].as_u64().unwrap() + needle.encode_utf16().count() as u64;
+    json!({ "start": start, "end": { "line": start["line"], "character": end } })
 }
 
 /// The parameters of a request about the `n`-th occurrence of `needle` in the document `uri` with contents `text`.

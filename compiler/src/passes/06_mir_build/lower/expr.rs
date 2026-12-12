@@ -102,6 +102,9 @@ impl Builder<'_, '_> {
         if !self.tcx.needs_destroy(ty) && !self.tcx.holds_owners(ty) {
             let rv = self.rvalue(value);
             let p = self.place(place);
+            if matches!(rv, Rvalue::Binary(..) | Rvalue::Unary(..)) {
+                self.body.operation_spans.insert(self.origin.span, self.hir.expr(value).span);
+            }
             self.assign(p.clone(), rv);
             return p;
         }
