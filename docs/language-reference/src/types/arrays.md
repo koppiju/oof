@@ -7,7 +7,7 @@
 
 ```oof
 [u32; 3] a = [1, 2, 3]
-[u8; 64] buf = [0; 64]        // repetition: the element is copied (Copy) or cloned (Clone) N-1 times
+[u8; 64] buf = [0; 64]        // repetition: the element is copied (Copy) N-1 times; cloning (Clone) is planned
 ```
 
 The brackets come first: `T[]` (as in C or Java) is an error that names the element type and proposes `[T; N]` or

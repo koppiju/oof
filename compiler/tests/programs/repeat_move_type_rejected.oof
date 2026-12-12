@@ -1,0 +1,11 @@
+//@ compile-fail: repeating a value of the move type `Item` is not supported yet
+// A repetition copies its element; a move type cannot be repeated, not even one implementing `Clone` (cloning the
+// element is planned).
+@impl(Clone)
+struct Item(u32 v)
+
+u8 main() {
+    x := Item(1)
+    a := [x; 2]
+    a[0].v as u8
+}

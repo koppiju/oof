@@ -1,0 +1,13 @@
+//@ compile-fail: use of moved value `x`
+// The fields of a constructor take over their values like the arguments of a call: one value cannot become two
+// fields.
+use std.io
+struct Item(u32 v)
+struct Pair(*Item a, *Item b)
+
+u8 main() {
+    x := new Item(1)
+    p := Pair(x, x)
+    io::println(f"{p.a.v}")
+    0
+}

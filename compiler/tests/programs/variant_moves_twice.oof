@@ -1,0 +1,15 @@
+//@ compile-fail: use of moved value `x`
+// An enum variant constructor moves its fields one after the other, like a struct constructor.
+use std.io
+struct Item(u32 v)
+enum Shape(Two(*Item a, *Item b), Empty)
+
+u8 main() {
+    x := new Item(1)
+    s := Shape::Two(x, x)
+    match s {
+        Shape::Two(a, b) => io::println(f"{a.v + b.v}"),
+        Shape::Empty => {},
+    }
+    0
+}

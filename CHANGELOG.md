@@ -27,6 +27,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   braces of multi-line blocks and breaking of over-long lines, keeping comments and blank lines; optional rules
   `trailing-comma` (on by default), `sort-uses` and `blank-lines`, configured in `[fmt]` of `poof.toml`. The
   formatter checks that the formatted text keeps the program's tokens and parses before it writes a file.
+- Fixed (memory safety): one expression could move the same value twice: `[x, x]`, `Pair(x, x)`,
+  `Shape::Two(x, x)` and `f(x, x)` with `x` of a move type compiled (also as `[v, v]` in a generic function
+  instantiated with a move type), and the value was destroyed twice at run time. The operands of an expression are
+  now checked one after the other, so the second use is reported as a use of a moved value, labelled "moved here
+  more than once" (also for `new [x, x]`, which was rejected already but blamed an earlier loop iteration).
 - Fixed (memory safety): the object invariants could keep a claim that a function no longer establishes. A
   function with many copies of searches is checked again without them, and that body may take in the copies of
   other small callees, with calls of their own; the check of the function was then not repeated when a fact of
