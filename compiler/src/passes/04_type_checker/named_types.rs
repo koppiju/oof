@@ -1,0 +1,75 @@
+//! The part shared by type aliases (`use <type> as Name[params]`) and `ext` types (`ext <type> as Name[params]`,
+//! D150): the name and the type parameters of the declaration, and the lowering of its type.
+//!
+//! The parameters are the names in brackets after the name (`use [T] as List[T]`). Like the parameters of an impl
+//! header (D122) they must not name anything visible, so a parameter never shadows a type; every parameter must occur
+//! in the type.
+
+use super::Checker;
+use super::types::is_primitive_type;
+use crate::datastructures::ir::ast;
+use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::generics::Generics;
+use crate::datastructures::types::ty::{TyId, TyKind};
+
+impl<'p> Checker<'p> {
+    /// Checks the name and declares the type parameters of the `what` (`"alias"`, `` "`ext` type" ``) `def`
+    /// declared by `named` in the current module.
+    pub(super) fn declare_named_type(&mut self, def: DefId, named: &ast::NamedType, what: &str) {
+        if is_primitive_type(&named.name.name) {
+            let d = self
+                .err(named.name.span, format!("`{}` is a primitive type and cannot name an {what}", named.name.name))
+                .note("the names of the primitive types are reserved: every use would name the primitive type")
+                .hint(format!("choose another name for the {what}"));
+            self.emit(d);
+        }
+        for p in &named.generics {
+            if is_primitive_type(&p.name.name) || self.program.lookup(self.module, &p.name.name).is_some() {
+                let msg = format!(
+                    "`{}` names something visible here, so it cannot be a parameter of `{}`",
+                    p.name.name, named.name.name
+                );
+                let d = self
+                    .err(p.name.span, msg)
+                    .note(format!(
+                        "the names in brackets after the name of an {what} are its type parameters; a parameter must \
+                         not hide a visible name"
+                    ))
+                    .hint(format!("use a name that is not taken, e.g. `{}[T]`", named.name.name));
+                self.emit(d);
+            }
+        }
+        let generics = self.lower_generics(&Generics::default(), &named.generics);
+        if !generics.is_empty() {
+            self.item_generics.insert(def, generics);
+        }
+    }
+
+    /// The type of the `what` `def` declared by `named` in `module`, in terms of its parameters (`Param 0 ..`).
+    /// Can be called while other code is checked: the context is restored.
+    pub(super) fn lower_named_type(&mut self, def: DefId, module: ModuleId, named: &ast::NamedType, what: &str) -> TyId {
+        let outer = (self.module, self.self_ty, self.self_def, std::mem::take(&mut self.generics));
+        self.enter_module(module);
+        self.generics = self.generics_of(def);
+        let ty = self.lower_ty(&named.target);
+        self.check_params_used(named, ty, what);
+        (self.module, self.self_ty, self.self_def, self.generics) = outer;
+        ty
+    }
+
+    /// Every parameter must occur in the type (it could not be inferred from the type otherwise).
+    fn check_params_used(&mut self, named: &ast::NamedType, ty: TyId, what: &str) {
+        for (i, p) in named.generics.iter().enumerate() {
+            let mut used = false;
+            self.types.visit_ty(ty, &mut |k| used |= matches!(k, TyKind::Param { index, .. } if *index as usize == i));
+            if !used {
+                let d = self
+                    .err(p.name.span, format!("the parameter `{}` does not occur in the type of the {what}", p.name.name))
+                    .local_label(named.target.span, format!("the type of `{}`", named.name.name))
+                    .note(format!("the {what} is made from its type; a parameter that does not occur in it has no meaning"))
+                    .hint(format!("remove `{}`, or use it in the type", p.name.name));
+                self.emit(d);
+            }
+        }
+    }
+}

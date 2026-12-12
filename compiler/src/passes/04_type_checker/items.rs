@@ -41,6 +41,7 @@ impl<'p> Checker<'p> {
             ast::ItemKind::Use(_) => {}
             ast::ItemKind::Alias(a) => {
                 if let Some(d) = self.def_of(module, item.id) {
+                    self.declare_named_type(d, a, "alias");
                     self.alias_items.insert(d, (module, item, a));
                 }
             }

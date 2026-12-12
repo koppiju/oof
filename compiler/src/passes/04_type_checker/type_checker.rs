@@ -62,6 +62,7 @@ mod impl_instances;
 mod infer;
 mod init_order;
 mod items;
+mod named_types;
 mod place;
 mod signatures;
 mod structs;
