@@ -125,10 +125,12 @@ impl Summaries {
     }
 
     /// Whether the context function `f` is *quiet* about its link parameter `i`: it keeps neither the link nor a
-    /// link it finds in the storage the link points into, and
-    /// leaves the region the link points into alone ([`RegionSummary::untouched`]).
+    /// link it finds in the storage the link points into, stores neither behind another parameter (where it would
+    /// outlive the context), and leaves the region the link points into alone ([`RegionSummary::untouched`]).
     pub fn quiet_context(&self, f: DefId, i: usize) -> bool {
-        let keeps_nothing = self.retains(f, i) == Some(false) && self.leaks(f, i) == Some(false);
+        let keeps_nothing = self.retains(f, i) == Some(false)
+            && self.leaks(f, i) == Some(false)
+            && self.mixes(f, i).is_empty();
         keeps_nothing && self.regions.get(&f).is_some_and(|r| r.untouched(i))
     }
 

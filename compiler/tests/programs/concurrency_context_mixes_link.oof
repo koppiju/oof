@@ -1,0 +1,18 @@
+//@ panic: the value is not isolated
+// Regression (fuzz finding 033): a context stores a link to `cs`, which it uses by link, into the object `x` owns,
+// so the link outlives the context. The context is not quiet about `cs` (D149 lends only links that end with the
+// context): `cs` keeps its count, and the isolation check of the next context, which gets `x`, fails in both modes.
+struct S0(i32 v, ?&i32 f1)
+
+u8 main() {
+    mut i32 cs = 0
+    mut *mut S0 x = new S0(1, none)
+    p := context {
+        mut *mut S0 old = replace(&mut x, new S0(1, some(&cs)))
+        1
+    }
+    cs += Promise::join(p)
+    q := context { x.v }
+    i32 r = Promise::join(q)
+    0
+}
