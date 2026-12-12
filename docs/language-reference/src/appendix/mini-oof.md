@@ -37,7 +37,7 @@ to `*mut T` ([Frozen values](../types/indirection.md#frozen-values)). Slices are
 | Implicit conversions | `bool → char → int → float`, chains of up to three conversions, `&T → #T`, `[T; N] → [T]` | only lossless numeric widening, never chained; raw pointers and buffers need explicit operations ([Conversions](../types/conversions.md)) |
 | `if`/`while` conditions | may be implicitly converted to `bool` | must have type `u1` |
 | `if` | not usable as a value in the compiler | an expression with a value ([Control flow](../expr/control-flow.md)) |
-| Shadowing | not allowed | allowed in nested scopes, not in the same scope ([Blocks](../expr/blocks.md#shadowing)) |
+| Shadowing | not allowed | not allowed either, also not of items (*since 0.0.7*; [Blocks](../expr/blocks.md#no-shadowing)) |
 | Indexing | `a[i]` yields a link `&T`; reads are written `*a[i]` | `a[i]` is a place of type `T` ([Arrays](../types/arrays.md)) |
 | String literals | `[char; len]` without terminating zero | `[]char` to static storage, zero byte stored after the end ([Literals](../lexical/literals.md)) |
 | `[e; n]` | `e` evaluated `n` times | `e` evaluated once and copied or cloned |

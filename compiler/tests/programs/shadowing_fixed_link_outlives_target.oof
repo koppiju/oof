@@ -1,0 +1,22 @@
+//@ compile-fail: destroying `b` at the end of the scope, but `ref` may still link into it and is used afterwards
+// The owner's report behind D152: `ref := max(&a, &b)` in the inner block declared a second `ref` (now an error
+// that proposes `ref = ..`). With the assignment, `ref` may link to `b`, which dies at the end of the block before
+// `ref.x` is read: rejected by D124.
+use std.io
+
+struct Point(u32 x, u32 y)
+
+&Point max(&Point a, &Point b) {
+    if a.x > b.x { a } else { b }
+}
+
+u8 main() {
+    a := Point(1, 2)
+    &Point ref
+    {
+        b := Point(3, 4)
+        ref = max(&a, &b)
+    }
+    io::println(f"{ref.x}")
+    0
+}

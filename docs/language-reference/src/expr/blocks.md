@@ -97,26 +97,46 @@ When a scope is left — normally, or by `return`, `break`, `continue`, a thrown
 loop — the variables declared in it that are live are destroyed, in reverse declaration order (see
 [Object lifecycle](../ownership/lifecycle.md) and [Destruction](../hbc/destruction.md)).
 
-### Shadowing
+### No shadowing
 
-A local variable may have the same name as a variable of an *enclosing* scope or as an item; inside its scope the
-name refers to the inner variable. Two variables declared in the *same* scope must have different names, and a
-local variable must not have the same name as a parameter of the function in the outermost block of the body.
+Names are not shadowed (*since 0.0.7*, D152): in a function, a name denotes one variable from its declaration to
+the end of its scope. Declaring a variable — with `:=`, a typed declaration, a pattern binding (`match` arms,
+`if`/`while` conditions), the variable of a `for` loop, the binding of a `lock` block or of a `catch`, an unpacking
+declaration, a lambda parameter — is an error if the name is already taken there:
+
+- by a parameter of the function, or by a variable that is visible at that point (declared earlier in the same
+  block or in an enclosing one);
+- by an item visible in the module: a global variable, a function, a type, a trait, an error set, an imported name
+  or a module alias (`io` after `use std.io`).
+
+Variables of sibling blocks may have the same name: the first is no longer visible where the second is declared.
+The error labels both declarations; for `x := e` whose type fits a variable `x` that may be assigned, it proposes
+the assignment `x = e` as a quick fix.
 
 ```oof
 u32 f(u32 x) {
     u32 y = 1
-    u32 y = 2           // error: y is already declared in this scope
-    u32 x = 3           // error: x is a parameter
+    u32 y = 2           // error: `y` is already declared in this scope
+    u32 x = 3           // error: `x` is a parameter of this function
     {
-        u32 y = y + 1   // ok: shadows the outer y; the initializer refers to the outer y
+        u32 y = y + 1   // error: `y` is already declared in an enclosing block
+        u32 f = 0       // error: `f` is already the name of the function `f`
     }
+    { z := 1 }
+    { z := 2 }          // fine: the first `z` is not visible here
     y
 }
 ```
 
-The initializer of a declaration is evaluated before the new name comes into scope; it refers to any previous
-variable of the same name.
+The rule removes a class of mistakes in which an inner declaration was meant as an assignment:
+
+```oof
+&Point ref
+{
+    ref := max(&a, &b)  // error: `ref` is already declared in an enclosing block; fix: `ref = max(&a, &b)`
+}
+io::println(f"{ref.x}")
+```
 
 ## Variable declarations
 

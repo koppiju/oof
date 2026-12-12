@@ -9,7 +9,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::FieldSig;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::{Checker, plural};
-use crate::utils::diag::Diag;
+use crate::utils::diag::{Diag, Fix};
 
 impl<'p> Checker<'p> {
     pub(super) fn check_block(&mut self, b: &ast::Block, ex: Expect) -> ExprId {
@@ -131,10 +131,22 @@ impl<'p> Checker<'p> {
         {
             *diverges = true;
         }
+        let assign = self.assign_instead(name, declared.is_none(), init, ty);
         let l = self.add_var_local(name, ty, modifier);
         self.b.info_mut(l).declared_uninit = init.is_none();
-        self.declare_local(&name.name, l, name.span);
+        self.declare_local_or_fix(&name.name, l, name.span, assign);
         hir::Stmt::Local { local: l, init: init_id }
+    }
+
+    /// The fix that turns `x := e` into `x = e` if `x` names a visible variable of the type `ty` that may be
+    /// assigned (D152: `:=` always declares a new variable, which may not reuse the name).
+    fn assign_instead(&mut self, name: &ast::Ident, shorthand: bool, init: Option<&ast::Expr>, ty: TyId) -> Option<Fix> {
+        let (true, Some(e)) = (shorthand, init) else { return None };
+        let old = self.visible_local(&name.name)?;
+        let assignable = self.b.local(old).mutable || self.b.info(old).declared_uninit;
+        let fits = self.resolve(self.b.local(old).ty) == self.resolve(ty);
+        let title = format!("assign the existing `{}` instead", name.name);
+        (assignable && fits).then(|| Fix::replace(title, Span::new(name.span.hi, e.span.lo), " = "))
     }
 
     /// The type of a variable declared without a type: the (defaulted) type of its initializer, which must not

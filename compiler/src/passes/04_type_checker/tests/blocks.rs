@@ -41,7 +41,33 @@ fn walrus_and_mutability() {
 fn shadowing_rules() {
     err("u32 f(u32 x) { u32 y = 1; u32 y = 2; y }\nu8 main() { 0 }", "`y` is already declared in this scope");
     err("u32 f(u32 x) { u32 x = 3; x }\nu8 main() { 0 }", "`x` is a parameter");
-    ok("u32 f(u32 x) { u32 y = 1; { u32 y = y + 1; } y }\nu8 main() { 0 }");
+    // D152: no shadowing, of enclosing blocks or of items
+    let nested = "u32 f(u32 x) { u32 y = 1; { u32 y = y + 1; } y }\nu8 main() { 0 }";
+    err(nested, "`y` is already declared in an enclosing block");
+    err("u32 g() { 1 }\nu8 main() { g := 2; 0 }", "`g` is already the name of the function `g`");
+    err("struct P(u32 x)\nu8 f(u32 P) { 0 }\nu8 main() { 0 }", "`P` is already the name of a struct `P`");
+    err("use std.io\nu8 main() { io := 1; 0 }", "`io` is already the name of the module `io`");
+    err_main("x := 1\nif some(x) = some(2) { }", "`x` is already declared in an enclosing block");
+    err_main("x := 1\nfor x in 0..3 { }", "`x` is already declared in an enclosing block");
+    // sibling blocks may reuse a name: the first variable is no longer visible
+    ok("u8 main() { { y := 1 } { y := 2 } 0 }");
+}
+
+/// D152: `x := e` that would shadow a visible variable proposes the assignment `x = e` (the fixed program of the
+/// owner's report is rejected by D124: `tests/programs/shadowing_fixed_link_outlives_target.oof`).
+#[test]
+fn shadowing_declaration_proposes_the_assignment() {
+    let src = "struct Point(u32 x, u32 y)\n&Point max(&Point a, &Point b) { if a.x > b.x { a } else { b } }\n\
+               u8 main() {\n a := Point(1, 2)\n &Point ref\n {\n b := Point(3, 4)\n ref := max(&a, &b)\n }\n \
+               u32 x = ref.x\n 0 }";
+    let d = error_with(src, "`ref` is already declared in an enclosing block");
+    assert_eq!(d.labels_by_line(src), vec![
+        "5: the variable `ref` is declared here",
+        "8: this declares a second variable named `ref`",
+    ]);
+    assert!(d.hints()[0].starts_with("rename it, or assign"), "{:?}", d.hints());
+    let fixed = d.fixed(src);
+    assert!(fixed.contains(" ref = max(&a, &b)"), "{fixed}");
 }
 
 #[test]

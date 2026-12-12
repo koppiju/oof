@@ -57,9 +57,10 @@ fn explicit_type_arguments() {
 /// `name[x]` is an index if `name` is a variable and type arguments if it names a function, type or variant (D70).
 #[test]
 fn brackets_after_a_name_depend_on_what_it_denotes() {
-    // a local shadowing the generic function `id` is indexed
-    let t = ok("T id[T](T x) { x }\nu8 main() { id := [1u8, 2]; i := 1usize; a := id[i]; 0 }");
+    // a local variable is indexed; it cannot take the name of the generic function `id` (D152)
+    let t = ok("T id[T](T x) { x }\nu8 main() { ids := [1u8, 2]; i := 1usize; a := ids[i]; 0 }");
     assert_eq!(local_ty(&t, "a"), "u8");
+    err("T id[T](T x) { x }\nu8 main() { id := [1u8, 2]; 0 }", "`id` is already the name of the function `id`");
     // a global array is indexed
     ok("[u8; 2] TABLE = [1, 2]\nu8 main() { a := TABLE[1]; 0 }");
     // a generic struct and a payload-free variant of a generic enum take type arguments

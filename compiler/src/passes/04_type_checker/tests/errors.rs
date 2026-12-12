@@ -317,7 +317,8 @@ fn error_handling_errors_name_the_clause() {
     assert!(d.hints()[0].starts_with("add the errors of `IoErr` to the clause"), "{:?}", d.hints());
     let src = "u8 main() {\n x := 1\n x := 2\n 0 }";
     let d = error_with(src, "`x` is already declared in this scope");
-    assert_eq!(d.labels_by_line(src), vec!["2: `x` is first declared here"]);
+    let labels = vec!["2: the variable `x` is declared here", "3: this declares a second variable named `x`"];
+    assert_eq!(d.labels_by_line(src), labels);
     let src = "i32 A = B\ni32 B = A\nu8 main() { 0 }";
     let d = error_with(src, "cyclic initialization");
     assert_eq!(d.labels.len(), 2, "{:?}", d.labels);
