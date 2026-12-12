@@ -290,7 +290,7 @@ pub fn back_end(
         typed.bodies.remove(&t);
         typed.fns.remove(&t);
     }
-    let generic_linearity = timing::time("generic linearity", || check_generic_linearity(program, &typed, options.library));
+    let generic_errors = timing::time("generic items", || check_generic_items(program, &typed, options.library));
     let (mut typed, mono_diags) = timing::time("monomorphization", || monomorphization::run(program, typed, options.library));
     timing::note(|| format!("{} functions", typed.bodies.len()));
     diags.list.extend(mono_diags);
@@ -298,7 +298,7 @@ pub fn back_end(
     diags.list.extend(timing::time("lambda lifting", || mir_build::lift(program, &mut typed)));
     return_on_errors!(diags);
     let mut mir = timing::time("MIR build", || mir_build::build(program, &typed));
-    merge_generic_diags(&mut mir.diags, generic_linearity);
+    merge_generic_diags(&mut mir.diags, generic_errors);
     diags.list.append(&mut mir.diags);
     return_on_errors!(diags);
     let settings = hbc::Settings {
@@ -333,12 +333,12 @@ pub fn back_end(
     Ok(BackEnd { typed, mir, hbc, warnings: diags.list })
 }
 
-/// The linearity errors of the generic items of `program` that do not depend on their type arguments, found on
-/// their check instances ([`monomorphization::check_instances`]), so that generic items no code instantiates are
-/// checked too.
-fn check_generic_linearity(program: &Program, typed: &Typed, library: LibraryFns) -> Vec<Diag> {
+/// The errors of MIR construction in the generic items of `program` that do not depend on their type arguments,
+/// found on their check instances ([`monomorphization::check_instances`], [`mir_build::check_generic`]), so that
+/// generic items no code instantiates are checked too, and at their definition.
+fn check_generic_items(program: &Program, typed: &Typed, library: LibraryFns) -> Vec<Diag> {
     match monomorphization::check_instances(program, typed, library) {
-        Some((mut program, mut typed)) => mir_build::check_linearity(&mut program, &mut typed),
+        Some((mut program, mut typed)) => mir_build::check_generic(&mut program, &mut typed),
         None => Vec::new(),
     }
 }

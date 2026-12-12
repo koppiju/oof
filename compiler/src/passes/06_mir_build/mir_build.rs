@@ -48,6 +48,7 @@
 //!   calls of fallible functions, `oof`), `access` and `receiver_moves`,
 //! - `elaborate.rs`: drop elaboration, with the sub-modules in `elaborate/`: `move_paths`, `dataflow`,
 //!   `diagnostics`, `plan` and `rewrite`,
+//! - `generic_check.rs`: the errors of generic items found once, at their definition, on their check instances,
 //! - `viewed_globals.rs`: the globals a view may be held on,
 //! - `sites.rs`: instrumentation sites and their final numbering,
 //! - `cfg.rs`: control-flow graph helpers (successors, reachability),
@@ -57,6 +58,7 @@ mod cfg;
 mod contexts;
 mod elaborate;
 mod freers;
+mod generic_check;
 mod init_order;
 mod lambdas;
 mod last_use;
@@ -70,7 +72,7 @@ use crate::datastructures::capabilities::CapDecl;
 use crate::datastructures::ir::hir;
 use crate::datastructures::ir::mir;
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::{Def, DefId, DefKind};
+use crate::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::{FnSig, ParamSig, Typed};
 use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::Program;
@@ -79,6 +81,7 @@ use crate::utils::diag::Diag;
 use crate::utils::fx_hash::FxHashMap;
 
 pub use crate::datastructures::instrumentation::InstrInfo;
+pub use self::generic_check::check_generic;
 pub(crate) use self::cfg::{predecessors, reachable, successors, successors_mut};
 pub(crate) use self::last_use::{effect_of, mentions_of_terminator};
 pub(crate) use self::sites::Sites;
@@ -161,25 +164,17 @@ pub fn place_ty(program: &Program, typed: &Typed, body: &mir::Body, place: &mir:
 /// Lowers every function body and every global initializer of the program to MIR.
 pub fn build(program: &Program, typed: &Typed) -> MirOutput {
     let tcx = TyCx::new(program, typed);
-    let held = lower::held_types(&tcx);
     let mut out = MirOutput::default();
 
     // phase 1: lowering of all bodies
-    let mut lowered = Vec::new();
-    for (def, hir_body, ret) in items(typed) {
-        cancel::checkpoint();
-        let module = tcx.def_module(def);
-        let mut sites = Sites::default();
-        let (body, errors) = lower::lower_body(&tcx, def, hir_body, ret, &held, &mut sites);
-        out.diags.extend(errors);
-        lowered.push((module, body, sites));
-    }
+    let (lowered, errors) = lower_all(&tcx);
+    out.diags.extend(errors);
     // phase 2: over all bodies
-    out.diags.extend(lower::moved_fields_read_by_destructors(&tcx, lowered.iter().map(|(m, body, _)| (*m, body))));
-    out.diags.extend(lower::unpacked_linked_receivers(&tcx, lowered.iter().map(|(m, body, _)| (*m, body))));
+    out.diags.extend(lower::moved_fields_read_by_destructors(&tcx, lowered.iter().map(|l| (l.module, &l.body))));
+    out.diags.extend(lower::unpacked_linked_receivers(&tcx, lowered.iter().map(|l| (l.module, &l.body))));
     // phase 3 per body
     let mut elaborated_bodies = Vec::new();
-    for (module, mut body, mut sites) in lowered {
+    for Lowered { module, mut body, mut sites } in lowered {
         cancel::checkpoint();
         let elaborated = elaborate::elaborate(&tcx, &mut body, &mut sites, module);
         out.diags.extend(elaborated.diags);
@@ -204,24 +199,27 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
     out
 }
 
-/// The errors of the linearity check of the check instances of generic items (`typed` from
-/// [`monomorphization::check_instances`](crate::passes::monomorphization::check_instances)): the implicit
-/// destruction of values whose types are linear for every type argument. The other diagnostics of these bodies are
-/// left to the instances, since they may depend on the type arguments (a value of type `T` is copied if `T` is a
-/// copy type).
-pub fn check_linearity(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
-    lift(program, typed);
-    let tcx = TyCx::new(program, typed);
-    let held = lower::held_types(&tcx);
+/// A body after phase 1 (lowering), with the module of its item and its instrumentation sites.
+struct Lowered {
+    module: ModuleId,
+    body: mir::Body,
+    sites: Sites,
+}
+
+/// Phase 1: lowers every body of `tcx.typed` ([`items`]); returns the lowered bodies and the errors of lowering.
+fn lower_all(tcx: &TyCx) -> (Vec<Lowered>, Vec<Diag>) {
+    let held = lower::held_types(tcx);
+    let mut lowered = Vec::new();
     let mut diags = Vec::new();
-    for (def, hir_body, ret) in items(typed) {
+    for (def, hir_body, ret) in items(tcx.typed) {
         cancel::checkpoint();
         let module = tcx.def_module(def);
         let mut sites = Sites::default();
-        let (mut body, _) = lower::lower_body(&tcx, def, hir_body, ret, &held, &mut sites);
-        diags.extend(elaborate::elaborate(&tcx, &mut body, &mut sites, module).linearity);
+        let (body, errors) = lower::lower_body(tcx, def, hir_body, ret, &held, &mut sites);
+        diags.extend(errors);
+        lowered.push(Lowered { module, body, sites });
     }
-    diags
+    (lowered, diags)
 }
 
 /// The bodies to lower, sorted by item: functions (with the type of their result, `Result` for fallible

@@ -278,23 +278,30 @@ impl Typed {
     /// structs and enums. Tuple types (which only the language server still sees, monomorphization replaces them by
     /// structs) are copied if their elements are.
     pub fn is_copy(&self, ty: TyId) -> bool {
+        self.is_copy_assuming(ty, false)
+    }
+
+    /// [`Self::is_copy`], with type parameters (left in the check instances of generic items) counted as copy
+    /// types if `copy_params`, otherwise as move types.
+    pub fn is_copy_assuming(&self, ty: TyId, copy_params: bool) -> bool {
+        let is_copy = |t: TyId| self.is_copy_assuming(t, copy_params);
         match self.types.kind(ty) {
             TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::EnumSet(_) => true,
             TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { own: false, .. } | TyKind::Fn(_) => true,
             TyKind::Raw { own: true, .. } => false,
-            TyKind::Array { elem: t, .. } | TyKind::Optional(t) => self.is_copy(*t),
+            TyKind::Array { elem: t, .. } | TyKind::Optional(t) => is_copy(*t),
             // the error is carried next to the value (D228)
-            TyKind::Result { ok, err } => self.is_copy(*ok) && self.is_copy(*err),
+            TyKind::Result { ok, err } => is_copy(*ok) && is_copy(*err),
             TyKind::Struct { def, .. } => self.structs.get(def).is_some_and(|s| s.is_copy),
             TyKind::Enum { def, .. } => self.enums.get(def).is_none_or(|e| e.is_copy),
             TyKind::Owner { .. }
             | TyKind::Buffer(_)
             | TyKind::Future(_)
-            | TyKind::Sync { .. }
-            | TyKind::Param { .. } => false,
+            | TyKind::Sync { .. } => false,
+            TyKind::Param { .. } => copy_params,
             TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
             TyKind::Ext { .. } => unreachable!("`ext` types are erased before their values are used"),
-            TyKind::Tuple(elems) => elems.iter().all(|e| self.is_copy(*e)),
+            TyKind::Tuple(elems) => elems.iter().all(|e| is_copy(*e)),
         }
     }
 

@@ -1,14 +1,12 @@
-//! Check instances of generic items: the rules of linear types that do not depend on the type arguments are checked
-//! on the generic definition itself, so that a generic item no code instantiates (typically in a library) is
-//! checked too, and an error is reported once, for the generic item (`Vector[T]`), not per instance.
+//! Check instances of generic items: the rules that do not depend on the type arguments are checked on the generic
+//! definition itself, so that a generic item no code instantiates (typically in a library) is checked too, and an
+//! error is reported once, for the generic item (`Vector[T]`), not per instance.
 //!
 //! Monomorphization only creates the instances that concrete code reaches, and the later passes check those only.
-//! A check instance is the instance of a generic function, or of the `@implicit` destructor of a generic struct or
-//! enum, whose type arguments are its own type parameters: its body is rewritten like any instance's, but the
-//! parameters stay [`TyKind::Param`] types. MIR construction checks its linearity like that of a concrete body
-//! (`mir_build::check_linearity`): a type parameter counts as affine there, so only the linear types that are linear
-//! for every type argument are reported (`#own T`, `Future[T]`, structs with an explicit destructor); whether a
-//! field or variable of type `T` must be consumed is still checked per instance.
+//! A check instance is the instance of a generic function, or of the destructor of a generic struct or enum, whose
+//! type arguments are its own type parameters: its body is rewritten like any instance's, but the parameters stay
+//! [`TyKind::Param`](crate::datastructures::types::ty::TyKind::Param) types. MIR construction checks it like a
+//! concrete body (`mir_build::check_generic`) and keeps the errors that hold for every type argument.
 //!
 //! Check instances are built on a copy of the program: their types and functions never reach the later passes.
 //! Calls of other generic functions name instances that get signatures but no bodies, and calls of trait members on
@@ -19,13 +17,13 @@ use std::collections::{HashMap, HashSet};
 use super::Mono;
 use crate::datastructures::library::LibraryFns;
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::sigs::{Destructor, Typed};
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::sigs::Typed;
+use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::Program;
 
-/// The check instances of the generic items of `program` that may hold values of linear types: a copy of `program`
-/// extended by their definitions and a copy of `typed` (the output of the type checker) reduced to their bodies.
-/// `None` if no generic item needs one. The generic items of the library are checked only if `library` asks for all
+/// The check instances of the generic items of `program`: a copy of `program` extended by their definitions and a
+/// copy of `typed` (the output of the type checker) reduced to their bodies. `None` if there are no generic items
+/// to check. The generic items of the library are checked only if `library` asks for all
 /// of it.
 pub fn check_instances(program: &Program, typed: &Typed, library: LibraryFns) -> Option<(Program, Typed)> {
     let roots = roots(program, typed, library);
@@ -72,82 +70,19 @@ struct Root {
     destructor_of: Option<DefId>,
 }
 
-/// The generic functions that get a check instance, in definition order: the `@implicit` destructors of generic
-/// structs and enums with a member that may be linear, and the generic functions with a variable that may be linear.
+/// The generic functions that get a check instance, in definition order: every generic function with a body (the
+/// destructors of generic structs and enums included), those of the library only if `library` asks for all of it.
 fn roots(program: &Program, typed: &Typed, library: LibraryFns) -> Vec<Root> {
     let checked = |d: DefId| library == LibraryFns::All || !program.module(program.def(d).module).is_library();
     let generic = &typed.generic;
-    let destructors: HashMap<DefId, (DefId, bool)> = typed
+    let destructors: HashMap<DefId, DefId> = typed
         .destructors()
         .filter(|(adt, _)| generic.generics.contains_key(adt))
-        .map(|(adt, d)| (d.def, (adt, d.implicit)))
+        .map(|(adt, d)| (d.def, adt))
         .collect();
     let mut defs: Vec<DefId> = generic.bodies.keys().copied().filter(|d| checked(*d)).collect();
     defs.sort();
-    let mut select = Selector { program, typed, affine: HashSet::new(), visiting: HashSet::new() };
-    let mut needs_check = |def: DefId| match destructors.get(&def) {
-        // the fields left at the end of an `@implicit` destructor are destroyed implicitly
-        Some((adt, true)) => member_types(typed, *adt).collect::<Vec<_>>().into_iter().any(|t| select.may_be_linear(t)),
-        _ => generic.bodies[&def].locals.iter().any(|l| select.may_be_linear(l.ty)),
-    };
-    defs.into_iter()
-        .filter(|d| needs_check(*d))
-        .map(|def| Root { def, destructor_of: destructors.get(&def).map(|(adt, _)| *adt) })
-        .collect()
-}
-
-/// The types of the fields (or payloads) of the struct or enum `adt`.
-fn member_types(typed: &Typed, adt: DefId) -> Box<dyn Iterator<Item = TyId> + '_> {
-    match typed.structs.get(&adt) {
-        Some(s) => Box::new(s.fields.iter().map(|f| f.ty)),
-        None => Box::new(typed.enums[&adt].variants.iter().flat_map(|v| v.fields.iter().copied())),
-    }
-}
-
-/// Selects the generic items worth a check instance.
-struct Selector<'p> {
-    program: &'p Program,
-    typed: &'p Typed,
-    /// the types known not to hold linear values
-    affine: HashSet<TyId>,
-    /// the structs and enums whose members are being visited (recursive types)
-    visiting: HashSet<TyId>,
-}
-
-impl Selector<'_> {
-    /// Whether a value of the (generic) type `ty` may hold a value of a type that is linear for every type argument:
-    /// an over-approximation.
-    fn may_be_linear(&mut self, ty: TyId) -> bool {
-        if self.affine.contains(&ty) || self.visiting.contains(&ty) {
-            return false;
-        }
-        let typed = self.typed;
-        let linear = match typed.types.kind(ty) {
-            TyKind::Future(_) | TyKind::Raw { own: true, .. } | TyKind::Ext { .. } => true,
-            TyKind::Struct { def, args } | TyKind::Enum { def, args } => match typed.destructor(*def) {
-                // explicit, or private (and so linear in other modules)
-                Some(Destructor { implicit, def: dtor, .. }) => !implicit || !self.program.def(dtor).is_pub,
-                None => {
-                    self.visiting.insert(ty);
-                    let members: Vec<TyId> = member_types(typed, *def).chain(args.iter().copied()).collect();
-                    let linear = members.into_iter().any(|t| self.may_be_linear(t));
-                    self.visiting.remove(&ty);
-                    linear
-                }
-            },
-            TyKind::Tuple(elems) => elems.iter().any(|t| self.may_be_linear(*t)),
-            TyKind::Array { elem: t, .. }
-            | TyKind::Optional(t)
-            | TyKind::Buffer(t)
-            | TyKind::Owner { target: t, .. } => self.may_be_linear(*t),
-            TyKind::Result { ok, err } => self.may_be_linear(*ok) || self.may_be_linear(*err),
-            _ => false,
-        };
-        if !linear {
-            self.affine.insert(ty);
-        }
-        linear
-    }
+    defs.into_iter().map(|def| Root { def, destructor_of: destructors.get(&def).copied() }).collect()
 }
 
 #[cfg(test)]
@@ -239,5 +174,59 @@ mod tests {
             \x20   }\n\
             }\n";
         assert!(errors(src).is_empty());
+    }
+
+    /// The owner's example: a destructor that unpacks `self` and then moves a field out of it.
+    const MOVING_VECTOR: &str = "use sal.heap\n\
+        pub struct Vector[T](#own T buf, usize cap, usize len)\n\
+        impl Vector[T] {\n\
+        \x20   pub Self empty() { Self(unsafe 0usize as #own T, 0, 0) }\n\
+        \x20   @implicit\n\
+        \x20   pub u0 drop(Self self) {\n\
+        \x20       buf, .. := self\n\
+        \x20       unsafe heap::dealloc(self.buf)\n\
+        \x20       unsafe heap::dealloc(buf)\n\
+        \x20   }\n\
+        }\n";
+
+    const MOVE_OUT_OF_RECEIVER: &str = "cannot move the value of the move type `#own T` out of `self.buf`";
+
+    /// The messages of the errors of `src`, checking that the second one is the use of `self` after the unpacking.
+    fn moving_vector_errors(src: &str) {
+        let errs = errors(src);
+        assert_eq!(errs.len(), 2, "{errs:#?}");
+        assert!(errs[0].msg.starts_with(MOVE_OUT_OF_RECEIVER), "{}", errs[0].msg);
+        assert_eq!(text(src, errs[0].span), "heap::dealloc(self.buf)");
+        assert_eq!(errs[1].msg, "use of moved value `self`");
+        let declared = errs[0].labels.iter().find(|l| l.msg.contains("declared here")).expect("a declaration label");
+        assert!(declared.msg.contains("`Vector[T]`"), "{}", declared.msg);
+    }
+
+    #[test]
+    fn moves_in_an_uninstantiated_generic_destructor_are_reported_at_its_definition() {
+        moving_vector_errors(MOVING_VECTOR);
+    }
+
+    #[test]
+    fn moves_in_an_instantiated_generic_destructor_are_reported_once() {
+        let main = "u8 main() {\n    _v := Vector[u32]::empty()\n    _w := Vector[i64]::empty()\n    0\n}\n";
+        moving_vector_errors(&format!("{MOVING_VECTOR}{main}"));
+    }
+
+    /// Whether using a value of type `T` twice is an error depends on the type argument: the generic function itself
+    /// is accepted, an instance for a move type is rejected (once), an instance for a copy type is accepted.
+    #[test]
+    fn transfers_of_type_parameters_are_checked_per_instance() {
+        let dup = "T dup[T](T value) {\n    _copy := value\n    value\n}\nstruct Name(*Item text)\nstruct Item(u8 v)\n";
+        assert!(errors(dup).is_empty());
+        assert!(errors(&format!("{dup}u8 main() {{\n    _p := dup(3u32)\n    0\n}}\n")).is_empty());
+        let moved = errors(&format!("{dup}u8 main() {{\n    _p := dup(Name(new Item(1)))\n    0\n}}\n"));
+        assert_eq!(moved.len(), 1, "{moved:#?}");
+        assert_eq!(moved[0].msg, "use of moved value `value`");
+    }
+
+    #[test]
+    fn transfers_allowed_by_a_copy_bound_are_accepted() {
+        assert!(errors("[T; 2] dup[T: Copy](T value) { [value, value] }\n").is_empty());
     }
 }

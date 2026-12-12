@@ -1,0 +1,16 @@
+//@ compile-fail: cannot move the value of the move type `#own T` out of `self.buf`
+// Generic code is checked at its definition: nothing instantiates `Vector`, and the destructor still may neither
+// move a field out of `self` nor use `self` after unpacking it. Both errors name the generic types.
+use sal.heap
+pub struct Vector[T](#own T buf, usize cap, usize len)
+impl Vector[T] {
+    pub Self empty() { Self(unsafe 0usize as #own T, 0, 0) }
+    @implicit
+    pub u0 drop(Self self) {
+        buf, .. := self
+        unsafe heap::dealloc(self.buf)
+        unsafe heap::dealloc(buf)
+    }
+}
+
+u8 main() { 0 }
