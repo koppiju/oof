@@ -77,3 +77,18 @@ cannot see them (checked at run time):
 
 Each names the value, labels its declaration, the operations that may have refilled it and the point where it must
 be empty, and proposes how to empty it.
+
+### Conditions
+
+*Since 0.0.7* (D86, D148). The [conditions](../../language-reference/book/conditions.html) of parameters and variables
+are static obligations too, checked in every mode:
+
+| Error | Meaning |
+|---|---|
+| ``` the precondition `b != 0` of `div` is not known to hold here ``` | no test, fact or `assume` before the call shows the condition (written with the arguments); labels the condition's declaration; fixes: *insert `assume b != 0`* and *guard the call with `if b != 0`* (in static mode only the test) |
+| ``` the precondition `0 != 0` of `div` never holds here ``` | the facts at the call contradict the condition |
+| ``` the condition `y > 3` of `y` is not known to hold after this assignment ``` (or *never holds*) | a write to a variable with a condition (also its initialization) does not establish it |
+| ``` this takes a mutable link to `y`, which has a condition ``` | a write through the link could not be checked; labels the condition |
+| ``` the condition `a < 5` is stronger than the precondition of the trait's `f` ``` | an implementation may only weaken a trait member's precondition |
+| ``` this part of a precondition calls a function ``` (computes with `+`, indexes a sequence, ..) | outside the fragment of conditions |
+| ``` the condition of a variable cannot read through a link ``` / ``` .. cannot read the global `g` ``` | a condition of a variable reads only the variable, literals and immutable globals |

@@ -111,13 +111,14 @@ errset_ref      = path ;                                              // include
 function_decl   = [ "unsafe" ] type identifier [ generic_params ]
                   "(" [ params ] ")" [ error_clause ] block ;
 params          = param { "," param } [ "," ] ;
-param           = [ "mut" ] type identifier ;
+param           = [ "mut" ] type identifier [ condition ] ;
+condition       = ":" expression ;                                // no assignment; since 0.0.7, see Conditions
 error_clause    = "!" errset_ref { "|" errset_ref } ;
 generic_params  = "[" generic_param { "," generic_param } [ "," ] "]" ;
 generic_param   = identifier [ ":" path { "+" path } ] ;
 
 // globals                                                    (Global variables)
-global_decl     = [ "mut" | "smu" ] type identifier "=" const_expr terminator ;   // since 0.0.2
+global_decl     = [ "mut" | "smu" ] type identifier [ condition ] "=" const_expr terminator ;   // since 0.0.2
 const_expr      = expression ;                                        // restricted, see Constant expressions
 
 // traits and impls                                           (Traits and implementations)
@@ -145,8 +146,9 @@ block           = "{" { statement terminator } [ statement ] "}" ;   // a block-
 statement       = declaration
                 | unpacking
                 | expression ;
-declaration     = [ modifier ] type identifier [ "=" expression ]    // explicit type
-                | [ modifier ] identifier ":=" expression ;           // shorthand, inferred type
+declaration     = [ modifier ] type identifier [ condition ] [ "=" expression ]    // explicit type
+                | [ modifier ] identifier ":=" expression             // shorthand, inferred type
+                | [ modifier ] identifier condition "=" expression ;  // inferred type, condition (since 0.0.7)
 modifier        = "mut" | "smu" ;
 unpacking       = unpack_target "," unpack_target { "," unpack_target } ":=" expression ;
 unpack_target   = [ modifier ] identifier | "_" | ".." ;
@@ -268,9 +270,10 @@ type            = path [ type_args ]                       // named type, incl. 
                 | "*" [ "mut" ] type                       // owner
                 | "&" [ "mut" ] type                       // link
                 | "#" [ "mut" | "own" ] type               // raw pointer, owning raw pointer (since 0.0.7)
-                | [ "unsafe" ] "fn" [ type ] "(" [ type { "," type } [ "," ] ] ")" [ error_clause ]
+                | [ "unsafe" ] "fn" [ type ] "(" [ fn_type_param { "," fn_type_param } [ "," ] ] ")" [ error_clause ]
                                                            // function pointer
                 | "smu" type ;                             // shared-mutable storage (Concurrency)
+fn_type_param   = type [ identifier [ condition ] ] ;           // named, with a precondition (since 0.0.7)
 type_args       = "[" type { "," type } [ "," ] "]" ;
 primitive_type  = "u0" | "u1" | "char" | "u8" | "u16" | "u32" | "u64" | "usize"
                 | "i8" | "i16" | "i32" | "i64" | "isize" | "f32" | "f64" ;

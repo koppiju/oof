@@ -1,0 +1,131 @@
+# Conditions
+
+*Since 0.0.7* (D86, D148). A **condition** is a `u1` expression the compiler proves statically. Parameters carry
+conditions as *preconditions*, variables as *invariants*:
+
+```oof
+f32 div(f32 a, f32 b: b != 0) { a / b }      // every call must establish `b != 0`
+
+u8 main() {
+    u32 x: x > 10 = 20                       // every value of `x` is greater than 10
+    mut y: y > 3 = 4
+    y += 2                                   // proven: 4 + 2 > 3
+    io::println(f"{div(1.0, 2.0)}")          // proven: the literal is not 0
+    0
+}
+```
+
+Wherever the compiler cannot prove a condition, the program is rejected; there are no implicit runtime checks. A
+program that wants a check writes [`assume`](hbc/assume.md), which is checked at run time and listed in the
+instrumentation report. Conditions are thus a way to move checks out of a function to its callers, where they are
+often known to hold (the caller tested the value already), and to name the remaining ones explicitly.
+
+## The fragment
+
+```text
+condition  = comparison | term | "!" condition | condition "&&" condition | condition "||" condition | "(" condition ")" ;
+comparison = term ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) term ;
+term       = literal | name { "." field } [ ".len" ] | "*" term ;
+```
+
+A condition compares *terms*: literals and the values of places — a name, followed by fields, dereferences (links
+and owners are dereferenced automatically) and at the end `.len` of an array, slice or growable array. Both operands
+of a comparison have the same primitive type (an integer type, a float type, `u1` or `char`); a literal takes the
+type of the other operand (an integer literal also converts to a float type if it is exact there). `u1` terms are
+conditions themselves. Ordering comparisons of `u1` values are errors.
+
+Everything else — calls, arithmetic, indexing, memory predicates — is outside the fragment and an error with a
+hint: such a value can be computed before the call and passed as a parameter, or tested inside the function. A
+condition is therefore free of side effects by construction.
+
+Which names a condition may use depends on where it is written:
+
+| Condition of | may read |
+|---|---|
+| a parameter of a function or method | all parameters (earlier and later ones), `this`, globals that are not `smu` |
+| a parameter of a function type | the type's named parameters and literals (a type cannot depend on a variable) |
+| a variable (local or global) | the variable itself (not through links), literals, immutable globals |
+
+## Preconditions
+
+A parameter declared `T name: cond` has a precondition. At every call — also through a function pointer whose type
+has the condition — the condition must be shown with the arguments for the parameters. The compiler knows, at each
+point of a function:
+
+- the results of tests on every path before it (`if`, `while`, `match` on integers, both operands of `&&` and `||`,
+  and `assume`): after `if b != 0 { .. }` the branch knows `b != 0`, after `while i < xs.len { .. }` the code after
+  the loop knows `i >= xs.len`;
+- copies (`y := x`), lengths (of arrays: their constant length), whole slices (`xs[..].len` is `xs.len`) and
+  checked arithmetic with constants (`n - 1` is exactly one less than `n`; it would panic otherwise);
+- the function's own preconditions and the conditions of the variables it reads;
+- for a `context` block: the facts about the values it captures by value at its start.
+
+A fact holds until an action that *might* change a value it mentions: an assignment to (a part of) the variable, a
+write through a link that may reach it, a call that may write it (every call for globals and for variables whose
+address is taken), a lock operation for shared-mutable storage.
+
+```oof
+u32 countdown(u32 n: n > 0) {
+    if n > 1 { countdown(n - 1) } else { n }      // n > 1, so n - 1 > 0
+}
+```
+
+A call whose precondition never holds is an error (*the precondition `0 != 0` of `div` never holds here*); a call
+whose precondition the compiler cannot show is an error that names the missing fact and offers two fixes: guard the
+call with `if cond { .. }`, or insert `assume cond` before it. In [static mode](hbc/static-mode.md) only the test is
+offered, since `assume` is a runtime check.
+
+Inside the function each precondition is a fact from its start. The analyses use it to remove checks: a bounds check
+of `xs[i]` with `i: i < xs.len`, the check of a division by `b` with `b: b != 0` (for signed integers also `-1` must
+be excluded, `b: b > 0`).
+
+### Function types
+
+Preconditions are part of a function's type: `div` above has the type `fn f32 (f32 a, f32 b: b != 0)`. The parameter
+names of a function type only name its conditions; two types that differ only in the names are the same type.
+
+A function without a precondition converts to a function type with one, never the reverse: a call through the
+pointer establishes the type's conditions, which is all a function that requires less needs. In general a function
+of type `F` converts to `G` if every conjunct of `F`'s conditions is one of `G`'s (and the types are equal
+otherwise). A lambda checked against a function type with conditions has them as facts in its body:
+
+```oof
+fn u32 (u32 a, u32 b: b != 0) quotient = (a, b) => a / b     // no division check
+```
+
+### Traits and generics
+
+A trait member's parameters may have preconditions. An implementation may *weaken* them (require only some of the
+conjuncts, or none), but not strengthen them: a call through the trait establishes only the trait's conditions.
+In generic code, obligations are checked for each instance with the conditions of the function that is called
+there, which are never stronger than the trait's.
+
+## Conditions on variables
+
+A variable declared `T x: cond = init` (also `mut x: cond = init`, `smu T x: cond = init` and globals) has an
+invariant: every initialization and every assignment, also to a part of the variable (`r.hi = r.hi + 2`), must
+establish the condition, and every read of the variable may use it as a fact — also after calls, for globals: every
+write anywhere established it. A write that breaks the condition is an error (*the condition `y > 3` of `y` never
+holds after this assignment*); one the compiler cannot show asks to compute the value into a variable without a
+condition first, establish the condition on it (a test or `assume`) and assign it then.
+
+For the condition to be checked on every write, **every write must be visible**:
+
+- a mutable link to (a part of) the variable is an error: `&mut x`, a `mut.` method called on it, a mutable slice of
+  it, `with`. Copy the value into a variable without a condition, change that one and assign it back — the
+  assignment checks the condition;
+- a `lock` of the whole variable is allowed: every write through its binding is checked (for `smu` variables this is
+  the only way to write them). A mutable link to the binding's target is an error as well;
+- a `context` that writes a captured variable writes it through a link that carries the condition: its writes are
+  checked inside the context.
+
+The condition of a variable never reads through a link: the target of a link can change through other links,
+without a write to the variable.
+
+## Limits (0.0.7)
+
+- The fragment has no arithmetic: `i + 1 < xs.len` is written as a condition on a parameter `j` passed as `i + 1`.
+- The facts know differences with constants only: `a - b > 0` cannot be shown from `a > b`.
+- Facts about values reached through index projections (`xs[i] > 0`) are not tracked.
+- In generic code, obligations are checked per instance (see above), and the trait's own conditions are not
+  checked against calls in generic bodies separately.
