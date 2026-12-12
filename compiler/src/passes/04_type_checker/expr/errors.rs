@@ -13,7 +13,7 @@ use crate::datastructures::ir::hir::{self, ErrorText, ExprId, ExprKind, Handler,
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::resolver::Binding;
+use crate::passes::resolver::{Binding, is_finish_try_print, written_callee};
 use crate::passes::type_checker::body::CatchOperand;
 use crate::passes::type_checker::coerce::Allocating;
 use crate::passes::type_checker::{Checker, path_str};
@@ -78,6 +78,9 @@ impl<'p> Checker<'p> {
     /// "call to `f`" or "call through a function pointer", for diagnostics.
     fn callee_desc(&self, call: ExprId) -> String {
         match hir::called_fn(&self.b.exprs, call) {
+            Some(f) if is_finish_try_print(self.program, f) => {
+                format!("call to `{}`", written_callee(&self.source_text(self.ex(call).span)))
+            }
             Some(f) => match self.ctor_desc(f) {
                 Some(ctor) => format!("call to {}", ctor),
                 None => format!("call to `{}`", self.program.def(f).name),

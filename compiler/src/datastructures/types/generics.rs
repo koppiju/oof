@@ -166,6 +166,9 @@ pub struct LangItems {
     pub text_finish: Option<DefId>,
     /// `std.fmt::error_trace`, which `e.trace()` and `{e:trace}` of a caught error call (D227)
     pub error_trace: Option<DefId>,
+    /// `std.io::finish_try_print`, which ends `io::try_print` and its friends: it reports the first write error of
+    /// the print as its error
+    pub finish_try_print: Option<DefId>,
     /// the numeric marker traits of `cix.num`
     pub num: NumMarkers,
     /// the iterator traits of `std.prelude`, which `for` loops use (D225)
@@ -212,6 +215,7 @@ impl LangItems {
             self.text_formatter,
             self.text_finish,
             self.error_trace,
+            self.finish_try_print,
         ];
         fns.into_iter().flatten()
     }

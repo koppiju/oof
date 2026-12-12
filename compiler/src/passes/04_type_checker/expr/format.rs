@@ -16,6 +16,10 @@
 //! (consecutive ones by one `Print` with a template, see `utils::format_spec`); other values by their `Fmt::fmt`,
 //! a call the later passes see like any other. Holes are evaluated from left to right while the text is written.
 //!
+//! Writing never panics (D-2026-12-12d): a sink keeps its first failure and drops the writes after it. The `try_`
+//! prints (`io::try_println`) write to sinks that keep write errors and end with a call of `std.io::finish_try_print`,
+//! which fails with the kept error: the block is the outcome of that call, handled like any fallible call.
+//!
 //! The alternate form is a flag of the formatter (`Formatter.alt`, read by `out.alternate()`): the formatter of the
 //! writes has it off, and a hole `{v:#}` written by `Fmt::fmt` gets a formatter with it on. A derived `Fmt` passes
 //! its formatter on to the payload, so the flag reaches nested values (`Option::Some(Color::Red)`).
@@ -26,6 +30,7 @@ use crate::datastructures::ir::hir::{Block, ExprId, ExprKind, Intrinsic, Lit, Lo
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::resolver::PrintStream;
 use crate::passes::type_checker::Checker;
 use crate::utils::diag::{Diag, Edit, Fix};
 use crate::utils::format_spec::{FormatSpec, Piece, template};
@@ -38,8 +43,8 @@ enum Part<'a> {
 
 /// Where the text goes.
 enum Target {
-    /// standard output (`io::print`), or standard error (`io::eprint`) if `err`
-    Console { err: bool },
+    /// standard output (`io::print`) or standard error (`io::eprint`); the `try_` forms report write errors
+    Console(PrintStream),
     /// a text buffer that becomes a `[char]` (`.to_str()`)
     Text,
     /// the formatter place (of type `Formatter`) of `out.write(..)`
@@ -80,24 +85,25 @@ fn fstring_parts(parts: &[ast::FStrPart]) -> Vec<Part<'_>> {
 
 impl<'p> Checker<'p> {
     /// `io::print(x)` / `io::println(x)`: writes one value or f-string to standard output (and a line break), or to
-    /// standard error for `io::eprint` / `io::eprintln` (`to_stderr`). The `%` form of 0.0.6
+    /// standard error for `io::eprint` / `io::eprintln` (`stream`). The `try_` forms (`io::try_println(x)`) are calls
+    /// of a fallible function: they fail with the first write error. The `%` form of 0.0.6
     /// (`io::println("x = %", x)`) is an error with a fix that writes the f-string.
     pub(super) fn call_print(
         &mut self,
         name: &str,
-        (kind, to_stderr): (Intrinsic, bool),
+        (kind, stream): (Intrinsic, PrintStream),
         args: &[ast::Arg],
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
         let newline = kind == Intrinsic::Println;
-        let target = Target::Console { err: to_stderr };
+        let target = Target::Console(stream);
         match args {
             [arg] if arg.name.is_none() => self.write_arg(target, &arg.value, newline, span, origin),
             [] => {
                 let d = self
                     .err(span, format!("`{name}` needs the value to print"))
-                    .note("`io::print` and `io::println` write one value or f-string")
+                    .note(format!("`{name}` writes one value or f-string"))
                     .fix(Fix::replace("print an empty line", Span::new(span.hi - 1, span.hi - 1), "\"\""));
                 self.reject(d, origin)
             }
@@ -294,7 +300,7 @@ impl<'p> Checker<'p> {
     }
 
     /// The block writing `parts` (and a line break with `newline`) to `target`; of type `[char]` for a text target,
-    /// else `u0`.
+    /// the outcome of `std.io::finish_try_print` (`u0 !IoErr`) for a `try_` print, else `u0`.
     fn write_parts(
         &mut self,
         target: Target,
@@ -308,13 +314,12 @@ impl<'p> Checker<'p> {
         };
         let formatter_ty = self.types.intern(TyKind::Struct { def: formatter, args: vec![] });
         let init = match target {
-            // the sinks of the console: null for standard output, 1 for standard error (`OOFRT_STDERR_SINK`)
-            Target::Console { err } => {
+            Target::Console(stream) => {
                 let usize = self.common.usize;
-                let null = self.add_expr(ExprKind::Lit(Lit::Int(u128::from(err))), usize, span, origin);
+                let address = self.add_expr(ExprKind::Lit(Lit::Int(console_sink(stream))), usize, span, origin);
                 let u8 = self.common.u8;
                 let sink_ty = self.types.intern(TyKind::Raw { mutable: true, own: false, target: u8 });
-                let sink = self.add_expr(ExprKind::Cast(null), sink_ty, span, origin);
+                let sink = self.add_expr(ExprKind::Cast(address), sink_ty, span, origin);
                 self.formatter_value(formatter, sink, false, span, origin)
             }
             Target::Text => match self.lang.text_formatter {
@@ -343,13 +348,23 @@ impl<'p> Checker<'p> {
             let kind = if newline { Intrinsic::Println } else { Intrinsic::Print };
             self.flush(&mut w, kind, span, origin);
         }
-        let (tail, ty) = match (target, self.lang.text_finish) {
+        let (tail, ty) = match target {
             // the collected text as a `[char]`
-            (Target::Text, Some(finish)) => {
+            Target::Text => {
+                let Some(finish) = self.lang.text_finish else { return self.error_expr(span, origin) };
                 let fv = self.local_expr(f, span, origin);
                 let chars = self.types.intern(TyKind::Buffer(self.common.char));
                 let call = ExprKind::Call { callee: finish, ty_args: vec![self.common.char], args: vec![fv] };
                 (Some(self.add_expr(call, chars, span, origin)), chars)
+            }
+            // the first write error of the print, as the error of the call
+            Target::Console(PrintStream { fallible: true, .. }) => {
+                let Some((finish, result)) = self.lang.finish_try_print.and_then(|d| Some((d, self.fns.get(&d)?.result)))
+                else {
+                    return self.error_expr(span, origin);
+                };
+                let call = ExprKind::Call { callee: finish, ty_args: vec![], args: vec![] };
+                (Some(self.add_expr(call, result, span, origin)), result)
             }
             _ => (None, unit),
         };
@@ -627,6 +642,13 @@ impl<'p> Checker<'p> {
         let edit = Edit { span: Span::new(first.value.span.lo, last), text };
         Some(Fix { title: "write an f-string".into(), edits: vec![edit] })
     }
+}
+
+/// The sink of the formatter writing to the console `stream` (`OOFRT_*_SINK` of the runtime): null for standard
+/// output, 1 for standard error, and 2 and 3 for the two streams of the `try_` prints, whose write errors the runtime
+/// keeps for `std.io::finish_try_print`.
+fn console_sink(stream: PrintStream) -> u128 {
+    u128::from(stream.stderr) + if stream.fallible { 2 } else { 0 }
 }
 
 /// The statements of a write in progress: the formatter local, the statements so far, and the pieces and values

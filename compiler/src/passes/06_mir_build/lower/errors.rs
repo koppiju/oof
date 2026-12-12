@@ -27,9 +27,20 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::resolver::{is_finish_try_print, written_callee};
 use crate::utils::items;
 
 impl Builder<'_, '_> {
+    /// The callee of the handled call `call` as a panic names it: the path of the function (a `try_` print as
+    /// written, `io::try_println`), or "a function pointer".
+    fn callee_name(&self, call: ExprId) -> String {
+        match self.hir.called_fn(call) {
+            Some(f) if is_finish_try_print(self.tcx.program, f) => written_callee(&self.source_text(call)).to_string(),
+            Some(f) => items::item_path(self.tcx.program, f),
+            None => "a function pointer".to_string(),
+        }
+    }
+
     /// `dest = call` with the failure of `call` handled by `handler`; on success `dest` receives `ok` (the call's
     /// value, possibly converted). `call` is a call's outcome or a stored result (D228).
     pub(super) fn handle_into(&mut self, dest: &Place, call: ExprId, ok: ExprId, handler: &Handler) {
@@ -79,10 +90,7 @@ impl Builder<'_, '_> {
             }
             // the panic reads the error out of `result` and ends the program: its storage need not end
             Handler::Abort => {
-                let callee = match self.hir.called_fn(call) {
-                    Some(f) => items::item_path(self.tcx.program, f),
-                    None => "a function pointer".to_string(),
-                };
+                let callee = self.callee_name(call);
                 let panic = TerminatorKind::PanicError { error, call: Some(callee), traced: true, text: None };
                 self.at_operator(2, |b| b.terminate(panic));
             }
@@ -108,10 +116,7 @@ impl Builder<'_, '_> {
                 self.terminate(TerminatorKind::Return);
             }
             Handler::AbortWithText(text) => {
-                let callee = match self.hir.called_fn(call) {
-                    Some(f) => items::item_path(self.tcx.program, f),
-                    None => "a function pointer".to_string(),
-                };
+                let callee = self.callee_name(call);
                 let held = self.hold_error(error, text);
                 self.push(StatementKind::StorageDead(result));
                 let text = Operand::Move(self.eval_to_temp(text.text));

@@ -85,6 +85,40 @@ their targets). Output errors are ignored.
 | `io::println(x)` | Writes `x` and a line break to standard output. |
 | `io::eprint(x)` | Writes `x` to standard error (*since 0.0.8*). |
 | `io::eprintln(x)` | Writes `x` and a line break to standard error. |
+| `io::try_print(x) !IoErr` | Like `print`, but fails with the first write error (*since 0.0.12, preview*). |
+| `io::try_println(x) !IoErr` | Like `println`, but fails with the first write error (*preview*). |
+| `io::try_eprint(x) !IoErr` | Like `eprint`, but fails with the first write error (*preview*). |
+| `io::try_eprintln(x) !IoErr` | Like `eprintln`, but fails with the first write error (*preview*). |
+
+**Printing never panics** (*preview*, D-2026-12-12d). Writing formatted text panics neither on a failed write nor
+when memory is exhausted, so `@nopanic` code may print (only a value's own `fmt` may panic, through its own code; the
+compiler reports that at the call). The plain forms ignore write errors; the `try_` forms report them, like every
+`try_` function of `std` (D218), and are what `@nopanic` code uses when output matters:
+
+```oof
+use std.io
+
+@nopanic
+u8 main() {
+    n := 42
+    io::try_println("hi") catch { return 1 }
+    io::try_println(f"n = {n}") catch { return 1 }
+    0
+}
+```
+
+```text
+hi
+n = 42
+```
+
+The error is `IoErr` (a `ConsoleErr` variant, e.g. `BrokenPipe` when the reader of a pipe has gone, or `Invalid` when
+the stream is closed), like `try_readln`. The text is written piece by piece as it is formatted (no buffer is built
+first), and the first failed write is sticky: nothing after it is written, and the print fails once formatting ends.
+**Partial output:** the pieces before the failed write are out already, so a failed print may leave the first part of
+its text (in the C library's buffer for standard output, which a later flush may still write). Standard output is
+buffered, so a write error often shows only when the buffer is written out: by a later print or by
+`io::stdout().try_flush()`, which reports it.
 
 The `%` form of 0.0.1 to 0.0.6 (`io::println("x = %", x)`) is an error whose fix writes the f-string.
 

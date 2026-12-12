@@ -12,6 +12,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `v.try_append(items)` fail with `HeapErr::OutOfMemory` (re-exported by `std.mem` from `sal.heap`) when no memory
   is left, and leave the array unchanged; `push` and `append` still panic. A `push` onto an array that a successful
   reservation made room for is known not to allocate, so `@nopanic` code can grow arrays (D-2026-12-12d).
+- `io::try_print`, `io::try_println`, `io::try_eprint` and `io::try_eprintln` print like their plain forms but fail
+  with the first write error (`!IoErr`) and are usable in `@nopanic` code. Writing formatted text never panics any
+  more: a formatter keeps its first failure (a failed write, no memory for the text of `.to_str()`) and drops later
+  writes; the `try_` prints report it, `.to_str()` panics when it ends, the plain prints ignore it as before. The text
+  is streamed, so a failed print may leave partial output. Values written by their own `Fmt` may still panic through
+  that code, which `@nopanic` reports (D-2026-12-12d).
 - Every `try_` function of `std` is `@nopanic` and reports all failures as errors, running out of memory included
   (D-2026-12-12d), so `@nopanic` code may call `io::try_readln`, the `try_` methods of files, sockets and the
   console, `env::try_current_dir`, `random::try_fill`, ... The plain forms (`readln`, ...) still panic.

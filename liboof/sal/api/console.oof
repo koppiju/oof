@@ -40,6 +40,11 @@ pub usize write_err([]char text) !ConsoleErr
 /// panic) and before every `read`.
 pub u0 flush() !ConsoleErr
 
+/// The first write error of the `try_` prints of this thread (`io::try_println` and its friends) since the last call,
+/// which forgets it. The compiler ends every `try_` print with it.
+@nopanic
+pub u0 print_result() !ConsoleErr
+
 /// Reads from standard input into the start of `buf`, after flushing standard output. Returns the number of bytes read
 /// (at most `buf.len`), 0 at the end of the input; it may return fewer bytes than are available.
 pub usize read([]mut u8 buf) !ConsoleErr

@@ -137,7 +137,21 @@ configure, inspect or close sockets are `@nowait @nopanic @noalloc`; accepting, 
 and `resolve` may wait. The SAL interface declares them, so every port keeps
 them. Every `try_` function of `std` is `@nopanic` (*since 0.0.12, preview*, D-2026-12-12d): it reports every
 failure as an error, memory exhaustion included (`HeapErr::OutOfMemory`), so `@nopanic` code may read input
-(`io::try_readln`), files, sockets and the environment. The plain forms (`io::readln`, ...) still panic. The growth
+(`io::try_readln`), files, sockets and the environment, and print with `io::try_println` (which reports write
+errors; printing itself never panics, see [`std.io`](../../../stdlib-reference/book/io.html#printing)):
+
+```oof
+use std.io
+
+@nopanic
+u8 main() {
+    n := 42
+    io::try_println(f"n = {n}") catch { return 1 }
+    0
+}
+```
+
+The plain forms (`io::readln`, ...) still panic. The growth
 methods `try_push`, `try_reserve` and `try_append` are not `@nopanic` themselves, as their relocation check (no link
 into the elements) depends on the caller; a `@nopanic` caller whose checks are proven may call them. The compiler
 checks the declarations of the library like those of the program.

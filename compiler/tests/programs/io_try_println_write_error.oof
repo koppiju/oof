@@ -1,0 +1,29 @@
+//@ run
+//@ exit: 3
+//@ stderr: failed: Invalid
+// A failed write is the error of `io::try_println`, not a panic: standard output is closed, so the C library's buffer
+// cannot be written out once it is full, and the print fails with `Invalid` (`EBADF`). The text up to the failed
+// write is gone with the closed stream; nothing is written after it.
+
+use std.io
+
+extern "C" {
+    i32 close(i32 fd)
+}
+
+/// Prints lines until a write fails.
+@nopanic
+u8 print_until_failure() {
+    for i in 0..1000000 {
+        io::try_println(f"line {i}") catch e {
+            io::try_eprintln(f"failed: {e}") catch { return 4 }
+            return 3
+        }
+    }
+    2
+}
+
+u8 main() {
+    discard unsafe close(1)
+    print_until_failure()
+}

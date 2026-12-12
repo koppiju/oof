@@ -70,6 +70,7 @@ control needs a terminal, and standard input or output is none; `Busy`: the term
 | `pub usize write_err([]u8 bytes) !ConsoleErr` | Writes `bytes` to standard error (unbuffered). Returns the number of bytes written. |
 | `pub usize write_err([]char text) !ConsoleErr` | The same for text. |
 | `pub u0 flush() !ConsoleErr` | Writes the buffered standard output. |
+| `@nopanic pub u0 print_result() !ConsoleErr` | The first write error of the `try_` prints of this thread (`io::try_println`, ...) since the last call, which forgets it. The compiler ends every `try_` print with it (*preview*). |
 | `pub usize read([]mut u8 buf) !ConsoleErr` | Reads from standard input into `buf`, after flushing standard output. Returns the number of bytes read, 0 at the end of the input. |
 | `pub usize read([]mut char buf) !ConsoleErr` | The same for text. |
 

@@ -39,7 +39,9 @@ mod unloaded_traits;
 pub use destructors::DROP;
 pub use layers::{DEFAULT_PORT, Layer, is_runtime_function, module_file};
 use layers::ExternRule;
-pub use library::{Library, embedded_files, is_stderr_print};
+pub use library::{
+    FINISH_TRY_PRINT, Library, PrintStream, embedded_files, is_finish_try_print, print_stream, written_callee,
+};
 use prelude_index::PreludeIndex;
 
 pub use sources::{DiskSources, Overlay, SourceProvider};

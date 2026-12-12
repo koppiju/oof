@@ -1938,19 +1938,57 @@ void oofrt_buffer_free(oofrt_buffer *buf, unsigned header_words) {
 /* formatting                                                                                    */
 /* --------------------------------------------------------------------------------------------- */
 
+/* A text buffer. Writing to it never panics: when no memory is left it is marked `failed`, later writes are dropped,
+ * and `oofrt_text_len` panics, so that the incomplete text is never seen (the `try_` prints are free of panics also
+ * when a value's `Fmt` writes to a text buffer of its own, and so is every write of formatted text). */
 typedef struct oofrt_text {
     char *data;
     size_t len;
     size_t cap;
+    bool failed;
 } oofrt_text;
 
 void *oofrt_text_new(void) { return oofrt_check_oom(oofport_zalloc(sizeof(oofrt_text))); }
-size_t oofrt_text_len(void *text) { return ((oofrt_text *)text)->len; }
+
+size_t oofrt_text_len(void *text) {
+    oofrt_text *t = text;
+    if (t->failed) {
+        oofrt_check_oom(NULL);
+    }
+    return t->len;
+}
 const char *oofrt_text_data(void *text) { return ((oofrt_text *)text)->data; }
 
 void oofrt_text_free(void *text) {
     oofport_free(((oofrt_text *)text)->data);
     oofport_free(text);
+}
+
+/* The first write error of the `try_` prints of this thread (a negative portable code) since the last call of
+ * `oofrt_console_print_error`, 0 if there was none. Once set, the `try_` prints write nothing more. */
+static OOFPORT_TLS int64_t oofrt_print_error;
+
+/* Writes all of `bytes` to the console stream `fd` for a `try_` print, unless an earlier write failed; records the
+ * first error. */
+static void oofrt_out_try(int32_t fd, const char *bytes, size_t len) {
+    if (fd == 2) {
+        fflush(stdout); /* what was printed before comes first */
+    }
+    while (len > 0 && oofrt_print_error == 0) {
+        int64_t n = oofrt_console_write(fd, (const uint8_t *)bytes, len);
+        if (n <= 0) {
+            oofrt_print_error = n < 0 ? n : -(int64_t)OOFSAL_EOTHER;
+            return;
+        }
+        bytes += n;
+        len -= (size_t)n;
+    }
+}
+
+int64_t oofrt_console_print_error(void) {
+    int64_t e = oofrt_print_error;
+    oofrt_print_error = 0;
+    return e;
 }
 
 void oofrt_out(void *sink, const char *bytes, size_t len) {
@@ -1963,18 +2001,28 @@ void oofrt_out(void *sink, const char *bytes, size_t len) {
         fwrite(bytes, 1, len, stderr);
         return;
     }
+    if (sink == OOFRT_STDOUT_TRY_SINK || sink == OOFRT_STDERR_TRY_SINK) {
+        oofrt_out_try(sink == OOFRT_STDERR_TRY_SINK ? 2 : 1, bytes, len);
+        return;
+    }
     oofrt_text *t = sink;
+    if (t->failed) {
+        return;
+    }
     if (t->len + len > t->cap) {
         /* a text, like a buffer, holds at most PTRDIFF_MAX bytes: its length is the length of the array it becomes.
            Callers pass the length of an existing object (at most PTRDIFF_MAX bytes: obligation 10 of the unsafe
            chapter for handles made by unsafe code), so `t->len + len` does not wrap; a larger `len` could make it
            wrap and pass the test below */
         size_t need = t->len + len;
-        if (need > (size_t)PTRDIFF_MAX) {
-            oofrt_check_oom(NULL);
+        size_t cap = need <= ((size_t)PTRDIFF_MAX - 16) / 2 ? need * 2 + 16 : (size_t)PTRDIFF_MAX;
+        char *data = need > (size_t)PTRDIFF_MAX ? NULL : oofport_realloc(t->data, cap);
+        if (!data) {
+            t->failed = true; /* `oofrt_text_len` panics */
+            return;
         }
-        t->cap = need <= ((size_t)PTRDIFF_MAX - 16) / 2 ? need * 2 + 16 : (size_t)PTRDIFF_MAX;
-        t->data = oofrt_check_oom(oofport_realloc(t->data, t->cap));
+        t->data = data;
+        t->cap = cap;
     }
     memcpy(t->data + t->len, bytes, len);
     t->len += len;

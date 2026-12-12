@@ -20,7 +20,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
 use crate::passes::parser::looks_like_type;
-use crate::passes::resolver::{Binding, Layer, Library, is_stderr_print};
+use crate::passes::resolver::{Binding, Layer, Library, print_stream};
 use crate::utils::diag::{Diag, Fix};
 use crate::passes::type_checker::types::primitive;
 use crate::passes::type_checker::{Checker, path_str, plural};
@@ -608,8 +608,8 @@ impl<'p> Checker<'p> {
                 Intrinsic::Reserve => self.call_reserve(args, span, origin),
                 _ if kind.is_memory_predicate() => self.call_predicate(kind, args, span, origin),
                 _ => {
-                    let to_stderr = fs.first().is_some_and(|f| is_stderr_print(&self.program.def(*f).name));
-                    self.call_print(name, (kind, to_stderr), args, span, origin)
+                    let stream = fs.first().map(|f| print_stream(&self.program.def(*f).name)).unwrap_or_default();
+                    self.call_print(name, (kind, stream), args, span, origin)
                 }
             };
         }

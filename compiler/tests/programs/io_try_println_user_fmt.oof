@@ -1,0 +1,20 @@
+//@ run
+// A user's `Fmt` that only writes f-strings to its formatter is free of panics: writing to a formatter never panics
+// (a failed write is kept by the formatter, and the `try_` print reports it), so `@nopanic` code may print the value.
+
+use std.io
+
+struct Celsius(i32 degrees)
+
+impl Fmt for Celsius {
+    u0 .fmt(&mut Formatter out) {
+        if out.alternate() { out.write(f"{this.degrees} degrees Celsius") } else { out.write(f"{this.degrees} °C") }
+    }
+}
+
+@nopanic
+u8 main() {
+    io::try_println(Celsius(21)) catch { return 1 }
+    io::try_println(f"[{Celsius(-4):#}]") catch { return 1 }
+    0
+}
