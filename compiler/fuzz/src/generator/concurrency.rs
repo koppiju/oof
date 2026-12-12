@@ -103,6 +103,7 @@ impl Gen {
         // the locals of the context die at the end of this block, before the other side goes on
         let value = self.fresh("r");
         self.block(&format!("{value} :="), "", |g| {
+            let mark = g.scope.vars.len();
             if let Some(p) = moved_in {
                 let name = g.fresh("x");
                 g.line(format!("mut {name} := {}", p.text));
@@ -112,8 +113,13 @@ impl Gen {
                 let n = g.rng.range(1, 4);
                 g.stmts(n);
             }
+            // the value leaves the context: it must not link to the context's own variables (D151)
+            let inner = g.scope.vars.split_off(mark);
             let v = g.fresh("v");
             let e = g.ensure_expr(result);
+            let added = g.scope.vars.split_off(mark);
+            g.scope.vars.extend(inner);
+            g.scope.vars.extend(added);
             g.line(format!("{result} {v} = {e}"));
             g.line(v);
         });

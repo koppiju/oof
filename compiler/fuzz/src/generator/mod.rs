@@ -69,6 +69,8 @@ struct FnCtx {
     /// `break`/`continue` are possible in loops nested deeper than this (the others lie outside of the context
     /// block, or would skip the join of a promise)
     break_floor: usize,
+    /// the number of variables in scope before the body: the globals and the parameters
+    params_end: usize,
 }
 
 struct Gen {

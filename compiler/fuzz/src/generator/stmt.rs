@@ -537,13 +537,7 @@ impl Gen {
         let value = if self.cur.is_main {
             Some("0".to_string())
         } else {
-            match self.cur.ret.clone() {
-                Some(t) => match self.expr(&t, 0) {
-                    Some(v) => Some(v),
-                    None => return false,
-                },
-                None => None,
-            }
+            self.cur.ret.clone().map(|t| self.return_value(&t))
         };
         let Some(cond) = self.expr(&Ty::Bool, 0) else { return false };
         let ret = value.map_or("return".to_string(), |v| format!("return {v}"));

@@ -213,11 +213,11 @@ impl Gen {
         for (name, ty, mutable) in &sig.params {
             self.scope.declare(name.clone(), ty.clone(), *mutable);
         }
-        let params = self.scope.vars.len();
+        self.cur.params_end = self.scope.vars.len();
         let n = self.rng.range(2, 6);
         self.stmts(n);
         if let Some(ret) = &sig.ret {
-            let value = self.return_value(ret, params);
+            let value = self.return_value(ret);
             // a line starting with `(` would continue the previous line as a call
             if value.starts_with('(') {
                 self.line(format!("return {value}"));
@@ -228,19 +228,38 @@ impl Gen {
         self.end_fn(&sig.header())
     }
 
-    /// The value returned at the end of a function body. Returned links point into the parameters (every function
-    /// returning a link has a parameter of that link type): a link into a local of the function is a compile error
-    /// (D151).
-    fn return_value(&mut self, ret: &Ty, params: usize) -> String {
-        if returned_link(ret).is_some() {
-            let locals = self.scope.vars.split_off(params);
-            let value = self.expr(ret, 0);
-            self.scope.vars.extend(locals);
-            if let Some(v) = value {
-                return v;
-            }
+    /// The value returned at the end of a function body, made of the parameters the function was given by link
+    /// and globals where possible (every function returning a link has a parameter of that link type): a link into
+    /// a local of the function that reaches the result is a compile error (D151).
+    pub(super) fn return_value(&mut self, ret: &Ty) -> String {
+        let sig = self.fns[self.cur.callable].clone();
+        let params = self.cur.params_end;
+        // only links the function was given (and globals) may be returned: hide the locals and the value parameters
+        let locals = self.scope.vars.split_off(params);
+        let hidden: Vec<usize> = (0..params)
+            .filter(|i| sig.params.iter().any(|(n, t, _)| *n == self.scope.vars[*i].name && returned_link(t).is_none()))
+            .collect();
+        let values: Vec<_> = hidden.iter().rev().map(|i| (*i, self.scope.vars.remove(*i))).collect();
+        let mut value = self.expr(ret, 0);
+        if value.is_none() && returned_link(ret).is_none() {
+            value = Some(self.ensure_expr(ret));
         }
-        self.ensure_expr(ret)
+        for (i, v) in values.into_iter().rev() {
+            self.scope.vars.insert(i, v);
+        }
+        self.scope.vars.extend(locals);
+        if let Some(v) = value {
+            return v;
+        }
+        let link = returned_link(ret).expect("other values are constructed above");
+        // the parameter of the returned link type (one that is never assigned)
+        let unassigned = sig.params.iter().find(|(_, t, m)| *t == link && !m);
+        let param = unassigned.or_else(|| sig.params.iter().find(|p| p.1 == link));
+        match param {
+            Some((name, ..)) if matches!(ret, Ty::Opt(_)) => format!("some({name})"),
+            Some((name, ..)) => name.clone(),
+            None => self.ensure_expr(ret),
+        }
     }
 
     fn main_body(&mut self) -> Vec<String> {
