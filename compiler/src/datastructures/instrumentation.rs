@@ -38,9 +38,9 @@ pub enum SiteRole {
     Operation,
     /// the test of a memory predicate in an expression (`if unlinked(x) { .. }`): it cannot fail
     Test,
-    /// the test of a memory predicate in the condition of an `assume`: part of the assumption's check, which the
-    /// report lists instead
-    AssumedTest,
+    /// the test of a memory predicate in the condition of an `assume`: part of the assumption's check (the `S`
+    /// site it names), which the report lists instead
+    AssumedTest(InstrId),
     /// an operation the program writes explicitly (D141): acquiring and releasing the locks and views of a `lock`
     /// block, and the views of a match arm with in-place bindings. The report lists it only on request
     /// (`--report=all`); the checks such an operation causes elsewhere stay reported
@@ -213,6 +213,15 @@ impl Reason {
     pub fn about(mut self, defs: Vec<DefId>) -> Reason {
         self.about = defs;
         self
+    }
+}
+
+/// The reason detail of a bookkeeping operation that the checks named `names` (`L0003 in `main``, at least one)
+/// need: "the check L0003 in `main` needs it".
+pub fn needed_by(names: &[String]) -> String {
+    match names {
+        [one] => format!("the check {one} needs it"),
+        _ => format!("the checks {} need it", names.join(", ")),
     }
 }
 

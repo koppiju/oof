@@ -86,7 +86,7 @@ pub(crate) mod versioning;
 use std::collections::{HashMap, HashSet};
 
 use crate::datastructures::instrumentation::{
-    Classified, HbcMode, InstrTable, OwnershipRepr, Reason, ReasonKind, Verdict,
+    Classified, HbcMode, InstrTable, OwnershipRepr, Reason, ReasonKind, Verdict, needed_by,
 };
 use crate::datastructures::ir::mir::{Body, InstrId, RtKind};
 use crate::datastructures::layout::{OwnershipPlan, RootHeaders};
@@ -263,11 +263,7 @@ impl Hbc<'_, '_> {
         let detail = if first == id {
             "the view may be registered again while it is held (recursion)".to_string()
         } else {
-            let names: Vec<String> = observers.iter().map(|o| self.code(*o)).collect();
-            match names.as_slice() {
-                [one] => format!("the check {one} needs it"),
-                _ => format!("the checks {} need it", names.join(", ")),
-            }
+            needed_by(&observers.iter().map(|o| self.code(*o)).collect::<Vec<_>>())
         };
         self.verdicts.insert(id, Verdict::Residual(vec![Reason::new(kind, detail)]));
         if first != id {

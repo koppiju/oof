@@ -1,0 +1,17 @@
+use .foo::Point
+&Point max(&Point a, &Point b) {
+    if a.x > b.x {a}
+    else {b}
+}
+u8 main()
+{
+    &Point r
+    b := Point(24, 45)
+    {
+        a := Point(23, 45)
+        r = max(&a, &b)
+        assume unlinked(a)
+    }
+    u32 new_x = r.x
+    0
+}

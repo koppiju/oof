@@ -170,8 +170,9 @@ pub(crate) struct Builder<'a, 'b> {
     /// the results (of type `Fallible`) of the calls whose handler is being lowered, innermost last: the place of
     /// `CallValue` is the payload of the last one
     call_results: Vec<Local>,
-    /// while the condition of an `assume` is lowered: the report categories of the memory predicates it tests
-    assumed_categories: Option<Vec<&'static str>>,
+    /// while the condition of an `assume` is lowered: the tests of the memory predicates in it, which become part of
+    /// the assumption's check once its site exists
+    assumed_tests: Option<Vec<InstrId>>,
     /// errors: moves the language forbids (`moves.rs`) and constructs that cannot be lowered (yet)
     errors: Vec<Diag>,
 }
@@ -234,7 +235,7 @@ pub(crate) fn lower_body(
         unit_sink: RETURN_PLACE,
         ret_value: Place::local(RETURN_PLACE),
         call_results: Vec::new(),
-        assumed_categories: None,
+        assumed_tests: None,
         errors: Vec::new(),
     };
     b.unit_sink = b.new_local(tcx.typed.common.unit, None, true, span);

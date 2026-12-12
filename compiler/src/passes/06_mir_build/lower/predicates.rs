@@ -16,7 +16,7 @@
 //! category is that of the first predicate.
 
 use super::Builder;
-use crate::datastructures::instrumentation::{SiteRole, category};
+use crate::datastructures::instrumentation::SiteRole;
 use crate::datastructures::ir::ast::UnOp;
 use crate::datastructures::ir::hir::{ExprId, Intrinsic};
 use crate::datastructures::ir::mir::{Operand, Place, RtKind, RtOp, RtOpKind, Rvalue, StatementKind, Wait};
@@ -37,14 +37,10 @@ impl Builder<'_, '_> {
         };
         let what: Vec<String> = places.iter().map(|p| format!("`{}`", self.desc(p))).collect();
         let id = self.site(rt_kind, format!("test: `{}` of {}", kind.name(), what.join(", ")));
-        let role = match &mut self.assumed_categories {
-            Some(categories) => {
-                categories.push(category(rt_kind));
-                SiteRole::AssumedTest
-            }
-            None => SiteRole::Test,
-        };
-        self.sites.set_role(id, role);
+        match &mut self.assumed_tests {
+            Some(tests) => tests.push(id),
+            None => self.sites.set_role(id, SiteRole::Test),
+        }
         // `owns` holds iff the ownership check would fail
         let result = match kind {
             Intrinsic::Owns => Place::local(self.temp(self.tcx.typed.common.bool)),
