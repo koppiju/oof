@@ -15,7 +15,7 @@ The following identifiers are reserved and cannot be used as names:
 
 ```text
 as        assume    break     catch     class     context   continue  discard
-else      enum      errset    extend    extern    false     fn        for
+else      enum      errset    ext       extern    false     fn        for
 if        impl      in        lock      loop      match     mut       new       none
 oof       override  pub       return    Self      sizeof    some      static
 struct    this      trait     true      typeof    unsafe    use       while

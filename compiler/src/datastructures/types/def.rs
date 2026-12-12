@@ -23,7 +23,7 @@ pub enum DefKind {
     Static,
     Trait,
     Impl,
-    /// a type created by `extend`
+    /// a type created by `ext`
     Extension,
     /// a primitive type (`u8`, `u1`, ...)
     Primitive,

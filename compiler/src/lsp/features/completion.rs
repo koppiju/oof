@@ -38,7 +38,7 @@ const STATEMENT_KEYWORDS: [&str; 16] = [
 const EXPRESSION_KEYWORDS: [&str; 8] = ["true", "false", "none", "some", "this", "new", "typeof", "sizeof"];
 
 /// The keywords and contextual keywords that start an item.
-const ITEM_KEYWORDS: [&str; 11] = ["struct", "enum", "errset", "trait", "impl", "extern", "use", "extend", "pub", "mut", "smu"];
+const ITEM_KEYWORDS: [&str; 11] = ["struct", "enum", "errset", "trait", "impl", "extern", "use", "ext", "pub", "mut", "smu"];
 
 /// The primitive types.
 const PRIMITIVE_TYPES: [&str; 15] =

@@ -31,7 +31,7 @@ Highlights:
 - an instrumentation report listing every runtime check with its reason and a hint how to remove it
 - safe concurrency with structured `context { }` blocks, shared-mutable (`smu`) variables and `lock` blocks
   (in design)
-- error sets (`!E`, `catch`, `!`, `!!`), traits, `extend`, C interop
+- error sets (`!E`, `catch`, `!`, `!!`), traits, `ext`, C interop
 
 ## Status
 

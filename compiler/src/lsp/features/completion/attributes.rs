@@ -154,7 +154,7 @@ impl FileView<'_> {
             "copy" | "linear" if next_word.starts_with("enum") => Target::Known(AttrTarget::Enum),
             "copy" | "linear" => Target::Known(AttrTarget::Struct),
             "impl" => Target::Known(AttrTarget::Impl),
-            "use" | "extend" | "errset" | "trait" | "extern" => Target::None,
+            "use" | "ext" | "errset" | "trait" | "extern" => Target::None,
             _ if in_member => Target::Known(AttrTarget::Fn),
             "" => Target::Unknown,
             "mut" | "smu" => Target::Known(AttrTarget::Global),

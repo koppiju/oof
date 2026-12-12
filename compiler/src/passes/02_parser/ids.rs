@@ -49,7 +49,7 @@ impl Renumber {
                 UseTree::Items(entries) => entries,
                 _ => return,
             }),
-            ItemKind::Extend(e) => self.use_entries(&mut e.entries),
+            ItemKind::Ext(e) => self.use_entries(&mut e.entries),
             ItemKind::Struct(s) => self.fields(&mut s.fields),
             ItemKind::Enum(e) => {
                 for v in &mut e.variants {

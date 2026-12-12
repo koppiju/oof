@@ -82,4 +82,4 @@ string literals, meet in the slice type: `if c { "yes" } else { "no" }` has type
 - raw pointer → raw pointer of any pointee and mutability: `p as #u8`, `p as #mut Header` (*since 0.0.7*; like
   pointer casts in C, only the type changes, the address stays). Writing through a `#mut` pointer derived from an
   immutable source remains undefined behavior ([Unsafe code](../unsafe.md#undefined-behavior)),
-- between a type created with [`extend`](../items/extend.md) and its source type, if the extension allows it.
+- between a type created with [`ext`](../items/ext.md) and its source type, if the extension allows it.

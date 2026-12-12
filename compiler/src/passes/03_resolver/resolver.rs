@@ -2,7 +2,7 @@
 //!
 //! This pass
 //!
-//! 1. loads the root module and, transitively, every module named by a `use` or `extend` item,
+//! 1. loads the root module and, transitively, every module named by a `use` or `ext` item,
 //! 2. creates a definition (`DefId`) for every item, field, variant, error id and method,
 //! 3. builds the namespace of every module: the items declared in it and the names imported by `use`.
 //!
@@ -141,7 +141,7 @@ fn std_module_intrinsics(name: &str) -> &'static [(&'static str, Intrinsic)] {
     }
 }
 
-/// The dotted name and file of the module that the `use`/`extend` path `names` (`.a.b` if `relative`) names in the
+/// The dotted name and file of the module that the `use`/`ext` path `names` (`.a.b` if `relative`) names in the
 /// module `from`, with the source root `src_dir` (`docs/language-reference/src/items/modules.md#module-paths`); `None`
 /// for a path that starts with neither `.`, `src` nor `std`. Modules of the standard library have no file: theirs is
 /// their name.
@@ -413,7 +413,7 @@ impl Loader<'_> {
         }
     }
 
-    /// Determines the dotted name and file of the module named by a `use`/`extend` path.
+    /// Determines the dotted name and file of the module named by a `use`/`ext` path.
     fn module_target(&self, from: ModuleId, relative: bool, segments: &[ast::Ident]) -> Option<(String, PathBuf)> {
         let names: Vec<&str> = segments.iter().map(|s| s.name.as_str()).collect();
         module_target(self.program.module(from), &self.src_dir, relative, &names)
@@ -478,7 +478,7 @@ impl Loader<'_> {
                 }
                 return;
             }
-            ItemKind::Extend(e) => {
+            ItemKind::Ext(e) => {
                 if !e.module.is_empty()
                     && let Some((name, file)) = self.module_target(module, e.relative, &e.module)
                 {

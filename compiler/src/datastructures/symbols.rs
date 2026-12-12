@@ -34,7 +34,7 @@ pub enum SymbolKind {
     Global,
     Trait,
     Impl,
-    /// a type created by `extend`
+    /// a type created by `ext`
     Extension,
     Param,
     /// a local variable or a binding (pattern, `for`, `catch`, `lock`, ...)

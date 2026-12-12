@@ -8,14 +8,14 @@ a module.
 
 A program is built from a *root module*: the file named on the compiler command line. The *source root* `src` is the
 directory that contains the root module. The program consists of the root module and every module reachable from
-it through `use` and `extend` declarations.
+it through `use` and `ext` declarations.
 
 A module is identified by its file. If one file is reached through several paths (for example once relative and
 once through `src`), it is the same module, and it is compiled once.
 
 ## Module paths
 
-`use` and `extend` declarations name modules with *module paths*. Module paths use `.` as separator:
+`use` and `ext` declarations name modules with *module paths*. Module paths use `.` as separator:
 
 ```text
 module_path = root "." identifier { "." identifier }
@@ -94,7 +94,7 @@ use src.geo::{ shapes::Circle }              // error: paths are not allowed ins
 Besides the named items, an item import also binds the module itself under the last component of `P`, as if
 `use P` had been written. This *implicit module binding* is weaker than all other bindings:
 
-- An explicit binding of the same name (an item of the module, or a name bound explicitly by `use` or `extend`)
+- An explicit binding of the same name (an item of the module, or a name bound explicitly by `use` or `ext`)
   takes precedence. The implicit binding is then not made.
 - If two implicit module bindings for the same name refer to different modules, neither is made. Using the name
   is then an error.
@@ -124,7 +124,7 @@ f64 sin(f64 x) { x }      // hides math's sin in this module; math::sin is still
 ### Collisions
 
 Two explicit bindings of the same name in one module are a compile error. This applies to item declarations,
-`use` entries, and `extend` entries alike. An exception is importing the *same* item twice, which is allowed and
+`use` entries, and `ext` entries alike. An exception is importing the *same* item twice, which is allowed and
 has no effect. Rename one of the colliding names with `as`:
 
 ```oof
@@ -159,7 +159,7 @@ A name used in an expression or type is looked up in this order:
 
 1. local variables and parameters of enclosing blocks, innermost first (see [Blocks](../expr/blocks.md)),
 2. generic parameters of the enclosing items,
-3. items of the current module and names bound explicitly by `use` or `extend`,
+3. items of the current module and names bound explicitly by `use` or `ext`,
 4. implicit module bindings,
 5. wildcard-imported names,
 6. the *prelude*: the primitive types, the intrinsic traits `Copy` and `Clone`, the comparison traits `Eq` and

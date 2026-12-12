@@ -116,7 +116,7 @@ impl Declarations<'_> {
         let decl = |name, kind, signature| Decl::new(name, kind, item.span, parent, signature);
         match &item.kind {
             ItemKind::Use(_) => {}
-            ItemKind::Extend(e) => self.declare_extensions(module, item, e),
+            ItemKind::Ext(e) => self.declare_extensions(module, item, e),
             ItemKind::Struct(s) => {
                 let signature = def.map(|d| self.signatures.struct_(d, s)).unwrap_or_default();
                 let id = self.declare(module, def, decl(&s.name, SymbolKind::Struct, signature));
@@ -185,12 +185,12 @@ impl Declarations<'_> {
         }
     }
 
-    /// The types created by `extend` (each entry is bound to its definition in the module namespace).
-    fn declare_extensions(&mut self, module: &ModuleData, item: &ast::Item, e: &ast::ExtendItem) {
+    /// The types created by `ext` (each entry is bound to its definition in the module namespace).
+    fn declare_extensions(&mut self, module: &ModuleData, item: &ast::Item, e: &ast::ExtItem) {
         for entry in &e.entries {
             let name = entry.alias.as_ref().unwrap_or(&entry.name);
             let Some(Binding::Def(def)) = module.names.get(&name.name) else { continue };
-            let signature = format!("extend {}", module.source.get(item.span.lo..item.span.hi).unwrap_or(&name.name));
+            let signature = module.source.get(item.span.lo..item.span.hi).unwrap_or(&name.name).to_string();
             let decl = Decl::new(name, SymbolKind::Extension, item.span, None, signature);
             self.declare(module, Some(*def), decl);
         }

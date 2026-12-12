@@ -1,26 +1,28 @@
-# `extend`
+# `ext`
 
-`extend` creates a new nominal type in the current module that has the same representation as an existing type.
+`ext` creates a new nominal type in the current module that has the same representation as an existing type.
 The new type inherits the functions and trait implementations of the existing one, and it can be given more.
-`extend` is the way to add an inherent impl or a foreign trait to a type declared elsewhere (see
+`ext` is the way to add an inherent impl or a foreign trait to a type declared elsewhere (see
 [the orphan rule](traits.md#the-orphan-rule)).
 
+The keyword was spelled `extend` before 0.0.7. The old spelling is an error whose quick fix writes `ext`.
+
 ```text
-extend_decl  = "extend" module_path "::" extend_tail terminator
-             | "extend" primitive_type "as" identifier terminator ;
-extend_tail  = extend_entry
-             | "{" extend_entry { "," extend_entry } [ "," ] "}" ;
-extend_entry = { attribute } identifier [ "as" identifier ] ;
+ext_decl  = "ext" module_path "::" ext_tail terminator
+             | "ext" primitive_type "as" identifier terminator ;
+ext_tail  = ext_entry
+             | "{" ext_entry { "," ext_entry } [ "," ] "}" ;
+ext_entry = { attribute } identifier [ "as" identifier ] ;
 ```
 
-The attributes allowed on an `extend` declaration and on its entries are `@implicit` and `@explicit`. An attribute
-written before `extend` applies to every entry, and one written on an entry applies only to that entry.
+The attributes allowed on an `ext` declaration and on its entries are `@implicit` and `@explicit`. An attribute
+written before `ext` applies to every entry, and one written on an entry applies only to that entry.
 
 ```oof
-extend std.time::Instant as Stamp                // new type Stamp
-pub extend std.io::{ Path, File as Log }         // new types Path and Log, re-exported
-@implicit extend std.string::String as Str       // implicitly convertible to and from String
-extend u64 as Meters                             // a distinct integer type
+ext std.time::Instant as Stamp                // new type Stamp
+pub ext std.io::{ Path, File as Log }         // new types Path and Log, re-exported
+@implicit ext std.string::String as Str       // implicitly convertible to and from String
+ext u64 as Meters                             // a distinct integer type
 ```
 
 ## Rules
@@ -31,8 +33,8 @@ extend u64 as Meters                             // a distinct integer type
    primitive type must be renamed with `as`. The new names follow the collision rules of
    [`use`](modules.md#collisions).
 3. Wildcards (`::*`) and paths inside braces are not allowed.
-4. `pub extend` makes the new types public.
-5. The source module is not imported by `extend`. If the original type is needed as well, import it with `use`.
+4. `pub ext` makes the new types public.
+5. The source module is not imported by `ext`. If the original type is needed as well, import it with `use`.
 
 ## The new type
 
@@ -43,7 +45,7 @@ Let `N` be the type created by extending `S`. Then:
 2. **Same representation.** `N` has the size, alignment, and field layout of `S`. If `S` is a struct, `N` has the
    same fields with the same visibility. A field that is private in `S` is accessible only in `S`'s module, and
    never in the module of `N`. If `S` is an enum, `N` has the same variants, named through `N`:
-   `extend .geo::Color as Hue` gives `Hue::Red`.
+   `ext .geo::Color as Hue` gives `Hue::Red`.
 3. **Copy and move.** `N` is a copy type exactly if `S` is.
 4. **Inherited functions.** Every function of an inherent impl of `S` that is visible in the extending module, and
    every trait impl of `S`, also applies to `N`. In an inherited function, every occurrence of `Self` is read as
@@ -65,8 +67,8 @@ Let `N` be the type created by extending `S`. Then:
    convert to `N` as they would convert to the primitive type.
 
 ```oof
-extend u64 as Meters
-extend u64 as Seconds
+ext u64 as Meters
+ext u64 as Seconds
 
 Meters  d = 100
 Seconds t = 9
@@ -90,7 +92,7 @@ conversion is a transfer: the source is moved. The conversions apply to values o
 to `&S`. To pass a value of `N` to a function expecting `&S`, convert the value, or link to it after conversion.
 
 ```oof
-@explicit extend u64 as Meters
+@explicit ext u64 as Meters
 
 Meters m = 5
 u64 raw = m as u64        // ok

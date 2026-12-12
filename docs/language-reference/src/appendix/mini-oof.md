@@ -54,7 +54,7 @@ to `*mut T` ([Frozen values](../types/indirection.md#frozen-values)). Slices are
 - error sets, `!ErrSet` in signatures, `oof::E`, postfix `!` and `!!`, `catch` ([Error handling](../errors.md))
 - traits, `impl` blocks, methods (`.m`, `mut.m`), associated functions, `this`, `Self`
 - generics `Name[T]` with trait bounds
-- `extend`, attributes (`@impl`, `@tls`, `@implicit`, `@implicit_discardable`, ...)
+- `ext`, attributes (`@impl`, `@tls`, `@implicit`, `@implicit_discardable`, ...)
 - linear types: structs and enums declared `@linear` must be consumed explicitly
   ([Destructors](../ownership/lifecycle.md#destructors))
 - `loop`, `for`, `break`/`continue` (without labels), `return` as an expression

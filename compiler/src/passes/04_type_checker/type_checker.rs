@@ -44,7 +44,7 @@
 //! Generic items are checked once, with their type parameters as opaque types (`generics.rs`); traits and their
 //! impls are checked in `traits.rs`. Monomorphization (pass 5) instantiates them.
 //!
-//! Features outside of the current scope (`extend`, ...) are rejected with a "not supported yet" diagnostic.
+//! Features outside of the current scope (`ext`, ...) are rejected with a "not supported yet" diagnostic.
 
 mod affinity;
 mod body;

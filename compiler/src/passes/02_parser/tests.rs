@@ -1287,24 +1287,38 @@ fn use_declarations() {
 }
 
 #[test]
-fn extend_declarations() {
-    let ItemKind::Extend(ex) = only_item("extend std.time::Instant as Stamp;").kind else { panic!() };
+fn ext_declarations() {
+    let ItemKind::Ext(ex) = only_item("ext std.time::Instant as Stamp;").kind else { panic!() };
     assert_eq!(ex.module.len(), 2);
     assert_eq!(ex.entries[0].name.name, "Instant");
     assert_eq!(ex.entries[0].alias.as_ref().unwrap().name, "Stamp");
 
-    let item = only_item("@implicit pub extend .io::{ Path, @explicit File as Log };");
+    let item = only_item("@implicit pub ext .io::{ Path, @explicit File as Log };");
     assert!(item.is_pub);
     assert_eq!(item.attrs[0].name.name, "implicit");
-    let ItemKind::Extend(ex) = item.kind else { panic!() };
+    let ItemKind::Ext(ex) = item.kind else { panic!() };
     assert!(ex.relative);
     assert_eq!(ex.entries.len(), 2);
     assert_eq!(ex.entries[1].attrs[0].name.name, "explicit");
 
-    let ItemKind::Extend(ex) = only_item("extend u64 as Meters;").kind else { panic!() };
+    let ItemKind::Ext(ex) = only_item("ext u64 as Meters;").kind else { panic!() };
     assert!(ex.module.is_empty());
     assert_eq!(ex.entries[0].name.name, "u64");
     assert_eq!(ex.entries[0].alias.as_ref().unwrap().name, "Meters");
+}
+
+#[test]
+fn the_old_keyword_extend_is_renamed() {
+    for src in ["extend u64 as Meters", "pub extend std.time::Instant as Stamp", "@implicit extend .io::{ Path }"] {
+        let (module, errors) = parse_module(src);
+        assert_eq!(errors.len(), 1, "{src}");
+        assert_eq!(errors[0].msg, "the keyword `extend` is spelled `ext`");
+        assert_eq!(errors[0].fixes[0].apply(src), src.replace("extend", "ext"));
+        // parsed as the renamed item
+        assert!(matches!(module.items[0].kind, ItemKind::Ext(_)), "{src}");
+    }
+    // elsewhere `extend` is an ordinary identifier
+    assert!(parse_module("u0 extend(u32 x) { }\nu32 g() { extend := 1; extend }").1.is_empty());
 }
 
 #[test]
@@ -1452,7 +1466,7 @@ const SOUP: &[&str] = &[
     "2.5", "'c'", "\"s\"", "if", "else", "while", "loop", "for", "in", "match", "with", "unsafe", "fn", "new",
     "return", "break", "continue", "oof", "catch", "as", "mut", "var", "unpack", "struct", "class", "enum", "errset",
     "lock", "context", "\n", "\n", "\n", "// c\n",
-    "static", "trait", "impl", "extern", "use", "extend", "pub", "override", "some", "none", "this", "Self",
+    "static", "trait", "impl", "extern", "use", "ext", "pub", "override", "some", "none", "this", "Self",
     "typeof", "sizeof", "discard", "assume", "true", "all", "$",
 ];
 
@@ -1630,7 +1644,7 @@ fn items_without_semicolons() {
     let src = "@!static
 use std.io
 use std.io::{ println as say }
-extend u64 as Meters
+ext u64 as Meters
 errset App = IoErr | ParseErr
 i32 X = 3
 u32 Y = X

@@ -13,7 +13,7 @@ visibility = [ "pub" ] ;
 | Position | Effect of `pub` |
 |---|---|
 | item (`struct`, `enum`, `errset`, `trait`, function, global) | importers can name the item |
-| `use`, `extend` | re-exports the bound names ([Modules](modules.md#re-exports), [`extend`](extend.md)) |
+| `use`, `ext` | re-exports the bound names ([Modules](modules.md#re-exports), [`ext`](ext.md)) |
 | struct field | importers can read, write, and link to the field |
 | function in an inherent `impl` | importers can call the method or associated function |
 | function in an `extern` block | importers can name the foreign function |
@@ -112,6 +112,6 @@ in [Object lifecycle](../ownership/lifecycle.md#destructors).
 
 ## Re-exported names
 
-A name made public through `pub use` or `pub extend` is public in the re-exporting module, even though it is
+A name made public through `pub use` or `pub ext` is public in the re-exporting module, even though it is
 declared elsewhere. Re-exporting does not change the visibility of the original item's fields or members. A
 private field stays accessible only in the module that declares the struct.

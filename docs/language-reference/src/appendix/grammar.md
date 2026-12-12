@@ -14,7 +14,7 @@ letter         = "a" .. "z" | "A" .. "Z" ;
 digit          = "0" .. "9" ;
 
 keyword        = "as" | "assume" | "break" | "catch" | "class" | "context" | "continue" | "discard" | "else" | "enum"
-               | "errset" | "extend" | "extern" | "false" | "fn" | "for" | "if" | "impl"
+               | "errset" | "ext" | "extern" | "false" | "fn" | "for" | "if" | "impl"
                | "in" | "lock" | "loop" | "match" | "mut" | "new" | "none" | "oof"
                | "override" | "pub" | "return" | "Self" | "sizeof" | "some" | "static" | "struct"
                | "this" | "trait" | "true" | "typeof" | "unsafe" | "use" | "while" ;
@@ -67,7 +67,7 @@ See [Modules and items](../items/index.md) and its sections.
 ```text
 module          = { inner_attribute } { item } ;
 item            = { attribute } [ "pub" ] item_kind ;
-item_kind       = use_decl | extend_decl | struct_decl | enum_decl | errset_decl
+item_kind       = use_decl | ext_decl | struct_decl | enum_decl | errset_decl
                 | function_decl | global_decl | trait_decl | impl_decl | extern_block ;
 
 attribute       = "@" attr_name [ attr_args ] ;
@@ -77,7 +77,7 @@ attr_args       = "(" [ expression { "," expression } [ "," ] ] ")" ;
 
 path            = ( identifier | "Self" ) { "::" identifier } ;
 
-// use and extend                                             (Modules and use, extend)
+// use and ext                                             (Modules and use, ext)
 use_decl        = "use" module_path [ "as" identifier ] terminator
                 | "use" module_path "::" import_tail terminator ;
 module_path     = root "." identifier { "." identifier }
@@ -87,11 +87,11 @@ import_tail     = import_entry
                 | "{" import_entry { "," import_entry } [ "," ] "}"
                 | "*" ;
 import_entry    = identifier [ "as" identifier ] ;
-extend_decl     = "extend" module_path "::" extend_tail terminator
-                | "extend" primitive_type "as" identifier terminator ;
-extend_tail     = extend_entry
-                | "{" extend_entry { "," extend_entry } [ "," ] "}" ;
-extend_entry    = { attribute } identifier [ "as" identifier ] ;
+ext_decl     = "ext" module_path "::" ext_tail terminator
+                | "ext" primitive_type "as" identifier terminator ;
+ext_tail     = ext_entry
+                | "{" ext_entry { "," ext_entry } [ "," ] "}" ;
+ext_entry    = { attribute } identifier [ "as" identifier ] ;
 
 // type declarations                                          (Structs, Enums, Error sets)
 struct_decl     = "struct" identifier [ generic_params ] "(" [ field { "," field } [ "," ] ] ")" ;

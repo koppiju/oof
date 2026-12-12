@@ -219,7 +219,7 @@ impl<'p> Checker<'p> {
                     self.common.error
                 }
                 DefKind::Extension => {
-                    self.unsupported(t.span, "`extend` types are");
+                    self.unsupported(t.span, "`ext` types are");
                     self.common.error
                 }
                 kind => {

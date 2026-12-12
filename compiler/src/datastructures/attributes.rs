@@ -13,8 +13,8 @@ pub enum AttrTarget {
     Global,
     /// an `impl` block
     Impl,
-    /// an entry of an `extend` item
-    ExtendEntry,
+    /// an entry of an `ext` item
+    ExtEntry,
     /// the whole module, as an inner attribute `@!name` at its start
     Module,
 }
@@ -28,7 +28,7 @@ impl AttrTarget {
             AttrTarget::Fn => "functions",
             AttrTarget::Global => "global variables",
             AttrTarget::Impl => "`impl` blocks",
-            AttrTarget::ExtendEntry => "`extend` entries",
+            AttrTarget::ExtEntry => "`ext` entries",
             AttrTarget::Module => "modules (as `@!name`)",
         }
     }
@@ -90,11 +90,11 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
     },
     AttrSpec {
         name: "implicit",
-        targets: &[AttrTarget::Fn, AttrTarget::ExtendEntry],
+        targets: &[AttrTarget::Fn, AttrTarget::ExtEntry],
         args: &[],
         optional_args: false,
         doc: "on a destructor `u0 drop(Self self)`: it runs implicitly where a value goes out of scope (destructors \
-              are explicit otherwise); on an `extend` entry: the conversion is implicit",
+              are explicit otherwise); on an `ext` entry: the conversion is implicit",
     },
     AttrSpec {
         name: "implicit_discardable",
@@ -105,10 +105,10 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
     },
     AttrSpec {
         name: "explicit",
-        targets: &[AttrTarget::ExtendEntry],
+        targets: &[AttrTarget::ExtEntry],
         args: &[],
         optional_args: false,
-        doc: "the conversion of the `extend` entry needs `as`",
+        doc: "the conversion of the `ext` entry needs `as`",
     },
     AttrSpec {
         name: "tls",

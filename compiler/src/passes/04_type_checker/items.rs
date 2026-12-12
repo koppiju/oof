@@ -39,7 +39,7 @@ impl<'p> Checker<'p> {
         self.check_item_attrs(item);
         match &item.kind {
             ast::ItemKind::Use(_) => {}
-            ast::ItemKind::Extend(_) => self.unsupported(item.span, "`extend` is"),
+            ast::ItemKind::Ext(_) => self.unsupported(item.span, "`ext` is"),
             ast::ItemKind::Errset(e) => {
                 if let Some(d) = self.def_of(module, item.id) {
                     self.errset_items.insert(d, (module, item, e));

@@ -52,7 +52,7 @@ pub struct Item {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ItemKind {
     Use(UseItem),
-    Extend(ExtendItem),
+    Ext(ExtItem),
     Struct(StructItem),
     Enum(EnumItem),
     Errset(ErrsetItem),
@@ -89,9 +89,9 @@ pub struct UseEntry {
     pub alias: Option<Ident>,
 }
 
-/// `extend a.b::T [as N];`, `extend a.b::{T, U as V};`, `extend u64 as Meters;`
+/// `ext a.b::T [as N];`, `ext a.b::{T, U as V};`, `ext u64 as Meters;`
 #[derive(Debug, Clone, PartialEq)]
-pub struct ExtendItem {
+pub struct ExtItem {
     pub relative: bool,
     /// empty for primitive extensions
     pub module: Vec<Ident>,

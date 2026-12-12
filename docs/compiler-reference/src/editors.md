@@ -97,7 +97,7 @@ After an edit, the next request waits for the front end only (see above).
   offered (`join` and `cancel` for a promise); `>` triggers completion. In a pattern of a `match`, the variants of
   the matched enum (or the ids of a matched error set) come first; they are written without their enum. After
   `oof::`, the error ids of the enclosing function's error set are offered (qualified where two of its sets share
-  a name), each with the declaration of its set. In a `use` or `extend` item, completion offers the roots `std`
+  a name), each with the declaration of its set. In a `use` or `ext` item, completion offers the roots `std`
   and `src`, after `std.` the modules of the standard library, after `.` or `src.` (and further components) the
   modules and directories there, unsaved files included, and after `::` the public items of the module. *Since
   0.0.7* the separator is corrected on the way: after `use .geo.` the public items of `geo` are offered as well,

@@ -27,7 +27,7 @@ change when the server starts. In VS Code's default dark themes (Dark Modern, Da
 
 | Words | Scope (grammar) | Semantic token type | Colour |
 |---|---|---|---|
-| `if` `else` `match` `while` `for` `loop` `in` `return` `break` `continue` `oof` `catch` `assume` `context` `lock` `use` `extend` `unsafe` `discard` | `keyword.control.*` | `keyword` | violet `#C586C0` |
+| `if` `else` `match` `while` `for` `loop` `in` `return` `break` `continue` `oof` `catch` `assume` `context` `lock` `use` `ext` `unsafe` `discard` | `keyword.control.*` | `keyword` | violet `#C586C0` |
 | `struct` `enum` `trait` `impl` `errset` `extern` `fn` | `storage.type.*` | `declarationKeyword` | dark blue `#569CD6` |
 | `mut` `smu` `override` `as` `own` (of `#own T`) | `storage.modifier.*` | `modifierKeyword` (`smu`: grammar only) | dark blue `#569CD6` |
 | `true` `false` `none` `some` | `constant.language.*` | `constantKeyword` | dark blue `#569CD6` |

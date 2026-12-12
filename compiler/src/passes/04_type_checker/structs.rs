@@ -49,7 +49,7 @@ fn attr_target(kind: &ast::ItemKind) -> Option<AttrTarget> {
         ast::ItemKind::Static(_) => Some(AttrTarget::Global),
         ast::ItemKind::Impl(_) => Some(AttrTarget::Impl),
         ast::ItemKind::Use(_)
-        | ast::ItemKind::Extend(_)
+        | ast::ItemKind::Ext(_)
         | ast::ItemKind::Errset(_)
         | ast::ItemKind::Trait(_)
         | ast::ItemKind::Extern(_) => None,
@@ -62,7 +62,7 @@ fn item_kind_name(kind: &ast::ItemKind) -> &'static str {
         Some(t) => t.describe(),
         None => match kind {
             ast::ItemKind::Use(_) => "`use` items",
-            ast::ItemKind::Extend(_) => "`extend` items",
+            ast::ItemKind::Ext(_) => "`ext` items",
             ast::ItemKind::Errset(_) => "error sets",
             ast::ItemKind::Trait(_) => "traits",
             _ => "`extern` blocks",
