@@ -191,7 +191,8 @@ const repository = {
         patterns: [{ include: '#comments' }, { include: '#parameter' }, { include: '#parens' }, { include: '$self' }],
     },
     parameter: {
-        match: `(?:\\b(mut)\\s+)?${TYPE}\\s+(${NAME})\\b(?=\\s*(?:[,)]|//|/\\*|$))`,
+        // `[mut] T name`, also with a condition: `T name: cond` (D86)
+        match: `(?:\\b(mut)\\s+)?${TYPE}\\s+(${NAME})\\b(?=\\s*(?:[,)]|:(?!:)|//|/\\*|$))`,
         captures: {
             1: { name: 'storage.modifier.mut.oof' },
             2: typeCapture,

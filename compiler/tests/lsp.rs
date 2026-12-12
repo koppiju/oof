@@ -1149,3 +1149,23 @@ fn ext_types_have_hover_and_definitions() {
     assert_eq!(definition["range"]["start"], position(text, "long", 0), "{definition}");
     client.shutdown();
 }
+
+#[test]
+fn hover_and_signature_help_show_conditions() {
+    let main = uri(&workspace("conditions").join("main.oof"));
+    let program = "f32 div(f32 a, f32 b: b != 0) { a / b }\nu32 LIMIT: LIMIT > 1 = 4\nu8 main() {\n    u32 x: x > 2 = 5\n";
+    let mut client = Client::start();
+    client.open(&main, &format!("{program}    0\n}}\n"));
+    client.diagnostics(&main);
+    let text = format!("{program}    0\n}}\n");
+    let div = client.hover(&main, &text, "div", 0).unwrap();
+    assert!(div.contains("f32 div(f32 a, f32 b: b != 0)"), "{div}");
+    let limit = client.hover(&main, &text, "LIMIT", 0).unwrap();
+    assert!(limit.contains("u32 LIMIT: LIMIT > 1"), "{limit}");
+    let x = client.hover(&main, &text, "x:", 0).unwrap();
+    assert!(x.contains("u32 x: x > 2"), "{x}");
+    let call = format!("{program}    y := div(1.0, ");
+    let expected = Some(("f32 div(f32 a, f32 b: b != 0)".to_string(), "f32 b: b != 0".to_string()));
+    assert_eq!(client.signature_at_end(&main, 2, &call), expected);
+    client.shutdown();
+}
