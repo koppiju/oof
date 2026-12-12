@@ -5,12 +5,14 @@
 //! the locals of the enclosing code (including `this`) are out of reach, and so are its loops, its error set and its
 //! `unsafe` context. Parameter types and the return type come from the expected function type `fn R (A1, ..)` if
 //! there is one; otherwise the parameters need types and the return type is inferred from the body and the `return`
-//! operands.
+//! operands. A lambda checked against a function type with preconditions has them too (D86): they are facts in its
+//! body.
 
 use super::Expect;
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{ExprId, ExprKind, LocalId, LocalKind};
 use crate::datastructures::span::Span;
+use crate::datastructures::types::conditions::ParamNames;
 use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::body::{LambdaCx, LoopCx};
@@ -36,6 +38,8 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> ExprId {
         let expected = self.expected_fn_ty(ex);
+        // the preconditions of the expected type are the lambda's own (D86): facts in its body
+        let conds = expected.as_ref().filter(|f| f.params.len() == params.len()).map(|f| f.conds.clone()).unwrap_or_default();
         let param_tys = expected.as_ref().map(|f| self.expected_param_tys(f, params.len(), span));
         let enclosing = self.enter_lambda(expected.map(|f| f.ret));
         self.b.push_scope();
@@ -48,7 +52,12 @@ impl<'p> Checker<'p> {
         self.b.pop_scope();
         let ret = self.leave_lambda(enclosing, value);
         let params_tys = locals.iter().map(|l| self.b.local(*l).ty).collect();
-        let ty = self.types.intern(TyKind::Fn(FnTy::plain(false, params_tys, ret, None)));
+        let mut fn_ty = FnTy::plain(false, params_tys, ret, None);
+        if !conds.is_empty() {
+            fn_ty.names = ParamNames(params.iter().map(|p| Some(p.name.name.clone())).collect());
+            fn_ty.conds = conds;
+        }
+        let ty = self.types.intern(TyKind::Fn(fn_ty));
         self.add_expr(ExprKind::Lambda { params: locals, body: value }, ty, span, origin)
     }
 
