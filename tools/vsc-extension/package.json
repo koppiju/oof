@@ -33,6 +33,7 @@
     "CHANGELOG.md",
     "README.md",
     "extension.js",
+    "arithmetic.js",
     "debug.js",
     "language-configuration.json",
     "syntaxes/**",
@@ -80,6 +81,11 @@
         ]
       }
     },
+    "colors": [{
+      "id": "oof.arithmeticCheck",
+      "description": "The wavy underline (and overview ruler mark) of an arithmetic check that remains: an operation whose overflow, divisor or shift amount the compiler cannot prove (setting `oof.highlightArithmeticChecks`).",
+      "defaults": { "dark": "#3fb950", "light": "#1a7f37", "highContrast": "#3fb950", "highContrastLight": "#1a7f37" }
+    }],
     "breakpoints": [{ "language": "oof" }],
     "debuggers": [{
       "type": "oof",
@@ -152,6 +158,11 @@
           "type": "boolean",
           "default": false,
           "description": "Show the calls of `@implicit` constructors as inlay hints around the converted value (`Celsius(` … `)`). Off: hovering the value names the conversion."
+        },
+        "oof.highlightArithmeticChecks": {
+          "type": "boolean",
+          "default": true,
+          "description": "Underline the arithmetic checks that remain (an overflow, a division by a divisor that may be 0, a shift amount that may be out of range) with a green wavy line over the whole operation, in the theme colour `oof.arithmeticCheck`. Off: they are shown only as faint hint dots."
         },
         "oof.diagnostics.delay": {
           "type": "integer",
