@@ -138,7 +138,7 @@ fn make_parameter(body: &mut hir::Body, c: &captures::Captured, typed: &mut Type
     decl.mutable = mutable;
     decl.kind = LocalKind::Param;
     decl.smu = false;
-    ParamSig { name: decl.name.clone(), ty, mutable }
+    ParamSig { name: decl.name.clone(), ty, mutable, cond: None }
 }
 
 /// In the lifted body, every use of the local `l`, now a parameter of the link type `link_ty`, becomes a use of the

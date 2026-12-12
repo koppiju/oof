@@ -88,7 +88,10 @@ impl<'p> Checker<'p> {
                 Some(rank)
             }
             (TyKind::Fn(f), TyKind::Fn(g))
-                if f.is_unsafe == g.is_unsafe && f.params.len() == g.params.len() && f.errset == g.errset =>
+                if f.is_unsafe == g.is_unsafe
+                    && f.params.len() == g.params.len()
+                    && f.errset == g.errset
+                    && f.conds == g.conds =>
             {
                 let mut rank = self.eq_infer(f.ret, g.ret, commit)?;
                 for (p, q) in f.params.iter().zip(&g.params) {
@@ -272,6 +275,9 @@ impl<'p> Checker<'p> {
             (TyKind::Fn(f), TyKind::Fn(g)) if self.fn_errsets_widen(f, g, commit) => {
                 return Some((mk(self, Coercion::ErrsetSubset, e), RANK_WIDEN));
             }
+            (TyKind::Fn(f), TyKind::Fn(g)) if self.fn_conditions_weaken(f, g, commit) => {
+                return Some((mk(self, Coercion::Precondition, e), RANK_WIDEN));
+            }
             (TyKind::Optional(x), TyKind::Optional(y)) => {
                 let (kx, ky) = (self.kind_of(*x), self.kind_of(*y));
                 match (kx, ky) {
@@ -346,6 +352,25 @@ impl<'p> Checker<'p> {
         self.errset_subset(a, b) && self.eq_infer(same_sig, g_ty, commit).is_some()
     }
 
+    /// Whether a pointer to a function of type `f` converts to `g` because `g` requires more (D86): every conjunct of
+    /// the preconditions of `f` is one of `g`'s, and otherwise the types are equal except that `g`'s error set may be
+    /// larger. A caller of `g` establishes all of `g`'s conditions, so a function needing less can be called through
+    /// it; the reverse would call a function without establishing its precondition.
+    fn fn_conditions_weaken(&mut self, f: &FnTy, g: &FnTy, commit: bool) -> bool {
+        let required = g.precondition_conjuncts();
+        if f.conds == g.conds || !f.precondition_conjuncts().iter().all(|c| required.contains(c)) {
+            return false;
+        }
+        let errsets_fit = match (f.errset, g.errset) {
+            (Some(a), Some(b)) => self.errset_subset(a, b),
+            (a, b) => a == b,
+        };
+        let same_sig = FnTy { errset: g.errset, conds: g.conds.clone(), names: g.names.clone(), ..f.clone() };
+        let same_sig = self.types.intern(TyKind::Fn(same_sig));
+        let g_ty = self.types.intern(TyKind::Fn(g.clone()));
+        errsets_fit && self.eq_infer(same_sig, g_ty, commit).is_some()
+    }
+
     /// The rank of converting `e` to `to`, or `None` if it is not convertible.
     pub(super) fn coerce_rank(&mut self, e: ExprId, to: TyId) -> Option<u8> {
         self.coerce_impl(e, to, false).map(|r| r.1)
@@ -399,6 +424,13 @@ impl<'p> Checker<'p> {
             }
             (TyKind::Link { .. }, TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char) => {
                 Some("links are not dereferenced automatically; use `*`")
+            }
+            (TyKind::Fn(f), TyKind::Fn(g))
+                if f.precondition_conjuncts().iter().any(|c| !g.precondition_conjuncts().contains(c)) =>
+            {
+                Some("a function with a precondition converts only to a function type that has the precondition too: \
+                      a call through the pointer must establish it (a function without a precondition converts to \
+                      every function type with one)")
             }
             (TyKind::Fn(FnTy { errset: None, .. }), TyKind::Fn(FnTy { errset: Some(_), .. })) => {
                 Some("a function without error set clause cannot be used as a fallible function pointer yet")

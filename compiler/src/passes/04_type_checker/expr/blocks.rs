@@ -75,7 +75,10 @@ impl<'p> Checker<'p> {
     /// Checks a statement; `diverges` is set if it never completes.
     fn check_stmt(&mut self, s: &ast::Stmt, diverges: &mut bool) -> Vec<hir::Stmt> {
         match &s.kind {
-            ast::StmtKind::Local { modifier, ty, name, init } => {
+            ast::StmtKind::Local { modifier, ty, name, cond, init } => {
+                if let Some(c) = cond {
+                    self.unsupported(c.span, "conditions on variables are");
+                }
                 vec![self.check_local_decl(*modifier, ty.as_ref(), name, init.as_ref(), s.span, diverges)]
             }
             ast::StmtKind::Unpack { targets, value } => self.check_unpack(targets, value, s.span),

@@ -50,6 +50,7 @@ mod affinity;
 mod aliases;
 mod body;
 mod coerce;
+mod conditions;
 mod numeric_notes;
 mod sources;
 mod consts;
@@ -109,6 +110,7 @@ pub fn check_program(program: &Program, diags: &mut Diags) -> Typed {
     cx.check_overlapping_impl_fns();
     cx.trait_impl_rules();
     cx.static_types();
+    cx.condition_sigs();
     cx.enum_rules();
     cx.struct_rules();
     cx.check_deferred_obligations();

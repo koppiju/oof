@@ -10,30 +10,6 @@ use crate::passes::type_checker::infer::InferTable;
 use crate::passes::type_checker::place::PlaceMut;
 use crate::utils::diag::Fix;
 
-fn binop_str(op: BinOp) -> &'static str {
-    match op {
-        BinOp::Mul => "*",
-        BinOp::Div => "/",
-        BinOp::Rem => "%",
-        BinOp::Add => "+",
-        BinOp::Sub => "-",
-        BinOp::Shl => "<<",
-        BinOp::Shr => ">>",
-        BinOp::BitAnd => "&",
-        BinOp::BitXor => "^",
-        BinOp::BitOr => "|",
-        BinOp::Lt => "<",
-        BinOp::Le => "<=",
-        BinOp::Gt => ">",
-        BinOp::Ge => ">=",
-        BinOp::Eq => "==",
-        BinOp::Ne => "!=",
-        BinOp::And => "&&",
-        BinOp::Or => "||",
-        BinOp::Coalesce => "??",
-    }
-}
-
 fn is_comparison(op: BinOp) -> bool {
     matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne)
 }
@@ -196,7 +172,7 @@ impl<'p> Checker<'p> {
 
         // the operands are converted to a common type (`docs/language-reference/src/expr/operators.md#operand-types-and-implicit-conversions`)
         let Some((l, r, t)) = self.unify_operands(l, r) else {
-            self.report_mismatched_operands(binop_str(op), l, r, span);
+            self.report_mismatched_operands(op.symbol(), l, r, span);
             let res = if is_cmp { bool_ty } else { self.common.error };
             return self.add_expr(ExprKind::Binary { op, lhs: l, rhs: r }, res, span, origin);
         };
@@ -291,7 +267,7 @@ impl<'p> Checker<'p> {
                 TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Slice { .. } | TyKind::Buffer(_),
             ) => {
                 let d = self
-                    .err(span, format!("links and owners cannot be compared with `{}` (type `{}`)", binop_str(op), ts))
+                    .err(span, format!("links and owners cannot be compared with `{}` (type `{}`)", op.symbol(), ts))
                     .note("it is not clear whether the targets or the identities are meant")
                     .hint("compare the targets with `*a == *b`, or the identities with `a as #T == b as #T`");
                 self.emit(d);
@@ -299,15 +275,15 @@ impl<'p> Checker<'p> {
             (_, TyKind::Param { name, .. }) if is_comparison(op) => {
                 let tr = if matches!(op, BinOp::Eq | BinOp::Ne) { "Eq" } else { "Ord" };
                 let d = self
-                    .err(span, format!("operator `{}` cannot be applied to values of type `{}`", binop_str(op), ts))
+                    .err(span, format!("operator `{}` cannot be applied to values of type `{}`", op.symbol(), ts))
                     .note(format!("a type parameter supports only the operations of its bounds, and `{tr}` is not one"))
                     .hint(format!("add the bound `{}: {}` to the type parameter", name, tr));
                 self.emit(d);
             }
             _ => {
                 let d = self
-                    .err(span, format!("operator `{}` cannot be applied to values of type `{}`", binop_str(op), ts))
-                    .note(format!("`{}` is not defined for `{ts}`", binop_str(op)))
+                    .err(span, format!("operator `{}` cannot be applied to values of type `{}`", op.symbol(), ts))
+                    .note(format!("`{}` is not defined for `{ts}`", op.symbol()))
                     .hint("apply the operator to numbers (or implement `Eq` / `Ord` for comparisons)");
                 self.emit(d);
             }
@@ -333,7 +309,7 @@ impl<'p> Checker<'p> {
                 let ts = self.ty_str(t);
                 let sp = self.ex(side).span;
                 let d = self
-                    .err(sp, format!("the operands of `{}` must be integers, found `{}`", binop_str(op), ts))
+                    .err(sp, format!("the operands of `{}` must be integers, found `{}`", op.symbol(), ts))
                     .note("a shift moves the bits of an integer")
                     .hint("convert the operand to an integer type with `as`");
                 self.emit(d);
@@ -496,9 +472,9 @@ impl<'p> Checker<'p> {
         if !ok && !self.is_error_or_never(pt) {
             let ts = self.ty_str(pt);
             let d = self
-                .err(span, format!("operator `{}=` cannot be applied to a place of type `{}`", binop_str(op), ts))
+                .err(span, format!("operator `{}=` cannot be applied to a place of type `{}`", op.symbol(), ts))
                 .local_label(self.ex(v).span, "the value is combined with the place by this operator")
-                .note(format!("`{}` is not defined for `{ts}`", binop_str(op)))
+                .note(format!("`{}` is not defined for `{ts}`", op.symbol()))
                 .hint("apply the operator to a numeric place");
             self.emit(d);
         }

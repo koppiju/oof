@@ -30,7 +30,7 @@ use crate::datastructures::ir::hir::{self, ExprId, ExprKind, Lit};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::sigs::VariantSig;
-use crate::datastructures::types::ty::{FloatTy, FnTy, TyId, TyKind};
+use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
 use crate::passes::lexer::FloatSuffix;
 use crate::passes::resolver::Binding;
 
@@ -477,12 +477,7 @@ impl<'p> Checker<'p> {
             if sig.receiver.is_some() {
                 continue;
             }
-            let generic = self.types.intern(TyKind::Fn(FnTy {
-                is_unsafe: sig.is_unsafe,
-                params: sig.params.iter().map(|p| p.ty).collect(),
-                ret: sig.ret,
-                errset: sig.errset,
-            }));
+            let generic = self.types.intern(TyKind::Fn(sig.fn_ty()));
             let n = self.generics_of(*f).len();
             let ty_args = if n == 0 {
                 vec![]

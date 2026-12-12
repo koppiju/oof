@@ -132,9 +132,11 @@ impl<'p> Checker<'p> {
             }
             K::Fn { is_unsafe, ret, params, errset } => {
                 let ret = self.lower_ty(ret);
-                let params = params.iter().map(|p| self.lower_ty(p)).collect();
+                let tys: Vec<TyId> = params.iter().map(|p| self.lower_ty(&p.ty)).collect();
                 let errset = self.lower_errset_clause(errset);
-                self.types.intern(TyKind::Fn(FnTy { is_unsafe: *is_unsafe, params, ret, errset }))
+                let (conds, names) = self.fn_type_conds(params, &tys);
+                let f = FnTy { is_unsafe: *is_unsafe, params: tys, ret, errset, conds, names };
+                self.types.intern(TyKind::Fn(f))
             }
         }
     }

@@ -1,6 +1,7 @@
 //! The source form of types in diagnostics (`docs/language-reference/src/types/index.md`), shared by the type checker (which
 //! resolves inference variables on the way) and the later passes.
 
+use super::conditions::TermBase;
 use super::def::DefId;
 use super::ty::{ErrsetTy, FloatTy, TyId, TyKind};
 
@@ -55,7 +56,22 @@ pub fn render_ty_aliased(
         TyKind::Raw { own: true, target, .. } => format!("#own {}", r(target)),
         TyKind::Raw { mutable, target, .. } => format!("#{}{}", mutability(mutable), r(target)),
         TyKind::Fn(f) => {
-            let params: Vec<String> = f.params.iter().map(|p| r(*p)).collect();
+            let mut params: Vec<String> = f.params.iter().map(|p| r(*p)).collect();
+            if !f.conds.is_empty() {
+                let name = |b: &TermBase| match *b {
+                    TermBase::Arg(i) => f.names.0.get(i as usize).cloned().flatten().unwrap_or_else(|| format!("_{i}")),
+                    TermBase::Global(d) => name_of(d),
+                    TermBase::Var => "_".into(),
+                };
+                for (i, p) in params.iter_mut().enumerate() {
+                    if let Some(n) = f.names.0.get(i).cloned().flatten() {
+                        *p = format!("{p} {n}");
+                    }
+                    if let Some(Some(c)) = f.conds.get(i) {
+                        *p = format!("{p}: {}", c.render(&name));
+                    }
+                }
+            }
             let errset = f.errset.map(|e| format!(" !{}", r(e))).unwrap_or_default();
             format!("{}fn {} ({}){}", if f.is_unsafe { "unsafe " } else { "" }, r(f.ret), params.join(", "), errset)
         }

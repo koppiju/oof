@@ -59,7 +59,7 @@ impl Mono<'_> {
             TyKind::Fn(f) => {
                 let params = f.params.iter().map(|p| self.instantiate_types(*p)).collect();
                 let ret = self.instantiate_types(f.ret);
-                TyKind::Fn(FnTy { is_unsafe: f.is_unsafe, params, ret, errset: f.errset })
+                TyKind::Fn(FnTy { params, ret, ..f })
             }
             _ => return ty,
         };

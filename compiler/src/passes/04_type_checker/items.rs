@@ -292,6 +292,9 @@ impl<'p> Checker<'p> {
             self.scan_const(&s.value, &mut scan);
             scans.insert(def, scan);
             self.require_destroyable_global(def, ty, item, s);
+            if let Some(c) = &s.cond {
+                self.unsupported(c.span, "conditions on variables are");
+            }
             self.b = BodyCx::new(def, self.common.unit);
             let value = self.check_coerce(&s.value, ty);
             let body = self.finish_body(value);

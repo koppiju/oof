@@ -48,7 +48,7 @@ impl<'p> Checker<'p> {
         self.b.pop_scope();
         let ret = self.leave_lambda(enclosing, value);
         let params_tys = locals.iter().map(|l| self.b.local(*l).ty).collect();
-        let ty = self.types.intern(TyKind::Fn(FnTy { is_unsafe: false, params: params_tys, ret, errset: None }));
+        let ty = self.types.intern(TyKind::Fn(FnTy::plain(false, params_tys, ret, None)));
         self.add_expr(ExprKind::Lambda { params: locals, body: value }, ty, span, origin)
     }
 

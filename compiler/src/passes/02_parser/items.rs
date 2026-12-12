@@ -240,7 +240,7 @@ impl Parser {
         Ok(FnItem { sig, body })
     }
 
-    /// `( [ [mut] T name {, [mut] T name} [,] ] )`
+    /// `( [ [mut] T name [: cond] {, [mut] T name [: cond]} [,] ] )`
     pub(super) fn params(&mut self) -> PResult<Vec<Param>> {
         self.delimited(false, |p| p.params_inner())
     }
@@ -253,7 +253,8 @@ impl Parser {
             let is_mut = self.eat_kw(Keyword::Mut);
             let ty = self.ty()?;
             let name = self.expect_ident()?;
-            params.push(Param { id: DUMMY_ID, is_mut, ty, name, span: self.span_from(lo) });
+            let cond = self.condition()?;
+            params.push(Param { id: DUMMY_ID, is_mut, ty, name, cond, span: self.span_from(lo) });
             if !self.eat(Punct::Comma) {
                 break;
             }
@@ -595,13 +596,14 @@ impl Parser {
         self.global_item_rest(modifier, ty)
     }
 
-    /// The part of a global variable after its type: `name = value`.
+    /// The part of a global variable after its type: `name [: cond] = value`.
     fn global_item_rest(&mut self, modifier: DeclModifier, ty: Type) -> PResult<StaticItem> {
         let name = self.expect_ident()?;
+        let cond = self.condition()?;
         self.expect(Punct::Eq)?;
         let value = self.expr()?;
         self.end_stmt()?;
-        Ok(StaticItem { modifier, ty, name, value })
+        Ok(StaticItem { modifier, ty, name, cond, value })
     }
 
     /// An item starting with a type: a function `T name(..)` or a global variable `T name = value`. The two differ
@@ -611,7 +613,8 @@ impl Parser {
         let is_override = self.eat_kw(Keyword::Override);
         let is_unsafe = self.eat_kw(Keyword::Unsafe);
         let ret = self.ty()?;
-        if !is_override && !is_unsafe && matches!(self.peek(), TokenKind::Ident(_)) && matches!(self.peek_at(1), TokenKind::Punct(Punct::Eq)) {
+        let global_follows = self.nth_is(1, Punct::Eq) || self.nth_is(1, Punct::Colon);
+        if !is_override && !is_unsafe && matches!(self.peek(), TokenKind::Ident(_)) && global_follows {
             return Ok(ItemKind::Static(self.global_item_rest(DeclModifier::None, ret)?));
         }
         Ok(ItemKind::Fn(self.fn_item_after_ret(lo, is_override, is_unsafe, ret)?))
@@ -874,7 +877,7 @@ fn first_occurrence_in(ty: &Type, name: &str) -> Option<Span> {
         | TypeKind::Smu(t)
         | TypeKind::Raw { target: t, .. } => first_occurrence_in(t, name),
         TypeKind::Fn { ret, params, .. } => {
-            std::iter::once(&**ret).chain(params).find_map(|t| first_occurrence_in(t, name))
+            std::iter::once(&**ret).chain(params.iter().map(|p| &p.ty)).find_map(|t| first_occurrence_in(t, name))
         }
         TypeKind::SelfType => None,
     }

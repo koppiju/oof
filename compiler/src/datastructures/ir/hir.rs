@@ -205,6 +205,9 @@ pub enum Coercion {
     /// an error set value to a superset (`S` → `T` with `S ⊆ T`), or a pointer to a fallible function to a pointer
     /// type with a superset of its errors (`docs/language-reference/src/items/errsets.md`); the representation is unchanged
     ErrsetSubset,
+    /// a pointer to a function to a pointer type that requires more (D86): every conjunct of the preconditions of the
+    /// source type is one of the target type's (and the error sets may widen); the representation is unchanged
+    Precondition,
     /// calls an `@implicit` constructor
     ImplicitCtor(DefId),
     /// a value or place of an `ext` type as one of its representation or back (D150): the bits are unchanged

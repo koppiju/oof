@@ -105,7 +105,7 @@ fn header_names<'t>(ty: &'t ast::Type, nested: bool, out: &mut Vec<&'t ast::Iden
         | K::Raw { target: t, .. } => header_names(t, nested, out),
         K::Fn { ret, params, .. } => {
             header_names(ret, nested, out);
-            params.iter().for_each(|p| header_names(p, nested, out));
+            params.iter().for_each(|p| header_names(&p.ty, nested, out));
         }
         K::SelfType => {}
     }

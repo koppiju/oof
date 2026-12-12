@@ -228,7 +228,7 @@ impl<'a> Walker<'a, '_> {
             | ast::TypeKind::Raw { target: t, .. } => self.ty(t),
             ast::TypeKind::Fn { ret, params, errset, .. } => {
                 self.ty(ret);
-                params.iter().for_each(|p| self.ty(p));
+                params.iter().for_each(|p| self.ty(&p.ty));
                 errset.iter().for_each(|p| self.item_path(p));
             }
         }

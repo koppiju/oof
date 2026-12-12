@@ -58,7 +58,7 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, lambda: ExprId
         .iter()
         .map(|l| {
             let decl = &lifted_body.locals[l.0 as usize];
-            ParamSig { name: decl.name.clone(), ty: decl.ty, mutable: decl.mutable }
+            ParamSig { name: decl.name.clone(), ty: decl.ty, mutable: decl.mutable, cond: None }
         })
         .collect();
     let span = expr.span;
