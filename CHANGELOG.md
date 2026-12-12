@@ -16,6 +16,7 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - The VS Code extension underlines the arithmetic checks that remain with a green wavy line over the whole
   operation (theme colour `oof.arithmeticCheck`, setting `oof.highlightArithmeticChecks`): VS Code draws a hint
   only as faint dots at its start.
+- `poof <command> --help` (or `-h`) prints the help of that command instead of a usage error.
 - Added `poof fmt [<paths>] [--check] [--diff]`, a source formatter: indentation, spacing, one statement per line,
   braces of multi-line blocks and breaking of over-long lines, keeping comments and blank lines; optional rules
   `trailing-comma` (on by default), `sort-uses` and `blank-lines`, configured in `[fmt]` of `poof.toml`. The

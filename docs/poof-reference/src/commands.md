@@ -19,6 +19,9 @@ poof fmt [<paths>] [--check] [--diff]
 poof help             print the usage
 ```
 
+`poof <command> --help` (or `-h`) prints the help of one command: its synopsis, what it does and the options it
+takes. After `--`, `--help` is an argument of the program (`poof run -- --help`).
+
 All commands except `new`, `init` and `help` work on the project of the nearest `poof.toml`: in the current
 directory or a parent directory. They take these options:
 
