@@ -80,7 +80,7 @@ mod infer;
 mod init_order;
 mod intrinsics;
 mod items;
-mod lints;
+pub(crate) mod lints;
 mod named_types;
 mod place;
 mod queries;

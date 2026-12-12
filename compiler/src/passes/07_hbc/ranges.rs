@@ -50,6 +50,7 @@
 //! only to the bounds of the integer types. The refinement by the loop condition recovers the bound inside the
 //! loop. Implied intervals do not live across loop heads.
 
+mod failures;
 mod fields;
 mod interval;
 mod lookups;
@@ -57,6 +58,7 @@ mod refined;
 
 use std::collections::{BTreeSet, HashMap};
 
+use self::failures::Failure;
 use self::fields::{Field, Unanalysed, declared_int, int_field};
 use self::interval::Interval;
 use self::lookups::{Lookups, Reads};
@@ -73,7 +75,9 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
-use crate::utils::fx_hash::FxHashMap;
+use super::sorted_defs;
+use crate::utils::diag::Diag;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// The intervals of locals, in a map that is cheap to clone ([`LocalMap`]): the analysis clones its state for every
 /// block and every branch edge, and a function with many calls tracks a local per call.
@@ -114,13 +118,15 @@ struct BodyResults {
     summary: BodySummary,
     /// the positions (block, statement) of the operations that cannot overflow
     sites: Vec<(usize, usize)>,
+    /// the operations that always fail
+    failures: Vec<Failure>,
 }
 
 impl BodyResults {
     fn of(rel: &TypeRel, body: &Body, summaries: &Summaries) -> BodyResults {
         let ranges = Ranges::new(rel, body, summaries);
-        let (summary, sites) = ranges.results();
-        BodyResults { reads: ranges.summaries.reads(), summary, sites }
+        let (summary, sites, failures) = ranges.results();
+        BodyResults { reads: ranges.summaries.reads(), summary, sites, failures }
     }
 }
 
@@ -147,6 +153,42 @@ pub(crate) fn elide_overflow_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId,
             }
         }
     }
+}
+
+/// The errors of the operations of the bodies that always fail ([`failures`]), in the order of the bodies and of the
+/// source, once per operation (the instances of a generic function share it). The functions of the library are left
+/// out.
+///
+/// Each operation reported then assigns its destination to itself, which leaves its value unknown: the analyses after
+/// this one go on past the operation as if its check had passed, with an unknown result, instead of deriving a
+/// contradiction (`y = x + 3` with `x` always `u32::MAX`) that would make the code after it unreachable and hide its
+/// diagnostics (`y / z` with `z` always 0 is the second error). The program is rejected, so the changed bodies are
+/// never compiled; the operations not reported (in the library) are left as they are.
+///
+/// Each body is analysed once, without the summaries of returned values and fields (they cost several rounds over
+/// the program, and an error needs no more precision than a body alone gives).
+pub(crate) fn report_always_failing(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) -> Vec<Diag> {
+    let program = rel.tcx.program;
+    let none = Summaries::default();
+    let mut seen = FxHashSet::default();
+    let mut errors = Vec::new();
+    for def in sorted_defs(bodies) {
+        let module = rel.tcx.def_module(def);
+        if program.module(module).is_library() {
+            continue;
+        }
+        let failures = BodyResults::of(rel, &bodies[&def], &none).failures;
+        let body = bodies.get_mut(&def).expect("a body of the program");
+        let source = &program.module(module).source;
+        let mut found: Vec<Diag> = failures.iter().map(|f| f.error(body, module, source)).collect();
+        found.retain(|d| seen.insert((d.module, d.span, d.msg.clone())));
+        found.sort_by_key(|d| d.span.lo);
+        errors.extend(found);
+        for f in &failures {
+            f.forget_result(body);
+        }
+    }
+    errors
 }
 
 /// The overflow proofs of single bodies with the summaries of a program: for the search of missing preconditions
@@ -1039,9 +1081,10 @@ impl<'r> Ranges<'r> {
     /// What the body contributes to the summaries — the values it returns (if it returns an integer in a tracked
     /// return place) and the values it stores to fields, in its reachable blocks — and the positions (block,
     /// statement) of the operations that cannot overflow.
-    fn results(&self) -> (BodySummary, Vec<(usize, usize)>) {
+    fn results(&self) -> (BodySummary, Vec<(usize, usize)>, Vec<Failure>) {
         let mut summary = BodySummary::default();
         let mut sites = Vec::new();
+        let mut failures = Vec::new();
         let returns = self.tracked[RETURN_PLACE.0 as usize].or(self.payloads[RETURN_PLACE.0 as usize]);
         for (b, s) in self.solve().into_iter().enumerate() {
             let (Some(mut s), bb) = (s, &self.body.blocks[b]) else { continue };
@@ -1049,6 +1092,7 @@ impl<'r> Ranges<'r> {
                 if self.cannot_overflow(&s, &st.kind) {
                     sites.push((b, i));
                 }
+                failures.extend(self.failure(&s, b, i));
                 self.stores(&s, &st.kind, &mut summary.stores);
                 self.statement(&mut s, &st.kind);
             }
@@ -1066,7 +1110,7 @@ impl<'r> Ranges<'r> {
             }
         }
         summary.returned = summary.returned.filter(|r| returns.is_some_and(|int| !Interval::of(int).within(*r)));
-        (summary, sites)
+        (summary, sites, failures)
     }
 }
 

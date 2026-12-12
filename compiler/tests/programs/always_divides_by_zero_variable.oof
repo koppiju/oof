@@ -1,0 +1,8 @@
+//@ compile-fail: division by zero: the divisor is always 0
+// A divisor that is a variable always holding 0 fails like a constant zero.
+i32 per(i32 total) {
+    i32 parts = 0
+    total / parts
+}
+
+u8 main() { per(10) as u8 }

@@ -65,3 +65,18 @@ Arithmetic on constants that would panic whenever it runs is a compile error, wi
 
 Constants are integer literals, immutable globals with constant initializers, and conversions (`as`) and operators of
 constants. A constant index out of the range of an array is an error too ([Arrays](../../language-reference/book/types/arrays.html)).
+
+*Preview:* the same errors are reported when the operands are not constants but the compiler's range analysis (the one
+that removes overflow checks, here applied to each function on its own) finds that the operation fails for every value
+they can have when it runs: `x + 3` after `u32 x = u32::MAX`, a division by a variable that is always 0, a shift by a
+variable that is always out of range, and also the negation `-x` of a signed `x` that is always the smallest value
+(``this arithmetic always overflows: the result 128 does not fit `i8` ``). Each variable whose value decides it is
+labelled at its declaration (``` `x` is always 4294967295 when `x + 3` runs ```); where every possible result
+overflows but the result is not unique, the message gives a bound (``the result is at least 400 and does not fit
+`u8` ``). An operation is reported only if every value the analysis considers possible fails, so a value that is the
+maximum on one path only, a loop counter or a guarded `if x < u32::MAX { x + 1 }` is never an error; an operation the
+analysis knows to be unreachable (after a `return`, behind a condition that is always false) is not reported. The
+code after an operation that always fails is analysed as if its check had passed, with its result unknown, so it gets
+its own errors (`y / z` after `y = x + 3` with `z` always 0 is a second error) and is not reported as unreachable. The
+errors are found by hybrid borrow checking after monomorphization, in both modes (`--hbc=optimized` and `--hbc=full`),
+so they appear only for programs without errors of the earlier passes.

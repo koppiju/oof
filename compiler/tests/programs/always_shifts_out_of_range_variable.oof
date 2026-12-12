@@ -1,0 +1,8 @@
+//@ compile-fail: shift by 9 is out of range for `u8`
+// A shift amount that is a variable always holding 9 is out of range for a `u8` whenever the shift runs.
+u8 high(u8 v) {
+    u32 n = 9
+    v << n
+}
+
+u8 main() { high(1) }

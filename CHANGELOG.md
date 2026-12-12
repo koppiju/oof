@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Arithmetic that panics whenever it runs is a compile error also when its operands are variables: the range
+  analysis that removes overflow checks reports `x + 3` after `u32 x = u32::MAX`, a division by a variable that is
+  always 0, a shift by a variable that is always out of range and the negation of a variable that is always the
+  smallest value, with the same message as for constants and the variable labelled with its value. Only operations
+  that fail for every value the analysis considers possible are reported, in both `--hbc` modes. The code after such
+  an operation is analysed as if its check had passed, so it gets its own errors.
 - The language server shows the arithmetic checks that remain (overflow, division by zero, shift amount, negation)
   as hints with the code `arithmetic`, and slices whose bounds are not proven as information notes like bounds
   checks; the hover explains each check and how to make it static, with the missing precondition as a quick fix.

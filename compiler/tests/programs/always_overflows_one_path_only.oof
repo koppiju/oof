@@ -1,0 +1,38 @@
+//@ run
+//@ exit: 45
+//@ warning: this code is never executed
+// No error for operations that overflow for some values only: `x` is the largest `u32` on one path, a loop counter
+// stops below its bound, an increment is guarded, and operations after `return` and `!!` never run (they get the
+// `unreachable_code` warning, as before).
+u32 pick(u1 b) {
+    mut u32 x = 5
+    if b { x = u32::MAX }
+    x + 3
+}
+
+u32 guarded(u32 x) {
+    if x < u32::MAX { x + 1 } else { 0 }
+}
+
+u8 count() {
+    mut u8 i = 0
+    while i < 255 { i = i + 1 }
+    i
+}
+
+u32 after_return() {
+    u32 x = u32::MAX
+    return 1
+    x + 3
+}
+
+u32 after_panic(u1 b) {
+    u32 x = u32::MAX
+    if b {
+        oof::STOP!!
+        discard x + 3
+    }
+    1
+}
+
+u8 main() { (pick(false) + guarded(u32::MAX) + count() as u32 + after_return() + after_panic(false) + 36) as u8 }

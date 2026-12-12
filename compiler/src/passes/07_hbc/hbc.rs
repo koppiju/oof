@@ -237,8 +237,10 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     rel.set_shared_writes(shared);
     // static obligations hold in every mode
     let obligations = timing::phase("static obligations");
+    // first: the operations that always fail are errors, and the analyses below go on past them (see there)
+    let mut diags = timing::time("always failing operations", || ranges::report_always_failing(&rel, &mut mir.bodies));
     let failure_free = timing::time("failure-free functions", || feasibility::failure_free(&rel, &mir.bodies));
-    let mut diags = timing::time("emptiness", || emptiness::check(&rel, program, &mir.bodies, &failure_free));
+    diags.extend(timing::time("emptiness", || emptiness::check(&rel, program, &mir.bodies, &failure_free)));
     diags.extend(timing::time("linear globals", || linear_globals::check(&rel, program, &mir.bodies)));
     // before devirtualization: a call through a function pointer counts as code that may observe a cancellation
     diags.extend(timing::time("cancels without checks", || concurrency::cancels::check(&rel, program, &mir.bodies)));

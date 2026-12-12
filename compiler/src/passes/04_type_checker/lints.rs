@@ -17,7 +17,7 @@
 //! Every warning has a name; `@allow(name, ..)` on a function, type, global or `impl` block, or `@!allow(..)` on a
 //! module, silences it there ([`Allows`]). Names starting with `_` silence the warnings about unused names.
 
-mod constants;
+pub(crate) mod constants;
 mod duplicate_keys;
 mod imports;
 mod items;

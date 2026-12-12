@@ -1,0 +1,8 @@
+//@ compile-fail: this arithmetic always overflows: the result 4294967298 does not fit `u32`
+// The range analysis knows that `x` is always `u32::MAX`, so `x + 3` panics whenever it runs: an error like that of
+// the same arithmetic on constants (`u32::MAX + 3`), with `x` labelled at its declaration.
+u8 main() {
+    u32 x = u32::MAX
+    u32 y = x + 3
+    0
+}
