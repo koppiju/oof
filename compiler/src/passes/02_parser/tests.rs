@@ -1288,23 +1288,46 @@ fn use_declarations() {
 
 #[test]
 fn ext_declarations() {
-    let ItemKind::Ext(ex) = only_item("ext std.time::Instant as Stamp;").kind else { panic!() };
-    assert_eq!(ex.module.len(), 2);
-    assert_eq!(ex.entries[0].name.name, "Instant");
-    assert_eq!(ex.entries[0].alias.as_ref().unwrap().name, "Stamp");
+    let ItemKind::Ext(ExtItem::Entries { module, entries, .. }) = only_item("ext std.time::Instant as Stamp;").kind
+    else {
+        panic!()
+    };
+    assert_eq!(module.len(), 2);
+    assert_eq!(entries[0].name.name, "Instant");
+    assert_eq!(entries[0].alias.as_ref().unwrap().name, "Stamp");
 
     let item = only_item("@implicit pub ext .io::{ Path, @explicit File as Log };");
     assert!(item.is_pub);
     assert_eq!(item.attrs[0].name.name, "implicit");
-    let ItemKind::Ext(ex) = item.kind else { panic!() };
-    assert!(ex.relative);
-    assert_eq!(ex.entries.len(), 2);
-    assert_eq!(ex.entries[1].attrs[0].name.name, "explicit");
+    let ItemKind::Ext(ExtItem::Entries { relative, entries, .. }) = item.kind else { panic!() };
+    assert!(relative);
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[1].attrs[0].name.name, "explicit");
 
-    let ItemKind::Ext(ex) = only_item("ext u64 as Meters;").kind else { panic!() };
-    assert!(ex.module.is_empty());
-    assert_eq!(ex.entries[0].name.name, "u64");
-    assert_eq!(ex.entries[0].alias.as_ref().unwrap().name, "Meters");
+    // any type expression, with parameters after the name
+    let ItemKind::Ext(ExtItem::Type(n)) = only_item("ext u64 as Meters;").kind else { panic!() };
+    assert_eq!((ty_str(&n.target).as_str(), n.name.name.as_str()), ("u64", "Meters"));
+    let ItemKind::Ext(ExtItem::Type(n)) = only_item("ext [T] as Stack[T: Copy]").kind else { panic!() };
+    assert_eq!(ty_str(&n.target), "[T]");
+    assert_eq!(n.generics[0].name.name, "T");
+    assert_eq!(n.generics[0].bounds.len(), 1);
+}
+
+#[test]
+fn type_aliases() {
+    let item = only_item("pub use [[f64]] as Matrix");
+    assert!(item.is_pub);
+    let ItemKind::Alias(n) = item.kind else { panic!() };
+    assert_eq!((ty_str(&n.target).as_str(), n.name.name.as_str()), ("[[f64]]", "Matrix"));
+    let ItemKind::Alias(n) = only_item("use fn u0 (&mut Event) as Callback").kind else { panic!() };
+    assert!(matches!(n.target.kind, TypeKind::Fn { .. }));
+    let ItemKind::Alias(n) = only_item("use Pair[A, B] as Both[A, B]").kind else { panic!() };
+    assert_eq!(n.generics.len(), 2);
+    // a path through a module binding is a type, a dotted path a module
+    assert!(matches!(only_item("use io::File as F").kind, ItemKind::Alias(_)));
+    assert!(matches!(only_item("use std.io as F").kind, ItemKind::Use(_)));
+    let errors = module_errors("use [char]");
+    assert_eq!(errors[0].0, "expected `as` and a name after the type of `use`");
 }
 
 #[test]

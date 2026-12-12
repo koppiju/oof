@@ -116,6 +116,10 @@ impl Declarations<'_> {
         let decl = |name, kind, signature| Decl::new(name, kind, item.span, parent, signature);
         match &item.kind {
             ItemKind::Use(_) => {}
+            ItemKind::Alias(a) => {
+                let signature = source_from_keyword(module, item, "use");
+                self.declare(module, def, decl(&a.name, SymbolKind::TypeAlias, signature));
+            }
             ItemKind::Ext(e) => self.declare_extensions(module, item, e),
             ItemKind::Struct(s) => {
                 let signature = def.map(|d| self.signatures.struct_(d, s)).unwrap_or_default();
@@ -187,10 +191,13 @@ impl Declarations<'_> {
 
     /// The types created by `ext` (each entry is bound to its definition in the module namespace).
     fn declare_extensions(&mut self, module: &ModuleData, item: &ast::Item, e: &ast::ExtItem) {
-        for entry in &e.entries {
-            let name = entry.alias.as_ref().unwrap_or(&entry.name);
+        let names: Vec<&ast::Ident> = match e {
+            ast::ExtItem::Entries { entries, .. } => entries.iter().map(|e| e.alias.as_ref().unwrap_or(&e.name)).collect(),
+            ast::ExtItem::Type(n) => vec![&n.name],
+        };
+        for name in names {
             let Some(Binding::Def(def)) = module.names.get(&name.name) else { continue };
-            let signature = module.source.get(item.span.lo..item.span.hi).unwrap_or(&name.name).to_string();
+            let signature = source_from_keyword(module, item, "ext");
             let decl = Decl::new(name, SymbolKind::Extension, item.span, None, signature);
             self.declare(module, Some(*def), decl);
         }
@@ -240,4 +247,12 @@ impl Declarations<'_> {
             self.table.add(Entity::Local { owner, local: hir::LocalId(i as u32) }, symbol);
         }
     }
+}
+
+/// The source of `item` from its keyword `keyword` on (without attributes and `pub`).
+fn source_from_keyword(module: &ModuleData, item: &ast::Item, keyword: &str) -> String {
+    let text = module.source.get(item.span.lo..item.span.hi).unwrap_or_default();
+    let start = text.find(keyword).unwrap_or(0);
+    let pubness = if item.is_pub { "pub " } else { "" };
+    format!("{pubness}{}", text[start..].trim_end().trim_end_matches(';'))
 }

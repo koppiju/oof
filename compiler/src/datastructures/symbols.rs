@@ -36,6 +36,8 @@ pub enum SymbolKind {
     Impl,
     /// a type created by `ext`
     Extension,
+    /// a type alias (`use <type> as Name`)
+    TypeAlias,
     Param,
     /// a local variable or a binding (pattern, `for`, `catch`, `lock`, ...)
     Local,

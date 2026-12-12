@@ -82,6 +82,8 @@ pub struct Program {
     /// errset (union) → member errsets as written (resolved by the type checker)
     pub errset_unions: HashMap<DefId, Vec<ast::Path>>,
     pub impls: Vec<ImplInfo>,
+    /// type alias → the aliased type as written (`use <type> as Name`, D150; lowered by the type checker)
+    pub alias_targets: HashMap<DefId, ast::Type>,
     /// functions of the embedded standard library that the compiler implements directly
     pub intrinsics: HashMap<DefId, Intrinsic>,
     /// the module containing `main`
@@ -267,6 +269,10 @@ impl Program {
                 let b = self.module(*m).names.get(name)?.clone();
                 (self.is_public_binding(&b) || *m == module).then_some(b)
             }
+            Binding::Def(d) if self.def(*d).kind == DefKind::TypeAlias => {
+                let target = self.alias_target(*d)?;
+                self.member(module, &target, name)
+            }
             Binding::Def(d) => {
                 if let Some(child) = self.children(*d).iter().copied().find(|c| self.def(*c).name == name) {
                     return Some(Binding::Def(child));
@@ -277,6 +283,20 @@ impl Program {
             }
             Binding::Fns(_) => None,
         }
+    }
+
+    /// What the type alias `alias` names if its type is a path (`Vec` for `use Vec[u32] as V`), through further
+    /// aliases, so that `V::new()` names the members of `Vec`. `None` for other types and cyclic aliases.
+    pub fn alias_target(&self, alias: DefId) -> Option<Binding> {
+        let mut current = alias;
+        for _ in 0..16 {
+            let ast::TypeKind::Path { path, .. } = &self.alias_targets.get(&current)?.kind else { return None };
+            match self.resolve_path(self.def(current).module, path)? {
+                Binding::Def(d) if self.def(d).kind == DefKind::TypeAlias => current = d,
+                target => return Some(target),
+            }
+        }
+        None
     }
 
     /// Associated functions and methods named `name` in inherent impls whose self type names `ty`.
@@ -478,13 +498,13 @@ impl Loader<'_> {
                 }
                 return;
             }
-            ItemKind::Ext(e) => {
-                if !e.module.is_empty()
-                    && let Some((name, file)) = self.module_target(module, e.relative, &e.module)
-                {
+            ItemKind::Alias(a) => self.declare_named_type(DefKind::TypeAlias, module, item, a),
+            ItemKind::Ext(ast::ExtItem::Type(e)) => self.declare_named_type(DefKind::Extension, module, item, e),
+            ItemKind::Ext(ast::ExtItem::Entries { relative, module: path, entries }) => {
+                if let Some((name, file)) = self.module_target(module, *relative, path) {
                     self.load_file(name, file, Some((module, span)));
                 }
-                for entry in &e.entries {
+                for entry in entries {
                     let name = entry.alias.as_ref().unwrap_or(&entry.name);
                     let d = self.new_def(DefKind::Extension, &name.name, module, None, item.is_pub, name.span);
                     self.program.node_defs.insert((module, item.id), d);
@@ -606,6 +626,16 @@ impl Loader<'_> {
             }
         };
         self.program.node_defs.insert((module, item.id), def);
+    }
+
+    /// The definition of the name of `<type> as Name` in a `use` or `ext` item.
+    fn declare_named_type(&mut self, kind: DefKind, module: ModuleId, item: &ast::Item, n: &ast::NamedType) -> DefId {
+        let d = self.new_def(kind, &n.name.name, module, None, item.is_pub, n.name.span);
+        self.declare(module, &n.name, d);
+        if kind == DefKind::TypeAlias {
+            self.program.alias_targets.insert(d, n.target.clone());
+        }
+        d
     }
 
     fn resolve_imports(&mut self, module: ModuleId) {

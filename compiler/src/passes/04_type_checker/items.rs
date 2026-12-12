@@ -39,6 +39,11 @@ impl<'p> Checker<'p> {
         self.check_item_attrs(item);
         match &item.kind {
             ast::ItemKind::Use(_) => {}
+            ast::ItemKind::Alias(a) => {
+                if let Some(d) = self.def_of(module, item.id) {
+                    self.alias_items.insert(d, (module, item, a));
+                }
+            }
             ast::ItemKind::Ext(_) => self.unsupported(item.span, "`ext` is"),
             ast::ItemKind::Errset(e) => {
                 if let Some(d) = self.def_of(module, item.id) {

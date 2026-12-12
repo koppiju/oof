@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use super::aliases::TypeAliases;
 use super::def::DefId;
 use super::generics::GenericItems;
 use super::ty::{Common, TyId, Types};
@@ -132,6 +133,8 @@ pub type JoinedParams = HashMap<DefId, Vec<bool>>;
 /// Output of the front end.
 #[derive(Debug, Clone)]
 pub struct Typed {
+    /// the type aliases visible in each module, for showing types under their alias names
+    pub aliases: TypeAliases,
     pub types: Types,
     pub common: Common,
     pub structs: HashMap<DefId, StructSig>,

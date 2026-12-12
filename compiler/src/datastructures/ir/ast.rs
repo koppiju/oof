@@ -52,6 +52,8 @@ pub struct Item {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ItemKind {
     Use(UseItem),
+    /// `use <type> as Name[params];` (D150)
+    Alias(NamedType),
     Ext(ExtItem),
     Struct(StructItem),
     Enum(EnumItem),
@@ -89,13 +91,22 @@ pub struct UseEntry {
     pub alias: Option<Ident>,
 }
 
-/// `ext a.b::T [as N];`, `ext a.b::{T, U as V};`, `ext u64 as Meters;`
+/// `<type> as Name[params]` in a `use` or `ext` item (D150): a type expression and the name bound to it. The
+/// parameters are the names in brackets after the name (`use [T] as List[T]`), with optional bounds.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ExtItem {
-    pub relative: bool,
-    /// empty for primitive extensions
-    pub module: Vec<Ident>,
-    pub entries: Vec<UseEntry>,
+pub struct NamedType {
+    pub target: Type,
+    pub name: Ident,
+    pub generics: Vec<GenericParam>,
+}
+
+/// An `ext` item: new nominal types with the representation of existing ones.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExtItem {
+    /// `ext a.b::T [as N];`, `ext a.b::{T, U as V};`: types of another module
+    Entries { relative: bool, module: Vec<Ident>, entries: Vec<UseEntry> },
+    /// `ext <type> as Name[params];`: any type expression (`ext u64 as Meters`, `ext [u8] as Bytes`)
+    Type(NamedType),
 }
 
 #[derive(Debug, Clone, PartialEq)]

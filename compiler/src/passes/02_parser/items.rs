@@ -129,7 +129,7 @@ impl Parser {
         let is_pub = self.eat_kw(Keyword::Pub);
         let kind = match self.peek() {
             _ if ctx == Ctx::Member => ItemKind::Fn(self.fn_item()?),
-            TokenKind::Keyword(Keyword::Use) => ItemKind::Use(self.use_item()?),
+            TokenKind::Keyword(Keyword::Use) => self.use_item()?,
             TokenKind::Keyword(Keyword::Ext) => {
                 self.bump();
                 ItemKind::Ext(self.ext_item()?)
@@ -766,9 +766,19 @@ impl Parser {
         Ok(entries)
     }
 
-    /// `use P [as n];`, `use P::*;`, `use P::x [as y];`, `use P::{ ... };`
-    fn use_item(&mut self) -> PResult<UseItem> {
+    /// Whether a module path starts at the current token: `.name` or `root.name` (a type is never followed by `.`).
+    fn at_module_path(&self) -> bool {
+        self.at(Punct::Dot) || (self.at_ident() && self.nth_is(1, Punct::Dot))
+    }
+
+    /// `use P [as n];`, `use P::*;`, `use P::x [as y];`, `use P::{ ... };`, or a type alias `use <type> as N[..];`
+    fn use_item(&mut self) -> PResult<ItemKind> {
         self.expect_kw(Keyword::Use)?;
+        if !self.at_module_path() {
+            let named = self.named_type("use")?;
+            self.end_stmt()?;
+            return Ok(ItemKind::Alias(named));
+        }
         let (relative, module) = self.module_path()?;
         let tree = if self.eat_kw(Keyword::As) {
             UseTree::Module { alias: Some(self.expect_ident()?) }
@@ -778,7 +788,23 @@ impl Parser {
             UseTree::Module { alias: None }
         };
         self.end_stmt()?;
-        Ok(UseItem { relative, module, tree })
+        Ok(ItemKind::Use(UseItem { relative, module, tree }))
+    }
+
+    /// `<type> as Name [ [params] ]` of a `use` or `ext` item (after `keyword`).
+    fn named_type(&mut self, keyword: &str) -> PResult<NamedType> {
+        let target = self.ty()?;
+        if !self.eat_kw(Keyword::As) {
+            let mut error = ParseError::new(format!("expected `as` and a name after the type of `{keyword}`"), self.span());
+            error.labels.push((target.span, "this is read as a type, since it is not a module path".into()));
+            error.notes.push("module paths start with `.`, `src.` or `std.`; anything else is a type".into());
+            error.notes.push(format!("hint: name the type with `{keyword} <type> as Name`, or write a module path"));
+            self.push_error(error);
+            return Err(Fatal);
+        }
+        let name = self.expect_ident()?;
+        let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
+        Ok(NamedType { target, name, generics })
     }
 
     /// Whether the parser is at the keyword `extend`, renamed to `ext` (D150): the word `extend` followed by the
@@ -808,17 +834,15 @@ impl Parser {
         self.push_error(error);
     }
 
-    /// `ext P::entry;`, `ext P::{ entries };`, `ext prim as Name;` (after the keyword)
+    /// `ext P::entry;`, `ext P::{ entries };`, `ext <type> as Name[..];` (after the keyword)
     fn ext_item(&mut self) -> PResult<ExtItem> {
-        let item = if self.at_ident() && self.nth_is_kw(1, Keyword::As) {
-            // extension of a primitive type
-            let entry = self.use_entry()?;
-            ExtItem { relative: false, module: vec![], entries: vec![entry] }
-        } else {
+        let item = if self.at_module_path() {
             let (relative, module) = self.module_path()?;
             self.expect(Punct::ColonColon)?;
             let entries = self.use_entries()?;
-            ExtItem { relative, module, entries }
+            ExtItem::Entries { relative, module, entries }
+        } else {
+            ExtItem::Type(self.named_type("ext")?)
         };
         self.end_stmt()?;
         Ok(item)

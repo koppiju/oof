@@ -3,9 +3,10 @@
 use super::{Checker, path_str};
 use crate::datastructures::ir::ast;
 use crate::datastructures::types::def::{DefId, DefKind};
-use crate::datastructures::types::ty::{FloatTy, FnTy, IntTy, TyId, TyKind};
+use crate::datastructures::types::ty::{FloatTy, FnTy, IntTy, TyId, TyKind, Types};
+use super::infer::InferTable;
 use crate::passes::lexer::IntSuffix;
-use crate::datastructures::types::display::render_ty;
+use crate::datastructures::types::display::render_ty_aliased;
 use crate::passes::resolver::{Binding, Program};
 
 /// The name of an item, qualified with its module if `qualified`.
@@ -222,6 +223,11 @@ impl<'p> Checker<'p> {
                     self.unsupported(t.span, "`ext` types are");
                     self.common.error
                 }
+                DefKind::TypeAlias => {
+                    let expansion = self.alias_ty(d);
+                    let args = self.lower_type_args(d, args, t.span);
+                    self.types.subst(expansion, &args)
+                }
                 kind => {
                     let name = path_str(path);
                     let label = self.def_label(d, format!("`{name}` is declared here as {}", kind.described()));
@@ -256,13 +262,14 @@ impl<'p> Checker<'p> {
         self.ty_string(ty, true)
     }
 
+    /// `ty` in source syntax, under the names of the aliases visible in the current module (unless `qualified`).
     fn ty_string(&mut self, ty: TyId, qualified: bool) -> String {
-        let (infer, types, program) = (&mut self.infer, &mut self.types, self.program);
-        let mut kind_of = |t: TyId| {
-            let t = infer.shallow(types, t);
-            types.kind(t).clone()
-        };
-        render_ty(ty, &mut kind_of, &|d| def_name(program, d, qualified))
+        let infer = &mut self.infer;
+        let resolve = &mut |types: &mut Types, t: TyId| InferTable::var_of(types, t).map(|_| infer.shallow(types, t));
+        let ty = self.types.map_ty(ty, resolve);
+        let (types, program, aliases, module) = (&self.types, self.program, &self.aliases, self.module);
+        let alias_of = |t: TyId| if qualified { None } else { aliases.name_of(types, module, t) };
+        render_ty_aliased(ty, &mut |t| types.kind(t).clone(), &|d| def_name(program, d, qualified), &alias_of)
     }
 
     /// Whether `name` denotes the built-in `Promise` type (not shadowed by an item of the current module).

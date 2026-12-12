@@ -50,7 +50,9 @@ It is a compile error if the file does not exist, or if a module imports itself.
 
 ```text
 use_decl     = "use" module_path [ "as" identifier ] terminator
-             | "use" module_path "::" import_tail terminator ;
+             | "use" module_path "::" import_tail terminator
+             | "use" named_type terminator ;                   // a type alias
+named_type   = type "as" identifier [ generic_params ] ;
 import_tail  = import_entry
              | "{" import_entry { "," import_entry } [ "," ] "}"
              | "*" ;
@@ -120,6 +122,51 @@ name is ambiguous. Using an ambiguous name is a compile error. Merely importing 
 use std.math::*           // sqrt, sin, cos, PI, ...
 f64 sin(f64 x) { x }      // hides math's sin in this module; math::sin is still reachable
 ```
+
+### Type aliases
+
+*Since 0.0.7.* `use T as Name`, where `T` is any type that is not a module path, declares a *type alias*: `Name`
+is another name for `T`. The alias and its type are the same type and can be used interchangeably. An alias does not
+create a new type: to create one, use [`ext`](ext.md).
+
+```oof
+use [char] as Text
+use fn u0 (&mut Event) as Callback
+pub use [[f64]] as Matrix          // exported like any item
+
+Text t = new ['h', 'i']
+[char] same = t                    // the same type
+```
+
+A declaration names a module if its path starts with `.`, `src.` or `std.`; anything else is a type. `use io::File
+as F` is therefore an alias for the type `File` of the module bound as `io`, which has the same effect as importing
+it as `F`.
+
+**Generic aliases.** Names in brackets after the alias name are its type parameters. They are used in the type
+like the parameters of a generic struct, with optional bounds (`Name[T: Ord]`):
+
+```oof
+use [T] as List[T]
+use List[List[f64]] as Grid
+use fn B (A) as Map[A, B]
+
+List[u64] v = new [1, 2]           // [u64]
+```
+
+The rules for aliases:
+
+1. An alias is an item. Its name follows the [collision rules](#collisions) and, like every item name, cannot be
+   reused by a local variable or parameter (names are never shadowed). It cannot be the name of a primitive type.
+2. `pub use T as Name` makes the alias public; importers use it like any item (`use src.geo::{ Matrix }`).
+3. A type parameter must be a name that does not denote anything visible in the module (as in
+   [impl headers](traits.md)), and it must occur in the type. A generic alias must be given all its type arguments.
+4. An alias can name other aliases, also ones declared later in the module. An alias that refers to itself, directly
+   or through other aliases, is an error: a recursive type needs a struct or enum.
+5. If the type is a struct or enum, the alias also names its members: `use Color as Hue` allows `Hue::Red`, and
+   `use Vec[u32] as Ints` allows `Ints::new()`.
+6. Diagnostics and hover show a type under the name of an alias visible in the module where the type is shown
+   (aliases without parameters first, then by name), so that messages use the names of the code. Hover on an alias
+   shows its declaration and, if it is not visible there, the type it expands to.
 
 ### Collisions
 

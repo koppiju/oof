@@ -189,7 +189,7 @@ fn token_type(kind: SymbolKind) -> Option<TokenType> {
         SymbolKind::Module => TokenType::Namespace,
         SymbolKind::Struct => TokenType::Struct,
         SymbolKind::Enum | SymbolKind::Errset => TokenType::Enum,
-        SymbolKind::Extension => TokenType::Type,
+        SymbolKind::Extension | SymbolKind::TypeAlias => TokenType::Type,
         SymbolKind::Trait => TokenType::Interface,
         SymbolKind::Variant | SymbolKind::ErrorId => TokenType::EnumMember,
         SymbolKind::Function | SymbolKind::AssocFn => TokenType::Function,

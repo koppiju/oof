@@ -128,6 +128,7 @@ fn kind_name(kind: SymbolKind) -> &'static str {
         SymbolKind::Trait => "trait",
         SymbolKind::Impl => "impl",
         SymbolKind::Extension => "extension type",
+        SymbolKind::TypeAlias => "type alias",
         SymbolKind::Param => "parameter",
         SymbolKind::Local => "local variable",
     }
@@ -137,6 +138,7 @@ fn lsp_kind(kind: SymbolKind) -> LspKind {
     match kind {
         SymbolKind::Module => LspKind::MODULE,
         SymbolKind::Struct | SymbolKind::Extension => LspKind::STRUCT,
+        SymbolKind::TypeAlias => LspKind::TYPE_PARAMETER,
         SymbolKind::Enum | SymbolKind::Errset => LspKind::ENUM,
         SymbolKind::Variant | SymbolKind::ErrorId => LspKind::ENUM_MEMBER,
         SymbolKind::Field => LspKind::FIELD,

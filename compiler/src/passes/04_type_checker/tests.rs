@@ -2,6 +2,7 @@
 //! The shared helpers are here, the tests are in `tests/`, by topic.
 
 mod affinity;
+mod aliases;
 mod assume;
 mod blocks;
 mod calls;

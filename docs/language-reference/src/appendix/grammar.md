@@ -79,7 +79,9 @@ path            = ( identifier | "Self" ) { "::" identifier } ;
 
 // use and ext                                             (Modules and use, ext)
 use_decl        = "use" module_path [ "as" identifier ] terminator
-                | "use" module_path "::" import_tail terminator ;
+                | "use" module_path "::" import_tail terminator
+                | "use" named_type terminator ;
+named_type      = type "as" identifier [ generic_params ] ;      // type: not a module path
 module_path     = root "." identifier { "." identifier }
                 | "." identifier { "." identifier } ;
 root            = "src" | "std" ;
@@ -87,11 +89,11 @@ import_tail     = import_entry
                 | "{" import_entry { "," import_entry } [ "," ] "}"
                 | "*" ;
 import_entry    = identifier [ "as" identifier ] ;
-ext_decl     = "ext" module_path "::" ext_tail terminator
+ext_decl        = "ext" module_path "::" ext_tail terminator
                 | "ext" primitive_type "as" identifier terminator ;
-ext_tail     = ext_entry
+ext_tail        = ext_entry
                 | "{" ext_entry { "," ext_entry } [ "," ] "}" ;
-ext_entry    = { attribute } identifier [ "as" identifier ] ;
+ext_entry       = { attribute } identifier [ "as" identifier ] ;
 
 // type declarations                                          (Structs, Enums, Error sets)
 struct_decl     = "struct" identifier [ generic_params ] "(" [ field { "," field } [ "," ] ] ")" ;
