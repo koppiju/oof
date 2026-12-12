@@ -502,14 +502,15 @@ impl LinkFlow<'_> {
         // the place a link argument points at
         let target = |i: usize| place(i).map(|p| p.project(Projection::Deref));
         match kind {
-            Intrinsic::Push | Intrinsic::Pop => {
+            // growing relocates the element storage like `push`, but moves no value
+            Intrinsic::Push | Intrinsic::Pop | Intrinsic::Reserve => {
                 let Some(buffer) = place(0) else { return };
                 if let Some(check) = site {
                     self.relocation_check(s, check, buffer, point, ev);
                 }
                 if kind == Intrinsic::Push {
                     self.owners_into(s, buffer, source(1), ev);
-                } else if self.owns(destination) {
+                } else if kind == Intrinsic::Pop && self.owns(destination) {
                     self.owners_into(s, destination, self.place_reach(s, buffer), ev);
                 }
             }

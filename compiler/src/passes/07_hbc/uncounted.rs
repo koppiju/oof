@@ -243,7 +243,7 @@ fn exposure(
                 Callee::Indirect(_)
                 | Callee::Spawn(_)
                 | Callee::Intrinsic { kind: Intrinsic::Join | Intrinsic::Cancel, .. } => TySet::all(),
-                Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, site } => {
+                Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Reserve, site } => {
                     let unlinked = site.is_some_and(|id| matches!(regions.tracking(id, 0), Tracking::Tracked(h) if h.is_empty()));
                     match unlinked {
                         true => TySet::default(),

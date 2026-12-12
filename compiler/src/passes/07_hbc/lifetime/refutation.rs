@@ -104,7 +104,7 @@ pub(crate) struct ElementLink {
 #[derive(Debug, Clone)]
 pub(crate) struct BufferLinks {
     pub check: InstrId,
-    /// the operation: `Intrinsic::Push` or `Intrinsic::Pop`
+    /// the operation: `Intrinsic::Push`, `Intrinsic::Pop` or `Intrinsic::Reserve`
     pub op: Intrinsic,
     pub buffer: Local,
     pub links: Vec<ElementLink>,
@@ -419,7 +419,7 @@ impl<'r> MustLinks<'r> {
         let TerminatorKind::Call { callee, args, destination, .. } = t else { return };
         s.stored.clear();
         let checked_buffer = match callee {
-            Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, site: Some(_) } => {
+            Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Reserve, site: Some(_) } => {
                 args.first().and_then(Operand::place).and_then(Place::whole_local)
             }
             _ => None,
@@ -444,7 +444,7 @@ impl<'r> MustLinks<'r> {
     /// link).
     fn buffer_links(&self, s: &Must, t: &TerminatorKind) -> Option<BufferLinks> {
         let TerminatorKind::Call {
-            callee: Callee::Intrinsic { kind: op @ (Intrinsic::Push | Intrinsic::Pop), site: Some(check) }, args, ..
+            callee: Callee::Intrinsic { kind: op @ (Intrinsic::Push | Intrinsic::Pop | Intrinsic::Reserve), site: Some(check) }, args, ..
         } = t
         else {
             return None;

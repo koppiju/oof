@@ -45,10 +45,10 @@ fn reads(rv: &Rvalue) -> Vec<Place> {
 }
 
 /// The places a call writes through the links (or buffer places) it is given: the targets of `push`, `pop`,
-/// `replace` and `swap`.
+/// `buffer_reserve` (which may move the element storage), `replace` and `swap`.
 fn call_writes(callee: &Callee, args: &[Place]) -> Vec<Place> {
     match callee {
-        Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, .. } => args.first().cloned().into_iter().collect(),
+        Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Reserve, .. } => args.first().cloned().into_iter().collect(),
         Callee::Intrinsic { kind: Intrinsic::Replace, .. } => {
             args.first().map(|a| a.project(Projection::Deref)).into_iter().collect()
         }

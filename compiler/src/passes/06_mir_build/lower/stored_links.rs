@@ -243,6 +243,7 @@ impl Flow<'_, '_, '_> {
                 | Intrinsic::Unviewed
                 | Intrinsic::Unlocked
                 | Intrinsic::Pop
+                | Intrinsic::Reserve
                 | Intrinsic::Join
                 | Intrinsic::Cancel => all,
                 // the value is stored into the growable array; the link to the array is not

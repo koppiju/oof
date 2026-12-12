@@ -6,7 +6,13 @@
 // `a == b` and `a < b` compare sequences element by element (D167).
 //
 // None of them fails: an operation on slices of different lengths works on the common prefix and says how many
-// elements it touched.
+// elements it touched. Growing a growable array panics when no memory is left (`push`, `append`); the `try_` forms
+// (`try_push`, `try_reserve`, `try_append`) report it as `HeapErr::OutOfMemory` instead (D-2026-12-12d). Like `push`,
+// they check that no link points into the elements when the buffer moves (the relocation check): they are not
+// `@nopanic` themselves, but a `@nopanic` caller whose relocation checks are proven may call them.
+
+// `HeapErr`: the error of the fallible growth, `OutOfMemory`.
+pub use sal.heap::{ HeapErr }
 
 /// Copying out of a slice.
 impl []T: Copy {
@@ -32,6 +38,34 @@ impl [T: Copy] {
     /// Appends copies of the elements of `items`, in order. May relocate the buffer, so no link into the array may be
     /// alive.
     pub u0 mut.append([]T items) { append(this, items) }
+
+    /// `append` that does not panic when no memory is left: `OutOfMemory`, and the array is unchanged (the room for
+    /// all elements is made before the first one is appended).
+    pub u0 mut.try_append([]T items) !HeapErr {
+        this.try_reserve(items.len)!
+        for x in items { this.try_push(x)! }
+    }
+}
+
+/// Growing a growable array without panicking when no memory is left.
+impl [T] {
+    /// `push` that does not panic when no memory is left: `OutOfMemory`, and the array is unchanged (`value` is
+    /// dropped). May relocate the buffer, so no link into the array may be alive.
+    pub u0 mut.try_push(T value) !HeapErr {
+        // the `push` has room, so it neither allocates nor panics
+        if buffer_reserve(this, 1) {
+            this.push(value)
+            return
+        }
+        oof HeapErr::OutOfMemory
+    }
+
+    /// Makes room for `n` more elements, so that the next `n` pushes do not grow the buffer: `OutOfMemory` if no
+    /// memory is left (the array is unchanged then). The capacity at least doubles when it grows. May relocate the
+    /// buffer, so no link into the array may be alive.
+    pub u0 mut.try_reserve(usize n) !HeapErr {
+        if !buffer_reserve(this, n) { oof HeapErr::OutOfMemory }
+    }
 }
 
 /// Emptying a growable array.

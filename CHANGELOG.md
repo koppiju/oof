@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Growable arrays grow without panicking through `std.mem`: `v.try_push(x)`, `v.try_reserve(n)` and
+  `v.try_append(items)` fail with `HeapErr::OutOfMemory` (re-exported by `std.mem` from `sal.heap`) when no memory
+  is left, and leave the array unchanged; `push` and `append` still panic. A `push` onto an array that a successful
+  reservation made room for is known not to allocate, so `@nopanic` code can grow arrays (D-2026-12-12d).
 - Arithmetic that panics whenever it runs is a compile error also when its operands are variables: the range
   analysis that removes overflow checks reports `x + 3` after `u32 x = u32::MAX`, a division by a variable that is
   always 0, a shift by a variable that is always out of range and the negation of a variable that is always the

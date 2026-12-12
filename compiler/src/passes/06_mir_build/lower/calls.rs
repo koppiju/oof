@@ -1,7 +1,7 @@
 //! Calls: functions, constructors of structs and enum variants, and intrinsics.
 
 use super::Builder;
-use crate::datastructures::ir::hir::{ExprId, Intrinsic};
+use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic};
 use crate::datastructures::ir::mir::{AggregateKind, Callee, Operand, Place, Projection, Rvalue, TerminatorKind};
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::TyId;
@@ -88,6 +88,15 @@ impl Builder<'_, '_> {
             Intrinsic::Pop => {
                 let buf = self.link_target_place(args[0]);
                 self.pop_from(dest, buf);
+            }
+            Intrinsic::Reserve => {
+                // the argument is a link `&mut [T]`: a new one (`&mut v`) or a link value (`this`)
+                let buf = match self.hir.expr(args[0]).kind {
+                    ExprKind::Link { .. } => self.link_target_place(args[0]),
+                    _ => self.place(args[0]).project(Projection::Deref),
+                };
+                let count = self.call_arg(args[1]);
+                self.reserve_in(dest, buf, count);
             }
             Intrinsic::Replace | Intrinsic::Swap => {
                 // the links are read (like the arguments of `print`), not moved into the intrinsic: their

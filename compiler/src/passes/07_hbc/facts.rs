@@ -442,7 +442,7 @@ impl Facts<'_> {
                 self.statement(&mut s, &st.kind);
             }
             if let TerminatorKind::Call {
-                callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, site: Some(id) },
+                callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Reserve, site: Some(id) },
                 args,
                 ..
             } = &bb.terminator.kind

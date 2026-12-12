@@ -1414,6 +1414,8 @@ impl<'r> LinkFlow<'r> {
             | Intrinsic::Owns
             | Intrinsic::Unviewed
             | Intrinsic::Unlocked
+            // growing stores nothing and returns a `u1`
+            | Intrinsic::Reserve
             // the `cix` intrinsics take and return numbers and raw pointers, never links or owners
             | Intrinsic::Cix(_) => BTreeSet::new(),
         }

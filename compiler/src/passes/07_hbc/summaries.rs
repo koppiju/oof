@@ -365,7 +365,7 @@ fn local_destroys(rel: &TypeRel, body: &Body) -> TySet {
             }
         }
         if let TerminatorKind::Call {
-            callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, .. },
+            callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Reserve, .. },
             args,
             ..
         } = &bb.terminator.kind

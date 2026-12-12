@@ -1,4 +1,4 @@
-//! Growable arrays: `push` and buffer literals `new [a, b]` / `new [e; n]`.
+//! Growable arrays: `push`, the fallible growth `buffer_reserve` and buffer literals `new [a, b]` / `new [e; n]`.
 //!
 //! A buffer literal is lowered to an empty buffer followed by one `push` per element, so that it gets exactly the
 //! element storage and ownership bookkeeping of pushed elements (book: `types/arrays.md`, "Growable arrays").
@@ -26,6 +26,15 @@ impl Builder<'_, '_> {
         let site = self.site(RtKind::RelocationCheck, desc);
         let callee = Callee::Intrinsic { kind: Intrinsic::Pop, site: Some(site) };
         self.emit_call(dest, callee, vec![Operand::Copy(buf)]);
+    }
+
+    /// `dest = buffer_reserve(buf, n)`: room for `n` more elements. Growing relocates the element storage, so it has
+    /// the relocation check of `push`.
+    pub(super) fn reserve_in(&mut self, dest: &Place, buf: Place, count: Operand) {
+        let desc = format!("relocation check: growing `{}` may relocate its buffer", self.desc(&buf));
+        let site = self.site(RtKind::RelocationCheck, desc);
+        let callee = Callee::Intrinsic { kind: Intrinsic::Reserve, site: Some(site) };
+        self.emit_call(dest, callee, vec![Operand::Copy(buf), count]);
     }
 
     /// `push(buf, v)` with the relocation check `site` (`None`: the buffer is known to be unlinked).

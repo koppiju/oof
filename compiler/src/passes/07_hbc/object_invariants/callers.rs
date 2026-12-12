@@ -182,7 +182,7 @@ fn holders_across_calls(
         crate::passes::hbc::facts::is_transparent(callee)
             || matches!(callee, Callee::Intrinsic { kind, .. } if kind.is_memory_predicate())
             || matches!(callee, Callee::Intrinsic {
-                kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Replace | Intrinsic::Swap, ..
+                kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Reserve | Intrinsic::Replace | Intrinsic::Swap, ..
             })
     };
     // the holders at the call that ends the block (after its arguments are moved), and after it

@@ -155,7 +155,8 @@ pub const NUM_MODULE: &str = "cix.num";
 /// list a module's items without loading it).
 pub fn library_module(name: &str) -> Option<(&'static str, Vec<&'static str>)> {
     let source = Library::embedded().source(name)?;
-    Some((source, library::intrinsics(name).iter().map(|(n, _)| *n).collect()))
+    let public = library::intrinsics(name).iter().filter(|(_, i)| !i.is_internal()).map(|(n, _)| *n);
+    Some((source, public.collect()))
 }
 
 /// The span of the name that a `use` item of `module` binds to `name` (the entry, its alias or the module path), if
@@ -884,7 +885,7 @@ impl<'a> Loader<'a> {
         // intrinsic functions of embedded std modules
         let module_name = self.program.module(module).name.clone();
         for (name, intrinsic) in library::intrinsics(&module_name) {
-            let d = self.new_def(DefKind::Fn, name, module, None, true, Span::default());
+            let d = self.new_def(DefKind::Fn, name, module, None, !intrinsic.is_internal(), Span::default());
             self.program.intrinsics.insert(d, *intrinsic);
             let ident = ast::Ident { name: name.to_string(), span: Span::default() };
             self.declare(module, &ident, d);

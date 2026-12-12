@@ -101,6 +101,30 @@ x := v.swap_remove(1)             // some(20); v is [10, 40, 30]
 y := v.swap_remove(7)             // none; v is unchanged
 ```
 
+`push` panics when no memory is left for the larger buffer. The *fallible growth* of
+[`std.mem`](../../../stdlib-reference/book/mem.html) (*since 0.0.12, preview*) reports that as the error
+`HeapErr::OutOfMemory` instead, and leaves the array unchanged: `v.try_push(x)` appends `x`, `v.try_reserve(n)` makes
+room for `n` more elements (so that the next `n` pushes do not grow the buffer), and `v.try_append(items)` appends
+copies of the elements of the slice `items` (element types that are `Copy`), all of them or none. They may relocate
+the buffer like `push`, with the same check for links into it. A `@nopanic` function can grow arrays only through them
+(see [Capabilities](../items/capabilities.md)): the compiler knows that a push onto an array that `try_reserve` made
+room for does not grow it.
+
+```oof
+use std.mem::{ HeapErr }
+
+@nopanic
+[u8] doubled([]u8 bytes) !HeapErr {
+    mut out := new [u8]
+    out.try_reserve(bytes.len +| bytes.len)!
+    for b in bytes {
+        out.try_push(b)!
+        out.try_push(b)!
+    }
+    out
+}
+```
+
 ## Collection literals
 
 *Since 0.0.14* (D200). Where a library collection is expected, an array literal initializes it:
