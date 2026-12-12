@@ -1,0 +1,21 @@
+//@ compile-fail: `pair` returns a link to the local variable `b`, which is destroyed when `pair` returns
+// D151 through optionals and aggregates: `first` returns `none` or a link to its parameter's target (fine), `pair`
+// returns a struct whose second link points to its local `b`.
+struct Point(u32 x, u32 y)
+struct Pair(&Point a, ?&Point b)
+
+?&Point first(&Point a, u1 take) {
+    if take { some(a) } else { none }
+}
+
+Pair pair(&Point a) {
+    b := Point(1, 2)
+    Pair(a, some(&b))
+}
+
+u8 main() {
+    a := Point(3, 4)
+    p := pair(&a)
+    discard first(&a, true)
+    0
+}

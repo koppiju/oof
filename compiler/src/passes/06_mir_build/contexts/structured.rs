@@ -334,7 +334,9 @@ impl Rule<'_> {
             ExprKind::Intrinsic { kind: Intrinsic::Push | Intrinsic::Len, args } if tree.within(e, *args.first()?) => {
                 Some(None)
             }
-            ExprKind::For { binding, iter: ForIter::Consume { seq }, .. } if tree.within(e, *seq) => Some(Some(*binding)),
+            ExprKind::For { binding, iter: ForIter::Consume { seq }, .. } if tree.within(e, *seq) => {
+                Some(Some(*binding))
+            }
             _ => None,
         }
     }

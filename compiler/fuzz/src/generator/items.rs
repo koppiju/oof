@@ -147,8 +147,14 @@ impl Gen {
                 .rng
                 .chance(25)
                 .then(|| Receiver { of_struct: self.rng.below(self.structs.len()), mutable: self.rng.chance(60) });
-            let params = (0..self.rng.range(0, 3)).map(|_| self.param()).collect();
+            let mut params: Vec<(String, Ty, bool)> = (0..self.rng.range(0, 3)).map(|_| self.param()).collect();
             let ret = self.ret_type();
+            // a returned link comes from a parameter: one into a local is a compile error (D151)
+            if let Some(link) = ret.as_ref().and_then(returned_link)
+                && !params.iter().any(|(_, t, _)| *t == link)
+            {
+                params.push((self.fresh("p"), link, false));
+            }
             let fallible = self.rng.chance(25);
             let name = if receiver.is_some() { self.fresh("m") } else { self.fresh("f") };
             self.fns.push(FnSig { name, params, ret, fallible, receiver });
@@ -222,11 +228,11 @@ impl Gen {
         self.end_fn(&sig.header())
     }
 
-    /// The value returned at the end of a function body. Returned links usually point into the parameters: a link
-    /// into a local of the function always dangles, which ends most runs right there.
+    /// The value returned at the end of a function body. Returned links point into the parameters (every function
+    /// returning a link has a parameter of that link type): a link into a local of the function is a compile error
+    /// (D151).
     fn return_value(&mut self, ret: &Ty, params: usize) -> String {
-        let returns_link = matches!(ret, Ty::Link(..)) || matches!(ret, Ty::Opt(t) if matches!(**t, Ty::Link(..)));
-        if returns_link && self.rng.chance(85) {
+        if returned_link(ret).is_some() {
             let locals = self.scope.vars.split_off(params);
             let value = self.expr(ret, 0);
             self.scope.vars.extend(locals);
@@ -299,5 +305,14 @@ impl Gen {
             Ty::Enum(e) => format!("{}::C", enum_name(*e)),
             _ => self.ensure_expr(ty),
         }
+    }
+}
+
+/// The link type a function returning `ret` returns: `ret` itself or the link in an optional.
+fn returned_link(ret: &Ty) -> Option<Ty> {
+    match ret {
+        Ty::Link(..) => Some(ret.clone()),
+        Ty::Opt(t) if matches!(**t, Ty::Link(..)) => Some((**t).clone()),
+        _ => None,
     }
 }

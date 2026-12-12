@@ -1,0 +1,15 @@
+//@ compile-fail: `max` returns a link to the local variable `p`, which is destroyed when `max` returns
+// D151: a link into the function's own frame that reaches its result dangles on every path that gets there, so it
+// is a compile error (before, the lifetime check of `p` failed at run time).
+struct Point(u32 x, u32 y)
+
+&Point max() {
+    p := Point(23, 45)
+    &p
+}
+
+u8 main() {
+    &Point m = max()
+    u32 x = m.x
+    0
+}

@@ -251,3 +251,20 @@ fn a_test_through_a_link_parameter_is_not_proven() {
                  u8 main() { x := N(1)\n a := &x\n u1 b = f(&x)\n a.v as u8 }");
     assert_eq!(o.reasons("f", RtKind::LifetimeCheck), vec![ReasonKind::Parameter]);
 }
+
+/// D151: returning a link into the function's own frame is a compile error in every mode, naming the local, the
+/// link creation and the return; a link that comes from a parameter may be returned.
+#[test]
+fn links_into_the_frame_cannot_be_returned() {
+    let src = "struct Point(u32 x, u32 y)\n&Point max() {\n p := Point(23, 45)\n l := &p\n l\n}\n\
+               &Point pass(&Point a) { a }\nu8 main() { &Point m = max()\n u32 x = m.x + pass(m).y\n 0 }";
+    let o = run(src);
+    let [d] = o.hbc.diags.as_slice() else { panic!("one error expected: {:?}", o.hbc.diags) };
+    assert_eq!(d.msg, "`max` returns a link to the local variable `p`, which is destroyed when `max` returns");
+    assert_eq!(d.labels_by_line(src), vec![
+        "3: declared here, in the frame of the function",
+        "4: the link to it is created here",
+        "5: the link is returned here",
+    ]);
+    assert!(d.hints()[0].starts_with("return the value itself"), "{:?}", d.hints());
+}
