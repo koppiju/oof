@@ -52,7 +52,8 @@ impl Builder<'_, '_> {
             self.assign(dest.clone(), Rvalue::Aggregate(kind, ops));
             return;
         }
-        let ops: Vec<Operand> = args.iter().map(|a| self.call_arg(*a)).collect();
+        let mut ops: Vec<Operand> = args.iter().map(|a| self.call_arg(*a)).collect();
+        self.call_obligations(callee, &mut ops, args);
         self.emit_call(dest, Callee::Fn(callee), ops);
     }
 

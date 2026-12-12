@@ -1,0 +1,46 @@
+//@ run
+//@ report: (1 assumed
+// Preconditions (D86): every call proves the condition of the parameters from the tests before it, the
+// caller's own preconditions, constants and copies, or `assume` (one reported check). Inside the function the
+// condition is a fact: `get` and `pick` index without bounds checks.
+use std.io
+
+f32 div(f32 a, f32 b: b != 0) { a / b }
+
+u32 get([]u32 xs, usize i: i < xs.len) { xs[i] }
+
+u32 countdown(u32 n: n > 0) {
+    if n > 1 { countdown(n - 1) } else { n }
+}
+
+@copy struct Stack(u32 n)
+
+impl Stack {
+    u32 .rest(u32 k: k <= this.n) { this.n - k }
+}
+
+u32 per(u32 total, u32 parts: parts > 0) { total / parts }
+
+u32 pick([]u32 xs, usize i: i < xs.len, usize j: j < xs.len && j != i) { xs[i] + xs[j] }
+
+u8 main() {
+    f32 b = 2.0
+    io::println(f"{div(1.0, b)}")
+    mut sum := 0u32
+    xs := [3u32, 5, 7]
+    mut i := 0usize
+    while i < xs.len {
+        sum += get(xs[..], i)
+        i += 1
+    }
+    io::println(f"{sum} {countdown(9)}")
+    s := Stack(4)
+    io::println(f"{s.rest(3)}")
+    j := 2usize
+    if j < xs.len { io::println(f"{pick(xs[..], 0, j)}") }
+    mut parts := 0u32
+    for x in xs { parts += x / x }
+    assume parts > 0
+    io::println(f"{per(sum, parts)}")
+    0
+}

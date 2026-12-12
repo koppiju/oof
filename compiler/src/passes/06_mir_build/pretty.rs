@@ -234,6 +234,7 @@ fn statement(s: &StatementKind, ty: &dyn Fn(TyId) -> String) -> String {
         }
         StatementKind::Rt(op) => rt(op, ty),
         StatementKind::EmptyObligation(p) => format!("EmptyObligation({})", place(p)),
+        StatementKind::CondObligation(o) => format!("CondObligation({})", o.cond.render(&place)),
         StatementKind::ReleaseLocks { targets } => format!("ReleaseLocks({})", lock_targets(targets)),
         StatementKind::Nop => "nop".into(),
     }

@@ -1,0 +1,178 @@
+//! Conditions (D86, D148; book: `conditions.md`): the obligations of calls and the facts at the start of functions.
+//!
+//! - Before a call of a function (or through a function pointer) whose parameters have preconditions, every
+//!   precondition becomes a [`StatementKind::CondObligation`] over the places of the arguments; hybrid borrow
+//!   checking proves it or reports an error (`hbc::conditions`). Obligations never generate code.
+//! - At the start of a function with preconditions, each conjunct is a *fact*: it is evaluated and branched on, with
+//!   an unreachable `false` edge, so that every analysis learns it as from a test (bounds checks of `xs[i]` with
+//!   `i: i < xs.len`). The C compiler is told the edge is unreachable and drops the evaluation.
+
+use super::Builder;
+use crate::datastructures::ir::ast::{BinOp, UnOp};
+use crate::datastructures::ir::hir::ExprId;
+use crate::datastructures::ir::mir::{
+    CondObligation, Const, Local, ObligationReason, Operand, Place, Rvalue, StatementKind, TerminatorKind,
+};
+use crate::datastructures::types::conditions::{CmpOp, CondExpr, Condition, Term, TermBase, TermStep};
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::{TyId, TyKind};
+
+impl Builder<'_, '_> {
+    /// The preconditions of the function's own parameters as facts at its start.
+    pub(super) fn entry_facts(&mut self) {
+        let Some(sig) = self.tcx.typed.fns.get(&self.owner) else { return };
+        let conds: Vec<CondExpr> = sig.params.iter().filter_map(|p| p.cond.as_ref()).map(|c| c.expr.clone()).collect();
+        for c in conds {
+            let c = instantiate(&c, &|i| Some(Place::local(Local(i + 1))));
+            for conjunct in c.conjuncts() {
+                self.fact(conjunct);
+            }
+        }
+    }
+
+    /// Continues only where `c` holds: the other edge of a branch on it is unreachable.
+    pub(super) fn fact(&mut self, c: &CondExpr<Place>) {
+        let v = self.cond_operand(c);
+        let (holds, never) = (self.new_block(), self.new_block());
+        self.branch(v, holds, never);
+        self.cur = never;
+        self.terminate(TerminatorKind::Unreachable);
+        self.cur = holds;
+    }
+
+    /// The obligations of the preconditions of `callee` (called with `ops`, evaluated from `args`).
+    pub(super) fn call_obligations(&mut self, callee: DefId, ops: &mut [Operand], args: &[ExprId]) {
+        let Some(sig) = self.tcx.typed.fns.get(&callee) else { return };
+        let offset = usize::from(sig.receiver.is_some());
+        let module = self.tcx.def_module(callee);
+        let name = self.tcx.program.def(callee).name.clone();
+        let conds: Vec<(String, Condition, TyId)> =
+            sig.params.iter().filter_map(|p| Some((p.name.clone(), p.cond.clone()?, p.ty))).collect();
+        let tys: Vec<TyId> = sig.params.iter().map(|p| p.ty).collect();
+        for (param, c, _) in conds {
+            let reason = ObligationReason::Call { callee: name.clone(), param, declared: Some((module, c.span)) };
+            self.obligation(&c.expr, reason, ops, args, &|j| (j >= offset).then(|| tys[j - offset]));
+        }
+    }
+
+    /// The obligations of the preconditions of a call through a function pointer of type `fn_ty`.
+    pub(super) fn indirect_call_obligations(&mut self, fn_ty: TyId, ops: &mut [Operand], args: &[ExprId]) {
+        let TyKind::Fn(f) = self.kind(fn_ty) else { return };
+        let f = f.clone();
+        for (i, c) in f.conds.iter().enumerate() {
+            let Some(c) = c else { continue };
+            let param = f.names.0.get(i).cloned().flatten().unwrap_or_else(|| format!("#{}", i + 1));
+            let reason = ObligationReason::Call { callee: "the function pointer".into(), param, declared: None };
+            self.obligation(c, reason, ops, args, &|j| f.params.get(j).copied());
+        }
+    }
+
+    /// The obligation of the precondition `c`, whose argument `j` is `ops[j]` (the value of `args[j]`, of type
+    /// `ty_of(j)`). Constant arguments that the condition reads through a field or `.len` are stored into
+    /// temporaries first, so that the condition can name them as places.
+    fn obligation(
+        &mut self,
+        c: &CondExpr,
+        reason: ObligationReason,
+        ops: &mut [Operand],
+        args: &[ExprId],
+        ty_of: &dyn Fn(usize) -> Option<TyId>,
+    ) {
+        for j in referenced_args(c) {
+            if let (Some(Operand::Const(k)), Some(ty)) = (ops.get(j).cloned(), ty_of(j)) {
+                let t = self.temp(ty);
+                self.assign(Place::local(t), Rvalue::Use(Operand::Const(k)));
+                ops[j] = Operand::Copy(Place::local(t));
+            }
+        }
+        let place_of = |j: u32| ops.get(j as usize).and_then(Operand::place).cloned();
+        let cond = instantiate(c, &place_of);
+        let texts: Vec<String> = args.iter().map(|a| self.arg_text(*a)).collect();
+        let text = c.render(&|b| match b {
+            TermBase::Arg(j) => texts.get(*j as usize).cloned().unwrap_or_default(),
+            TermBase::Global(d) => self.tcx.program.def(*d).name.clone(),
+            TermBase::Var => String::new(),
+        });
+        self.push(StatementKind::CondObligation(Box::new(CondObligation { cond, text, reason })));
+    }
+
+    /// The source text of an argument, parenthesized unless it is a name or a path of fields.
+    fn arg_text(&self, e: ExprId) -> String {
+        let text = self.source_text(e);
+        let simple = text.chars().all(|c| c.is_alphanumeric() || "_.[]".contains(c));
+        if simple { text } else { format!("({text})") }
+    }
+
+    /// Evaluates the condition `c` into an operand.
+    fn cond_operand(&mut self, c: &CondExpr<Place>) -> Operand {
+        let bool_ty = self.tcx.typed.common.bool;
+        let rv = match c {
+            CondExpr::Lit(b) => return Operand::Const(Const::Bool(*b)),
+            CondExpr::Test(t) => return self.term_operand(t),
+            CondExpr::Cmp(op, a, b) => Rvalue::Binary(binop(*op), self.term_operand(a), self.term_operand(b)),
+            CondExpr::Not(x) => Rvalue::Unary(UnOp::Not, self.cond_operand(x)),
+            CondExpr::And(a, b) => Rvalue::Binary(BinOp::BitAnd, self.cond_operand(a), self.cond_operand(b)),
+            CondExpr::Or(a, b) => Rvalue::Binary(BinOp::BitOr, self.cond_operand(a), self.cond_operand(b)),
+        };
+        let t = self.temp(bool_ty);
+        self.assign(Place::local(t), rv);
+        Operand::Copy(Place::local(t))
+    }
+
+    fn term_operand(&mut self, t: &Term<Place>) -> Operand {
+        match t {
+            Term::Place { base, path, .. } => {
+                let place = base.with_steps(path);
+                if path.last() == Some(&TermStep::Len) {
+                    let len = self.temp(self.tcx.typed.common.usize);
+                    self.assign(Place::local(len), Rvalue::Len(place));
+                    Operand::Copy(Place::local(len))
+                } else {
+                    Operand::Copy(place)
+                }
+            }
+            Term::Int { value, ty } => Operand::Const(Const::Int { value: *value as u128, ty: *ty }),
+            Term::Float { bits, ty } => Operand::Const(Const::Float { value: f64::from_bits(*bits), ty: *ty }),
+            Term::Bool(b) => Operand::Const(Const::Bool(*b)),
+            Term::Char(c) => Operand::Const(Const::Char(*c)),
+        }
+    }
+}
+
+/// The precondition `c` over MIR places: argument `i` is at `arg(i)` (every argument a condition reads has a
+/// place, see [`Builder::obligation`]), globals are global places.
+fn instantiate(c: &CondExpr, arg: &dyn Fn(u32) -> Option<Place>) -> CondExpr<Place> {
+    c.map_terms(&mut |base, path, ty| {
+        let place = match base {
+            TermBase::Arg(i) => arg(*i).expect("the arguments a condition reads are places"),
+            TermBase::Global(d) => Place::global(*d),
+            TermBase::Var => unreachable!("a precondition names no variable"),
+        };
+        Term::Place { base: place, path: path.to_vec(), ty }
+    })
+}
+
+/// The arguments a condition reads.
+fn referenced_args(c: &CondExpr) -> Vec<usize> {
+    let mut out = Vec::new();
+    c.map_terms(&mut |base, path, ty| {
+        if let TermBase::Arg(i) = base {
+            out.push(*i as usize);
+        }
+        Term::<()>::Place { base: (), path: path.to_vec(), ty }
+    });
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+fn binop(op: CmpOp) -> BinOp {
+    match op {
+        CmpOp::Eq => BinOp::Eq,
+        CmpOp::Ne => BinOp::Ne,
+        CmpOp::Lt => BinOp::Lt,
+        CmpOp::Le => BinOp::Le,
+        CmpOp::Gt => BinOp::Gt,
+        CmpOp::Ge => BinOp::Ge,
+    }
+}

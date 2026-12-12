@@ -1,0 +1,16 @@
+//@ run
+// A function pointer type carries preconditions (D86): a function without a precondition converts to it, and a call
+// through the pointer must establish the type's condition.
+use std.io
+
+u32 quot(u32 a, u32 b: b != 0) { a / b }
+u32 first(u32 a, u32 b) { a }
+
+u32 apply(fn u32 (u32 a, u32 b: b != 0) f, u32 x) {
+    if x != 0 { f(100, x) } else { 0 }
+}
+
+u8 main() {
+    io::println(f"{apply(quot, 4)} {apply(first, 4)} {apply(quot, 0)}")
+    0
+}

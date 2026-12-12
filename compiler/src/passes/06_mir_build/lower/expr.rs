@@ -50,7 +50,8 @@ impl Builder<'_, '_> {
             ExprKind::Call { callee, args, .. } => self.call_into(dest, *callee, args),
             ExprKind::CallIndirect { callee, args } => {
                 let c = self.operand(*callee);
-                let ops: Vec<Operand> = args.iter().map(|a| self.call_arg(*a)).collect();
+                let mut ops: Vec<Operand> = args.iter().map(|a| self.call_arg(*a)).collect();
+                self.indirect_call_obligations(hir.expr(*callee).ty, &mut ops, args);
                 self.emit_call(dest, Callee::Indirect(c), ops);
             }
             ExprKind::Intrinsic { kind, args } => self.intrinsic_into(dest, *kind, args),

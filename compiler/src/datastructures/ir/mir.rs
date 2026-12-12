@@ -9,7 +9,8 @@
 //! - contains runtime operations (`Rt`) inserted by instrumentation lowering, each with a stable id.
 
 use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
-use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::conditions::{CondExpr, Term, TermStep};
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::TyId;
 use crate::datastructures::ir::ast::{BinOp, NodeId, UnOp};
 use crate::datastructures::span::Span;
@@ -153,6 +154,20 @@ impl Place {
         Place { local: self.local, projection, global: self.global }
     }
 
+    /// The place of a term of a condition that starts at this place: its fields and dereferences (the final `.len`
+    /// of a length term is not a projection).
+    pub fn with_steps(&self, path: &[TermStep]) -> Place {
+        let projections: Vec<Projection> = path
+            .iter()
+            .filter_map(|s| match s {
+                TermStep::Field { index, .. } => Some(Projection::Field(*index)),
+                TermStep::Deref => Some(Projection::Deref),
+                TermStep::Len => None,
+            })
+            .collect();
+        self.project_all(&projections)
+    }
+
     /// Whether `prefix` is this place or a place containing it (same base, leading projections).
     pub fn starts_with(&self, prefix: &Place) -> bool {
         self.local == prefix.local && self.global == prefix.global && self.projection.starts_with(&prefix.projection)
@@ -273,10 +288,66 @@ pub enum StatementKind {
     /// destroyed and must be empty. Hybrid borrow checking proves it (`hbc::emptiness`) or reports a compile error,
     /// and then removes the statement; it never generates code.
     EmptyObligation(Place),
+    /// a static obligation (D86, D148): the condition must hold here — the precondition of a parameter of the call
+    /// that follows, or the condition of a variable just written. Hybrid borrow checking proves it
+    /// (`hbc::conditions`) or reports a compile error, and then removes the statement; it never generates code.
+    CondObligation(Box<CondObligation>),
     /// releases the reader-writer locks of shared-mutable roots acquired by an `AcquireLocks` with the same targets
     /// (at the exit of a `lock` block); not instrumentation, it is never erased
     ReleaseLocks { targets: Vec<(Place, bool)> },
     Nop,
+}
+
+/// A condition that must hold at a point of a body ([`StatementKind::CondObligation`]).
+#[derive(Debug, Clone)]
+pub struct CondObligation {
+    /// the condition, over the places of the body
+    pub cond: CondExpr<Place>,
+    /// the condition in the terms of the code at the obligation (a precondition with the arguments' source text
+    /// for the parameters)
+    pub text: String,
+    pub reason: ObligationReason,
+}
+
+impl CondObligation {
+    /// The places the condition reads.
+    pub fn places(&self) -> Vec<&Place> {
+        let mut out = Vec::new();
+        collect_places(&self.cond, &mut out);
+        out
+    }
+}
+
+fn collect_places<'c>(c: &'c CondExpr<Place>, out: &mut Vec<&'c Place>) {
+    let term = |t: &'c Term<Place>, out: &mut Vec<&'c Place>| {
+        if let Term::Place { base, .. } = t {
+            out.push(base);
+        }
+    };
+    match c {
+        CondExpr::Lit(_) => {}
+        CondExpr::Not(x) => collect_places(x, out),
+        CondExpr::And(a, b) | CondExpr::Or(a, b) => {
+            collect_places(a, out);
+            collect_places(b, out);
+        }
+        CondExpr::Cmp(_, a, b) => {
+            term(a, out);
+            term(b, out);
+        }
+        CondExpr::Test(t) => term(t, out),
+    }
+}
+
+/// Why a condition must hold.
+#[derive(Debug, Clone)]
+pub enum ObligationReason {
+    /// the precondition of the parameter `param` of the called function `callee`, declared at `declared` (`None`
+    /// for a call through a function pointer, whose type carries the condition)
+    Call { callee: String, param: String, declared: Option<(ModuleId, Span)> },
+    /// the condition of the variable `var` (at `place`), declared at `declared`, after a write to it: the condition
+    /// of the variable itself is no fact for its own obligation
+    Write { var: String, place: Place, declared: (ModuleId, Span) },
 }
 
 /// How a member of a destruction group whose value has been partially moved out takes part in the protocol

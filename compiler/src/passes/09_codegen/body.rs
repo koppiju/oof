@@ -209,7 +209,10 @@ impl Cx<'_> {
                     let _ = writeln!(f.out, "    oofrt_unlock({args});");
                 }
                 // obligations are proven (and removed) by hybrid borrow checking
-                StatementKind::StorageDead(_) | StatementKind::EmptyObligation(_) | StatementKind::Nop => {}
+                StatementKind::StorageDead(_)
+                | StatementKind::EmptyObligation(_)
+                | StatementKind::CondObligation(_)
+                | StatementKind::Nop => {}
                 StatementKind::SetNone(place) => {
                     let pc = self.place(f, place);
                     if let Some(ty) = self.place_ty(&pc) {

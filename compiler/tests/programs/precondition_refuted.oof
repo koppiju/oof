@@ -1,0 +1,13 @@
+//@ compile-fail: the precondition `i < xs[..].len` of `get` never holds here
+// After the loop `i` is not below the length: the call breaks the precondition whenever it runs.
+u32 get([]u32 xs, usize i: i < xs.len) { xs[i] }
+
+u8 main() {
+    xs := [3u32, 5, 7]
+    mut i := 0usize
+    while i < xs.len {
+        i += 1
+    }
+    discard get(xs[..], i)
+    0
+}

@@ -43,6 +43,7 @@ mod assume;
 mod buffers;
 mod calls;
 mod collect;
+mod conditions;
 mod concurrency;
 mod control_flow;
 mod errors;
@@ -255,6 +256,7 @@ pub(crate) fn lower_body(
     if let TyKind::Fallible { .. } = tcx.kind(ret) {
         b.ret_value = Place::local(RETURN_PLACE).project(Projection::Payload);
     }
+    b.entry_facts();
     let dest = b.ret_value.clone();
     b.expr_into(&dest, hir.value);
     b.cleanup(0);

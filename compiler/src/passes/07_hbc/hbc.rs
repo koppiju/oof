@@ -31,6 +31,7 @@
 //! | [`facts`] | `L`, `R`, `A`, `D` proven by an earlier test or check of the same predicate (`assume unlinked(x)`) |
 //! | [`in_place`] | static obligation of in-place payload bindings: no link into them outlives their arm (D121) |
 //! | [`returned_links`] | static obligation: no link into the function's own frame reaches its result or an out-parameter (D151) |
+//! | [`conditions`] | static obligations of preconditions at calls and of conditions of variables at writes (D86, D148; in every mode) |
 //! | [`emptiness`] | static emptiness obligations of arrays of linear elements (D100; in every mode, not in the table) |
 //! | [`linear_globals`] | static obligations of linear globals: empty when their thread ends (in every mode); [`global_writes`]: the globals functions may write |
 //! | [`promises`] | how promises move from the start of their context to its join (for the views and links of contexts) |
@@ -61,6 +62,7 @@ pub(crate) mod access;
 pub(crate) mod assumable;
 pub(crate) mod assumptions;
 pub(crate) mod bounds;
+pub(crate) mod conditions;
 pub(crate) mod concurrency;
 pub(crate) mod dataflow;
 pub(crate) mod emptiness;
@@ -146,7 +148,9 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     diags.extend(linear_globals::check(&rel, program, &mir.bodies));
     diags.extend(in_place::check(&rel, program, &mir.bodies));
     diags.extend(returned_links::check(&rel, program, &mir.bodies));
+    diags.extend(conditions::check(&rel, program, &mir.bodies));
     emptiness::remove_obligations(&mut mir.bodies);
+    conditions::remove_obligations(&mut mir.bodies);
     let mut root_headers = RootHeaders::default();
     let mut disabled = HashSet::new();
     let plan = ownership::descent::plan(&rel, &mir.bodies, settings.ownership_repr);

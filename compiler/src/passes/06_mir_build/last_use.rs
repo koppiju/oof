@@ -214,6 +214,7 @@ fn effect_of(kind: &StatementKind) -> (Vec<Local>, Vec<Local>) {
             }
         }
         StatementKind::EmptyObligation(p) => place_locals(p, &mut used),
+        StatementKind::CondObligation(o) => o.places().into_iter().for_each(|p| place_locals(p, &mut used)),
         StatementKind::ReleaseLocks { targets } => targets.iter().for_each(|(p, _)| place_locals(p, &mut used)),
         StatementKind::Nop => {}
     }

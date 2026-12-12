@@ -258,7 +258,7 @@ impl Facts<'_> {
             StatementKind::Rt(op) => rt_op(s, op),
             // without the lock, another thread may link to or view the storage, and an access to it fails
             StatementKind::ReleaseLocks { .. } => kill(s, not_unlocked),
-            StatementKind::EmptyObligation(_) | StatementKind::Nop => {}
+            StatementKind::EmptyObligation(_) | StatementKind::CondObligation(_) | StatementKind::Nop => {}
         }
     }
 

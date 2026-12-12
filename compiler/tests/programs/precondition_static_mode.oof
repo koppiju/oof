@@ -1,0 +1,9 @@
+//@ compile-fail: test the condition first: `if b != 0 { .. }` (static mode forbids `assume`)
+// In static mode an unproven precondition offers the test only: `assume` is a runtime check.
+@static
+u32 quot(u32 a, u32 b: b != 0) { a / b }
+
+@static
+u32 use_it(u32 b) { quot(1, b) }
+
+u8 main() { 0 }
