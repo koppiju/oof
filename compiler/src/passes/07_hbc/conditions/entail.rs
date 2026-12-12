@@ -131,16 +131,18 @@ impl Known {
         let le = |x: &Val, y: &Val, strict: bool| graph.entails(x, y, strict, float);
         let same = !float && a == b;
         let differ = self.differ.iter().any(|(x, y)| (*x == a && *y == b) || (*x == b && *y == a));
-        let lt_either = le(&a, &b, true) || le(&b, &a, true);
+        // `x <= y` and `x != y` give `x < y`
+        let lt = |x: &Val, y: &Val| le(x, y, true) || (differ && le(x, y, false));
+        let lt_either = lt(&a, &b) || lt(&b, &a);
         let eq = same || (le(&a, &b, false) && le(&b, &a, false));
         let ne = differ || lt_either;
         let (holds, fails) = match op {
             CmpOp::Eq => (eq, ne),
             CmpOp::Ne => (ne, eq),
-            CmpOp::Lt => (le(&a, &b, true), le(&b, &a, false) || same),
-            CmpOp::Le => (le(&a, &b, false) || same, le(&b, &a, true)),
-            CmpOp::Gt => (le(&b, &a, true), le(&a, &b, false) || same),
-            CmpOp::Ge => (le(&b, &a, false) || same, le(&a, &b, true)),
+            CmpOp::Lt => (lt(&a, &b), le(&b, &a, false) || same),
+            CmpOp::Le => (le(&a, &b, false) || same, lt(&b, &a)),
+            CmpOp::Gt => (lt(&b, &a), le(&a, &b, false) || same),
+            CmpOp::Ge => (le(&b, &a, false) || same, lt(&a, &b)),
         };
         match (holds, fails) {
             (true, _) => Truth::Holds,

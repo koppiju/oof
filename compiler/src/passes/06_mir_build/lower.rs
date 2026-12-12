@@ -68,7 +68,7 @@ use self::scopes::{LoopCx, Scope, ScopeKind};
 use super::{PTy, Sites, TyCx};
 use crate::datastructures::ir::hir::{self, ExprId, ExprKind, LocalId, PatId};
 use crate::datastructures::ir::mir::{
-    BasicBlock, BlockId, Body, InstrId, Local, LocalDecl, Origin, Place, Projection, RETURN_PLACE, RtKind, RtOp,
+    BasicBlock, BlockId, Body, InstrId, Local, LocalDecl, Origin, VarCond, Place, Projection, RETURN_PLACE, RtKind, RtOp,
     RtOpKind, Statement, StatementKind, Terminator, TerminatorKind,
 };
 use crate::datastructures::instrumentation::SiteRole;
@@ -189,11 +189,15 @@ pub(crate) fn lower_body(
     let value = hir.expr(hir.value);
     let span = value.span;
     let origin = Origin { span, node: value.origin };
-    let mut locals = vec![LocalDecl { ty: ret, mutable: true, smu: false, name: None, span }];
+    let mut locals = vec![LocalDecl { ty: ret, mutable: true, smu: false, name: None, span, cond: None }];
     let mut map = HashMap::new();
     for (i, p) in hir.params.iter().enumerate() {
         let d = hir.local(*p);
-        locals.push(LocalDecl { ty: d.ty, mutable: d.mutable, smu: false, name: Some(d.name.clone()), span: d.span });
+        let cond = d.cond.clone().map(|cond| {
+            let through_link = matches!(tcx.kind(d.ty), TyKind::Link { .. });
+            Box::new(VarCond { name: d.name.clone(), cond, module: tcx.def_module(owner), through_link })
+        });
+        locals.push(LocalDecl { ty: d.ty, mutable: d.mutable, smu: false, name: Some(d.name.clone()), span: d.span, cond });
         map.insert(*p, Local(i as u32 + 1));
     }
     let arg_count = hir.params.len();
@@ -259,6 +263,7 @@ pub(crate) fn lower_body(
     b.entry_facts();
     let dest = b.ret_value.clone();
     b.expr_into(&dest, hir.value);
+    b.initialized_global(&dest);
     b.cleanup(0);
     b.terminate(TerminatorKind::Return);
     // the parameters of a context function passed by link are the holders of the context's views

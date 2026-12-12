@@ -9,7 +9,7 @@
 //! - contains runtime operations (`Rt`) inserted by instrumentation lowering, each with a stable id.
 
 use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
-use crate::datastructures::types::conditions::{CondExpr, Term, TermStep};
+use crate::datastructures::types::conditions::{CondExpr, Condition, Term, TermStep};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::TyId;
 use crate::datastructures::ir::ast::{BinOp, NodeId, UnOp};
@@ -87,6 +87,20 @@ pub struct LocalDecl {
     /// `None` for temporaries
     pub name: Option<String>,
     pub span: Span,
+    /// the condition of the variable (D148): every write to it (or, for a link that carries the condition of its
+    /// target, through it) is followed by a [`CondObligation`]
+    pub cond: Option<Box<VarCond>>,
+}
+
+/// The condition of a variable with where it is declared.
+#[derive(Debug, Clone)]
+pub struct VarCond {
+    /// the name of the variable (for a link that carries the condition of its target: of the target)
+    pub name: String,
+    pub cond: Condition,
+    pub module: ModuleId,
+    /// the condition is that of the link's target (`*l`): a `lock` binding or a parameter of a lifted context
+    pub through_link: bool,
 }
 
 #[derive(Debug, Clone)]

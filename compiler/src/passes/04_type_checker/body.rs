@@ -105,7 +105,7 @@ impl BodyCx {
         span: Span,
     ) -> LocalId {
         let id = LocalId(self.locals.len() as u32);
-        self.locals.push(hir::LocalDecl { name: name.to_string(), ty, mutable, kind, smu: false, span });
+        self.locals.push(hir::LocalDecl { name: name.to_string(), ty, mutable, kind, smu: false, cond: None, span });
         self.local_info.push(LocalInfo::default());
         id
     }

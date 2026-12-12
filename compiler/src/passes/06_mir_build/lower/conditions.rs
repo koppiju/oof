@@ -6,12 +6,16 @@
 //! - At the start of a function with preconditions, each conjunct is a *fact*: it is evaluated and branched on, with
 //!   an unreachable `false` edge, so that every analysis learns it as from a test (bounds checks of `xs[i]` with
 //!   `i: i < xs.len`). The C compiler is told the edge is unreachable and drops the evaluation.
+//! - After every write to a variable with a condition (D148) — an initialization, an assignment to it or to a part
+//!   of it, a write through the binding of a `lock` of it — the condition is an obligation; for a local it is then a
+//!   fact as well. The type checker makes sure there are no other writes (no mutable links to such a variable).
 
 use super::Builder;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
-use crate::datastructures::ir::hir::ExprId;
+use crate::datastructures::ir::hir::{self, ExprId};
 use crate::datastructures::ir::mir::{
-    CondObligation, Const, Local, ObligationReason, Operand, Place, Rvalue, StatementKind, TerminatorKind,
+    CondObligation, Const, Local, ObligationReason, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind,
+    VarCond,
 };
 use crate::datastructures::types::conditions::{CmpOp, CondExpr, Condition, Term, TermBase, TermStep};
 use crate::datastructures::types::def::DefId;
@@ -38,6 +42,66 @@ impl Builder<'_, '_> {
         self.cur = never;
         self.terminate(TerminatorKind::Unreachable);
         self.cur = holds;
+    }
+
+    /// The condition of the HIR local `d` for its MIR local.
+    pub(super) fn var_cond(&self, d: &hir::LocalDecl) -> Option<Box<VarCond>> {
+        let through_link = matches!(self.kind(d.ty), TyKind::Link { .. });
+        let module = self.tcx.def_module(self.owner);
+        let name = d.name.clone();
+        d.cond.clone().map(|cond| Box::new(VarCond { name, cond, module, through_link }))
+    }
+
+    /// Lets the binding `l` of a mutable `lock` of `place` carry the condition of `place` if that is a variable with
+    /// a condition: the writes through the binding are checked.
+    pub(super) fn carry_condition(&mut self, l: Local, place: &Place) {
+        if let Some((var, cond)) = self.constrained(place)
+            && var == *place
+        {
+            self.body.locals[l.0 as usize].cond = Some(Box::new(VarCond { through_link: true, ..cond }));
+        }
+    }
+
+    /// The variable with a condition that contains `place`, and its condition.
+    fn constrained(&self, place: &Place) -> Option<(Place, VarCond)> {
+        if let Some(g) = place.global {
+            let cond = self.tcx.typed.static_conds.get(&g)?.clone();
+            let (module, name) = (self.tcx.def_module(g), self.tcx.program.def(g).name.clone());
+            return Some((Place::global(g), VarCond { name, cond, module, through_link: false }));
+        }
+        let decl = self.body.locals.get(place.local.0 as usize)?;
+        let cond = decl.cond.as_deref()?.clone();
+        let var = match cond.through_link {
+            true if place.projection.first() == Some(&Projection::Deref) => Place::local(place.local).project(Projection::Deref),
+            true => return None,
+            false => Place::local(place.local),
+        };
+        Some((var, cond))
+    }
+
+    /// The obligation of the condition of the variable that contains `place`, which was just written.
+    pub(super) fn written(&mut self, place: &Place) {
+        let Some((var, vc)) = self.constrained(place) else { return };
+        let name = vc.name.clone();
+        let cond = instantiate_var(&vc.cond.expr, &var);
+        let text = vc.cond.text.clone();
+        let reason = ObligationReason::Write { var: name, place: var.clone(), declared: (vc.module, vc.cond.span) };
+        self.push(StatementKind::CondObligation(Box::new(CondObligation { cond: cond.clone(), text, reason })));
+        if var.global.is_none() && !vc.through_link {
+            for conjunct in cond.conjuncts() {
+                self.fact(conjunct);
+            }
+        }
+    }
+
+    /// The obligation of the condition of the global whose initializer this body is (into `value`).
+    pub(super) fn initialized_global(&mut self, value: &Place) {
+        let Some(c) = self.tcx.typed.static_conds.get(&self.owner) else { return };
+        let name = self.tcx.program.def(self.owner).name.clone();
+        let declared = (self.tcx.def_module(self.owner), c.span);
+        let reason = ObligationReason::Write { var: name, place: value.clone(), declared };
+        let cond = instantiate_var(&c.expr, value);
+        self.push(StatementKind::CondObligation(Box::new(CondObligation { cond, text: c.text.clone(), reason })));
     }
 
     /// The obligations of the preconditions of `callee` (called with `ops`, evaluated from `args`).
@@ -147,6 +211,18 @@ fn instantiate(c: &CondExpr, arg: &dyn Fn(u32) -> Option<Place>) -> CondExpr<Pla
             TermBase::Arg(i) => arg(*i).expect("the arguments a condition reads are places"),
             TermBase::Global(d) => Place::global(*d),
             TermBase::Var => unreachable!("a precondition names no variable"),
+        };
+        Term::Place { base: place, path: path.to_vec(), ty }
+    })
+}
+
+/// The condition of a variable over MIR places: the variable is at `var`.
+fn instantiate_var(c: &CondExpr, var: &Place) -> CondExpr<Place> {
+    c.map_terms(&mut |base, path, ty| {
+        let place = match base {
+            TermBase::Var => var.clone(),
+            TermBase::Global(d) => Place::global(*d),
+            TermBase::Arg(_) => unreachable!("the condition of a variable names no parameter"),
         };
         Term::Place { base: place, path: path.to_vec(), ty }
     })

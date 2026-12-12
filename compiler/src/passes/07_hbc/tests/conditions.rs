@@ -101,3 +101,31 @@ fn obligations_are_checked_in_full_mode_too() {
     let out = run_in_mode(&format!("{DIV}u8 main() {{ discard div(1, 0)\n 0 }}"), HbcMode::Full);
     assert!(out.hbc.diags.iter().any(|d| d.msg.contains("never holds")));
 }
+
+/// The messages of the errors of conditions of variables.
+fn variable_errors(src: &str) -> Vec<String> {
+    run(src).hbc.diags.iter().map(|d| d.msg.clone()).filter(|m| m.contains("the condition")).collect()
+}
+
+#[test]
+fn writes_establish_the_conditions_of_variables() {
+    let ok = "u8 main() {\n mut u32 y: y > 3 = 4\n y += 2\n y = y - 1\n u32 x: x > 9 = 10\n y = x\n 0\n}";
+    assert!(variable_errors(ok).is_empty(), "{:?}", variable_errors(ok));
+    let src = "u8 main() {\n mut u32 y: y > 3 = 4\n y -= 1\n 0\n}";
+    assert_eq!(variable_errors(src), vec!["the condition `y > 3` of `y` never holds after this assignment"]);
+    let src = "u32 any() { 7 }\nu8 main() {\n mut u32 y: y > 3 = 4\n y = any()\n 0\n}";
+    assert_eq!(variable_errors(src), vec!["the condition `y > 3` of `y` is not known to hold after this assignment"]);
+    let src = "u32 any() { 7 }\nu8 main() {\n mut u32 y: y > 3 = 4\n v := any()\n if v > 5 { y = v }\n 0\n}";
+    assert!(variable_errors(src).is_empty());
+    assert_eq!(variable_errors("u32 g: g > 1 = 0\nu8 main() { 0 }"), vec!["the condition `g > 1` of `g` never holds after this assignment"]);
+}
+
+#[test]
+fn conditions_of_variables_are_facts_where_they_are_read() {
+    let per = "u32 per(u32 t, u32 k: k > 0) { t / k }\n";
+    // a global's condition holds after any call: every write establishes it
+    proven(&format!("{per}@tls mut u32 g: g > 2 = 3\nu0 h() {{ g = 9 }}\nu32 f() {{ h()\n per(1, g) }}\nu8 main() {{ 0 }}"));
+    proven(&format!("{per}u32 f() {{ mut u32 x: x != 0 = 1\n x = 5\n per(1, x) }}\nu8 main() {{ 0 }}"));
+    // facts about values captured by a context carry over into it
+    proven(&format!("{per}u8 main() {{ u32 b = 4\n p := context {{ per(8, b) }}\n discard p->join()\n 0 }}"));
+}

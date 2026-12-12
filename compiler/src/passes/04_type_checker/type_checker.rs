@@ -88,6 +88,7 @@ use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::aliases::TypeAliases;
+use crate::datastructures::types::conditions::Condition;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::generics::{GenericItems, Generics, LangItems, TraitImpl, TraitSig};
 use crate::datastructures::types::sigs::{EnumSig, ErrorIds, ExtSig, FnSig, StructSig, Typed};
@@ -163,6 +164,8 @@ pub(super) struct Checker<'p> {
     errors: ErrorIds,
     static_tys: HashMap<DefId, TyId>,
     statics: HashMap<DefId, (TyId, hir::Body)>,
+    /// see [`Typed::static_conds`]
+    static_conds: HashMap<DefId, Condition>,
     /// folded values of constant globals (see [`Typed::static_consts`])
     static_consts: HashMap<DefId, i128>,
     /// the linear globals that must be empty when their thread ends (see [`Typed::linear_globals`])
@@ -252,6 +255,7 @@ impl<'p> Checker<'p> {
             errset_items: BTreeMap::new(),
             fn_items: BTreeMap::new(),
             static_items: BTreeMap::new(),
+            static_conds: HashMap::new(),
             alias_items: BTreeMap::new(),
             alias_tys: HashMap::new(),
             alias_lowering: HashSet::new(),
@@ -330,6 +334,7 @@ impl<'p> Checker<'p> {
                 .map(|(d, _)| *d)
                 .collect(),
             statics: self.statics,
+            static_conds: self.static_conds,
             contexts: HashMap::new(),
             joined_params: HashMap::new(),
             static_consts: self.static_consts,

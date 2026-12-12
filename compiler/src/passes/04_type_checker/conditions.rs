@@ -10,10 +10,11 @@
 use super::Checker;
 use super::types::int_suffix_ty;
 use crate::datastructures::ir::ast::{self, BinOp, DeclModifier, UnOp};
+use crate::datastructures::ir::hir::{self, Coercion, ExprId, LocalId};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{CmpOp, CondExpr, Condition, ParamNames, Term, TermBase, TermStep};
 use crate::datastructures::types::def::{DefId, DefKind};
-use crate::utils::diag::Diag;
+use crate::utils::diag::{Diag, Label};
 use crate::datastructures::types::ty::{FloatTy, IntTy, TyId, TyKind};
 use crate::passes::resolver::Binding;
 
@@ -32,6 +33,8 @@ pub(super) struct CondScope {
 pub(super) enum GlobalUse {
     /// none (the conditions of function types: a type cannot depend on a variable)
     None,
+    /// immutable ones (the condition of a variable must not change without a write to the variable)
+    Immutable,
     /// any that is not shared-mutable (preconditions: they are established at each call)
     Any,
 }
@@ -65,6 +68,18 @@ impl Checker<'_> {
             }
         }
         self.trait_condition_rules();
+    }
+
+    /// The condition of the variable `name` of type `ty` (a local or a global, D148): it may read the variable (its
+    /// fields, the targets of its owners and `.len`, but not through links: a write through another link would not
+    /// check it), literals and immutable globals.
+    pub(super) fn variable_condition(&mut self, cond: &ast::Expr, name: &ast::Ident, ty: TyId) -> Option<Condition> {
+        let scope = CondScope {
+            names: vec![(name.name.clone(), TermBase::Var, ty)],
+            globals: GlobalUse::Immutable,
+            what: "the condition of a variable",
+        };
+        self.lower_condition(cond, &scope)
     }
 
     /// The names the preconditions of the function `def` can use: `this` (a method's receiver, the first argument)
@@ -321,6 +336,7 @@ impl Checker<'_> {
             K::Unary { op: UnOp::Deref, operand } => {
                 let (base, mut path, ty) = self.cond_place(operand, scope)?;
                 match self.kind_of(ty) {
+                    TyKind::Link { .. } if base == TermBase::Var => self.reads_through_link(e),
                     TyKind::Link { target, .. } | TyKind::Owner { target, .. } => {
                         path.push(TermStep::Deref);
                         Ok((base, path, target))
@@ -330,7 +346,10 @@ impl Checker<'_> {
             }
             K::Field { base, name } => {
                 let (b, mut path, mut ty) = self.cond_place(base, scope)?;
-                while let TyKind::Link { target, .. } | TyKind::Owner { target, .. } = self.kind_of(ty) {
+                while let kind @ (TyKind::Link { target, .. } | TyKind::Owner { target, .. }) = self.kind_of(ty) {
+                    if matches!(kind, TyKind::Link { .. }) && b == TermBase::Var {
+                        return self.reads_through_link(e);
+                    }
                     path.push(TermStep::Deref);
                     ty = target;
                 }
@@ -386,6 +405,10 @@ impl Checker<'_> {
             (GlobalUse::None, _) => Some("the condition of a function type cannot read globals: a type cannot depend on \
                                           the value of a variable"),
             (_, Some(DeclModifier::Smu)) => Some("a shared-mutable global can only be read in a `lock` block"),
+            (GlobalUse::Immutable, Some(DeclModifier::Mut)) => Some(
+                "a write to the global would not check the condition of the variable, so the condition could stop \
+                 holding",
+            ),
             _ => None,
         };
         if let Some(why) = refusal {
@@ -400,6 +423,17 @@ impl Checker<'_> {
         }
         let ty = self.static_tys.get(&d).copied().unwrap_or(self.common.error);
         Ok((TermBase::Global(d), Vec::new(), ty))
+    }
+
+    /// Reports that the condition of a variable reads through a link at `e`.
+    fn reads_through_link<T>(&mut self, e: &ast::Expr) -> Lowered<T> {
+        let d = self
+            .err(e.span, "the condition of a variable cannot read through a link")
+            .note("the target of a link can change through other links without a write to the variable, so the \
+                   condition could stop holding unnoticed")
+            .hint("put the condition on the variable the link points to");
+        self.emit(d);
+        Err(Reported)
     }
 
     fn no_field<T>(&mut self, name: &ast::Ident, ty: TyId) -> Lowered<T> {
@@ -422,6 +456,108 @@ impl Checker<'_> {
         let d = self.err(e.span, format!("this part of {} {does}", scope.what)).note(FRAGMENT).hint(hint);
         self.emit(d);
         Err(Reported)
+    }
+}
+
+/// Where a mutable link to a variable with a condition is created (`what`), for the error.
+struct MutableLink {
+    span: Span,
+    what: &'static str,
+    var: String,
+    declared: Label,
+}
+
+impl Checker<'_> {
+    /// Writes to variables with conditions (D148) must be visible, so that each one can be checked: a mutable link
+    /// to (a part of) such a variable — `&mut x`, a `mut` receiver, a mutable slice, `with` — is an error. A `lock`
+    /// of the whole variable is allowed (MIR construction checks every write through its binding), but a mutable
+    /// link to the binding's target is an error too.
+    pub(super) fn check_condition_writes(&mut self, body: &hir::Body) {
+        use hir::ExprKind as K;
+        let mut carriers = Vec::new();
+        let mut found = Vec::new();
+        for ex in &body.exprs {
+            let K::Lock { targets, .. } = &ex.kind else { continue };
+            for t in targets.iter().filter(|t| t.mutable) {
+                match self.constrained_root(body, t.place, &[]) {
+                    Some((var, true, declared)) => carriers.push((t.binding, var, declared)),
+                    Some((var, false, declared)) => {
+                        let span = body.expr(t.place).span;
+                        found.push(MutableLink { span, what: "locks a part of", var, declared });
+                    }
+                    None => {}
+                }
+            }
+        }
+        for ex in &body.exprs {
+            let (place, what) = match &ex.kind {
+                K::Link { mutable: true, place } => (*place, "takes a mutable link to"),
+                K::With { mutable: true, place, .. } => (*place, "binds a mutable link to"),
+                K::Coerce { kind: Coercion::ToSlice | Coercion::OwnerToLink | Coercion::OptionalOwnerToLink, expr }
+                    if self.mutable_link_ty(ex.ty) =>
+                {
+                    (*expr, "takes a mutable link to")
+                }
+                _ => continue,
+            };
+            if let Some((var, _, declared)) = self.constrained_root(body, place, &carriers) {
+                found.push(MutableLink { span: ex.span, what, var, declared });
+            }
+        }
+        for m in found {
+            let d = self
+                .err(m.span, format!("this {} `{}`, which has a condition", m.what, m.var))
+                .with_label(Label { msg: format!("`{}` is declared with a condition here", m.var), ..m.declared })
+                .note("every write to a variable with a condition must establish it; a write through a mutable link \
+                       could not be checked")
+                .hint(format!("copy the value into a variable without a condition, change that one and assign it \
+                               back to `{}` (the assignment checks the condition)", m.var));
+            self.emit(d);
+        }
+    }
+
+    /// Whether `ty` is a mutable link or slice (or an optional one).
+    fn mutable_link_ty(&mut self, ty: TyId) -> bool {
+        match self.kind_of(ty) {
+            TyKind::Link { mutable, .. } | TyKind::Slice { mutable, .. } => mutable,
+            TyKind::Optional(inner) => self.mutable_link_ty(inner),
+            _ => false,
+        }
+    }
+
+    /// The variable with a condition the place `e` lies in (through fields, elements and owners, not links): its
+    /// name, whether `e` is the whole variable, and where its condition is declared.
+    /// The bindings of `carriers` (mutable `lock`s of such variables) count as the variables they lock.
+    fn constrained_root(
+        &self,
+        body: &hir::Body,
+        e: ExprId,
+        carriers: &[(LocalId, String, Label)],
+    ) -> Option<(String, bool, Label)> {
+        use hir::ExprKind as K;
+        let mut cur = e;
+        loop {
+            match &body.expr(cur).kind {
+                K::Local(l) => {
+                    let d = body.local(*l);
+                    return d.cond.as_ref().map(|c| (d.name.clone(), cur == e, self.here(c.span, "")));
+                }
+                K::Static(g) => {
+                    let c = self.static_conds.get(g)?;
+                    let declared = Label { module: self.program.def(*g).module, span: c.span, msg: String::new() };
+                    return Some((self.program.def(*g).name.clone(), cur == e, declared));
+                }
+                K::Field { base, .. } | K::Index { base, .. } => cur = *base,
+                K::Coerce { kind: Coercion::Reinterpret, expr } => cur = *expr,
+                K::Deref(x) if let K::Local(l) = body.expr(*x).kind
+                    && let Some((_, var, declared)) = carriers.iter().find(|c| c.0 == l) =>
+                {
+                    return Some((var.clone(), cur == e, declared.clone()));
+                }
+                K::Deref(x) if matches!(self.types.kind(body.expr(*x).ty), TyKind::Owner { .. }) => cur = *x,
+                _ => return None,
+            }
+        }
     }
 }
 

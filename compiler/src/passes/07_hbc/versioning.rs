@@ -541,7 +541,7 @@ impl Guard {
     }
 
     fn temp(&self, body: &mut Body, ty: TyId) -> Local {
-        body.locals.push(LocalDecl { ty, mutable: false, smu: false, name: None, span: self.origin.span });
+        body.locals.push(LocalDecl { ty, mutable: false, smu: false, name: None, span: self.origin.span, cond: None });
         Local(body.locals.len() as u32 - 1)
     }
 

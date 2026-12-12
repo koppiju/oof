@@ -83,3 +83,29 @@ fn trait_implementations_may_weaken_but_not_strengthen_preconditions() {
         &["the trait declares `f` here"],
     );
 }
+
+#[test]
+fn variable_conditions_read_the_variable_literals_and_immutable_globals() {
+    ok_main("u32 x: x > 10 = 20\nmut y: y > 3 = 4\nsmu u32 n: n > 10 = 20");
+    ok("u32 LIMIT = 3\nu32 g: g > LIMIT = 4\nu8 main() { 0 }");
+    err("@tls mut u32 lim = 3\nu8 main() { u32 x: x > lim = 4\n 0 }", "the condition of a variable cannot read the global `lim`");
+    err("u8 main() { a := 1\n u32 x: x > a = 4\n 0 }", "cannot find `a` in this condition");
+    err("u8 main() { a := 1u32\n &u32 r: *r > 0 = &a\n 0 }", "the condition of a variable cannot read through a link");
+}
+
+#[test]
+fn variables_with_conditions_cannot_be_linked_mutably() {
+    let msg = "this takes a mutable link to `y`, which has a condition";
+    err_labeled(
+        "u0 bump(&mut u32 v) { *v = 0 }\nu8 main() { mut u32 y: y > 3 = 4\n bump(&mut y)\n 0 }",
+        msg,
+        &["`y` is declared with a condition here"],
+    );
+    let src = "@copy struct P(u32 a, u32 b)\nimpl P {\n u0 mut.reset() { this.a = 0 }\n}\n\
+               u8 main() {\n mut P p: p.a < 5 = P(1, 2)\n p.reset()\n 0 }";
+    err(src, "this takes a mutable link to `p`, which has a condition");
+    err("u8 main() { mut [u32] v: v.len > 0 = [1]\n v.push(2)\n 0 }", "this takes a mutable link to `v`");
+    // locking the whole variable is allowed: every write through the binding is checked
+    ok_main("smu u32 n: n > 1 = 2\nlock n as mut m { m = 5 }");
+    err("u0 bump(&mut u32 v) { *v = 0 }\nu8 main() {\n smu u32 n: n > 1 = 2\n lock n as mut m { bump(&mut m) }\n 0 }", msg.replace('y', "n").as_str());
+}

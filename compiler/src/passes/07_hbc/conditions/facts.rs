@@ -11,7 +11,8 @@
 //! A value may change by an assignment to (or a move out of, or `StorageLive` of) a place it overlaps, and — if it is
 //! reached through a dereference, is a global or is a local whose address is taken — by a write through a
 //! dereference, a call (other than printing or `len`), a destruction that runs a user destructor, and the
-//! acquisition or release of locks (other threads). Shared-mutable locals are never tracked.
+//! acquisition or release of locks (other threads; shared-mutable storage changes only while its lock is held).
+//! Values reached through index projections are not tracked.
 //!
 //! Integer constants (and `u1`, `char`) are [`Val::Int`]; facts between integers are normalized to non-strict
 //! constraints (`a < b` is `a <= b - 1`).
@@ -25,7 +26,7 @@ use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
     AggregateKind, Body, Callee, Const, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
-use crate::datastructures::types::conditions::CmpOp;
+use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermBase};
 use crate::datastructures::types::ty::TyKind;
 
 /// A value the analysis reasons about.
@@ -156,11 +157,14 @@ pub(crate) struct Facts<'r> {
     pub body: &'r Body,
     /// locals whose address is taken: they may change through links
     addressed: HashSet<Local>,
+    /// the conditions of the variables (D148) the body can see, each with the variable's place: they hold wherever
+    /// the variable can be read, since every write establishes them
+    pub axioms: Vec<(Place, CondExpr<Place>)>,
 }
 
 impl<'r> Facts<'r> {
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body) -> Facts<'r> {
-        Facts { rel, body, addressed: body.addressed_locals() }
+        Facts { rel, body, addressed: body.addressed_locals(), axioms: axioms(rel, body) }
     }
 
     /// The place `p` as seen through the links whose targets are known: `*l.f` with `Points(l, P)` is `P.f`.
@@ -182,9 +186,7 @@ impl<'r> Facts<'r> {
 
     /// Whether facts about the value at `p` can be kept: no index projections, not shared-mutable storage.
     fn trackable(&self, p: &Place) -> bool {
-        let indexed = p.projection.iter().any(|x| matches!(x, Projection::Index(_)));
-        let smu = p.global.is_none() && self.body.locals.get(p.local.0 as usize).is_some_and(|d| d.smu);
-        !indexed && !smu && (p.global.is_none() || !self.rel.tcx.typed.smu_statics.contains(&p.global.unwrap()))
+        !p.projection.iter().any(|x| matches!(x, Projection::Index(_)))
     }
 
     /// The value of an operand, if the analysis can name it.
@@ -232,7 +234,8 @@ impl<'r> Facts<'r> {
     /// Whether the value at `p` may change without an assignment naming its place: through links, by callees or
     /// other threads.
     fn volatile(&self, p: &Place) -> bool {
-        p.global.is_some() || p.has_deref() || self.addressed.contains(&p.local)
+        let smu = self.body.locals.get(p.local.0 as usize).is_some_and(|d| d.smu);
+        p.global.is_some() || p.has_deref() || self.addressed.contains(&p.local) || smu
     }
 
     /// A write to (or a move out of) the place `p`.
@@ -284,11 +287,46 @@ impl<'r> Facts<'r> {
         // facts about the new value are computed from the state before the write; facts that relate it to the old
         // value of the place (`x = x + 1`) would be false
         let target = self.normalize(s, dest);
+        if let Some(k) = self.self_offset(s, &target, rv) {
+            self.shift(s, &target, k);
+            return;
+        }
         let reads = rv.operands().into_iter().filter_map(Operand::place).chain(rv.place());
         let reads_old = reads.map(|p| self.normalize(s, p)).any(|p| p.may_overlap(&target));
         let generated = if reads_old { Vec::new() } else { self.generated(s, dest, rv) };
         self.write(s, dest);
         s.extend(generated);
+    }
+
+    /// `k` if `rv` is `target + k` or `target - k` (integers; `x += 1`, `p.n = p.n - 2`).
+    fn self_offset(&self, s: &State, target: &Place, rv: &Rvalue) -> Option<i128> {
+        let (Rvalue::Binary(op, a, b) | Rvalue::UncheckedBinary(op, a, b)) = rv else { return None };
+        let is_target = |o: &Operand| o.place().is_some_and(|p| self.normalize(s, p) == *target) && !self.is_float(o);
+        match (op, self.val(s, a), self.val(s, b)) {
+            (BinOp::Add, _, Some(Val::Int(k))) if is_target(a) => Some(k),
+            (BinOp::Add, Some(Val::Int(k)), _) if is_target(b) => Some(k),
+            (BinOp::Sub, _, Some(Val::Int(k))) if is_target(a) => Some(-k),
+            _ => None,
+        }
+    }
+
+    /// `target = target + k`: the facts about the old value hold for the new one shifted by `k` (orders shift,
+    /// copies become exact differences); differences and comparisons end.
+    fn shift(&self, s: &mut State, target: &Place, k: i128) {
+        let v = Val::At(target.clone());
+        let (about, rest): (Vec<Fact>, Vec<Fact>) = s.drain().partition(|f| f.vals().contains(&&v) || f.condition().is_some_and(|c| Some(c) == target.whole_local()));
+        *s = rest.into_iter().collect();
+        if target.has_deref() {
+            self.kill_volatile(s);
+        }
+        for f in about {
+            match f {
+                Fact::Le { a, b, k: w, strict } if a == v && b != v => s.extend([Fact::Le { a, b, k: w + k, strict }]),
+                Fact::Le { a, b, k: w, strict } if b == v && a != v => s.extend([Fact::Le { a, b, k: w - k, strict }]),
+                Fact::Same(a, b) if a == v || b == v => s.extend(offset(v.clone(), if a == v { b } else { a }, k)),
+                _ => {}
+            }
+        }
     }
 
     /// The facts `dest = rv` establishes.
@@ -421,6 +459,47 @@ impl<'r> Facts<'r> {
         }
         out
     }
+}
+
+/// The facts of `s` about the values at the places of `map` (from → to), as facts about the places they are
+/// mapped to (and their parts); facts that mention other places are left out.
+pub(crate) fn translate(s: &State, map: &[(Place, Place)]) -> State {
+    let place = |p: &Place| map.iter().find(|(from, _)| p.starts_with(from)).map(|(from, to)| to.project_all(&p.projection[from.projection.len()..]));
+    let val = |v: &Val| match v {
+        Val::At(p) => place(p).map(Val::At),
+        Val::Len(p) => place(p).map(Val::Len),
+        c => Some(c.clone()),
+    };
+    s.iter()
+        .filter(|f| matches!(f, Fact::Same(..) | Fact::Le { .. } | Fact::Ne(..)))
+        .filter(|f| f.vals().into_iter().all(|v| val(v).is_some()))
+        .map(|f| f.map_vals(&|v| val(v).expect("translatable")))
+        .collect()
+}
+
+/// The conditions of the locals of the body and of all globals, over their places (a link that carries the
+/// condition of its target: over the target `*l`).
+fn axioms(rel: &TypeRel, body: &Body) -> Vec<(Place, CondExpr<Place>)> {
+    let locals = body.locals.iter().enumerate().filter_map(|(i, d)| {
+        let vc = d.cond.as_deref()?;
+        let place = Place::local(Local(i as u32));
+        let place = if vc.through_link { place.project(Projection::Deref) } else { place };
+        Some((place, &vc.cond.expr))
+    });
+    let globals = rel.tcx.typed.static_conds.iter().map(|(g, c)| (Place::global(*g), &c.expr));
+    locals
+        .chain(globals)
+        .map(|(place, c)| {
+            let cond = c.map_terms(&mut |base, path, ty| {
+                let base = match base {
+                    TermBase::Global(g) => Place::global(*g),
+                    _ => place.clone(),
+                };
+                Term::Place { base, path: path.to_vec(), ty }
+            });
+            (place, cond)
+        })
+        .collect()
 }
 
 /// Kills the facts about the values that may change (`dead`) and those depending on the locals that may change

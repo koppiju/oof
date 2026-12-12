@@ -178,6 +178,8 @@ pub struct Typed {
     pub errors: ErrorIds,
     /// type and initializer of global variables
     pub statics: HashMap<DefId, (TyId, hir::Body)>,
+    /// the conditions of global variables (D148): every value of the global satisfies it
+    pub static_conds: HashMap<DefId, Condition>,
     /// the shared-mutable (`smu`) global variables (`docs/language-reference/src/concurrency.md#global-variables`)
     pub smu_statics: HashSet<DefId>,
     /// the thread-local (`@tls`) global variables: every thread has its own instances, initialized when the thread

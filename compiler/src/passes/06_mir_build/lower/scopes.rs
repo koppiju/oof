@@ -66,7 +66,7 @@ pub(super) struct LoopCx {
 
 impl Builder<'_, '_> {
     pub(super) fn new_local(&mut self, ty: TyId, name: Option<String>, mutable: bool, span: Span) -> Local {
-        self.body.locals.push(LocalDecl { ty, mutable, smu: false, name, span });
+        self.body.locals.push(LocalDecl { ty, mutable, smu: false, name, span, cond: None });
         Local(self.body.locals.len() as u32 - 1)
     }
 
@@ -105,6 +105,7 @@ impl Builder<'_, '_> {
         let d = self.hir.local(local);
         let l = self.new_local(d.ty, Some(d.name.clone()), d.mutable, d.span);
         self.body.locals[l.0 as usize].smu = d.smu;
+        self.body.locals[l.0 as usize].cond = self.var_cond(d);
         self.locals.insert(local, l);
         self.push(StatementKind::StorageLive(l));
         self.innermost_block().locals.push(l);

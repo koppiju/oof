@@ -57,7 +57,7 @@ mod tests {
         let st = |kind| Statement { kind, origin };
         let mut body = Body {
             owner: DefId(0),
-            locals: vec![LocalDecl { ty: TyId(0), mutable: true, smu: false, name: None, span: Span::default() }],
+            locals: vec![LocalDecl { ty: TyId(0), mutable: true, smu: false, name: None, span: Span::default(), cond: None }],
             arg_count: 0,
             blocks: vec![BasicBlock {
                 statements: vec![
@@ -102,7 +102,7 @@ mod tests {
             kind: RtOpKind::CheckUnlinked { place: Place::local(Local(1)) },
             test: Some(Place::local(Local(0))),
         };
-        let decl = LocalDecl { ty: TyId(0), mutable: true, smu: false, name: None, span: Span::default() };
+        let decl = LocalDecl { ty: TyId(0), mutable: true, smu: false, name: None, span: Span::default(), cond: None };
         let mut body = Body {
             owner: DefId(0),
             locals: vec![decl.clone(), decl],

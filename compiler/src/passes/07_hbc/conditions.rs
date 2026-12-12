@@ -36,7 +36,7 @@ use super::types::TypeRel;
 use crate::datastructures::instrumentation::StaticMode;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{
-    Body, CondObligation, Const, ObligationReason, Operand, Place, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, CondObligation, Const, Local, ObligationReason, Operand, Place, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermStep};
@@ -50,18 +50,19 @@ use crate::utils::items::def_module;
 /// The diagnostics of the unproven and refuted condition obligations of all bodies.
 pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Body>) -> Vec<Diag> {
     let mut diags = Vec::new();
+    let entries = context_entries(rel, bodies);
     for d in super::sorted_defs(bodies) {
         let body = &bodies[&d];
         if !has_obligations(body) {
             continue;
         }
         let cx = Facts::new(rel, body);
-        let ins = solve(&cx);
+        let ins = solve(&cx, entries.get(&d).cloned().unwrap_or_default());
         for (b, bb) in body.blocks.iter().enumerate() {
             let Some(mut s) = ins[b].clone() else { continue };
             for st in &bb.statements {
                 if let StatementKind::CondObligation(o) = &st.kind {
-                    let truth = decide(&cx, &s, &o.cond);
+                    let truth = decide(&cx, &s, &o.cond, written(o).as_ref());
                     if truth != Truth::Holds {
                         diags.push(diagnostic(rel, program, d, st.origin.span, o, truth));
                     }
@@ -77,8 +78,9 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Bo
 /// `-1` or the dividend not the smallest value) into [`Rvalue::UncheckedBinary`]: the facts that prove
 /// preconditions also remove the checks of divisions (`b: b != 0` → `a / b` unchecked).
 pub(crate) fn elide_division_checks(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) {
-    for body in bodies.values_mut() {
-        let proven = proven_divisions(rel, body);
+    let entries = context_entries(rel, bodies);
+    for (d, body) in bodies.iter_mut() {
+        let proven = proven_divisions(rel, body, entries.get(d).cloned().unwrap_or_default());
         for (b, i) in proven {
             let StatementKind::Assign(_, rv) = &mut body.blocks[b].statements[i].kind else { continue };
             if let Rvalue::Binary(op, x, y) = rv {
@@ -89,13 +91,13 @@ pub(crate) fn elide_division_checks(rel: &TypeRel, bodies: &mut HashMap<DefId, B
 }
 
 /// The divisions and remainders of the body (block, statement) that cannot fail.
-fn proven_divisions(rel: &TypeRel, body: &Body) -> Vec<(usize, usize)> {
+fn proven_divisions(rel: &TypeRel, body: &Body, entry: State) -> Vec<(usize, usize)> {
     let is_division = |st: &StatementKind| matches!(st, StatementKind::Assign(_, Rvalue::Binary(BinOp::Div | BinOp::Rem, ..)));
     if !body.blocks.iter().flat_map(|bb| &bb.statements).any(|st| is_division(&st.kind)) {
         return Vec::new();
     }
     let cx = Facts::new(rel, body);
-    let ins = solve(&cx);
+    let ins = solve(&cx, entry);
     let mut proven = Vec::new();
     for (b, bb) in body.blocks.iter().enumerate() {
         let Some(mut s) = ins[b].clone() else { continue };
@@ -121,7 +123,7 @@ fn division_cannot_fail(cx: &Facts, s: &State, x: &Operand, y: &Operand) -> bool
     };
     let Some(TyKind::Int(it)) = int(x).or_else(|| int(y)).map(|t| cx.rel.kind(t)) else { return false };
     let (Some(vx), Some(vy)) = (cx.val(s, x), cx.val(s, y)) else { return false };
-    let k = known(cx, s, &[&vx, &vy]);
+    let k = known(cx, s, &[&vx, &vy], None);
     let holds = |op, a: &Val, b: &Val| k.compare(op, a, b, false) == Truth::Holds;
     let nonzero = holds(CmpOp::Ne, &vy, &Val::Int(0));
     let no_overflow = !it.is_signed() || holds(CmpOp::Ne, &vy, &Val::Int(-1)) || holds(CmpOp::Ne, &vx, &Val::Int(it.range().0));
@@ -142,7 +144,43 @@ fn has_obligations(body: &Body) -> bool {
 }
 
 /// The in-states of the blocks of the body.
-fn solve(cx: &Facts) -> Vec<Option<State>> {
+/// The facts each function lifted from a `context` block starts with: those that hold at its start about the
+/// values it captures by value (copies and moves keep the values they had; captures by link are left out, since
+/// the captured storage may change while the context runs). Bodies are visited in definition order, so a context
+/// is visited after the body that starts it (it is lifted from it) and gets the facts of its own captures.
+fn context_entries(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashMap<DefId, State> {
+    let mut entries: HashMap<DefId, State> = HashMap::new();
+    for d in super::sorted_defs(bodies) {
+        let body = &bodies[&d];
+        let spawns = |bb: &&crate::datastructures::ir::mir::BasicBlock| {
+            matches!(bb.terminator.kind, TerminatorKind::Call { callee: Callee::Spawn(_), .. })
+        };
+        if !body.blocks.iter().any(|bb| spawns(&bb)) {
+            continue;
+        }
+        let cx = Facts::new(rel, body);
+        let ins = solve(&cx, entries.get(&d).cloned().unwrap_or_default());
+        for (b, bb) in body.blocks.iter().enumerate() {
+            let (Some(mut s), TerminatorKind::Call { callee: Callee::Spawn(spawn), args, .. }) = (ins[b].clone(), &bb.terminator.kind) else {
+                continue;
+            };
+            for st in &bb.statements {
+                statement(&cx, &mut s, &st.kind);
+            }
+            let captured: Vec<(Place, Place)> = args
+                .iter()
+                .zip(&spawn.args)
+                .enumerate()
+                .filter(|(_, (_, a))| !a.mode.by_link())
+                .filter_map(|(i, (o, _))| Some((cx.normalize(&s, o.place()?), Place::local(Local(i as u32 + 1)))))
+                .collect();
+            entries.insert(spawn.func, facts::translate(&s, &captured));
+        }
+    }
+    entries
+}
+
+fn solve(cx: &Facts, entry: State) -> Vec<Option<State>> {
     let heads = loop_heads(cx.body);
     let joins = RefCell::new(vec![0u32; cx.body.blocks.len()]);
     let join = |b: usize, acc: &mut State, new: &State| {
@@ -170,7 +208,7 @@ fn solve(cx: &Facts) -> Vec<Option<State>> {
             k => successors(k).into_iter().map(|t| (t, Some(s.clone()))).collect(),
         }
     };
-    forward_at(cx.body, State::new(), &join, &transfer)
+    forward_at(cx.body, entry, &join, &transfer)
 }
 
 /// How often the in-state of a block may be joined with implied facts; after that only the intersection is kept,
@@ -181,9 +219,20 @@ const IMPLIED_JOINS: u32 = 8;
 /// The effect of a statement: that of [`Facts::statement`], and after the obligation of a write the variable's
 /// condition is a fact (unless it is refuted).
 fn statement(cx: &Facts, s: &mut State, st: &StatementKind) {
+    // the condition of a variable holds until it is written: facts about the old value keep it through its copies
+    if let StatementKind::Assign(dest, _) = st {
+        let dest = cx.normalize(s, dest);
+        let old: Vec<facts::Fact> = cx
+            .axioms
+            .iter()
+            .filter(|(var, _)| cx.normalize(s, var).may_overlap(&dest))
+            .flat_map(|(_, cond)| cond.conjuncts().into_iter().flat_map(|c| conjunct_facts(cx, s, c)).collect::<Vec<_>>())
+            .collect();
+        s.extend(old);
+    }
     if let StatementKind::CondObligation(o) = st
         && matches!(o.reason, ObligationReason::Write { .. })
-        && decide(cx, s, &o.cond) != Truth::Fails
+        && decide(cx, s, &o.cond, written(o).as_ref()) != Truth::Fails
     {
         for c in o.cond.conjuncts() {
             let facts = conjunct_facts(cx, s, c);
@@ -212,37 +261,39 @@ fn conjunct_facts(cx: &Facts, s: &State, c: &CondExpr<Place>) -> Vec<facts::Fact
     }
 }
 
-/// Whether the condition holds, fails or is unknown in the state.
-fn decide(cx: &Facts, s: &State, c: &CondExpr<Place>) -> Truth {
+/// Whether the condition holds, fails or is unknown in the state; the condition of the variable `exclude` (just
+/// written) is no fact.
+fn decide(cx: &Facts, s: &State, c: &CondExpr<Place>, exclude: Option<&Place>) -> Truth {
     match c {
         CondExpr::Lit(true) => Truth::Holds,
         CondExpr::Lit(false) => Truth::Fails,
-        CondExpr::Not(x) => decide(cx, s, x).not(),
-        CondExpr::And(a, b) => match (decide(cx, s, a), decide(cx, s, b)) {
+        CondExpr::Not(x) => decide(cx, s, x, exclude).not(),
+        CondExpr::And(a, b) => match (decide(cx, s, a, exclude), decide(cx, s, b, exclude)) {
             (Truth::Holds, Truth::Holds) => Truth::Holds,
             (Truth::Fails, _) | (_, Truth::Fails) => Truth::Fails,
             _ => Truth::Unknown,
         },
-        CondExpr::Or(a, b) => match (decide(cx, s, a), decide(cx, s, b)) {
+        CondExpr::Or(a, b) => match (decide(cx, s, a, exclude), decide(cx, s, b, exclude)) {
             (Truth::Holds, _) | (_, Truth::Holds) => Truth::Holds,
             (Truth::Fails, Truth::Fails) => Truth::Fails,
             _ => Truth::Unknown,
         },
         CondExpr::Cmp(op, a, b) => {
             let (Some(va), Some(vb)) = (term_val(cx, s, a), term_val(cx, s, b)) else { return Truth::Unknown };
-            known(cx, s, &[&va, &vb]).compare(*op, &va, &vb, is_float(cx, a))
+            known(cx, s, &[&va, &vb], exclude).compare(*op, &va, &vb, is_float(cx, a))
         }
         CondExpr::Test(t) => {
             let Some(v) = term_val(cx, s, t) else { return Truth::Unknown };
-            known(cx, s, &[&v]).compare(CmpOp::Eq, &v, &Val::Int(1), false)
+            known(cx, s, &[&v], exclude).compare(CmpOp::Eq, &v, &Val::Int(1), false)
         }
     }
 }
 
 /// The facts of the state prepared for queries about `query`.
-fn known(cx: &Facts, s: &State, query: &[&Val]) -> Known {
+fn known(cx: &Facts, s: &State, query: &[&Val], exclude: Option<&Place>) -> Known {
+    let facts: Vec<facts::Fact> = s.iter().cloned().chain(axiom_facts(cx, s, query, exclude)).collect();
     let mut nums = HashMap::new();
-    let vals = s.iter().flat_map(|f| match f {
+    let vals = facts.iter().flat_map(|f| match f {
         facts::Fact::Same(a, b) | facts::Fact::Le { a, b, .. } | facts::Fact::Ne(a, b) => vec![a, b],
         _ => vec![],
     });
@@ -251,7 +302,33 @@ fn known(cx: &Facts, s: &State, query: &[&Val]) -> Known {
             nums.insert(v.clone(), n);
         }
     }
-    Known::new(s.iter(), nums)
+    Known::new(facts.iter(), nums)
+}
+
+/// The facts of the conditions of the variables the state or the query mention (a variable that is read is
+/// initialized, so its condition holds; D148), except that of `exclude`.
+fn axiom_facts(cx: &Facts, s: &State, query: &[&Val], exclude: Option<&Place>) -> Vec<facts::Fact> {
+    let exclude = exclude.map(|p| cx.normalize(s, p));
+    let mentioned: Vec<&Val> = s.iter().flat_map(facts::Fact::vals).chain(query.iter().copied()).collect();
+    let mut out = Vec::new();
+    for (var, cond) in &cx.axioms {
+        if Some(cx.normalize(s, var)) == exclude {
+            continue;
+        }
+        let facts: Vec<facts::Fact> = cond.conjuncts().into_iter().flat_map(|c| conjunct_facts(cx, s, c)).collect();
+        if facts.iter().flat_map(facts::Fact::vals).any(|v| v.place().is_some() && mentioned.contains(&v)) {
+            out.extend(facts);
+        }
+    }
+    out
+}
+
+/// The variable a write obligation is about.
+fn written(o: &CondObligation) -> Option<Place> {
+    match &o.reason {
+        ObligationReason::Write { place, .. } => Some(place.clone()),
+        ObligationReason::Call { .. } => None,
+    }
 }
 
 /// The kind of number of a value read from a place, by its type.
@@ -307,14 +384,14 @@ fn diagnostic(rel: &TypeRel, program: &Program, owner: DefId, span: Span, o: &Co
             format!("the condition of `{var}` is declared here"),
         ),
     };
-    let at = match o.reason {
-        ObligationReason::Call { .. } => "here",
-        ObligationReason::Write { .. } => "after this assignment",
+    let (at, fix) = match o.reason {
+        ObligationReason::Call { .. } => ("here", "pass values that satisfy the condition"),
+        ObligationReason::Write { .. } => ("after this assignment", "assign a value that satisfies the condition"),
     };
     let d = match truth {
         Truth::Fails => Diag::error(module, span, format!("{subject} never holds {at}"))
             .note("the facts the compiler knows at this point contradict the condition: it fails whenever this code runs")
-            .hint("pass a value that satisfies the condition"),
+            .hint(fix),
         _ => Diag::error(module, span, format!("{subject} is not known to hold {at}")).note(format!(
             "the compiler proves a condition from the tests before it (`if`, `while`, `assume`) on every path, from \
              the conditions of the function's parameters and variables, and from copies and arithmetic with \
@@ -330,8 +407,14 @@ fn diagnostic(rel: &TypeRel, program: &Program, owner: DefId, span: Span, o: &Co
     }
     let source = &program.module(module).source;
     let static_mode = rel.tcx.typed.fns.get(&owner).is_some_and(|s| s.static_mode.mode >= StaticMode::Checks);
-    let call = matches!(o.reason, ObligationReason::Call { .. });
-    let guard = call.then(|| guard_fix(source, span, text)).flatten();
+    if let ObligationReason::Write { var, .. } = &o.reason {
+        let assume = if static_mode { "" } else { " or `assume`" };
+        return d.hint(format!(
+            "compute the new value into a variable without a condition first, establish the condition on it (a test \
+             `if ..`{assume}) and then assign it to `{var}`"
+        ));
+    }
+    let guard = guard_fix(source, span, text);
     let d = if static_mode {
         d.hint(format!("test the condition first: `if {text} {{ .. }}` (static mode forbids `assume`)"))
     } else {

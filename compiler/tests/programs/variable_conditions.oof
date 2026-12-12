@@ -1,0 +1,34 @@
+//@ run
+// Conditions on variables (D148): every write establishes the condition (proven, or by `assume`), and every read
+// may use it as a fact — here to call `per`, whose divisor must not be zero.
+use std.io
+
+u32 LIMIT = 10
+u32 base: base > LIMIT = 20
+smu u32 shared: shared > 10 = 20
+
+u32 per(u32 t, u32 k: k > 0) { t / k }
+
+@copy struct Range(u32 lo, u32 hi)
+
+u8 main() {
+    u32 x: x > 10 = 20
+    mut u32 y: y > 3 = 4
+    y = x
+    y += 1
+    mut r: r.lo < r.hi = Range(1, 5)
+    r.hi = r.hi + 2
+    mut u32 z: z != 0 = 1
+    t := y - 20
+    assume t != 0
+    z = t
+    io::println(f"{per(100, x)} {per(105, y)} {per(40, base)} {per(r.hi, r.hi)} {per(7, z)}")
+    smu u32 count: count > 0 = 1
+    p := context {
+        lock count as mut c { c += 1 }
+        lock shared as mut s { s += 20 }
+    }
+    p->join()
+    lock count as c, shared as s { io::println(f"{per(s, c)}") }
+    0
+}
