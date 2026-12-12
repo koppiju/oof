@@ -99,7 +99,8 @@ impl<'p> Checker<'p> {
                 }
                 let v = self.check_expr(operand, ex.hint());
                 let t = self.resolve(self.ety(v));
-                match self.types.kind(t).clone() {
+                let number = self.primitive_repr(t).unwrap_or(t);
+                match self.types.kind(number).clone() {
                     TyKind::Int(it) if !it.is_signed() => {
                         let d = self
                             .err(span, format!("cannot negate a value of the unsigned type `{}`", it.name()))
@@ -123,7 +124,8 @@ impl<'p> Checker<'p> {
             UnOp::Not => {
                 let v = self.check_expr(operand, Expect::None);
                 let t = self.resolve(self.ety(v));
-                if !matches!(self.types.kind(t), TyKind::Bool | TyKind::Error | TyKind::Never) {
+                let repr = self.primitive_repr(t).unwrap_or(t);
+                if !matches!(self.types.kind(repr), TyKind::Bool | TyKind::Error | TyKind::Never) {
                     let ts = self.ty_str(t);
                     let d = self
                         .err(span, format!("cannot apply `!` to a value of type `{}`", ts))
@@ -131,7 +133,7 @@ impl<'p> Checker<'p> {
                         .hint("use `~` for the bitwise complement of an integer");
                     self.emit(d);
                 }
-                let b = self.common.bool;
+                let b = if repr == t { self.common.bool } else { t };
                 self.add_expr(ExprKind::Unary { op, operand: v }, b, span, origin)
             }
             UnOp::BitNot => {
@@ -530,6 +532,10 @@ impl<'p> Checker<'p> {
         let from = self.resolve(self.ety(v));
         if target_owns && !matches!(self.kind_of(from), TyKind::Raw { own: true, .. } | TyKind::Error) {
             self.check_owning_cast(from, target, span);
+        }
+        // an `ext` type and its representation, if declared `@explicit` or `@implicit` (D150)
+        if self.ext_converts(from, target, true, true) {
+            return self.reinterpret(v, target);
         }
         // an implicit conversion is also an explicit one
         if self.coerce_rank(v, target).is_some() {

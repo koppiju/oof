@@ -132,6 +132,11 @@ impl<'p> Checker<'p> {
             }
             match kind {
                 TyKind::Owner { target, .. } | TyKind::Link { target, .. } => place = self.deref_expr(place, target),
+                // an `ext` type inherits the methods of its representation (D150)
+                TyKind::Ext { .. } => {
+                    let repr = self.ext_repr(ty).expect("an ext type");
+                    place = self.reinterpret(place, repr);
+                }
                 k => {
                     let ts = self.ty_str(ty);
                     let msg = format!("no method `{}` on type `{}`", name.name, ts);
@@ -321,7 +326,7 @@ impl<'p> Checker<'p> {
 
     fn lookup_method(&mut self, ty: TyId, name: &str) -> MethodLookup {
         let mut assoc_only = false;
-        if let TyKind::Struct { def, .. } | TyKind::Enum { def, .. } = self.kind_of(ty) {
+        if let TyKind::Struct { def, .. } | TyKind::Enum { def, .. } | TyKind::Ext { def, .. } = self.kind_of(ty) {
             let fs = self.program.assoc_fns(def, name);
             let methods: Vec<DefId> =
                 fs.iter().copied().filter(|f| self.fns.get(f).is_some_and(|s| s.receiver.is_some())).collect();

@@ -43,6 +43,10 @@ impl Mono<'_> {
                 None => self.fn_instance(member, &[self_ty]),
             };
         }
+        // an `ext` type without an impl of its own inherits the one of its representation (D150)
+        if let Some(repr) = self.ext_repr(self_ty) {
+            return self.resolve_member(tr, member, repr);
+        }
         let provided = self.generic.traits.get(&tr).is_some_and(|t| t.provided.contains(&member));
         if provided {
             self.fn_instance(member, &[self_ty])
@@ -70,6 +74,9 @@ impl Mono<'_> {
             {
                 let Some((origin, aa)) = self.adt_origin.get(ad) else { return false };
                 origin == pd && pa.iter().zip(aa).all(|(p, a)| self.match_concrete(*p, *a, subst))
+            }
+            (TyKind::Ext { def: pd, args: pa }, TyKind::Ext { def: ad, args: aa }) => {
+                pd == ad && pa.iter().zip(aa).all(|(p, a)| self.match_concrete(*p, *a, subst))
             }
             (TyKind::Optional(p), TyKind::Optional(a))
             | (TyKind::Buffer(p), TyKind::Buffer(a))

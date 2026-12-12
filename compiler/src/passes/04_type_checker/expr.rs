@@ -379,9 +379,16 @@ impl<'p> Checker<'p> {
                             .hint(format!("construct a value with its payload: `{}(..)`", name));
                         return self.reject(d, origin);
                     }
+                    let ext = self.ext_prefix(path);
+                    let ex = if ext.is_some() { Expect::None } else { ex };
                     let args = self.payload_free_variant_args(parent, explicit, ex, span);
                     let ty = self.types.intern(TyKind::Enum { def: parent, args });
-                    self.add_expr(ExprKind::Const(d), ty, span, origin)
+                    let v = self.add_expr(ExprKind::Const(d), ty, span, origin);
+                    // a variant named through an `ext` type is a value of it (D150)
+                    match ext {
+                        Some(ext) => self.as_ext_value(ext, v),
+                        None => v,
+                    }
                 }
                 DefKind::Struct | DefKind::Enum | DefKind::Primitive | DefKind::Extension => {
                     let d = self

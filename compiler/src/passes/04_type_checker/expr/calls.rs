@@ -137,7 +137,21 @@ impl<'p> Checker<'p> {
             }
             Some(Binding::Def(d)) => match self.program.def(d).kind {
                 DefKind::Struct => self.call_ctor(d, explicit.unwrap_or_default(), args, ex, span, origin),
-                DefKind::Variant => self.call_variant(d, &name, explicit.unwrap_or_default(), args, ex, span, origin),
+                // an `ext` type of a struct has the struct's constructors (D150)
+                DefKind::Extension if let Some(Binding::Def(s)) = self.program.named_target(d)
+                    && self.program.def(s).kind == DefKind::Struct =>
+                {
+                    let v = self.call_ctor(s, explicit.unwrap_or_default(), args, Expect::None, span, origin);
+                    self.as_ext_value(d, v)
+                }
+                DefKind::Variant => match self.ext_prefix(path) {
+                    // a variant named through an `ext` type is a value of it (D150)
+                    Some(ext) => {
+                        let v = self.call_variant(d, &name, explicit.unwrap_or_default(), args, Expect::None, span, origin);
+                        self.as_ext_value(ext, v)
+                    }
+                    None => self.call_variant(d, &name, explicit.unwrap_or_default(), args, ex, span, origin),
+                },
                 DefKind::Static => return None,
                 DefKind::AssocFn if self.member_trait(d).is_some() => {
                     let known_self = if path.segments[0].name == "Self" { self.self_ty } else { None };

@@ -90,7 +90,7 @@ import_tail     = import_entry
                 | "*" ;
 import_entry    = identifier [ "as" identifier ] ;
 ext_decl        = "ext" module_path "::" ext_tail terminator
-                | "ext" primitive_type "as" identifier terminator ;
+                | "ext" named_type terminator ;
 ext_tail        = ext_entry
                 | "{" ext_entry { "," ext_entry } [ "," ] "}" ;
 ext_entry       = { attribute } identifier [ "as" identifier ] ;

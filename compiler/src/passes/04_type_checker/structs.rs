@@ -48,9 +48,9 @@ fn attr_target(kind: &ast::ItemKind) -> Option<AttrTarget> {
         ast::ItemKind::Fn(_) => Some(AttrTarget::Fn),
         ast::ItemKind::Static(_) => Some(AttrTarget::Global),
         ast::ItemKind::Impl(_) => Some(AttrTarget::Impl),
+        ast::ItemKind::Ext(_) => Some(AttrTarget::ExtEntry),
         ast::ItemKind::Use(_)
         | ast::ItemKind::Alias(_)
-        | ast::ItemKind::Ext(_)
         | ast::ItemKind::Errset(_)
         | ast::ItemKind::Trait(_)
         | ast::ItemKind::Extern(_) => None,

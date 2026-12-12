@@ -1,0 +1,43 @@
+//@ run
+// D150: `ext` makes a type of its own from any type expression; it keeps the representation, gets impls of its own
+// and inherits the trait impls and methods of the type it is made from.
+use std.io
+use src.modules.units::{ Meters }
+@implicit ext src.modules.units::{ Color as Hue, Point }
+
+ext [T] as Stack[T]
+impl Stack[T] {
+    u0 mut.put(T x) { (*this as [T]).push(x) }
+    usize .depth() { this.len }
+}
+impl Stack[u32] {
+    u32 .top() { this[this.len - 1] }
+}
+
+struct Node(i32 v)
+ext *mut Node as Handle
+
+u0 show[T: Fmt](T x) { io::println(f"<{x}>") }
+
+u8 main() {
+    Meters d = Meters::km(2)
+    Meters e = (d as u64 + 5) as Meters
+    show(e)
+    show(d as u64)
+    Hue h = Hue::Blue
+    match h {
+        Red => io::println("red"),
+        Green => io::println("green"),
+        Blue => io::println("blue"),
+    }
+    Point p = Point(3, 4)
+    io::println(f"{p.sum()} {p.x}")
+    mut Stack[u32] s = new [u32] as Stack[u32]
+    s.put(7)
+    s.put(9)
+    io::println(f"{s.depth()} {s.top()}")
+    Handle n = new Node(5) as Handle
+    n.v += 1
+    io::println(f"{n.v}")
+    0
+}

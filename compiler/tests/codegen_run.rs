@@ -49,6 +49,7 @@ impl World {
             common,
             structs: HashMap::new(),
             enums: HashMap::new(),
+            exts: HashMap::new(),
             fns: HashMap::new(),
             errors: Default::default(),
             statics: HashMap::new(),

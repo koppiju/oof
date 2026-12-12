@@ -9,11 +9,27 @@ use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
 use crate::utils::diag::Diag;
 
 impl Mono<'_> {
-    /// `ty` with the type arguments `args` substituted and every generic struct or enum type replaced by its
-    /// instance.
+    /// `ty` with the type arguments `args` substituted, every `ext` type replaced by its representation and every
+    /// generic struct or enum type replaced by its instance: the types the later passes see.
     pub(super) fn concrete(&mut self, ty: TyId, args: &[TyId]) -> TyId {
         let t = self.typed.types.subst(ty, args);
+        let t = self.typed.types.erase_exts(&self.typed.exts, t);
         self.instantiate_types(t)
+    }
+
+    /// [`Self::concrete`] that keeps the `ext` types: the type arguments that select the functions of trait members
+    /// (an `ext` type has impls of its own, D150).
+    pub(super) fn concrete_keeping_exts(&mut self, ty: TyId, args: &[TyId]) -> TyId {
+        let t = self.typed.types.subst(ty, args);
+        self.instantiate_types(t)
+    }
+
+    /// The representation of the `ext` type `ty` (one level), or `None` for other types.
+    pub(super) fn ext_repr(&mut self, ty: TyId) -> Option<TyId> {
+        let TyKind::Ext { def, args } = self.typed.types.kind(ty).clone() else { return None };
+        let repr = self.typed.exts.get(&def)?.repr;
+        let repr = self.typed.types.subst(repr, &args);
+        Some(self.instantiate_types(repr))
     }
 
     /// Replaces the generic struct and enum types in `ty` (whose type arguments are concrete) by their instances.
@@ -27,6 +43,9 @@ impl Mono<'_> {
                     DefKind::Enum => TyKind::Enum { def: inst, args: vec![] },
                     _ => TyKind::Struct { def: inst, args: vec![] },
                 }
+            }
+            TyKind::Ext { def, args } => {
+                TyKind::Ext { def, args: args.iter().map(|a| self.instantiate_types(*a)).collect() }
             }
             TyKind::Fallible { value, errset } => TyKind::Fallible { value: self.instantiate_types(value), errset },
             TyKind::Array { elem, len } => TyKind::Array { elem: self.instantiate_types(elem), len },
@@ -259,6 +278,7 @@ impl Mono<'_> {
             | TyKind::Smu(_)
             | TyKind::Param { .. } => false,
             TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
+            TyKind::Ext { .. } => unreachable!("`ext` types are erased before their values are used"),
         }
     }
 }

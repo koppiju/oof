@@ -35,8 +35,10 @@ pub fn render_ty_aliased(
         TyKind::Int(it) => it.name().into(),
         TyKind::Float(FloatTy::F32) => "f32".into(),
         TyKind::Float(FloatTy::F64) => "f64".into(),
-        TyKind::Struct { def, args } | TyKind::Enum { def, args } if args.is_empty() => name_of(def),
-        TyKind::Struct { def, args } | TyKind::Enum { def, args } => {
+        TyKind::Struct { def, args } | TyKind::Enum { def, args } | TyKind::Ext { def, args } if args.is_empty() => {
+            name_of(def)
+        }
+        TyKind::Struct { def, args } | TyKind::Enum { def, args } | TyKind::Ext { def, args } => {
             let args: Vec<String> = args.iter().map(|a| r(*a)).collect();
             format!("{}[{}]", name_of(def), args.join(", "))
         }

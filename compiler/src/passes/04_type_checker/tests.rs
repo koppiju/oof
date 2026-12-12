@@ -10,6 +10,7 @@ mod collect;
 mod concurrency;
 mod control_flow;
 mod enums;
+mod exts;
 mod errors;
 mod generics;
 mod items;

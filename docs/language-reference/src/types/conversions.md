@@ -30,6 +30,7 @@ exist; they are never chained.
 | `T` | `?T` | wraps in `some`; a `*mut T` may freeze on the way (`?*T x = new T(..)`) |
 | `none` | `?T` | |
 | `S` | `T` | where `T` has an `@implicit` constructor taking an `S` (planned, not supported yet) |
+| `N` | `S`, and `S` → `N` | `N` an `@implicit` [`ext`](../items/ext.md) type of `S` (*since 0.0.7*); the bits are unchanged |
 
 Owner mutability converts only at the top of a type. Inside other types the owner types must match exactly
 (*invariance*): `[*mut T]` does not convert to `[*T]`, `&mut *mut T` not to `&mut *T`, `Box[*mut T]` not to
@@ -82,4 +83,5 @@ string literals, meet in the slice type: `if c { "yes" } else { "no" }` has type
 - raw pointer → raw pointer of any pointee and mutability: `p as #u8`, `p as #mut Header` (*since 0.0.7*; like
   pointer casts in C, only the type changes, the address stays). Writing through a `#mut` pointer derived from an
   immutable source remains undefined behavior ([Unsafe code](../unsafe.md#undefined-behavior)),
-- between a type created with [`ext`](../items/ext.md) and its source type, if the extension allows it.
+- between a type created with [`ext`](../items/ext.md) and its representation, if the type is declared `@explicit`
+  or `@implicit`, and always in the module that declares the type.

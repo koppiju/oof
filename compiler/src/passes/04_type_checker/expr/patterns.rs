@@ -40,6 +40,8 @@ impl<'p> Checker<'p> {
     /// - an enum place reached through a link binds owner payloads as links.
     pub(super) fn check_scrutinee(&mut self, e: &ast::Expr) -> (ExprId, PatCtx, TyId) {
         let s = self.check_expr(e, Expect::None);
+        // the values of an `ext` type are matched as values of its representation (D150)
+        let s = self.representation(s);
         let t = self.ety_default(s);
         if let TyKind::Link { mutable, target } = self.kind_of(t)
             && matches!(self.kind_of(target), TyKind::Optional(_))

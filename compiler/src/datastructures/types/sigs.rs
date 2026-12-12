@@ -64,6 +64,25 @@ pub struct EnumSig {
     pub destructor: Option<Destructor>,
 }
 
+/// Which conversions exist between an `ext` type and its representation (`@implicit`, `@explicit` or none).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtConversion {
+    None,
+    /// with `as` in both directions
+    Explicit,
+    /// implicitly (and with `as`) in both directions
+    Implicit,
+}
+
+/// A type created by `ext` (D150, `docs/language-reference/src/items/ext.md`): a nominal type that has the
+/// representation of another type.
+#[derive(Debug, Clone)]
+pub struct ExtSig {
+    /// the representation, in terms of the type parameters of the `ext` type (`Param 0 ..`)
+    pub repr: TyId,
+    pub conversion: ExtConversion,
+}
+
 impl EnumSig {
     /// A *sum type*: some variant has a payload (otherwise the enum is C-like).
     pub fn is_sum_type(&self) -> bool {
@@ -139,6 +158,8 @@ pub struct Typed {
     pub common: Common,
     pub structs: HashMap<DefId, StructSig>,
     pub enums: HashMap<DefId, EnumSig>,
+    /// the types created by `ext` (erased by monomorphization)
+    pub exts: HashMap<DefId, ExtSig>,
     pub fns: HashMap<DefId, FnSig>,
     pub errors: ErrorIds,
     /// type and initializer of global variables

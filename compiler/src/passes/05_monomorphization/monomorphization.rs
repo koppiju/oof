@@ -16,7 +16,9 @@
 //! **Algorithm:** a worklist starting from the concrete function bodies and global initializers. Rewriting a body
 //! ([`rewrite`]) substitutes the type arguments of its instance, replaces generic struct and enum types by their
 //! instances (created on first use, [`instances`]) and every call by its concrete callee: the instance of a generic
-//! function, or for a trait member the implementing function selected by the `Self` type ([`resolve`]). Functions
+//! function, or for a trait member the implementing function selected by the `Self` type ([`resolve`]). Types
+//! created by `ext` (D150) select their own impls and are then replaced by their representations, so that the later
+//! passes never see them. Functions
 //! the language implements (`clone` of owners, arrays and structs declared `@impl(Clone)`, `eq` and `cmp` of
 //! primitive types) get synthesized bodies ([`glue`]). Instances are created only for what is reachable from concrete code.
 //!

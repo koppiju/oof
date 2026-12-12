@@ -78,6 +78,7 @@ impl<'p> Checker<'p> {
             // type arguments of generic types are invariant
             (TyKind::Struct { def: d1, args: a1 }, TyKind::Struct { def: d2, args: a2 })
             | (TyKind::Enum { def: d1, args: a1 }, TyKind::Enum { def: d2, args: a2 })
+            | (TyKind::Ext { def: d1, args: a1 }, TyKind::Ext { def: d2, args: a2 })
                 if d1 == d2 && a1.len() == a2.len() =>
             {
                 let mut rank = RANK_EXACT;
@@ -99,8 +100,11 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// Binds the literal variable `v` to `ty`; a literal takes an `ext` type of a number type as that number type
+    /// would (D150).
     fn bind_var(&mut self, v: u32, ty: TyId, commit: bool) -> Option<u8> {
-        match self.infer.can_bind(&self.types, v, ty) {
+        let number = self.primitive_repr(ty).unwrap_or(ty);
+        match self.infer.can_bind(&self.types, v, number) {
             BindCheck::Ok => {
                 let default = self.infer.default_of(&mut self.types, v);
                 if commit {
@@ -114,7 +118,7 @@ impl<'p> Checker<'p> {
                     return None;
                 }
                 let t = self.ty_str(ty);
-                let (lo, hi) = match self.types.kind(ty) {
+                let (lo, hi) = match self.types.kind(number) {
                     TyKind::Int(it) => it.range(),
                     _ => (0, 0),
                 };
@@ -131,7 +135,7 @@ impl<'p> Checker<'p> {
                 if !commit {
                     return None;
                 }
-                self.inexact_int_literal(value, span, ty);
+                self.inexact_int_literal(value, span, number);
                 self.infer.bind(v, ty);
                 Some(RANK_EXACT)
             }
@@ -317,6 +321,10 @@ impl<'p> Checker<'p> {
                 }
             }
             _ => {}
+        }
+        // an `ext` type and its representation, if declared `@implicit` (D150)
+        if self.ext_converts(from, to, false, commit) {
+            return Some((mk(self, Coercion::Reinterpret, e), RANK_WIDEN));
         }
         // `T` → `?T`; a new owner `*mut T` may be frozen on the way (`?*T x = new T(..)`)
         if let TyKind::Optional(inner) = tk

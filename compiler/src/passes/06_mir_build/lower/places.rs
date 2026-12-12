@@ -22,7 +22,7 @@ impl Builder<'_, '_> {
                 | ExprKind::Field { .. }
                 | ExprKind::Index { .. }
                 | ExprKind::Unwrap(_)
-        )
+        ) || matches!(self.hir.expr(e).kind, ExprKind::Coerce { kind: Coercion::Reinterpret, expr } if self.is_place(expr))
     }
 
     /// Whether the place expression `e` lies in memory reached through a raw pointer: its last dereference is
@@ -55,6 +55,8 @@ impl Builder<'_, '_> {
                     Place::local(result).project(Projection::Payload)
                 }
                 ExprKind::Deref(x) => this.place(*x).project(Projection::Deref),
+                // an `ext` type has the representation of its type (D150)
+                ExprKind::Coerce { kind: Coercion::Reinterpret, expr } if this.is_place(*expr) => this.place(*expr),
                 ExprKind::Field { base, index, .. } => this.place(*base).project(Projection::Field(*index)),
                 ExprKind::Index { base, index } => this.index_place(*base, *index),
                 ExprKind::Unwrap(x) => {

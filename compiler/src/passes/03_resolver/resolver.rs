@@ -71,6 +71,15 @@ pub struct ImplInfo {
     pub fns: Vec<DefId>,
 }
 
+/// The type a type alias or an `ext` type is made from, as written.
+#[derive(Debug, Clone)]
+pub enum TypeTarget {
+    /// `use <type> as Name`, `ext <type> as Name`
+    Written(ast::Type),
+    /// an entry `name` of `ext path::{..}`, with the dotted name of the module at the path
+    Entry { module: String, name: String },
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Program {
     pub modules: Vec<ModuleData>,
@@ -82,8 +91,8 @@ pub struct Program {
     /// errset (union) → member errsets as written (resolved by the type checker)
     pub errset_unions: HashMap<DefId, Vec<ast::Path>>,
     pub impls: Vec<ImplInfo>,
-    /// type alias → the aliased type as written (`use <type> as Name`, D150; lowered by the type checker)
-    pub alias_targets: HashMap<DefId, ast::Type>,
+    /// type alias or `ext` type → the type it is made from (D150; lowered by the type checker)
+    pub type_targets: HashMap<DefId, TypeTarget>,
     /// functions of the embedded standard library that the compiler implements directly
     pub intrinsics: HashMap<DefId, Intrinsic>,
     /// the module containing `main`
@@ -270,7 +279,16 @@ impl Program {
                 (self.is_public_binding(&b) || *m == module).then_some(b)
             }
             Binding::Def(d) if self.def(*d).kind == DefKind::TypeAlias => {
-                let target = self.alias_target(*d)?;
+                let target = self.named_target(*d)?;
+                self.member(module, &target, name)
+            }
+            // the associated functions of an `ext` type, then the members of the type it extends
+            Binding::Def(d) if self.def(*d).kind == DefKind::Extension => {
+                let fns = self.assoc_fns(*d, name);
+                if !fns.is_empty() {
+                    return Some(Binding::Fns(fns));
+                }
+                let target = self.named_target(*d)?;
                 self.member(module, &target, name)
             }
             Binding::Def(d) => {
@@ -285,13 +303,20 @@ impl Program {
         }
     }
 
-    /// What the type alias `alias` names if its type is a path (`Vec` for `use Vec[u32] as V`), through further
-    /// aliases, so that `V::new()` names the members of `Vec`. `None` for other types and cyclic aliases.
-    pub fn alias_target(&self, alias: DefId) -> Option<Binding> {
-        let mut current = alias;
+    /// What the type alias or `ext` type `def` is made from if that is a named type (`Vec` for `use Vec[u32] as V`),
+    /// through further aliases, so that `V::new()` names the members of `Vec`. `None` for other types and cyclic
+    /// aliases.
+    pub fn named_target(&self, def: DefId) -> Option<Binding> {
+        let mut current = def;
         for _ in 0..16 {
-            let ast::TypeKind::Path { path, .. } = &self.alias_targets.get(&current)?.kind else { return None };
-            match self.resolve_path(self.def(current).module, path)? {
+            let target = match self.type_targets.get(&current)? {
+                TypeTarget::Written(ty) => {
+                    let ast::TypeKind::Path { path, .. } = &ty.kind else { return None };
+                    self.resolve_path(self.def(current).module, path)?
+                }
+                TypeTarget::Entry { module, name } => self.module(self.module_named(module)?).names.get(name)?.clone(),
+            };
+            match target {
                 Binding::Def(d) if self.def(d).kind == DefKind::TypeAlias => current = d,
                 target => return Some(target),
             }
@@ -501,12 +526,17 @@ impl Loader<'_> {
             ItemKind::Alias(a) => self.declare_named_type(DefKind::TypeAlias, module, item, a),
             ItemKind::Ext(ast::ExtItem::Type(e)) => self.declare_named_type(DefKind::Extension, module, item, e),
             ItemKind::Ext(ast::ExtItem::Entries { relative, module: path, entries }) => {
-                if let Some((name, file)) = self.module_target(module, *relative, path) {
+                let target = self.module_target(module, *relative, path);
+                if let Some((name, file)) = target.clone() {
                     self.load_file(name, file, Some((module, span)));
                 }
                 for entry in entries {
                     let name = entry.alias.as_ref().unwrap_or(&entry.name);
                     let d = self.new_def(DefKind::Extension, &name.name, module, None, item.is_pub, name.span);
+                    if let Some((target_module, _)) = &target {
+                        let target = TypeTarget::Entry { module: target_module.clone(), name: entry.name.name.clone() };
+                        self.program.type_targets.insert(d, target);
+                    }
                     self.program.node_defs.insert((module, item.id), d);
                     self.declare(module, name, d);
                 }
@@ -632,9 +662,7 @@ impl Loader<'_> {
     fn declare_named_type(&mut self, kind: DefKind, module: ModuleId, item: &ast::Item, n: &ast::NamedType) -> DefId {
         let d = self.new_def(kind, &n.name.name, module, None, item.is_pub, n.name.span);
         self.declare(module, &n.name, d);
-        if kind == DefKind::TypeAlias {
-            self.program.alias_targets.insert(d, n.target.clone());
-        }
+        self.program.type_targets.insert(d, TypeTarget::Written(n.target.clone()));
         d
     }
 

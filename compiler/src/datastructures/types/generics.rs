@@ -14,7 +14,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::def::{DefId, ModuleId};
-use super::sigs::FnSig;
+use super::sigs::{ExtSig, FnSig};
 use super::ty::{TyId, TyKind, Types};
 use crate::datastructures::ir::hir;
 
@@ -147,6 +147,20 @@ impl Types {
         })
     }
 
+    /// `ty` with every `ext` type replaced by its representation (with the type arguments substituted), also inside
+    /// representations. The type checker rejects `ext` types whose representation contains themselves, so this
+    /// terminates.
+    pub fn erase_exts(&mut self, exts: &HashMap<DefId, ExtSig>, ty: TyId) -> TyId {
+        self.map_ty(ty, &mut |types, t| match types.kind(t) {
+            TyKind::Ext { def, args } => {
+                let (repr, args) = (exts.get(def)?.repr, args.clone());
+                let repr = types.subst(repr, &args);
+                Some(types.erase_exts(exts, repr))
+            }
+            _ => None,
+        })
+    }
+
     /// Whether `ty` contains a type parameter.
     pub fn has_params(&self, ty: TyId) -> bool {
         let mut found = false;
@@ -164,6 +178,7 @@ impl Types {
         let new = match kind {
             TyKind::Struct { def, args } => TyKind::Struct { def, args: args.iter().map(|a| m(self, *a)).collect() },
             TyKind::Enum { def, args } => TyKind::Enum { def, args: args.iter().map(|a| m(self, *a)).collect() },
+            TyKind::Ext { def, args } => TyKind::Ext { def, args: args.iter().map(|a| m(self, *a)).collect() },
             TyKind::Fallible { value, errset } => TyKind::Fallible { value: m(self, value), errset },
             TyKind::Array { elem, len } => TyKind::Array { elem: m(self, elem), len },
             TyKind::Optional(t) => TyKind::Optional(m(self, t)),
@@ -221,7 +236,8 @@ impl Types {
         let mut m = |p: &TyId, a: &TyId| self.match_instance(*p, *a, lenient, args);
         match (pk, ak) {
             (TyKind::Struct { def: d1, args: a1 }, TyKind::Struct { def: d2, args: a2 })
-            | (TyKind::Enum { def: d1, args: a1 }, TyKind::Enum { def: d2, args: a2 }) => {
+            | (TyKind::Enum { def: d1, args: a1 }, TyKind::Enum { def: d2, args: a2 })
+            | (TyKind::Ext { def: d1, args: a1 }, TyKind::Ext { def: d2, args: a2 }) => {
                 d1 == d2 && a1.len() == a2.len() && a1.iter().zip(a2).all(|(p, a)| m(p, a))
             }
             (TyKind::Array { elem: p, len: lp }, TyKind::Array { elem: a, len: la }) => lp == la && m(p, a),
@@ -251,7 +267,9 @@ impl Types {
         let kind = self.kind(ty);
         f(kind);
         match kind {
-            TyKind::Struct { args, .. } | TyKind::Enum { args, .. } => args.iter().for_each(|a| self.visit_ty(*a, f)),
+            TyKind::Struct { args, .. } | TyKind::Enum { args, .. } | TyKind::Ext { args, .. } => {
+                args.iter().for_each(|a| self.visit_ty(*a, f))
+            }
             TyKind::Fallible { value: t, .. }
             | TyKind::Array { elem: t, .. }
             | TyKind::Optional(t)

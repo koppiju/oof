@@ -1132,3 +1132,20 @@ fn type_aliases_have_hover_completion_and_definitions() {
     assert!(items.contains(&"Text: use [char] as Text".to_string()), "{items:#?}");
     client.shutdown();
 }
+
+#[test]
+fn ext_types_have_hover_and_definitions() {
+    let main = uri(&workspace("exts").join("main.oof"));
+    let text = "/// Lengths in meters.\next u64 as Meters\nimpl Meters { u1 .long() { *this > 1000 } }\n\n\
+                u8 main() {\n    Meters d = 5\n    x := d.long()\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    assert!(client.diagnostics(&main).is_empty());
+    let hover = client.hover(&main, text, "Meters", 2).unwrap();
+    assert!(hover.contains("ext u64 as Meters") && hover.contains("Lengths in meters."), "{hover}");
+    let local = client.hover(&main, text, "d.long", 0).unwrap();
+    assert!(local.contains("Meters d"), "{local}");
+    let definition = client.request("textDocument/definition", at(&main, text, "long", 1));
+    assert_eq!(definition["range"]["start"], position(text, "long", 0), "{definition}");
+    client.shutdown();
+}

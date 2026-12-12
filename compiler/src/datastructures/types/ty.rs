@@ -81,6 +81,9 @@ pub enum TyKind {
     Float(FloatTy),
     Struct { def: DefId, args: Vec<TyId> },
     Enum { def: DefId, args: Vec<TyId> },
+    /// a type created by `ext` (D150): a nominal type with the representation of another type
+    /// ([`super::sigs::ExtSig`]). Only the type checker sees it: monomorphization replaces it by its representation.
+    Ext { def: DefId, args: Vec<TyId> },
     /// an error set used as a type: its values are the error ids of the set (`docs/language-reference/src/items/errsets.md`)
     Errset(ErrsetTy),
     /// the outcome of a call of a fallible function `T f(..) !E`: a success value of type `value` or an error id of

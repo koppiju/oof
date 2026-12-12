@@ -220,8 +220,8 @@ impl<'p> Checker<'p> {
                     self.common.error
                 }
                 DefKind::Extension => {
-                    self.unsupported(t.span, "`ext` types are");
-                    self.common.error
+                    let args = self.lower_type_args(d, args, t.span);
+                    self.types.intern(TyKind::Ext { def: d, args })
                 }
                 DefKind::TypeAlias => {
                     let expansion = self.alias_ty(d);
@@ -292,6 +292,7 @@ impl<'p> Checker<'p> {
             TyKind::Optional(inner) | TyKind::Fallible { value: inner, .. } => self.is_copy(inner),
             // a copy type (its type arguments are bounded by `Copy`)
             TyKind::Struct { def, .. } => self.structs.get(&def).is_some_and(|s| s.is_copy),
+            TyKind::Ext { .. } => self.ext_repr(ty).is_some_and(|r| self.is_copy(r)),
             // a type parameter bounded by `Copy`
             TyKind::Param { index, .. } => self.lang.copy.is_some_and(|c| {
                 self.generics.params.get(index as usize).is_some_and(|p| p.bounds.contains(&c))
@@ -313,6 +314,7 @@ impl<'p> Checker<'p> {
         let stored: Vec<TyId> = match self.types.kind(ty).clone() {
             TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Param { .. } => return true,
             TyKind::Array { elem: t, .. } | TyKind::Optional(t) | TyKind::Fallible { value: t, .. } => vec![t],
+            TyKind::Ext { .. } => self.ext_repr(ty).into_iter().collect(),
             TyKind::Struct { def, args } => {
                 let sig = self.structs.get(&def);
                 let fields: Vec<TyId> = sig.iter().flat_map(|s| s.fields.iter().map(|f| f.ty)).collect();
@@ -371,11 +373,15 @@ impl<'p> Checker<'p> {
         self.types.kind(ty).clone()
     }
 
+    /// Whether the type is an integer type (or an `ext` type of one, whose values the operators accept, D150).
     pub(super) fn is_int(&mut self, ty: TyId) -> bool {
+        let ty = self.primitive_repr(ty).unwrap_or(ty);
         matches!(self.kind_of(ty), TyKind::Int(_) | TyKind::IntVar(_))
     }
 
+    /// Whether the type is a number type (or an `ext` type of one).
     pub(super) fn is_numeric(&mut self, ty: TyId) -> bool {
+        let ty = self.primitive_repr(ty).unwrap_or(ty);
         matches!(self.kind_of(ty), TyKind::Int(_) | TyKind::IntVar(_) | TyKind::Float(_) | TyKind::FloatVar(_))
     }
 
@@ -390,6 +396,9 @@ impl<'p> Checker<'p> {
 
     /// Whether `==` is defined for the type.
     pub(super) fn supports_eq(&mut self, ty: TyId) -> bool {
+        if let Some(r) = self.primitive_repr(ty) {
+            return self.supports_eq(r);
+        }
         match self.kind_of(ty) {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
             TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error | TyKind::Never => true,
@@ -405,6 +414,9 @@ impl<'p> Checker<'p> {
 
     /// Whether `<`, `<=`, `>`, `>=` are defined for the type.
     pub(super) fn supports_ord(&mut self, ty: TyId) -> bool {
+        if let Some(r) = self.primitive_repr(ty) {
+            return self.supports_ord(r);
+        }
         matches!(
             self.kind_of(ty),
             TyKind::Char

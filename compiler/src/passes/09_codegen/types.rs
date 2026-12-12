@@ -91,6 +91,7 @@ impl<'a> Cx<'a> {
                 self.fallible_cty(value, define)
             }
             TyKind::Param { .. } | TyKind::Error => "int64_t".to_string(),
+            TyKind::Ext { .. } => unreachable!("monomorphization erases `ext` types"),
             TyKind::Struct { def, .. } => {
                 let def = *def;
                 let tag = format!("oof_S_{}", def.0);

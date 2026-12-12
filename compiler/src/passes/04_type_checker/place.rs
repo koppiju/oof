@@ -2,7 +2,7 @@
 
 use super::Checker;
 use crate::datastructures::ir::ast::DeclModifier;
-use crate::datastructures::ir::hir::{ExprId, ExprKind, LocalKind};
+use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind, LocalKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -65,7 +65,7 @@ impl<'p> Checker<'p> {
                     _ => self.link_source(inner),
                 }
             }
-            ExprKind::Field { base, .. } | ExprKind::Unwrap(base) => self.immutability_source(base),
+            ExprKind::Field { base, .. } | ExprKind::Unwrap(base) | ExprKind::Coerce { kind: Coercion::Reinterpret, expr: base } => self.immutability_source(base),
             ExprKind::Index { base, .. } => {
                 let bty = self.ety(base);
                 match self.kind_of(bty) {
@@ -198,7 +198,7 @@ impl<'p> Checker<'p> {
                     _ => PlaceMut::Mutable,
                 })
             }
-            ExprKind::Field { base, .. } | ExprKind::Unwrap(base) => self.place_mut(base),
+            ExprKind::Field { base, .. } | ExprKind::Unwrap(base) | ExprKind::Coerce { kind: Coercion::Reinterpret, expr: base } => self.place_mut(base),
             ExprKind::Index { base, .. } => {
                 let bty = self.ety(base);
                 match self.kind_of(bty) {
@@ -304,7 +304,7 @@ impl<'p> Checker<'p> {
                     _ => None,
                 }
             }
-            ExprKind::Field { base, .. } | ExprKind::Unwrap(base) => self.frozen(base),
+            ExprKind::Field { base, .. } | ExprKind::Unwrap(base) | ExprKind::Coerce { kind: Coercion::Reinterpret, expr: base } => self.frozen(base),
             ExprKind::Index { base, .. } => {
                 let bty = self.ety(base);
                 match self.kind_of(bty) {
@@ -369,7 +369,7 @@ impl<'p> Checker<'p> {
                     _ => true,
                 }
             }
-            ExprKind::Field { base, .. } | ExprKind::Unwrap(base) => self.through_link(base),
+            ExprKind::Field { base, .. } | ExprKind::Unwrap(base) | ExprKind::Coerce { kind: Coercion::Reinterpret, expr: base } => self.through_link(base),
             ExprKind::Index { base, .. } => {
                 let bty = self.ety(base);
                 match self.kind_of(bty) {

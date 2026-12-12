@@ -1,0 +1,15 @@
+// Types made with `ext` (D150), used by `ext_types.oof`.
+@copy pub enum Color(Red, Green, Blue)
+@copy pub struct Point(pub i32 x, pub i32 y)
+impl Point {
+    pub i32 .sum() { this.x + this.y }
+}
+
+/// Lengths in meters: a type of its own, converted with `as` only.
+@explicit pub ext u64 as Meters
+impl Meters {
+    pub Self km(u64 n) { (n * 1000) as Meters }
+}
+impl Fmt for Meters {
+    u0 .fmt(&mut Formatter f) { f.write(f"{*this as u64} m") }
+}
