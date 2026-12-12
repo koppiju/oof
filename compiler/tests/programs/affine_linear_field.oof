@@ -1,4 +1,4 @@
-//@ compile-fail: the values of `Worker` cannot be destroyed implicitly: field `job` cannot
+//@ compile-fail: `Worker` cannot be destroyed implicitly: its field `job` must be consumed by code you write
 // A struct without `linear` is affine (D137): without a written destructor its values are destroyed field by field, so
 // every field must be affine (a future is linear).
 use std.thread

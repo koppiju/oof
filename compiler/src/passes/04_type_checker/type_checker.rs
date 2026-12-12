@@ -74,6 +74,7 @@ mod generic_traits;
 mod generics;
 mod growable;
 mod impl_headers;
+mod implicit_destruction;
 mod implicit_inits;
 mod impl_instances;
 mod infer;

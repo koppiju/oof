@@ -19,6 +19,7 @@
 use std::cell::OnceCell;
 
 use super::Checker;
+use super::implicit_destruction::{field_name, subject, unpacking_pattern};
 use super::structs::TypeDecl;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
@@ -240,28 +241,7 @@ impl<'p> Checker<'p> {
                 .filter(|m| !(conditional && self.types.has_params(m.ty)))
                 .collect();
             if !linear.is_empty() {
-                let names = list(&linear);
-                let msg = format!("the values of `{n}` cannot be destroyed implicitly: {names} cannot");
-                let mut d = self
-                    .with_member_labels(Diag::error(self.module, name_span, msg), &linear)
-                    .note(format!(
-                        "`{n}` is declared without `@linear`, so it is affine: the compiler destroys its values \
-                         implicitly, field by field, which needs every member to be affine"
-                    ));
-                if linear.iter().any(|m| self.is_owning_raw(m.ty)) {
-                    d = d.note(
-                        "an owning raw pointer `#own T` must be freed, passed on or given up with `ignore(p)` explicitly: only code \
-                         you write can do that",
-                    );
-                }
-                let title = format!("declare `{n}` `@linear` so that its values are consumed explicitly");
-                let d = d
-                    .fix(self.linear_attribute_fix(def, title))
-                    .hint(format!(
-                        "or keep `{n}` affine with an `@implicit pub u0 drop(Self self) {{ .. }}` in an `impl {n}` \
-                         that consumes {names}"
-                    ));
-                self.diags.push(d);
+                self.report_implicit_destruction(def, &linear);
             }
             return;
         };
@@ -336,13 +316,13 @@ impl<'p> Checker<'p> {
                  member implicitly"
             ))
             .note(format!("hint: write `u0 drop(Self self) {{ .. }}` in an `impl {n}` that consumes {names}{}",
-                          unpacking_hint(&linear)));
+                          self.unpacking_hint(def, &linear)));
         self.diags.push(d);
     }
 
     /// The fix (titled `title`) that declares the struct or enum `def` `@linear`: the attribute on a line of its own
     /// before the declaration.
-    fn linear_attribute_fix(&self, def: DefId, title: String) -> Fix {
+    pub(super) fn linear_attribute_fix(&self, def: DefId, title: String) -> Fix {
         let item_lo = match (self.struct_items.get(&def), self.enum_items.get(&def)) {
             (Some((_, item, _)), _) | (None, Some((_, item, _))) => item.span.lo,
             (None, None) => self.program.def(def).span.lo,
@@ -354,7 +334,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether `ty` is (or holds inline) an owning raw pointer `#own T`.
-    fn is_owning_raw(&mut self, ty: TyId) -> bool {
+    pub(super) fn is_owning_raw(&mut self, ty: TyId) -> bool {
         match self.kind_of(ty) {
             TyKind::Raw { own: true, .. } => true,
             TyKind::Optional(t) | TyKind::Array { elem: t, .. } => self.is_owning_raw(t),
@@ -378,18 +358,51 @@ impl<'p> Checker<'p> {
         out
     }
 
-    /// Labels every member of `members` with its type and why that type cannot be destroyed implicitly.
-    fn with_member_labels(&mut self, mut d: Diag, members: &[&Member]) -> Diag {
+    /// Labels every member of `members` with why its type cannot be destroyed implicitly.
+    pub(super) fn with_member_labels(&mut self, mut d: Diag, members: &[&Member]) -> Diag {
         for m in members {
+            let (x, ty) = (subject(m), self.ty_str(m.ty));
             let why = match self.affinity(m.ty) {
-                Affinity::Module(module) => {
-                    format!("which is affine only inside module `{}`", self.program.module(module).display_name())
+                _ if matches!(self.kind_of(m.ty), TyKind::Raw { own: true, .. }) => {
+                    format!("{x} is an owning raw pointer (`{ty}`): the compiler never frees it on its own")
                 }
-                _ => "which is linear".to_string(),
+                _ if self.is_owning_raw(m.ty) => {
+                    format!("{x} holds an owning raw pointer (`{ty}`): the compiler never frees it on its own")
+                }
+                Affinity::Module(module) => format!(
+                    "{x} has type `{ty}`, which is affine only inside module `{}`",
+                    self.program.module(module).display_name()
+                ),
+                _ if self.is_linear_decl(m.ty) => format!("{x} is a `@linear` `{ty}`: it must be consumed explicitly"),
+                _ => format!("{x} has type `{ty}`, which is linear"),
             };
-            d = d.label(self.module, m.span, format!("{} has type `{}`, {why}", m.desc, self.ty_str(m.ty)));
+            d = d.label(self.module, m.span, why);
         }
         d
+    }
+
+    /// For linear fields of the struct `def`, how the written destructor takes them out of `self`: by unpacking it,
+    /// which also works where a field is an optional (`self.f` would only take its value and leave `self` to be
+    /// consumed).
+    fn unpacking_hint(&self, def: DefId, members: &[&Member]) -> String {
+        let names: Option<Vec<&str>> = members.iter().map(|m| field_name(&m.desc)).collect();
+        match (names, self.structs.get(&def)) {
+            (Some(names), Some(s)) => {
+                let fields = s.fields.iter().map(|f| f.name.as_str());
+                format!(", unpacking it: `{} := self`", unpacking_pattern(fields, &names))
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// Whether `ty` is a struct or enum declared `@linear`.
+    fn is_linear_decl(&mut self, ty: TyId) -> bool {
+        match self.kind_of(ty) {
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
+                matches!(self.type_decl(def), Some(TypeDecl::Linear(_)))
+            }
+            _ => false,
+        }
     }
 }
 
@@ -404,17 +417,6 @@ fn attr_word(arg: &ast::Expr) -> Option<&str> {
 }
 
 /// "`a`, `b`" style list of the members' descriptions.
-/// For linear fields of a struct, how the written destructor takes them out of `self`: by unpacking it, which
-/// also works where a field is an optional (`self.f` would only take its value and leave `self` to be consumed).
-fn unpacking_hint(members: &[&Member]) -> String {
-    let fields: Option<Vec<&str>> =
-        members.iter().map(|m| m.desc.strip_prefix("field `").and_then(|d| d.strip_suffix('`'))).collect();
-    match fields {
-        Some(fields) => format!(", unpacking it: `{}, .. := self`", fields.join(", ")),
-        None => String::new(),
-    }
-}
-
 fn list(members: &[&Member]) -> String {
     members.iter().map(|m| m.desc.as_str()).collect::<Vec<_>>().join(", ")
 }
