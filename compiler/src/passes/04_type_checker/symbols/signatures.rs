@@ -2,21 +2,35 @@
 
 use crate::datastructures::ir::{ast, hir};
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::display::render_ty;
+use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::display::{render_ty, render_ty_aliased};
 use crate::datastructures::types::sigs::{Destructor, Typed, VariantSig};
 use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::Program;
 use crate::passes::type_checker::path_str;
 
-/// Renders declarations with the types the type checker computed.
+/// Renders declarations with the types the type checker computed, under the alias names of `module` (D150).
 pub(super) struct Signatures<'a> {
     pub program: &'a Program,
     pub typed: &'a Typed,
+    /// the module whose declarations are rendered
+    pub module: ModuleId,
 }
 
-impl Signatures<'_> {
+impl<'a> Signatures<'a> {
+    pub fn new(program: &'a Program, typed: &'a Typed) -> Signatures<'a> {
+        Signatures { program, typed, module: ModuleId::default() }
+    }
+
+    /// `ty` in source syntax, under the names of the aliases visible in `self.module`.
     pub fn ty(&self, ty: TyId) -> String {
+        let (types, aliases) = (&self.typed.types, &self.typed.aliases);
+        let alias_of = |t: TyId| aliases.name_of(types, self.module, t);
+        render_ty_aliased(ty, &mut |t| types.kind(t).clone(), &|d| self.program.def(d).name.clone(), &alias_of)
+    }
+
+    /// `ty` in source syntax without alias names.
+    pub fn plain_ty(&self, ty: TyId) -> String {
         render_ty(ty, &mut |t| self.typed.types.kind(t).clone(), &|d| self.program.def(d).name.clone())
     }
 

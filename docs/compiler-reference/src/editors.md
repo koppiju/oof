@@ -67,6 +67,9 @@ functions and of their instances refer to the generic definitions.
   `@copy enum Color(Red, Green)`), variants, error sets and error ids, globals and modules, where it is declared
   (*field* in `Point`) and its doc comment (the `///` lines before the declaration). At an operation with a
   remaining runtime check, the hover also shows the entry of the instrumentation report with its reasons and hints.
+  Types are shown under the names of the type aliases of the module (`Text t` for `use [char] as Text`); the hover of
+  an alias shows its declaration and, if the declaration names another alias, the expanded type
+  (`use Text as Name // = [char]`).
 - **Go to definition** jumps to the declaration of a local, parameter, item, field, method, variant, error id, or
   to the file of a module (`util::` or `use .util`).
 - **Find references** lists the uses of the name in all modules of the program (with the declaration if the editor

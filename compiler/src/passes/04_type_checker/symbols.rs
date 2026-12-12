@@ -26,7 +26,7 @@ use self::signatures::{Signatures, doc_comment};
 
 /// Builds the symbol table of `program`, type-checked into `typed` (see the module documentation).
 pub fn collect_symbols(program: &Program, typed: &Typed) -> SymbolTable {
-    let mut cx = Declarations { program, typed, signatures: Signatures { program, typed }, table: SymbolTable::default() };
+    let mut cx = Declarations { program, typed, signatures: Signatures::new(program, typed), table: SymbolTable::default() };
     for module in &program.modules {
         cx.declare_module(module);
     }
@@ -72,6 +72,7 @@ impl<'d> Decl<'d> {
 
 impl Declarations<'_> {
     fn declare_module(&mut self, module: &ModuleData) {
+        self.signatures.module = module.id;
         let symbol = Symbol {
             name: module.name.clone(),
             kind: SymbolKind::Module,
@@ -117,7 +118,7 @@ impl Declarations<'_> {
         match &item.kind {
             ItemKind::Use(_) => {}
             ItemKind::Alias(a) => {
-                let signature = source_from_keyword(module, item, "use");
+                let signature = self.alias_signature(module, item, def);
                 self.declare(module, def, decl(&a.name, SymbolKind::TypeAlias, signature));
             }
             ItemKind::Ext(e) => self.declare_extensions(module, item, e),
@@ -189,6 +190,17 @@ impl Declarations<'_> {
         }
     }
 
+    /// The declaration of an alias as written (without its attributes), with its expansion if that is not visible
+    /// in the declaration: `use Text as Name // = [char]`.
+    fn alias_signature(&self, module: &ModuleData, item: &ast::Item, def: Option<DefId>) -> String {
+        let written = source_from_keyword(module, item, "use");
+        let expansion = def.and_then(|d| self.typed.aliases.expansion(d)).map(|t| self.signatures.plain_ty(t));
+        match expansion {
+            Some(e) if !written.contains(&format!(" {e} as ")) => format!("{written} // = {e}"),
+            _ => written,
+        }
+    }
+
     /// The types created by `ext` (each entry is bound to its definition in the module namespace).
     fn declare_extensions(&mut self, module: &ModuleData, item: &ast::Item, e: &ast::ExtItem) {
         let names: Vec<&ast::Ident> = match e {
@@ -224,6 +236,7 @@ impl Declarations<'_> {
     fn declare_locals(&mut self, owner: DefId, body: &hir::Body) {
         let parent = self.table.of(Entity::Def(owner));
         let module = self.program.def(owner).module;
+        self.signatures.module = module;
         for (i, l) in body.locals.iter().enumerate() {
             if l.name.starts_with('<') || l.name == "_" {
                 continue;
