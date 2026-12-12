@@ -13,13 +13,16 @@
 //! keeps every check and every lock on purpose. A generic function is checked for each instance the program uses.
 //!
 //! Each violation is one error at the function, with the attribute, the sites of the function itself and, for each
-//! call that leads to a site, the chain of calls down to it (D87).
+//! call that leads to a site, the chain of calls down to it (D87). The terminal shows that one error with a few of
+//! its sites; editors show its parts instead ([`Diag::parts`]): one error at every site and at every call that
+//! breaks the capability, so that each of them is marked where it is.
 
 pub(crate) mod sites;
 
 use std::collections::{BTreeMap, HashMap};
 
 use self::sites::{Site, Sites};
+use super::checked_operations;
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::instrumentation::InstrTable;
 use crate::datastructures::ir::mir::Body;
@@ -27,14 +30,14 @@ use crate::datastructures::span::Span;
 use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
-use crate::passes::hbc::call_summaries::{self, Summary, Wording, known_calls};
+use crate::passes::hbc::call_summaries::{self, Summary, Wording, calls_and_destructions, known_calls};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::types::TypeRel;
 use crate::passes::mir_build::TyCx;
 use crate::passes::resolver::Program;
-use crate::utils::diag::{Diag, Fix};
+use crate::utils::diag::{Diag, Fix, Label};
 use super::wording::how_to_remove;
-use crate::utils::fx_hash::FxHashMap;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::items::{def_module, item_path, short_location};
 
 /// At most this many sites of the function itself and this many calls are labelled in one error.
@@ -59,12 +62,13 @@ pub fn violations(
     let sites: HashMap<DefId, Vec<Site>> = bodies.iter().map(|(f, b)| (*f, finder.of(b))).collect();
     let mut diags = Vec::new();
     for cap in Capability::ALL {
-        let check = Check { program, rel: &rel, bodies, finder: &finder, sites: &sites, cap, summary: Summary::default() };
+        let summary = Summary::default();
+        let check = Check { program, typed, rel: &rel, bodies, finder: &finder, sites: &sites, cap, summary };
         let own = |b: &Body| check.own(b.owner).map(|s| ((), s.span)).collect();
         let summary = call_summaries::summarize(&rel, bodies, &own, &|g| declares(g, cap));
         let check = Check { summary, ..check };
         for f in sorted_defs(bodies).into_iter().filter(|f| declares(*f, cap) && check.summary.contains_key(f)) {
-            diags.push(check.violation(typed, f));
+            diags.push(check.violation(f));
         }
     }
     diags
@@ -108,6 +112,7 @@ fn plural_sites(n: usize) -> String {
 /// The check of one capability.
 struct Check<'c> {
     program: &'c Program,
+    typed: &'c Typed,
     rel: &'c TypeRel<'c>,
     bodies: &'c FxHashMap<DefId, Body>,
     finder: &'c Sites<'c>,
@@ -124,40 +129,47 @@ impl Check<'_> {
         self.sites.get(&f).into_iter().flatten().filter(move |s| s.cap == cap)
     }
 
-    /// The error of `f`, which declares the capability but breaks it.
-    fn violation(&self, typed: &Typed, f: DefId) -> Diag {
+    /// The error of `f`, which declares the capability but breaks it: one diagnostic for the terminal, with at most
+    /// [`MAX_LABELS`] own sites and callees as labels, and with all of them as its [`Diag::parts`] for editors.
+    fn violation(&self, f: DefId) -> Diag {
         let (program, cap) = (self.program, self.cap);
         let module = def_module(program, f);
         let name = item_path(program, f);
-        let decl = &typed.fns[&f].caps;
+        let attr = self.typed.fns[&f].caps.attr(cap);
         // a lambda declares the capabilities of the function type it is converted to
-        let msg = match decl.attr(cap) {
-            Some(_) => format!("`{name}` is declared `{cap}`, but it {}", cap.violation()),
-            None => format!("this lambda is converted to a `{cap}` function type, but it {}", cap.violation()),
+        let subject = match attr {
+            Some(_) => format!("`{name}` is declared `{cap}`"),
+            None => format!("this lambda is converted to a `{cap}` function type"),
         };
-        let mut d = Diag::error(module, program.def(f).span, msg);
-        if let Some(at) = decl.attr(cap) {
-            d = d.label(module, at, format!("`{cap}` is declared here"));
-        }
+        let declared = attr.map(|span| Label { module, span, msg: format!("`{cap}` is declared here") });
+        let msg = format!("{subject}, but it {}", cap.violation());
+        let mut d = Diag::error(module, program.def(f).span, msg).with_label_opt(declared.clone());
+        let own: Vec<&Site> = self.own(f).collect();
         let mut advice = Vec::new();
-        for site in self.own(f).take(MAX_LABELS) {
+        for site in own.iter().take(MAX_LABELS) {
             d = d.label(module, site.span, site.what.clone());
             advice.extend(self.finder.advice(&self.bodies[&f], site));
         }
         // each callee that breaks the capability once, with one chain down to a site
         let mut callees = BTreeMap::new();
         for (span, g) in known_calls(self.rel, &self.bodies[&f]) {
-            if self.summary.contains_key(&g) && !typed.fns.get(&g).is_some_and(|s| s.caps.caps.contains(cap)) {
+            if self.breaks(g) {
                 callees.entry(g).or_insert(span);
             }
         }
-        let here = |at: DefId, span, _: &str| self.site_text(at, span);
         let which = cap.violation();
-        let w = Wording { here: &here, which };
-        for (g, span) in callees.into_iter().take(MAX_LABELS) {
-            let callee = item_path(program, g);
-            d = d.label(module, span, format!("`{name}` calls `{callee}` here, which {which}"));
-            d = call_summaries::explain(program, &self.summary, (g, &()), &w, d);
+        for (g, span) in callees.iter().take(MAX_LABELS) {
+            let callee = item_path(program, *g);
+            d = d.label(module, *span, format!("`{name}` calls `{callee}` here, which {which}"));
+            d = self.explain(*g, d);
+        }
+        let hidden = (own.len().saturating_sub(MAX_LABELS), callees.len().saturating_sub(MAX_LABELS));
+        if let Some((more, verb)) = more_text(hidden) {
+            d = d.note(format!(
+                "{more} of `{name}` {verb} not shown here: `--report={}` lists every site of the program, and the language \
+                 server marks each of them",
+                report_name(cap)
+            ));
         }
         d = d.note(note(cap));
         // the preconditions that remove sites of the function itself (D242) come before the general hint
@@ -167,7 +179,56 @@ impl Check<'_> {
                 d = d.fix(Fix::replace(i.title.clone(), i.span(), i.text));
             }
         }
-        d.hint(hint(cap))
+        d.hint(hint(cap)).with_parts(self.parts(f, &subject, declared))
+    }
+
+    /// The errors an editor shows for the violation of `f` instead of the grouped one: one at each site of `f`
+    /// itself and one at each call of a function that breaks the capability, all of them. `subject` says what
+    /// declares the capability ("`f` is declared `@nopanic`"), `declared` labels the attribute. An operation whose
+    /// check remains carries the explanation and quick fix of its note in the editor
+    /// ([`checked_operations::note`]), the other sites the general hint.
+    fn parts(&self, f: DefId, subject: &str, declared: Option<Label>) -> Vec<Diag> {
+        let (program, cap) = (self.program, self.cap);
+        let module = def_module(program, f);
+        let body = &self.bodies[&f];
+        let headline = |what: &str| format!("this {}, but {subject}: {what}", cap.violation());
+        let mut parts = Vec::new();
+        for site in self.own(f) {
+            // a stack check belongs to the whole body: it is marked at the name of the function
+            let span = if site.span == body.span { program.def(f).span } else { site.span };
+            let d = Diag::error(module, span, headline(&site.what)).with_label_opt(declared.clone());
+            parts.push(match checked_operations::note(self.rel, self.finder, body, module, site) {
+                Some(note) => Diag { notes: note.notes, fixes: note.fixes, ..d },
+                None => d.hint(hint(cap)),
+            });
+        }
+        let mut seen = FxHashSet::default();
+        for (span, g, destroys) in calls_and_destructions(self.rel, body) {
+            if !self.breaks(g) || !seen.insert((span, g)) {
+                continue;
+            }
+            let callee = item_path(program, g);
+            let what = match destroys {
+                true => format!("runs the destructor `{callee}`, which {}", cap.violation()),
+                false => format!("calls `{callee}`, which {}", cap.violation()),
+            };
+            let d = Diag::error(module, span, headline(&what)).with_label_opt(declared.clone());
+            parts.push(self.explain(g, d).hint(hint(cap)));
+        }
+        parts
+    }
+
+    /// Whether a call of `g` breaks the capability in the caller: `g` breaks it and does not declare it (a function
+    /// that declares it is checked where it is declared).
+    fn breaks(&self, g: DefId) -> bool {
+        self.summary.contains_key(&g) && !self.typed.fns.get(&g).is_some_and(|s| s.caps.caps.contains(self.cap))
+    }
+
+    /// `d` with the chain of calls from `g` down to a site that breaks the capability, as labels.
+    fn explain(&self, g: DefId, d: Diag) -> Diag {
+        let here = |at, span, _: &str| self.site_text(at, span);
+        let w = Wording { here: &here, which: self.cap.violation() };
+        call_summaries::explain(self.program, &self.summary, (g, &()), &w, d)
     }
 
     /// The text of the site of `f` at `span`.
@@ -181,6 +242,24 @@ impl Check<'_> {
 fn capitalized(s: &str) -> String {
     let mut chars = s.chars();
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+/// "2 more sites", "1 more callee", "2 more sites and 1 more callee": the sites and callees of a violation
+/// beyond [`MAX_LABELS`] that are not labelled, with the verb ("is", "are"); `None` if all are labelled.
+fn more_text((sites, calls): (usize, usize)) -> Option<(String, &'static str)> {
+    let count = |n: usize, what: &str| (n > 0).then(|| format!("{n} more {what}{}", if n == 1 { "" } else { "s" }));
+    let parts: Vec<String> = [count(sites, "site"), count(calls, "callee")].into_iter().flatten().collect();
+    let verb = if sites + calls == 1 { "is" } else { "are" };
+    (!parts.is_empty()).then(|| (parts.join(" and "), verb))
+}
+
+/// The name of the report that lists the sites of every function that break `cap`.
+fn report_name(cap: Capability) -> &'static str {
+    match cap {
+        Capability::NoWait => "waits",
+        Capability::NoPanic => "panics",
+        Capability::NoAlloc => "allocs",
+    }
 }
 
 /// Why the capability matters.
@@ -217,5 +296,17 @@ fn hint(cap: Capability) -> &'static str {
             "allocate before the call and pass the storage in (a slice or a link), or remove `@noalloc`; a foreign \
              function or a function pointer type that never allocates can be declared `@noalloc`"
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::more_text;
+
+    #[test]
+    fn the_unlabelled_sites_and_callees_are_counted() {
+        assert_eq!(more_text((0, 0)), None);
+        assert_eq!(more_text((1, 0)), Some(("1 more site".into(), "is")));
+        assert_eq!(more_text((2, 1)), Some(("2 more sites and 1 more callee".into(), "are")));
     }
 }

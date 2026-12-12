@@ -59,6 +59,23 @@ error: `on_event` is declared `@nowait`, but it may wait
     │                    ───────────────── in `record`: acquires a lock that another thread may hold
 ```
 
+The terminal shows at most six sites and six called functions per error and counts the others ("1 more site of
+`f` is not shown here"); `--report=panics` (below) lists them all.
+
+*Preview.* In an editor, the error is split so that every location that breaks the promise is marked where it is:
+each site in the function gets an error of its own at its exact span, and each call of a function that breaks the
+capability gets one at the call, naming the callee and with the chain of calls down to a site as related locations.
+Every one of them points at the attribute as related information. As a problem list shows them:
+
+```text
+main.oof:4:5: error: this may panic, but `ratio` is declared `@nopanic`: a division by zero (or an overflow) is not excluded
+main.oof:4:5: error: this may panic, but `next` is declared `@nopanic`: calls `add`, which may panic
+```
+
+An integer operation or slice whose check remains carries the explanation of its runtime-check note (what is
+checked, why it is not proven, how to remove it) and its quick fix, instead of the note; the other sites carry the
+hint of the capability. The function name itself is not marked again in the editor.
+
 A generic function is checked for each instance the program uses, like static mode. The check runs on the optimized
 program; with `--hbc=full` (every check and every lock kept on purpose) it is not enforced.
 

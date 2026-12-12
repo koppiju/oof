@@ -1,0 +1,4 @@
+# `utils::diag::Diag` is a rich value (message, labels, notes, fixes and the parts an editor shows) that many
+# functions of the front end pass on as the error of a `Result`; errors are the cold path, so boxing each of them
+# would only add noise. The default threshold (128 bytes) is just below its size.
+large-error-threshold = 136

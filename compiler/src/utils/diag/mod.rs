@@ -91,13 +91,18 @@ pub struct Diag {
     /// whether excerpts show the primary location first and the labels after it (the report: a check before the
     /// bookkeeping it needs), instead of all locations of a file in source order
     pub primary_first: bool,
+    /// the diagnostics an editor shows instead of this one, one per location (none for most): a diagnostic that
+    /// groups many locations for the terminal, such as a capability violation with all its sites, is split there
+    /// so that every location is marked (see `lsp::analysis`); boxed, so that a diagnostic stays small for the many
+    /// `Result`s that carry one
+    pub parts: Option<Box<Vec<Diag>>>,
 }
 
 impl Diag {
     /// A diagnostic without labels and notes.
     pub fn new(severity: Severity, module: ModuleId, span: Span, msg: impl Into<String>) -> Diag {
         let (labels, notes, fixes) = (Vec::new(), Vec::new(), Vec::new());
-        Diag { severity, module, span, msg: msg.into(), labels, notes, fixes, primary_first: false }
+        Diag { severity, module, span, msg: msg.into(), labels, notes, fixes, primary_first: false, parts: None }
     }
 
     /// An error at `span` of `module`.
@@ -120,6 +125,17 @@ impl Diag {
     pub fn with_primary_first(mut self) -> Diag {
         self.primary_first = true;
         self
+    }
+
+    /// The diagnostic with the parts an editor shows instead of it ([`Diag::parts`]).
+    pub fn with_parts(mut self, parts: Vec<Diag>) -> Diag {
+        self.parts = (!parts.is_empty()).then(|| Box::new(parts));
+        self
+    }
+
+    /// The diagnostics an editor shows for this one: its [`Diag::parts`], or itself if it has none.
+    pub fn editor_diags(&self) -> &[Diag] {
+        self.parts.as_deref().map_or(std::slice::from_ref(self), Vec::as_slice)
     }
 
     /// Adds a note (an explanation; see [`Diag::hint`] for hints).

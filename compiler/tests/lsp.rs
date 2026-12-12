@@ -673,6 +673,79 @@ fn lock_diagnostics_point_at_the_header() {
     client.shutdown();
 }
 
+/// The errors among the diagnostics of `uri`, as (start position, message), checked to point at the `@`-attribute
+/// `attr` (the first line of `text`) as their related information.
+fn capability_errors(client: &mut Client, uri: &str, text: &str, attr: &str) -> Vec<(Value, String)> {
+    let diagnostics = client.diagnostics(uri);
+    let errors: Vec<&Value> = diagnostics.iter().filter(|d| d["severity"] == json!(1)).collect();
+    for e in &errors {
+        assert_eq!(e["relatedInformation"][0]["location"]["range"]["start"], position(text, attr, 0), "{e}");
+        assert_eq!(e["relatedInformation"][0]["message"], json!(format!("`{attr}` is declared here")), "{e}");
+    }
+    errors.iter().map(|e| (e["range"]["start"].clone(), e["message"].as_str().unwrap().to_string())).collect()
+}
+
+/// Every operation of a `@nopanic` function that may panic is an error of its own, at the operation, with the
+/// explanation and quick fix of its runtime check; the function itself is not marked as well.
+#[test]
+fn nopanic_violations_are_marked_at_every_site() {
+    let main = uri(&workspace("nopanic_sites").join("main.oof"));
+    let text = "@nopanic\nu32 ratio(u32 a, u32 b) {\n    x := a + b\n    x / b\n}\nu8 main() {\n    _r := ratio(6, 2)\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let errors = capability_errors(&mut client, &main, text, "@nopanic");
+    assert_eq!(errors.len(), 2, "{errors:#?}");
+    let (overflow, division) = (&errors[0], &errors[1]);
+    assert_eq!(overflow.0, position(text, "a + b", 0));
+    assert!(overflow.1.starts_with("this may panic, but `ratio` is declared `@nopanic`: an integer overflow is not excluded"), "{}", overflow.1);
+    assert!(overflow.1.contains("What is checked: the program checks at run time that the result of"), "{}", overflow.1);
+    assert_eq!(division.0, position(text, "x / b", 0));
+    assert!(division.1.contains("How to remove it: add the precondition `b != 0`"), "{}", division.1);
+    let at = position(text, "x / b", 0);
+    let params = json!({ "textDocument": { "uri": main }, "range": { "start": at, "end": at }, "context": { "diagnostics": [] } });
+    let actions = client.request("textDocument/codeAction", params);
+    assert_eq!(actions[0]["title"], json!("Add the precondition `b != 0`"), "{actions:#}");
+    client.shutdown();
+}
+
+/// A call of a function that may panic is an error at the call in a `@nopanic` function, naming the callee.
+#[test]
+fn nopanic_violations_are_marked_at_calls() {
+    let main = uri(&workspace("nopanic_calls").join("main.oof"));
+    let text = "u32 add(u32 a, u32 b) { a + b }\n@nopanic\nu32 next(u32 a) {\n    add(a, 1)\n}\n\
+                u8 main() {\n    _r := next(1)\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let errors = capability_errors(&mut client, &main, text, "@nopanic");
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert_eq!(errors[0].0, position(text, "add(a, 1)", 0));
+    let headline = "this may panic, but `next` is declared `@nopanic`: calls `add`, which may panic";
+    assert!(errors[0].1.starts_with(headline), "{}", errors[0].1);
+    client.shutdown();
+}
+
+/// An allocation in a `@noalloc` function and a contended lock in a `@nowait` function are errors at themselves.
+#[test]
+fn noalloc_and_nowait_violations_are_marked_at_their_sites() {
+    let main = uri(&workspace("noalloc_nowait_sites").join("main.oof"));
+    let text = "struct Node(i32 v)\n@noalloc\ni32 fresh() {\n    n := new Node(7)\n    n.v\n}\n\
+                sync [i64] log = new [i64]\n@nowait\nu0 record() {\n    lock log as mut l { l.push(1) }\n}\n\
+                u8 main() {\n    p := thread::spawn { record() }\n    record()\n    p->join()\n    fresh() as u8\n}\n\
+                use std.thread\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let diagnostics = client.diagnostics(&main);
+    let errors: Vec<&Value> = diagnostics.iter().filter(|d| d["severity"] == json!(1)).collect();
+    assert_eq!(errors.len(), 2, "{diagnostics:#?}");
+    let alloc = errors.iter().find(|e| e["message"].as_str().unwrap().contains("`@noalloc`")).expect("the allocation");
+    assert_eq!(alloc["range"]["start"], position(text, "new Node", 0), "{alloc}");
+    assert!(alloc["message"].as_str().unwrap().starts_with("this may allocate, but `fresh` is declared `@noalloc`"), "{alloc}");
+    let wait = errors.iter().find(|e| e["message"].as_str().unwrap().contains("`@nowait`")).expect("the lock");
+    assert_eq!(wait["range"]["start"], position(text, "lock log", 0), "{wait}");
+    assert!(wait["message"].as_str().unwrap().contains("acquires a lock that another thread may hold"), "{wait}");
+    client.shutdown();
+}
+
 #[test]
 fn unsaved_modules_are_checked_with_their_program() {
     let dir = workspace("modules");

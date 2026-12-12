@@ -80,13 +80,19 @@ impl ProgramAnalysis {
         residual.chain(self.arithmetic.iter().map(|d| (d, DiagSource::Arithmetic)))
     }
 
+    /// The errors and warnings of the passes as the editor shows them: a diagnostic that groups several locations
+    /// for the terminal is split into its parts (`Diag::parts`), such as a capability violation into one error at
+    /// each of its sites, so that every location is marked.
+    pub fn compiler_diags(&self) -> impl Iterator<Item = (&Diag, DiagSource)> {
+        self.diags.iter().flat_map(Diag::editor_diags).map(|d| (d, DiagSource::Compiler))
+    }
+
     /// The diagnostics of the program's files: the errors and warnings of the passes and the remaining runtime
     /// operations. An error in a generic function may be found in several of its instances; it is reported once.
     fn file_diagnostics(&self) -> FileDiagnostics {
         let files = ProgramFiles::new(&self.program);
         let mut by_file: FileDiagnostics = files.urls().map(|url| (url.clone(), Vec::new())).collect();
-        let compiler = self.diags.iter().map(|d| (d, DiagSource::Compiler));
-        for (d, source) in compiler.chain(self.runtime_notes()) {
+        for (d, source) in self.compiler_diags().chain(self.runtime_notes()) {
             if let Some((url, diagnostic)) = files.diagnostic(d, source) {
                 let file = by_file.entry(url).or_default();
                 if !file.contains(&diagnostic) {
