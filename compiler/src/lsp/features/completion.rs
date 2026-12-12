@@ -1,15 +1,18 @@
 //! Completion: the names in scope at the position (visible locals, the items of the module, its imports and the
 //! prelude, primitive types and the keywords that may start a statement or item there), the fields and methods of the
 //! receiver after `.`, the functions taking the receiver by value after `->` (also offered after the `.` of a receiver
-//! that may be moved, as `->name`, D101), the items of the module, enum, struct or error set before `::`, and the
-//! attributes after `@` / `@!` ([`attributes`]).
+//! that `->` may pass by value, as `->name`, D101), the items of the module, enum, struct or error set before `::`,
+//! and the attributes after `@` / `@!` ([`attributes`]).
 //!
 //! Every item carries the declaration of what it names as detail (its signature, as hover shows it) and its doc
 //! comment. The client filters the items by the name being written.
 
 use std::collections::BTreeSet;
 
-use lsp_types::{CompletionItem, CompletionItemKind, Documentation, MarkupContent, MarkupKind, Position, TextEdit};
+use lsp_types::{
+    CompletionItem, CompletionItemKind, CompletionItemLabelDetails, Documentation, MarkupContent, MarkupKind, Position,
+    TextEdit,
+};
 
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
@@ -20,7 +23,7 @@ use crate::datastructures::types::ty::{ErrsetTy, TyId, TyKind};
 use crate::passes::resolver::{Binding, ImplInfo};
 
 use super::FileView;
-use super::context::{BodyAt, Trigger, dereferenced, trigger};
+use super::context::{BodyAt, PassedReceiver, Trigger, dereferenced, trigger};
 
 mod attributes;
 mod use_paths;
@@ -78,9 +81,9 @@ impl FileView<'_> {
             Trigger::Member { dot } => {
                 let Some(body) = body else { return Vec::new() };
                 let mut items = self.receiver_type(&body, dot).map(|ty| self.member_items(ty)).unwrap_or_default();
-                if let Some((receiver, ty)) = self.movable_receiver(&body, dot) {
+                if let Some(receiver) = self.passed_receiver(&body, dot) {
                     let dot = dot + source[dot..start].find('.').expect("the `.` of the trigger");
-                    items.extend(self.move_items(ty, &receiver, Span::new(dot, dot + 1)));
+                    items.extend(self.move_items(&receiver, Span::new(dot, dot + 1)));
                 }
                 items
             }
@@ -250,26 +253,32 @@ impl FileView<'_> {
         match typed.types.kind(ty) {
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
                 let fns = self.fns_of(typed, *def, FnSig::takes_self);
-                fns.into_iter().filter(|d| self.accessible(*d)).collect()
+                fns.into_iter().filter(|d| self.accessible(*d) && applies_to(typed, *d, ty)).collect()
             }
             _ => Vec::new(),
         }
     }
 
-    /// The consuming functions of the movable `receiver` of type `ty` offered after its `.` (at `dot`): labelled
-    /// `->name`, filtered by the name, and accepting one replaces the `.` by `->` (D101).
-    fn move_items(&self, ty: TyId, receiver: &str, dot: Span) -> Vec<CompletionItem> {
+    /// The consuming functions of `receiver` offered after its `.` (at `dot`): labelled `->name`, with the signature
+    /// as detail and how the receiver is passed (moved or copied) as label description, filtered by the name;
+    /// accepting one replaces the `.` by `->` (D101).
+    fn move_items(&self, receiver: &PassedReceiver, dot: Span) -> Vec<CompletionItem> {
         let Some(range) = self.range(dot) else { return Vec::new() };
         let arrow = TextEdit { range, new_text: "->".to_string() };
+        let verb = if receiver.copied { "copies" } else { "moves" };
+        let passed = match &receiver.text {
+            Some(text) => format!("{verb} `{text}`"),
+            None => format!("{verb} the value"),
+        };
         let moving = |item: CompletionItem| CompletionItem {
             label: format!("->{}", item.label),
-            detail: Some(format!("moves `{receiver}`")),
+            label_details: Some(CompletionItemLabelDetails { detail: None, description: Some(passed.clone()) }),
             filter_text: Some(item.label.clone()),
             insert_text: Some(item.label.clone()),
             additional_text_edits: Some(vec![arrow.clone()]),
             ..item
         };
-        self.consuming_items(ty).into_iter().map(moving).collect()
+        self.consuming_items(receiver.ty).into_iter().map(moving).collect()
     }
 
     /// The fields and methods declared for a receiver of type `ty`, after automatic dereferencing, that may be named
@@ -285,12 +294,7 @@ impl FileView<'_> {
             TyKind::Enum { def, .. } => self.methods(typed, *def),
             _ => Vec::new(),
         };
-        // the functions of an impl of other instances (`impl Node[u32]` for a `Node[i64]`, D131) do not apply
-        let covers = |f: &DefId| match fn_sig(typed, *f).and_then(|s| s.self_ty) {
-            Some(pattern) => typed.types.instance_args(pattern, ty).is_some(),
-            None => true,
-        };
-        members.into_iter().filter(|d| self.accessible(*d) && covers(d)).collect()
+        members.into_iter().filter(|d| self.accessible(*d) && applies_to(typed, *d, ty)).collect()
     }
 
     /// The methods of the struct or enum `def`.
@@ -411,6 +415,15 @@ impl FileView<'_> {
 /// The signature of the function `f`, generic or not.
 fn fn_sig(typed: &Typed, f: DefId) -> Option<&FnSig> {
     typed.fns.get(&f).or_else(|| typed.generic.fns.get(&f))
+}
+
+/// Whether the function `f` of a struct or enum applies to a value of the instance `ty`: the functions of an impl of
+/// other instances (`impl Node[u32]` for a `Node[i64]`, D131) do not.
+fn applies_to(typed: &Typed, f: DefId, ty: TyId) -> bool {
+    match fn_sig(typed, f).and_then(|s| s.self_ty) {
+        Some(pattern) => typed.types.instance_args(pattern, ty).is_some(),
+        None => true,
+    }
 }
 
 /// An item with a label, a kind and a detail.

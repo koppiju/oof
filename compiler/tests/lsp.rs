@@ -841,8 +841,9 @@ const MOVE_PROGRAM: &str = "@linear struct Tok(u32 n)\nimpl Tok {\n    u32 redee
     u32 .peek() { this.n }\n    u0 drop(Self self) {}\n}\n@copy struct P(u32 x)\nimpl P {\n    u32 twice(Self self) { self.x * 2 }\n}\n\
     u8 main() {\n    t := Tok(1)\n    l := &t\n    c := P(1)\n    w := context { 1 }\n";
 
-/// D101: after the `.` of a receiver that may be moved, the functions taking it by value are offered as `->name`, and
-/// accepting one replaces the `.` by `->`; after `->`, only those functions are offered.
+/// D101: after the `.` of a receiver that may be passed by value, the functions taking it by value are offered as
+/// `->name` (with their signature as detail and how the receiver is passed as label description), and accepting one
+/// replaces the `.` by `->`; after `->`, only those functions are offered.
 #[test]
 fn completion_offers_consuming_functions_of_movable_receivers() {
     let main = uri(&workspace("completion_moves").join("main.oof"));
@@ -850,29 +851,92 @@ fn completion_offers_consuming_functions_of_movable_receivers() {
     let text = format!("{MOVE_PROGRAM}    q := t.\n}}\n");
     client.open(&main, &text);
     let items = client.completions_after(&main, &text, "t.", 0);
-    assert_eq!(items, vec!["n: u32 n", "peek: u32 .peek()", "->redeem: moves `t`", "->drop: moves `t`"]);
-    let offset = text.rfind("t.").unwrap() + 2;
-    let line = text[..offset].matches('\n').count();
-    let params = json!({ "textDocument": { "uri": main }, "position": { "line": line, "character": 11 } });
-    let result = client.request("textDocument/completion", params);
-    let redeem = result.as_array().unwrap().iter().find(|i| i["label"] == "->redeem").unwrap().clone();
+    let expected = ["n: u32 n", "peek: u32 .peek()", "->redeem: u32 redeem(Tok self, u32 bonus)", "->drop: u0 drop(Tok self)"];
+    assert_eq!(items, expected);
+    let redeem = client.completion_item(&main, &text, "t.", "->redeem");
     assert_eq!((redeem["filterText"].clone(), redeem["insertText"].clone()), (json!("redeem"), json!("redeem")));
+    assert_eq!(redeem["labelDetails"]["description"], json!("moves `t`"));
     let edit = &redeem["additionalTextEdits"][0];
     assert_eq!((edit["newText"].clone(), edit["range"]["start"]["character"].clone()), (json!("->"), json!(10)));
-    // links and copy values are not moved
-    for (receiver, version) in [("l", 2), ("c", 3)] {
-        let text = format!("{MOVE_PROGRAM}    q := {receiver}.\n}}\n");
-        client.change(&main, version, &text);
-        let items = client.completions_after(&main, &text, &format!("{receiver}."), 0);
-        assert!(!items.iter().any(|i| i.starts_with("->")), "{receiver}: {items:#?}");
-    }
+    // links are not moved
+    let text = format!("{MOVE_PROGRAM}    q := l.\n}}\n");
+    client.change(&main, 2, &text);
+    let items = client.completions_after(&main, &text, "l.", 0);
+    assert!(!items.iter().any(|i| i.starts_with("->")), "{items:#?}");
+    // a copy value is passed as a copy
+    let text = format!("{MOVE_PROGRAM}    q := c.\n}}\n");
+    client.change(&main, 3, &text);
+    assert_eq!(client.completions_after(&main, &text, "c.", 0), ["x: u32 x", "->twice: u32 twice(P self)"]);
+    let twice = client.completion_item(&main, &text, "c.", "->twice");
+    assert_eq!(twice["labelDetails"]["description"], json!("copies `c`"));
     let text = format!("{MOVE_PROGRAM}    q := w.\n}}\n");
     client.change(&main, 4, &text);
-    assert_eq!(client.completions_after(&main, &text, "w.", 0), vec!["->join: moves `w`", "->cancel: moves `w`"]);
+    let expected = ["->join: T Promise::join(Promise[T] p)", "->cancel: u0 Promise::cancel(Promise[T] p)"];
+    assert_eq!(client.completions_after(&main, &text, "w.", 0), expected);
+    let join = client.completion_item(&main, &text, "w.", "->join");
+    assert_eq!(join["labelDetails"]["description"], json!("moves `w`"));
     let text = format!("{MOVE_PROGRAM}    q := c->\n}}\n");
     client.change(&main, 5, &text);
     assert_eq!(client.completions_after(&main, &text, "c->", 0), vec!["twice: u32 twice(P self)"]);
     client.shutdown();
+}
+
+const AFFINE_PROGRAM: &str = "struct Pt(u32 x)\nimpl Pt {\n    pub u0 consume(Self self) {}\n    \
+    pub Self with_x(Self self, u32 x) { Pt(x) }\n    pub u32 .get() { this.x }\n}\n\
+    struct Box[T](T v)\nimpl Box[T] { u0 consume(Self self) {} }\nimpl Box[u32] { u32 open(Self self) { self.v } }\n\
+    struct Line(Pt from, Pt to)\nu8 main() {\n    p := Pt(1)\n    a := Box(1u32)\n    b := Box(1i64)\n    \
+    l := Line(Pt(1), Pt(2))\n";
+
+/// D101 for affine structs (the default kind, D137), fields, temporaries and generic instances: the functions taking
+/// `Self` by value are offered after `.` as `->name`.
+#[test]
+fn completion_offers_consuming_functions_of_affine_values() {
+    let main = uri(&workspace("completion_affine_moves").join("main.oof"));
+    let mut client = Client::start();
+    let text = format!("{AFFINE_PROGRAM}    p.\n    return 0\n}}\n");
+    client.open(&main, &text);
+    let items = client.completions_after(&main, &text, "    p.", 0);
+    let expected = ["x: u32 x", "get: u32 .get()", "->consume: u0 consume(Pt self)", "->with_x: Pt with_x(Pt self, u32 x)"];
+    assert_eq!(items, expected);
+    let with_x = client.completion_item(&main, &text, "    p.", "->with_x");
+    assert_eq!(with_x["labelDetails"]["description"], json!("moves `p`"));
+    let dot = position(&text, "    p.", 0);
+    let edit = &with_x["additionalTextEdits"][0];
+    assert_eq!(edit["newText"], json!("->"));
+    assert_eq!(edit["range"]["start"], json!({ "line": dot["line"], "character": 5 }));
+    assert_eq!(edit["range"]["end"], json!({ "line": dot["line"], "character": 6 }));
+    // a field of a local and a temporary
+    let cases = [("l.from.", "moves `l.from`", 2), ("Pt(3).", "moves the value", 3)];
+    for (receiver, passed, version) in cases {
+        let text = format!("{AFFINE_PROGRAM}    q := {receiver}\n    return 0\n}}\n");
+        client.change(&main, version, &text);
+        let consume = client.completion_item(&main, &text, receiver, "->consume");
+        assert_eq!(consume["labelDetails"]["description"], json!(passed), "{receiver}");
+    }
+    // the functions of an impl of another instance do not apply (D131)
+    let text = format!("{AFFINE_PROGRAM}    a.\n    return 0\n}}\n");
+    client.change(&main, 4, &text);
+    let items = client.completions_after(&main, &text, "    a.", 0);
+    assert_eq!(items, ["v: T v", "->consume: u0 consume(Box[T] self)", "->open: u32 open(Box[u32] self)"]);
+    let text = format!("{AFFINE_PROGRAM}    b.\n    return 0\n}}\n");
+    client.change(&main, 5, &text);
+    let items = client.completions_after(&main, &text, "    b.", 0);
+    assert_eq!(items, ["v: T v", "->consume: u0 consume(Box[T] self)"]);
+    client.shutdown();
+}
+
+impl Client {
+    /// The completion item labelled `label` at the end of the first occurrence of `needle` in the document `uri`
+    /// with contents `text`.
+    fn completion_item(&mut self, uri: &str, text: &str, needle: &str, label: &str) -> Value {
+        let offset = text.find(needle).unwrap() + needle.len();
+        let line = text[..offset].matches('\n').count();
+        let character = text[..offset].rsplit('\n').next().unwrap().encode_utf16().count();
+        let params = json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": character } });
+        let result = self.request("textDocument/completion", params);
+        let items = result.as_array().unwrap();
+        items.iter().find(|i| i["label"] == label).unwrap_or_else(|| panic!("no `{label}` in {result}")).clone()
+    }
 }
 
 #[test]

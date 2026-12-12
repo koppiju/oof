@@ -105,6 +105,27 @@ pub(super) fn name_chain(source: &str, end: usize) -> Vec<&str> {
     names
 }
 
+/// A receiver that `x->f(..)` may pass by value (D101), see [`FileView::passed_receiver`].
+pub(super) struct PassedReceiver {
+    /// the chain of names `a.b.c` it is written as; `None` for a temporary
+    pub text: Option<String>,
+    pub ty: TyId,
+    /// whether it is passed as a copy (a value of a copy type) rather than moved
+    pub copied: bool,
+}
+
+/// Whether an expression of kind `kind` denotes a place (storage that outlives the expression); `->` moves a place
+/// only when it is a chain of names from a local, every other expression is a temporary.
+fn is_place(kind: &hir::ExprKind) -> bool {
+    use hir::ExprKind as E;
+    matches!(
+        kind,
+        E::Local(_) | E::Static(_) | E::Field { .. } | E::Index { .. } | E::Slice { .. } | E::Deref(_)
+            | E::Unwrap(_)
+            | E::Error
+    )
+}
+
 /// The checked body that a position lies in, with where its locals are visible.
 pub(super) struct BodyAt<'a> {
     pub owner: DefId,
@@ -259,24 +280,37 @@ impl<'a> FileView<'a> {
         Some(ty)
     }
 
-    /// The receiver that ends at `end` if `->` may move it (D101): a chain of names `a.b.c` from a visible local that
-    /// reaches no value through a link, a raw address or shared-mutable storage (owners are followed: their targets
-    /// are owned), of a type whose values are moved rather than copied. Returns its text and its type.
-    pub(super) fn movable_receiver(&self, body: &BodyAt, end: usize) -> Option<(String, TyId)> {
+    /// The receiver that ends at `end` if `->` may pass it by value (D101), with how it is passed: a chain of names
+    /// `a.b.c` from a visible local that reaches no value through a link, a raw address or shared-mutable storage
+    /// (owners are followed: their targets are owned), or a temporary, the value of an expression that is no place
+    /// (`Point::origin()`). A value of a copy type is passed as a copy and stays usable. A link itself is a copy
+    /// value, but has no functions taking it by value, so nothing is offered for one.
+    pub(super) fn passed_receiver(&self, body: &BodyAt, end: usize) -> Option<PassedReceiver> {
         let typed = self.analysis.typed.as_ref()?;
         let source = &self.analysis.program.module(self.module).source;
         let chain = name_chain(source, end);
-        let (first, fields) = chain.split_first()?;
-        let mut ty = body.body.local(body.local_named(first, end)?).ty;
-        for field in fields {
-            while let TyKind::Owner { target, .. } = typed.types.kind(ty) {
-                ty = *target;
+        let (text, ty) = match chain.split_first() {
+            Some((first, fields)) => {
+                let mut ty = body.body.local(body.local_named(first, end)?).ty;
+                for field in fields {
+                    while let TyKind::Owner { target, .. } = typed.types.kind(ty) {
+                        ty = *target;
+                    }
+                    let TyKind::Struct { def, .. } = typed.types.kind(ty) else { return None };
+                    ty = typed.structs.get(def)?.fields.iter().find(|f| f.name == *field)?.ty;
+                }
+                (Some(chain.join(".")), ty)
             }
-            let TyKind::Struct { def, .. } = typed.types.kind(ty) else { return None };
-            ty = typed.structs.get(def)?.fields.iter().find(|f| f.name == *field)?.ty;
-        }
+            None => {
+                let e = body.body.expr(body.expr_ending_at(end)?);
+                if is_place(&e.kind) {
+                    return None;
+                }
+                (None, e.ty)
+            }
+        };
         let tcx = TyCx { program: &self.analysis.program, typed };
-        (!tcx.is_copy(ty)).then(|| (chain.join("."), ty))
+        Some(PassedReceiver { text, ty, copied: tcx.is_copy(ty) })
     }
 
     /// The type of the field `name` of a value of type `ty` (after dereferencing).
