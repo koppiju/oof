@@ -84,7 +84,7 @@
     "colors": [{
       "id": "oof.arithmeticCheck",
       "description": "The wavy underline (and overview ruler mark) of an arithmetic check that remains: an operation whose overflow, divisor or shift amount the compiler cannot prove (setting `oof.highlightArithmeticChecks`).",
-      "defaults": { "dark": "#3fb950", "light": "#1a7f37", "highContrast": "#3fb950", "highContrastLight": "#1a7f37" }
+      "defaults": { "dark": "#6A9955", "light": "#008000", "highContrast": "#7CA668", "highContrastLight": "#008000" }
     }],
     "breakpoints": [{ "language": "oof" }],
     "debuggers": [{
