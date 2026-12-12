@@ -1,4 +1,4 @@
-//@ compile-fail: mismatched types: expected `u64`, found `Meters`
+//@ compile-fail: `Meters` is a type of its own with the representation `u64`
 // D150: outside of its module, an `ext` type converts only as its attribute allows (here: with `as`).
 use src.modules.units::{ Meters }
 

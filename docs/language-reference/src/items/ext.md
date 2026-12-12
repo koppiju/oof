@@ -111,7 +111,7 @@ to `&S`. To pass a value of `N` to a function expecting `&S`, convert the value,
 Meters m = 5
 u64 raw = m as u64        // ok
 Meters n = raw as Meters  // ok
-u64 bad = m               // error: the conversion is explicit only
+u64 bad = m               // error: the conversion is explicit only (the quick fix inserts `as u64`)
 ```
 
 Without a conversion, the values of `N` can only be produced through the constructors and functions `N` inherits,

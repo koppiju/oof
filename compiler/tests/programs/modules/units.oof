@@ -13,3 +13,9 @@ impl Meters {
 impl Fmt for Meters {
     u0 .fmt(&mut Formatter f) { f.write(f"{*this as u64} m") }
 }
+
+/// A count without conversions: other modules use its functions only.
+pub ext u32 as Tally
+impl Tally {
+    pub Self one() { 1 }
+}

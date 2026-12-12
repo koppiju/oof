@@ -33,10 +33,12 @@ fn primitive_representations_keep_their_operators_and_literals() {
 fn conversions_follow_the_attribute() {
     ok("@implicit ext u64 as Meters\nu8 main() { Meters d = 5; u64 x = d; Meters y = x; 0 }");
     ok("@explicit ext u64 as Meters\nu8 main() { Meters d = 5; u64 x = d as u64; Meters y = x as Meters; 0 }");
-    err("@explicit ext u64 as Meters\nu8 main() { Meters d = 5; u64 x = d; 0 }", "expected `u64`, found `Meters`");
+    err("@explicit ext u64 as Meters\nu8 main() { Meters d = 5; u64 x = d; 0 }", "its values convert only with `as`");
     err("@explicit @implicit ext u64 as Meters\nu8 main() { 0 }", "`@explicit` and `@implicit` exclude each other");
     // the declaring module always converts with `as`
     ok("ext [u8] as Bytes\nu8 main() { Bytes b = new [1, 2] as Bytes; [u8] raw = b as [u8]; 0 }");
+    let src = "@explicit ext u64 as Meters\nu8 main() { Meters d = 5; u64 x = d; 0 }";
+    assert_eq!(fixed(src, "mismatched types"), src.replace("u64 x = d;", "u64 x = d as u64;"));
 }
 
 #[test]

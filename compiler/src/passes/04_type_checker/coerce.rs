@@ -417,7 +417,11 @@ impl<'p> Checker<'p> {
             Some(n) => vec![n.to_string()],
             None => numeric_mismatch_notes(&fk, &tk),
         };
-        let mut d = Diag::error(self.module, span, msg).local_label(span, format!("this has type `{fs}`"));
+        let d = Diag::error(self.module, span, msg).local_label(span, format!("this has type `{fs}`"));
+        let mut d = match self.ext_mismatch(d, e, from, to) {
+            Ok(d) => return self.diags.push(d),
+            Err(d) => d,
+        };
         let source = self.expectation_source(span);
         let hinted = notes.iter().any(|n| n.starts_with("hint: "));
         d = notes.into_iter().fold(d, Diag::note);

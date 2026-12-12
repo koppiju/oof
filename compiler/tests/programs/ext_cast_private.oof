@@ -1,0 +1,9 @@
+//@ compile-fail: its values convert to and from its representation only if it allows it
+// D150: an `ext` type without `@explicit` or `@implicit` does not convert with `as` outside of its module.
+use src.modules.units::{ Tally }
+
+u8 main() {
+    t := Tally::one()
+    u32 raw = t as u32
+    0
+}

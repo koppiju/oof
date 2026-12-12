@@ -549,7 +549,13 @@ impl<'p> Checker<'p> {
         if !self.cast_allowed(&fk, &tk) {
             let (fs, ts) = (self.ty_str(from), self.ty_str(target));
             let msg = format!("cannot convert a value of type `{}` to `{}` with `as`", fs, ts);
-            let d = self.err(span, msg);
+            let d = match self.ext_cast_error(self.err(span, msg), from, target) {
+                Ok(d) => {
+                    self.emit(d);
+                    return self.add_expr(ExprKind::Cast(v), target, span, origin);
+                }
+                Err(d) => d,
+            };
             let d = match (&fk, &tk) {
                 (TyKind::Enum { .. }, TyKind::Int(_)) => d
                     .note("only C-like enums convert to integers; the representation of an enum with payloads is \

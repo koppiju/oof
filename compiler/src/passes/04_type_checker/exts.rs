@@ -17,7 +17,8 @@ use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::{ExtConversion, ExtSig};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::{Binding, TypeTarget};
-use crate::utils::diag::Diag;
+use crate::datastructures::span::Span;
+use crate::utils::diag::{Diag, Edit, Fix};
 
 /// A collected `ext` declaration.
 #[derive(Clone, Copy)]
@@ -196,7 +197,56 @@ impl<'p> Checker<'p> {
         mentioned.into_iter().any(|m| m == target || self.ext_reaches(m, target, seen))
     }
 
+    /// Notes and a hint for a conversion between an `ext` type and its representation that `as` rejects, if `from`
+    /// or `to` is such a pair.
+    pub(super) fn ext_cast_error(&mut self, d: Diag, from: TyId, to: TyId) -> Result<Diag, Diag> {
+        for (ext, other) in [(from, to), (to, from)] {
+            let TyKind::Ext { def, .. } = self.kind_of(ext) else { continue };
+            let Some(repr) = self.ext_repr(ext) else { continue };
+            if self.eq_infer(repr, other, false).is_none() {
+                continue;
+            }
+            let name = self.program.def(def).name.clone();
+            let label = self.def_label(def, format!("`{name}` is declared here without `@explicit` or `@implicit`"));
+            let module = self.program.module(self.program.def(def).module).display_name().to_string();
+            return Ok(d
+                .with_label(label)
+                .note(format!("`{name}` is a type of its own; outside of module `{module}` its values convert to and \
+                               from its representation only if it allows it"))
+                .hint(format!("declare it `@explicit ext ..` (conversions with `as`) or `@implicit ext ..`, or use \
+                               the functions of `{name}`")));
+        }
+        Err(d)
+    }
 
+    /// `d`, the error for a value of `from` where `to` is expected, completed for the case that one of the types
+    /// is an `ext` type of the other (`Ok`): it says why they differ and, if `as` converts them, inserts it.
+    /// `Err(d)` unchanged otherwise.
+    pub(super) fn ext_mismatch(&mut self, d: Diag, e: ExprId, from: TyId, to: TyId) -> Result<Diag, Diag> {
+        let pair = [(from, to), (to, from)].into_iter().find_map(|(x, other)| {
+            let repr = self.ext_repr(x)?;
+            self.eq_infer(repr, other, false).map(|_| (x, other))
+        });
+        let Some((ext, repr)) = pair else { return Err(d) };
+        let (es, rs, ts) = (self.ty_str(ext), self.ty_str(repr), self.ty_str(to));
+        let d = d.note(format!("`{es}` is a type of its own with the representation `{rs}` (declared with `ext`)"));
+        if !self.ext_converts(from, to, true, false) {
+            return Ok(d.hint(format!(
+                "declare it `@explicit ext ..` or `@implicit ext ..` to allow conversions, or use the functions of \
+                 `{es}`"
+            )));
+        }
+        let span = self.ex(e).span;
+        let text = &self.program.module(self.module).source[span.lo..span.hi];
+        let edits = match text.chars().all(|c| c.is_alphanumeric() || "_.()".contains(c)) {
+            true => vec![Edit { span: Span::new(span.hi, span.hi), text: format!(" as {ts}") }],
+            false => vec![
+                Edit { span: Span::new(span.lo, span.lo), text: "(".into() },
+                Edit { span: Span::new(span.hi, span.hi), text: format!(") as {ts}") },
+            ],
+        };
+        Ok(d.note("its values convert only with `as`").fix(Fix { title: format!("convert with `as {ts}`"), edits }))
+    }
 
     // --------------------------------------------------------------------------------------------
     // representations
