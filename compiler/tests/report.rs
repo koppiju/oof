@@ -135,3 +135,21 @@ fn unsafe_contexts_are_reported() {
     assert!(text.contains("unsafe call to `strlen`"), "{text}");
     assert_eq!(compiled.report.summary.unsafe_contexts, 1);
 }
+
+/// D141: an explicit `lock` is not an instrumentation entry, and the summary does not count it among the runtime
+/// operations either (it is listed and counted only with `--report=all`).
+#[test]
+fn explicit_locks_are_not_counted_in_the_summary() {
+    let run = |report: &str| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_oofc"))
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["check", "tests/programs/report_explicit_lock_not_counted.oof", report, "--color=never"])
+            .output()
+            .expect("failed to run the compiler");
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
+    };
+    let default = run("--report");
+    assert!(default.contains("2 of 2 runtime operations eliminated statically"), "{default}");
+    let all = run("--report=all");
+    assert!(all.contains("2 of 3 runtime operations eliminated statically"), "{all}");
+}

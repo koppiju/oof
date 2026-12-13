@@ -62,6 +62,11 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, explicit: boo
     };
     let readers = Readers::new(table, explicit);
     for e in &table.entries {
+        // operations the program writes itself (D141) are neither listed nor counted, unless asked for
+        if !explicit && e.info.role == SiteRole::Explicit {
+            summary.instrumented -= 1;
+            continue;
+        }
         if table.disabled.contains(&e.info.id) {
             summary.disabled_cycle_checks += 1;
             continue;
