@@ -1,0 +1,37 @@
+//@ run
+// The language implements Fmt, Eq and Clone for tuples element by element (D153, Fmt with the rules of D156); other traits can be implemented
+// for tuple types in the module that declares the trait.
+use std.io
+
+@impl(Fmt, Clone)
+enum Color(Red, Green)
+
+@impl(Fmt, Clone)
+struct Name([char] text)
+
+trait Total {
+    i32 .total()
+}
+
+impl Total for (A, B) {
+    i32 .total() { 2 }
+}
+
+u8 main() {
+    []char text = "text"
+    t := (1, 'a', text)
+    io::println(f"{t}")
+    nested := ((1, 2), Color::Green)
+    io::println(f"{nested} {nested:#}")
+    io::println(f"{(1, (2, true)) == (1, (2, true))} {(1, 'a') != (1, 'b')}")
+    original := (Name(new ['h', 'i']), new [1, 2, 3])
+    mut copy := original.clone()
+    copy.1.push(4)
+    io::println(f"{original.0} {original.1.len} {copy.1.len}")
+    io::println(f"{(3u8, true).total()}")
+    // as in a derived Fmt (D156): a link element is written shallowly, an optional as some(..), an owner as its target
+    x := 5
+    ?u8 o = some(2)
+    io::println(f"{(&x, o, new 3u8)}")
+    0
+}

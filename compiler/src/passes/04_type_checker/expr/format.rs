@@ -310,7 +310,12 @@ impl<'p> Checker<'p> {
                 Some(HoleKind::Text)
             }
             TyKind::Error | TyKind::Never => None,
-            TyKind::Struct { .. } | TyKind::Enum { .. } | TyKind::Param { .. } | TyKind::Ext { .. } | TyKind::Optional(_)
+            TyKind::Struct { .. }
+            | TyKind::Enum { .. }
+            | TyKind::Tuple(_)
+            | TyKind::Param { .. }
+            | TyKind::Ext { .. }
+            | TyKind::Optional(_)
                 if self.lang.fmt.is_some_and(|f| self.implements(t, f)) =>
             {
                 Some(HoleKind::Fmt)

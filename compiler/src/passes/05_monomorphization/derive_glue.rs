@@ -2,7 +2,8 @@
 //!
 //! - `Clone::clone` of an enum: `match *this { V(a, b) => V(clone(a), clone(b)), U => U }`,
 //! - `Fmt::fmt` of an enum: the variant's name, and its payload in parentheses (`Some(1)`, `Rect(w: 1, h: 2)`),
-//! - `Eq::eq` of a struct: every field compared with `Eq::eq`, in order; of an enum: the variants, then the payload
+//! - `Eq::eq` of a struct (also of the struct of a tuple type, D153): every field compared with `Eq::eq`, in order;
+//!   of an enum: the variants, then the payload
 //!   fields, `match *this { V(a, b) => match *other { V(c, d) => eq(a, c) && eq(b, d), _ => false }, .. }`.
 //!
 //! The payload fields are bound by link (`a: &T`), so nothing is moved out of the matched values.
@@ -78,9 +79,10 @@ impl<'m> Mono<'m> {
         })
     }
 
-    /// Whether `ty` is (an instance of) a struct or enum declared `@impl(Eq)`.
+    /// Whether `ty` is (an instance of) a struct or enum declared `@impl(Eq)`, or the struct of a tuple type (D153).
     pub(super) fn is_derived_eq(&self, ty: TyId) -> bool {
         match self.typed.types.kind(ty) {
+            TyKind::Struct { def, .. } if self.tuple_origin.contains_key(def) => true,
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.generic.derived_eq.contains(&self.generic_def(*def)),
             _ => false,
         }

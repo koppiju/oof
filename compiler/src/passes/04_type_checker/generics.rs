@@ -414,8 +414,9 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether the language implements `Fmt` for `ty`: numbers, `u1`, `char`, strings (`[]char`, `[N]char`,
-    /// `[char]`), error sets (every one, D154), optionals and owners of `Fmt` types (D156), and the structs and enums
-    /// declared `@impl(Fmt)` whose fields are formattable members.
+    /// `[char]`), error sets (every one, D154), optionals and owners of `Fmt` types (D156), the structs and enums
+    /// declared `@impl(Fmt)` whose fields are formattable members, and the tuples whose elements are formattable
+    /// members (D153: a link element is written shallowly as `&T`, as in a derived `Fmt`).
     pub(super) fn is_intrinsic_fmt(&mut self, ty: TyId) -> bool {
         let Some(fmt) = self.lang.fmt else { return false };
         match self.kind_of(ty) {
@@ -426,6 +427,7 @@ impl<'p> Checker<'p> {
                 let fields = self.member_tys(def, &args);
                 fields.into_iter().all(|f| self.is_fmt_member(f))
             }
+            TyKind::Tuple(elems) => elems.into_iter().all(|e| self.is_fmt_member(e)),
             _ => false,
         }
     }
@@ -443,7 +445,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether the language implements `Eq` for `ty` beyond the built-in `==`: the structs and enums declared
-    /// `@impl(Eq)` whose fields (payload fields) implement it (D143).
+    /// `@impl(Eq)` whose fields (payload fields) implement it (D143), and tuples of such types (D153).
     pub(super) fn is_derived_eq(&mut self, ty: TyId) -> bool {
         let Some(eq) = self.lang.eq else { return false };
         match self.kind_of(ty) {
@@ -451,6 +453,7 @@ impl<'p> Checker<'p> {
                 let fields = self.member_tys(def, &args);
                 fields.into_iter().all(|f| self.implements(f, eq))
             }
+            TyKind::Tuple(elems) => elems.into_iter().all(|e| self.implements(e, eq)),
             _ => false,
         }
     }
@@ -469,8 +472,8 @@ impl<'p> Checker<'p> {
 
     /// Whether `ty` implements `Clone` without an impl (`docs/language-reference/src/items/traits.md#clone`): copy types, owners
     /// and growable arrays of clone types, arrays of clone types, optionals of copy types and of owners of clone types
-    /// (an inline payload cannot be linked, so other optionals cannot be cloned), and move types declared `@impl(Clone)`
-    /// whose fields are clone types.
+    /// (an inline payload cannot be linked, so other optionals cannot be cloned), move types declared `@impl(Clone)`
+    /// whose fields are clone types, and tuples of clone types (D153).
     pub(super) fn is_intrinsic_clone(&mut self, ty: TyId) -> bool {
         if self.is_copy(ty) {
             return true;
@@ -488,6 +491,7 @@ impl<'p> Checker<'p> {
                 let fields = self.member_tys(def, &args);
                 fields.into_iter().all(|f| self.implements(f, clone))
             }
+            TyKind::Tuple(elems) => elems.into_iter().all(|e| self.implements(e, clone)),
             _ => false,
         }
     }

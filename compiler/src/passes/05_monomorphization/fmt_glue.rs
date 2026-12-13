@@ -1,6 +1,6 @@
 //! `Fmt::fmt` as the language provides it (D115): a number, `u1`, `char`, string or error id (D154) is written by
 //! the formatting intrinsic `Print`; a struct declared `@impl(Fmt)` as `Name(field: value, ..)`, its fields by their
-//! `fmt`; an enum declared `@impl(Fmt)` as its variant, `Some(1)` or `None` (D143), in the alternate form of the
+//! `fmt`; a tuple as `(value, ..)` (D153); an enum declared `@impl(Fmt)` as its variant, `Some(1)` or `None` (D143), in the alternate form of the
 //! formatter qualified by the enum, `Option::Some(1)` (D154). The payload is written to the same formatter, so the
 //! alternate form reaches nested values: `Option::Some(Color::Red)`. An optional is written as `none` or `some(..)`,
 //! an owner as its target (owned data is part of the value, and ownership is a forest), a link inside a derived
@@ -20,6 +20,18 @@ impl Mono<'_> {
         let recv = self.receiver_place(b, self_ty);
         let mut w = FieldWriter { stmts: Vec::new(), pieces: Vec::new(), values: Vec::new() };
         match self.typed.types.kind(self_ty).clone() {
+            TyKind::Struct { def, .. } if self.tuple_origin.contains_key(&def) => {
+                let fields = self.typed.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();
+                w.pieces.push(Piece::Text(b"(".to_vec()));
+                for (i, f) in fields.iter().enumerate() {
+                    if i > 0 {
+                        w.pieces.push(Piece::Text(b", ".to_vec()));
+                    }
+                    let place = b.expr(ExprKind::Field { base: recv, field: Some(f.def), index: i as u32 }, f.ty);
+                    self.write_value(b, &mut w, place, f.ty);
+                }
+                w.pieces.push(Piece::Text(b")".to_vec()));
+            }
             TyKind::Struct { def, .. } if self.generic.derived_fmt.contains(&self.generic_def(def)) => {
                 let name = self.program.def(self.generic_def(def)).name.clone();
                 let fields = self.typed.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();

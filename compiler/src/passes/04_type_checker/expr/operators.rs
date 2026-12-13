@@ -204,7 +204,7 @@ impl<'p> Checker<'p> {
             BinOp::Ge => (self.lang.ord?, "ge"),
             _ => return None,
         };
-        if !matches!(self.kind_of(t), TyKind::Struct { .. } | TyKind::Enum { .. } | TyKind::Param { .. })
+        if !matches!(self.kind_of(t), TyKind::Struct { .. } | TyKind::Enum { .. } | TyKind::Tuple(_) | TyKind::Param { .. })
             || !self.implements(t, tr)
         {
             return None;
@@ -278,6 +278,17 @@ impl<'p> Checker<'p> {
                     .err(span, format!("operator `{}` cannot be applied to values of type `{}`", op.symbol(), ts))
                     .note(format!("a type parameter supports only the operations of its bounds, and `{tr}` is not one"))
                     .hint(format!("add the bound `{}: {}` to the type parameter", name, tr));
+                self.emit(d);
+            }
+            (BinOp::Eq | BinOp::Ne, TyKind::Tuple(elems)) => {
+                let eq = self.lang.eq;
+                let not_eq: Vec<TyId> =
+                    elems.into_iter().filter(|e| eq.is_some_and(|eq| !self.implements(*e, eq))).collect();
+                let not_eq: Vec<String> = not_eq.into_iter().map(|e| format!("`{}`", self.ty_str(e))).collect();
+                let d = self
+                    .err(span, format!("operator `{}` cannot be applied to values of type `{}`", op.symbol(), ts))
+                    .note(format!("a tuple is compared element by element, and {} cannot be compared", not_eq.join(", ")))
+                    .hint("compare the elements that can be compared one by one (`a.0 == b.0`)");
                 self.emit(d);
             }
             _ => {

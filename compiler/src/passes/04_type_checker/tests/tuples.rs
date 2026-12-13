@@ -90,3 +90,20 @@ fn generic_tuple_aliases_and_inference() {
     let t = ok(src);
     assert_eq!(local_ty(&t, "p"), "(u1, u8)");
 }
+
+#[test]
+fn tuples_implement_fmt_eq_and_clone_element_wise() {
+    ok("use std.io\nu8 main() { t := (1, (true, 'c'))\nio::println(f\"{t} {t:#}\")\nb := t == (1, (false, 'c'))\n0 }");
+    ok_main("t := (new 1u8, 2)\nu := t.clone()");
+    err_main("t := ([1], 2)\nb := t == t", "operator `==` cannot be applied to values of type `([i32; 1], i32)`");
+    err_main("t := (new [1], 2)\nb := t == t", "a tuple is compared element by element, and `[i32]` cannot be compared");
+    err(
+        "use std.io\nstruct S(u8 v)\nu8 main() { t := (S(1), 2)\nio::println(f\"{t}\")\n0 }",
+        "a value of type `(S, i32)` cannot be formatted",
+    );
+    err(
+        "trait Show { u0 .show() }\nimpl Show for (A, B) { u0 .show() { } }\nimpl Clone for (u8, u8) { Self .clone() { *this } }\nu8 main() { 0 }",
+        "tuples cannot implement `Clone` explicitly",
+    );
+    ok("trait Show { u0 .show() }\nimpl Show for (A, B) { u0 .show() { } }\nu8 main() { (1, 2).show(); 0 }");
+}
