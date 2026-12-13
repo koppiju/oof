@@ -44,12 +44,19 @@ fn view_conflicts_name_the_context_start() {
 
 #[test]
 fn calls_under_locks_make_callee_waits_residual_or_errors() {
-    // a function pointer may be called under a lock: the waits of functions whose address is taken stay checked
-    let src = "smu i64 t = 0\nu0 add() { lock t as mut v { v += 1 } }\nu0 apply(fn u0 () f) { f() }\n\
-               u8 main() { smu i64 o = 0\n lock o as mut v { apply(add) }\n add()\n 0 }";
+    // a function pointer read from memory that a cast reinterprets can be anything: the waits of the functions of
+    // its type stay checked
+    let src = "extern \"C\" { #mut u8 malloc(usize n) }\n@copy struct Cb(fn u0 () f)\n\
+               u0 any() { p := unsafe malloc(8) as #mut Cb\n g := unsafe (*p).f\n g() }\n\
+               smu i64 t = 0\nu0 add() { lock t as mut v { v += 1 } }\n\
+               u0 apply(fn u0 () f) { f() }\nu8 main() { smu i64 o = 0\n lock o as mut v { apply(add) }\n add()\n 0 }";
     let o = run(src);
     assert!(o.reasons("add", RtKind::DeadlockCheck).contains(&ReasonKind::Parameter));
     assert!(errors(&o).is_empty(), "{:?}", errors(&o));
+    // otherwise the call through the pointer calls `add` (its target set, D155): a definite wait under the lock
+    let o = run("smu i64 t = 0\nu0 add() { lock t as mut v { v += 1 } }\nu0 apply(fn u0 () f) { f() }\n\
+                 u8 main() { smu i64 o = 0\n lock o as mut v { apply(add) }\n add()\n 0 }");
+    assert!(errors(&o).iter().any(|e| e.contains("deadlock: `apply` may wait")), "{:?}", errors(&o));
     // a direct call of a function that waits is an error
     let o = run("smu i64 t = 0\nu0 add() { lock t as mut v { v += 1 } }\n\
                  u8 main() { smu i64 o = 0\n lock o as mut v { add() }\n 0 }");

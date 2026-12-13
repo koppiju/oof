@@ -32,7 +32,6 @@ use crate::passes::hbc::promises::{Promises, Step};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::destroyed_places;
 use crate::passes::hbc::types::{TySet, TypeRel};
-use crate::passes::hbc::uncounted::address_taken;
 
 /// More open registrations of one view than this are not counted: the view then stays held.
 const MAX_NESTING: u8 = 8;
@@ -277,7 +276,7 @@ pub(crate) fn under_views(
     views: &HashMap<DefId, BodyViews>,
     everything: &Under,
 ) -> HashMap<DefId, Under> {
-    let mut unknown: HashSet<DefId> = address_taken(bodies);
+    let mut unknown: HashSet<DefId> = rel.called_indirectly(bodies);
     for body in bodies.values() {
         for bb in &body.blocks {
             if let TerminatorKind::Call { callee: Callee::Spawn(s), .. } = &bb.terminator.kind {

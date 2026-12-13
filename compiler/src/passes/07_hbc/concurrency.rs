@@ -39,7 +39,6 @@ use super::lifetime::regions::{Regions, Tracking};
 use super::lifetime::{INTO_CHECKED_STORAGE, Linking, held_links};
 use super::summaries::{callees, destroyed_places};
 use super::types::{TySet, TypeRel};
-use super::uncounted::address_taken;
 use super::{lifetime, sorted_defs};
 use crate::datastructures::instrumentation::{InstrInfo, Reason, ReasonKind, Verdict};
 use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
@@ -233,7 +232,7 @@ fn called_under_lock(
     bodies: &HashMap<DefId, Body>,
     events: &HashMap<DefId, Vec<(Held, Location, LockEvent)>>,
 ) -> HashSet<DefId> {
-    let address_taken = address_taken(bodies);
+    let address_taken = rel.called_indirectly(bodies);
     let mut out: HashSet<DefId> = HashSet::new();
     let mut stack: Vec<DefId> = Vec::new();
     let mark = |callee: Option<DefId>, stack: &mut Vec<DefId>, out: &mut HashSet<DefId>| {

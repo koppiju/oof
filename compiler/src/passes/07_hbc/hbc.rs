@@ -35,6 +35,7 @@
 //! | [`emptiness`] | static emptiness obligations of arrays of linear elements (D100; in every mode, not in the table) |
 //! | [`linear_globals`] | static obligations of linear globals: empty when their thread ends (in every mode); [`global_writes`]: the globals functions may write |
 //! | [`promises`] | how promises move from the start of their context to its join (for the views and links of contexts) |
+//! | [`targets`] | target sets of calls through function pointers; devirtualizes them (D155) |
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters, `destroys` root types) |
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
 //! | [`ranges`] | integer overflow checks (ranges of integer locals, returned values and fields; not in the table) |
@@ -79,6 +80,7 @@ pub(crate) mod promises;
 pub(crate) mod ranges;
 pub(crate) mod returned_links;
 pub(crate) mod summaries;
+pub(crate) mod targets;
 pub(crate) mod types;
 pub(crate) mod uncounted;
 pub(crate) mod versioning;
@@ -153,6 +155,11 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     conditions::remove_obligations(&mut mir.bodies);
     let mut root_headers = RootHeaders::default();
     let mut disabled = HashSet::new();
+    if settings.mode == HbcMode::Optimized {
+        // calls through function pointers become direct calls of their targets (D155): the analyses join over them
+        let resolution = targets::devirtualize(&rel, &mut mir.bodies);
+        rel.set_escaping(resolution.escaping);
+    }
     let plan = ownership::descent::plan(&rel, &mir.bodies, settings.ownership_repr);
     if settings.mode == HbcMode::Optimized {
         let mut hbc =

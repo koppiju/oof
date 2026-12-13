@@ -54,7 +54,7 @@ use super::summaries::Summaries;
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, Const, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::utils::union_find::UnionFind;
@@ -70,7 +70,7 @@ pub(crate) fn compute(
     links: &HashMap<DefId, LocalLinks>,
 ) -> HashMap<DefId, BTreeSet<Local>> {
     let defs = sorted_defs(bodies);
-    let address_taken = address_taken(bodies);
+    let address_taken = rel.called_indirectly(bodies);
     let mut classes: UnionFind<Holder> = UnionFind::default();
     let mut candidates: HashSet<Holder> = HashSet::new();
     let mut counted: HashSet<Holder> = HashSet::new();
@@ -220,32 +220,6 @@ fn exposure(rel: &TypeRel, flow: &LinkFlow, summaries: &Summaries, links: &Local
                 out.entry(*h).or_default().extend(&destroyed);
             }
         });
-    }
-    out
-}
-
-/// Functions whose address is taken (they may be called through function pointers).
-pub(crate) fn address_taken(bodies: &HashMap<DefId, Body>) -> HashSet<DefId> {
-    let mut out = HashSet::new();
-    let mut operand = |o: &Operand| {
-        if let Operand::Const(Const::Fn(f)) = o {
-            out.insert(*f);
-        }
-    };
-    for body in bodies.values() {
-        for bb in &body.blocks {
-            for st in &bb.statements {
-                if let StatementKind::Assign(_, rv) = &st.kind {
-                    rv.operands().into_iter().for_each(&mut operand);
-                }
-            }
-            if let TerminatorKind::Call { callee, args, .. } = &bb.terminator.kind {
-                args.iter().for_each(&mut operand);
-                if let Callee::Indirect(o) = callee {
-                    operand(o);
-                }
-            }
-        }
     }
     out
 }

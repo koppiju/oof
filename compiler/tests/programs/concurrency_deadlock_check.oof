@@ -1,6 +1,15 @@
 //@ panic: runtime check D
 // D45 through a function pointer: the callee of `apply` is not known statically, so the wait inside `add_one` gets
 // a runtime check `D`, which panics instead of deadlocking.
+// `cast` reads a function pointer from memory a cast reinterprets: such a pointer may be any function of its type,
+// so calls through pointers of that type are not resolved (D155) and `add_one` may be called from anywhere.
+extern "C" { #mut u8 malloc(usize n) }
+@copy struct Cb(fn u0 () f)
+u0 cast() {
+    p := unsafe malloc(8) as #mut Cb
+    g := unsafe (*p).f
+    g()
+}
 smu i64 total = 0
 
 u0 add_one() { lock total as mut t { t += 1 } }

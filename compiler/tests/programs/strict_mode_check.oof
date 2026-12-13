@@ -1,6 +1,15 @@
 //@ compile-fail: strict mode forbids the runtime deadlock check D0001 in `add_one`
 // `@strict` (D104): a runtime check the compiler would insert is a compile error; the program must write it as an
 // `assume` (see `strict_mode_assume.oof`).
+// `cast` reads a function pointer from memory a cast reinterprets: such a pointer may be any function of its type,
+// so calls through pointers of that type are not resolved (D155) and `add_one` may be called from anywhere.
+extern "C" { #mut u8 malloc(usize n) }
+@copy struct Cb(fn u0 () f)
+u0 cast() {
+    p := unsafe malloc(8) as #mut Cb
+    g := unsafe (*p).f
+    g()
+}
 smu i64 total = 0
 
 @strict

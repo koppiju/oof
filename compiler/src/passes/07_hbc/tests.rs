@@ -16,6 +16,7 @@ mod lifetime;
 mod ownership;
 mod ranges;
 mod regions;
+mod targets;
 mod uncounted;
 mod versioning;
 
