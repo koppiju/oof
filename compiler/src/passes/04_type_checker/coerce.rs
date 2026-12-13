@@ -324,6 +324,9 @@ impl<'p> Checker<'p> {
         if let Some(r) = self.eq_infer(from, to, commit) {
             return Some((e, r));
         }
+        if let Some(r) = self.coerce_empty_list(e, to, commit) {
+            return Some(r);
+        }
         let (fk, tk) = (self.types.kind(from).clone(), self.types.kind(to).clone());
         // the conversion node (only when committing)
         let mk = |this: &mut Self, kind: Coercion, expr: ExprId| -> ExprId {

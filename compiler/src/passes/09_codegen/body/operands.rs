@@ -4,7 +4,7 @@ use super::{FnCx, PlaceTy};
 use crate::datastructures::ir::mir::{Const, Operand};
 use crate::datastructures::types::def::DefKind;
 use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
-use crate::passes::codegen::Cx;
+use crate::passes::codegen::{Cx, EMPTY_BUFFER};
 use crate::passes::codegen::types::OptRepr;
 
 impl Cx<'_> {
@@ -20,7 +20,7 @@ impl Cx<'_> {
                 Const::Bool(_) => Some(self.typed.common.bool),
                 Const::Char(_) => Some(self.typed.common.char),
                 Const::Unit => Some(self.typed.common.unit),
-                Const::Str { ty, .. } => Some(*ty),
+                Const::Str { ty, .. } | Const::EmptySequence { ty } => Some(*ty),
                 Const::None { ty } => match self.kind(*ty) {
                     TyKind::Optional(_) => Some(*ty),
                     _ => None,
@@ -90,6 +90,14 @@ impl Cx<'_> {
                     _ => self.new_link(*ty, &name, "NULL"),
                 }
             }
+            Const::EmptySequence { ty } => match self.kind(*ty) {
+                TyKind::Slice { .. } => {
+                    let cty = self.cty(*ty);
+                    self.new_slice(&cty, "NULL", "NULL", "0")
+                }
+                // `&[T]`: the static storage has no header, so the link is uncounted
+                _ => self.new_link(*ty, &format!("&{EMPTY_BUFFER}"), "NULL"),
+            },
             Const::Fn(d) => self.fn_name(*d),
             Const::VariantId(d) => format!("((uint32_t){})", self.typed.variant_ids.code(*d)),
             Const::Def(d) => {

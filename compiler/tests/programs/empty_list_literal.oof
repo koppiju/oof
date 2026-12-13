@@ -1,0 +1,29 @@
+//@ run
+// The empty list `[]` takes its type from the context: a missing entry of a map of growable arrays becomes an
+// empty sequence (`m.get(&k) else []`), also as a branch, a variable's initializer and a returned value.
+use std.collections::{ Map }
+use std.io
+
+struct Operator([char] name)
+
+usize count([]Operator ops) { ops.len }
+
+&[Operator] operators_of(&Map[u32, [Operator]] m, u32 p) { m.get(&p) else [] }
+
+[]u32 nothing() { [] }
+
+u8 main() {
+    mut Map[u32, [Operator]] m = Map()
+    discard m.insert(1, [Operator("+"), Operator("-")])
+    io::println(f"{count(m.get(&1) else [])} {count(m.get(&2) else [])}")
+    io::println(f"{count(if some(l) = m.get(&1) { l[..] } else { [] })} {count(if some(l) = m.get(&3) { l[..] } else { [] })}")
+    &[Operator] missing = m.get(&4) else []
+    mut usize names = 0
+    for &op in missing { names += op.name.len }
+    io::println(f"{missing.len} {names} {operators_of(&m, 1).len} {operators_of(&m, 5).len} {nothing().len}")
+    []Operator none_yet = []
+    &mut [Operator] fresh = []
+    fresh.push(Operator("*"))
+    io::println(f"{none_yet.len} {fresh.len}")
+    0
+}

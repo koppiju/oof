@@ -126,6 +126,7 @@ fn constant(c: &Const, ty: &dyn Fn(TyId) -> String) -> String {
         Const::Def(d) => format!("def#{}", d.0),
         Const::VariantId(d) => format!("id(def#{})", d.0),
         Const::None { .. } => "none".into(),
+        Const::EmptySequence { .. } => "[]".into(),
     }
 }
 

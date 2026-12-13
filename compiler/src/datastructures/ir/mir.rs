@@ -480,6 +480,9 @@ pub enum Const {
     /// set type, or the error of a failed call
     VariantId(DefId),
     None { ty: TyId },
+    /// the empty list `[]` without storage (`hir::ExprKind::EmptySequence`): the empty slice `[]T` / `[]mut T` (no
+    /// elements, no root), or the uncounted link `&[T]` to the static empty growable array of the runtime
+    EmptySequence { ty: TyId },
 }
 
 // ------------------------------------------------------------------------------------------------

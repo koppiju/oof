@@ -349,6 +349,10 @@ pub enum ExprKind {
     /// `new T(..)` — allocates and initializes; the operand is the initializing value
     New(ExprId),
     NewBuffer,
+    /// the empty list `[]` as a value without storage of its own (`docs/language-reference/src/types/arrays.md`):
+    /// the empty slice `[]T` / `[]mut T`, or a read-only link `&[T]` to the static empty growable array; the type
+    /// says which
+    EmptySequence,
     Discard(ExprId),
     /// `ignore(e)` (D128): `e` is an owning raw pointer converted to its address (`Cast` to `usize`), which consumes
     /// it without freeing the memory; the address is dropped. Written in the source, so not a report entry.
@@ -464,6 +468,7 @@ impl ExprKind {
             | ExprKind::Const(_)
             | ExprKind::None
             | ExprKind::NewBuffer
+            | ExprKind::EmptySequence
             | ExprKind::SizeOf(_)
             | ExprKind::Continue
             | ExprKind::CallValue
@@ -624,6 +629,7 @@ impl ExprKind {
             | ExprKind::Deref(_)
             | ExprKind::New(_)
             | ExprKind::NewBuffer
+            | ExprKind::EmptySequence
             | ExprKind::Discard(_)
             | ExprKind::Leak(_)
             | ExprKind::Assume(_)

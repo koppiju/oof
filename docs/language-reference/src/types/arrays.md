@@ -13,8 +13,9 @@
 The brackets come first: `T[]` (as in C or Java) is an error that names the element type and proposes `[T; N]` or
 `[T]` (*since 0.0.12, preview*; `[]char[] names` is written `[[]char; N] names`).
 
-An array type with `N = 0` is equivalent to `u0` and therefore cannot be used as the type of a variable; the compiler
-warns when such a type is written.
+An array type with `N = 0` is equivalent to `u0`: it stores nothing, so it cannot be the type of a variable, a field
+or a parameter. The error says so and proposes the growable array `[T]` or the slice `[]T` for an empty sequence, which
+the [empty list](#the-empty-list) `[]` converts to.
 
 ## Indexing
 
@@ -61,6 +62,9 @@ convert to a slice of all their elements (`[]u32 all = &a`, see [Conversions](co
 
 Slices are links: they protect the storage they point into in the same way as `&T`. A slice is not created with
 `&` (`&a[1..3]` is an error); `&[T]` is a link to a growable array, not a slice.
+
+The empty list `[]` is the empty slice where a slice is expected (`[]u32 none = []`, an argument `count([])`): it
+links to no storage at all (see [The empty list](#the-empty-list), *since 0.0.16, preview*).
 
 ## Growable arrays
 
@@ -124,6 +128,41 @@ use std.mem::{ HeapErr }
     out
 }
 ```
+
+## The empty list
+
+*Since 0.0.16, preview.* The empty list `[]` has no element to take its type from, so it takes the type that the
+context expects: in a declaration with a type, an argument, a return value, the right operand of `else`, and where it
+meets the other branch of an `if` or `match` (or the other operand of `==`):
+
+| expected type | `[]` is |
+|---|---|
+| `[T; 0]` | the empty array |
+| `[T]` | a new empty growable array; it does not allocate |
+| `[]T`, `[]mut T` | the empty slice: no elements, linked to no storage |
+| `&[T]` | a link to the one static empty growable array; nothing writes through a read-only link, so all of them share it |
+| `&mut [T]`, `&[]T` | a link to a new empty value stored in a temporary, like every linked value (see [Places and values](../expr/index.md#places-and-values)) |
+
+The empty slice and the link to the static empty growable array depend on no temporary and protect no storage, so
+they are valid as long as they are used: as the value of a variable, the branch of an `if`, or the result of a
+function. A missing entry of a map of growable arrays is thus an empty sequence:
+
+```oof
+usize count([]Operator ops) { ops.len }
+
+&[Operator] operators_of(&Map[u32, [Operator]] m, u32 p) { m.get(&p) else [] }
+
+n := count(m.get(&p) else [])                                   // the `?&[Operator]` of `get`, or an empty one
+k := count(if some(l) = m.get(&p) { l[..] } else { [] })        // the branches meet in `[]Operator`
+```
+
+This is the typing of a literal, not a conversion of a value: an empty list never borrows anything, so it does not
+depend on the implicit borrow of an array or growable array as a slice (`[]u32 all = a`), which is to be removed in
+favor of an explicit `&a` (D-2026-12-11c); `[]` stays valid wherever a slice is expected.
+
+Without an expected type `[]` has no type a variable can have (it is an array of `never`, `[never; 0]`): `x := []` is
+an error that asks for the element type, `[u8] x = []` (a growable array) or `[]u8 x = []` (an empty slice).
+`[T; N] a = []` with `N > 0` is an error too.
 
 ## Collection literals
 

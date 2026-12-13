@@ -1880,6 +1880,8 @@ static void *oofrt_realloc(void *payload, size_t old_size, size_t size, size_t a
 }
 #endif
 
+const oofrt_buffer oofrt_empty_buffer = {0};
+
 /* Gives the array `buf` room for `extra` more elements, growing its storage to at least double the capacity. Returns
  * false if that is more than PTRDIFF_MAX bytes (or elements), or, when `fallible`, if no memory is left; `buf` is
  * unchanged then. Panics instead when not `fallible`. The relocation check runs before the storage moves. */

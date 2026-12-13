@@ -5,7 +5,7 @@ use crate::datastructures::ir::mir::{Const, Operand};
 use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::codegen::OptRepr;
+use crate::passes::codegen::{EMPTY_BUFFER, OptRepr};
 use crate::passes::llvm::ir::{Scalar, Value};
 use crate::passes::llvm::layout::Repr;
 use crate::passes::llvm::{Gen, Ll};
@@ -34,7 +34,9 @@ impl Ll<'_, '_> {
     pub(crate) fn const_ty(&self, c: &Const) -> Option<TyId> {
         let common = &self.cx.typed.common;
         match c {
-            Const::Int { ty, .. } | Const::Float { ty, .. } | Const::Str { ty, .. } => Some(*ty),
+            Const::Int { ty, .. } | Const::Float { ty, .. } | Const::Str { ty, .. } | Const::EmptySequence { ty } => {
+                Some(*ty)
+            }
             Const::Bool(_) => Some(common.bool),
             Const::Char(_) => Some(common.char),
             Const::Unit => Some(common.unit),
@@ -124,6 +126,7 @@ impl Ll<'_, '_> {
             Const::Char(c) => Op::Scalar(Value::int(Scalar::I8, *c as i128)),
             Const::Unit => Op::Zst,
             Const::Str { bytes, ty } => self.string(f, bytes, *ty),
+            Const::EmptySequence { ty } => self.empty_sequence(f, *ty),
             Const::Fn(d) => Op::Scalar(self.function_value(*d)?),
             Const::VariantId(d) => Op::Scalar(Value::int(Scalar::I32, self.cx.typed.variant_ids.code(*d) as i128)),
             Const::Def(d) => self.def_constant(f, *d, expected)?,
@@ -156,6 +159,22 @@ impl Ll<'_, '_> {
                 Op::Address(tmp)
             }
             _ => self.new_link(f, ty, data, &Root::Null),
+        }
+    }
+
+    /// The empty list `[]` of type `ty` without storage: the empty slice (no elements, no root), or the uncounted link
+    /// `&[T]` to the static empty growable array of the runtime.
+    fn empty_sequence(&mut self, f: &mut FnLl, ty: TyId) -> Op {
+        match self.cx.kind(ty) {
+            TyKind::Slice { .. } => {
+                let tmp = self.temp(f, ty);
+                self.new_slice(f, ty, &tmp, &Value::null(), &Root::Null, &Value::int(Scalar::I64, 0));
+                Op::Address(tmp)
+            }
+            _ => {
+                let buffer = Value::ptr(self.module.data(EMPTY_BUFFER, false));
+                self.new_link(f, ty, buffer, &Root::Null)
+            }
         }
     }
 

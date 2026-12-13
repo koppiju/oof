@@ -33,14 +33,26 @@ type OverloadSets = BTreeMap<OverloadKey, Vec<(DefId, Vec<TyId>)>>;
 impl<'p> Checker<'p> {
     /// Reports `ty` if it is `u0`-like, which `what` ("a field", ...) cannot have.
     pub(super) fn check_value_ty(&mut self, ty: TyId, span: Span, what: &str) {
-        if self.is_zero_sized_value_ty(ty) {
-            let ts = self.ty_str(ty);
-            let d = self
-                .err(span, format!("{} cannot have type `{}`", what, ts))
-                .note(format!("`{ts}` has no values to store"))
-                .hint("remove it, or give it a type with values");
-            self.emit(d);
+        if !self.is_zero_sized_value_ty(ty) {
+            return;
         }
+        let ts = self.ty_str(ty);
+        let d = self.err(span, format!("{} cannot have type `{}`", what, ts));
+        let d = match self.kind_of(ty) {
+            TyKind::Array { elem, len: 0 } => {
+                let es = self.ty_str(elem);
+                d.note(format!(
+                    "an array of length 0 stores nothing: like `u0`, `{ts}` has no values to store, so it is not a \
+                     type of variables, fields or parameters"
+                ))
+                .hint(format!(
+                    "for an empty sequence use the growable array `[{es}]` or the slice `[]{es}`, which the empty list \
+                     `[]` converts to"
+                ))
+            }
+            _ => d.note(format!("`{ts}` has no values to store")).hint("remove it, or give it a type with values"),
+        };
+        self.emit(d);
     }
 
     // --------------------------------------------------------------------------------------------

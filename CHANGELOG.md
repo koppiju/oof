@@ -8,6 +8,13 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The empty list `[]` takes its type from the context wherever one is expected, also where it meets another
+  branch: an empty array `[T; 0]`, a growable array `[T]`, the empty slice `[]T` / `[]mut T` (linked to no storage)
+  and a link `&[T]` (to one static empty growable array, so it outlives any temporary). `count(m.get(&p) else [])`
+  with a `?&[Operator]` from a map and a parameter `[]Operator`, `if some(l) = m.get(&p) { l[..] } else { [] }` and
+  `&[T] f(..) { m.get(&k) else [] }` now compile; before, `[]` stayed a `[never; 0]` there. `x := []` asks for the
+  element type (`[u8] x = []`), and `[T; 0] a = []` explains that an empty array stores nothing and proposes `[T]` or
+  `[]T`.
 - `unreachable` and `unreachable("reason")` claim that a point is never reached (type `never`: a match arm, an
   `else` branch). The compiler proves the claim with the range analysis of integers, characters and booleans and a
   search of the paths into the point (`_ => unreachable` after `if c == '+' || c == '-'` is proven), and then
