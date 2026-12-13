@@ -234,6 +234,10 @@ tokens.push(Token(0, 0))                // no check
   any link afterwards, whatever the function itself assigns to it; links stored into it escape. The same holds for
   a link variable whose address was given away.
 - The user destructor of a value is a function that is given the value, with its links.
+- Converting a link into a raw pointer (`&x as #T`, `l as #T`) makes the link escape: unsafe code may create a
+  link from the pointer again, and the analysis cannot tell where it points. *Since 0.0.7*, a raw pointer that is
+  only compared (`&*head as #Node == tail as #Node`) is an exception: it is never dereferenced, converted or stored,
+  so no link can come back from it, and converting a link to it is not an escape.
 
 Links that point back into the variable's own region are followed the same way:
 

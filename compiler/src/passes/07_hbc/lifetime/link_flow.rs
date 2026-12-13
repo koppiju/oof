@@ -49,16 +49,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::places::Pos;
+use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
     BasicBlock, Body, Callee, InstrId, Local, Operand, PartialMember, Place, Projection, RETURN_PLACE, RtOpKind,
     Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::TyKind;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::promises::{Promises, Step};
 use crate::passes::hbc::summaries::{Summaries, destroyed_places};
 use crate::passes::hbc::types::{Crossing, TypeRel};
+use crate::passes::mir_build::{effect_of, mentions_of_terminator};
 
 /// The target of a link value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -295,6 +298,8 @@ pub(crate) struct LinkFlow<'r> {
     pub pin_in_place: bool,
     /// the promise holders of the body, which hold the links given to contexts until their promises are joined
     promises: Promises<'r>,
+    /// the raw pointers of the body that are only compared ([`compared_pointers`])
+    compared: BTreeSet<Local>,
 }
 
 /// Places named by a runtime operation (whose roots' metadata it may read or write).
@@ -322,7 +327,8 @@ pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
 
 impl<'r> LinkFlow<'r> {
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body, summaries: &'r Summaries) -> LinkFlow<'r> {
-        LinkFlow { rel, body, summaries, pin_in_place: false, promises: Promises::new(rel, body) }
+        let (promises, compared) = (Promises::new(rel, body), compared_pointers(rel, body));
+        LinkFlow { rel, body, summaries, pin_in_place: false, promises, compared }
     }
 
     /// The analysis in [`Self::pin_in_place`] mode.
@@ -722,8 +728,12 @@ impl<'r> LinkFlow<'r> {
         self.destructor_effects(s, st, ev);
         match st {
             StatementKind::Assign(dest, rv) => {
+                // an address that is only compared gives no access to its target
+                let compared = dest.whole_local().is_some_and(|l| self.compared.contains(&l));
                 let tg = self.rvalue_targets(s, rv);
-                if let Rvalue::RawAddr { place, .. } = rv {
+                if let Rvalue::RawAddr { place, .. } = rv
+                    && !compared
+                {
                     self.escape(s, &self.link_root(s, place), Escape::Stored("a raw pointer".into()), ev);
                 }
                 for o in rv.operands() {
@@ -733,7 +743,9 @@ impl<'r> LinkFlow<'r> {
                         Self::clear(s, h);
                     }
                 }
-                self.assign(s, dest, tg, ev);
+                if !compared {
+                    self.assign(s, dest, tg, ev);
+                }
             }
             StatementKind::DestroyGroup { places, partial, check } => {
                 // a member that only takes part with its storage (the check before a move out of it) keeps its
@@ -1055,6 +1067,41 @@ pub(super) fn addressed_locals(rel: &TypeRel, body: &Body) -> BTreeSet<Local> {
     });
     let in_frame = |p: &&Place| p.global.is_none() && rel.first_crossing(&body.locals, p).1 == Crossing::None;
     linked.filter(in_frame).map(|p| p.local).collect()
+}
+
+/// The raw pointers of a body that are only compared (D161): non-owning raw pointer temporaries and variables
+/// (not parameters) that no statement or terminator uses other than as a whole operand of a comparison, so that
+/// their values never reach a link, a dereference, an integer or other storage. A link converted to such a pointer
+/// (`&*head as #Node == tail as #Node`) or an address taken for it does not escape: nothing can recreate a link or
+/// write through it. Sound because a raw pointer gives access to its target only through a dereference or after its
+/// value reaches another value (an assignment, a cast, a call argument, a field): every use of such a local is a
+/// comparison, which yields only a truth value.
+pub(super) fn compared_pointers(rel: &TypeRel, body: &Body) -> BTreeSet<Local> {
+    let params: BTreeSet<Local> = body.args().collect();
+    let raw = |l: &Local| matches!(rel.kind(body.local(*l).ty), TyKind::Raw { own: false, .. });
+    let mut out: BTreeSet<Local> = (1..body.locals.len() as u32).map(Local).filter(|l| !params.contains(l)).collect();
+    out.retain(raw);
+    for bb in &body.blocks {
+        for st in &bb.statements {
+            let (mut used, _) = effect_of(&st.kind);
+            if let StatementKind::Assign(_, Rvalue::Binary(op, a, b)) = &st.kind
+                && matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge)
+            {
+                for whole in [a, b].into_iter().filter_map(|o| o.place()?.whole_local()) {
+                    if let Some(i) = used.iter().position(|l| *l == whole) {
+                        used.swap_remove(i);
+                    }
+                }
+            }
+            used.iter().for_each(|l| {
+                out.remove(l);
+            });
+        }
+        mentions_of_terminator(&bb.terminator).iter().for_each(|l| {
+            out.remove(l);
+        });
+    }
+    out
 }
 
 /// Whether all crossings go through owners and growable arrays: the place stays inside the region of its base.
