@@ -188,7 +188,7 @@ mod tests {
     /// Every construct the generator knows shows up in a small sample of programs.
     #[test]
     fn constructs_are_generated() {
-        let sample: String = (0..100).map(|seed| generate(seed, Limits::default())).collect();
+        let sample: String = (0..200).map(|seed| generate(seed, Limits::default())).collect();
         for construct in [
             ":= context {",
             "fz_wait(&fz_f",
@@ -210,6 +210,7 @@ mod tests {
             "fg_join(&mut *xs[",
             "(&mut xs, ",
             "fg_each(&mut xs, ",
+            "(unsafe &*(&",
         ] {
             assert!(sample.contains(construct), "no `{construct}` in the sample");
         }

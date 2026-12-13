@@ -226,6 +226,13 @@ impl Gen {
             let hi = lo + self.rng.below(3);
             return Some(format!("{}[{lo}..{hi}]", p.access));
         }
+        if let Ty::Link(..) = ty
+            && self.rng.chance(10)
+        {
+            // a round trip through a raw pointer: the link created from it counts like the link itself
+            let raw = if m { "#mut " } else { "#" };
+            return Some(format!("(unsafe {amp}*({amp}{} as {raw}{target}))", p.text));
+        }
         Some(format!("{amp}{}", p.text))
     }
 
