@@ -29,6 +29,16 @@ if some(x) = cache.lookup(key) {
 if Shape::Circle(r) = s { area = 3.14 * r * r }
 ```
 
+If `e` is a call of a [fallible function](../errors.md) and `p` is an `Ok(..)` or `Err(..)` pattern (bare or written
+`Result::Ok(..)`), the call is not handled but taken as its [`Result[T, E]` value](../types/results.md#matching-a-call),
+as if it were stored in a variable first. Any other pattern matches the value of the call, so the call must be
+handled (*since 0.0.9-preview*, D228):
+
+```oof
+if Err(e) = parse(text) { io::println(f"not a number: {e}") }
+if some(x) = lookup(key)! { use_value(x) }     // `?T lookup(..) !E`: the optional is matched after `!`
+```
+
 ### `if` as an expression
 
 An `if` with an `else` branch has a value: the value of the executed block. If the task expects a type `T`
@@ -86,6 +96,10 @@ loop ends. The condition may be a pattern condition, whose bindings are in scope
 ```oof
 while some(n) = stack.pop() {
     process(n)
+}
+
+while Ok(t) = next_token(&mut ts) {            // reads tokens up to the first error
+    process(t)
 }
 ```
 

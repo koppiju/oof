@@ -8,6 +8,13 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- A call of a fallible function can be matched by `Result` patterns without storing it first:
+  `while Ok(e) = parse_expression(ts) { .. }`, `if Err(e) = f()` and `match f() { Ok(v) => .., Err(e) => .. }` take
+  the call as its `Result[T, E]` value, like `r := f()` followed by the match. Bare `Ok`/`Err` are resolved from the
+  result type and the bindings get the substituted types; before, the call was reported as unhandled. With another
+  pattern (`if some(x) = f()`) the call must still be handled, and the error now points at the pattern and proposes
+  `Ok(x) = f()` or a handler. A `match` on a call that is reported as unhandled no longer warns about unreachable
+  arms.
 - The empty list `[]` takes its type from the context wherever one is expected, also where it meets another
   branch: an empty array `[T; 0]`, a growable array `[T]`, the empty slice `[]T` / `[]mut T` (linked to no storage)
   and a link `&[T]` (to one static empty growable array, so it outlives any temporary). `count(m.get(&p) else [])`

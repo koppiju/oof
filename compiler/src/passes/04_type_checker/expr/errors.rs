@@ -50,8 +50,8 @@ impl<'p> Checker<'p> {
     }
 
     /// The fallible call `call` is not handled: reports it and returns an error expression. Other expressions are
-    /// returned unchanged.
-    pub(super) fn require_handled(&mut self, call: ExprId) -> ExprId {
+    /// returned unchanged. `pattern`: the pattern (no `Result` pattern) that the call is the scrutinee of.
+    pub(super) fn require_handled(&mut self, call: ExprId, pattern: Option<Span>) -> ExprId {
         let TyKind::Result { err: error_ty, .. } = self.kind_of(self.ety(call)) else { return call };
         let (span, origin) = (self.ex(call).span, self.ex(call).origin);
         let msg = format!("unhandled errors of `{}` from {}", self.ty_str(error_ty), self.callee_desc(call));
@@ -70,7 +70,18 @@ impl<'p> Checker<'p> {
                     .note("`catch` binds as loosely as `else`: it handles the whole expression to its left")
                     .hint(format!("put the operand and the handler in parentheses: `{parenthesized}`"))
             }
-            None => d.hint("handle the errors with `catch { .. }`, forward them with `!`, or panic with `!!`"),
+            None => match pattern {
+                Some(pat) => {
+                    let (call_text, pat_text) = (self.source_text(span), self.source_text(pat));
+                    d.local_label(pat, format!("`{pat_text}` matches the value of the call, which may not exist"))
+                        .note("only `Ok(..)` and `Err(..)` patterns match the outcome of a call, as a `Result` value")
+                        .hint(format!(
+                            "match the outcome with `Ok(x)` / `Err(e)` patterns (`if Ok(x) = {call_text} {{ .. }}`), \
+                             or handle the errors first: `{call_text} catch {{ .. }}`, `{call_text}!` or `{call_text}!!`"
+                        ))
+                }
+                None => d.hint("handle the errors with `catch { .. }`, forward them with `!`, or panic with `!!`"),
+            },
         };
         self.reject(d, origin)
     }

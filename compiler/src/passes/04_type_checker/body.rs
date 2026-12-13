@@ -85,9 +85,10 @@ pub(super) struct BodyCx {
     pub context_depth: u32,
     /// the error types that the lambda being checked forwards and raises, if it infers its error type (D228)
     pub lambda_errors: Vec<TyId>,
-    /// set while the initializer of a variable without a declared type is checked: a call's outcome there is stored
-    /// as a result (`r := f()`, D228). Only the outermost expression sees it
-    pub store_outcome: bool,
+    /// what the outermost expression being checked does with a call's outcome: stored as a result in the initializer
+    /// of a variable without a declared type (`r := f()`, D228) and in a scrutinee matched by `Result` patterns
+    /// (`Ok(v) = f()`). Only the outermost expression sees it
+    pub outcome_use: OutcomeUse,
     /// set while checking the place of a `lock` target: `sync` variables may be named
     pub allow_sync: bool,
     /// the `lock` blocks around the code being checked, innermost last (inner locks, D142)
@@ -112,6 +113,19 @@ pub(super) struct BodyCx {
     /// (`*s.get(7) catch ..`, `a + f() catch ..`): its unhandled calls explain that the `catch` applies to the whole
     /// operand (D241)
     pub catch_operand: Option<CatchOperand>,
+}
+
+/// What the outermost expression being checked does with the outcome of a fallible call (D228).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum OutcomeUse {
+    /// it must be handled (`catch`, `!`, `!!`)
+    #[default]
+    Handle,
+    /// it is stored as a `Result[T, E]` value (`r := f()`, `Ok(v) = f()`)
+    Store,
+    /// it must be handled, and it is the scrutinee of a pattern (written at the span) that is no `Result` pattern:
+    /// the error suggests matching `Ok(..)` instead
+    NonResultPattern(Span),
 }
 
 /// What the operand of a `?.` / `?->` in an optional chain stands for while the rest of the chain is checked.

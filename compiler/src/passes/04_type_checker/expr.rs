@@ -38,6 +38,7 @@ mod unpacking;
 
 use super::infer::{InferTable, beyond_float_range};
 use super::types::{int_suffix_ty, primitive};
+use super::body::OutcomeUse;
 use super::{Checker, path_str};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{self, ExprId, ExprKind, Lit};
@@ -123,7 +124,7 @@ impl<'p> Checker<'p> {
     fn check_expr_kind(&mut self, e: &ast::Expr, ex: Expect) -> ExprId {
         use ast::ExprKind as K;
         let (span, origin) = (e.span, e.id);
-        let store = std::mem::take(&mut self.b.store_outcome);
+        let outcome_use = std::mem::take(&mut self.b.outcome_use);
         match &e.kind {
             K::Lit(lit) => self.check_lit(lit, false, span, origin),
             K::Path { path, type_args } => self.check_path_expr(path, type_args, ex, span, origin),
@@ -180,10 +181,11 @@ impl<'p> Checker<'p> {
                 if self.expects_result(ex) {
                     return call;
                 }
-                if store {
-                    return self.store_outcome(call);
+                match outcome_use {
+                    OutcomeUse::Store => self.store_outcome(call),
+                    OutcomeUse::Handle => self.require_handled(call, None),
+                    OutcomeUse::NonResultPattern(pat) => self.require_handled(call, Some(pat)),
                 }
-                self.require_handled(call)
             }
             K::Field { base, name } => self.check_field(base, name, span, origin),
             K::Index { base, index } => self.check_index(base, index, ex, span, origin),

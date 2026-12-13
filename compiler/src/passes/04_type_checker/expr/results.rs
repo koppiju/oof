@@ -8,13 +8,16 @@
 //! - returning a stored result from a fallible function as its outcome: forwarded like `r!`.
 //!
 //! Handling a stored result with `catch`, `!` or `!!` is the handling of a call (`errors.rs`), and `match` tells
-//! `Ok(v)` from `Err(e)` like for any enum. Losing a result unhandled is an error.
+//! `Ok(v)` from `Err(e)` like for any enum. A call matched by `Result` patterns (`if Ok(v) = f()`, `while`, `match`)
+//! is stored like `r := f()` first. Losing a result unhandled is an error.
 
 use super::Expect;
+use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind, Handler};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
+use crate::passes::type_checker::body::OutcomeUse;
 use crate::passes::type_checker::coerce::{RANK_WIDEN, RANK_WRAP};
 
 impl Checker<'_> {
@@ -42,6 +45,21 @@ impl Checker<'_> {
             }
             _ => false,
         }
+    }
+
+    /// What a scrutinee matched by the patterns `pats` does with the outcome of a call: a call matched by `Result`
+    /// patterns (`Ok(..)`, `Err(..)`, bare or written `Result::Ok(..)`; bindings and `_` may stand beside them) is
+    /// stored as a result, like `r := f()` followed by the match. Any other pattern needs the call handled, and its
+    /// error points at the pattern.
+    pub(super) fn scrutinee_outcome_use(pats: &[&ast::Pat]) -> OutcomeUse {
+        let mut matches_result = false;
+        for p in pats {
+            match result_pattern(p) {
+                Some(is_result) => matches_result |= is_result,
+                None => return OutcomeUse::NonResultPattern(p.span),
+            }
+        }
+        if matches_result { OutcomeUse::Store } else { OutcomeUse::Handle }
     }
 
     /// The outcome of the call `call` stored as a value (`r := f()`): of the type `Result[T, E]` of the outcome.
@@ -132,5 +150,21 @@ impl Checker<'_> {
     /// Whether a statement may not drop a value of type `ty`: a stored result.
     pub(super) fn is_result_value(&mut self, ty: TyId) -> bool {
         self.result_parts(ty).is_some()
+    }
+}
+
+/// Whether `p` matches a `Result` by its variants (`Some(true)`: `Ok(..)`, `Err(..)`, `Result::Ok(..)` or an `|` of
+/// them), matches any value (`Some(false)`: a binding, `_`, or an `|` with one of those), or is another pattern (`None`).
+fn result_pattern(p: &ast::Pat) -> Option<bool> {
+    let is_result_variant = |path: &ast::Path| match path.segments.as_slice() {
+        [.., prefix, last] => prefix.name == "Result" && matches!(last.name.as_str(), "Ok" | "Err"),
+        [last] => matches!(last.name.as_str(), "Ok" | "Err"),
+        [] => false,
+    };
+    match &p.kind {
+        ast::PatKind::Wild | ast::PatKind::Binding { .. } => Some(false),
+        ast::PatKind::Path(path) | ast::PatKind::Variant { path, .. } => is_result_variant(path).then_some(true),
+        ast::PatKind::Or(alts) => alts.iter().try_fold(false, |any, a| Some(any | result_pattern(a)?)),
+        _ => None,
     }
 }

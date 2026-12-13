@@ -32,7 +32,7 @@ impl<'p> Checker<'p> {
                 Cond::Expr(self.check_coerce(e, b))
             }
             ast::Cond::Pattern { pat, expr } => {
-                let (s, cx, ty) = self.check_scrutinee(expr);
+                let (s, cx, ty) = self.check_scrutinee(expr, &[pat]);
                 let mut bound = Vec::new();
                 let ty = match self.optional_pattern_on_plain_form(pat, expr, s, ty) {
                     Some(d) => {

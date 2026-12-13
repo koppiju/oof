@@ -63,6 +63,30 @@ Result[u32, ParseErr] none = Err(ParseErr::Empty)
 8. `Result[T, E]` implements [`Fmt`](../../stdlib-reference/book/fmt.html) if `T` and `E` do (*since 0.0.9-preview*,
    D241): `{r}` writes `Ok(5)` or `Err(BadDigit)`, with the value and the error formatted as they are on their own.
 
+## Matching a call
+
+A call of a fallible function can be matched directly: in `if p = f()`, `while p = f()` and `match f() { .. }`, the
+call is taken as its `Result[T, E]` value, exactly as if it were stored first (`r := f()` and then matched), when
+the patterns are `Result` patterns (*since 0.0.9-preview*, D228):
+
+```oof
+while Ok(t) = next_token(&mut ts) { tokens.push(t) }     // stops at the first error
+if Err(e) = save(doc) { io::println(f"not saved: {e}") }
+match digit(c) {
+    Ok(v)  => use(v),                          // v: u32
+    Err(e) => io::println(f"failed: {e}"),     // e: ParseErr
+}
+```
+
+1. The patterns are `Result` patterns if one of them is an `Ok(..)` or `Err(..)` pattern (bare or written
+   `Result::Ok(..)`, also inside `|`) and all others are such patterns, bindings or `_`. `Ok` and `Err` are resolved
+   from the type of the result, like the variants of any enum.
+2. With any other pattern (`some(x)`, `none`, a literal, a variant of another enum) the pattern matches the value of
+   the call, so the call must be handled: `if some(x) = f()!`. The error for an unhandled call there points at the
+   pattern and proposes the `Ok(..)` form or a handler. A call matched only by bindings or `_` must be handled too.
+3. The result is a temporary of the condition or `match`: its payloads are moved into the bindings or destroyed when
+   the block ends, exactly as for a stored result.
+
 ## Results and optionals
 
 A result may hold an optional and an optional may hold a result.
