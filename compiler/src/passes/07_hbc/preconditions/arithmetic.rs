@@ -166,13 +166,17 @@ impl<'a, 'r> Arithmetic<'a, 'r> {
              large",
             site.int.name()
         );
+        // there is no saturating multiplication operator, only the method of `std.num`
+        let saturating = match site.op {
+            BinOp::Mul => format!("`{a}.saturating_mul({b})`"),
+            op => format!("`{}|`", op_symbol(op)),
+        };
         let hint = format!(
             "add the preconditions `{a} <= {c}` and `{b} <= {c}` to the parameters `{a}` and `{b}` of `{function}` (or \
              other bounds whose {} fits in `{}`); the callers then show them where they call `{function}`. Or use \
-             wrapping (`{}%`) or saturating (`{}|`) arithmetic where overflow is intended.",
+             wrapping (`{}%`) or saturating ({saturating}) arithmetic where overflow is intended.",
             if site.op == BinOp::Mul { "product" } else { "sum" },
             site.int.name(),
-            op_symbol(site.op),
             op_symbol(site.op),
         );
         Some(Advice { why, remedy: Remedy { hint, insertion: None } })

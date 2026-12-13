@@ -1,0 +1,13 @@
+//@ compile-fail: the sites not shown need their own remedies (`--report=panics` lists them with their reasons); or remove `@nopanic`
+// More sites than the error labels: its help points to the report for the others.
+use std.num
+
+@nopanic
+i64 sum7([]char s) {
+    i64::parse(s)!! +% i64::parse(s)!! +% i64::parse(s)!! +% i64::parse(s)!! +% i64::parse(s)!! +% i64::parse(s)!!
+        +% i64::parse(s)!!
+}
+
+u8 main() {
+    sum7("1") as u8
+}

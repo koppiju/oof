@@ -8,6 +8,14 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The help of a `@nopanic`, `@noalloc` or `@nowait` error fits the sites it reports: each labelled site and call
+  contributes its own remedy, once, in order. A `push` in `@nopanic` code is answered with its fallible form
+  ("write `log.try_push(x)` instead: it fails with `HeapErr::OutOfMemory` ..."), an overflow with bounds on the
+  operands of that operator, its wrapping and saturating forms and `checked_add` and friends, `!!` with `catch` or
+  `!`, a runtime check with the "how to remove it" advice of its report entry, a call of a library function with a
+  `try_` form with that form. When the error labels only some of the sites, the help points to `--report=panics`
+  (`allocs`, `waits`) for the others; removing the attribute stays the last option. The precondition advice for a
+  multiplication no longer suggests a saturating `*|`, which does not exist; it names `saturating_mul`.
 - The branch after `else` may be an expression without braces: `if c { .. } else return x`, `else break`,
   `else oof::Missing`, `x := if c { 1 } else 2`. It extends as far as an expression does and ends with the statement.
   Braces stay required after the conditions of `if` and `else if`; a missing one is now reported as such, with a

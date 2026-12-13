@@ -1,0 +1,13 @@
+//@ compile-fail: write `log.try_push(x)` instead: it fails with `HeapErr::OutOfMemory` (`std.mem`) instead of panicking when no memory is left; handle the error with `catch` or forward it with `!`; or remove `@nopanic`
+// The help of a `push` in `@nopanic` code names its fallible form, written for the site.
+
+@nopanic
+u0 record(&mut [i64] log, i64 x) {
+    log.push(x)
+}
+
+u8 main() {
+    mut v := new [i64]
+    record(&mut v, 1)
+    v.len as u8
+}
