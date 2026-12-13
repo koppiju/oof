@@ -11,7 +11,7 @@
 //! are left to the grammar. Keywords in the holes of f-strings are classified too.
 //!
 //! Names are classified by the symbol table (uses and declarations), primitive types and type parameters by their
-//! names; keywords and attributes come from the tokens of the file. A position keeps the first classification it
+//! names, the indexes of tuple elements (`t.0`) as properties; keywords and attributes come from the tokens of the file. A position keeps the first classification it
 //! gets in that order.
 
 use lsp_types::{
@@ -115,6 +115,7 @@ impl FileView<'_> {
         let mut tokens = self.symbol_tokens();
         let promise_fns = move_call_tokens(&lexed, &mut tokens);
         tokens.extend(promise_fns);
+        tokens.extend(tuple_element_tokens(&lexed));
         let names: Vec<(Span, &str)> = lexed
             .iter()
             .filter_map(|t| match &t.kind {
@@ -246,6 +247,28 @@ fn move_call_tokens(lexed: &[crate::passes::lexer::Token], tokens: &mut [Token])
         }
     }
     builtin
+}
+
+/// The indexes of tuple elements (`0` and `1` in `t.0.1`, D153): the numbers right after a `.`, classified as
+/// properties like the names of fields (they have no symbols); also in the holes of f-strings.
+fn tuple_element_tokens(lexed: &[crate::passes::lexer::Token]) -> Vec<Token> {
+    let mut out = Vec::new();
+    for (i, t) in lexed.iter().enumerate() {
+        match &t.kind {
+            TokenKind::FStr(parts) => {
+                for part in parts {
+                    if let FPart::Hole(hole) = part {
+                        out.extend(tuple_element_tokens(&hole.tokens));
+                    }
+                }
+            }
+            TokenKind::Int { suffix: None, .. } if i > 0 && lexed[i - 1].kind == TokenKind::Punct(Punct::Dot) => {
+                out.push(Token { span: t.loc, ty: TokenType::Property, modifiers: 0 });
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The token type of the keyword `k`; `None` for the keywords left to the grammar (see the module documentation).

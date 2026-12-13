@@ -72,7 +72,8 @@ impl<'a> TyCx<'a> {
             | TyKind::Param { .. } => false,
             TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
             TyKind::Ext { .. } => unreachable!("monomorphization erases `ext` types"),
-            TyKind::Tuple(_) => unreachable!("monomorphization replaces tuple types by structs"),
+            // the language server asks about the types of the type checker, which has tuple types
+            TyKind::Tuple(elems) => elems.iter().all(|e| self.is_copy(*e)),
         }
     }
 

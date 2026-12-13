@@ -4,6 +4,8 @@ use std::collections::HashMap;
 
 use lsp_types::{DocumentSymbol, Hover, HoverContents, Location, MarkupContent, MarkupKind, Position, SymbolKind as LspKind};
 
+use crate::datastructures::ir::hir::ExprKind;
+use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{Symbol, SymbolId, SymbolKind, SymbolTable};
 use crate::utils::diag::Diag;
 
@@ -16,14 +18,34 @@ impl FileView<'_> {
         let offset = self.offset(position)?;
         let symbol = self.table().at(self.module, offset);
         let residual: Vec<&Diag> = self.analysis.residual.iter().filter(|d| self.covers(d, offset)).collect();
+        let element = if symbol.is_none() { self.tuple_element_at(offset) } else { None };
         let mut sections: Vec<String> = symbol.iter().map(|(id, _)| symbol_text(self.table(), *id)).collect();
+        sections.extend(element.iter().map(|(text, _)| text.clone()));
         sections.extend(residual.iter().map(|d| residual_text(d)));
         if sections.is_empty() {
             return None;
         }
-        let span = symbol.map(|(_, span)| span).or_else(|| residual.first().map(|d| d.span))?;
+        let span = symbol.map(|(_, span)| span).or(element.map(|(_, span)| span));
+        let span = span.or_else(|| residual.first().map(|d| d.span))?;
         let contents = MarkupContent { kind: MarkupKind::Markdown, value: sections.join("\n\n---\n\n") };
         Some(Hover { contents: HoverContents::Markup(contents), range: self.range(span) })
+    }
+
+    /// The hover text of the tuple element whose index (`0` in `t.0`, D153) is at `offset`, with the span of the
+    /// index: tuple elements have no declarations, so they are found in the typed body.
+    fn tuple_element_at(&self, offset: usize) -> Option<(String, Span)> {
+        let body = self.body_at(offset)?;
+        let source = &self.analysis.program.module(self.module).source;
+        body.body.exprs.iter().find_map(|e| {
+            let ExprKind::Field { base, field: None, index } = e.kind else { return None };
+            let digits = source.get(..e.span.hi)?.len() - source[..e.span.hi].trim_end_matches(|c: char| c.is_ascii_digit()).len();
+            let span = Span::new(e.span.hi - digits, e.span.hi);
+            if digits == 0 || offset < span.lo || offset > span.hi {
+                return None;
+            }
+            let tuple = self.ty_text(body.body.expr(base).ty);
+            Some((format!("```oof\n{} {index}\n```\n\n*element* of `{tuple}`", self.ty_text(e.ty)), span))
+        })
     }
 
     /// Whether the diagnostic `d` is located in this file at `offset`.

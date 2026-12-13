@@ -24,6 +24,8 @@ use lsp_types::{Position, Range};
 use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{SymbolId, SymbolTable};
 use crate::datastructures::types::def::ModuleId;
+use crate::datastructures::types::display::render_ty_aliased;
+use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::SourceProvider;
 
 use super::analysis::ProgramAnalysis;
@@ -53,6 +55,14 @@ impl<'a> FileView<'a> {
 
     fn range(&self, span: Span) -> Option<Range> {
         Some(self.files.index(self.module)?.range(span))
+    }
+
+    /// The source form of the type `ty` (as the type checker shows it, with alias names).
+    fn ty_text(&self, ty: TyId) -> String {
+        let Some(typed) = self.analysis.typed.as_ref() else { return String::new() };
+        let program = &self.analysis.program;
+        let alias_of = |t: TyId| typed.aliases.name_of(&typed.types, self.module, t);
+        render_ty_aliased(ty, &mut |t| typed.types.kind(t).clone(), &|d| program.def(d).name.clone(), &alias_of)
     }
 
     /// The symbol named at `position`, with the span of the name.
