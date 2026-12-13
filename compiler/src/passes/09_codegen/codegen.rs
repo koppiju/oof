@@ -165,8 +165,9 @@ pub(crate) struct Cx<'a> {
     statics: String,
     sites: HashMap<InstrId, String>,
     strings: HashMap<Vec<u8>, String>,
-    /// whether the table of error id names (`oof_error_names`) has been emitted
-    error_names_done: bool,
+    /// whether the tables of error id names have been emitted, indexed by whether the names are qualified: the ids
+    /// alone (`oof_error_ids`, `ID`), the qualified names (`oof_error_names`, `Set::ID`)
+    error_names_done: [bool; 2],
 
     line_cache: HashMap<ModuleId, Vec<usize>>,
 }
@@ -217,7 +218,7 @@ impl<'a> Cx<'a> {
             statics: String::new(),
             sites: HashMap::new(),
             strings: HashMap::new(),
-            error_names_done: false,
+            error_names_done: [false; 2],
             line_cache: HashMap::new(),
         }
     }

@@ -9,7 +9,8 @@
 //! { mut f := <formatter>; Print(f, "x = {:>8}", x); Fmt::fmt(&p, &mut f); Println(f, "") }
 //! ```
 //!
-//! Numbers, `u1`, `char` and strings (`[]char`, `[N]char`, `[char]`) are written by the formatting intrinsics
+//! Numbers, `u1`, `char`, strings (`[]char`, `[N]char`, `[char]`) and error ids (`NOT_FOUND`, with the alternate
+//! form `{e:#}` `IoErr::NOT_FOUND`, D154) are written by the formatting intrinsics
 //! (consecutive ones by one `Print` with a template, see `utils::format_spec`); other values by their `Fmt::fmt`,
 //! a call the later passes see like any other. Holes are evaluated from left to right while the text is written.
 
@@ -39,7 +40,7 @@ enum Target {
 
 /// How a value of a hole is written.
 enum HoleKind {
-    /// by the formatting intrinsics: numbers, `u1`, `char`
+    /// by the formatting intrinsics: numbers, `u1`, `char` and error ids
     Primitive,
     /// a string, written as a slice `[]char`
     Text,
@@ -234,7 +235,9 @@ impl<'p> Checker<'p> {
     fn hole_kind(&mut self, t: TyId, span: Span) -> Option<HoleKind> {
         let ch = self.common.char;
         match self.kind_of(t) {
-            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => Some(HoleKind::Primitive),
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Errset(_) => {
+                Some(HoleKind::Primitive)
+            }
             TyKind::Slice { elem, .. } | TyKind::Array { elem, .. } | TyKind::Buffer(elem) if elem == ch => {
                 Some(HoleKind::Text)
             }
@@ -248,7 +251,7 @@ impl<'p> Checker<'p> {
                 let ts = self.ty_str(t);
                 let d = self
                     .err(span, format!("a value of type `{ts}` cannot be formatted"))
-                    .note("formattable are numbers, `u1`, `char`, strings and the types implementing `Fmt`");
+                    .note("formattable are numbers, `u1`, `char`, strings, error ids and the types implementing `Fmt`");
                 let d = match k {
                     TyKind::Struct { .. } => {
                         d.hint(format!("add `@impl(Fmt)` to the declaration of `{ts}`, or implement `Fmt` for it"))
@@ -263,8 +266,8 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The format specification must fit the value: a radix only for integers, any specification only for the
-    /// values the intrinsics write.
+    /// The format specification must fit the value: a radix only for integers, the alternate form `#` only for error
+    /// ids, any specification only for the values the intrinsics write.
     fn check_spec(&mut self, kind: &HoleKind, t: TyId, spec: FormatSpec, span: Span) {
         if spec == FormatSpec::default() {
             return;
@@ -272,10 +275,13 @@ impl<'p> Checker<'p> {
         let ts = self.ty_str(t);
         let problem = match kind {
             HoleKind::Fmt => {
-                Some("format specifications apply to numbers, `u1`, `char` and strings; `Fmt` writes the rest")
+                Some("format specifications apply to numbers, `u1`, `char`, strings and error ids; `Fmt` writes the rest")
             }
             _ if spec.has_radix() && !matches!(self.kind_of(t), TyKind::Int(_)) => {
                 Some("`x`, `X`, `o` and `b` write integers in another radix")
+            }
+            _ if spec.alternate && !matches!(self.kind_of(t), TyKind::Errset(_)) => {
+                Some("`#` writes an error id with its error set, `IoErr::NOT_FOUND`")
             }
             _ => None,
         };

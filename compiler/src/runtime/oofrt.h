@@ -547,6 +547,8 @@ void oofrt_fmt_f64(void *sink, double v, const oofrt_spec *spec);
 void oofrt_fmt_bool(void *sink, bool v, const oofrt_spec *spec);
 void oofrt_fmt_char(void *sink, uint8_t c, const oofrt_spec *spec);
 void oofrt_fmt_str(void *sink, const uint8_t *bytes, size_t len, const oofrt_spec *spec);
+/* a NUL-terminated name, e.g. of an error id */
+void oofrt_fmt_cstr(void *sink, const char *s, const oofrt_spec *spec);
 
 /* text buffers (`.to_str()`, used by `std.fmt`) */
 void *oofrt_text_new(void);

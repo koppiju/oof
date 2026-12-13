@@ -128,6 +128,26 @@ Config load_or_default([]char path) !AppErr {
 }
 ```
 
+### Printing errors
+
+*Since 0.0.7 (D154).* Every error set implements [`Fmt`](../../stdlib-reference/book/fmt.html), so a caught error can
+always be printed: `{e}` writes its id, `{e:#}` the id qualified by the error set that declares it. This holds for
+combined sets too; the qualification names the declaring set, not the union the error was caught as:
+
+```oof
+errset ParseErr ( EMPTY, BAD_DIGIT )
+errset RangeErr ( TOO_BIG )
+errset NumErr = ParseErr | RangeErr
+
+u32 v = parse(input) catch e {                  // e: NumErr
+    io::println(f"failed: {e} ({e:#})")         // failed: TOO_BIG (RangeErr::TOO_BIG)
+    0
+}
+```
+
+An error id is padded like a string (`{e:>12}`), can be passed where a `Fmt` bound is required, and `e.to_str()` is
+its id as a `[char]`. The ids of `oof::NAME!!` (below) are no values; they appear in the panic message only.
+
 ### Matching errors
 
 A [`match`](expr/match.md) on a value of an error set type `E` has arms whose patterns are error ids of `E`.

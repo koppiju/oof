@@ -121,21 +121,24 @@ impl Cx<'_> {
         name
     }
 
-    /// Name of the static table of the names (`Set::ID`) of all error ids, indexed by their numbers (book:
-    /// `errors.md#panics`).
-    pub(crate) fn error_names(&mut self) -> &'static str {
-        const NAME: &str = "oof_error_names";
-        if !self.error_names_done {
-            self.error_names_done = true;
+    /// Name of the static table of the names of all error ids, indexed by their numbers: qualified by their error
+    /// sets (`Set::ID`, what panics print, book: `errors.md#panics`, and `{e:#}`) or not (`ID`, `{e}`, D154).
+    pub(crate) fn error_names(&mut self, qualified: bool) -> &'static str {
+        let name = if qualified { "oof_error_names" } else { "oof_error_ids" };
+        if !std::mem::replace(&mut self.error_names_done[usize::from(qualified)], true) {
             let mut names = vec![c_str(b"?")];
             for id in &self.typed.errors.ids {
                 let def = self.program.def(*id);
-                let set = def.parent.map(|p| self.program.def(p).name.as_str()).unwrap_or("?");
-                names.push(c_str(format!("{}::{}", set, def.name).as_bytes()));
+                let text = match (qualified, def.parent) {
+                    (true, Some(set)) => format!("{}::{}", self.program.def(set).name, def.name),
+                    (true, None) => format!("?::{}", def.name),
+                    (false, _) => def.name.clone(),
+                };
+                names.push(c_str(text.as_bytes()));
             }
-            let _ = writeln!(self.statics, "static const char *const {NAME}[] = {{{}}};", names.join(", "));
+            let _ = writeln!(self.statics, "static const char *const {name}[] = {{{}}};", names.join(", "));
         }
-        NAME
+        name
     }
 
     /// Name of the static `oofrt_site` of an instrumentation site (code, item, file, line, column; what runtime

@@ -659,3 +659,7 @@ void oofrt_fmt_str(void *sink, const uint8_t *bytes, size_t len, const oofrt_spe
     }
     oofrt_out_padded(sink, (const char *)bytes, len, spec, false);
 }
+
+void oofrt_fmt_cstr(void *sink, const char *s, const oofrt_spec *spec) {
+    oofrt_fmt_str(sink, (const uint8_t *)s, strlen(s), spec);
+}

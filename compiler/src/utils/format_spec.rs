@@ -1,5 +1,5 @@
 //! Format specifications of f-string holes (D115, `docs/language-reference/src/lexical/literals.md#f-strings`):
-//! `{x:>8}`, `{x:.2}`, `{x:08x}`, and the templates of the formatting intrinsics, in which the holes are replaced by
+//! `{x:>8}`, `{x:.2}`, `{x:08x}`, `{e:#}`, and the templates of the formatting intrinsics, in which the holes are replaced by
 //! their specifications (`"x = {:>8}\n"`). The lexer parses the specifications of f-strings, the type checker
 //! builds the templates and the code generator reads them back.
 
@@ -29,11 +29,13 @@ pub enum Radix {
     Binary,
 }
 
-/// `[[fill]align][0][width][.precision][x|X|o|b]`
+/// `[[fill]align][#][0][width][.precision][x|X|o|b]`
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FormatSpec {
     pub fill: u8,
     pub align: Align,
+    /// `#`, the alternate form: an error id with its error set, `IoErr::NOT_FOUND` (D154)
+    pub alternate: bool,
     /// `0`: numbers are padded with zeros after the sign
     pub zero: bool,
     /// the minimum width in bytes (0: none)
@@ -45,7 +47,7 @@ pub struct FormatSpec {
 
 impl Default for FormatSpec {
     fn default() -> Self {
-        FormatSpec { fill: b' ', align: Align::Auto, zero: false, width: 0, precision: None, radix: Radix::Decimal }
+        FormatSpec { fill: b' ', align: Align::Auto, alternate: false, zero: false, width: 0, precision: None, radix: Radix::Decimal }
     }
 }
 
@@ -71,6 +73,10 @@ impl FormatSpec {
             (spec.fill, spec.align, i) = (b[0], align_of(b[1]).unwrap_or_default(), 2);
         } else if let Some(a) = b.first().and_then(|c| align_of(*c)) {
             (spec.align, i) = (a, 1);
+        }
+        if b.get(i) == Some(&b'#') {
+            spec.alternate = true;
+            i += 1;
         }
         if b.get(i) == Some(&b'0') {
             spec.zero = true;
@@ -129,6 +135,9 @@ impl FormatSpec {
                 s.push(self.fill as char);
             }
             s.push(a);
+        }
+        if self.alternate {
+            s.push('#');
         }
         if self.zero {
             s.push('0');
@@ -232,6 +241,10 @@ mod tests {
         assert!(FormatSpec::parse("q").unwrap_err().contains("unknown format"));
         assert!(FormatSpec::parse(".").is_err());
         assert!(FormatSpec::parse("8x!").is_err());
+        let s = FormatSpec::parse("#").unwrap();
+        assert!(s.alternate && s.text() == "#");
+        let s = FormatSpec::parse("#>#10").unwrap();
+        assert_eq!((s.fill, s.align, s.alternate, s.width, s.text().as_str()), (b'#', Align::Right, true, 10, "#>#10"));
     }
 
     #[test]
