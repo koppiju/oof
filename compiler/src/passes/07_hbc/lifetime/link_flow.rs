@@ -513,9 +513,10 @@ impl<'r> LinkFlow<'r> {
         }
         match pos {
             Pos::In { local, .. } if local == RETURN_PLACE => {
-                // an owning value in the return place belongs to no carrier any more
+                // an owning value in the return place belongs to no carrier any more; for the callers it arrives
+                // in the call's destination, which their own analysis follows
                 if into.owning {
-                    Self::depart(s, ev);
+                    Self::mark_departed(s);
                 }
                 self.escape(s, &tg, Escape::Returned, ev)
             }
@@ -563,15 +564,21 @@ impl<'r> LinkFlow<'r> {
     /// Records that a value that owns heap storage leaves the regions of the function's locals (see
     /// [`departed`](Self::departed); the mark is kept under the return place, which holds no links otherwise).
     fn depart(s: &mut Pts, ev: &mut dyn FnMut(Event)) {
-        s.entry(RETURN_PLACE).or_default().insert(Tgt::Exposed);
+        Self::mark_departed(s);
         ev(Event::Departs(None));
+    }
+
+    /// Records that a value that owns heap storage may have left the regions of the function's locals, without an
+    /// event for the summaries (see [`departed`](Self::departed)).
+    fn mark_departed(s: &mut Pts) {
+        s.entry(RETURN_PLACE).or_default().insert(Tgt::Exposed);
     }
 
     /// Records that a value that owns heap storage leaves the regions of the function's locals for storage that
     /// links with the `targets` reach: for the callers, it stays in their storage if all of them name parameters.
     fn depart_into(s: &mut Pts, targets: &BTreeSet<Tgt>, ev: &mut dyn FnMut(Event)) {
         let params: Option<BTreeSet<u32>> = targets.iter().map(|t| t.param()).collect();
-        s.entry(RETURN_PLACE).or_default().insert(Tgt::Exposed);
+        Self::mark_departed(s);
         ev(Event::Departs(params));
     }
 

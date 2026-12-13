@@ -1,0 +1,54 @@
+//@ run
+//@ report: 3 checks (with 6 bookkeeping operations), 0 unsafe in 2 functions
+// A list made by a function that returns it: the returned owners arrive in `l`, so the links that `push` and
+// `pop` store and read inside the list stay in its region, and destroying `l` at the end of `main` needs no
+// check. The checks of the overwrites in `push` and `pop` remain: they depend on the list's invariant.
+use std.io
+
+@impl(Fmt)
+struct Node(u32 v, ?*mut Node next, ?&mut Node prev)
+
+@impl(Fmt)
+pub struct List(?*mut Node head, ?&mut Node tail, usize length)
+
+impl List {
+    pub List empty() { List(none, none, 0) }
+
+    pub u0 mut.push(u32 v) {
+        if some(tail) = this.tail {
+            if tail.next == none {
+                tail.next = new Node(v, none, tail)
+                this.tail = &mut *tail.next?!
+            } else { oof::TAIL_HAS_SUCCESSOR!! }
+        } else {
+            this.head = new Node(v, none, none)
+            this.tail = &mut *this.head?!
+        }
+        this.length += 1
+    }
+
+    pub ?u32 mut.pop() {
+        if some(tail) = this.tail {
+            value := tail.v
+            if some(prev) = tail.prev {
+                this.tail = some(prev)
+                prev.next = none
+            } else {
+                this.tail = none
+                this.head = none
+            }
+            this.length -= 1
+            some(value)
+        } else {
+            none
+        }
+    }
+}
+
+u8 main() {
+    mut l := List::empty()
+    l.push(1)
+    l.push(2)
+    io::println(f"{l.pop()} {l.pop()} {l.pop()} {l.length}")
+    0
+}

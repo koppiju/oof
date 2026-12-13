@@ -15,7 +15,8 @@
 //!   its callers do not know either: behind a link of unknown origin, into a global, or into a callee that does so.
 //!   For a caller this means that an object one of its locals owned (and that the callee reached) may be owned by
 //!   storage it does not know afterwards. `departs_into(i)`: the same into storage that parameter `i` gives access
-//!   to; the caller knows that storage unless the argument reaches beyond its own locals.
+//!   to; the caller knows that storage unless the argument reaches beyond its own locals. Returning an owning
+//!   value is neither: it arrives in the destination of the call, which the caller's own analysis follows.
 //! - `stores_into(i)`: the function may store a link value into the storage parameter `i` gives access to: the
 //!   storage a link parameter points into, or storage reached from there (or from a value parameter) by reading
 //!   links. The caller's picture of the links in its carriers reached through the argument is then incomplete; it
