@@ -186,6 +186,18 @@ const UNKNOWN_INDEX: &str = "the index is computed at run time and not known to 
 /// not reached) the outcome of a query must not depend on the order in which they are visited.
 type State = BTreeSet<Fact>;
 
+/// An integer operation `dest = x op y` whose overflow check the order facts may make unnecessary
+/// ([`Bounds::arithmetic_candidate`]).
+struct Arithmetic {
+    /// the integer type of the result
+    ty: TyId,
+    /// the destination if it is a whole local (the product rules relate it to earlier products)
+    dest: Option<Local>,
+    op: BinOp,
+    x: Val,
+    y: Val,
+}
+
 /// The positions (block, statement) of statements of a body.
 type Positions = Vec<(usize, usize)>;
 
@@ -838,18 +850,17 @@ impl<'r> Bounds<'r> {
         matches!(self.rel.kind(self.body.local(l).ty), TyKind::Bool)
     }
 
-    /// Whether the local is an unsigned integer.
-    /// Whether `x < y` follows for a value `y` whose type has no larger values than the type of `d = x + 1`: then the
-    /// increment cannot overflow. The order facts relate values as mathematical integers, also across types (casts,
-    /// and the joins and updates that carry a bound through a value of another type: `n <= i < len` for a `u8`
-    /// counter `n` and a `usize` loop counter `i`), so the value `y` reached must be checked: a local or place of a
-    /// type with a largest value no larger, or a constant no larger.
-    fn below_value_of_type(&self, order: &Order, d: Local, x: &Val) -> bool {
+    /// Whether `x < y` follows for a value `y` whose type has no larger values than `ty`, the type of the result of
+    /// `x + 1`: then the increment cannot overflow. The order facts relate values as mathematical integers, also
+    /// across types (casts, and the joins and updates that carry a bound through a value of another type: `n <= i <
+    /// len` for a `u8` counter `n` and a `usize` loop counter `i`), so the value `y` reached must be checked: a local
+    /// or place of a type with a largest value no larger, or a constant no larger.
+    fn below_value_of_type(&self, order: &Order, ty: TyId, x: &Val) -> bool {
         let type_max = |ty: TyId| match self.rel.kind(ty) {
             TyKind::Int(i) => Some(i.range().1),
             _ => None,
         };
-        let Some(max) = type_max(self.body.local(d).ty) else { return false };
+        let Some(max) = type_max(ty) else { return false };
         let fits = |y: &Val| match y {
             Val::C(c) => i128::try_from(*c).is_ok_and(|c| c <= max),
             Val::L(l) => type_max(self.body.local(*l).ty).is_some_and(|m| m <= max),
@@ -858,6 +869,7 @@ impl<'r> Bounds<'r> {
         order.below_fitting_value(x, fits)
     }
 
+    /// Whether the local is an unsigned integer.
     fn is_unsigned(&self, l: Local) -> bool {
         matches!(self.rel.kind(self.body.local(l).ty), TyKind::Int(i) if !i.is_signed())
     }
@@ -1043,31 +1055,37 @@ impl<'r> Bounds<'r> {
 
     /// Whether the statement is an integer operation ([`Self::arithmetic_candidate`]) whose overflow check the facts
     /// `s` before it make unnecessary (see [`Self::proven_arithmetic`]).
+    ///
+    /// The rules other than the product rules need only the type of the result, so they also apply where the
+    /// result is stored straight into a place with a projection (`this.at += 1` through a link). The facts are those
+    /// before the statement, about its operands; where the destination is stored does not matter.
     fn arithmetic_proven(&self, s: &State, st: &StatementKind) -> bool {
-        let Some((d, op, x, y)) = self.arithmetic_candidate(st) else { return false };
+        let Some(Arithmetic { ty, dest, op, x, y }) = self.arithmetic_candidate(st) else { return false };
         let order = Order::new(s);
+        let by_product = |order: &Order| dest.is_some_and(|d| self.bounded_by_product(s, order, d, op, &x, &y));
         match op {
             BinOp::Sub => order.holds(&y, &x, false),
-            BinOp::Add if y == Val::C(1) && self.below_value_of_type(&order, d, &x) => true,
-            BinOp::Add if x == Val::C(1) && self.below_value_of_type(&order, d, &y) => true,
-            BinOp::Add => {
-                self.sum_beside_lengths(&order, d, &x, &y) || self.bounded_by_product(s, &order, d, op, &x, &y)
-            }
-            BinOp::Mul => self.bounded_by_product(s, &order, d, op, &x, &y),
+            BinOp::Add if y == Val::C(1) && self.below_value_of_type(&order, ty, &x) => true,
+            BinOp::Add if x == Val::C(1) && self.below_value_of_type(&order, ty, &y) => true,
+            BinOp::Add => self.sum_beside_lengths(&order, ty, &x, &y) || by_product(&order),
+            BinOp::Mul => by_product(&order),
             _ => false,
         }
     }
 
-    /// The checked integer operation `d = x op y` of a statement, if one of the rules of [`Self::proven_arithmetic`]
-    /// may apply to it: an unsigned `a - b`, `a + b` or `a * b`, or an `a + 1`. (The analysis need not run for a body
-    /// without one.)
-    fn arithmetic_candidate(&self, st: &StatementKind) -> Option<(Local, BinOp, Val, Val)> {
+    /// The checked integer operation `dest = x op y` of a statement, if one of the rules of
+    /// [`Self::proven_arithmetic`] may apply to it: an unsigned `a - b`, `a + b` or `a * b`, or an `a + 1`. (The
+    /// analysis need not run for a body without one.)
+    fn arithmetic_candidate(&self, st: &StatementKind) -> Option<Arithmetic> {
         let StatementKind::Assign(dest, Rvalue::Binary(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), x, y)) = st else {
             return None;
         };
-        let (d, x, y) = (dest.whole_local()?, self.val(x)?, self.val(y)?);
+        let ty = self.rel.place_ty(&self.body.locals, dest)?;
+        let TyKind::Int(int) = self.rel.kind(ty) else { return None };
+        let (x, y) = (self.val(x)?, self.val(y)?);
         let increment = *op == BinOp::Add && (x == Val::C(1) || y == Val::C(1));
-        (increment || self.is_unsigned(d)).then_some((d, *op, x, y))
+        let candidate = Arithmetic { ty, dest: dest.whole_local(), op: *op, x, y };
+        (increment || !int.is_signed()).then_some(candidate)
     }
 
     /// Whether `lo <= hi <= len` holds for the slice `place[lo..hi]` (`hi` is the length if absent).
@@ -1224,7 +1242,10 @@ fn rests_on_residual(
 /// (as `ranges::elide_overflow_checks` does for the ones its intervals prove), and the bounds checks of the slices
 /// `p[lo..hi]` whose bounds they prove (they become `checked: false`; not instrumentation sites: they have no verdicts
 /// and are not reported). One run of the analysis per body serves both: it reads a checked and an unchecked operation
-/// alike, so the overflow checks it removes do not change the facts the slices are proven with.
+/// alike, so the overflow checks it removes do not change the facts the slices are proven with. The overflow rules
+/// other than those of products also hold where the result is stored straight into a field or element (`ts.pointer
+/// += 1` through a link): they need only the type of the result and the facts about the operands before the
+/// statement, which end at every write or call that may change them like all facts about places.
 pub(crate) fn elide_ordered_overflow_and_slice_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) {
     for body in bodies.values_mut() {
         let (arithmetic, slices) = Bounds::new(rel, body).proven_arithmetic_and_slices();
