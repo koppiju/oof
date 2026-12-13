@@ -119,53 +119,56 @@ impl Cx<'_> {
     }
 
     /// `Print(f, template, values..)` / `Println(..)` (D115): writes the pieces of the template to the sink of the
-    /// formatter `f` (a `std.fmt::Formatter`, whose only field is the sink), each hole by the next value.
+    /// formatter `f` (a `std.fmt::Formatter`: the sink, whether values are written in the alternate form), each hole
+    /// by the next value.
     fn print(&mut self, f: &FnCx, args: &[Operand], newline: bool) -> String {
         let (Some(formatter), Some(Operand::Const(Const::Str { bytes: template, .. }))) = (args.first(), args.get(1)) else {
             return "/* malformed print */".into();
         };
         let fty = self.operand_ty(f, formatter);
-        let sink = format!("(void *)({}).f0", self.operand(f, formatter, fty));
+        let fv = self.operand(f, formatter, fty);
+        let out = Sink { sink: format!("(void *)({fv}).f0"), alternate: format!("({fv}).f1") };
         let mut s = String::from("{ ");
         let mut values = args[2..].iter();
         for piece in pieces(template) {
             match piece {
                 Piece::Text(t) => {
-                    let _ = write!(s, "oofrt_out({sink}, {}, {}); ", c_str(&t), t.len());
+                    let _ = write!(s, "oofrt_out({}, {}, {}); ", out.sink, c_str(&t), t.len());
                 }
                 Piece::Hole(spec) => {
                     let Some(v) = values.next() else { continue };
-                    let code = self.format_operand(f, &sink, v, &spec);
+                    let code = self.format_operand(f, &out, v, &spec);
                     s.push_str(&code);
                 }
             }
         }
         if newline {
-            let _ = write!(s, "oofrt_out({sink}, \"\\n\", 1); ");
+            let _ = write!(s, "oofrt_out({}, \"\\n\", 1); ", out.sink);
         }
         s.push('}');
         s
     }
 
-    /// The statement writing the value `a` (a number, `u1`, `char`, `[]char` or an error id) to `sink` as `spec`
+    /// The statement writing the value `a` (a number, `u1`, `char`, `[]char` or an error id) to `out` as `spec`
     /// says.
-    fn format_operand(&mut self, f: &FnCx, sink: &str, a: &Operand, spec: &FormatSpec) -> String {
+    fn format_operand(&mut self, f: &FnCx, out: &Sink, a: &Operand, spec: &FormatSpec) -> String {
         let ty = self.operand_ty(f, a);
         let v = self.operand(f, a, ty);
-        self.format_value(sink, &v, ty, spec)
+        self.format_value(out, &v, ty, spec)
     }
 
-    /// The statement writing the C value `v` of type `ty` to `sink`; links and owners are written as their targets.
-    fn format_value(&mut self, sink: &str, v: &str, ty: Option<TyId>, spec: &FormatSpec) -> String {
+    /// The statement writing the C value `v` of type `ty` to `out`; links and owners are written as their targets.
+    fn format_value(&mut self, out: &Sink, v: &str, ty: Option<TyId>, spec: &FormatSpec) -> String {
         let spec_c = c_spec(spec);
+        let sink = &out.sink;
         let kind = ty.map(|t| self.kind(t).clone());
         match kind {
             Some(TyKind::Link { target, .. }) => {
                 let tcty = self.cty(target);
                 let addr = self.link_address(ty.unwrap_or(target), v);
-                self.format_value(sink, &format!("(*({tcty} *){addr})"), Some(target), spec)
+                self.format_value(out, &format!("(*({tcty} *){addr})"), Some(target), spec)
             }
-            Some(TyKind::Owner { target, .. }) => self.format_value(sink, &format!("(*({v}))"), Some(target), spec),
+            Some(TyKind::Owner { target, .. }) => self.format_value(out, &format!("(*({v}))"), Some(target), spec),
             // another radix writes the bits of a signed number (as Rust does)
             Some(TyKind::Int(i)) if i.is_signed() && spec.has_radix() => {
                 let bits = i.bits();
@@ -179,9 +182,15 @@ impl Cx<'_> {
             Some(TyKind::Slice { elem, .. }) if matches!(self.kind(elem), TyKind::Char) => {
                 format!("oofrt_fmt_str({sink}, (const uint8_t *)({v}).ptr, ({v}).len, {spec_c}); ")
             }
-            // its name, `NOT_FOUND`, or with `#` its qualified name `IoErr::NOT_FOUND` (D154)
+            // its name, `NOT_FOUND`, or in the alternate form (`#`, or a formatter in it: the payload of a derived
+            // `Fmt` under `#`) its qualified name `IoErr::NOT_FOUND` (D154)
             Some(TyKind::Errset(_)) => {
-                let names = self.error_names(spec.alternate);
+                let qualified = self.error_names(true);
+                let names = if spec.alternate {
+                    qualified.to_string()
+                } else {
+                    format!("({} ? {qualified} : {})", out.alternate, self.error_names(false))
+                };
                 let padding = c_spec(&FormatSpec { alternate: false, ..*spec });
                 format!("oofrt_fmt_cstr({sink}, {names}[{v}], {padding}); ")
             }
@@ -189,6 +198,12 @@ impl Cx<'_> {
             _ => format!("oofrt_fmt_i64({sink}, (int64_t)({v}), {spec_c}); "),
         }
     }
+}
+
+/// The formatter a `Print` writes to, as C expressions: its sink and whether it writes the alternate form.
+struct Sink {
+    sink: String,
+    alternate: String,
 }
 
 /// The C expression of the format specification `spec`: `NULL` for the default one.

@@ -135,6 +135,10 @@ enum Shape(
    u1 same = Option::Some(1) == Option::Some(1)   // true
    ```
 
+   *Since 0.0.7 (D154)*, the alternate form `{v:#}` qualifies the variant by the enum that declares it (without type
+   arguments) and carries over to the payload: `{Option::Some(Color::Red):#}` writes `Option::Some(Color::Red)`
+   ([format specifications](../expr/format.md#format-specifications)).
+
 ### Construction
 
 Tuple variants are constructed like a function call. Record variants are constructed like a struct

@@ -1,0 +1,46 @@
+//@ run
+// The alternate form `{v:#}` of a derived `Fmt` (D154): an enum variant is qualified by the generic enum that declares
+// it, the flag reaches nested payloads (enums, error ids, the fields of a struct), and a hand-written `Fmt` reads it
+// with `out.alternate()`; a plain hole inside a hand-written `Fmt` starts plain again, `x.fmt(out)` passes it on.
+use std.io
+
+@copy
+@impl(Fmt)
+enum Color(Red, Green)
+
+@impl(Fmt)
+enum Option[T](Some(T), Nothing)
+
+errset IoErr ( NOT_FOUND )
+
+@copy
+@impl(Fmt)
+struct Pixel(u32 x, Color c)
+
+@copy
+struct Tag(Color c)
+
+impl Fmt for Tag {
+    u0 .fmt(&mut Formatter out) {
+        if out.alternate() { out.write("tag ") }
+        out.write(f"<{this.c}|")
+        this.c.fmt(out)
+        out.write(">")
+    }
+}
+
+u8 main() {
+    c := Color::Red
+    io::println(f"{c} {c:#}")
+    s := Option::Some(Color::Green)
+    io::println(f"{s} {s:#} {Option[u32]::Nothing:#}")
+    e := Option::Some(IoErr::NOT_FOUND)
+    io::println(f"{e} {e:#}")
+    p := Pixel(3, Color::Green)
+    io::println(f"{p} {p:#} {Option::Some(p):#}")
+    t := Tag(Color::Red)
+    io::println(f"{t} {t:#}")
+    [char] text = f"{s:#}".to_str()
+    io::println(f"{text.len}")
+    0
+}

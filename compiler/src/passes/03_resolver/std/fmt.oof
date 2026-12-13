@@ -2,12 +2,15 @@
 // `io::print` and `io::println` write to standard output, `.to_str()` to a text buffer, and an implementation of
 // `Fmt` writes its value with `out.write(f"..")`.
 
-// Where formatted text goes: standard output (a null `sink`) or a text buffer of the runtime. Made by the compiler.
+// Where formatted text goes: standard output (a null `sink`) or a text buffer of the runtime, and whether values are
+// written in their alternate form (`alt`). Made by the compiler, which also provides its methods: `out.write(x)`
+// writes a value or f-string, `out.alternate()` tells whether the value is written in its alternate form (in `{v:#}`
+// and in everything a derived `Fmt` writes there: `Color::Red`, `IoErr::NOT_FOUND`).
 @copy
-pub struct Formatter(#mut u8 sink)
+pub struct Formatter(#mut u8 sink, u1 alt)
 
-// A value that can be written into a hole of an f-string (`{x}`). The numbers, `u1` and `char` implement it, and
-// `@impl(Fmt)` lets the compiler implement it for a struct (`Point(x: 1, y: 2)`).
+// A value that can be written into a hole of an f-string (`{x}`). The numbers, `u1`, `char` and error sets implement
+// it, and `@impl(Fmt)` lets the compiler implement it for a struct (`Point(x: 1, y: 2)`) or an enum (`Some(1)`).
 pub trait Fmt {
     u0 .fmt(&mut Formatter out)
 
@@ -24,7 +27,7 @@ extern "C" {
 
 // A formatter collecting the text in a new buffer of the runtime (for `.to_str()`). Called by the compiler with
 // `C = char`; generic so that it is only compiled where `.to_str()` is used.
-Formatter text_formatter[C]() { Formatter(unsafe oofrt_text_new()) }
+Formatter text_formatter[C]() { Formatter(unsafe oofrt_text_new(), false) }
 
 // The text collected by `f` (made by `text_formatter`) as a growable array; frees the buffer. Called by the compiler
 // with `C = char`.

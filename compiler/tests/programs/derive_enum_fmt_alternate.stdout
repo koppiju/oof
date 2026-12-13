@@ -1,0 +1,6 @@
+Red Color::Red
+Some(Green) Option::Some(Color::Green) Option::Nothing
+Some(NOT_FOUND) Option::Some(IoErr::NOT_FOUND)
+Pixel(x: 3, c: Green) Pixel(x: 3, c: Color::Green) Option::Some(Pixel(x: 3, c: Color::Green))
+<Red|Red> tag <Red|Color::Red>
+26

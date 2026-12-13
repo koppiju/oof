@@ -102,6 +102,9 @@ impl<'p> Checker<'p> {
                 TyKind::Struct { def, .. } if name.name == "write" && Some(def) == self.lang.formatter => {
                     return self.formatter_write(place, args, span, origin);
                 }
+                TyKind::Struct { def, .. } if name.name == "alternate" && Some(def) == self.lang.formatter => {
+                    return self.formatter_alternate(def, place, args, span, origin);
+                }
                 TyKind::Buffer(elem) if name.name == "push" || name.name == "pop" => {
                     return self.call_buffer_method(recv, elem, name, args, span, origin);
                 }

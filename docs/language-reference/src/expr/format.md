@@ -40,7 +40,8 @@ the writes of the text before them. Its value must be *formattable*:
 Links and owners are formatted as their targets (`{r}` with `r: &Point` formats the `Point`); a value is never
 moved or copied by a hole, it is read in place. Other types (optionals, arrays of numbers, enums without `Fmt`) are
 errors with a hint: match the optional, implement `Fmt`, or format the parts. `@impl(Fmt)` lets the compiler
-implement `Fmt` for a struct whose fields are formattable: `Point(x: 1, y: -2)`.
+implement `Fmt` for a struct whose fields are formattable, `Point(x: 1, y: -2)`, and for an enum, `Some(3)` (with
+`#` `Option::Some(3)`).
 
 ## Format specifications
 
@@ -56,11 +57,16 @@ radix       = "x" | "X" | "o" | "b" ;    // hexadecimal (lower, upper case), oct
   of a string.
 - `radix` writes an integer in another base, without prefix; a negative signed integer is written as the bits of
   its type (`{-1i8:x}` is `ff`).
-- `#`, the alternate form, writes an error id qualified by the error set that declares it: `{e:#}` is
-  `IoErr::NOT_FOUND` where `{e}` is `NOT_FOUND`. An error id is padded and truncated like a string (`{e:<#20}`).
+- `#`, the alternate form, writes a name qualified by where it is declared: an error id by its error set (`{e:#}`
+  is `IoErr::NOT_FOUND` where `{e}` is `NOT_FOUND`), a variant of an enum with a derived `Fmt` by the enum
+  (`{c:#}` is `Color::Red` where `{c}` is `Red`; a generic enum is named without its type arguments,
+  `Option::Some(3)`). A derived `Fmt` writes the payload in the alternate form too, so it reaches nested values:
+  `{v:#}` writes `Option::Some(Color::Red)`, also through the fields of a struct with a derived `Fmt`. An error id
+  is padded and truncated like a string (`{e:<#20}`).
 
-A specification applies to numbers, `u1`, `char`, strings and error ids; on a value written by its `fmt` it is an
-error, and so is a radix on a value that is not an integer and `#` on a value that is not an error id.
+A specification applies to numbers, `u1`, `char`, strings and error ids. On a value written by its `fmt` only `#`
+applies (any other specification is an error); a radix on a value that is not an integer and `#` on a number,
+`u1`, `char` or string are errors too.
 
 ## Implementing `Fmt`
 
@@ -76,5 +82,19 @@ impl Fmt for Celsius {
 `fmt` with the formatter, so implementations compose; the call is an ordinary call for the analyses of hybrid
 borrow checking.
 
-> **Planned:** format values that can be stored and passed to user functions (a type for f-strings), and format
-> specifications passed on to `fmt` implementations.
+*Since 0.0.7 (D154).* `out.alternate()` tells whether the value is written in the alternate form (`{v:#}`, or a
+payload of a derived `Fmt` under `#`). The holes of `out.write(..)` decide on the alternate form themselves: `{x}`
+is written plainly, `{x:#}` in the alternate form, whatever `out` says (as in Rust's `write!`); `this.x.fmt(out)`
+passes the formatter, and with it its alternate form, on:
+
+```oof
+impl Fmt for Tag {
+    u0 .fmt(&mut Formatter out) {
+        if out.alternate() { out.write("tag ") }
+        this.color.fmt(out)         // `Color::Red` under `{t:#}`, else `Red`
+    }
+}
+```
+
+> **Planned:** format values that can be stored and passed to user functions (a type for f-strings), and the other
+> format specifications passed on to `fmt` implementations.
