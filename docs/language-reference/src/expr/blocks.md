@@ -175,14 +175,16 @@ moved (see [Copy, move and clone](../ownership/copy-move.md)).
 
 ## Unpacking
 
-A shorthand declaration with several targets destructures a struct value into new variables, one per field.
+A shorthand declaration with several targets destructures a struct value into new variables, one per field, or a
+[tuple](../types/tuples.md) into one variable per element (*since 0.0.7*; everything below holds for the elements
+of a tuple as for the fields of a struct, which are all visible).
 
 ```text
 unpacking     = unpack_target "," unpack_target { "," unpack_target } ":=" expression ;
 unpack_target = [ modifier ] identifier | "_" | ".." ;
 ```
 
-- The initializer must have a struct type `S`. Its value is transferred into the statement: a place of a move type
+- The initializer must have a struct type `S` (or a tuple type). Its value is transferred into the statement: a place of a move type
   is moved out as a whole (it is moved-out afterwards); a place of a copy type is copied.
 - The fields are matched to the targets in declaration order. An identifier declares a new variable of the field's
   type, initialized with the field's value; a modifier applies to that target only. `_` ignores one field. `..`

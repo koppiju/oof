@@ -66,6 +66,8 @@ details are in [Conditions](../conditions.md).
 ## Return values
 
 1. A function returns a value of its return type. The return type `u0` means that the function returns no value.
+   Several values are returned as a [tuple](../types/tuples.md) (*since 0.0.7*): `(u32, u1) divmod(u32 a, u32 b)`,
+   unpacked by the caller, `q, exact := divmod(7, 2)`.
 2. The body is a [block expression](../expr/blocks.md). If the block ends with an expression that is not
    terminated by `;`, that expression is the return value. `return e` returns `e` early. In a function returning
    `u0`, `return` without an operand returns and falling off the end of the body returns too.

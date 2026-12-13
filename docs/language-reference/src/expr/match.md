@@ -51,6 +51,7 @@ alternative  = "_"
              | "none"
              | "some" "(" pattern ")"
              | path [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]   // enum variant
+             | "(" pattern "," pattern { "," pattern } [ "," ] ")"     // tuple (since 0.0.7)
              | "(" pattern ")" ;
 literal_pat  = [ "-" ] int_literal | char_literal | "true" | "false" ;
 ```
@@ -65,6 +66,7 @@ literal_pat  = [ "-" ] int_literal | char_literal | "true" | "false" ;
 | `some(p)` | a non-empty optional whose payload matches `p` |
 | `E::V`, `V` | the payload-free variant `V` of enum `E` |
 | `E::V(p1, …, pn)`, `V(p1, …, pn)` | the variant `V` whose payload values match `p1 … pn` |
+| `(p1, …, pn)` | a tuple whose elements match `p1 … pn` (*since 0.0.7*, [Tuples](../types/tuples.md)) |
 | `p1 \| p2` | a value matching `p1` or `p2` |
 
 - A single identifier that is the name of a variant of the matched enum (also through an owner or a link) names
@@ -78,6 +80,10 @@ literal_pat  = [ "-" ] int_literal | char_literal | "true" | "false" ;
 - A variant pattern must list exactly one sub-pattern per payload field, positionally (also for record variants).
 - A variant pattern matching an owner `*E` or a link `&E` matches the enum it points to; through a link, the
   bindings of its sub-patterns follow the rules for matching through a link (below).
+- A tuple pattern must list exactly one sub-pattern per element. Like a variant pattern it matches through an
+  owner or a link; through a link, a move element is bound as an ordinary link to it, not in place: no assignment
+  can change the shape of a tuple, so no view needs to be held (an element inside a variant payload is bound in
+  place as usual).
 - The alternatives of `|` must not contain bindings.
 - A name may be bound at most once in a pattern.
 

@@ -1,7 +1,9 @@
 # Function types
 
 `fn R (A1, ..., An)` is the type of pointers to functions taking parameters of types `A1 … An` and returning `R`.
-The return type may be omitted and defaults to `u0`: `fn ()`.
+The return type may be omitted and defaults to `u0`: `fn ()`. A [tuple](tuples.md) return type is written before
+the parameters, `fn (u32, u1) (u32)` (*since 0.0.7*): parentheses right after `fn` are the return type only if
+parameters in parentheses follow them.
 
 Function pointers are copy types. They are obtained by naming a function or writing a [lambda](../expr/lambdas.md):
 
