@@ -70,6 +70,8 @@ mod tests {
             category: "lifetime".into(),
             location: "a.oof:1:1".into(),
             operation: String::new(),
+            message: String::new(),
+            explanation: vec![],
             checks: None,
             reasons: vec![],
             unproven: vec![],

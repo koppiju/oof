@@ -139,11 +139,12 @@ fn check_report_shows_the_sites_of_the_remaining_checks() {
     let file = std::path::Path::new("tests/programs/static_mode.oof");
     let (code, stdout, _) = check_with(file, &["--report", "--color=never"]);
     assert_eq!(code, Some(0));
-    let header = "Advice: runtime bounds check B0001 remains in `at`: index into `values`\n";
+    let header = "Advice: runtime check B0001 in `at`: index into `values`, and the compiler cannot prove that the \
+                  index is smaller than the length\n";
     assert!(stdout.starts_with(header), "{stdout}");
     assert!(stdout.contains("tests/programs/static_mode.oof:18:33 ]"), "{stdout}");
     assert!(stdout.contains("╰────── bounds check"), "{stdout}");
-    assert!(stdout.contains("Help: iterate with `for x in a`"), "{stdout}");
+    assert!(stdout.contains("How to remove it: iterate with `for x in a`"), "{stdout}");
     assert!(stdout.ends_with("2 checks (with 0 bookkeeping operations), 0 unsafe in 2 functions\n"), "{stdout}");
 
     let (_, stdout, _) = check_with(file, &["--report", "--diagnostics=plain"]);

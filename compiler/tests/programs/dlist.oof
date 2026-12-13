@@ -1,5 +1,5 @@
 //@ run
-//@ report: links stored in `Node.prev`, `List.tail` fields may point into a `Node`
+//@ report: the fields `Node.prev` and `List.tail` can hold links into a `Node`
 use std.io
 
 struct Node(

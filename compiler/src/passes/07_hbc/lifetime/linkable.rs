@@ -87,7 +87,11 @@ pub(crate) fn heap_reasons(rel: &TypeRel, roots: &TySet, counted: &TySet) -> Vec
         vec![Reason::new(ReasonKind::HeapTarget, format!("links may point into {what}"))]
     } else {
         let (defs, names): (Vec<DefId>, Vec<String>) = fields.into_iter().unzip();
-        let detail = format!("links stored in {} fields may point into {what}", names.join(", "));
+        let detail = match names.split_last() {
+            Some((last, [])) => format!("the field {last} can hold links into {what}"),
+            Some((last, rest)) => format!("the fields {} and {last} can hold links into {what}", rest.join(", ")),
+            None => unreachable!("`fields` is not empty"),
+        };
         vec![Reason::new(ReasonKind::StoredLink, detail).about(defs)]
     }
 }

@@ -15,7 +15,7 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::TyId;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::Sites;
 
 /// A member of a destruction group: its place, and how it takes part if its value has been partially moved out.
@@ -93,6 +93,20 @@ impl Rewriter<'_, '_, '_> {
         self.cx.tcx.place_ref(&self.locals, p)
     }
 
+    /// What overwriting `p` destroys, for the report: "the `Node` it holds" for an owner (optional or not), "its old
+    /// value" otherwise.
+    fn old_value(&self, p: &Place) -> String {
+        let tcx = &self.cx.tcx;
+        let mut ty = tcx.place_ty_id(&self.locals, p);
+        while let Some(TyKind::Optional(inner)) = ty.map(|t| tcx.kind(t)) {
+            ty = Some(*inner);
+        }
+        match ty.map(|t| tcx.kind(t)) {
+            Some(TyKind::Owner { target, .. }) => format!("the `{}` it holds", tcx.ty_str(*target)),
+            _ => "its old value".to_string(),
+        }
+    }
+
     /// The member of a destruction group performing `action`.
     fn member(&self, action: &Action) -> Member {
         let partial = match &action.role {
@@ -135,7 +149,8 @@ impl Rewriter<'_, '_, '_> {
         let check = if needs_check {
             let (desc, site) = match overwrite {
                 Some(p) => {
-                    (format!("lifetime check: overwriting {} destroys its old value", self.place_ref(p)), origin)
+                    let old = self.old_value(p);
+                    (format!("lifetime check: overwriting {} destroys {old}", self.place_ref(p)), origin)
                 }
                 None => {
                     let names: Vec<String> = places.iter().map(|p| self.place_ref(p)).collect();

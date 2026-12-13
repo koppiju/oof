@@ -3,12 +3,12 @@
 //! ```text
 //! Node::append (append.oof:21)
 //!   L0001  check           lifetime        append.oof:27:9
-//!          overwriting `curr.next` destroys its old value
-//!          checks:  that no link still points into the value when it is destroyed
-//!          reason:  links stored in `Node.prev` fields may point into a `Node`
-//!          unproven: the compiler cannot show that `curr.next` is `none` here (..)
-//!          hint:    clear the links into the object before destroying it, ...
-//!          needs:   l0001  append.oof:22:30 counts the link stored in `curr` so that the check in line 27 can see it
+//!          overwriting `curr.next` destroys the `Node` it holds, and the compiler cannot prove that no link ..
+//!          What is checked: before the value is destroyed, the program checks at run time that no link ..
+//!          Why it can't be proven: the field `Node.prev` can hold links into a `Node`, and ..
+//!          Why the old value may not be `none`: the compiler knows that `curr.next` is `none` only after ..
+//!          How to remove it: clear the links into the object before it is destroyed, ..
+//!          Needs: l0001  append.oof:22:30 counts the link stored in `curr` so that the check in line 27 can see it
 //!
 //! 1 check (with 1 bookkeeping operation), 0 unsafe in 1 function
 //! ```
@@ -19,7 +19,7 @@
 //! ```text
 //! main (a.oof:3)
 //!   S0001  check (assumed) condition       a.oof:4:5
-//!          assumption: `n > 0`
+//!          the program assumes `n > 0`, and checks it at run time
 //! ```
 
 use std::fmt::Write as _;
@@ -27,8 +27,8 @@ use std::fmt::Write as _;
 use super::{entry_ref, groups, wording};
 use crate::datastructures::instrumentation::{Report, ReportEntry, ReportSummary};
 
-/// The text form of `report`: the groups (D133) by item — each check with what it checks, why it is needed, why it
-/// is not proven, hints, and the bookkeeping it needs — followed by the [`summary`].
+/// The text form of `report`: the groups (D133) by item — each check with its headline sentence, what it checks,
+/// why it is not proven, hints, and the bookkeeping it needs — followed by the [`summary`].
 pub fn render(report: &Report) -> String {
     let mut s = String::new();
     let groups = groups::groups(report);
@@ -42,7 +42,7 @@ pub fn render(report: &Report) -> String {
             entry(&mut s, g.head);
             for (item, b) in &g.bookkeeping {
                 let id = entry_ref(item, g.item, b);
-                let _ = writeln!(s, "         needs:   {id:<6} {:<15} {}", b.location, wording::purpose(b, g.head));
+                let _ = writeln!(s, "         Needs: {id:<6} {:<15} {}", b.location, wording::purpose(b, g.head));
             }
         }
         s.push('\n');
@@ -51,21 +51,15 @@ pub fn render(report: &Report) -> String {
     s
 }
 
-/// The lines of one entry.
+/// The lines of one entry: its headline sentence, the explanation and the hints.
 fn entry(s: &mut String, e: &ReportEntry) {
     let _ = writeln!(s, "  {:<6} {:<15} {:<15} {}", e.id, e.kind.name(), e.category, e.location);
-    let _ = writeln!(s, "         {}", e.operation);
-    if let Some(what) = &e.checks {
-        let _ = writeln!(s, "         checks:  {what}");
-    }
-    for r in &e.reasons {
-        let _ = writeln!(s, "         reason:  {r}");
-    }
-    for u in &e.unproven {
-        let _ = writeln!(s, "         unproven: {u}");
+    let _ = writeln!(s, "         {}", e.message);
+    for n in &e.explanation {
+        let _ = writeln!(s, "         {n}");
     }
     for h in &e.hints {
-        let _ = writeln!(s, "         hint:    {h}");
+        let _ = writeln!(s, "         {}", wording::how_to_remove(h));
     }
 }
 

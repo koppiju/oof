@@ -40,7 +40,8 @@ fn a_local_value_that_holds_a_link_ends_at_its_last_use() {
         format!("{TYPES}u8 main() {{ mut x := Box(new N(1))\n c := Pair(&*x.p, 0)\n x.p = new N(2)\n c.a.v as u8 }}");
     let o = run(&used_later);
     let errors: Vec<&str> = o.hbc.diags.iter().map(|d| d.msg.as_str()).collect();
-    assert_eq!(errors, ["overwriting `x.p` destroys its old value, but `c` may still link into it and is used afterwards"]);
+    let expected = "overwriting `x.p` destroys the `N` it holds, but `c` may still link into it and is used afterwards";
+    assert_eq!(errors, [expected]);
     assert_eq!(o.reasons("main", RtKind::LifetimeCheck), vec![ReasonKind::PathJoin]);
 }
 

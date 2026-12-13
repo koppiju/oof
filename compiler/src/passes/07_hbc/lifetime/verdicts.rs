@@ -100,8 +100,14 @@ pub(crate) fn held_links(rel: &TypeRel, body: &Body, linking: &Linking, into: &s
     if !stored.is_empty() {
         let fields: BTreeSet<_> = stored.iter().flat_map(|h| owned_link_fields(rel, body.local(*h).ty)).collect();
         let (defs, links): (Vec<_>, Vec<String>) = fields.into_iter().unzip();
-        let links = if links.is_empty() { "links".to_string() } else { format!("{} links", links.join(", ")) };
-        let what = format!("{links} stored in {} may point {into}", names(&stored).join(", "));
+        let owners = names(&stored).join(", ");
+        let what = match links.as_slice() {
+            [] => format!("links stored in what {owners} owns may point {into}"),
+            [one] => format!("the {one} fields of the objects {owners} owns can hold links {into}"),
+            [rest @ .., last] => {
+                format!("the {} and {last} fields of the objects {owners} owns can hold links {into}", rest.join(", "))
+            }
+        };
         reasons.push(Reason::new(ReasonKind::StoredLink, what).about(defs));
     }
     reasons
@@ -220,8 +226,8 @@ impl Checks<'_, '_> {
         };
         let place = self.rel.tcx.place_desc(&self.body.locals, &source);
         let what = format!(
-            "the compiler cannot show that `{place}` is `none` here (it knows that only after a failed `some(..)` test \
-             or an assignment of `none` that no later write undoes)"
+            "the compiler knows that `{place}` is `none` only after a failed `some(..)` test or after `none` was \
+             assigned to it (with no later write), and neither is the case here"
         );
         Some(Reason::new(ReasonKind::MaybeSome, what))
     }

@@ -108,7 +108,7 @@ fn dlist_report_contents() {
     let text = report::text::render(&compiled.report);
     // the destruction of the list stays a lifetime check because of the stored `prev`/`tail` links
     assert!(text.contains("destroying `l` at the end of the scope"));
-    assert!(text.contains("links stored in `Node.prev`, `List.tail` fields may point into a `Node`"), "{text}");
+    assert!(text.contains("the fields `Node.prev` and `List.tail` can hold links into a `Node`"), "{text}");
     // stored links stay counted
     assert!(text.contains("counts the link stored in `prev` of the new `Node` in `node` so that the check"), "{text}");
     // installs of fresh nodes are proven: no ownership checks or parent updates remain

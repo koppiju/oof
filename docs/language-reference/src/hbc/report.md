@@ -21,6 +21,8 @@ Each entry consists of
 | category | lifetime, relocation, access, ownership, bounds, isolation, deadlock, blocking, or condition (an assumed condition) |
 | location | the source location of the operation that is instrumented |
 | operation | what is being done, e.g. "destroying `head` at the end of the scope" |
+| message | the headline as a sentence: what happens and why it needs a runtime operation, e.g. "overwriting `prev.next` destroys the `Node` it holds, and the compiler cannot prove that no link still points into it" (*since 0.0.7*) |
+| explanation | complete sentences: what is checked and what happens if the check fails, why it can't be proven (each reason with what the compiler is missing for it), why an old value may not be `none` (*since 0.0.7*) |
 | checks | for checks and tests: what is checked at run time, in plain words (*since 0.0.7*) |
 | reasons | why the operation is needed here |
 | unproven | for checks: what the compiler does not know, so that it could not prove the check (*since 0.0.7*) |
@@ -34,9 +36,13 @@ count for the lifetime check of the object the link points into, an ownership pa
 registration for an access check. The report therefore groups by check. Each remaining check (or test) is shown once,
 at its site, with
 
-- what it checks (`checks`), why it is needed here (`reasons`) and the concrete fact the compiler is missing
-  (`unproven`, e.g. "the compiler cannot show that `curr.next` is `none` here"),
-- how to remove it (`hints`), and
+- a headline that says what happens and why a runtime check is needed ("overwriting `curr.next` destroys the
+  `Node` it holds, and the compiler cannot prove that no link still points into it"),
+- its explanation in complete sentences: *What is checked* (and what happens if the check fails), *Why it can't be
+  proven* (each reason, with what the compiler is missing for it) and, for an optional that is overwritten, *Why the
+  old value may not be `none`* ("the compiler knows that `curr.next` is `none` only after a failed `some(..)` test
+  or after `none` was assigned to it (with no later write), and neither is the case here"),
+- *How to remove it* (`hints`), and
 - every bookkeeping operation it needs as a labelled location of the same message, also when the operation lies in
   another function or file: "counts the link stored in `curr` so that the check in line 27 can see it". A bookkeeping
   operation needed by several checks appears with each of them; when the last of them is proven, it disappears too.
@@ -132,7 +138,8 @@ block; the views of a match arm are located at its in-place binding.
 ## Reasons
 
 A reason names a fact the analysis could not establish and why. The report states each in plain words (*since
-0.0.7*: the reason under `reasons`, what it means for the proof under `unproven`); the kinds are:
+0.0.7*: as a sentence under *Why it can't be proven*, which adds what the compiler is missing for it; in JSON the
+reason under `reasons`, what it means for the proof under `unproven`); the kinds are:
 
 | Reason | Meaning |
 |---|---|
@@ -184,17 +191,21 @@ program never executes it, as with any other compile error.
 $ oofc check append.oof --report --diagnostics=plain
 Node::append (append.oof:21)
   L0001  check           lifetime        append.oof:27:9
-         overwriting `curr.next` destroys its old value
-         checks:  that no link still points into the value when it is destroyed
-         reason:  links stored in `Node.prev` fields may point into a `Node`
-         unproven: the compiler cannot show that `curr.next` is `none` here (it knows that only after a failed
-                   `some(..)` test or an assignment of `none` that no later write undoes)
-         hint:    clear the links into the object before destroying it (e.g. set `prev` fields to `none`), test that
-                  an optional is `none` before overwriting it, or keep the linked objects in one destruction group
-         needs:   l0001  append.oof:22:30 counts the link stored in `curr` so that the check in line 27 can see it
-         needs:   l0004  append.oof:25:20 counts the link stored in `curr` so that the check in line 27 can see it
-         needs:   l0005  append.oof:27:43 counts the link stored in the new `Node` in `curr.next` so that the check in
-                         line 27 can see it
+         overwriting `curr.next` destroys the `Node` it holds, and the compiler cannot prove that no link still
+           points into it
+         What is checked: before the value is destroyed, the program checks at run time that no link still points
+           into it; if one does, it stops with a panic instead of leaving a dangling link.
+         Why it can't be proven: the field `Node.prev` can hold links into a `Node`, and the compiler does not track
+           which object a link points to once it is stored in another object or passed on.
+         Why the old value may not be `none`: the compiler knows that `curr.next` is `none` only after a failed
+           `some(..)` test or after `none` was assigned to it (with no later write), and neither is the case here.
+         How to remove it: clear the links into the object before it is destroyed (for example, set the `prev`
+           fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the
+           linked objects in one destruction group.
+         Needs: l0001  append.oof:22:30 counts the link stored in `curr` so that the check in line 27 can see it
+         Needs: l0004  append.oof:25:20 counts the link stored in `curr` so that the check in line 27 can see it
+         Needs: l0005  append.oof:27:43 counts the link stored in the new `Node` in `curr.next` so that the check in
+           line 27 can see it
 
 1 check (with 3 bookkeeping operations), 0 unsafe in 1 function
 ```
@@ -208,8 +219,9 @@ instrumentation, so they do not change when the analysis proves more.
 
 `--report=json` produces the same information in a machine-readable format, suitable for comparing the reports of
 two versions of a program. It keeps one entry per operation, with the fields `id`, `kind` (`"check"`, `"check
-(assumed)"`, `"test"`, `"bookkeeping"`, `"unsafe"` or `"blocking"`), `category`, `location`, `operation`, `checks`,
-`reasons`, `unproven`, `hints` and `observed_by` (*since 0.0.7*: for bookkeeping, the reported operations that read
+(assumed)"`, `"test"`, `"bookkeeping"`, `"unsafe"` or `"blocking"`), `category`, `location`, `operation`, `message`
+and `explanation` (the sentences shown on the terminal), `checks`, `reasons` and `unproven` (the same as short
+phrases), `hints` and `observed_by` (*since 0.0.7*: for bookkeeping, the reported operations that read
 it, as `{"item": "Node::append", "check": "L0001"}`, the assumption `S0001` for a test in an `assume`); the
 `summary` counts `checks` (the assumed ones included), `assumed`, `bookkeeping`, `unsafe`, `blocking` and `tests`,
 besides the numbers of functions and of instrumented, eliminated and disabled operations. *Since 0.0.6* the field
@@ -222,14 +234,16 @@ default, so that prototypes with many checks remain usable.
 
 *(since 0.0.4)* `oofc build` and `oofc check` print errors and warnings, and the report requested with `--report`,
 as source excerpts: the message, the file, line and column, the source lines with the locations underlined and
-labelled, then the notes, with hints marked as help. The report shows one such excerpt per check (*since 0.0.7*,
+labelled, then the notes, with hints marked as help (in the report, *since 0.0.7*, the explanation of a check ends
+with *How to remove it* instead). The report shows one such excerpt per check (*since 0.0.7*,
 with the bookkeeping it needs as labelled locations) and per entry without a check (unsafe contexts, leaks, blocking
 operations), followed by the totals. The excerpt of a check starts with the check itself; the bookkeeping sites
 follow in excerpts below it, each headed by the location of its first site, also in other files:
 
 ```text
 $ oofc check append.oof --report
-Advice: runtime lifetime check L0001 remains in `Node::append`: overwriting `curr.next` destroys its old value
+Advice: runtime check L0001 in `Node::append`: overwriting `curr.next` destroys the `Node` it holds, and the compiler
+        cannot prove that no link still points into it
     ╭─[ append.oof:27:9 ]
     │
  27 │         curr.next = new Node(value, none, curr)
@@ -251,15 +265,18 @@ Advice: runtime lifetime check L0001 remains in `Node::append`: overwriting `cur
     │                                             ╰─── counts the link stored in the new `Node` in `curr.next` so
     │                                                  that the check in line 27 can see it (l0005)
     │
-    │ Help: clear the links into the object before destroying it (e.g. set `prev` fields to `none`), test that an
-    │       optional is `none` before overwriting it, or keep the linked objects in one destruction group
+    │ Note 1: What is checked: before the value is destroyed, the program checks at run time that no link still
+    │         points into it; if one does, it stops with a panic instead of leaving a dangling link.
     │
-    │ Note 1: checks: that no link still points into the value when it is destroyed
+    │ Note 2: Why it can't be proven: the field `Node.prev` can hold links into a `Node`, and the compiler does not
+    │         track which object a link points to once it is stored in another object or passed on.
     │
-    │ Note 2: needed because: links stored in `Node.prev` fields may point into a `Node`
+    │ Note 3: Why the old value may not be `none`: the compiler knows that `curr.next` is `none` only after a failed
+    │         `some(..)` test or after `none` was assigned to it (with no later write), and neither is the case here.
     │
-    │ Note 3: not proven: the compiler cannot show that `curr.next` is `none` here (it knows that only after a failed
-    │         `some(..)` test or an assignment of `none` that no later write undoes)
+    │ Note 4: How to remove it: clear the links into the object before it is destroyed (for example, set the `prev`
+    │         fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the
+    │         linked objects in one destruction group.
 ────╯
 
 1 check (with 3 bookkeeping operations), 0 unsafe in 1 function

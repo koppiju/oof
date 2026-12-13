@@ -139,7 +139,7 @@ fn definite_violation_is_refuted() {
     assert_eq!(
         d.labels_by_line(src),
         vec![
-            "4: overwriting `p` destroys its old value",
+            "4: overwriting `p` destroys the `P` it holds",
             "3: `r` links into `p` here",
             "5: the link in `r` is still used here",
         ]
@@ -224,11 +224,12 @@ fn a_link_used_after_its_target_is_destroyed_is_an_error() {
     let o = run(src);
     assert_eq!(o.hbc.diags.len(), 1);
     let d = &o.hbc.diags[0];
-    assert_eq!(d.msg, "overwriting `p` destroys its old value, but `r` may still link into it and is used afterwards");
+    let expected = "overwriting `p` destroys the `P` it holds, but `r` may still link into it and is used afterwards";
+    assert_eq!(d.msg, expected);
     assert_eq!(
         d.labels_by_line(src),
         vec![
-            "6: overwriting `p` destroys its old value",
+            "6: overwriting `p` destroys the `P` it holds",
             "4: `r` gets its link here",
             "5: `r` gets its link here",
             "7: the link in `r` is still used here",

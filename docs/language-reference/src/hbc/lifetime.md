@@ -80,8 +80,8 @@ mut p := new Point(1, 2)
 q := new Point(0, 0)
 mut &Point r = &*q
 if p.x > 0 { r = &*p }
-p = new Point(3, 4)                     // error: overwriting `p` destroys its old value, but `r` may still link
-io::println(f"{r.x}")                   //        into it and is used afterwards
+p = new Point(3, 4)                     // error: overwriting `p` destroys the `Point` it holds, but `r` may
+io::println(f"{r.x}")                   //        still link into it and is used afterwards
 ```
 
 The error names the destruction (or move), where the link was created and where it is used afterwards. If the
@@ -256,8 +256,11 @@ a growable array), the reason is a *stored link*, like the links of heap objects
 array of links in a local variable counts as a link variable (*path join* or *loop*):
 
 ```text
-L0002  check  lifetime  overwriting `a` destroys its old value
-       reason:  `Shelf.items` links stored in `s` may point into the checked value here
+L0002  check  lifetime  overwriting `a` destroys its old value, and the compiler cannot prove that no link still
+                        points into it
+       Why it can't be proven: the `Shelf.items` fields of the objects `s` owns can hold links into the checked
+         value here, and the compiler does not track which object a link points to once it is stored in another
+         object or passed on.
 ```
 
 The isolation check of a context start (see [Concurrency](../concurrency.md)) is discharged the same way: a value

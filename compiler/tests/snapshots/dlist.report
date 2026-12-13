@@ -1,37 +1,34 @@
 List::push_back (dlist.oof:20)
   L0001  check           lifetime        dlist.oof:24:13
-         overwriting `t.next` destroys its old value
-         checks:  that no link still points into the value when it is destroyed
-         reason:  links stored in `Node.prev`, `List.tail` fields may point into a `Node`
-         unproven: the compiler cannot show that `t.next` is `none` here (it knows that only after a failed `some(..)` test or an assignment of `none` that no later write undoes)
-         unproven: the compiler does not follow links once they are stored in other objects or passed on, so it cannot show that none of them points here
-         hint:    clear the links into the object before destroying it (e.g. set `prev` fields to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group
-         needs:   l0001  dlist.oof:21:25 counts the link stored in `prev` of the new `Node` in `node` so that the check in line 24 can see it
-         needs:   l0002  dlist.oof:22:30 counts the link stored in `new_tail` so that the check in line 24 can see it
-         needs:   l0003  dlist.oof:23:22 counts the link stored in `t` so that the check in line 24 can see it
-         needs:   l0004  dlist.oof:28:21 counts the link stored in `this.tail` so that the check in line 24 can see it
+         overwriting `t.next` destroys the `Node` it holds, and the compiler cannot prove that no link still points into it
+         What is checked: before the value is destroyed, the program checks at run time that no link still points into it; if one does, it stops with a panic instead of leaving a dangling link.
+         Why it can't be proven: the fields `Node.prev` and `List.tail` can hold links into a `Node`, and the compiler does not track which object a link points to once it is stored in another object or passed on.
+         Why the old value may not be `none`: the compiler knows that `t.next` is `none` only after a failed `some(..)` test or after `none` was assigned to it (with no later write), and neither is the case here.
+         How to remove it: clear the links into the object before it is destroyed (for example, set the `prev` fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group.
+         Needs: l0001  dlist.oof:21:25 counts the link stored in `prev` of the new `Node` in `node` so that the check in line 24 can see it
+         Needs: l0002  dlist.oof:22:30 counts the link stored in `new_tail` so that the check in line 24 can see it
+         Needs: l0003  dlist.oof:23:22 counts the link stored in `t` so that the check in line 24 can see it
+         Needs: l0004  dlist.oof:28:21 counts the link stored in `this.tail` so that the check in line 24 can see it
   L0002  check           lifetime        dlist.oof:26:13
-         overwriting `this.head` destroys its old value
-         checks:  that no link still points into the value when it is destroyed
-         reason:  links stored in `Node.prev`, `List.tail` fields may point into a `Node`
-         unproven: the compiler cannot show that `this.head` is `none` here (it knows that only after a failed `some(..)` test or an assignment of `none` that no later write undoes)
-         unproven: the compiler does not follow links once they are stored in other objects or passed on, so it cannot show that none of them points here
-         hint:    clear the links into the object before destroying it (e.g. set `prev` fields to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group
-         needs:   l0001  dlist.oof:21:25 counts the link stored in `prev` of the new `Node` in `node` so that the check in line 26 can see it
-         needs:   l0002  dlist.oof:22:30 counts the link stored in `new_tail` so that the check in line 26 can see it
-         needs:   l0003  dlist.oof:23:22 counts the link stored in `t` so that the check in line 26 can see it
-         needs:   l0004  dlist.oof:28:21 counts the link stored in `this.tail` so that the check in line 26 can see it
+         overwriting `this.head` destroys the `Node` it holds, and the compiler cannot prove that no link still points into it
+         What is checked: before the value is destroyed, the program checks at run time that no link still points into it; if one does, it stops with a panic instead of leaving a dangling link.
+         Why it can't be proven: the fields `Node.prev` and `List.tail` can hold links into a `Node`, and the compiler does not track which object a link points to once it is stored in another object or passed on.
+         Why the old value may not be `none`: the compiler knows that `this.head` is `none` only after a failed `some(..)` test or after `none` was assigned to it (with no later write), and neither is the case here.
+         How to remove it: clear the links into the object before it is destroyed (for example, set the `prev` fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group.
+         Needs: l0001  dlist.oof:21:25 counts the link stored in `prev` of the new `Node` in `node` so that the check in line 26 can see it
+         Needs: l0002  dlist.oof:22:30 counts the link stored in `new_tail` so that the check in line 26 can see it
+         Needs: l0003  dlist.oof:23:22 counts the link stored in `t` so that the check in line 26 can see it
+         Needs: l0004  dlist.oof:28:21 counts the link stored in `this.tail` so that the check in line 26 can see it
 
 main (dlist.oof:53)
   L0001  check           lifetime        dlist.oof:58:1
-         destroying `l` at the end of the scope
-         checks:  that no link still points into the value when it is destroyed
-         reason:  links stored in `Node.prev`, `List.tail` fields may point into a `Node`
-         unproven: the compiler does not follow links once they are stored in other objects or passed on, so it cannot show that none of them points here
-         hint:    clear the links into the object before destroying it (e.g. set `prev` fields to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group
-         needs:   l0001 in `List::push_back` dlist.oof:21:25 counts the link stored in `prev` of the new `Node` in `node` so that the check in line 58 can see it
-         needs:   l0002 in `List::push_back` dlist.oof:22:30 counts the link stored in `new_tail` so that the check in line 58 can see it
-         needs:   l0003 in `List::push_back` dlist.oof:23:22 counts the link stored in `t` so that the check in line 58 can see it
-         needs:   l0004 in `List::push_back` dlist.oof:28:21 counts the link stored in `this.tail` so that the check in line 58 can see it
+         destroying `l` at the end of the scope, and the compiler cannot prove that no link still points into it
+         What is checked: before the value is destroyed, the program checks at run time that no link still points into it; if one does, it stops with a panic instead of leaving a dangling link.
+         Why it can't be proven: the fields `Node.prev` and `List.tail` can hold links into a `Node`, and the compiler does not track which object a link points to once it is stored in another object or passed on.
+         How to remove it: clear the links into the object before it is destroyed (for example, set the `prev` fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group.
+         Needs: l0001 in `List::push_back` dlist.oof:21:25 counts the link stored in `prev` of the new `Node` in `node` so that the check in line 58 can see it
+         Needs: l0002 in `List::push_back` dlist.oof:22:30 counts the link stored in `new_tail` so that the check in line 58 can see it
+         Needs: l0003 in `List::push_back` dlist.oof:23:22 counts the link stored in `t` so that the check in line 58 can see it
+         Needs: l0004 in `List::push_back` dlist.oof:28:21 counts the link stored in `this.tail` so that the check in line 58 can see it
 
 3 checks (with 4 bookkeeping operations), 0 unsafe in 2 functions
