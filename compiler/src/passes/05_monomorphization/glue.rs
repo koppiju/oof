@@ -262,7 +262,7 @@ impl Mono<'_> {
                     .iter()
                     .enumerate()
                     .map(|(i, f)| {
-                        let place = b.expr(ExprKind::Field { base: recv, field: f.def, index: i as u32 }, f.ty);
+                        let place = b.expr(ExprKind::Field { base: recv, field: Some(f.def), index: i as u32 }, f.ty);
                         let link = self.link(b, place, f.ty, false);
                         self.clone_call(b, f.ty, link)
                     })

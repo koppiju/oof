@@ -75,6 +75,11 @@ impl Mono<'_> {
                 let Some((origin, aa)) = self.adt_origin.get(ad) else { return false };
                 origin == pd && pa.iter().zip(aa).all(|(p, a)| self.match_concrete(*p, *a, subst))
             }
+            // a tuple type is matched by the elements of the struct that represents it (D153)
+            (TyKind::Tuple(pe), TyKind::Struct { def: ad, .. }) => {
+                let Some(ae) = self.tuple_origin.get(ad) else { return false };
+                pe.len() == ae.len() && pe.iter().zip(ae).all(|(p, a)| self.match_concrete(*p, *a, subst))
+            }
             (TyKind::Ext { def: pd, args: pa }, TyKind::Ext { def: ad, args: aa }) => {
                 pd == ad && pa.iter().zip(aa).all(|(p, a)| self.match_concrete(*p, *a, subst))
             }

@@ -27,7 +27,7 @@ impl Mono<'_> {
                 for (i, f) in fields.iter().enumerate() {
                     let sep = if i == 0 { "" } else { ", " };
                     w.pieces.push(Piece::Text(format!("{sep}{}: ", f.name).into_bytes()));
-                    let place = b.expr(ExprKind::Field { base: recv, field: f.def, index: i as u32 }, f.ty);
+                    let place = b.expr(ExprKind::Field { base: recv, field: Some(f.def), index: i as u32 }, f.ty);
                     self.write_value(b, &mut w, place, f.ty);
                 }
                 w.pieces.push(Piece::Text(b")".to_vec()));
@@ -164,7 +164,7 @@ impl Mono<'_> {
         let formatter = self.generic.lang.formatter?;
         let alt = self.typed.structs.get(&formatter)?.fields.get(1).map(|f| (f.def, f.ty))?;
         let place = self.formatter_place(b);
-        let cond = b.expr(ExprKind::Field { base: place, field: alt.0, index: 1 }, alt.1);
+        let cond = b.expr(ExprKind::Field { base: place, field: Some(alt.0), index: 1 }, alt.1);
         let str_ty = self.typed.types.intern(TyKind::Slice { mutable: false, elem: self.typed.common.char });
         let then = b.expr(ExprKind::Str(format!("{name}::").into_bytes()), str_ty);
         let else_ = b.expr(ExprKind::Str(Vec::new()), str_ty);

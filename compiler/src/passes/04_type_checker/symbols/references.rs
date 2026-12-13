@@ -226,6 +226,7 @@ impl<'a> Walker<'a, '_> {
             | ast::TypeKind::Link { target: t, .. }
             | ast::TypeKind::Slice { elem: t, .. }
             | ast::TypeKind::Raw { target: t, .. } => self.ty(t),
+            ast::TypeKind::Tuple(elems) => elems.iter().for_each(|t| self.ty(t)),
             ast::TypeKind::Fn { ret, params, errset, .. } => {
                 self.ty(ret);
                 params.iter().for_each(|p| self.ty(&p.ty));
@@ -394,7 +395,7 @@ impl<'a> Walker<'a, '_> {
                 self.expr(base);
                 let field = self.body.as_ref().and_then(|s| {
                     s.find(e.id, |k| match k {
-                        hir::ExprKind::Field { field, .. } => Some(*field),
+                        hir::ExprKind::Field { field, .. } => *field,
                         _ => None,
                     })
                 });
@@ -414,7 +415,7 @@ impl<'a> Walker<'a, '_> {
             | K::Abort(x)
             | K::Forward(x)
             | K::Typeof(x) => self.expr(x),
-            K::List(xs) => self.exprs(xs),
+            K::List(xs) | K::Tuple(xs) => self.exprs(xs),
             K::Repeat { elem, count } => self.exprs([&**elem, &**count]),
             K::Block(b) | K::Loop { body: b } | K::Context(b) => self.block(b),
             K::NewBuffer(t) | K::Sizeof(t) => self.ty(t),
@@ -553,7 +554,7 @@ impl<'a> Walker<'a, '_> {
                 self.pattern_path(pat.id, path);
                 fields.iter().for_each(|p| self.pat(p));
             }
-            ast::PatKind::Or(ps) => ps.iter().for_each(|p| self.pat(p)),
+            ast::PatKind::Or(ps) | ast::PatKind::Tuple(ps) => ps.iter().for_each(|p| self.pat(p)),
         }
     }
 }

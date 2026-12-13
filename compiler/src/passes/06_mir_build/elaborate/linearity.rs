@@ -287,7 +287,15 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             ));
         }
         let named = (place.global.is_some() || decl.name.is_some()).then_some(desc.as_str());
-        self.with_declaration(d, &rule).note(self.why(&rule)).note(self.hint(&rule, named))
+        let hint = match tcx.kind(ty) {
+            // the linear value is an element of a tuple (D153): it is taken out by unpacking
+            TyKind::Struct { def, .. } if linear != ty && tcx.typed.structs.get(def).is_some_and(|s| s.is_tuple) => {
+                let unpacking = tcx.unpacking(*def, named.unwrap_or("value"));
+                format!("hint: unpack the tuple (`{unpacking}`) and consume its linear elements")
+            }
+            _ => self.hint(&rule, named),
+        };
+        self.with_declaration(d, &rule).note(self.why(&rule)).note(hint)
     }
 
     /// How a value of a linear type is consumed: by the consuming functions visible here, or else in the module of

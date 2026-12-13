@@ -1,0 +1,56 @@
+//@ run
+// Tuples (D153): values, elements, several return values, unpacking, patterns and `for` targets.
+use std.io
+
+use (A, B) as Pair[A, B]
+
+(u32, u1) divmod(u32 a, u32 b) {
+    (a / b, a % b == 0)
+}
+
+Pair[B, A] swap[A, B](Pair[A, B] p) {
+    a, b := p
+    (b, a)
+}
+
+u8 main() {
+    q, exact := divmod(7, 2)
+    io::println(f"7 / 2 = {q}, exact: {exact}")
+    t := (1u8, ('x', 2.5))
+    io::println(f"{t.0} {t.1.0} {t.1.1}")
+    s := swap((true, 9u16))
+    io::println(f"swapped: {s.0} {s.1}")
+
+    mut p := (3, 4)
+    x, y := &mut p
+    *x = 10
+    *y += 1
+    p.0 += 1
+    io::println(f"p = {p.0}, {p.1}")
+
+    match divmod(9, 3) {
+        (3, true) => io::println("9 / 3 = 3 exactly"),
+        (_, _) => io::println("other"),
+    }
+    if (n, false) = divmod(10, 4) {
+        io::println(f"10 / 4 = {n} with a remainder")
+    }
+    mut sum := 0
+    for (a, b) in [(1, 2), (3, 4)] {
+        sum += a * b
+    }
+    io::println(f"sum of products: {sum}")
+    names := [(1, new ['o', 'n', 'e']), (2, new ['t', 'w', 'o'])]
+    for &(k, name) in names {
+        io::println(f"{*k}: {*name}")
+    }
+
+    // a tuple of move values owns them: moved out element by element, the rest destroyed implicitly
+    mut owned := (new [1, 2, 3], new 5u8, 7)
+    list := owned.0
+    owned.0 = new [4]
+    io::println(f"{list.len} {owned.0.len} {*owned.1} {owned.2}")
+    o := new (1, 2)
+    io::println(f"through an owner: {o.1}")
+    0
+}

@@ -142,6 +142,7 @@ impl Renumber {
             | TypeKind::Smu(t) => self.ty(t),
             TypeKind::Link { target, .. } | TypeKind::Raw { target, .. } => self.ty(target),
             TypeKind::Slice { elem, .. } => self.ty(elem),
+            TypeKind::Tuple(elems) => self.types(elems),
             TypeKind::Fn { ret, params, .. } => {
                 self.ty(ret);
                 for p in params {
@@ -229,7 +230,7 @@ impl Renumber {
             | ExprKind::Abort(e)
             | ExprKind::Forward(e)
             | ExprKind::Typeof(e) => self.expr(e),
-            ExprKind::List(elems) => {
+            ExprKind::List(elems) | ExprKind::Tuple(elems) => {
                 for e in elems {
                     self.expr(e);
                 }
@@ -337,7 +338,7 @@ impl Renumber {
                 self.pat(hi);
             }
             PatKind::Some(p) => self.pat(p),
-            PatKind::Variant { fields, .. } => {
+            PatKind::Variant { fields, .. } | PatKind::Tuple(fields) => {
                 for p in fields {
                     self.pat(p);
                 }

@@ -92,6 +92,7 @@ impl<'a> Cx<'a> {
             }
             TyKind::Param { .. } | TyKind::Error => "int64_t".to_string(),
             TyKind::Ext { .. } => unreachable!("monomorphization erases `ext` types"),
+            TyKind::Tuple(_) => unreachable!("monomorphization replaces tuple types by structs"),
             TyKind::Struct { def, .. } => {
                 let def = *def;
                 let tag = format!("oof_S_{}", def.0);

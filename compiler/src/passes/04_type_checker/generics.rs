@@ -171,6 +171,11 @@ impl<'p> Checker<'p> {
                     self.match_ty(*p, *a, subst);
                 }
             }
+            (TyKind::Tuple(ps), TyKind::Tuple(az)) if ps.len() == az.len() => {
+                for (p, a) in ps.iter().zip(&az) {
+                    self.match_ty(*p, *a, subst);
+                }
+            }
             (TyKind::Optional(p), TyKind::Optional(a))
             | (TyKind::Owner { target: p, .. }, TyKind::Owner { target: a, .. })
             | (TyKind::Buffer(p), TyKind::Buffer(a))

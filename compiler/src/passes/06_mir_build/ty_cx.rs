@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use crate::datastructures::ir::mir::{self, Local, Operand, Place, Projection, Rvalue};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::display::render_ty;
-use crate::datastructures::types::sigs::{Typed, VariantSig};
+use crate::datastructures::types::sigs::{FieldSig, Typed, VariantSig};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Program;
 use crate::utils::items;
@@ -72,6 +72,7 @@ impl<'a> TyCx<'a> {
             | TyKind::Param { .. } => false,
             TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
             TyKind::Ext { .. } => unreachable!("monomorphization erases `ext` types"),
+            TyKind::Tuple(_) => unreachable!("monomorphization replaces tuple types by structs"),
         }
     }
 
@@ -83,11 +84,16 @@ impl<'a> TyCx<'a> {
         }
     }
 
-    /// The unpacking statement that takes a value `value` of the struct `def` apart entirely (`a, b := value`; a
-    /// struct with one field needs `..`, since an unpacking has several targets).
+    /// The unpacking statement that takes a value `value` of the struct `def` apart entirely (`x, y := value`; a
+    /// struct with one field needs `..`, since an unpacking has several targets). The elements of a tuple, whose
+    /// fields are numbered, are bound to `a`, `b`, ...
     pub fn unpacking(&self, def: DefId, value: &str) -> String {
+        let name = |(i, f): (usize, &FieldSig)| match self.typed.structs[&def].is_tuple {
+            true => char::from(b'a' + (i % 26) as u8).to_string(),
+            false => f.name.clone(),
+        };
         let mut names: Vec<String> =
-            self.typed.structs.get(&def).map(|s| s.fields.iter().map(|f| f.name.clone()).collect()).unwrap_or_default();
+            self.typed.structs.get(&def).map(|s| s.fields.iter().enumerate().map(name).collect()).unwrap_or_default();
         if names.len() < 2 {
             names.push("..".into());
         }

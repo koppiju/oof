@@ -56,7 +56,7 @@ impl<'p> Checker<'p> {
                 let Some(fd) = self.def_of(module, f.id) else { continue };
                 fields.push(FieldSig { def: fd, name: f.name.name.clone(), ty, is_pub: f.is_pub });
             }
-            self.structs.insert(def, StructSig { fields, is_copy: s.copy.is_some(), destructor: None });
+            self.structs.insert(def, StructSig { fields, is_copy: s.copy.is_some(), destructor: None, is_tuple: false });
         }
     }
 
@@ -538,12 +538,14 @@ impl<'p> Checker<'p> {
         false
     }
 
-    /// The structs and enums stored inline in a value of type `ty` (not behind an owner or link).
+    /// The structs and enums stored inline in a value of type `ty` (not behind an owner or link), also in the elements
+    /// of tuples.
     fn inline_adts(&self, ty: TyId, out: &mut Vec<DefId>) {
         match self.types.kind(ty) {
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => out.push(*def),
             TyKind::Array { elem, .. } => self.inline_adts(*elem, out),
             TyKind::Optional(inner) => self.inline_adts(*inner, out),
+            TyKind::Tuple(elems) => elems.iter().for_each(|e| self.inline_adts(*e, out)),
             _ => {}
         }
     }

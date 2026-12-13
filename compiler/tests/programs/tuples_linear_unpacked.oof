@@ -1,0 +1,22 @@
+//@ run
+// A tuple with a linear element is consumed by unpacking it and consuming the element (D153).
+use std.io
+
+@linear
+struct Token(u8 id)
+
+u8 spend(Token t) {
+    id := t.id
+    Token::drop(t)
+    id
+}
+
+(Token, u8) make() {
+    (Token(4), 2)
+}
+
+u8 main() {
+    token, n := make()
+    io::println(f"{spend(token) + n}")
+    0
+}

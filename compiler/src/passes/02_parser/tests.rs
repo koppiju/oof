@@ -23,6 +23,7 @@ fn ty_str(t: &Type) -> String {
         TypeKind::Link { mutable, target } => format!("&{}{}", if *mutable { "mut " } else { "" }, ty_str(target)),
         TypeKind::Slice { mutable, elem } => format!("[]{}{}", if *mutable { "mut " } else { "" }, ty_str(elem)),
         TypeKind::Smu(t) => format!("smu {}", ty_str(t)),
+        TypeKind::Tuple(elems) => format!("({})", elems.iter().map(ty_str).collect::<Vec<_>>().join(", ")),
         TypeKind::Raw { own: true, target, .. } => format!("#own {}", ty_str(target)),
         TypeKind::Raw { mutable, target, .. } => format!("#{}{}", if *mutable { "mut " } else { "" }, ty_str(target)),
         TypeKind::Fn { is_unsafe, ret, params, errset } => {
@@ -104,6 +105,20 @@ fn block_sx(b: &Block) -> String {
     format!("{{{}}}", parts.join("; "))
 }
 
+/// The targets of an unpacking, `a, Mut b, _, ..`.
+fn targets_str(targets: &[UnpackTarget]) -> String {
+    let ts: Vec<String> = targets
+        .iter()
+        .map(|t| match t {
+            UnpackTarget::Binding { modifier: DeclModifier::None, name } => name.name.clone(),
+            UnpackTarget::Binding { modifier, name } => format!("{:?} {}", modifier, name.name),
+            UnpackTarget::Ignore(_) => "_".into(),
+            UnpackTarget::Rest(_) => "..".into(),
+        })
+        .collect();
+    ts.join(", ")
+}
+
 fn stmt_sx(s: &Stmt) -> String {
     match &s.kind {
         StmtKind::Local { modifier, ty, name, cond, init } => format!(
@@ -114,18 +129,7 @@ fn stmt_sx(s: &Stmt) -> String {
             cond.as_ref().map(|c| format!(": {}", sx(c))).unwrap_or_default(),
             init.as_ref().map(sx).unwrap_or_else(|| "_".into())
         ),
-        StmtKind::Unpack { targets, value } => {
-            let ts: Vec<String> = targets
-                .iter()
-                .map(|t| match t {
-                    UnpackTarget::Binding { modifier: DeclModifier::None, name } => name.name.clone(),
-                    UnpackTarget::Binding { modifier, name } => format!("{:?} {}", modifier, name.name),
-                    UnpackTarget::Ignore(_) => "_".into(),
-                    UnpackTarget::Rest(_) => "..".into(),
-                })
-                .collect();
-            format!("(unpack [{}] {})", ts.join(", "), sx(value))
-        }
+        StmtKind::Unpack { targets, value } => format!("(unpack [{}] {})", targets_str(targets), sx(value)),
         StmtKind::Expr { expr, semi: true } => sx(expr),
         StmtKind::Expr { expr, semi: false } => format!("{} nosemi", sx(expr)),
     }
@@ -149,6 +153,7 @@ fn sx(e: &Expr) -> String {
         ExprKind::List(es) => format!("[{}]", es.iter().map(sx).collect::<Vec<_>>().join(", ")),
         ExprKind::Repeat { elem, count } => format!("[{}; {}]", sx(elem), sx(count)),
         ExprKind::Paren(e) => format!("(paren {})", sx(e)),
+        ExprKind::Tuple(es) => format!("(tuple {})", es.iter().map(sx).collect::<Vec<_>>().join(" ")),
         ExprKind::Block(b) => block_sx(b),
         ExprKind::Unsafe(e) => format!("(unsafe {})", sx(e)),
         ExprKind::Unary { op, operand } => {
@@ -222,7 +227,10 @@ fn sx(e: &Expr) -> String {
                 ForBinder::Link { mutable: true, .. } => " &mut",
             },
             ty.as_ref().map(|t| format!(" {}", ty_str(t))).unwrap_or_default(),
-            binding.name,
+            match binding {
+                ForTarget::Name(name) => name.name.clone(),
+                ForTarget::Unpack { targets, .. } => format!("({})", targets_str(targets)),
+            },
             sx(iter),
             block_sx(body)
         ),
@@ -296,6 +304,7 @@ fn pat_str(p: &Pat) -> String {
         PatKind::Variant { path, fields } => {
             format!("{}({})", path_str(path), fields.iter().map(pat_str).collect::<Vec<_>>().join(", "))
         }
+        PatKind::Tuple(elems) => format!("({})", elems.iter().map(pat_str).collect::<Vec<_>>().join(", ")),
         PatKind::Or(alts) => alts.iter().map(pat_str).collect::<Vec<_>>().join(" | "),
     }
 }
@@ -746,6 +755,40 @@ fn match_expressions_and_patterns() {
     // a variant named without its enum (D116)
     assert_eq!(e("match v { Some(x) => x, None => 0 }"), "(match v (Some(x) => x) (None => 0))");
     assert_eq!(e("match v { _ => return, }"), "(match v (_ => (return _)))");
+}
+
+#[test]
+fn tuples() {
+    // types: `(T)` is `T`; a tuple return type of a function type comes before the parameters
+    assert_eq!(t("(u32, u1)"), "(u32, u1)");
+    assert_eq!(t("(u8)"), "u8");
+    assert_eq!(t("((u8, char), [u8], )"), "((u8, char), [u8])");
+    assert_eq!(t("?&(u8, u8)"), "?&(u8, u8)");
+    assert_eq!(t("fn (u32, u1) (u32)"), "fn (u32, u1) (u32)");
+    assert_eq!(t("fn (u32)"), "fn u0 (u32)");
+    // values and elements: `t.0.1` is two element accesses
+    assert_eq!(e("(1, a)"), "(tuple 1 a)");
+    assert_eq!(e("(1, (2, 3),)"), "(tuple 1 (tuple 2 3))");
+    assert_eq!(e("(a)"), "(paren a)");
+    assert_eq!(e("t.0.1"), "(. (. t 0) 1)");
+    assert_eq!(e("t.1 + 0.5"), "(+ (. t 1) 0.5)");
+    // patterns, unpacking `for` targets, declarations and functions with tuple types
+    assert_eq!(e("match t { (1, _) => a, ((x, y), z) => b }"), "(match t ((1, _) => a) (((x, y), z) => b))");
+    assert_eq!(e("for (a, _, mut c) in xs { }"), "(for (a, _, Mut c) xs {})");
+    assert_eq!(e("for &(a, b) in xs { }"), "(for & (a, b) xs {})");
+    assert_eq!(e("for &mut (a, ..) in xs { }"), "(for &mut (a, ..) xs {})");
+    assert_eq!(body("(u8, u1) p = (1, true)"), "{(local None (u8, u1) p (tuple 1 true))}");
+    assert_eq!(body("(a + b).f()"), "{tail (mcall (paren (+ a b)) f)}");
+    let module = m("(u32, u1) divmod(u32 a, u32 b) { (a / b, a % b == 0) }");
+    let ItemKind::Fn(f) = &module.items[0].kind else { panic!() };
+    assert_eq!(ty_str(&f.sig.ret), "(u32, u1)");
+}
+
+#[test]
+fn tuple_errors() {
+    assert_eq!(expr_errors("(1,)"), vec![("a tuple has at least two elements".into(), "(1,)".into())]);
+    assert_eq!(parse_type("()").1[0].msg, "`()` is not a type: the type without values is `u0`");
+    assert_eq!(expr_errors("match t { () => 1 }")[0].0, "`()` is not a pattern");
 }
 
 #[test]

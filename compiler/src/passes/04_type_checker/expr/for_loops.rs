@@ -11,10 +11,13 @@
 //!   only be linked.
 //!
 //! A body with a value makes the loop collect the values (D65, `collect.rs`).
+//!
+//! `for (a, b) in ..` unpacks each element, a tuple, as `a, b := elem` would (D153); `for &(a, b) in ..` binds links
+//! to the elements of each element (D145).
 
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
-use crate::datastructures::ir::hir::{ElemAccess, ExprId, ExprKind, ForIter, LocalKind};
+use crate::datastructures::ir::hir::{self, ElemAccess, ExprId, ExprKind, ForIter, LocalKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
@@ -25,7 +28,7 @@ use crate::utils::diag::Fix;
 pub(super) struct ForParts<'a> {
     pub(super) binder: ast::ForBinder,
     pub(super) ty: Option<&'a ast::Type>,
-    pub(super) binding: &'a ast::Ident,
+    pub(super) binding: &'a ast::ForTarget,
     pub(super) iter: &'a ast::Expr,
     pub(super) body: &'a ast::Block,
 }
@@ -74,10 +77,29 @@ impl<'p> Checker<'p> {
         self.b.loops.push(LoopCx::new(false, None));
         self.b.push_scope();
         let mutable = matches!(f.binder, ast::ForBinder::Value { mutable: true });
-        let l = self.b.add_local(&f.binding.name, elem, mutable, LocalKind::Binding, f.binding.span);
-        self.declare_local(&f.binding.name, l, f.binding.span);
+        let (l, unpacking) = match f.binding {
+            ast::ForTarget::Name(name) => {
+                let l = self.b.add_local(&name.name, elem, mutable, LocalKind::Binding, name.span);
+                self.declare_local(&name.name, l, name.span);
+                (l, vec![])
+            }
+            ast::ForTarget::Unpack { targets, span: tspan } => {
+                if mutable {
+                    self.error_because(
+                        *tspan,
+                        "`mut` cannot be applied to an unpacked loop variable",
+                        "the elements are unpacked into the targets in parentheses, each a variable of its own",
+                        "write `mut` before the targets that you change: `for (mut a, b) in ..`",
+                    );
+                }
+                let l = self.b.add_local("<element>", elem, false, LocalKind::Binding, *tspan);
+                let v = self.local_expr(l, *tspan, origin);
+                (l, self.unpack_value(targets, v, *tspan))
+            }
+        };
         let body_ex = self.for_body_expect(ex);
         let body_id = self.check_block(f.body, body_ex);
+        self.prepend_stmts(body_id, unpacking);
         self.b.pop_scope();
         let lp = self.b.loops.pop().expect("the loop of the body");
         if matches!(it, ForIter::Consume { .. }) {
@@ -86,6 +108,17 @@ impl<'p> Checker<'p> {
         let count = if lp.has_break || lp.has_continue { None } else { self.iteration_count(f.iter, &it) };
         let (body_id, collect, ty) = self.collect_for(body_id, f.body.span, ex, count);
         self.add_expr(ExprKind::For { binding: l, iter: it, body: body_id, collect }, ty, span, origin)
+    }
+
+    /// Adds `stmts` before the statements of the block expression `block`.
+    fn prepend_stmts(&mut self, block: ExprId, mut stmts: Vec<hir::Stmt>) {
+        if stmts.is_empty() {
+            return;
+        }
+        if let ExprKind::Block(b) = &mut self.b.exprs[block.0 as usize].kind {
+            stmts.append(&mut b.stmts);
+            b.stmts = stmts;
+        }
     }
 
     /// Reports a binder `&x` / `&mut x` where the elements cannot be linked to (`why`), with the fix to remove it.
@@ -273,7 +306,7 @@ impl<'p> Checker<'p> {
         let title = "link to the elements: `for &x in ..`";
         let d = match (f.binder, f.ty) {
             (ast::ForBinder::Value { mutable: false }, None) => {
-                d.fix(Fix::replace(title, Span::new(f.binding.span.lo, f.binding.span.lo), "&"))
+                d.fix(Fix::replace(title, Span::new(f.binding.span().lo, f.binding.span().lo), "&"))
             }
             _ => d.hint(title),
         };

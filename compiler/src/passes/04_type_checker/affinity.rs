@@ -37,6 +37,15 @@ pub(super) enum Affinity {
 }
 
 impl Affinity {
+    /// Where values of a type that holds values of both affinities may be destroyed implicitly: where both may.
+    fn meet(self, other: Affinity) -> Affinity {
+        match (self, other) {
+            (Affinity::Everywhere, a) | (a, Affinity::Everywhere) => a,
+            (Affinity::Module(m), Affinity::Module(n)) if m == n => Affinity::Module(m),
+            _ => Affinity::Nowhere,
+        }
+    }
+
     pub(super) fn holds_in(self, module: ModuleId) -> bool {
         match self {
             Affinity::Everywhere => true,
@@ -90,6 +99,8 @@ impl<'p> Checker<'p> {
             | TyKind::Smu(t)
             | TyKind::Array { elem: t, .. }
             | TyKind::Fallible { value: t, .. } => self.affinity(t),
+            // linear if an element is linear (D153)
+            TyKind::Tuple(elems) => elems.into_iter().map(|e| self.affinity(e)).fold(Affinity::Everywhere, Affinity::meet),
             _ => Affinity::Everywhere,
         }
     }

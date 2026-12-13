@@ -436,6 +436,9 @@ impl<'p> Checker<'p> {
             | (TyKind::Buffer(x), TyKind::Buffer(y))
             | (TyKind::Promise(x), TyKind::Promise(y)) => self.may_overlap(*x, *y),
             (TyKind::Array { elem: x, len: lx }, TyKind::Array { elem: y, len: ly }) => lx == ly && self.may_overlap(*x, *y),
+            (TyKind::Tuple(xs), TyKind::Tuple(ys)) => {
+                xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| self.may_overlap(*x, *y))
+            }
             (TyKind::Owner { mutable: mx, target: x }, TyKind::Owner { mutable: my, target: y })
             | (TyKind::Link { mutable: mx, target: x }, TyKind::Link { mutable: my, target: y })
             | (TyKind::Slice { mutable: mx, elem: x }, TyKind::Slice { mutable: my, elem: y }) => {

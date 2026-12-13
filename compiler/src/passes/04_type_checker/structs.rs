@@ -356,6 +356,7 @@ impl<'p> Checker<'p> {
                 }
             }
             K::SelfType => {}
+            K::Tuple(elems) => elems.iter().for_each(|t| self.bounded_args(module, t, out)),
             K::Array { elem: t, .. }
             | K::Slice { elem: t, .. }
             | K::Optional(t)
@@ -484,8 +485,8 @@ impl<'p> Checker<'p> {
         true
     }
 
-    /// The link or slice type a value of type `ty` stores inline: itself, or in an optional, an array, or the fields
-    /// of an inline struct or enum (not in the objects of owners). `visiting` holds the types being visited.
+    /// The link or slice type a value of type `ty` stores inline: itself, or in an optional, an array, a tuple, or the
+    /// fields of an inline struct or enum (not in the objects of owners). `visiting` holds the types being visited.
     fn link_stored_inline(&mut self, ty: TyId, visiting: &mut Vec<TyId>) -> Option<TyId> {
         if visiting.contains(&ty) {
             return None;
@@ -494,6 +495,7 @@ impl<'p> Checker<'p> {
         let (def, args) = match self.types.kind(ty).clone() {
             TyKind::Link { .. } | TyKind::Slice { .. } => return Some(ty),
             TyKind::Optional(inner) | TyKind::Array { elem: inner, .. } => return self.link_stored_inline(inner, visiting),
+            TyKind::Tuple(elems) => return elems.into_iter().find_map(|e| self.link_stored_inline(e, visiting)),
             TyKind::Struct { def, args } | TyKind::Enum { def, args } => (def, args),
             _ => return None,
         };

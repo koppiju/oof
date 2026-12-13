@@ -86,7 +86,7 @@ fn unpacking() {
     assert_eq!(local_ty(&t, "x"), "i32");
     assert_eq!(local_ty(&t, "last"), "f32");
     err("@copy struct V3(f32 x, f32 y, f32 z)\nu8 main() { a, b := V3(1, 2, 3); 0 }", "2 targets for 3 fields");
-    err_main("a, b := 5", "unpacking requires a value of a struct type");
+    err_main("a, b := 5", "unpacking requires a struct or tuple value");
 }
 
 /// D145: unpacking through a link binds links to the fields (`&mut` through a mutable link), also through owners

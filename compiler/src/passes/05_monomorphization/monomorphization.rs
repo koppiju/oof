@@ -73,6 +73,10 @@ struct Mono<'a> {
     adt_instances: HashMap<(DefId, Vec<TyId>), DefId>,
     /// instance → `(generic struct or enum, type arguments)`
     adt_origin: HashMap<DefId, (DefId, Vec<TyId>)>,
+    /// the element types of a tuple type → the struct that represents it (D153)
+    tuple_structs: HashMap<Vec<TyId>, DefId>,
+    /// the struct of a tuple type → its element types
+    tuple_origin: HashMap<DefId, Vec<TyId>>,
     /// `(generic function, type arguments)` → instance (functions synthesized for intrinsic impls included)
     fn_instances: HashMap<(DefId, Vec<TyId>), DefId>,
     queue: VecDeque<Job>,
@@ -93,6 +97,8 @@ impl<'a> Mono<'a> {
             generic_enums,
             adt_instances: HashMap::new(),
             adt_origin: HashMap::new(),
+            tuple_structs: HashMap::new(),
+            tuple_origin: HashMap::new(),
             fn_instances: HashMap::new(),
             queue: VecDeque::new(),
             diags: Vec::new(),

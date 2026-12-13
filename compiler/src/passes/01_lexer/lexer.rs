@@ -574,6 +574,10 @@ impl<'a> Lexer<'a> {
 
     fn number(&mut self) {
         let lo = self.pos;
+        if self.after_dot() {
+            self.element_index(lo);
+            return;
+        }
         let radix = match (self.peek(0), self.peek(1)) {
             (Some(b'0'), Some(b'x')) => 16,
             (Some(b'0'), Some(b'b')) => 2,
@@ -682,6 +686,26 @@ impl<'a> Lexer<'a> {
                     self.pos,
                     "integer literals are at most 2^64 - 1 (`u64::MAX`)",
                 );
+                self.push(TokenKind::Error, lo);
+            }
+        }
+    }
+
+    /// Whether the previous token is `.`: a number there is the index of a tuple element (`t.0`, D153).
+    fn after_dot(&self) -> bool {
+        matches!(self.tokens.last(), Some(Token { kind: TokenKind::Punct(Punct::Dot), .. }))
+    }
+
+    /// The index of a tuple element after `.`: decimal digits only, so that `t.0.1` is `t . 0 . 1` (not `t . 0.1`).
+    fn element_index(&mut self, lo: usize) {
+        while self.peek(0).is_some_and(|c| c.is_ascii_digit()) {
+            self.pos += 1;
+        }
+        let text = std::str::from_utf8(&self.src[lo..self.pos]).unwrap_or("0");
+        match text.parse::<u64>() {
+            Ok(value) => self.push(TokenKind::Int { value, suffix: None }, lo),
+            Err(_) => {
+                self.error("element index is too large", lo, self.pos, "a tuple has at most a few elements: `t.0`, `t.1`");
                 self.push(TokenKind::Error, lo);
             }
         }
@@ -976,6 +1000,15 @@ mod tests {
                 int(0),
             ]
         );
+    }
+
+    #[test]
+    fn element_indexes_after_a_dot_are_integers() {
+        let dot = TokenKind::Punct(Punct::Dot);
+        let t = TokenKind::Ident("t".into());
+        assert_eq!(kinds("t.0.1"), vec![t.clone(), dot.clone(), int(0), dot.clone(), int(1)]);
+        assert_eq!(kinds("t.1.0.2"), vec![t, dot.clone(), int(1), dot.clone(), int(0), dot, int(2)]);
+        assert_eq!(kinds("x = 0.5"), vec![TokenKind::Ident("x".into()), TokenKind::Punct(Punct::Eq), TokenKind::Float { value: 0.5, suffix: None }]);
     }
 
     #[test]

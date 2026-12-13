@@ -7,7 +7,7 @@
 //! also produces a *witness*, a value that no arm matches, for the diagnostic.
 //!
 //! Values are classified by *constructors* ([`Ctor`]): `true`/`false`, the variants of an enum, the ids of a closed
-//! error set, `none`/`some`, and intervals of integers and characters. The intervals of a column are split at the
+//! error set, `none`/`some`, the single constructor of a tuple type, and intervals of integers and characters. The intervals of a column are split at the
 //! bounds of all literal and range patterns in it, so that every piece is either inside or outside of each
 //! pattern. Types whose values patterns cannot distinguish (structs, floating point numbers, links, ...) have no
 //! finite set of constructors: only wildcards and bindings cover them.
@@ -25,6 +25,8 @@ enum Ctor {
     Def(DefId),
     None,
     Some,
+    /// the tuple of the elements (D153), the only constructor of a tuple type
+    Tuple,
     /// the integers (or characters) `lo..=hi`
     Range(i128, i128),
 }
@@ -85,7 +87,7 @@ impl<'p> Checker<'p> {
             return rows.is_empty().then(Vec::new);
         };
         let rows = self.expand_or(rows);
-        let ty = self.pointee_enum(tys[0]);
+        let ty = self.matched_ty(tys[0]);
         if let Some(PatKind::Or(alts)) = head.map(|p| self.b.pat(p).kind.clone()) {
             return alts.iter().find_map(|a| {
                 let q = std::iter::once(Some(*a)).chain(rest.iter().copied()).collect();
@@ -128,13 +130,16 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The type whose values the patterns of a column distinguish: the enum an owner or link points to (variant
-    /// patterns look through them), otherwise the type itself.
-    fn pointee_enum(&mut self, ty: TyId) -> TyId {
+    /// The type whose values the patterns of a column distinguish: the enum or tuple an owner or link points to
+    /// (variant and tuple patterns look through them), otherwise the type itself.
+    fn matched_ty(&mut self, ty: TyId) -> TyId {
         let ty = self.resolve(ty);
         match self.kind_of(ty) {
-            TyKind::Owner { target: t, .. }
-            | TyKind::Link { target: t, .. } if matches!(self.kind_of(t), TyKind::Enum { .. }) => t,
+            TyKind::Owner { target: t, .. } | TyKind::Link { target: t, .. }
+                if matches!(self.kind_of(t), TyKind::Enum { .. } | TyKind::Tuple(_)) =>
+            {
+                t
+            }
             _ => ty,
         }
     }
@@ -195,15 +200,17 @@ impl<'p> Checker<'p> {
             PatKind::Bool(b) => Some(Ctor::Bool(*b)),
             PatKind::None => Some(Ctor::None),
             PatKind::Some(_) => Some(Ctor::Some),
+            PatKind::Tuple(_) => Some(Ctor::Tuple),
             PatKind::Const(d) | PatKind::Variant { def: d, .. } => Some(Ctor::Def(*d)),
         }
     }
 
-    /// The sub-patterns of a pattern cell (the payload patterns of `some(p)` and of variant patterns).
+    /// The sub-patterns of a pattern cell (the payload patterns of `some(p)` and of variant patterns, the element
+    /// patterns of tuple patterns).
     fn sub_cells(&self, cell: Cell) -> Row {
         match cell.map(|p| &self.b.pat(p).kind) {
             Some(PatKind::Some(q)) => vec![Some(*q)],
-            Some(PatKind::Variant { fields, .. }) => fields.iter().map(|f| Some(*f)).collect(),
+            Some(PatKind::Variant { fields, .. } | PatKind::Tuple(fields)) => fields.iter().map(|f| Some(*f)).collect(),
             _ => vec![],
         }
     }
@@ -220,6 +227,7 @@ impl<'p> Checker<'p> {
             // `all` is open: it needs a wildcard
             TyKind::Errset(_) => Some(self.errset_ids(ty)?.into_iter().map(Ctor::Def).collect()),
             TyKind::Optional(_) => Some(vec![Ctor::None, Ctor::Some]),
+            TyKind::Tuple(_) => Some(vec![Ctor::Tuple]),
             TyKind::Int(it) => {
                 let (lo, hi) = it.range();
                 Some(split_range(&ranges, lo, hi))
@@ -235,6 +243,7 @@ impl<'p> Checker<'p> {
         match (c, self.kind_of(ty)) {
             (Ctor::Some, TyKind::Optional(inner)) => vec![inner],
             (Ctor::Some, _) => vec![self.common.error],
+            (Ctor::Tuple, TyKind::Tuple(elems)) => elems,
             (Ctor::Def(d), TyKind::Enum { args, .. }) => {
                 let fields = self.variant_sig(d).map(|(_, v)| v.fields).unwrap_or_default();
                 fields.into_iter().map(|f| self.types.subst(f, &args)).collect()
@@ -249,6 +258,7 @@ impl<'p> Checker<'p> {
             Ctor::Bool(b) => b.to_string(),
             Ctor::None => "none".into(),
             Ctor::Some => format!("some({})", fields.join(", ")),
+            Ctor::Tuple => format!("({})", fields.join(", ")),
             Ctor::Range(lo, _) if self.kind_of(ty) == TyKind::Char => char_str(lo),
             Ctor::Range(lo, _) => lo.to_string(),
             Ctor::Def(d) if self.program.def(d).kind == DefKind::Variant => {

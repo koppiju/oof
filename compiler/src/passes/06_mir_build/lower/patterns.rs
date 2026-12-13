@@ -112,6 +112,12 @@ impl Builder<'_, '_> {
                     }
                 }
             }
+            // a tuple (the struct of its type, D153) has one shape: only its elements are tested
+            PatKind::Tuple(elems) => {
+                for (i, e) in elems.iter().enumerate() {
+                    binds.extend(self.test_pat(*e, place.project(Projection::Field(i as u32)), fail));
+                }
+            }
             PatKind::Or(alts) => {
                 let ok = self.new_block();
                 for (k, alt) in alts.iter().enumerate() {

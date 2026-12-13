@@ -133,7 +133,7 @@ impl<'p> Checker<'p> {
         let Some(alt) = self.structs.get(&formatter).and_then(|s| s.fields.get(1)).map(|f| (f.def, f.ty)) else {
             return self.error_expr(span, origin);
         };
-        self.add_expr(ExprKind::Field { base: out, field: alt.0, index: 1 }, alt.1, span, origin)
+        self.add_expr(ExprKind::Field { base: out, field: Some(alt.0), index: 1 }, alt.1, span, origin)
     }
 
     /// `f"..".to_str()`: the text of the f-string as a new `[char]`.
@@ -284,7 +284,7 @@ impl<'p> Checker<'p> {
         let Some(sink) = self.structs.get(&formatter).and_then(|s| s.fields.first()).map(|f| (f.def, f.ty)) else {
             return self.error_expr(span, origin);
         };
-        self.add_expr(ExprKind::Field { base: place, field: sink.0, index: 0 }, sink.1, span, origin)
+        self.add_expr(ExprKind::Field { base: place, field: Some(sink.0), index: 0 }, sink.1, span, origin)
     }
 
     /// A new formatter writing to the sink of `w` in the alternate form, for a hole `{v:#}` written by `Fmt::fmt`.

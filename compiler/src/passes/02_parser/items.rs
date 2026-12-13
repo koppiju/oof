@@ -856,7 +856,8 @@ impl Parser {
 /// parameters, D122).
 fn first_occurrence(ty: &Type, name: &str) -> Option<Span> {
     match &ty.kind {
-        TypeKind::Path { args, .. } => args.iter().find_map(|a| first_occurrence_in(a, name)),
+        // the elements of a tuple type are like type arguments: `impl Show for (A, B)`
+        TypeKind::Path { args, .. } | TypeKind::Tuple(args) => args.iter().find_map(|a| first_occurrence_in(a, name)),
         _ => None,
     }
 }
@@ -867,7 +868,7 @@ fn first_occurrence_in(ty: &Type, name: &str) -> Option<Span> {
         TypeKind::Path { path, args } if args.is_empty() && path.segments.len() == 1 && path.segments[0].name == name => {
             Some(ty.span)
         }
-        TypeKind::Path { args, .. } => args.iter().find_map(|a| first_occurrence_in(a, name)),
+        TypeKind::Path { args, .. } | TypeKind::Tuple(args) => args.iter().find_map(|a| first_occurrence_in(a, name)),
         TypeKind::Array { elem: t, .. }
         | TypeKind::Optional(t)
         | TypeKind::Owner { target: t, .. }

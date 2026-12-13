@@ -95,7 +95,7 @@ impl<'m> Mono<'m> {
                 let fields = self.typed.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();
                 let mut pairs = Vec::new();
                 for (i, f) in fields.iter().enumerate() {
-                    let field = |b: &mut Builder, base| b.expr(ExprKind::Field { base, field: f.def, index: i as u32 }, f.ty);
+                    let field = |b: &mut Builder, base| b.expr(ExprKind::Field { base, field: Some(f.def), index: i as u32 }, f.ty);
                     let (l, r) = (field(b, this), field(b, other));
                     let (l, r) = (self.link(b, l, f.ty, false), self.link(b, r, f.ty, false));
                     pairs.push((l, r, f.ty));

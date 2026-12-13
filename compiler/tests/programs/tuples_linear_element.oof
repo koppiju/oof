@@ -1,0 +1,9 @@
+//@ compile-fail: hint: unpack the tuple (`a, b := pair`) and consume its linear elements
+// A tuple with a linear element is linear (D153): it must be taken apart to consume the element.
+@linear
+struct Token(u8 id)
+
+u8 main() {
+    pair := (Token(1), 2)
+    0
+}
