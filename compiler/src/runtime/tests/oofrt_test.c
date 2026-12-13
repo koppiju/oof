@@ -27,6 +27,36 @@ static void count_up(void *p) {
     e->result = oofrt_cancelled() ? -1 : 1;
 }
 
+/* the registry of exposed objects */
+static void exposure_tests(void) {
+    long *a = oofrt_alloc(4 * sizeof(long), _Alignof(long), 1);
+    long *b = oofrt_alloc(4 * sizeof(long), _Alignof(long), 1);
+    oofrt_header *ha = oofrt_header_at(a, 1), *hb = oofrt_header_at(b, 1);
+    assert(oofrt_exposed_root(&a[0]) == NULL);
+    /* objects without a root are not recorded */
+    oofrt_expose(&a[0], sizeof(long), NULL);
+    assert(oofrt_exposed_roots == 0);
+    /* exposing two objects of one root records their hull */
+    oofrt_expose(&a[2], sizeof(long), ha);
+    oofrt_expose(&a[0], sizeof(long), ha);
+    oofrt_expose(&b[1], sizeof(long), hb);
+    assert(oofrt_exposed_roots == 2);
+    assert(oofrt_exposed_root(&a[1]) == ha && oofrt_exposed_root((char *)&a[2] + 7) == ha);
+    assert(oofrt_exposed_root(&a[3]) == NULL && oofrt_exposed_root(&b[0]) == NULL);
+    assert(oofrt_exposed_root(&b[1]) == hb);
+    /* freeing a root takes it out; the other root stays */
+    oofrt_free(a, 1);
+    assert(oofrt_exposed_roots == 1 && oofrt_exposed_root(&b[1]) == hb);
+    /* a frame root: the header is apart from the storage */
+    struct { oofrt_frame_header h; long v[2]; } frame = {OOFRT_FRAME_HEADER, {0, 0}};
+    oofrt_expose(&frame.v[1], sizeof(long), frame.h.words);
+    assert(oofrt_exposed_root(&frame.v[1]) == frame.h.words);
+    oofrt_forget(&frame.v, frame.h.words);
+    assert(oofrt_exposed_root(&frame.v[1]) == NULL);
+    oofrt_free(b, 1);
+    assert(oofrt_exposed_roots == 0);
+}
+
 /* contexts, shared-mutable locks, context views and isolation */
 static void concurrency_tests(void) {
     oofrt_frame_header smu = OOFRT_SMU_FRAME_HEADER;
@@ -215,6 +245,7 @@ int main(void) {
     oofrt_free(b, OOFRT_HEADER_WORDS);
     oofrt_free(c, OOFRT_HEADER_WORDS);
     oofrt_free(p, OOFRT_HEADER_WORDS);
+    exposure_tests();
     concurrency_tests();
     puts("ok");
     return 0;

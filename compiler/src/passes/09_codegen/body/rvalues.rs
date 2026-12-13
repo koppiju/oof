@@ -167,6 +167,7 @@ impl Cx<'_> {
 
     /// Value of type `dty` (a link, slice, or optional of those) linking to `pc`.
     pub(super) fn make_link(&mut self, f: &FnCx, dty: TyId, pc: PlaceC) -> String {
+        let pc = self.with_exposed_root(pc);
         let target_kind = match self.kind(dty).clone() {
             TyKind::Optional(i) => self.kind(i).clone(),
             k => k,

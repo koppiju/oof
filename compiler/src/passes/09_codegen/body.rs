@@ -51,6 +51,17 @@ struct PlaceC {
     ty: PlaceTy,
     /// C expression of the `oofrt_header *` of the storage root containing the place (may be `NULL`)
     root: String,
+    /// the place lies in the target of a raw pointer (not behind a link or owner reached from there): its root is
+    /// not known statically and `root` is `NULL`; a link created to it looks the root up among the exposed objects
+    /// ([`Cx::with_exposed_root`])
+    in_raw: bool,
+}
+
+impl PlaceC {
+    /// A sized place with the root `NULL`.
+    fn unrooted(expr: String, ty: TyId, in_raw: bool) -> PlaceC {
+        PlaceC { expr, ty: PlaceTy::Ty(ty), root: "NULL".into(), in_raw }
+    }
 }
 
 /// The destination of an assignment: its C lvalue and its type.
@@ -127,7 +138,7 @@ impl Cx<'_> {
         let mut targets = Vec::new();
         for stmt in body.blocks.iter().flat_map(|b| &b.statements) {
             if let StatementKind::Assign(dest, Rvalue::Link { place, .. }) = &stmt.kind
-                && self.place(&f, place).root != "NULL"
+                && self.linked_place(&f, place).root != "NULL"
                 && let dest = self.place(&f, dest)
                 && let Some(ty) = self.place_ty(&dest)
             {
@@ -204,13 +215,17 @@ impl Cx<'_> {
                         let _ = writeln!(f.out, "    _{}_r.h = {init};", l.0);
                     }
                 }
+                StatementKind::StorageDead(l) => {
+                    if let Some(forget) = self.forget_frame(f, *l) {
+                        let _ = writeln!(f.out, "    {forget}");
+                    }
+                }
                 StatementKind::ReleaseLocks { targets } => {
                     let args = self.lock_args(f, targets);
                     let _ = writeln!(f.out, "    oofrt_unlock({args});");
                 }
                 // obligations are proven (and removed) by hybrid borrow checking
-                StatementKind::StorageDead(_)
-                | StatementKind::EmptyObligation(_)
+                StatementKind::EmptyObligation(_)
                 | StatementKind::CondObligation(_)
                 | StatementKind::Nop => {}
                 StatementKind::SetNone(place) => {
@@ -244,6 +259,12 @@ impl Cx<'_> {
             }
         }
         self.terminator(f, block);
+    }
+
+    /// The C statement that takes the frame storage of the local `l` out of the exposed objects when it ends (none
+    /// if `l` has no header or the program exposes nothing): the stack memory is reused afterwards.
+    fn forget_frame(&self, f: &FnCx, l: Local) -> Option<String> {
+        (self.exposes && f.headered.contains(&l)).then(|| format!("oofrt_forget(&_{0}_r.v, _{0}_r.h.words);", l.0))
     }
 
     /// In an implicit destructor, the C statements after `rv` if it moves the receiver as a whole (which only the

@@ -133,6 +133,7 @@ impl Cx<'_> {
                 let sfx = self.atomic_suffix(self.link_target(ty));
                 format!("oofrt_release{sfx}({l}); /* {site} */")
             }
+            RtOpKind::Expose { link, .. } => self.expose(f, link, &site),
             RtOpKind::CheckUnlinked { place } => self.check_unlinked(f, place, &format!("&{site}"), 0),
             RtOpKind::CheckBufferUnlinked { buffer } => {
                 f.last_r_site = Some(site.clone());
@@ -188,6 +189,27 @@ impl Cx<'_> {
                 let l = self.operand(f, len, None);
                 format!("oofrt_check_bounds((uint64_t)({i}), (uint64_t)({l}), &{site});")
             }
+        }
+    }
+
+    /// The C statement that records the target of the link or slice in `link` with its root among the exposed
+    /// objects (`RtOpKind::Expose`); none for a thin link, which has no root.
+    fn expose(&mut self, f: &FnCx, link: &Place, site: &str) -> String {
+        let pc = self.place(f, link);
+        let Some(ty) = self.place_ty(&pc) else { return String::new() };
+        let e = &pc.expr;
+        let size =
+            |cx: &mut Self, t: TyId| if cx.is_zst(t) { "0".to_string() } else { format!("sizeof({})", cx.cty_ref(t)) };
+        match self.kind(ty).clone() {
+            TyKind::Link { target, .. } if !self.link_repr.is_thin(target) => {
+                let size = size(self, target);
+                format!("oofrt_expose(({e}).ptr, {size}, ({e}).root); /* {site} */")
+            }
+            TyKind::Slice { elem, .. } => {
+                let size = size(self, elem);
+                format!("oofrt_expose(({e}).ptr, ({e}).len * {size}, ({e}).root); /* {site} */")
+            }
+            _ => format!("/* {site}: thin link */"),
         }
     }
 

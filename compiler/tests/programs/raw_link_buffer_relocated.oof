@@ -1,0 +1,17 @@
+//@ panic: links to it still exist
+// A link created from a raw pointer to an element of a growable array counts against the element storage: growing the
+// array fails its relocation check.
+use std.io
+struct Node(i32 v)
+struct Holder(?&Node link)
+u8 main() {
+    mut v := new [Node]
+    v.push(Node(1))
+    mut h := new Holder(none)
+    #Node p = &v[0] as #Node
+    unsafe { h.link = some(&*p) }
+    for i in 0..10 { v.push(Node(i)) }
+    &Node l = h.link?!
+    io::println(f"{l.v}")
+    0
+}

@@ -181,10 +181,40 @@ static inline void *oofrt_alloc(size_t size, size_t align, unsigned header_words
     return block + header;
 }
 
+/* Exposed objects (book: `unsafe.md`, "Links created from raw pointers"). A raw pointer is a plain address, so a
+ * link that unsafe code creates from one (`&*p`) cannot copy the root of the link the pointer was made from.
+ * Converting a link with a root to a raw pointer therefore *exposes* its target: the registry records the address
+ * range of the target with the root containing it (one range per root, the hull of all its exposed objects, which
+ * stays inside the root's storage). A link created from a raw pointer counts against the root whose range contains
+ * its address; an address outside every range (memory of C, or never converted) gives an uncounted link. A root
+ * leaves the registry when its storage ends (freed, relocated, or the end of the function for a local), before the
+ * memory can be reused, so no range names a dead root. */
+
+/* number of exposed roots: everything below costs one load when nothing is exposed */
+extern size_t oofrt_exposed_roots;
+/* records the object at `addr` of `size` bytes, contained in `root` (NULL: nothing to record) */
+void oofrt_expose(const void *addr, size_t size, oofrt_header *root);
+/* the root of the exposed object containing `addr`, or NULL */
+oofrt_header *oofrt_exposed_root_slow(const void *addr);
+static inline oofrt_header *oofrt_exposed_root(const void *addr) {
+    return __atomic_load_n(&oofrt_exposed_roots, __ATOMIC_RELAXED) ? oofrt_exposed_root_slow(addr) : NULL;
+}
+/* the storage of `root`, which starts at `payload`, ends: it leaves the registry */
+void oofrt_forget_slow(const void *payload, oofrt_header *root);
+static inline void oofrt_forget(const void *payload, oofrt_header *root) {
+    if (__atomic_load_n(&oofrt_exposed_roots, __ATOMIC_RELAXED)) {
+        oofrt_forget_slow(payload, root);
+    }
+}
+
 /* frees a root allocated with oofrt_alloc and the same `header_words` (no checks: they are separate operations) */
 static inline void oofrt_free(void *payload, unsigned header_words) {
     if (payload) {
-        free((char *)payload - header_words * sizeof(uint64_t));
+        char *block = (char *)payload - header_words * sizeof(uint64_t);
+        if (header_words) {
+            oofrt_forget(payload, (oofrt_header *)block);
+        }
+        free(block);
     }
 }
 

@@ -99,6 +99,13 @@ pub fn emit_c(
     cx.run()
 }
 
+/// Whether `body` converts a link to a raw pointer whose target it records (`RtOpKind::Expose`).
+fn exposes(body: &mir::Body) -> bool {
+    body.blocks.iter().flat_map(|b| &b.statements).any(|st| {
+        matches!(&st.kind, mir::StatementKind::Rt(op) if matches!(op.kind, mir::RtOpKind::Expose { .. }))
+    })
+}
+
 // ------------------------------------------------------------------------------------------------
 // CONTEXT
 // ------------------------------------------------------------------------------------------------
@@ -114,6 +121,9 @@ pub(crate) struct Cx<'a> {
     pub(crate) headers: &'a RootHeaders,
     /// which link types are thin (`link_repr.rs`)
     pub(crate) link_repr: link_repr::LinkRepr,
+    /// whether the program converts links to raw pointers in code that remains (`RtOpKind::Expose`): only then
+    /// can a link created from a raw pointer find a root, and frames leave the registry of exposed objects
+    pub(crate) exposes: bool,
     /// whether the generated code uses the helper `oof_mklink`
     uses_mklink: bool,
 
@@ -187,6 +197,7 @@ impl<'a> Cx<'a> {
             ownership,
             headers,
             link_repr: link_repr::LinkRepr::all_fat(),
+            exposes: bodies.values().any(exposes),
             uses_mklink: false,
             fwd: String::new(),
             fwd_done: HashSet::new(),

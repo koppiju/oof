@@ -1,0 +1,18 @@
+//@ panic: links to it still exist
+// A raw pointer stored in an object and dereferenced by another function: the link `keep` creates from it counts
+// against the node.
+use std.io
+struct Node(i32 v)
+struct Holder(?&Node link)
+struct Slot(#Node ptr)
+u0 keep(&mut Holder h, &Slot s) { unsafe { h.link = some(&*s.ptr) } }
+u8 main() {
+    mut n := new Node(7)
+    mut h := new Holder(none)
+    s := new Slot(&*n as #Node)
+    keep(&mut *h, &*s)
+    n = new Node(8)
+    &Node l = h.link?!
+    io::println(f"{l.v}")
+    0
+}

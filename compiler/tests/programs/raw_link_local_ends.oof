@@ -1,0 +1,17 @@
+//@ panic: links to it still exist
+// A link created from a raw pointer to a local counts against the local's frame storage: the end of `x`'s scope fails
+// its lifetime check while `h.link` still points into it.
+use std.io
+struct Node(i32 v)
+struct Holder(?&Node link)
+u8 main() {
+    mut h := new Holder(none)
+    {
+        mut Node x = Node(7)
+        #Node p = &x as #Node
+        unsafe { h.link = some(&*p) }
+    }
+    &Node l = h.link?!
+    io::println(f"{l.v}")
+    0
+}

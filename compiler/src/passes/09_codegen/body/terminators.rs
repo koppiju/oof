@@ -45,11 +45,16 @@ impl Cx<'_> {
                 s
             }
             TerminatorKind::Return => {
+                let mut headered: Vec<_> = f.headered.iter().copied().collect();
+                headered.sort();
+                let forgets = headered.into_iter().filter_map(|l| self.forget_frame(f, l));
+                let mut s: String = forgets.map(|c| c + " ").collect();
                 if self.is_zst(f.body.local(RETURN_PLACE).ty) {
-                    "return;".to_string()
+                    s.push_str("return;");
                 } else {
-                    format!("return {};", local_expr(f, RETURN_PLACE))
+                    let _ = write!(s, "return {};", local_expr(f, RETURN_PLACE));
                 }
+                s
             }
             TerminatorKind::Panic(msg) => format!("{};", self.panic_call(f, msg, origin)),
             TerminatorKind::PanicError { error, call } => {

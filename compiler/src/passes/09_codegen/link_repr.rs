@@ -14,7 +14,8 @@
 //! A link target type is *fat* if the program creates a link of that target type (`Rvalue::Link`) to a place whose
 //! root expression is not the null constant. The root expression of a place reached through a thin link is null,
 //! so the decision is a fixpoint: starting with every target type thin, [`decide`] marks target types fat until no
-//! creation of a thin link has a root. Target types are fat outright if links of them cross the boundary to C (an
+//! creation of a thin link has a root. A link created to the target of a raw pointer has the root of the exposed
+//! object containing it (looked up at run time) if the program exposes any link (`Cx::with_exposed_root`). Target types are fat outright if links of them cross the boundary to C (an
 //! extern function's parameter or result stores one: the C code may expect the pair) or the program starts a
 //! context (context environments and isolation glue read the roots of links).
 //!
