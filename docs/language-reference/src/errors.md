@@ -440,6 +440,9 @@ u8 main() {
 A program stops with a message of its own with `oof "message"!!` (oof has no `panic` function; a call `panic(..)`
 is an error that suggests this form): the panic prints the message, as it prints the text of every error held as a
 value whose type implements `Fmt` (`oof e!!`, *since 0.0.16*). `oof::V!!` panics naming the variant `V`.
+`oof "message"!!` is the general panic, for points that a run may reach; a point that no run should reach is
+written [`unreachable("reason")`](expr/control-flow.md#unreachable) instead, the provable assertion: the compiler
+proves it where it can and checks it at run time otherwise.
 
 ```oof
 u8 main() {
@@ -561,6 +564,7 @@ Panics are caused by:
 | integer overflow, division by zero, shift out of range | `integer overflow`, `division by zero`, `shift amount out of range` (see [Primitive types](types/primitive.md#integer-arithmetic)) |
 | array or slice index out of range | `index i out of range for length n`, with the index and the length (*since 0.0.12, preview*: `runtime check B0001 in main failed: index 9 out of range for length 2`) |
 | failed runtime memory-safety check | the kind of check (see [Runtime checks](hbc/runtime-checks.md)) |
+| a reached [`unreachable`](expr/control-flow.md#unreachable) that the compiler could not prove | `runtime check N0001 in f failed: reached unreachable code: <reason>` (*since 0.0.12, preview*) |
 | standard library functions | as documented for the function |
 
 ### `oof::V!!`

@@ -18,10 +18,13 @@ as        assume    break     catch     class     context   continue  discard
 else      enum      ext       extern    false     fn        for       if
 impl      in        lock      loop      match     mut       new       none
 oof       override  pub       return    Self      sizeof    some      static
-struct    this      trait     true      typeof    unsafe    use       while
+struct    this      trait     true      typeof    unreachable         unsafe
+use       while
 ```
 
-`assume` is a keyword since 0.0.6 (see [Assumptions](../hbc/assume.md)). `ignore` was a keyword in the first drafts of
+`assume` is a keyword since 0.0.6 (see [Assumptions](../hbc/assume.md)), `unreachable` since 0.0.12 (preview; see
+[`unreachable`](../expr/control-flow.md#unreachable)); the optimizer hint `cix.hint::unreachable` keeps its name, as
+a keyword may name a function that is called through its module. `ignore` was a keyword in the first drafts of
 0.0.7; it is a function of the prelude (see [Owning raw pointers](../types/indirection.md#owning-raw-pointers)).
 
 `static` has no meaning since 0.0.2 (it introduced global variables in 0.0.1) and `class` none since 0.0.5 (a class is

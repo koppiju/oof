@@ -39,6 +39,10 @@ Bounds checks (`B`) are exempt unless `@static(bounds)` is given, because they a
 other argument. *Since 0.0.6* the checks of [`assume`](assume.md) statements (`S`) are errors in static mode too: an
 assumption is checked at run time, and static mode means that no memory-safety check runs at all.
 
+An [`unreachable`](../expr/control-flow.md#unreachable) that the compiler cannot prove (its check `N`) is an error in
+static and in strict mode (*since 0.0.12, preview*): it is a claim the program makes, and both modes require the claims
+to be proven. A point that may be reached is written as an explicit panic, `oof "..."!!`.
+
 ## Strict mode
 
 *Since 0.0.6* (D104). **Strict mode** sits between the default and static mode: every runtime check the *compiler*

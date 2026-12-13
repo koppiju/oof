@@ -334,3 +334,51 @@ order from the innermost scope outwards. `return` is diverging.
 
 A function body whose final expression is `e` returns `e` without an explicit `return`
 (see [Blocks](blocks.md#blocks)).
+
+## `unreachable`
+
+*Since 0.0.12, preview.*
+
+```text
+unreachable = "unreachable" [ "(" string-literal ")" ] ;
+```
+
+`unreachable` states that a point of the program is never reached. It has the type `never`, so it fits wherever a
+diverging expression does: as a match arm, as an `else` branch, as the tail of a block of any type.
+
+```oof
+i32 op_of(char c) {
+    if c == '+' || c == '-' {
+        return match c { '+' => 1, '-' => 2, _ => unreachable("only + and - can occur here") }
+    }
+    0
+}
+```
+
+The compiler tries to **prove** the claim with the analysis that removes overflow checks: the intervals of the integer,
+character and boolean variables of the function, refined by every `if`, `match` and `while` on them. A proven
+`unreachable` generates no code and is not reported. Examples the compiler
+proves: `if x < 10 { if x >= 10 { unreachable } }`, the arm `_` of `match x { 0..5 => .., _ => unreachable }` after
+`if x >= 5 { return .. }`, and the `else` of `if x == 0` after returns for `x > 0` and `x < 0`. It compares variables
+with constants; facts about fields, array elements, the results of calls and relations between two variables are not
+used.
+
+Otherwise the `unreachable` is a **runtime check** with the code `N` ([Runtime checks](../hbc/runtime-checks.md)): if
+the point is reached, the program panics with `reached unreachable code: <reason>` and the location. Like every check
+it is listed in the instrumentation report and shown by the language server with the advice how to make it provable,
+it is a panic site for [`@nopanic`](../items/capabilities.md), and [strict and static mode](../hbc/static-mode.md)
+reject it. To make the claim provable, test the variable earlier with an `if` or a `match` on constants in the same
+function, narrow its type (an enum with only the possible cases, an optional instead of a sentinel value), or
+restructure the code so that the impossible case has no branch.
+
+An `unreachable` that the compiler shows to be reached whenever its function runs (the code before it can take only
+the path to it) is a compile error. Code after an `unreachable` gets the warning about unreachable code.
+
+The reason is a string literal, not an f-string: the report and the editor show it without running the program, and
+a proven `unreachable` keeps no code to compute it. For a panic whose message is computed, or for a point that *can*
+be reached (code that is not written yet), panic explicitly with `oof "..."!!` ([Errors](../errors.md)):
+`unreachable` is the provable assertion, `oof "..."!!` the general panic.
+
+`unreachable` is a keyword. The optimizer hint `cix.hint::unreachable()` is a different thing: an unsafe function
+whose call the compiler trusts never to be reached, without a check (reaching it is undefined behaviour). It is always
+called through its module (`hint::unreachable()`), which keeps the two apart.

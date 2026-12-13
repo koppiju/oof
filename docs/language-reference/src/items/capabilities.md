@@ -37,6 +37,8 @@ program after [hybrid borrow checking](../hbc/index.md), so only what remains co
   nothing](../concurrency.md#locks-that-cost-nothing)); neither waits.
 - A runtime check panics only if the analysis kept it. The error names the check as the
   [report](../hbc/report.md) does, with the reason why it could not be proven.
+- An [`unreachable`](../expr/control-flow.md#unreachable) panics only if the compiler could not prove that it is
+  never reached (its check `N` remains); a proven one is no site (*since 0.0.12, preview*).
 - `a + b` panics only if the range analysis could not exclude an overflow; wrapping (`+%`) and saturating (`+|`)
   arithmetic never panic.
 

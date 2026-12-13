@@ -17,8 +17,8 @@ Each entry consists of
 | Field | Content |
 |---|---|
 | identifier | category code and number, e.g. `L0003`; see below |
-| kind | *check*, *check (assumed)* (the check of an [`assume`](assume.md), `S`, listed only with `--report=all`), *check (invariant)* (a check that states an invariant of the program's data, see [below](#invariants-and-gaps), *since 0.0.12*), *test* (a [memory predicate](assume.md#memory-predicates) outside of `assume`), *bookkeeping*, *unsafe* or *blocking* (an operation that may wait for another thread, `K`) |
-| category | lifetime, relocation, access, ownership, bounds, isolation, deadlock, stack ([the stack](stack.md), *since 0.0.12, preview*), blocking, or condition (an assumed condition) |
+| kind | *check* (also the check `N` of an [`unreachable`](../expr/control-flow.md#unreachable) the compiler cannot prove, category *reachability*), *check (assumed)* (the check of an [`assume`](assume.md), `S`, listed only with `--report=all`), *check (invariant)* (a check that states an invariant of the program's data, see [below](#invariants-and-gaps), *since 0.0.12*), *test* (a [memory predicate](assume.md#memory-predicates) outside of `assume`), *bookkeeping*, *unsafe* or *blocking* (an operation that may wait for another thread, `K`) |
+| category | lifetime, relocation, access, ownership, bounds, isolation, deadlock, stack ([the stack](stack.md), *since 0.0.12, preview*), blocking, condition (an assumed condition), or reachability (an `unreachable`, *since 0.0.12, preview*) |
 | location | the source location of the operation that is instrumented |
 | operation | what is being done, e.g. "destroying `head` at the end of the scope" |
 | message | the headline as a sentence: what happens and why it needs a runtime operation, e.g. "overwriting `prev.next` destroys the `Node` it holds, and the compiler cannot prove that no link still points into it" (*since 0.0.7*) |

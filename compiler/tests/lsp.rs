@@ -366,6 +366,29 @@ fn unproven_slices_are_reported_and_index_checks_not_duplicated() {
     client.shutdown();
 }
 
+/// An `unreachable` the compiler cannot prove gets an information note with the advice of its check `N`; once a
+/// test rules its path out, the note disappears.
+#[test]
+fn unproven_unreachable_is_reported() {
+    let main = uri(&workspace("unreachable_note").join("main.oof"));
+    let mut client = Client::start();
+    let text = "i32 sign(i32 x) {\n    if x > 0 { return 1 }\n    if x < 0 { return -1 }\n    if x != 0 { unreachable(\"x is 0\") }\n    0\n}\n\
+                u8 main() {\n    _x := sign(2)\n    0\n}\n";
+    client.open(&main, text);
+    let note = "unreachable(\"x is 0\")";
+    // the forward ranges keep `x` in `0..=0` after both returns: the claim is proven, nothing is reported
+    assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    let unproven = text.replace("if x < 0 { return -1 }\n", "");
+    client.change(&main, 2, &unproven);
+    let message = only_note(&mut client, &main, &unproven, note, NoteKind::Information);
+    let headline = "runtime check N0001 in `sign`: reaching `unreachable(\"x is 0\")`, and the compiler cannot prove \
+                    that this point is never reached";
+    assert_eq!(message, headline);
+    let hover = client.hover(&main, &unproven, note, 0).unwrap();
+    assert!(hover.contains("- How to remove it: let the compiler see why the point cannot be reached"), "{hover}");
+    client.shutdown();
+}
+
 /// An error exit that gives values up by their error-path destructors gets an inlay hint after it and a hover
 /// section naming the destructors.
 #[test]

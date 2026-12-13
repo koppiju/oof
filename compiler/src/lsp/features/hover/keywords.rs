@@ -396,6 +396,16 @@ pub const SYNTAX: &[SyntaxDoc] = &[
         "",
     ),
     doc(
+        "unreachable",
+        "unreachable | unreachable(\"reason\")",
+        "Claims that this point is never reached (type `never`). The compiler tries to prove it and then generates \
+         nothing; otherwise it is a runtime check `N` that panics with the reason, reported like other checks. \
+         `cix.hint::unreachable()` is the unchecked optimizer hint (unsafe).",
+        "_ => unreachable(\"only + and - can occur here\")",
+        "language-reference/src/expr/control-flow.md#unreachable",
+        "since 0.0.12 (preview)",
+    ),
+    doc(
         "unsafe",
         "unsafe { .. } | unsafe e | unsafe R f(..)",
         "An unsafe context, where the compiler trusts the code: dereferencing raw pointers, calling unsafe and \

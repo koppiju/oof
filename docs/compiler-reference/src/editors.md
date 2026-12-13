@@ -21,6 +21,9 @@ While you type, the server checks the open files, including changes that are not
   checks; this is the editor view of driving a program to [static mode](../../language-reference/book/hbc/static-mode.html).
 
 Bookkeeping and blocking operations that remain are shown the same way; entries of `unsafe` contexts are not shown.
+An [`unreachable`](../../language-reference/book/expr/control-flow.html#unreachable) that the compiler cannot prove
+is such an entry too (check `N`, *since 0.0.12, preview*): an information note at the expression, whose hover says
+how to make the claim provable; a proven one shows nothing.
 
 *Since 0.0.12 (preview).* The checks of operations that are no entries of the instrumentation report are shown too:
 

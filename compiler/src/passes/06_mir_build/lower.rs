@@ -63,6 +63,7 @@ mod rvalues;
 mod scopes;
 mod statements;
 mod stored_links;
+mod unreachable;
 
 use std::collections::{HashMap, HashSet};
 

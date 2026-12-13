@@ -40,6 +40,7 @@ pub fn checks(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<Strin
         RtKind::DeadlockCheck => "that the thread holds no lock when it is about to wait (or, before a `lock`, only \
              locks that come earlier in the lock order)",
         RtKind::Assumption => "the condition of the `assume` statement",
+        RtKind::Unreachable => "that the `unreachable` is never reached",
         RtKind::LinkCount | RtKind::ViewRegistration | RtKind::ParentUpdate | RtKind::LockAcquire => return None,
     }
     .to_string())
@@ -181,6 +182,7 @@ fn missing_fact(kind: ReasonKind) -> Option<&'static str> {
         | ReasonKind::MaybeSome
         | ReasonKind::HeldView
         | ReasonKind::Removal
+        | ReasonKind::MaybeReached
         | ReasonKind::HeldLink => return None,
     })
 }
@@ -199,6 +201,7 @@ fn goal(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<String> {
         RtKind::IsolationCheck => "that nothing outside the task links into it",
         RtKind::DeadlockCheck if is_order_check(reasons) => "that it comes after every lock the thread holds",
         RtKind::DeadlockCheck => "that the thread holds no lock there",
+        RtKind::Unreachable => "that this point is never reached",
         RtKind::Assumption
         | RtKind::LinkCount
         | RtKind::ViewRegistration
@@ -255,6 +258,10 @@ fn checked(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<String> 
         RtKind::Assumption => {
             "the program checks the condition of the `assume` statement at run time; if it does not hold, the \
              program stops with a panic."
+        }
+        RtKind::Unreachable => {
+            "the `unreachable` stays in the program as a runtime check: if it is ever reached, the program stops \
+             with a panic that names its reason and location."
         }
         RtKind::LinkCount | RtKind::ViewRegistration | RtKind::ParentUpdate | RtKind::LockAcquire => return None,
     }
@@ -524,6 +531,12 @@ pub fn hints(kind: RtKind, operation: &str, reasons: &[Reason], bindings: &[Stri
         RtKind::Assumption => out.push(
             "establish the condition by a test that the compiler sees (`if`, `while`), and \
              remove the `assume` once the compiler proves it.",
+        ),
+        RtKind::Unreachable => out.push(
+            "let the compiler see why the point cannot be reached: test the variable earlier with an `if` or a \
+             `match` on constants in the same function (`if c == '+' || c == '-'` before `match c`), narrow its type \
+             (an enum with only the possible cases, an optional instead of a sentinel value), or restructure the \
+             code so that the impossible case has no branch.",
         ),
         RtKind::DeadlockCheck if is_order_check(reasons) => out.push(
             "lock `sync` globals by name (not through links) and nest them in the same order everywhere, or take the \

@@ -429,6 +429,9 @@ pub enum ExprKind {
     PanicWithError { error: ExprId, text: Option<ErrorText> },
     /// `oof::NAME!!` with a name that is no variant of the function's error type (D144): a panic printing the name
     PanicNamed(String),
+    /// `unreachable` / `unreachable("reason")` (type `never`): a site claimed never to be reached, a runtime check
+    /// (`N`) unless hybrid borrow checking proves the claim
+    Unreachable(Option<String>),
     Error,
 }
 
@@ -466,6 +469,7 @@ impl ExprKind {
             | ExprKind::CallValue
             | ExprKind::Spawn { executor: None, .. }
             | ExprKind::PanicNamed(_)
+            | ExprKind::Unreachable(_)
             | ExprKind::Error => {}
             ExprKind::Some(x)
             | ExprKind::Repeat { elem: x, .. }
@@ -649,6 +653,7 @@ impl ExprKind {
             | ExprKind::CallValue
             | ExprKind::Throw(_)
             | ExprKind::PanicNamed(_)
+            | ExprKind::Unreachable(_)
             | ExprKind::Error => {}
         }
     }

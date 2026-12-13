@@ -234,6 +234,7 @@ fn rt(op: &RtOp, ty: &dyn Fn(TyId) -> String) -> String {
             format!("check_distinct_locks({})", pairs.join(", "))
         }
         RtOpKind::FailAssumption { cond, .. } => format!("fail_assumption(_{})", cond.0),
+        RtOpKind::FailUnreachable { .. } => "fail_unreachable".to_string(),
     };
     format!("rt {} {k}", instr_id(&op.id))
 }

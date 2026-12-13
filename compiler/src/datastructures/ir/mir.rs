@@ -917,6 +917,8 @@ pub enum RtKind {
     DeadlockCheck,
     /// check `S`: the condition of an `assume` statement holds (D104)
     Assumption,
+    /// check `N`: an `unreachable` expression is never reached (the claim the analysis could not prove)
+    Unreachable,
 }
 
 impl RtKind {
@@ -935,6 +937,7 @@ impl RtKind {
             RtKind::LockAcquire => 'K',
             RtKind::DeadlockCheck => 'D',
             RtKind::Assumption => 'S',
+            RtKind::Unreachable => 'N',
         }
     }
 
@@ -1042,6 +1045,19 @@ pub enum RtOpKind {
     /// panics, naming the condition (its source `text`). The operation is the only statement of the block an `assume`
     /// branches to when its condition is false, so the analyses learn the condition from the branch.
     FailAssumption { cond: Local, text: String },
+    /// `N`: an `unreachable` expression is reached: the program panics with the `reason` it gives. The operation is
+    /// the last statement of its block, which ends with `TerminatorKind::Unreachable`, so a proven site leaves no code
+    FailUnreachable { reason: Option<String> },
+}
+
+impl RtOpKind {
+    /// The panic message of a reached `unreachable` with the reason `reason`.
+    pub fn unreachable_message(reason: Option<&str>) -> String {
+        match reason {
+            Some(r) => format!("reached unreachable code: {r}"),
+            None => "reached unreachable code".to_string(),
+        }
+    }
 }
 
 /// Whether a link is lent by the holder of a held view (D193, `passes::hbc::access::lending`).

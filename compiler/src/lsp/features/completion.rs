@@ -42,9 +42,9 @@ const SPAWN_ON: (&str, CompletionItemKind, &str) =
     ("spawn", CompletionItemKind::KEYWORD, "e.spawn { .. } | e.spawn f(x): run concurrently on the executor");
 
 /// The keywords that start a statement (besides expressions).
-const STATEMENT_KEYWORDS: [&str; 15] = [
+const STATEMENT_KEYWORDS: [&str; 16] = [
     "if", "while", "for", "loop", "match", "return", "break", "continue", "mut", "sync", "lock", "unsafe",
-    "discard", "oof", "assume",
+    "discard", "oof", "assume", "unreachable",
 ];
 
 /// The keywords that start an expression.

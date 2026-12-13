@@ -200,7 +200,7 @@ impl Rewrite<'_> {
                 (self.place)(b);
             }),
             RtOpKind::FailAssumption { cond, text: _ } => (self.local)(cond),
-            RtOpKind::CheckNoLocksHeld => {}
+            RtOpKind::CheckNoLocksHeld | RtOpKind::FailUnreachable { .. } => {}
         }
     }
 

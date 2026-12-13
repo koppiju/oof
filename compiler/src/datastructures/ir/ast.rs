@@ -618,6 +618,9 @@ pub enum ExprKind {
     /// `assume cond`: the condition is checked at run time (a panic if it is false) and is a fact for the static
     /// analyses afterwards (D104)
     Assume(Box<Expr>),
+    /// `unreachable` or `unreachable("reason")` (type `never`): a site the program claims is never reached. The
+    /// compiler tries to prove it; otherwise it is a runtime check (`N`) that panics with the reason
+    Unreachable { reason: Option<String> },
     Binary { op: BinOp, lhs: Box<Expr>, rhs: Box<Expr> },
     /// `place = value` (`op == None`) or `place op= value`
     Assign { op: Option<BinOp>, place: Box<Expr>, value: Box<Expr> },

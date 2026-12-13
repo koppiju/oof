@@ -1,0 +1,12 @@
+//@ compile-fail: this `unreachable` is reached whenever `pick` runs
+// An `unreachable` that every run of its function reaches is an error, like arithmetic that always fails.
+i32 pick(u32 x) {
+    u32 limit = 10
+    if limit > 5 { unreachable("the limit is small") }
+    x as i32
+}
+
+u8 main() {
+    discard pick(1)
+    0
+}

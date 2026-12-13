@@ -8,6 +8,13 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- `unreachable` and `unreachable("reason")` claim that a point is never reached (type `never`: a match arm, an
+  `else` branch). The compiler proves the claim with the range analysis of integers, characters and booleans
+  (`if x < 10 { if x >= 10 { unreachable } }`), and then generates no code; otherwise it is a runtime check with the new code `N` (category *reachability*) that panics with
+  `reached unreachable code: <reason>`, listed in the report, by the language server and by `--report=panics`, and
+  rejected by `@nopanic`, strict and static mode. An `unreachable` reached whenever its function runs is a compile
+  error. `unreachable` is the provable assertion, `oof "..."!!` the general panic. **Breaking:** `unreachable` is a
+  keyword; the optimizer hint `cix.hint::unreachable()` keeps its name (it is called through its module).
 - Growable arrays grow without panicking through `std.mem`: `v.try_push(x)`, `v.try_reserve(n)` and
   `v.try_append(items)` fail with `HeapErr::OutOfMemory` (re-exported by `std.mem` from `sal.heap`) when no memory
   is left, and leave the array unchanged; `push` and `append` still panic. A `push` onto an array that a successful

@@ -230,7 +230,7 @@ impl Parser {
         } else {
             None
         };
-        let name = self.expect_ident()?;
+        let name = self.expect_name()?;
         let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
         let params = self.params()?;
         let error_ty = if self.eat(Punct::Bang) { Some(self.error_type()?) } else { None };

@@ -1,0 +1,17 @@
+//@ panic: runtime check N0001 in digit failed: reached unreachable code: only digits are passed
+//@ stderr: unreachable_unproven_panics.oof:9:29
+//@ report: N0001  check           reachability
+//@ report: the compiler cannot prove that this point is never reached
+// An `unreachable` the compiler cannot prove stays as a runtime check, which panics with its reason.
+use std.io
+
+u32 digit(char c) {
+    if c < '0' || c > '9' { unreachable("only digits are passed") }
+    (c as u8 - '0' as u8) as u32
+}
+
+u8 main() {
+    io::println(digit('7'))
+    io::println(digit('x'))
+    0
+}

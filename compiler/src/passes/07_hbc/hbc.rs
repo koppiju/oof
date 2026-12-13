@@ -33,6 +33,7 @@
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence, an earlier check of the same values) |
 //! | [`transient_links`] | locals linked only by the arguments of single calls whose callees keep nothing (for `bounds`) |
 //! | [`assumptions`] | `S` (the checks of `assume` statements: proven if the condition is known to be true) |
+//! | [`unreachables`] | `N` (the checks of `unreachable` expressions: proven if the range analysis shows that no path reaches them; an error if every run reaches them) |
 //! | [`facts`] | `L`, `R`, `A`, `D` proven by an earlier test or check of the same predicate (`assume unlinked(x)`) |
 //! | [`subsumption`] | `A` proven by an earlier access check of the same root that dominates it and still holds (reported with that check; `B` checks subsumed by `bounds` are reported the same way) |
 //! | [`in_place`] | static obligation of in-place payload bindings: no link into them outlives their arm (D121) |
@@ -118,6 +119,7 @@ pub(crate) mod targets;
 pub(crate) mod transient_links;
 pub(crate) mod types;
 pub(crate) mod uncounted;
+pub(crate) mod unreachables;
 pub(crate) mod versioning;
 
 use std::collections::{HashMap, HashSet};
@@ -239,6 +241,8 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let obligations = timing::phase("static obligations");
     // first: the operations that always fail are errors, and the analyses below go on past them (see there)
     let mut diags = timing::time("always failing operations", || ranges::report_always_failing(&rel, &mut mir.bodies));
+    let (unreachable, reached) = timing::time("unreachable", || unreachables::classify(&rel, &mir.bodies));
+    diags.extend(reached);
     let failure_free = timing::time("failure-free functions", || feasibility::failure_free(&rel, &mir.bodies));
     diags.extend(timing::time("emptiness", || emptiness::check(&rel, program, &mir.bodies, &failure_free)));
     diags.extend(timing::time("linear globals", || linear_globals::check(&rel, program, &mir.bodies)));
@@ -286,6 +290,12 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     timing::time("lent accesses", || access::lending::mark_lent_accesses(&rel, &mut mir.bodies));
     let plan = timing::time("ownership descent", || ownership::descent::plan(&rel, &mir.bodies, settings.ownership_repr));
     if settings.mode == HbcMode::Optimized {
+        // a proven `unreachable` leaves its block without code
+        let proven: HashSet<InstrId> = unreachable.iter().filter(|(_, v)| **v == Verdict::Proven).map(|(id, _)| *id).collect();
+        for body in mir.bodies.values_mut() {
+            erase::remove(body, &proven);
+        }
+        verdicts.extend(unreachable);
         let mut hbc = Hbc {
             program,
             rel: &rel,

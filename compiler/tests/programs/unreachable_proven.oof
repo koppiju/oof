@@ -1,0 +1,36 @@
+//@ run
+//@ report: 3 of 3 runtime operations eliminated statically
+// Every `unreachable` here is proven: the compiler generates no check and reports nothing. The optimizer hint
+// `hint::unreachable()` of `cix.hint` is a function of its own and keeps working.
+use std.io
+use cix.hint
+
+/// Contradicting tests of the same variable.
+i32 nested(u32 x) {
+    if x < 10 {
+        if x >= 10 { unreachable }
+        return 1
+    }
+    2
+}
+
+/// A `match` on a range that a guard before it covers.
+i32 small(u32 x) {
+    if x >= 5 { return 0 }
+    match x { 0..5 => 1, _ => unreachable("x is below 5") }
+}
+
+/// The `else` branch of a test the returns before it decide.
+i32 sign(i32 x) {
+    if x > 0 { return 1 }
+    if x < 0 { return -1 }
+    if x == 0 { 0 } else { unreachable }
+}
+
+u8 main() {
+    io::println(nested(3) + nested(12))
+    io::println(small(2) + small(9))
+    io::println(sign(-4) + sign(0) + sign(7))
+    if sign(3) != 1 { unsafe hint::unreachable() }
+    0
+}

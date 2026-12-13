@@ -83,7 +83,8 @@ impl Checker<'_> {
             | ExprKind::Block(_)
             | ExprKind::Return(_)
             | ExprKind::Break { .. }
-            | ExprKind::Continue => impure("contains control flow", HINT_CONTROL),
+            | ExprKind::Continue
+            | ExprKind::Unreachable(_) => impure("contains control flow", HINT_CONTROL),
             ExprKind::Error => None,
             _ => impure("may have side effects", HINT_OTHER),
         }

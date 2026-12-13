@@ -386,8 +386,9 @@ impl Parser {
         Ok(())
     }
 
-    /// `ident {:: ident}`; the first segment may be `Self` or `context` (`thread::cancelled()`). Stops before `::`
-    /// that is not followed by an identifier.
+    /// `ident {:: ident}`; the first segment may be `Self` or `context` (`thread::cancelled()`), a later one the
+    /// keyword `unreachable` (`hint::unreachable()`, see [`Parser::expect_name`]). Stops before `::` that is not
+    /// followed by an identifier.
     pub(super) fn path(&mut self) -> PResult<Path> {
         let lo = self.span().lo;
         let first = if self.at_kw(Keyword::SelfType) {
@@ -400,9 +401,9 @@ impl Parser {
             self.expect_ident()?
         };
         let mut segments = vec![first];
-        while self.at(Punct::ColonColon) && matches!(self.peek_at(1), TokenKind::Ident(_)) {
+        while self.at(Punct::ColonColon) && matches!(self.peek_at(1), TokenKind::Ident(_) | TokenKind::Keyword(Keyword::Unreachable)) {
             self.bump();
-            segments.push(self.expect_ident()?);
+            segments.push(self.expect_name()?);
         }
         Ok(Path { segments, span: self.span_from(lo) })
     }

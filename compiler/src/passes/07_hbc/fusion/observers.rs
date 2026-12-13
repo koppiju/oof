@@ -157,7 +157,8 @@ impl Observers {
             | RtOpKind::CheckNoLocksHeld
             | RtOpKind::CheckLockOrder { .. }
             | RtOpKind::CheckDistinctLocks { .. }
-            | RtOpKind::FailAssumption { .. } => Observed::default(),
+            | RtOpKind::FailAssumption { .. }
+            | RtOpKind::FailUnreachable { .. } => Observed::default(),
         }
     }
 

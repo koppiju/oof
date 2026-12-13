@@ -397,7 +397,7 @@ impl<'a> Walker<'a, '_> {
     fn expr(&mut self, e: &ast::Expr) {
         use ast::ExprKind as K;
         match &e.kind {
-            K::Lit(_) | K::None | K::Continue => {}
+            K::Lit(_) | K::None | K::Continue | K::Unreachable { .. } => {}
             K::FStr(parts) => {
                 for part in parts {
                     if let ast::FStrPart::Hole { expr, .. } = part {
