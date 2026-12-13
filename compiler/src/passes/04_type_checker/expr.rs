@@ -21,6 +21,7 @@ mod operators;
 pub(super) mod overloads;
 mod patterns;
 mod predicates;
+mod unpacking;
 
 use super::infer::{InferTable, beyond_float_range};
 use super::types::{int_suffix_ty, primitive};
