@@ -27,7 +27,7 @@
 //! | [`access`] | `A` (the views that may be held on the root of the access: private roots, root types), `a` (also of contexts) |
 //! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `A` conflicting with contexts |
 //! | [`midpoint`] | midpoints `lo + (hi - lo) / 2` and `(lo + hi) / 2` of unsigned values (for `bounds`, `conditions`) |
-//! | [`resizes`] | length effect summaries: the array types each function may resize for its callers |
+//! | [`writes`] | write summaries: the array types each function may resize for its callers |
 //! | [`lengths`] | what may change the length of a sequence (shared by `bounds` and `conditions`) |
 //! | [`shared_writes`] | the functions that may write through shared links (exposed to unsafe code as raw pointers) |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence, an earlier check of the same values) |
@@ -104,7 +104,7 @@ pub(crate) mod object_invariants;
 pub(crate) mod ownership;
 pub(crate) mod pins;
 pub(crate) mod futures;
-pub(crate) mod resizes;
+pub(crate) mod writes;
 pub(crate) mod preconditions;
 pub(crate) mod ranges;
 pub(crate) mod release_order;
@@ -234,7 +234,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let tcx = TyCx::new(program, typed);
     let rel = TypeRel::new(&tcx);
     timing::note(|| format!("{} functions", mir.bodies.len()));
-    timing::time("resize summaries", || rel.set_resizes(resizes::summaries(&rel, &mir.bodies)));
+    timing::time("write summaries", || rel.set_writes(writes::summaries(&rel, &mir.bodies)));
     let shared = timing::time("shared writes", || shared_writes::SharedWrites::of_program(&rel, &mir.bodies));
     rel.set_shared_writes(shared);
     // static obligations hold in every mode
@@ -280,7 +280,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         let resolution = targets::devirtualize(&rel, &mut mir.bodies);
         rel.set_escaping(resolution.escaping);
         // the calls through pointers that became direct calls have summaries now
-        rel.set_resizes(resizes::summaries(&rel, &mir.bodies));
+        rel.set_writes(writes::summaries(&rel, &mir.bodies));
     }
     // the calls are final now (devirtualized): the arguments tell where parameters' targets lie
     // (this must stay after `targets::devirtualize` above: `place_roots` narrows through the parameter roots only

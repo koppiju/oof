@@ -181,8 +181,8 @@ pub(crate) struct TypeRel<'a> {
     /// the functions that calls through function pointers which stayed (or foreign code) may call, once the calls
     /// through pointers have been devirtualized (`targets`); `None` before
     escaping: RefCell<Option<HashSet<DefId>>>,
-    /// what each function may change of its callers' array lengths (`resizes`); `None` before they are computed
-    resizes: RefCell<Option<super::resizes::Summaries>>,
+    /// what each function may change of its callers' array lengths (`writes`); `None` before they are computed
+    writes: RefCell<Option<super::writes::Summaries>>,
     /// the functions that may write through shared links (`shared_writes`); `None` before they are computed
     shared_writes: RefCell<Option<super::shared_writes::SharedWrites>>,
     /// the root types of the targets of link parameters, by their arguments (`access::foreign::param_roots`);
@@ -245,7 +245,7 @@ impl<'a> TypeRel<'a> {
             carries: Default::default(),
             owned_buffers,
             escaping: Default::default(),
-            resizes: Default::default(),
+            writes: Default::default(),
             shared_writes: Default::default(),
             param_roots: Default::default(),
         }
@@ -309,18 +309,18 @@ impl<'a> TypeRel<'a> {
         self.shared_writes.borrow().as_ref().is_none_or(|writes| writes.anywhere())
     }
 
-    /// Records the length effect summaries of the functions ([`super::resizes`]).
-    pub fn set_resizes(&self, summaries: super::resizes::Summaries) {
-        *self.resizes.borrow_mut() = Some(summaries);
+    /// Records the length effect summaries of the functions ([`super::writes`]).
+    pub fn set_writes(&self, summaries: super::writes::Summaries) {
+        *self.writes.borrow_mut() = Some(summaries);
     }
 
     /// Whether a call of `f` keeps the length of the caller's sequence at `q`, reached through a pointer or not
     /// (`through_pointer`, [`super::lengths::Lengths::through_pointer`]): `f`'s summary is known and does not change
     /// it.
     pub fn call_keeps_length(&self, f: DefId, through_pointer: bool, locals: &[LocalDecl], q: &Place) -> bool {
-        let summaries = self.resizes.borrow();
+        let summaries = self.writes.borrow();
         let prefix_ty = |p: &Place| self.place_ty(locals, p);
-        let keeps = |r: &super::resizes::Resizes| r.keeps(q, prefix_ty(q), through_pointer, &prefix_ty);
+        let keeps = |r: &super::writes::Writes| r.keeps(q, prefix_ty(q), through_pointer, &prefix_ty);
         matches!(summaries.as_ref().and_then(|m| m.get(&f)), Some(Some(r)) if keeps(r))
     }
 
@@ -352,8 +352,12 @@ impl<'a> TypeRel<'a> {
 
     /// Whether a value of type `u` can be stored inline in a root of type `r`.
     pub fn inline_in(&self, u: TyId, r: TyId) -> bool {
-        let (set, g) = self.contents(r);
-        g || set.contains(&u)
+        // (what `contents` collects, without building the set)
+        let holds = |t: TyId| {
+            let i = t.0 as usize;
+            self.inline.get(i).is_none_or(|set| self.generic[i] || set.contains(&u))
+        };
+        holds(r) || matches!(self.kind(r), TyKind::Buffer(e) if holds(*e))
     }
 
     /// Whether a write to a place of type `w` that is not reached through a link (a part of a local or a global)
