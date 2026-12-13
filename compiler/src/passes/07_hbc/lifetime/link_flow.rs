@@ -510,7 +510,13 @@ impl<'r> LinkFlow<'r> {
             tg.remove(&Tgt::Exposed);
         }
         match pos {
-            Pos::In { local, .. } if local == RETURN_PLACE => self.escape(s, &tg, Escape::Returned, ev),
+            Pos::In { local, .. } if local == RETURN_PLACE => {
+                // an owning value in the return place belongs to no carrier any more
+                if into.owning {
+                    Self::depart(s, ev);
+                }
+                self.escape(s, &tg, Escape::Returned, ev)
+            }
             Pos::In { local, .. } => self.store_in(s, local, tg, into.whole, ev),
             Pos::At(at) => {
                 // an object in heap storage lies in the region of some carrier, as long as none has left
@@ -528,8 +534,13 @@ impl<'r> LinkFlow<'r> {
                     self.store_in(s, x, tg.clone(), false, ev);
                 }
                 if !outside.is_empty() {
-                    ev(Event::StoresInto(outside.clone()));
-                    if outside.iter().all(|t| t.param().is_some()) {
+                    // links derived from the parameters stored behind parameters are the `mixes` summary, which
+                    // tells the callers exactly what is stored where; anything else is a link they cannot follow
+                    let behind_params = outside.iter().all(|t| t.param().is_some());
+                    if !behind_params || tg.iter().any(|t| t.param().is_none()) {
+                        ev(Event::StoresInto(outside.clone()));
+                    }
+                    if behind_params {
                         ev(Event::Mixes { from: tg.clone(), into: outside });
                         self.escape(s, &tg, Escape::IntoParam, ev);
                     } else {
@@ -543,7 +554,7 @@ impl<'r> LinkFlow<'r> {
     /// Whether a value that owns heap storage may have left the regions of the function's locals (it was stored
     /// into storage that belongs to none of them, or given to a callee that may have done so). A link into heap
     /// storage may then point into an object that no local owns any more.
-    fn departed(s: &Pts) -> bool {
+    pub(super) fn departed(s: &Pts) -> bool {
         s.contains_key(&RETURN_PLACE)
     }
 
@@ -826,8 +837,9 @@ impl<'r> LinkFlow<'r> {
         let joined = self.promise_steps(s, self.promises.terminator(t), ev);
         let given: Vec<Arg> = args.iter().map(|a| self.arg(s, a)).collect();
         // a function may return a link it is given, one it reads from what it is given, or one into storage owned
-        // by what it reaches
-        let mut result: BTreeSet<Tgt> = [Tgt::Other].into();
+        // by what it reaches; and, unless its summary says otherwise, any other link
+        let derived_only = matches!(callee, Callee::Fn(f) if self.summaries.returns_foreign(*f) == Some(false));
+        let mut result: BTreeSet<Tgt> = if derived_only { BTreeSet::new() } else { [Tgt::Other].into() };
         for a in &given {
             result.extend(self.reachable(s, &a.targets).into_iter().flat_map(|t| [t, t.owned()]));
         }

@@ -19,6 +19,9 @@
 //!   links. The caller's picture of the links in its carriers reached through the argument is then incomplete; it
 //!   adds "some link the analysis does not track" to them (what was stored escaped in the callee, see
 //!   `lifetime::link_flow`).
+//! - `returns_foreign`: the function may return a link that is not derived from its parameters (a link read from a
+//!   global or through a raw pointer, a link into storage of its own, the result of a callee that does so). The
+//!   result of a call of a function without it points only into what the arguments give access to.
 //! - `destroys`: the root types of the heap objects (and element buffers) the function may destroy, overwrite or
 //!   relocate while it runs, including in its callees, and of the roots whose link counts the checks of those
 //!   destructions read (see `lifetime::destruction_roots`: the root containing a place destroyed by a checked
@@ -81,6 +84,8 @@ pub(crate) struct Summaries {
     pub departs: HashMap<DefId, bool>,
     /// per function with a body: whether links may be stored into what parameter `i` gives access to
     pub stores_into: HashMap<DefId, Vec<bool>>,
+    /// per function with a body: whether it may return a link that is not derived from its parameters
+    pub returns_foreign: HashMap<DefId, bool>,
     /// per function with a body: root types it may destroy or relocate (including in callees)
     pub destroys: HashMap<DefId, TySet>,
     /// per function with a body: whether the metadata of the root parameter `i` points into may be used (empty
@@ -112,6 +117,11 @@ impl Summaries {
     /// Whether `f` may move owned storage out of the regions of its locals; `None` for unknown callees.
     pub fn departs(&self, f: DefId) -> Option<bool> {
         self.departs.get(&f).copied()
+    }
+
+    /// Whether `f` may return a link that is not derived from its parameters; `None` for unknown callees.
+    pub fn returns_foreign(&self, f: DefId) -> Option<bool> {
+        self.returns_foreign.get(&f).copied()
     }
 
     /// Whether `f` may store links into the storage its parameter `i` gives access to; `None` for unknown callees.
@@ -221,6 +231,7 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
         retains: no_params(bodies),
         leaks: no_params(bodies),
         departs: bodies.keys().map(|d| (*d, false)).collect(),
+        returns_foreign: bodies.keys().map(|d| (*d, false)).collect(),
         mixes: bodies.iter().map(|(d, b)| (*d, vec![Mixed::default(); b.arg_count])).collect(),
         stores_into: no_params(bodies),
         destroys: defs.iter().map(|d| (*d, local_destroys(rel, &bodies[d]))).collect(),
@@ -240,6 +251,10 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
             changed |= mark(sums.stores_into.get_mut(d).expect("summary"), written);
             if !sums.departs[d] && departs(rel, body, &sums) {
                 sums.departs.insert(*d, true);
+                changed = true;
+            }
+            if !sums.returns_foreign[d] && returns_foreign(rel, body, &sums) {
+                sums.returns_foreign.insert(*d, true);
                 changed = true;
             }
             let mixed = mixed_params(rel, body, &sums);
@@ -325,6 +340,18 @@ fn stored_into(e: &Event) -> Option<&BTreeSet<Tgt>> {
 fn departs(rel: &TypeRel, body: &Body, sums: &Summaries) -> bool {
     let mut found = false;
     LinkFlow::new(rel, body, sums).run(&mut |_, e| found |= matches!(e, Event::Departs));
+    found
+}
+
+/// Whether `body` may return a link that is not derived from its parameters (the `returns_foreign` summary, with the
+/// current summaries of the callees).
+fn returns_foreign(rel: &TypeRel, body: &Body, sums: &Summaries) -> bool {
+    let mut found = false;
+    LinkFlow::new(rel, body, sums).run(&mut |_, e| {
+        if let Event::Escape(targets, Escape::Returned) = e {
+            found |= targets.iter().any(|t| t.param().is_none());
+        }
+    });
     found
 }
 
