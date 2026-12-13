@@ -2,7 +2,7 @@
 //@ report: 2 checks (with 6 bookkeeping operations), 0 unsafe in 2 functions
 //@ report: overwriting `prev.next` destroys
 //@ report: overwriting `this.head` destroys
-// D161: `pop` of the list in `modules/node_list_addresses.oof` compares the addresses of its head and its tail
+// D163: `pop` of the list in `modules/node_list_addresses.oof` compares the addresses of its head and its tail
 // through raw pointers. Pointers that are only compared give no access to the nodes, so no link to `ls` escapes:
 // destroying `ls` at the end of `main` needs no lifetime check; only the two overwrites in `pop` keep theirs.
 use std.io

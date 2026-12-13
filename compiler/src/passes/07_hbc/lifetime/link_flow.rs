@@ -1072,7 +1072,7 @@ pub(super) fn addressed_locals(rel: &TypeRel, body: &Body) -> BTreeSet<Local> {
     linked.filter(in_frame).map(|p| p.local).collect()
 }
 
-/// The raw pointers of a body that are only compared (D161): non-owning raw pointer temporaries and variables
+/// The raw pointers of a body that are only compared (D163): non-owning raw pointer temporaries and variables
 /// (not parameters) that no statement or terminator uses other than as a whole operand of a comparison, so that
 /// their values never reach a link, a dereference, an integer or other storage. A link converted to such a pointer
 /// (`&*head as #Node == tail as #Node`) or an address taken for it does not escape: nothing can recreate a link or
