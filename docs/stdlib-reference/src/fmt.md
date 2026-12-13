@@ -22,8 +22,10 @@ pub trait Fmt {
   alternate); `this.x.fmt(out)` passes the formatter and its form on.
 - `Fmt`: implemented by the numbers, `u1`, `char` and the strings `[]char`, `[N]char` and `[char]`, by every error
   set (written as the error id `NOT_FOUND`, with `{e:#}` as `IoErr::NOT_FOUND`; no `@impl(Fmt)` needed, D154), by
+  every optional `?T` and owner `*T` whose `T` implements it (`none` / `some(..)`; an owner as its target, D156), by
   `@impl(Fmt)` for a struct or enum whose fields implement it (written `Point(x: 1, y: -2)`, `Some(3)`; with
-  `{v:#}` the variant is qualified by its enum, `Option::Some(3)`, nested payloads included), and by hand:
+  `{v:#}` the variant is qualified by its enum, `Option::Some(3)`, nested payloads included; link fields are
+  written shallowly as `&Node`, D156), and by hand:
 
 ```oof
 @copy

@@ -409,18 +409,31 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether the language implements `Fmt` for `ty`: numbers, `u1`, `char`, strings (`[]char`, `[N]char`,
-    /// `[char]`), error sets (every one, D154), and the structs and enums declared `@impl(Fmt)` whose fields
-    /// implement it.
+    /// `[char]`), error sets (every one, D154), optionals and owners of `Fmt` types (D156), and the structs and enums
+    /// declared `@impl(Fmt)` whose fields are formattable members.
     pub(super) fn is_intrinsic_fmt(&mut self, ty: TyId) -> bool {
         let Some(fmt) = self.lang.fmt else { return false };
         match self.kind_of(ty) {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Errset(_) => true,
             TyKind::Slice { elem, .. } | TyKind::Array { elem, .. } | TyKind::Buffer(elem) => elem == self.common.char,
+            TyKind::Optional(t) | TyKind::Owner { target: t, .. } => self.implements(t, fmt),
             TyKind::Struct { def, args } | TyKind::Enum { def, args } if self.derived_fmt.contains(&def) => {
                 let fields = self.member_tys(def, &args);
-                fields.into_iter().all(|f| self.implements(f, fmt))
+                fields.into_iter().all(|f| self.is_fmt_member(f))
             }
             _ => false,
+        }
+    }
+
+    /// Whether a field or payload of type `ty` can be written by a derived `Fmt` (D156): a type implementing `Fmt`,
+    /// a link (written shallowly as `&Name`, so that back links cannot recurse), or an optional or owner of such a
+    /// member.
+    pub(super) fn is_fmt_member(&mut self, ty: TyId) -> bool {
+        let Some(fmt) = self.lang.fmt else { return false };
+        match self.kind_of(ty) {
+            TyKind::Link { .. } => true,
+            TyKind::Optional(t) | TyKind::Owner { target: t, .. } => self.is_fmt_member(t),
+            _ => self.implements(ty, fmt),
         }
     }
 

@@ -39,11 +39,7 @@ impl<'m> Mono<'m> {
             } else {
                 let mut fields = Vec::new();
                 for (i, &field) in v.fields.iter().enumerate() {
-                    // a binding by link to an owner links to its target
-                    let linked = match *self.typed.types.kind(field) {
-                        TyKind::Owner { target, .. } => target,
-                        _ => field,
-                    };
+                    let linked = self.linked_by_binding(field);
                     let link_ty = self.typed.types.link(false, linked);
                     let local = b.local(&format!("f{i}"), link_ty, false, LocalKind::Binding);
                     let mode = BindingMode::Link { mutable: false, in_place: false };
@@ -56,6 +52,14 @@ impl<'m> Mono<'m> {
             arms.push(Arm { pat, guard: None, body });
         }
         b.expr(ExprKind::Match { scrutinee: place, arms }, ty)
+    }
+
+    /// The type a binding by link to a part of type `ty` links to: the target of an owner, else the part itself.
+    pub(super) fn linked_by_binding(&self, ty: TyId) -> TyId {
+        match *self.typed.types.kind(ty) {
+            TyKind::Owner { target, .. } => target,
+            _ => ty,
+        }
     }
 
     /// The clone of the enum value at `recv` of type `enum_ty`: the same variant with clones of its payload.

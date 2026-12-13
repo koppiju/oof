@@ -9,7 +9,8 @@
 //! - `Eq::eq` of the types with a built-in `==`: `*this == *other`; of the structs and enums declared `@impl(Eq)`
 //!   field by field (`derive_glue.rs`),
 //! - `Ord::cmp` of the types with built-in `<`: `Less`, `Equal` or `Greater` by `<` and `==`,
-//! - `Fmt::fmt` of numbers, `u1`, `char` and strings, and of the structs declared `@impl(Fmt)` (`fmt_glue.rs`).
+//! - `Fmt::fmt` of numbers, `u1`, `char`, strings, optionals and owners, and of the structs declared `@impl(Fmt)`
+//!   (`fmt_glue.rs`).
 //!
 //! The provided functions of `Eq` and `Ord` (`ne`, `lt`, ...) are instantiated from the trait as for any type.
 //!

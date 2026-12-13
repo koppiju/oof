@@ -2,11 +2,14 @@
 //! the formatting intrinsic `Print`; a struct declared `@impl(Fmt)` as `Name(field: value, ..)`, its fields by their
 //! `fmt`; an enum declared `@impl(Fmt)` as its variant, `Some(1)` or `None` (D143), in the alternate form of the
 //! formatter qualified by the enum, `Option::Some(1)` (D154). The payload is written to the same formatter, so the
-//! alternate form reaches nested values: `Option::Some(Color::Red)`.
+//! alternate form reaches nested values: `Option::Some(Color::Red)`. An optional is written as `none` or `some(..)`,
+//! an owner as its target (owned data is part of the value, and ownership is a forest), a link inside a derived
+//! `Fmt` shallowly as `&Name`, so that a back link cannot recurse (D156).
 
 use super::Mono;
 use super::glue::Builder;
-use crate::datastructures::ir::hir::{Cond, ExprId, ExprKind, Intrinsic, Stmt};
+use crate::datastructures::ir::hir::{Arm, BindingMode, Cond, ExprId, ExprKind, Intrinsic, LocalKind, PatKind, Stmt};
+use crate::datastructures::types::display::render_ty;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::format_spec::{FormatSpec, Piece, template};
 
@@ -58,8 +61,9 @@ impl Mono<'_> {
                 let sep = if i == 0 { "" } else { ", " };
                 let name = v.field_names.get(i).map(|n| format!("{n}: ")).unwrap_or_default();
                 w.pieces.push(Piece::Text(format!("{sep}{name}").into_bytes()));
-                let value = b.expr(ExprKind::Deref(*link), *ty);
-                this.write_value(b, &mut w, value, *ty);
+                let ty = this.linked_by_binding(*ty);
+                let value = b.expr(ExprKind::Deref(*link), ty);
+                this.write_value(b, &mut w, value, ty);
             }
             if !links.is_empty() {
                 w.pieces.push(Piece::Text(b")".to_vec()));
@@ -74,11 +78,24 @@ impl Mono<'_> {
         self.adt_origin.get(&def).map(|(d, _)| *d).unwrap_or(def)
     }
 
-    /// Writes the value at `place` of type `ty`: by the intrinsic if it is primitive, a string or an error id, else
-    /// by its `Fmt::fmt`.
+    /// Writes the value at `place` of type `ty`: by the intrinsic if it is primitive, a string or an error id; an
+    /// optional as `none` or `some(..)`, an owner as its target, a link shallowly as `&Name` (D156); else by its
+    /// `Fmt::fmt`.
     fn write_value(&mut self, b: &mut Builder, w: &mut FieldWriter, place: ExprId, ty: TyId) {
         let ch = self.typed.common.char;
         let value = match self.typed.types.kind(ty).clone() {
+            TyKind::Optional(payload) => return self.write_optional(b, w, place, ty, payload),
+            TyKind::Owner { target, .. } => {
+                let target_place = b.expr(ExprKind::Deref(place), target);
+                return self.write_value(b, w, target_place, target);
+            }
+            TyKind::Link { target, .. } => {
+                let name = render_ty(target, &mut |t| self.typed.types.kind(t).clone(), &|d| {
+                    self.program.def(self.generic_def(d)).name.clone()
+                });
+                w.pieces.push(Piece::Text(format!("&{name}").into_bytes()));
+                return;
+            }
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Errset(_) => Some(place),
             TyKind::Slice { elem, .. } if elem == ch => Some(place),
             TyKind::Array { elem, .. } | TyKind::Buffer(elem) if elem == ch => {
@@ -101,6 +118,45 @@ impl Mono<'_> {
         let unit = self.typed.common.unit;
         let call = b.expr(ExprKind::Call { callee, ty_args: vec![], args: vec![this, out] }, unit);
         w.stmts.push(Stmt::Expr(call));
+    }
+
+    /// `match place { some(v) => write "some(" *v ")", none => write "none" }` for the optional value at `place`;
+    /// a link payload is not bound (it is written as its target's name).
+    fn write_optional(&mut self, b: &mut Builder, w: &mut FieldWriter, place: ExprId, opt_ty: TyId, payload: TyId) {
+        let unit = self.typed.common.unit;
+        self.flush(b, w);
+        let mut some = FieldWriter { stmts: Vec::new(), pieces: vec![Piece::Text(b"some(".to_vec())], values: Vec::new() };
+        let binding = match self.typed.types.kind(payload) {
+            TyKind::Link { .. } => {
+                self.write_value(b, &mut some, place, payload);
+                b.pat(PatKind::Wild, payload)
+            }
+            _ => {
+                let linked = self.linked_by_binding(payload);
+                let link_ty = self.typed.types.link(false, linked);
+                let v = b.local("v", link_ty, false, LocalKind::Binding);
+                let mode = BindingMode::Link { mutable: false, in_place: false };
+                let pat = b.pat(PatKind::Binding { local: v, mode }, payload);
+                let v_expr = b.expr(ExprKind::Local(v), link_ty);
+                let value = b.expr(ExprKind::Deref(v_expr), linked);
+                self.write_value(b, &mut some, value, linked);
+                pat
+            }
+        };
+        some.pieces.push(Piece::Text(b")".to_vec()));
+        self.flush(b, &mut some);
+        let some_body = b.block(some.stmts, None, unit);
+        let some_pat = b.pat(PatKind::Some(binding), opt_ty);
+        let mut none = FieldWriter { stmts: Vec::new(), pieces: vec![Piece::Text(b"none".to_vec())], values: Vec::new() };
+        self.flush(b, &mut none);
+        let none_body = b.block(none.stmts, None, unit);
+        let none_pat = b.pat(PatKind::None, opt_ty);
+        let arms = vec![
+            Arm { pat: some_pat, guard: None, body: some_body },
+            Arm { pat: none_pat, guard: None, body: none_body },
+        ];
+        let m = b.expr(ExprKind::Match { scrutinee: place, arms }, unit);
+        w.stmts.push(Stmt::Expr(m));
     }
 
     /// `if out.alt { "Name::" } else { "" }`: the qualifier of a variant of the enum `name` in the alternate form.

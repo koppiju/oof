@@ -35,13 +35,36 @@ the writes of the text before them. Its value must be *formattable*:
 | `char` | the byte |
 | `[]char`, `[char; N]` (string literals `&[char; N]` are links to one), `[char]` | the bytes of the string |
 | error set types (*since 0.0.7, D154*) | the error id, `NOT_FOUND`; with `#` qualified by its set, `IoErr::NOT_FOUND` |
+| optionals `?T` of formattable `T` (*since 0.0.7, D156*) | `none`, or `some(..)` with the payload |
 | types implementing [`Fmt`](../../../stdlib-reference/book/fmt.html) | as their `fmt` writes them |
 
 Links and owners are formatted as their targets (`{r}` with `r: &Point` formats the `Point`); a value is never
-moved or copied by a hole, it is read in place. Other types (optionals, arrays of numbers, enums without `Fmt`) are
-errors with a hint: match the optional, implement `Fmt`, or format the parts. `@impl(Fmt)` lets the compiler
-implement `Fmt` for a struct whose fields are formattable, `Point(x: 1, y: -2)`, and for an enum, `Some(3)` (with
-`#` `Option::Some(3)`).
+moved or copied by a hole, it is read in place. Other types (optionals of types without `Fmt`, arrays of numbers,
+enums without `Fmt`) are errors with a hint: implement `Fmt`, or match the value and format its parts.
+`@impl(Fmt)` lets the compiler implement `Fmt` for a struct whose fields are formattable, `Point(x: 1, y: -2)`, and
+for an enum, `Some(3)` (with `#` `Option::Some(3)`).
+
+### Links and owners in a derived `Fmt`
+
+*Since 0.0.7 (D156).* A derived `Fmt` writes the fields (payloads) of these types as follows:
+
+- an optional `?T`: `none`, or `some(..)` with the payload written by the same rules;
+- an owner `*T` / `*mut T`: its target, completely, in the same form (`#` reaches it). Owned data is part of the
+  value, and ownership forms a tree, so this always ends;
+- a link `&T` / `&mut T` (also inside an optional): shallowly, as `&` and the name of the target's type, `&Node`,
+  in either form. The target is not written: a back link (`prev`, `parent`) would otherwise recurse forever.
+
+```oof
+@impl(Fmt)
+struct Node(u32 v, ?*mut Node next, ?&mut Node prev)
+
+// a list 1 <-> 2, `head` owns the second node, which links back to `head`
+io::println(f"{head}")
+// Node(v: 1, next: some(Node(v: 2, next: none, prev: some(&Node))), prev: none)
+```
+
+A field of a link type needs no `Fmt` of its target. A hole on a link value itself (`{r}`) still formats the target;
+a hand-written `fmt` may follow links explicitly (`this.prev` in a hole).
 
 ## Format specifications
 

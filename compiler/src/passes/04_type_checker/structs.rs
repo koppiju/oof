@@ -405,11 +405,12 @@ impl<'p> Checker<'p> {
     /// `@impl(Tr)` of the trait `tr` (`Clone`, `Fmt` or `Eq`, `docs/language-reference/src/items/structs.md#impl`)
     /// on the struct or enum `def` named `name` with the `members` (fields, or the payload fields of all variants):
     /// every member type must implement `tr` (members whose type depends on a type parameter: for the instances that
-    /// do); `does` says what the implementation does with every member.
+    /// do; for `Fmt`, links and optionals and owners of links are members too, D156); `does` says what the
+    /// implementation does with every member.
     pub(super) fn check_derived_fields(&mut self, name: &str, members: &[Member], tr: DefId, does: &str) {
         let tn = self.program.def(tr).name.clone();
         for m in members {
-            if !self.types.has_params(m.ty) && !self.implements(m.ty, tr) {
+            if !self.types.has_params(m.ty) && !self.is_derivable_member(m.ty, tr) {
                 let ts = self.ty_str(m.ty);
                 let msg = format!("{} of type `{}` does not implement `{tn}`", m.desc, ts);
                 self.error_because(
@@ -419,6 +420,14 @@ impl<'p> Checker<'p> {
                     format!("implement `{tn}` for `{ts}`, or write `impl {tn} for {name} {{ .. }}` by hand"),
                 );
             }
+        }
+    }
+
+    /// Whether a field or payload of type `ty` lets the compiler implement `tr` for its struct or enum.
+    fn is_derivable_member(&mut self, ty: TyId, tr: DefId) -> bool {
+        match Some(tr) == self.lang.fmt {
+            true => self.is_fmt_member(ty),
+            false => self.implements(ty, tr),
         }
     }
 

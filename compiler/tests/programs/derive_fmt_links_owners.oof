@@ -1,0 +1,42 @@
+//@ run
+// Derived `Fmt` through optionals, owners and links (D156): an optional is written as `none` or `some(..)`, an owner
+// as its target (deeply, with the alternate form passed on), a link shallowly as `&Name`, so that the back links of
+// a doubly linked list cannot recurse. A hole on a link itself still formats the target.
+use std.io
+
+@impl(Fmt)
+struct Node(u32 v, ?*mut Node next, ?&mut Node prev)
+
+@copy
+@impl(Fmt)
+enum Color(Red, Black)
+
+@impl(Fmt)
+struct Tree(Color c, u32 key, ?*Tree left, ?*Tree right, ?&Tree parent)
+
+@impl(Fmt)
+enum Expr(Num(i32), Neg(*Expr))
+
+u8 main() {
+    mut head := Node(1, none, none)
+    mut second := new Node(2, none, none)
+    second.prev = some(&mut head)
+    head.next = some(second)
+    io::println(f"{head}")
+
+    &Node r = &head
+    io::println(f"{r.v} {r}")
+
+    leaf := new Tree(Color::Black, 1, none, none, none)
+    t := Tree(Color::Red, 2, some(leaf), none, none)
+    io::println(f"{t}")
+    io::println(f"{t:#}")
+
+    ?u32 n = some(7)
+    ?u32 m = none
+    io::println(f"{n} {m} {t.left}")
+
+    e := Expr::Neg(new Expr::Num(3))
+    io::println(f"{e} {e:#}")
+    0
+}
