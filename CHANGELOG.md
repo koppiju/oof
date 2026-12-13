@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- `catch` chains: a `catch` after a `catch` handles the errors of the handler before it, so the alternatives are
+  tried in order, `parse_call(ts) catch parse_id(ts) catch parse_number(ts)!`, without parentheses. After a block
+  handler the next `catch` handles the block's last expression. `r catch v else w` and `o else v catch w` keep their
+  meaning; a nested `Result[Result[T, E1], E2]` is handled by `(r catch v) catch w`.
 - A call of a fallible function can be matched by `Result` patterns without storing it first:
   `while Ok(e) = parse_expression(ts) { .. }`, `if Err(e) = f()` and `match f() { Ok(v) => .., Err(e) => .. }` take
   the call as its `Result[T, E]` value, like `r := f()` followed by the match. Bare `Ok`/`Err` are resolved from the

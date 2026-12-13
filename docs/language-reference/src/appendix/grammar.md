@@ -168,8 +168,9 @@ assign_op       = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | 
 range_expr      = [ coalesce ] ( ".." | "..=" ) [ coalesce ] | coalesce ;
 coalesce        = or_expr { "else" or_expr | "catch" catch_handler } ; // fallback of an optional (since 0.0.9; was `??`),
                                                                  // error handler (a binary operator since 0.0.9-preview);
-                                                                 // left-associative; an `as` that ends a right operand
-                                                                 // converts the whole expression before it
+                                                                 // left-associative, except that a `catch` after a
+                                                                 // `catch` handles the handler before it; an `as` that
+                                                                 // ends a right operand converts the whole expression
 catch_handler   = identifier block                               // the error bound to the name
                 | block { postfix_op }                           // postfix operators after it apply to the whole expression
                 | or_expr ;                                      // the value on failure (since 0.0.9-preview)

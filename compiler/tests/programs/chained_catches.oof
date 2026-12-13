@@ -1,0 +1,61 @@
+//@ run
+// D-2026-12-13c: a `catch` after a `catch` handles the errors of the handler before it, so the alternatives are tried
+// in order: `call(ts) catch id(ts) catch number(ts)!` tries `call`, then `id`, then `number`, whose error is
+// forwarded. A block handler chains through its last expression; `else` still removes the optional layer after it.
+use std.io
+
+enum ParseErr(NoCall, NoId, NoNumber)
+
+struct Tokens(u32 kind, u32 tries)
+
+u32 call(&mut Tokens ts) !ParseErr {
+    ts.tries += 1
+    if ts.kind != 1 { oof::NoCall }
+    100
+}
+
+u32 id(&mut Tokens ts) !ParseErr {
+    ts.tries += 1
+    if ts.kind != 2 { oof::NoId }
+    200
+}
+
+u32 number(&mut Tokens ts) !ParseErr {
+    ts.tries += 1
+    if ts.kind != 3 { oof::NoNumber }
+    300
+}
+
+u32 primary(&mut Tokens ts) !ParseErr {
+    call(ts) catch id(ts) catch number(ts)!
+}
+
+?u32 lookup(u32 key) !ParseErr {
+    if key == 0 { oof::NoId }
+    if key == 1 { return none }
+    some(key)
+}
+
+u8 main() {
+    for kind in [1u32, 2, 3, 4] {
+        mut ts := Tokens(kind, 0)
+        r := primary(&mut ts)
+        if Ok(v) = r { io::println(f"kind {kind}: {v} after {ts.tries} tries") }
+        if Err(e) = r { io::println(f"kind {kind}: {e} after {ts.tries} tries") }
+    }
+    // a block handler and an error binding chain the same way; the next handler is inside the block, so its error
+    // has a name of its own
+    mut ts := Tokens(3, 0)
+    u32 logged = call(&mut ts) catch first {
+        io::println(f"no call: {first}")
+        id(&mut ts)
+    } catch second { io::println(f"no id: {second}"); number(&mut ts) } catch 0
+    io::println(f"logged {logged}")
+    // the last handler may be a block; each layer of a `Result[?u32, E]` keeps its operator
+    u32 fallback = call(&mut ts) catch id(&mut ts) catch { 7 }
+    u32 layered = lookup(0) catch lookup(1) catch some(5) else 6
+    u32 present = lookup(0) catch lookup(4) catch none else 6
+    u32 missing = lookup(1) catch some(9) else 8
+    io::println(f"{fallback} {layered} {present} {missing}")
+    0
+}

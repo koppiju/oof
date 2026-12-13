@@ -1,0 +1,8 @@
+kind 1: 100 after 1 tries
+kind 2: 200 after 2 tries
+kind 3: 300 after 3 tries
+kind 4: NoNumber after 3 tries
+no call: NoCall
+no id: NoId
+logged 300
+7 6 4 8

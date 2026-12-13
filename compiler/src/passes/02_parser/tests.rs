@@ -671,7 +671,7 @@ fn catch_and_else_chain() {
     assert_eq!(e("o else 0 catch { 1 }"), "(catch (else o 0) {tail 1})");
     assert_eq!(e("o else { 0 } catch 1"), "(catch (else o {tail 0}) 1)");
     assert_eq!(e("a else b else c"), "(else (else a b) c)");
-    assert_eq!(e("r catch 0 catch 1"), "(catch (catch r 0) 1)");
+    assert_eq!(e("(r catch 0) catch 1"), "(catch (paren (catch r 0)) 1)");
     assert_eq!(e("r catch e { 0 } else 1"), "(else (catch r e {tail 0}) 1)");
     // the left operand takes the tighter operators, prefix operators included
     assert_eq!(e("a + f() catch { 0 }"), "(catch (+ a (call f)) {tail 0})");
@@ -682,6 +682,27 @@ fn catch_and_else_chain() {
     assert_eq!(e("f()! catch 0"), "(catch (fwd (call f)) 0)");
     assert_eq!(e("f()!! else 0"), "(else (abort (call f)) 0)");
     assert_eq!(e("0..f() catch 9"), "(.. 0 (catch (call f) 9))");
+}
+
+/// D-2026-12-13c: a `catch` after a `catch` handles the errors of the handler before it, so the handlers are tried in
+/// order: `a catch b catch c` is `a catch (b catch c)`; for a block, its last expression is handled.
+#[test]
+fn chained_catches_handle_their_handlers() {
+    assert_eq!(e("f() catch g() catch h()!"), "(catch (call f) (catch (call g) (fwd (call h))))");
+    assert_eq!(e("f() catch g() catch h() catch 0"), "(catch (call f) (catch (call g) (catch (call h) 0)))");
+    assert_eq!(e("f() catch e { log(e); g() } catch 0"), "(catch (call f) e {(call log e); tail (catch (call g) 0)})");
+    assert_eq!(e("f() catch g() catch { 0 }"), "(catch (call f) (catch (call g) {tail 0}))");
+    assert_eq!(e("f() catch { g() } catch e { h(e) }"), "(catch (call f) {tail (catch (call g) e {tail (call h e)})})");
+    assert_eq!(e("a?.f() catch g() catch 0"), "(chain (catch (mcall (bind a) f) (catch (call g) 0)))");
+    assert_eq!(e("f() catch g() catch 0 as T"), "(as (catch (call f) (catch (call g) 0)) T)");
+    // `else` stays left-associative: each operator removes one layer
+    assert_eq!(e("r catch v else w"), "(else (catch r v) w)");
+    assert_eq!(e("o else v catch w"), "(catch (else o v) w)");
+    assert_eq!(e("f() catch g() else 0"), "(else (catch (call f) (call g)) 0)");
+    // a block without a last expression cannot fail: the `catch` applies to the whole expression
+    assert_eq!(e("f() catch { g(); } catch 0"), "(catch (catch (call f) {(call g)}) 0)");
+    // across lines, as in a statement
+    assert_eq!(body("x := f()\n    catch g()\n    catch 0"), "{(local None := x (catch (call f) (catch (call g) 0)))}");
 }
 
 /// `x->f(..)` moves `x` into `f` (D101); it binds like `.` and chains with it.
