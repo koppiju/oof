@@ -11,9 +11,11 @@
 //!   link, a link derived from it, or a link the callers stored in what `j` gives access to): `put(&mut Shelf s,
 //!   &Item x) { s.items.push(x) }` mixes `x` into `s`. Such a store is neither a retain nor a leak: the caller adds
 //!   the links of the argument to its carriers reached through the other argument.
-//! - `departs`: the function may move a value that owns heap storage out of the regions of its locals: into storage
-//!   behind a parameter or a link, into a global, or into a callee. For a caller this means that an object one of
-//!   its locals owned (and that the callee reached) may be owned by storage it does not know afterwards.
+//! - `departs`: the function may move a value that owns heap storage out of the regions of its locals into storage
+//!   its callers do not know either: behind a link of unknown origin, into a global, or into a callee that does so.
+//!   For a caller this means that an object one of its locals owned (and that the callee reached) may be owned by
+//!   storage it does not know afterwards. `departs_into(i)`: the same into storage that parameter `i` gives access
+//!   to; the caller knows that storage unless the argument reaches beyond its own locals.
 //! - `stores_into(i)`: the function may store a link value into the storage parameter `i` gives access to: the
 //!   storage a link parameter points into, or storage reached from there (or from a value parameter) by reading
 //!   links. The caller's picture of the links in its carriers reached through the argument is then incomplete; it
@@ -80,8 +82,12 @@ pub(crate) struct Summaries {
     pub leaks: HashMap<DefId, Vec<bool>>,
     /// per function with a body: the parameters behind which links given through parameter `j` may be stored
     pub mixes: HashMap<DefId, Vec<Mixed>>,
-    /// per function with a body: whether it may move owned storage out of the regions of its locals
+    /// per function with a body: whether it may move owned storage out of the regions of its locals into storage
+    /// its callers do not know either
     pub departs: HashMap<DefId, bool>,
+    /// per function with a body: whether it may move owned storage out of the regions of its locals into storage
+    /// parameter `i` gives access to
+    pub departs_into: HashMap<DefId, Vec<bool>>,
     /// per function with a body: whether links may be stored into what parameter `i` gives access to
     pub stores_into: HashMap<DefId, Vec<bool>>,
     /// per function with a body: whether it may return a link that is not derived from its parameters
@@ -114,9 +120,16 @@ impl Summaries {
         self.mixes.get(&f).and_then(|v| v.get(j)).cloned().unwrap_or_default()
     }
 
-    /// Whether `f` may move owned storage out of the regions of its locals; `None` for unknown callees.
+    /// Whether `f` may move owned storage out of the regions of its locals into storage its callers do not know
+    /// either; `None` for unknown callees.
     pub fn departs(&self, f: DefId) -> Option<bool> {
         self.departs.get(&f).copied()
+    }
+
+    /// Whether `f` may move owned storage out of the regions of its locals into storage its parameter `i` gives
+    /// access to (true for unknown callees).
+    pub fn departs_into(&self, f: DefId, i: usize) -> bool {
+        self.departs_into.get(&f).is_none_or(|v| v.get(i).copied().unwrap_or(true))
     }
 
     /// Whether `f` may return a link that is not derived from its parameters; `None` for unknown callees.
@@ -231,6 +244,7 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
         retains: no_params(bodies),
         leaks: no_params(bodies),
         departs: bodies.keys().map(|d| (*d, false)).collect(),
+        departs_into: no_params(bodies),
         returns_foreign: bodies.keys().map(|d| (*d, false)).collect(),
         mixes: bodies.iter().map(|(d, b)| (*d, vec![Mixed::default(); b.arg_count])).collect(),
         stores_into: no_params(bodies),
@@ -249,10 +263,12 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
             changed |= mark(sums.leaks.get_mut(d).expect("summary"), leaked);
             let written = marked_params(rel, body, &sums, Tgt::param, &stored_into);
             changed |= mark(sums.stores_into.get_mut(d).expect("summary"), written);
-            if !sums.departs[d] && departs(rel, body, &sums) {
+            let (anywhere, into) = departures(rel, body, &sums);
+            if !sums.departs[d] && anywhere {
                 sums.departs.insert(*d, true);
                 changed = true;
             }
+            changed |= mark(sums.departs_into.get_mut(d).expect("summary"), into);
             if !sums.returns_foreign[d] && returns_foreign(rel, body, &sums) {
                 sums.returns_foreign.insert(*d, true);
                 changed = true;
@@ -335,12 +351,17 @@ fn stored_into(e: &Event) -> Option<&BTreeSet<Tgt>> {
     }
 }
 
-/// Whether `body` may move owned storage out of the regions of its locals (the `departs` summary, with the current
-/// summaries of the callees).
-fn departs(rel: &TypeRel, body: &Body, sums: &Summaries) -> bool {
-    let mut found = false;
-    LinkFlow::new(rel, body, sums).run(&mut |_, e| found |= matches!(e, Event::Departs));
-    found
+/// Whether `body` may move owned storage out of the regions of its locals into storage its callers do not know
+/// (the `departs` summary), and the parameters into whose storage it may move some (`departs_into`), with the
+/// current summaries of the callees.
+fn departures(rel: &TypeRel, body: &Body, sums: &Summaries) -> (bool, Vec<usize>) {
+    let (mut anywhere, mut into) = (false, Vec::new());
+    LinkFlow::new(rel, body, sums).run(&mut |_, e| match e {
+        Event::Departs(None) => anywhere = true,
+        Event::Departs(Some(params)) => into.extend(params.into_iter().map(|i| i as usize)),
+        _ => {}
+    });
+    (anywhere, into)
 }
 
 /// Whether `body` may return a link that is not derived from its parameters (the `returns_foreign` summary, with the

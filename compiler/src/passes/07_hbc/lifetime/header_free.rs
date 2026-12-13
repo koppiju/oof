@@ -105,7 +105,7 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
         // for the summaries, and the events of the region analysis (`regions`)
         Event::StoresInto(_)
         | Event::Mixes { .. }
-        | Event::Departs
+        | Event::Departs(_)
         | Event::HeapLink(_)
         | Event::Owners { .. }
         | Event::Opens(_)

@@ -485,7 +485,7 @@ impl FnRegions {
             | Event::Retain(..)
             | Event::StoresInto(_)
             | Event::Mixes { .. }
-            | Event::Departs => {}
+            | Event::Departs(_) => {}
         });
         let ins = states_at_entries(body, &steps);
         // derived links: which holders cannot point into the storage a check inspects or a callee is given

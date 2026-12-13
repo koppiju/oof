@@ -38,7 +38,9 @@ fn summaries_detect_retained_parameters() {
     assert_eq!(s.leaks(by_name["leak"], 0), Some(true), "a link read from what `h` points at is kept");
     assert_eq!(s.retains(by_name["leak"], 0), Some(false), "but not the link to `h` itself");
     assert_eq!(s.departs(by_name["keep"]), Some(false));
-    assert_eq!(s.departs(by_name["give"]), Some(true), "the object leaves the locals of `give`");
+    assert_eq!(s.departs(by_name["give"]), Some(false), "the object stays in storage the callers know");
+    assert!(s.departs_into(by_name["give"], 0), "the object leaves the locals of `give` for what `b` points to");
+    assert!(!s.departs_into(by_name["give"], 1));
 }
 
 #[test]
