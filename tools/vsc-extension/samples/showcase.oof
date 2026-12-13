@@ -113,7 +113,15 @@ u0 count(&smu i64 counter, i64 n) {
     lock HITS as mut h { h += 1 }
 }
 
+// tuples (0.0.7): several return values, elements, unpacking and patterns
+(u32, u1) divmod(u32 a, u32 b) { (a / b, a % b == 0) }
+
 u8 main() {
+    quot, exact := divmod(7, 2)
+    (u8, char) pair = (1, 'x')
+    for (n, c) in [pair] { io::println(f"{n} {c} {pair.0} {quot} {exact}") }
+    match divmod(9, 3) { (3, true) => {}, (_, _) => {} }
+
     // numbers: suffixes, separators, radixes, floats
     x := 0usize + 1_000 + 0xff_ffusize
     y := 3i64 + 0b1010i64 + 0o17

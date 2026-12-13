@@ -59,15 +59,17 @@ const ERRSET = `(?!(?:${NOT_A_NAME})\\b)${PATH}`;
 /**
  * A type, as the named capture group `ty` (it calls itself for nested types). It covers named types with type
  * arguments (`Promise[i32]`), `Self`, the prefixes `?` `*` `&` `#` (each optionally `mut`/`smu`), `[]T` / `[]mut T`,
- * `smu T`, growable and fixed arrays `[T]` / `[T; N]`, and function pointers `[unsafe] fn T (T, ..) !E`.
+ * `smu T`, growable and fixed arrays `[T]` / `[T; N]`, function pointers `[unsafe] fn T (T, ..) !E`, and tuples
+ * `(T, U, ..)` (0.0.7).
  */
 const TYPE = '(?<ty>'
     + '(?:[?*&#]\\s*(?:(?:mut|smu|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|smu\\s+)*'
     + '(?:'
     + '\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]'
-    + `|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*)?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)`
+    + `|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*|\\g<ty>\\s*(?=\\())?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)`
     + `(?:\\s*!\\s*${ERRSET}(?:\\s*\\|\\s*${ERRSET})*)?`
     + `|(?!(?:${NOT_A_NAME})\\b)${PATH}(?:\\[\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?\\s*\\])?`
+    + '|\\(\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)+,?\\s*\\)'
     + '))';
 /** Lookahead: the text clearly starts a type (not a lowercase value), used where values may stand too. */
 const TYPE_AHEAD = `(?=[?*&#\\[]|(?:${PRIMITIVES}|Self|fn|unsafe\\s+fn)\\b|[A-Z])`;
