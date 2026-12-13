@@ -399,7 +399,8 @@ impl Parser {
                     } else {
                         None
                     };
-                    if self.at(Punct::LParen) {
+                    // `(` on the next line starts a statement of its own (`(u8, u1) p = ..`, D153)
+                    if self.at(Punct::LParen) && !self.at_line_break() {
                         let type_args = match brackets {
                             Some(args) => self.type_args_of(args),
                             None => vec![],

@@ -779,6 +779,8 @@ fn tuples() {
     assert_eq!(e("for &mut (a, ..) in xs { }"), "(for &mut (a, ..) xs {})");
     assert_eq!(body("(u8, u1) p = (1, true)"), "{(local None (u8, u1) p (tuple 1 true))}");
     assert_eq!(body("(a + b).f()"), "{tail (mcall (paren (+ a b)) f)}");
+    // a `(` on a new line after a field access starts a new statement, not a method call
+    assert_eq!(body("x = p.f\n(u8, u1) q = (1, true)"), "{(= x (. p f)) nosemi; (local None (u8, u1) q (tuple 1 true))}");
     let module = m("(u32, u1) divmod(u32 a, u32 b) { (a / b, a % b == 0) }");
     let ItemKind::Fn(f) = &module.items[0].kind else { panic!() };
     assert_eq!(ty_str(&f.sig.ret), "(u32, u1)");
