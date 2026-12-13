@@ -1,0 +1,10 @@
+//@ run
+//@ exit: 1
+//@ warning: this `unreachable` is reached whenever `f` runs and the call before it returns
+// An `unreachable` after a call is not an error even where every path arrives at it: the callee may not return
+// (`fatal` ends the process). The warning suggests the return type `never` for such a callee.
+use std.io
+use std.process
+u0 fatal() { io::println("fatal"); process::exit(1) }
+u0 f() { fatal(); unreachable("fatal never returns") }
+u8 main() { f(); 0 }

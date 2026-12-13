@@ -25,16 +25,20 @@
 //!
 //! **Always reached.** Starting at the entry block, the analysis follows the only successor edge it considers
 //! feasible as long as there is exactly one; if that chain arrives at the block, every execution of the function in
-//! which the code before the point completes reaches it.
+//! which the code before the point completes reaches it. A call on the chain may not return (a function that ends
+//! the process), so the analysis also names the last call before the block ([`Reach::Always`]): only without one
+//! is the code before the point sure to complete (a runtime check that fails before it panics anyway).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::interval::Interval;
 use super::{Cmp, Ranges, Rel, State, Summaries, Val, constant};
 use crate::datastructures::ir::ast::UnOp;
 use crate::datastructures::ir::mir::{
-    Body, Const, Local, Operand, Place, RtOp, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, Const, Local, Operand, Place, RtOp, Rvalue, StatementKind, TerminatorKind,
 };
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::DefId;
 use crate::passes::hbc::types::TypeRel;
 use crate::passes::mir_build::predecessors;
 
@@ -49,10 +53,19 @@ const CHAIN_BLOCKS: usize = 4096;
 pub(crate) enum Reach {
     /// no execution reaches it
     Never,
-    /// every execution of the function reaches it, unless the code before it does not complete
-    Always,
+    /// every execution of the function reaches it, unless the code before it does not complete; `after`: the last
+    /// call on the way to it, which may not return
+    Always { after: Option<CallSite> },
     /// neither is proven
     Unknown,
+}
+
+/// A call on the way to a block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CallSite {
+    pub span: Span,
+    /// the function called, if it is one of the program (not a function pointer or an operation of the compiler)
+    pub callee: Option<DefId>,
 }
 
 /// Whether each of the `blocks` of `body` is reached ([`Reach`]), by the range analysis of the body alone (without
@@ -63,11 +76,11 @@ pub(crate) fn reach(rel: &TypeRel, body: &Body, blocks: &[usize]) -> Vec<Reach> 
     let states = ranges.solve();
     let search = Search { ranges: &ranges, states: &states, preds: predecessors(body) };
     let chain = search.chain();
-    let of = |b: usize| match () {
+    let of = |b: usize| match chain.get(&b) {
         _ if states[b].is_none() => Reach::Never,
-        _ if chain.contains(&b) => Reach::Always,
-        _ if search.refuted(b) => Reach::Never,
-        _ => Reach::Unknown,
+        Some(after) => Reach::Always { after: *after },
+        None if search.refuted(b) => Reach::Never,
+        None => Reach::Unknown,
     };
     blocks.iter().map(|b| of(*b)).collect()
 }
@@ -333,12 +346,22 @@ impl Search<'_, '_> {
         })
     }
 
-    /// The blocks of the chain of single feasible successors from the entry block (see the module documentation).
-    fn chain(&self) -> HashSet<usize> {
-        let mut chain = HashSet::new();
-        let mut b = 0;
-        while chain.len() < CHAIN_BLOCKS && chain.insert(b) {
+    /// The blocks of the chain of single feasible successors from the entry block (see the module documentation),
+    /// each with the last call on the chain before it.
+    fn chain(&self) -> HashMap<usize, Option<CallSite>> {
+        let mut chain = HashMap::new();
+        let (mut b, mut last_call) = (0, None);
+        while chain.len() < CHAIN_BLOCKS && !chain.contains_key(&b) {
+            chain.insert(b, last_call);
             let Some(s) = &self.states[b] else { break };
+            let terminator = &self.ranges.body.blocks[b].terminator;
+            if let TerminatorKind::Call { callee, .. } = &terminator.kind {
+                let callee = match callee {
+                    Callee::Fn(f) => Some(*f),
+                    _ => None,
+                };
+                last_call = Some(CallSite { span: terminator.origin.span, callee });
+            }
             let mut feasible = self.ranges.edges(b, s).into_iter().filter(|(_, s)| s.is_some()).map(|(t, _)| t.0);
             match (feasible.next(), feasible.next()) {
                 (Some(next), None) => b = next as usize,

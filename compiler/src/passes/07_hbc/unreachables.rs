@@ -8,19 +8,21 @@
 //!
 //! An `unreachable` that the analysis shows to be reached whenever its function runs (the chain of the only feasible
 //! successors from the entry arrives at it) is a compile error in both modes, like an operation that always fails
-//! (`ranges::failures`); library modules are not reported.
+//! (`ranges::failures`), if no call lies on that chain. A callee may not return (it may end the process), so after a
+//! call it is a warning that suggests the return type `never` for such a callee, which ends the chain at the call.
+//! Library modules are not reported.
 //!
 //! [`FailUnreachable`]: crate::datastructures::ir::mir::RtOpKind::FailUnreachable
 
 use std::collections::HashMap;
 
-use super::ranges::{self, Reach};
+use super::ranges::{self, CallSite, Reach};
 use super::sorted_defs;
 use super::types::TypeRel;
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
 use crate::datastructures::ir::mir::{Body, InstrId, RtOpKind, StatementKind};
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::utils::diag::{Diag, Severity};
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::items::item_path;
@@ -46,9 +48,15 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> (HashM
                 _ => Verdict::Residual(vec![Reason::new(ReasonKind::MaybeReached, MAYBE_REACHED.to_string())]),
             };
             verdicts.insert(site.id, verdict);
-            if reach == Reach::Always && !program.module(module).is_library() && reported.insert((module, site.span)) {
+            if let Reach::Always { after } = reach
+                && !program.module(module).is_library()
+                && reported.insert((module, site.span))
+            {
                 let function = item_path(program, def);
-                errors.push(always_reached(module, site.span, &function));
+                errors.push(match after {
+                    None => always_reached(module, site.span, &function),
+                    Some(call) => reached_unless_call_diverges(module, site.span, &function, call, rel),
+                });
             }
         }
     }
@@ -82,8 +90,30 @@ fn sites(body: &Body) -> Vec<Site> {
     out
 }
 
+/// The warning for an `unreachable` at `span` that every run of `function` reaches if the call `call` before it
+/// returns.
+fn reached_unless_call_diverges(module: ModuleId, span: Span, function: &str, call: CallSite, rel: &TypeRel) -> Diag {
+    let callee = call.callee.map(|f| item_path(rel.tcx.program, f));
+    let named = callee.as_ref().map_or_else(|| "the callee".to_string(), |c| format!("`{c}`"));
+    Diag::new(
+        Severity::Warning,
+        module,
+        span,
+        format!("this `unreachable` is reached whenever `{function}` runs and the call before it returns"),
+    )
+    .label(module, call.span, format!("if {named} returns, the code after it arrives at the `unreachable`"))
+    .note(
+        "the compiler follows the only path the code before it can take and arrives here; only a call on that path \
+         that does not return would keep the program from panicking here",
+    )
+    .hint(format!(
+        "if {named} never returns (it ends the process or panics), declare its return type `never`: the compiler then \
+         knows that the code after the call is not reached"
+    ))
+}
+
 /// The error for an `unreachable` at `span` that every run of `function` reaches.
-fn always_reached(module: crate::datastructures::types::def::ModuleId, span: Span, function: &str) -> Diag {
+fn always_reached(module: ModuleId, span: Span, function: &str) -> Diag {
     Diag::new(Severity::Error, module, span, format!("this `unreachable` is reached whenever `{function}` runs"))
         .note(
             "the compiler follows the only path the code before it can take and arrives here: the claim that this \

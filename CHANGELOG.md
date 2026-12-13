@@ -14,8 +14,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   generates no code; otherwise it is a runtime check with the new code `N` (category *reachability*) that panics with
   `reached unreachable code: <reason>`, listed in the report, by the language server and by `--report=panics`, and
   rejected by `@nopanic`, strict and static mode. An `unreachable` reached whenever its function runs is a compile
-  error. `unreachable` is the provable assertion, `oof "..."!!` the general panic. **Breaking:** `unreachable` is a
-  keyword; the optimizer hint `cix.hint::unreachable()` keeps its name (it is called through its module).
+  error, or a warning if a call that may not return lies on the way to it. `unreachable` is the provable assertion,
+  `oof "..."!!` the general panic. **Breaking:** `unreachable` is a keyword; the optimizer hint
+  `cix.hint::unreachable()` keeps its name (it is called through its module).
 - An increment stored straight back into a field, `ts.pointer += 1` through a `&mut` link or in a local struct, is
   proven not to overflow where the field is known to be below another value of its type (`ts.pointer <
   ts.tokens.len` from a test or a precondition), as it already was for variables; a write to the field, a call or a

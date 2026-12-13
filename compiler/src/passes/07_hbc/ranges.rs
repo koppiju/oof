@@ -64,7 +64,7 @@ use self::fields::{Field, Unanalysed, declared_int, int_field};
 use self::interval::Interval;
 use self::lookups::{Lookups, Reads};
 use self::refined::{Intervals, Refined};
-pub(crate) use self::reach::{Reach, reach};
+pub(crate) use self::reach::{CallSite, Reach, reach};
 use super::dataflow::{Edges, forward_at, loop_heads, on_all_edges};
 use super::known_results::{KnownResult, known_result};
 use super::length_bound::{MAX_LEN, bounded_length};
@@ -72,7 +72,7 @@ use super::local_map::LocalMap;
 use super::types::TypeRel;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::mir::{
-    AggregateKind, Body, Callee, Const, Local, Operand, Place, Projection, RETURN_PLACE, Rvalue, StatementKind,
+    AggregateKind, Body, Callee, Const, Local, Operand, Place, Projection, RETURN_PLACE, RtOp, Rvalue, StatementKind,
     TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
@@ -783,6 +783,8 @@ impl<'r> Ranges<'r> {
                     None => Self::forget(s, p.local),
                 }
             }
+            // the test of a memory predicate stores its result
+            StatementKind::Rt(RtOp { test: Some(p), .. }) => Self::forget(s, p.local),
             // no other statement changes a stable local
             _ => {}
         }

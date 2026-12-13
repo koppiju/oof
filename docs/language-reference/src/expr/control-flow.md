@@ -373,7 +373,9 @@ function, narrow its type (an enum with only the possible cases, an optional ins
 restructure the code so that the impossible case has no branch.
 
 An `unreachable` that the compiler shows to be reached whenever its function runs (the code before it can take only
-the path to it) is a compile error. Code after an `unreachable` gets the warning about unreachable code.
+the path to it) is a compile error. If a call lies on that path it is a warning instead: the callee may not return
+(`process::exit`). A function that never returns should declare the return type `never`; then the code after its
+calls is known not to run. Code after an `unreachable` gets the warning about unreachable code.
 
 The reason is a string literal, not an f-string: the report and the editor show it without running the program, and
 a proven `unreachable` keeps no code to compute it. For a panic whose message is computed, or for a point that *can*
