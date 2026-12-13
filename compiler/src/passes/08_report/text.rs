@@ -13,8 +13,8 @@
 //! 1 check (with 1 bookkeeping operation), 0 unsafe in 1 function
 //! ```
 //!
-//! The checks of `assume` statements are checks of kind `check (assumed)`; the summary counts them among the checks
-//! (`3 checks (1 assumed, with ..)`):
+//! The checks of `assume` statements are written by the program (D157), so they are listed only with `--report=all`,
+//! as checks of kind `check (assumed)`; the summary then counts them among the checks (`3 checks (1 assumed, with ..)`):
 //!
 //! ```text
 //! main (a.oof:3)

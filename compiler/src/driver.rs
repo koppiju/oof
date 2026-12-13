@@ -35,7 +35,7 @@ pub struct Options {
     /// `--no-cycle-checks`: remove the ownership cycle checks (ownership cycles then leak)
     pub no_cycle_checks: bool,
     /// `--report=all`: the report also lists the operations the program writes explicitly (the locks and views of
-    /// `lock` blocks, D141)
+    /// `lock` blocks, D141; the checks of `assume` statements, D157)
     pub report_explicit: bool,
 }
 

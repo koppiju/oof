@@ -1,5 +1,5 @@
 //@ run
-//@ report: S0001  check (assumed) deadlock
+//@ report-all: S0001  check (assumed) deadlock
 // The escape of the deadlock rule (Q43, D104): `assume unlocked` before the wait states that no caller holds a lock
 // there. The function no longer counts as waiting, and the assumption is checked at run time instead.
 use std.io

@@ -24,6 +24,8 @@ struct Directives {
     compile_fail: Option<String>,
     /// substrings of the text report
     report: Vec<String>,
+    /// substrings of the text report with the operations the program writes itself (`--report=all`)
+    report_all: Vec<String>,
     /// compile with full instrumentation (`--hbc=full`)
     hbc_full: bool,
 }
@@ -43,6 +45,7 @@ fn directives(src: &str) -> Directives {
             "panic" => d.panic = Some(val),
             "compile-fail" => d.compile_fail = Some(val),
             "report" => d.report.push(val),
+            "report-all" => d.report_all.push(val),
             "hbc" => d.hbc_full = val == "full",
             other => panic!("unknown directive `{other}`"),
         }
@@ -78,6 +81,14 @@ fn run_program(path: &Path, repr: OwnershipRepr) -> Result<(), String> {
     for r in &d.report {
         if !text.contains(r.as_str()) {
             return Err(format!("expected the report to contain `{r}`, report:\n{text}"));
+        }
+    }
+    if !d.report_all.is_empty() {
+        let options = Options { hbc: mode, ownership_repr: repr, report_explicit: true, ..Options::default() };
+        let all = compile(path, None, options).map_err(|errs| format!("compilation failed:\n{}", errs.join("\n")))?;
+        let text = report::text::render(&all.report);
+        if let Some(r) = d.report_all.iter().find(|r| !text.contains(r.as_str())) {
+            return Err(format!("expected the report with `--report=all` to contain `{r}`, report:\n{text}"));
         }
     }
     let output = Command::new(&exe).output().map_err(|e| format!("cannot run {}: {e}", exe.display()))?;

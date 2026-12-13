@@ -35,33 +35,53 @@ fn dlist_report() {
 #[test]
 fn append_report_groups_the_bookkeeping_by_check() {
     snapshot("append_stops_early.oof", "append_stops_early.report", HbcMode::Optimized);
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_oofc"))
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args(["check", "tests/programs/append_stops_early.oof", "--report", "--color=never"])
-        .output()
-        .expect("failed to run the compiler");
-    let advice = String::from_utf8_lossy(&out.stdout);
+    let (advice, _) = check_output("append_stops_early.oof", &["--report"]);
     assert_eq!(advice.matches("Advice:").count(), 1, "{advice}");
     compare("append_stops_early.advice", &advice);
 }
 
-/// D133: the link counts a test in an `assume` reads belong to the assumption's check, also those in other
-/// functions: one advice at the `assume` with every link count as a label, and no entry of their own.
-#[test]
-fn assume_report_lists_the_bookkeeping_its_test_reads() {
-    snapshot("assume_max/main.oof", "assume_max.report", HbcMode::Optimized);
+/// Runs `oofc check --color=never` on the test program `program` with the further arguments `args`; returns its
+/// stdout (the report) and stderr (the summary line).
+fn check_output(program: &str, args: &[&str]) -> (String, String) {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_oofc"))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args(["check", "tests/programs/assume_max/main.oof", "--report", "--color=never"])
+        .args(["check", &format!("tests/programs/{program}"), "--color=never"])
+        .args(args)
         .output()
         .expect("failed to run the compiler");
-    let advice = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(advice.matches("Advice:").count(), 1, "{advice}");
-    assert!(!advice.contains("a temporary"), "{advice}");
-    compare("assume_max.advice", &advice);
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    (text(&out.stdout), text(&out.stderr))
+}
+
+/// D157: an `assume` is written by the program, so neither its check nor the link counts only its test reads are
+/// reported or counted, unless asked for with `--report=all`.
+#[test]
+fn assume_and_its_bookkeeping_are_reported_only_on_request() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let compiled =
         compile(&root.join("tests/programs/assume_max/main.oof"), None, Options::default()).expect("compiles");
+    assert!(compiled.report.items.is_empty(), "{}", report::text::render(&compiled.report));
+    let (advice, summary) = check_output("assume_max/main.oof", &["--report"]);
+    assert_eq!(advice.matches("Advice:").count(), 0, "{advice}");
+    assert!(summary.contains("0 checks (with 0 bookkeeping operations)"), "{summary}");
+    assert!(summary.contains("3 of 3 runtime operations eliminated statically"), "{summary}");
+    let (_, all) = check_output("assume_max/main.oof", &["--report=all"]);
+    assert!(all.contains("3 of 8 runtime operations eliminated statically"), "{all}");
+}
+
+/// D133: the link counts a test in an `assume` reads belong to the assumption's check, also those in other
+/// functions: with `--report=all`, one advice at the `assume` with every link count as a label, and no entry of
+/// their own.
+#[test]
+fn assume_report_lists_the_bookkeeping_its_test_reads() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let options = Options { report_explicit: true, ..Options::default() };
+    let compiled = compile(&root.join("tests/programs/assume_max/main.oof"), None, options).expect("compiles");
+    compare("assume_max.report", &report::text::render(&compiled.report));
+    let (advice, _) = check_output("assume_max/main.oof", &["--report=all"]);
+    assert_eq!(advice.matches("Advice:").count(), 1, "{advice}");
+    assert!(!advice.contains("a temporary"), "{advice}");
+    compare("assume_max.advice", &advice);
     let json: serde_json::Value = serde_json::from_str(&report::json::render(&compiled.report)).expect("valid json");
     let assumption = serde_json::json!([{ "item": "main", "check": "S0001" }]);
     let bookkeeping: Vec<&serde_json::Value> = json["items"]
@@ -141,12 +161,8 @@ fn unsafe_contexts_are_reported() {
 #[test]
 fn explicit_locks_are_not_counted_in_the_summary() {
     let run = |report: &str| {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_oofc"))
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .args(["check", "tests/programs/report_explicit_lock_not_counted.oof", report, "--color=never"])
-            .output()
-            .expect("failed to run the compiler");
-        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
+        let (stdout, stderr) = check_output("report_explicit_lock_not_counted.oof", &[report]);
+        stdout + &stderr
     };
     let default = run("--report");
     assert!(default.contains("2 of 2 runtime operations eliminated statically"), "{default}");

@@ -64,7 +64,7 @@ explicit way to establish such a condition at run time:
 f32 div(f32 a, f32 b: b != 0) { a / b }
 
 f32 ratio(f32 x, f32 y) {
-    assume y != 0          // one reported check; `div` itself has no check
+    assume y != 0          // one check (listed with `--report=all`); `div` itself has no check
     div(x, y)
 }
 ```
@@ -138,7 +138,8 @@ while some(next) = &mut curr.next { curr = next }
 curr.next = new Node(value, none, curr)      // `curr.next` is `none` here: nothing is destroyed
 ```
 
-The check behind the predicate runs once, at the `assume`; the later checks it proves disappear from the report. An
+The check behind the predicate runs once, at the `assume`; the later checks it proves disappear from the report (and
+the `assume` itself is listed only with `--report=all`). An
 `assume` moved before a loop thus replaces one check per iteration by one check per loop.
 
 Facts are tracked through branches directly on a predicate (`if unlinked(x) { .. }`, `assume unlinked(x)`); a
@@ -148,9 +149,15 @@ assumption fails first.
 
 ## In the report
 
-An `assume` whose condition the compiler cannot prove is a runtime check: it appears in the
-[instrumentation report](report.md) as an entry of kind **check (assumed)** with the code `S`, the category of what
-it assumes (`condition` for a plain condition) and the reason *assumed*:
+An `assume` whose condition the compiler cannot prove is a runtime check, but one the program writes itself, like a
+`lock` block (see [explicit operations](report.md#explicit-operations)). *Since 0.0.7 (D157)* it is therefore not an
+entry of the [instrumentation report](report.md) and is not counted in its summary (neither among the checks nor in
+"N of M runtime operations eliminated statically"); the same holds for bookkeeping that exists only for it, such as
+the link counts that only the test of an `assume unlinked(x)` reads. A program whose report is empty may thus still
+contain `assume` statements; `--static` rejects them (see [Static mode](static-mode.md)).
+
+`--report=all` (or `report = "all"` in `poof.toml`) lists them: as entries of kind **check (assumed)** with the code
+`S`, the category of what they assume (`condition` for a plain condition) and the reason *assumed*:
 
 ```text
 main (workers.oof:12)
@@ -159,10 +166,10 @@ main (workers.oof:12)
          reason:  the program assumes `workers.len == 0`
 ```
 
-The summary counts these checks among all checks: `3 checks (1 assumed, with 0 bookkeeping operations), 0 unsafe`. An
-`assume a && b` has one entry per conjunct.
-Every runtime check of a program is therefore either inserted by the compiler (and reported with the reason why it
-could not be proven) or written in the source as an `assume` (and reported as assumed).
+That summary counts these checks among all checks: `3 checks (1 assumed, with 0 bookkeeping operations), 0 unsafe`.
+An `assume a && b` has one entry per conjunct. Every runtime check of a program is therefore either inserted by the
+compiler (and reported with the reason why it could not be proven) or written in the source as an `assume` (and
+listed on request).
 
 An `assume` whose condition the compiler proves generates no check, and a warning asks to remove it, so that a
 program does not keep assumptions the compiler has learned to prove:

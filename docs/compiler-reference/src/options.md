@@ -8,7 +8,7 @@ argument (`--report=json`, not `--report json`), except `-o <output>`.
 | `-o <output>` | build | path of the executable | root file without extension |
 | `--report`, `--report=text` | build, check | print the instrumentation report in readable form | no report |
 | `--report=json` | build, check | print the instrumentation report as JSON | no report |
-| `--report=all` | build, check | *since 0.0.7*: the text report including the operations the program writes explicitly (acquiring and releasing the locks and views of `lock` blocks and of match arms with in-place bindings, D141), which are not listed or counted otherwise | no report |
+| `--report=all` | build, check | *since 0.0.7*: the text report including the operations the program writes explicitly (acquiring and releasing the locks and views of `lock` blocks and of match arms with in-place bindings, D141; the checks of `assume` statements and the bookkeeping only they read, D157), which are not listed or counted otherwise | no report |
 | `--hbc=optimized` (`--hbc=opt`) | build, check | run the static analyses of hybrid borrow checking and remove every check they prove unnecessary | ✓ |
 | `--hbc=full` | build, check | keep every dynamic check (no static elimination); for measuring what the analyses save | |
 | `--strict` | build, check | strict mode for the whole program (*since 0.0.6*): every remaining runtime check the compiler would insert is an error, except bounds checks; the checks of `assume` statements are allowed | off |
