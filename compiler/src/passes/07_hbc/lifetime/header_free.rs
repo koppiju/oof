@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::link_flow::{Escape, Event, LinkFlow, Tgt};
-use super::verdicts::{Linking, held_links};
+use super::verdicts::{Linking, held_links, into_destroyed};
 use crate::datastructures::instrumentation::{Reason, ReasonKind};
 use crate::datastructures::ir::mir::{InstrId, Local, Place, StatementKind};
 use crate::datastructures::types::def::DefId;
@@ -20,6 +20,10 @@ pub(crate) struct LocalLinks {
     pub header_free: BTreeSet<Local>,
     /// why a linked local keeps its count
     pub reasons: HashMap<Local, Vec<Reason>>,
+    /// why links into a linked local may exist that no holder of the body accounts for (escapes, shared-mutable
+    /// storage): the part of `reasons` that every lifetime check on the local's frame storage inherits, while the
+    /// holders that may still link into it are known per check (`held`)
+    pub unseen: HashMap<Local, Vec<Reason>>,
     /// targets of whole-holder retains
     pub retains: HashMap<InstrId, Option<BTreeSet<Tgt>>>,
     /// the holders that may link into a linked local at a lifetime check that inspects it
@@ -43,6 +47,7 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
     }
     let cyclic = in_cycle(body);
     let mut reasons: HashMap<Local, BTreeSet<Reason>> = HashMap::new();
+    let mut unseen: HashMap<Local, BTreeSet<Reason>> = HashMap::new();
     let name = |l: Local| flow.desc(&Place::local(l));
     flow.run(&mut |b, e| match e {
         Event::Escape(t, kind) => {
@@ -72,7 +77,8 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
                             format!("a link to `{}` is passed to a function whose effects are not known", name(l)),
                         ),
                     };
-                    reasons.entry(l).or_default().insert(r);
+                    reasons.entry(l).or_default().insert(r.clone());
+                    unseen.entry(l).or_default().insert(r);
                 }
             }
         }
@@ -88,7 +94,7 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
         }
         Event::Inspect { check, root, holders } => {
             let linking = Linking { check, holders: &holders, in_loop: cyclic[b] };
-            let into = format!("to `{}` when it is destroyed", name(root));
+            let into = into_destroyed(&name(root));
             let held = held_links(flow.rel, body, &linking, &into);
             if !held.is_empty() {
                 reasons.entry(root).or_default().extend(held);
@@ -117,8 +123,10 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
     // shared-mutable variables carry their lock in the header
     for l in out.linked.iter().filter(|l| body.local(**l).smu) {
         let r = Reason::new(ReasonKind::Threads, format!("`{}` is shared-mutable storage", name(*l)));
-        reasons.entry(*l).or_default().insert(r);
+        reasons.entry(*l).or_default().insert(r.clone());
+        unseen.entry(*l).or_default().insert(r);
     }
+    out.unseen = unseen.into_iter().map(|(l, r)| (l, r.into_iter().collect())).collect();
     for l in &out.linked {
         match reasons.remove(l) {
             Some(r) => {

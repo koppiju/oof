@@ -1,0 +1,19 @@
+//@ panic: links to it still exist
+//@ report: destroying `ls` at the end of the scope
+// D160, the other side: `keep` stores a link to `ls` in `k`, which outlives it. The counts kept for the tests of
+// `unlinked` in `push` and `pop` see that link, and the lifetime check on destroying `ls` stays: it fails.
+use .modules.node_list::List
+
+struct Keeper(?&mut List list)
+
+u0 keep(&mut Keeper k, &mut List l) { k.list = some(l) }
+
+u8 main() {
+    mut k := Keeper(none)
+    {
+        mut ls := List::empty()
+        ls.push(1)
+        keep(&mut k, &mut ls)
+    }
+    0
+}

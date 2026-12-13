@@ -116,6 +116,11 @@ pub(crate) fn live_local_holders(rel: &TypeRel, body: &Body, linking: &Linking) 
     local.filter(|h| !explain::link_sites(body, linking.check, **h).used.is_empty()).copied().collect()
 }
 
+/// How the reasons of [`held_links`] name the frame storage of the local `name` at the check of its destruction.
+pub(crate) fn into_destroyed(name: &str) -> String {
+    format!("to `{name}` when it is destroyed")
+}
+
 /// How the reasons of [`held_links`] name heap storage of a tracked region.
 pub(crate) const INTO_CHECKED_STORAGE: &str = "into the checked value here";
 
@@ -180,7 +185,10 @@ impl Checks<'_, '_> {
     }
 
     /// The reasons of the check `id` (in block `b`) on the frame storage of the place `p`, if it is a counted local
-    /// root of the body (by the local-link analysis).
+    /// root of the body (by the local-link analysis): links into it that the analysis does not see, and the holders
+    /// that may still link into it at this check. Why the local is counted does not matter by itself (D160): a count
+    /// kept because other runtime operations read it, or because a holder links into it at another check, is exact,
+    /// so this check reads zero unless one of these links exists.
     fn frame(&self, id: InstrId, b: usize, p: &Place, found: &mut Found) {
         let links = self.links;
         if p.global.is_none()
@@ -188,9 +196,11 @@ impl Checks<'_, '_> {
             && links.linked.contains(&p.local)
             && !links.header_free.contains(&p.local)
         {
-            found.reasons.extend(links.reasons.get(&p.local).cloned().unwrap_or_default());
+            found.reasons.extend(links.unseen.get(&p.local).cloned().unwrap_or_default());
             let holders: Vec<Local> = links.held.get(&(id, p.local)).into_iter().flatten().copied().collect();
             let linking = Linking { check: id, holders: &holders, in_loop: self.cyclic[b] };
+            let into = into_destroyed(&self.rel.tcx.place_desc(&self.body.locals, p));
+            found.reasons.extend(held_links(self.rel, self.body, &linking, &into));
             found.live_holders(self.rel, self.body, &linking, Some(p.local));
         }
     }

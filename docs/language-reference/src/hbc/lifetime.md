@@ -124,6 +124,10 @@ exists. This is the case, for example, when
   `p = none`; *since 0.0.6*, see [Facts from predicates](assume.md#facts-from-predicates)).
 
 If no link into a storage root needs counting, the storage root carries no counter at all.
+A storage root may also keep its counter because other runtime checks read it, for example a test of `unlinked` in a
+method the variable is passed to. *Since 0.0.7 (D160)* that alone does not check its destruction: if the compiler
+sees every link into the variable and none of them is left when it is destroyed — a list whose nodes and tail link
+only into the list itself — the destruction needs no check, and only the counting the other checks need stays.
 Likewise, destroying (or relocating) an object needs no check if no counted link can point into it: when every link
 the program may create into objects of a type is uncounted, the counts of those objects stay zero, and their
 destructions are not checked — even though links into them exist.

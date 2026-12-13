@@ -1,0 +1,32 @@
+//@ panic: links to it still exist
+//@ report: a link to `ls` is passed to a function whose effects are not known
+// D160, the other side: a link to `ls` is given to a function through a pointer that may be any function of its
+// type (`forge` reads such a pointer from memory a cast reinterprets, D155), so the analysis does not see where the
+// link goes; `keep` stores it in heap storage that outlives `ls`. The lifetime check on destroying `ls` stays, and
+// fails.
+use .modules.node_list::List
+
+extern "C" { #mut u8 malloc(usize n) }
+
+struct Keeper(?&mut List list)
+
+@copy struct Cb(fn u0 (&mut Keeper k, &mut List l) f)
+
+u0 keep(&mut Keeper k, &mut List l) { k.list = some(l) }
+
+u0 forge(&mut Keeper k, &mut List l) {
+    p := unsafe malloc(8) as #mut Cb
+    g := unsafe (*p).f
+    g(k, l)
+}
+
+u8 main() {
+    kp := new Keeper(none)
+    fn u0 (&mut Keeper k, &mut List l) f = keep
+    {
+        mut ls := List::empty()
+        ls.push(1)
+        f(&mut *kp, &mut ls)
+    }
+    0
+}

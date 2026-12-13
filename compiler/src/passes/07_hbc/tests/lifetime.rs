@@ -175,7 +175,8 @@ fn lifetime_check_on_an_error_path_is_kept() {
 }
 
 /// Regression (fuzzer finding 006): the callee registers a held view on the root its link parameter points into,
-/// so the caller's local behind the link keeps its header, although the caller performs no operation on it.
+/// so the caller's local behind the link keeps its header, although the caller performs no operation on it. Its
+/// count is exact, and no link into it is left when it is destroyed: that check is proven all the same (D160).
 #[test]
 fn local_linked_to_a_callee_using_its_metadata_keeps_its_header() {
     let o = run("use std.io\n@copy struct I(i32 v)\n@copy struct O(i32 id, I inner)\n\
@@ -186,7 +187,8 @@ fn local_linked_to_a_callee_using_its_metadata_keeps_its_header() {
     let named = |l: &crate::datastructures::ir::mir::Local| main.local(*l).name.clone();
     let header_free: Vec<_> = main.uncounted_roots.iter().filter_map(named).collect();
     assert_eq!(header_free.len(), 1, "only `q` is header-free: {header_free:?}");
-    assert!(o.reasons("main", RtKind::LifetimeCheck).contains(&ReasonKind::MetadataUse));
+    let v = o.verdicts("main", RtKind::LifetimeCheck);
+    assert!(v.iter().all(|v| *v == Verdict::Proven), "{v:?}");
 }
 
 /// Regression (fuzzer findings 005, 011, 014): a growable array without element storage carries no count, so links

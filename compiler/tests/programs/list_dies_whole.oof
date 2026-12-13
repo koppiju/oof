@@ -1,0 +1,20 @@
+//@ run
+// D160: `push` and `pop` of the list in `modules/node_list.oof` test `unlinked` at run time, so link counts are kept
+// for them; but every link into the storage of `ls` lives inside `ls` itself (its nodes' back links and its tail),
+// so destroying `ls` at the end of `main` needs no lifetime check.
+use .modules.node_list::List
+
+u8 main() {
+    mut ls := List::empty()
+    ls.push(32)
+    discard ls.pop()
+    discard ls.pop()
+    discard ls.pop()
+    ls.push(45)
+    ls.push(46)
+    ls.push(47)
+    discard ls.pop()
+    ls.push(48)
+    ls.print()
+    0
+}
