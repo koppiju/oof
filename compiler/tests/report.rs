@@ -30,6 +30,12 @@ fn dlist_report() {
     snapshot("dlist.oof", "dlist.report", HbcMode::Optimized);
 }
 
+/// A place behind an optional is printed as written, with `?!` (`tail.prev?!.next`).
+#[test]
+fn report_prints_unwrapped_optionals_as_written() {
+    snapshot("report_unwrapped_optional.oof", "report_unwrapped_optional.report", HbcMode::Optimized);
+}
+
 /// D133: the remaining check of the append variant with the link counts it needs, as text and as one advice
 /// (`oofc check --report`) whose labels are the bookkeeping operations.
 #[test]
