@@ -3,14 +3,14 @@ Advice: runtime lifetime check (assumed) S0001 remains in `main`: `unlinked(a)`
     │
   3 │     if a.x > b.x {a}
     │                   ┬  
-    │                   ╰── counts the link stored in `the return value` so that the `assume` in line 13 can test `unlinked(a)` (l0001 in `max`)
+    │                   ╰── counts the link returned by `max` so that the `assume` in line 13 can test `unlinked(a)` (l0001 in `max`)
   4 │     else {b}
     │           ┬  
-    │           ╰── counts the link stored in `the return value` so that the `assume` in line 13 can test `unlinked(a)` (l0002 in `max`)
+    │           ╰── counts the link returned by `max` so that the `assume` in line 13 can test `unlinked(a)` (l0002 in `max`)
     │ 
  12 │         r = max(&a, &b)
     │                 ─┬  
-    │                  ╰── counts the link stored in `a temporary` so that the `assume` in line 13 can test `unlinked(a)` (l0001)
+    │                  ╰── counts the link `&a` passed to `max` so that the `assume` in line 13 can test `unlinked(a)` (l0001)
  13 │         assume unlinked(a)
     │                ─────┬─────  
     │                     ╰─────── lifetime check (assumed)

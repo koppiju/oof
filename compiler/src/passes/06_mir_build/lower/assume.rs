@@ -51,9 +51,6 @@ impl Builder<'_, '_> {
 
     /// The source text of the expression `e` (on one line).
     pub(super) fn source_text(&self, e: ExprId) -> String {
-        let span = self.hir.expr(e).span;
-        let source = &self.tcx.program.module(self.tcx.def_module(self.owner)).source;
-        let text = source.get(span.lo..span.hi).unwrap_or_default();
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
+        self.span_text(self.hir.expr(e).span).unwrap_or_default()
     }
 }

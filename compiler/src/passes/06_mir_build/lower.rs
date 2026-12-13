@@ -66,6 +66,7 @@ use std::collections::{HashMap, HashSet};
 
 use self::scopes::{LoopCx, Scope, ScopeKind};
 use super::{PTy, Sites, TyCx};
+use super::ty_cx::TEMPORARY_VALUE;
 use crate::datastructures::ir::hir::{self, ExprId, ExprKind, LocalId, PatId};
 use crate::datastructures::ir::mir::{
     BasicBlock, BlockId, Body, InstrId, Local, LocalDecl, Origin, VarCond, Place, Projection, RETURN_PLACE, RtKind, RtOp,
@@ -153,9 +154,9 @@ pub(crate) struct Builder<'a, 'b> {
     origin: Origin,
     sites: &'b mut Sites,
     held: &'b HeldTypes,
-    /// sites whose description names a place in a temporary: completed by [`Self::describe_temporaries`] (the
-    /// description, with `{}` for the place)
-    temp_sites: Vec<(InstrId, Place, String)>,
+    /// sites whose description names a place in a temporary, completed by [`Self::describe_temporaries`]: link
+    /// counts (`None`) and other sites, with their description with `{}` for the place
+    temp_sites: Vec<(InstrId, Place, Option<String>)>,
     /// the bindings of `lock` blocks (accesses through them need no access check)
     lock_bindings: HashSet<Local>,
     /// the by-value bindings of the pattern whose guard is being lowered, with the matched part each denotes in
@@ -305,13 +306,68 @@ impl<'a> Builder<'a, '_> {
         self.tcx.place_desc(&self.body.locals, p)
     }
 
-    /// The descriptions of the sites that name a place in a temporary, completed once the body is lowered: the place
-    /// is described by where the temporary's value goes (`TyCx::place_ref_in`).
+    /// The descriptions of the sites that name a place in a temporary, completed once the body is lowered: link
+    /// counts by [`Self::temporary_link`], other sites by where the temporary's value goes (`TyCx::place_ref_in`).
     fn describe_temporaries(&mut self) {
         for (id, place, template) in std::mem::take(&mut self.temp_sites) {
-            let desc = template.replace("{}", &self.tcx.place_ref_in(&self.body, &place));
+            let desc = match template {
+                None => format!("link count: counts the link {}", self.temporary_link(id, &place)),
+                Some(t) => t.replace("{}", &self.tcx.place_ref_in(&self.body, &place)),
+            };
             self.sites.set_description(id, desc);
         }
+    }
+
+    /// Whether `p` is a place in a temporary (not in a named local, a global or the return place).
+    fn in_temporary(&self, p: &Place) -> bool {
+        p.global.is_none() && self.body.local(p.local).name.is_none() && p.local != RETURN_PLACE
+    }
+
+    /// A site of kind `kind` whose description is `template` with `{}` for the place `p`: `` `p` ``, or for a place
+    /// in a temporary where its value goes (completed by [`Self::describe_temporaries`]).
+    fn site_on(&mut self, kind: RtKind, template: &str, p: &Place) -> InstrId {
+        let id = self.site(kind, template.replace("{}", &self.tcx.place_ref(&self.body.locals, p)));
+        if self.in_temporary(p) {
+            self.temp_sites.push((id, p.clone(), Some(template.to_string())));
+        }
+        id
+    }
+
+    /// The link in the temporary `place` that the site `id` counts: "`&a` passed to `max`" (by its source text),
+    /// "passed to `add`" (a link copied from elsewhere),
+    /// "to `counter` captured by the context", "stored in the new `Node` in `curr.next`" (where the temporary's value
+    /// goes, `TyCx::place_ref_in`) or "to `x`" (the link the temporary holds, `TyCx::held_link`).
+    fn temporary_link(&self, id: InstrId, place: &Place) -> String {
+        let body = &self.body;
+        let whole = place.projection.is_empty();
+        let held = || self.tcx.held_link(body, place.local).filter(|_| whole);
+        match self.tcx.call_argument(body, place.local).filter(|_| whole) {
+            Some(callee) if callee == "the context" => match held() {
+                Some(link) => return format!("{link} captured by the context"),
+                None => return "captured by the context".to_string(),
+            },
+            Some(callee) => {
+                // the site is at the link expression `&a`, or at the whole call for a link copied from elsewhere
+                let text = self.span_text(self.sites.recs[id.ordinal as usize].origin.span);
+                return match (text.filter(|t| t.starts_with('&')), held()) {
+                    (Some(text), _) => format!("`{text}` passed to {callee}"),
+                    (None, Some(link)) => format!("{link} passed to {callee}"),
+                    (None, None) => format!("passed to {callee}"),
+                };
+            }
+            None => {}
+        }
+        match (self.tcx.place_ref_in(body, place), held()) {
+            (r, Some(link)) if r == TEMPORARY_VALUE => link,
+            (r, _) => format!("stored in {r}"),
+        }
+    }
+
+    /// The source text at `span` in the module of the body, on one line (`None` if it is empty or out of range).
+    fn span_text(&self, span: Span) -> Option<String> {
+        let source = &self.tcx.program.module(self.tcx.def_module(self.owner)).source;
+        let text = source.get(span.lo..span.hi)?.split_whitespace().collect::<Vec<_>>().join(" ");
+        (!text.is_empty()).then_some(text)
     }
 
     /// An error at the current origin, to be completed with labels and notes and reported with [`Self::emit`].

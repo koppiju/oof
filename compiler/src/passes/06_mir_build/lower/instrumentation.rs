@@ -117,6 +117,19 @@ impl Builder<'_, '_> {
         retains
     }
 
+    /// What the link count of the link in `p` (not in a temporary) does: "counts the link stored in `curr`",
+    /// "counts the link returned by `max`".
+    fn counted_link(&self, p: &Place) -> String {
+        if p.global.is_none() && p.local == RETURN_PLACE {
+            let f = crate::utils::items::item_path(self.tcx.program, self.owner);
+            return match self.desc(p).strip_prefix("the return value.") {
+                Some(path) => format!("counts the link stored in `{path}` of the value returned by `{f}`"),
+                None => format!("counts the link returned by `{f}`"),
+            };
+        }
+        format!("counts the link stored in `{}`", self.desc(p))
+    }
+
     /// `dest = rv` plus the bookkeeping of the stored value: `l` for copied links, `o` for stored owners.
     pub(super) fn assign(&mut self, dest: Place, rv: Rvalue) {
         if !self.guard_bindings.is_empty() {
@@ -138,12 +151,10 @@ impl Builder<'_, '_> {
         };
         self.push(StatementKind::Assign(dest.clone(), rv));
         for p in retains {
-            let desc = format!("link count: `{}` stores a new link", self.desc(&p));
-            let temporary = p.global.is_none() && self.body.local(p.local).name.is_none() && p.local != RETURN_PLACE;
-            let id = self.site(RtKind::LinkCount, desc);
+            let id = self.site(RtKind::LinkCount, format!("link count: {}", self.counted_link(&p)));
             self.push(StatementKind::Rt(RtOp { id, kind: RtOpKind::Retain { link: p.clone() }, test: None }));
-            if temporary {
-                self.temp_sites.push((id, p, "link count: {} stores a new link".to_string()));
+            if self.in_temporary(&p) {
+                self.temp_sites.push((id, p, None));
             }
         }
         // owners stored in a new object are now owned by it
@@ -151,9 +162,10 @@ impl Builder<'_, '_> {
             && self.tcx.holds_owners(t)
         {
             let target = dest.project(Projection::Deref);
-            let desc = format!("ownership parent update: owners in `{}` are owned by the new object", self.desc(&target));
+            let template = "ownership parent update: the new object in {} owns the owners stored in it";
+            let id = self.site_on(RtKind::ParentUpdate, template, &dest);
             let op = RtOpKind::SetParent { owner: target.clone(), parent_place: Some(target) };
-            self.rt(RtKind::ParentUpdate, op, desc);
+            self.push(StatementKind::Rt(RtOp { id, kind: op, test: None }));
         }
         self.stored(&dest, dty, moved_from_heap);
     }
@@ -174,15 +186,20 @@ impl Builder<'_, '_> {
         if !self.tcx.holds_owners(ty) || (container.is_none() && !from_heap) {
             return;
         }
-        let desc = match &container {
-            Some(c) => format!(
-                "ownership parent update: owners in `{}` are now owned by the object containing `{}`",
-                self.desc(value),
-                self.desc(c)
-            ),
-            None => format!("ownership parent update: owners in `{}` become ownership roots", self.desc(value)),
+        let id = match &container {
+            Some(c) => {
+                let c = self.tcx.place_ref(&self.body.locals, c);
+                let template =
+                    format!("ownership parent update: owners in {{}} are now owned by the object containing {c}");
+                self.site_on(RtKind::ParentUpdate, &template, value)
+            }
+            None => {
+                let template = "ownership parent update: owners in {} become ownership roots";
+                self.site_on(RtKind::ParentUpdate, template, value)
+            }
         };
-        self.rt(RtKind::ParentUpdate, RtOpKind::SetParent { owner: value.clone(), parent_place: container }, desc);
+        let op = RtOpKind::SetParent { owner: value.clone(), parent_place: container };
+        self.push(StatementKind::Rt(RtOp { id, kind: op, test: None }));
     }
 
     /// Ownership bookkeeping (`o`) at the entry of a user destructor for its receiver `recv` (of type `ty`): the

@@ -278,13 +278,14 @@ impl Hbc<'_, '_> {
     /// with a temporary holding a value moved out of a variable (`discard x`) named by that variable; and that
     /// variable.
     fn checked_operation(&self, body: &Body, info: &InstrInfo, target: Option<Local>) -> (String, Option<Local>) {
-        let desc = |l| self.rel.tcx.place_desc(&body.locals, &Place::local(l));
+        let tcx = &self.rel.tcx;
         let mut what =
             info.description.split_once(": ").map(|(_, w)| w.to_string()).unwrap_or_else(|| info.description.clone());
         let Some(target) = target else { return (what, None) };
         let source = moved_from_variable(body, target);
         if let Some(x) = source.filter(|x| *x != target) {
-            what = what.replace(&format!("`{}`", desc(target)), &format!("the value moved out of `{}`", desc(x)));
+            let moved = format!("the value moved out of `{}`", tcx.place_desc(&body.locals, &Place::local(x)));
+            what = what.replace(&tcx.place_ref(&body.locals, &Place::local(target)), &moved);
         }
         (what, source)
     }

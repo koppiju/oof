@@ -57,6 +57,7 @@ fn assume_report_lists_the_bookkeeping_its_test_reads() {
         .expect("failed to run the compiler");
     let advice = String::from_utf8_lossy(&out.stdout);
     assert_eq!(advice.matches("Advice:").count(), 1, "{advice}");
+    assert!(!advice.contains("a temporary"), "{advice}");
     compare("assume_max.advice", &advice);
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let compiled =

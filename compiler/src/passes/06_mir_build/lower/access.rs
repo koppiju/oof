@@ -124,8 +124,7 @@ impl Builder<'_, '_> {
         }
         self.origin = origin;
         let what = if write { "write to" } else { "read of" };
-        let desc = format!("access check: {what} `{}` while a view may be held", self.desc(&p));
-        let id = self.site(RtKind::AccessCheck, desc);
+        let id = self.site_on(RtKind::AccessCheck, &format!("access check: {what} {{}} while a view may be held"), &p);
         Some(Statement { kind: StatementKind::Rt(RtOp { id, kind: RtOpKind::CheckAccess { place: p, write }, test: None }), origin })
     }
 

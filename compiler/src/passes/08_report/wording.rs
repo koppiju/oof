@@ -66,14 +66,10 @@ fn missing_fact(kind: ReasonKind) -> Option<&'static str> {
 }
 
 /// What the bookkeeping operation `b` does for the reported operation `reader` that reads it: "counts the link
-/// stored in `curr` so that the check in line 23 can see it", "... so that the `assume` in line 15 can test
-/// `unlinked(a)`".
+/// stored in `curr` so that the check in line 23 can see it", "counts the link returned by `max` so that the
+/// `assume` in line 15 can test `unlinked(a)`".
 pub fn purpose(b: &ReportEntry, reader: &ReportEntry) -> String {
     let does = match b.rt {
-        Some(RtKind::LinkCount) => match b.operation.strip_suffix(" stores a new link") {
-            Some(holder) => format!("counts the link stored in {holder}"),
-            None => format!("counts a link ({})", b.operation),
-        },
         Some(RtKind::ParentUpdate) => format!("records that {}", b.operation),
         _ => b.operation.clone(),
     };

@@ -88,8 +88,9 @@ impl Rewriter<'_, '_, '_> {
             || p.whole_local().is_some_and(|l| self.cx.frame_links.contains_key(&l))
     }
 
-    fn desc(&self, p: &Place) -> String {
-        self.cx.tcx.place_desc(&self.locals, p)
+    /// `` `p` ``, or "a temporary value" for a place in a temporary (`TyCx::place_ref`).
+    fn place_ref(&self, p: &Place) -> String {
+        self.cx.tcx.place_ref(&self.locals, p)
     }
 
     /// The member of a destruction group performing `action`.
@@ -133,9 +134,11 @@ impl Rewriter<'_, '_, '_> {
         }
         let check = if needs_check {
             let (desc, site) = match overwrite {
-                Some(p) => (format!("lifetime check: overwriting `{}` destroys its old value", self.desc(p)), origin),
+                Some(p) => {
+                    (format!("lifetime check: overwriting {} destroys its old value", self.place_ref(p)), origin)
+                }
                 None => {
-                    let names: Vec<String> = places.iter().map(|p| format!("`{}`", self.desc(p))).collect();
+                    let names: Vec<String> = places.iter().map(|p| self.place_ref(p)).collect();
                     // the destruction happens at the end of the scope: at its closing brace
                     let at = Origin { span: origin.span.last_byte(), ..origin };
                     (format!("lifetime check: destroying {} at the end of the scope", names.join(", ")), at)
