@@ -47,7 +47,9 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::dataflow::{forward, same_on_all_edges};
-use super::lifetime::{LinkFlow, LocalLinks, Tgt, buffer_roots, destruction_roots, link_target_roots};
+use super::lifetime::{
+    LinkFlow, LocalLinks, Tgt, buffer_roots, destruction_roots, link_target_roots, unlinked_test_roots,
+};
 use super::sorted_defs;
 use super::summaries::destroyed_places;
 use super::summaries::Summaries;
@@ -171,9 +173,9 @@ fn exposure(rel: &TypeRel, flow: &LinkFlow, summaries: &Summaries, links: &Local
                 // while the thread holds no lock, other threads may change shared-mutable storage: links held across
                 // acquiring or releasing a lock must stay counted
                 StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. }) => event(s, TySet::all()),
-                // the test of `unlinked` inspects the roots a destruction of the place would check
+                // the test of `unlinked` inspects the roots a destruction of the place would check (D159)
                 StatementKind::Rt(op) if let RtOpKind::CheckUnlinked { place } = &op.kind => {
-                    event(s, destruction_roots(rel, body, std::slice::from_ref(place), true, &counted_local))
+                    event(s, unlinked_test_roots(rel, body, place, &counted_local))
                 }
                 StatementKind::ReleaseLocks { .. } => event(s, TySet::all()),
                 _ => {}

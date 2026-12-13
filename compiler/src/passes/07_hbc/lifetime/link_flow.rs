@@ -773,8 +773,9 @@ impl<'r> LinkFlow<'r> {
                 }
                 RtOpKind::Release { .. } => {}
                 // a lifetime check on the frame storage of a local (before a move out of it), like a checked
-                // destruction of the local
-                RtOpKind::CheckUnlinked { place } if self.local_root(place).is_some() => {
+                // destruction of the local; the test of `unlinked` on a part of the local does not inspect the frame
+                // storage (D159)
+                RtOpKind::CheckUnlinked { place } if self.local_root(place).is_some() && place.is_whole_root() => {
                     let root = place.local;
                     ev(Event::Inspect { check: op.id, root, holders: self.holders_of(s, root) });
                 }

@@ -51,7 +51,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::lifetime::regions::RegionSummary;
-use super::lifetime::{Escape, Event, LinkFlow, Tgt, buffer_roots, destruction_roots};
+use super::lifetime::{Escape, Event, LinkFlow, Tgt, buffer_roots, destruction_roots, unlinked_test_roots};
 use super::sorted_defs;
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
@@ -218,11 +218,11 @@ fn local_destroys(rel: &TypeRel, body: &Body) -> TySet {
             if let Some((places, checked)) = destroyed_places(&st.kind) {
                 out.extend(&destruction_roots(rel, body, places, checked, &|_| false));
             }
-            // the test of `unlinked` inspects what a checked destruction of its place would
+            // the test of `unlinked` inspects what a checked destruction of its place would (D159)
             if let StatementKind::Rt(op) = &st.kind
                 && let RtOpKind::CheckUnlinked { place } = &op.kind
             {
-                out.extend(&destruction_roots(rel, body, std::slice::from_ref(place), true, &|_| false));
+                out.extend(&unlinked_test_roots(rel, body, place, &|_| false));
             }
         }
         if let TerminatorKind::Call {

@@ -4,7 +4,8 @@
 //!
 //! A *must* analysis per body over the facts
 //!
-//! - `Unlinked(P)`: no counted link points into the storage that destroying the value at `P` would check,
+//! - `Unlinked(P)`: no counted link points into the storage that destroying the value at `P` would check (for a
+//!   place that is a part of its root, a field: only the storage the value owns, not the root containing it, D159),
 //! - `Unlocked`: the thread holds no lock on shared-mutable storage,
 //! - `Unviewed(P)`: no held view conflicts with a write to the root containing `P`,
 //! - `IsNone(P)`: the optional at `P` is `none` (D132), so destroying it destroys nothing,
@@ -23,9 +24,9 @@
 //! `false`), and a join keeps a conditional fact from a path where the local definitely has the other value.
 //!
 //! **Use.** A check (or test) of the matching kind is proven where its fact holds: the lifetime check of a
-//! destruction group all of whose places are `Unlinked` or `IsNone`, the test of `unlinked`, the relocation check of an
-//! `Unlinked` growable array (its element storage is part of what `unlinked` inspects), the deadlock check of a wait
-//! under `Unlocked`, the access check of a place in the root of an `Unviewed` place.
+//! destruction group all of whose places are `IsNone` or whole roots that are `Unlinked`, the test of `unlinked`,
+//! the relocation check of an `Unlinked` growable array (its element storage is part of what `unlinked` inspects),
+//! the deadlock check of a wait under `Unlocked`, the access check of a place in the root of an `Unviewed` place.
 //!
 //! **Invalidation** (D86: a fact holds until the first action that *might* invalidate it):
 //!
@@ -361,8 +362,11 @@ fn discharged(s: &State, st: &StatementKind) -> Vec<InstrId> {
     let holds = |f: &Fact| s.contains(&(None, f.clone()));
     // destroying an optional that is `none` destroys nothing (D132)
     let unlinked = |p: &Place| holds(&Fact::Unlinked(p.clone())) || holds(&Fact::IsNone(p.clone()));
+    // the check of a group also inspects the root containing each place, which `unlinked` of a part of a root does
+    // not cover (D159)
+    let destroyable = |p: &Place| holds(&Fact::IsNone(p.clone())) || (p.is_whole_root() && unlinked(p));
     match st {
-        StatementKind::DestroyGroup { places, check: Some(id), .. } if places.iter().all(unlinked) => vec![*id],
+        StatementKind::DestroyGroup { places, check: Some(id), .. } if places.iter().all(destroyable) => vec![*id],
         StatementKind::Rt(op) => {
             let proven = match &op.kind {
                 RtOpKind::CheckUnlinked { place } => unlinked(place),

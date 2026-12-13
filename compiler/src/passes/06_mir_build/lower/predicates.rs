@@ -5,7 +5,7 @@
 //!
 //! | predicate | test of | succeeds iff |
 //! |---|---|---|
-//! | `unlinked(p)` | `L`: the lifetime check of destroying the value at `p` | no counted link points into a storage root the destruction would free or check (the heap objects and element storage the value owns, and the root containing `p`) |
+//! | `unlinked(p)` | `L`: the lifetime check of destroying the value at `p` | no counted link points into a storage root the destruction would free or check (the heap objects and element storage the value owns, and the root containing `p` if `p` is a whole root, D159) |
 //! | `owns(p, q)` | `O`: the ownership check of installing the value at `p` into `q`, negated | an object the value owns (transitively) is, or is an ancestor of, the root containing `q` |
 //! | `unviewed(p)` | `A`: the access check of a write to `p` | no held view (`lock` block, context) conflicts with a write to the root containing `p` |
 //! | `unlocked` | `D`: the deadlock check | the thread holds no lock on shared-mutable storage |

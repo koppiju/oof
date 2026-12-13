@@ -143,3 +143,20 @@ fn none_facts_in_nested_loops_reach_a_fixpoint() {
     let o = run(&src);
     assert!(o.all_proven("walk", RtKind::LifetimeCheck), "{:?}", o.verdicts("walk", RtKind::LifetimeCheck));
 }
+
+/// `unlinked` of a field asks only about what the field owns (D159), and its fact proves the check of overwriting
+/// the field even while a link points into the object containing the field. (The test itself stays: the regions do
+/// not tell the box from the node it owns, so the link `r` may point into the node as far as they know.)
+#[test]
+fn unlinked_of_a_field_ignores_links_into_its_object() {
+    let src = format!(
+        "{PEER}struct Box(?*mut Node item)\n\
+         u8 main() {{ mut bx := new Box(some(new Node(1, none)))\n mut x := new Node(0, none)\n \
+         link(&mut *x, &*bx.item?!)\n x.peer = none\n r := &*bx\n assume unlinked(bx.item)\n bx.item = none\n \
+         discard r\n 0 }}"
+    );
+    let o = run(&src);
+    let verdicts = o.verdicts("main", RtKind::LifetimeCheck);
+    // only the test of the assumption stays: the overwrite of `bx.item` is proven by it
+    assert_eq!(residual(&verdicts), 1, "{verdicts:?}");
+}

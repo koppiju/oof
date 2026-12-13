@@ -222,8 +222,9 @@ impl Cx<'_> {
 
     /// The lifetime check of destroying the value at `place`, without destroying it (the test of `unlinked`): the
     /// check phase of the destruction-group protocol on the group of `place` alone — the heap roots its value owns
-    /// and the root containing it (see [`Self::destroy_group`]). `path`: the number of links into the root containing
-    /// `place` that are the access path itself and do not count (D130).
+    /// and, if `place` is a whole root, the root containing it (see [`Self::destroy_group`]); for a part of a root
+    /// (a field), only what it owns, like the check of an overwrite of that part (D159). `path`: the number of links
+    /// into the root containing `place` that are the access path itself and do not count (D130).
     fn check_unlinked(&mut self, f: &FnCx, place: &Place, site: &str, path: u64) -> String {
         let pc = self.place(f, place);
         let Some(ty) = self.place_ty(&pc) else { return String::new() };
@@ -231,7 +232,7 @@ impl Cx<'_> {
         if let Some(g) = self.phase_glue(Phase::Check, ty) {
             let _ = write!(out, "{g}(&{}, {}, {site}); ", pc.expr, pc.root);
         }
-        if pc.root != "NULL" {
+        if pc.root != "NULL" && place.is_whole_root() {
             let sfx = self.atomic_suffix(ty);
             match path {
                 0 => _ = write!(out, "oofrt_check_unlinked{sfx}({}, {site});", pc.root),
