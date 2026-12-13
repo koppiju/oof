@@ -80,7 +80,7 @@ fn warning(module: ModuleId, span: Span, starts: &[(DefId, Span)]) -> Diag {
          break the guarantees against data races, deadlocks and memory errors",
     )
     .hint(
-        "check `thread::cancelled()` in the task's loop, e.g. `if thread::cancelled() { return }`, or call `join` if \
+        "check `thread::cancelled()` in the task's loop, e.g. `if thread::cancelled() { break }`, or call `join` if \
          waiting for the task to finish is intended",
     )
     .note(Lint::CancelWithoutCheck.allow_note())

@@ -157,7 +157,8 @@ fn missing_fact(kind: ReasonKind) -> Option<&'static str> {
              on"
         }
         ReasonKind::HeapTarget => {
-            "links into heap objects are counted at run time instead of being tracked by the compiler"
+            "the compiler tracks links into a heap object only while it knows the variable that owns the object and \
+             sees every link into it; here it does not, so the links into it are counted at run time"
         }
         ReasonKind::PathJoin => {
             "the compiler can rule this out on some of the paths to this point, but not on all of them"
@@ -461,7 +462,11 @@ pub fn hints(kind: RtKind, operation: &str, reasons: &[Reason], bindings: &[Stri
                 );
             }
             if has(ReasonKind::HeapTarget) {
-                out.push("prefer links into local variables: links into heap objects are counted at run time.");
+                out.push(
+                    "use the link before anything can destroy the object it points into, or let a local variable \
+                     of this function own the object: the compiler follows links into storage that its local \
+                     variables own.",
+                );
             }
             if has(ReasonKind::Loop) || has(ReasonKind::PathJoin) {
                 out.push(
