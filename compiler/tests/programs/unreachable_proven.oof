@@ -1,9 +1,17 @@
 //@ run
-//@ report: 3 of 3 runtime operations eliminated statically
+//@ report: 4 of 4 runtime operations eliminated statically
 // Every `unreachable` here is proven: the compiler generates no check and reports nothing. The optimizer hint
 // `hint::unreachable()` of `cix.hint` is a function of its own and keeps working.
 use std.io
 use cix.hint
+
+/// The disjunction of the test survives into the `match`: `_` is never taken.
+i32 op_of(char c) {
+    if c == '+' || c == '-' {
+        return match c { '+' => 1, '-' => 2, _ => unreachable("only + and - can occur here") }
+    }
+    0
+}
 
 /// Contradicting tests of the same variable.
 i32 nested(u32 x) {
@@ -28,6 +36,7 @@ i32 sign(i32 x) {
 }
 
 u8 main() {
+    io::println(op_of('+') + op_of('-') + op_of('x'))
     io::println(nested(3) + nested(12))
     io::println(small(2) + small(9))
     io::println(sign(-4) + sign(0) + sign(7))

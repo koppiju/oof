@@ -2,7 +2,8 @@
 //!
 //! An `unreachable` ends its block with the check ([`FailUnreachable`]). The check is **proven** if the range
 //! analysis shows that its block is never reached ([`ranges::reach`]: the forward analysis of integer ranges and
-//! comparisons); a proven check is erased, which leaves a block without code. Every other check is **residual**, with the reason
+//! comparisons, and a backward search of the paths into the block that keeps the disjunctions the forward join loses);
+//! a proven check is erased, which leaves a block without code. Every other check is **residual**, with the reason
 //! [`ReasonKind::MaybeReached`].
 //!
 //! An `unreachable` that the analysis shows to be reached whenever its function runs (the chain of the only feasible

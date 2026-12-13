@@ -333,5 +333,15 @@ match c {
 }                         // error: '\0' .. '@' and others not covered
 ```
 
+When a test before the `match` already excludes the other values, the `_` arm is a claim rather than a case: write
+it as [`unreachable`](control-flow.md#unreachable). The compiler proves such a claim when the test is on the same
+variable, and then generates no code for the arm (*since 0.0.12, preview*):
+
+```oof
+if c == '+' || c == '-' {
+    op := match c { '+' => 1, '-' => 2, _ => unreachable("only + and - can occur here") }
+}
+```
+
 Matching on caught errors and on `Ok` / `Err` of a stored result is described in [Error handling](../errors.md)
 and [Results](../types/results.md).
