@@ -3,6 +3,130 @@
 All notable changes to oof and its compiler. The project follows [semantic versioning](https://semver.org); while
 the version is 0.x, the language may change incompatibly between versions.
 
+## 0.0.7 — 2026-12-13
+
+A larger language, fewer runtime checks and a report that explains itself. Values are printed with f-strings,
+structs and enums are affine by default (`@copy` and `@linear` declare the other kinds), tuples, type aliases and
+`ext` types over any type join the language, and parameters and variables may carry conditions that the compiler
+proves at compile time. Links that no check counts become plain pointers, returning a link into the own frame and
+destroying a value that a stored link definitely survives are compile errors, and the report lists each remaining
+check once, with the bookkeeping it needs, in complete sentences.
+
+### Language
+
+- **f-strings.** `f"x = {x:>8}"` holds expressions with optional format specifications
+  (`[[fill]align][0][width][.precision][x|X|o|b]`). `io::print` and `io::println` take one f-string or value; values
+  other than numbers, `u1`, `char` and strings are written by their `Fmt::fmt` (trait `std.fmt::Fmt`), and
+  `.to_str()` collects an f-string into text. The `%` form of printing is an error with a fix that writes the
+  f-string; `{v:#}` is the alternate form.
+- **Affine by default.** A struct or enum without attribute is affine: it is destroyed implicitly, field by field or
+  by an `@implicit pub` destructor. `@copy` declares a copy type, `@linear` a linear one (explicit, private
+  destructor). The prefixes `copy struct` / `copy enum` and the attribute `@affine` are errors with fixes; `copy` and
+  `linear` are ordinary identifiers.
+- **Tuples** `(A, B, ..)`: values `(1, 'a')`, elements `t.0`, unpacking `a, b := t`, tuple patterns in `match`, `if`,
+  `while` and `for`, and functions returning several values. A tuple is copy if all its elements are, linear if one
+  is, affine otherwise; tuples implement `Fmt`, `Eq` and `Clone` element by element.
+- **Conditions on parameters and variables.** `T name: cond` on a parameter is a precondition that every call must
+  establish (also through function pointers whose type has it); `T x: cond = init` on a local, global or `smu`
+  variable is an invariant checked after every write. Both are proven at compile time from the facts at the call or
+  write (tests, copies, lengths, the caller's own preconditions); an unproven condition is an error that offers
+  `assume` or a guarding `if`. Conditions are facts afterwards, so they remove division and bounds checks.
+- **Type aliases** `use T as Name` for any type expression, also with parameters (`use [T] as List[T]`); diagnostics
+  and hover show types under their alias names.
+- **`ext` types for any type expression**: `ext <type> as Name[params]` creates a nominal type with the
+  representation of its type, converting as its attribute allows. The keyword `extend` is now `ext`.
+- **Impl headers introduce their type parameters**: `impl Vector[T: Copy]` replaces `impl[T: Copy] Vector[T]`, and
+  impls may cover only some instances of a generic type (`impl Node[u32]`, `impl Pair[T, u8]`). Type arguments may be
+  written on the type in paths: `Vector[u8]::empty()`.
+- **Membership operators** `x in c` and `x !in c` for ranges, arrays, slices and growable arrays and through a
+  `contains` method.
+- **Unpacking through a link**: `x, y := &p` binds links to the fields of `p` (`&mut` links through `&mut p`).
+- **Derived traits**: `@impl(Clone, Fmt, Eq)` works on enums too, `@impl(Eq)` on structs; a derived `Fmt` writes
+  optionals as `none` / `some(..)`, owners as their targets and link fields shallowly (`&Node`). Every error set
+  implements `Fmt`. `@impl(Clone)` is rejected on types with fields that hold links or slices.
+- **String literals** have the type `&[char; N]` and convert to `[]char` where a slice is expected; a literal casts to
+  a pointer to its first element (`"hi" as #char`).
+- **Raw pointers**: `as` between any raw pointer types, `p[i]` is the address `p + i`, and `*p = v` only writes (the
+  memory behind a raw pointer may be uninitialized). **Owning raw pointers** `#own T` are linear: they must be passed
+  on, stored, freed or given up with `ignore(p)`. The prefix `unsafe` covers the whole following expression.
+- An `init` whose parameter types are the field types replaces the field-wise constructor.
+- `oof::NAME!!` panics with any error name, also one no error set declares.
+- Declarations may not reuse a visible name (no shadowing of parameters, locals or items).
+- Attributes are checked against a table of the language's attributes: unknown attributes and attributes on items
+  they do not apply to are errors with fixes; `@implicit_discardable` on constructors is rejected.
+
+### Memory safety
+
+- **Thin links.** Where no link of a target type can point into an object with a header, its links are plain C
+  pointers without root word, retains or releases.
+- **Returning a link into the function's own frame** is a compile error in every mode instead of a lifetime check
+  that always fails.
+- **Destroying a value that a stored link definitely survives** (`this.tail` pointing into a node that dies at the end
+  of an `if`) is a compile error with a fix that binds by link.
+- Calls through function pointers are devirtualized by the set of functions they may call, so every analysis (and
+  the deadlock rule) follows them.
+- Fewer lifetime checks on linked structures: links stored between the regions of several locals, owners moved into
+  the callers' storage and returned owners are followed; destructions that no link reaches are proven even when
+  the counts are kept for other checks; `unlinked(p.f)` asks only about what the field owns; a raw pointer that is
+  only compared is no escape.
+- A link created from a raw pointer (`&*p` in `unsafe`) is counted like every other link; converting a link to a raw
+  pointer exposes its target (bookkeeping `l`).
+
+### Concurrency (preview)
+
+- The promise of a context that uses locals by link may be passed to a function that joins it, or collected in an
+  array that a consuming `for` loop joins.
+- A context that keeps no link it is given lends them to the holder of its promise until the join, so the locals it
+  uses need no lifetime check after the join; context views that no check observes are erased.
+
+### Report
+
+- **Grouped by check**: each remaining check is reported once at its site, with the bookkeeping it needs as labelled
+  locations; the headline says why the check is needed and the notes explain in complete sentences what is checked,
+  what the compiler is missing to prove it and how to remove it. Links in temporaries are named by what they are
+  passed to.
+- Operations the program writes itself are no longer report entries or counted: the locks and views of `lock` blocks
+  and in-place match arms, `assume` checks and the bookkeeping only they read, and `ignore`. `--report=all` (and
+  `report = "all"` in `poof.toml`) lists them.
+
+### Tooling
+
+- **Language server**: completion of attributes after `@` and `@!`, of the traits in `@impl(`, of tuple elements
+  and in f-string holes; move calls are offered on copy values and temporaries; `use` paths complete with the right
+  separator; hover and signature help show aliases and conditions; attributes are one semantic token.
+- **Editors**: the VS Code and Vim grammars highlight f-strings (holes as code), tuple types, attributes and
+  conditions; `discard` and `unsafe` are coloured like control flow; VS Code auto-closes `f"`.
+- The fuzzer generates preconditions and conditions on variables, tuples, graphs across arrays and function
+  pointers, links compared as or created from raw pointers, and joins by a callee.
+- Sanitized tests and the fuzzer run on macOS (without leak detection); a GCC 15 miscompilation at `-O1` is avoided
+  by switching off its IPA mod/ref pass; extern functions are declared under a private C name, so they never clash
+  with the C headers the runtime includes.
+
+### Fixed
+
+- A link created from a raw pointer was not counted, so destroying its target passed the lifetime check.
+- `(..)` at the start of the line after a field access was parsed as a method call.
+- Places behind optionals were printed with `!!` instead of `?!` in messages and the report.
+- The tested value of `x in lo..hi` was offered in completion.
+
+### Removed
+
+- The `%` form of `io::print` / `io::println`.
+- `@affine`, the prefixes `copy` / `linear` before `struct` and `enum`, and the keywords `extend` and `ignore`
+  (`ignore` is a prelude function now).
+- The report entry kind *leak* (`M`).
+
+### Migration from 0.0.6
+
+- `io::println("x = %", x)` → `io::println(f"x = {x}")` (the error's fix writes it).
+- `copy struct P(..)` → `@copy struct P(..)`; a struct that must be consumed explicitly → `@linear struct`; remove
+  `@affine` (now the default).
+- `impl[T: B] Vector[T]` → `impl Vector[T: B]`; `extend` → `ext`.
+- A local or parameter that reuses a visible name: rename it.
+- A function returning a link into one of its locals: return the value or take a link parameter.
+- `@impl(Clone)` on a type with link fields: implement `Clone` by hand.
+- `*p = v` on a raw pointer no longer destroys the old value: move it out of `*p` first if it is initialized.
+
 ## 0.0.6 — 2026-12-08
 
 Fewer runtime checks, more static guarantees, and an editor that writes code with you. Owners say whether their

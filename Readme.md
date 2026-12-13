@@ -45,10 +45,12 @@ that must be consumed explicitly unless declared `copy` or `@affine`, replaces `
 and navigation to the language server; every error now explains its reason and gives a hint. **0.0.6** lets
 owners say whether their target may change (`*T` / `*mut T`), spells the boolean type `u1`, adds `assume` and
 the memory predicates, turns several runtime checks into compile-time obligations, and brings completion,
-rename and quick fixes to the language server, a Vim extension and the build tool `poof`. Concurrency is
-included as a preview.
+rename and quick fixes to the language server, a Vim extension and the build tool `poof`. **0.0.7** prints
+with f-strings, makes structs and enums affine by default (`@copy`, `@linear`), adds tuples, type aliases,
+`ext` types and conditions on parameters and variables that the compiler proves, and groups the report by
+check. Concurrency is included as a preview.
 
-| Part | State in 0.0.6 |
+| Part | State in 0.0.7 |
 |---|---|
 | language reference | written; features of later versions are marked as planned |
 | lexer, parser, name resolution, type checking | done |
