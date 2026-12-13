@@ -1,0 +1,21 @@
+//@ compile-fail: always fails: destroying `head` at the end of the scope, but the link stored in `this.tail` still points into it
+// D158: the binding takes the new node out of `this.head` (a move) and destroys it at the end of the `if`, while
+// `this.tail` still links into it on every path: the lifetime check would fail on every call.
+struct Node(u32 v, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail, usize length)
+
+impl List {
+    u0 mut.push(u32 v) {
+        this.head = some(new Node(v, none, none))
+        if some(head) = this.head {
+            this.tail = some(&mut *head)
+        }
+        this.length += 1
+    }
+}
+
+u8 main() {
+    mut l := List(none, none, 0)
+    l.push(1)
+    0
+}

@@ -31,7 +31,7 @@ pub(super) struct LinkSites {
 pub(super) fn link_sites(body: &Body, check: InstrId, holder: Local) -> LinkSites {
     let mut sites = LinkSites { created: Vec::new(), used: Vec::new(), ends: None };
     if let Some(at) = location_of(body, check) {
-        sites.created = creations(body, holder, at);
+        sites.created = last_assignments(body, at, &|kind| assigns(kind, holder));
         after(body, holder, at, &mut sites);
         // the end of an enclosing scope is shown at its closing brace
         let check_span = span_at(body, at);
@@ -73,15 +73,22 @@ fn assigns(kind: &StatementKind, l: Local) -> bool {
     matches!(kind, StatementKind::Assign(dest, _) if dest.whole_local() == Some(l))
 }
 
-/// The spans of the last assignments of `holder` on the paths to `at` (a backward search).
-fn creations(body: &Body, holder: Local, at: Location) -> Vec<Span> {
+/// Where the link the check `check` of `body` fails on was stored into the place `stored` (D158): the last
+/// assignments of the place on the paths to the check.
+pub(super) fn stores(body: &Body, check: InstrId, stored: &Place) -> Vec<Span> {
+    let assigns_place = |kind: &StatementKind| matches!(kind, StatementKind::Assign(dest, _) if dest == stored);
+    location_of(body, check).map_or_else(Vec::new, |at| last_assignments(body, at, &assigns_place))
+}
+
+/// The spans of the last statements on the paths to `at` for which `assigns` holds (a backward search).
+fn last_assignments(body: &Body, at: Location, assigns: &dyn Fn(&StatementKind) -> bool) -> Vec<Span> {
     let preds = predecessors(body);
     let mut found: Vec<Span> = Vec::new();
     let mut seen = vec![false; body.blocks.len()];
     let mut work = vec![at];
     while let Some((b, end)) = work.pop() {
         let stmts = &body.blocks[b].statements;
-        if let Some(st) = stmts[..end.min(stmts.len())].iter().rev().find(|st| assigns(&st.kind, holder)) {
+        if let Some(st) = stmts[..end.min(stmts.len())].iter().rev().find(|st| assigns(&st.kind)) {
             if !found.contains(&st.origin.span) {
                 found.push(st.origin.span);
             }
@@ -188,6 +195,24 @@ pub(crate) fn moved_from_place(body: &Body, l: Local) -> Option<Place> {
         }
         _ => None,
     }
+}
+
+/// Where the value of local `l` was moved out of a part of another value: the place and the span of the move, found
+/// by following the moves of whole locals `l` was assigned exactly once from (`_8 = move _9`, `_9 = move
+/// ((*this).head as some)` for the binding `head` of `if some(head) = this.head`).
+pub(crate) fn moved_out_of(body: &Body, l: Local) -> Option<(Place, Span)> {
+    let mut cur = l;
+    // every step goes to a different local, so the chain is at most as long as the number of locals
+    for _ in 0..body.locals.len() {
+        let mut assignments = body.blocks.iter().flat_map(|bb| &bb.statements).filter(|st| assigns(&st.kind, cur));
+        let (Some(st), None) = (assignments.next(), assignments.next()) else { return None };
+        let StatementKind::Assign(_, Rvalue::Use(Operand::Move(q))) = &st.kind else { return None };
+        match q.whole_local() {
+            Some(next) => cur = next,
+            None => return Some((q.clone(), st.origin.span)),
+        }
+    }
+    None
 }
 
 /// The user variable whose value local `l` holds: `l` itself if it is named, or, for a temporary assigned exactly

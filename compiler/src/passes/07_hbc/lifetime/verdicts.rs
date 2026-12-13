@@ -7,12 +7,12 @@ use super::explain::{self, moved_from_variable};
 use super::header_free::LocalLinks;
 use super::link_counts::{Retains, buffer_roots, destruction_roots, erase_link_counts, group_inspected};
 use super::linkable::{heap_reasons, owned_link_fields};
-use super::refutation::Refutation;
+use super::refutation::{Holder, Refutation};
 use super::regions::{Regions, Tracking};
 use crate::datastructures::instrumentation::{InstrInfo, Reason, ReasonKind, Verdict, category};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Local, Operand, Place, RtOpKind, StatementKind, TerminatorKind,
+    Body, Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::hbc::assumable;
@@ -20,7 +20,9 @@ use crate::passes::hbc::dataflow::in_cycle;
 use crate::passes::hbc::types::{Crossing, TySet, TypeRel};
 use crate::passes::hbc::{Hbc, sorted_defs};
 use crate::passes::mir_build::{MirOutput, pretty};
-use crate::utils::diag::Diag;
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::ModuleId;
+use crate::utils::diag::{Diag, Fix};
 use crate::utils::items::def_module;
 
 /// A lifetime or relocation check of a body.
@@ -293,35 +295,111 @@ impl Hbc<'_, '_> {
     /// Reports a check that always fails (a compile error) and records it as refuted.
     pub(in crate::passes::hbc) fn refute(&mut self, body: &Body, instrs: &[InstrInfo], r: Refutation) {
         let Some(info) = instrs.iter().find(|i| i.id == r.check) else { return };
+        let d = match &r.holder {
+            Holder::Local(h) => self.local_link_refuted(body, info, *h, r.target),
+            Holder::Stored(p) => self.stored_link_refuted(body, info, p, r.target),
+        };
+        self.verdicts.insert(r.check, Verdict::Refuted(d.msg.clone()));
+        self.diags.push(d);
+    }
+
+    /// The error of the check `info` that fails because the local link variable `holder` still links into `target`.
+    fn local_link_refuted(&self, body: &Body, info: &InstrInfo, holder: Local, target: Local) -> Diag {
         let desc = |l| self.rel.tcx.place_desc(&body.locals, &Place::local(l));
-        let (what, source) = self.checked_operation(body, info, Some(r.target));
+        let (what, source) = self.checked_operation(body, info, Some(target));
         let msg = format!(
             "{} check {} always fails: {what}, but `{}` still links into it",
-            category(r.check.kind),
-            pretty::instr_id(&r.check),
-            desc(r.holder)
+            category(info.id.kind),
+            pretty::instr_id(&info.id),
+            desc(holder)
         );
         let module = def_module(self.program, body.owner);
-        let named = body.local(r.holder).name.is_some();
-        let holder = match named {
-            true => format!("the link stored in `{}`", desc(r.holder)),
+        let holder_text = match body.local(holder).name.is_some() {
+            true => format!("the link stored in `{}`", desc(holder)),
             false => "the link".to_string(),
         };
         let (why, hint) = match source {
             Some(x) => (
-                format!("{holder} must end before `{}` is destroyed: the link would dangle", desc(x)),
-                format!("use {holder} only before this point, or keep `{}` alive until its last use", desc(x)),
+                format!("{holder_text} must end before `{}` is destroyed: the link would dangle", desc(x)),
+                format!("use {holder_text} only before this point, or keep `{}` alive until its last use", desc(x)),
             ),
             None => (
-                format!("{holder} must end before the linked object is destroyed: the link would dangle"),
-                format!("use {holder} only before this point"),
+                format!("{holder_text} must end before the linked object is destroyed: the link would dangle"),
+                format!("use {holder_text} only before this point"),
             ),
         };
-        let d = Diag::error(module, info.origin.span, msg.clone()).local_label(info.origin.span, what);
+        let d = Diag::error(module, info.origin.span, msg).local_label(info.origin.span, what);
         let d = d.note(why).hint(hint);
-        let d = self.with_link_sites(d, body, r.check, r.holder, Some(r.target));
-        self.diags.push(d);
-        self.verdicts.insert(r.check, Verdict::Refuted(msg));
+        self.with_link_sites(d, body, info.id, holder, Some(target))
+    }
+
+    /// The error of the check `info` that fails because a link stored into the place `stored` (a field of an object)
+    /// still points into `target` (D158), with the move that brought the value into `target`, the stores of the link
+    /// and the destruction as labels. A value moved out of an optional by a binding (`if some(head) = this.head`)
+    /// can be bound by link instead, which the fix does.
+    fn stored_link_refuted(&self, body: &Body, info: &InstrInfo, stored: &Place, target: Local) -> Diag {
+        let tcx = &self.rel.tcx;
+        let holder = tcx.place_desc(&body.locals, stored);
+        let (what, source) = self.checked_operation(body, info, Some(target));
+        let name = tcx.place_desc(&body.locals, &Place::local(source.unwrap_or(target)));
+        let msg = format!(
+            "{} check {} always fails: {what}, but the link stored in `{holder}` still points into it",
+            category(info.id.kind),
+            pretty::instr_id(&info.id)
+        );
+        let module = def_module(self.program, body.owner);
+        let mut d = Diag::error(module, info.origin.span, msg).local_label(info.origin.span, what);
+        // the place the value was moved out of, without the unwrapping of an optional (`this.head` for the binding
+        // of `if some(head) = this.head`)
+        let moved = explain::moved_out_of(body, target).map(|(mut from, span)| {
+            let unwrapped = from.projection.last() == Some(&Projection::Payload);
+            if unwrapped {
+                from.projection.pop();
+            }
+            (from, span, unwrapped)
+        });
+        if let Some((from, span, _)) = &moved {
+            let from = tcx.place_desc(&body.locals, from);
+            d = d.local_label(*span, format!("`{name}` takes the value out of `{from}` here (a move)"));
+        }
+        for span in explain::stores(body, info.id, stored) {
+            d = d.local_label(span, format!("`{holder}` links into `{name}` here"));
+        }
+        let d = d.note(format!(
+            "the link stored in `{holder}` lives on after `{name}` is destroyed here, so it would dangle: a value \
+             moved into a variable is destroyed when the variable ends"
+        ));
+        let fix = match &moved {
+            Some((from, span, true)) => {
+                self.bind_by_link(module, *span, links_mutably(body, target)).map(|f| (from, f))
+            }
+            _ => None,
+        };
+        match fix {
+            Some((from, fix)) => {
+                let from = tcx.place_desc(&body.locals, from);
+                d.note(format!("bound by link, the value stays in `{from}` and lives as long as it")).fix(fix)
+            }
+            None => d.hint(format!(
+                "keep the value where `{holder}` can link to it, or clear `{holder}` before `{name}` ends"
+            )),
+        }
+    }
+
+    /// The fix that binds the variables of a pattern condition (`if some(head) = this.head`, also with `while`) by
+    /// link instead of by value: `&mut` (or `&`) before the scrutinee at `scrutinee`; `None` if the scrutinee is not
+    /// the right side of such a condition.
+    fn bind_by_link(&self, module: ModuleId, scrutinee: Span, mutable: bool) -> Option<Fix> {
+        let src = &self.program.modules.get(module.0 as usize)?.source;
+        let line = src.get(..scrutinee.lo)?.rfind('\n').map_or(0, |i| i + 1);
+        let condition = src.get(line..scrutinee.lo)?.trim_start();
+        let pattern_condition = condition.starts_with("if ") || condition.starts_with("while ");
+        if !pattern_condition || !condition.trim_end().ends_with('=') {
+            return None;
+        }
+        let link = if mutable { "&mut " } else { "&" };
+        let written = format!("{condition}{link}{}", src.get(scrutinee.lo..scrutinee.hi)?);
+        Some(Fix::replace(format!("bind by link: `{written}`"), Span::new(scrutinee.lo, scrutinee.lo), link))
     }
 
     /// Reports the unmet static obligation `live` (D124): the check guards the destruction or move of storage that
@@ -427,4 +505,12 @@ impl Hbc<'_, '_> {
             }
         }
     }
+}
+
+/// Whether `body` creates a mutable link into the value of the local `x`.
+fn links_mutably(body: &Body, x: Local) -> bool {
+    body.blocks.iter().flat_map(|bb| &bb.statements).any(|st| match &st.kind {
+        StatementKind::Assign(_, Rvalue::Link { mutable: true, place }) => place.local == x && place.global.is_none(),
+        _ => false,
+    })
 }
