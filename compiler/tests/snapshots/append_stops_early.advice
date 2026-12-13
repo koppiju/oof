@@ -1,6 +1,12 @@
 Advice: runtime lifetime check L0001 remains in `Node::append`: overwriting `curr.next` destroys its old value
     ╭─[ tests/programs/append_stops_early.oof:27:9 ]
     │
+ 27 │         curr.next = new Node(value, none, curr)
+    │         ───────────────────┬───────────────────  
+    │                            ╰───────────────────── lifetime check
+    │
+    ├─[ tests/programs/append_stops_early.oof:22:30 ]
+    │
  22 │         mut &mut Node curr = this
     │                              ──┬─  
     │                                ╰─── counts the link stored in `curr` so that the check in line 27 can see it (l0001)
@@ -10,10 +16,8 @@ Advice: runtime lifetime check L0001 remains in `Node::append`: overwriting `cur
     │                      ╰─── counts the link stored in `curr` so that the check in line 27 can see it (l0004)
     │ 
  27 │         curr.next = new Node(value, none, curr)
-    │         ───────────────────┬────────────────┬──  
-    │                            ╰───────────────────── lifetime check
-    │                                             │    
-    │                                             ╰──── counts the link stored in the new `Node` in `curr.next` so that the check in line 27 can see it (l0005)
+    │                                           ──┬─  
+    │                                             ╰─── counts the link stored in the new `Node` in `curr.next` so that the check in line 27 can see it (l0005)
     │ 
     │ Help: clear the links into the object before destroying it (e.g. set `prev` fields to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group
     │ 

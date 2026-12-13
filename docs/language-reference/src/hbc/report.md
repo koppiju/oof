@@ -221,12 +221,19 @@ default, so that prototypes with many checks remain usable.
 as source excerpts: the message, the file, line and column, the source lines with the locations underlined and
 labelled, then the notes, with hints marked as help. The report shows one such excerpt per check (*since 0.0.7*,
 with the bookkeeping it needs as labelled locations) and per entry without a check (unsafe contexts, leaks, blocking
-operations), followed by the totals:
+operations), followed by the totals. The excerpt of a check starts with the check itself; the bookkeeping sites
+follow in excerpts below it, each headed by the location of its first site, also in other files:
 
 ```text
 $ oofc check append.oof --report
 Advice: runtime lifetime check L0001 remains in `Node::append`: overwriting `curr.next` destroys its old value
     ╭─[ append.oof:27:9 ]
+    │
+ 27 │         curr.next = new Node(value, none, curr)
+    │         ───────────────────┬───────────────────
+    │                            ╰───────────────────── lifetime check
+    │
+    ├─[ append.oof:22:30 ]
     │
  22 │         mut &mut Node curr = this
     │                              ──┬─
@@ -237,11 +244,9 @@ Advice: runtime lifetime check L0001 remains in `Node::append`: overwriting `cur
     │                      ╰─── counts the link stored in `curr` so that the check in line 27 can see it (l0004)
     │
  27 │         curr.next = new Node(value, none, curr)
-    │         ───────────────────┬────────────────┬──
-    │                            ╰───────────────────── lifetime check
-    │                                             │
-    │                                             ╰──── counts the link stored in the new `Node` in `curr.next` so
-    │                                                   that the check in line 27 can see it (l0005)
+    │                                           ──┬─
+    │                                             ╰─── counts the link stored in the new `Node` in `curr.next` so
+    │                                                  that the check in line 27 can see it (l0005)
     │
     │ Help: clear the links into the object before destroying it (e.g. set `prev` fields to `none`), test that an
     │       optional is `none` before overwriting it, or keep the linked objects in one destruction group

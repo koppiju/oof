@@ -1,19 +1,21 @@
 //! The report as source excerpts (`--report`, unless `--diagnostics=plain`): an advice per check at its site, with
-//! the bookkeeping it needs as labelled locations (D133), what it checks, why it is needed, why it is not proven and
-//! the hints as notes and help; entries without a check (unsafe contexts, blocking operations) get an advice of
-//! their own. The [summary](super::text::summary) follows.
+//! the bookkeeping it needs as labelled locations in excerpts below the check's own (D133), what it checks, why it
+//! is needed, why it is not proven and the hints as notes and help; entries without a check (unsafe contexts,
+//! blocking operations) get an advice of their own. The [summary](super::text::summary) follows.
 //!
 //! ```text
 //! Advice: runtime lifetime check L0001 remains in `Node::append`: overwriting `curr.next` destroys its old value
 //!     ╭─[ append.oof:27:9 ]
 //!     │
-//!  22 │         mut &mut Node curr = this
-//!     │                              ──┬─
-//!     │                                ╰─── counts the link stored in `curr` so that the check in line 27 can see it (l0001)
-//!     │
 //!  27 │         curr.next = new Node(value, none, curr)
 //!     │         ───────────────────┬───────────────────
 //!     │                            ╰───────────────────── lifetime check
+//!     │
+//!     ├─[ append.oof:22:30 ]
+//!     │
+//!  22 │         mut &mut Node curr = this
+//!     │                              ──┬─
+//!     │                                ╰─── counts the link stored in `curr` so that the check in line 27 can see it (l0001)
 //!     │
 //!     │ Note 1: checks: that no link still points into the value when it is destroyed
 //!     │ Note 2: needed because: links stored in `Node.prev` fields may point into a `Node`

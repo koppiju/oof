@@ -238,7 +238,8 @@ pub(super) fn group_note(g: &groups::Group) -> Diag {
     let e = g.head;
     let msg = format!("runtime {} {} remains in `{}`: {}", what_entry(e), e.id, g.item, e.operation);
     let (module, span) = e.site;
-    let d = e.related.iter().fold(Diag::new(Severity::Note, module, span, msg), |d, (s, m)| d.label(module, *s, m.clone()));
+    let d = Diag::new(Severity::Note, module, span, msg).with_primary_first();
+    let d = e.related.iter().fold(d, |d, (s, m)| d.label(module, *s, m.clone()));
     let label = |item: &str, b: &ReportEntry| format!("{} ({})", wording::purpose(b, e), entry_ref(item, g.item, b));
     let d = g.bookkeeping.iter().fold(d, |d, (item, b)| d.label(b.site.0, b.site.1, label(item, b)));
     let d = match &e.checks {

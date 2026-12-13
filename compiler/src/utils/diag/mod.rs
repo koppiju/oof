@@ -84,12 +84,16 @@ pub struct Diag {
     pub notes: Vec<String>,
     /// the mechanical fixes among the hints
     pub fixes: Vec<Fix>,
+    /// whether excerpts show the primary location first and the labels after it (the report: a check before the
+    /// bookkeeping it needs), instead of all locations of a file in source order
+    pub primary_first: bool,
 }
 
 impl Diag {
     /// A diagnostic without labels and notes.
     pub fn new(severity: Severity, module: ModuleId, span: Span, msg: impl Into<String>) -> Diag {
-        Diag { severity, module, span, msg: msg.into(), labels: Vec::new(), notes: Vec::new(), fixes: Vec::new() }
+        let (labels, notes, fixes) = (Vec::new(), Vec::new(), Vec::new());
+        Diag { severity, module, span, msg: msg.into(), labels, notes, fixes, primary_first: false }
     }
 
     pub fn error(module: ModuleId, span: Span, msg: impl Into<String>) -> Diag {
@@ -102,6 +106,12 @@ impl Diag {
 
     pub fn label(mut self, module: ModuleId, span: Span, msg: impl Into<String>) -> Diag {
         self.labels.push(Label { module, span, msg: msg.into() });
+        self
+    }
+
+    /// The diagnostic shown with its primary location first ([`Diag::primary_first`]).
+    pub fn with_primary_first(mut self) -> Diag {
+        self.primary_first = true;
         self
     }
 
