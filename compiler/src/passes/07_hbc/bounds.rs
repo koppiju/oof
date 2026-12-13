@@ -554,8 +554,8 @@ impl<'r> Bounds<'r> {
         }
     }
 
-    /// The facts a call of `callee` may invalidate: those of [`Self::kill_aliased`], except the lengths the callee's
-    /// length summary keeps ([`Lengths::survives_call`]).
+    /// The facts a call of `callee` may invalidate: those of [`Self::kill_aliased`], except the lengths and values the
+    /// callee's write summary keeps ([`Lengths::survives_call`], [`Lengths::value_survives_call`]).
     fn kill_at_call(&self, s: &mut State, callee: &Callee) {
         let addressed = self.lengths.addressed();
         s.retain(|f| {
@@ -566,7 +566,8 @@ impl<'r> Bounds<'r> {
                 }
                 None => !addressed.iter().any(|&l| mentions_local(f, l)),
             };
-            kept && !value_places(f).into_iter().any(|q| self.volatile_value(q))
+            let changed = |q: &Place| self.volatile_value(q) && !self.lengths.value_survives_call(callee, q);
+            kept && !value_places(f).into_iter().any(changed)
         });
     }
 

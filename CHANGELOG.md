@@ -24,10 +24,15 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   error, or a warning if a call that may not return lies on the way to it. `unreachable` is the provable assertion,
   `oof "..."!!` the general panic. **Breaking:** `unreachable` is a keyword; the optimizer hint
   `cix.hint::unreachable()` keeps its name (it is called through its module).
+- Facts about values behind links and in globals survive calls that cannot write them: each function gets an
+  inferred *write summary* (the types of the values it and everything it runs may write through links or in
+  globals), and a fact such as `ts.pointer < ts.tokens.len` stays across `precedence.get(&key)?!.clone()`, so the
+  precondition of the next call is proven. Calls through function pointers, context starts and foreign code still
+  end every such fact; a call that writes a value of an overlapping type ends it.
 - An increment stored straight back into a field, `ts.pointer += 1` through a `&mut` link or in a local struct, is
   proven not to overflow where the field is known to be below another value of its type (`ts.pointer <
-  ts.tokens.len` from a test or a precondition), as it already was for variables; a write to the field, a call or a
-  write through another link in between keeps the check.
+  ts.tokens.len` from a test or a precondition), as it already was for variables; a write to the field, a call that
+  may write it or a write through another link in between keeps the check.
 - Growable arrays grow without panicking through `std.mem`: `v.try_push(x)`, `v.try_reserve(n)` and
   `v.try_append(items)` fail with `HeapErr::OutOfMemory` (re-exported by `std.mem` from `sal.heap`) when no memory
   is left, and leave the array unchanged; `push` and `append` still panic. A `push` onto an array that a successful

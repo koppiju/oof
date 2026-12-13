@@ -192,7 +192,8 @@ fn ranges_of_locals_behind_shared_links_are_kept() {
 
 /// A field below another value of its type is incremented without a check also where the sum is stored straight
 /// back into the field (`s.at += 1`), through a `mut` link or in a local struct, after a test or from a precondition;
-/// a write, a call or a write through another link between the bound and the increment may change the field.
+/// a write, a call that may write a `usize` or a write through another link between the bound and the increment may
+/// change the field.
 #[test]
 fn ranges_increments_of_fields_below_a_bound() {
     let s = "struct S([u8] v, usize at, usize limit)\nu0 g(&mut S s) { s.at = 18446744073709551615 }\n";
@@ -201,7 +202,9 @@ fn ranges_increments_of_fields_below_a_bound() {
         "u0 f(&mut S s) { if s.at >= s.v.len { return }\n x := s.v[s.at]\n s.at += 1 }",
         "u0 f(mut S s) { if s.at < s.limit { s.at += 1 } }",
         "u0 f(&mut S s: s.at < s.limit) { s.at += 1 }",
-        // a call ends the precondition; the test after it re-establishes the bound
+        // a call that writes no `usize` keeps the bound (its write summary); one that may ends the precondition,
+        // and the test after it re-establishes the bound
+        "u0 f(&mut S s) { if s.at >= s.limit { return }\n discard pick(0)\n s.at += 1 }",
         "u0 f(&mut S s: s.at < s.v.len) { g(s)\n if s.at >= s.v.len { return }\n s.at += 1 }",
     ];
     for src in proven_sources {
@@ -213,7 +216,6 @@ fn ranges_increments_of_fields_below_a_bound() {
         "u0 f(&mut S s: s.at <= s.limit) { s.at += 1 }",
         "u0 f(&mut S s, usize n) { if s.at >= s.limit { return }\n s.at = n\n s.at += 1 }",
         "u0 f(&mut S s) { if s.at >= s.limit { return }\n g(s)\n s.at += 1 }",
-        "u0 f(&mut S s) { if s.at >= s.limit { return }\n discard pick(0)\n s.at += 1 }",
         "u0 f(&mut S s: s.at < s.limit) { g(s)\n s.at += 1 }",
         // `t` may link the same struct as `s`
         "u0 f(&mut S s, &mut S t, usize n) { if s.at >= s.limit { return }\n t.at = n\n s.at += 1 }",

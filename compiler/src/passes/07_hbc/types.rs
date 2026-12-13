@@ -181,7 +181,8 @@ pub(crate) struct TypeRel<'a> {
     /// the functions that calls through function pointers which stayed (or foreign code) may call, once the calls
     /// through pointers have been devirtualized (`targets`); `None` before
     escaping: RefCell<Option<HashSet<DefId>>>,
-    /// what each function may change of its callers' array lengths (`writes`); `None` before they are computed
+    /// what each function may change of its callers' array lengths and values (`writes`); `None` before they are
+    /// computed
     writes: RefCell<Option<super::writes::Summaries>>,
     /// the functions that may write through shared links (`shared_writes`); `None` before they are computed
     shared_writes: RefCell<Option<super::shared_writes::SharedWrites>>,
@@ -309,7 +310,7 @@ impl<'a> TypeRel<'a> {
         self.shared_writes.borrow().as_ref().is_none_or(|writes| writes.anywhere())
     }
 
-    /// Records the length effect summaries of the functions ([`super::writes`]).
+    /// Records the write summaries of the functions ([`super::writes`]).
     pub fn set_writes(&self, summaries: super::writes::Summaries) {
         *self.writes.borrow_mut() = Some(summaries);
     }
@@ -322,6 +323,22 @@ impl<'a> TypeRel<'a> {
         let prefix_ty = |p: &Place| self.place_ty(locals, p);
         let keeps = |r: &super::writes::Writes| r.keeps(q, prefix_ty(q), through_pointer, &prefix_ty);
         matches!(summaries.as_ref().and_then(|m| m.get(&f)), Some(Some(r)) if keeps(r))
+    }
+
+    /// Whether a call of `f` keeps the value at the caller's place `q`, reached through a pointer (`pointer_step`
+    /// tells the projections that follow one) or in a global: `f`'s summary is known and writes nothing that may
+    /// overlap it ([`super::writes::Writes::keeps_value`]).
+    pub fn call_keeps_value(
+        &self,
+        f: DefId,
+        locals: &[LocalDecl],
+        q: &Place,
+        pointer_step: &dyn Fn(usize) -> bool,
+    ) -> bool {
+        let summaries = self.writes.borrow();
+        let place_ty = |p: &Place| self.place_ty(locals, p);
+        let keeps = |w: &super::writes::Writes| w.keeps_value(self, q, &place_ty, pointer_step);
+        matches!(summaries.as_ref().and_then(|m| m.get(&f)), Some(Some(w)) if keeps(w))
     }
 
     pub fn kind(&self, t: TyId) -> &'a TyKind {
