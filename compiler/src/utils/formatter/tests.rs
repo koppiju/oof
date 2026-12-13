@@ -45,6 +45,15 @@ fn keeps_chained_catches_on_one_line() {
     assert_eq!(fmt(src), src);
 }
 
+/// D-2026-12-13d: an `else` branch without braces is kept as written, also after a multi-line block.
+#[test]
+fn keeps_else_without_braces() {
+    let src = "u32 f(u1 c) !E {\n    if c { } else oof::Missing\n    x := if c { 1 } else 2\n    if c {\n        g()\n    } else return x\n    x\n}\n";
+    assert_eq!(fmt(src), src);
+    let src = "u32 f(u1 c) {\n    if c {g()}   else   return 1\n    0\n}\n";
+    assert_eq!(fmt(src), "u32 f(u1 c) {\n    if c { g() } else return 1\n    0\n}\n");
+}
+
 #[test]
 fn one_statement_per_line() {
     let src = "u8 main() { a := 1; b := 2; 0 }\n";

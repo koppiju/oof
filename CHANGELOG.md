@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The branch after `else` may be an expression without braces: `if c { .. } else return x`, `else break`,
+  `else oof::Missing`, `x := if c { 1 } else 2`. It extends as far as an expression does and ends with the statement.
+  Braces stay required after the conditions of `if` and `else if`; a missing one is now reported as such, with a
+  note that only the `else` branch may go without them.
 - `catch` chains: a `catch` after a `catch` handles the errors of the handler before it, so the alternatives are
   tried in order, `parse_call(ts) catch parse_id(ts) catch parse_number(ts)!`, without parentheses. After a block
   handler the next `catch` handles the block's last expression. `r catch v else w` and `o else v catch w` keep their

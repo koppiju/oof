@@ -6,6 +6,7 @@
 //! error when two operators of the same level are chained without parentheses.
 
 use super::types::looks_like_type;
+use super::stmt::ends_with_block;
 use super::{describe, Fatal, PResult, ParseError, Parser, DUMMY_ID};
 use crate::datastructures::ir::ast::*;
 use crate::passes::lexer::{FPart, Keyword, Punct, TokenKind};
@@ -1146,21 +1147,50 @@ impl Parser {
     }
 
     fn if_expr_inner(&mut self) -> PResult<Expr> {
-        let lo = self.expect_kw(Keyword::If)?.lo;
+        let if_kw = self.expect_kw(Keyword::If)?;
+        let lo = if_kw.lo;
         let cond = self.cond()?;
+        if !self.at(Punct::LBrace) {
+            return Err(self.missing_branch_braces(if_kw));
+        }
         let then = self.block()?;
-        let else_ = if self.eat_kw(Keyword::Else) {
-            if self.at_kw(Keyword::If) {
-                Some(Box::new(self.if_expr()?))
-            } else {
-                let block_lo = self.span().lo;
-                let block = self.block()?;
-                Some(Box::new(mk(ExprKind::Block(block), self.span_from(block_lo))))
-            }
-        } else {
-            None
-        };
+        let else_ = if self.eat_kw(Keyword::Else) { Some(Box::new(self.else_branch()?)) } else { None };
         Ok(mk(ExprKind::If { cond: Box::new(cond), then, else_ }, self.span_from(lo)))
+    }
+
+    /// The error for a branch without braces after the condition of the `if` at `if_kw` (`if c return 1`): only the
+    /// branch after `else` may go without them (D-2026-12-13d).
+    fn missing_branch_braces(&mut self, if_kw: Span) -> Fatal {
+        if *self.peek() != TokenKind::Error {
+            let msg = format!("expected `{{` after the condition of `if`, found {}", describe(self.peek()));
+            let error = ParseError {
+                labels: vec![(if_kw, "the branch of this `if` needs braces".into())],
+                notes: vec![
+                    "the branch after an `if` condition is always a block; only the branch after `else` may be \
+                     written without braces"
+                        .into(),
+                    "hint: put the branch in braces: `if c { .. }`".into(),
+                ],
+                ..ParseError::new(msg, self.span())
+            };
+            self.push_error(error);
+        }
+        Fatal
+    }
+
+    /// The branch after the `else` of an `if`: `else if ..`, a block, or any other expression without braces
+    /// (D-2026-12-13d: `else return x`, `else oof::E`, `x := if c { 1 } else 2`), which extends as far as an expression
+    /// does (it ends at the end of the statement).
+    fn else_branch(&mut self) -> PResult<Expr> {
+        if self.at_kw(Keyword::If) {
+            return self.if_expr();
+        }
+        if self.at(Punct::LBrace) {
+            let lo = self.span().lo;
+            let block = self.block()?;
+            return Ok(mk(ExprKind::Block(block), self.span_from(lo)));
+        }
+        self.expr()
     }
 
     /// The condition of `if`/`while`: `pattern = expr` if a pattern followed by a top-level `=` can be parsed,
@@ -1278,17 +1308,13 @@ impl Parser {
         let pat = self.pattern()?;
         let guard = if self.eat_kw(Keyword::If) { Some(self.guard()?) } else { None };
         self.expect(Punct::FatArrow)?;
-        let body = if self.at_block_like_start() {
-            let body = self.block_like()?;
+        let block_like = self.at_block_like_start();
+        let body = if block_like { self.block_like()? } else { self.expr()? };
+        if block_like && ends_with_block(&body) {
             self.eat(Punct::Comma);
-            body
-        } else {
-            let body = self.expr()?;
-            if !self.at(Punct::RBrace) {
-                self.expect(Punct::Comma)?;
-            }
-            body
-        };
+        } else if !self.at(Punct::RBrace) {
+            self.expect(Punct::Comma)?;
+        }
         Ok(MatchArm { id: DUMMY_ID, pat, guard, body, span: self.span_from(lo) })
     }
 

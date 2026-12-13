@@ -900,6 +900,40 @@ fn if_expressions_and_conditions() {
     assert_eq!(e("if 1..=3 = n { }"), "(if (let 1..=3 n) {} _)");
 }
 
+/// D-2026-12-13d: the branch after `else` may be any expression without braces; it extends as far as an expression
+/// does. Braces stay required after the conditions, and `else` after the block of an `if` belongs to the `if`.
+#[test]
+fn else_without_braces() {
+    assert_eq!(e("if c { 1 } else 2"), "(if c {tail 1} 2)");
+    assert_eq!(e("if c { 1 } else 2 + 3"), "(if c {tail 1} (+ 2 3))");
+    assert_eq!(e("if c { 1 } else return x"), "(if c {tail 1} (return x))");
+    assert_eq!(e("if c { 1 } else oof::Missing"), "(if c {tail 1} (oof ::Missing))");
+    assert_eq!(e("if c { 1 } else if d { 2 } else 3"), "(if c {tail 1} (if d {tail 2} 3))");
+    assert_eq!(e("if some(x) = o { x } else 0"), "(if (let some(x) o) {tail x} 0)");
+    assert_eq!(e("if c { a } else o else v"), "(if c {tail a} (else o v))");
+    assert_eq!(e("if c { a } else f() catch 0"), "(if c {tail a} (catch (call f) 0))");
+    assert_eq!(e("x + if c { 1 } else 2"), "(+ x (if c {tail 1} 2))");
+    // the block form is unchanged: operators after it continue the expression
+    assert_eq!(e("x + if c { 1 } else { 2 } + 3"), "(+ (+ x (if c {tail 1} {tail 2})) 3)");
+    // as a statement it ends at the line break or `;`
+    assert_eq!(body("x := if c { 1 } else 2\ny()"), "{(local None := x (if c {tail 1} 2)); tail (call y)}");
+    assert_eq!(body("if c { a() } else return 1\nb()"), "{(if c {tail (call a)} (return 1)) nosemi; tail (call b)}");
+    assert_eq!(body("if c { a() } else b();"), "{(if c {tail (call a)} (call b))}");
+    assert_eq!(body("loop { if c { a() } else break }"), "{tail (loop {tail (if c {tail (call a)} (break _))})}");
+    assert_eq!(e("match x { 1 => if c { a } else b, _ => d }"), "(match x (1 => (if c {tail a} b)) (_ => d))");
+    let errs = module_errors("u0 f() { if c { a() } else b() d() }");
+    assert_eq!(errs[0].0, "expected `;` or a line break, found identifier `d`", "{errs:?}");
+    let errs = module_errors("u0 f() { match x { 1 => if c { a } else b _ => d } }");
+    assert!(!errs.is_empty());
+    // braces stay required after the condition
+    let (_, errors) = parse_module("u0 f() { if c return 1 }");
+    assert_eq!(errors[0].msg, "expected `{` after the condition of `if`, found keyword `return`");
+    assert_eq!(errors[0].labels[0].1, "the branch of this `if` needs braces");
+    assert!(errors[0].notes.iter().any(|n| n.contains("only the branch after `else`")), "{errors:?}");
+    let (_, errors) = parse_module("u0 f() { x := if c { 1 } else if d 2 else 3 }");
+    assert_eq!(errors[0].msg, "expected `{` after the condition of `if`, found integer literal");
+}
+
 #[test]
 fn loops() {
     assert_eq!(e("loop { break 1; }"), "(loop {(break 1)})");

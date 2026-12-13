@@ -1,7 +1,7 @@
 //! Blocks and statements (`expr/blocks.md`, `expr/index.md#statements`).
 
 use super::{Fatal, PResult, ParseError, Parser, DUMMY_ID};
-use crate::datastructures::ir::ast::{Block, DeclModifier, Expr, Stmt, StmtKind, UnpackTarget};
+use crate::datastructures::ir::ast::{Block, DeclModifier, Expr, ExprKind, Stmt, StmtKind, UnpackTarget};
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
 
 /// The result of parsing one element of a block.
@@ -75,17 +75,21 @@ impl Parser {
             return Ok(Element::Stmt(stmt(self, kind)));
         }
 
-        if self.at_block_like_start() {
-            // a block-like expression at the start of a statement ends the statement
+        let e = if self.at_block_like_start() {
+            // a block-like expression at the start of a statement ends the statement, unless it ends in an
+            // expression (`if c { .. } else return x`): that one ends like any expression statement
             let e = self.block_like()?;
-            let semi = self.eat(Punct::Semi);
-            if !semi && self.at(Punct::RBrace) {
-                return Ok(Element::Tail(e));
+            if ends_with_block(&e) {
+                let semi = self.eat(Punct::Semi);
+                if !semi && self.at(Punct::RBrace) {
+                    return Ok(Element::Tail(e));
+                }
+                return Ok(Element::Stmt(stmt(self, StmtKind::Expr { expr: e, semi })));
             }
-            return Ok(Element::Stmt(stmt(self, StmtKind::Expr { expr: e, semi })));
-        }
-
-        let e = self.expr()?;
+            e
+        } else {
+            self.expr()?
+        };
         if self.at(Punct::RBrace) {
             return Ok(Element::Tail(e));
         }
@@ -231,5 +235,18 @@ impl Parser {
                 UnpackTarget::Binding { modifier, name: self.expect_ident()? }
             }
         })
+    }
+}
+
+/// True if the block-like expression `e` ends with the closing brace of a block, false for an `if` whose `else`
+/// branch is an expression without braces (D-2026-12-13d), which ends like any expression.
+pub(super) fn ends_with_block(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::If { else_: Some(branch), .. } => match &branch.kind {
+            ExprKind::Block(_) => true,
+            ExprKind::If { .. } => ends_with_block(branch),
+            _ => false,
+        },
+        _ => true,
     }
 }

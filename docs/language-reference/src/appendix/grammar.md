@@ -240,7 +240,7 @@ block_like      = block
                 | match_expr
                 | lock_block ;
 unsafe_block    = "unsafe" block ;
-if_expr         = "if" condition block { "else" "if" condition block } [ "else" block ] ;
+if_expr         = "if" condition block { "else" "if" condition block } [ "else" ( block | expression ) ] ;
 condition       = expression
                 | pattern "=" expression ;
 loop_expr       = "loop" block ;
