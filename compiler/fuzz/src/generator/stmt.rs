@@ -1,6 +1,6 @@
 //! Statements: declarations, assignments (overwrites), buffer operations, calls, control flow, `lock` blocks,
-//! `match`, early exits and failures. The statements of [`super::exchange`] and [`super::concurrency`] are chosen
-//! here too.
+//! `match`, early exits and failures. The statements of [`super::exchange`], [`super::concurrency`],
+//! [`super::conditions`] and [`super::tuples`] are chosen here too.
 
 use super::Gen;
 use super::scope::{Place, Scope};
@@ -41,6 +41,7 @@ enum Kind {
     SmuLet,
     SmuLock,
     Conditioned,
+    Tupled,
 }
 
 impl Gen {
@@ -59,7 +60,7 @@ impl Gen {
         let nest = self.cur.blocks < self.limits.block_depth;
         let in_loop = self.cur.loops > self.cur.break_floor;
         let may_exit = !self.cur.no_exit;
-        let table: [(Kind, usize); 32] = [
+        let table: [(Kind, usize); 33] = [
             (Let, 26),
             (Assign, 16),
             (StoreLink, 8),
@@ -92,6 +93,7 @@ impl Gen {
             (SmuLet, 1),
             (SmuLock, 4),
             (Conditioned, if nest { 5 } else { 0 }),
+            (Tupled, 5),
         ];
         let mut weights: Vec<usize> = table.iter().map(|t| t.1).collect();
         while let Some(i) = self.rng.weighted(&weights) {
@@ -130,6 +132,7 @@ impl Gen {
                 SmuLet => self.smu_let(),
                 SmuLock => self.smu_lock(),
                 Conditioned => self.conditioned(),
+                Tupled => self.tupled(),
             };
             if ok {
                 self.emitted += 1;
@@ -140,7 +143,7 @@ impl Gen {
     }
 
     /// A type for a new local, biased towards what the scope can provide.
-    fn local_type(&mut self) -> Ty {
+    pub(super) fn local_type(&mut self) -> Ty {
         let s = Ty::Struct(self.rng.below(self.structs.len()));
         let m = self.rng.chance(50);
         let choices = [

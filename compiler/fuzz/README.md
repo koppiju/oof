@@ -88,6 +88,10 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
 - `conditions.rs`: calls of functions with preconditions (D86) after tests (sometimes invalidated before the call),
   `assume`s, and variables with conditions (D148) that are updated; the helpers rely on their preconditions (no
   division or bounds check), so a wrongly proven condition shows up as a `ubsan` or `asan-*` violation.
+- `tuples.rs`: tuples (D153) holding values of every generated type, packed and unpacked, with an element moved
+  out and replaced or left to the implicit destruction of the tuple; links returned in a tuple (`fz_pair`) and
+  written through; tuple patterns in `match`; `for &mut (u, v) in ..` over an array of tuples; and the derived
+  `Fmt` (also `{t:#}`) and `Eq` of tuples.
 - `indexing.rs`: reads with a variable `usize` index compared with the length of an integer array (a fixed-size
   array literal or an array or slice in scope) and then changed directly, through a link to it, by a function given
   a link to it (`fz_bump`) or by the destructor of a value storing such a link (`FzBump`), before the access: facts
