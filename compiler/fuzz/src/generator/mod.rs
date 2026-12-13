@@ -17,6 +17,7 @@ mod concurrency;
 mod conditions;
 mod exchange;
 mod expr;
+mod graphs;
 mod indexing;
 mod items;
 mod scope;
@@ -39,11 +40,13 @@ pub struct Limits {
     pub block_depth: usize,
     /// the weight of context blocks among the statements that may nest
     pub context_weight: usize,
+    /// the percentage of programs with graph and callback scenarios ([`graphs`])
+    pub graph_percent: usize,
 }
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { statements: 36, block_depth: 3, context_weight: 5 }
+        Limits { statements: 36, block_depth: 3, context_weight: 5, graph_percent: 30 }
     }
 }
 
@@ -185,7 +188,7 @@ mod tests {
     /// Every construct the generator knows shows up in a small sample of programs.
     #[test]
     fn constructs_are_generated() {
-        let sample: String = (0..60).map(|seed| generate(seed, Limits::default())).collect();
+        let sample: String = (0..100).map(|seed| generate(seed, Limits::default())).collect();
         for construct in [
             ":= context {",
             "fz_wait(&fz_f",
@@ -203,6 +206,10 @@ mod tests {
             "fz_pick(",
             "fz_pair(&mut ",
             "for &mut (",
+            "fg_attach(&mut *ys[",
+            "fg_join(&mut *xs[",
+            "(&mut xs, ",
+            "fg_each(&mut xs, ",
         ] {
             assert!(sample.contains(construct), "no `{construct}` in the sample");
         }
@@ -214,7 +221,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("oof-fuzz-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("program.oof");
-        let total = 40;
+        let total = 100;
         let mut rejected = Vec::new();
         for seed in 0..total {
             std::fs::write(&file, generate(seed, Limits::default())).unwrap();
