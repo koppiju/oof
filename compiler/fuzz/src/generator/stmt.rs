@@ -42,6 +42,7 @@ enum Kind {
     SmuLock,
     Conditioned,
     Tupled,
+    CompareAddresses,
 }
 
 impl Gen {
@@ -60,7 +61,7 @@ impl Gen {
         let nest = self.cur.blocks < self.limits.block_depth;
         let in_loop = self.cur.loops > self.cur.break_floor;
         let may_exit = !self.cur.no_exit;
-        let table: [(Kind, usize); 33] = [
+        let table: [(Kind, usize); 34] = [
             (Let, 26),
             (Assign, 16),
             (StoreLink, 8),
@@ -94,6 +95,7 @@ impl Gen {
             (SmuLock, 4),
             (Conditioned, if nest { 5 } else { 0 }),
             (Tupled, 5),
+            (CompareAddresses, 3),
         ];
         let mut weights: Vec<usize> = table.iter().map(|t| t.1).collect();
         while let Some(i) = self.rng.weighted(&weights) {
@@ -133,6 +135,7 @@ impl Gen {
                 SmuLock => self.smu_lock(),
                 Conditioned => self.conditioned(),
                 Tupled => self.tupled(),
+                CompareAddresses => self.compare_addresses(),
             };
             if ok {
                 self.emitted += 1;
@@ -212,6 +215,16 @@ impl Gen {
         };
         let amp = if m { "&mut " } else { "&" };
         self.line(format!("{} = some({amp}{})", dest.text, src.text));
+        true
+    }
+
+    /// `if &p as #S == &q as #S { .. }`: links converted to raw pointers that are only compared (D161).
+    fn compare_addresses(&mut self) -> bool {
+        let Some(p) = self.pick_place(|s, p| matches!(p.ty, Ty::Struct(_)) && s.readable(p)) else { return false };
+        let q = self.pick_place(|s, q| q.ty == p.ty && s.readable(q)).unwrap_or_else(|| p.clone());
+        let tag = self.fresh("t");
+        let ty = &p.ty;
+        self.line(format!("if &{} as #{ty} == &{} as #{ty} {{ io::println(\"{tag} same\") }}", p.text, q.text));
         true
     }
 
