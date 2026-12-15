@@ -374,11 +374,11 @@ fn add_source_entries(
     count
 }
 
-/// The bodies of the program outside of the standard library (whose unsafe code is trusted, not listed):
+/// The bodies of the program outside of liboof (whose unsafe code is trusted, not listed):
 /// functions and initializers of globals.
 fn bodies<'t>(program: &'t Program, typed: &'t Typed) -> impl Iterator<Item = (&'t DefId, &'t hir::Body)> {
     let all = typed.bodies.iter().chain(typed.statics.iter().map(|(d, (_, b))| (d, b)));
-    all.filter(move |(d, _)| !program.module(def_module(program, **d)).name.starts_with("std."))
+    all.filter(move |(d, _)| !program.module(def_module(program, **d)).is_library())
 }
 
 /// The `unsafe` contexts of all bodies (outermost ones only).

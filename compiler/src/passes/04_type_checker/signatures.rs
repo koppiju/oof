@@ -222,7 +222,8 @@ impl<'p> Checker<'p> {
             for (p, ast_p) in params.iter().zip(&sig.params) {
                 self.check_ffi_safe(p.ty, ast_p.ty.span);
             }
-            if ret != self.common.unit {
+            // `u0` is C's `void`, `never` a `void` function that does not return (C's `_Noreturn`)
+            if ret != self.common.unit && ret != self.common.never {
                 self.check_ffi_safe(ret, sig.ret.span);
             }
             if f.body.is_some() {
@@ -273,6 +274,7 @@ impl<'p> Checker<'p> {
         }
         let module_static = self.module_static.get(&module).copied().unwrap_or_default();
         let static_mode = self.static_mode(&item.attrs).max(impl_static).max(module_static);
+        let noescape = self.noescape_attr(&item.attrs, is_extern);
         FnSig {
             params,
             ret,
@@ -282,8 +284,23 @@ impl<'p> Checker<'p> {
             result: self.fallible_ty(ret, errset),
             is_unsafe: sig.is_unsafe || is_extern,
             is_extern,
+            noescape,
             static_mode,
         }
+    }
+
+    /// Whether the function is declared `@noescape`; reports the attribute on a function that is not foreign
+    /// (oof code is analysed, so what it does with a pointer is known).
+    fn noescape_attr(&mut self, attrs: &[ast::Attribute], is_extern: bool) -> bool {
+        let Some(a) = attrs.iter().find(|a| a.name.name == "noescape") else { return false };
+        if !is_extern {
+            let d = self
+                .err(a.span, "`@noescape` applies only to functions of `extern` blocks")
+                .note("it promises what foreign code does with its pointer arguments; what an oof function does with them is analysed")
+                .hint("remove `@noescape`");
+            self.emit(d);
+        }
+        is_extern
     }
 
     /// Reports the removed attribute `@explicit` (destructors are explicit unless they are `@implicit`), and

@@ -5,10 +5,7 @@ use crate::datastructures::ir::ast::{FnTypeParam, GenericParam, Ident, Path, Typ
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
 use crate::datastructures::span::Span;
 
-/// Names of the primitive types; they are ordinary identifiers to the lexer.
-pub(super) const PRIMITIVES: &[&str] = &[
-    "u0", "u1", "char", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64",
-];
+use crate::datastructures::types::ty::PRIMITIVE_TYPE_NAMES;
 
 
 impl Parser {
@@ -342,7 +339,7 @@ pub(super) fn looks_like_type(ty: &Type) -> bool {
                 return true;
             }
             let last = &path.segments[path.segments.len() - 1].name;
-            (path.segments.len() == 1 && PRIMITIVES.contains(&last.as_str()))
+            (path.segments.len() == 1 && PRIMITIVE_TYPE_NAMES.contains(&last.as_str()))
                 || last.chars().next().is_some_and(|c| c.is_ascii_uppercase())
         }
         TypeKind::SelfType | TypeKind::Fn { .. } => true,

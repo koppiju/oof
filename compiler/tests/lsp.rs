@@ -726,7 +726,7 @@ fn completion_offers_the_errors_a_function_may_raise() {
     client.shutdown();
 }
 
-/// In `use` items: the roots, the standard library modules, the modules and directories next to the file (unsaved
+/// In `use` items: the roots, the library modules, the modules and directories next to the file (unsaved
 /// ones included) or below the source root, and the public items of a module after `::`.
 #[test]
 fn completion_offers_modules_and_their_items_in_use_items() {
@@ -753,7 +753,7 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     let text = "use std.\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "use std."), ["cmp", "fmt", "io", "prelude"]);
     let text = "use \nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "use "), ["src", "std"]);
+    assert_eq!(labels(&mut client, text, "use "), ["cix", "sal", "src", "std"]);
     // items: of a module that the program does not load yet, and of a loaded one
     let text = "use .util::\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "use .util::"), ["answer"]);
@@ -813,6 +813,9 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     // a constructor's result is never discarded
     let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    Self init(u8 a) { Self(1) }\n}\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "    @"), ["implicit", "static", "static(bounds)", "strict"]);
+    // `@noescape` only in `extern` blocks
+    let text = "extern \"C\" {\n    @\n    i32 puts(#char s)\n}\nu8 main() { 0 }\n";
+    assert!(labels(&mut client, text, "    @").contains(&"noescape".to_string()));
     let text = "@!\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "@!"), ["static", "static(bounds)", "strict"]);
     let text = "u8 main() { 0 }\n@!\n";
@@ -1083,7 +1086,7 @@ fn rename_refuses_names_that_cannot_change() {
     let mut client = Client::start();
     client.open(&main, text);
     let message = client.request_error("textDocument/prepareRename", at(&main, text, "swap", 0));
-    assert_eq!(message, "`swap` is declared in the standard library (`std.prelude`), which cannot be changed");
+    assert_eq!(message, "`swap` is declared in the library shipped with the compiler (`std.prelude`), which cannot be changed");
     let message = client.request_error("textDocument/prepareRename", at(&main, text, "util::", 0));
     assert!(message.starts_with("modules are named by their files: rename the file `"), "{message}");
     for (new_name, reason) in [("while", "`while` is a keyword"), ("1st", "`1st` is not a name")] {

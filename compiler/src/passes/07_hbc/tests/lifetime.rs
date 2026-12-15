@@ -360,3 +360,23 @@ fn compared_addresses_that_are_dereferenced_escape() {
     let v = o.verdicts("main", RtKind::LifetimeCheck);
     assert!(!v.is_empty() && v.iter().all(|v| *v != Verdict::Proven), "{v:?}");
 }
+
+/// A link converted to a raw pointer for a `@noescape` foreign function does not escape, also through a second
+/// conversion (`(&mut x as #mut i64) as #mut u8`): destroying `x` and `n` needs no check.
+#[test]
+fn addresses_passed_to_noescape_functions_do_not_escape() {
+    let o = run("extern \"C\" {\n @noescape i64 fill(#mut u8 p, usize n)\n}\n\
+         u0 read([]mut u8 buf) {\n discard unsafe fill(buf as #mut u8, buf.len)\n}\n\
+         u8 main() {\n mut i64 x = 0\n discard unsafe fill((&mut x as #mut i64) as #mut u8, 8)\n\
+         mut n := new [0u8; 4]\n read(n[..])\n n = new [0u8; 2]\n 0\n}");
+    assert!(o.all_proven("main", RtKind::LifetimeCheck));
+}
+
+/// Without `@noescape` the foreign function may keep the pointer, so the link to `x` escapes and its check stays.
+#[test]
+fn addresses_passed_to_other_foreign_functions_escape() {
+    let o = run("extern \"C\" {\n i64 fill(#mut u8 p, usize n)\n}\n\
+         u8 main() {\n mut i64 x = 0\n discard unsafe fill((&mut x as #mut i64) as #mut u8, 8)\n 0\n}");
+    let v = o.verdicts("main", RtKind::LifetimeCheck);
+    assert!(!v.is_empty() && v.iter().all(|v| *v != Verdict::Proven), "{v:?}");
+}

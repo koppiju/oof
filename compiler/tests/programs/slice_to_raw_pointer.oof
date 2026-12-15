@@ -1,0 +1,22 @@
+//@ run
+//@ report: 0 checks
+// A slice converts to a raw pointer to its first element (also a subslice that does not start at the beginning of
+// its array). Passed to a `@noescape` foreign function, the slice's link does not escape: no runtime check remains.
+use std.io
+
+extern "C" {
+    @noescape i32 memcmp(#u8 a, #u8 b, usize n)
+}
+
+u1 same([]char a, []char b) {
+    a.len == b.len && unsafe memcmp((a as #char) as #u8, (b as #char) as #u8, a.len) == 0
+}
+
+u8 main() {
+    []char word = "abcd"
+    io::println(f"{same(word[1..], "bcd")} {same(word[..2], "ax")}")
+    mut [u8; 3] bytes = [1, 2, 3]
+    []u8 all = &bytes
+    io::println(f"{unsafe memcmp(all as #u8, all[1..] as #u8, 1) < 0}")
+    0
+}

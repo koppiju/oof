@@ -184,7 +184,7 @@ fn removed_and_misplaced_type_attributes() {
     // the attribute table (`datastructures::attributes`): unknown attributes and attributes in the wrong place
     err("@tls\nstruct S(i32 v)\nu8 main() { 0 }", "`@tls` cannot be written on structs [`@tls` applies to global variables");
     err("@inmpl(Clone)\nstruct S(i32 v)\nu8 main() { 0 }", "unknown attribute `@inmpl` [hint: did you mean `@impl`?");
-    err("@foo\nu8 main() { 0 }", "the attributes of functions are `@implicit`, `@implicit_discardable`, `@static`, `@strict`");
+    err("@foo\nu8 main() { 0 }", "the attributes of functions are `@implicit`, `@implicit_discardable`, `@noescape`, `@static`, `@strict`");
     err("@!stric\nu8 main() { 0 }", "unknown attribute `@stric` [hint: did you mean `@strict`?");
     err("@!tls\nu8 main() { 0 }", "`@tls` cannot be written on modules");
     err("@copy struct S(i32 v)\nimpl S {\n @tls\n u0 f() {}\n}\nu8 main() { 0 }", "`@tls` cannot be written on functions");

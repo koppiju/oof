@@ -111,6 +111,14 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
         doc: "the conversion of the `ext` entry needs `as`",
     },
     AttrSpec {
+        name: "noescape",
+        targets: &[AttrTarget::Fn],
+        args: &[],
+        optional_args: false,
+        doc: "on a function of an `extern` block: it uses its raw pointer arguments only during the call (it neither \
+              keeps nor returns them), so a link converted to a pointer for it does not escape",
+    },
+    AttrSpec {
         name: "tls",
         targets: &[AttrTarget::Global],
         args: &[],

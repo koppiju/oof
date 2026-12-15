@@ -18,7 +18,7 @@ type           = path [ type_args ]                 // named type (incl. primiti
                | "smu" type ;                       // shared-mutable storage, see Concurrency
 type_args      = "[" type { "," type } [ "," ] "]" ;
 primitive_type = "u0" | "u1" | "char" | "u8" | "u16" | "u32" | "u64" | "usize"
-               | "i8" | "i16" | "i32" | "i64" | "isize" | "f32" | "f64" ;
+               | "i8" | "i16" | "i32" | "i64" | "isize" | "f32" | "f64" | "never" ;
 ```
 
 The names of the primitive types are predeclared identifiers, not keywords (see

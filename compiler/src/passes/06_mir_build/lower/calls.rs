@@ -7,14 +7,18 @@ use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::TyId;
 
 impl Builder<'_, '_> {
-    /// A call terminator; the call's result is stored into `dest` (with its ownership bookkeeping).
+    /// A call terminator; the call's result is stored into `dest` (with its ownership bookkeeping). A call of a
+    /// function returning `never` does not return: the code after it is unreachable.
     pub(super) fn emit_call(&mut self, dest: &Place, callee: Callee, args: Vec<Operand>) {
         // `pop` and `replace` return values taken out of (possibly heap) storage; other results come from a frame
         let from_heap = matches!(callee, Callee::Intrinsic { kind: Intrinsic::Pop | Intrinsic::Replace, .. });
         let next = self.new_block();
         self.terminate(TerminatorKind::Call { callee, args, destination: dest.clone(), target: next });
         self.cur = next;
-        if let Some(ty) = self.tcx.place_ty_id(&self.body.locals, dest) {
+        let Some(ty) = self.tcx.place_ty_id(&self.body.locals, dest) else { return };
+        if ty == self.tcx.typed.common.never {
+            self.terminate(TerminatorKind::Unreachable);
+        } else {
             self.stored(dest, ty, from_heap);
         }
     }

@@ -33,6 +33,7 @@ pub(super) fn primitive(name: &str) -> Option<TyKind> {
         "isize" => TyKind::Int(IntTy::Isize),
         "f32" => TyKind::Float(FloatTy::F32),
         "f64" => TyKind::Float(FloatTy::F64),
+        "never" => TyKind::Never,
         _ => return None,
     })
 }

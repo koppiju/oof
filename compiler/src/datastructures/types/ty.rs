@@ -72,6 +72,11 @@ pub enum FloatTy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct InferVar(pub u32);
 
+/// The names of the primitive types (`docs/language-reference/src/types/primitive.md`), including `never`, the type
+/// of expressions and functions that do not return. They are ordinary identifiers to the lexer.
+pub const PRIMITIVE_TYPE_NAMES: [&str; 16] =
+    ["u0", "u1", "char", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64", "never"];
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TyKind {
     /// `u0`

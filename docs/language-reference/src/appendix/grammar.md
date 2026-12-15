@@ -84,7 +84,7 @@ use_decl        = "use" module_path [ "as" identifier ] terminator
 named_type      = type "as" identifier [ generic_params ] ;      // type: not a module path
 module_path     = root "." identifier { "." identifier }
                 | "." identifier { "." identifier } ;
-root            = "src" | "std" ;
+root            = "src" | "std" | "sal" | "cix" | "dep" ;
 import_tail     = import_entry
                 | "{" import_entry { "," import_entry } [ "," ] "}"
                 | "*" ;
@@ -282,5 +282,5 @@ type            = path [ type_args ]                       // named type, incl. 
 fn_type_param   = type [ identifier [ condition ] ] ;           // named, with a precondition (since 0.0.7)
 type_args       = "[" type { "," type } [ "," ] "]" ;
 primitive_type  = "u0" | "u1" | "char" | "u8" | "u16" | "u32" | "u64" | "usize"
-                | "i8" | "i16" | "i32" | "i64" | "isize" | "f32" | "f64" ;
+                | "i8" | "i16" | "i32" | "i64" | "isize" | "f32" | "f64" | "never" ;
 ```

@@ -9,9 +9,32 @@
 | `i8`, `i16`, `i32`, `i64` | two's complement signed integers | 1, 2, 4, 8 |
 | `usize`, `isize` | unsigned / signed integers of the target's pointer width | 4 or 8 |
 | `f32`, `f64` | IEEE 754 binary32 / binary64 | 4, 8 |
+| `never` | none: the type of expressions that do not complete (*since 0.0.8*) | 0 |
 
 `u0` is the return type of functions that return no value. It must not be the type of a variable, parameter, field or
 array element.
+
+`never` has no values. It is the type of expressions that never complete (`return`, `break`, a panic, an endless
+`loop`) and the return type of *diverging* functions, functions that do not return to their caller, such as
+`sal.rt::exit`. An expression of type `never` converts to every type, so a call of a diverging function can stand
+where a value is expected:
+
+```oof
+never fail(i32 code) {
+    io::println("giving up")
+    sal.rt::exit(code as u8)        // never returns either
+}
+
+u8 digit(char c) {
+    if c >= '0' && c <= '9' { return c as u8 - 48 }
+    fail(2)                         // no value needed after it
+}
+```
+
+The body of a function returning `never` must not complete: its last expression must itself have type `never`.
+Code after a call of a diverging function is unreachable. Like `u0`, `never` is not the type of a variable,
+parameter, field or array element. In an [`extern` block](../items/extern.md) it is the return type of C functions
+that do not return (`_Noreturn void exit(int)`).
 
 `u1` is the boolean type: the type of `true` and `false`, of comparisons and of conditions (*since 0.0.6*; until 0.0.5
 it was spelled `bool`). It is not an integer type: arithmetic is not defined on it, and it converts to integers only
