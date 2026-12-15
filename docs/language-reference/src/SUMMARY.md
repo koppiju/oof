@@ -57,6 +57,7 @@
 - [Unsafe code and FFI](unsafe.md)
 - [Concurrency (preview)](concurrency.md)
 - [The library: liboof (preview)](stdlib/index.md)
+    - [`sal`: the system abstraction layer](stdlib/sal.md)
 
 ---
 

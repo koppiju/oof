@@ -1,0 +1,9 @@
+// The running process.
+
+use .sys
+
+// The id of the process.
+pub u32 pid() { unsafe sys::getpid() as u32 }
+
+// Ends the process with the exit status `code`, like `sal.rt::exit`.
+pub never exit(u8 code) { unsafe sys::exit(code as i32) }

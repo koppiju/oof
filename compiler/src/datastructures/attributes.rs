@@ -116,7 +116,8 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
         args: &[],
         optional_args: false,
         doc: "on a function of an `extern` block: it uses its raw pointer arguments only during the call (it neither \
-              keeps nor returns them), so a link converted to a pointer for it does not escape",
+              keeps nor returns them) and does not call back into oof code, so a link converted to a pointer for it \
+              does not escape and a call of it destroys nothing",
     },
     AttrSpec {
         name: "tls",

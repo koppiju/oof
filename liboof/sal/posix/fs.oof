@@ -1,0 +1,201 @@
+// Files and directories. Paths are byte strings (`[]char`), passed to the system unchanged; path manipulation
+// belongs to `std.path`. Handles (`File`, `Dir`) are linear: every one must be closed.
+
+use .sys
+
+// Why a file system operation failed.
+pub errset FsErr (
+    NOT_FOUND, DENIED, EXISTS, IS_DIR, NOT_DIR, NOT_EMPTY, NO_SPACE, BUSY, TOO_MANY, INTERRUPTED, INVALID,
+    UNSUPPORTED, OTHER,
+)
+
+// The file system error of the helper error code `code`.
+FsErr error(i64 code) {
+    match code {
+        2 => FsErr::NOT_FOUND,
+        3 => FsErr::DENIED,
+        4 => FsErr::EXISTS,
+        5 => FsErr::IS_DIR,
+        6 => FsErr::NOT_DIR,
+        7 => FsErr::NO_SPACE,
+        8 => FsErr::INTERRUPTED,
+        9 => FsErr::INVALID,
+        10 => FsErr::UNSUPPORTED,
+        11 => FsErr::NOT_EMPTY,
+        13 => FsErr::BUSY,
+        14 => FsErr::TOO_MANY,
+        _ => FsErr::OTHER,
+    }
+}
+
+// The result of a helper call that returns a count or `-code`.
+i64 checked(i64 n) !FsErr {
+    if n < 0 { oof error(-n) }
+    n
+}
+
+// How `open` opens a file. `read` and `write` select the access; `create` creates a missing file, `create_new`
+// requires that it does not exist yet, `truncate` empties it, `append` makes every write go to its end.
+@copy
+pub struct OpenFlags(pub u1 read, pub u1 write, pub u1 create, pub u1 create_new, pub u1 truncate, pub u1 append)
+
+impl OpenFlags {
+    // The bits of the helper `oofsal_open`.
+    u32 .bits() {
+        mut u32 b = 0
+        if this.read { b += 1 }
+        if this.write { b += 2 }
+        if this.create { b += 4 }
+        if this.truncate { b += 8 }
+        if this.append { b += 16 }
+        if this.create_new { b += 32 }
+        b
+    }
+}
+
+// A position for `File::seek`: an offset from the start, from the current position or from the end.
+@copy
+pub enum Seek(Start(u64 offset), Current(i64 offset), End(i64 offset))
+
+// What a path names.
+@copy
+@impl(Fmt, Eq)
+pub enum FileKind(File, Dir, Symlink, Other)
+
+// The kind of the helper's kind code.
+FileKind kind_of(u8 code) {
+    match code {
+        1 => FileKind::File,
+        2 => FileKind::Dir,
+        3 => FileKind::Symlink,
+        _ => FileKind::Other,
+    }
+}
+
+// The metadata of a file: its size in bytes, its kind and the time of its last modification (seconds and
+// nanoseconds since 1970-01-01 UTC).
+@copy
+@impl(Fmt)
+pub struct Metadata(pub u64 size, pub FileKind kind, pub i64 modified_s, pub u32 modified_ns)
+
+// An open file. Linear: it must be closed with `f->close()`.
+@linear
+pub struct File(i32 fd)
+
+// Opens the file `path`.
+pub File open([]char path, OpenFlags flags) !FsErr {
+    fd := checked(unsafe sys::oofsal_open(path as #char, path.len, flags.bits()))!
+    File(fd as i32)
+}
+
+impl File {
+    // Reads into `buf`; returns the number of bytes read, 0 at the end of the file.
+    pub usize mut.read([]mut u8 buf) !FsErr {
+        checked(unsafe sys::oofsal_read(this.fd, buf as #mut u8, buf.len))! as usize
+    }
+    pub usize mut.read([]mut char buf) !FsErr {
+        checked(unsafe sys::oofsal_read(this.fd, (buf as #mut char) as #mut u8, buf.len))! as usize
+    }
+
+    // Writes `bytes`; returns the number of bytes written, which may be smaller than `bytes.len`.
+    pub usize mut.write([]u8 bytes) !FsErr {
+        checked(unsafe sys::oofsal_write(this.fd, bytes as #u8, bytes.len))! as usize
+    }
+    pub usize mut.write([]char text) !FsErr {
+        checked(unsafe sys::oofsal_write(this.fd, (text as #char) as #u8, text.len))! as usize
+    }
+
+    // Moves the position for the next read or write; returns the new position from the start.
+    pub u64 mut.seek(Seek to) !FsErr {
+        pos := match to {
+            Start(o) => checked(unsafe sys::oofsal_seek(this.fd, o as i64, 0))!,
+            Current(o) => checked(unsafe sys::oofsal_seek(this.fd, o, 1))!,
+            End(o) => checked(unsafe sys::oofsal_seek(this.fd, o, 2))!,
+        }
+        pos as u64
+    }
+
+    // Writes the file's data through to the storage device.
+    pub u0 mut.sync() !FsErr {
+        discard checked(unsafe sys::oofsal_sync(this.fd))!
+    }
+
+    // Closes the file. The handle is released also when closing fails (an error then means that written data may
+    // be lost).
+    pub u0 close(Self f) !FsErr {
+        fd := f.fd
+        File::drop(f)
+        discard checked(unsafe sys::oofsal_close(fd))!
+    }
+}
+
+// The metadata of `path`, following symbolic links.
+pub Metadata metadata([]char path) !FsErr { stat(path, 0)! }
+
+// The metadata of `path` itself, also if it is a symbolic link.
+pub Metadata symlink_metadata([]char path) !FsErr { stat(path, 1)! }
+
+Metadata stat([]char path, u8 nofollow) !FsErr {
+    mut u64 size = 0
+    mut u8 kind = 0
+    mut i64 secs = 0
+    mut u32 nanos = 0
+    discard checked(unsafe sys::oofsal_stat(
+        path as #char, path.len, nofollow, &mut size as #mut u64, &mut kind as #mut u8, &mut secs as #mut i64,
+        &mut nanos as #mut u32,
+    ))!
+    Metadata(size, kind_of(kind), secs, nanos)
+}
+
+// Removes the file `path` (not a directory).
+pub u0 remove_file([]char path) !FsErr {
+    discard checked(unsafe sys::oofsal_remove_file(path as #char, path.len))!
+}
+
+// Removes the empty directory `path`.
+pub u0 remove_dir([]char path) !FsErr {
+    discard checked(unsafe sys::oofsal_remove_dir(path as #char, path.len))!
+}
+
+// Renames `from` to `to`, replacing a file `to` if it exists.
+pub u0 rename([]char from, []char to) !FsErr {
+    discard checked(unsafe sys::oofsal_rename(from as #char, from.len, to as #char, to.len))!
+}
+
+// Creates the directory `path` (its parent must exist).
+pub u0 create_dir([]char path) !FsErr {
+    discard checked(unsafe sys::oofsal_create_dir(path as #char, path.len))!
+}
+
+// An open directory, read entry by entry with `next`. Linear: it must be closed with `d->close()`.
+@linear
+pub struct Dir(#mut u8 handle)
+
+// An entry of a directory: the length of its name (written into the caller's buffer) and its kind.
+@copy
+pub struct DirEntry(pub usize name_len, pub FileKind kind)
+
+// Opens the directory `path` for reading its entries.
+pub Dir open_dir([]char path) !FsErr {
+    mut #mut u8 handle = 0usize as #mut u8
+    discard checked(unsafe sys::oofsal_open_dir(path as #char, path.len, &mut handle as #mut #mut u8))!
+    Dir(handle)
+}
+
+impl Dir {
+    // The next entry other than `.` and `..`: its name is written to the start of `name` (`INVALID` if it does not
+    // fit; 256 bytes always suffice); `none` after the last entry.
+    pub ?DirEntry mut.next([]mut char name) !FsErr {
+        mut u8 kind = 0
+        n := checked(unsafe sys::oofsal_read_dir(this.handle, (name as #mut char) as #mut u8, name.len, &mut kind as #mut u8))!
+        if n == 0 { return none }
+        DirEntry(n as usize, kind_of(kind))
+    }
+
+    // Closes the directory; the handle is released also when closing fails.
+    pub u0 close(Self d) !FsErr {
+        handle := d.handle
+        Dir::drop(d)
+        discard checked(unsafe sys::oofsal_close_dir(handle))!
+    }
+}

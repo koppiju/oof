@@ -1,0 +1,27 @@
+// The heap of the C library. All functions are `unsafe`: the caller is responsible for every block it gets (see
+// "Unsafe code and FFI" in the reference); programs normally use `new` and growable arrays instead.
+
+use .sys
+
+// The largest alignment `alloc` and `realloc` guarantee.
+pub usize MAX_ALIGN = 16
+
+// A new uninitialized block of `size` bytes aligned to `align` (at most `MAX_ALIGN`), or `none` if no memory is
+// left or the alignment is too large.
+pub unsafe ?#mut u8 alloc(usize size, usize align) {
+    if align > MAX_ALIGN { return none }
+    p := unsafe sys::malloc(size)
+    if p == 0usize as #mut u8 { return none }
+    p
+}
+
+// The block `p` resized to `size` bytes, keeping its contents up to the smaller size; `none` if no memory is left
+// (then `p` is unchanged).
+pub unsafe ?#mut u8 realloc(#mut u8 p, usize size) {
+    q := unsafe sys::realloc(p, size)
+    if q == 0usize as #mut u8 { return none }
+    q
+}
+
+// Releases the block `p` (from `alloc` or `realloc`).
+pub unsafe u0 free(#mut u8 p) { unsafe sys::free(p) }

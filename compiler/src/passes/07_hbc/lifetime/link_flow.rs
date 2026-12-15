@@ -358,6 +358,11 @@ impl<'r> LinkFlow<'r> {
         }
     }
 
+    /// Whether the local is a contained raw pointer ([`contained_pointers`]).
+    pub fn contained(&self, l: Local) -> bool {
+        self.contained.contains(&l)
+    }
+
     /// Whether the local is a holder.
     pub fn holder(&self, l: Local) -> bool {
         l != RETURN_PLACE && self.rel.is_linkish(self.body.local(l).ty)

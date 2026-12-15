@@ -57,13 +57,14 @@ usize fill([]mut u8 buf) {
 
 A raw pointer whose only uses are as arguments of `@noescape` functions, as operands of comparisons, or as the
 operand of a conversion into another such pointer (`(s as #char) as #u8`) gives no access to its target after the
-call, so the link it was made from does not escape, and the conversion records no exposure.
+call, so the link it was made from does not escape, and the conversion records no exposure. A call of a
+`@noescape` function also destroys nothing of the program, so links held across it need no count.
 
 `@noescape` is a promise of the programmer, like every `extern` declaration: the foreign function must neither keep
-a pointer argument (or one derived from it) after it returns nor return it. A function that does, such as
-`strchr` (which returns a pointer into its argument) or `pthread_create` (which hands its argument to a new thread),
-must not be declared `@noescape`. `@noescape` on a function that is not foreign is an error: what oof code does with
-a pointer is analysed.
+a pointer argument (or one derived from it) after it returns nor return it, and must not call back into oof code. A
+function that does, such as `strchr` (which returns a pointer into its argument), `pthread_create` (which hands its
+argument to a new thread) or `qsort` (which calls a comparison function), must not be declared `@noescape`.
+`@noescape` on a function that is not foreign is an error: what oof code does with a pointer is analysed.
 
 ## FFI-safe types
 

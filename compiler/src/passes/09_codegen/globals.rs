@@ -14,6 +14,9 @@ use super::Cx;
 use crate::datastructures::ir::mir;
 use crate::datastructures::types::def::DefId;
 
+/// The SAL module that provides the command-line arguments.
+const ARGS_MODULE: &str = "sal.env";
+
 impl<'a> Cx<'a> {
     /// Emits the definitions of all globals and returns the C functions initializing and destroying them.
     pub(super) fn globals_and_lifecycle(&mut self) -> String {
@@ -31,16 +34,29 @@ impl<'a> Cx<'a> {
     }
 
     /// The C `main`: initializes the globals, runs the program's `main` (`name`; `returns_value` if its result is
-    /// the exit status) and destroys the globals.
+    /// the exit status) and destroys the globals. Only a program that uses the command-line arguments
+    /// ([`Cx::uses_args`]) receives them: its `main` stores them in the SAL port first.
     pub(super) fn c_main(&self, name: &str, returns_value: bool) -> String {
         let (call, status) = match returns_value {
             true => (format!("int status = (int){name}();"), "status"),
             false => (format!("{name}();"), "0"),
         };
+        let (prototype, params, store_args) = match self.uses_args() {
+            true => ("void oofsal_set_args(int argc, char **argv);\n", "int argc, char **argv", "\n    oofsal_set_args(argc, argv);"),
+            false => ("", "void", ""),
+        };
         format!(
-            "int main(void) {{\n    oof_init_globals();\n    oofrt_thread_hooks(oof_init_tls, oof_drop_tls);\n    \
-             oof_init_tls();\n    {call}\n    oof_drop_tls();\n    oof_drop_globals();\n    return {status};\n}}\n"
+            "{prototype}int main({params}) {{{store_args}\n    oof_init_globals();\n    \
+             oofrt_thread_hooks(oof_init_tls, oof_drop_tls);\n    oof_init_tls();\n    {call}\n    oof_drop_tls();\n    \
+             oof_drop_globals();\n    return {status};\n}}\n"
         )
+    }
+
+    /// Whether the program reads its command-line arguments: whether code of the SAL module [`ARGS_MODULE`] is
+    /// compiled (design of liboof: no setup around `main` for features a program does not use).
+    fn uses_args(&self) -> bool {
+        let module = self.program.module_named(ARGS_MODULE);
+        module.is_some_and(|m| self.bodies.keys().any(|d| self.program.def(*d).module == m))
     }
 
     /// The globals of one group in the initialization order: the `@tls` ones (`tls`) or those shared by all threads.
