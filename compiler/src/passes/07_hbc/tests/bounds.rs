@@ -724,3 +724,27 @@ fn bounds_row_major_index_below_product() {
         assert_eq!(o.reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex], "{rows} {cols} {index}");
     }
 }
+
+/// The order of the constants relates a constant only to the larger constants, not to the values of places that the
+/// order of the variants puts after them: `*l == *r` of two links says nothing about `2 <= *r`, and `*r -= 2` keeps
+/// its overflow check; `2 <= *r` tested before removes it.
+#[test]
+fn constants_are_not_below_the_values_of_places() {
+    let src = |test: &str| {
+        format!(
+            "&mut usize idm(&mut usize p) {{ p }}\nusize f(usize a, mut usize b) {{ l := &b\n r := idm(&mut b)\n \
+             if {test} {{ *r -= 2\n if *l < b {{ return 1 }}\n return a }}\n a }}\nu8 main() {{ 0 }}"
+        )
+    };
+    let subtractions = |o: &Out| -> Vec<bool> {
+        let statements = o.mir.bodies[&o.def("f")].blocks.iter().flat_map(|bb| &bb.statements);
+        let subs = statements.filter_map(|st| match &st.kind {
+            StatementKind::Assign(_, Rvalue::Binary(BinOp::Sub, ..)) => Some(true),
+            StatementKind::Assign(_, Rvalue::UncheckedBinary(BinOp::Sub, ..)) => Some(false),
+            _ => None,
+        });
+        subs.collect()
+    };
+    assert_eq!(subtractions(&run(&src("*l == *r"))), vec![true]);
+    assert_eq!(subtractions(&run(&src("2 <= *r"))), vec![false]);
+}

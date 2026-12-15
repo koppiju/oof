@@ -247,10 +247,14 @@ impl Order {
     }
 
     /// The canonical values directly above the canonical value `v`: those of its order facts and, for a constant,
-    /// those of the facts about the larger constants (strictly above).
+    /// those of the facts about the larger constants (strictly above). (The keys after a constant are the larger
+    /// constants and then the values of places, `Val::P`, which the order of the variants puts last: only the
+    /// constants are taken.)
     fn successors<'a>(&'a self, v: &'a Val) -> impl Iterator<Item = Bound> + 'a {
         let own = self.above.get(v).into_iter().flatten().cloned();
-        let larger_constants = matches!(v, Val::C(_)).then(|| self.above.range((Excluded(v), Unbounded)));
+        let larger_constants = matches!(v, Val::C(_)).then(|| {
+            self.above.range((Excluded(v), Unbounded)).take_while(|(k, _)| matches!(k, Val::C(_)))
+        });
         own.chain(larger_constants.into_iter().flatten().flat_map(|(_, ys)| ys.iter().map(|(y, _)| (y.clone(), true))))
     }
 
