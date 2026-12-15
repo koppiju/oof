@@ -1,0 +1,16 @@
+//@ panic: division by zero
+// `*r = *m + 1` through two links that may point to the same place: `*m < *r` is not known afterwards.
+&u8 ids(&u8 p) { p }
+&mut u8 idm(&mut u8 p) { p }
+
+u8 f(u8 a, mut u8 b, u8 z) {
+    m := ids(&b)
+    r := idm(&mut b)
+    *r = *m + 1
+    c := *m
+    d := *r
+    if c < d { return a }
+    a / z
+}
+
+u8 main() { f(7, 1, 0) }

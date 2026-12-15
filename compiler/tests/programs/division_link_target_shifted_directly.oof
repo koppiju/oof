@@ -1,0 +1,15 @@
+//@ panic: division by zero
+// `l` comes from a call, so the compiler does not know that `*l` is `b`: the direct shift `b -= 1` must end the
+// test of `*l` (as a direct write does), and `a / *l` keeps its check.
+&u8 ids(&u8 p) { p }
+
+u8 f(u8 a, mut u8 b) {
+    l := ids(&b)
+    if *l > 0 {
+        b -= 1
+        return a / *l
+    }
+    a
+}
+
+u8 main() { f(7, 1) }

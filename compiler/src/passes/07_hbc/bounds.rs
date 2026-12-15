@@ -981,7 +981,9 @@ impl<'r> Bounds<'r> {
         s.retain(|f| !len_fact(f).is_some_and(|q| self.lengths.resized(resize, q)));
         // an element of the array may be another one afterwards (`pop` then `push`)
         let in_array = |q: &Place| {
-            resize.buffer().is_none_or(|b| replaces(b, q)) || resize.is_aliased() && self.volatile_value(q)
+            resize.buffer().is_none_or(|b| replaces(b, q))
+                || resize.is_aliased() && self.volatile_value(q)
+                || resize.is_linked() && self.lengths.through_pointer(q)
         };
         s.retain(|f| !value_places(f).into_iter().any(in_array));
         s.extend(grown);

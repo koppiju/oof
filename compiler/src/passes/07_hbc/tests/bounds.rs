@@ -46,6 +46,20 @@ fn bounds_last_element_after_push() {
     assert_eq!(o.reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
 }
 
+/// A `pop` of an array in a local that links point into shortens the array read through a link with an unknown
+/// target (`r := idv(&mut v)`): the index into `*r` keeps its check; the array's own last element stays proven.
+#[test]
+fn bounds_pop_through_the_array_reaches_links_to_it() {
+    let idv = "&mut [u8] idv(&mut [u8] p) { p }\n";
+    let o = run(&format!(
+        "{idv}u8 f() {{ mut [u8] v := [1u8]\n r := idv(&mut v)\n \
+         if 0 < (*r).len {{ discard v.pop()\n return (*r)[0] }}\n 0 }}\n\
+         u8 g() {{ mut [u8] v := [1u8]\n r := idv(&mut v)\n v.push(2)\n v[v.len - 1] }}\nu8 main() {{ 0 }}"
+    ));
+    assert_eq!(o.reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
+    assert!(o.all_proven("g", RtKind::BoundsCheck));
+}
+
 #[test]
 fn bounds_loop_over_other_sequence_stays() {
     let o = run("i32 f([]i32 a, []i32 b) { mut s := 0\n for i in 0..a.len { s += b[i] }\n s }\nu8 main() { 0 }");

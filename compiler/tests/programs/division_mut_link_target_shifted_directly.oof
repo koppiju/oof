@@ -1,0 +1,14 @@
+//@ panic: division by zero
+// A `mut` link returned by a call reads `b`; the direct shift of `b` ends the test of `*l`.
+&mut u8 idm(&mut u8 p) { p }
+
+u8 f(u8 a, mut u8 b) {
+    l := idm(&mut b)
+    if *l > 0 {
+        b -= 1
+        return a / *l
+    }
+    a
+}
+
+u8 main() { f(7, 1) }
