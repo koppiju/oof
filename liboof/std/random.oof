@@ -1,0 +1,53 @@
+// Random numbers: bytes from the operating system (`fill`, `u64_value`) and a fast seeded generator (`Rng`, not
+// suitable for cryptography). Built on `sal.random`.
+
+use sal.random
+
+// `RandomErr`: why no random bytes could be obtained.
+pub use sal.random::{ RandomErr }
+
+// Fills `buf` with random bytes of the operating system.
+pub u0 fill([]mut u8 buf) !RandomErr { random::fill(buf)! }
+
+// A random number of the operating system.
+pub u64 u64_value() !RandomErr {
+    mut [u8; 8] b = [0; 8]
+    random::fill(&mut b)!
+    mut u64 v = 0
+    for x in b { v = (v << 8) | x as u64 }
+    v
+}
+
+// A pseudo-random generator (xorshift64): fast and reproducible from its seed; not for cryptography.
+@copy
+pub struct Rng(u64 state)
+
+impl Rng {
+    // A generator starting from `seed` (any value; 0 is replaced by a fixed non-zero one).
+    pub Rng seeded(u64 seed) {
+        if seed == 0 { return Rng(0x9E3779B97F4A7C15) }
+        Rng(seed)
+    }
+
+    // A generator seeded by the operating system.
+    pub Rng from_entropy() !RandomErr { Rng::seeded(u64_value()!) }
+
+    // The next number, uniformly distributed over all `u64` values.
+    pub u64 mut.next() {
+        mut x := this.state
+        x = x ^ low_bits(x, 51) << 13
+        x = x ^ x >> 7
+        x = x ^ low_bits(x, 47) << 17
+        this.state = x
+        x
+    }
+
+    // A number in `0..n` (`n` > 0; 0 for `n` == 0), almost uniform (the bias is below `n / 2^64`).
+    pub u64 mut.below(u64 n) {
+        if n == 0 { return 0 }
+        this.next() % n
+    }
+}
+
+// The lowest `bits` bits of `x` (`bits` < 64): a shift by `64 - bits` then keeps every bit.
+u64 low_bits(u64 x, u64 bits) { x & ((1u64 << bits) - 1) }

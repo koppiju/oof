@@ -1,0 +1,165 @@
+//! Tests of liboof, the library shipped with the compiler (`liboof/`):
+//!
+//! - every library module is proven entirely static: programs that use all of them get no instrumentation report
+//!   entry located in a library file (owner requirement; `--report=all`, so `lock` blocks and `assume` count too);
+//! - the parts that need the process environment (command-line arguments, environment variables, standard input)
+//!   behave as documented; `tests/programs/liboof_*.oof` cover the rest.
+
+use std::collections::BTreeSet;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use oof::datastructures::instrumentation::{EntryKind, Report};
+use oof::driver::{Options, compile};
+use oof::passes::resolver::{Layer, Library};
+
+/// The programs that exercise the library: the module tests and the examples.
+fn library_programs() -> Vec<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    for (dir, prefix) in [("tests/programs", "liboof_"), ("examples/liboof", "")] {
+        let entries = std::fs::read_dir(root.join(dir)).unwrap_or_else(|e| panic!("{dir}: {e}"));
+        files.extend(entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| {
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            name.starts_with(prefix) && name.ends_with(".oof")
+        }));
+    }
+    files.sort();
+    files
+}
+
+/// The library module of a report location (`<sal.fs>:12:5` → `sal.fs`), if it lies in one.
+fn library_module(location: &str) -> Option<&str> {
+    let module = location.strip_prefix('<')?.split('>').next()?;
+    Layer::of_module(module).is_some().then_some(module)
+}
+
+/// Why the report of the program `file` breaks the rule that the library is static: library code may contain
+/// no check of its own, and bookkeeping only where a check in the program's code needs it (a link the program keeps
+/// into its own heap object, created by a library function); so a program whose own code is static has no runtime
+/// operation in the library at all.
+fn library_violations(file: &Path, report: &Report) -> Vec<String> {
+    let checks_in_library: BTreeSet<(&str, &str)> = report
+        .items
+        .iter()
+        .flat_map(|i| i.entries.iter().map(move |e| (i, e)))
+        .filter(|(_, e)| e.kind != EntryKind::Bookkeeping && library_module(&e.location).is_some())
+        .map(|(i, e)| (i.item.as_str(), e.id.as_str()))
+        .collect();
+    let mut out = Vec::new();
+    for e in report.items.iter().flat_map(|i| &i.entries).filter(|e| library_module(&e.location).is_some()) {
+        let serves_library = e.observed_by.iter().any(|c| checks_in_library.contains(&(c.item.as_str(), c.check.as_str())));
+        if e.kind != EntryKind::Bookkeeping || serves_library || e.observed_by.is_empty() {
+            out.push(format!("{}: {} {} at {}: {}", file.display(), e.id, e.operation, e.location, e.message));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_library_needs_no_runtime_checks() {
+    let mut offending = Vec::new();
+    let mut used = BTreeSet::new();
+    for file in library_programs() {
+        let options = Options { report_explicit: true, ..Options::default() };
+        let compiled = compile(&file, None, options).unwrap_or_else(|e| panic!("{}: {}", file.display(), e.join("\n")));
+        offending.extend(library_violations(&file, &compiled.report));
+        let own_checks = compiled.report.items.iter().flat_map(|i| &i.entries).any(|e| library_module(&e.location).is_none());
+        let library_ops = compiled.report.items.iter().flat_map(|i| &i.entries).any(|e| library_module(&e.location).is_some());
+        if !own_checks && library_ops {
+            offending.push(format!("{}: runtime operations in the library of a static program", file.display()));
+        }
+        let source = std::fs::read_to_string(&file).unwrap();
+        used.extend(Library::embedded().module_names().filter(|m| source.contains(&format!("use {m}"))).map(String::from));
+    }
+    assert!(offending.is_empty(), "runtime operations in library code:\n{}", offending.join("\n"));
+    // every module a program can use directly is exercised (`sal.sys` is internal to the port)
+    let missing: Vec<&str> = Library::embedded()
+        .module_names()
+        .filter(|m| !used.contains(*m) && !["std.prelude", "std.fmt", "sal.sys"].contains(m))
+        .filter(|m| Layer::of_module(m) != Some(Layer::Cix))
+        .collect();
+    assert!(missing.is_empty(), "library modules no test program uses: {missing:?}");
+}
+
+/// A program whose own code keeps a link into its heap object: the check is the program's, and the library only
+/// counts the links it creates for it.
+#[test]
+fn library_bookkeeping_serves_only_the_programs_checks() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let file = dir.join("liboof-keeps-a-slice.oof");
+    let src = "use std.io\nuse std.str\nu8 main() {\n    line := str::copy(\"  padded  \")\n    \
+               name := str::trim(line)\n    io::println(f\"[{name}]\")\n    0\n}\n";
+    std::fs::write(&file, src).unwrap();
+    let compiled = compile(&file, None, Options::default()).unwrap();
+    let entries: Vec<_> = compiled.report.items.iter().flat_map(|i| &i.entries).collect();
+    assert!(entries.iter().any(|e| library_module(&e.location).is_none()), "the program keeps a check");
+    assert_eq!(library_violations(&file, &compiled.report), Vec::<String>::new());
+}
+
+/// Builds the example `name` into the test directory and returns the executable.
+fn build_example(name: &str) -> PathBuf {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/liboof").join(format!("{name}.oof"));
+    let exe = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("liboof-{name}"));
+    compile(&src, Some(&exe), Options::default()).unwrap_or_else(|e| panic!("{name}: {}", e.join("\n")));
+    exe
+}
+
+#[test]
+fn programs_see_their_arguments_and_environment() {
+    let exe = build_example("env");
+    let out = Command::new(&exe).args(["one", "two words"]).env("HOME", "/somewhere").output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.starts_with("3 arguments\n"), "{stdout}");
+    assert!(stdout.contains("  [1] one\n  [2] two words\n"), "{stdout}");
+    assert!(stdout.contains("HOME = /somewhere\n"), "{stdout}");
+    let cwd = std::env::current_dir().unwrap();
+    assert!(stdout.contains(&format!("current directory: {}\n", cwd.display())), "{stdout}");
+    let out = Command::new(&exe).env_remove("HOME").output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("HOME is not set\n"));
+}
+
+#[test]
+fn cat_copies_standard_input_and_files() {
+    let exe = build_example("cat");
+    let mut child = Command::new(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(b"line one\nline two\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "line one\nline two\n");
+    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("liboof-cat-input.txt");
+    std::fs::write(&file, "from a file\n").unwrap();
+    let out = Command::new(&exe).arg(&file).arg("/no/such/file").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "from a file\n");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "cat: /no/such/file: NOT_FOUND\n");
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+fn programs_without_arguments_keep_a_plain_main() {
+    let exe = build_example("timing");
+    let c = std::fs::read_to_string(exe.with_extension("c.d").join("liboof-timing.c")).unwrap();
+    assert!(c.contains("int main(void)") && !c.contains("oofsal_set_args"), "the C main takes no arguments");
+    let c = std::fs::read_to_string(build_example("env").with_extension("c.d").join("liboof-env.c")).unwrap();
+    assert!(c.contains("int main(int argc, char **argv)") && c.contains("oofsal_set_args(argc, argv);"));
+}
+
+#[test]
+fn wc_counts_lines_words_and_bytes() {
+    let exe = build_example("wc");
+    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("liboof-wc-input.txt");
+    std::fs::write(&file, "one two\nthree\n\nfour five six\n").unwrap();
+    let out = Command::new(&exe).arg(&file).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), format!("      4       6      29 {}\n", file.display()));
+}
+
+#[test]
+fn read_line_reads_one_line_at_a_time() {
+    let exe = build_example("greet");
+    let mut child = Command::new(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(b"Ada\r\n\nBob\nlast without newline").unwrap();
+    let out = child.wait_with_output().unwrap();
+    let expected = "name? hello, Ada!\nname? name? hello, Bob!\nname? hello, last without newline!\nname? \n3 greeted\n";
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}

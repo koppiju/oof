@@ -751,7 +751,8 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     let text = "use src.geo.\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "use src.geo."), ["shapes"]);
     let text = "use std.\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "use std."), ["cmp", "fmt", "io", "prelude"]);
+    let std = ["cmp", "env", "fmt", "fs", "io", "path", "prelude", "process", "random", "str", "time"];
+    assert_eq!(labels(&mut client, text, "use std."), std);
     let text = "use \nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "use "), ["cix", "sal", "src", "std"]);
     // items: of a module that the program does not load yet, and of a loaded one
@@ -765,7 +766,7 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     let text = "use std.io.\nu8 main() { 0 }\n";
     assert!(labels(&mut client, text, "use std.io.").contains(&"::println".to_string()));
     let text = "use std::\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "use std::"), [".cmp", ".fmt", ".io", ".prelude"]);
+    assert_eq!(labels(&mut client, text, "use std::"), std.map(|m| format!(".{m}")));
     // accepting one writes the name and corrects the separator
     let edit = |client: &mut Client, text: &str, needle: &str, label: &str| -> (Value, Value) {
         client.change(&main, 2, text);

@@ -1,0 +1,23 @@
+// timing: measures how long a loop and a sleep take with the monotonic clock.
+//
+//     oofc build timing.oof -o timing && ./timing
+use std.io
+use std.time::{ Duration, Instant }
+use std.time
+
+u64 sum_to(u64 n) {
+    mut u64 s = 0
+    for i in 0..n { s += i }
+    s
+}
+
+u8 main() {
+    start := Instant::now()
+    s := sum_to(10_000_000)
+    io::println(f"sum = {s} in {start.elapsed().as_micros()} µs")
+    t := Instant::now()
+    time::sleep(Duration::from_millis(50))
+    io::println(f"slept {t.elapsed().as_millis()} ms")
+    io::println(f"seconds since 1970: {time::unix_secs()}")
+    0
+}

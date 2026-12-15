@@ -1,0 +1,37 @@
+// wc: counts the lines, words and bytes of the files named on the command line.
+//
+//     oofc build wc.oof -o wc && ./wc a.txt b.txt
+use std.env
+use std.fs
+use std.io
+use std.str
+
+u8 main() {
+    if env::arg_count() < 2 {
+        io::eprintln("usage: wc FILE...")
+        return 2
+    }
+    mut u8 status = 0
+    for i in 1..env::arg_count() {
+        path := env::arg(i) ?? continue
+        text := fs::read_text(path) catch e {
+            io::eprintln(f"wc: {path}: {e}".to_str())
+            status = 1
+            continue
+        }
+        mut usize lines = 0
+        mut usize words = 0
+        mut u1 in_word = false
+        for c in text[..] {
+            if c == '\n' { lines += 1 }
+            if str::is_space(c) {
+                in_word = false
+            } else if !in_word {
+                in_word = true
+                words += 1
+            }
+        }
+        io::println(f"{lines:>7} {words:>7} {text.len:>7} {path}")
+    }
+    status
+}

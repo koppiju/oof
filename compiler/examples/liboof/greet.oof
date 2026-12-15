@@ -1,0 +1,17 @@
+// greet: reads names line by line from standard input and greets each one.
+//
+//     oofc build greet.oof -o greet && ./greet
+use std.io
+
+u8 main() {
+    mut usize count = 0
+    loop {
+        io::print("name? ")
+        line := io::read_line() catch { return 1 } ?? break
+        if line.len == 0 { continue }
+        io::println(f"hello, {line}!")
+        count += 1
+    }
+    io::println(f"\n{count} greeted")
+    0
+}

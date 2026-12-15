@@ -1,0 +1,37 @@
+// cat: writes the files named on the command line to standard output, or standard input if there are none.
+//
+//     oofc build cat.oof -o cat && ./cat notes.txt
+use std.env
+use std.fs
+use std.io
+
+// Copies standard input to standard output.
+u0 copy_stdin() !io::ConsoleErr {
+    mut [u8; 4096] buf = [0; 4096]
+    loop {
+        n := io::stdin().read(&mut buf)!
+        if n == 0 || n > buf.len { return }
+        io::stdout().write(buf[..n])!
+    }
+}
+
+u8 main() {
+    if env::arg_count() < 2 {
+        copy_stdin() catch e {
+            io::eprintln(f"cat: {e}".to_str())
+            return 1
+        }
+        return 0
+    }
+    mut u8 status = 0
+    for i in 1..env::arg_count() {
+        path := env::arg(i) ?? continue
+        text := fs::read_all(path) catch e {
+            io::eprintln(f"cat: {path}: {e}".to_str())
+            status = 1
+            continue
+        }
+        io::stdout().write(text) catch { return 1 }
+    }
+    status
+}

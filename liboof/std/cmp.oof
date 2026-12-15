@@ -35,7 +35,8 @@ pub T min[T: Ord](T a, T b) {
 // linear scan. Called by the compiler.
 u1 slice_contains[T: Eq]([]T s, &T x) {
     for i in 0..s.len {
-        if s[i] == *x { return true }
+        // the bounds analysis does not see `i < s.len` from the range of a generic slice's loop
+        if i < s.len && s[i] == *x { return true }
     }
     false
 }

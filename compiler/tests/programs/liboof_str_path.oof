@@ -1,0 +1,56 @@
+//@ run
+// The pure helpers of `std.str`, `std.path` and `std.cmp`, including the error paths of parsing.
+use std.cmp
+use std.io
+use std.path
+use std.str
+
+u0 show_parse([]char s) {
+    v := str::parse_i64(s) catch e {
+        io::println(f"parse '{s}': {e}")
+        return
+    }
+    io::println(f"parse '{s}' = {v}")
+}
+
+u0 show(?[]char part) {
+    match part {
+        some(p) => io::println(f"'{p}'"),
+        none => io::println("none"),
+    }
+}
+
+u8 main() {
+    io::println(f"{str::equal("abc", "abc")} {str::equal("abc", "abd")} {str::equal("ab", "abc")}")
+    io::println(f"{str::starts_with("hello", "he")} {str::ends_with("hello", "lo")} {str::ends_with("lo", "hello")}")
+    io::println(f"{str::find("hello world", "o w") ?? 99} {str::find("hello", "xyz") ?? 99} {str::find("", "") ?? 99}")
+    io::println(f"{str::find_char("a,b", ',') ?? 99} {str::rfind_char("a,b,c", ',') ?? 99} {str::contains("abc", "bc")}")
+    io::println(f"[{str::trim("  padded \t\n")}] [{str::trim_start("  x ")}] [{str::trim_end(" x  ")}] [{str::trim("   ")}]")
+    for part in str::split("a,,b", ',') { io::print(f"<{part}>") }
+    io::println("")
+    for line in str::lines("one\r\ntwo\n\nthree\n") { io::print(f"<{line}>") }
+    io::println("")
+    io::println(f"{str::concat("foo", "bar")} {str::to_upper("MiXed 1")} {str::to_lower("MiXed 1")}")
+    show_parse("42")
+    show_parse("-9223372036854775808")
+    show_parse("+7")
+    show_parse("9223372036854775808")
+    show_parse("")
+    show_parse("12x")
+    u := str::parse_u64("18446744073709551615") catch { 0 }
+    io::println(f"u64 max {u}")
+    io::println(f"{path::join("a/b", "c.txt")} {path::join("a/", "c")} {path::join("a", "/abs")} {path::join("", "c")}")
+    show(path::file_name("dir/file.tar.gz"))
+    show(path::file_name("dir/sub/"))
+    show(path::file_name("/"))
+    show(path::parent("a/b/c"))
+    show(path::parent("/a"))
+    show(path::parent("a"))
+    show(path::parent(""))
+    show(path::extension("dir/file.tar.gz"))
+    show(path::extension("dir/.profile"))
+    show(path::extension("noext"))
+    io::println(f"{path::is_absolute("/x")} {path::is_absolute("x")}")
+    io::println(f"{3 in [1, 2, 3]} {'z' in "abc"} {cmp::max(2, 7)}")
+    0
+}
