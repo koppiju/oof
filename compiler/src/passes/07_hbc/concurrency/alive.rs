@@ -39,11 +39,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::dataflow::{forward, same_on_all_edges};
 use super::super::futures::{Futures, Step};
+use super::super::local_map::LocalMap;
 use super::super::sorted_defs;
 use super::super::summaries::destroyed_places;
 use super::super::types::TypeRel;
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Local, LockMode, Place, RtOpKind, StatementKind, TerminatorKind,
+    Body, Callee, InstrId, LockMode, Place, RtOpKind, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
@@ -83,7 +84,8 @@ type Start = usize;
 /// The futures of unjoined context starts by holder, and the open lock blocks (innermost last), at a point.
 #[derive(Debug, Clone, PartialEq, Default)]
 struct State {
-    live: BTreeMap<Local, BTreeSet<Start>>,
+    /// (a body that starts many contexts has many holders: the map is cheap to clone, [`LocalMap`])
+    live: LocalMap<BTreeSet<Start>>,
     open: Vec<InstrId>,
 }
 
@@ -133,7 +135,7 @@ impl BodyAnalysis<'_> {
                 Step::Move { from, to, keep } => {
                     let moved = if keep { s.live.get(&from).cloned() } else { s.live.remove(&from) };
                     if let Some(m) = moved {
-                        s.live.entry(to).or_default().extend(m);
+                        s.live.entry_or_default(to).extend(m);
                     }
                 }
                 Step::End(l) => {
@@ -166,7 +168,7 @@ impl BodyAnalysis<'_> {
         if let (Some(start), TerminatorKind::Call { destination, .. }) = (self.start_of.get(&b), t) {
             match destination.whole_local().filter(|l| self.futures.holder(*l)) {
                 Some(holder) => {
-                    s.live.entry(holder).or_default().insert(*start);
+                    s.live.entry_or_default(holder).insert(*start);
                 }
                 None => {
                     self.lost.borrow_mut().insert(*start);
@@ -180,14 +182,11 @@ impl BodyAnalysis<'_> {
             if acc.open != new.open {
                 *self.confused.borrow_mut() = true;
             }
-            let mut changed = false;
-            for (l, starts) in &new.live {
-                let mine = acc.live.entry(*l).or_default();
+            acc.live.merge_from(&new.live, |mine, starts| {
                 let before = mine.len();
                 mine.extend(starts);
-                changed |= mine.len() != before;
-            }
-            changed
+                mine.len() != before
+            })
         };
         let transfer = |b: usize, s: &State| {
             let mut s = s.clone();
