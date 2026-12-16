@@ -71,7 +71,7 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::datastructures::types::sigs::FieldSig;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::futures::{Futures, Step};
-use crate::passes::hbc::local_map::LocalMap;
+use crate::passes::hbc::local_map::{LocalMap, SeenChunks};
 use crate::passes::hbc::summaries::{Returned, Summaries, destroyed_places};
 use crate::passes::hbc::types::{Crossing, TypeRel};
 use crate::passes::mir_build::{effect_of, mentions_of_terminator};
@@ -1566,26 +1566,24 @@ impl<'r> LinkFlow<'r> {
     /// every statement and terminator).
     ///
     /// Only the first point of a block adds its whole state: at every later point, a holder not written since the
-    /// previous point has the same targets as there, so adding the written holders adds the whole state.
+    /// previous point has the same targets as there, so adding the written holders adds the whole state. And the
+    /// first point skips the chunks of the state added at the first point of an earlier block ([`SeenChunks`]): the
+    /// states of the blocks share most chunks, and a shared chunk holds the same targets as when it was added.
     pub fn all_targets(&self) -> Pts {
         let mut out = self.entry();
         let mut written = Vec::new();
-        let mut add = |s: &Pts, holders: &mut dyn Iterator<Item = Local>| {
-            for h in holders {
-                if let Some(t) = s.get(&h) {
-                    out.entry_or_default(h).extend(t.iter().copied());
-                }
-            }
-        };
+        let mut seen = SeenChunks::default();
         for (b, s) in self.solve().into_iter().enumerate() {
             let Some(mut s) = s else { continue };
             let bb = &self.body.blocks[b];
             let mut first = true;
             let mut point = |s: &mut Pts| {
                 s.take_written(&mut written);
-                match std::mem::take(&mut first) {
-                    true => add(s, &mut s.keys()),
-                    false => add(s, &mut written.iter().copied()),
+                let mut add = |h: Local, t: &BTreeSet<Tgt>| out.entry_or_default(h).extend(t.iter().copied());
+                if std::mem::take(&mut first) {
+                    s.for_each_unseen(&mut seen, add);
+                } else {
+                    written.iter().for_each(|h| s.get(h).into_iter().for_each(|t| add(*h, t)));
                 }
             };
             s.record_writes();
