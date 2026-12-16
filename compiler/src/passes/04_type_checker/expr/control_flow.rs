@@ -35,6 +35,7 @@ impl<'p> Checker<'p> {
                 let (s, cx, ty) = self.check_scrutinee(expr);
                 let mut bound = Vec::new();
                 let p = self.check_pat(pat, ty, &cx, &mut bound);
+                self.reject_string_patterns_in_conditions();
                 Cond::Pattern { pat: p, expr: s }
             }
         }

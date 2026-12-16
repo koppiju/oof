@@ -49,6 +49,7 @@
 mod affinity;
 mod aliases;
 mod body;
+mod moved_out;
 mod coerce;
 mod conditions;
 mod numeric_notes;

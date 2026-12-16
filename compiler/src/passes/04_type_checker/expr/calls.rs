@@ -18,7 +18,7 @@ use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
-use crate::passes::resolver::Binding;
+use crate::passes::resolver::{Binding, is_stderr_print};
 use crate::utils::diag::Diag;
 use crate::passes::type_checker::types::primitive;
 use crate::passes::type_checker::{Checker, path_str, plural};
@@ -364,7 +364,10 @@ impl<'p> Checker<'p> {
                 Intrinsic::Replace | Intrinsic::Swap => self.call_replace_swap(name, kind, args, span, origin),
                 Intrinsic::Ignore => self.call_ignore(args, span, origin),
                 _ if kind.is_memory_predicate() => self.call_predicate(kind, args, span, origin),
-                _ => self.call_print(name, kind, args, span, origin),
+                _ => {
+                    let to_stderr = fs.first().is_some_and(|f| is_stderr_print(&self.program.def(*f).name));
+                    self.call_print(name, (kind, to_stderr), args, span, origin)
+                }
             };
         }
         let fs = self.check_visible_fns(name, fs, span);

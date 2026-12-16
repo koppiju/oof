@@ -87,8 +87,7 @@ fn the_library_needs_no_runtime_checks() {
 /// counts the links it creates for it.
 #[test]
 fn library_bookkeeping_serves_only_the_programs_checks() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-    let file = dir.join("liboof-keeps-a-slice.oof");
+    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("liboof-keeps-a-slice.oof");
     let src = "use std.io\nuse std.str\nu8 main() {\n    line := str::copy(\"  padded  \")\n    \
                name := str::trim(line)\n    io::println(f\"[{name}]\")\n    0\n}\n";
     std::fs::write(&file, src).unwrap();
@@ -96,6 +95,16 @@ fn library_bookkeeping_serves_only_the_programs_checks() {
     let entries: Vec<_> = compiled.report.items.iter().flat_map(|i| &i.entries).collect();
     assert!(entries.iter().any(|e| library_module(&e.location).is_none()), "the program keeps a check");
     assert_eq!(library_violations(&file, &compiled.report), Vec::<String>::new());
+}
+
+/// Builds the program `source` (named `name`) into the test directory and returns the executable.
+fn build_program(name: &str, source: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let src = dir.join(format!("liboof-{name}.oof"));
+    std::fs::write(&src, source).unwrap();
+    let exe = dir.join(format!("liboof-{name}"));
+    compile(&src, Some(&exe), Options::default()).unwrap_or_else(|e| panic!("{name}: {}", e.join("\n")));
+    exe
 }
 
 /// Builds the example `name` into the test directory and returns the executable.
@@ -162,4 +171,18 @@ fn read_line_reads_one_line_at_a_time() {
     let out = child.wait_with_output().unwrap();
     let expected = "name? hello, Ada!\nname? name? hello, Bob!\nname? hello, last without newline!\nname? \n3 greeted\n";
     assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}
+
+/// `io::eprint` and `io::eprintln` format like `print` and `println` and write to standard error, after what was
+/// printed before.
+#[test]
+fn eprintln_formats_like_println() {
+    let exe = build_program(
+        "eprint",
+        "use std.io\nu8 main() {\n    n := 6\n    io::print(\"out \")\n    io::eprintln(f\"n = {n * 7:>4}\")\n    \
+         io::eprint(true)\n    io::println(\"done\")\n    0\n}\n",
+    );
+    let out = Command::new(&exe).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "n =   42\ntrue");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "out done\n");
 }

@@ -1,0 +1,8 @@
+//@ compile-fail: match a slice of the value: `match s[..] { .. }`
+u8 main() {
+    mut v := new ['a']
+    match v {
+        "a" => 1,
+        _ => 0,
+    }
+}

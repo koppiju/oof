@@ -36,7 +36,8 @@ enum Part<'a> {
 
 /// Where the text goes.
 enum Target {
-    Stdout,
+    /// standard output (`io::print`), or standard error (`io::eprint`) if `err`
+    Console { err: bool },
     /// a text buffer that becomes a `[char]` (`.to_str()`)
     Text,
     /// the formatter place (of type `Formatter`) of `out.write(..)`
@@ -65,19 +66,21 @@ fn fstring_parts(parts: &[ast::FStrPart]) -> Vec<Part<'_>> {
 }
 
 impl<'p> Checker<'p> {
-    /// `io::print(x)` / `io::println(x)`: writes one value or f-string to standard output (and a line break). The
-    /// `%` form of 0.0.6 (`io::println("x = %", x)`) is an error with a fix that writes the f-string.
+    /// `io::print(x)` / `io::println(x)`: writes one value or f-string to standard output (and a line break), or to
+    /// standard error for `io::eprint` / `io::eprintln` (`to_stderr`). The `%` form of 0.0.6
+    /// (`io::println("x = %", x)`) is an error with a fix that writes the f-string.
     pub(super) fn call_print(
         &mut self,
         name: &str,
-        kind: Intrinsic,
+        (kind, to_stderr): (Intrinsic, bool),
         args: &[ast::Arg],
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
         let newline = kind == Intrinsic::Println;
+        let target = Target::Console { err: to_stderr };
         match args {
-            [arg] if arg.name.is_none() => self.write_arg(Target::Stdout, &arg.value, newline, span, origin),
+            [arg] if arg.name.is_none() => self.write_arg(target, &arg.value, newline, span, origin),
             [] => {
                 let d = self
                     .err(span, format!("`{name}` needs the value to print"))
@@ -176,9 +179,10 @@ impl<'p> Checker<'p> {
         };
         let formatter_ty = self.types.intern(TyKind::Struct { def: formatter, args: vec![] });
         let init = match target {
-            Target::Stdout => {
+            // the sinks of the console: null for standard output, 1 for standard error (`OOFRT_STDERR_SINK`)
+            Target::Console { err } => {
                 let usize = self.common.usize;
-                let null = self.add_expr(ExprKind::Lit(Lit::Int(0)), usize, span, origin);
+                let null = self.add_expr(ExprKind::Lit(Lit::Int(u128::from(err))), usize, span, origin);
                 let u8 = self.common.u8;
                 let sink_ty = self.types.intern(TyKind::Raw { mutable: true, own: false, target: u8 });
                 let sink = self.add_expr(ExprKind::Cast(null), sink_ty, span, origin);

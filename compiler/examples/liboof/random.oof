@@ -7,7 +7,7 @@ use std.random
 
 u8 main() {
     mut rng := Rng::from_entropy() catch e {
-        io::eprintln(f"no randomness: {e}".to_str())
+        io::eprintln(f"no randomness: {e}")
         return 1
     }
     for _ in 0..5 { io::print(f"{rng.below(6) + 1} ") }

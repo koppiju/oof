@@ -654,6 +654,11 @@ void oofrt_out(void *sink, const char *bytes, size_t len) {
         fwrite(bytes, 1, len, stdout);
         return;
     }
+    if (sink == OOFRT_STDERR_SINK) {
+        fflush(stdout); /* what was printed before comes first */
+        fwrite(bytes, 1, len, stderr);
+        return;
+    }
     oofrt_text *t = sink;
     if (t->len + len > t->cap) {
         t->cap = (t->len + len) * 2 + 16;

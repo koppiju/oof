@@ -21,6 +21,8 @@ mod operators;
 pub(super) mod overloads;
 mod patterns;
 mod predicates;
+mod sequence_cmp;
+mod string_patterns;
 mod tuples;
 mod unpacking;
 

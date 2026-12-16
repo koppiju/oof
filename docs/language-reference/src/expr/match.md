@@ -48,6 +48,7 @@ pattern      = alternative { "|" alternative } ;
 alternative  = "_"
              | [ "mut" ] identifier                          // binding
              | literal_pat [ ( ".." | "..=" ) literal_pat ]  // constant or range
+             | string_literal                                // text (since 0.0.8)
              | "none"
              | "some" "(" pattern ")"
              | path [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]   // enum variant
@@ -62,6 +63,7 @@ literal_pat  = [ "-" ] int_literal | char_literal | "true" | "false" ;
 | `x`, `mut x` | every value; binds it to a new variable `x` (unless `x` is a variant of the matched enum) |
 | `5`, `-1`, `'a'`, `true` | a value equal to the literal |
 | `1..10`, `'a'..='z'` | a value in the range (both bounds required) |
+| `"GET"` | a slice `[]char` holding exactly these bytes (*since 0.0.8*, [below](#string-patterns)) |
 | `none` | the empty optional |
 | `some(p)` | a non-empty optional whose payload matches `p` |
 | `E::V`, `V` | the payload-free variant `V` of enum `E` |
@@ -86,6 +88,33 @@ literal_pat  = [ "-" ] int_literal | char_literal | "true" | "false" ;
   place as usual).
 - The alternatives of `|` must not contain bindings.
 - A name may be bound at most once in a pattern.
+
+### String patterns
+
+*Since 0.0.8* (D167). A string literal matches a part of type `[]char` whose bytes equal the literal's, compared
+like `==` on slices; `"a" | "b"` matches either text. To match a growable array or an array, match a slice of it:
+
+```oof
+u8 status([]char method) {
+    match method {
+        "GET" | "HEAD" => 0,
+        "POST" => 1,
+        _ => 2,                  // text has infinitely many values: a `match` on it needs a `_` arm
+    }
+}
+
+u8 main() {
+    line := str::copy("POST")
+    io::println(f"{status(line[..])}")
+    0
+}
+```
+
+A string pattern is tested after the rest of the arm's pattern has matched and before the arm's guard, like a
+guard: an arm with a string pattern does not count as covering its values for
+[exhaustiveness](#exhaustiveness). String patterns may appear inside other patterns (`some("x")`) but not in pattern
+conditions (`if "x" = s` is an error with a hint to write `s == "x"`), and string literals can be alternatives of
+`|` only with other string literals.
 
 A pattern is *irrefutable* if it matches every value of its type (`_`, a binding); otherwise it is *refutable*.
 Pattern conditions (`if p = e`, `while p = e`) accept any pattern.
@@ -158,6 +187,28 @@ if some(n) = &list.head { io::println(f"{n.value}") }  // the same, without a va
 &mut ?*Node h = &mut list.head
 if some(n) = *h { keep(n) }                     // moves the owner out; list.head is none afterwards
 ```
+
+### Changing a matched value
+
+*Since 0.0.8* (D173). A binding that receives a move-type value moved out of a place owns that value: changing the
+binding does not change the place. To change the matched value where it is stored, match a mutable link to the
+place instead, which binds in place:
+
+```oof
+struct Slot(u32 count)
+struct Table([?Slot; 8] slots)
+
+impl Table {
+    u0 mut.bump(usize i: i < 8) {
+        if some(e) = &mut this.slots[i] { e.count += 1 }    // changes the slot
+    }
+}
+```
+
+The compiler points there instead of to `mut e`: assigning to such an immutable binding (`if some(e) = this.slots[i]
+{ e.count += 1 }`) is an error whose hint is to match `&mut this.slots[i]`, and a `mut` binding of this kind that is
+only assigned to — never read, moved or linked afterwards — gets the warning that its changes are lost, with the
+same hint. Moving the value out and back (`this.slots[i] = some(e)`) or matching a temporary value is not affected.
 
 ## Guards
 

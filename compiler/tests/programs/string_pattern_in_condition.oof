@@ -1,0 +1,6 @@
+//@ compile-fail: string patterns are only allowed in the arms of `match`
+u8 main() {
+    []char s = "x"
+    if "x" = s { return 1 }
+    0
+}

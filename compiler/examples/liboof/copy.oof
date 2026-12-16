@@ -25,23 +25,23 @@ u8 main() {
     source := env::arg(1) ?? return 2
     target := env::arg(2) ?? return 2
     mut from := fs::open(source) catch e {
-        io::eprintln(f"copy: {source}: {e}".to_str())
+        io::eprintln(f"copy: {source}: {e}")
         return 1
     }
     mut to := fs::create(target) catch e {
-        io::eprintln(f"copy: {target}: {e}".to_str())
+        io::eprintln(f"copy: {target}: {e}")
         from->close() catch {}
         return 1
     }
     copied := pump(&mut from, &mut to) catch e {
-        io::eprintln(f"copy: {e}".to_str())
+        io::eprintln(f"copy: {e}")
         from->close() catch {}
         to->close() catch {}
         return 1
     }
     from->close() catch {}
     to->close() catch e {
-        io::eprintln(f"copy: closing {target}: {e}".to_str())
+        io::eprintln(f"copy: closing {target}: {e}")
         return 1
     }
     io::println(f"{copied} bytes copied")

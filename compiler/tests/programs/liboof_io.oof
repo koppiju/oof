@@ -11,7 +11,8 @@ u8 main() {
     out.write([104u8, 105, 10][..]) catch { return 1 }
     io::print(f"{1 + 1} ")
     out.flush() catch { return 1 }
-    io::eprintln("to standard error")
+    io::eprintln(f"to standard error: {40 + 2}")
+    io::eprint(7)
     io::stderr().write_line("also to standard error") catch { return 1 }
     line := io::read_line() catch e {
         io::println(f"read failed: {e}")

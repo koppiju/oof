@@ -117,7 +117,7 @@ impl Parser {
         Ok(fields)
     }
 
-    /// `[-] int | char | true | false`
+    /// `[-] int | char | true | false | string`
     fn literal_pat(&mut self) -> PResult<Pat> {
         let lo = self.span().lo;
         let negative = self.eat(Punct::Minus);
@@ -126,6 +126,7 @@ impl Parser {
             TokenKind::Char(c) if !negative => Lit::Char(c),
             TokenKind::Keyword(Keyword::True) if !negative => Lit::Bool(true),
             TokenKind::Keyword(Keyword::False) if !negative => Lit::Bool(false),
+            TokenKind::Str(text) if !negative => Lit::Str(text),
             _ if negative => return Err(self.unexpected("integer literal")),
             _ => return Err(self.unexpected("pattern")),
         };

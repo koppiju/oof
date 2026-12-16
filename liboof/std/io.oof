@@ -1,7 +1,8 @@
 // Input and output on the console.
 //
 // `print` and `println` are implemented by the compiler: they write one value or an f-string
-// (`io::println(f"x = {x}")`) to standard output. The other functions are built on `sal.console`.
+// (`io::println(f"x = {x}")`) to standard output, `eprint` and `eprintln` to standard error; output errors are
+// ignored. The other functions are built on `sal.console`.
 //
 // Standard output is buffered (in the C library's buffer, shared with `print`): it is flushed when the program
 // ends normally, by `Writer::flush`, and before input is read. Standard error is unbuffered. A panic aborts
@@ -57,16 +58,6 @@ impl Writer {
     pub u0 .flush() !ConsoleErr {
         if !this.to_err { console::flush()! }
     }
-}
-
-// Writes `text` to standard error; output errors are ignored, like those of `print`.
-pub u0 eprint([]char text) {
-    stderr().write(text) catch {}
-}
-
-// Writes `text` and a line break to standard error; output errors are ignored, like those of `println`.
-pub u0 eprintln([]char text) {
-    stderr().write_line(text) catch {}
 }
 
 // The reader of standard input.

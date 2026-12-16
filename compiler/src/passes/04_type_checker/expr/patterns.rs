@@ -1,6 +1,7 @@
 //! Patterns and `match` (`docs/language-reference/src/expr/match.md`); the exhaustiveness check is in `exhaustiveness.rs`.
 
 use super::Expect;
+use super::string_patterns::string_alternatives;
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{self, BindingMode, ExprId, ExprKind, LocalKind, PatId, PatKind};
 use crate::datastructures::span::Span;
@@ -32,6 +33,8 @@ pub(super) struct PatCtx {
     pub in_payload: bool,
     /// the pattern matches an element of a tuple (D153)
     pub in_tuple: bool,
+    /// the scrutinee is this place (not a temporary value): parts bound by value are moved out of it (D173)
+    pub place: Option<Span>,
 }
 
 impl PatCtx {
@@ -64,11 +67,21 @@ impl<'p> Checker<'p> {
         {
             let d = self.deref_expr(s, target);
             let frozen = self.frozen(d).is_some();
-            let cx = PatCtx { binds_links: true, mutable, immovable: None, frozen, frozen_owners: false, in_payload: false, in_tuple: false };
+            let cx = PatCtx {
+                binds_links: true,
+                mutable,
+                immovable: None,
+                frozen,
+                frozen_owners: false,
+                in_payload: false,
+                in_tuple: false,
+                place: None,
+            };
             return (d, cx, target);
         }
         let through_link = self.through_link(s);
         let place_mut = self.place_mut(s);
+        let place = place_mut.is_some().then_some(e.span);
         let optional = matches!(self.kind_of(t), TyKind::Optional(_));
         let mutable = place_mut == Some(PlaceMut::Mutable);
         let immovable = match place_mut {
@@ -77,7 +90,8 @@ impl<'p> Checker<'p> {
         };
         let (frozen, frozen_owners) = (self.frozen(s).is_some(), self.frozen_by_owner(s));
         let binds_links = through_link && !optional;
-        (s, PatCtx { binds_links, mutable, immovable, frozen, frozen_owners, in_payload: false, in_tuple: false }, t)
+        let cx = PatCtx { binds_links, mutable, immovable, frozen, frozen_owners, in_payload: false, in_tuple: false, place };
+        (s, cx, t)
     }
 
     /// Checks pattern `p` against a scrutinee of type `ty`; the names bound so far in the whole pattern are
@@ -116,12 +130,20 @@ impl<'p> Checker<'p> {
                 bound.push((name.name.clone(), name.span));
                 let (mode, lty) = self.binding_mode(name, ty, cx);
                 let l = self.b.add_local(&name.name, lty, *is_mut, LocalKind::Binding, name.span);
+                if let (BindingMode::Value, Some(place)) = (mode, cx.place)
+                    && !self.is_copy(lty)
+                {
+                    self.b.moved_out_bindings.push((l, place));
+                }
                 if let BindingMode::Link { in_place: true, .. } = mode {
                     // the binding denotes the matched part itself
                     self.b.info_mut(l).lock_alias = true;
                 }
                 self.declare_local(&name.name, l, name.span);
                 PatKind::Binding { local: l, mode }
+            }
+            ast::PatKind::Lit { negative: false, lit: ast::Lit::Str(text) } => {
+                self.string_pattern(vec![text.clone()], ty, (span, origin))
             }
             ast::PatKind::Lit { negative, lit } => match self.lit_pat_value(*negative, lit, ty, span) {
                 Some(Ok(v)) => PatKind::Lit { value: v },
@@ -252,7 +274,11 @@ impl<'p> Checker<'p> {
                 }
             },
             ast::PatKind::Tuple(elems) => self.check_tuple_pat(elems, ty, cx, bound, span),
+            ast::PatKind::Or(alts) if string_alternatives(alts).is_some() => {
+                self.string_pattern(string_alternatives(alts).unwrap_or_default(), ty, (span, origin))
+            }
             ast::PatKind::Or(alts) => {
+                let strings_before = self.b.string_patterns.len();
                 let mut ids = Vec::new();
                 for a in alts {
                     let mut inner_bound = Vec::new();
@@ -264,6 +290,14 @@ impl<'p> Checker<'p> {
                             .hint("match the alternatives in separate arms, or replace the bindings by `_`");
                         self.emit(d);
                     }
+                }
+                if self.b.string_patterns.len() > strings_before {
+                    self.b.string_patterns.truncate(strings_before);
+                    let d = self
+                        .err(span, "string patterns can be alternatives of `|` only with other string literals")
+                        .note("a string pattern is tested after the rest of the pattern has matched")
+                        .hint("write the alternatives as separate arms");
+                    self.emit(d);
                 }
                 PatKind::Or(ids)
             }
@@ -552,6 +586,7 @@ impl<'p> Checker<'p> {
             let pat = self.check_pat(&arm.pat, ty, &cx, &mut bound);
             let b = self.common.bool;
             let guard = arm.guard.as_ref().map(|g| self.check_coerce(g, b));
+            let guard = self.with_string_tests(guard);
             let body = self.check_expr(&arm.body, ex);
             self.b.pop_scope();
             out.push(hir::Arm { pat, guard, body });

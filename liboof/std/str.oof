@@ -1,36 +1,27 @@
-// Byte strings (`[]char`): searching, comparing, trimming, splitting and parsing. Characters are bytes; Unicode
-// belongs to `std.utf` (planned). Nothing here allocates except `split`, `lines`, `concat`, `to_upper`, `to_lower`
-// and `from_int`, which return new growable arrays.
+// Byte strings (`[]char`): searching, trimming, splitting and parsing; compare them with `==` and `<`. Characters
+// are bytes; Unicode belongs to `std.utf` (planned). Nothing here allocates except `copy`, `split`, `lines`,
+// `concat`, `to_upper` and `to_lower`, which return new growable arrays.
 
 // Why `parse_*` rejected its input.
 pub errset ParseErr ( EMPTY, INVALID_DIGIT, OVERFLOW )
 
-// Whether `a` and `b` hold the same bytes.
-pub u1 equal([]char a, []char b) {
-    if a.len != b.len { return false }
-    for i in 0..a.len {
-        if i < b.len && a[i] != b[i] { return false }
-    }
-    true
-}
-
 // Whether `s` starts with `prefix`.
 pub u1 starts_with([]char s, []char prefix) {
     if prefix.len > s.len { return false }
-    equal(s[..prefix.len], prefix)
+    s[..prefix.len] == prefix
 }
 
 // Whether `s` ends with `suffix`.
 pub u1 ends_with([]char s, []char suffix) {
     if suffix.len > s.len { return false }
-    equal(s[s.len - suffix.len..], suffix)
+    s[s.len - suffix.len..] == suffix
 }
 
 // The first index at which `needle` occurs in `s`, or `none`; an empty `needle` occurs at 0.
 pub ?usize find([]char s, []char needle) {
     if needle.len > s.len { return none }
     for i in 0..s.len - needle.len + 1 {
-        if equal(s[i..i + needle.len], needle) { return i }
+        if s[i..i + needle.len] == needle { return i }
     }
     none
 }

@@ -95,6 +95,9 @@ pub struct LangItems {
     pub ordering: Option<DefId>,
     /// `std.cmp::slice_contains`, the membership test `x in s` of arrays and slices (D129)
     pub slice_contains: Option<DefId>,
+    /// `std.cmp::slice_eq` and `std.cmp::slice_order`, the comparisons of arrays and slices (D167)
+    pub slice_eq: Option<DefId>,
+    pub slice_order: Option<DefId>,
     /// `std.fmt::Fmt` and its member `fmt` (D115)
     pub fmt: Option<DefId>,
     pub fmt_fn: Option<DefId>,

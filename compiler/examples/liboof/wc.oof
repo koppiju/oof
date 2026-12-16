@@ -15,7 +15,7 @@ u8 main() {
     for i in 1..env::arg_count() {
         path := env::arg(i) ?? continue
         text := fs::read_text(path) catch e {
-            io::eprintln(f"wc: {path}: {e}".to_str())
+            io::eprintln(f"wc: {path}: {e}")
             status = 1
             continue
         }
