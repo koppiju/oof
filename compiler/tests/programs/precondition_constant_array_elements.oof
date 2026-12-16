@@ -1,0 +1,18 @@
+//@ run
+// The elements of an array that only literals are assigned to are in the range of the literals' constants: reading
+// one (also in a loop over the array, or through a slice of it) proves `d < 7` without a test or `assume`.
+use std.io
+
+[]char day_name(u32 d: d < 7) {
+    names := ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+    names[d as usize]
+}
+
+u8 main() {
+    slots := [3u32, 5, 6]
+    io::println(day_name(slots[0]))
+    for s in slots { io::println(day_name(s)) }
+    weekend := slots[1..]
+    for s in weekend { io::println(day_name(s)) }
+    0
+}

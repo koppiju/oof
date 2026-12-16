@@ -13,7 +13,7 @@
 
 use super::entail::{Known, Truth};
 use super::facts::{Facts, Fact, State, Val};
-use super::term_val;
+use super::query_val;
 use crate::datastructures::ir::mir::Place;
 use crate::datastructures::types::conditions::{ArithOp, CmpOp, Term};
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -49,7 +49,7 @@ pub(super) fn leaves(cx: &Facts, s: &State, t: &Term<Place>) -> Vec<Val> {
             v.extend(leaves(cx, s, rhs));
             v
         }
-        t => term_val(cx, s, t).into_iter().collect(),
+        t => query_val(cx, s, t).into_iter().collect(),
     }
 }
 
@@ -57,7 +57,7 @@ pub(super) fn leaves(cx: &Facts, s: &State, t: &Term<Place>) -> Vec<Val> {
 pub(super) fn resolve(cx: &Facts, s: &State, known: &Known, t: &Term<Place>) -> Option<Affine> {
     let Term::Arith { op, lhs, rhs, ty } = t else {
         // a value that is the same as a constant is the constant (an argument `2` stored into a temporary)
-        let v = term_val(cx, s, t)?;
+        let v = query_val(cx, s, t)?;
         return Some(Affine::new(known.constant(&v).map_or(v, Val::Int), 0));
     };
     let (a, b) = (resolve(cx, s, known, lhs)?, resolve(cx, s, known, rhs)?);

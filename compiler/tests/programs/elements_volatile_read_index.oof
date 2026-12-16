@@ -1,0 +1,20 @@
+//@ compile-fail: the precondition `a[0] < 3` of `idx` is not known to hold here
+// As `elements_volatile_read_link_bits`, with an index precondition: `a[0]` may be anything after `poke`.
+use std.io
+use cix.volatile
+u32 idx(u32 d: d < 3) { t := [10u32, 20, 30]
+    t[d as usize] }
+u0 poke(&[u32; 3] l) {
+    unsafe {
+        src := &l as #&[u32; 3]
+        addr := volatile::read(src as #usize)
+        p := addr as #mut u32
+        *p = 1000000
+    }
+}
+u8 main() {
+    a := [0u32, 1, 2]
+    poke(&a)
+    io::println(f"{idx(a[0])}")
+    0
+}

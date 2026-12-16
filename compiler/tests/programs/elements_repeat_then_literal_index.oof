@@ -1,0 +1,16 @@
+//@ compile-fail: the precondition `b[69] < 3` of `idx` is not known to hold here
+// `b[69]` is 3 after `[3u32; 70]` (index 69 is beyond the indices the repeat literal records), so the hull of
+// the literals at that index must not be taken from the other literal alone.
+use std.io
+u32 chk(u32 d: d < 7) { d }
+u32 idx([]u32 t, u32 d: d < 3) { t[d as usize] }
+u8 main() {
+    mut a := [0u32; 70]
+    a[0] = 0
+    t := [10u32, 20, 30]
+    mut b := [3u32; 70]
+    x := idx(t[..], b[69])
+    b = [1u32, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+    io::println(f"{x} {b[0]}")
+    0
+}

@@ -597,3 +597,17 @@ fn always_failing_needs_every_value_to_fail() {
     // unreachable operations
     assert!(always_failing("u32 f() { x := u32::MAX\n if false { return x + 1 }\n 0 }\nu8 main() { f() as u8 }").is_empty());
 }
+
+/// The elements of an array local assigned only literals of constants, and of the slices of it, are in the range of
+/// the constants (`elements`): a sum of two of them, or a running sum over a constant number of them in a narrow
+/// type, cannot overflow.
+#[test]
+fn ranges_of_elements_of_constant_arrays() {
+    assert!(proven("u8 f() { a := [3u8, 5, 6]\n a[0] + a[2] }"));
+    assert!(proven("u8 f(usize i) { a := [3u8, 5, 6]\n a[i] * 20 }"));
+    assert!(proven("u8 f() { a := [3u8, 5, 6]\n s := a[1..]\n s[0] + 200 }"));
+    // an element written, or a parameter, is any value
+    assert_eq!(checked("u8 f() { mut a := [3u8, 5, 6]\n a[1] = 250\n a[0] + a[1] }"), vec![Add]);
+    assert_eq!(checked("u8 f([u8; 3] a) { a[0] + 1 }"), vec![Add]);
+    assert_eq!(checked("u8 f() { mut a := [3u8, 5, 6]\n s := &mut a\n s[0] = 255\n a[0] + 1 }"), vec![Add]);
+}

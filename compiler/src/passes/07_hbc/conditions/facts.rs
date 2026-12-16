@@ -39,6 +39,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::summaries::{destroyed_places, runs_destructors};
 use super::super::known_results::{KnownResult, known_result};
 use super::super::lengths::{Lengths, Resize, replaces};
+use super::super::elements::Elements;
 use super::super::ranges::ResultRanges;
 use super::super::midpoint::{Form, Midpoints};
 use super::super::types::TypeRel;
@@ -250,6 +251,8 @@ pub(crate) struct Facts<'r> {
     pub axioms: Vec<(Place, CondExpr<Place>)>,
     /// the ranges of the values functions return, if the facts use them ([`Facts::with_result_ranges`])
     results: Option<&'r ResultRanges>,
+    /// the element ranges of the body's constant arrays and of the views of them
+    elements: Elements,
 }
 
 impl<'r> Facts<'r> {
@@ -263,6 +266,7 @@ impl<'r> Facts<'r> {
             midpoints: Midpoints::new(rel, body),
             axioms: axioms(rel, body),
             results: None,
+            elements: Elements::of(rel, body),
         }
     }
 
@@ -324,6 +328,28 @@ impl<'r> Facts<'r> {
         }
         let p = self.normalize(s, p);
         self.trackable(&p).then_some(Val::At(p))
+    }
+
+    /// Whether facts of a state may mention the value: it is not read from a place with an index projection
+    /// ([`Facts::place_val`] names no other place; [`Facts::element_val`] names such places for queries only).
+    pub fn is_tracked(&self, v: &Val) -> bool {
+        v.place().is_none_or(|p| self.trackable(p))
+    }
+
+    /// The value of a term that reads an element of a local with an element range (`slots[0]`, [`Elements`]).
+    /// Such a value is never tracked (no fact of a state mentions a place with an index projection, which may name
+    /// another element once the index changes; [`Facts::is_tracked`]): only queries name it (`query_val` of the
+    /// conditions pass, never the facts a condition establishes), with the facts of its range
+    /// ([`Facts::element_facts`]), which hold for every element.
+    pub fn element_val(&self, p: &Place) -> Option<Val> {
+        self.elements.of_read(p).map(|_| Val::At(p.clone()))
+    }
+
+    /// The facts `lo <= v <= hi` of a value [`Facts::element_val`] names.
+    pub fn element_facts(&self, v: &Val) -> Option<[Fact; 2]> {
+        let Val::At(p) = v else { return None };
+        let (lo, hi) = self.elements.of_read(p)?;
+        Some(between(lo, v, hi))
     }
 
     /// The value of the place if it is a global with a constant value.
@@ -647,6 +673,10 @@ impl<'r> Facts<'r> {
         match rv {
             Rvalue::Use(o) => {
                 let mut out: Vec<Fact> = self.val(s, o).map(|v| Fact::same(d.clone(), v)).into_iter().collect();
+                // an element of a constant array (or of a slice of one) is in the range of its elements
+                if let Some((lo, hi)) = o.place().and_then(|p| self.elements.of_read(p)) {
+                    out.extend(between(lo, &d, hi));
+                }
                 // `i = c`: the lengths known as constants, also relative to `i` (`len = i + (m - c)`), so that a loop
                 // that counts `i` up once per push keeps them
                 if let (Operand::Const(Const::Int { value, .. }), Some(_)) = (o, whole) {
@@ -837,7 +867,7 @@ impl<'r> Facts<'r> {
             return Vec::new();
         }
         let Some(d) = self.place_val(s, dest) else { return Vec::new() };
-        vec![Fact::Le { a: Val::Int(lo), b: d.clone(), k: 0, strict: false }, Fact::Le { a: d, b: Val::Int(hi), k: 0, strict: false }]
+        between(lo, &d, hi).to_vec()
     }
 
     /// The value an argument passes: the value of the operand, or for a link, the value it points to (the receiver
@@ -1118,6 +1148,12 @@ fn shifted(about: Vec<Fact>, v: &Val, k: i128) -> Vec<Fact> {
         }
     }
     out
+}
+
+/// The facts `lo <= v` and `v <= hi`.
+fn between(lo: i128, v: &Val, hi: i128) -> [Fact; 2] {
+    let le = |a: Val, b: Val| Fact::Le { a, b, k: 0, strict: false };
+    [le(Val::Int(lo), v.clone()), le(v.clone(), Val::Int(hi))]
 }
 
 /// `d = x + k` (exact: checked arithmetic panics on overflow).

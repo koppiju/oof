@@ -1,0 +1,12 @@
+//@ panic: integer overflow
+// `a[69] + 1` and `a[68] - ..` are not "always failing": `a` holds ones after the second literal. The program
+// compiles, and the first operation fails at run time.
+use std.io
+u8 main() {
+    mut a := [4294967295u32; 70]
+    x := a[69] + 1
+    y := 100 / (a[68] - 4294967294)
+    a = [1u32, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+    io::println(f"{x} {y} {a[0]}")
+    0
+}

@@ -48,6 +48,7 @@
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters, `destroys` root types) |
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
 //! | [`fusion`] | link-count updates (`l`) that are undone before any check can observe them (count fusion) |
+//! | [`elements`] | element ranges of arrays assigned only literals, and of the slices of them (for `ranges`, `conditions`) |
 //! | [`ranges`] | integer overflow checks (ranges of integer locals, returned values and fields; not in the table) |
 //! | [`versioning`] | overflow and bounds checks of index arithmetic in range loops (guarded unchecked loop copies) |
 //! | [`headers`] | the header fields the remaining operations use, per heap root type (not in the table) |
@@ -83,6 +84,7 @@ pub(crate) mod call_summaries;
 pub(crate) mod conditions;
 pub(crate) mod concurrency;
 pub(crate) mod dataflow;
+pub(crate) mod elements;
 pub(crate) mod emptiness;
 pub(crate) mod erase;
 pub(crate) mod facts;

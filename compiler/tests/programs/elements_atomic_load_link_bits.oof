@@ -1,0 +1,20 @@
+//@ compile-fail: the precondition `a[0] >= 1` of `chk` is not known to hold here
+// As `elements_volatile_read_link_bits`, with `atomic::load` reading the bits of the link.
+use std.io
+use cix.atomic
+use cix.atomic::{Ordering}
+u32 chk(u32 d: d >= 1) { 100 / d }
+u0 poke(&[u32; 3] l) {
+    unsafe {
+        src := &l as #&[u32; 3]
+        addr := atomic::load(src as #usize, Ordering::SeqCst)
+        p := addr as #mut u32
+        *p = 0
+    }
+}
+u8 main() {
+    a := [1u32, 2, 3]
+    poke(&a)
+    io::println(f"{chk(a[0])}")
+    0
+}

@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The elements of a constant array are in the range of its constants: an array variable that is only ever assigned
+  literals of constants, of which no element is assigned and no `mut` link or `[]mut` slice is taken, holds values
+  between the smallest and the largest of them, and so does every shared slice or link of it. `slots := [3u32, 5, 6]`
+  proves `day_name(slots[0])` (`slots[0]` is 3), `for s in slots { day_name(s) }` and the same over `slots[1..]`; the
+  range analysis removes the overflow checks it proves (`a[i] * 20` of `u8` elements up to 6). A parameter slice says
+  nothing about its elements.
 - Preconditions, conditions of variables and division checks use the range of the values a function returns: the
   compiler already computed it for overflow checks (for every function returning an integer, the hull of what it
   returns on all paths, with the ranges of its callees), and now `day_name(two())` with `u32 two() { 2 }`, a

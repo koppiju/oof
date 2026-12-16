@@ -64,8 +64,10 @@ follows the ranges of integer variables through constants, conversions from narr
 is in `0..=255`), remainders, masks and comparisons, so the counter of `while i < n { ..; i += 1 }` and a hash
 `h = (h * 131 + b as i64) % M` run without checks. It also knows the range of a field that every store in the
 program keeps in bounds (`this.state = (this.state * a + c) % m`), unless the field is written through a link or
-raw pointer to it or is reachable by foreign code. The observable behaviour does not change: an operation that can
-overflow keeps its check. `--hbc=full` keeps every check.
+raw pointer to it or is reachable by foreign code. *Preview:* it also knows the elements of an array variable
+that is only ever assigned literals of constants and of which no `mut` link or `[]mut` slice is taken
+(`a := [3u8, 5, 6]`: `a[i]` and every element of `a[1..]` are in `3..=6`). The observable behaviour does not change:
+an operation that can overflow keeps its check. `--hbc=full` keeps every check.
 
 Index arithmetic that grows with the counter of a `for j in lo..hi` loop (`a[i * n + j]` with unsigned `i` and `n`
 that do not change in the loop) is checked once before the loop, for the last value of `j`: if neither the
