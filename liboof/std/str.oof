@@ -5,6 +5,8 @@
 // Why `parse_*` rejected its input.
 pub errset ParseErr ( EMPTY, INVALID_DIGIT, OVERFLOW )
 
+use .mem
+
 // Whether `s` starts with `prefix`.
 pub u1 starts_with([]char s, []char prefix) {
     if prefix.len > s.len { return false }
@@ -74,11 +76,7 @@ pub []char trim_end([]char s) {
 pub []char trim([]char s) { trim_end(trim_start(s)) }
 
 // A copy of `s`.
-pub [char] copy([]char s) {
-    mut [char] out = new [char]
-    for c in s { out.push(c) }
-    out
-}
+pub [char] copy([]char s) { mem::to_array(s) }
 
 // The parts of `s` between the occurrences of the byte `sep`, as copies (`"a,,b"` → `"a"`, `""`, `"b"`).
 pub [[char]] split([]char s, char sep) {
@@ -122,7 +120,7 @@ pub [[char]] lines([]char s) {
 // `a` followed by `b`, as a new string.
 pub [char] concat([]char a, []char b) {
     mut out := copy(a)
-    for c in b { out.push(c) }
+    mem::append(&mut out, b)
     out
 }
 

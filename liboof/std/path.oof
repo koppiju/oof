@@ -1,5 +1,7 @@
 // Paths as byte strings with `/` as separator (POSIX). Pure functions: nothing here touches the file system.
 
+use .mem
+
 // The separator of path components.
 pub char SEPARATOR = '/'
 
@@ -20,12 +22,12 @@ u1 ends_with_separator([]char p) {
 pub [char] join([]char base, []char rest) {
     mut [char] out = new [char]
     if is_absolute(rest) || base.len == 0 {
-        for c in rest { out.push(c) }
+        mem::append(&mut out, rest)
         return out
     }
-    for c in base { out.push(c) }
+    mem::append(&mut out, base)
     if !ends_with_separator(base) { out.push(SEPARATOR) }
-    for c in rest { out.push(c) }
+    mem::append(&mut out, rest)
     out
 }
 

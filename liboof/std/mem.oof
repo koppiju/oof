@@ -1,0 +1,27 @@
+// Copying elements between slices and growable arrays. Every function is proven statically (no bounds checks).
+
+// Appends copies of the elements of `items` to `out`, in order.
+pub u0 append[T: Copy](&mut [T] out, []T items) {
+    for x in items { out.push(x) }
+}
+
+// A new growable array with copies of the elements of `items`.
+pub [T] to_array[T: Copy]([]T items) {
+    mut [T] out = new [T]
+    append(&mut out, items)
+    out
+}
+
+// Copies the elements of `src` to the start of `dst`, as many as both have; returns their number.
+pub usize copy[T: Copy]([]mut T dst, []T src) {
+    mut usize n = 0
+    for i in 0..dst.len {
+        if i < dst.len {
+            if i < src.len {
+                dst[i] = src[i]
+                n += 1
+            }
+        }
+    }
+    n
+}

@@ -77,6 +77,9 @@ impl Cx<'_> {
     /// an assembler label (`OOFRT_SYMBOL`), so that its oof signature never clashes with a declaration of the same
     /// function in a system header the runtime includes (`#char malloc(usize)` against `void *malloc(size_t)`).
     pub(crate) fn fn_name(&mut self, def: DefId) -> String {
+        if self.bodies.contains_key(&def) {
+            self.referenced.insert(def);
+        }
         let is_extern = self.typed.fns.get(&def).map(|s| s.is_extern).unwrap_or(false);
         let symbol = (is_extern && !self.bodies.contains_key(&def)).then(|| self.program.def(def).name.clone());
         let name = match &symbol {
