@@ -1024,12 +1024,16 @@ impl<'r> Ranges<'r> {
     /// with their type and the new interval (to be stored with [`Self::narrow`]).
     fn joined_ranges(&self, acc: &State, new: &State, widen: bool) -> Vec<(Local, IntTy, Interval)> {
         let exhausted = acc.growths >= WIDENING_STEPS;
+        // both maps list their locals in increasing order: one walk over `new` finds the interval of each local
+        let mut in_new = new.ranges.iter().peekable();
         acc.ranges
             .iter()
             .filter_map(|(l, old)| {
                 let int = self.int(l);
                 let all = Interval::of(int);
-                let mut joined = old.hull(self.local(new, l, int));
+                while in_new.next_if(|(n, _)| *n < l).is_some() {}
+                let other = in_new.next_if(|(n, _)| *n == l).map_or(all, |(_, r)| *r);
+                let mut joined = old.hull(other);
                 if joined == *old {
                     return None;
                 }
