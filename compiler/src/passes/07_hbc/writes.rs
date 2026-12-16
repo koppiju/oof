@@ -38,21 +38,24 @@
 //! ([`Writes::keeps_value`]).
 //!
 //! *Soundness.* A length of a caller's array changes only by a `push`/`pop` on it, by a write of a value containing it
-//! (the handle), or by a write that makes a place of the caller name another array; the callee and everything it
-//! runs see the caller's arrays only through dereferences (the caller's locals are reachable only through links), so
-//! each such operation is one of the cases above, at the type of the array (an array of another type is another
-//! array). A place of the caller names another array only if a pointer (link, owner, raw pointer) on its path, or
-//! a slice it indexes, is overwritten: a value of that type, which is in `redirects` (or its type is unknown,
-//! `redirects_any`). Types are those of the values written, except through raw pointers, whose target type a cast
-//! may have changed: such a write, and every write of foreign code, is accounted for by the types of the values the
-//! program hands out as raw pointers (obligations 7 and 11 of unsafe code), which [`foreign_effects`] collects. Slices are values: their length changes only by a write of the slice, which for a caller's slice is a write
-//! through a dereference (a replacement of its type); a slice in a local no link points into cannot change by a call
-//! at all, which [`super::lengths::Lengths::volatile`] says. For values the argument is the same: the callee reaches
-//! a caller's storage only through dereferences and globals, every write it (or a function it runs) makes there is a
-//! write of a place of a known type (raw pointers aside, accounted for as above), and a write changes the value at a
-//! caller's place only if the two places overlap, which for places of well-typed storage means that the type of one
-//! is stored inline in the type of the other; and it makes the caller's place name other storage only if it
-//! overwrites a link, owner, raw pointer or slice on the way to it, which overlaps that pointer the same way.
+//! (the handle), or by a write that makes a place of the caller name another array; the callee and everything it runs
+//! see the caller's arrays only through dereferences (the caller's locals are reachable only through links), so each
+//! such operation is one of the cases above, at the type of the array (an array of another type is another array). A
+//! place of the caller names another array only if a pointer (link, owner, raw pointer) on its path, or a slice it
+//! indexes, is overwritten: a value of that type, which is in `redirects` (or its type is unknown, `redirects_any`).
+//! Types are those of the values written, except through raw pointers, whose target type a cast may have changed: such
+//! a write, and every write of foreign code, is accounted for by the types of the values the program hands out as raw
+//! pointers (obligations 7 and 11 of unsafe code), which [`foreign_effects`] collects. Slices are values: their length
+//! changes only by a write of the slice, which for a caller's slice is a write through a dereference (a replacement of
+//! its type); a slice in a local no link points into cannot change by a call at all, which
+//! [`super::lengths::Lengths::volatile`] says. For values the argument is the same: the callee reaches a caller's
+//! storage only through dereferences and globals, every write it (or a function it runs) makes there is a write of a
+//! place of a known type (raw pointers aside, accounted for as above), and a write changes the value at a caller's
+//! place only if the two places overlap, which for places of well-typed storage means that the type of one is stored
+//! inline in the type of the other, or if it replaces a growable array the place is an element of, which overlaps the
+//! array's handle the same way (elements are not stored inline in it); and it makes the caller's place name other
+//! storage only if it overwrites a link, owner, raw pointer or slice on the way to it, which overlaps that pointer the
+//! same way.
 
 use std::collections::BTreeSet;
 
@@ -117,9 +120,12 @@ impl Writes {
     /// links may point into, the caller's analyses end the facts at every call.)
     ///
     /// The value changes if a written place overlaps `q` (a written type contains the type of `q`, or is part of
-    /// it), or overlaps a pointer on the way to `q` after the first one (a write that redirects the place). The
-    /// first pointer is held by a local of the caller, which the callee cannot write; in a global every part is
-    /// reachable.
+    /// it), or overlaps a pointer on the way to `q` after the first one (a write that redirects the place), or the
+    /// handle of a growable array `q` lies in an element of. Overlap is inline containment, which stops at a handle:
+    /// the elements live in storage of their own (a `[usize]` in a struct `W` holds no `usize` inline), so a write
+    /// of a `W` or of a `[[usize]]` replaces the elements of the arrays in it without overlapping them; it overlaps
+    /// the handle on the way. The first pointer is held by a local of the caller, which the callee cannot write; in
+    /// a global every part is reachable.
     pub fn keeps_value(
         &self,
         rel: &TypeRel,
@@ -143,7 +149,11 @@ impl Writes {
         };
         let overlaps = |t: TyId| self.values.iter().any(|w| *w == t || rel.inline_in(t, *w) || rel.inline_in(*w, t));
         let part = |k: usize| Place { projection: q.projection[..k].to_vec(), ..q.clone() };
-        let mut parts = (start..=len).filter(|k| *k == len || pointer_step(*k));
+        let into_array = |k: usize| {
+            matches!(q.projection[k], Projection::Index(_) | Projection::ConstIndex(_))
+                && place_ty(&part(k)).is_none_or(|t| matches!(rel.kind(t), TyKind::Buffer(_)))
+        };
+        let mut parts = (start..=len).filter(|k| *k == len || pointer_step(*k) || into_array(*k));
         parts.all(|k| place_ty(&part(k)).is_some_and(|t| !overlaps(t)))
     }
 
