@@ -19,6 +19,18 @@
 //!   pointer, a context start, a wait for a context, an intrinsic that moves values behind links (`swap`,
 //!   `replace`, the `cix` intrinsics that access memory) or a function without a body that is not foreign makes the
 //!   summary unknown; a pure `cix` operation (arithmetic, `sqrt`, `max`, ..) changes nothing;
+//! - printing changes nothing either: it reads the values of its holes (numbers, `u1`, `char`, `[]char`; the `fmt`
+//!   method of another type is a call of its own) and writes only to the console or to the runtime's text behind the
+//!   sink of a `Formatter`, memory that no place of the program names (the program reads it through foreign
+//!   functions, `oofrt_text_data`, whose results [`foreign_effects`] accounts for); so do the queries `len`,
+//!   `cancelled`, `unlinked`, `owns`, `unviewed` and `unlocked`, which only read;
+//! - a task started by a context runs while its starter goes on, but never changes a fact the starter holds: it
+//!   receives copies and moved values (the isolation checks of the start), locals passed by link, which it holds a
+//!   view on until the join (the starter's own accesses to them are checked against the view, and facts about a
+//!   local whose address is taken end at every call), and shared-mutable `sync` storage, written only under its lock
+//!   (facts about it end where locks are taken and released, and one about a shared-mutable local never survives a
+//!   call: [`Lengths::value_survives_call`]). The start itself and the waits for the task (`join`, `cancel`, after
+//!   which its writes are visible) make the summary unknown;
 //! - a foreign (`extern`) function writes the arrays, slices and pointers of the program only within the values
 //!   whose address the program hands to foreign code, and within what it reaches from them ([`foreign_effects`],
 //!   obligation 11 of unsafe code); it runs oof code only through function pointers it finds there, so it also
@@ -248,6 +260,7 @@ fn own_effects(rel: &TypeRel, body: &Body, foreign: &Writes) -> Option<Writes> {
                     }
                 }
             }
+            // (they write no memory of the program: see the module documentation)
             Callee::Intrinsic {
                 kind:
                     Intrinsic::Println
