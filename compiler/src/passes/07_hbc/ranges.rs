@@ -55,6 +55,7 @@ mod failures;
 mod fields;
 mod interval;
 mod lookups;
+mod orders;
 mod reach;
 mod refined;
 
@@ -64,6 +65,7 @@ use std::rc::Rc;
 use self::fields::{Field, Unanalysed, declared_int, int_field};
 use self::interval::Interval;
 use self::lookups::{Lookups, Reads};
+use self::orders::Orders;
 use self::refined::{Intervals, Refined};
 pub(crate) use self::reach::{CallSite, Reach, reach};
 use super::dataflow::{Edges, forward_at, loop_heads, on_all_edges};
@@ -453,7 +455,7 @@ struct State {
     cmps: FxHashMap<Local, Cmp>,
     /// `(a, b)`: the tracked locals hold `a <= b` (from branches and copies). Intervals cannot express how two
     /// unknown values relate: these facts prove `b - a` non-negative and turn `a != b` into `a < b`
-    orders: BTreeSet<(Local, Local)>,
+    orders: Orders,
     /// the boolean locals holding a known constant
     bools: FxHashMap<Local, bool>,
     /// `(c, v) -> intervals`: whenever the boolean local `c` holds `v`, the locals are in these intervals (in
@@ -473,8 +475,7 @@ impl State {
             if x == b {
                 return true;
             }
-            let larger = self.orders.range((x, Local(0))..=(x, Local(u32::MAX))).map(|(_, y)| *y);
-            pending.extend(larger.filter(|y| seen.insert(*y)));
+            pending.extend(self.orders.above(x).filter(|y| seen.insert(*y)));
         }
         false
     }
