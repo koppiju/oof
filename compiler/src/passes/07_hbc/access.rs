@@ -695,9 +695,9 @@ pub(crate) fn erasable_context_views<S: BuildHasher>(
     for r in &readers {
         at_point.entry((r.id.item, r.at)).or_default().push(r);
     }
-    // the roots of the views of each reader, computed once for all the context views that test it, and the roots
-    // of the views judged at each reader
-    let reader_roots: Vec<OnceCell<BTreeSet<ViewRoot>>> = readers.iter().map(|_| Default::default()).collect();
+    // the roots of the views of each reader (and whether the shared root is one of them), computed once for all the
+    // context views that test it, and the roots of the views judged at each reader
+    let reader_roots: Vec<OnceCell<(BTreeSet<ViewRoot>, bool)>> = readers.iter().map(|_| Default::default()).collect();
     let reader_at: Vec<RootsAt> = readers.iter().map(|r| regions.at(r.at)).collect();
     let reader_anchors: Vec<OnceCell<PrivateAnchors>> = readers.iter().map(|_| OnceCell::new()).collect();
     let mut out = HashSet::new();
@@ -720,8 +720,12 @@ pub(crate) fn erasable_context_views<S: BuildHasher>(
                 if !(r.writes || view.exclusive) {
                     return false;
                 }
-                let roots = reader_roots[k].get_or_init(|| reader_at[k].view_roots(r.site));
-                let shared = roots.contains(&ViewRoot::Shared) && r.types.intersects(&view.types);
+                let (roots, on_shared) = reader_roots[k].get_or_init(|| {
+                    let roots = reader_at[k].view_roots(r.site);
+                    let on_shared = roots.contains(&ViewRoot::Shared);
+                    (roots, on_shared)
+                });
+                let shared = *on_shared && r.types.intersects(&view.types);
                 let held = held_at.get(&r.id).is_some_and(|h| h.contains(i));
                 // (a private root of the reader lies under the view only if they may share one)
                 let same_private = || {
@@ -731,7 +735,7 @@ pub(crate) fn erasable_context_views<S: BuildHasher>(
                         roots.iter().any(|x| on.contains(x))
                     }
                 };
-                shared || held && (roots.contains(&ViewRoot::Shared) || same_private())
+                shared || held && (*on_shared || same_private())
             };
             let observers: Vec<InstrId> =
                 readers.iter().enumerate().filter(|r| observes(*r)).map(|(_, r)| r.id).collect();
