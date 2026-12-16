@@ -1,0 +1,17 @@
+//@ compile-fail: the precondition `(get(a[..], b[..], 1)) < 3` of `idx` is not known to hold here
+// As `element_result_param_written_through_link`: the result of `get` may be 50 (an element of `b`), no index of `t`.
+use std.io
+u32 idx([]u32 t, u32 d: d < 3) { t[d as usize] }
+u32 get(mut []u32 s, []u32 other, usize i) {
+    q := &mut s
+    *q = other
+    s[i]
+}
+u8 main() {
+    a := [1u32, 2, 2]
+    t := [10u32, 20, 30]
+    mut b := [3u32, 3, 3]
+    b[0] = 50
+    io::println(f"{idx(t[..], get(a[..], b[..], 1))}")
+    0
+}

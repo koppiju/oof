@@ -611,3 +611,12 @@ fn ranges_of_elements_of_constant_arrays() {
     assert_eq!(checked("u8 f([u8; 3] a) { a[0] + 1 }"), vec![Add]);
     assert_eq!(checked("u8 f() { mut a := [3u8, 5, 6]\n s := &mut a\n s[0] = 255\n a[0] + 1 }"), vec![Add]);
 }
+
+/// The range of an element a function returns of a slice parameter is that of the constant array its caller passes.
+#[test]
+fn ranges_of_elements_returned_by_callees() {
+    let o = run("u8 slot([]u8 s, usize i) { s[i] }\nu8 f(usize i) { a := [3u8, 5, 6]\n slot(a[..], i) * 20 }\n\
+                 u8 g([]u8 v, usize i) { slot(v, i) * 20 }\nu8 main() { 0 }");
+    assert!(o.all_unchecked("f"));
+    assert_eq!(o.checked("g"), vec![Mul]);
+}

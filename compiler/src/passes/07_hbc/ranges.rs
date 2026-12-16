@@ -59,6 +59,7 @@ mod reach;
 mod refined;
 
 use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
 use self::failures::Failure;
 use self::fields::{Field, Unanalysed, declared_int, int_field};
@@ -67,7 +68,7 @@ use self::lookups::{Lookups, Reads};
 use self::refined::{Intervals, Refined};
 pub(crate) use self::reach::{CallSite, Reach, reach};
 use super::dataflow::{Edges, forward_at, loop_heads, on_all_edges};
-use super::elements::Elements;
+use super::elements::{self, ElementResults, Elements};
 use super::known_results::{KnownResult, known_result};
 use super::length_bound::{MAX_LEN, bounded_length};
 use super::local_map::LocalMap;
@@ -104,6 +105,10 @@ struct Summaries {
     /// *field range invariants*: for integer fields of structs, an interval containing every value a
     /// load of the field yields. A field without an entry may hold any value of its type
     fields: HashMap<Field, Interval>,
+    /// the functions returning an element of one of their view parameters ([`ElementResults`]): a call passing a
+    /// constant array (or a view of one) for it returns a value in the range of its elements. The same in every
+    /// round (a property of the bodies alone)
+    element_results: Rc<ElementResults>,
 }
 
 /// What a body contributes to the summaries.
@@ -139,20 +144,33 @@ impl BodyResults {
 /// [`Summaries::returns`] of the analysis and hold in every execution in which every call established the
 /// preconditions of its callee (see [`summaries_with_results`]); the conditions pass ([`super::conditions`]) reads
 /// them at calls.
+/// With them come the element results of the program ([`ElementResults`]).
 #[derive(Debug, Default)]
-pub(crate) struct ResultRanges(HashMap<DefId, Interval>);
+pub(crate) struct ResultRanges {
+    returns: HashMap<DefId, Interval>,
+    element_results: Rc<ElementResults>,
+}
 
 impl ResultRanges {
+    fn of_summaries(summaries: Summaries) -> ResultRanges {
+        ResultRanges { returns: summaries.returns, element_results: summaries.element_results }
+    }
+
     /// The bounds `(lo, hi)` of the values `f` returns (of the payloads, for an optional), if more is known than
     /// its return type.
     pub(crate) fn of(&self, f: DefId) -> Option<(i128, i128)> {
-        self.0.get(&f).map(|r| (r.lo, r.hi))
+        self.returns.get(&f).map(|r| (r.lo, r.hi))
+    }
+
+    /// The position of the view parameter whose element `f` returns, if it returns one ([`ElementResults`]).
+    pub(crate) fn element_result(&self, f: DefId) -> Option<usize> {
+        self.element_results.get(&f).copied()
     }
 }
 
 /// The result range summaries of the program `bodies`.
 pub(crate) fn result_ranges(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> ResultRanges {
-    ResultRanges(summaries_with_results(rel, bodies).0.returns)
+    ResultRanges::of_summaries(summaries_with_results(rel, bodies).0)
 }
 
 /// Turns every integer `Add`, `Sub` and `Mul` of the bodies that is proven not to overflow, and every shift whose
@@ -179,7 +197,7 @@ pub(crate) fn elide_overflow_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId,
             }
         }
     }
-    ResultRanges(summaries.returns)
+    ResultRanges::of_summaries(summaries)
 }
 
 /// The errors of the operations of the bodies that always fail ([`failures`]), in the order of the bodies and of the
@@ -252,10 +270,11 @@ impl OverflowProver {
 /// summary entry it read changed ([`lookups`]): with the same entries it gives the same results.
 fn summaries_with_results(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> (Summaries, HashMap<DefId, BodyResults>) {
     let unanalysed = Unanalysed::of_program(rel, bodies);
-    let mut summaries = Summaries::default();
+    let element_results = Rc::new(elements::element_results(rel, bodies));
+    let mut summaries = Summaries { element_results: element_results.clone(), ..Summaries::default() };
     let mut results: HashMap<DefId, BodyResults> = HashMap::new();
     for _ in 0..SUMMARY_ROUNDS {
-        let mut next = Summaries::default();
+        let mut next = Summaries { element_results: element_results.clone(), ..Summaries::default() };
         for (def, body) in bodies {
             if results.get(def).is_none_or(|r| !r.reads.agree_with(&summaries)) {
                 results.insert(*def, BodyResults::of(rel, body, &summaries));
@@ -822,11 +841,15 @@ impl<'r> Ranges<'r> {
         }
     }
 
-    /// The interval of the values a callee returns, if more is known than its return type.
-    fn returned(&self, callee: &Callee) -> Option<Interval> {
-        match callee {
-            Callee::Fn(f) => self.summaries.returned(*f),
-            _ => None,
+    /// The interval of the values a call of `callee` with the arguments `args` returns, if more is known than its
+    /// return type: its result range summary, met with the element range of the argument it returns an element of.
+    fn returned(&self, callee: &Callee, args: &[Operand]) -> Option<Interval> {
+        let Callee::Fn(f) = callee else { return None };
+        let summary = self.summaries.returned(*f);
+        let element = self.summaries.element_result(*f).and_then(|k| self.elements.of_argument(args.get(k)?));
+        match element.and_then(|(lo, hi)| Interval::new(lo, hi)) {
+            Some(element) => Some(summary.map_or(element, |r| r.meet(element).unwrap_or(r))),
+            None => summary,
         }
     }
 
@@ -835,15 +858,15 @@ impl<'r> Ranges<'r> {
         let TerminatorKind::Call { callee, args, destination, .. } = &self.body.blocks[b].terminator.kind else { return };
         let Some(d) = destination.whole_local() else { return };
         if let Some(int) = self.payloads[d.0 as usize] {
-            return Self::assign(s, d, int, self.returned(callee));
+            return Self::assign(s, d, int, self.returned(callee, args));
         }
         let Some(int) = self.tracked[d.0 as usize] else { return Self::forget(s, d) };
-        let Some(known) = known_result(self.rel, callee) else { return Self::assign(s, d, int, self.returned(callee)) };
+        let Some(known) = known_result(self.rel, callee) else { return Self::assign(s, d, int, self.returned(callee, args)) };
         // (from the arguments before the assignment, which may be to one of them: `n = n.max(1)`)
         let arguments: Vec<Option<(Interval, Option<Local>)>> = args.iter().map(|a| self.argument(s, b, a)).collect();
         let arg = |i: usize| arguments.get(i).copied().flatten();
         let range = known_range(known, &arg, int);
-        let range = self.returned(callee).map_or(Some(range), |r| r.meet(range));
+        let range = self.returned(callee, args).map_or(Some(range), |r| r.meet(range));
         Self::assign(s, d, int, range);
         let others = |i: usize| arg(i).and_then(|(_, l)| l).filter(|l| *l != d);
         match known {
@@ -1133,9 +1156,9 @@ impl<'r> Ranges<'r> {
                 self.statement(&mut s, &st.kind);
             }
             match (&bb.terminator.kind, returns) {
-                (TerminatorKind::Call { callee, destination, .. }, _) => {
+                (TerminatorKind::Call { callee, args, destination, .. }, _) => {
                     if let Some((field, int)) = int_field(self.rel, self.body, destination) {
-                        record_store(&mut summary.stores, field, in_type(self.returned(callee), int));
+                        record_store(&mut summary.stores, field, in_type(self.returned(callee, args), int));
                     }
                 }
                 (TerminatorKind::Return, Some(int)) => {

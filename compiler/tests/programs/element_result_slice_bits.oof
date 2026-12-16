@@ -1,0 +1,22 @@
+//@ compile-fail: the precondition `(get(v, 0)) >= 1` of `chk` is not known to hold here
+// `poke` reads the data pointer of its slice with `volatile::read` and writes the first element: the element
+// result of `get` gets no range from `a`.
+use std.io
+use cix.volatile
+u32 chk(u32 d: d >= 1) { 100 / d }
+u32 get([]u32 s, usize i) { s[i] }
+u0 poke([]u32 v) {
+    unsafe {
+        src := &v as #[]u32
+        addr := volatile::read(src as #usize)
+        p := addr as #mut u32
+        *p = 0
+    }
+}
+u8 main() {
+    a := [1u32, 2, 3]
+    v := a[..]
+    poke(v)
+    io::println(f"{chk(get(v, 0))}")
+    0
+}

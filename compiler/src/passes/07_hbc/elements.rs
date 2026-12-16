@@ -30,10 +30,11 @@
 
 use super::types::TypeRel;
 use crate::datastructures::ir::mir::{
-    Body, Const, Local, Operand, Place, Projection, RtOp, Rvalue, StatementKind, TerminatorKind,
+    Body, Const, Local, Operand, Place, Projection, RETURN_PLACE, RtOp, Rvalue, StatementKind, TerminatorKind,
 };
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::utils::fx_hash::FxHashMap;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// The most indices of a `Repeat` literal that get an entry of their own (the others read the hull of all elements).
 const MAX_INDICES: u64 = 64;
@@ -161,6 +162,12 @@ impl Elements {
             _ => None,
         }
     }
+
+    /// The range of the elements of the sequence an argument passes, if it is a whole local with an element range
+    /// (a constant array, or a view of constant arrays): the elements a callee reads through the parameter.
+    pub(crate) fn of_argument(&self, a: &Operand) -> Option<Bounds> {
+        self.ranges.get(&a.place()?.whole_local()?)?.all
+    }
 }
 
 impl Range {
@@ -191,16 +198,20 @@ fn hull(a: Option<Bounds>, b: Option<Bounds>) -> Option<Bounds> {
 
 /// The kind of a local of type `ty` for element ranges, if any.
 fn kind(rel: &TypeRel, ty: TyId) -> Option<Kind> {
-    let scalar = |t: TyId| matches!(rel.kind(t), TyKind::Int(_) | TyKind::Char);
     match rel.kind(ty) {
-        TyKind::Array { elem, .. } if scalar(*elem) => Some(Kind::Array),
-        TyKind::Slice { mutable: false, elem } if scalar(*elem) => Some(Kind::View),
+        TyKind::Array { elem, .. } if scalar(rel, *elem) => Some(Kind::Array),
+        TyKind::Slice { mutable: false, elem } if scalar(rel, *elem) => Some(Kind::View),
         TyKind::Link { mutable: false, target, .. } => match rel.kind(*target) {
-            TyKind::Array { elem, .. } if scalar(*elem) => Some(Kind::View),
+            TyKind::Array { elem, .. } if scalar(rel, *elem) => Some(Kind::View),
             _ => None,
         },
         _ => None,
     }
+}
+
+/// Whether the type is an integer or character type (the values the range analysis has intervals for).
+fn scalar(rel: &TypeRel, ty: TyId) -> bool {
+    matches!(rel.kind(ty), TyKind::Int(_) | TyKind::Char)
 }
 
 /// The range of a literal array of constants (`[3, 5, 6]`, `[0; 8]`).
@@ -236,4 +247,117 @@ fn viewed(rv: &Rvalue) -> Option<Local> {
         _ => return None,
     };
     place.whole_local().filter(|_| place.global.is_none())
+}
+
+/// The *element results* of a program: for functions returning an integer or character, the parameter (by its
+/// position among the arguments) whose element every returned value is, if there is one (`u32 slot([]u32 slots,
+/// usize i) { slots[i] }` returns an element of argument 0). A call passing a local with an element range for that
+/// argument returns a value in that range ([`Elements::of_argument`]).
+///
+/// *Soundness.* The parameter is a shared slice or a shared link to an array that is not shared-mutable, that the
+/// body never assigns and that no link through which it may change is taken of (`&mut s` passed on or written
+/// through would make it another sequence: [`TypeRel::writable_through_links`]), so it holds the sequence the caller
+/// passed for the whole call; every assignment to the return place copies an element
+/// read through it or a local that holds one ([`holders`]), so the value returned is an element the sequence held
+/// at some point of the call. For an argument with an element range, every element its sequence ever holds is in
+/// the range (see the module documentation), so the result is too.
+pub(crate) type ElementResults = FxHashMap<DefId, usize>;
+
+/// The element results of the program `bodies` (see [`ElementResults`]).
+pub(crate) fn element_results(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> ElementResults {
+    let mut out = ElementResults::default();
+    for (def, body) in bodies {
+        if !scalar(rel, body.locals[RETURN_PLACE.0 as usize].ty) {
+            continue;
+        }
+        let views = (1..=body.arg_count).filter(|i| kind(rel, body.locals[*i].ty) == Some(Kind::View));
+        let mut views = views.peekable();
+        if views.peek().is_none() {
+            continue;
+        }
+        let written = written_locals(body);
+        let writable = rel.writable_through_links(body);
+        // the parameter keeps the caller's sequence: no write names it, none goes through a link to it
+        let kept = |i: usize| !written[i] && !body.locals[i].sync && !writable.contains(&Local(i as u32));
+        let returns_element = |i: usize| holders(body, Local(i as u32), &written, &writable, rel)[RETURN_PLACE.0 as usize];
+        if let Some(i) = views.find(|i| kept(*i) && returns_element(*i)) {
+            out.insert(*def, i - 1);
+        }
+    }
+    out
+}
+
+/// For each local of the body: whether the body writes (a part of) it: an assignment, a call result, a `none` or the
+/// result of a memory-predicate test stored in it.
+fn written_locals(body: &Body) -> Vec<bool> {
+    let mut written = vec![false; body.locals.len()];
+    for bb in &body.blocks {
+        for st in &bb.statements {
+            if let StatementKind::Assign(p, _) | StatementKind::SetNone(p) | StatementKind::Rt(RtOp { test: Some(p), .. }) = &st.kind
+                && p.global.is_none()
+            {
+                written[p.local.0 as usize] = true;
+            }
+        }
+        if let TerminatorKind::Call { destination: p, .. } = &bb.terminator.kind
+            && p.global.is_none()
+        {
+            written[p.local.0 as usize] = true;
+        }
+    }
+    written
+}
+
+/// For each local of the body: whether every value it holds is an element read through the view parameter `p`
+/// (`p[i]`, `(*p)[k]`). The greatest set of integer and character locals (the return place or locals that are not
+/// parameters), not shared-mutable and not changed through links, that are written (`written`) and only by whole
+/// assignments of copies of such elements or of other locals of the set: no call result, `none`, test result or
+/// part is stored in them. `writable`: the locals that may change through links.
+fn holders(body: &Body, p: Local, written: &[bool], writable: &FxHashSet<Local>, rel: &TypeRel) -> Vec<bool> {
+    let mut holds: Vec<bool> = (0..body.locals.len())
+        .map(|i| {
+            let candidate = (i == 0 || i > body.arg_count) && written[i];
+            candidate && scalar(rel, body.locals[i].ty) && !body.locals[i].sync && !writable.contains(&Local(i as u32))
+        })
+        .collect();
+    let element_of_p = |q: &Place| {
+        q.global.is_none()
+            && q.local == p
+            && matches!(
+                q.projection.as_slice(),
+                [Projection::Index(_) | Projection::ConstIndex(_)]
+                    | [Projection::Deref, Projection::Index(_) | Projection::ConstIndex(_)]
+            )
+    };
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for bb in &body.blocks {
+            let statements = bb.statements.iter().filter_map(|st| match &st.kind {
+                StatementKind::Assign(dest, rv) => Some((dest, Some(rv))),
+                StatementKind::SetNone(dest) | StatementKind::Rt(RtOp { test: Some(dest), .. }) => Some((dest, None)),
+                _ => None,
+            });
+            let call = match &bb.terminator.kind {
+                TerminatorKind::Call { destination, .. } => Some((destination, None)),
+                _ => None,
+            };
+            for (dest, rv) in statements.chain(call) {
+                if dest.global.is_some() || !holds[dest.local.0 as usize] {
+                    continue;
+                }
+                let copies_element = match rv {
+                    Some(Rvalue::Use(Operand::Copy(q) | Operand::Move(q))) => {
+                        element_of_p(q) || q.whole_local().is_some_and(|x| holds[x.0 as usize])
+                    }
+                    _ => false,
+                };
+                if dest.whole_local().is_none() || !copies_element {
+                    holds[dest.local.0 as usize] = false;
+                    changed = true;
+                }
+            }
+        }
+    }
+    holds
 }

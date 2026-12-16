@@ -851,23 +851,25 @@ impl<'r> Facts<'r> {
                 let target = self.normalize(s, destination);
                 s.extend(self.about_new_value(&target, result));
             }
-            let range = self.result_range_facts(s, callee, destination);
+            let range = self.result_range_facts(s, callee, args, destination);
             s.extend(range);
         }
     }
 
-    /// The facts `lo <= dest` and `dest <= hi` about the integer value a call of `callee` returned to `dest` (just
-    /// written), if its result range summary is `lo..=hi` ([`ResultRanges`]). Only integer and `char` results: the
+    /// The facts `lo <= dest` and `dest <= hi` about the integer value a call of `callee` with the arguments `args`
+    /// returned to `dest` (just written): `lo..=hi` is its result range summary ([`ResultRanges`]), or the element
+    /// range of the argument whose element it returns (both, if both are known). Only integer and `char` results: the
     /// summary of a function returning an optional is about its payload, not about the value `dest` holds.
-    fn result_range_facts(&self, s: &State, callee: &Callee, dest: &Place) -> Vec<Fact> {
+    fn result_range_facts(&self, s: &State, callee: &Callee, args: &[Operand], dest: &Place) -> Vec<Fact> {
         let (Some(results), Callee::Fn(f)) = (self.results, callee) else { return Vec::new() };
-        let Some((lo, hi)) = results.of(*f) else { return Vec::new() };
+        let element = results.element_result(*f).and_then(|k| self.elements.of_argument(args.get(k)?));
+        let ranges: Vec<(i128, i128)> = results.of(*f).into_iter().chain(element).collect();
         let ty = self.rel.place_ty(&self.body.locals, dest).map(|t| self.rel.kind(t));
-        if !matches!(ty, Some(TyKind::Int(_) | TyKind::Char)) {
+        if ranges.is_empty() || !matches!(ty, Some(TyKind::Int(_) | TyKind::Char)) {
             return Vec::new();
         }
         let Some(d) = self.place_val(s, dest) else { return Vec::new() };
-        between(lo, &d, hi).to_vec()
+        ranges.into_iter().flat_map(|(lo, hi)| between(lo, &d, hi)).collect()
     }
 
     /// The value an argument passes: the value of the operand, or for a link, the value it points to (the receiver
