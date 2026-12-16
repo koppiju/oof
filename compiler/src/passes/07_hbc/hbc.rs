@@ -610,7 +610,7 @@ impl Hbc<'_, '_> {
         for d in &defs {
             cancel::checkpoint();
             let body = &mir.bodies[d];
-            let flow = LinkFlow::new(rel, body, &summaries);
+            let flow = LinkFlow::new(rel, body, &summaries).inspecting();
             links.insert(*d, lifetime::local_links(&flow, &names));
             let found = MustLinks::new(rel, body, &lends).analyze();
             refutations.extend(found.refutations.into_iter().filter(|r| !infeasible.contains(&r.check)).map(|r| (*d, r)));
