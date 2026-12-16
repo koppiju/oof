@@ -476,6 +476,29 @@ fn lengths_behind_links_end_at_writes_replacing_an_array_or_slice_on_the_way() {
     }
 }
 
+/// The type of a place read through a raw pointer says nothing about the storage it lies in (a cast may have
+/// changed the pointer's target type, and the pointer still reaches the value it was taken of): a length read
+/// through one ends at every direct write to storage that links may point to, and at every call that writes
+/// through its links, whatever the types written. A write to a variable no link points to, and a call that writes
+/// nothing of its callers, keep it.
+#[test]
+fn lengths_behind_raw_pointers_end_at_writes_of_any_type() {
+    let types = "struct A([[u64]] m)\nstruct B([[i64]] m)\nu0 reset(&mut A a) { *a = A(new [new [7u64]]) }\n\
+                 u0 keep(&mut A a) { }\n";
+    let direct = "i64 f(usize i, usize j, mut u64 n) { mut s := A(new [new [1u64, 2, 3]])\n \
+                  rp := (&mut s as #mut A) as #mut B\n \
+                  unsafe { if i < (*rp).m.len { if j < (*rp).m[i].len { WRITE\n return (*rp).m[i][j] } } }\n 0 }";
+    let call = "i64 f(#mut B rp, &mut A a, usize i, usize j) { \
+                unsafe { if i < (*rp).m.len { if j < (*rp).m[i].len { WRITE\n return (*rp).m[i][j] } } }\n 0 }";
+    for (src, kept, write) in [(direct, "n = 7", "s = A(new [new [7u64]])"), (call, "keep(a)", "reset(a)")] {
+        let src = format!("{types}{src}\nu8 main() {{ 0 }}");
+        assert!(run(&src.replace("WRITE", kept)).all_proven("f", RtKind::BoundsCheck), "{src}");
+        let o = run(&src.replace("WRITE", write));
+        let residual = o.verdicts("f", RtKind::BoundsCheck).into_iter().filter(|v| *v != Verdict::Proven).count();
+        assert_eq!(residual, 2, "{src}");
+    }
+}
+
 /// A fact about an index read from an element of a growable array behind a link ends at a call that replaces a
 /// value holding that array: the struct around it (`*w = W(..)`) or an array of arrays (`*m = new [..]`). The
 /// elements are not stored inline in the array's handle, so the types the call writes overlap the handle, not the
