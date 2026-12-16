@@ -8,6 +8,13 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Preconditions, conditions of variables and division checks use the range of the values a function returns: the
+  compiler already computed it for overflow checks (for every function returning an integer, the hull of what it
+  returns on all paths, with the ranges of its callees), and now `day_name(two())` with `u32 two() { 2 }`, a
+  `weekday(n)` returning `(n + 3) % 7`, or `t / count()` with a `count` that returns at least 1 need no test or
+  `assume`. The range is the same for every call (a result that depends on an argument is any value of its type), and
+  a recursion keeps the range of its type unless its rounds of summaries bound it. The summaries are computed only
+  for a function whose obligations its own facts do not prove.
 - Fix: a raw pointer to storage that holds a pointer (a link, slice, raw pointer, owner) exposes the shared link it is
   made of even when it is only passed to an intrinsic or a `@readonly` runtime function: `volatile::read` or
   `atomic::load` through it returns an address as an integer, and `addr as #mut T` writes the link's target. Before,

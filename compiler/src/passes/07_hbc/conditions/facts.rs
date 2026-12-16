@@ -39,6 +39,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::summaries::{destroyed_places, runs_destructors};
 use super::super::known_results::{KnownResult, known_result};
 use super::super::lengths::{Lengths, Resize, replaces};
+use super::super::ranges::ResultRanges;
 use super::super::midpoint::{Form, Midpoints};
 use super::super::types::TypeRel;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
@@ -247,6 +248,8 @@ pub(crate) struct Facts<'r> {
     /// the conditions of the variables (D148) the body can see, each with the variable's place: they hold wherever
     /// the variable can be read, since every write establishes them
     pub axioms: Vec<(Place, CondExpr<Place>)>,
+    /// the ranges of the values functions return, if the facts use them ([`Facts::with_result_ranges`])
+    results: Option<&'r ResultRanges>,
 }
 
 impl<'r> Facts<'r> {
@@ -259,7 +262,14 @@ impl<'r> Facts<'r> {
             lengths: Lengths::new(rel, body),
             midpoints: Midpoints::new(rel, body),
             axioms: axioms(rel, body),
+            results: None,
         }
+    }
+
+    /// The transfer functions that also know the ranges of the values functions return: a call of a function with
+    /// a result range summary bounds its destination (`lo <= d`, `d <= hi`).
+    pub fn with_result_ranges(self, results: &'r ResultRanges) -> Facts<'r> {
+        Facts { results: Some(results), ..self }
     }
 
     /// The place `p` as seen through the links whose targets are known: `*l.f` with `Points(l, P)` is `P.f`.
@@ -811,7 +821,23 @@ impl<'r> Facts<'r> {
                 let target = self.normalize(s, destination);
                 s.extend(self.about_new_value(&target, result));
             }
+            let range = self.result_range_facts(s, callee, destination);
+            s.extend(range);
         }
+    }
+
+    /// The facts `lo <= dest` and `dest <= hi` about the integer value a call of `callee` returned to `dest` (just
+    /// written), if its result range summary is `lo..=hi` ([`ResultRanges`]). Only integer and `char` results: the
+    /// summary of a function returning an optional is about its payload, not about the value `dest` holds.
+    fn result_range_facts(&self, s: &State, callee: &Callee, dest: &Place) -> Vec<Fact> {
+        let (Some(results), Callee::Fn(f)) = (self.results, callee) else { return Vec::new() };
+        let Some((lo, hi)) = results.of(*f) else { return Vec::new() };
+        let ty = self.rel.place_ty(&self.body.locals, dest).map(|t| self.rel.kind(t));
+        if !matches!(ty, Some(TyKind::Int(_) | TyKind::Char)) {
+            return Vec::new();
+        }
+        let Some(d) = self.place_val(s, dest) else { return Vec::new() };
+        vec![Fact::Le { a: Val::Int(lo), b: d.clone(), k: 0, strict: false }, Fact::Le { a: d, b: Val::Int(hi), k: 0, strict: false }]
     }
 
     /// The value an argument passes: the value of the operand, or for a link, the value it points to (the receiver

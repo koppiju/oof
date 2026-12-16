@@ -101,6 +101,11 @@ point of a function:
   `n.max(1)` is at least 1 and at least `n`, `a.min(b)` at most both, `x.clamp(2, 9)` between 2 and 9, and a power
   of a nonzero base is not 0. The same results remove division checks (`t / n.max(1)`) and overflow checks
   (`m - k.min(m)`);
+- the range of the values a function returns (since 0.0.9, in the preview): the compiler computes, for every
+  function returning an integer, the range of the values it returns on all paths (`u32 two() { 2 }` returns 2,
+  `n % 7` is below 7), with the ranges of the functions it calls, so `day_name(two())` needs no test. The range
+  is the same for every call: a result that depends on an argument (`u32 id(u32 x) { x }`) is any value of its type,
+  and so is the result of a recursion the compiler cannot bound;
 - for a `context` block: the facts about the values it captures by value at its start.
 
 A fact holds until an action that *might* change a value it mentions: an assignment to (a part of) the variable, a

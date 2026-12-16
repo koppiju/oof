@@ -1,0 +1,16 @@
+//@ compile-fail: the precondition `(id(2)) < 7` of `day_name` is not known to hold here
+// A result range summary is the same for every call: `id` returns its argument, any `u32`, so the call with 2 does
+// not prove `d < 7` (the compiler does not specialise the summary to the arguments).
+use std.io
+
+[]char day_name(u32 d: d < 7) {
+    names := ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+    names[d as usize]
+}
+
+u32 id(u32 x) { x }
+
+u8 main() {
+    io::println(day_name(id(2)))
+    0
+}
