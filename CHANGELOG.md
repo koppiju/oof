@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Fix: a raw pointer to storage that holds a pointer (a link, slice, raw pointer, owner) exposes the shared link it is
+  made of even when it is only passed to an intrinsic or a `@readonly` runtime function: `volatile::read` or
+  `atomic::load` through it returns an address as an integer, and `addr as #mut T` writes the link's target. Before,
+  facts about a variable behind such a link survived the write (`x := 0u8; poke(&x); x + 10` lost its overflow check
+  and wrapped).
 - The help of a `@nopanic`, `@noalloc` or `@nowait` error fits the sites it reports: each labelled site and call
   contributes its own remedy, once, in order. A `push` in `@nopanic` code is answered with its fallible form
   ("write `log.try_push(x)` instead: it fails with `HeapErr::OutOfMemory` ..."), an overflow with bounds on the

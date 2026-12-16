@@ -279,7 +279,9 @@ impl<'r> Facts<'r> {
         p
     }
 
-    /// Whether facts about the value at `p` can be kept: no index projections, not shared-mutable storage.
+    /// Whether facts about the value at `p` can be kept: no index projections (an index may change and make the place
+    /// name another element). Shared-mutable storage is tracked: other threads write it only while they hold its
+    /// lock, and its facts are [`Facts::volatile`]: they end at every lock operation and at calls that may write it.
     fn trackable(&self, p: &Place) -> bool {
         !p.projection.iter().any(|x| matches!(x, Projection::Index(_)))
     }

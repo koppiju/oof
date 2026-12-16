@@ -1,0 +1,21 @@
+//@ panic: integer overflow
+// `poke` reads the bits of its shared link with `volatile::read` through a `#&u8` made of the link's slot (passed
+// only to an intrinsic) and writes `x` through `addr as #mut u8`. A pointer to storage that holds a pointer is no
+// read-only data: it exposes the link, `poke` is a writer, and `x + 10` keeps its overflow check, which fails.
+use std.io
+use cix.volatile
+u0 poke(&u8 l) {
+    unsafe {
+        src := &l as #&u8
+        addr := volatile::read(src as #usize)
+        p := addr as #mut u8
+        *p = 250
+    }
+}
+u8 main() {
+    x := 0u8
+    poke(&x)
+    y := x + 10
+    io::println(f"{y}")
+    0
+}
