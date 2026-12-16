@@ -1,17 +1,18 @@
 //! Links that live for one call (for [`super::bounds`]).
 //!
-//! A local whose own storage is linked (`&mut v`, or sliced: `a[..]` of a fixed array) may change wherever a link to
-//! it may be used: the bounds analysis ends what it knows about such a local at every call and every write through a
-//! link ([`super::lengths`], *addressed* locals). Often the only links to a local are the arguments of single calls:
-//! `fill(&mut v)`, `zap(a[..])`, `v.sort()` with a `&mut Self` receiver. Each such link is a temporary that exists
-//! from the statement creating it to the call it is passed to, and if the callee keeps nothing derived from it, no
-//! link to the local exists after the call either. Such a local is *transiently linked*: it is changed only by the
-//! statements that name it and by the calls that are given its links, like a local whose address is never taken.
+//! A local whose own storage is linked (`&mut v`, or sliced: `a[..]` of an array or a growable array stored in it) may
+//! change wherever a link to it may be used: the bounds analysis ends what it knows about such a local at every call
+//! and every write through a link ([`super::lengths`], *addressed* locals). Often the only links to a local are the
+//! arguments of single calls: `fill(&mut v)`, `zap(a[..])`, `v.sort()` with a `&mut Self` receiver. Each such link is a
+//! temporary that exists from the statement creating it to the call it is passed to, and if the callee keeps nothing
+//! derived from it, no link to the local exists after the call either. Such a local is *transiently linked*: it is
+//! changed only by the statements that name it and by the calls that are given its links, like a local whose address is
+//! never taken.
 //!
 //! **Rule.** A local `a` is transiently linked if it is addressed, it is not a `sync` local, and every link, slice or
 //! raw address to its own storage ([`linked_in_place`]: `Rvalue::Link`, `Rvalue::SliceOf` or `Rvalue::RawAddr` of a
-//! place rooted in `a` that reaches no pointer; a slice of an array stored in `a` points into `a` like a link) is a
-//! link or slice (not a raw address) that is assigned to an unnamed temporary `t` such that:
+//! place rooted in `a` that reaches no pointer; a slice of an array or growable array stored in `a` points into `a`
+//! like a link) is a link or slice (not a raw address) that is assigned to an unnamed temporary `t` such that:
 //!
 //! - `t` is assigned nowhere else, and the only other mention of `t` in the body is one whole argument of the call
 //!   that ends the same block, to a function (`Callee::Fn`: not a call through a function pointer, an intrinsic or
