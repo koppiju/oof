@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Fixed (memory safety): the object invariants were assumed to hold right behind `push`, `pop` and the other
+  built-in operations on an array of owners or on an index, and behind the memory predicates, although the check
+  of a function executes these in the middle of a window, where an invariant may be broken. A function that
+  broke an invariant (stored a `tail` that is not the end of the list), called such an operation and only then
+  destroyed a node lost the lifetime check of the destruction, and the program read through a dangling link. The
+  invariants are now assumed only behind calls of functions that establish them.
 - A function that returns an element of a slice parameter (`u32 slot([]u32 slots, usize i) { slots[i] }`, also
   through variables that hold only such elements) returns, for a constant array or a slice of one passed for it, a
   value in the range of that array's elements: `day_name(slot(slots[..], i))` needs no `assume`, and the overflow
