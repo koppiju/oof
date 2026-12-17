@@ -69,7 +69,8 @@ impl Class {
 pub(crate) struct State {
     /// disjoint classes; kept sorted, without the classes that say nothing (see [`State::normalize`])
     pub classes: Vec<Class>,
-    /// slots known to hold `none`
+    /// slots known to hold a value without a count: `none`, or a link created into a local that carries no header
+    /// (its root is null, so the runtime does nothing when it is retained or released)
     pub none: BTreeSet<Slot>,
     /// slots known to hold a link that is counted here as in the fully instrumented program, and that is the
     /// carrier of no token: a local whose retain stays, a parameter that arrives with its count, a slot in memory

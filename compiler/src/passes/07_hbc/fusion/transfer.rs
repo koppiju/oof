@@ -15,7 +15,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyId;
 use crate::passes::hbc::dataflow::Edges;
 use crate::passes::hbc::lifetime::link_target_roots;
-use crate::passes::hbc::types::{TySet, TypeRel};
+use crate::passes::hbc::types::{Crossing, TySet, TypeRel};
 use crate::passes::mir_build::successors;
 use crate::utils::fx_hash::FxHashMap;
 
@@ -509,8 +509,22 @@ impl<'a> Walker<'a> {
                     self.state.tests.insert(l, slot);
                 }
             }
+            _ if rv.linked_place().is_some_and(|place| self.in_header_free_local(place)) => {
+                if let Some(slot) = self.slots.slot(dest) {
+                    self.state.none.insert(slot);
+                }
+            }
             _ => {}
         }
+    }
+
+    /// Whether the place lies in the frame storage of a local that carries no header (`Body::uncounted_roots`): a
+    /// link created into it has a null root, so it has no count, like `none`.
+    fn in_header_free_local(&self, place: &Place) -> bool {
+        let body = self.body();
+        place.global.is_none()
+            && body.uncounted_roots.contains(&place.local)
+            && self.rel().first_crossing(&body.locals, place).1 == Crossing::None
     }
 
     /// Forgets what the slots in `place` hold (its value was moved out or destroyed).
