@@ -1,0 +1,24 @@
+//@ panic: runtime check L0002 in cut failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (link from a holder two levels up): `a.skip` links to `c`, which `a` owns through `b`. `cut`
+// destroys `c` while `a.skip` still links to it; the check must be kept and fail. (A node owns nodes, so the
+// invariant "the target of Node.skip is owned by its holder" is not proposed: the nearest holder above a
+// destroyed node is not the only one whose link may point to it.)
+use std.io
+
+struct Node(i64 value, ?*mut Node next, ?&mut Node skip)
+
+u0 cut(&mut Node b) {
+    ?*mut Node h = b.next
+    b.next = none
+    if some(n) = h { io::println(f"cut {n.value}") }
+}
+
+u8 main() {
+    c := new Node(3, none, none)
+    &mut Node cl = &mut *c
+    b := new Node(2, some(c), none)
+    a := Node(1, some(b), some(cl))
+    if some(bb) = a.next { cut(bb) }
+    if some(s) = a.skip { io::println(f"{s.value}") }
+    0
+}

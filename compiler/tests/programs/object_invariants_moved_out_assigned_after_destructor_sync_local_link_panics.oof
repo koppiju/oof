@@ -1,0 +1,34 @@
+//@ panic: runtime check L0004 in Sched::step failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (the same with the link held in a local variable):
+// The link to the assigned variable lies in a local; after the destructor ended the window it still denotes
+// the variable, and the check must stay and fail.
+use std.io
+
+struct Tok(i64 t)
+impl Tok {
+    @implicit pub u0 drop(Self self) { io::println(f"drop tok {self.t}") }
+}
+struct Leaf(i64 v)
+struct W(i64 id, *mut Leaf payload, *mut Tok tok)
+struct Sched(?&mut Leaf ll, ?*mut Leaf spare)
+
+impl Sched {
+    i64 mut.step(i64 k) {
+        mut hv := W(1, new Leaf(k), new Tok(1))
+        p := &mut hv
+        hv = W(9, new Leaf(k + 1), new Tok(2))
+        hv.payload = new Leaf(5)
+        this.ll = &mut *p.payload
+        hv.payload = new Leaf(7)
+        x := this.ll?.v else 0
+        this.ll = none
+        x
+    }
+}
+
+u8 main() {
+    mut s := Sched(none, none)
+    x := s.step(3)
+    io::println(f"{x}")
+    0
+}

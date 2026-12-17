@@ -1,0 +1,39 @@
+//@ panic: runtime check L0004 in Sched::step failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (variable assigned a new value, the old one has a destructor):
+// The destructor of the old value ends the window between its destruction and the store of the new value, so
+// the store finds a variable the window knows nothing about. A link taken before the assignment still denotes
+// the variable: the check of the destruction that it outlives must stay and fail.
+use std.io
+
+struct Tok(i64 t)
+impl Tok {
+    @implicit pub u0 drop(Self self) { io::println(f"drop tok {self.t}") }
+}
+struct Leaf(i64 v)
+struct W(i64 id, *mut Leaf payload, *mut Tok tok)
+struct Sched(?&mut W last, ?&mut Leaf ll, ?*mut Leaf spare)
+
+impl Sched {
+    i64 mut.step(i64 k) {
+        mut hv := W(1, new Leaf(k), new Tok(1))
+        this.last = &mut hv
+        // replace: the destructor of the old Tok runs between the move-out of `hv` and the store of the new value
+        hv = W(9, new Leaf(k + 1), new Tok(2))
+        hv.payload = new Leaf(5)
+        // `this.last` links to `hv`: `this.ll` links to the Leaf of `hv`
+        if some(l) = this.last { this.ll = &mut *l.payload }
+        // frees that Leaf
+        hv.payload = new Leaf(7)
+        x := this.ll?.v else 0
+        this.ll = none
+        this.last = none
+        x
+    }
+}
+
+u8 main() {
+    mut s := Sched(none, none, none)
+    x := s.step(3)
+    io::println(f"{x}")
+    0
+}

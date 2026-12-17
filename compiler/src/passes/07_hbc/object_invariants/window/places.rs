@@ -76,6 +76,36 @@ impl<'r> Exec<'_, 'r> {
         Ok(())
     }
 
+    /// The whole struct value of `o` is moved out of its storage: the value keeps the symbol, the storage it leaves
+    /// gets the one returned ([`State::vacate`]). An owner field that pointed to the storage, or a field the
+    /// struct was stored in, holds the emptied storage from now on: what the value owns is no longer below it.
+    pub(super) fn vacate(&mut self, o: Sym) -> Res<Sym> {
+        for (q, i) in self.st.fields_holding(o) {
+            self.cut(q, i)?;
+            self.note_write(self.st.objs[q].ty, i);
+        }
+        let shell = self.vacate_storage(o)?;
+        self.st.rehome(o, shell);
+        Ok(shell)
+    }
+
+    /// [`Exec::vacate`] for the storage of `o` and of the structs stored inline in it. Those move with `o` and keep
+    /// their symbols too; the storage each leaves is a part of the emptied storage, and what pointed into it
+    /// still does.
+    fn vacate_storage(&mut self, o: Sym) -> Res<Sym> {
+        for (q, i) in self.st.fields_referring(o) {
+            self.cut(q, i)?;
+            self.note_write(self.st.objs[q].ty, i);
+        }
+        let fields = field_count(self.rel(), self.st.objs[o].ty);
+        let shell = self.st.vacate(o, fields);
+        for (i, part) in self.st.parts(o) {
+            let emptied = self.vacate_storage(part)?;
+            self.st.obj_mut(shell).cur.insert(i, V::Agg(emptied));
+        }
+        Ok(shell)
+    }
+
     /// Makes the ownership facts as precise as the known fields allow ([`State::sharpen`]).
     pub(super) fn sharpen(&mut self) {
         self.w.sharpen(&mut self.st);
@@ -231,8 +261,9 @@ impl<'r> Exec<'_, 'r> {
             Slot::Field(..) => None,
         };
         let mut states = Vec::new();
-        // two locals are two objects
-        let known = pre.may_be(ty, from_start).into_iter().filter(|e| home.is_none() || pre.objs[*e].home.is_none());
+        // two locals are two objects (and a slot whose value is read is no emptied storage)
+        let fits = |e: &Sym| !pre.objs[*e].vacant && (home.is_none() || pre.objs[*e].home.is_none());
+        let known = pre.may_be(ty, from_start).into_iter().filter(fits);
         let mut s = pre.clone();
         let n = s.add(ty, if from_start { Kind::Old } else { Kind::Any });
         s.obj_mut(n).name = self.slot_name(slot);
@@ -397,6 +428,9 @@ impl<'r> Exec<'_, 'r> {
                     loc = match self.struct_ty(ty) {
                         Some(t) => {
                             let o = self.object_at(loc, t)?;
+                            // (a place in storage whose value was moved out: something is stored there again, in
+                            // whatever part of the field, or it could not be named)
+                            self.st.occupy(o);
                             match self.w.inv.indexes.of_field(FieldRef { strukt: t, field: *i }) {
                                 // an index field: its array of buckets, or the one bucket of a flat index
                                 Some(k) => {
