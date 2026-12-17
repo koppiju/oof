@@ -950,19 +950,16 @@ impl<'r> Bounds<'r> {
             TerminatorKind::If { cond: Operand::Copy(c) | Operand::Move(c), then, else_ }
                 if c.global.is_none() && c.projection.is_empty() =>
             {
-                let (mut t, mut e) = (s.clone(), s.clone());
+                // the facts each edge adds, from the facts at the end of the block
+                let (mut on_then, mut on_else) = (Vec::new(), Vec::new());
                 for f in &s {
                     match f {
                         Fact::Cmp(x, op, a, b) if *x == c.local => {
-                            t.extend(self.compared(&s, *op, a, b, true));
-                            e.extend(self.compared(&s, *op, a, b, false));
+                            on_then.extend(self.compared(&s, *op, a, b, true));
+                            on_else.extend(self.compared(&s, *op, a, b, false));
                         }
-                        Fact::When(x, f) if *x == c.local => {
-                            t.insert((**f).clone());
-                        }
-                        Fact::Unless(x, f) if *x == c.local => {
-                            e.insert((**f).clone());
-                        }
+                        Fact::When(x, f) if *x == c.local => on_then.push((**f).clone()),
+                        Fact::Unless(x, f) if *x == c.local => on_else.push((**f).clone()),
                         _ => {}
                     }
                 }
@@ -970,7 +967,16 @@ impl<'r> Bounds<'r> {
                 // it lose what the other paths know (the path of the call in `a || f()` reaches the join of `||`
                 // after the path of `a`, whose edges are then followed with `True` alone)
                 let taken = |value: bool| !s.contains(&if value { Fact::False(c.local) } else { Fact::True(c.local) });
-                vec![(*then, taken(true).then_some(t)), (*else_, taken(false).then_some(e))]
+                let then_state = taken(true).then(|| {
+                    let mut t = s.clone();
+                    t.extend(on_then);
+                    t
+                });
+                let else_state = taken(false).then(|| {
+                    s.extend(on_else);
+                    s
+                });
+                vec![(*then, then_state), (*else_, else_state)]
             }
             k => super::dataflow::on_all_edges(k, Some(s)),
         }

@@ -1030,11 +1030,16 @@ impl<'r> Ranges<'r> {
         acc.ranges
             .iter()
             .filter_map(|(l, old)| {
+                while in_new.next_if(|(n, _)| *n < l).is_some() {}
+                let other = in_new.next_if(|(n, _)| *n == l).map(|(_, r)| *r);
+                // (the hull is the old interval where the other one lies within it: the common case, decided before
+                // the type of the local is looked up)
+                if other.is_some_and(|r| r.within(*old)) {
+                    return None;
+                }
                 let int = self.int(l);
                 let all = Interval::of(int);
-                while in_new.next_if(|(n, _)| *n < l).is_some() {}
-                let other = in_new.next_if(|(n, _)| *n == l).map_or(all, |(_, r)| *r);
-                let mut joined = old.hull(other);
+                let mut joined = old.hull(other.unwrap_or(all));
                 if joined == *old {
                     return None;
                 }
