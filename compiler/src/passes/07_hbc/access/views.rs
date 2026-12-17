@@ -342,7 +342,7 @@ impl<'b> BodyViews<'b> {
 
 /// The root types on which views may be held while a function runs, by what holds the views and whether they
 /// exclude reads (what holds them words the checks that conflict with them).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Under {
     views: BTreeMap<(ViewHolder, bool), TySet>,
 }
@@ -454,6 +454,43 @@ pub(crate) fn calls_under_views(rel: &TypeRel, views: &BodyViews) -> Vec<CallUnd
     out
 }
 
+/// A call, a task start or a destructor (as in [`CallUnderViews`]) with what the views held at it add to the views the
+/// callee runs under.
+type CallUnder = (Option<DefId>, Under);
+
+/// The calls of a body ([`calls_under_views`]) with what the views held at them add to the views the callee runs
+/// under: the union of [`Under::add`] over the views. The views that add the same are grouped first, so that a call
+/// under many views (in a body that starts many tasks) costs one pass over its views and a union per group, and calls
+/// under the same groups share the union.
+fn calls_under(rel: &TypeRel, views: &BodyViews) -> Vec<CallUnder> {
+    let mut groups: Vec<Under> = Vec::new();
+    let mut index: HashMap<Under, usize> = HashMap::new();
+    let group: Vec<usize> = views
+        .views
+        .iter()
+        .map(|view| {
+            let mut added = Under::default();
+            added.add(view);
+            *index.entry(added).or_insert_with_key(|added| {
+                groups.push(added.clone());
+                groups.len() - 1
+            })
+        })
+        .collect();
+    let mut by_groups: HashMap<Vec<usize>, Under> = HashMap::new();
+    let mut union = |held: &ViewSet| {
+        let present: ViewSet = held.iter().map(|v| group[v]).collect();
+        let present: Vec<usize> = present.iter().collect();
+        let added = by_groups.entry(present).or_insert_with_key(|present| {
+            let mut added = Under::default();
+            present.iter().for_each(|g| added.extend(&groups[*g]));
+            added
+        });
+        added.clone()
+    };
+    calls_under_views(rel, views).into_iter().map(|(callee, held)| (callee, union(&held))).collect()
+}
+
 /// The views every function may run under (see the module documentation). `everything`: all views of the program
 /// by type, for the functions called through pointers.
 ///
@@ -477,8 +514,8 @@ pub(crate) fn under_views(
     let unknown = Callers::new(rel, bodies);
     let start = |d: &DefId| if unknown.of(*d) == CallerKind::Pointer { everything.clone() } else { Under::default() };
     let mut under: HashMap<DefId, Under> = bodies.keys().map(|d| (*d, start(d))).collect();
-    let calls: Vec<(DefId, Vec<CallUnderViews>)> =
-        sorted_defs(bodies).into_iter().map(|d| (d, calls_under_views(rel, &views[&d]))).collect();
+    let calls: Vec<(DefId, Vec<CallUnder>)> =
+        sorted_defs(bodies).into_iter().map(|d| (d, calls_under(rel, &views[&d]))).collect();
     loop {
         let mut changed = false;
         for (caller, calls) in &calls {
@@ -486,7 +523,7 @@ pub(crate) fn under_views(
                 // an unknown callee is one of the functions that already run under everything
                 let Some(callee) = *callee else { continue };
                 let mut u = under[caller].clone();
-                held.iter().for_each(|v| u.add(&views[caller].views[v]));
+                u.extend(held);
                 let Some(target) = under.get_mut(&callee) else { continue };
                 let before = target.clone();
                 target.extend(&u);
