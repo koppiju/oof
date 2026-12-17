@@ -70,7 +70,7 @@ use self::views::{
     BodyViews, CallUnderViews, CallerKind, Callers, Under, View, ViewSet, calls_under_views, under_views,
 };
 use super::lifetime::Location;
-use super::lifetime::regions::{PrivateAnchors, Regions, RootsAt, ViewRoot};
+use super::lifetime::regions::{AnchorIndex, PrivateAnchors, Regions, RootsAt, ViewRoot};
 use super::{concurrency, sorted_defs};
 use super::types::{Crossing, TySet, TypeRel};
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict, ViewHolder};
@@ -691,54 +691,87 @@ pub(crate) fn erasable_context_views<S: BuildHasher>(
 ) -> (HashSet<InstrId>, HashMap<InstrId, Vec<InstrId>>) {
     let views: HashMap<DefId, BodyViews> = bodies.iter().map(|(d, b)| (*d, BodyViews::new(rel, b))).collect();
     let readers = readers(rel, bodies, &views, erased);
-    let mut at_point: FxHashMap<(DefId, Location), Vec<&Reader>> = FxHashMap::default();
-    for r in &readers {
-        at_point.entry((r.id.item, r.at)).or_default().push(r);
+    let mut at_point: FxHashMap<(DefId, Location), Vec<usize>> = FxHashMap::default();
+    let mut by_id: FxHashMap<InstrId, Vec<usize>> = FxHashMap::default();
+    for (k, r) in readers.iter().enumerate() {
+        at_point.entry((r.id.item, r.at)).or_default().push(k);
+        by_id.entry(r.id).or_default().push(k);
     }
     // the roots of the views of each reader (and whether the shared root is one of them), computed once for all the
     // context views that test it, and the roots of the views judged at each reader
     let reader_roots: Vec<OnceCell<(BTreeSet<ViewRoot>, bool)>> = readers.iter().map(|_| Default::default()).collect();
     let reader_at: Vec<RootsAt> = readers.iter().map(|r| regions.at(r.at)).collect();
+    let roots_of = |k: usize| {
+        reader_roots[k].get_or_init(|| {
+            let roots = reader_at[k].view_roots(readers[k].site);
+            let on_shared = roots.contains(&ViewRoot::Shared);
+            (roots, on_shared)
+        })
+    };
     let reader_anchors: Vec<OnceCell<PrivateAnchors>> = readers.iter().map(|_| OnceCell::new()).collect();
+    // the readers on the shared root that read views excluding writes only (`Reader::writes`) and the others, built
+    // at the first context view that may conflict with them: a reader observes a view not held where it is only
+    // through the shared root
+    let on_shared: [OnceCell<Vec<usize>>; 2] = Default::default();
+    let on_shared_of = |writes: bool| {
+        on_shared[usize::from(writes)].get_or_init(|| {
+            let found = readers.iter().enumerate().filter(|(_, r)| r.writes == writes);
+            found.filter(|(k, _)| roots_of(*k).1).map(|(k, _)| k).collect()
+        })
+    };
     let mut out = HashSet::new();
     let mut kept = HashMap::new();
     for d in sorted_defs(bodies) {
         let views = &views[&d];
-        // the views that may be held at each reader of this body
+        if views.context_views().next().is_none() {
+            continue;
+        }
+        // the views that may be held at the readers of this body, by id (readers of one operation at several points
+        // see the union of their points: reader ids need not be unique)
         let mut held_at: FxHashMap<InstrId, ViewSet> = FxHashMap::default();
         views.for_each_point(&mut |at, held| {
-            let Some(readers) = at_point.get(&(d, at)) else { return };
-            let held = held.views();
-            for r in readers {
-                held_at.entry(r.id).or_default().union_with(held);
+            for &k in at_point.get(&(d, at)).into_iter().flatten() {
+                held_at.entry(readers[k].id).or_default().union_with(held.views());
             }
         });
+        // the readers that may be held somewhere, by what may give them a private root: a reader observes a view
+        // held where it is only on the shared root or on a private root they may share
+        let mut private = AnchorIndex::default();
+        for &k in held_at.keys().flat_map(|id| &by_id[id]) {
+            private.insert(k, reader_anchors[k].get_or_init(|| regions.private_anchors([readers[k].site])));
+        }
         for (i, _, view) in views.context_views() {
             let site = view.ops[0].0;
-            let anchors = OnceCell::new();
-            let observes = |(k, r): (usize, &Reader)| {
+            let anchors = regions.private_anchors([site]);
+            // whether the reader `k` observes the view
+            let observes = |k: usize| {
+                let r = &readers[k];
                 if !(r.writes || view.exclusive) {
                     return false;
                 }
-                let (roots, on_shared) = reader_roots[k].get_or_init(|| {
-                    let roots = reader_at[k].view_roots(r.site);
-                    let on_shared = roots.contains(&ViewRoot::Shared);
-                    (roots, on_shared)
-                });
+                let (roots, on_shared) = roots_of(k);
                 let shared = *on_shared && r.types.intersects(&view.types);
                 let held = held_at.get(&r.id).is_some_and(|h| h.contains(i));
                 // (a private root of the reader lies under the view only if they may share one)
                 let same_private = || {
                     let reader = reader_anchors[k].get_or_init(|| regions.private_anchors([r.site]));
-                    reader.may_meet(anchors.get_or_init(|| regions.private_anchors([site]))) && {
+                    reader.may_meet(&anchors) && {
                         let on = reader_at[k].view_roots(site);
                         roots.iter().any(|x| on.contains(x))
                     }
                 };
                 shared || held && (*on_shared || same_private())
             };
+            // (no other reader observes it; the observers in the order of the readers)
+            let mut candidates: Vec<usize> = private.meeting(&anchors).collect();
+            candidates.extend(on_shared_of(true));
+            if view.exclusive {
+                candidates.extend(on_shared_of(false));
+            }
+            candidates.sort_unstable();
+            candidates.dedup();
             let observers: Vec<InstrId> =
-                readers.iter().enumerate().filter(|r| observes(*r)).map(|(_, r)| r.id).collect();
+                candidates.into_iter().filter(|k| observes(*k)).map(|k| readers[k].id).collect();
             if observers.is_empty() {
                 out.insert(site);
             } else {
