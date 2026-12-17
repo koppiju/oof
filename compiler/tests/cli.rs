@@ -1,3 +1,5 @@
+mod common;
+
 use std::process::Command;
 
 /// Anything but `build`, `check` or `lsp` is a usage error: the synopsis is printed and the exit code is 2.
@@ -16,7 +18,7 @@ fn unknown_commands_print_the_usage() {
 /// `oofc build` with each ownership representation, and an unknown representation as a usage error.
 #[test]
 fn build_accepts_the_ownership_representations() {
-    let out_dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli");
+    let out_dir = common::target_tmp().join("cli");
     std::fs::create_dir_all(&out_dir).unwrap();
     let build = |repr: &str| {
         Command::new(env!("CARGO_BIN_EXE_oofc"))
@@ -153,7 +155,7 @@ fn check_with(file: &std::path::Path, flags: &[&str]) -> (Option<i32>, String, S
 /// (docs/language-reference/src/hbc/report.md).
 #[test]
 fn check_prints_errors_pretty_or_plain() {
-    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli");
+    let dir = common::target_tmp().join("cli");
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("type_error.oof");
     std::fs::write(&file, "u8 main() {\n    u32 x = true\n    return 0\n}\n").unwrap();
@@ -234,7 +236,7 @@ fn no_cycle_checks_removes_and_reports_the_ownership_checks() {
     assert!(without.contains("\"disabled_cycle_checks\": 2"), "{without}");
     assert!(stderr.contains("disabled by --no-cycle-checks (ownership cycles are not detected and leak)"), "{stderr}");
 
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("no_cycle_checks");
+    let dir = common::target_tmp().join("no_cycle_checks");
     std::fs::create_dir_all(&dir).unwrap();
     let exe = dir.join("header_layout_parent");
     let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
@@ -252,7 +254,7 @@ fn no_cycle_checks_removes_and_reports_the_ownership_checks() {
 /// with `--ownership-repr=<repr>`, counted by the measurement hooks of the runtime (`OOFRT_OWNERSHIP_CHECK`,
 /// `_STEP`, `_UPDATE`) in a header that is force-included.
 fn ownership_counts(repr: &str) -> [u64; 3] {
-    let out_dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-hooks");
+    let out_dir = common::target_tmp().join("cli-hooks");
     std::fs::create_dir_all(&out_dir).unwrap();
     let counts = out_dir.join("counts.h");
     std::fs::write(
@@ -322,7 +324,7 @@ fn the_descent_removes_the_ownership_bookkeeping_from_the_report() {
 
 /// Builds the test program `name` with `flags`; returns the exit code, stdout and stderr of the compiler.
 fn build_program(name: &str, flags: &[&str]) -> (Option<i32>, String, String) {
-    let out_dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-stack");
+    let out_dir = common::target_tmp().join("cli-stack");
     std::fs::create_dir_all(&out_dir).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
         .args(["build", &format!("tests/programs/{name}.oof"), "-o"])
@@ -404,7 +406,7 @@ fn static_stack_covers_the_recursion_of_destructors() {
 fn stack_checks_need_no_setup_before_main() {
     let (code, _, stderr) = build_program("stack_mutual_recursion", &[]);
     assert_eq!(code, Some(0), "{stderr}");
-    let exe = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-stack/stack_mutual_recursion");
+    let exe = common::target_tmp().join("cli-stack/stack_mutual_recursion");
     let c = std::fs::read_to_string(exe.with_extension("c.d").join("stack_mutual_recursion.c")).unwrap();
     assert!(c.contains("OOFRT_STACK_CHECK("), "the program has a stack check");
     assert!(c.contains("int main(void) {\n    oof_init_globals();"), "no setup before `main`");
@@ -422,7 +424,7 @@ fn stack_checks_keep_the_computed_reserve() {
         return;
     }
     oof::utils::core_dumps::disable_core_dumps();
-    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-stack-reserve");
+    let dir = common::target_tmp().join("cli-stack-reserve");
     std::fs::create_dir_all(&dir).unwrap();
     let src = dir.join("large_frame.oof");
     // every level of the recursion calls `leaf`, whose frame (the array) is larger than the default reserve, 64 KiB
@@ -461,7 +463,7 @@ fn stack_checks_keep_the_computed_reserve() {
 /// out of the program.
 #[test]
 fn test_runs_each_test_function() {
-    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-test");
+    let dir = common::target_tmp().join("cli-test");
     std::fs::create_dir_all(&dir).unwrap();
     let src = dir.join("tests.oof");
     std::fs::write(&src, "@test\nu0 passes() {}\n@test\nu0 panics() { oof::STOP!! }\n@test\nu0 passes_too() {}\n").unwrap();
@@ -477,7 +479,7 @@ fn test_runs_each_test_function() {
 /// Warnings do not fail a build, unless `--warnings=error` makes them errors (for CI).
 #[test]
 fn warnings_fail_the_build_only_with_warnings_error() {
-    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-warnings");
+    let dir = common::target_tmp().join("cli-warnings");
     std::fs::create_dir_all(&dir).unwrap();
     let src = dir.join("unused.oof");
     std::fs::write(&src, "u8 main() {\n    x := 1\n    0\n}\n").unwrap();
@@ -526,7 +528,7 @@ fn cache_entries(root: &std::path::Path) -> Vec<(std::path::PathBuf, std::time::
 /// with the cached runtime (its frame report is cached with it).
 #[test]
 fn the_runtime_is_compiled_once_into_the_cache() {
-    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-rt-cache");
+    let dir = common::target_tmp().join("cli-rt-cache");
     let _ = std::fs::remove_dir_all(&dir);
     let cache = dir.join("cache");
     let cache_var = cache.to_str().expect("a UTF-8 path");
@@ -556,7 +558,7 @@ fn the_runtime_is_compiled_once_into_the_cache() {
 /// the iteration order of hash maps), so it can be cached and compared by content.
 #[test]
 fn the_generated_c_is_the_same_in_every_build() {
-    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-deterministic-c");
+    let dir = common::target_tmp().join("cli-deterministic-c");
     let _ = std::fs::remove_dir_all(&dir);
     let c_of = |name: &str| {
         let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
@@ -606,7 +608,7 @@ fn the_report_and_the_invariant_trace_are_the_same_in_every_run() {
 /// the stack bounds stay proven over the call graph of all units. A build with fewer units removes the old ones.
 #[test]
 fn the_c_code_may_be_split_into_units() {
-    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-c-units");
+    let dir = common::target_tmp().join("cli-c-units");
     let _ = std::fs::remove_dir_all(&dir);
     let exe = dir.join("tls");
     let build = |units: &str| {
@@ -644,7 +646,7 @@ fn the_c_code_may_be_split_into_units() {
 /// `dep.<name>.x` its `src/x.oof`. The tests of a dependency are not run with the program's tests.
 #[test]
 fn dependencies_are_given_with_dep() {
-    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-dependencies");
+    let dir = common::target_tmp().join("cli-dependencies");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("greet/src")).unwrap();
     std::fs::create_dir_all(dir.join("app")).unwrap();
@@ -674,7 +676,7 @@ fn dependencies_are_given_with_dep() {
 /// the system package to install.
 #[test]
 fn native_libraries_are_given_with_link_lib() {
-    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-native");
+    let dir = common::target_tmp().join("cli-native");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let main = "use std.io\n\nextern \"C\" {\n    @noescape u64 crc32(u64 crc, #u8 buf, u32 len)\n}\n\n\

@@ -1,5 +1,7 @@
 //! Snapshot tests of the instrumentation report (`--report`). Set `UPDATE_SNAPSHOTS=1` to rewrite the snapshots.
 
+mod common;
+
 use std::path::Path;
 
 use oof::datastructures::instrumentation::HbcMode;
@@ -233,7 +235,7 @@ fn json_lists_subsumed_checks_with_their_reason() {
 
 #[test]
 fn unsafe_contexts_are_reported() {
-    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let dir = common::target_tmp();
     let file = dir.join("unsafe_report.oof");
     std::fs::write(
         &file,

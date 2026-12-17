@@ -181,7 +181,7 @@ fn run_program(path: &Path, lowering: Lowering) -> Result<(), String> {
     let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let d = directives(&src);
     let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-    let out_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+    let out_dir = common::target_tmp()
         .join(format!("programs-{repr:?}-{metadata:?}-{mirrors:?}-{backend:?}"));
     std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
     let exe = out_dir.join(&name);
@@ -457,7 +457,7 @@ fn run_programs_where(select: impl Fn(&Path, &str) -> bool) -> Vec<PathBuf> {
 /// the C compiler cannot build with the sanitizer.
 fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(&str, &str)]) -> Option<Vec<String>> {
     disable_core_dumps();
-    let out_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("programs-{}", sanitizer.to_lowercase()));
+    let out_dir = common::target_tmp().join(format!("programs-{}", sanitizer.to_lowercase()));
     std::fs::create_dir_all(&out_dir).unwrap();
     let mut failures = Vec::new();
     for f in files {

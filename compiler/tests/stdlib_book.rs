@@ -83,7 +83,7 @@ fn examples(markdown: &str) -> Vec<Example> {
 #[test]
 fn the_examples_compile_and_print_what_the_book_shows() {
     disable_core_dumps();
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("stdlib-book");
+    let root = common::target_tmp().join("stdlib-book");
     let mut failures = Vec::new();
     let mut count = 0;
     for (page, text) in pages() {

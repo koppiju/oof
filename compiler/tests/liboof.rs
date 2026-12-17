@@ -144,7 +144,7 @@ const PORT_INTERNAL: [&str; 2] = ["sal.sys", "sal.codes"];
 /// port), and the public declarations of the SAL interface (`liboof/sal/api/`).
 #[test]
 fn every_public_library_item_has_a_doc_comment() {
-    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("liboof-all-modules.oof");
+    let file = common::target_tmp().join("liboof-all-modules.oof");
     let uses: String = Library::embedded().module_names().map(|m| format!("use {m}\n")).collect();
     std::fs::write(&file, format!("{uses}u8 main() {{ 0 }}\n")).unwrap();
     let front = front_end(&file, &Default::default(), &DiskSources, LibraryFns::All, PreludeModules::Used);
@@ -271,7 +271,7 @@ fn is_signed_int(c: &Checked, body: &Body, op: &Operand) -> bool {
 /// counts the links it creates for it.
 #[test]
 fn library_bookkeeping_serves_only_the_programs_checks() {
-    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("liboof-keeps-a-slice.oof");
+    let file = common::target_tmp().join("liboof-keeps-a-slice.oof");
     // the trimmed slice is stored in `k.s`, which is cleared only on one path before `line` is overwritten
     let src = "use std.io\nuse std.str\nuse std.string\nstruct Keep(?[]char s)\nu0 stash(&mut Keep k, []char s) { k.s = some(s) }\n\
                u8 main() {\n    mut k := new Keep(none)\n    mut line := \"  padded  \".copy()\n    \
@@ -287,7 +287,7 @@ fn library_bookkeeping_serves_only_the_programs_checks() {
 /// Builds the program `source` (named `name`) into the test directory and returns the executable.
 fn build_program(name: &str, source: &str) -> PathBuf {
     disable_core_dumps();
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let dir = common::target_tmp();
     let src = dir.join(format!("liboof-{name}.oof"));
     std::fs::write(&src, source).unwrap();
     let exe = dir.join(format!("liboof-{name}"));
@@ -302,7 +302,7 @@ fn build_example(group: &str, name: &str) -> PathBuf {
     // tests that build the same example run at the same time: each build gets a directory of its own
     static BUILDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("example-build-{n}"));
+    let dir = common::target_tmp().join(format!("example-build-{n}"));
     std::fs::create_dir_all(&dir).unwrap();
     let exe = dir.join(format!("{group}-{name}"));
     compile(&src, Some(&exe), Options::default()).unwrap_or_else(|e| panic!("{name}: {}", e.join("\n")));
@@ -331,7 +331,7 @@ fn cat_copies_standard_input_and_files() {
     common::write_input(&mut child, b"line one\nline two\n").unwrap();
     let out = child.wait_with_output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "line one\nline two\n");
-    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("liboof-cat-input.txt");
+    let file = common::target_tmp().join("liboof-cat-input.txt");
     std::fs::write(&file, "from a file\n").unwrap();
     let out = Command::new(&exe).arg(&file).arg("/no/such/file").output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "from a file\n");
@@ -356,7 +356,7 @@ fn programs_without_arguments_keep_a_plain_main() {
 #[test]
 fn wc_counts_lines_words_and_bytes() {
     let exe = build_example("liboof", "wc");
-    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("liboof-wc-input.txt");
+    let file = common::target_tmp().join("liboof-wc-input.txt");
     std::fs::write(&file, "one two\nthree\n\nfour five six\n").unwrap();
     let out = Command::new(&exe).arg(&file).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), format!("      4       6      29 {}\n", file.display()));

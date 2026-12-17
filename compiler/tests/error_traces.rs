@@ -2,12 +2,14 @@
 //! of a caught error or whose errors end in panics, with error traces (the default of `oofc`) and without them
 //! (`--no-error-traces`).
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The directory of the executables built by these tests.
 fn out_dir() -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("error-traces");
+    let dir = common::target_tmp().join("error-traces");
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }

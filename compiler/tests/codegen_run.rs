@@ -1,8 +1,10 @@
 //! End-to-end tests of the C code generator: MIR bodies are built by hand, translated to C, compiled with
 //! `$CC` together with the runtime and executed.
 
+mod common;
+
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use oof::passes::codegen::{build_executable, build_executable_with, emit_c};
@@ -263,7 +265,7 @@ fn have_cc() -> bool {
 fn out_path(name: &str) -> PathBuf {
     // the executables are run, and expected panics abort: no core dumps for them
     oof::utils::core_dumps::disable_core_dumps();
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("codegen");
+    let dir = common::target_tmp().join("codegen");
     std::fs::create_dir_all(&dir).unwrap();
     dir.join(name)
 }
