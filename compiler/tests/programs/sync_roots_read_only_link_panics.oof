@@ -1,0 +1,27 @@
+//@ panic: runtime check L0003 in main failed: the object is destroyed or relocated while links to it still exist
+// An object owned through `*mut sync Box` is linked by a `&sync Box`: the link's target type and the owner's are
+// two types (`sync Box`, `mut sync Box`) for the same storage. The link stored in the global counts against the
+// object, so replacing the object must fail (the check was proven: no link of the object's type was found).
+use std.io
+
+struct Box([i64] items)
+sync ?&sync Box stash = none
+u0 keep(&sync Box l) { lock stash as mut s { s = some(l) } }
+
+struct B(i64 v)
+struct HB(?&B seen)
+u0 look_b(&mut HB h, &B b) { h.seen = some(b) }
+
+u8 main() {
+    mut b := new B(1)
+    hb := new HB(none)
+    look_b(&mut *hb, &*b)
+    hb.seen = none
+    b = new B(2)
+
+    mut *mut sync Box p = new Box(new [1, 2, 3])
+    keep(&*p)
+    p = new Box(new [i64])
+    io::println(f"unreachable {b.v}")
+    0
+}

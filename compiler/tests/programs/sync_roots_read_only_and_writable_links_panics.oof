@@ -1,0 +1,21 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// A read-only and a writable link to the same shared-mutable object, each stored in a global; only the writable
+// one is cleared. The read-only link still counts when the object is replaced.
+use std.io
+
+struct Box([i64] items)
+sync ?&sync Box stash = none
+sync ?&mut sync Box stash2 = none
+u0 keep(&sync Box l) { lock stash as mut s { s = some(l) } }
+u0 keep2(&mut sync Box l) { lock stash2 as mut s { s = some(l) } }
+u0 clear2() { lock stash2 as mut s { s = none } }
+
+u8 main() {
+    mut *mut sync Box p = new Box(new [1, 2, 3])
+    keep(&*p)
+    keep2(&mut *p)
+    clear2()
+    p = new Box(new [i64])
+    io::println("unreachable")
+    0
+}

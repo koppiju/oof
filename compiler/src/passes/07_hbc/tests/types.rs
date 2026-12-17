@@ -31,6 +31,43 @@ fn inverse_relations_agree_with_their_definitions() {
     assert!(rel.owning_roots(&TySet::all()).all);
 }
 
+/// A link to shared-mutable storage may point into every root that holds the value: a `sync` variable (a local of
+/// the value's type) and an object owned through either `*sync T` or `*mut sync T`, whichever of `&sync T` and
+/// `&mut sync T` the link is.
+#[test]
+fn links_to_sync_storage_point_into_the_roots_of_the_value() {
+    let src = "struct Cell(i64 v)
+struct Other(i64 v)
+               u0 read(&sync Cell c) {}
+u0 write(&mut sync Cell c) {}
+               u8 main() { sync Cell c = Cell(1)
+ read(&c)
+ mut *mut sync Cell p = new Cell(2)
+ write(&mut *p)
+               o := Other(3)
+ 0 }";
+    let mut diags = Diags::default();
+    let program = load_source(src, &mut diags);
+    let typed = check_program(&program, &mut diags);
+    assert!(!diags.has_errors());
+    let tcx = TyCx::new(&program, &typed);
+    let rel = TypeRel::new(&tcx);
+    let types = || (0..typed.types.len()).map(|i| TyId(i as u32));
+    let named = |name: &str| types().find(|t| tcx.ty_str(*t) == name).unwrap_or_else(|| panic!("no type `{name}`"));
+    let cell = named("Cell");
+    let shared: Vec<TyId> =
+        types().filter(|t| matches!(rel.kind(*t), TyKind::Sync { inner, .. } if *inner == cell)).collect();
+    assert_eq!(shared.len(), 2, "`sync Cell` and `mut sync Cell`");
+    for link_target in &shared {
+        let roots = rel.containers(*link_target);
+        assert_eq!(roots, rel.containers(cell));
+        assert!(roots.set.contains(&cell), "the `sync` variable");
+        assert!(shared.iter().all(|s| roots.set.contains(s)), "the objects of both shared types");
+        assert!(!roots.set.contains(&named("Other")));
+        assert!(rel.inline_in(*link_target, cell));
+    }
+}
+
 /// `inner_destructors` lists the destructors that run inside a value after its own: those of its fields and of the
 /// objects it owns, and its own only if the value may own a value of its type.
 #[test]
