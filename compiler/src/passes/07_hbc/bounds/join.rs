@@ -39,6 +39,8 @@
 //! (`True` / `False`, which no join adds): the in-states of loop heads change finitely often, hence so do the states
 //! that reach the other blocks, and an in-state that is not a loop head changes finitely often for each of them.
 
+use std::cmp::Ordering;
+
 use super::order::Order;
 use super::{Fact, State, Val, is_plain, mentions_local};
 use crate::datastructures::ir::mir::Local;
@@ -58,8 +60,9 @@ const MAX_CANDIDATES: usize = 24;
 /// `head`: whether the block is a loop head (where no facts become implications, see [`decided`]); `unsigned`:
 /// whether a local is an unsigned integer.
 pub(super) fn join(acc: &mut State, new: &State, head: bool, unsigned: &dyn Fn(Local) -> bool) -> bool {
-    let lost: Vec<Fact> = acc.iter().filter(|f| !new.contains(f) && !holds_in(f, new)).cloned().collect();
-    let mut gained: Vec<Fact> = new.iter().filter(|f| !acc.contains(f) && vacuous(f, acc)).cloned().collect();
+    let (only_acc, only_new) = differences(acc, new);
+    let lost: Vec<Fact> = only_acc.into_iter().filter(|f| !holds_in(f, new)).cloned().collect();
+    let mut gained: Vec<Fact> = only_new.into_iter().filter(|f| vacuous(f, acc)).cloned().collect();
     if lost.is_empty() && gained.is_empty() {
         return false;
     }
@@ -76,6 +79,27 @@ pub(super) fn join(acc: &mut State, new: &State, head: bool, unsigned: &dyn Fn(L
         changed |= acc.insert(f);
     }
     changed
+}
+
+/// The facts only `a` has and those only `b` has, each in increasing order: one walk over both sorted sets.
+fn differences<'s>(a: &'s State, b: &'s State) -> (Vec<&'s Fact>, Vec<&'s Fact>) {
+    let (mut only_a, mut only_b) = (Vec::new(), Vec::new());
+    let (mut xs, mut ys) = (a.iter().peekable(), b.iter().peekable());
+    loop {
+        match (xs.peek(), ys.peek()) {
+            (Some(x), Some(y)) => match x.cmp(y) {
+                Ordering::Less => only_a.extend(xs.next()),
+                Ordering::Greater => only_b.extend(ys.next()),
+                Ordering::Equal => {
+                    xs.next();
+                    ys.next();
+                }
+            },
+            (Some(_), None) => only_a.extend(xs.by_ref()),
+            (None, Some(_)) => only_b.extend(ys.by_ref()),
+            (None, None) => return (only_a, only_b),
+        }
+    }
 }
 
 /// Whether the implication `f` holds in the state `other` because its condition is known to be the other way.
@@ -230,5 +254,21 @@ impl<'a> Known<'a> {
                 .map(|strict| Fact::BelowLen { x, seq, strict }),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Fact, State, differences};
+    use crate::datastructures::ir::mir::Local;
+
+    #[test]
+    fn differences_list_the_facts_of_one_state_only() {
+        let constants = |cs: &[u32]| -> State { cs.iter().map(|c| Fact::Const(Local(*c), u128::from(*c))).collect() };
+        let (a, b) = (constants(&[1, 2, 4, 7]), constants(&[0, 2, 3, 7, 9]));
+        let (only_a, only_b) = differences(&a, &b);
+        assert_eq!(only_a, [&Fact::Const(Local(1), 1), &Fact::Const(Local(4), 4)]);
+        assert_eq!(only_b, [&Fact::Const(Local(0), 0), &Fact::Const(Local(3), 3), &Fact::Const(Local(9), 9)]);
+        assert_eq!(differences(&a, &a), (vec![], vec![]));
     }
 }
