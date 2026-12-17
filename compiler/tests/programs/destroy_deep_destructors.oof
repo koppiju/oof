@@ -1,0 +1,42 @@
+//@ run
+//@ hbc: optimized
+// The destructors of a deep structure run in stack space independent of its depth (book: `hbc/destruction.md`,
+// "Stack usage"), in the specified order: a list of a million nodes with destructors (each checks that it runs
+// right after the one of the node before), and a deep tree whose nodes hold a value with a destructor between their
+// two subtrees.
+use std.io
+
+@tls
+mut i64 EXPECTED = 0
+@tls
+mut i64 GUARDS = 0
+@tls
+mut u1 IN_ORDER = true
+
+struct Node(i64 id, ?*Node next)
+impl Node {
+    @implicit pub u0 drop(Self self) {
+        if self.id != EXPECTED { IN_ORDER = false }
+        EXPECTED += 1
+    }
+}
+
+struct Guard(i64 id)
+impl Guard { @implicit pub u0 drop(Self self) { GUARDS += 1 } }
+
+struct Tree(?*Tree left, Guard g, ?*Tree right)
+
+u8 main() {
+    n := 1000000
+    {
+        mut ?*Node h = none
+        for i in 0..n { h = some(new Node((n - 1 - i) as i64, h)) }
+    }
+    io::println(f"list: {EXPECTED} destructors, in order: {IN_ORDER}")
+    {
+        mut ?*Tree t = none
+        for i in 0..n { t = some(new Tree(t, Guard(i as i64), some(new Tree(none, Guard(-1), none)))) }
+    }
+    io::println(f"tree: {GUARDS} destructors")
+    0
+}

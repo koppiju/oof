@@ -45,6 +45,69 @@ void *oofrt_check_oom(void *block) {
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* destruction work list                                                                         */
+/* --------------------------------------------------------------------------------------------- */
+
+typedef struct oofrt_work {
+    oofrt_work_fn run;
+    void *p;
+    uintptr_t aux;
+    const oofrt_site *site;
+} oofrt_work;
+
+#define OOFRT_WORK_INLINE 32
+
+static _Thread_local oofrt_work oofrt_work_inline[OOFRT_WORK_INLINE];
+/* the work list of the running thread; `items` is NULL until the first push, then the inline array or a heap block */
+static _Thread_local struct {
+    oofrt_work *items;
+    size_t len;
+    size_t cap;
+} oofrt_work_list;
+
+size_t oofrt_work_mark(void) {
+    return oofrt_work_list.len;
+}
+
+static void oofrt_work_grow(void) {
+    if (!oofrt_work_list.items) {
+        oofrt_work_list.items = oofrt_work_inline;
+        oofrt_work_list.cap = OOFRT_WORK_INLINE;
+        return;
+    }
+    size_t cap = oofrt_work_list.cap * 2;
+    oofrt_work *items;
+    if (oofrt_work_list.items == oofrt_work_inline) {
+        items = oofrt_check_oom(malloc(cap * sizeof *items));
+        memcpy(items, oofrt_work_inline, sizeof oofrt_work_inline);
+    } else {
+        items = oofrt_check_oom(realloc(oofrt_work_list.items, cap * sizeof *items));
+    }
+    oofrt_work_list.items = items;
+    oofrt_work_list.cap = cap;
+}
+
+void oofrt_work_push(oofrt_work_fn run, void *p, uintptr_t aux, const oofrt_site *site) {
+    if (oofrt_work_list.len == oofrt_work_list.cap) {
+        oofrt_work_grow();
+    }
+    oofrt_work_list.items[oofrt_work_list.len++] = (oofrt_work){run, p, aux, site};
+}
+
+void oofrt_work_drain(size_t mark) {
+    while (oofrt_work_list.len > mark) {
+        /* copied out: running the item may push and grow the list */
+        oofrt_work w = oofrt_work_list.items[--oofrt_work_list.len];
+        w.run(w.p, w.aux, w.site);
+    }
+    if (oofrt_work_list.len == 0 && oofrt_work_list.items && oofrt_work_list.items != oofrt_work_inline) {
+        free(oofrt_work_list.items);
+        oofrt_work_list.items = oofrt_work_inline;
+        oofrt_work_list.cap = OOFRT_WORK_INLINE;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* views                                                                                         */
 /* --------------------------------------------------------------------------------------------- */
 
@@ -504,7 +567,7 @@ void oofrt_check_interleaved(oofrt_header *owned, void *object, size_t size, oof
                 return;
             }
         }
-        oofrt_descent walk = {destination, budget, site};
+        oofrt_descent walk = {destination, budget, site, false};
         if (!below || !below(object, &walk)) {
             return; /* the descent has visited everything the object owns */
         }

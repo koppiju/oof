@@ -1,0 +1,72 @@
+//@ run
+//@ hbc: optimized
+// The runtime checks that walk a value take stack space independent of its depth, like destruction (book:
+// `hbc/destruction.md`, "Stack usage"): the test `owns` on a deep list, the ownership checks of installing a deep
+// list through a link, also at the end of another deep list (descents of the list, its relabeling with root labels,
+// and the interleaved walk), and the isolation check of moving a deep list into a context.
+use std.io
+
+struct DNode(i64 value, ?*DNode next, ?&mut DNode prev)
+
+struct DList(?*DNode head, ?&mut DNode tail)
+
+impl DList {
+    u0 mut.push_back(i64 value) {
+        mut node := new DNode(value, none, this.tail)
+        &mut DNode new_tail = &mut *node
+        if some(t) = this.tail {
+            t.next = some(node)
+        } else {
+            this.head = some(node)
+        }
+        this.tail = some(new_tail)
+    }
+
+    i64 .sum() {
+        mut i64 s = 0
+        mut ?&DNode cur = this.head
+        while some(n) = cur {
+            s += n.value
+            cur = n.next
+        }
+        s
+    }
+}
+
+// moves the list of `src` under `r`
+u0 graft(&mut DNode r, &mut DList src) {
+    r.next = src.head
+    src.tail = none
+}
+
+DList list(i64 n) {
+    mut l := DList(none, none)
+    for i in 0..n { l.push_back(i as i64) }
+    l
+}
+
+u8 main() {
+    n := 1000000
+    mut l := list(n)
+    mut x := new DNode(-1, none, none)
+    graft(&mut *x, &mut l)
+    other := new DNode(-2, none, none)
+    &mut DNode w = &mut *other
+    io::println(f"owns: {owns(x, w.value)}")
+    w.next = some(x)
+    io::println(f"installed under the node of value {w.value}")
+    mut deep := list(n)
+    mut y := new DNode(-3, none, none)
+    mut l3 := list(n)
+    graft(&mut *y, &mut l3)
+    &mut DNode last = deep.tail?!
+    last.next = some(y)
+    io::println(f"installed under the node of value {last.value}")
+    mut l2 := list(n)
+    p := context {
+        mut moved := l2
+        moved.sum()
+    }
+    io::println(f"sum: {Promise::join(p)}")
+    0
+}

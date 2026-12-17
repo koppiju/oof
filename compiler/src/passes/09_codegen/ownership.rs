@@ -37,6 +37,7 @@ use std::fmt::Write;
 
 use super::Cx;
 use super::types::OptRepr;
+use super::work_list::StepOf;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
 /// What the header word of the ownership forest holds.
@@ -95,10 +96,14 @@ impl<'a> Cx<'a> {
                 false => format!("{{ {tcty} *{o} = *({ptr}); if ({o}) {{ {stmt} }} }}"),
             };
         }
-        match self.owner_walk_glue(walk, ty) {
-            Some(g) => format!("{g}({ptr}, {h}, {site});"),
-            None => String::new(),
+        let Some(g) = self.owner_walk_glue(walk, ty) else { return String::new() };
+        if !self.defers(StepOf::Walk(walk), ty) {
+            return format!("{g}({ptr}, {h}, {site});");
         }
+        let step = Self::walk_step_name(walk, ty);
+        let cty = self.cty_ref(ty);
+        let item = self.work_trampoline(&step, &format!("{step}(({cty} *)p, (oofrt_header *)aux, site);"));
+        Self::push_work(&item, ptr, h, site)
     }
 
     /// C statements of `walk` for one owned object `o` (its payload pointer, not null) of type `target`; nothing
@@ -188,15 +193,44 @@ impl<'a> Cx<'a> {
         let name = format!("oof_{}_{}", walk.name(), ty.0);
         let cty = self.cty_ref(ty);
         let _ = writeln!(self.glue_protos, "static void {name}({cty} *p, oofrt_header *h, const oofrt_site *site);");
+        if self.is_recursive(ty) {
+            let step = Self::walk_step_name(walk, ty);
+            let params = format!("{cty} *p, oofrt_header *h, const oofrt_site *site");
+            let _ = writeln!(self.glue_protos, "static void {step}({params});");
+        }
         self.owner_walk_names.insert((walk, ty), name.clone());
         self.owner_walk_queue.push((walk, ty));
         Some(name)
     }
 
-    /// Emits the body of the ownership glue of `walk` for `ty`.
+    /// Name of the step of the ownership glue of `walk` for the recursive type `ty` (`work_list.rs`).
+    fn walk_step_name(walk: OwnerWalk, ty: TyId) -> String {
+        format!("oof_{}_{}_step", walk.name(), ty.0)
+    }
+
+    /// Emits the ownership glue of `walk` for `ty`; for a recursive type, an entry and a step that defers the walk
+    /// of nested recursive values to the work list (`work_list.rs`): the walks only write headers of distinct objects
+    /// or check them, so their order does not matter (the relabeling an `O` check of the label representation does
+    /// before comparing roots is a different walk, which completes before the comparison).
     pub(crate) fn gen_owner_walk_glue(&mut self, walk: OwnerWalk, ty: TyId) {
         let name = self.owner_walk_names[&(walk, ty)].clone();
         let cty = self.cty(ty);
+        let body = match self.is_recursive(ty) {
+            true => self.generating_step(StepOf::Walk(walk), |cx| cx.owner_walk_body(walk, ty)),
+            false => self.owner_walk_body(walk, ty),
+        };
+        let params = format!("{cty} *p, oofrt_header *h, const oofrt_site *site");
+        let body = format!("    (void)h; (void)site;\n{body}");
+        if self.is_recursive(ty) {
+            let step = Self::walk_step_name(walk, ty);
+            self.emit_split_glue(&name, &step, &params, "p, h, site", &body);
+        } else {
+            let _ = writeln!(self.glue_bodies, "static void {name}({params}) {{\n{body}}}\n");
+        }
+    }
+
+    /// The statements of the ownership glue of `walk` for `ty` (on the value `*p`).
+    fn owner_walk_body(&mut self, walk: OwnerWalk, ty: TyId) -> String {
         let mut b = String::new();
         if let TyKind::Buffer(elem) = self.kind(ty)
             && let Some(header) = self.storage_parent_header(*elem, "p->data")
@@ -210,9 +244,6 @@ impl<'a> Cx<'a> {
                 let _ = writeln!(b, "{}{s}", part.indent);
             }
         });
-        let _ = writeln!(
-            self.glue_bodies,
-            "static void {name}({cty} *p, oofrt_header *h, const oofrt_site *site) {{\n    (void)h; (void)site;\n{b}}}\n"
-        );
+        b
     }
 }

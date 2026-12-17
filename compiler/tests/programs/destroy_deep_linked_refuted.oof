@@ -1,0 +1,21 @@
+//@ compile-fail: but `deep` may still link into it and is used afterwards
+// `destroy_deep_linked_fails.oof`, refuted at compile time: the link into the list is used after the list is
+// destroyed.
+use std.io
+
+struct Node(i64 value, ?*Node next)
+
+u8 main() {
+    mut ?&Node deep = none
+    {
+        mut ?*Node h = none
+        for i in 0..10000 {
+            node := new Node(i as i64, h)
+            if i == 10 { deep = some(&*node) }
+            h = some(node)
+        }
+        io::println("built the list")
+    }
+    if some(n) = deep { io::println(f"unreachable {n.value}") }
+    0
+}

@@ -219,6 +219,25 @@ static inline void oofrt_free(void *payload, unsigned header_words) {
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* destruction work list                                                                         */
+/* --------------------------------------------------------------------------------------------- */
+
+/* Destroying a recursive structure (a list, a tree) takes stack space independent of its depth (book:
+ * `hbc/destruction.md`, "Stack usage"): the destruction glue of a recursive type does not destroy the values it reaches
+ * through owners and growable arrays in nested calls, it pushes them onto a per-thread work list instead, and the
+ * outermost glue call drains the list down to the mark it took on entry. Nested destructions (in destructors) take
+ * marks of their own above the pending items. The first items fit into thread-local storage; more grow a heap
+ * block (allocation failure panics), which is released when the list is empty again. */
+typedef void (*oofrt_work_fn)(void *p, uintptr_t aux, const oofrt_site *site);
+
+/* the current height of the work list */
+size_t oofrt_work_mark(void);
+/* defers `run(p, aux, site)` */
+void oofrt_work_push(oofrt_work_fn run, void *p, uintptr_t aux, const oofrt_site *site);
+/* runs the most recently pushed item until the list is back at `mark` (items may push further items) */
+void oofrt_work_drain(size_t mark);
+
+/* --------------------------------------------------------------------------------------------- */
 /* hybrid borrow checking                                                                        */
 /* --------------------------------------------------------------------------------------------- */
 
@@ -435,6 +454,8 @@ typedef struct oofrt_descent {
     uintptr_t destination;
     uint64_t budget; /* visits left */
     const oofrt_site *site;
+    /* the budget ran out: the parts of the descent still on the work list stop at once */
+    bool exhausted;
 } oofrt_descent;
 
 /* one root visited by a bounded descent, see oofrt_check_outside; returns true if the budget is used up: the

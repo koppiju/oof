@@ -12,8 +12,8 @@
 //!   (`oofrt_check_interleaved`).
 //!
 //! Shared-mutable storage is never entered: a check whose descent would have to read it is not planned as a
-//! descent. The last owner visited in a root is the last statement of its glue, so that the C compiler turns the
-//! descent of a list into a loop.
+//! descent. The descent glue of recursive types defers the nested values to the runtime work list, so that a descent
+//! takes stack space independent of the depth of the value (`work_list.rs`).
 //!
 //! [`OwnershipRepr::Interleaved`]: crate::datastructures::instrumentation::OwnershipRepr::Interleaved
 
@@ -21,6 +21,7 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use super::Cx;
+use super::work_list::StepOf;
 use crate::datastructures::layout::DescentScope;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
@@ -132,7 +133,7 @@ impl<'a> Cx<'a> {
     fn descend(&mut self, scope: usize, ty: TyId, ptr: &str, args: &Args) -> String {
         let Some(target) = self.owner_target(ty) else {
             return match self.descent_glue((scope, args.budget(), ty)) {
-                Some(glue) => args.call(&glue, ptr),
+                Some(glue) => self.descent_call(scope, ty, &glue, ptr, args),
                 None => String::new(),
             };
         };
@@ -146,10 +147,34 @@ impl<'a> Cx<'a> {
         let tcty = self.cty(target);
         let visit = args.visit("o", if compares { "sizeof(*o)" } else { "0" });
         let below = match self.descent_glue((scope, args.budget(), target)) {
-            Some(glue) => format!(" {}", args.call(&glue, "o")),
+            Some(glue) => format!(" {}", self.descent_call(scope, target, &glue, "o", args)),
             None => String::new(),
         };
         format!("{{ {tcty} *o = *({ptr}); if (o) {{ {visit}{below} }} }}")
+    }
+
+    /// C statement calling the descent glue `glue` of `ty` on the value `ptr` points to, or, inside the step of a
+    /// recursive descent glue, pushing the call of its step onto the work list (`work_list.rs`).
+    fn descent_call(&mut self, scope: usize, ty: TyId, glue: &str, ptr: &str, args: &Args) -> String {
+        if !self.defers(StepOf::Descent(scope, args.budget()), ty) {
+            return args.call(glue, ptr);
+        }
+        let step = format!("{glue}_step");
+        match args {
+            Args::Unlimited { dest, site } => {
+                let cty = self.cty_ref(ty);
+                let item = self.work_trampoline(&step, &format!("{step}(({cty} *)p, aux, site);"));
+                Self::push_work(&item, ptr, dest, site)
+            }
+            Args::Bounded { walk } => {
+                let call = format!(
+                    "oofrt_descent *walk = (oofrt_descent *)aux; if (!walk->exhausted && {step}(p, walk)) \
+                     walk->exhausted = true;"
+                );
+                let item = self.work_trampoline(&step, &call);
+                Self::push_work(&item, ptr, walk, "NULL")
+            }
+        }
     }
 
     /// Whether the descent of a value of type `ty` in the scope visits anything: the value stores, inline and
@@ -191,6 +216,10 @@ impl<'a> Cx<'a> {
         };
         let proto = self.descent_prototype(&name, budget, ty);
         let _ = writeln!(self.glue_protos, "{proto};");
+        if self.is_recursive(ty) {
+            let step = self.descent_prototype(&format!("{name}_step"), budget, ty);
+            let _ = writeln!(self.glue_protos, "{step};");
+        }
         self.descent_names.insert(glue, name.clone());
         self.descent_queue.push(glue);
         Some(name)
@@ -207,10 +236,45 @@ impl<'a> Cx<'a> {
         }
     }
 
-    /// Emits the body of the descent glue `glue`.
+    /// Emits the descent glue `glue`; for a recursive type, an entry and a step that defers the descent of nested
+    /// recursive values to the work list (`work_list.rs`): a descent only checks, in any order, and a bounded one
+    /// that runs out of budget marks its `oofrt_descent` exhausted, which stops the deferred parts.
     pub(crate) fn gen_descent_glue(&mut self, glue: DescentGlue) {
         let (scope, budget, ty) = glue;
         let name = self.descent_names[&glue].clone();
+        let body = match self.is_recursive(ty) {
+            true => self.generating_step(StepOf::Descent(scope, budget), |cx| cx.descent_body(glue)),
+            false => self.descent_body(glue),
+        };
+        if !self.is_recursive(ty) {
+            let proto = self.descent_prototype(&name, budget, ty);
+            let _ = writeln!(self.glue_bodies, "{proto} {{\n{body}}}\n");
+            return;
+        }
+        let step = format!("{name}_step");
+        match budget {
+            Budget::Unlimited => {
+                let cty = self.cty(ty);
+                let params = format!("{cty} *p, uintptr_t dest, const oofrt_site *site");
+                self.emit_split_glue(&name, &step, &params, "p, dest, site", &body);
+            }
+            Budget::Bounded => {
+                let proto = self.descent_prototype(&name, budget, ty);
+                let _ = writeln!(
+                    self.glue_bodies,
+                    "{proto} {{\n    size_t oof_mark = oofrt_work_mark();\n    \
+                     if ({step}(value, walk)) walk->exhausted = true;\n    oofrt_work_drain(oof_mark);\n    \
+                     return walk->exhausted;\n}}\n"
+                );
+                let proto = self.descent_prototype(&step, budget, ty);
+                let _ = writeln!(self.glue_bodies, "{proto} {{\n{body}}}\n");
+            }
+        }
+    }
+
+    /// The statements of the descent glue `glue`.
+    fn descent_body(&mut self, glue: DescentGlue) -> String {
+        let (scope, budget, ty) = glue;
         let args = Args::of_glue(budget);
         let mut b = String::new();
         if budget == Budget::Bounded {
@@ -241,7 +305,6 @@ impl<'a> Cx<'a> {
         if budget == Budget::Bounded {
             b.push_str("    return false;\n");
         }
-        let proto = self.descent_prototype(&name, budget, ty);
-        let _ = writeln!(self.glue_bodies, "{proto} {{\n{b}}}\n");
+        b
     }
 }
