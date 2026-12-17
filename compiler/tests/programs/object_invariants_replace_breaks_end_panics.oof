@@ -1,0 +1,33 @@
+//@ panic: runtime check L0002 in List::twice failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: `replace(&mut t.next, ..)` gives the tail a successor in the middle of a window. It is no sync
+// point: the second write to the tail's `next` is not known to overwrite an empty slot, and keeps its check.
+use std.io
+
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+
+impl List {
+    u0 mut.push_back(i64 value) {
+        node := new Node(value, none, this.tail)
+        &mut Node new_tail = &mut *node
+        if some(t) = this.tail { t.next = some(node) } else { this.head = some(node) }
+        this.tail = some(new_tail)
+    }
+    u0 mut.twice(i64 value, &mut List keep) {
+        if some(t) = this.tail {
+            _ := replace(&mut t.next, some(new Node(value, none, none)))
+            keep.tail = t.next
+            if some(t2) = this.tail {
+                t2.next = some(new Node(value + 1, none, none))
+            }
+        }
+    }
+}
+u8 main() {
+    mut List l = List(none, none)
+    mut List k = List(none, none)
+    l.push_back(1)
+    l.twice(5, &mut k)
+    if some(t) = k.tail { io::println(f"tail {t.value}") }
+    0
+}

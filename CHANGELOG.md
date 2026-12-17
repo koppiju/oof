@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The object invariants follow `replace` on a slot — a field or variable that holds a pointer or an optional
+  pointer, as in `replace(&mut this.head, none)` — as the moves it performs: the old value leaves the slot and the
+  new one enters it. Before, such a call was a write the inference could not follow, and it gave up the invariants
+  of the fields the slot may be; a list whose `pop_front` takes the head out with `replace` now keeps no lifetime
+  check and no counted link.
 - Fixed (memory safety): the object invariants were assumed to hold right behind `push`, `pop` and the other
   built-in operations on an array of owners or on an index, and behind the memory predicates, although the check
   of a function executes these in the middle of a window, where an invariant may be broken. A function that

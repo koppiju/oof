@@ -537,7 +537,7 @@ impl Hbc<'_, '_> {
         });
         // on the full instrumentation: every retain and view registration that may kill a fact is still there
         let invariants = match settings.object_invariants {
-            true => timing::time("object invariants", || object_invariants::infer(rel, &mir.bodies)),
+            true => timing::time("object invariants", || object_invariants::infer(rel, &mut mir.bodies)),
             false => object_invariants::Invariants::default(),
         };
         let by_facts = timing::time("facts", || facts::proven(rel, &mir.bodies, &invariants, settings.empty_slots));

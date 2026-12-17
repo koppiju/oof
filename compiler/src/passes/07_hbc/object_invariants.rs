@@ -88,6 +88,7 @@
 
 mod callers;
 mod index;
+mod lower;
 mod scan;
 mod state;
 mod through;
@@ -1959,7 +1960,10 @@ fn link_target(rel: &TypeRel, t: TyId) -> Option<TyId> {
 
 /// The invariants of the program (see the module documentation). `OOFC_TRACE_INVARIANTS` prints the candidates
 /// that are dropped, with the reason, and those that are proven.
-pub(crate) fn infer(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Invariants {
+pub(crate) fn infer(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) -> Invariants {
+    // (the inference sees a `replace` on a slot as the moves it is, the bodies are unchanged behind it: [`lower`])
+    let lowered = timing::time("lower", || lower::Lowered::of(rel, bodies));
+    let bodies = lowered.bodies();
     let trace = trace().is_some();
     let started = std::time::Instant::now();
     if timing::time("scan", || scan::unsupported(rel, bodies)) {

@@ -527,9 +527,10 @@ drops each one that some write of the program does not restore by the next such 
 are restored everywhere. Loops that take a structure apart (an in-place `reverse`, a search with a trailing cursor)
 are followed through facts about their variables at the loop head ("`done` holds the list's chain", "`before.next`
 is `cur`"), and writes through a link to an owner slot (`*slot = y` with `slot: &mut ?*mut Node`, as in tree
-rotations) through the fields and variables the link may point to. A lifetime check that stays because an invariant
-does not hold is reported with the invariant that would have proven it and the write that breaks it
-([the instrumentation report](report.md#object-invariants)).
+rotations) through the fields and variables the link may point to. A `replace` on such a slot
+(`replace(&mut this.head, none)`) is analysed as the moves it performs: the old value is moved out of the slot and
+the new one into it. A lifetime check that stays because an invariant does not hold is reported with the invariant
+that would have proven it and the write that breaks it ([the instrumentation report](report.md#object-invariants)).
 
 A link that only *observes* a structure — the task a scheduler ran last — gets a weaker invariant: its target is
 owned by the object that holds the link, *or no object holds it* (it was just taken out of the structure and is in
