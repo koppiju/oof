@@ -509,11 +509,28 @@ impl<'r> Exec<'_, 'r> {
     }
 
     /// The index and the part a value of a local reaches, if it is a link or slice of a bucket.
-    pub(super) fn bucket_value(&self, v: Option<V>) -> Option<(usize, Bkt)> {
+    pub(super) fn bucket_value(&mut self, v: Option<V>) -> Option<(usize, Bkt)> {
         match v {
             Some(V::Bucket(x, b)) => Some((x, b)),
+            Some(V::At(Slot::Field(o, i))) if self.flat_index(o, i) => Some((self.ix_at(o, i), None)),
             _ => None,
         }
+    }
+
+    /// Whether field `i` of `o` is the index field of a flat index.
+    fn flat_index(&self, o: Sym, i: u32) -> bool {
+        let field = FieldRef { strukt: self.st.objs[o].ty, field: i };
+        self.w.inv.indexes.of_field(field).is_some_and(|k| !self.w.index_field(k).nested)
+    }
+
+    /// The storage of the array of the flat index `x`: the index field of its holder. A link to that array is a link
+    /// to this storage (`V::At`), not to the array the field holds now: when the holder's value is moved out or
+    /// overwritten, the link stays with the storage ([`State::redirect`]) and reaches whatever index the field holds
+    /// then. (A link to a bucket of a nested index and a slice of a bucket point into the array, which moves with
+    /// the value: [`V::Bucket`].)
+    pub(super) fn bucket_storage(&self, x: usize) -> Slot {
+        let ix = &self.st.ixs[x];
+        Slot::Field(ix.holder, self.w.index_field(ix.field).field.field)
     }
 
     /// Records the facts about indexes the window starts with ([`State::assume_ix`]).
@@ -599,8 +616,10 @@ impl<'r> Exec<'_, 'r> {
         if let Some(target) = self.bucket_link(self.local_ty(obj)) {
             let slot = Slot::Local(obj);
             return Ok(match self.st.get(slot) {
-                Some(V::Bucket(x, None)) if self.st.ixs[x].field == index => Some(x),
-                Some(V::Bucket(..)) => None,
+                Some(V::At(Slot::Field(o, i))) if self.w.inv.indexes.of_field(FieldRef { strukt: self.st.objs[o].ty, field: i }) == Some(index) => {
+                    Some(self.ix_at(o, i))
+                }
+                Some(V::At(_) | V::Bucket(..)) => None,
                 _ if self.st.rare.lost.contains(&slot) => None,
                 _ => return self.split_bucket(slot, target),
             });

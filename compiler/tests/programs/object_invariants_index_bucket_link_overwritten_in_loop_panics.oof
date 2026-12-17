@@ -1,0 +1,40 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (as `..._bucket_link_into_overwritten_variable_panics`, the holder overwritten in a loop).
+use std.io
+
+struct Entry(i64 key, i64 value, ?*mut Entry next)
+struct Cache([&mut Entry] idx, ?*mut Entry head)
+
+impl Cache {
+    Self empty() { Cache(new [&mut Entry], none) }
+    u0 mut.add(i64 key) {
+        e := new Entry(key, key * 10, this.head)
+        this.idx.push(&mut *e)
+        this.head = some(e)
+    }
+    i64 .total() {
+        mut i64 t = 0
+        for e in this.idx[..] { t += e.value }
+        t
+    }
+}
+u8 main() {
+    mut a := Cache::empty()
+    a.add(1)
+    mut i64 x = 0
+    {
+        mut b := Cache::empty()
+        b.add(2)
+        bk := &mut a.idx
+        for i in 0..2 {
+            a = Cache::empty()
+            if i == 1 { if some(h) = &mut b.head { bk.push(&mut *h) } }
+        }
+        x += b.total()
+    }
+
+    filler := new Entry(77, 770, none)
+    x += a.total()
+    io::println(f"{x} {filler.value}")
+    0
+}

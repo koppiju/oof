@@ -236,9 +236,10 @@ impl<'r> Exec<'_, 'r> {
             for (s, holder) in named.chain([fresh]) {
                 let mut exec = Exec::new(self.w, &s, None);
                 let x = exec.ix_at(holder, f.field.field);
-                let bucket = f.nested.then(|| exec.st.nums.fresh());
+                // (a link to the array of a flat index is a link to the field's storage, [`Exec::bucket_storage`])
+                let link = if f.nested { V::Bucket(x, Some(exec.st.nums.fresh())) } else { V::At(exec.bucket_storage(x)) };
                 let mut s = *exec.st;
-                if s.refine(self.w.inv, slot, V::Bucket(x, bucket)) {
+                if s.refine(self.w.inv, slot, link) {
                     states.push(s);
                 }
             }
@@ -352,6 +353,7 @@ impl<'r> Exec<'_, 'r> {
             };
             return Ok(match loc {
                 Loc::Slot(s) => match (self.st.get(s), target) {
+                    (Some(V::At(Slot::Field(o, i))), _) => (self.field_loc(o, i), after),
                     (Some(V::At(to)), _) => (Loc::Slot(to), after),
                     (Some(V::Bucket(x, b)), _) => (Loc::Ix(x, Part::Bucket(b)), after),
                     (Some(V::Elem(k)), _) => (Loc::Elem(k, None), after),
@@ -386,6 +388,18 @@ impl<'r> Exec<'_, 'r> {
             Loc::Unmodeled => Loc::Obj(self.found(target)?),
         };
         Ok((loc, after))
+    }
+
+    /// Where field `i` of `o` lies: an index field is its index — its array of buckets, or the one bucket of a flat
+    /// index —, any other field a slot of the state.
+    fn field_loc(&mut self, o: Sym, i: u32) -> Loc {
+        match self.w.inv.indexes.of_field(FieldRef { strukt: self.st.objs[o].ty, field: i }) {
+            Some(k) => {
+                let x = self.ix_at(o, i);
+                Loc::Ix(x, if self.w.index_field(k).nested { Part::Whole } else { Part::Bucket(None) })
+            }
+            None => Loc::Slot(Slot::Field(o, i)),
+        }
     }
 
     /// Where the place lies, and its type.
@@ -431,14 +445,7 @@ impl<'r> Exec<'_, 'r> {
                             // (a place in storage whose value was moved out: something is stored there again, in
                             // whatever part of the field, or it could not be named)
                             self.st.occupy(o);
-                            match self.w.inv.indexes.of_field(FieldRef { strukt: t, field: *i }) {
-                                // an index field: its array of buckets, or the one bucket of a flat index
-                                Some(k) => {
-                                    let x = self.ix_at(o, *i);
-                                    Loc::Ix(x, if self.w.index_field(k).nested { Part::Whole } else { Part::Bucket(None) })
-                                }
-                                None => Loc::Slot(Slot::Field(o, *i)),
-                            }
+                            self.field_loc(o, *i)
                         }
                         None => Loc::Unmodeled,
                     };

@@ -151,7 +151,8 @@ pub(super) enum V {
     Ptr(Sym),
     /// the struct value that is the object
     Agg(Sym),
-    /// a link to storage that holds no struct: a variable, or a field of an object
+    /// a link to storage that holds no struct: a variable, or a field of an object (an index field too: a link to
+    /// the array of a flat index)
     At(Slot),
     /// a growable array of owners (index into [`State::bufs`]): the value moves like the array does
     Buf(usize),
@@ -166,7 +167,8 @@ pub(super) enum V {
     SomeNum(u32),
     /// the value of an index field (index into [`State::ixs`]): it stays with its holder
     Ix(usize),
-    /// a link to a bucket of the index (or to the array of a flat index), or a read-only slice of all of it
+    /// a link to a bucket of a nested index, or a read-only slice of a bucket (of a flat index: of its array): it
+    /// points into the array, which moves with the holder's value
     Bucket(usize, Bkt),
 }
 
