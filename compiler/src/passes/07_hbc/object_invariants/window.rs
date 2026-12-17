@@ -1504,7 +1504,7 @@ impl<'w, 'r> Exec<'w, 'r> {
         if let V::Agg(n) = v
             && n != o
         {
-            self.st.obj_mut(n).dead = true;
+            self.st.spend(n, field_count(self.rel(), ty));
         }
         Ok(())
     }

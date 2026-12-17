@@ -1383,6 +1383,15 @@ impl State {
         followed
     }
 
+    /// The struct value `n` was copied field by field into other storage, which keeps its own symbol (a whole store
+    /// through a pointer): `n` is gone, and its fields hold nothing now. What they held, that storage holds alone —
+    /// else an object `n` owned would have two holders, and [`State::parent`] could name the dead one.
+    pub(super) fn spend(&mut self, n: Sym, fields: u32) {
+        let obj = self.obj_mut(n);
+        obj.dead = true;
+        obj.cur.extend((0..fields).map(|i| (i, V::Unknown)));
+    }
+
     /// The struct `o` and the structs stored inline in it lie in storage that pointers the state does not see may
     /// point into: they are not known to be new, nor to be linked by known objects only.
     pub(super) fn expose(&mut self, o: Sym, escaped: bool) {
@@ -1521,7 +1530,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, Nums, Slot, State, V};
+    use super::{Kind, Nums, Slot, State, V, When};
     use crate::datastructures::ir::mir::Local;
     use crate::datastructures::types::ty::TyId;
 
@@ -1560,6 +1569,19 @@ mod tests {
         st.set(Slot::Field(shell, 1), V::None);
         assert!(!st.objs[shell].dead && !st.objs[shell].vacant);
         assert_eq!(st.val(o, 0), Some(V::Ptr(target)));
+    }
+
+    #[test]
+    fn a_value_copied_into_storage_leaves_its_owned_objects_to_the_storage() {
+        let owner = |_: TyId, i: u32| i == 0;
+        let mut st = State::default();
+        // a value built before the storage was emptied: it has the lower symbol
+        let [value, child, storage] = [Kind::New, Kind::New, Kind::Old].map(|kind| st.add(TyId(1), kind));
+        st.set(Slot::Field(value, 0), V::Ptr(child));
+        st.set(Slot::Field(storage, 0), V::Ptr(child));
+        st.spend(value, 2);
+        assert!(st.objs[value].dead);
+        assert_eq!(st.parent(&owner, child, When::Now), Some(storage));
     }
 
     #[test]
