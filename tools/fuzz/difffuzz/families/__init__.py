@@ -4,7 +4,7 @@ scenario to a `Builder` (`SHAPES`). A program of a family holds one or a few sce
 from dataclasses import dataclass
 
 from ..builder import Builder
-from . import element_ranges, object_invariants, raw_pointers, resize, result_ranges, shifts
+from . import element_ranges, object_invariants, raw_pointers, resize, result_ranges, shifts, sync
 
 
 @dataclass(frozen=True)
@@ -42,6 +42,8 @@ class Family:
 
 SHIFT_KILLS = 'fadd3779d Fix lost kills through links in shifts, assignments and resizes'
 STORED_POINTERS = '(not committed yet) Treat pointers to stored pointers as exposing shared links'
+SYNC_ROOTS = '(not committed yet) Fix the root types of links to shared-mutable storage'
+SYNC_CONVERSIONS = '(not committed yet) Fix links converted to read-only links to shared-mutable storage'
 
 FAMILIES = {f.name: f for f in [
     Family('shifts', shifts, (1, 3), power=(PowerCheck('352c6e537', (SHIFT_KILLS,)),)),
@@ -65,4 +67,7 @@ FAMILIES = {f.name: f for f in [
         PowerCheck('b352cb49c', (
             '(not committed yet) Fix facts about places read through raw pointers surviving writes',
             STORED_POINTERS)))),
+    Family('sync', sync, (1, 1), power=(
+        PowerCheck('the parent of the root-types fix', (SYNC_ROOTS, SYNC_CONVERSIONS)),
+        PowerCheck('the parent of the converted-links fix', (SYNC_CONVERSIONS,)))),
 ]}
