@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use super::explain::{self, Site, moved_from_variable};
 use super::header_free::LocalLinks;
 use super::link_counts::{
-    Retains, buffer_roots, destruction_roots, erase_link_counts, group_inspected, isolation_roots, owned_roots,
+    Retains, RootTypes, buffer_roots, destruction_roots, erase_link_counts, group_inspected, isolation_roots, owned_roots,
     retain_roots, unlinked_test_roots,
 };
 use super::linkable::{LinkCreations, heap_reasons, owned_link_fields};
@@ -669,12 +669,18 @@ impl Hbc<'_, '_> {
 
     /// `l`: retains of uncounted holders are erased; the others by Observation 2 (see [`erase_link_counts`]). The
     /// checks that read link counts are the remaining lifetime, relocation and isolation checks ([`count_readers`]).
+    /// The root types of the checks and of the retains are compared as far as roots can have them ([`RootTypes`]).
     pub(in crate::passes::hbc) fn link_counts(&mut self, mir: &MirOutput, retains: &Retains) {
         let rel = self.rel;
         let mut inspected: Vec<(InstrId, TySet)> = Vec::new();
         for d in sorted_defs(&mir.bodies) {
             inspected.extend(count_readers(rel, &mir.bodies[&d]));
         }
+        let roots = RootTypes::of(rel, &mir.bodies);
+        for (_, s) in &mut inspected {
+            *s = roots.of_set(s);
+        }
+        let counted: Vec<(InstrId, TySet)> = retains.counted.iter().map(|(id, s)| (*id, roots.of_set(s))).collect();
         for id in &retains.uncounted {
             self.verdicts.insert(*id, Verdict::Proven);
         }
@@ -682,8 +688,8 @@ impl Hbc<'_, '_> {
         for (_, s) in &inspected {
             all.extend(s);
         }
-        let erasable: HashSet<InstrId> = erase_link_counts(&all, &retains.counted).into_iter().collect();
-        for (id, s) in &retains.counted {
+        let erasable: HashSet<InstrId> = erase_link_counts(&all, &counted).into_iter().collect();
+        for (id, s) in &counted {
             if erasable.contains(id) {
                 self.verdicts.insert(*id, Verdict::Proven);
             } else {
@@ -773,12 +779,14 @@ fn count_readers(rel: &TypeRel, body: &Body) -> Vec<(InstrId, TySet)> {
     readers
 }
 
-/// The root types whose link counts the operations of `bodies` read ([`count_readers`]).
+/// The root types whose link counts the operations of `bodies` read ([`count_readers`]), as far as roots can
+/// have them ([`RootTypes`]).
 pub(crate) fn read_count_roots(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> TySet {
+    let roots = RootTypes::of(rel, bodies);
     let mut read = TySet::default();
     for d in sorted_defs(bodies) {
         for (_, s) in count_readers(rel, &bodies[&d]) {
-            read.extend(&s);
+            read.extend(&roots.of_set(&s));
         }
     }
     read

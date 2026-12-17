@@ -44,10 +44,11 @@ fn links_of_a_program_without_count_readers_are_unread() {
 
 #[test]
 fn links_into_checked_roots_keep_their_releases() {
-    // the overwrite of `a` reads the count of an `A`: the links to an `A` are released
+    // the overwrite of `a` reads the count of an `A`: the links to an `A` are released, those to a `B` are not
     let o = run(&two_types(true));
     assert!(!o.all_proven("main", RtKind::LifetimeCheck));
     assert!(!o.unread("A"));
+    assert!(o.unread("B"));
 }
 
 #[test]
@@ -80,5 +81,15 @@ fn a_remaining_retain_keeps_the_releases_of_its_links() {
     let unread = unread_link_targets(&rel, &o.mir.bodies, &TySet::default());
     let names: Vec<String> = unread.iter().map(|t| tcx.ty_str(*t)).collect();
     assert!(!names.contains(&"A".to_string()), "{names:?}");
-    assert!(names.contains(&"u8".to_string()), "{names:?}");
+    assert!(names.contains(&"B".to_string()), "{names:?}");
+}
+
+#[test]
+fn a_kept_retain_does_not_keep_the_retains_of_other_types() {
+    // the retain of the link stored in the holder stays for the check on `A`; its root types and those of the
+    // links to a `B` share only generic stand-ins, which no root of the program has
+    let o = run(&two_types(true));
+    assert!(!o.all_proven("look", RtKind::LinkCount));
+    assert!(o.all_proven("push", RtKind::LinkCount));
+    assert!(o.all_proven("last", RtKind::LinkCount));
 }
