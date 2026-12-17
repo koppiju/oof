@@ -40,8 +40,9 @@
 //! that reach the other blocks, and an in-state that is not a loop head changes finitely often for each of them.
 
 use std::cmp::Ordering;
+use std::rc::Rc;
 
-use super::order::Order;
+use super::order::{Order, RecentOrders};
 use super::{Fact, State, Val, is_plain, mentions_local};
 use crate::datastructures::ir::mir::Local;
 
@@ -57,9 +58,15 @@ const MAX_RENAMED: usize = 8;
 const MAX_CANDIDATES: usize = 24;
 
 /// Joins the state `new` of another path into `acc` (see the module documentation); whether `acc` changed.
-/// `head`: whether the block is a loop head (where no facts become implications, see [`decided`]); `unsigned`:
-/// whether a local is an unsigned integer.
-pub(super) fn join(acc: &mut State, new: &State, head: bool, unsigned: &dyn Fn(Local) -> bool) -> bool {
+/// `head`: whether the block is a loop head (where no facts become implications, see [`decided`]); `orders`: the
+/// orders of the states asked about last; `unsigned`: whether a local is an unsigned integer.
+pub(super) fn join(
+    acc: &mut State,
+    new: &State,
+    head: bool,
+    orders: &RecentOrders,
+    unsigned: &dyn Fn(Local) -> bool,
+) -> bool {
     let (only_acc, only_new) = differences(acc, new);
     let lost: Vec<Fact> = only_acc.into_iter().filter(|f| !holds_in(f, new)).cloned().collect();
     let mut gained: Vec<Fact> = only_new.into_iter().filter(|f| vacuous(f, acc)).cloned().collect();
@@ -69,7 +76,7 @@ pub(super) fn join(acc: &mut State, new: &State, head: bool, unsigned: &dyn Fn(L
     if !head {
         gained.extend(decided(acc, new).into_iter().chain(decided(new, acc)).filter(|f| !acc.contains(f)));
     }
-    gained.extend(invariants(acc, new, &lost, unsigned));
+    gained.extend(invariants(acc, new, &lost, orders, unsigned));
     // (a lost fact that the other state entails is among the gained ones: it stays)
     let mut changed = false;
     for f in lost.iter().filter(|f| !gained.contains(f)) {
@@ -151,20 +158,26 @@ fn decided(own: &State, other: &State) -> Vec<Fact> {
 }
 
 /// The candidates for the facts `lost` of `acc` (those `new` lacks) that both states entail.
-fn invariants(acc: &State, new: &State, lost: &[Fact], unsigned: &dyn Fn(Local) -> bool) -> Vec<Fact> {
+fn invariants(
+    acc: &State,
+    new: &State,
+    lost: &[Fact],
+    orders: &RecentOrders,
+    unsigned: &dyn Fn(Local) -> bool,
+) -> Vec<Fact> {
     let weakened: Vec<Fact> = lost.iter().filter_map(weakened).filter(|f| !refuted(f, new)).collect();
     let renamed: Vec<Local> = lost.iter().flat_map(renamed_locals).collect();
     if weakened.is_empty() && renamed.is_empty() {
         return Vec::new();
     }
-    let other = Known::new(new, unsigned);
+    let other = Known { order: orders.of(new), unsigned };
     let mut out = Vec::new();
     if weakened.len() <= MAX_CANDIDATES {
         out.extend(weakened.into_iter().filter_map(|f| other.kept(f)));
     }
     let renamed: Vec<Local> = renamed.into_iter().filter(|l| other.order.names(*l)).collect();
     if !renamed.is_empty() && renamed.len() <= MAX_RENAMED {
-        let first = Known::new(acc, unsigned);
+        let first = Known { order: orders.of(acc), unsigned };
         out.extend(renamed.iter().flat_map(|l| first.orders_of(*l)).filter_map(|f| other.kept(f)));
         out.extend(renamed.iter().flat_map(|l| other.orders_of(*l)).filter_map(|f| first.kept(f)));
     }
@@ -210,15 +223,11 @@ pub(super) fn ordered(x: Val, y: Val, strict: bool) -> Fact {
 
 /// What a state entails about orders: its order facts, and that an unsigned value is at least 0.
 struct Known<'a> {
-    order: Order,
+    order: Rc<Order>,
     unsigned: &'a dyn Fn(Local) -> bool,
 }
 
 impl<'a> Known<'a> {
-    fn new(s: &State, unsigned: &'a dyn Fn(Local) -> bool) -> Known<'a> {
-        Known { order: Order::new(s), unsigned }
-    }
-
     /// The order facts between the local `l` and the values the facts put above or below it, and its bounds by
     /// lengths.
     fn orders_of(&self, l: Local) -> Vec<Fact> {
