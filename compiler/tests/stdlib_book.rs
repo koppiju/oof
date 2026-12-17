@@ -7,7 +7,8 @@
 //! - every library module has a page, and every public item of a module is mentioned on its page, so that the book
 //!   keeps up with the library.
 
-use std::io::{ErrorKind, Write as _};
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -113,11 +114,7 @@ fn the_examples_compile_and_print_what_the_book_shows() {
                 .stderr(Stdio::piped())
                 .spawn()
                 .unwrap();
-            // an example that reads no input may have ended before it is written
-            let written = child.stdin.take().unwrap().write_all(EXAMPLE_STDIN.as_bytes());
-            if let Err(e) = written
-                && e.kind() != ErrorKind::BrokenPipe
-            {
+            if let Err(e) = common::write_input(&mut child, EXAMPLE_STDIN.as_bytes()) {
                 panic!("cannot write the input of {page}:{}: {e}", example.line);
             }
             let out = child.wait_with_output().unwrap();

@@ -7,8 +7,9 @@
 //!   behave as documented; `tests/programs/liboof_*.oof` cover the rest;
 //! - every public item has a doc comment, which the language server shows on hover.
 
+mod common;
+
 use std::collections::BTreeSet;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -327,7 +328,7 @@ fn programs_see_their_arguments_and_environment() {
 fn cat_copies_standard_input_and_files() {
     let exe = build_example("liboof", "cat");
     let mut child = Command::new(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    child.stdin.take().unwrap().write_all(b"line one\nline two\n").unwrap();
+    common::write_input(&mut child, b"line one\nline two\n").unwrap();
     let out = child.wait_with_output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "line one\nline two\n");
     let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("liboof-cat-input.txt");
@@ -365,7 +366,7 @@ fn wc_counts_lines_words_and_bytes() {
 fn read_line_reads_one_line_at_a_time() {
     let exe = build_example("liboof", "greet");
     let mut child = Command::new(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    child.stdin.take().unwrap().write_all(b"Ada\r\n\nBob\nlast without newline").unwrap();
+    common::write_input(&mut child, b"Ada\r\n\nBob\nlast without newline").unwrap();
     let out = child.wait_with_output().unwrap();
     let expected = "name? hello, Ada!\nname? name? hello, Bob!\nname? hello, last without newline!\nname? \n3 greeted\n";
     assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
