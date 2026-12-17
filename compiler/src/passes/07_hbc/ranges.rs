@@ -324,13 +324,8 @@ fn around(i: Interval) -> [i128; 6] {
 /// an immutable global variable with a constant initializer.
 fn constant(rel: &TypeRel, o: &Operand) -> Option<i128> {
     match o {
-        Operand::Const(Const::Int { value, .. }) => Some(*value as i128),
-        Operand::Const(Const::Char(c)) => Some(i128::from(*c)),
-        Operand::Const(_) => None,
-        Operand::Copy(p) | Operand::Move(p) => {
-            let global = p.global.filter(|_| p.projection.is_empty())?;
-            rel.tcx.typed.static_consts.get(&global).copied()
-        }
+        Operand::Const(c) => elements::int_literal(c),
+        Operand::Copy(p) | Operand::Move(p) => rel.static_const(p),
     }
 }
 

@@ -350,6 +350,13 @@ impl<'a> TypeRel<'a> {
         self.tcx.kind(t)
     }
 
+    /// The value of `p` if it names a whole immutable global with a constant initializer (`usize N = 1000`): no call
+    /// or write changes it.
+    pub fn static_const(&self, p: &Place) -> Option<i128> {
+        let global = p.global.filter(|_| p.projection.is_empty())?;
+        self.tcx.typed.static_consts.get(&global).copied()
+    }
+
     /// Types stored inline in a storage root of type `r` (for `[E]`: also the elements).
     fn contents(&self, r: TyId) -> (BTreeSet<TyId>, bool) {
         let i = r.0 as usize;
