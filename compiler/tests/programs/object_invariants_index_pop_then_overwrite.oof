@@ -1,0 +1,30 @@
+//@ compile-fail: `e` may still link into it and is used afterwards
+// NEGATIVE: the link `a.idx.pop()` returns is the one `a.add` stored in this window: it points to the new entry that the old
+// value of `a` owns, not to an object of unknown origin. Overwriting `a` destroys it, so `e` must not be used afterwards.
+use std.io
+struct Entry(i64 key, i64 value, ?*mut Entry next)
+struct Cache([&mut Entry] idx, ?*mut Entry head)
+impl Cache {
+    Self empty() { Cache(new [&mut Entry], none) }
+    u0 mut.add(i64 key) {
+        e := new Entry(key, key * 10, this.head)
+        this.idx.push(&mut *e)
+        this.head = some(e)
+    }
+    i64 .total() {
+        mut i64 t = 0
+        for e in this.idx[..] { t += e.value }
+        t
+    }
+}
+u8 main() {
+    mut a := Cache::empty()
+    a.add(1)
+    mut i64 x = 0
+    e := a.idx.pop()
+    a = Cache::empty()
+    filler := new Entry(77, 770, none)
+    if some(q) = e { x += q.value }
+    io::println(f"{x} {filler.value}")
+    0
+}

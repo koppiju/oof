@@ -321,7 +321,14 @@ impl<'r> Exec<'_, 'r> {
         let (holder, k) = (self.st.ixs[x].holder, self.st.ixs[x].field);
         let f = self.w.inv.indexes.fields[k].clone();
         let from_start = !self.changed(x, b) && !self.st.ixs[x].tainted;
-        let named = self.st.may_be(f.target, from_start);
+        let mut named = self.st.may_be(f.target, from_start);
+        if !from_start {
+            for o in self.stored_targets(x, b) {
+                if !named.contains(&o) {
+                    named.push(o);
+                }
+            }
+        }
         let fresh = Some((f.target, if from_start { Kind::Old } else { Kind::Any }));
         let Some(o) = self.pick(named, fresh, false)? else { return Err(Stop::Infeasible) };
         self.st.ixs[x].reads.push((b, pos, o));
@@ -350,6 +357,15 @@ impl<'r> Exec<'_, 'r> {
             }
         }
         Ok(o)
+    }
+
+    /// The objects the links stored into the buckets of index `x` that may be `b` in this window point to. A new
+    /// object that nothing else points to is not among the objects a value of unknown origin may be
+    /// ([`State::may_be`]), but such a link may be the element read: the index is storage the state does not
+    /// follow element by element, so it names what was stored into it.
+    fn stored_targets(&self, x: usize, b: Bkt) -> Vec<Sym> {
+        let ix = &self.st.ixs[x];
+        ix.added.iter().filter(|a| Window::same_bucket(&self.st, a.bucket, b) != Some(false)).map(|a| a.obj).collect()
     }
 
     /// The scalar that is the length of bucket `b` (`Part::Whole`: the number of buckets).

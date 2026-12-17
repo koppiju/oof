@@ -1,0 +1,36 @@
+//@ run
+//@ report: 0 checks
+// As `object_invariants_index_pop_then_overwrite`, with the popped links used before the holders are overwritten:
+// no link outlives its target, and all of it is proven.
+use std.io
+struct Entry(i64 key, i64 value, ?*mut Entry next)
+struct Cache([&mut Entry] idx, ?*mut Entry head)
+impl Cache {
+    Self empty() { Cache(new [&mut Entry], none) }
+    u0 mut.add(i64 key) {
+        e := new Entry(key, key * 10, this.head)
+        this.idx.push(&mut *e)
+        this.head = some(e)
+    }
+    i64 .total() {
+        mut i64 t = 0
+        for e in this.idx[..] { t += e.value }
+        t
+    }
+}
+u8 main() {
+    mut a := Cache::empty()
+    a.add(1)
+    a.add(2)
+    mut i64 x = 0
+    e := a.idx.pop()
+    if some(q) = e { x += q.value }
+    a = Cache::empty()
+    a.add(3)
+    bk := &mut a.idx
+    f := bk.pop()
+    if some(q) = f { x += q.value }
+    a = Cache::empty()
+    io::println(f"{x} {a.total()}")
+    0
+}
