@@ -1,0 +1,27 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// As `sync_converted_link_stored_panics.oof`, with the conversion an assignment to a local `&sync Cell`.
+use std.io
+struct Cell(i64 v, [i64] items)
+sync ?&sync Cell stash = none
+u0 keep(&sync Cell l) { lock stash as mut s { s = some(l) } }
+i64 read(&sync Cell l) {
+    mut i64 r = 0
+    lock *l as v { r = v.v + v.items.len as i64 }
+    r
+}
+i64 peek() {
+    mut ?&sync Cell got = none
+    lock stash as s { got = s }
+    mut i64 r = -1
+    if some(l) = got { r = read(l) }
+    r
+}
+u8 main() {
+    mut *mut sync Cell p = new Cell(4, new [4, 5])
+    &mut sync Cell w = &mut *p
+    &sync Cell r = w
+    keep(r)
+    p = new Cell(11, new [11, 12])
+    io::println(f"{peek()}")
+    0
+}

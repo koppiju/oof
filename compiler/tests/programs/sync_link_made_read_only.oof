@@ -1,0 +1,31 @@
+//@ run
+// A writable link to shared-mutable storage converts to a read-only one: when it is taken out of a field and
+// passed on (`keep(l)`), and when a function returns it as read-only (`ro`). Both link types must have the same
+// representation, also with the metadata in headers, where a link of a counted type carries its root.
+use std.io
+
+struct Box([i64] items)
+sync ?&sync Box stash = none
+u0 keep(&sync Box l) { lock stash as mut s { s = some(l) } }
+u0 clear() { lock stash as mut s { s = none } }
+&sync Box ro(&mut sync Box l) { l }
+struct W(?&mut sync Box w)
+struct R(?&sync Box r)
+
+u8 main() {
+    mut *mut sync Box p = new Box(new [1, 2, 3])
+    w := new W(none)
+    w.w = some(&mut *p)
+    &mut sync Box l = w.w?!
+    w.w = none
+    keep(l)
+    clear()
+    r := new R(none)
+    for _ in 0..3 {
+        r.r = some(ro(&mut *p))
+        r.r = none
+    }
+    p = new Box(new [i64])
+    io::println("no link is left")
+    0
+}

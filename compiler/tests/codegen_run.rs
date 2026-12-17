@@ -1087,6 +1087,28 @@ fn links_are_c_pointers() {
     }
 }
 
+/// A writable link to shared-mutable storage converts to a read-only one, so with headers both link types have
+/// the same representation: the program makes only `&mut sync Box` links, and the converted `&sync Box` links
+/// carry their root as well (they were plain pointers, and the generated C did not compile).
+#[test]
+fn converted_links_to_shared_storage_keep_their_root() {
+    use oof::datastructures::layout::Metadata;
+    use oof::passes::{hbc, mir_build, resolver::load_source, type_checker::check_program};
+    use oof::utils::diag::Diags;
+    let src = include_str!("programs/sync_link_made_read_only.oof");
+    let mut diags = Diags::default();
+    let program = load_source(src, &mut diags);
+    let typed = check_program(&program, &mut diags);
+    assert!(!diags.has_errors());
+    let mut mir = mir_build::build(&program, &typed);
+    let settings = hbc::Settings { metadata: Metadata::Header, ..hbc::Settings::default() };
+    let checked = hbc::run(&program, &typed, &mut mir, settings);
+    let c = emit_c(&program, &typed, &mir.bodies, &checked.ownership, &checked.headers, &checked.mirrors);
+    for field in ["oofrt_link f0; /* w */", "oofrt_link f0; /* r */"] {
+        assert!(c.contains(field), "`{field}` in\n{c}");
+    }
+}
+
 /// Where no operation reads the link count of any `Node` and no link to one is retained, the links to a `Node` are
 /// not released either (`hbc::lifetime`, "Unread counts"): the nodes of `book_overview_push_front.oof` keep their
 /// metadata for the destructor, so a release of `prev` would look the node up to lower a count that nothing reads.

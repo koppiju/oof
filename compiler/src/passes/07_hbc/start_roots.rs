@@ -25,8 +25,10 @@
 //!
 //! The count of a root changes only where a retain (or the retain of a replaced link) runs on a link, and a
 //! release gives back what a retain of the same link value took. Links are typed by their target, and no
-//! operation changes the target type of a link value without being an origin. So if no remaining retain runs on
-//! links to values of type `X`, no link to an `X` is ever counted, wherever it points.
+//! operation changes the target type of a link value without being an origin, except the conversion of a
+//! `&mut sync X` to a `&sync X`. So if no remaining retain runs on links to values of type `X` (or of the other
+//! shared-mutable type of the same storage, [`TypeRel::linked_storage`]), no link to an `X` is ever counted,
+//! wherever it points.
 //!
 //! A heap object type `T` with the count-only header is a start root type unless some origin may point inside a
 //! `T` root with a link whose target type some remaining retain counts.
@@ -103,11 +105,13 @@ fn start_roots(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, candidates: &[TyI
         return StartRoots::default();
     }
     let counted = counted_targets(rel, bodies);
+    // a counted `&mut sync X` may have been converted to a `&sync X`: one storage, two target types
+    let counted_storage: BTreeSet<TyId> = counted.set.iter().map(|x| rel.linked_storage(*x)).collect();
     let origins = origins(rel, bodies);
     let harmful = |t: TyId| {
         origins.iter().any(|o| {
             let counted = match o.target {
-                Some(x) => counted.all || counted.set.contains(&x),
+                Some(x) => counted.all || counted_storage.contains(&rel.linked_storage(x)),
                 None => !counted.is_empty(),
             };
             counted && (o.roots.all || o.roots.set.contains(&t))

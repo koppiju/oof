@@ -278,7 +278,9 @@ pub(crate) fn erase_link_counts(inspected: &TySet, retains: &[(InstrId, TySet)])
 /// 1. no operation reads the count of a root type that a link to a `u` may point into ([`TypeRel::containers`],
 ///    as far as roots can have it: [`RootTypes`]), and
 /// 2. no retain or replacing store left in `bodies` is of a value that carries a link to a `u`
-///    ([`TypeRel::carried_link_targets`]).
+///    ([`TypeRel::carried_link_targets`]), or to the other shared-mutable type of the same storage
+///    ([`TypeRel::linked_storage`]: a `&mut sync T` converts to a `&sync T`, which then releases what the
+///    writable link's retain took).
 ///
 /// *Soundness.* Both conditions are about the final program only. A release of a link `&u` (or of a slice of
 /// `u`s) lowers the count of the root that contains its target, whose type is in `containers(u)`: the
@@ -314,7 +316,10 @@ pub(crate) fn unread_link_targets(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>
             };
             for place in counted {
                 match rel.place_ty(&body.locals, place).and_then(|t| rel.carried_link_targets(t)) {
-                    Some(retained) => unread.retain(|u| !retained.contains(u)),
+                    Some(retained) => {
+                        let retained: BTreeSet<TyId> = retained.iter().map(|t| rel.linked_storage(*t)).collect();
+                        unread.retain(|u| !retained.contains(&rel.linked_storage(*u)))
+                    }
                     // a value of unknown contents may carry any link
                     None => unread.clear(),
                 }

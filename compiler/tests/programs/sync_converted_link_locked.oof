@@ -1,0 +1,19 @@
+//@ run
+// The only links to the `sync` variable are made as `&mut sync Cell`; `read` gets one converted to a `&sync Cell`
+// and locks it. The lock finds the root of the converted link in every build (with `--hbc=full` it found none).
+use std.io
+struct Cell(i64 v, [i64] items)
+i64 read(&sync Cell l) {
+    mut i64 r = 0
+    lock *l as v { r = v.v + v.items.len as i64 }
+    r
+}
+i64 both(&mut sync Cell l) {
+    lock *l as mut v { v.items.push(1) }
+    read(l)
+}
+u8 main() {
+    sync Cell c = Cell(41, new [41, 42])
+    io::println(f"{both(&mut c)}")
+    0
+}
