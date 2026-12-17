@@ -185,7 +185,7 @@ impl Held {
 
 /// The state of [`Held`] at a point of a body ([`BodyViews::for_each_point`]). A body that starts many contexts
 /// holds many views at once: the set of their indices is computed at the first request and kept for the following
-/// points of the block, until the state changes.
+/// points of the block, until the state changes, and for the later walks over the body.
 pub(crate) struct HeldAt<'a> {
     held: &'a Held,
     views: &'a OnceCell<ViewSet>,
@@ -214,12 +214,18 @@ pub(crate) struct BodyViews<'b> {
     started: HashMap<usize, BTreeSet<usize>>,
     /// the state at the entry of every block
     ins: Vec<Option<Held>>,
+    /// the views held at the points of every block that [`Self::for_each_point`] visited, by the first point of
+    /// each run of points with the same state; computed at the first request and kept for the later visits (several
+    /// visitors walk the same body)
+    held: Vec<OnceCell<Box<[OnceCell<ViewSet>]>>>,
 }
 
 impl<'b> BodyViews<'b> {
     pub(crate) fn new(rel: &'b TypeRel<'b>, body: &'b Body) -> BodyViews<'b> {
         let (views, lexical, started) = (Vec::new(), Vec::new(), HashMap::new());
-        let mut out = BodyViews { body, futures: Futures::new(rel, body), views, lexical, started, ins: Vec::new() };
+        let held = body.blocks.iter().map(|_| OnceCell::new()).collect();
+        let futures = Futures::new(rel, body);
+        let mut out = BodyViews { body, futures, views, lexical, started, ins: Vec::new(), held };
         // lexical views first: their indices are those of `lexical`
         for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
             if let StatementKind::Rt(op) = &st.kind
@@ -325,16 +331,20 @@ impl<'b> BodyViews<'b> {
     }
 
     /// Calls `visit(location, held)` with the views that may be held before every statement and terminator of the
-    /// reached blocks (`held.views()`, which the visitor computes only at the points it is interested in).
+    /// reached blocks (`held.views()`, which is computed only at the points a visitor is interested in, and once for
+    /// all visitors).
     pub(crate) fn for_each_point(&self, visit: &mut dyn FnMut(Location, &HeldAt)) {
         for (b, s) in self.ins.iter().enumerate() {
             let Some(s) = s else { continue };
-            let mut views = OnceCell::new();
+            let points = self.body.blocks[b].statements.len() + 1;
+            let views = self.held[b].get_or_init(|| (0..points).map(|_| OnceCell::new()).collect());
+            // the first point of the current run of points with the same state
+            let mut first = 0;
             self.block(b, &mut s.clone(), &mut |k, held, changed| {
                 if changed {
-                    views = OnceCell::new();
+                    first = k;
                 }
-                visit((b, k), &HeldAt { held, views: &views });
+                visit((b, k), &HeldAt { held, views: &views[first] });
             });
         }
     }
