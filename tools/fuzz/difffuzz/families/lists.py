@@ -1,6 +1,6 @@
-"""The list scenarios of the object-invariant family (`box_moves`, `inline_parts`, `linked_overwrite`; see
-`object_invariants.py`): a doubly linked list whose `tail` links into its own nodes, kept in variables, boxes,
-holder fields and inline parts of other structs.
+"""The list scenarios of the object-invariant family (`box_moves`, `inline_parts`, `scoped_shells`,
+`wrapped_holders`, `linked_overwrite`; see `object_invariants.py`): a doubly linked list whose `tail` links into its
+own nodes, kept in variables, boxes, holder fields and inline parts of other structs.
 """
 import itertools
 
@@ -589,6 +589,453 @@ def inline_parts(b):
     b.item('Inline', INLINE_ITEMS)
     name = b.fresh('ip')
     b.function(f'i64 {name}()', _InlineParts(b, boxed_holder=b.chance(0.5)).body() + ['x'])
+    b.print_call(name)
+
+
+class _ScopedShells(_InlineParts):
+    """`inline_parts` with boxes that live in a block of their own: their values are moved out to variables that
+    outlive the block (a whole move, checked as a relocation), so the block ends by freeing emptied boxes alone,
+    refilled in part or relinked in between; some blocks are loop bodies."""
+
+    def __init__(self, b):
+        super().__init__(b, boxed_holder=False)
+        self.slot_links = b.chance(0.15)
+
+    def declarations(self):
+        out = super().declarations()
+        if self.slot_links:
+            out.append('ks := new KeepS(none, 0)')
+        return out
+
+    def slot_op(self):
+        b = self.b
+        lists = self.fulls('List')
+        if not self.slot_links or not lists:
+            return self.neutral()
+        kind = b.choice(['link', 'write', 'write', 'read', 'unlink'])
+        if kind == 'link':
+            return [f'ks.r = some(&mut {field(b.choice(lists), "tail")})']
+        if kind == 'write':
+            return [f'if some(r) = ks.r {{ *r = {self.ops.tail_source()} }}']
+        if kind == 'read':
+            return ['if some(r) = ks.r { if some(t) = *r { x += t.value } }']
+        return ['ks.r = none']
+
+    def step(self):
+        return self.slot_op() if self.b.chance(0.12) else self.mutate()
+
+    def drain(self, p, ty, scoped):
+        """A whole move of the scoped box's value to a place that outlives the block."""
+        targets = [q for q, t in self.places if t == ty and root(q) not in scoped and q[0] != '*'
+                   and (q in self.is_root or self.b.chance(0.3))]
+        if not targets or not self.full(p, ty):
+            return []
+        d = self.b.choice(targets)
+        self.set_init(p, ty, False)
+        self.set_init(d, ty, True)
+        return [f'{d} = {p}']
+
+    def scoped_block(self):
+        b = self.b
+        new, out = [], []
+        for _ in range(b.randint(1, 2)):
+            ty = b.choice(['List', 'List', 'Outer', 'Outer', 'Deep'])
+            name = b.fresh('sb')
+            p = '*' + name
+            new.append((p, ty))
+            out.append(f'mut {name} := new {self.make(ty)}')
+            self.roots.append((p, ty))
+            self.is_root.add(p)
+            self.places += struct_places(p, ty)
+            for leaf in leaves(p, ty):
+                self.init[leaf] = True
+            for sp, t in struct_places(p, ty):
+                if t == 'List':
+                    out += [self.ops.push(sp) for _ in range(b.randint(0, 2))]
+        scoped = {root(p) for p, _ in new}
+        for _ in range(b.randint(0, 5)):
+            out += self.step()
+        for p, ty in new:
+            if b.chance(0.85):
+                out += self.drain(p, ty, scoped)
+                for _ in range(b.randint(0, 2)):
+                    out += self.step()
+        for _ in range(b.randint(0, 3)):
+            out += self.step()
+        for p, ty in new:
+            self.roots.remove((p, ty))
+            self.is_root.discard(p)
+            for sp in struct_places(p, ty):
+                self.places.remove(sp)
+            for leaf in leaves(p, ty):
+                del self.init[leaf]
+        if b.chance(0.2):
+            return [f'for it in 0..{b.choice([1, 2])} {{'] + ['    ' + s for s in out] + ['}']
+        return ['{'] + ['    ' + s for s in out] + ['}']
+
+    def body(self):
+        out = self.declarations()
+        for _ in range(self.b.randint(0, 4)):
+            out += self.step()
+        for _ in range(self.b.randint(1, 3)):
+            out += self.scoped_block()
+            for _ in range(self.b.randint(0, 5)):
+                out += self.step()
+        out += ['if some(t) = keep { x += t.value }', 'keep = none',
+                'if some(r) = kl.r { if some(t) = r.tail { x += t.value } }', 'kl.r = none',
+                'if some(r) = ko.r { if some(t) = r.inner.tail { x += t.value } }', 'ko.r = none']
+        if self.slot_links:
+            out += ['if some(r) = ks.r { if some(t) = *r { x += t.value } }', 'ks.r = none']
+        return out + _check_lists(self.fulls('List'))
+
+
+def scoped_shells(b):
+    b.item('List', LIST_ITEMS)
+    b.item('Outer', OUTER)
+    b.item('Inline', INLINE_ITEMS)
+    shape = _ScopedShells(b)
+    if shape.slot_links:
+        b.item('KeepS', 'struct KeepS(?&mut ?&mut Node r, i64 k)')
+    name = b.fresh('ss')
+    b.function(f'@allow(unused_variable)\ni64 {name}()', shape.body() + ['x'])
+    b.print_call(name)
+
+
+WRAP_ITEMS = '''struct Wrap(*mut List bl, i64 k)
+struct Holder2(Wrap w, i64 z)
+struct KeepL(?&mut List r, i64 k)
+struct KeepW(?&mut Wrap r, i64 k)
+struct KeepH(?&mut Holder2 r, i64 k)
+struct KeepB(?&mut *mut List r, i64 k)'''
+
+WRAP_TYPES = {'List': [('head', None), ('tail', None), ('len', None)],
+              'Wrap': [('bl', '*List'), ('k', None)],
+              'Holder2': [('w', 'Wrap'), ('z', None)]}
+
+
+def wrap_leaves(place, ty):
+    """The leaves of `place`: scalar and link fields, owner fields, and the leaves of what the owners point to."""
+    out = []
+    for name, sub in WRAP_TYPES[ty]:
+        q = field(place, name)
+        if sub is None:
+            out.append(q)
+        elif sub[0] == '*':
+            out += [q] + wrap_leaves('*' + q, sub[1:])
+        else:
+            out += wrap_leaves(q, sub)
+    return out
+
+
+def wrap_places(place, ty):
+    out = [(place, ty)]
+    for name, sub in WRAP_TYPES[ty]:
+        q = field(place, name)
+        if sub and sub[0] == '*':
+            out += wrap_places('*' + q, sub[1:])
+        elif sub:
+            out += wrap_places(q, sub)
+    return out
+
+
+class _WrappedHolders:
+    """One function of the `wrapped_holders` shape: lists in boxes that are owned by a struct (`Wrap`) stored inline
+    in a holder (`Holder2`), in variables and boxes. No store here writes a list without naming its fields, so the
+    invariants of the lists stay known while holders and wraps are moved out of boxes, refilled as a whole or part
+    by part, overwritten through links and freed as emptied boxes in blocks of their own."""
+
+    KEEPERS = {'kl': ('KeepL', 'List'), 'kw': ('KeepW', 'Wrap'), 'kh': ('KeepH', 'Holder2'), 'kb': ('KeepB', 'bl')}
+
+    def __init__(self, b):
+        self.b = b
+        self.roots = [('l0', 'List'), ('l1', 'List'), ('*bl0', 'List'), ('wv', 'Wrap'), ('*wb', 'Wrap'),
+                      ('hv', 'Holder2'), ('*hb', 'Holder2')]
+        self.places = [sp for p, t in self.roots for sp in wrap_places(p, t)]
+        self.init = {leaf: True for p, t in self.roots for leaf in wrap_leaves(p, t)}
+        self.keepers = b.rng.sample(sorted(self.KEEPERS), b.randint(1, 2))
+        self.linked = {k: None for k in self.KEEPERS}
+        self.linked['loc'] = None
+        self.locw = None
+        self.ops = _ListOps(b, lambda: self.fulls('List'))
+
+    def usable(self, p):
+        """Whether the place can be named: the owners on its way are there."""
+        q = p.lstrip('*')
+        owners = all(self.init.get(q[:i], True) for i in range(len(q)) if q[i] == '.' and q[:i].endswith('.bl'))
+        return owners and (p[0] != '*' or self.init.get(p[1:], True))
+
+    def full(self, p, t):
+        return (p, t) in self.places and self.usable(p) and all(self.init[leaf] for leaf in wrap_leaves(p, t))
+
+    def fulls(self, ty):
+        return [p for p, t in self.places if t == ty and self.full(p, t)]
+
+    def set_init(self, p, t, value):
+        for leaf in wrap_leaves(p, t):
+            self.init[leaf] = value
+
+    def pinned(self, p):
+        return any(q is not None and root(q) == root(p) for q in self.linked.values())
+
+    def sources(self, ty, avoid=None):
+        return [p for p in self.fulls(ty) if (not self.pinned(p) or self.b.chance(0.08))
+                and (avoid is None or not overlap(p, avoid))]
+
+    def make(self, ty, avoid=None):
+        """An expression of type `ty`, mostly built from full places that are moved in."""
+        b = self.b
+        if ty == 'List':
+            src = self.sources('List', avoid)
+            if src and b.chance(0.7):
+                y = b.choice(src)
+                self.set_init(y, 'List', False)
+                return y
+            return 'List::empty()'
+        if ty == 'Wrap':
+            src = self.sources('Wrap', avoid)
+            if src and b.chance(0.3):
+                y = b.choice(src)
+                self.set_init(y, 'Wrap', False)
+                return y
+            return f'Wrap(new {self.make("List", avoid)}, {b.randint(1, 9)})'
+        src = self.sources('Holder2', avoid)
+        if src and b.chance(0.3):
+            y = b.choice(src)
+            self.set_init(y, 'Holder2', False)
+            return y
+        return f'Holder2({self.make("Wrap", avoid)}, {b.randint(1, 9)})'
+
+    def declarations(self):
+        out = ['mut l0 := List::empty()', 'mut l1 := List::empty()', 'mut bl0 := new List::empty()',
+               'mut wv := Wrap(new List::empty(), 1)', 'mut wb := new Wrap(new List::empty(), 2)',
+               'mut hv := Holder2(Wrap(new List::empty(), 3), 4)',
+               'mut hb := new Holder2(Wrap(new List::empty(), 5), 6)']
+        out += [f'{k} := new {self.KEEPERS[k][0]}(none, 0)' for k in self.keepers]
+        out += ['mut ?&mut Node keep = none', 'mut i64 x = 0', 'c := opaque(1)']
+        for p, t in self.places:
+            if t == 'List':
+                out += [self.ops.push(p) for _ in range(self.b.randint(0, 2))]
+        return out
+
+    def neutral(self):
+        b = self.b
+        lists = self.fulls('List')
+        if not lists:
+            return ['nop(2)']
+        kind = b.choice(['park', 'park', 'tailnone', 'pop', 'pop', 'keep', 'unkeep', 'read', 'push', 'settail',
+                         'gettail', 'pophead', 'via', 'via', 'via', 'rvia', 'popvia', 'nop', 'wloc', 'wloc'])
+        y, z = b.choice(lists), b.choice(lists)
+        lines = self.ops.common(kind, y, z)
+        if lines is not None:
+            return lines
+        if kind == 'wloc':
+            return [f'{self.locw}.tail = {self.ops.tail_source()}'] if self.locw else ['nop(1)']
+        k = b.choice(self.keepers)
+        path = {'kl': 'r', 'kw': 'r.bl', 'kh': 'r.w.bl', 'kb': 'r'}[k]
+        if kind == 'via':
+            return [f'if some(r) = {k}.r {{ {path}.tail = {self.ops.tail_source()} }}']
+        if kind == 'rvia':
+            return [f'if some(r) = {k}.r {{ if some(t) = {path}.tail {{ x += t.value }} }}']
+        if kind == 'popvia' and k != 'kb':
+            return [f'if some(r) = {k}.r {{ pophead(&mut {"*" if k != "kl" else ""}{path}) }}']
+        return ['nop(1)']
+
+    def move(self):
+        b = self.b
+        ty = b.choice(['List', 'List', 'Wrap', 'Wrap', 'Holder2', 'Holder2'])
+        targets = [p for p, t in self.places if t == ty and self.usable(p)
+                   and (ty != 'List' or p[0] != '*' or b.chance(0.05))]
+        if not targets:
+            return []
+        d = b.choice(targets)
+        e = self.make(ty, d)
+        self.set_init(d, ty, True)
+        return [f'{d} = {e}']
+
+    def rebox(self):
+        """A new box for an owner: of a list in a wrap, or of a root."""
+        b = self.b
+        owners = [(p[1:], t) for p, t in self.places if p[0] == '*' and (p[1:] in self.init or '.' not in p)]
+        owners = [(o, t) for o, t in owners if '.' not in o or self.usable('*' + o) or not self.init[o]]
+        if not owners:
+            return []
+        o, ty = b.choice(owners)
+        e = self.make(ty, '*' + o)
+        if o in self.init:
+            self.init[o] = True
+        self.set_init('*' + o, ty, True)
+        return [f'{o} = new {e}']
+
+    def owner_move(self):
+        """Moves the owner of a list from one wrap to another."""
+        owners = [leaf for leaf in self.init if leaf.endswith('.bl')]
+        src = [o for o in owners if self.init[o] and self.full('*' + o, 'List') and not self.pinned(o)]
+        if not src:
+            return []
+        s, d = self.b.choice(src), self.b.choice(owners)
+        if s == d:
+            return []
+        self.init[s] = False
+        self.set_init('*' + s, 'List', False)
+        self.init[d] = True
+        self.set_init('*' + d, 'List', True)
+        return [f'{d} = {s}']
+
+    def refill(self):
+        missing = [leaf for leaf in self.init if not self.init[leaf] and self.usable(leaf)
+                   and not leaf.endswith('.bl')]
+        if not missing:
+            return []
+        leaf = self.b.choice(missing)
+        name = leaf.split('.')[-1]
+        self.init[leaf] = True
+        return [f'{leaf} = ' + {'head': 'none', 'tail': self.b.choice(['none', 'keep']), 'len': '0'}.get(name, '1')]
+
+    def link(self):
+        b = self.b
+        k = b.choice(self.keepers)
+        ty = self.KEEPERS[k][1]
+        if ty == 'bl':
+            targets = [leaf for leaf in self.init if leaf.endswith('.bl') and self.init[leaf]
+                       and self.full('*' + leaf, 'List')]
+        else:
+            targets = self.fulls(ty)
+        if not targets:
+            return []
+        y = b.choice(targets)
+        self.linked[k] = y
+        return [f'{k}.r = some(&mut {y})']
+
+    def unlink(self):
+        k = self.b.choice(self.keepers)
+        self.linked[k] = None
+        return [f'{k}.r = none']
+
+    def store_via(self):
+        """A whole store through a kept link (not of a list: that would write its fields without naming them)."""
+        b = self.b
+        k = b.choice(self.keepers)
+        avoid = self.linked[k]
+        if k == 'kw':
+            if b.chance(0.5):
+                return [f'if some(r) = kw.r {{ *r = {self.make("Wrap", avoid)} }}']
+            return [f'if some(r) = kw.r {{ r.bl = new {self.make("List", avoid)} }}']
+        if k == 'kh':
+            q = b.rng.random()
+            if q < 0.4:
+                return [f'if some(r) = kh.r {{ *r = {self.make("Holder2", avoid)} }}']
+            if q < 0.7:
+                return [f'if some(r) = kh.r {{ r.w = {self.make("Wrap", avoid)} }}']
+            return [f'if some(r) = kh.r {{ r.w.bl = new {self.make("List", avoid)} }}']
+        if k == 'kb':
+            return [f'if some(r) = kb.r {{ *r = new {self.make("List", avoid)} }}']
+        return self.neutral()
+
+    def branch(self):
+        b = self.b
+        out = [f'if c == {b.choice([0, 1, 1])} {{']
+        for _ in range(b.randint(1, 3)):
+            out += ['    ' + s for s in self.neutral()]
+        return out + ['}']
+
+    def mutate(self):
+        kind = self.b.choice(['move'] * 6 + ['rebox'] * 3 + ['owner'] * 2 + ['refill'] * 3 + ['link'] * 4 + ['unlink']
+                             + ['store'] * 4 + ['cond'] + ['neutral'] * 8)
+        return {'move': self.move, 'rebox': self.rebox, 'owner': self.owner_move, 'refill': self.refill,
+                'link': self.link, 'unlink': self.unlink, 'store': self.store_via, 'cond': self.branch,
+                }.get(kind, self.neutral)()
+
+    def local_link_block(self):
+        b = self.b
+        ty = b.choice(['List', 'Wrap', 'Wrap', 'Holder2'])
+        targets = self.fulls(ty)
+        if not targets:
+            return []
+        y = b.choice(targets)
+        self.linked['loc'] = y
+        self.locw = {'List': 'rr', 'Wrap': 'rr.bl', 'Holder2': 'rr.w.bl'}[ty]
+        out = [f'&mut {ty} rr = &mut {y}']
+        for _ in range(b.randint(1, 4)):
+            out += self.mutate()
+        q = b.rng.random()
+        if q < 0.6:
+            out.append(f'{self.locw}.tail = {self.ops.tail_source()}')
+        elif q < 0.8 or ty == 'List':
+            out.append(f'if some(t) = {self.locw}.tail {{ x += t.value }}')
+        else:
+            out.append(f'*rr = {self.make(ty, y)}')
+        for _ in range(b.randint(0, 2)):
+            out += self.neutral()
+        self.linked['loc'] = self.locw = None
+        return ['{'] + ['    ' + s for s in out] + ['}']
+
+    def scoped_block(self):
+        """A block with boxes of its own, whose values are moved out to places that outlive it."""
+        b = self.b
+        new, out = [], []
+        for _ in range(b.randint(1, 2)):
+            ty = b.choice(['List', 'Wrap', 'Wrap', 'Holder2', 'Holder2'])
+            name = b.fresh('sb')
+            p = '*' + name
+            new.append((p, ty))
+            init = {'List': 'List::empty()', 'Wrap': 'Wrap(new List::empty(), 7)',
+                    'Holder2': 'Holder2(Wrap(new List::empty(), 8), 9)'}[ty]
+            out.append(f'mut {name} := new {init}')
+            self.roots.append((p, ty))
+            self.places += wrap_places(p, ty)
+            for leaf in wrap_leaves(p, ty):
+                self.init[leaf] = True
+            for sp, t in wrap_places(p, ty):
+                if t == 'List':
+                    out += [self.ops.push(sp) for _ in range(b.randint(0, 2))]
+        scoped = {root(p) for p, _ in new}
+        for _ in range(b.randint(0, 5)):
+            out += self.mutate()
+        for p, ty in new:
+            targets = [q for q, t in self.places if t == ty and root(q) not in scoped and self.usable(q)
+                       and (ty != 'List' or q[0] != '*')]
+            if b.chance(0.85) and targets and self.full(p, ty):
+                d = b.choice(targets)
+                self.set_init(p, ty, False)
+                self.set_init(d, ty, True)
+                out.append(f'{d} = {p}')
+                for _ in range(b.randint(0, 2)):
+                    out += self.mutate()
+        for _ in range(b.randint(0, 3)):
+            out += self.mutate()
+        for p, ty in new:
+            self.roots.remove((p, ty))
+            for sp in wrap_places(p, ty):
+                self.places.remove(sp)
+            for leaf in wrap_leaves(p, ty):
+                del self.init[leaf]
+        if b.chance(0.15):
+            return ['for it in 0..1 {'] + ['    ' + s for s in out] + ['}']
+        return ['{'] + ['    ' + s for s in out] + ['}']
+
+    def body(self):
+        b = self.b
+        out = self.declarations()
+        for _ in range(b.randint(4, 14)):
+            q = b.rng.random()
+            if q < 0.15 and not self.linked['loc']:
+                out += self.local_link_block()
+            elif q < 0.33:
+                out += self.scoped_block()
+            else:
+                out += self.mutate()
+        out += ['if some(t) = keep { x += t.value }', 'keep = none']
+        for k in self.keepers:
+            path = {'kl': 'r', 'kw': 'r.bl', 'kh': 'r.w.bl', 'kb': 'r'}[k]
+            out += [f'if some(r) = {k}.r {{ if some(t) = {path}.tail {{ x += t.value }} }}', f'{k}.r = none']
+        return out + _check_lists(self.fulls('List'))
+
+
+def wrapped_holders(b):
+    b.item('List', LIST_ITEMS)
+    b.item('Wrap', WRAP_ITEMS)
+    name = b.fresh('wh')
+    b.function(f'@allow(unused_variable)\ni64 {name}()', _WrappedHolders(b).body() + ['x'])
     b.print_call(name)
 
 

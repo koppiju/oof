@@ -9,12 +9,16 @@ through a route the invariant does not see.
                   some programs also move a boxed holder out and refill it (`hv = *hb`, `*hb = Holder(...)`).
   linked_overwrite one storage (variable, box, inline field, holder) linked, overwritten by another list in one of
                   several ways, then written through the stale link.
+  scoped_shells   `inline_parts` with boxes declared in blocks and loop bodies: their values are moved out to
+                  variables that outlive the block, which then frees the emptied boxes alone.
+  wrapped_holders lists in boxes owned by a struct stored inline in a holder: holders and wraps moved out of
+                  boxes, refilled whole or in part, overwritten through links, emptied boxes freed in blocks.
   registry_keys   the ids of a keyed registry of owners rewritten through reinterpreting casts, then lookups and
                   removals by id.
   origin_bases    new objects that take in owners a held link points into (aliasing grafts, allocations in loops).
 """
 from ..builder import unsafe_block
-from .lists import box_moves, inline_parts, linked_overwrite
+from .lists import box_moves, inline_parts, linked_overwrite, scoped_shells, wrapped_holders
 
 
 REGISTRY_ITEMS = '''struct Item(i64 id, i64 val, [&mut Item] refs)
@@ -111,4 +115,5 @@ def origin_bases(b):
 
 
 SHAPES = {'box_moves': box_moves, 'inline_parts': inline_parts, 'linked_overwrite': linked_overwrite,
+          'scoped_shells': scoped_shells, 'wrapped_holders': wrapped_holders,
           'registry_keys': registry_keys, 'origin_bases': origin_bases}
