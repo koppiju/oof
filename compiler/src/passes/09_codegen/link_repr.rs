@@ -192,12 +192,22 @@ impl Cx<'_> {
         }
     }
 
-    /// Whether a value of the type stores links whose count is kept: counted links or slices, inline (and in the
-    /// objects it owns, with `through_owners`).
-    pub(crate) fn stores_counted_links(&self, ty: TyId, through_owners: bool) -> bool {
-        self.tcx().reaches(ty, through_owners, &|k| match k {
+    /// Whether a value of the type stores links whose count is kept inline: counted links or slices.
+    pub(crate) fn stores_counted_links(&self, ty: TyId) -> bool {
+        self.tcx().reaches(ty, false, &|k| match k {
             TyKind::Link { target, .. } => self.link_repr.is_counted(*target),
             TyKind::Slice { .. } => true,
+            _ => false,
+        })
+    }
+
+    /// Whether destroying a value of the type releases links: it stores, inline or in the objects it owns, counted
+    /// links or slices whose release is emitted ([`Cx::release_link`]).
+    pub(crate) fn stores_released_links(&self, ty: TyId) -> bool {
+        let released = |target: &TyId| !self.headers.unread_link_target(*target);
+        self.tcx().reaches(ty, true, &|k| match k {
+            TyKind::Link { target, .. } => self.link_repr.is_counted(*target) && released(target),
+            TyKind::Slice { elem, .. } => released(elem),
             _ => false,
         })
     }

@@ -96,6 +96,9 @@ pub struct Options {
     /// `--no-untaken-counts`: keep the lifetime and relocation checks whose link counts no remaining operation
     /// takes (`hbc::lifetime::verdicts`); for measuring what that rule proves
     pub no_untaken_counts: bool,
+    /// `--no-unread-counts`: keep the releases of the links whose counts no check observes and whose retains are
+    /// all erased (`hbc::lifetime`, "Unread counts"); for measurements and fuzzing
+    pub no_unread_counts: bool,
     /// `--no-object-invariants`: do not infer invariants over the optional fields of objects
     pub no_object_invariants: bool,
     /// `--no-start-roots`: register every heap object that has metadata in the table, also those whose count is
@@ -315,6 +318,7 @@ pub fn back_end(
         object_invariants: !options.no_object_invariants,
         start_roots: !options.no_start_roots,
         empty_slots: !options.no_empty_slots,
+        unread_counts: !options.no_unread_counts,
     };
     let mut hbc = timing::time("hbc", || hbc::run(program, &typed, &mut mir, settings));
     diags.list.append(&mut hbc.diags);
@@ -504,10 +508,10 @@ fn dump_mir(checked: &Checked) {
 
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] \
-                     [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
+                     [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--backend=c|llvm] [-g|--debug-info] [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
-                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
+                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
                      oofc test <file.oof> [-o <output>] [build options]\n       \
@@ -610,6 +614,7 @@ impl Job {
             "--no-pins" => self.options.no_pins = true,
             "--no-thread-locals" => self.options.no_thread_locals = true,
             "--no-untaken-counts" => self.options.no_untaken_counts = true,
+            "--no-unread-counts" => self.options.no_unread_counts = true,
             "--error-traces" => self.options.no_error_traces = false,
             "--no-error-traces" => self.options.no_error_traces = true,
             "--no-object-invariants" => self.options.no_object_invariants = true,
@@ -887,6 +892,7 @@ mod tests {
             "--no-untaken-counts",
             "--no-start-roots",
             "--no-empty-slots",
+            "--no-unread-counts",
             "--runtime-asserts",
             "--diagnostics=plain",
             "--warnings=error",
@@ -906,6 +912,7 @@ mod tests {
         assert!(job.options.no_untaken_counts);
         assert!(job.options.no_start_roots);
         assert!(job.options.no_empty_slots);
+        assert!(job.options.no_unread_counts);
         assert!(job.options.runtime_asserts);
         assert_eq!(job.style, DiagStyle::Plain);
         assert!(job.deny_warnings);

@@ -199,6 +199,9 @@ pub struct Settings {
     /// whether `none` facts survive the writes and calls that cannot change their place by type ([`facts`];
     /// `--no-empty-slots` turns it off)
     pub empty_slots: bool,
+    /// whether the releases of links whose counts no check observes are left out (`lifetime`, "Unread counts";
+    /// `--no-unread-counts` turns it off)
+    pub unread_counts: bool,
 }
 
 impl Default for Settings {
@@ -217,6 +220,7 @@ impl Default for Settings {
             object_invariants: true,
             start_roots: true,
             empty_slots: true,
+            unread_counts: true,
         }
     }
 }
@@ -311,6 +315,11 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         (counted, locks) = timing::time("optimize", || hbc.optimize(mir, &failure_free, settings, (&lock_order, &mut disabled)));
         let _phase = timing::phase("headers and start roots");
         root_headers = headers::root_headers(&rel, &mir.bodies, &counted, &plan);
+        if settings.unread_counts {
+            let read = lifetime::read_count_roots(&rel, &mir.bodies);
+            let unread = lifetime::unread_link_targets(&rel, &mir.bodies, &read);
+            root_headers.set_unread_link_targets(unread);
+        }
         if settings.start_roots {
             let starts = start_roots::of_headers(&rel, &mir.bodies, &root_headers);
             root_headers.set_start_roots(starts.types, starts.links);

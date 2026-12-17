@@ -28,6 +28,7 @@ use crate::passes::mir_build::{MirOutput, pretty, successors};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::utils::diag::{Diag, Fix};
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::def_module;
 
 /// A lifetime or relocation check of a body.
@@ -667,16 +668,12 @@ impl Hbc<'_, '_> {
     }
 
     /// `l`: retains of uncounted holders are erased; the others by Observation 2 (see [`erase_link_counts`]). The
-    /// checks that read link counts are the remaining lifetime, relocation and isolation checks (`T`, decided in
-    /// the first phase: a remaining one compares the counts of the objects its value owns with the links inside it,
-    /// so an erased retain into them would make it fail although the value is isolated).
+    /// checks that read link counts are the remaining lifetime, relocation and isolation checks ([`count_readers`]).
     pub(in crate::passes::hbc) fn link_counts(&mut self, mir: &MirOutput, retains: &Retains) {
         let rel = self.rel;
         let mut inspected: Vec<(InstrId, TySet)> = Vec::new();
         for d in sorted_defs(&mir.bodies) {
-            let body = &mir.bodies[&d];
-            inspected.extend(check_sites(body).into_iter().map(|(id, _, site)| (id, site.inspected(rel, body))));
-            inspected.extend(isolation_checks(rel, body));
+            inspected.extend(count_readers(rel, &mir.bodies[&d]));
         }
         for id in &retains.uncounted {
             self.verdicts.insert(*id, Verdict::Proven);
@@ -763,6 +760,28 @@ fn counting_roots(rel: &TypeRel, body: &Body, links: &LocalLinks) -> TySet {
         }
     }
     out
+}
+
+/// The operations of a body that read link counts, each with the root types whose counts it reads: the lifetime
+/// and relocation checks (and tests) and the isolation checks (`T`: one compares the counts of the objects its
+/// value owns with the links inside it, so an erased retain into them would make it fail although the value is
+/// isolated).
+fn count_readers(rel: &TypeRel, body: &Body) -> Vec<(InstrId, TySet)> {
+    let mut readers: Vec<(InstrId, TySet)> =
+        check_sites(body).into_iter().map(|(id, _, site)| (id, site.inspected(rel, body))).collect();
+    readers.extend(isolation_checks(rel, body));
+    readers
+}
+
+/// The root types whose link counts the operations of `bodies` read ([`count_readers`]).
+pub(crate) fn read_count_roots(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> TySet {
+    let mut read = TySet::default();
+    for d in sorted_defs(bodies) {
+        for (_, s) in count_readers(rel, &bodies[&d]) {
+            read.extend(&s);
+        }
+    }
+    read
 }
 
 /// The remaining isolation checks of a body with the root types whose link counts they read.

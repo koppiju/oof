@@ -87,6 +87,14 @@
 //! change it any more, starting from zero when the root is created (or from the count of the root a relocation
 //! replaces), so it is at most zero.
 //!
+//! *Unread counts.* Observation 2 erases retains; the matching releases are in the destruction of the values that
+//! hold the links (the end of a link local's life, the glue of a destroyed object, an overwritten field), which
+//! names no single link. They are left out by target type instead (`link_counts::unread_link_targets`): code
+//! generation emits no release for the links and slices to a type `u` if, in the program it is handed, no
+//! operation reads the count of a root type a link to a `u` may point into, and no retain of a value that may
+//! carry such a link is left. The counts those releases would change are never read; the second condition means
+//! no count is raised that would not be lowered again. Counts that are read keep every update.
+//!
 //! *Handles of growable arrays.* The root type `[E]` names both a local holding a buffer handle and the element
 //! buffer. A link to a handle (`&mut [E]`, e.g. a buffer passed to a function that pushes onto it) points into
 //! the storage holding the handle, which is an element buffer of type `[E]` only if `E` stores a `[E]` inline
@@ -148,10 +156,12 @@ pub(crate) use self::explain::moved_from_variable;
 pub(crate) use self::header_free::{LocalLinks, local_links};
 pub(crate) use self::link_counts::{
     Retains, buffer_roots, destruction_roots, group_inspected, isolated_ty, isolation_roots, link_target_roots,
-    owned_roots, unlinked_test_roots,
+    owned_roots, unlinked_test_roots, unread_link_targets,
 };
 pub(crate) use self::link_flow::{Escape, Event, LinkFlow, Location, PinnedResults, Point, Pts, Tgt, rt_places};
 pub(crate) use self::linkable::{LinkCreations, link_target, linkable_roots};
 pub(crate) use self::refutation::{BufferLinks, CallBufferLinks, MustLinks};
 pub(crate) use self::relocating::ArrayParams;
-pub(crate) use self::verdicts::{INTO_CHECKED_STORAGE, Linking, LiveLinks, TrackedRegions, held_links};
+pub(crate) use self::verdicts::{
+    INTO_CHECKED_STORAGE, Linking, LiveLinks, TrackedRegions, held_links, read_count_roots,
+};

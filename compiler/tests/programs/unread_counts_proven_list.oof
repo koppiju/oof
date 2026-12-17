@@ -1,0 +1,60 @@
+//@ run
+//@ report: 1 check (1 ownership)
+// Unread counts (`hbc/runtime-checks.md`, "Count fusion"): no check reads the link count of a node and no link to
+// one is counted, so ending a link to a node (the overwritten `tail`, the `prev` of a destroyed node, the cursor of
+// `sum_back`) releases nothing, although the nodes keep metadata for the ownership check of `splice`.
+use std.io
+
+struct Node(i64 v, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+
+impl List {
+    u0 mut.push(i64 v) {
+        node := new Node(v, none, this.tail)
+        &mut Node t = &mut *node
+        if some(old) = this.tail { old.next = some(node) } else { this.head = some(node) }
+        this.tail = some(t)
+    }
+    ?i64 mut.pop_front() {
+        ?*mut Node old = this.head
+        if some(first) = old {
+            v := first.v
+            ?*mut Node next = first.next
+            if some(rest) = next {
+                rest.prev = none
+                this.head = some(rest)
+            } else {
+                this.tail = none
+            }
+            return some(v)
+        }
+        none
+    }
+    u0 mut.splice(&mut List other) {
+        ?&mut Node last = other.tail
+        ?*mut Node chain = other.head
+        other.tail = none
+        if some(c) = chain {
+            c.prev = this.tail
+            if some(t) = this.tail { t.next = some(c) } else { this.head = some(c) }
+            this.tail = last
+        }
+    }
+    i64 .sum_back() {
+        mut i64 s = 0
+        mut ?&Node cur = this.tail
+        while some(n) = cur { s += n.v; cur = n.prev }
+        s
+    }
+}
+
+u8 main() {
+    mut a := List(none, none)
+    mut b := List(none, none)
+    for i in 0..200 { a.push(i as i64); b.push(2 * (i as i64)) }
+    a.splice(&mut b)
+    mut i64 s = a.sum_back()
+    for _ in 0..150 { s += a.pop_front() else 0 }
+    io::println(f"{s} {a.sum_back()}")
+    0
+}
