@@ -237,6 +237,42 @@ impl<'r> Exec<'_, 'r> {
         Ok(Premises { roots: root_types, locals, owners })
     }
 
+    /// Whether an object of struct type `s` may have been below the root `g` at the start of the window and not be
+    /// destroyed with the group now: below an owner field, or stored inline in a field that was written (the struct
+    /// there at the start was moved out or replaced). A struct stored inline in an unwritten field of a destroyed
+    /// group's root is still the one stored there at the start, and a part of the root's storage: it is destroyed
+    /// with the root, and what lies below it is judged the same way (through its symbol if the state names it, else
+    /// by its type: the state names a struct whose field is written).
+    fn left_below(&self, g: Sym, s: TyId, group: &Group) -> bool {
+        let st = &self.st;
+        if group.moved {
+            return self.w.owned(st.objs[g].ty).contains(&s);
+        }
+        self.left_below_in(Some(g), st.objs[g].ty, s)
+    }
+
+    /// [`Exec::left_below`] for the object `o` of struct type `ty`, or for an inline struct of that type the state
+    /// does not name (`None`: none of its fields was written).
+    fn left_below_in(&self, o: Option<Sym>, ty: TyId, s: TyId) -> bool {
+        let (rel, st) = (self.w.rel, &self.st);
+        let reaches = |t: TyId| t == s || self.w.owned(t).contains(&s);
+        (0..field_count(rel, ty)).any(|i| {
+            if self.w.owner(ty, i) {
+                return field_ty(rel, ty, i).and_then(|t| pointee(rel, t)).is_some_and(reaches);
+            }
+            let Some(t) = super::super::inline_struct(rel, ty, i).filter(|t| reaches(*t)) else { return false };
+            let Some(o) = o else { return self.left_below_in(None, t, s) };
+            if !st.is_unwritten(Slot::Field(o, i)) {
+                return true;
+            }
+            match st.val(o, i) {
+                Some(V::Agg(part)) => self.left_below_in(Some(part), t, s),
+                None => self.left_below_in(None, t, s),
+                _ => true,
+            }
+        })
+    }
+
     /// The objects that owned the roots of the group at the start of the window (they are no members).
     pub(super) fn above_roots(&self, group: &Group) -> Vec<Sym> {
         let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
@@ -408,10 +444,11 @@ impl<'r> Exec<'_, 'r> {
                 // the holders above the root at the start: their links are the only unwritten ones that pointed
                 // into the group (`Owned` is proposed only where a holder owns no object of its own struct, so
                 // there is one; all are examined all the same). A root that is a variable, or that a variable
-                // owned, has nothing above it; then no holder may have been below it
+                // owned, has nothing above it; then no holder may have been below it that is not destroyed with
+                // the group
                 let Some(slot) = st.parent(&owner, g, When::Start) else {
-                    let below = self.w.owned(st.objs[g].ty);
-                    if (st.objs[g].home.is_some() || st.objs[g].rooted) && !below.contains(&class.strukt) {
+                    let unrooted = st.objs[g].home.is_none() && !st.objs[g].rooted;
+                    if !unrooted && !self.left_below(g, class.strukt, group) {
                         continue;
                     }
                     return Err(None);

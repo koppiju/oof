@@ -1,0 +1,59 @@
+//@ panic: runtime check L0003 in work failed
+//@ report: 1 check (1 lifetime)
+// NEGATIVE: `Hdr` is stored inline in `Node` and owns a `Node` there, next to the owner field `Node.extra` of the
+// same type: a `Hdr` owns a `Hdr`, so its `link` is not bounded by what it owns (no `Owned(Hdr.link)`). `l0.link`
+// still links to the last node when the work is done, after `extra` took over the nodes below the first one.
+use std.io
+struct Hdr(?*mut Node child, ?&mut Node link)
+struct Node(i64 value, Hdr h, ?*mut Node extra)
+
+u0 push_front(&mut Hdr top, i64 v) {
+    ?*mut Node old = top.child
+    ?&mut Node last = top.link
+    node := new Node(v, Hdr(old, last), none)
+    &mut Node me = &mut *node
+    top.child = some(node)
+    if top.link == none { top.link = some(me) }
+}
+
+i64 last_of(&Hdr top) {
+    if some(t) = top.link { return t.value }
+    0 - 1
+}
+
+i64 walk(&Hdr top) {
+    mut i64 s = 0
+    mut ?&Node cur = top.child
+    while some(n) = cur {
+        s = s * 10 + n.value
+        if some(t) = n.h.link { s += t.value }
+        cur = n.h.child
+    }
+    s
+}
+
+i64 work(i64 cnt) {
+    mut l0 := Hdr(none, none)
+    for i in 0..cnt { push_front(&mut l0, i + 1) }
+    mut i64 s = cnt
+    ?&mut Node f2 = l0.child
+    if some(a) = f2 {
+        a.extra = a.h.child
+        a.h.link = none
+    }
+    ?&mut Node f3 = l0.child
+    if some(a) = f3 {
+        a.extra = a.h.child
+        if some(t) = l0.link { s += t.value }
+        l0.link = none
+    }
+    s + last_of(&l0)
+}
+
+u8 main() {
+    io::println(f"{work(3)} {work(1)} {work(0)} {work(2)} {work(5)}")
+    mut z := Hdr(none, none)
+    push_front(&mut z, 1)
+    io::println(f"{last_of(&z)} {walk(&z)}")
+    0
+}

@@ -541,3 +541,47 @@ fn a_dropped_invariant_is_named_as_enough_only_if_it_would_prove_the_check() {
     let fails = "the proof fails because no invariant bounds the links in `List.tail` into the destroyed objects";
     assert!(details.iter().any(|d| d.contains(fails) && !d.contains("would be known")), "{details:?}");
 }
+
+/// A header stored inline in the node it heads: `Hdr` owns a `Node`, which holds a `Hdr` inline, so a `Hdr` owns a
+/// `Hdr`, also when an owner field of the node (`extra`) owns nodes of its own. The `link` of the outer header may
+/// point anywhere below it: the second move into `extra` destroys the nodes the first one moved there, the last of
+/// which `l0.link` links to, and keeps its check.
+#[test]
+fn an_owner_in_a_struct_stored_inline_is_a_way_of_owning() {
+    let src = r#"struct Hdr(?*mut Node child, ?&mut Node link)
+struct Node(i64 value, Hdr h, ?*mut Node extra)
+
+u0 push_front(&mut Hdr top, i64 v) {
+    ?*mut Node old = top.child
+    ?&mut Node last = top.link
+    node := new Node(v, Hdr(old, last), none)
+    &mut Node me = &mut *node
+    top.child = some(node)
+    if top.link == none { top.link = some(me) }
+}
+
+i64 work(i64 cnt) {
+    mut l0 := Hdr(none, none)
+    for i in 0..cnt { push_front(&mut l0, i + 1) }
+    mut i64 s = cnt
+    ?&mut Node f2 = l0.child
+    if some(a) = f2 {
+        a.extra = a.h.child
+        a.h.link = none
+    }
+    ?&mut Node f3 = l0.child
+    if some(a) = f3 {
+        a.extra = a.h.child
+        if some(t) = l0.link { s += t.value }
+        l0.link = none
+    }
+    s
+}
+
+u8 main() {
+    discard work(3)
+    0
+}
+"#;
+    assert_eq!(checks(&run(src), "work"), 1);
+}

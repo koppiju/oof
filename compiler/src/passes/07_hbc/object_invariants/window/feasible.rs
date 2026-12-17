@@ -162,7 +162,8 @@ impl Window<'_> {
         })
     }
 
-    /// The owner fields of the struct type `ty` through which it may own an object of struct type `below`.
+    /// The fields of the struct type `ty` through which it may own an object of struct type `below`: owner fields,
+    /// and fields that store a struct inline that is or may own one (its value is no pointer).
     pub(super) fn relevant(&self, ty: TyId, below: TyId) -> std::rc::Rc<Vec<u32>> {
         self.inv.types.relevant(self.rel, ty, below)
     }
