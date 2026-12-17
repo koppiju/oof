@@ -26,6 +26,7 @@
 //! A context that copies a link (to shared-mutable storage, the only links it may copy) is structured as well: the
 //! link may point to a local of this or a calling function (rule (S5) of the structured-contexts model).
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use crate::datastructures::ir::hir::{Body, CaptureMode, ExprId, ExprKind, ForIter, Intrinsic, LocalId, Stmt};
@@ -87,12 +88,6 @@ pub(super) fn joined_params(typed: &Typed) -> JoinedParams {
             return out;
         }
     }
-}
-
-/// The expressions of a body that use the local `l`.
-fn uses_of(body: &Body, l: LocalId) -> impl Iterator<Item = ExprId> + '_ {
-    let uses = body.exprs.iter().enumerate();
-    uses.filter(move |(_, e)| matches!(e.kind, ExprKind::Local(x) if x == l)).map(|(i, _)| ExprId(i as u32))
 }
 
 /// A violation of the structured-context rule: the location, the message, the related locations and the hint (the
@@ -163,16 +158,29 @@ struct Tree {
     parent: FxHashMap<ExprId, ExprId>,
     /// the expression declaring the local (a block, or the expression whose pattern binds it); parameters have none
     scope: FxHashMap<LocalId, ExprId>,
+    /// the local variable a statement of a block declares, by the expression that initializes it
+    initialized: FxHashMap<ExprId, LocalId>,
+    /// the expressions that use each local, in increasing order (of every expression of the body, reached or not);
+    /// built at the first request
+    uses: OnceCell<FxHashMap<LocalId, Vec<ExprId>>>,
 }
 
 impl Tree {
     fn new(body: &Body) -> Tree {
-        let mut t = Tree { parent: FxHashMap::default(), scope: FxHashMap::default() };
+        let (parent, scope, initialized) = Default::default();
+        let mut t = Tree { parent, scope, initialized, uses: OnceCell::new() };
         let mut stack = vec![body.value];
         while let Some(e) = stack.pop() {
             let kind = &body.expr(e).kind;
             for l in kind.declared_locals() {
                 t.scope.insert(l, e);
+            }
+            if let ExprKind::Block(b) = kind {
+                for s in &b.stmts {
+                    if let Stmt::Local { local, init: Some(i) } = s {
+                        t.initialized.entry(*i).or_insert(*local);
+                    }
+                }
             }
             let (es, ps) = kind.children();
             let mut pats = ps;
@@ -189,6 +197,31 @@ impl Tree {
             }
         }
         t
+    }
+
+    /// The expressions of the body that use the local `l`, in increasing order.
+    fn uses_of(&self, body: &Body, l: LocalId) -> &[ExprId] {
+        let uses = self.uses.get_or_init(|| {
+            let mut uses: FxHashMap<LocalId, Vec<ExprId>> = FxHashMap::default();
+            for (i, e) in body.exprs.iter().enumerate() {
+                if let ExprKind::Local(x) = e.kind {
+                    uses.entry(x).or_default().push(ExprId(i as u32));
+                }
+            }
+            uses
+        });
+        uses.get(&l).map_or(&[], Vec::as_slice)
+    }
+
+    /// The child of `outer` that the expression `inner` lies in (or is), if `inner` lies strictly in `outer`.
+    fn child_toward(&self, mut inner: ExprId, outer: ExprId) -> Option<ExprId> {
+        loop {
+            let p = *self.parent.get(&inner)?;
+            if p == outer {
+                return Some(inner);
+            }
+            inner = p;
+        }
     }
 
     /// Whether the expression `inner` lies in `outer` (or is it).
@@ -233,7 +266,7 @@ impl Tree {
     /// If every use of the local `p` is a join, a cancel or the argument of a call: the parameters of those calls.
     fn joining_uses(&self, body: &Body, p: LocalId) -> Option<Vec<Param>> {
         let mut calls = Vec::new();
-        for e in uses_of(body, p) {
+        for &e in self.uses_of(body, p) {
             if !self.joined(body, e) {
                 calls.push(self.argument(body, e)?);
             }
@@ -288,14 +321,11 @@ impl Rule<'_> {
             return self.consumer(c);
         }
         match &body.expr(c).kind {
-            ExprKind::Block(b) => b
-                .stmts
-                .iter()
-                .find_map(|s| match s {
-                    Stmt::Local { local, init: Some(i) } if tree.within(e, *i) => Some(Consumer::Stored(*local)),
-                    _ => None,
-                })
-                .unwrap_or(Consumer::Other),
+            // (the initializer of a statement of the block that `e` lies in is the block's child on the way to `e`)
+            ExprKind::Block(_) => tree
+                .child_toward(e, c)
+                .and_then(|i| tree.initialized.get(&i))
+                .map_or(Consumer::Other, |local| Consumer::Stored(*local)),
             ExprKind::Assign { op: None, place, .. } => match body.expr(*place).kind {
                 ExprKind::Local(l) => Consumer::Stored(l),
                 _ => Consumer::Other,
@@ -441,7 +471,7 @@ impl Rule<'_> {
                 return Err(Unstructured { span: start.span, msg, labels, hint: None });
             }
         }
-        for e in uses_of(body, p) {
+        for &e in self.tree.uses_of(body, p) {
             let c = if array {
                 match self.array_use(e) {
                     Some(None) => continue,
