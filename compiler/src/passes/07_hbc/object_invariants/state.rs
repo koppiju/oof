@@ -287,7 +287,9 @@ pub(super) struct Obj {
     /// is no object of the heap (`dead`) until a value is stored there or a place in it is named
     /// ([`State::occupy`])
     pub vacant: bool,
-    /// the local whose frame storage holds it, for objects first named as a local
+    /// the local whose frame storage holds it, for objects first named as a local that held them at the start of
+    /// the window, and for new objects stored in a local: either way nothing owned the object at the start (the
+    /// destruction proof relies on that for a root without a start parent)
     pub home: Option<Local>,
     /// how the source names it, if it does
     pub name: Option<String>,
@@ -1461,6 +1463,50 @@ impl State {
             buf.now.retain(|e| *e != o);
             buf.reads.retain(|(_, e)| *e != o);
         }
+    }
+
+    /// Whether `p` was owned by one of `roots` at the start of the window through a chain of owner fields the
+    /// state names (the parents of [`When::Start`]), every object strictly between them being one of `members` or
+    /// destroyed by now.
+    ///
+    /// This is what the destruction proof of an `Owned(S.f)` class needs of a group member that a write in the
+    /// window moved (the new head of a list whose old head was popped). By the invariant, an `f` link that was not
+    /// written in the window points to an object its holder owned at the start. The objects that owned `p` then are
+    /// the chain and what owned the root, since ownership is a tree. The chain holds no other `S` holder: a
+    /// member destroyed with the group or an object destroyed before holds no link any more. The holder above the
+    /// root and the links written in the window are checked by the caller. So no holder outside the group has a
+    /// link to `p`, whatever was moved along the chain in the window. That `p` is destroyed with the group is not
+    /// taken from the chain: members are what the roots own *now*.
+    ///
+    /// This function itself does not need that no `S` owns an `S`: the chain is excluded as holders by membership
+    /// and `dead`. The proof it is a part of uses that fact in one place only: the holder of `S` above a root at
+    /// the start is unique, so the holders the caller checks above each root are all the unwritten links into the
+    /// group from outside. `owns_by_fields` therefore sees every path, owner fields and structs stored inline.
+    ///
+    /// `dead` on the chain means: the object was destroyed, its storage was overwritten, or its value was copied
+    /// into other storage ([`State::spend`]); in each case the object the symbol named holds no link any more, and
+    /// what took its place has a symbol of its own. Emptied storage ([`State::vacate`]) is never on the chain: it
+    /// names no start values.
+    pub(super) fn hung_at_start(
+        &self,
+        owner: &dyn Fn(TyId, u32) -> bool,
+        p: Sym,
+        roots: &[Sym],
+        members: &[Sym],
+    ) -> bool {
+        let mut chain = vec![p];
+        let mut cur = p;
+        while let Some(q) = self.parent(owner, cur, When::Start) {
+            if roots.contains(&q) {
+                return true;
+            }
+            if chain.contains(&q) || !(members.contains(&q) || self.objs[q].dead) {
+                return false;
+            }
+            chain.push(q);
+            cur = q;
+        }
+        false
     }
 
     /// `p` and the objects that owned it at the start of the window, as far as known: by owner fields and by the

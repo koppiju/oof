@@ -408,11 +408,16 @@ impl<'r> Exec<'_, 'r> {
         }
         if holds(&Candidate::Owned(class)) {
             let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
-            // the group is what hung below its roots at the start, and new objects
+            // the group is what hung below its roots at the start, and new objects. A member hung there if the
+            // fields that held it then still do, or, in a destroyed group, if it hung below a root through objects
+            // that are members or destroyed (a node whose old owner was popped in this window): no other holder was
+            // above it. (A moved group gives up the storage of its roots, the structs stored inline in them
+            // included: a member that is not a root must still be held by the unwritten field of a member.)
             let hung = |m: &Sym| {
                 group.roots.contains(m)
                     || st.objs[*m].kind == Kind::New
                     || st.parent(&owner, *m, When::Unwritten).is_some_and(|q| group.members.contains(&q))
+                    || (!group.moved && st.hung_at_start(&owner, *m, &group.roots, &group.members))
             };
             if !group.members.iter().all(hung) {
                 return Err(None);

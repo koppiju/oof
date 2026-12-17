@@ -268,6 +268,9 @@ impl<'r> Exec<'_, 'r> {
         let mut s = pre.clone();
         let n = s.add(ty, if from_start { Kind::Old } else { Kind::Any });
         s.obj_mut(n).name = self.slot_name(slot);
+        // (`home` says that nothing owned the object at the start of the window: only a variable that held it then
+        // gives it one, not one written in the window, whose value may have come from anywhere)
+        let home = home.filter(|_| from_start);
         for (mut s, e) in known.map(|e| (pre.clone(), e)).chain([(s, n)]) {
             let obj = s.obj_mut(e);
             obj.home = obj.home.or(home);

@@ -636,3 +636,28 @@ u8 main() {{
         assert_eq!(checks(&run(&cut(guard, spare2)), "cut"), 1, "{guard} {spare2}");
     }
 }
+
+/// `pop_front` as the scaling programs write it, with moves instead of `replace` ([`POP_FRONT`]): the old head is
+/// moved out of `head` and destroyed, the new head hangs below `head` again.
+const POP_FRONT_BY_MOVES: &str = "?i64 mut.pop_front() {\n\
+    ?*mut Node old_head = this.head\n\
+    if some(first) = old_head {\n\
+    v := first.value\n\
+    ?*mut Node next = first.next\n\
+    if some(rest) = next { rest.prev = none; this.head = some(rest) } else { this.tail = none }\n\
+    return some(v)\n\
+    }\n\
+    none\n}";
+
+/// A list popped at the front and destroyed in one window: the new head hung below the old head at the start of
+/// the window, which is destroyed now, so the chain of its owners at the start leads to the list through a dead
+/// object and no `tail` of another list can link into it. Nodes that hung below another list at the start keep the
+/// check of their destruction.
+#[test]
+fn a_list_popped_and_destroyed_in_one_window_needs_no_check() {
+    let o = run(&list(POP_FRONT_BY_MOVES, "discard l.pop_front()"));
+    assert_eq!((checks(&o, "main"), checks(&o, "pop_front")), (0, 0));
+    let moved = "{\n    mut b := List::empty()\n    b.head = l.head\n    l.head = none\n}\nl.tail = none";
+    let o = run(&list(POP_FRONT_BY_MOVES, &format!("discard l.pop_front()\n{moved}")));
+    assert!(checks(&o, "main") >= 1, "the nodes hung below `l` at the start, and `l.tail` links to the last one");
+}

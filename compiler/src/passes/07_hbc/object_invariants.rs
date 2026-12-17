@@ -76,6 +76,11 @@
 //! premises about links in variables ([`window::Premises`]), which [`Candidates::proven_checks`] decides once the
 //! uncounted holders of the program are known.
 //!
+//! For a link class with `Owned(S.f)` the destroyed group must be what hung below its roots at the start of the
+//! window: a member's owner at the start still holds it, or the chain of its owners at the start leads to a root
+//! through members and objects destroyed meanwhile (`State::hung_at_start`). The second form covers a structure
+//! that is popped and destroyed in one window (an inlined `pop_front` before the end of the list's scope).
+//!
 //! # Report
 //!
 //! A lifetime check that stays names the candidate that would have proven it, with the write after which it did
