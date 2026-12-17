@@ -517,9 +517,7 @@ impl<'r> Bounds<'r> {
         }
         match op {
             Operand::Const(_) => None,
-            Operand::Copy(p) | Operand::Move(p) if p.global.is_none() && p.projection.is_empty() => {
-                Some(Val::L(p.local))
-            }
+            Operand::Copy(p) | Operand::Move(p) if let Some(l) = p.whole_local() => Some(Val::L(l)),
             // a part of a place, or a global, as it is now (not a move out of it, which ends what is known about it)
             Operand::Copy(p) => Some(Val::P(p.clone())),
             _ => None,
@@ -663,7 +661,7 @@ impl<'r> Bounds<'r> {
             }
         }
         self.write(s, dest);
-        let Some(d) = (dest.global.is_none() && dest.projection.is_empty()).then_some(dest.local) else {
+        let Some(d) = dest.whole_local() else {
             return;
         };
         // facts derived from the old value of `d` are computed before `d` is killed
@@ -692,7 +690,7 @@ impl<'r> Bounds<'r> {
             Rvalue::Use(Operand::Const(Const::Int { .. })) => vec![],
             Rvalue::NewBuffer => vec![Fact::LenIs { seq: Place::local(d), base: None, k: 0 }],
             Rvalue::Use(Operand::Copy(q) | Operand::Move(q))
-                if q.global.is_none() && q.projection.is_empty() && q.local != d =>
+                if q.whole_local().is_some_and(|l| l != d) =>
             {
                 let same_ty = self.body.local(q.local).ty == self.body.local(d).ty;
                 if same_ty && self.rel.is_int(self.body.local(d).ty) {
@@ -923,8 +921,8 @@ impl<'r> Bounds<'r> {
                 }
             }
             self.write(s, destination);
-            if destination.global.is_none() && destination.projection.is_empty() {
-                Self::kill_local(s, destination.local);
+            if let Some(d) = destination.whole_local() {
+                Self::kill_local(s, d);
             }
         }
     }
@@ -960,7 +958,7 @@ impl<'r> Bounds<'r> {
         self.terminator(&mut s, b, &bb.terminator.kind);
         match &bb.terminator.kind {
             TerminatorKind::If { cond: Operand::Copy(c) | Operand::Move(c), then, else_ }
-                if c.global.is_none() && c.projection.is_empty() =>
+                if c.whole_local().is_some() =>
             {
                 // the facts each edge adds, from the facts at the end of the block
                 let (mut on_then, mut on_else) = (Vec::new(), Vec::new());

@@ -160,8 +160,8 @@ impl Rewriter<'_, '_, '_> {
                 }
             };
             let id = self.sites.add(self.owner, RtKind::LifetimeCheck, site, desc);
-            for p in places.iter().filter(|p| p.global.is_none() && p.projection.is_empty()) {
-                let decl = &self.locals[p.local.0 as usize];
+            for l in places.iter().filter_map(Place::whole_local) {
+                let decl = &self.locals[l.0 as usize];
                 if let Some(name) = &decl.name {
                     self.sites.add_related(id, decl.span, format!("`{name}` is declared here"));
                 }
