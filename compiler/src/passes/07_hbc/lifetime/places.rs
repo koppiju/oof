@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 
 use super::link_flow::{LinkFlow, Pts, Reach, Tgt};
 use crate::datastructures::ir::mir::{Local, Operand, Place, RETURN_PLACE};
+use crate::datastructures::types::ty::TyKind;
 use crate::passes::hbc::types::Crossing;
 
 /// Where a place lies.
@@ -54,11 +55,27 @@ impl LinkFlow<'_> {
     /// Whether the storage a link with target `t` points into may contain links, as far as the types of the locals
     /// say: the frame storage of a holder or carrier, heap storage that a carrier with links in its heap storage
     /// owned when the link was created (the object's type does not change when it moves), or storage that is not a
-    /// local's.
+    /// local's (with [`Self::typed_params`](LinkFlow): unless it lies behind a parameter whose type has no place
+    /// for a link).
     pub(super) fn may_store_links(&self, t: Tgt) -> bool {
         match t {
             Tgt::Local(x) => self.tracks(x),
             Tgt::Owned(x) => self.rel.links_in_heap(self.body.local(x).ty),
+            Tgt::Param(i) | Tgt::ParamOwned(i) | Tgt::Carried(i) => !self.typed_params || self.param_reaches_links(i),
+            Tgt::Other | Tgt::Exposed => true,
+        }
+    }
+
+    /// Whether the storage that parameter `i` gives access to may contain links, as far as its type says. Code
+    /// that has only a link parameter (and links derived from it) reads and writes that storage at places whose
+    /// types are parts of the type the parameter points to; if no link type occurs in it, inline or in the heap
+    /// storage it owns (`[]char`, `&mut u64`, `&[f32]`), there is no place to store a link in and none to read one
+    /// from. A link turned into a raw pointer or a number has escaped where it was converted.
+    pub(super) fn param_reaches_links(&self, i: u32) -> bool {
+        let Some(param) = self.body.args().nth(i as usize) else { return true };
+        match self.rel.kind(self.body.local(param).ty) {
+            TyKind::Link { target, .. } => self.rel.carries_links(*target),
+            TyKind::Slice { elem, .. } => self.rel.carries_links(*elem),
             _ => true,
         }
     }
@@ -82,6 +99,7 @@ impl LinkFlow<'_> {
             // the object may have moved into the region of another local since the link was created
             Tgt::Owned(_) if self.may_store_links(t) => self.held_in_heap(s),
             Tgt::Owned(_) => BTreeSet::new(),
+            Tgt::Param(_) | Tgt::ParamOwned(_) | Tgt::Carried(_) if !self.may_store_links(t) => BTreeSet::new(),
             // what the callers stored there, and what this function lodged behind its parameters (anything else
             // it stored there escaped)
             Tgt::Param(i) | Tgt::ParamOwned(i) | Tgt::Carried(i) => {

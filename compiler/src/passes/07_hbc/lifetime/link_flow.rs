@@ -537,6 +537,9 @@ pub(crate) struct LinkFlow<'r> {
     /// the link parameters their functions seal (`sealed`): such a callee stores into what the argument gives
     /// access to only links into that storage. Only the analysis of sealed regions sets it
     sealing: Option<&'r Sealing>,
+    /// storage behind a parameter whose type has no place for a link neither receives nor yields links
+    /// ([`Self::may_store_links`]); only the second look of the region analysis sets it (`regions::second_look`)
+    pub(super) typed_params: bool,
     /// the lock values of an owning body (`lock_regions`): locals that stand for `sync` storage locked for writing
     pub(super) lock_values: BTreeSet<Local>,
     /// the locals a link or raw pointer is taken of ([`addressed_locals`]), computed when first needed
@@ -632,6 +635,7 @@ impl<'r> LinkFlow<'r> {
         let (futures, contained) = (Futures::new(rel, body), contained_pointers(rel, body));
         let lodging = summaries.settles(body.owner);
         let (pin_in_place, pinned_results, scope_locks, sealing) = (false, None, false, None);
+        let typed_params = false;
         let lock_values = BTreeSet::new();
         LinkFlow {
             rel,
@@ -645,6 +649,7 @@ impl<'r> LinkFlow<'r> {
             contained,
             lodging,
             sealing,
+            typed_params,
             lock_values,
             addressed: std::cell::OnceCell::new(),
             predecessors: std::cell::OnceCell::new(),
@@ -667,6 +672,18 @@ impl<'r> LinkFlow<'r> {
     /// are `&sync` links, the only ones `sync` storage stores).
     pub(super) fn owning_locks(self, lock_values: BTreeSet<Local>) -> LinkFlow<'r> {
         LinkFlow { lock_values, ..self }
+    }
+
+    /// The analysis that goes by the types of the parameters where it follows links into the storage behind them
+    /// ([`Self::typed_params`]).
+    pub(super) fn with_typed_params(self) -> LinkFlow<'r> {
+        LinkFlow { typed_params: true, ..self }
+    }
+
+    /// Whether a parameter of the body gives access to storage that has no place for a link, by its type: the
+    /// analysis with [`Self::with_typed_params`] may see less than this one.
+    pub(super) fn has_placeless_params(&self) -> bool {
+        (0..self.body.arg_count as u32).any(|i| !self.param_reaches_links(i))
     }
 
     /// The analysis with the labels of the links that sealing callees store (see [`Self::sealed_stores`]).

@@ -1121,9 +1121,57 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, summaries:
         });
         apart.extend(judged.map(|(_, i, _)| i.check));
     }
+    let clean_sync = |ty: TyId| locks.clean_sync(rel, ty);
+    second_look(&SecondLook { rel, bodies, summaries, analyses: &analyses, facts: &facts }, &clean_sync, &mut checks);
     let isolated = sealed::analyze(rel, bodies, summaries, &analyses);
     let only_lent = lent.into_iter().filter_map(|(c, only)| Some((c, only?))).collect();
     Regions { checks, bodies: analyses, isolated, apart, only_lent }
+}
+
+/// What [`second_look`] reads: the program, the final summaries, and the analyses and parameter facts of the bodies.
+struct SecondLook<'a> {
+    rel: &'a TypeRel<'a>,
+    bodies: &'a FxHashMap<DefId, Body>,
+    summaries: &'a Summaries,
+    analyses: &'a FxHashMap<DefId, FnRegions>,
+    facts: &'a ParamFacts,
+}
+
+/// A second look at the bodies with a check that is not proven yet and a parameter whose type has no place for a
+/// link (`[]char`, `&mut u64`): their analysis is run again going by those types
+/// ([`LinkFlow::with_typed_params`]), with the same summaries and parameter facts, and a place it finds in tracked
+/// regions that no holder links into is tracked so in `checks`.
+///
+/// The first analysis follows storage by the targets of links only, so it takes a link that a callee may store
+/// "behind" such a parameter for escaped, and what it "finds" there for storage of the callers. The second one is
+/// more precise, and everything else it finds is dropped on purpose: a place it tracks *with* a holder that links
+/// into it stays as the first analysis judged it. Such a holder, if used afterwards, makes the program an error
+/// (D124), and a program that compiled with a run-time check must not stop compiling because the analysis of the
+/// same code got sharper. So this look only ever proves checks: the summaries, the parameter facts and every
+/// other result of the region analysis are those of the first analysis.
+fn second_look(cx: &SecondLook, clean_sync: &dyn Fn(TyId) -> bool, checks: &mut HashMap<InstrId, Vec<Tracking>>) {
+    let unlinked = |t: &Tracking| matches!(t, Tracking::Tracked(holders) if holders.is_empty());
+    for d in sorted_defs(cx.bodies) {
+        let unproven = |c: &RegionCheck| checks.get(&c.check).is_some_and(|known| !known.iter().all(unlinked));
+        if !cx.analyses[&d].checks.iter().any(|(_, c, _)| unproven(c)) {
+            continue;
+        }
+        let flow = LinkFlow::new(cx.rel, &cx.bodies[&d], cx.summaries);
+        if !flow.has_placeless_params() {
+            continue;
+        }
+        let regions = FnRegions::new(&flow.with_typed_params(), clean_sync);
+        for (at, c, harmless) in &regions.checks {
+            let point = regions.point(*at, c.after_effects, &cx.facts[&d]);
+            let Some(known) = checks.get_mut(&c.check) else { continue };
+            for (old, place) in known.iter_mut().zip(&c.places) {
+                let new = point.tracking(place, c, harmless);
+                if unlinked(&new) {
+                    *old = new;
+                }
+            }
+        }
+    }
 }
 
 /// The region analyses that judge the calls of the functions: of the owning body of a function that has one
