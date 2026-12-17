@@ -1,5 +1,5 @@
 //@ run
-//@ report: 5 checks (4 bounds, 1 ownership)
+//@ report: 4 checks (4 bounds)
 // An LRU cache: a recency list owns the entries, a bucketed index of links finds them by key (`[[&mut Entry]]`).
 // The element invariants of the index (every link points to an entry of its own cache; a key is in the bucket
 // `bucket_of` gives; no two entries of a bucket share a key) and the facts of the searches (none found means no

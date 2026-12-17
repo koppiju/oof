@@ -1,0 +1,44 @@
+//@ panic: runtime check O
+// An ownership check that the invariants must not prove. The moved owner `rest` was owned by `at` at the start of
+// the window, and the tail of the list is its last node: hanging `rest` behind the tail closes a cycle. `evil` keeps
+// the invariants of the list (the tail becomes `at`, `prev` mirrors `next`), so the tail is a node of its list as in
+// `push_back`; but no variable held `rest` at the start.
+use std.io
+
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+
+impl List {
+    u0 mut.push_back(i64 value) {
+        node := new Node(value, none, this.tail)
+        &mut Node new_tail = &mut *node
+        if some(t) = this.tail { t.next = some(node) } else { this.head = some(node) }
+        this.tail = some(new_tail)
+    }
+
+    ?&mut Node mut.find(i64 value) {
+        mut ?&mut Node cur = this.head
+        while some(n) = cur {
+            if n.value == value { return some(n) }
+            cur = n.next
+        }
+        none
+    }
+
+    u0 mut.evil(&mut Node at) {
+        mut rest := at.next
+        if some(t) = this.tail {
+            if some(r) = &mut rest { r.prev = t }
+            t.next = rest                   // the tail is the last node below `rest`
+        }
+        this.tail = at
+    }
+}
+
+u8 main() {
+    mut List l = List(none, none)
+    for i in 0..3 { l.push_back(i) }
+    if some(n) = l.find(1) { l.evil(n) }
+    io::println("unreachable")
+    0
+}

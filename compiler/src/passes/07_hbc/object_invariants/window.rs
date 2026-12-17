@@ -21,11 +21,12 @@ mod feasible;
 mod free;
 mod index;
 mod keyed;
+mod ownership;
 mod places;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::state::{Buf, Kind, Slot, StartPart, State, Sym, V, When, Within};
+use super::state::{Buf, Kind, Obj, Slot, StartPart, State, Sym, V, When, Within};
 use super::through::Through;
 use super::{
     Candidate, Candidates, Fact, FieldIs, FieldRef, IxFact, Rel, View, field_count, field_ty, inline_fields, inline_struct,
@@ -62,8 +63,8 @@ const MAX_PENDING: usize = 4_000;
 const MAX_OBJECTS: usize = 48;
 
 /// What tells two states without objects apart: the values of the locals, the locals that hold a value, those a
-/// link was taken of, and the facts still to be assumed.
-type Blank = (Vec<(Local, V)>, Vec<Local>, Vec<Local>, Vec<(Local, Local)>, Vec<Local>, Vec<Rel>, Vec<(Local, u32)>, Vec<FieldIs>, Option<View>, Option<Fact>, Vec<Local>, (Vec<super::state::Carried>, Vec<IxFact>));
+/// link was taken of, the facts still to be assumed, and whether an owner was stored.
+type Blank = (Vec<(Local, V)>, Vec<Local>, Vec<Local>, Vec<(Local, Local)>, Vec<Local>, Vec<Rel>, Vec<(Local, u32)>, Vec<FieldIs>, Option<View>, Option<Fact>, Vec<Local>, (Vec<super::state::Carried>, Vec<IxFact>, bool));
 
 /// The [`Blank`] of a state.
 fn blank(st: &State) -> Blank {
@@ -80,7 +81,7 @@ fn blank(st: &State) -> Blank {
         pending.assume_view,
         st.viewed,
         pending.assume_transit.clone(),
-        (pending.assume_carried.clone(), pending.assume_ix.clone()),
+        (pending.assume_carried.clone(), pending.assume_ix.clone(), st.owner_stored),
     )
 }
 
@@ -253,7 +254,8 @@ pub(super) fn check(rel: &TypeRel, through: &Through, inv: &Candidates) -> Outco
     let checks = body.blocks.iter().flat_map(|bb| &bb.statements).any(|st| {
         matches!(st.kind, StatementKind::DestroyGroup { check: Some(_), .. })
     });
-    if inv.is_empty() || !(disturbs(inv) || checks || inv.contracts.concern(body)) {
+    let asked = || super::asks_ownership(body, &inv.ownership_asked);
+    if inv.is_empty() || !(disturbs(inv) || checks || inv.contracts.concern(body) || asked()) {
         return Outcome::default();
     }
     let mut window = Window {
@@ -528,6 +530,7 @@ impl Window<'_> {
                 }
                 let mut exec = Exec::new(self, &st, Some(stmt.origin.span));
                 exec.st.started = true;
+                exec.st.owner_stored |= self.stores_owner(&stmt.kind);
                 let done = exec.statement(&stmt.kind).map(|()| exec.done());
                 done.map(|(next, proofs)| {
                     for (id, proof) in proofs {
@@ -536,6 +539,8 @@ impl Window<'_> {
                     work.push((b, i + 1, false, next));
                 })
             } else {
+                // (a call that ends the window starts the next one without the mark)
+                st.owner_stored |= self.call_stores_owner(&bb.terminator.kind);
                 self.terminator(b, &st).map(|next| {
                     work.extend(next.into_iter().map(|(t, mut s)| {
                         s.came_from = Some(b);
@@ -562,6 +567,8 @@ impl Window<'_> {
     fn widen(&self, mut st: State, blocks: &[usize]) -> State {
         for l in super::through::assigned_in(self.body, blocks) {
             let ty = self.body.locals[l.0 as usize].ty;
+            // (the loop's statements are not executed before the state leaves it: what they may store counts here)
+            st.owner_stored |= self.rel.has_owners(ty);
             let scalar = matches!(self.rel.kind(ty), TyKind::Int(_) | TyKind::Char);
             let v = if scalar { V::Num(st.nums.fresh()) } else { V::Unknown };
             st.locals.insert(l, v);
@@ -1084,6 +1091,14 @@ impl<'w, 'r> Exec<'w, 'r> {
                     eprintln!("-- no proof for {} at {at:?}: {proof:?}\n{:#?}", op.id, self.st);
                 }
                 self.proofs.push((op.id, proof));
+                Ok(())
+            }
+            // an owner is moved into an object: it must not come to own itself
+            StatementKind::Rt(op) if op.test.is_none() && self.w.asks_ownership(op.id) => {
+                if let RtOpKind::CheckNotAncestor { owner, destination } = &op.kind {
+                    let proven = self.closes_no_cycle(owner, destination)?;
+                    self.proofs.push((op.id, if proven { Ok(Premises::default()) } else { Err(Gap::default()) }));
+                }
                 Ok(())
             }
             StatementKind::Rt(_)

@@ -535,20 +535,30 @@ impl Hbc<'_, '_> {
         let infeasible: HashSet<InstrId> = timing::time("feasibility", || {
             defs.iter().flat_map(|d| feasibility::infeasible_sites(&mir.bodies[d], failure_free)).collect()
         });
+        let mut ownership: HashMap<InstrId, Verdict> = timing::time("ownership", || {
+            defs.iter().flat_map(|d| ownership::Ownership::new(rel, &mir.bodies[d], &summaries).run()).collect()
+        });
         // on the full instrumentation: every retain and view registration that may kill a fact is still there
         let invariants = match settings.object_invariants {
-            true => timing::time("object invariants", || object_invariants::infer(rel, &mut mir.bodies)),
+            true => timing::time("object invariants", || {
+                // (with the ownership checks that are left, for the window check to judge)
+                let open = ownership.iter().filter(|(_, v)| matches!(v, Verdict::Residual(_))).map(|(id, _)| *id);
+                object_invariants::infer(rel, &mut mir.bodies, open.collect())
+            }),
             false => object_invariants::Invariants::default(),
         };
+        for id in invariants.proven_ownership() {
+            ownership.insert(*id, Verdict::Proven);
+        }
         let by_facts = timing::time("facts", || facts::proven(rel, &mir.bodies, &invariants, settings.empty_slots));
         let subsumed = timing::time("subsumption", || subsumption::subsumed(rel, &mir.bodies));
 
         // 1. checks other than lifetime and relocation
         let phase = timing::phase("1. ownership, bounds, access, concurrency");
+        self.verdicts.extend(ownership);
         for d in &defs {
             cancel::checkpoint();
             let body = &mir.bodies[d];
-            self.verdicts.extend(ownership::Ownership::new(rel, body, &summaries).run());
             let (verdicts, subsumed) = bounds::Bounds::with_summaries(rel, body, &summaries).run();
             self.verdicts.extend(verdicts);
             self.subsumed.extend(subsumed);

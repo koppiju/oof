@@ -1,0 +1,36 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// A queue of tasks that are their own nodes: `push_back` hangs an owner it is given behind the tail. A variable held
+// the task at the start of the window, the tail is a task of the queue (`Owned(Queue.tail)`), and a task cannot
+// hold a queue: the tail does not hang below the task, and the move closes no cycle.
+use std.io
+
+struct Task(i64 id, ?*mut Task next)
+struct Queue(?*mut Task head, ?&mut Task tail)
+
+impl Queue {
+    u0 mut.push_back(*mut Task task) {
+        link := &mut *task
+        if some(t) = this.tail { t.next = task } else { this.head = task }
+        this.tail = link
+    }
+
+    ?*mut Task mut.pop_front() {
+        t := this.head else return none
+        this.head = t.next
+        if this.head == none { this.tail = none }
+        some(t)
+    }
+}
+
+u8 main() {
+    mut Queue q = Queue(none, none)
+    for i in 0..4 { q.push_back(new Task(i, none)) }
+    mut Queue r = Queue(none, none)
+    while some(t) = q.pop_front() { r.push_back(t) }
+    mut i64 s = 0
+    mut ?&Task cur = r.head
+    while some(t) = cur { s = s * 10 + t.id; cur = t.next }
+    io::println(f"{s}")
+    0
+}

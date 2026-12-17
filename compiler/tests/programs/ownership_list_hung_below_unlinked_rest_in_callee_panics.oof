@@ -1,0 +1,45 @@
+//@ panic: runtime check O
+// As `ownership_list_hung_below_unlinked_rest_panics`, with the store that hangs the list below `rest` in a small
+// callee, which the invariant check executes as a part of the window of `evil`.
+use std.io
+
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+
+u0 hang(&mut Node r, ?*mut Node chain) { r.next = chain }
+
+impl List {
+    u0 mut.push_back(i64 value) {
+        node := new Node(value, none, this.tail)
+        &mut Node new_tail = &mut *node
+        if some(t) = this.tail { t.next = some(node) } else { this.head = some(node) }
+        this.tail = some(new_tail)
+    }
+
+    ?&mut Node mut.find(i64 value) {
+        mut ?&mut Node cur = this.head
+        while some(n) = cur {
+            if n.value == value { return some(n) }
+            cur = n.next
+        }
+        none
+    }
+
+    u0 mut.evil(&mut Node at) {
+        mut rest := at.next
+        if some(r) = &mut rest {
+            r.prev = none
+            hang(r, this.head)
+        }
+        this.tail = none
+        if some(p) = at.prev { p.next = rest } else { this.head = rest }
+    }
+}
+
+u8 main() {
+    mut List l = List(none, none)
+    for i in 0..4 { l.push_back(i) }
+    if some(n) = l.find(2) { l.evil(n) }
+    io::println("unreachable")
+    0
+}

@@ -1,0 +1,44 @@
+//@ panic: runtime check O
+// An ownership check that the invariants must not prove: `rest` is taken from below `at`, whose owner is `p`, but
+// before `p.next = rest` the whole list — `p` included — is hung below `rest`. An owner was stored in the window,
+// so what `rest` owned at its start says nothing any more.
+use std.io
+
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+
+impl List {
+    u0 mut.push_back(i64 value) {
+        node := new Node(value, none, this.tail)
+        &mut Node new_tail = &mut *node
+        if some(t) = this.tail { t.next = some(node) } else { this.head = some(node) }
+        this.tail = some(new_tail)
+    }
+
+    ?&mut Node mut.find(i64 value) {
+        mut ?&mut Node cur = this.head
+        while some(n) = cur {
+            if n.value == value { return some(n) }
+            cur = n.next
+        }
+        none
+    }
+
+    u0 mut.evil(&mut Node at) {
+        mut rest := at.next
+        if some(r) = &mut rest {
+            r.prev = none
+            r.next = this.head              // the whole list, `at.prev` included, now hangs below `rest`
+        }
+        this.tail = none
+        if some(p) = at.prev { p.next = rest } else { this.head = rest }
+    }
+}
+
+u8 main() {
+    mut List l = List(none, none)
+    for i in 0..4 { l.push_back(i) }
+    if some(n) = l.find(2) { l.evil(n) }
+    io::println("unreachable")
+    0
+}

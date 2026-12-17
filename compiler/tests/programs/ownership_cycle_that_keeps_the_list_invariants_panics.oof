@@ -1,0 +1,50 @@
+//@ panic: runtime check O
+// An ownership check that the invariants must not prove. `evil` keeps every invariant of the list (`prev` mirrors
+// `next`, head and tail are empty together), so the chain of owners at the start is known as in `remove`: `p` owned
+// `at`, which owned `rest`. But the list is hung below `rest` first, so `p.next = rest` closes a cycle of two
+// nodes, which no list holds any more.
+use std.io
+
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+
+impl List {
+    u0 mut.push_back(i64 value) {
+        node := new Node(value, none, this.tail)
+        &mut Node new_tail = &mut *node
+        if some(t) = this.tail { t.next = some(node) } else { this.head = some(node) }
+        this.tail = some(new_tail)
+    }
+
+    ?&mut Node mut.find(i64 value) {
+        mut ?&mut Node cur = this.head
+        while some(n) = cur {
+            if n.value == value { return some(n) }
+            cur = n.next
+        }
+        none
+    }
+
+    u0 mut.evil(&mut Node at) {
+        if some(p) = at.prev {
+            mut rest := at.next
+            if some(r) = &mut rest {
+                r.prev = p
+                r.next = this.head          // the list, `p` included, hangs below `rest`; `head` is empty
+                if some(h) = &mut r.next { h.prev = r }
+                this.tail = none
+            } else {
+                this.tail = p
+            }
+            p.next = rest
+        }
+    }
+}
+
+u8 main() {
+    mut List l = List(none, none)
+    for i in 0..3 { l.push_back(i) }
+    if some(n) = l.find(1) { l.evil(n) }
+    io::println("unreachable")
+    0
+}

@@ -1,0 +1,25 @@
+//@ panic: runtime check O
+// A tree over growable arrays of owners keeps its ownership checks: a child taken out of `gp.kids` is pushed onto
+// the array of its own child.
+use std.io
+
+struct Node(i64 id, [*mut Node] kids)
+
+u0 sink(&mut Node gp) {
+    if some(c) = gp.kids.pop() {
+        if c.kids.len > 0 {
+            d := &mut c.kids[0]
+            d.kids.push(c)
+        }
+    }
+}
+
+u8 main() {
+    root := new Node(1, new [*mut Node])
+    mid := new Node(2, new [*mut Node])
+    mid.kids.push(new Node(3, new [*mut Node]))
+    root.kids.push(mid)
+    sink(&mut *root)
+    io::println("unreachable")
+    0
+}

@@ -1,0 +1,26 @@
+//@ panic: runtime check O
+// An ownership check that the invariants must not prove: the caller points the `tail` of the queue at a task that
+// the pushed task owns. "The tail is a task of its queue" does not hold then, so `t.next = task` keeps its check.
+use std.io
+
+struct Task(i64 id, ?*mut Task next)
+struct Queue(?*mut Task head, ?&mut Task tail)
+
+impl Queue {
+    u0 mut.push_back(*mut Task task) {
+        link := &mut *task
+        if some(t) = this.tail { t.next = task } else { this.head = task }
+        this.tail = link
+    }
+}
+
+u8 main() {
+    mut Queue q = Queue(none, none)
+    q.push_back(new Task(0, none))
+    inner := new Task(1, none)
+    q.tail = &mut *inner
+    outer := new Task(2, inner)
+    q.push_back(outer)                      // inner.next = outer: outer would own itself
+    io::println("unreachable")
+    0
+}

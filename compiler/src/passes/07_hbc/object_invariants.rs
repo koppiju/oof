@@ -81,6 +81,15 @@
 //! through members and objects destroyed meanwhile (`State::hung_at_start`). The second form covers a structure
 //! that is popped and destroyed in one window (an inlined `pop_front` before the end of the list's scope).
 //!
+//! # Ownership checks
+//!
+//! The window check also judges the ownership checks that [`infer`] is asked about (those the ownership analysis,
+//! [`super::ownership`], leaves): moving an owner into a field closes no cycle if, in a window that has stored no
+//! owner so far, the destination owned the moved object at the start, or the moved object was in a variable and
+//! the destination hung behind an `Owned` link of an object that the moved one cannot hold by its type
+//! (`Exec::closes_no_cycle` in [`window`]). Unlinking a node of a list and hanging a node behind the tail are of
+//! these forms. The checks of a function without a window of its own are not judged.
+//!
 //! # Report
 //!
 //! A lifetime check that stays names the candidate that would have proven it, with the write after which it did
@@ -105,7 +114,7 @@ use std::collections::{BTreeSet, HashMap};
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::mir::RETURN_PLACE;
 use crate::datastructures::ir::mir::{
-    AggregateKind, Body, Callee, InstrId, Local, LocalDecl, Operand, Place, Projection, Rvalue, StatementKind,
+    AggregateKind, Body, Callee, InstrId, Local, LocalDecl, Operand, Place, Projection, RtKind, Rvalue, StatementKind,
     TerminatorKind,
 };
 use crate::datastructures::instrumentation::{Insertion, Remedy};
@@ -113,7 +122,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
-use crate::utils::fx_hash::FxHashMap;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::items;
 use crate::utils::timing;
 
@@ -332,6 +341,12 @@ pub(crate) struct Candidates {
     writes: std::rc::Rc<writes::Writes>,
     /// the index fields the window check follows ([`index`])
     indexes: std::rc::Rc<index::Indexes>,
+    /// the ownership checks the window check is asked to judge: those no other analysis proves. Empty while the
+    /// fixpoint is solved (the proof uses the invariants of the solution)
+    ownership_asked: std::rc::Rc<FxHashSet<InstrId>>,
+    /// the ownership checks among them that close no cycle, as the window check has shown
+    /// ([`Candidates::proven_ownership`])
+    ownership: Vec<InstrId>,
 }
 
 /// A candidate that does not hold.
@@ -1515,6 +1530,12 @@ impl Candidates {
         self.destructions.iter().filter(|(id, p)| holds(id, p)).map(|(id, _)| *id).collect()
     }
 
+    /// The ownership checks that close no cycle, of those [`infer`] was asked about (see the module documentation,
+    /// "Ownership checks").
+    pub(crate) fn proven_ownership(&self) -> &[InstrId] {
+        &self.ownership
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.set.is_empty()
     }
@@ -2004,9 +2025,11 @@ fn link_target(rel: &TypeRel, t: TyId) -> Option<TyId> {
     }
 }
 
-/// The invariants of the program (see the module documentation). `OOFC_TRACE_INVARIANTS` prints the candidates
-/// that are dropped, with the reason, and those that are proven.
-pub(crate) fn infer(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) -> Invariants {
+/// The invariants of the program (see the module documentation), with the checks they prove; `ownership`: the
+/// ownership checks to judge. `OOFC_TRACE_INVARIANTS` prints the candidates that are dropped, with the reason, and
+/// those that are proven.
+pub(crate) fn infer(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>, ownership: FxHashSet<InstrId>) -> Invariants {
+    let ownership = std::rc::Rc::new(ownership);
     // (the inference sees a `replace` on a slot as the moves it is, the bodies are unchanged behind it: [`lower`])
     let lowered = timing::time("lower", || lower::Lowered::of(rel, bodies));
     let bodies = lowered.bodies();
@@ -2024,6 +2047,7 @@ pub(crate) fn infer(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) -> Invar
         let _phase = timing::phase(if windowless { "solve with windowless callees" } else { "solve" });
         let mut solved = solve(rel, bodies, true, windowless, trace)?;
         timing::note(|| format!("{} rounds", solved.rounds));
+        solved.proven.ownership_asked = ownership.clone();
         timing::time("prove destructions", || prove_destructions(rel, bodies, &mut solved, trace));
         Some(solved)
     };
@@ -2046,7 +2070,8 @@ pub(crate) fn infer(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) -> Invar
     solved.proven
 }
 
-/// The destruction checks the invariants of the solution prove ([`Candidates::destructions`]).
+/// The destruction checks the invariants of the solution prove ([`Candidates::destructions`]), and the ownership
+/// checks ([`Candidates::ownership`]) of the functions that have a window of their own.
 fn prove_destructions(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, solved: &mut Solved, trace: bool) {
     let proven = &mut solved.proven;
     if trace {
@@ -2064,12 +2089,17 @@ fn prove_destructions(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, solved: &m
     let mut copied: FxHashMap<InstrId, Vec<(DefId, window::Premises)>> = FxHashMap::default();
     for d in super::sorted_defs(bodies).iter().filter(|d| !solved.exploded.contains(d) && !windowless.contains(d)) {
         // (only a destruction check that is executed has an entry in the outcome)
-        if check_ids(&solved.executed[d].body).is_empty() {
+        let executed = &solved.executed[d].body;
+        if check_ids(executed).is_empty() && !asks_ownership(executed, &proven.ownership_asked) {
             continue;
         }
         let outcome = window::check(rel, &solved.executed[d], proven);
-        proven.destructions.extend(outcome.proven);
-        for (id, gap) in outcome.gaps {
+        let is_ownership = |id: &InstrId| id.kind == RtKind::OwnershipCheck;
+        let (ownership, destructions): (Vec<_>, Vec<_>) = outcome.proven.into_iter().partition(|(id, _)| is_ownership(id));
+        proven.ownership.extend(ownership.into_iter().map(|(id, _)| id));
+        proven.destructions.extend(destructions);
+        // (an ownership check that stays is explained by the ownership analysis)
+        for (id, gap) in outcome.gaps.into_iter().filter(|(id, _)| !is_ownership(id)) {
             proven.note_gap(id, gap);
         }
         for (id, proof) in outcome.copied {
@@ -2117,6 +2147,12 @@ fn check_ids(body: &Body) -> Vec<InstrId> {
             _ => None,
         })
         .collect()
+}
+
+/// Whether the body has one of the ownership checks `asked` about.
+fn asks_ownership(body: &Body, asked: &FxHashSet<InstrId>) -> bool {
+    let mut statements = body.blocks.iter().flat_map(|bb| &bb.statements);
+    !asked.is_empty() && statements.any(|st| matches!(&st.kind, StatementKind::Rt(op) if asked.contains(&op.id)))
 }
 
 /// The result of the fixpoint ([`solve`]).
