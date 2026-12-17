@@ -979,11 +979,14 @@ impl<'r> LinkFlow<'r> {
                 self.store_in(s, local, tg, into.whole, ev)
             }
             Pos::At(at) => {
-                // an object in heap storage lies in the region of some carrier, as long as none has left
-                let anywhere = !Self::departed(s);
-                let heap = |t: &Tgt| anywhere && matches!(t, Tgt::Owned(_));
-                let (inside, outside): (BTreeSet<Tgt>, BTreeSet<Tgt>) =
-                    at.into_iter().partition(|t| matches!(t, Tgt::Local(x) if self.tracks(*x)) || heap(t));
+                // an object in heap storage lies in the region of some carrier, as long as no value that owns heap
+                // storage has left the regions; after that it may lie outside them, or still in one: a store into
+                // it goes to both (the carriers read it back through their own places, [`Self::held`])
+                let departed = Self::departed(s);
+                let tracked = |t: &Tgt| matches!(t, Tgt::Local(x) if self.tracks(*x));
+                let heap = |t: &Tgt| matches!(t, Tgt::Owned(_));
+                let inside: BTreeSet<Tgt> = at.iter().copied().filter(|t| tracked(t) || heap(t)).collect();
+                let outside: BTreeSet<Tgt> = at.into_iter().filter(|t| !tracked(t) && (departed || !heap(t))).collect();
                 if into.owning && !outside.is_empty() {
                     Self::depart_into(s, &outside, ev);
                 }
