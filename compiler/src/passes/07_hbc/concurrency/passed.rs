@@ -6,8 +6,9 @@
 //! variable (a single assignment, [`Definitions`]); a link that may point elsewhere keeps the access checks
 //! of the callee, which see the task's view at run time.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
+use super::HeldViews;
 use super::sites::context_start_sites;
 use crate::datastructures::instrumentation::InstrInfo;
 use crate::datastructures::ir::mir::{Body, Callee, Local, Operand, TerminatorKind};
@@ -35,16 +36,16 @@ pub(super) struct PassedLinks<'a> {
 
 impl PassedLinks<'_> {
     /// The error of the call terminating block `b`, if it passes a link to a variable that a running task
-    /// definitely holds a view on (`held`: local -> the view excludes reads) and the callee conflicts with it.
+    /// definitely holds a view on (`held`) and the callee conflicts with it.
     /// `refuted`: variables whose access in the block is refuted already (a link taken there for the call).
-    pub(super) fn error(&self, b: usize, held: &BTreeMap<Local, bool>, refuted: &[Local]) -> Option<Diag> {
+    pub(super) fn error(&self, b: usize, held: &HeldViews, refuted: &[Local]) -> Option<Diag> {
         let bb = &self.body.blocks[b];
         let TerminatorKind::Call { callee: Callee::Fn(f), args, .. } = &bb.terminator.kind else { return None };
         let target = self.bodies.get(f)?;
         for (op, param) in args.iter().zip(target.args()) {
             let LinkSource::Frame(into) = self.defs.source(self.rel, op) else { continue };
             let x = into.local;
-            let Some(exclusive) = held.get(&x).copied() else { continue };
+            let Some(exclusive) = held.get(x) else { continue };
             if refuted.contains(&x) {
                 continue;
             }
