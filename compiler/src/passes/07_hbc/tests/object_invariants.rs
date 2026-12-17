@@ -585,3 +585,54 @@ u8 main() {
 "#;
     assert_eq!(checks(&run(src), "work"), 1);
 }
+
+/// A list stored inline in an object that an owner field of the holder owns (`Top.o` owns an `Outer` that stores a
+/// `List`), next to an owner field of the list type (`Top.spare`): `Top` owns the `List` that `cur` links to
+/// through `o`, also when `spare` is `none`. Dropping `t.o` in that case destroys it, and reading `t.cur` keeps its
+/// check; it does with `t.o` dropped unconditionally and with a second owner field of the list type.
+#[test]
+fn a_struct_stored_inline_below_the_holder_may_be_the_owned_one() {
+    let cut = |guard: &str, spare2: &str| {
+        let none2 = if spare2.is_empty() { "" } else { ", none" };
+        format!(
+            r#"struct Node(i64 value, ?*mut Node next)
+struct List(?*mut Node head, i64 len)
+struct Outer(List inner, ?*mut Node x)
+struct Top(?*mut Outer o, ?*mut List spare, ?&mut List cur{spare2})
+
+u0 fill(&mut Top t, i64 n) {{
+    ob := new Outer(List(none, n), none)
+    t.o = some(ob)
+    ?&mut Outer ol = t.o
+    if some(q) = ol {{ t.cur = some(&mut q.inner) }}
+}}
+
+i64 cut(&mut Top t) {{
+    mut i64 v = 0
+    if {guard} {{
+        {{
+            ?*mut Outer _gone = t.o
+        }}
+    }}
+    if some(c) = t.cur {{ v = c.len }}
+    t.cur = none
+    v
+}}
+
+i64 work(i64 n) {{
+    mut t := Top(none, none, none{none2})
+    for i in 0..n {{ fill(&mut t, i + 5) }}
+    cut(&mut t)
+}}
+
+u8 main() {{
+    discard work(2)
+    0
+}}
+"#
+        )
+    };
+    for (guard, spare2) in [("t.spare == none", ""), ("true", ""), ("t.spare == none", ", ?*mut List spare2")] {
+        assert_eq!(checks(&run(&cut(guard, spare2)), "cut"), 1, "{guard} {spare2}");
+    }
+}

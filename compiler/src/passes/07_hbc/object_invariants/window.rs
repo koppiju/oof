@@ -28,7 +28,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::state::{Buf, Kind, Slot, StartPart, State, Sym, V, When, Within};
 use super::through::Through;
 use super::{
-    Candidate, Candidates, Fact, FieldIs, FieldRef, IxFact, Rel, View, field_count, field_ty, is_optional, owner_fields, pointee,
+    Candidate, Candidates, Fact, FieldIs, FieldRef, IxFact, Rel, View, field_count, field_ty, inline_fields, inline_struct,
+    is_optional, owner_fields, pointee,
 };
 use index::Part;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
