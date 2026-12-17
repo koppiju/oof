@@ -360,6 +360,24 @@ fn order_fact(op: BinOp, x: &Val, y: &Val, negated: bool) -> Option<Fact> {
     })
 }
 
+/// The facts of `d = !c`: the negated comparison, and what `c` implies when `d` is the other way round.
+fn negation_facts(s: &State, d: Local, c: Local) -> Vec<Fact> {
+    if c == d {
+        return vec![];
+    }
+    let negation = |f: &Fact| match f {
+        Fact::Cmp(e, op, x, y) if *e == c => Some(Fact::Cmp(d, negated(*op), x.clone(), y.clone())),
+        Fact::When(e, g) if *e == c => Some(Fact::Unless(d, g.clone())),
+        Fact::Unless(e, g) if *e == c => Some(Fact::When(d, g.clone())),
+        Fact::False(e) if *e == c => Some(Fact::True(d)),
+        Fact::True(e) if *e == c => Some(Fact::False(d)),
+        _ => None,
+    };
+    let mut out: Vec<Fact> = s.iter().filter_map(negation).collect();
+    out.retain(|f| !matches!(f, Fact::When(_, g) | Fact::Unless(_, g) if mentions_local(g, d)));
+    out
+}
+
 /// The fact `f` about the boolean `from` as a fact about its copy `to`.
 fn renamed_bool(f: &Fact, from: Local, to: Local) -> Option<Fact> {
     match f {
@@ -633,105 +651,103 @@ impl<'r> Bounds<'r> {
         });
     }
 
+    /// `dest = rv`: the write to `dest` and the moves out of the operands end the facts they change; a whole local
+    /// `d` then gets the facts of its new value ([`Self::assigned_facts`]).
+    fn assign(&self, s: &mut State, dest: &Place, rv: &Rvalue) {
+        for o in rv.operands() {
+            if let Operand::Move(p) = o
+                && (!p.projection.is_empty()
+                    || self.rel.place_ty(&self.body.locals, p).is_some_and(|t| !self.rel.is_int(t)))
+            {
+                self.write(s, p);
+            }
+        }
+        self.write(s, dest);
+        let Some(d) = (dest.global.is_none() && dest.projection.is_empty()).then_some(dest.local) else {
+            return;
+        };
+        // facts derived from the old value of `d` are computed before `d` is killed
+        let generated = self.assigned_facts(s, d, rv);
+        let counted = counted_up(s, d, rv);
+        let ordered = if self.int_ty(d).is_some() { self.integer_facts(s, d, rv) } else { Vec::new() };
+        Self::kill_local(s, d);
+        // (the value of a place indexed by `d` computed from the old value is that of another place now)
+        let stale = |f: &Fact| value_places(f).into_iter().any(|q| place_mentions(q, d));
+        s.extend(generated.into_iter().chain(counted).chain(ordered).filter(|f| !stale(f)));
+    }
+
+    /// The facts `d = rv` establishes about the new value of the whole local `d`, computed from the facts about the
+    /// operands and the old value of `d`.
+    fn assigned_facts(&self, s: &State, d: Local, rv: &Rvalue) -> Vec<Fact> {
+        match rv {
+            // (a negative constant has no `Val` and gives no fact: see `signed`)
+            Rvalue::Use(o @ (Operand::Const(Const::Int { .. }) | Operand::Copy(_)))
+                if let Some(value) = self.constant(o) =>
+            {
+                match value {
+                    0 => [vec![Fact::Const(d, 0)], counted_from_zero(s, d)].concat(),
+                    _ => vec![Fact::Const(d, value)],
+                }
+            }
+            Rvalue::Use(Operand::Const(Const::Int { .. })) => vec![],
+            Rvalue::NewBuffer => vec![Fact::LenIs { seq: Place::local(d), base: None, k: 0 }],
+            Rvalue::Use(Operand::Copy(q) | Operand::Move(q))
+                if q.global.is_none() && q.projection.is_empty() && q.local != d =>
+            {
+                let same_ty = self.body.local(q.local).ty == self.body.local(d).ty;
+                if same_ty && self.rel.is_int(self.body.local(d).ty) {
+                    vec![Fact::Eq(d.min(q.local), d.max(q.local))]
+                } else if self.is_bool(q.local) {
+                    // a copy of a boolean carries what is known about it
+                    s.iter().filter_map(|f| renamed_bool(f, q.local, d)).collect()
+                } else {
+                    vec![]
+                }
+            }
+            // a field or an element of integer type
+            Rvalue::Use(Operand::Copy(q))
+                if (q.global.is_some() || !q.projection.is_empty())
+                    && !place_mentions(q, d)
+                    && self.rel.place_ty(&self.body.locals, q).is_some_and(|t| self.rel.is_int(t)) =>
+            {
+                loaded(s, d, q)
+            }
+            // (the length of a growable array in a local whose address is taken is volatile: calls and
+            // writes through links end the fact)
+            Rvalue::Len(p) => match self.rel.place_ty(&self.body.locals, p).map(|t| self.rel.kind(t)) {
+                Some(TyKind::Array { len, .. }) => vec![Fact::Const(d, *len as u128)],
+                _ if !place_mentions(p, d) => vec![Fact::LenOf(d, p.clone())],
+                _ => vec![],
+            },
+            // the binding of a `lock` block on shared-mutable storage: its block is open now
+            Rvalue::Link { .. } if self.holds.contains_key(&d) => vec![Fact::Held(d)],
+            Rvalue::Use(Operand::Const(Const::Bool(false))) => vec![Fact::False(d)],
+            Rvalue::Use(Operand::Const(Const::Bool(true))) => vec![Fact::True(d)],
+            // a comparison of integers (floats are not ordered where one is NaN: `!(x < y)` is not `y <= x`)
+            Rvalue::Binary(op @ (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne), a, b)
+                if self.operand_int_ty(a).is_some() && self.operand_int_ty(b).is_some() =>
+            {
+                match (self.val(a), self.val(b)) {
+                    (Some(x), Some(y)) if x != Val::L(d) && y != Val::L(d) => {
+                        self.comparison(s, d, Fact::Cmp(d, *op, x, y))
+                    }
+                    // a comparison of values the facts cannot name (an element: the last part of
+                    // `j > lo && j <= a.len && a[j - 1] > x`): what holds now still holds whenever it is true
+                    _ => self.facts_when_true(s, d),
+                }
+            }
+            Rvalue::Unary(UnOp::Not, Operand::Copy(c) | Operand::Move(c)) if c.whole_local().is_some() => {
+                negation_facts(s, d, c.local)
+            }
+            // any other boolean: the facts that hold now hold whenever it is `true` (`a && x == y`)
+            _ if self.is_bool(d) => self.facts_when_true(s, d),
+            _ => vec![],
+        }
+    }
+
     fn statement(&self, s: &mut State, st: &StatementKind) {
         match st {
-            StatementKind::Assign(dest, rv) => {
-                for o in rv.operands() {
-                    if let Operand::Move(p) = o
-                        && (!p.projection.is_empty()
-                            || self.rel.place_ty(&self.body.locals, p).is_some_and(|t| !self.rel.is_int(t)))
-                    {
-                        self.write(s, p);
-                    }
-                }
-                self.write(s, dest);
-                let Some(d) = (dest.global.is_none() && dest.projection.is_empty()).then_some(dest.local) else {
-                    return;
-                };
-                // facts derived from the old value of `d` are computed before `d` is killed
-                let generated: Vec<Fact> = match rv {
-                    // (a negative constant has no `Val` and gives no fact: see `signed`)
-                    Rvalue::Use(o @ (Operand::Const(Const::Int { .. }) | Operand::Copy(_)))
-                        if let Some(value) = self.constant(o) =>
-                    {
-                        match value {
-                            0 => [vec![Fact::Const(d, 0)], counted_from_zero(s, d)].concat(),
-                            _ => vec![Fact::Const(d, value)],
-                        }
-                    }
-                    Rvalue::Use(Operand::Const(Const::Int { .. })) => vec![],
-                    Rvalue::NewBuffer => vec![Fact::LenIs { seq: Place::local(d), base: None, k: 0 }],
-                    Rvalue::Use(Operand::Copy(q) | Operand::Move(q))
-                        if q.global.is_none() && q.projection.is_empty() && q.local != d =>
-                    {
-                        let same_ty = self.body.local(q.local).ty == self.body.local(d).ty;
-                        if same_ty && self.rel.is_int(self.body.local(d).ty) {
-                            vec![Fact::Eq(d.min(q.local), d.max(q.local))]
-                        } else if self.is_bool(q.local) {
-                            // a copy of a boolean carries what is known about it
-                            s.iter().filter_map(|f| renamed_bool(f, q.local, d)).collect()
-                        } else {
-                            vec![]
-                        }
-                    }
-                    // a field or an element of integer type
-                    Rvalue::Use(Operand::Copy(q))
-                        if (q.global.is_some() || !q.projection.is_empty())
-                            && !place_mentions(q, d)
-                            && self.rel.place_ty(&self.body.locals, q).is_some_and(|t| self.rel.is_int(t)) =>
-                    {
-                        loaded(s, d, q)
-                    }
-                    // (the length of a growable array in a local whose address is taken is volatile: calls and
-                    // writes through links end the fact)
-                    Rvalue::Len(p) => match self.rel.place_ty(&self.body.locals, p).map(|t| self.rel.kind(t)) {
-                        Some(TyKind::Array { len, .. }) => vec![Fact::Const(d, *len as u128)],
-                        _ if !place_mentions(p, d) => vec![Fact::LenOf(d, p.clone())],
-                        _ => vec![],
-                    },
-                    // the binding of a `lock` block on shared-mutable storage: its block is open now
-                    Rvalue::Link { .. } if self.holds.contains_key(&d) => vec![Fact::Held(d)],
-                    Rvalue::Use(Operand::Const(Const::Bool(false))) => vec![Fact::False(d)],
-                    Rvalue::Use(Operand::Const(Const::Bool(true))) => vec![Fact::True(d)],
-                    // a comparison of integers (floats are not ordered where one is NaN: `!(x < y)` is not `y <= x`)
-                    Rvalue::Binary(op @ (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne), a, b)
-                        if self.operand_int_ty(a).is_some() && self.operand_int_ty(b).is_some() =>
-                    {
-                        match (self.val(a), self.val(b)) {
-                            (Some(x), Some(y)) if x != Val::L(d) && y != Val::L(d) => {
-                                self.comparison(s, d, Fact::Cmp(d, *op, x, y))
-                            }
-                            // a comparison of values the facts cannot name (an element: the last part of
-                            // `j > lo && j <= a.len && a[j - 1] > x`): what holds now still holds whenever it is true
-                            _ => self.facts_when_true(s, d),
-                        }
-                    }
-                    // `d = !c`: the negated comparison, and what `c` implies when `d` is the other way round
-                    Rvalue::Unary(UnOp::Not, Operand::Copy(c) | Operand::Move(c)) if c.whole_local().is_some() => {
-                        let c = c.local;
-                        let negation = |f: &Fact| match f {
-                            Fact::Cmp(e, op, x, y) if *e == c => Some(Fact::Cmp(d, negated(*op), x.clone(), y.clone())),
-                            Fact::When(e, g) if *e == c => Some(Fact::Unless(d, g.clone())),
-                            Fact::Unless(e, g) if *e == c => Some(Fact::When(d, g.clone())),
-                            Fact::False(e) if *e == c => Some(Fact::True(d)),
-                            Fact::True(e) if *e == c => Some(Fact::False(d)),
-                            _ => None,
-                        };
-                        let mut out: Vec<Fact> = if c == d { vec![] } else { s.iter().filter_map(negation).collect() };
-                        out.retain(|f| !matches!(f, Fact::When(_, g) | Fact::Unless(_, g) if mentions_local(g, d)));
-                        out
-                    }
-                    // any other boolean: the facts that hold now hold whenever it is `true` (`a && x == y`)
-                    _ if self.is_bool(d) => self.facts_when_true(s, d),
-                    _ => vec![],
-                };
-                let counted = counted_up(s, d, rv);
-                let ordered = if self.int_ty(d).is_some() { self.integer_facts(s, d, rv) } else { Vec::new() };
-                Self::kill_local(s, d);
-                // (the value of a place indexed by `d` computed from the old value is that of another place now)
-                let stale = |f: &Fact| value_places(f).into_iter().any(|q| place_mentions(q, d));
-                s.extend(generated.into_iter().chain(counted).chain(ordered).filter(|f| !stale(f)));
-            }
+            StatementKind::Assign(dest, rv) => self.assign(s, dest, rv),
             StatementKind::SetNone(p) => self.write(s, p),
             // a dead local keeps the value it had (facts about it stay true); it gets a new value only after
             // `StorageLive`, so the facts end there. Keeping them matters for temporaries such as the length read by a
