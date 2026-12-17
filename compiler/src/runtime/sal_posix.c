@@ -20,6 +20,7 @@
 #endif
 
 #include <dirent.h>
+#include <spawn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -29,6 +30,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #if defined(__APPLE__)
@@ -36,6 +38,8 @@
 #endif
 
 #include "oofrt.h"
+
+extern char **environ;
 
 #ifndef PATH_MAX
 #define PATH_MAX 4096
@@ -292,6 +296,92 @@ int64_t oofsal_random(uint8_t *buf, size_t len) {
         }
         buf += n;
         len -= n;
+    }
+    return 0;
+}
+
+/* ---- processes --------------------------------------------------------------------------------------------- */
+
+/* Starts the program `argv[0]` (searched in PATH like a shell does) with the `argc` arguments in `argv_buf`, each
+ * terminated by a zero byte. `pipes` (bit 0: standard input, 1: output, 2: error) selects the streams connected to
+ * new pipes; the parent's ends are stored in `fds[0..3]` (-1 for an inherited stream) and are closed on exec.
+ * Returns the process id. */
+int64_t oofsal_spawn(const char *argv_buf, size_t len, size_t argc, uint8_t pipes, int32_t *fds) {
+    if (argc == 0 || len == 0 || argv_buf[len - 1] != 0) {
+        return -(int64_t)OOFSAL_EINVALID;
+    }
+    char **argv = malloc((argc + 1) * sizeof(char *));
+    if (!argv) {
+        return -(int64_t)OOFSAL_EOTHER;
+    }
+    const char *p = argv_buf;
+    for (size_t i = 0; i < argc; i++) {
+        if (p >= argv_buf + len) {
+            free(argv);
+            return -(int64_t)OOFSAL_EINVALID;
+        }
+        argv[i] = (char *)p;
+        p += strlen(p) + 1;
+    }
+    argv[argc] = NULL;
+    int ends[3][2] = {{-1, -1}, {-1, -1}, {-1, -1}};
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    int err = 0;
+    for (int s = 0; s < 3 && !err; s++) {
+        if (!(pipes & (1 << s))) {
+            continue;
+        }
+        if (pipe(ends[s]) < 0) {
+            err = errno;
+            break;
+        }
+        /* the child's end: the read end for its standard input, the write end for its output */
+        int child = s == 0 ? ends[s][0] : ends[s][1];
+        int parent = s == 0 ? ends[s][1] : ends[s][0];
+        fcntl(parent, F_SETFD, FD_CLOEXEC);
+        posix_spawn_file_actions_adddup2(&actions, child, s);
+        posix_spawn_file_actions_addclose(&actions, child);
+        posix_spawn_file_actions_addclose(&actions, parent);
+    }
+    pid_t pid = -1;
+    fflush(stdout); /* the child must not repeat buffered output */
+    if (!err) {
+        err = posix_spawnp(&pid, argv[0], &actions, NULL, argv, environ);
+    }
+    posix_spawn_file_actions_destroy(&actions);
+    free(argv);
+    for (int s = 0; s < 3; s++) {
+        int child = s == 0 ? ends[s][0] : ends[s][1];
+        int parent = s == 0 ? ends[s][1] : ends[s][0];
+        if (child >= 0) {
+            close(child);
+        }
+        if (err && parent >= 0) {
+            close(parent);
+            parent = -1;
+        }
+        fds[s] = parent;
+    }
+    return err ? -(int64_t)oofrt_error_code(err) : (int64_t)pid;
+}
+
+/* Waits for the process `pid` to end; stores how it ended in `*kind` (0: exited, 1: killed by a signal) and its exit
+ * status or signal number in `*code`. Unlike the other helpers it retries after an interruption by a signal: the
+ * linear handle of the process is consumed by the wait, so the process must be reaped. */
+int64_t oofsal_wait(int32_t pid, uint8_t *kind, int32_t *code) {
+    int status;
+    while (waitpid((pid_t)pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+            return oofsal_fail();
+        }
+    }
+    if (WIFSIGNALED(status)) {
+        *kind = 1;
+        *code = WTERMSIG(status);
+    } else {
+        *kind = 0;
+        *code = WEXITSTATUS(status);
     }
     return 0;
 }

@@ -94,7 +94,42 @@ a fast pseudo-random generator (xorshift64, not for cryptography): `Rng::seeded(
 ## `std.process`
 
 `u32 pid()` and `never exit(u8 code)`, which ends the program after flushing standard output, without running
-destructors.
+destructors. Other programs are started with a `Command` (*since 0.0.8*):
+
+```oof
+use std.io
+use std.process::{ Command }
+
+u8 main() {
+    mut ls := Command("ls")              // searched in PATH unless the name contains a `/`
+    ls.arg("-l")
+    status := ls.status()!!              // starts `ls -l` and waits for it
+    io::println(f"{status}")             // Exited(code: 0)
+    out := Command("date").output()!!    // captures standard output
+    io::println(f"{out.stdout.len} bytes")
+    0
+}
+```
+
+| Item | |
+|---|---|
+| `Command(program)`, `c.arg(a)` | the program and its arguments (copied) |
+| `c.pipe_stdin()`, `c.pipe_stdout()`, `c.pipe_stderr()` | connect the stream to a pipe instead of inheriting it |
+| `Child c.spawn() !ProcessErr` | starts the program |
+| `ExitStatus c.status() !ProcessErr` | starts it and waits |
+| `Output c.output() !RunErr` | starts it with standard output piped, collects it (`out.stdout`, `out.status`) and waits |
+| `Child` | linear: `ch.pid()`, `ch.take_stdin()`, `ch.take_stdout()`, `ch.take_stderr()` (`?fs::File`), and `ch->wait()`, which closes the pipes not taken and must be called |
+| `ExitStatus` | `Exited(code)` or `Signaled(signal)`; `s.success()` |
+
+`ProcessErr` is `( NOT_FOUND, DENIED, INTERRUPTED, INVALID, TOO_MANY, OTHER )`, `RunErr` is `ProcessErr | FsErr`. A
+`Child` must be waited for, so no process is left behind unnoticed. Standard output is flushed before a program
+starts, so that its output follows what was printed before.
+
+## `std.mem`
+
+`append[T: Copy](&mut [T] out, []T items)`, `[T] to_array[T: Copy]([]T items)` and
+`usize copy[T: Copy]([]mut T dst, []T src)` (as many elements as both have): element copies between slices and
+growable arrays, proven statically.
 
 ## `std.str`
 
@@ -112,4 +147,6 @@ and `u1 is_absolute(p)`. Pure functions: nothing touches the file system.
 ## Examples
 
 `compiler/examples/liboof/` has small programs built on these modules: `cat.oof`, `wc.oof`, `copy.oof`, `env.oof`,
-`timing.oof` and `random.oof`. Build one with `oofc build compiler/examples/liboof/cat.oof -o cat`.
+`greet.oof`, `run.oof`, `timing.oof` and `random.oof`. Build one with
+`oofc build compiler/examples/liboof/cat.oof -o cat`. Only the library functions a program uses are compiled into
+it.

@@ -1,0 +1,10 @@
+before the child
+hello from a child
+echo: Exited(code: 0), success true
+sh: Exited(code: 3)
+killed: Signaled(signal: 9)
+output: 9 bytes, Exited(code: 0)
+missing: NOT_FOUND
+missing status Exited(code: 127)
+through two pipes
+cat: Exited(code: 0), pid was positive: true

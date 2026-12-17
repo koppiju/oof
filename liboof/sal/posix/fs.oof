@@ -89,6 +89,10 @@ pub File open([]char path, OpenFlags flags) !FsErr {
 }
 
 impl File {
+    // The file with the open file descriptor `fd`, which it owns from now on (it closes it): nothing else may use
+    // or close the descriptor.
+    pub unsafe File from_fd(i32 fd) { File(fd) }
+
     // Reads into `buf`; returns the number of bytes read, 0 at the end of the file.
     pub usize mut.read([]mut u8 buf) !FsErr {
         checked(unsafe sys::oofsal_read(this.fd, buf as #mut u8, buf.len))! as usize

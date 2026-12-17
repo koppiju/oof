@@ -1,0 +1,26 @@
+// run: starts the program named on the command line with the remaining arguments, waits for it and reports how
+// it ended and how long it took.
+//
+//     oofc build run.oof -o run && ./run ls -l
+use std.env
+use std.io
+use std.process::{ Command }
+use std.time::{ Instant }
+
+u8 main() {
+    program := env::arg(1) ?? {
+        io::eprintln("usage: run PROGRAM [ARGUMENT...]")
+        return 2
+    }
+    mut cmd := Command(program)
+    for i in 2..env::arg_count() {
+        if some(a) = env::arg(i) { cmd.arg(a) }
+    }
+    start := Instant::now()
+    status := cmd.status() catch e {
+        io::eprintln(f"run: {program}: {e}")
+        return 1
+    }
+    io::eprintln(f"run: {status} after {start.elapsed().as_millis()} ms")
+    if status.success() { 0 } else { 1 }
+}

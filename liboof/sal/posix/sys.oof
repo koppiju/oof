@@ -57,6 +57,9 @@ extern "C" {
 
     @noescape pub i64 oofsal_random(#mut u8 buf, usize len)
 
+    @noescape pub i64 oofsal_spawn(#char argv, usize len, usize argc, u8 pipes, #mut i32 fds)
+    @noescape pub i64 oofsal_wait(i32 pid, #mut u8 kind, #mut i32 code)
+
     pub #mut u8 malloc(usize size)
     pub #mut u8 realloc(#mut u8 p, usize size)
     pub u0 free(#mut u8 p)
