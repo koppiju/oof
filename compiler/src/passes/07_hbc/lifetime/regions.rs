@@ -296,6 +296,14 @@ impl Regions {
         out
     }
 
+    /// The locals in whose frame storage alone the view operation or access check `op` may lie, or `None` if it may
+    /// lie in other storage. At a point, each of these frames is the root [`ViewRoot::Frame`] of its local, or the
+    /// shared root once the frame is open ([`RootsAt::open_frames`]).
+    pub(crate) fn frames_only(&self, op: InstrId) -> Option<Vec<Local>> {
+        let targets = self.bodies.get(&op.item)?.view_places.get(&op)?;
+        targets.iter().map(|t| if let Tgt::Local(x) = t { Some(*x) } else { None }).collect()
+    }
+
     /// The storage roots of view operations and access checks judged at the point `at` (a view is judged where an
     /// access is checked against it, not where it was registered: a link that escapes in between makes its root
     /// shared). The state at the point is computed once per body, for all the operations asked about.
@@ -350,6 +358,15 @@ impl RootsAt<'_> {
         let mut points = self.points.borrow_mut();
         let point = points.entry(op.item).or_insert_with(|| body.point(self.at, false, &[]));
         targets.iter().any(|t| f(point.view_root(*t, &body.params)))
+    }
+
+    /// The locals of the body `item` whose frame storage is open at the point (a link to it has escaped): the views
+    /// on it lie in the shared root ([`Regions::frames_only`]).
+    pub(crate) fn open_frames(&self, item: DefId) -> Vec<Local> {
+        let Some(body) = self.regions.bodies.get(&item) else { return Vec::new() };
+        let mut points = self.points.borrow_mut();
+        let point = points.entry(item).or_insert_with(|| body.point(self.at, false, &[]));
+        point.state.open.iter().filter_map(|o| if let Opened::Frame(x) = o { Some(*x) } else { None }).collect()
     }
 }
 

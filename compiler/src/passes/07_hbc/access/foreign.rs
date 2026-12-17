@@ -55,9 +55,10 @@
 //! function and in the callees it passes the link to), for the error at a call that passes a link to a variable a
 //! running task definitely holds a view on (`concurrency::view_conflicts`).
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::views::BodyViews;
+use super::views::{BodyViews, ViewSet};
 use super::place_roots;
 use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, Lent, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
@@ -375,6 +376,7 @@ fn passed_links(
     regions: &Regions,
 ) -> Vec<PassedLink> {
     let body = &bodies[&def];
+    let by_frame = ViewsByFrame::new(regions, def, views);
     let mut out = Vec::new();
     views.for_each_point(&mut |at, held| {
         let bb = &body.blocks[at.0];
@@ -390,12 +392,18 @@ fn passed_links(
         let Some(target) = bodies.get(&callee) else { return };
         let held = held.views();
         let roots_at = regions.at(at);
+        let open = OnceCell::new();
         for (i, (op, param)) in args.iter().zip(target.args()).enumerate() {
             let source = defs.source(rel, op);
             let mutable = writable(rel, target.local(param).ty);
             let types = source_types(rel, body, &source);
             let (mut foreign_lexical, mut foreign_context) = (false, unviewed.get(i).copied().unwrap_or(true));
-            for v in held.iter().map(|v| &views.views[v]) {
+            // (the flags do not depend on the order of the views)
+            let tested: Vec<usize> = match by_frame.candidates(&source, || open.get_or_init(|| roots_at.open_frames(def))) {
+                Some(c) => c.iter().filter(|v| held.contains(*v)).collect(),
+                None => held.iter().collect(),
+            };
+            for v in tested.into_iter().map(|v| &views.views[v]) {
                 // (a flag that is set already needs no further view)
                 let flag = if v.is_lexical() { &mut foreign_lexical } else { &mut foreign_context };
                 if !*flag && held_on(&roots_at, v, &source, &types, mutable) {
@@ -409,6 +417,51 @@ fn passed_links(
         }
     });
     out
+}
+
+/// The views of a body by the frames they may lie in ([`Regions::frames_only`]). At a point, a view on the frame of
+/// a local lies in that frame, or in the shared root if the frame is open: only the views on an open frame, on the
+/// frame a link points into, or on other storage may lie on the link's target ([`held_on`]), so only they need to
+/// be tested at a call.
+struct ViewsByFrame {
+    /// the views that lie in frames only, by the local of each frame
+    by_frame: FxHashMap<Local, Vec<usize>>,
+    /// the views that may lie in other storage
+    elsewhere: Vec<usize>,
+}
+
+impl ViewsByFrame {
+    fn new(regions: &Regions, def: DefId, views: &BodyViews) -> ViewsByFrame {
+        let mut out = ViewsByFrame { by_frame: FxHashMap::default(), elsewhere: Vec::new() };
+        for (v, view) in views.views.iter().enumerate() {
+            // (the open frames are those of the body: an operation of another body counts as other storage)
+            let frames: Option<BTreeSet<Local>> = view
+                .ops
+                .iter()
+                .map(|(op, _)| regions.frames_only(*op).filter(|_| op.item == def))
+                .try_fold(BTreeSet::new(), |mut all, xs| {
+                    all.extend(xs?);
+                    Some(all)
+                });
+            match frames {
+                Some(xs) => xs.into_iter().for_each(|x| out.by_frame.entry(x).or_default().push(v)),
+                None => out.elsewhere.push(v),
+            }
+        }
+        out
+    }
+
+    /// The views that may lie on the target of a link from `source` at a point with the open frames `open` (`None`:
+    /// every view, for an unknown source).
+    fn candidates<'o>(&self, source: &LinkSource, open: impl FnOnce() -> &'o [Local]) -> Option<ViewSet> {
+        let frame = match source {
+            LinkSource::Frame(p) => Some(p.local),
+            LinkSource::Param(_) => None,
+            LinkSource::Unknown => return None,
+        };
+        let on = |x: &Local| self.by_frame.get(x).into_iter().flatten().copied();
+        Some(self.elsewhere.iter().copied().chain(open().iter().chain(&frame).flat_map(on)).collect())
+    }
 }
 
 /// The root types the target of a link from `source` may have, as [`held_on`] matches them against the types of a
