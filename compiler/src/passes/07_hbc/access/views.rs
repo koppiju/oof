@@ -18,21 +18,21 @@
 //! start and those it runs under ([`under_views`] argues why no other thread's view matters). Functions whose
 //! callers are not all known (called through a pointer) run under every view of the program: `everything`.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::place_roots;
 use crate::datastructures::instrumentation::ViewHolder;
 use crate::datastructures::ir::hir::CaptureMode;
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Place, RtOpKind, StatementKind, TerminatorKind,
+    Body, Callee, InstrId, Local, Place, RtOpKind, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::lifetime::Location;
 use crate::passes::hbc::futures::{Futures, Step};
-use crate::passes::hbc::local_map::LocalMap;
+use crate::passes::hbc::local_map::{ChunkSummaries, LocalMap};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::destroyed_places;
 use crate::passes::hbc::types::{TySet, TypeRel};
@@ -127,6 +127,10 @@ impl FutureViews {
     }
 }
 
+/// The views of the futures in the locals of a chunk of [`Held::promised`], for every chunk seen: the states of the
+/// points of a body share most chunks.
+type ChunkViews = ChunkSummaries<FutureViews, ViewSet>;
+
 /// The views that may be held at a point, as indices into the views of the body ([`BodyViews::views`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Held {
@@ -140,10 +144,13 @@ pub(crate) struct Held {
 }
 
 impl Held {
-    /// The indices of the views.
-    fn views(&self) -> ViewSet {
+    /// The indices of the views. The views of the futures are united by chunks of the map ([`ChunkViews`]).
+    fn views(&self, chunks: &mut ChunkViews) -> ViewSet {
         let mut out: ViewSet = self.lexical_views().chain(self.loose.iter().copied()).collect();
-        self.promised.values().flat_map(|vs| &vs.0).for_each(|v| out.insert(*v));
+        let union = |entries: &mut dyn Iterator<Item = (Local, &FutureViews)>| {
+            entries.flat_map(|(_, vs)| &vs.0).copied().collect::<ViewSet>()
+        };
+        self.promised.for_each_summary(chunks, union, |vs| out.union_with(vs));
         out
     }
 
@@ -189,12 +196,13 @@ impl Held {
 pub(crate) struct HeldAt<'a> {
     held: &'a Held,
     views: &'a OnceCell<ViewSet>,
+    chunks: &'a RefCell<ChunkViews>,
 }
 
 impl HeldAt<'_> {
     /// The indices of the views ([`Held::views`]).
     pub(crate) fn views(&self) -> &ViewSet {
-        self.views.get_or_init(|| self.held.views())
+        self.views.get_or_init(|| self.held.views(&mut self.chunks.borrow_mut()))
     }
 
     /// The indices of the lexical views ([`Held::lexical_views`]).
@@ -218,6 +226,8 @@ pub(crate) struct BodyViews<'b> {
     /// each run of points with the same state; computed at the first request and kept for the later visits (several
     /// visitors walk the same body)
     held: Vec<OnceCell<Box<[OnceCell<ViewSet>]>>>,
+    /// the views of the futures in the chunks of the states, for [`Held::views`]
+    chunks: RefCell<ChunkViews>,
 }
 
 impl<'b> BodyViews<'b> {
@@ -225,7 +235,8 @@ impl<'b> BodyViews<'b> {
         let (views, lexical, started) = (Vec::new(), Vec::new(), HashMap::new());
         let held = body.blocks.iter().map(|_| OnceCell::new()).collect();
         let futures = Futures::new(rel, body);
-        let mut out = BodyViews { body, futures, views, lexical, started, ins: Vec::new(), held };
+        let chunks = RefCell::default();
+        let mut out = BodyViews { body, futures, views, lexical, started, ins: Vec::new(), held, chunks };
         // lexical views first: their indices are those of `lexical`
         for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
             if let StatementKind::Rt(op) = &st.kind
@@ -344,7 +355,7 @@ impl<'b> BodyViews<'b> {
                 if changed {
                     first = k;
                 }
-                visit((b, k), &HeldAt { held, views: &views[first] });
+                visit((b, k), &HeldAt { held, views: &views[first], chunks: &self.chunks });
             });
         }
     }
