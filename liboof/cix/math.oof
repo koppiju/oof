@@ -1,36 +1,36 @@
-// Arithmetic functions (`docs/language-reference/src/stdlib/cix.md#cixmath`).
+// Arithmetic functions (`docs/stdlib-reference/src/cix.md#cixmath`).
 
 use cix.num::{num, float}
 
-// The absolute value. The minimum of a signed integer type is its own absolute value (it wraps).
+/// The absolute value. The minimum of a signed integer type is its own absolute value (it wraps).
 @intrinsic("abs") pub T abs[T: num](T x)
-// The smaller value; for floats, a NaN operand is ignored.
+/// The smaller value; for floats, a NaN operand is ignored.
 @intrinsic("min") pub T min[T: num](T a, T b)
-// The larger value; for floats, a NaN operand is ignored.
+/// The larger value; for floats, a NaN operand is ignored.
 @intrinsic("max") pub T max[T: num](T a, T b)
-// The smaller value, NaN if either is NaN; -0.0 is below 0.0.
+/// The smaller value, NaN if either is NaN; -0.0 is below 0.0.
 @intrinsic("llvm.minimum") pub T minimum[T: float](T a, T b)
-// The larger value, NaN if either is NaN; 0.0 is above -0.0.
+/// The larger value, NaN if either is NaN; 0.0 is above -0.0.
 @intrinsic("llvm.maximum") pub T maximum[T: float](T a, T b)
-// `a` to the power `b`.
+/// `a` to the power `b`.
 @intrinsic("llvm.pow") pub T pow[T: float](T a, T b)
-// `a` to the integer power `n`.
+/// `a` to the integer power `n`.
 @intrinsic("llvm.powi") pub T powi[T: float](T a, i32 n)
-// The square root; NaN for negative values.
+/// The square root; NaN for negative values.
 @intrinsic("llvm.sqrt") pub T sqrt[T: float](T x)
-// The sine of `x` (radians).
+/// The sine of `x` (radians).
 @intrinsic("llvm.sin") pub T sin[T: float](T x)
-// The cosine of `x` (radians).
+/// The cosine of `x` (radians).
 @intrinsic("llvm.cos") pub T cos[T: float](T x)
-// The tangent of `x` (radians).
+/// The tangent of `x` (radians).
 @intrinsic("llvm.tan") pub T tan[T: float](T x)
-// e to the power `x`.
+/// e to the power `x`.
 @intrinsic("llvm.exp") pub T exp[T: float](T x)
-// 2 to the power `x`.
+/// 2 to the power `x`.
 @intrinsic("llvm.exp2") pub T exp2[T: float](T x)
-// The natural logarithm.
+/// The natural logarithm.
 @intrinsic("llvm.log") pub T log[T: float](T x)
-// The base-2 logarithm.
+/// The base-2 logarithm.
 @intrinsic("llvm.log2") pub T log2[T: float](T x)
-// The base-10 logarithm.
+/// The base-10 logarithm.
 @intrinsic("llvm.log10") pub T log10[T: float](T x)

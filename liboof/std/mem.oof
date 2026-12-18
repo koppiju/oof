@@ -1,4 +1,4 @@
-// Safe memory operations on slices and growable arrays (`docs/language-reference/src/stdlib/mem.md`): copying,
+// Safe memory operations on slices and growable arrays (`docs/stdlib-reference/src/mem.md`): copying,
 // appending, filling and swapping elements of copy types. Each operation means exactly the element-wise assignments it
 // is described by (`dst[i] = src[i]`, `out.push(x)`), including the link counts of elements that are links; the C
 // compiler turns the loops over plain data into `memcpy`/`memset`. Comparing slices needs no function: `a == b` and
@@ -7,11 +7,11 @@
 // None of them fails: an operation on slices of different lengths works on the common prefix and says how many
 // elements it touched.
 
-// The size of a value of type `T` in bytes.
+/// The size of a value of type `T` in bytes, a constant: `mem::size_of[i64]()` is 8.
 pub usize size_of[T]() { sizeof(T) }
 
-// Copies `src[i]` to `dst[i]` for every index of the shorter slice; returns the number of elements copied. The
-// slices cannot overlap (a `[]mut T` excludes every other link to its elements).
+/// Copies `src[i]` to `dst[i]` for every index of the shorter slice; returns the number of elements copied. The slices
+/// cannot overlap: a `[]mut T` excludes every other link to its elements.
 pub usize copy[T: Copy]([]mut T dst, []T src) {
     for i in 0..dst.len {
         if i < src.len { dst[i] = src[i] } else { return i }
@@ -19,24 +19,26 @@ pub usize copy[T: Copy]([]mut T dst, []T src) {
     dst.len
 }
 
-// Appends copies of the elements of `items` to `out`, in order.
+/// Appends copies of the elements of `items` to `out`, in order. May relocate `out`'s buffer, so no link into `out` may
+/// be alive.
 pub u0 append[T: Copy](&mut [T] out, []T items) {
     for x in items { out.push(x) }
 }
 
-// A new growable array with copies of the elements of `items`.
+/// A new growable array with copies of the elements of `items`, owned by the caller (for text: `s.copy()` of
+/// `std.string`).
 pub [T] to_array[T: Copy]([]T items) {
     mut [T] out = new [T]
     append(&mut out, items)
     out
 }
 
-// Sets every element of `dst` to `value`.
+/// Sets every element of `dst` to `value`.
 pub u0 fill[T: Copy]([]mut T dst, T value) {
     for i in 0..dst.len { dst[i] = value }
 }
 
-// Exchanges the elements of `a` and `b` for every index of the shorter slice; returns the number exchanged.
+/// Exchanges the elements of `a` and `b` for every index of the shorter slice; returns the number exchanged.
 pub usize swap_elements[T: Copy]([]mut T a, []mut T b) {
     for i in 0..a.len {
         if i < b.len {

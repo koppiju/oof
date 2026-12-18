@@ -5,26 +5,28 @@
 // new growable arrays; building text is `std.string`. The methods exist in a program that uses this module
 // (`use std.str`).
 
-// Why `parse_u64` and `parse_i64` rejected their input (`std.num::ParseErr`, which parses every integer type).
+/// Why `parse_u64` and `parse_i64` rejected their text (`std.num::ParseErr`, which parses every integer type).
 pub use std.num::{ParseErr}
 use std.num
 
+/// The text methods of `std.str`. They apply to string literals, slices and growable arrays alike: `"a,b".split(',')`,
+/// `line.trim()`.
 impl []char {
-    // Whether the text starts with `prefix`.
+    /// Whether the text starts with `prefix`; true for an empty `prefix`.
     pub u1 .starts_with([]char prefix) {
         s := *this
         if prefix.len > s.len { return false }
         s[..prefix.len] == prefix
     }
 
-    // Whether the text ends with `suffix`.
+    /// Whether the text ends with `suffix`; true for an empty `suffix`.
     pub u1 .ends_with([]char suffix) {
         s := *this
         if suffix.len > s.len { return false }
         s[s.len - suffix.len..] == suffix
     }
 
-    // The first index at which `needle` occurs, or `none`; an empty `needle` occurs at 0.
+    /// The first index at which `needle` occurs, or `none`; an empty `needle` occurs at 0.
     pub ?usize .find([]char needle) {
         s := *this
         for i in 0..s.len {
@@ -35,7 +37,7 @@ impl []char {
         if needle.len == 0 { 0 } else { none }
     }
 
-    // The first index of the byte `c`, or `none`.
+    /// The first index of the byte `c`, or `none`.
     pub ?usize .find_char(char c) {
         s := *this
         for i in 0..s.len {
@@ -44,7 +46,7 @@ impl []char {
         none
     }
 
-    // The last index of the byte `c`, or `none`.
+    /// The last index of the byte `c`, or `none`.
     pub ?usize .rfind_char(char c) {
         s := *this
         mut usize i = s.len
@@ -55,10 +57,10 @@ impl []char {
         none
     }
 
-    // Whether `needle` occurs in the text.
+    /// Whether `needle` occurs in the text.
     pub u1 .contains([]char needle) { this.find(needle) != none }
 
-    // The text without leading white space.
+    /// The text without leading white space (see `is_space`). A slice of the text: it lives as long as the text.
     pub []char .trim_start() {
         s := *this
         for lo in 0..s.len {
@@ -67,7 +69,7 @@ impl []char {
         s[s.len..]
     }
 
-    // The text without trailing white space.
+    /// The text without trailing white space. A slice of the text.
     pub []char .trim_end() {
         s := *this
         mut usize hi = s.len
@@ -79,10 +81,12 @@ impl []char {
         s[..0]
     }
 
-    // The text without leading and trailing white space.
+    /// The text without leading and trailing white space. A slice of the text, nothing is copied: `"  a b ".trim()` is
+    /// `"a b"`.
     pub []char .trim() { this.trim_start().trim_end() }
 
-    // The parts between the occurrences of the byte `sep`, as copies (`"a,,b"` → `"a"`, `""`, `"b"`).
+    /// The parts between the occurrences of the byte `sep`, as new strings: `"a,,b"` gives `"a"`, `""`, `"b"`; `""`
+    /// gives one empty part.
     pub [[char]] .split(char sep) {
         mut [[char]] parts = new [[char]]
         mut [char] part = new [char]
@@ -98,7 +102,8 @@ impl []char {
         parts
     }
 
-    // The lines without their line breaks (`\n` or `\r\n`); a line break at the end starts no further line.
+    /// The lines without their line breaks (`\n` or `\r\n`), as new strings. A line break at the end starts no further
+    /// line; `""` has no lines.
     pub [[char]] .lines() {
         mut [[char]] out = new [[char]]
         for line in this.split('\n') {
@@ -110,20 +115,24 @@ impl []char {
         out
     }
 
-    // The decimal number the text is: digits with an optional `+` (`std.num::parse[u64]`).
+    /// The decimal number the text is: digits with an optional `+`, nothing else (no spaces; trim first).
+    ///
+    /// Errors: `EMPTY` without a digit, `INVALID_DIGIT` for any other character, `OVERFLOW` above the range of `u64`.
     pub u64 .parse_u64() !ParseErr { num::parse[u64](*this)! }
 
-    // The decimal number the text is, with an optional sign (`-12`, `+7`, `42`; `std.num::parse[i64]`).
+    /// The decimal number the text is, with an optional sign (`-12`, `+7`, `42`).
+    ///
+    /// Errors: `EMPTY`, `INVALID_DIGIT`, `OVERFLOW` (see `parse_u64`).
     pub i64 .parse_i64() !ParseErr { num::parse[i64](*this)! }
 }
 
-// Whether `c` is a space, tab, line feed, carriage return, vertical tab or form feed.
+/// Whether `c` is a space, tab, line feed, carriage return, vertical tab or form feed.
 pub u1 is_space(char c) { c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0b' || c == '\x0c' }
 
-// Whether `c` is an ASCII digit `0`–`9`.
+/// Whether `c` is an ASCII digit `0`-`9`.
 pub u1 is_digit(char c) { c >= '0' && c <= '9' }
 
-// `line` without a carriage return at its end.
+/// `line` without a carriage return at its end.
 [char] without_cr([char] line) {
     mut l := line
     last := l.len -% 1

@@ -23,22 +23,19 @@ error: dependencies are not supported yet
 
 ## Modules
 
-| Module | Contents | Status |
+The modules, their items and examples are documented in the
+[standard library reference](../../../stdlib-reference/book/introduction.html). In short:
+
+| Modules | Contents | Status |
 |---|---|---|
 | prelude, `std.cmp`, `std.fmt` | the core traits (`Copy`, `Clone`, `Eq`, `Ord`, `Fmt`), `min`/`max`, formatting | since 0.0.1 |
-| [`std.io`](std.md#stdio) | `print`/`println`, `eprintln`, `stdout()`/`stderr()` writers, `stdin()`, `read_line` | preview, since 0.0.8 |
-| [`std.fs`](std.md#stdfs) | linear `File`, whole-file reads and writes, metadata, directories | preview, since 0.0.8 |
-| [`std.env`](std.md#stdenv) | arguments, environment variables, current directory | preview, since 0.0.8 |
-| [`std.time`](std.md#stdtime) | `Duration`, `Instant`, wall clock, `sleep` | preview, since 0.0.8 |
-| [`std.random`](std.md#stdrandom) | system randomness, a seeded generator | preview, since 0.0.8 |
-| [`std.process`](std.md#stdprocess) | `pid`, `exit`, `Command`, linear `Child`, exit statuses, pipes | preview, since 0.0.8 |
-| [`std.hash`](std.md#stdhash), [`std.collections`](std.md#stdcollections) | `Hash`, `Hasher`; `Map`, `Set`, `Deque`, `Heap` | preview, since 0.0.8 |
-| [`std.string`](std.md#stdstring) | `join`, `replace`, `repeat` | preview, since 0.0.8 |
-| [`std.str`](std.md#stdstr), [`std.fs.path`](std.md#stdfspath) | byte-string and path helpers (the path functions are re-exported by `std.fs`) | preview, since 0.0.8 |
-| [`sal.*`](sal.md) | `rt`, `console`, `fs`, `env`, `time`, `random`, `heap`, `process`, `thread`, `sync` | preview, since 0.0.8 |
+| `std.io`, `std.fs` (with `std.fs.path`), `std.env`, `std.time`, `std.random`, `std.process` | console, files and paths, arguments and environment, clocks, randomness, other programs | preview, since 0.0.8 |
+| `std.str`, `std.string` | the methods of text (`s.trim()`, `parts.join(", ")`) | preview, since 0.0.8 |
+| `std.hash`, `std.collections` | `Hash`; `Map`, `Set`, `Deque`, `Heap` | preview, since 0.0.8 |
+| `std.num`, `std.bits`, `std.math` | the numeric core: [numeric bounds](numeric-bounds.md), checked/wrapping/saturating arithmetic, parsing, bit operations, float functions | preview, since 0.0.8 |
+| `std.mem`, `std.slice`, `std.atomic` | copying and filling slices, searching and sorting, atomic integers | preview, since 0.0.8 |
+| [`sal.*`](sal.md) | the system abstraction layer: `rt`, `console`, `fs`, `env`, `time`, `random`, `heap`, `process`, `thread`, `sync` | preview, since 0.0.8 |
 | [`cix.*`](cix.md) | compiler intrinsics: bit operations, overflow-aware arithmetic, math, atomics, volatile accesses, hints | preview, since 0.0.8 |
-| [`std.num`](num.md), [`std.bits`](bits.md), [`std.math`](math.md) | the numeric core: [numeric bounds](numeric-bounds.md), checked/wrapping/saturating arithmetic, parsing, bit operations, float functions | preview, since 0.0.8 |
-| [`std.mem`](mem.md), [`std.slice`](slice.md), [`std.atomic`](atomic.md) | copying, appending, filling, searching and sorting slices; atomic integers | preview, since 0.0.8 |
 
 ## Static by construction
 

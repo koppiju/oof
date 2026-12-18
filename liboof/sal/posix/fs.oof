@@ -4,15 +4,40 @@
 use .codes
 use .sys
 
-// Why a file system operation failed.
+/// Why a file system operation failed. `std.fs` and `std.process` re-export it.
 pub errset FsErr (
-    NOT_FOUND, DENIED, EXISTS, IS_DIR, NOT_DIR, NOT_EMPTY, NO_SPACE, BUSY, TOO_MANY, INTERRUPTED, INVALID,
-    UNSUPPORTED, OTHER,
+    /// The path, or a directory on it, does not exist.
+    NOT_FOUND,
+    /// Permission denied, or the file system is read-only.
+    DENIED,
+    /// The path exists already (`create_new`, `create_dir`).
+    EXISTS,
+    /// The path names a directory where a file is needed.
+    IS_DIR,
+    /// A component of the path is not a directory, or the path is not one where a directory is needed.
+    NOT_DIR,
+    /// The directory to remove is not empty.
+    NOT_EMPTY,
+    /// The device is full, or the quota is exhausted.
+    NO_SPACE,
+    /// The file or directory is in use by the system.
+    BUSY,
+    /// Too many files are open in the process or the system.
+    TOO_MANY,
+    /// A signal interrupted the operation.
+    INTERRUPTED,
+    /// An invalid argument: a path longer than 4095 bytes or containing a zero byte, a closed handle, a name buffer
+    /// that is too small.
+    INVALID,
+    /// The file system or the system does not support the operation.
+    UNSUPPORTED,
+    /// Any other failure of the system.
+    OTHER,
 )
 
-// The file system error of the helper error code `code`.
-// Callers pass `0 -% n` for a helper result `n < 0`: the code itself for every `-code`, and for `i64::MIN`, which no
-// helper returns, an unknown code (the `OTHER` error) instead of a panic.
+/// The file system error of the helper error code `code`.
+/// Callers pass `0 -% n` for a helper result `n < 0`: the code itself for every `-code`, and for `i64::MIN`, which no
+/// helper returns, an unknown code (the `OTHER` error) instead of a panic.
 FsErr error(i64 code) {
     if code == codes::NOT_FOUND { return FsErr::NOT_FOUND }
     if code == codes::DENIED { return FsErr::DENIED }
@@ -29,19 +54,20 @@ FsErr error(i64 code) {
     FsErr::OTHER
 }
 
-// The result of a helper call that returns a count or `-code`.
+/// The result of a helper call that returns a count or `-code`.
 i64 checked(i64 n) !FsErr {
     if n < 0 { oof error(0 -% n) }
     n
 }
 
-// How `open` opens a file. `read` and `write` select the access; `create` creates a missing file, `create_new`
-// requires that it does not exist yet, `truncate` empties it, `append` makes every write go to its end.
+/// How `open` opens a file. `read` and `write` select the access; `create` creates a missing file, `create_new`
+/// requires that it does not exist yet (`EXISTS` otherwise), `truncate` empties an existing file, `append` makes every
+/// write go to the end. `std.fs::open`, `create` and `append` choose the usual combinations.
 @copy
 pub struct OpenFlags(pub u1 read, pub u1 write, pub u1 create, pub u1 create_new, pub u1 truncate, pub u1 append)
 
 impl OpenFlags {
-    // The bits of the helper `oofsal_open`.
+    /// The bits of the helper `oofsal_open`.
     u32 .bits() {
         mut u32 b = 0
         if this.read { b += 1 }
@@ -54,16 +80,32 @@ impl OpenFlags {
     }
 }
 
-// A position for `File::seek`: an offset from the start, from the current position or from the end.
+/// A position for `File::seek`: an offset from the start, from the current position or from the end.
 @copy
-pub enum Seek(Start(u64 offset), Current(i64 offset), End(i64 offset))
+pub enum Seek(
+    /// `offset` bytes from the start of the file.
+    Start(u64 offset),
+    /// `offset` bytes from the current position (negative: backwards).
+    Current(i64 offset),
+    /// `offset` bytes from the end of the file (negative: before the end).
+    End(i64 offset),
+)
 
-// What a path names.
+/// What a path names. `std.fs` re-exports it as `fs::Kind`.
 @copy
 @impl(Fmt, Eq)
-pub enum FileKind(File, Dir, Symlink, Other)
+pub enum FileKind(
+    /// A regular file.
+    File,
+    /// A directory.
+    Dir,
+    /// A symbolic link (only reported where links are not followed: `symlink_metadata`, directory entries).
+    Symlink,
+    /// Anything else: a device, a pipe, a socket.
+    Other,
+)
 
-// The kind of the helper's kind code.
+/// The kind of the helper's kind code.
 FileKind kind_of(u8 code) {
     match code {
         1 => FileKind::File,
@@ -73,44 +115,54 @@ FileKind kind_of(u8 code) {
     }
 }
 
-// The metadata of a file: its size in bytes, its kind and the time of its last modification (seconds and
-// nanoseconds since 1970-01-01 UTC).
+/// The metadata of a file: its size in bytes, its kind and the time of its last modification (`modified_s` seconds and
+/// `modified_ns` nanoseconds since 1970-01-01 00:00 UTC). A copy: it does not change when the file does.
 @copy
 @impl(Fmt)
 pub struct Metadata(pub u64 size, pub FileKind kind, pub i64 modified_s, pub u32 modified_ns)
 
-// An open file. Linear: it must be closed with `f->close()`.
+/// An open file, or one end of a pipe. Linear: every `File` must be closed with `f->close()`; a program that loses one
+/// does not compile. Only one handle owns the descriptor, so a `File` cannot be copied.
 @linear
 pub struct File(i32 fd)
 
-// Opens the file `path`.
+/// Opens the file `path` as `flags` say. The path is a byte string passed to the system unchanged. The caller owns the
+/// returned file and must close it.
+///
+/// Errors: `NOT_FOUND`, `DENIED`, `EXISTS` (with `create_new`), `IS_DIR` (a directory opened for writing), `NOT_DIR`,
+/// `TOO_MANY`, `NO_SPACE`, `INVALID` (path too long or containing a zero byte), `OTHER`.
 pub File open([]char path, OpenFlags flags) !FsErr {
     fd := checked(unsafe sys::oofsal_open(path as #char, path.len, flags.bits()))!
     File(fd as i32)
 }
 
 impl File {
-    // The file with the open file descriptor `fd`, which it owns from now on (it closes it): nothing else may use
-    // or close the descriptor.
+    /// The file with the open file descriptor `fd`, which it owns from now on (it closes it). Unsafe: nothing else may
+    /// use or close the descriptor afterwards.
     pub unsafe File from_fd(i32 fd) { File(fd) }
 
-    // Reads into `buf`; returns the number of bytes read, 0 at the end of the file.
+    /// Reads into the start of `buf` from the current position. Returns the number of bytes read, 0 at the end of the
+    /// file; it may be fewer than `buf.len` even before the end.
     pub usize mut.read([]mut u8 buf) !FsErr {
         checked(unsafe sys::oofsal_read(this.fd, buf as #mut u8, buf.len))! as usize
     }
+    /// Reads text into the start of `buf`, like `read([]mut u8)`. The bytes are not checked to be UTF-8.
     pub usize mut.read([]mut char buf) !FsErr {
         checked(unsafe sys::oofsal_read(this.fd, (buf as #mut char) as #mut u8, buf.len))! as usize
     }
 
-    // Writes `bytes`; returns the number of bytes written, which may be smaller than `bytes.len`.
+    /// Writes `bytes` at the current position (at the end in append mode). Returns the number of bytes written, which
+    /// may be smaller than `bytes.len`: `std.fs::write_all` repeats until everything is written.
     pub usize mut.write([]u8 bytes) !FsErr {
         checked(unsafe sys::oofsal_write(this.fd, bytes as #u8, bytes.len))! as usize
     }
+    /// Writes `text`, like `write([]u8)`. Returns the number of bytes written, which may be smaller than `text.len`.
     pub usize mut.write([]char text) !FsErr {
         checked(unsafe sys::oofsal_write(this.fd, (text as #char) as #u8, text.len))! as usize
     }
 
-    // Moves the position for the next read or write; returns the new position from the start.
+    /// Moves the position for the next read or write. Returns the new position, counted from the start. `INVALID` for a
+    /// position before the start; pipes cannot seek (`OTHER` or `INVALID`).
     pub u64 mut.seek(Seek to) !FsErr {
         pos := match to {
             Start(o) => checked(unsafe sys::oofsal_seek(this.fd, o as i64, 0))!,
@@ -120,13 +172,13 @@ impl File {
         pos as u64
     }
 
-    // Writes the file's data through to the storage device.
+    /// Writes the file's data and metadata through to the storage device (`fsync`).
     pub u0 mut.sync() !FsErr {
         discard checked(unsafe sys::oofsal_sync(this.fd))!
     }
 
-    // Closes the file. The handle is released also when closing fails (an error then means that written data may
-    // be lost).
+    /// Closes the file: `f->close()`. Consumes the handle, which is released also when closing fails; an error then
+    /// means that written data may be lost.
     pub u0 close(Self f) !FsErr {
         fd := f.fd
         File::drop(f)
@@ -134,18 +186,18 @@ impl File {
     }
 }
 
-// Waits until `a` or `b` can be read without blocking (data is there, or the end of the file, or an error to
-// report): bit 0 of the result for `a`, bit 1 for `b`. For reading two pipes without one of them filling up while
-// the reader waits on the other.
+/// Waits until `a` or `b` can be read without blocking (data is there, the end of the file, or an error to report).
+/// Returns a bit set: bit 0 for `a`, bit 1 for `b`. For reading two pipes at once without one of them filling up while
+/// the reader waits on the other; `INTERRUPTED` if a signal ends the wait.
 pub u8 wait_readable(&File a, &File b) !FsErr {
     r := checked(unsafe sys::oofsal_wait_readable(a.fd, b.fd))!
     r as u8
 }
 
-// The metadata of `path`, following symbolic links.
+/// The metadata of `path`, following symbolic links. Errors: `NOT_FOUND`, `DENIED`, `NOT_DIR`, `INVALID`, `OTHER`.
 pub Metadata metadata([]char path) !FsErr { stat(path, 0)! }
 
-// The metadata of `path` itself, also if it is a symbolic link.
+/// The metadata of `path` itself: for a symbolic link, the link (`kind` is `Symlink`), not its target.
 pub Metadata symlink_metadata([]char path) !FsErr { stat(path, 1)! }
 
 Metadata stat([]char path, u8 nofollow) !FsErr {
@@ -160,35 +212,38 @@ Metadata stat([]char path, u8 nofollow) !FsErr {
     Metadata(size, kind_of(kind), secs, nanos)
 }
 
-// Removes the file `path` (not a directory).
+/// Removes the file `path`. `IS_DIR` (or `DENIED` on some systems) for a directory: use `remove_dir`.
 pub u0 remove_file([]char path) !FsErr {
     discard checked(unsafe sys::oofsal_remove_file(path as #char, path.len))!
 }
 
-// Removes the empty directory `path`.
+/// Removes the empty directory `path`. `NOT_EMPTY` if it has entries, `NOT_DIR` if it is no directory.
 pub u0 remove_dir([]char path) !FsErr {
     discard checked(unsafe sys::oofsal_remove_dir(path as #char, path.len))!
 }
 
-// Renames `from` to `to`, replacing a file `to` if it exists.
+/// Renames `from` to `to`, replacing a file `to` if it exists. Both must be on the same file system (`OTHER`
+/// otherwise).
 pub u0 rename([]char from, []char to) !FsErr {
     discard checked(unsafe sys::oofsal_rename(from as #char, from.len, to as #char, to.len))!
 }
 
-// Creates the directory `path` (its parent must exist).
+/// Creates the directory `path`; its parent must exist (`NOT_FOUND` otherwise). `EXISTS` if `path` exists already.
 pub u0 create_dir([]char path) !FsErr {
     discard checked(unsafe sys::oofsal_create_dir(path as #char, path.len))!
 }
 
-// An open directory, read entry by entry with `next`. Linear: it must be closed with `d->close()`.
+/// An open directory, read entry by entry with `next`. Linear: it must be closed with `d->close()`.
 @linear
 pub struct Dir(#mut u8 handle)
 
-// An entry of a directory: the length of its name (written into the caller's buffer) and its kind.
+/// An entry of a directory, from `Dir::next`: the length of its name, which `next` wrote into the caller's buffer, and
+/// its kind.
 @copy
 pub struct DirEntry(pub usize name_len, pub FileKind kind)
 
-// Opens the directory `path` for reading its entries.
+/// Opens the directory `path` for reading its entries. The caller owns the returned handle and must close it. Errors:
+/// `NOT_FOUND`, `DENIED`, `NOT_DIR`, `TOO_MANY`, `INVALID`, `OTHER`.
 pub Dir open_dir([]char path) !FsErr {
     mut #mut u8 handle = 0usize as #mut u8
     discard checked(unsafe sys::oofsal_open_dir(path as #char, path.len, &mut handle as #mut #mut u8))!
@@ -196,8 +251,8 @@ pub Dir open_dir([]char path) !FsErr {
 }
 
 impl Dir {
-    // The next entry other than `.` and `..`: its name is written to the start of `name` (`INVALID` if it does not
-    // fit; 256 bytes always suffice); `none` after the last entry.
+    /// The next entry other than `.` and `..`, or `none` after the last one. Its name is written to the start of `name`
+    /// (the entry says how long it is); `INVALID` if it does not fit. 256 bytes always suffice.
     pub ?DirEntry mut.next([]mut char name) !FsErr {
         mut u8 kind = 0
         n := checked(unsafe sys::oofsal_read_dir(this.handle, (name as #mut char) as #mut u8, name.len, &mut kind as #mut u8))!
@@ -205,7 +260,7 @@ impl Dir {
         DirEntry(n as usize, kind_of(kind))
     }
 
-    // Closes the directory; the handle is released also when closing fails.
+    /// Closes the directory: `d->close()`. Consumes the handle, which is released also when closing fails.
     pub u0 close(Self d) !FsErr {
         handle := d.handle
         Dir::drop(d)

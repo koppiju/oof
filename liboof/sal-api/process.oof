@@ -3,50 +3,75 @@
 
 use .fs
 
-// Why starting or waiting for a program failed.
-pub errset ProcessErr ( NOT_FOUND, DENIED, INTERRUPTED, INVALID, TOO_MANY, OTHER )
+/// Why starting or waiting for a program failed. `std.process` re-exports it.
+pub errset ProcessErr (
+    /// The program was not found (in `PATH`, or at the given path).
+    NOT_FOUND,
+    /// The program is not executable, or permission was denied.
+    DENIED,
+    /// A signal interrupted the operation.
+    INTERRUPTED,
+    /// An invalid argument, for example an argument list that is not zero-terminated.
+    INVALID,
+    /// Too many processes or open files.
+    TOO_MANY,
+    /// Any other failure of the system.
+    OTHER,
+)
 
-// The id of the process.
+/// The id of the running process.
 @nowait @nopanic @noalloc
 pub u32 pid()
 
-// Ends the process with the exit status `code`, like `sal.rt::exit`.
+/// Ends the process with the exit status `code`, like `sal.rt::exit`: flushes standard output, runs no destructors.
 pub never exit(u8 code)
 
-// How a process ended: with an exit status, or killed by a signal.
+/// How a process ended: with an exit status, or killed by a signal. Formats as `Exited(code: 0)` or
+/// `Signaled(signal: 9)`.
 @copy
 @impl(Fmt, Eq)
-pub enum ExitStatus(Exited(u8 code), Signaled(u8 signal))
+pub enum ExitStatus(
+    /// The process exited with the status `code` (0 means success).
+    Exited(u8 code),
+    /// The process was killed by the signal number `signal`.
+    Signaled(u8 signal),
+)
 
 impl ExitStatus {
-    // Whether the process exited with status 0.
+    /// Whether the process exited with status 0.
     pub u1 .success()
 }
 
-// A started process. Linear: it must be waited for with `c->wait()`.
+/// A started process. Linear: it must be waited for with `c->wait()`, so that no process is left behind unnoticed.
 @linear
 pub struct Child
 
-// A started process and the parent's ends of the pipes connected to its standard streams (`none` for an
-// inherited stream). Linear: take it apart with `child, stdin, stdout, stderr := s`.
+/// What `spawn` returns: the started process and the parent's ends of the pipes connected to its standard streams
+/// (`none` for a stream it inherits). Linear: take it apart with `child, stdin, stdout, stderr := s`; the pipes are
+/// owned by the caller and must be closed.
 @linear
 pub struct Spawned(pub Child child, pub ?fs::File stdin, pub ?fs::File stdout, pub ?fs::File stderr)
 
-// Which standard streams of a new process are connected to pipes.
+/// Which standard streams of a new process are connected to pipes (`true`) instead of being inherited from this
+/// process.
 @copy
 pub struct Pipes(pub u1 stdin, pub u1 stdout, pub u1 stderr)
 
-// Starts the program `argv[0]` (searched in `PATH` unless it contains a `/`) with the `argc` arguments in `argv`,
-// each followed by a zero byte (`"ls\0-l\0"`); `argv[0]` is also the program's name for itself.
+/// Starts the program `argv[0]` (searched in `PATH` unless it contains a `/`) with the `argc` arguments in `argv`, each
+/// followed by a zero byte (`"ls\0-l\0"`, `argc` 2); `argv[0]` is also the program's name for itself. Standard output
+/// is flushed first. The pipes `pipes` asks for are created.
+///
+/// Errors: `NOT_FOUND`, `DENIED`, `TOO_MANY`, `INVALID`, `OTHER`.
 pub Spawned spawn([]char argv, usize argc, Pipes pipes) !ProcessErr
 
-// Closes `f` if there is one; errors are ignored (the descriptor is released anyway).
+/// Closes `f` if there is one; errors are ignored (the descriptor is released anyway).
 pub u0 close(?fs::File f)
 
 impl Child {
-    // The id of the process.
+    /// The id of the process.
     pub u32 .pid()
 
-    // Waits for the process to end (also across interruptions by signals) and releases it.
+    /// Waits for the process to end, also across interruptions by signals, and releases it: `c->wait()`. Consumes the
+    /// handle.
     pub ExitStatus wait(Self c) !ProcessErr
 }

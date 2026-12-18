@@ -7,10 +7,11 @@ use cix.arith
 // `RandomErr`: why no random bytes could be obtained.
 pub use sal.random::{ RandomErr }
 
-// Fills `buf` with random bytes of the operating system.
+/// Fills all of `buf` with random bytes of the operating system, suitable for keys and seeds. Errors: `UNSUPPORTED`,
+/// `OTHER`.
 pub u0 fill([]mut u8 buf) !RandomErr { random::fill(buf)! }
 
-// A random number of the operating system.
+/// A random number of the operating system. Errors: `UNSUPPORTED`, `OTHER`.
 pub u64 u64_value() !RandomErr {
     mut [u8; 8] b = [0; 8]
     random::fill(&mut b)!
@@ -19,21 +20,25 @@ pub u64 u64_value() !RandomErr {
     v
 }
 
-// A pseudo-random generator (xorshift64): fast and reproducible from its seed; not for cryptography.
+/// A pseudo-random generator (xorshift64): fast and reproducible from its seed, not for cryptography. A copy type: a
+/// copy continues the same sequence independently.
+///
+///     mut rng := Rng::seeded(42)
+///     die := rng.below(6) + 1
 @copy
 pub struct Rng(u64 state)
 
 impl Rng {
-    // A generator starting from `seed` (any value; 0 is replaced by a fixed non-zero one).
+    /// A generator starting from `seed`; the same seed gives the same sequence. 0 is replaced by a fixed non-zero seed.
     pub Rng seeded(u64 seed) {
         if seed == 0 { return Rng(0x9E3779B97F4A7C15) }
         Rng(seed)
     }
 
-    // A generator seeded by the operating system.
+    /// A generator seeded by the operating system. Errors: those of `u64_value`.
     pub Rng from_entropy() !RandomErr { Rng::seeded(u64_value()!) }
 
-    // The next number, uniformly distributed over all `u64` values.
+    /// The next number, uniformly distributed over all `u64` values except 0.
     pub u64 mut.next() {
         mut x := this.state
         x = x ^ arith::shl_wrap(x, 13)
@@ -43,7 +48,7 @@ impl Rng {
         x
     }
 
-    // A number in `0..n` (`n` > 0; 0 for `n` == 0), almost uniform (the bias is below `n / 2^64`).
+    /// A number in `0..n`, almost uniform (the bias is below `n / 2^64`); 0 for `n == 0`.
     pub u64 mut.below(u64 n) {
         if n == 0 { return 0 }
         this.next() % n

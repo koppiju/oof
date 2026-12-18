@@ -1,42 +1,69 @@
 # The prelude
 
-The public names of the prelude are available in every module without `use`
-([name resolution](../../language-reference/book/items/modules.html#name-resolution)); a name declared in the module or imported explicitly
-takes precedence.
+The prelude is the module `std.prelude`. Every program loads it, and its public names are available in every module
+without `use` ([name resolution](../../language-reference/book/items/modules.html#name-resolution)). A name declared
+in the module itself or imported explicitly takes precedence.
+
+Besides the items below, the prelude makes the comparison and formatting traits of [`std.cmp`](cmp.md) and
+[`std.fmt`](fmt.md) available everywhere: `Eq`, `Ord`, `Ordering`, `Fmt` and `Formatter` need no import.
 
 ## Traits
 
 ```oof
 pub trait Copy {}
-
 pub trait Affine {}
-
 pub trait Clone {
     Self .clone()
 }
 ```
 
-- `Copy`: the values of the type are duplicated bit by bit on every transfer. Copy types implement it automatically;
-  see [Copy, move and clone](../../language-reference/book/ownership/copy-move.html).
-- `Affine` (*since 0.0.5*): values of the type may be destroyed implicitly everywhere. Copy types, structs and
-  enums declared without `@linear`, and types with an `@implicit pub` destructor implement it; it cannot be implemented by hand. Use it as a bound
-  (`T: Affine`) for generic code that lets values go out of scope; see [Traits](../../language-reference/book/items/traits.html#affine).
-- `Clone`: `x.clone()` makes an independent duplicate, including the resources the value owns. The compiler
-  implements it on request with `@impl(Clone)` ([compiler-implemented traits](../../language-reference/book/items/traits.html)).
-- `Eq`, `Ord` and `Ordering` are re-exported from [std.cmp](cmp.md).
-- `Fmt` and `Formatter` are re-exported from [std.fmt](fmt.md) (*since 0.0.7*).
+| Item | Description |
+|---|---|
+| `pub trait Copy {}` | The values of the type are duplicated bit by bit on every transfer instead of being moved. The compiler implements it for the numbers, `u1`, `char`, links, and structs and enums declared `@copy`; it cannot be implemented by hand. See [Copy, move and clone](../../language-reference/book/ownership/copy-move.html). |
+| `pub trait Affine {}` | Values of the type may be destroyed implicitly where they go out of scope: copy types, structs and enums declared without `@linear`, and types with an `@implicit pub` destructor. Implemented by the compiler only; use it as a bound (`T: Affine`) in generic code that lets values go out of scope. |
+| `pub trait Clone` | An independent duplicate of a value, including the resources it owns. `@impl(Clone)` lets the compiler implement it for a struct or enum whose fields all implement it. |
+| `Self .clone()` | A deep copy of the value: the copy owns duplicates of everything the original owns. `this` is only borrowed. |
 
 ## Functions
 
+The prelude's functions are implemented by the compiler.
+
+| Function | Description |
+|---|---|
+| `T replace[T](&mut T place, T value)` | Stores `value` in `place` and returns the previous value. The way to move a value out of a place the compiler cannot leave moved-out, such as the target of a link: `old := replace(&mut node.next, none)`. |
+| `u0 swap[T](&mut T a, &mut T b)` | Exchanges the values of `a` and `b`. |
+| `u0 ignore[T](#own T p)` | Gives up the [owning raw pointer](../../language-reference/book/types/indirection.html#owning-raw-pointers) `p` without freeing its memory: a deliberate leak. Also written `p->ignore()`. |
+
+The *memory predicates* `unlinked(p)`, `owns(p, q)`, `unviewed(p)` and `unlocked` are also part of the prelude.
+They ask hybrid borrow checking about the state of memory and are used in `if` conditions and `assume`
+statements; see [Assumptions](../../language-reference/book/hbc/assume.html).
+
+The prelude also holds `buffer_swap_remove`, which implements the built-in method `v.swap_remove(i)` of growable
+arrays ([Built-in types](builtin-types.md)); it is not public.
+
+## Example
+
 ```oof
-T replace[T](&mut T place, T value)    // stores `value` in `place` and returns the previous value
-u0 swap[T](&mut T a, &mut T b)         // exchanges the values of `a` and `b`
-u0 ignore[T](#own T p)                 // gives up the owning raw pointer `p` without freeing its memory
+use std.io
+
+@impl(Clone, Fmt)
+struct Tags([char] names)
+
+u8 main() {
+    mut a := 1
+    mut b := 2
+    swap(&mut a, &mut b)
+    old := replace(&mut a, 10)
+    io::println(f"a = {a}, b = {b}, old = {old}")
+    t := Tags(new ['x', 'y'])
+    mut u := t.clone()
+    u.names.push('z')
+    io::println(f"{t.names.len} {u.names.len}")
+    0
+}
 ```
 
-`ignore` (*since 0.0.7*) consumes an [owning raw pointer](../../language-reference/book/types/indirection.html#owning-raw-pointers)
-as a deliberate leak; it is also called as `p->ignore()`.
-
-`replace` and `swap` are intrinsics. They are the way to move a value out of a place the compiler cannot leave moved-out, such as the
-target of a link: `old := replace(&mut node.next, none)`
-([explicit moves and swaps](../../language-reference/book/ownership/copy-move.html#explicit-moves-and-swaps)).
+```text
+a = 10, b = 1, old = 2
+2 3
+```

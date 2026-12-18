@@ -1,8 +1,17 @@
 # std.fmt
 
-*Since 0.0.7.* Formatting: the trait of the values that can be written into an
-[f-string](../../language-reference/book/expr/format.html), and the formatter f-strings are written to. `Fmt` and
-`Formatter` are re-exported by the [prelude](prelude.md).
+Formatting: the trait of the values that can be written into an
+[f-string](../../language-reference/book/expr/format.html), and the formatter f-strings are written to.
+
+```oof
+use std.fmt::{ Fmt, Formatter }      // both are also available through the prelude
+```
+
+The compiler turns an f-string into writes to a `Formatter`: [`io::print`](io.md) and friends write to standard
+output or standard error, `.to_str()` to a new text buffer, and an implementation of `Fmt` writes its value with
+`out.write(..)`.
+
+## Items
 
 ```oof
 @copy
@@ -14,33 +23,66 @@ pub trait Fmt {
 }
 ```
 
-- `Formatter`: where formatted text goes, standard output or a text buffer. It is made by the compiler for
-  `io::print`, `io::println` and `.to_str()`; an implementation of `Fmt` receives it and writes with
-  `out.write(x)`, where `x` is an f-string or a single value: `out.write(f"({this.x}, {this.y})")`.
-  `out.alternate()` (*D154*) tells whether the value is written in its alternate form: in a hole `{v:#}`, and in the
-  payload a derived `Fmt` writes there. The holes of `out.write(..)` choose their own form (`{x}` plain, `{x:#}`
-  alternate); `this.x.fmt(out)` passes the formatter and its form on.
-- `Fmt`: implemented by the numbers, `u1`, `char` and the strings `[]char`, `[N]char` and `[char]`, by every error
-  set (written as the error id `NOT_FOUND`, with `{e:#}` as `IoErr::NOT_FOUND`; no `@impl(Fmt)` needed, D154), by
-  every optional `?T` and owner `*T` whose `T` implements it (`none` / `some(..)`; an owner as its target, D156), by
-  `@impl(Fmt)` for a struct or enum whose fields implement it (written `Point(x: 1, y: -2)`, `Some(3)`; with
-  `{v:#}` the variant is qualified by its enum, `Option::Some(3)`, nested payloads included; link fields are
-  written shallowly as `&Node`, D156), and by hand:
+| Item | Description |
+|---|---|
+| `pub struct Formatter` | Where formatted text goes. Made by the compiler and passed to `Fmt::fmt`; programs do not create one. Its methods are provided by the compiler: `out.write(x)` writes a value or an f-string (`out.write(f"({this.x}, {this.y})")`), and `out.alternate()` tells whether the value is written in its alternate form. |
+| `pub trait Fmt` | A value that can be written into a hole of an f-string (`{x}`) and printed with `io::println(x)`. |
+| `u0 .fmt(&mut Formatter out)` | Writes the value to `out`, usually with one `out.write(f"..")`. `this` is only borrowed. |
+| `[char] .to_str()` | The formatted value as a new string, owned by the caller: `Point(1, 2).to_str()`. |
+
+**Who implements `Fmt`.** The numbers, `u1`, `char` and the strings `[]char`, `[N]char` and `[char]`; every error
+set (written as the error id, `NOT_FOUND`; with `{e:#}` as `IoErr::NOT_FOUND`); every optional `?T` and owner `*T`
+whose `T` implements it (`none` / `some(..)`; an owner as its target); a struct or enum declared `@impl(Fmt)`
+(written `Point(x: 1, y: -2)`, `Circle(r: 1.5)`; with `{v:#}` the variant is qualified by its enum,
+`Shape::Square(side: 2)`; link fields are written shallowly as `&Node`); and any type that implements it by hand.
+
+**Format specifications.** `{x:>8}`, `{x:<8}`, `{x:.2}`, `{x:x}` and the like apply to numbers, `u1`, `char`,
+strings and error ids. A value written by its `fmt` takes only `#`, its alternate form, and formats itself as a
+whole. Inside `fmt`, the holes of `out.write(..)` choose their own form (`{x}` plain, `{x:#}` alternate);
+`this.x.fmt(out)` passes the formatter and its form on.
+
+## Example
 
 ```oof
-@copy
-@impl(Fmt) struct Point(i32 x, i32 y)
+use std.io
+
+@impl(Fmt)
+struct Point(i32 x, i32 y)
+
+@impl(Fmt)
+enum Shape(Circle(f64 r), Square(f64 side))
 
 struct Celsius(f64 degrees)
 
 impl Fmt for Celsius {
-    u0 .fmt(&mut Formatter out) { out.write(f"{this.degrees:.1} °C") }
+    u0 .fmt(&mut Formatter out) {
+        if out.alternate() {
+            out.write(f"{this.degrees:.3} degrees Celsius")
+        } else {
+            out.write(f"{this.degrees:.1} °C")
+        }
+    }
 }
 
-io::println(f"{Point(1, -2)} at {Celsius(21.5)}")   // Point(x: 1, y: -2) at 21.5 °C
-[char] s = Point(1, 2).to_str()                     // "Point(x: 1, y: 2)"
+u8 main() {
+    p := Point(1, -2)
+    io::println(f"{p} {Shape::Circle(1.5)} {Shape::Square(2.0):#}")
+    t := Celsius(21.5)
+    io::println(f"{t} / {t:#}")
+    [char] s = p.to_str()
+    io::println(f"{s.len} characters: {s}")
+    io::println(f"[{42:>6}] [{42:<6}] [{3.14159:.2}] [{255:x}]")
+    0
+}
 ```
 
-`to_str()` formats the value into a new growable array. Format specifications (`{x:>8}`) apply to numbers, `u1`,
-`char`, strings and error ids; a value written by its `fmt` takes only `#`, its alternate form, and formats itself
-as a whole.
+```text
+Point(x: 1, y: -2) Circle(r: 1.5) Shape::Square(side: 2)
+21.5 °C / 21.500 degrees Celsius
+18 characters: Point(x: 1, y: -2)
+[    42] [42    ] [3.14] [ff]
+```
+
+## Planned
+
+A `Writer` trait and formatting into a fixed `[]mut u8` buffer without allocation.

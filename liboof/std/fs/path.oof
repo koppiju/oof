@@ -4,43 +4,48 @@
 
 use std.mem
 
-// The separator of path components.
+/// The separator of path components, `/`.
 pub char SEPARATOR = '/'
 
-// A borrowed path: a `[]char` of its own type. String literals, slices `[]char` and growable arrays `[char]` convert
-// to it implicitly (without a copy), and it converts back to `[]char`.
+/// A borrowed path: a `[]char` of its own type. String literals, slices and growable arrays `[char]` convert to it
+/// implicitly, without a copy, and it converts back to `[]char`. A view: it lives as long as the text it was made from.
+///
+///     Path p = "dir/file.txt"
+///     io::println(p.parent() ?? "")
 @implicit pub ext []char as Path
 
+/// The operations of `std.fs.path` as methods, for a value that is a `Path`.
 impl Path {
-    // Whether the path is absolute (starts with `/`).
+    /// Whether the path starts with `/`.
     pub u1 .is_absolute() { is_absolute(*this) }
 
-    // The path and `rest` joined by one separator, as a new growable array.
+    /// The path and `rest` joined by one separator, as a new string; see `join`.
     pub [char] .join(Path rest) { join(*this, rest) }
 
-    // The last component, or `none` for `""` and `"/"`.
+    /// The last component, or `none` for `""` and `"/"`; see `file_name`.
     pub ?Path .file_name() { file_name(*this) }
 
-    // The path without its last component, or `none` for `""` and `"/"`.
+    /// The path without its last component, or `none` for `""` and `"/"`; see `parent`.
     pub ?Path .parent() { parent(*this) }
 
-    // The extension of the last component, or `none`.
+    /// The extension of the last component, or `none`; see `extension`.
     pub ?Path .extension() { extension(*this) }
 }
 
-// Whether `p` is absolute (starts with `/`).
+/// Whether `p` starts with `/`.
 pub u1 is_absolute(Path p) {
     first := 0usize
     first < p.len && p[first] == SEPARATOR
 }
 
-// Whether `p` ends with a separator.
+/// Whether `p` ends with a separator.
 u1 ends_with_separator([]char p) {
     last := p.len -% 1
     last < p.len && p[last] == SEPARATOR
 }
 
-// `base` and `rest` joined by one separator; `rest` alone if it is absolute (starts with `/`) or `base` is empty.
+/// `base` and `rest` joined by one separator, as a new string owned by the caller; `rest` alone if it is absolute or
+/// `base` is empty. `join("a", "b")` and `join("a/", "b")` are `"a/b"`, `join("a", "/b")` is `"/b"`.
 pub [char] join(Path base, Path rest) {
     mut [char] out = new [char]
     if is_absolute(rest) || base.len == 0 {
@@ -53,7 +58,7 @@ pub [char] join(Path base, Path rest) {
     out
 }
 
-// `p` without trailing separators (except for the root `/` itself).
+/// `p` without trailing separators (except for the root `/` itself).
 []char without_trailing([]char p) {
     mut usize hi = p.len
     while 1 < hi && hi <= p.len {
@@ -64,7 +69,7 @@ pub [char] join(Path base, Path rest) {
     if hi <= p.len { p[..hi] } else { p }
 }
 
-// The index of the last separator in `p`, or `none`.
+/// The index of the last separator in `p`, or `none`.
 ?usize last_separator([]char p) {
     mut usize i = p.len
     while i > 0 {
@@ -74,28 +79,29 @@ pub [char] join(Path base, Path rest) {
     none
 }
 
-// Whether `p` is empty or the root `/`: the paths without a last component.
+/// Whether `p` is empty or the root `/`: the paths without a last component.
 u1 empty_or_root([]char p) { p.len == 0 || p.len == 1 && is_absolute(p) }
 
-// The last component of `p` (`"a/b.txt"` → `"b.txt"`, `"a/b/"` → `"b"`), or `none` for `""` and `"/"`.
+/// The last component of `p`, ignoring trailing separators (`"a/b.txt"` → `"b.txt"`, `"a/b/"` → `"b"`), or `none` for
+/// `""` and `"/"`. A slice of `p`.
 pub ?Path file_name(Path p) { as_path(last_component(p)) }
 
-// `p` without its last component (`"a/b/c"` → `"a/b"`, `"/a"` → `"/"`, `"a"` → `""`), or `none` for `""` and
-// `"/"`.
+/// `p` without its last component (`"a/b/c"` → `"a/b"`, `"/a"` → `"/"`, `"a"` → `""`), or `none` for `""` and `"/"`. A
+/// slice of `p`.
 pub ?Path parent(Path p) { as_path(without_last_component(p)) }
 
-// The extension of the last component without the dot (`"a/b.tar.gz"` → `"gz"`), or `none` if it has none (a
-// leading dot, as in `".profile"`, starts no extension).
+/// The extension of the last component without the dot (`"a/b.tar.gz"` → `"gz"`), or `none` if it has none; a leading
+/// dot (`".profile"`) starts no extension. A slice of `p`.
 pub ?Path extension(Path p) { as_path(extension_of(p)) }
 
-// `s` as a path.
+/// `s` as a path.
 ?Path as_path(?[]char s) {
     t := s ?? return none
     Path q = t
     q
 }
 
-// The last component of `p`, see `file_name`.
+/// The last component of `p`, see `file_name`.
 ?[]char last_component([]char p) {
     q := without_trailing(p)
     if empty_or_root(q) { return none }
@@ -103,7 +109,7 @@ pub ?Path extension(Path p) { as_path(extension_of(p)) }
     if i < q.len { q[i + 1..] } else { q }
 }
 
-// `p` without its last component, see `parent`.
+/// `p` without its last component, see `parent`.
 ?[]char without_last_component([]char p) {
     q := without_trailing(p)
     if empty_or_root(q) { return none }
@@ -113,7 +119,7 @@ pub ?Path extension(Path p) { as_path(extension_of(p)) }
     if i <= q.len { q[..i] } else { q[..0] }
 }
 
-// The extension of the last component of `p`, see `extension`.
+/// The extension of the last component of `p`, see `extension`.
 ?[]char extension_of([]char p) {
     name := last_component(p) ?? return none
     mut usize i = name.len

@@ -7,7 +7,7 @@ An [f-string](../lexical/literals.md#f-strings) `f"x = {x}, y = {y:.2}"` formats
 text. It is not a value of its own: it is formatted where it is used, without allocating, as
 
 - the argument of `io::print` / `io::println` (written to standard output) and of `io::eprint` / `io::eprintln`
-  (standard error, *since 0.0.8*), see [`std.io`](../stdlib/std.md#stdio),
+  (standard error, *since 0.0.8*), see [`std.io`](../../../stdlib-reference/book/io.html),
 - the argument of `out.write(..)` in an implementation of `Fmt` (written to the formatter `out`), or
 - the receiver of `.to_str()`, which collects the text in a new growable array `[char]`.
 

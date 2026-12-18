@@ -45,7 +45,7 @@ extern "C" {
     @nopanic @noescape pub i64 oofsal_spawn(#char argv, usize len, usize argc, u8 pipes, #mut i32 fds)
     @nopanic @noalloc @noescape pub i64 oofsal_wait(i32 pid, #mut u8 kind, #mut i32 code)
 
-    // the part of the port the runtime stands on (`compiler/src/runtime/oofrt_port_posix.c`)
+    /// the part of the port the runtime stands on (`compiler/src/runtime/oofrt_port_posix.c`)
     @nowait @nopanic pub #mut u8 oofport_alloc(usize size)
     @nowait @nopanic pub #mut u8 oofport_realloc(#mut u8 p, usize size)
     @nowait @nopanic @noalloc pub u0 oofport_free(#mut u8 p)

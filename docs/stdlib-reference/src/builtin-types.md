@@ -1,40 +1,78 @@
 # Built-in types
 
-Operations the compiler provides on built-in types; they need no import.
+The compiler provides some operations on built-in types directly; they need no import. The methods that the
+standard library declares for text are listed on the pages of [`std.str`](str.md) and [`std.string`](string.md).
 
 ## Arrays and slices: `[T; N]`, `[]T`, `[]mut T`
 
 | Operation | Result |
 |---|---|
-| `a.len` | the number of elements (`usize`) |
-| `a[i]` | element `i`, bounds-checked unless proven in range |
-| `a[i..j]`, `a[i..]`, `a[..j]`, `a[..]` | a slice of the elements `i` to `j - 1` |
-| `x in a`, `x !in a` | whether an element `== x` exists (a linear scan; *since 0.0.7*, see [Membership](../../language-reference/book/expr/operators.html#membership)) |
+| `a.len` | the number of elements (`usize`), a field, not a method |
+| `a[i]` | element `i`; bounds-checked unless the compiler proves `i` in range |
+| `a[i..j]`, `a[i..]`, `a[..j]`, `a[..]` | a slice of the elements `i` to `j - 1` (`[]mut T` where a mutable slice is expected) |
+| `x in a`, `x !in a` | whether an element `== x` exists (a linear scan, *since 0.0.7*, see [Membership](../../language-reference/book/expr/operators.html#membership)) |
+| `a == b`, `a != b` | equal lengths and equal elements; arrays, growable arrays and slices compare with each other |
+| `a < b`, `a <= b`, `a > b`, `a >= b` | the lexicographic order; a prefix comes before the longer sequence |
 
-See [Arrays and slices](../../language-reference/book/types/arrays.html).
+An array or growable array converts implicitly to a slice of its elements (`[]u32 all = &a` for an array,
+`[]u32 view = v` for a growable array). A method of a slice type that the standard library declares applies to
+arrays and growable arrays too: `fixed.contains(" ")` for a `[char; 3]`. See
+[Arrays and slices](../../language-reference/book/types/arrays.html).
 
 ## Growable arrays: `[T]`
 
 | Operation | Result |
 |---|---|
 | `new [T]` | an empty growable array |
-| `new [a, b, c]`, `new [e; n]` | a growable array holding the elements |
-| `v.push(x)` | appends `x` (moves it into the array); may relocate the buffer |
-| `v.pop()` | removes the last element and returns it, `?T`: `none` if the array is empty |
-| `v.len`, `v[i]`, slicing | as for arrays |
-| `for x in v`, `for &x in v`, `for &mut x in v` | copies (copy elements) or consumes `v`; links to the elements (since 0.0.6, see [`for`](../../language-reference/book/expr/control-flow.html#for)) |
+| `new [a, b, c]`, `new [e; n]` | a growable array holding the listed elements, or `n` copies of the copy value `e` |
+| `v.push(x)` | appends `x`, which is moved into the array; may relocate the buffer |
+| `v.pop()` | removes the last element and returns it as `?T`: `none` if the array is empty |
+| `v.swap_remove(i)` | removes the element at `i` and returns it as `?T` (`none` if `i` is not below `v.len`); the last element takes its place, so the order of the others changes (*since 0.0.8*) |
+| `v.len`, `v[i]`, slicing, comparisons | as for arrays |
+| `for x in v`, `for &x in v`, `for &mut x in v` | copies of the elements (copy types) or the elements themselves, consuming `v`; links to the elements ([`for`](../../language-reference/book/expr/control-flow.html#for)) |
 
-Growing the buffer may move its elements, so `push` is rejected or checked while links into the array exist
-([address stability](../../language-reference/book/hbc/address-stability.html)).
+`v.push`, `v.pop` and `v.swap_remove` need `v` to be a mutable place. Growing the buffer may move its elements, so
+`push` is rejected or checked while links into the array exist
+([address stability](../../language-reference/book/hbc/address-stability.html)). The result of `v.pop()` may be
+dropped by ending the statement with `;` (`v.pop();`); the other results must be used or dropped with `discard`.
+
+## Text
+
+Text is a sequence of bytes: the owned, growable `[char]` and the view `[]char`. A string literal `"abc"` is a link
+to a constant array (`&[char; 3]`) that converts to `[]char` wherever a slice is expected; it is not a `[char]`.
+An f-string becomes a new `[char]` with `.to_str()`: `f"x = {x}".to_str()`.
 
 ## Promises: `Promise[T]`
 
-The value of a `context { .. }` block ([concurrency](../../language-reference/book/concurrency.html)). A promise is linear: it must be consumed
-by exactly one of
+The value of a `context { .. }` block ([concurrency](../../language-reference/book/concurrency.html)). A promise
+is linear: it must be consumed by exactly one of
 
 ```oof
 pub T  Promise::join(Promise[T] p)      // waits for the context and returns its value
 pub u0 Promise::cancel(Promise[T] p)    // requests cancellation, waits for the context to stop, discards the value
 ```
 
-called as `p->join()` and `p->cancel()` (the move-call operator, *since 0.0.6*; `Promise::join(p)` is the same call).
+called as `p->join()` and `p->cancel()` (the move-call operator, *since 0.0.6*; `Promise::join(p)` is the same
+call).
+
+## Example
+
+```oof
+use std.io
+
+u8 main() {
+    mut v := new [10, 20, 30, 40]
+    v.push(50)
+    last := v.pop() ?? 0
+    moved := v.swap_remove(0) ?? 0
+    io::println(f"{last} {moved} {v.len} {v[0]}")
+    []i32 view = v
+    io::println(f"{view[1..] == [20, 30]} {20 in v} {new [1, 2] < new [1, 3]}")
+    0
+}
+```
+
+```text
+50 10 3 40
+true true true
+```

@@ -1,8 +1,13 @@
 // The SAL interface of `sal.random` (liboof §5.2): what every port provides, as declarations; a port module must
 // declare exactly these public items with these signatures.
 
-// Why no random bytes could be obtained.
-pub errset RandomErr ( UNSUPPORTED, OTHER )
+/// Why no random bytes could be obtained. `std.random` re-exports it.
+pub errset RandomErr (
+    /// The system has no source of randomness.
+    UNSUPPORTED,
+    /// Any other failure of the system.
+    OTHER,
+)
 
-// Fills `buf` with random bytes.
+/// Fills all of `buf` with random bytes of the operating system (`getentropy` on POSIX), suitable for keys and seeds.
 pub u0 fill([]mut u8 buf) !RandomErr

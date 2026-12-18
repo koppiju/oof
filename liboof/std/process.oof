@@ -17,39 +17,42 @@ pub use sal.process::{ ExitStatus, ProcessErr }
 // `FsErr`: why reading or writing a pipe failed.
 pub use sal.fs::{ FsErr }
 
-// The id of the process.
+/// The id of the running process.
 pub u32 pid() { process::pid() }
 
-// Ends the process with the exit status `code`. Buffered standard output is written first; destructors do not
-// run.
+/// Ends the process with the exit status `code`. Buffered standard output is written first; destructors do not run, so
+/// open files are closed by the system without `close`.
 pub never exit(u8 code) { process::exit(code) }
 
-// A program to start: its name or path, its arguments, and which of its standard streams are connected to pipes
-// (the others are inherited from this process).
+/// A program to start: its name or path, its arguments, and which of its standard streams are connected to pipes (the
+/// others are inherited). Build it with `Command("ls")` and `arg`, then call `status`, `output` or `spawn`; a command
+/// can be started several times.
 pub struct Command([char] program, [[char]] args, u1 pipe_stdin, u1 pipe_stdout, u1 pipe_stderr)
 
 impl Command {
-    // The command that starts `program` (searched in `PATH` unless it contains a `/`) without arguments:
-    // `Command("ls")`.
+    /// The command that starts `program` without arguments: `Command("ls")`. The program is searched in `PATH` unless
+    /// its name contains a `/`; the name is copied.
     pub Self init([]char program) {
         Self(mem::to_array(program), new [[char]], false, false, false)
     }
 
-    // Adds the argument `a`.
+    /// Adds the argument `a` (copied). Arguments are passed as they are, without a shell: no quoting is needed.
     pub u0 mut.arg([]char a) {
         this.args.push(mem::to_array(a))
     }
 
-    // Connects the program's standard input to a pipe: write to it through `Child::stdin`.
+    /// Connects the program's standard input to a pipe; after `spawn`, write to it through `Child::take_stdin` and
+    /// close it to end the input.
     pub u0 mut.pipe_stdin() { this.pipe_stdin = true }
 
-    // Connects the program's standard output to a pipe: read it through `Child::stdout`.
+    /// Connects the program's standard output to a pipe; after `spawn`, read it through `Child::take_stdout`.
     pub u0 mut.pipe_stdout() { this.pipe_stdout = true }
 
-    // Connects the program's standard error to a pipe: read it through `Child::stderr`.
+    /// Connects the program's standard error to a pipe; after `spawn`, read it through `Child::take_stderr`.
     pub u0 mut.pipe_stderr() { this.pipe_stderr = true }
 
-    // Starts the program.
+    /// Starts the program and returns at once. The `Child` is linear: it must be waited for with `c->wait()`. Standard
+    /// output is flushed first. Errors: `NOT_FOUND` if the program does not exist, `DENIED`, `TOO_MANY`, `OTHER`.
     pub Child .spawn() !ProcessErr {
         mut [char] argv = mem::to_array(this.program[..])
         argv.push('\0')
@@ -62,12 +65,15 @@ impl Command {
         Child(child, stdin, stdout, stderr)
     }
 
-    // Starts the program and waits for it to end.
+    /// Starts the program, waits for it to end and returns how it ended; its streams are inherited unless piped.
+    /// Errors: those of `spawn` and `wait`.
+    ///
+    ///     status := process::Command("true").status()!
     pub ExitStatus .status() !ProcessErr { this.spawn()!->wait()! }
 
-    // Starts the program with its standard output and standard error connected to pipes, collects both and
-    // waits for the program to end. Both pipes are read as data arrives, so a program that fills one of them while
-    // the other is read never blocks.
+    /// Starts the program with its standard output and standard error connected to pipes, collects both and waits for
+    /// it to end. Both pipes are read as data arrives, so a program that fills one of them never blocks. Errors: those
+    /// of `spawn` and `wait`; read errors end the collection early.
     pub Output .output() !ProcessErr {
         mut cmd := Command(this.program[..])
         for &a in this.args[..] { cmd.arg(a[..]) }
@@ -84,8 +90,8 @@ impl Command {
     }
 }
 
-// Reads the pipes `a` and `b` (`none`: not connected) to their ends into `out` and `err` and closes them. Errors
-// end the reading of a pipe like its end.
+/// Reads the pipes `a` and `b` (`none`: not connected) to their ends into `out` and `err` and closes them. Errors
+/// end the reading of a pipe like its end.
 u0 collect(?fs::File a, ?fs::File b, &mut [u8] out, &mut [u8] err) {
     match a {
         some(fa) => match b {
@@ -98,8 +104,8 @@ u0 collect(?fs::File a, ?fs::File b, &mut [u8] out, &mut [u8] err) {
     }
 }
 
-// Reads the pipes `a` and `b` whichever has data first, so that the program never blocks on a full pipe while
-// the other is read; once one of them ends, the other is read to its end.
+/// Reads the pipes `a` and `b` whichever has data first, so that the program never blocks on a full pipe while
+/// the other is read; once one of them ends, the other is read to its end.
 u0 collect_both(fs::File a, fs::File b, &mut [u8] out, &mut [u8] err) {
     mut fa := a
     mut fb := b
@@ -119,7 +125,7 @@ u0 collect_both(fs::File a, fs::File b, &mut [u8] out, &mut [u8] err) {
     }
 }
 
-// Reads what is available from `f` into `out`; whether it may have more (false at its end or after an error).
+/// Reads what is available from `f` into `out`; whether it may have more (false at its end or after an error).
 u1 read_some(&mut fs::File f, &mut [u8] out) {
     mut [u8; 4096] buf = [0; 4096]
     n := f.read(&mut buf) catch { return false }
@@ -128,36 +134,41 @@ u1 read_some(&mut fs::File f, &mut [u8] out) {
     true
 }
 
-// Reads `f` to its end into `out` (an error ends it early) and closes it.
+/// Reads `f` to its end into `out` (an error ends it early) and closes it.
 u0 drain(fs::File f, &mut [u8] out) {
     mut g := f
     stdfs::read_to_end(&mut g, out) catch {}
     g->close() catch {}
 }
 
-// What a program wrote to its standard output and standard error, and how it ended.
+/// What `Command::output` collected: how the program ended and the bytes it wrote to standard output and standard
+/// error.
 pub struct Output(pub ExitStatus status, pub [u8] stdout, pub [u8] stderr)
 
-// A started program with the parent's ends of its pipes. Linear: it must be waited for with `c->wait()`.
+/// A started program and the parent's ends of its pipes. Linear: it must be consumed with `c->wait()`, so that no
+/// process is left behind unnoticed.
 @linear
 pub struct Child(process::Child child, ?fs::File stdin, ?fs::File stdout, ?fs::File stderr)
 
 impl Child {
-    // The id of the process.
+    /// The id of the process.
     pub u32 .pid() { this.child.pid() }
 
-    // The pipe to the program's standard input (if the command connected it); taking it gives the responsibility
-    // to close it, which the program sees as the end of its input.
+    /// The pipe to the program's standard input, if the command connected it and it was not taken before. The caller
+    /// owns it and must close it, which the program sees as the end of its input.
     pub ?fs::File mut.take_stdin() { replace(&mut this.stdin, none) }
 
-    // The pipe from the program's standard output (if the command connected it).
+    /// The pipe from the program's standard output, if the command connected it and it was not taken before. The caller
+    /// owns it and must close it.
     pub ?fs::File mut.take_stdout() { replace(&mut this.stdout, none) }
 
-    // The pipe from the program's standard error (if the command connected it).
+    /// The pipe from the program's standard error, if the command connected it and it was not taken before. The caller
+    /// owns it and must close it.
     pub ?fs::File mut.take_stderr() { replace(&mut this.stderr, none) }
 
-    // Closes the pipes not taken (first the program's input, so that it sees its end) and waits for the program
-    // to end.
+    /// Closes the pipes that were not taken (standard input first, so that the program sees its end), waits for the
+    /// program to end and returns how it ended: `child->wait()!`. Consumes the child. Errors: `ProcessErr`
+    /// (`INTERRUPTED` is retried, not reported).
     pub ExitStatus wait(Self c) !ProcessErr {
         child, stdin, stdout, stderr := c
         process::close(stdin)
@@ -166,7 +177,7 @@ impl Child {
         child->wait()!
     }
 
-    // Like `wait`, ignoring errors; used where a `Child` is given up.
+    /// Like `wait`, ignoring errors; used where a `Child` is given up.
     u0 drop(Self self) {
         discard Child::wait(self) catch { ExitStatus::Exited(0) }
     }

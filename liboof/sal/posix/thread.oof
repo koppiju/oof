@@ -3,6 +3,7 @@
 
 use .sys
 
-// Gives the processor to another thread that is ready to run, if there is one.
+/// Gives the processor to another thread that is ready to run, if there is one. Threads themselves are started by the
+/// runtime (`context` blocks).
 @nopanic @noalloc
 pub u0 yield_now() { unsafe sys::oofport_thread_yield() }

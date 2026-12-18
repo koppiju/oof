@@ -17,26 +17,26 @@ impl Eq for []u8 { u1 .eq(&Self other) { *this == *other } }
 // Map
 // --------------------------------------------------------------------------------------------
 
-// A key with its value.
+/// A key with its value.
 struct Entry[K, V](K key, V value)
 
-// A map from keys to values. The entries are kept densely in `entries` (in the order of insertion, until a
-// removal moves the last entry into the gap), and `index` is a hash table with linear probing over their
-// positions: 0 is a free slot, `k + 1` names `entries[k]`. The table is at most half full, so every search ends at
-// a free slot. Keys are compared with `==` and hashed with `Hash`.
+/// A map from keys to values. The entries are kept densely in `entries` (in the order of insertion, until a
+/// removal moves the last entry into the gap), and `index` is a hash table with linear probing over their
+/// positions: 0 is a free slot, `k + 1` names `entries[k]`. The table is at most half full, so every search ends at
+/// a free slot. Keys are compared with `==` and hashed with `Hash`.
 pub struct Map[K, V]([Entry[K, V]] entries, [u32] index)
 
 impl Map[K: Hash + Eq, V] {
-    // An empty map: `Map[K, V]()`.
+    /// An empty map: `Map[K, V]()`.
     pub Self init() { Self(new [Entry[K, V]], new [u32]) }
 
-    // The number of entries.
+    /// The number of entries.
     pub usize .len() { this.entries.len }
 
-    // Whether the map has no entries.
+    /// Whether the map has no entries.
     pub u1 .is_empty() { this.entries.len == 0 }
 
-    // The index slot of the entry of `key` and the entry's position, if there is one.
+    /// The index slot of the entry of `key` and the entry's position, if there is one.
     ?(usize, usize) .lookup(&K key) {
         []u32 index = this.index[..]
         []Entry[K, V] entries = this.entries[..]
@@ -55,16 +55,16 @@ impl Map[K: Hash + Eq, V] {
         none
     }
 
-    // The position of the entry of `key`, if any.
+    /// The position of the entry of `key`, if any.
     ?usize .position(&K key) {
         if some((_, k)) = this.lookup(key) { return k }
         none
     }
 
-    // Whether the map has an entry for `key`.
+    /// Whether the map has an entry for `key`.
     pub u1 .contains(&K key) { this.position(key) != none }
 
-    // Sets the value of `key` to `value`; returns the value it had, if any.
+    /// Sets the value of `key` to `value`; returns the value it had, if any.
     pub ?V mut.insert(K key, V value) {
         if some(k) = this.position(&key) {
             []mut Entry[K, V] entries = this.entries[..]
@@ -78,7 +78,7 @@ impl Map[K: Hash + Eq, V] {
         none
     }
 
-    // Puts the position `k` of an entry into the first free slot of the search for its key.
+    /// Puts the position `k` of an entry into the first free slot of the search for its key.
     u0 mut.place_entry(usize k) {
         []mut u32 index = this.index[..]
         []Entry[K, V] entries = this.entries[..]
@@ -95,7 +95,7 @@ impl Map[K: Hash + Eq, V] {
         }
     }
 
-    // Doubles the index table (at least 8 slots) and places every entry again.
+    /// Doubles the index table (at least 8 slots) and places every entry again.
     u0 mut.grow() {
         mut usize slots = this.index.len +| this.index.len
         if slots < 8 { slots = 8 }
@@ -104,8 +104,8 @@ impl Map[K: Hash + Eq, V] {
         for k in 0..this.entries.len { this.place_entry(k) }
     }
 
-    // Frees the index slot `i` and places the entries of the rest of its cluster again, so that no search stops
-    // early at the gap.
+    /// Frees the index slot `i` and places the entries of the rest of its cluster again, so that no search stops
+    /// early at the gap.
     u0 mut.free_slot(usize i) {
         mut [usize] cluster = new [usize]
         {
@@ -125,7 +125,7 @@ impl Map[K: Hash + Eq, V] {
         for k in cluster[..] { this.place_entry(k) }
     }
 
-    // Removes the entry of `key`; returns its value, if there was one. The last entry moves into the gap.
+    /// Removes the entry of `key`; returns its value, if there was one. The last entry moves into the gap.
     pub ?V mut.remove(&K key) {
         found := this.lookup(key) ?? return none
         i, k := found
@@ -157,7 +157,7 @@ impl Map[K: Hash + Eq, V] {
         some(value)
     }
 
-    // A link to the value of `key`, if any.
+    /// A link to the value of `key`, if any.
     pub ?&V .get(&K key) {
         k := this.position(key) ?? return none
         []Entry[K, V] entries = this.entries[..]
@@ -165,22 +165,22 @@ impl Map[K: Hash + Eq, V] {
         none
     }
 
-    // The key of the entry at position `i` (`0..len`, in the order of the entries), `none` past the end: with
-    // `value_at`, a way to visit every entry, `for i in 0..m.len() { .. }`.
+    /// The key of the entry at position `i` (`0..len`, in the order of the entries), `none` past the end: with
+    /// `value_at`, a way to visit every entry, `for i in 0..m.len() { .. }`.
     pub ?&K .key_at(usize i) {
         []Entry[K, V] entries = this.entries[..]
         if i < entries.len { return &entries[i].key }
         none
     }
 
-    // The value of the entry at position `i`, `none` past the end.
+    /// The value of the entry at position `i`, `none` past the end.
     pub ?&V .value_at(usize i) {
         []Entry[K, V] entries = this.entries[..]
         if i < entries.len { return &entries[i].value }
         none
     }
 
-    // Removes every entry.
+    /// Removes every entry.
     pub u0 mut.clear() {
         this.entries = new [Entry[K, V]]
         this.index = new [u32]
@@ -188,7 +188,7 @@ impl Map[K: Hash + Eq, V] {
 }
 
 impl Map[K: Hash + Eq, V: Copy] {
-    // A copy of the value of `key`, if any.
+    /// A copy of the value of `key`, if any.
     pub ?V .get_copy(&K key) {
         k := this.position(key) ?? return none
         []Entry[K, V] entries = this.entries[..]
@@ -196,7 +196,7 @@ impl Map[K: Hash + Eq, V: Copy] {
         none
     }
 
-    // Copies of the values, in the order of the entries.
+    /// Copies of the values, in the order of the entries.
     pub [V] .values() {
         mut [V] out = new [V]
         for &e in this.entries[..] { out.push(e.value) }
@@ -205,7 +205,7 @@ impl Map[K: Hash + Eq, V: Copy] {
 }
 
 impl Map[K: Hash + Eq + Copy, V] {
-    // Copies of the keys, in the order of the entries.
+    /// Copies of the keys, in the order of the entries.
     pub [K] .keys() {
         mut [K] out = new [K]
         for &e in this.entries[..] { out.push(e.key) }
@@ -213,51 +213,51 @@ impl Map[K: Hash + Eq + Copy, V] {
     }
 }
 
-// The index slot where the search for `key` starts in a table of `n` slots.
+/// The index slot where the search for `key` starts in a table of `n` slots.
 usize home[K: Hash](&K key, usize n) {
     if n == 0 { return 0 }
     unsafe arith::rem_unchecked(hash::hash_of(key), n as u64) as usize
 }
 
-// The slot after `i` in a probe sequence over `n` slots.
+/// The slot after `i` in a probe sequence over `n` slots.
 usize next(usize i, usize n) { if i +| 1 >= n { 0 } else { i +| 1 } }
 
 // --------------------------------------------------------------------------------------------
 // Set
 // --------------------------------------------------------------------------------------------
 
-// A set of values, compared with `==` and hashed with `Hash`: a `Map` without values.
+/// A set of values, compared with `==` and hashed with `Hash`: a `Map` without values.
 pub struct Set[T](Map[T, u1] map)
 
 impl Set[T: Hash + Eq] {
-    // An empty set: `Set[T]()`.
+    /// An empty set: `Set[T]()`.
     pub Self init() { Self(Map[T, u1]()) }
 
-    // The number of elements.
+    /// The number of elements.
     pub usize .len() { this.map.len() }
 
-    // Whether the set has no elements.
+    /// Whether the set has no elements.
     pub u1 .is_empty() { this.map.is_empty() }
 
-    // Whether `x` is an element.
+    /// Whether `x` is an element.
     pub u1 .contains(&T x) { this.map.contains(x) }
 
-    // Adds `x`; whether it was new (otherwise the set keeps its element and `x` is destroyed).
+    /// Adds `x`; whether it was new (otherwise the set keeps its element and `x` is destroyed).
     pub u1 mut.insert(T x) {
         if this.map.contains(&x) { return false }
         discard this.map.insert(x, true)
         true
     }
 
-    // Removes `x`; whether it was an element.
+    /// Removes `x`; whether it was an element.
     pub u1 mut.remove(&T x) { this.map.remove(x) != none }
 
-    // Removes every element.
+    /// Removes every element.
     pub u0 mut.clear() { this.map.clear() }
 }
 
 impl Set[T: Hash + Eq + Copy] {
-    // Copies of the elements, in the order of insertion (until a removal moves the last one into the gap).
+    /// Copies of the elements, in the order of insertion (until a removal moves the last one into the gap).
     pub [T] .elements() { this.map.keys() }
 }
 
@@ -265,27 +265,27 @@ impl Set[T: Hash + Eq + Copy] {
 // Deque
 // --------------------------------------------------------------------------------------------
 
-// A double-ended queue in a ring buffer: `len` elements from `slots[head]` on, wrapping around.
+/// A double-ended queue in a ring buffer: `len` elements from `slots[head]` on, wrapping around.
 pub struct Deque[T]([?T] slots, usize head, usize len)
 
 impl Deque[T] {
-    // An empty queue: `Deque[T]()`.
+    /// An empty queue: `Deque[T]()`.
     pub Self init() { Self(new [?T], 0, 0) }
 
-    // The number of elements.
+    /// The number of elements.
     pub usize .len() { this.len }
 
-    // Whether the queue has no elements.
+    /// Whether the queue has no elements.
     pub u1 .is_empty() { this.len == 0 }
 
-    // The slot of the element at position `i` (< `len`) from the front.
+    /// The slot of the element at position `i` (< `len`) from the front.
     usize .slot(usize i) {
         n := this.slots.len
         if n == 0 { return 0 }
         unsafe arith::rem_unchecked(this.head +% i, n)
     }
 
-    // Doubles the number of slots (at least 8), moving the elements to the start in order.
+    /// Doubles the number of slots (at least 8), moving the elements to the start in order.
     u0 mut.grow() {
         mut usize n = this.slots.len +| this.slots.len
         if n < 8 { n = 8 }
@@ -299,7 +299,7 @@ impl Deque[T] {
         this.head = 0
     }
 
-    // Adds `x` at the back.
+    /// Adds `x` at the back.
     pub u0 mut.push_back(T x) {
         if this.len == this.slots.len { this.grow() }
         j := this.slot(this.len)
@@ -309,7 +309,7 @@ impl Deque[T] {
         this.len = this.len +% 1
     }
 
-    // Adds `x` at the front.
+    /// Adds `x` at the front.
     pub u0 mut.push_front(T x) {
         if this.len == this.slots.len { this.grow() }
         n := this.slots.len
@@ -322,7 +322,7 @@ impl Deque[T] {
         this.len = this.len +% 1
     }
 
-    // Removes the front element; `none` if the queue is empty.
+    /// Removes the front element; `none` if the queue is empty.
     pub ?T mut.pop_front() {
         n := this.len
         if n == 0 { return none }
@@ -334,7 +334,7 @@ impl Deque[T] {
         none
     }
 
-    // Removes the back element; `none` if the queue is empty.
+    /// Removes the back element; `none` if the queue is empty.
     pub ?T mut.pop_back() {
         n := this.len
         if n == 0 { return none }
@@ -346,7 +346,7 @@ impl Deque[T] {
         none
     }
 
-    // Removes every element.
+    /// Removes every element.
     pub u0 mut.clear() {
         this.slots = new [?T]
         this.head = 0
@@ -354,8 +354,8 @@ impl Deque[T] {
     }
 }
 
-// The element in slot `j` of `slots`, taken out (`none` past the end). A function of its own, so that no slice of
-// `slots` is alive while the caller grows another array.
+/// The element in slot `j` of `slots`, taken out (`none` past the end). A function of its own, so that no slice of
+/// `slots` is alive while the caller grows another array.
 ?T take[T](&mut [?T] slots, usize j) {
     []mut ?T s = slots[..]
     if j < s.len { return replace(&mut s[j], none) }
@@ -363,7 +363,7 @@ impl Deque[T] {
 }
 
 impl Deque[T: Copy] {
-    // A copy of the element at position `i` from the front, `none` if `i` is not below `len`.
+    /// A copy of the element at position `i` from the front, `none` if `i` is not below `len`.
     pub ?T .get_copy(usize i) {
         if i >= this.len { return none }
         j := this.slot(i)
@@ -372,10 +372,10 @@ impl Deque[T: Copy] {
         none
     }
 
-    // A copy of the front element, `none` if the queue is empty.
+    /// A copy of the front element, `none` if the queue is empty.
     pub ?T .front_copy() { this.get_copy(0) }
 
-    // A copy of the back element, `none` if the queue is empty.
+    /// A copy of the back element, `none` if the queue is empty.
     pub ?T .back_copy() {
         n := this.len
         if n == 0 { return none }
@@ -387,20 +387,20 @@ impl Deque[T: Copy] {
 // Heap
 // --------------------------------------------------------------------------------------------
 
-// A priority queue: `pop` removes the largest element (by `Ord`). A binary heap in a growable array.
+/// A priority queue: `pop` removes the largest element (by `Ord`). A binary heap in a growable array.
 pub struct Heap[T]([T] items)
 
 impl Heap[T: Ord] {
-    // An empty heap: `Heap[T]()`.
+    /// An empty heap: `Heap[T]()`.
     pub Self init() { Self(new [T]) }
 
-    // The number of elements.
+    /// The number of elements.
     pub usize .len() { this.items.len }
 
-    // Whether the heap has no elements.
+    /// Whether the heap has no elements.
     pub u1 .is_empty() { this.items.len == 0 }
 
-    // Adds `x`.
+    /// Adds `x`.
     pub u0 mut.push(T x) {
         this.items.push(x)
         []mut T items = this.items[..]
@@ -420,7 +420,7 @@ impl Heap[T: Ord] {
         }
     }
 
-    // Removes the largest element; `none` if the heap is empty.
+    /// Removes the largest element; `none` if the heap is empty.
     pub ?T mut.pop() {
         n := this.items.len
         if n == 0 { return none }
@@ -460,7 +460,7 @@ impl Heap[T: Ord] {
 }
 
 impl Heap[T: Ord] {
-    // A link to the largest element, `none` if the heap is empty.
+    /// A link to the largest element, `none` if the heap is empty.
     pub ?&T .peek() {
         []T items = this.items[..]
         first := 0usize
@@ -470,7 +470,7 @@ impl Heap[T: Ord] {
 }
 
 impl Heap[T: Ord + Copy] {
-    // A copy of the largest element, `none` if the heap is empty.
+    /// A copy of the largest element, `none` if the heap is empty.
     pub ?T .peek_copy() {
         []T items = this.items[..]
         first := 0usize

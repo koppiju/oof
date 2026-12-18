@@ -1,19 +1,19 @@
-// Hints to the optimizer and the processor, and traps (`docs/language-reference/src/stdlib/cix.md#cixhint`). None of them
+// Hints to the optimizer and the processor, and traps (`docs/stdlib-reference/src/cix.md#cixhint`). None of them
 // changes what a correct program computes, except `trap` and `unreachable`.
 
 use cix.num::{num}
 
-// `value`; tells the optimizer that it is probably `expected` (for the more likely branch of an `if`).
+/// `value`; tells the optimizer that it is probably `expected` (for the more likely branch of an `if`).
 @intrinsic("llvm.expect") pub u1 expect(u1 value, u1 expected)
-// `x`, through an operation the optimizer cannot see into (for benchmarks).
+/// `x`, through an operation the optimizer cannot see into (for benchmarks).
 @intrinsic("black_box") pub T black_box[T: num](T x)
-// Tells the processor that the thread waits in a busy loop (a spin lock).
+/// Tells the processor that the thread waits in a busy loop (a spin lock).
 @intrinsic("spin_loop") pub u0 spin_loop()
-// Asks the processor to load the cache line of `p`; `p` need not be valid.
+/// Asks the processor to load the cache line of `p`; `p` need not be valid.
 @intrinsic("llvm.prefetch") pub u0 prefetch(#u8 p)
-// Stops the program abnormally, without running anything else (no output, no destructors).
+/// Stops the program abnormally, without running anything else (no output, no destructors).
 @intrinsic("llvm.trap") pub never trap()
-// Stops in an attached debugger; the program continues when the debugger resumes it.
+/// Stops in an attached debugger; the program continues when the debugger resumes it.
 @intrinsic("llvm.debugtrap") pub u0 debug_trap()
-// Tells the optimizer that the call is never reached. Reaching it is undefined behaviour.
+/// Tells the optimizer that the call is never reached. Reaching it is undefined behaviour.
 @intrinsic("unreachable") pub unsafe never unreachable()
