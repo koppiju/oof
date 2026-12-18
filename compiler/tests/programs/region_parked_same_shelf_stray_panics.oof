@@ -1,0 +1,30 @@
+//@ panic: runtime check L0003 in main failed
+// `stash` parks the player's link to `room1` in the shelf through `s` and reads it back through `t`, the same
+// shelf: the item it moves out of `mine` lands in `room1`. Before the call the shelf is empty, so only the state
+// with the links the callee parks shows the connection; the destruction of the item keeps its check, which fails
+// (`l` still links to it).
+use std.io
+
+struct Item(i64 w)
+struct Room([*Item] items)
+struct Player(&mut Room here)
+struct Shelf(?&mut Room spot)
+
+u0 stash(&mut Player p, &mut Shelf s, &mut Shelf t, &mut [*Item] bag) {
+    s.spot = some(p.here)
+    if some(r) = t.spot { r.items.push(bag.pop()?!) }
+}
+u8 main() {
+    mut room1 := Room(new [*Item])
+    mut mine := new [*Item]
+    mine.push(new Item(7))
+    l := &*mine[0]
+    {
+        mut player := Player(&mut room1)
+        mut shelf := Shelf(none)
+        stash(&mut player, &mut shelf, &mut shelf, &mut mine)
+    }
+    { _gone := room1.items.pop()?! }
+    io::println(f"{l.w}")
+    0
+}

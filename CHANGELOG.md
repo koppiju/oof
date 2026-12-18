@@ -31,6 +31,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   with the hint to declare `drop` `pub`, pointing at the type when the compiler provides the destructor. The error
   for a forgotten linear value also names the consuming functions of the current module now (`refund(Order o)`),
   except the function the error is in.
+- Fixed (memory safety): a function that stores a link behind one argument and reads it back through another one
+  that reaches the same storage (`&mut shelf` passed twice, a desk that links to the shelf, or a link to the shelf
+  the function stored itself) acted on a link the caller did not see: the caller looked for what the function finds
+  there in its storage as it was before the call. An item moved through such a link, a link returned or stored
+  from it could then dangle without a lifetime check. The caller now resolves the call in its storage with every
+  link the function may store there, and keeps the checks on regions it reaches only through those links.
 - The object invariants follow `replace` on a slot — a field or variable that holds a pointer or an optional
   pointer, as in `replace(&mut this.head, none)` — as the moves it performs: the old value leaves the slot and the
   new one enters it. Before, such a call was a write the inference could not follow, and it gave up the invariants

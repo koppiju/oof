@@ -233,6 +233,12 @@ caller treats all regions it finds behind that argument as one, because a link i
 into storage that the other variable owns. A destructor that moves owned values through the links stored in the
 value it destroys, and a function whose effects are not known, open the regions found there.
 
+What a function finds behind an argument may be a link it stored there itself during the call
+(`s.spot = some(p.here)`, read back through `s` or through another argument that reaches the same shelf). The
+caller therefore looks for these links in its storage as the function may leave it, not only as it was before the
+call. Whether the function reads such a link back is not known, so a region the caller reaches only through it
+is opened rather than merged: its checks stay at run time instead of being proven or turned into errors.
+
 #### Tasks bounded by their join
 
 *Preview.* A task that is given a link to a variable may create links into what the variable owns (a slice of its

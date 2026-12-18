@@ -1,6 +1,6 @@
-//@ compile-fail: destroying `_gone` at the end of the scope, but `keep` may still link into it and is used afterwards
-// `grab` parks the link of its second argument behind the first and stores a link it takes through the parked one
-// behind the third: the effects of the first argument come first, when nothing is parked yet.
+//@ run
+// `grab` stores behind `k` a link taken through the link it parked in the shelf: `keep` may link into
+// `room1`, which is opened at the call; the destruction of the other item keeps its check, which passes.
 use std.io
 
 struct Item(i64 w)
@@ -8,7 +8,6 @@ struct Room([*Item] items)
 struct Player(&mut Room here)
 struct Shelf(?&mut Room spot)
 struct Keep(?&Item l)
-// a link taken through the parked link is stored behind a third parameter
 u0 grab(&mut Shelf s, &mut Player p, &mut Keep k) {
     s.spot = some(p.here)
     if some(r) = s.spot { k.l = some(&*r.items[0]) }
@@ -17,6 +16,7 @@ u0 grab(&mut Shelf s, &mut Player p, &mut Keep k) {
 u8 main() {
     room1 := new Room(new [*Item])
     room1.items.push(new Item(7))
+    room1.items.push(new Item(9))
     mut keep := Keep(none)
     {
         mut player := Player(&mut *room1)
