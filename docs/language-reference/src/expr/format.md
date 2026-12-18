@@ -80,7 +80,9 @@ radix       = "x" | "X" | "o" | "b" ;    // hexadecimal (lower, upper case), oct
 - `precision` is the number of digits after the point of a floating point number (`{x:.2}`), or the maximum length
   of a string.
 - `radix` writes an integer in another base, without prefix; a negative signed integer is written as the bits of
-  its type (`{-1i8:x}` is `ff`).
+  its type (`{-1i8:x}` is `ff`). With `#` (*since 0.0.8*) the prefix `0x`, `0o` or `0b` comes first
+  (`{255u8:#x}` is `0xff`, `{255u8:#X}` is `0xFF`, `{5:#b}` is `0b101`); `0` pads with zeros after the prefix and the
+  width includes it (`{42:#06x}` is `0x002a`).
 - `#`, the alternate form, writes a name qualified by where it is declared: an error id by its error set (`{e:#}`
   is `IoErr::NOT_FOUND` where `{e}` is `NOT_FOUND`), a variant of an enum with a derived `Fmt` by the enum
   (`{c:#}` is `Color::Red` where `{c}` is `Red`; a generic enum is named without its type arguments,
@@ -89,8 +91,8 @@ radix       = "x" | "X" | "o" | "b" ;    // hexadecimal (lower, upper case), oct
   is padded and truncated like a string (`{e:<#20}`).
 
 A specification applies to numbers, `u1`, `char`, strings and error ids. On a value written by its `fmt` only `#`
-applies (any other specification is an error); a radix on a value that is not an integer and `#` on a number,
-`u1`, `char` or string are errors too.
+applies (any other specification is an error); a radix on a value that is not an integer and `#` on a number
+without a radix, `u1`, `char` or string are errors too.
 
 ## Implementing `Fmt`
 

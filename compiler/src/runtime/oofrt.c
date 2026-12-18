@@ -80,6 +80,13 @@ void oofrt_fail(const oofrt_site *site, const char *msg) {
                     site->file, site->line, site->column);
 }
 
+void oofrt_fail_bounds(uint64_t index, uint64_t len, const oofrt_site *site) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "index %llu out of range for length %llu", (unsigned long long)index,
+             (unsigned long long)len);
+    oofrt_fail(site, msg);
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* stack                                                                                         */
 /* --------------------------------------------------------------------------------------------- */
@@ -1004,6 +1011,20 @@ static void oofrt_fill(void *sink, uint8_t fill, size_t n) {
     }
 }
 
+/* the prefix of an integer written in the alternate form of another radix (`{x:#x}`), or NULL */
+static const char *oofrt_radix_prefix(const oofrt_spec *spec) {
+    if (!spec || !spec->alternate) {
+        return NULL;
+    }
+    switch (spec->radix) {
+    case OOFRT_RADIX_HEX:
+    case OOFRT_RADIX_HEX_UPPER: return "0x";
+    case OOFRT_RADIX_OCTAL: return "0o";
+    case OOFRT_RADIX_BINARY: return "0b";
+    default: return NULL;
+    }
+}
+
 /* `bytes` padded to the width of `spec`; numbers are aligned to the right by default and may be padded with zeros
  * after their sign */
 static void oofrt_out_padded(void *sink, const char *bytes, size_t len, const oofrt_spec *spec, bool numeric) {
@@ -1013,10 +1034,12 @@ static void oofrt_out_padded(void *sink, const char *bytes, size_t len, const oo
     }
     size_t pad = spec->width - len;
     if (numeric && spec->zero && spec->align == OOFRT_ALIGN_AUTO) {
-        size_t sign = len > 0 && (bytes[0] == '-' || bytes[0] == '+');
-        oofrt_out(sink, bytes, sign);
+        /* the zeros go after the sign and the radix prefix */
+        size_t lead = len > 0 && (bytes[0] == '-' || bytes[0] == '+');
+        lead += oofrt_radix_prefix(spec) ? 2 : 0;
+        oofrt_out(sink, bytes, lead);
         oofrt_fill(sink, '0', pad);
-        oofrt_out(sink, bytes + sign, len - sign);
+        oofrt_out(sink, bytes + lead, len - lead);
         return;
     }
     uint8_t align = spec->align == OOFRT_ALIGN_AUTO ? (numeric ? OOFRT_ALIGN_RIGHT : OOFRT_ALIGN_LEFT) : spec->align;
@@ -1048,6 +1071,11 @@ static char *oofrt_digits(uint64_t v, const oofrt_spec *spec, char *end) {
 void oofrt_fmt_u64(void *sink, uint64_t v, const oofrt_spec *spec) {
     char buf[66];
     char *p = oofrt_digits(v, spec, buf + sizeof buf);
+    const char *prefix = oofrt_radix_prefix(spec);
+    if (prefix) {
+        p -= 2;
+        memcpy(p, prefix, 2);
+    }
     oofrt_out_padded(sink, p, (size_t)(buf + sizeof buf - p), spec, true);
 }
 

@@ -4,12 +4,13 @@ use super::{Expect, unparen};
 use crate::datastructures::ir::ast::{self, BinOp, UnOp};
 use crate::datastructures::ir::hir::{Arm, ExprId, ExprKind, Lit, PatKind};
 use crate::datastructures::span::Span;
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::numeric::NumClass;
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
-use crate::passes::type_checker::Checker;
+use crate::passes::type_checker::{Checker, path_str};
 use crate::passes::type_checker::infer::InferTable;
 use crate::passes::type_checker::place::PlaceMut;
-use crate::utils::diag::Fix;
+use crate::utils::diag::{Diag, Fix};
 
 fn is_comparison(op: BinOp) -> bool {
     matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne)
@@ -331,8 +332,24 @@ impl<'p> Checker<'p> {
                 let tr = if matches!(op, BinOp::Eq | BinOp::Ne) { "Eq" } else { "Ord" };
                 let d = self
                     .err(span, format!("operator `{}` cannot be applied to values of type `{}`", op.symbol(), ts))
-                    .note(format!("a type parameter supports only the operations of its bounds, and `{tr}` is not one"))
-                    .hint(format!("add the bound `{}: {}` to the type parameter", name, tr));
+                    .note(format!("a type parameter supports only the operations of its bounds, and `{tr}` is not one"));
+                let d = match self.param_bounds_decl(&name) {
+                    Some((module, bounds)) if !bounds.is_empty() => {
+                        let (first, last) = (bounds[0].span, bounds[bounds.len() - 1].span);
+                        let written = bounds.iter().map(path_str).collect::<Vec<_>>().join(" + ");
+                        let d = d.label(module, first.to(last), format!("`{name}` is bounded by `{written}` here"));
+                        let d = match tr == "Eq" && bounds.iter().any(|b| path_str(b) == "Ord") {
+                            true => d.note(
+                                "`Ord` does not include `Eq`: a bound names every trait whose operations the code uses \
+                                 (oof has no supertraits)",
+                            ),
+                            false => d,
+                        };
+                        let title = format!("add `{tr}` to the bounds: `{name}: {written} + {tr}`");
+                        d.fix(Fix::replace(title, Span::new(last.hi, last.hi), format!(" + {tr}")))
+                    }
+                    _ => d.hint(format!("add the bound `{name}: {tr}` to the type parameter")),
+                };
                 self.emit(d);
             }
             (BinOp::Eq | BinOp::Ne, TyKind::Tuple(elems)) => {
@@ -604,9 +621,7 @@ impl<'p> Checker<'p> {
                     .note("only C-like enums convert to integers; the representation of an enum with payloads is \
                            unspecified")
                     .hint("map the variants to integers with `match`"),
-                (TyKind::Int(_), TyKind::Enum { .. }) => d
-                    .note("there is no conversion from integers to enums")
-                    .hint("map the values with `match`"),
+                (TyKind::Int(_), TyKind::Enum { def, .. }) => self.int_to_enum_error(d, *def, &ts),
                 (TyKind::Char, TyKind::Int(_)) | (TyKind::Int(_), TyKind::Char) => d
                     .note("`char` converts only to and from `u8`")
                     .hint("convert through `u8`: `x as u8 as T`"),
@@ -618,6 +633,24 @@ impl<'p> Checker<'p> {
             self.emit(d);
         }
         self.add_expr(ExprKind::Cast(v), target, span, origin)
+    }
+
+    /// Completes `d`, the error for `as` from an integer to the enum `def` (shown as `ts`): there is no such
+    /// conversion, since an integer may name no variant; the hint sketches the `match` that maps the values.
+    fn int_to_enum_error(&self, d: Diag, def: DefId, ts: &str) -> Diag {
+        let d = d.with_label(self.def_label(def, format!("`{ts}` is declared here")));
+        let d = d.note(format!(
+            "there is no conversion from integers to enums: `as` never fails, but an integer may name no variant of \
+             `{ts}`"
+        ));
+        let arms: Vec<String> = self.enums.get(&def).map_or(Vec::new(), |sig| {
+            let unit = sig.variants.iter().filter(|v| v.fields.is_empty());
+            unit.take(3).map(|v| format!("{} => {ts}::{}", v.discriminant, v.name)).collect()
+        });
+        match arms.is_empty() {
+            true => d.hint("map the values with `match`"),
+            false => d.hint(format!("map the values with `match`: `match x {{ {}, _ => .. }}`", arms.join(", "))),
+        }
     }
 
     /// `p as #own T` of a plain raw pointer or an address `from` asserts that the memory is owned by the result: it

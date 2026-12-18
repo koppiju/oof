@@ -181,3 +181,16 @@ fn bare_variant_names_resolve_to_the_variants() {
     assert_eq!(s.resolves("ERR", 1, 0).kind, SymbolKind::Variant);
     assert_eq!(s.resolves("NONE", 2, 0).kind, SymbolKind::Variant);
 }
+
+/// Names in conditions (of globals, parameters and variables) and the traits of `@impl(..)` are uses.
+#[test]
+fn conditions_and_impl_requests_use_names() {
+    let s = symbols(
+        "u32 LIMIT = 10\nu32 base: base > LIMIT = 20\nu32 f(u32 a: a < LIMIT) { u32 x: x < LIMIT = 1\n x + a }\n\
+         @impl(Eq)\nstruct P(u32 v)\nu8 main() { 0 }",
+    );
+    for n in 1..=3 {
+        s.resolves("LIMIT", n, 0);
+    }
+    assert_eq!(s.at("Eq", 0).kind, SymbolKind::Trait);
+}

@@ -21,7 +21,11 @@ fn c_like_enums() {
     assert!(
         reprs.contains(&"u8".to_string()) && reprs.contains(&"u16".to_string()) && reprs.contains(&"i8".to_string())
     );
-    err("@copy enum Color(Red, Green)\nu8 main() { Color d = 2 as Color; 0 }", "no conversion from integers to enums");
+    err_labeled(
+        "@copy enum Color(Red, Green)\nu8 main() { Color d = 2 as Color; 0 }",
+        "hint: map the values with `match`: `match x { 0 => Color::Red, 1 => Color::Green, _ => .. }`",
+        &["`Color` is declared here"],
+    );
     err("@copy enum E(A = 1, B = 1)\nu8 main() { 0 }", "same discriminant");
     err("@copy enum Color(Red, Green)\nu8 main() { x := Color::Red < Color::Green; 0 }", "cannot be applied");
     // a C-like enum without `@copy` is a move type and may have a destructor

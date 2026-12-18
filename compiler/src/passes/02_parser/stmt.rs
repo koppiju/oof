@@ -99,7 +99,7 @@ impl Parser {
     fn at_typed_decl(&mut self) -> bool {
         let snap = self.snapshot();
         let is_decl = self.ty().is_ok()
-            && self.clean_since(snap)
+            && self.type_parsed_since(snap)
             && self.at_ident()
             && !self.token(0).newline_before
             && (self.nth_is(1, Punct::Eq)

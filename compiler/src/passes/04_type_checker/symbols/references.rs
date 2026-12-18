@@ -86,7 +86,17 @@ impl<'a> Walker<'a, '_> {
 
     fn items(&mut self, items: &'a [ast::Item]) {
         for item in items {
+            self.impl_requests(&item.attrs);
             self.item(item);
+        }
+    }
+
+    /// The traits named by `@impl(..)` among `attrs`.
+    fn impl_requests(&mut self, attrs: &[ast::Attribute]) {
+        for arg in attrs.iter().filter(|a| a.name.name == "impl").flat_map(|a| &a.args) {
+            if let ast::ExprKind::Path { path, .. } = &arg.kind {
+                self.item_path(path);
+            }
         }
     }
 
@@ -124,7 +134,10 @@ impl<'a> Walker<'a, '_> {
             ItemKind::Fn(f) => self.fn_item(item, f),
             ItemKind::Static(s) => {
                 self.ty(&s.ty);
-                self.with_body(self.def_of(item.id), |w| w.expr(&s.value));
+                self.with_body(self.def_of(item.id), |w| {
+                    s.cond.iter().for_each(|c| w.expr(c));
+                    w.expr(&s.value)
+                });
             }
             ItemKind::Trait(t) => {
                 self.generic_bounds(&t.generics);
@@ -189,7 +202,10 @@ impl<'a> Walker<'a, '_> {
     fn fn_item(&mut self, item: &ast::Item, f: &'a ast::FnItem) {
         self.generic_bounds(&f.sig.generics);
         self.ty(&f.sig.ret);
-        f.sig.params.iter().for_each(|p| self.ty(&p.ty));
+        for p in &f.sig.params {
+            self.ty(&p.ty);
+            p.cond.iter().for_each(|c| self.expr(c));
+        }
         f.sig.errset.iter().for_each(|p| self.item_path(p));
         if let Some(block) = &f.body {
             self.with_body(self.def_of(item.id), |w| w.block(block));
@@ -229,7 +245,10 @@ impl<'a> Walker<'a, '_> {
             ast::TypeKind::Tuple(elems) => elems.iter().for_each(|t| self.ty(t)),
             ast::TypeKind::Fn { ret, params, errset, .. } => {
                 self.ty(ret);
-                params.iter().for_each(|p| self.ty(&p.ty));
+                for p in params {
+                    self.ty(&p.ty);
+                    p.cond.iter().for_each(|c| self.expr(c));
+                }
                 errset.iter().for_each(|p| self.item_path(p));
             }
         }
@@ -347,8 +366,9 @@ impl<'a> Walker<'a, '_> {
     fn block(&mut self, block: &ast::Block) {
         for stmt in &block.stmts {
             match &stmt.kind {
-                ast::StmtKind::Local { ty, init, .. } => {
+                ast::StmtKind::Local { ty, cond, init, .. } => {
                     ty.iter().for_each(|t| self.ty(t));
+                    cond.iter().for_each(|c| self.expr(c));
                     init.iter().for_each(|e| self.expr(e));
                 }
                 ast::StmtKind::Unpack { value, .. } => self.expr(value),

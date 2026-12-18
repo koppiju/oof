@@ -77,7 +77,9 @@ string literals, meet in the slice type: `if c { "yes" } else { "no" }` has type
 - integer ↔ integer: truncation or extension (two's complement); never panics,
 - integer ↔ floating point: rounding toward zero, saturating at the bounds, `NaN` becomes `0`,
 - `char` ↔ `u8`, `u1` → integer (`false` = 0, `true` = 1),
-- enum without payload → integer (its discriminant),
+- enum without payload → integer (its discriminant). The reverse does not exist: `as` never fails, but an integer
+  may name no variant; map the values with `match` (`match b { 0 => Color::Red, 1 => Color::Green, _ => .. }`,
+  the error sketches it with the enum's variants),
 - link → raw pointer of the same mutability, raw pointer ↔ `usize`; a link to an array `&[T; N]` also converts to a
   pointer to its first element (`"text" as #char`, *since 0.0.7*),
 - raw pointer → raw pointer of any pointee and mutability: `p as #u8`, `p as #mut Header` (*since 0.0.7*; like

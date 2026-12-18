@@ -297,3 +297,14 @@ fn owning_raw_pointers() {
         "cannot assign to this place",
     );
 }
+
+/// `x.f(..)` with a field `f` holding a function pointer names the field and proposes `(x.f)(..)`.
+#[test]
+fn calling_a_function_pointer_field_like_a_method() {
+    let src = "struct Route(fn u32 (u32) handler)\nu32 twice(u32 x) { x * 2 }\nu8 main() {\n r := Route(twice)\n return r.handler(3) as u8\n}";
+    let d = error_with(src, "`handler` is a field of `Route`, not a method");
+    assert_eq!(d.labels_by_line(src), vec!["1: the field `handler` holds a function pointer `fn u32 (u32)`"]);
+    let fixed = d.fixed(src);
+    assert!(fixed.contains("return (r.handler)(3) as u8"), "{fixed}");
+    ok(&fixed);
+}

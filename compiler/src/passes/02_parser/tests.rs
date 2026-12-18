@@ -1927,3 +1927,19 @@ fn global_conditions() {
     let ItemKind::Static(s) = only_item("smu u32 n: n > 10 = 20").kind else { panic!() };
     assert_eq!((s.modifier, s.cond.is_some()), (DeclModifier::Smu, true));
 }
+
+/// `T[] x` (as in C or Java) names the whole element type and is still parsed as a declaration.
+#[test]
+fn brackets_after_a_type() {
+    let src = "u0 f() {\n    []char[] inputs = [\"a\"]\n}";
+    let (module, errors) = parse_module(src);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let e = &errors[0];
+    assert_eq!(e.msg, "`[]` after a type: array types are written with the brackets first");
+    assert_eq!(&src[e.span.lo..e.span.hi], "[]");
+    assert_eq!(e.labels.iter().map(|(s, m)| (&src[s.lo..s.hi], m.as_str())).collect::<Vec<_>>(), [("[]char", "the element type `[]char`")]);
+    assert!(e.notes.contains(&"hint: write `[[]char; N]` with the number of elements, or `[[]char]`".to_string()));
+    let ItemKind::Fn(f) = &module.items[0].kind else { panic!() };
+    assert_eq!(block_sx(f.body.as_ref().unwrap()), "{(local None []char inputs [\"a\"])}");
+    assert_eq!(module_errors("u32[] x = 1").len(), 1);
+}

@@ -3,6 +3,7 @@ pi = 3.14, oof!, {braces}, true, c
 42
 plain
 no newline ff 11111111    -5
+0xff 0xFF 0o10 0b101 0xff 0x002a   0x2a|
 p = Point(x: 1, y: -2)
 Line(a: Point(x: 0, y: 0), b: Point(x: 1, y: -2), name: ab)
 42-Point(x: 1, y: -2)

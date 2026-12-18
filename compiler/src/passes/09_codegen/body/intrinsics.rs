@@ -227,9 +227,10 @@ fn c_spec(spec: &FormatSpec) -> String {
     };
     let precision = spec.precision.map_or(-1, |p| p as i64);
     format!(
-        "&(oofrt_spec){{{}, {align}, {}, {radix}, {}, {precision}}}",
+        "&(oofrt_spec){{{}, {align}, {}, {radix}, {}, {}, {precision}}}",
         spec.fill,
         u8::from(spec.zero),
+        u8::from(spec.alternate && spec.has_radix()),
         spec.width
     )
 }

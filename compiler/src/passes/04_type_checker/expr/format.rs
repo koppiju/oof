@@ -348,7 +348,8 @@ impl<'p> Checker<'p> {
     }
 
     /// The format specification must fit the value: a radix only for integers, the alternate form `#` only for error
-    /// ids and values written by their `Fmt`, any other specification only for the values the intrinsics write.
+    /// ids, integers in another radix and values written by their `Fmt`, any other specification only for the values
+    /// the intrinsics write.
     fn check_spec(&mut self, kind: &HoleKind, t: TyId, spec: FormatSpec, span: Span) {
         if spec == FormatSpec::default() {
             return;
@@ -363,12 +364,11 @@ impl<'p> Checker<'p> {
             _ if spec.has_radix() && !matches!(self.kind_of(t), TyKind::Int(_)) => {
                 Some("`x`, `X`, `o` and `b` write integers in another radix")
             }
-            _ if spec.alternate && !matches!(self.kind_of(t), TyKind::Errset(_)) => {
-                Some(
-                    "`#` writes an error id with its error set (`IoErr::NOT_FOUND`) and a value implementing `Fmt` in \
-                     its alternate form (an enum variant with its enum, `Color::Red`)",
-                )
-            }
+            _ if spec.alternate && !matches!(self.kind_of(t), TyKind::Errset(_)) && !spec.has_radix() => Some(
+                "`#` writes an error id with its error set (`IoErr::NOT_FOUND`), an integer in another radix with its \
+                 prefix (`{b:#x}` is `0xff`), and a value implementing `Fmt` in its alternate form (an enum variant \
+                 with its enum, `Color::Red`)",
+            ),
             _ => None,
         };
         if let Some(note) = problem {

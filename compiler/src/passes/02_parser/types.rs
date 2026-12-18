@@ -1,6 +1,9 @@
 //! Types (`types/index.md`).
 
-use super::{PResult, Parser};
+use super::{PResult, ParseError, Parser, Snapshot};
+
+/// The error for `char[]`.
+const TRAILING_BRACKETS: &str = "`[]` after a type: array types are written with the brackets first";
 use crate::datastructures::ir::ast::{FnTypeParam, GenericParam, Ident, Path, Type, TypeKind};
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
 use crate::datastructures::capabilities::Capability;
@@ -31,7 +34,14 @@ impl Parser {
     }
 
     pub(super) fn ty(&mut self) -> PResult<Type> {
-        self.nested(|p| p.ty_inner())
+        self.type_nesting += 1;
+        let ty = self.nested(|p| p.ty_inner());
+        self.type_nesting -= 1;
+        let ty = ty?;
+        if self.type_nesting == 0 && self.at(Punct::LBracket) && self.nth_is(1, Punct::RBracket) {
+            self.trailing_brackets(&ty);
+        }
+        Ok(ty)
     }
 
     fn ty_inner(&mut self) -> PResult<Type> {
@@ -101,12 +111,39 @@ impl Parser {
             }
             TokenKind::Ident(_) | TokenKind::Keyword(Keyword::SelfType) => {
                 let path = self.path()?;
-                let args = if self.at(Punct::LBracket) { self.type_list(Punct::LBracket, Punct::RBracket)? } else { vec![] };
+                // `T[]` is no list of type arguments: `ty` reports the brackets after the whole type
+                let args = match self.at(Punct::LBracket) && !self.nth_is(1, Punct::RBracket) {
+                    true => self.type_list(Punct::LBracket, Punct::RBracket)?,
+                    false => vec![],
+                };
                 TypeKind::Path { path, args }
             }
             _ => return Err(self.unexpected("type")),
         };
         Ok(Type { kind, span: self.span_from(lo) })
+    }
+
+    /// Whether the type parsed since `s` is complete: its only errors are `[]` after a type, which the parser skips
+    /// (so that `char[] x = ..` is still recognized as a declaration).
+    pub(super) fn type_parsed_since(&self, s: Snapshot) -> bool {
+        self.errors_since(s).iter().all(|e| e.msg == TRAILING_BRACKETS)
+    }
+
+    /// Reports and skips `[]` after the type `elem` (`char[] x`, as in C or Java): the brackets of array types come
+    /// first in oof.
+    fn trailing_brackets(&mut self, elem: &Type) {
+        let elem_text = type_text(elem);
+        let brackets_lo = self.span().lo;
+        self.bump();
+        self.bump();
+        let mut error = ParseError::new(TRAILING_BRACKETS, self.span_from(brackets_lo));
+        error.labels.push((elem.span, format!("the element type `{elem_text}`")));
+        error.notes.push(format!(
+            "an array of `{elem_text}` is written `[{elem_text}; N]` (N elements), a growable array `[{elem_text}]` \
+             and a slice `[]{elem_text}`"
+        ));
+        error.notes.push(format!("hint: write `[{elem_text}; N]` with the number of elements, or `[{elem_text}]`"));
+        self.push_error(error);
     }
 
     /// After `#`: `own` is the modifier of an owning raw pointer (`#own T`, D128) if a type follows; otherwise it is
@@ -383,3 +420,31 @@ enum Parenthesized {
     Tuple(Vec<Type>),
 }
 
+
+/// `ty` in source syntax, for messages (array lengths and function types are abbreviated).
+fn type_text(ty: &Type) -> String {
+    let m = |mutable: bool| if mutable { "mut " } else { "" };
+    match &ty.kind {
+        TypeKind::Path { path, args } => {
+            let names: Vec<&str> = path.segments.iter().map(|s| s.name.as_str()).collect();
+            let args: Vec<String> = args.iter().map(type_text).collect();
+            match args.is_empty() {
+                true => names.join("::"),
+                false => format!("{}[{}]", names.join("::"), args.join(", ")),
+            }
+        }
+        TypeKind::SelfType => "Self".into(),
+        TypeKind::Optional(t) => format!("?{}", type_text(t)),
+        TypeKind::Owner { mutable, target } => format!("*{}{}", m(*mutable), type_text(target)),
+        TypeKind::Link { mutable, target } => format!("&{}{}", m(*mutable), type_text(target)),
+        TypeKind::Raw { mutable, own, target } => {
+            format!("#{}{}{}", if *own { "own " } else { "" }, m(*mutable), type_text(target))
+        }
+        TypeKind::Slice { mutable, elem } => format!("[]{}{}", m(*mutable), type_text(elem)),
+        TypeKind::Array { elem, .. } => format!("[{}; ..]", type_text(elem)),
+        TypeKind::Buffer(t) => format!("[{}]", type_text(t)),
+        TypeKind::Smu(t) => format!("smu {}", type_text(t)),
+        TypeKind::Tuple(elems) => format!("({})", elems.iter().map(type_text).collect::<Vec<_>>().join(", ")),
+        TypeKind::Fn { .. } => "fn ..".into(),
+    }
+}
