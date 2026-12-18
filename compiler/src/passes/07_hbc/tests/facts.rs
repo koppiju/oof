@@ -120,10 +120,16 @@ fn an_optional_known_to_be_none_is_overwritten_without_a_check() {
 /// assignment of `none` establishes it again.
 #[test]
 fn the_none_fact_ends_at_a_possible_write() {
-    for before in ["*other = new Node(0, none, none)", "fill(&mut curr.next)", "fill(other)", "curr = head"] {
+    for before in ["*other = new Node(0, none, none)", "fill(&mut curr.next)", "fill(other)"] {
         let o = run(&append(before));
         assert!(!o.all_proven("append", RtKind::LifetimeCheck), "{before}");
     }
+    // the new node links to the last node, which the store at the head may destroy (if the new node linked to the
+    // head itself, no link into the nodes would exist anywhere, and the store would need no check for that reason)
+    let moved_back = append("last := curr\n curr = head").replace("none, curr) }", "none, last) }");
+    assert!(!run(&moved_back).all_proven("append", RtKind::LifetimeCheck), "curr = head");
+    let o = run(&append("curr = head"));
+    assert!(o.all_proven("append", RtKind::LifetimeCheck), "only links to `h` itself are stored in its nodes");
     let o = run(&append("fill(&mut curr.next)\n curr.next = none"));
     let verdicts = o.verdicts("append", RtKind::LifetimeCheck);
     assert_eq!(residual(&verdicts), 1, "only the overwrite with `none` is checked: {verdicts:?}");

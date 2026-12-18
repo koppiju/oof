@@ -162,8 +162,11 @@ fn is_int(c: &Checked, body: &Body, op: &Operand) -> bool {
 #[test]
 fn library_bookkeeping_serves_only_the_programs_checks() {
     let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("liboof-keeps-a-slice.oof");
-    let src = "use std.io\nuse std.str\nu8 main() {\n    line := str::copy(\"  padded  \")\n    \
-               name := str::trim(line)\n    io::println(f\"[{name}]\")\n    0\n}\n";
+    // the trimmed slice is stored in `k.s`, which is cleared only on one path before `line` is overwritten
+    let src = "use std.io\nuse std.str\nstruct Keep(?[]char s)\nu0 stash(&mut Keep k, []char s) { k.s = some(s) }\n\
+               u8 main() {\n    mut k := new Keep(none)\n    mut line := str::copy(\"  padded  \")\n    \
+               stash(&mut *k, str::trim(line))\n    if some(s) = k.s { io::println(f\"[{s}]\") }\n    \
+               if line.len > 3 { k.s = none }\n    line = str::copy(\"done\")\n    io::println(line)\n    0\n}\n";
     std::fs::write(&file, src).unwrap();
     let compiled = compile(&file, None, Options::default()).unwrap();
     let entries: Vec<_> = compiled.report.items.iter().flat_map(|i| &i.entries).collect();

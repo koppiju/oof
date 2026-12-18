@@ -88,9 +88,31 @@ pub(crate) fn isolation_roots(rel: &TypeRel, body: &Body, mode: CaptureMode, arg
     heap
 }
 
-/// Possible root types of the targets of a link (or slice, or optional of those) of type `ty`.
+/// Possible root types of the targets of the links a value of type `ty` holds: a link (or slice, or optional of
+/// those), or a value that carries links (a struct, enum or array of links, also in heap storage it owns). Every
+/// link of the value has one of the link types stored in it, so its target lies in a root that stores the link's
+/// target type inline; all root types if the type is not known or holds no link type the analysis can name.
 pub(crate) fn link_target_roots(rel: &TypeRel, ty: Option<TyId>) -> TySet {
-    ty.and_then(|t| link_target(rel, t)).map(|u| rel.containers(u)).unwrap_or_else(TySet::all)
+    carried_roots(rel, ty, &|u| rel.containers(u))
+}
+
+/// The union of `roots_of(u)` over the target types `u` of the links a value of type `ty` carries
+/// ([`TypeRel::carried_link_targets`]); all root types if they are not known.
+fn carried_roots(rel: &TypeRel, ty: Option<TyId>, roots_of: &dyn Fn(TyId) -> TySet) -> TySet {
+    let Some(ty) = ty else { return TySet::all() };
+    if let Some(u) = link_target(rel, ty) {
+        return roots_of(u);
+    }
+    match rel.carried_link_targets(ty) {
+        Some(targets) if !targets.is_empty() => {
+            let mut out = TySet::default();
+            for u in targets {
+                out.extend(&roots_of(u));
+            }
+            out
+        }
+        _ => TySet::all(),
+    }
 }
 
 /// Possible root types of the link stored in a retained place.
@@ -169,10 +191,7 @@ impl Retains {
 /// [`retain_roots`], but links into locals of the body (`Tgt::Local`) are left out, and links of unknown origin
 /// count by [`TypeRel::heap_containers`].
 fn retain_heap_roots(rel: &TypeRel, body: &Body, link: &Place, targets: Option<&BTreeSet<Tgt>>) -> TySet {
-    let any = || {
-        let ty = rel.place_ty(&body.locals, link);
-        ty.and_then(|t| link_target(rel, t)).map(|u| rel.heap_containers(u)).unwrap_or_else(TySet::all)
-    };
+    let any = || carried_roots(rel, rel.place_ty(&body.locals, link), &|u| rel.heap_containers(u));
     match targets {
         Some(ts) if ts.iter().all(|t| matches!(t, Tgt::Local(_))) => TySet::default(),
         _ => any(),

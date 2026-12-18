@@ -23,8 +23,8 @@ fn summaries_detect_retained_parameters() {
     use summaries::Mix;
     let mixes = |f: &str, j: usize| s.mixes(by_name[f], j).into_iter().collect::<Vec<_>>();
     assert_eq!(s.retains(by_name["keep"], 0), Some(false), "the link stays behind `h`, which the caller follows");
-    assert_eq!(mixes("keep", 0), vec![Mix { found: false, behind: 1, reached: false }]);
-    assert_eq!(mixes("forward", 0), vec![Mix { found: false, behind: 1, reached: false }]);
+    assert_eq!(mixes("keep", 0), vec![Mix { found: false, below: false, behind: 1, reached: false }]);
+    assert_eq!(mixes("forward", 0), vec![Mix { found: false, below: false, behind: 1, reached: false }]);
     assert_eq!(s.retains(by_name["read"], 0), Some(false));
     assert_eq!(s.retains(by_name["hold"], 0), Some(false));
     assert_eq!(s.retains(by_name["stash"], 0), Some(true), "a global is nobody's to follow");
@@ -33,7 +33,7 @@ fn summaries_detect_retained_parameters() {
     assert_eq!(s.stores_into(by_name["keep"], 0), Some(false));
     assert_eq!(s.stores_into(by_name["forward"], 1), Some(false));
     assert_eq!(s.stores_into(by_name["fetch"], 0), Some(true), "a link of unknown origin is stored behind `h`");
-    assert_eq!(mixes("peek", 0), vec![Mix { found: true, behind: 1, reached: false }], "a link found behind `h`");
+    assert_eq!(mixes("peek", 0), vec![Mix { found: true, below: false, behind: 1, reached: false }], "a link found behind `h`");
     assert_eq!(s.leaks(by_name["peek"], 0), Some(false));
     assert_eq!(s.leaks(by_name["leak"], 0), Some(true), "a link read from what `h` points at is kept");
     assert_eq!(s.retains(by_name["leak"], 0), Some(false), "but not the link to `h` itself");

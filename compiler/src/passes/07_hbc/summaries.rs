@@ -25,6 +25,10 @@
 //! - `returns_foreign`: the function may return a link that is not derived from its parameters (a link read from a
 //!   global or through a raw pointer, a link into storage of its own, the result of a callee that does so). The
 //!   result of a call of a function without it points only into what the arguments give access to.
+//! - `returns(i)`: how a returned link may be derived from parameter `i` ([`Returned`]): it points into the storage
+//!   root link parameter `i` points into, into heap storage that root owns, or it is a link the callers stored in
+//!   what the parameter gives access to (or derived from one). The result of a call is derived from an argument
+//!   only in the ways its parameter is returned.
 //! - `destroys`: the root types of the heap objects (and element buffers) the function may destroy, overwrite or
 //!   relocate while it runs, including in its callees, and of the roots whose link counts the checks of those
 //!   destructions read (see `lifetime::destruction_roots`: the root containing a place destroyed by a checked
@@ -64,11 +68,30 @@ pub(crate) struct Mix {
     /// what is stored is a link the callers stored in what the source parameter gives access to; otherwise the
     /// link parameter itself, or a link derived from it
     pub found: bool,
+    /// what is stored is a link into heap storage owned by the storage the source parameter points into
+    /// (`Tgt::ParamOwned`), not into that storage itself: it stays valid where the storage itself moves
+    pub below: bool,
     /// the parameter behind which it is stored
     pub behind: usize,
     /// it is stored into storage reached through the links found behind that parameter; otherwise into the storage
     /// the parameter points into, or storage owned by it
     pub reached: bool,
+}
+
+/// How a link returned by a function may be derived from one of its parameters.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Returned {
+    /// into the storage root the link parameter points into (`Tgt::Param`)
+    pub direct: bool,
+    /// into heap storage owned by that root (`Tgt::ParamOwned`)
+    pub owned: bool,
+    /// a link the callers stored in what the parameter gives access to, or a link derived from one (`Tgt::Carried`)
+    pub found: bool,
+}
+
+impl Returned {
+    /// What an unknown callee may return.
+    pub(crate) const ANY: Returned = Returned { direct: true, owned: true, found: true };
 }
 
 /// Where a function may store the links it is given through one parameter.
@@ -93,6 +116,8 @@ pub(crate) struct Summaries {
     pub stores_into: HashMap<DefId, Vec<bool>>,
     /// per function with a body: whether it may return a link that is not derived from its parameters
     pub returns_foreign: HashMap<DefId, bool>,
+    /// per function with a body: how its result may be derived from parameter `i`
+    pub returns: HashMap<DefId, Vec<Returned>>,
     /// per function with a body: root types it may destroy or relocate (including in callees)
     pub destroys: HashMap<DefId, TySet>,
     /// per function with a body: whether the metadata of the root parameter `i` points into may be used (empty
@@ -136,6 +161,11 @@ impl Summaries {
     /// Whether `f` may return a link that is not derived from its parameters; `None` for unknown callees.
     pub fn returns_foreign(&self, f: DefId) -> Option<bool> {
         self.returns_foreign.get(&f).copied()
+    }
+
+    /// How the result of `f` may be derived from its parameter `i` (in every way for unknown callees).
+    pub fn returns(&self, f: DefId, i: usize) -> Returned {
+        self.returns.get(&f).and_then(|v| v.get(i)).copied().unwrap_or(Returned::ANY)
     }
 
     /// Whether `f` may store links into the storage its parameter `i` gives access to; `None` for unknown callees.
@@ -247,6 +277,7 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
         departs: bodies.keys().map(|d| (*d, false)).collect(),
         departs_into: no_params(bodies),
         returns_foreign: bodies.keys().map(|d| (*d, false)).collect(),
+        returns: bodies.iter().map(|(d, b)| (*d, vec![Returned::default(); b.arg_count])).collect(),
         mixes: bodies.iter().map(|(d, b)| (*d, vec![Mixed::default(); b.arg_count])).collect(),
         stores_into: no_params(bodies),
         destroys: defs.iter().map(|d| (*d, local_destroys(rel, &bodies[d]))).collect(),
@@ -273,6 +304,11 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
             changed |= mark(sums.departs_into.get_mut(d).expect("summary"), into);
             if !sums.returns_foreign[d] && returns_foreign(rel, body, &sums) {
                 sums.returns_foreign.insert(*d, true);
+                changed = true;
+            }
+            let returned = returned_params(rel, body, &sums);
+            if returned != sums.returns[d] {
+                sums.returns.insert(*d, returned);
                 changed = true;
             }
             let mixed = mixed_params(rel, body, &sums);
@@ -395,6 +431,24 @@ fn returns_foreign(rel: &TypeRel, body: &Body, sums: &Summaries) -> bool {
     found
 }
 
+/// How `body` may derive a link it returns from each of its parameters (the `returns` summary, with the current
+/// summaries of the callees; it only grows, since the targets of every holder grow with the callees' summaries).
+fn returned_params(rel: &TypeRel, body: &Body, sums: &Summaries) -> Vec<Returned> {
+    let mut out = vec![Returned::default(); body.arg_count];
+    LinkFlow::new(rel, body, sums).run(&mut |_, e| {
+        let Event::Escape(targets, Escape::Returned) = e else { return };
+        for t in targets {
+            let Some(r) = t.param().and_then(|i| out.get_mut(i as usize)) else { continue };
+            match t {
+                Tgt::Param(_) => r.direct = true,
+                Tgt::ParamOwned(_) => r.owned = true,
+                _ => r.found = true,
+            }
+        }
+    });
+    out
+}
+
 /// For every parameter `j` of `body`, the parameters behind which a link given through `j` may be stored (the
 /// `mixes` summary, with the current summaries of the callees).
 fn mixed_params(rel: &TypeRel, body: &Body, sums: &Summaries) -> Vec<Mixed> {
@@ -404,9 +458,9 @@ fn mixed_params(rel: &TypeRel, body: &Body, sums: &Summaries) -> Vec<Mixed> {
         let Event::Mixes { from, into } = e else { return };
         for t in from {
             let Some(mixed) = t.param().and_then(|j| out.get_mut(j as usize)) else { continue };
-            let found = matches!(t, Tgt::Carried(_));
-            let behind =
-                |d: &Tgt| Some(Mix { found, behind: d.param()? as usize, reached: matches!(d, Tgt::Carried(_)) });
+            let (found, below) = (matches!(t, Tgt::Carried(_)), matches!(t, Tgt::ParamOwned(_)));
+            let reached = |d: &Tgt| matches!(d, Tgt::Carried(_));
+            let behind = |d: &Tgt| Some(Mix { found, below, behind: d.param()? as usize, reached: reached(d) });
             mixed.extend(into.iter().filter_map(behind));
         }
     });

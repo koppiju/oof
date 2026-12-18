@@ -1,0 +1,40 @@
+//@ run
+//@ report: (with 0 bookkeeping operations)
+// A priority queue of owners: sifting swaps two elements of the queue's array. Both values stay in the element
+// storage they were in, which its elements never own, so the swaps need no ownership check (and `mirror`, which
+// swaps two fields of one object, needs none either). Indices are below the length by construction here.
+use std.io
+
+struct Tree(u32 weight, ?*mut Tree left, ?*mut Tree right)
+
+struct Queue([*mut Tree] items)
+
+u0 lightest_first(&mut Queue q) {
+    for i in 1..q.items.len {
+        if q.items[i].weight < q.items[0].weight {
+            swap(&mut q.items[0], &mut q.items[i])
+        }
+    }
+}
+
+u0 mirror(&mut Tree t) {
+    swap(&mut t.left, &mut t.right)
+    if some(l) = &mut t.left { mirror(l) }
+    if some(r) = &mut t.right { mirror(r) }
+}
+
+u32 leftmost(&Tree t) {
+    if some(l) = &t.left { leftmost(l) } else { t.weight }
+}
+
+u8 main() {
+    mut q := Queue(new [*mut Tree])
+    q.items.push(new Tree(5, none, none))
+    q.items.push(new Tree(9, some(new Tree(1, none, none)), some(new Tree(2, none, none))))
+    q.items.push(new Tree(3, none, none))
+    lightest_first(&mut q)
+    io::println(f"{q.items[0].weight} {q.items[2].weight}")
+    for t in &mut q.items { mirror(&mut **t) }
+    io::println(f"{leftmost(&*q.items[1])}")
+    0
+}
