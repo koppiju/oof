@@ -13,6 +13,7 @@ use std::process::{Command, Stdio};
 use oof::datastructures::instrumentation::{EntryKind, Report};
 use oof::driver::{Options, compile};
 use oof::passes::resolver::{Layer, Library};
+use oof::utils::core_dumps::disable_core_dumps;
 
 /// The programs that exercise the library: the module tests and the examples.
 fn library_programs() -> Vec<PathBuf> {
@@ -99,6 +100,7 @@ fn library_bookkeeping_serves_only_the_programs_checks() {
 
 /// Builds the program `source` (named `name`) into the test directory and returns the executable.
 fn build_program(name: &str, source: &str) -> PathBuf {
+    disable_core_dumps();
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
     let src = dir.join(format!("liboof-{name}.oof"));
     std::fs::write(&src, source).unwrap();
@@ -109,6 +111,7 @@ fn build_program(name: &str, source: &str) -> PathBuf {
 
 /// Builds the example `name` into the test directory and returns the executable.
 fn build_example(name: &str) -> PathBuf {
+    disable_core_dumps();
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/liboof").join(format!("{name}.oof"));
     let exe = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("liboof-{name}"));
     compile(&src, Some(&exe), Options::default()).unwrap_or_else(|e| panic!("{name}: {}", e.join("\n")));

@@ -1,0 +1,33 @@
+/* The interface between the runtime and the SAL port `posix` (design of liboof §7): everything the runtime needs
+ * of its environment. The runtime uses only these declarations (and C11 atomics); the port implements them in
+ * oofrt_port_posix.c. A port for another environment (a board without an OS) supplies its own pair of files:
+ * `OOFPORT_TLS` may be empty on a target without threads, and the thread functions may fail. */
+#ifndef OOFRT_PORT_POSIX_H
+#define OOFRT_PORT_POSIX_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* the storage class of thread-local variables: the runtime's per-thread state and the `@tls` globals of
+ * programs */
+#define OOFPORT_TLS _Thread_local
+
+/* heap blocks aligned for every type the compiler generates (16 bytes); NULL when no memory is left */
+void *oofport_alloc(size_t size);
+void *oofport_zalloc(size_t size);
+void *oofport_realloc(void *p, size_t size);
+void oofport_free(void *p);
+/* best-effort output of panic messages (standard error) */
+void oofport_panic_write(const char *bytes, size_t len);
+_Noreturn void oofport_abort(void);
+/* threads: a handle fits into a uintptr_t; 0 on success */
+int oofport_thread_start(uintptr_t *thread, void *(*run)(void *), void *arg);
+int oofport_thread_join(uintptr_t thread);
+void oofport_thread_yield(void);
+/* blocks while `*addr == expected` until a wake on `addr`, at most `timeout_ns` (0: no limit), or spuriously;
+ * wakes one or all waiters */
+void oofport_wait(uint32_t *addr, uint32_t expected, uint64_t timeout_ns);
+void oofport_wake(uint32_t *addr, bool all);
+
+#endif

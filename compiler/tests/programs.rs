@@ -15,6 +15,7 @@ use std::process::Command;
 use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr};
 use oof::driver::{compile, Options};
 use oof::passes::report;
+use oof::utils::core_dumps::disable_core_dumps;
 
 #[derive(Debug, Default)]
 struct Directives {
@@ -62,11 +63,14 @@ fn directives(src: &str) -> Directives {
 
 /// Compiles `path` with the given options into `exe` and runs it.
 fn build_and_run(path: &Path, exe: &Path, options: Options) -> Result<std::process::Output, String> {
+    disable_core_dumps();
     compile(path, Some(exe), options).map_err(|errs| format!("compilation failed:\n{}", errs.join("\n")))?;
     Command::new(exe).output().map_err(|e| format!("cannot run {}: {e}", exe.display()))
 }
 
 fn run_program(path: &Path, repr: OwnershipRepr) -> Result<(), String> {
+    // expected panics abort: no core dumps for them
+    disable_core_dumps();
     let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let d = directives(&src);
     let name = path.file_stem().unwrap().to_string_lossy().into_owned();
@@ -197,6 +201,7 @@ fn programs_interleaved_repr() {
 /// the C compiler cannot build with ThreadSanitizer.
 #[test]
 fn concurrent_programs_are_race_free() {
+    disable_core_dumps();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs");
     let out_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("programs-tsan");
     std::fs::create_dir_all(&out_dir).unwrap();

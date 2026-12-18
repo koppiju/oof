@@ -241,6 +241,8 @@ fn have_cc() -> bool {
 }
 
 fn out_path(name: &str) -> PathBuf {
+    // the executables are run, and expected panics abort: no core dumps for them
+    oof::utils::core_dumps::disable_core_dumps();
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("codegen");
     std::fs::create_dir_all(&dir).unwrap();
     dir.join(name)

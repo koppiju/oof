@@ -114,6 +114,8 @@ impl Mono<'_> {
             self.fmt_value(&mut b, self_ty)
         } else if Some(member) == lang.eq_fn && self.is_derived_eq(self_ty) {
             self.eq_derived(&mut b, self_ty)
+        } else if Some(member) == lang.hash_fn {
+            self.hash_derived(&mut b, self_ty)
         } else if Some(member) == lang.eq_fn {
             let (l, r) = self.deref_params(&mut b, self_ty);
             let bool_ty = self.typed.common.bool;

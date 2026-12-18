@@ -131,6 +131,54 @@ starts, so that its output follows what was printed before.
 `usize copy[T: Copy]([]mut T dst, []T src)` (as many elements as both have): element copies between slices and
 growable arrays, proven statically.
 
+## `std.hash`
+
+*Since 0.0.8.* `Hash` is the trait of values that can be fed to a `Hasher` (FNV-1a over 32 bits: fast, not for
+keys an attacker chooses): `u0 .hash(&mut Hasher h)`. The numbers, `char`, `u1`, `[]char`, `[char]`, `[]u8` and
+`[u8]` implement it, and `@impl(Hash)` makes the compiler implement it for a struct or an enum (field by field).
+`Hasher()` starts a hash, `h.write_u8`, `h.write_u64`, `h.write_bytes`, `h.write_text` feed it and `h.finish()`
+gives the result; `hash_of(&x)` does all of it for one value. Equal values (`==`) must feed the same bytes.
+
+## `std.collections`
+
+*Since 0.0.8.* Containers that own their elements. Keys and elements are compared with `==` (the `Eq` trait; text
+and bytes implement it) and hashed with `Hash`:
+
+```oof
+use std.collections::{ Map }
+use std.io
+use std.str
+
+u8 main() {
+    mut ages := Map[[char], u32]()
+    discard ages.insert(str::copy("ada"), 36)
+    discard ages.insert(str::copy("alan"), 41)
+    key := str::copy("ada")
+    io::println(f"{ages.get_copy(&key) ?? 0} {ages.len()}")     // 36 2
+    0
+}
+```
+
+| Type | Operations |
+|---|---|
+| `Map[K: Hash + Eq, V]` | `Map[K, V]()`, `len`, `is_empty`, `contains(&K)`, `insert(K, V) → ?V` (the old value), `remove(&K) → ?V`, `get(&K) → ?&V`, `clear`; with `V: Copy` `get_copy(&K) → ?V` and `values() → [V]`; with `K: Copy` `keys() → [K]` |
+| `Set[T: Hash + Eq]` | `Set[T]()`, `len`, `is_empty`, `contains(&T)`, `insert(T) → u1` (whether it was new), `remove(&T) → u1`, `clear`; with `T: Copy` `elements() → [T]` |
+| `Deque[T]` | `Deque[T]()`, `len`, `is_empty`, `push_back`, `push_front`, `pop_back → ?T`, `pop_front → ?T`, `clear`; with `T: Copy` `get_copy(i)`, `front_copy()`, `back_copy()` |
+| `Heap[T: Ord]` | `Heap[T]()`, `len`, `is_empty`, `push(T)`, `pop() → ?T` (the largest); with `T: Copy` `peek_copy()` |
+
+A `Map` keeps its entries densely, in the order of insertion until a removal moves the last entry into the gap,
+with an open-addressing index over them; `keys()` and `values()` list them in that order. `get` returns a link
+into the map: the compiler rejects programs that change the map while such a link is still used. The functions
+that return elements without removing them otherwise return copies, which keeps the library free of runtime
+checks (see the open problems in the release notes for the shapes the analysis cannot prove yet).
+
+## `std.string`
+
+*Since 0.0.8.* Building text into new `[char]`: `join([][char] parts, []char sep)`,
+`join_slices([][]char parts, []char sep)`, `replace(s, from, to)` (left to right, without overlaps) and
+`repeat(s, n)`. `copy`, `concat`, `split` and the case conversions are in `std.str`; an f-string becomes text with
+`f"..".to_str()`.
+
 ## `std.str`
 
 Byte-string helpers on `[]char` (characters are bytes; Unicode is planned for `std.utf`): `equal`, `starts_with`,

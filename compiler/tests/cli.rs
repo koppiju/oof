@@ -192,6 +192,7 @@ fn no_cycle_checks_removes_and_reports_the_ownership_checks() {
         .output()
         .expect("failed to run the compiler");
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    oof::utils::core_dumps::disable_core_dumps();
     let run = Command::new(&exe).output().expect("failed to run the program");
     assert_eq!(String::from_utf8_lossy(&run.stdout), std::fs::read_to_string("tests/programs/header_layout_parent.stdout").unwrap());
 }
@@ -224,6 +225,7 @@ fn ownership_counts(repr: &str) -> [u64; 3] {
         .output()
         .expect("failed to run the compiler");
     assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    oof::utils::core_dumps::disable_core_dumps();
     let run = Command::new(&exe).output().expect("failed to run the program");
     let stderr = String::from_utf8_lossy(&run.stderr);
     let line = stderr.lines().find_map(|l| l.strip_prefix("counts ")).expect("the counts are printed");

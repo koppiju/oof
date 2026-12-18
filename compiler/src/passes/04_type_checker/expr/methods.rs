@@ -105,7 +105,7 @@ impl<'p> Checker<'p> {
                 TyKind::Struct { def, .. } if name.name == "alternate" && Some(def) == self.lang.formatter => {
                     return self.formatter_alternate(def, place, args, span, origin);
                 }
-                TyKind::Buffer(elem) if name.name == "push" || name.name == "pop" => {
+                TyKind::Buffer(elem) if matches!(name.name.as_str(), "push" | "pop" | "swap_remove") => {
                     return self.call_buffer_method(recv, elem, name, args, span, origin);
                 }
                 TyKind::Promise(_) if is_promise_fn(&name.name) => {
@@ -285,7 +285,8 @@ impl<'p> Checker<'p> {
         self.finish_call(def, resolved, vec![link], span, origin)
     }
 
-    /// `b.push(x)` and `b.pop()` of a growable array `b` (which must be a mutable place) with elements `elem`.
+    /// `b.push(x)`, `b.pop()` and `b.swap_remove(i)` of a growable array `b` (which must be a mutable place) with
+    /// elements `elem`.
     fn call_buffer_method(
         &mut self,
         recv: Receiver,
@@ -308,6 +309,9 @@ impl<'p> Checker<'p> {
             let call = self.add_expr(ExprKind::Intrinsic { kind: Intrinsic::Push, args }, unit, span, origin);
             return self.wrap_prelude(resolved.prelude, call);
         }
+        if name.name == "swap_remove" {
+            return self.call_swap_remove(link, elem, args, span, origin);
+        }
         if !args.is_empty() {
             let d = self
                 .err(span, "`pop` takes no arguments")
@@ -318,6 +322,22 @@ impl<'p> Checker<'p> {
         }
         let ot = self.types.optional(elem);
         self.add_expr(ExprKind::Intrinsic { kind: Intrinsic::Pop, args: vec![link] }, ot, span, origin)
+    }
+
+    /// `b.swap_remove(i)` for the link `link` to a growable array with elements `elem`: the call
+    /// `std.prelude::buffer_swap_remove(link, i)`, which removes the element at `i` (moving the last one there) and
+    /// returns it, `none` for `i` past the end.
+    fn call_swap_remove(&mut self, link: ExprId, elem: TyId, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
+        let usize = self.common.usize;
+        let cand = Cand::plain(DefId(u32::MAX), vec![("index".into(), usize)]);
+        let Some(resolved) = self.resolve_overload("swap_remove", &[cand], args, span) else {
+            return self.error_expr(span, origin);
+        };
+        let Some(callee) = self.lang.buffer_swap_remove else { return self.error_expr(span, origin) };
+        let ot = self.types.optional(elem);
+        let call = ExprKind::Call { callee, ty_args: vec![elem], args: vec![link, resolved.args[0]] };
+        let call = self.add_expr(call, ot, span, origin);
+        self.wrap_prelude(resolved.prelude, call)
     }
 
     /// What `name` denotes as a method of a receiver of type `ty` (one step of the automatic dereferencing): the

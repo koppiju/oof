@@ -751,7 +751,10 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     let text = "use src.geo.\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "use src.geo."), ["shapes"]);
     let text = "use std.\nu8 main() { 0 }\n";
-    let std = ["cmp", "env", "fmt", "fs", "io", "mem", "path", "prelude", "process", "random", "str", "time"];
+    let std = [
+        "cmp", "collections", "env", "fmt", "fs", "hash", "io", "mem", "path", "prelude", "process", "random", "str", "string",
+        "time",
+    ];
     assert_eq!(labels(&mut client, text, "use std."), std);
     let text = "use \nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "use "), ["cix", "sal", "src", "std"]);
@@ -822,12 +825,12 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     let text = "u8 main() { 0 }\n@!\n";
     assert!(labels(&mut client, text, "@!").is_empty(), "inner attributes only at the start of a module");
     let text = "@impl(\nstruct P(i32 x)\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@impl("), ["Clone", "Eq", "Fmt"]);
+    assert_eq!(labels(&mut client, text, "@impl("), ["Clone", "Eq", "Fmt", "Hash"]);
     // the traits already listed are not offered again, nor `Clone` for a type with link fields (D138)
     let text = "@impl(Clone, )\nstruct P(i32 x)\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@impl(Clone, "), ["Eq", "Fmt"]);
+    assert_eq!(labels(&mut client, text, "@impl(Clone, "), ["Eq", "Fmt", "Hash"]);
     let text = "@impl()\nstruct P(&i32 r)\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@impl("), ["Eq", "Fmt"]);
+    assert_eq!(labels(&mut client, text, "@impl("), ["Eq", "Fmt", "Hash"]);
     // the arguments of `@impl` are a snippet, every item says what the attribute does
     let text = "@\nstruct P(i32 x)\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "@"), ["copy", "impl", "linear"]);

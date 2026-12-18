@@ -95,6 +95,13 @@ pub struct LangItems {
     pub ordering: Option<DefId>,
     /// `std.cmp::slice_contains`, the membership test `x in s` of arrays and slices (D129)
     pub slice_contains: Option<DefId>,
+    /// `std.hash::Hash` and its member `hash`, and `std.hash::Hasher::write_u64` (for the variant of an enum), if
+    /// the program uses `std.hash`
+    pub hash: Option<DefId>,
+    pub hash_fn: Option<DefId>,
+    pub hasher_write_u64: Option<DefId>,
+    /// `std.prelude::buffer_swap_remove`, the method `swap_remove` of growable arrays
+    pub buffer_swap_remove: Option<DefId>,
     /// `std.cmp::slice_eq` and `std.cmp::slice_order`, the comparisons of arrays and slices (D167)
     pub slice_eq: Option<DefId>,
     pub slice_order: Option<DefId>,
@@ -127,6 +134,8 @@ pub struct GenericItems {
     pub derived_fmt: HashSet<DefId>,
     /// the structs and enums declared `@impl(Eq)` (field-wise comparison, D143)
     pub derived_eq: HashSet<DefId>,
+    /// the structs and enums declared `@impl(Hash)` (field-wise hashing, `std.hash`)
+    pub derived_hash: HashSet<DefId>,
     pub lang: LangItems,
 }
 

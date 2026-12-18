@@ -9,6 +9,8 @@ pub const OOFRT_C: &str = include_str!("../../runtime/oofrt.c");
 /// Source of the part of the SAL port `posix` the runtime stands on (heap, panic output, threads, waiting), included
 /// by `oofrt.c`.
 pub const OOFRT_PORT_C: &str = include_str!("../../runtime/oofrt_port_posix.c");
+/// The interface between the runtime and the port, included by `oofrt.h`.
+pub const OOFRT_PORT_H: &str = include_str!("../../runtime/oofrt_port_posix.h");
 /// Source of the C helpers of the SAL port `posix` (`liboof/sal/posix/sys.oof`).
 pub const SAL_POSIX_C: &str = include_str!("../../runtime/sal_posix.c");
 
@@ -41,6 +43,7 @@ pub fn build_executable_with(c_source: &str, out_path: &Path, extra_flags: &[&st
     write(&dir.join("oofrt.h"), OOFRT_H)?;
     write(&dir.join("oofrt.c"), OOFRT_C)?;
     write(&dir.join("oofrt_port_posix.c"), OOFRT_PORT_C)?;
+    write(&dir.join("oofrt_port_posix.h"), OOFRT_PORT_H)?;
 
     let cc = std::env::var("CC").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "cc".to_string());
     let mut cmd = Command::new(&cc);

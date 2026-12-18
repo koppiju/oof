@@ -20,6 +20,7 @@ fn runtime_c_tests() {
     };
     assert!(status.success(), "compiling the runtime tests failed");
 
+    oof::utils::core_dumps::disable_core_dumps();
     let output = Command::new(&exe).output().expect("failed to run the runtime tests");
     assert!(output.status.success(), "runtime tests failed: {:?}", output);
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "ok");

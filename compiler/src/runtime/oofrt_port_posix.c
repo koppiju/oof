@@ -1,4 +1,4 @@
-/* The part of the SAL port `posix` that the runtime itself stands on (design of liboof §7, step 1): the heap, the
+/* The part of the SAL port `posix` that the runtime itself stands on (interface: oofrt_port_posix.h) (design of liboof §7, step 1): the heap, the
  * panic output, threads, and waiting on an address. It is included by oofrt.c, so it is part of every program;
  * the oof modules `sal.heap`, `sal.rt`, `sal.thread` and `sal.sync` of the port call the same functions
  * (liboof/sal/posix/sys.oof). A port for another environment provides these functions instead; the rest of the

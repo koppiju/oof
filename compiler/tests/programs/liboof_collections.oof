@@ -1,0 +1,72 @@
+//@ run
+// `std.hash`, `std.collections` and `std.string`: maps with text and derived keys, sets, double-ended queues,
+// heaps, and building text. All of it is proven statically.
+use std.collections::{ Deque, Heap, Map, Set }
+use std.hash::{ Hash }
+use std.hash
+use std.io
+use std.str
+use std.string
+
+@copy
+@impl(Hash, Eq)
+struct Point(i32 x, i32 y)
+
+@copy
+@impl(Hash, Eq)
+enum Shape(Dot, Circle(u32 r), Rect(u32 w, u32 h))
+
+u0 maps() {
+    mut m := Map[[char], [char]]()
+    discard m.insert(str::copy("one"), str::copy("eins"))
+    discard m.insert(str::copy("two"), str::copy("zwei"))
+    old := m.insert(str::copy("one"), str::copy("uno")) ?? str::copy("-")
+    k := str::copy("one")
+    if some(v) = m.get(&k) { io::println(f"one = {v}, was {old}, {m.len()} entries") }
+    gone := m.remove(&k) ?? str::copy("-")
+    io::println(f"removed {gone}: {m.contains(&k)}, {m.len()} left")
+    mut n := Map[u32, u64]()
+    for i in 0..1000u32 { discard n.insert(i, (i as u64) * 3) }
+    for i in 0..500u32 { discard n.remove(&i) }
+    io::println(f"{n.len()} {n.get_copy(&700u32) ?? 0} {n.get_copy(&7u32) ?? 0} {n.keys().len} {n.values().len}")
+    mut p := Map[Point, Shape]()
+    discard p.insert(Point(0, 0), Shape::Dot)
+    discard p.insert(Point(1, 2), Shape::Rect(3, 4))
+    io::println(f"{(p.get_copy(&Point(1, 2)) ?? Shape::Dot) == Shape::Rect(3, 4)} {p.contains(&Point(2, 1))}")
+    p.clear()
+    io::println(f"cleared: {p.is_empty()}")
+}
+
+u0 sets_and_queues() {
+    mut s := Set[Shape]()
+    io::println(f"{s.insert(Shape::Circle(1))} {s.insert(Shape::Circle(1))} {s.insert(Shape::Dot)} {s.len()}")
+    io::println(f"{s.contains(&Shape::Dot)} {s.remove(&Shape::Dot)} {s.contains(&Shape::Dot)} {s.elements().len}")
+    mut d := Deque[[char]]()
+    d.push_back(str::copy("b"))
+    d.push_front(str::copy("a"))
+    d.push_back(str::copy("c"))
+    first := d.pop_front() ?? str::copy("-")
+    last := d.pop_back() ?? str::copy("-")
+    io::println(f"{first} {last} {d.len()}")
+    mut q := Deque[i32]()
+    for i in 0..20 {
+        q.push_back(i)
+        q.push_front(-i)
+    }
+    io::println(f"{q.len()} {q.front_copy() ?? 99} {q.back_copy() ?? 99} {q.get_copy(39) ?? 99} {q.get_copy(40) ?? 99}")
+    mut h := Heap[i32]()
+    for x in [5, 1, 9, 3, 7, 9] { h.push(x) }
+    io::print(f"heap {h.peek_copy() ?? -1}:")
+    while some(x) = h.pop() { io::print(f" {x}") }
+    io::println("")
+}
+
+u8 main() {
+    []char ab = "ab"
+    io::println(f"{hash::hash_of(&Point(1, 2)) == hash::hash_of(&Point(1, 2))} {hash::hash_of(&ab) == hash::hash_of(&str::copy("ab"))}")
+    maps()
+    sets_and_queues()
+    parts := new [str::copy("a"), str::copy("bc"), str::copy("d")]
+    io::println(f"{string::join(parts[..], ", ")} {string::replace("a.b.c", ".", "::")} {string::repeat("ab", 3)}")
+    0
+}
