@@ -642,7 +642,32 @@ fn linear_instance_errors_name_the_declaration_and_the_variable() {
     assert!(e.starts_with("value of linear type `Opt[P]` must be consumed: call `Opt::drop`"), "{e}");
     let (labels, hints) = labels_and_hints(src);
     assert_eq!(labels, ["2: `Opt` is declared here"]);
-    assert_eq!(hints, ["consume `v` (e.g. `v->drop()`), or remove `@linear` from the declaration of `Opt` to destroy its values implicitly"]);
+    let hint = "consume `v` with `v->drop()`; or remove `@linear` from the declaration of `Opt` to destroy its values \
+                implicitly";
+    assert_eq!(hints, [hint]);
+}
+
+/// In the module of a linear type, the error suggests its private consumers too, its explicit destructor included,
+/// and labels their declarations (`tests/programs/linear_private_drop_other_module_forgotten.oof` uses the same type
+/// from another module, where only the public `Token::spend` is suggested).
+#[test]
+fn linear_errors_suggest_the_private_consumers_in_the_own_module() {
+    let src = "@linear\npub struct Token(i32 id)\nimpl Token {\n pub u0 spend(Self t) { t->burn() }\n \
+               u0 burn(Self t) { Token::drop(t) }\n u0 drop(Self self) { }\n}\nu8 main() {\n t := Token(1)\n 0\n}\n";
+    let e = single_error(src);
+    let msg = "value of linear type `Token` must be consumed: call `Token::burn`, `Token::drop` or `Token::spend`";
+    assert!(e.starts_with(msg), "{e}");
+    let (labels, hints) = labels_and_hints(src);
+    assert_eq!(
+        labels,
+        [
+            "2: `Token` is declared here",
+            "5: `Token::burn` consumes values of `Token`",
+            "6: `Token::drop` consumes values of `Token`",
+            "4: `Token::spend` consumes values of `Token`",
+        ]
+    );
+    assert_eq!(hints, ["consume `t` with `t->burn()`; or mark the destructor of `Token` `@implicit`"]);
 }
 
 /// D117: the arm of a variant without payload unpacks a linear enum matched by value, so it is consumed on that path;
