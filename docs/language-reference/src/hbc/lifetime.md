@@ -121,7 +121,8 @@ exists. This is the case, for example, when
 - the link points into a global variable;
 - the link points into an object that is only destroyed at the end of a scope enclosing the whole lifetime of the link.
 - the destroyed value is an optional that is known to be `none` (after a failed `some(..)` test, `p == none` or
-  `p = none`; *since 0.0.6*, see [Facts from predicates](assume.md#facts-from-predicates)).
+  `p = none`; *since 0.0.6*, see [Facts from predicates](assume.md#facts-from-predicates); and, *since 0.0.8*, a
+  field of a new object built with `none` there).
 
 If no link into a storage root needs counting, the storage root carries no counter at all.
 A storage root may also keep its counter because other runtime checks read it, for example a test of `unlinked` in a

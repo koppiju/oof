@@ -30,7 +30,7 @@ list.oof:3:1: note: static mode is declared here
 list.oof:1:56: note: `Node.prev` is declared here; the reason above is about it
   note: What is checked: before the value is destroyed, the program checks at run time that no link still points into it; if one does, it stops with a panic instead of leaving a dangling link.
   note: Why it can't be proven: the `Node.prev` fields of the objects `a.next` owns can hold links into the checked value here, and the compiler does not track which object a link points to once it is stored in another object or passed on.
-  note: Why the old value may not be `none`: the compiler knows that `a.next` is `none` only after a failed `some(..)` test or after `none` was assigned to it (with no later write), and neither is the case here.
+  note: Why the old value may not be `none`: the compiler knows that `a.next` is `none` only after a failed `some(..)` test, after `none` was assigned to it, or in a new object built with `none` there (each with no later write that may reach it), and none of these is the case here.
   note: hint: clear the links into the object before it is destroyed (for example, set the `prev` fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group.
   note: static mode requires memory safety to be proven at compile time: the analysis could not prove that this check always succeeds, for the reasons above
 ```

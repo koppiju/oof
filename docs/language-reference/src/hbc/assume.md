@@ -151,6 +151,31 @@ while some(next) = &mut curr.next { curr = next }
 curr.next = new Node(value, none, curr)      // `curr.next` is `none` here: nothing is destroyed
 ```
 
+*Since 0.0.8* the fields of a new object are known as well: a struct value built with `none` (or with a value known
+to be `none`) has `none` there, and so has the object `new` allocates for it, also when a function returns it (a
+function whose every return yields a new object, with a field `none`, makes that known to its callers). Two
+refinements keep such a fact longer than the general rule above:
+
+- a write cannot change a place it diverges from at different fields if neither of them goes through a link (owners
+  are unique, so `old.prev = ..` cannot write `node.next` of another node);
+- a call, a destructor or a write through a link cannot reach a field of an object that only its variable reaches:
+  the variable received the object from `new` (or from a function returning a new object no link points into), no
+  link into the variable or the object has been created since, and the object has not been moved.
+
+So a builder that stores children into a node it has just allocated destroys nothing, even after calls:
+
+```oof
+mut t := new Node(v, none, none, none)
+mut l := build(depth - 1)                     // a call: `t` is still the only way to the new node
+r := build(depth - 1)
+link(&mut *l, &*r)
+t.left = some(l)                              // `t.left` is `none` here: nothing is destroyed
+t.right = some(r)                             // so is `t.right`
+```
+
+The fact ends as soon as a link to the object exists (`&mut *t`, a method call on `t`), or when the object is moved
+out of the variable.
+
 The check behind the predicate runs once, at the `assume`; the later checks it proves disappear from the report (and
 the `assume` itself is listed only with `--report=all`). An
 `assume` moved before a loop thus replaces one check per iteration by one check per loop.

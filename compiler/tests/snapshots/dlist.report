@@ -3,7 +3,7 @@ List::push_back (dlist.oof:20)
          overwriting `t.next` destroys the `Node` it holds, and the compiler cannot prove that no link still points into it
          What is checked: before the value is destroyed, the program checks at run time that no link still points into it; if one does, it stops with a panic instead of leaving a dangling link.
          Why it can't be proven: the fields `Node.prev` and `List.tail` can hold links into a `Node`, and the compiler does not track which object a link points to once it is stored in another object or passed on.
-         Why the old value may not be `none`: the compiler knows that `t.next` is `none` only after a failed `some(..)` test or after `none` was assigned to it (with no later write), and neither is the case here.
+         Why the old value may not be `none`: the compiler knows that `t.next` is `none` only after a failed `some(..)` test, after `none` was assigned to it, or in a new object built with `none` there (each with no later write that may reach it), and none of these is the case here.
          How to remove it: clear the links into the object before it is destroyed (for example, set the `prev` fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group.
          Needs: l0001  dlist.oof:21:25 counts the link stored in `prev` of the new `Node` in `node` so that the check in line 24 can see it
          Needs: l0002  dlist.oof:22:30 counts the link stored in `new_tail` so that the check in line 24 can see it
@@ -13,7 +13,7 @@ List::push_back (dlist.oof:20)
          overwriting `this.head` destroys the `Node` it holds, and the compiler cannot prove that no link still points into it
          What is checked: before the value is destroyed, the program checks at run time that no link still points into it; if one does, it stops with a panic instead of leaving a dangling link.
          Why it can't be proven: the fields `Node.prev` and `List.tail` can hold links into a `Node`, and the compiler does not track which object a link points to once it is stored in another object or passed on.
-         Why the old value may not be `none`: the compiler knows that `this.head` is `none` only after a failed `some(..)` test or after `none` was assigned to it (with no later write), and neither is the case here.
+         Why the old value may not be `none`: the compiler knows that `this.head` is `none` only after a failed `some(..)` test, after `none` was assigned to it, or in a new object built with `none` there (each with no later write that may reach it), and none of these is the case here.
          How to remove it: clear the links into the object before it is destroyed (for example, set the `prev` fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group.
          Needs: l0001  dlist.oof:21:25 counts the link stored in `prev` of the new `Node` in `node` so that the check in line 26 can see it
          Needs: l0002  dlist.oof:22:30 counts the link stored in `new_tail` so that the check in line 26 can see it

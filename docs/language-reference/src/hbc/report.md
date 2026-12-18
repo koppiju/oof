@@ -40,8 +40,9 @@ at its site, with
   `Node` it holds, and the compiler cannot prove that no link still points into it"),
 - its explanation in complete sentences: *What is checked* (and what happens if the check fails), *Why it can't be
   proven* (each reason, with what the compiler is missing for it) and, for an optional that is overwritten, *Why the
-  old value may not be `none`* ("the compiler knows that `curr.next` is `none` only after a failed `some(..)` test
-  or after `none` was assigned to it (with no later write), and neither is the case here"),
+  old value may not be `none`* ("the compiler knows that `curr.next` is `none` only after a failed `some(..)` test,
+  after `none` was assigned to it, or in a new object built with `none` there (each with no later write that may
+  reach it), and none of these is the case here"),
 - *How to remove it* (`hints`), and
 - every bookkeeping operation it needs as a labelled location of the same message, also when the operation lies in
   another function or file: "counts the link stored in `curr` so that the check in line 27 can see it". A bookkeeping
@@ -267,7 +268,8 @@ Node::append (append.oof:21)
          Why it can't be proven: the field `Node.prev` can hold links into a `Node`, and the compiler does not track
            which object a link points to once it is stored in another object or passed on.
          Why the old value may not be `none`: the compiler knows that `curr.next` is `none` only after a failed
-           `some(..)` test or after `none` was assigned to it (with no later write), and neither is the case here.
+           `some(..)` test, after `none` was assigned to it, or in a new object built with `none` there (each with
+           no later write that may reach it), and none of these is the case here.
          How to remove it: clear the links into the object before it is destroyed (for example, set the `prev`
            fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the
            linked objects in one destruction group.
@@ -349,7 +351,8 @@ Advice: runtime check L0001 in `Node::append`: overwriting `curr.next` destroys 
     │         track which object a link points to once it is stored in another object or passed on.
     │
     │ Note 3: Why the old value may not be `none`: the compiler knows that `curr.next` is `none` only after a failed
-    │         `some(..)` test or after `none` was assigned to it (with no later write), and neither is the case here.
+    │         `some(..)` test, after `none` was assigned to it, or in a new object built with `none` there (each with
+    │         no later write that may reach it), and none of these is the case here.
     │
     │ Note 4: How to remove it: clear the links into the object before it is destroyed (for example, set the `prev`
     │         fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the

@@ -10,7 +10,9 @@
 //! - `Unviewed(P)`: no held view conflicts with a write to the root containing `P`,
 //! - `IsNone(P)`: the optional at `P` is `none` (D132), so destroying it destroys nothing,
 //! - `Points(l, P)`: the link local `l` points to `P` (to translate facts about `*l` into facts about `P`),
-//! - `Const(c, v)`: the `u1` local `c` holds `v` (to join facts conditional on `c` with paths that set it).
+//! - `Const(c, v)`: the `u1` local `c` holds `v` (to join facts conditional on `c` with paths that set it),
+//! - `Fresh(x)`: the local `x` holds the owner of an object allocated by `new` in this body, and no link into `x` was
+//!   created since (D188 E: to know the fields of fresh objects `none` across calls).
 //!
 //! **Generation.** After a check that does not fail (a deadlock check, an access check of a write): it succeeded.
 //! A test (`unlinked(x)` in `if unlinked(x)` or in an `assume`) generates its fact *under the condition* that its
@@ -18,7 +20,12 @@
 //! the fact `Unlinked` (or `IsNone`) into a whole local carries the fact over to the local. Every action that kills
 //! a fact also kills it while it is conditional, and an assignment to the local drops the condition's facts.
 //! `IsNone(P)` comes from the `false` edge of a branch on `is_some(P)` (`while some(n) = &mut p.next`, `if some(..)
-//! = ..`; through a link `l` with `Points(l, Q)` also for the place in `Q`), from `P = none` and from `SetNone(P)`.
+//! = ..`; through a link `l` with `Points(l, Q)` also for the place in `Q`), from `P = none` and from `SetNone(P)`,
+//! and for the fields of a constructed value (D188 E): a struct value built from `none` arguments has `none` fields,
+//! `new` carries the facts of the value into the new object, and a move carries the facts of the moved value and its
+//! parts; `x = new ..` makes `x` `Fresh`. A call of a function whose every return yields a `Fresh` owner (or a value
+//! with `IsNone` parts) establishes the same for the variable receiving the result ([`Returned`]; bodies are
+//! analysed callees first, a call along a cycle of the call graph uses no summary).
 //! A condition is a `u1` local and the value it must have; assigning a constant to a `u1` local makes the facts
 //! that hold conditional on it having that value (the lowering of `p == none` is a `match` that assigns `true` or
 //! `false`), and a join keeps a conditional fact from a path where the local definitely has the other value.
@@ -35,7 +42,8 @@
 //! | `Unlinked(P)` | a link creation or `l` retain (anywhere), a call other than printing or a length, a destruction that may run a destructor, an assignment to, move out of or the end of `P`'s local, a write through a dereference, a lock acquisition or release |
 //! | `Unlocked` | a lock acquisition on shared-mutable storage |
 //! | `Unviewed(P)` | a view registration, a lock acquisition or release, a call other than printing or a length, a destruction that may run a destructor |
-//! | `IsNone(P)` | an assignment to, move out of or the end of `P`'s local (or of an index local of `P`), a write through a dereference (it may reach `P`), a call other than printing or a length, a destruction that may run a destructor, a lock acquisition or release |
+//! | `IsNone(P)` | an assignment to, move out of or the end of `P`'s local (or of an index local of `P`), a write through a dereference (it may reach `P`), a call other than printing or a length, a destruction that may run a destructor, a lock acquisition or release; except (D188 E) writes the place cannot see and code that cannot reach it (below) |
+//! | `Fresh(x)` | a link creation naming a place of `x`, a copy of `x`, a whole assignment to, move out of or the end of `x`, a lock acquisition or release |
 //! | `Points(l, P)`, `Const(c, v)` | the same as `IsNone`, for `l` / `c` and the locals `P` depends on |
 //!
 //! *Soundness.* Counts only grow by `l` retains, which follow every counted link creation in the body; a callee or
@@ -49,6 +57,14 @@
 //! by a callee or destructor (calls and destructors kill it) or by another thread (only shared-mutable storage, whose
 //! lock acquisition kills it). The join keeps the facts that both states entail.
 //!
+//! *Writes that cannot change `P`* ([`aliasing`]). A write to a place `D` that diverges from `P` at two different
+//! fields leaves `P` unchanged if both are *owned paths* (they cross only owners and growable arrays: ownership is
+//! unique and acyclic, so they name disjoint storage), or if `P` is *protected*: no link of the body points into the
+//! frame storage of `P`'s local, and `P` stays in that storage or crosses only the owner in the local itself, which
+//! is `Fresh`. Nothing but the local reaches a protected place: a link into it would have been created by the body
+//! after the `new` (which kills `Fresh`), so calls, destructors and writes through links keep its `IsNone` fact, and
+//! a move of the object out of the local is a write of the local.
+//!
 //! *Termination.* The facts that can occur in a body form a finite universe: their places are places named by the
 //! body's statements, or such places extended by the projections of a place named by an `is_some` (through a
 //! `Points` fact, whose place comes from a link creation of the body), and conditions are `u1` locals of the body.
@@ -59,15 +75,19 @@
 //! universe has facts. Both joins return only facts that every state that arrived at the block entails, so the
 //! result is sound either way; the bound only costs precision in bodies whose joins keep changing.
 
+mod aliasing;
+
 use std::collections::{HashMap, HashSet};
+
+use aliasing::{Aliasing, link_creation};
 
 use super::dataflow::{Edges, forward_at};
 use super::summaries::runs_destructors;
 use super::types::TypeRel;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, Const, InstrId, Lent, Local, Operand, Place, Projection, RtOp, RtOpKind, Rvalue, StatementKind,
-    TerminatorKind,
+    AggregateKind, Body, Callee, Const, InstrId, Lent, Local, Operand, Place, Projection, RETURN_PLACE, RtOp, RtOpKind,
+    Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::passes::mir_build::successors;
@@ -80,6 +100,8 @@ enum Fact {
     IsNone(Place),
     Points(Local, Place),
     Const(Local, bool),
+    /// the local holds an owner allocated by `new` in this body, and no link into the local was created since
+    Fresh(Local),
 }
 
 impl Fact {
@@ -88,7 +110,7 @@ impl Fact {
         match self {
             Fact::Unlinked(p) | Fact::Unviewed(p) | Fact::IsNone(p) => p.uses_local(l),
             Fact::Points(x, p) => *x == l || p.uses_local(l),
-            Fact::Const(c, _) => *c == l,
+            Fact::Const(c, _) | Fact::Fresh(c) => *c == l,
             Fact::Unlocked => false,
         }
     }
@@ -111,7 +133,79 @@ fn entails(s: &State, e: &(Option<Cond>, Fact)) -> bool {
 
 /// The checks (and tests) of all bodies proven by facts.
 pub(crate) fn proven(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashSet<InstrId> {
-    bodies.values().flat_map(|body| Facts { rel, body }.proven()).collect()
+    let mut returns = HashMap::new();
+    let mut out = HashSet::new();
+    for def in callees_first(bodies) {
+        let body = &bodies[&def];
+        let facts = Facts { rel, body, aliasing: Aliasing::new(rel, body), returns: &returns };
+        let (proven, returned) = facts.run();
+        out.extend(proven);
+        if let Some(returned) = returned {
+            returns.insert(def, returned);
+        }
+    }
+    out
+}
+
+/// What is known about the value a function returns, on every return (D188 E).
+#[derive(Debug, Clone, PartialEq)]
+struct Returned {
+    /// it is the owner of an object allocated by `new` (in the function or a callee) that no link points into: the
+    /// caller's variable receiving it is `Fresh`
+    fresh: bool,
+    /// the parts of the value known to be `none` (projections from the returned value, without indices)
+    none: Vec<Vec<Projection>>,
+}
+
+impl Returned {
+    /// What the facts `s` at a return say about the returned value.
+    fn at(s: &State) -> Returned {
+        let none = s.iter().filter_map(|e| match e {
+            (None, Fact::IsNone(q)) if q.global.is_none() && q.local == RETURN_PLACE => Some(q.projection.clone()),
+            _ => None,
+        });
+        Returned {
+            fresh: s.contains(&(None, Fact::Fresh(RETURN_PLACE))),
+            none: none.filter(|p| !p.iter().any(|x| matches!(x, Projection::Index(_)))).collect(),
+        }
+    }
+
+    /// What holds on both paths.
+    fn meet(self, other: &Returned) -> Returned {
+        let none = self.none.into_iter().filter(|p| other.none.contains(p)).collect();
+        Returned { fresh: self.fresh && other.fresh, none }
+    }
+
+    /// The facts about the caller's variable `dest` receiving the value.
+    fn facts(&self, dest: Local) -> impl Iterator<Item = (Option<Cond>, Fact)> + '_ {
+        let fresh = self.fresh.then_some((None, Fact::Fresh(dest)));
+        let none = self.none.iter().map(move |p| (None, Fact::IsNone(Place::local(dest).project_all(p))));
+        fresh.into_iter().chain(none)
+    }
+}
+
+/// The bodies in an order in which every callee comes before its callers, except along cycles of the call graph (a
+/// call whose callee comes later uses no [`Returned`] summary).
+fn callees_first(bodies: &HashMap<DefId, Body>) -> Vec<DefId> {
+    fn visit(d: DefId, bodies: &HashMap<DefId, Body>, seen: &mut HashSet<DefId>, out: &mut Vec<DefId>) {
+        if !seen.insert(d) {
+            return;
+        }
+        let Some(body) = bodies.get(&d) else { return };
+        for bb in &body.blocks {
+            if let TerminatorKind::Call { callee: Callee::Fn(f), .. } = &bb.terminator.kind {
+                visit(*f, bodies, seen, out);
+            }
+        }
+        out.push(d);
+    }
+    let mut defs: Vec<DefId> = bodies.keys().copied().collect();
+    defs.sort();
+    let (mut seen, mut out) = (HashSet::new(), Vec::new());
+    for d in defs {
+        visit(d, bodies, &mut seen, &mut out);
+    }
+    out
 }
 
 /// The fact a test or check establishes when it succeeds (facts are tracked for places of locals only: globals may
@@ -184,15 +278,28 @@ fn not_unlocked(f: &Fact) -> bool {
     *f != Fact::Unlocked
 }
 
+/// The locals whose owner targets are fresh in `s` (unconditionally).
+fn fresh_locals(s: &State) -> HashSet<Local> {
+    s.iter()
+        .filter_map(|e| match e {
+            (None, Fact::Fresh(l)) => Some(*l),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The facts analysis of one body.
 struct Facts<'r> {
     rel: &'r TypeRel<'r>,
     body: &'r Body,
+    aliasing: Aliasing<'r>,
+    /// the summaries of the callees analysed so far
+    returns: &'r HashMap<DefId, Returned>,
 }
 
 impl Facts<'_> {
-    /// The checks of the body proven by facts.
-    fn proven(&self) -> Vec<InstrId> {
+    /// The checks of the body proven by facts, and what the body returns.
+    fn run(&self) -> (Vec<InstrId>, Option<Returned>) {
         let joins = std::cell::RefCell::new(vec![0usize; self.body.blocks.len()]);
         let join = |b: usize, acc: &mut State, new: &State| {
             let mut joins = joins.borrow_mut();
@@ -200,6 +307,8 @@ impl Facts<'_> {
         };
         let transfer = |b: usize, s: &State| self.edges(b, s);
         let mut out = Vec::new();
+        // what holds on the returns seen so far
+        let mut returned: Option<Returned> = None;
         for (b, s) in forward_at(self.body, State::new(), &join, &transfer).into_iter().enumerate() {
             let Some(mut s) = s else { continue };
             let bb = &self.body.blocks[b];
@@ -217,8 +326,15 @@ impl Facts<'_> {
             {
                 out.push(*id);
             }
+            if let TerminatorKind::Return = bb.terminator.kind {
+                let here = Returned::at(&s);
+                returned = Some(match returned {
+                    None => here,
+                    Some(before) => before.meet(&here),
+                });
+            }
         }
-        out
+        (out, returned)
     }
 
     /// The effect of a statement on the facts.
@@ -228,27 +344,25 @@ impl Facts<'_> {
                 // the facts about a value moved into a whole local hold for the local (see `moved_facts`)
                 let moved = moved_facts(s, dest, rv);
                 let created = created_facts(s, dest, rv);
-                let creates_link = matches!(rv, Rvalue::Link { .. } | Rvalue::SliceOf { .. } | Rvalue::RawAddr { .. });
-                if creates_link || dest.has_deref() || dest.global.is_some() {
+                let constructed = constructed_facts(s, dest, rv);
+                let linked = link_creation(rv);
+                let through_links = dest.has_deref() || dest.global.is_some();
+                if linked.is_some() || through_links {
                     kill(s, is_unlinked);
                 }
-                if dest.has_deref() || dest.global.is_some() {
-                    kill(s, about_values);
+                if let Some(p) = linked.filter(|p| p.global.is_none()) {
+                    kill(s, |f| *f == Fact::Fresh(p.local));
                 }
                 for o in rv.operands() {
-                    if let Operand::Move(p) = o {
-                        written(s, p.local);
-                    }
+                    self.read(s, o);
                 }
-                written(s, dest.local);
+                self.write(s, dest, through_links);
                 s.extend(moved);
                 s.extend(created);
+                s.extend(constructed);
             }
             StatementKind::SetNone(p) => {
-                if p.has_deref() {
-                    kill(s, about_values);
-                }
-                written(s, p.local);
+                self.write(s, p, p.has_deref());
                 if p.global.is_none() {
                     s.insert((None, Fact::IsNone(p.clone())));
                 }
@@ -266,10 +380,85 @@ impl Facts<'_> {
     /// The destruction of `places` by the statement `st`.
     fn destruction(&self, s: &mut State, places: &[Place], st: &StatementKind) {
         for p in places {
-            written(s, p.local);
+            self.write(s, p, false);
         }
         if runs_destructors(self.rel, self.body, st) {
-            kill(s, not_unlocked);
+            self.unknown_code(s);
+        }
+    }
+
+    /// The effect of writing the place `dest` (an assignment, a move out of it, its destruction) on the facts:
+    /// those about its local or depending on it end, except the `none` facts of places the write cannot change
+    /// ([`Aliasing::independent`]) and, for a part of the local, the freshness of its target. `through_links`: the
+    /// write may reach places of other locals (it goes through a dereference, or into a global), so the facts about
+    /// values end too, with the same exception.
+    fn write(&self, s: &mut State, dest: &Place, through_links: bool) {
+        let fresh = fresh_locals(s);
+        let partial = dest.whole_local().is_none();
+        s.retain(|(c, f)| {
+            let in_local =
+                dest.global.is_none() && (f.uses_local(dest.local) || c.is_some_and(|(x, _)| x == dest.local));
+            let elsewhere = through_links && about_values(f);
+            if !in_local && !elsewhere {
+                return true;
+            }
+            match f {
+                Fact::IsNone(q) => partial && self.aliasing.independent(&fresh, dest, q),
+                Fact::Fresh(_) => partial,
+                _ => false,
+            }
+        });
+    }
+
+    /// The effect of reading the operand: a move out of a place writes it; a copy of a whole owner (never made for
+    /// safe code) would be a second way to its target, which is then no longer fresh.
+    fn read(&self, s: &mut State, o: &Operand) {
+        match o {
+            Operand::Move(p) => self.write(s, p, false),
+            Operand::Copy(p) => {
+                if let Some(l) = p.whole_local() {
+                    kill(s, |f| *f == Fact::Fresh(l));
+                }
+            }
+            Operand::Const(_) => {}
+        }
+    }
+
+    /// The effect of code the analysis does not see (a callee, a destructor): it may do anything but keep a lock or
+    /// reach a place only its local reaches ([`Aliasing::protected`]).
+    fn unknown_code(&self, s: &mut State) {
+        let fresh = fresh_locals(s);
+        s.retain(|(c, f)| match f {
+            Fact::Unlocked => true,
+            Fact::Fresh(_) => c.is_none(),
+            Fact::IsNone(q) => c.is_none() && self.aliasing.protected(&fresh, q),
+            _ => false,
+        });
+    }
+
+    /// The effect of a call terminator: every call but printing and lengths may invalidate the facts about links and
+    /// views ([`Facts::unknown_code`]); the values moved into it are gone and its destination is written.
+    fn terminator(&self, s: &mut State, t: &TerminatorKind) {
+        let TerminatorKind::Call { callee, args, destination, .. } = t else { return };
+        let harmless = matches!(
+            callee,
+            Callee::Intrinsic {
+                kind: Intrinsic::Println | Intrinsic::Print | Intrinsic::Len | Intrinsic::Cancelled,
+                ..
+            }
+        );
+        if !harmless {
+            self.unknown_code(s);
+        }
+        for a in args {
+            self.read(s, a);
+        }
+        self.write(s, destination, destination.has_deref() || destination.global.is_some());
+        if let Callee::Fn(f) = callee
+            && let Some(returned) = self.returns.get(f)
+            && let Some(d) = destination.whole_local()
+        {
+            s.extend(returned.facts(d));
         }
     }
 
@@ -280,7 +469,7 @@ impl Facts<'_> {
         for st in &bb.statements {
             self.statement(&mut s, &st.kind);
         }
-        terminator(&mut s, &bb.terminator.kind);
+        self.terminator(&mut s, &bb.terminator.kind);
         if let TerminatorKind::If { cond: Operand::Copy(c) | Operand::Move(c), then, else_ } = &bb.terminator.kind
             && let Some(r) = c.whole_local()
         {
@@ -298,11 +487,12 @@ impl Facts<'_> {
     }
 }
 
-/// The facts `Unlinked(dest)` (for a whole local `dest`) and `IsNone(dest)` that the move `dest = move p` carries over
-/// from the same facts of `p` (unconditional or under a condition): the moved value owns the same objects, which
-/// nothing links into, and the storage of `dest` is new (a link to it would be created afterwards, which kills the
-/// fact); a moved `none` is `none` wherever it is stored. This keeps the fact of `assume unlinked(x)` for an overwrite `x = ..`, which moves the old value into a
-/// temporary that is destroyed, and the fact that the old value of an overwritten optional is `none`.
+/// The facts `Unlinked(dest)` (for a whole local `dest`), `IsNone` and `Fresh` that the move `dest = move p` carries
+/// over from the same facts of `p` and its parts (unconditional or under a condition): the moved value owns the same
+/// objects, which nothing links into, and the storage of `dest` is new (a link to it would be created afterwards,
+/// which kills the fact); a moved `none` is `none` wherever it is stored. This keeps the fact of `assume
+/// unlinked(x)` for an overwrite `x = ..`, which moves the old value into a temporary that is destroyed, and the fact
+/// that the old value of an overwritten optional is `none`.
 fn moved_facts(s: &State, dest: &Place, rv: &Rvalue) -> Vec<(Option<Cond>, Fact)> {
     let Rvalue::Use(Operand::Move(p)) = rv else { return Vec::new() };
     if dest.global.is_some() {
@@ -311,10 +501,49 @@ fn moved_facts(s: &State, dest: &Place, rv: &Rvalue) -> Vec<(Option<Cond>, Fact)
     let whole = dest.whole_local();
     let carried = s.iter().filter_map(|(c, f)| match f {
         Fact::Unlinked(q) if q == p && whole.is_some() => Some((*c, Fact::Unlinked(dest.clone()))),
-        Fact::IsNone(q) if q == p => Some((*c, Fact::IsNone(dest.clone()))),
+        Fact::Fresh(l) if p.whole_local() == Some(*l) => whole.map(|d| (*c, Fact::Fresh(d))),
         _ => None,
     });
-    carried.filter(|(c, _)| c.is_none_or(|(l, _)| !dest.uses_local(l))).collect()
+    let carried: Vec<_> = carried.chain(rebased(s, p, dest)).collect();
+    carried.into_iter().filter(|(c, _)| c.is_none_or(|(l, _)| !dest.uses_local(l))).collect()
+}
+
+/// The facts a constructor establishes (D188 E): the fields of a struct value built from `none` (or from values
+/// known to be `none`) are `none`, and so are they in the object `new` allocates for such a value; a whole local
+/// receiving the owner of a new object holds a fresh target.
+fn constructed_facts(s: &State, dest: &Place, rv: &Rvalue) -> Vec<(Option<Cond>, Fact)> {
+    if dest.global.is_some() {
+        return Vec::new();
+    }
+    let parts = |part: Place, o: &Operand| -> Vec<(Option<Cond>, Fact)> {
+        match o {
+            Operand::Const(Const::None { .. }) => vec![(None, Fact::IsNone(part))],
+            Operand::Copy(p) | Operand::Move(p) => rebased(s, p, &part).collect(),
+            Operand::Const(_) => Vec::new(),
+        }
+    };
+    let out = match rv {
+        Rvalue::Aggregate(AggregateKind::Struct(_), ops) => {
+            ops.iter().enumerate().flat_map(|(i, o)| parts(dest.project(Projection::Field(i as u32)), o)).collect()
+        }
+        Rvalue::New(o) => {
+            let mut out = parts(dest.project(Projection::Deref), o);
+            out.extend(dest.whole_local().map(|l| (None, Fact::Fresh(l))));
+            out
+        }
+        _ => Vec::new(),
+    };
+    out.into_iter().filter(|(c, _)| c.is_none_or(|(l, _)| !dest.uses_local(l))).collect()
+}
+
+/// The `IsNone` facts about `src` and its parts, restated for the same parts of `dest`, which receives its value.
+fn rebased<'s>(s: &'s State, src: &'s Place, dest: &'s Place) -> impl Iterator<Item = (Option<Cond>, Fact)> + 's {
+    s.iter().filter_map(move |(c, f)| match f {
+        Fact::IsNone(q) if q.starts_with(src) => {
+            Some((*c, Fact::IsNone(dest.project_all(&q.projection[src.projection.len()..]))))
+        }
+        _ => None,
+    })
 }
 
 /// The facts that `dest = rv` establishes about `dest` (a place of a local): `IsNone` for `none`, `Points` for a link
@@ -407,19 +636,6 @@ fn rt_op(s: &mut State, op: &RtOp) {
     }
 }
 
-/// The effect of a call terminator: every call but printing and lengths may invalidate the facts about links and
-/// views; its destination is written.
-fn terminator(s: &mut State, t: &TerminatorKind) {
-    let TerminatorKind::Call { callee, destination, .. } = t else { return };
-    let harmless = matches!(
-        callee,
-        Callee::Intrinsic { kind: Intrinsic::Println | Intrinsic::Print | Intrinsic::Len | Intrinsic::Cancelled, .. }
-    );
-    if !harmless {
-        kill(s, not_unlocked);
-    }
-    written(s, destination.local);
-}
 
 #[cfg(test)]
 mod tests {
