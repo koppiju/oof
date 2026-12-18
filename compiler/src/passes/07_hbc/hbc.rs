@@ -161,6 +161,9 @@ pub struct HbcOutput {
     pub stack: StackPlan,
     /// the back links that are found through their mirrors
     pub mirrors: MirrorPlan,
+    /// the range summaries the overflow checks were proven with (optimized mode only), for the search of missing
+    /// preconditions of the arithmetic checks that remain (D242), which would otherwise compute them again
+    pub(crate) overflow: Option<ranges::OverflowProver>,
 }
 
 /// How hybrid borrow checking runs.
@@ -272,6 +275,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     drop(obligations);
     let mut root_headers = RootHeaders::default();
     let mut locks = concurrency::locks::Lowered::default();
+    let mut overflow = None;
     let mut disabled = HashSet::new();
     // the lock order is the same in both modes: inferred before calls are resolved
     let (lock_order, order_diags) = timing::time("lock order", || concurrency::order::infer(&rel, program, &mir.bodies));
@@ -311,8 +315,10 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
             subsumed: &mut subsumed,
             diags: &mut diags,
         };
-        let counted;
-        (counted, locks) = timing::time("optimize", || hbc.optimize(mir, &failure_free, settings, (&lock_order, &mut disabled)));
+        let (counted, prover);
+        (counted, locks, prover) =
+            timing::time("optimize", || hbc.optimize(mir, &failure_free, settings, (&lock_order, &mut disabled)));
+        overflow = Some(prover);
         let _phase = timing::phase("headers and start roots");
         root_headers = headers::root_headers(&rel, &mir.bodies, &counted, &plan);
         if settings.unread_counts {
@@ -376,6 +382,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         ownership: plan,
         stack,
         mirrors,
+        overflow,
     }
 }
 
@@ -522,7 +529,7 @@ impl Hbc<'_, '_> {
         failure_free: &FxHashSet<DefId>,
         settings: Settings,
         (lock_order, disabled): (&concurrency::order::Inferred, &mut HashSet<InstrId>),
-    ) -> (TySet, concurrency::locks::Lowered) {
+    ) -> (TySet, concurrency::locks::Lowered, ranges::OverflowProver) {
         let rel = self.rel;
         let defs = sorted_defs(&mir.bodies);
         let mut summaries = timing::time("call summaries", || summaries::compute(rel, &mir.bodies));
@@ -742,7 +749,8 @@ impl Hbc<'_, '_> {
 
         // 6. overflow, division and slice bounds checks (not instrumentation sites: they have no verdicts; the report
         //    lists the arithmetic ones that remain from the final bodies)
-        let results = timing::time("6. overflow ranges", || ranges::elide_overflow_checks(rel, &mut mir.bodies));
+        let (results, overflow) =
+            timing::time("6. overflow ranges", || ranges::elide_overflow_checks(rel, &mut mir.bodies));
         let phase = timing::phase("6. division, ordered overflow and slice checks");
         timing::time("divisions", || conditions::elide_division_checks(rel, &mut mir.bodies, &results));
         timing::time("ordered overflow and slices", || {
@@ -752,7 +760,7 @@ impl Hbc<'_, '_> {
 
         // 7. loop versioning (the versioned bounds checks keep their verdicts: they remain in the original loops)
         timing::time("7. loop versioning", || versioning::version_loops(rel, &mut mir.bodies));
-        (counted, locks)
+        (counted, locks, overflow)
     }
 }
 

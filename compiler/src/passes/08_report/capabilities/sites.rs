@@ -8,18 +8,19 @@ use std::cell::{OnceCell, RefCell};
 use super::super::operation_text;
 use super::super::wording::hints;
 use crate::datastructures::capabilities::Capability::{self, NoAlloc, NoPanic, NoWait};
-use crate::datastructures::instrumentation::{Classified, InstrTable, Verdict};
+use crate::datastructures::instrumentation::{Classified, Verdict};
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::hir::{Coercion, ExprKind, Intrinsic};
 use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, Place, RtKind, RtOpKind, Rvalue, StatementKind, TerminatorKind, UNWRAPPED_NONE,
 };
 use crate::datastructures::span::Span;
-use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::preconditions::Advice;
+use crate::passes::hbc::HbcOutput;
 use crate::passes::hbc::preconditions::arithmetic::Arithmetic;
+use crate::passes::hbc::ranges::OverflowProver;
 use crate::passes::hbc::summaries::destroyed_places;
 use crate::passes::hbc::targets::OUTSIDE_TARGET_SET;
 use crate::passes::hbc::types::TypeRel;
@@ -133,23 +134,22 @@ pub(crate) struct Sites<'a> {
     work_list: RefCell<FxHashMap<TyId, bool>>,
     /// the bodies of the program, for the search of missing preconditions (D242)
     bodies: &'a FxHashMap<DefId, Body>,
+    /// the range summaries of hybrid borrow checking, if it kept them (optimized mode), for the search
+    overflow: Option<&'a OverflowProver>,
     /// the search, created when the first advice is asked for
     arithmetic: OnceCell<Arithmetic<'a, 'a>>,
 }
 
 impl<'a> Sites<'a> {
-    pub fn new(
-        rel: &'a TypeRel<'a>,
-        table: &'a InstrTable,
-        stack: &StackPlan,
-        bodies: &'a FxHashMap<DefId, Body>,
-    ) -> Sites<'a> {
+    /// The sites of the final `bodies`, as hybrid borrow checking (`hbc`) left them.
+    pub fn new(rel: &'a TypeRel<'a>, hbc: &'a HbcOutput, bodies: &'a FxHashMap<DefId, Body>) -> Sites<'a> {
         Sites {
             rel,
-            entries: table.entries.iter().map(|e| (e.info.id, e)).collect(),
-            stack_checks: stack.checks.iter().map(|c| c.func).collect(),
+            entries: hbc.table.entries.iter().map(|e| (e.info.id, e)).collect(),
+            stack_checks: hbc.stack.checks.iter().map(|c| c.func).collect(),
             work_list: RefCell::new(FxHashMap::default()),
             bodies,
+            overflow: hbc.overflow.as_ref(),
             arithmetic: OnceCell::new(),
         }
     }
@@ -158,7 +158,8 @@ impl<'a> Sites<'a> {
     /// without it (D242).
     pub fn advice(&self, body: &Body, site: &Site) -> Option<Advice> {
         let op = site.checked?;
-        self.arithmetic.get_or_init(|| Arithmetic::new(self.rel, self.bodies)).missing(body, op.block, op.statement)
+        let prover = || self.overflow.cloned().unwrap_or_else(|| OverflowProver::new(self.rel, self.bodies));
+        self.arithmetic.get_or_init(|| Arithmetic::new(self.rel, prover())).missing(body, op.block, op.statement)
     }
 
     /// The integer operations and slices of `body` whose checks remain (the sites of [`Sites::of`] with

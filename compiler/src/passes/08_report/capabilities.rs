@@ -26,12 +26,11 @@ use std::collections::{BTreeMap, HashMap};
 use self::sites::{Site, Sites};
 use super::checked_operations;
 use crate::datastructures::capabilities::Capability;
-use crate::datastructures::instrumentation::InstrTable;
 use crate::datastructures::ir::mir::Body;
 use crate::datastructures::span::Span;
-use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::Typed;
+use crate::passes::hbc::HbcOutput;
 use crate::passes::hbc::call_summaries::{self, Summary, Wording, calls_and_destructions, known_calls};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::types::TypeRel;
@@ -46,13 +45,12 @@ use crate::utils::items::{def_module, item_path, short_location};
 const MAX_LABELS: usize = 6;
 
 /// One error per function and capability it declares but does not keep. `bodies` are the bodies after hybrid
-/// borrow checking, `table` and `stack` its classified instrumentation and stack checks.
+/// borrow checking, `hbc` what it found.
 pub fn violations(
     program: &Program,
     typed: &Typed,
     bodies: &FxHashMap<DefId, Body>,
-    table: &InstrTable,
-    stack: &StackPlan,
+    hbc: &HbcOutput,
 ) -> Vec<Diag> {
     let declares = |f: DefId, c: Capability| typed.fns.get(&f).is_some_and(|s| s.caps.caps.contains(c));
     if !bodies.keys().any(|f| Capability::ALL.into_iter().any(|c| declares(*f, c))) {
@@ -60,7 +58,7 @@ pub fn violations(
     }
     let tcx = TyCx::new(program, typed);
     let rel = TypeRel::new(&tcx);
-    let finder = Sites::new(&rel, table, stack, bodies);
+    let finder = Sites::new(&rel, hbc, bodies);
     let sites: HashMap<DefId, Vec<Site>> = bodies.iter().map(|(f, b)| (*f, finder.of(b))).collect();
     let mut diags = Vec::new();
     for cap in Capability::ALL {
@@ -83,13 +81,12 @@ pub fn sites_text(
     program: &Program,
     typed: &Typed,
     bodies: &FxHashMap<DefId, Body>,
-    table: &InstrTable,
-    stack: &StackPlan,
+    hbc: &HbcOutput,
     cap: Capability,
 ) -> String {
     let tcx = TyCx::new(program, typed);
     let rel = TypeRel::new(&tcx);
-    let finder = Sites::new(&rel, table, stack, bodies);
+    let finder = Sites::new(&rel, hbc, bodies);
     let mut lines = Vec::new();
     for f in sorted_defs(bodies) {
         let module = def_module(program, f);
