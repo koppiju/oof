@@ -147,7 +147,13 @@ pub(super) fn entries(program: &Program, plan: &StackPlan) -> Vec<(DefId, usize,
 /// checks, `stack`).
 pub fn violations(requirements: &Requirements, program: &Program, plan: &StackPlan) -> Vec<Diag> {
     let violation = |check: &StackCheck| {
-        let origin = requirements.category(check.func, StaticCategory::Stack)?;
+        // a recursion through the program's own functions (a callback) is the program's, not the library's
+        let decl = if check.cycle.iter().all(|f| requirements.in_library(*f)) {
+            requirements.of(check.func)
+        } else {
+            requirements.without_library_rule(check.func)
+        };
+        let origin = decl.category(StaticCategory::Stack)?;
         let item = item_path(program, check.func);
         let msg = format!("a proven stack bound forbids the runtime stack check {CHECK_ID} in `{item}`: {}", message(program, check));
         let module = def_module(program, check.func);

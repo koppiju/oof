@@ -8,7 +8,7 @@
 //!
 //! An entry belongs to the item that contains the operation, so the requirements of that item decide
 //! ([`Requirements`]): the declarations with `@static` or `@strict` on the function, its `impl` block or its module,
-//! and the flags for the whole program.
+//! the flags for the whole program, and the rule that the standard library is compiled in `@static(all)` mode.
 //! Items without a declaration of their own inherit the mode of the code they belong to:
 //! - a generic instance has the mode of its generic function (monomorphization copies the signature),
 //! - a lifted `context` block has the mode of its enclosing function (MIR construction copies it),
@@ -30,30 +30,59 @@ use crate::passes::hbc::HbcOutput;
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Fix, Severity};
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
-use crate::utils::items::item_path;
+use crate::utils::items::{def_module, item_path};
 
 use super::held_views::Registrations;
 use super::{checked_operations, entry_diag, with_fixes};
 
-/// What static mode requires of the items of a program: their declarations and the flags for the whole program.
+/// What static mode requires of the items of a program: their declarations, the flags for the whole program and,
+/// where it is in force, the rule that the standard library is compiled in `@static(all)` mode (D-2026-12-17e).
 pub struct Requirements<'a> {
     program: &'a Program,
     typed: &'a Typed,
     /// the flags for the whole program (`--static`, `--strict`, `--static=<categories>`)
     whole: StaticDecl,
+    /// whether the library is compiled in `@static(all)` mode ([`crate::driver::Options::static_library`])
+    library_rule: bool,
 }
 
 impl<'a> Requirements<'a> {
-    /// The requirements of the items of `program`, with `mode` and `categories` requested for the whole program.
-    pub fn new(program: &'a Program, typed: &'a Typed, (mode, categories): (StaticMode, StaticCategories)) -> Self {
-        Requirements { program, typed, whole: StaticDecl::new(mode, categories, StaticOrigin::Program) }
+    /// The requirements of the items of `program`, with `mode` and `categories` requested for the whole program and,
+    /// with `library_rule`, the library compiled in `@static(all)` mode.
+    pub fn new(
+        program: &'a Program,
+        typed: &'a Typed,
+        (mode, categories): (StaticMode, StaticCategories),
+        library_rule: bool,
+    ) -> Self {
+        Requirements { program, typed, whole: StaticDecl::new(mode, categories, StaticOrigin::Program), library_rule }
     }
 
-    /// What is required of the function `item`: its own declaration (with those of its `impl` block and module),
-    /// then the program's.
+    /// What is required of the function `item`: its own declaration, then the library's rule (if it is in force and
+    /// `item` belongs to the library), then the program's.
     pub fn of(&self, item: DefId) -> StaticDecl {
-        let declared = self.typed.fns.get(&item).map(|s| s.static_mode).unwrap_or_default();
-        declared.max(self.whole)
+        if !self.library_rule || !self.in_library(item) {
+            return self.without_library_rule(item);
+        }
+        let library = StaticDecl::new(StaticMode::Checks, StaticCategories::all(), StaticOrigin::Library);
+        self.declared(item).max(library).max(self.whole)
+    }
+
+    /// What is required of the function `item` by its own declaration and the program's flags, without the rule for
+    /// the library: for checks the program causes in library code (a recursion through its callbacks).
+    pub fn without_library_rule(&self, item: DefId) -> StaticDecl {
+        self.declared(item).max(self.whole)
+    }
+
+    /// The declaration of the function `item` (with those of its `impl` block and module).
+    fn declared(&self, item: DefId) -> StaticDecl {
+        self.typed.fns.get(&item).map(|s| s.static_mode).unwrap_or_default()
+    }
+
+    /// Whether `item` is a function of the standard library (`std`, `sal` or `cix`), which is compiled in
+    /// `@static(all)` mode.
+    pub fn in_library(&self, item: DefId) -> bool {
+        self.program.module(def_module(self.program, item)).is_library()
     }
 
     /// Where the category `category` is requested for `item`, if it is.
@@ -94,7 +123,7 @@ impl Request {
 }
 
 /// `d`, the error of a check forbidden by `request` at `origin`, with where it is requested: a label at the
-/// attribute (with how to allow the checks of a category again), or a note for the whole program.
+/// attribute (with how to allow the checks of a category again), or a note for the whole program or the library.
 pub(super) fn requested_at(d: Diag, request: Request, origin: StaticOrigin) -> Diag {
     let what = request.describe();
     match origin {
@@ -110,6 +139,10 @@ pub(super) fn requested_at(d: Diag, request: Request, origin: StaticOrigin) -> D
             }
         }
         StaticOrigin::Program => d.note(format!("{what} is requested for the whole program (`{}`)", request.flag())),
+        StaticOrigin::Library => d.note(
+            "the standard library is compiled in static mode for every category (`@static(all)`): its code must not \
+             keep any runtime check, so this is a defect of the library (please report it with the program)",
+        ),
     }
 }
 

@@ -129,6 +129,10 @@ pub struct Options {
     pub library: LibraryFns,
     /// the modules imported by the prelude that are loaded: those the program uses (the default), or all
     pub prelude: PreludeModules,
+    /// compile the standard library (`std`, `sal`, `cix`) in `@static(all)` mode (D-2026-12-17e): every runtime check
+    /// left in a library function is an error. Internal and off until the library has no such check (some instances
+    /// of its generic functions still have; the library's tests count them).
+    pub static_library: bool,
 }
 
 impl Options {
@@ -335,7 +339,7 @@ pub fn back_end(
     diags.list.append(&mut hbc.diags);
     return_on_errors!(diags);
     let whole_program = (options.static_mode, options.static_categories);
-    let requirements = report::static_mode::Requirements::new(program, &typed, whole_program);
+    let requirements = report::static_mode::Requirements::new(program, &typed, whole_program, options.static_library);
     // full instrumentation keeps every check on purpose, so static mode and capabilities only constrain the
     // optimized analysis
     if options.hbc == HbcMode::Optimized {
