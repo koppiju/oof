@@ -1,0 +1,30 @@
+//@ compile-fail: overwriting `y` destroys its old value, but `k` may still link into it
+// Like `owner_moved_through_found_link.oof`, with the owner passed by value: `put` stores it into the slot found
+// through the shelf, which is `y` in `main`. The link in `k` points into the box that `y` owns afterwards.
+use std.io
+
+struct Bx(i32 v)
+struct Slot(?*mut Bx b)
+struct Shelf(?&mut Slot to)
+struct Keep(?&Bx r)
+
+u0 put(&mut Shelf sh, *mut Bx x) {
+    if some(dst) = sh.to {
+        dst.b = some(x)
+    }
+}
+
+u8 main() {
+    mut k := Keep(none)
+    mut a := new Bx(7)
+    mut y := Slot(none)
+    k.r = some(&*a)
+    {
+        mut sh := Shelf(some(&mut y))
+        put(&mut sh, a)
+    }
+    io::println("put")
+    y = Slot(none)
+    if some(r) = k.r { io::println(f"{r.v}") }
+    0
+}

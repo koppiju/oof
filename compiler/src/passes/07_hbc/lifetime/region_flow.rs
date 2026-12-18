@@ -13,6 +13,8 @@ use crate::datastructures::ir::mir::{
     TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
+use super::places::Pos;
+use super::regions::RegionSummary;
 use crate::passes::hbc::summaries::destroyed_places;
 
 type Sink<'e> = &'e mut dyn FnMut(Event);
@@ -49,10 +51,63 @@ impl LinkFlow<'_> {
 
     /// A value with the given sources is stored into `dest`.
     fn owners_into(&self, s: &Pts, dest: &Place, from: Reach, ev: Sink) {
-        let into = self.place_reach(s, dest).roots;
-        if !into.is_empty() && (!from.roots.is_empty() || from.foreign) {
+        if from.roots.is_empty() && !from.foreign {
+            return;
+        }
+        let targets = self.link_root(s, dest);
+        let to = Reach::of_targets(&targets);
+        if !to.found.is_empty() && !from.roots.is_empty() {
+            ev(Event::Strays { from: from.roots.clone(), opened: false, behind: to.found });
+        }
+        let into = to.roots;
+        if !into.is_empty() {
             let labelled = Some(self.heap_holders(s).into_iter().map(|(_, root)| root).collect());
             ev(Event::Owners { into, from, labelled });
+        }
+    }
+
+    /// What a callee can reach through the links stored in what argument `arg` gives access to (the links a value
+    /// carries, or the links stored in what a link points into), transitively.
+    fn found_through(&self, s: &Pts, arg: &Operand) -> BTreeSet<Tgt> {
+        let Some(targets) = self.operand_targets(s, arg) else { return BTreeSet::new() };
+        let is_link = arg.place().is_some_and(|p| self.held_link(p).is_some());
+        let found = if is_link { self.contents(s, &Pos::At(targets)) } else { targets };
+        self.reachable(s, &found)
+    }
+
+    /// The callee may move owning values between the regions of its slots and storage it reaches through the links
+    /// found behind its parameters (`RegionSummary::strays`, `stray_opens`): the regions that storage may lie in
+    /// merge with the regions of the slots, or are opened if what arrives there may be linked from anywhere; what
+    /// lies behind a parameter of this function is its callers' to follow.
+    fn stray_events(&self, s: &Pts, call: &Call, summary: &RegionSummary, ev: Sink) {
+        let result = summary.class.len() - 1;
+        for (slot, behind) in &summary.strays {
+            let Some(arg) = call.args.get(*behind) else { continue };
+            let there = Reach::of_targets(&self.found_through(s, arg));
+            // the regions of the slot, and whether the callee can move owning values into them
+            let (here, writable) = match call.reaches.get(*slot) {
+                Some(a) => (a.reach.clone(), a.link),
+                None if *slot == result => (Reach { roots: call.dest.clone(), ..Reach::default() }, true),
+                None => continue,
+            };
+            if !there.found.is_empty() && !here.roots.is_empty() {
+                ev(Event::Strays { from: here.roots.clone(), opened: false, behind: there.found.clone() });
+            }
+            if writable && !here.roots.is_empty() {
+                ev(Event::Owners { into: here.roots.clone(), from: there.clone(), labelled: None });
+            }
+            if !there.roots.is_empty() {
+                ev(Event::Owners { into: there.roots, from: here, labelled: None });
+            }
+        }
+        for arg in summary.stray_opens.iter().filter_map(|behind| call.args.get(*behind)) {
+            let there = Reach::of_targets(&self.found_through(s, arg));
+            if !there.found.is_empty() {
+                ev(Event::Strays { from: BTreeSet::new(), opened: true, behind: there.found });
+            }
+            if !there.roots.is_empty() {
+                ev(Event::Opens(there.roots));
+            }
         }
     }
 
@@ -208,7 +263,8 @@ impl LinkFlow<'_> {
             let members = || (0..summary.class.len()).filter(|i| summary.class[*i] == c);
             // the storage the callee can write into: what its link parameters point into, and its result
             let mut into = BTreeSet::new();
-            let mut from = Reach { roots: BTreeSet::new(), foreign: members().any(|i| summary.open[i]) };
+            let opens = members().any(|i| summary.open[i]);
+            let mut from = Reach { foreign: opens, unknown: opens, ..Reach::default() };
             for i in members() {
                 if i == result {
                     into.extend(dest.iter().copied());
@@ -233,6 +289,7 @@ impl LinkFlow<'_> {
         if !linked.is_empty() {
             ev(Event::HeapLink(linked));
         }
+        self.stray_events(s, &Call { args, reaches: &reaches, dest: &dest }, summary, ev);
         ev(Event::CallSite(CallSite { callee: f, args: reaches, holders: self.heap_holders(during) }));
     }
 
@@ -321,4 +378,12 @@ impl LinkFlow<'_> {
             | Intrinsic::Cix(_) => {}
         }
     }
+}
+
+/// A call for [`LinkFlow::stray_events`]: its arguments with what the callee reaches through them, and the regions
+/// its result arrives in.
+struct Call<'c> {
+    args: &'c [Operand],
+    reaches: &'c [ArgReach],
+    dest: &'c BTreeSet<Root>,
 }

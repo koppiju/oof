@@ -49,6 +49,15 @@
 //! which it may create links to heap storage. Summaries are least fixpoints over the call graph, starting from
 //! "no effect"; calls of functions without a body or through function pointers open everything they reach.
 //!
+//! A function may also move an owning value into or out of storage it only reaches through a link its callers
+//! stored (`if some(dst) = shelf.to { dst.b = from.b }`, `child := node.parent?!.detach(name)`). That storage is no
+//! region of the function, so nothing merges in its body (a region that receives such a value is open, in the body
+//! and for the callers: they may hold links into it); but it may be a region of the caller, in which links
+//! labelled with the other region then point. The summary lists these moves (`strays`), and the caller merges the
+//! region of the slot with every region it can reach through the links found behind the argument. If the moved
+//! storage comes from a region the function opened (an object of its own that a link it stored behind a parameter
+//! points to), the caller opens those regions (`stray_opens`).
+//!
 //! # Soundness
 //!
 //! *Invariant.* For every activation and every region `r` of it that is tracked at the current point: each link
@@ -93,19 +102,36 @@ pub(crate) struct RegionSummary {
     pub open: Vec<bool>,
     /// the function may create a link into heap storage of the region of the slot
     pub links: Vec<bool>,
+    /// `(slot, i)`: the function may move a value that owns heap storage between the region of the slot and storage
+    /// it reaches through the links the callers stored in what parameter `i` gives access to (in either direction).
+    /// That storage is no region of the function, but it may be one of the caller, which merges it with the region
+    /// of the slot.
+    pub strays: BTreeSet<(usize, usize)>,
+    /// the function may move into storage found behind these parameters an owning value from a region it opens
+    /// (storage of its own that a link it stored somewhere points into): the caller opens the regions it finds
+    /// there
+    pub stray_opens: BTreeSet<usize>,
 }
 
 impl RegionSummary {
     /// "No effect" for a function with `params` parameters.
     fn none(params: usize) -> RegionSummary {
-        RegionSummary { class: (0..=params).collect(), open: vec![false; params + 1], links: vec![false; params + 1] }
+        RegionSummary {
+            class: (0..=params).collect(),
+            open: vec![false; params + 1],
+            links: vec![false; params + 1],
+            strays: BTreeSet::new(),
+            stray_opens: BTreeSet::new(),
+        }
     }
 
-    /// Whether the function leaves the region of slot `i` alone: it merges it with no other slot, does not open it
-    /// and creates no link into its heap storage.
+    /// Whether the function leaves the region of slot `i` alone: it merges it with no other slot, does not open it,
+    /// creates no link into its heap storage, and moves no owning value out of it or through the links found in it.
     pub(crate) fn untouched(&self, i: usize) -> bool {
         let alone = self.class.iter().filter(|c| Some(*c) == self.class.get(i)).count() == 1;
-        alone && self.open.get(i) == Some(&false) && self.links.get(i) == Some(&false)
+        let strays = self.strays.iter().any(|(slot, behind)| *slot == i || *behind == i);
+        let strays = strays || self.stray_opens.contains(&i);
+        alone && !strays && self.open.get(i) == Some(&false) && self.links.get(i) == Some(&false)
     }
 }
 
@@ -225,9 +251,16 @@ enum Step {
     Open(Opened),
     /// like `Open`, but not part of the function's summary
     OpenHere(Opened),
+    /// storage of the callers (found behind a parameter) arrives in the region: it is open as with `Open`, also for
+    /// the callers, but it does not make the moves of `Strays` out of it open what lies behind the parameters
+    Arrives(Root),
     /// the region is empty and no holder is labelled with it: unless it was opened itself (links labelled with it
     /// exist outside the holders), it starts over as a class of its own
     Fresh(Root),
+    /// an owning value moves between the regions `from` and storage found behind the parameters `behind`: the
+    /// summary tells the callers (that storage is no region of this body)
+    /// (`opened`: links nobody accounts for may point into the value)
+    Strays { from: BTreeSet<Root>, opened: bool, behind: BTreeSet<u32> },
 }
 
 /// The classes of regions and what is open at a program point.
@@ -257,12 +290,16 @@ impl State {
             Step::Open(o) | Step::OpenHere(o) => {
                 self.open.insert(*o);
             }
+            Step::Arrives(r) => {
+                self.open.insert(Opened::Region(*r));
+            }
             Step::Fresh(r) => {
                 if !self.open.contains(&Opened::Region(*r)) {
                     self.classes.detach(*r);
                     self.forget_inheritance(*r);
                 }
             }
+            Step::Strays { .. } => {}
         }
     }
 
@@ -450,8 +487,14 @@ impl FnRegions {
         }
         flow.run_with_regions(&mut |at, e| match e {
             Event::Owners { into, from, labelled } => {
-                if from.foreign {
+                if from.unknown {
                     steps.extend(into.iter().map(|r| (at, Step::Open(Opened::Region(*r)))));
+                } else if !from.found.is_empty() {
+                    // storage of the callers arrives: links they hold may point into it, so nothing is proven
+                    // from the regions it arrives in, and the summary tells the callers to connect them with the
+                    // regions it came from
+                    steps.extend(into.iter().map(|r| (at, Step::Arrives(*r))));
+                    steps.push((at, Step::Strays { from: into.clone(), opened: false, behind: from.found.clone() }));
                 }
                 steps.push((
                     at,
@@ -474,6 +517,7 @@ impl FnRegions {
                 steps.extend(frames.chain(regions).map(|o| (at, step(o))));
             }
             Event::Fresh(root) => steps.push((at, Step::Fresh(root))),
+            Event::Strays { from, opened, behind } => steps.push((at, Step::Strays { from, opened, behind })),
             Event::HeapLink(roots) => heap_linked.extend(roots),
             Event::RegionCheck(c) => checks.push((at, c)),
             Event::CallSite(c) => calls.push((at, c)),
@@ -521,7 +565,9 @@ impl FnRegions {
     /// happen.
     fn summary(&self, slots: &[Root]) -> RegionSummary {
         let mut classes = Partition::default();
-        let mut opened: BTreeSet<Root> = BTreeSet::new();
+        // `opened`: the regions the body opens; `arrived`: those storage of the callers arrives in (open for the
+        // callers as well, but no reason to open what lies behind the parameters)
+        let (mut opened, mut arrived): (BTreeSet<Root>, BTreeSet<Root>) = Default::default();
         for (_, step) in &self.steps {
             match step {
                 Step::Merge(roots) => classes.merge(roots),
@@ -530,15 +576,30 @@ impl FnRegions {
                 Step::Open(Opened::Region(r)) => {
                     opened.insert(*r);
                 }
-                Step::Open(Opened::Frame(_)) | Step::OpenHere(_) | Step::Fresh(_) => {}
+                Step::Arrives(r) => {
+                    arrived.insert(*r);
+                }
+                Step::Open(Opened::Frame(_)) | Step::OpenHere(_) | Step::Fresh(_) | Step::Strays { .. } => {}
             }
         }
         let reps: Vec<Root> = slots.iter().map(|r| classes.rep(*r)).collect();
         let hits = |roots: &BTreeSet<Root>, c: Root| roots.iter().any(|r| classes.rep(*r) == c);
+        let (mut strays, mut stray_opens) = (BTreeSet::new(), BTreeSet::new());
+        let open_for_callers: BTreeSet<Root> = opened.union(&arrived).copied().collect();
+        for (_, step) in &self.steps {
+            let Step::Strays { from, opened: by_callee, behind } = step else { continue };
+            let sources = reps.iter().enumerate().filter(|(_, c)| hits(from, **c)).map(|(slot, _)| slot);
+            strays.extend(sources.flat_map(|slot| behind.iter().map(move |i| (slot, *i as usize))));
+            if *by_callee || from.iter().any(|r| hits(&opened, classes.rep(*r))) {
+                stray_opens.extend(behind.iter().map(|i| *i as usize));
+            }
+        }
         RegionSummary {
             class: reps.iter().map(|r| reps.iter().position(|x| x == r).expect("own class")).collect(),
-            open: reps.iter().map(|c| hits(&opened, *c)).collect(),
+            open: reps.iter().map(|c| hits(&open_for_callers, *c)).collect(),
             links: reps.iter().map(|c| hits(&self.heap_linked, *c)).collect(),
+            strays,
+            stray_opens,
         }
     }
 }
