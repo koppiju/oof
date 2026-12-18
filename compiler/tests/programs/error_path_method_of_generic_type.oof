@@ -1,0 +1,41 @@
+//@ run
+// The error-path destructor of a generic linear type may have another name than `drop` (the destructor of a linear
+// type is always private): its empty body gives up the fields in error mode, here the `Res` by its own `give_up`.
+use std.io
+
+@copy enum E(BAD)
+
+@linear
+struct Res(i32 id)
+impl Res {
+    @implicit(on_error) pub u0 give_up(Self self) {
+        io::println(f"res {self.id} given up")
+        Self::drop(self)
+    }
+}
+
+@linear
+struct Wrap[T](T inner, i32 n)
+impl Wrap[T] {
+    @implicit(on_error) pub u0 give_up(Self self) {}
+    T finish(Self self) {
+        inner, _ := self
+        inner
+    }
+}
+
+u0 fail(u1 b) !E { if b { oof::BAD } }
+
+u0 work(i32 id, u1 b) !E {
+    w := Wrap(Res(id), 2)
+    fail(b)!
+    r := w->finish()
+    io::println(f"res {r.id} finished")
+    Res::drop(r)
+}
+
+u8 main() {
+    work(1, true) catch { io::println("work 1 failed") }
+    work(2, false) catch {}
+    0
+}

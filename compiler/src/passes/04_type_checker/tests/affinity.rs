@@ -132,15 +132,50 @@ fn affine_types_with_destructor_need_an_implicit_pub_one() {
         "the implicit destructor of the affine type `A` must be `pub`",
         &["`A` is declared without `@linear`, so its values are destroyed implicitly"],
     );
+}
+
+/// The destructor of a linear type is always private (implicit or not): a public one would let every module destroy
+/// the values. The error is at the `pub`, labels the `@linear` and fixes it by removing `pub` (or `@linear`, for an
+/// implicit destructor).
+#[test]
+fn linear_types_have_private_destructors() {
+    ok("@linear struct A(i32 v)\nimpl A { u0 drop(Self self) {}\n pub u0 close(Self self) { Self::drop(self) } }\n\
+        u8 main() { A(1)->close()\n 0 }");
+    let implicit = "@linear struct A(i32 v)\nimpl A { @implicit pub u0 drop(Self self) {} }\nu8 main() { 0 }";
     err_labeled(
-        "@linear struct A(i32 v)\nimpl A { @implicit pub u0 drop(Self self) {} }\nu8 main() { 0 }",
-        "the linear type `A` cannot have a public implicit destructor",
-        &["`A` is declared `@linear` here"],
+        implicit,
+        "the destructor of the linear type `A` cannot be `pub` [a public `@implicit` destructor would destroy values \
+         of `A` implicitly in every module, so `@linear` would gain nothing: `A` would be affine; hint: remove `pub` \
+         to keep `A` linear outside of its module (and affine inside), or remove `@linear` to make it affine \
+         everywhere; hint: remove `pub`; hint: remove `@linear`]",
+        &["`A` is declared `@linear` here", "the destructor `A::drop` is declared here"],
     );
     assert_eq!(
-        fixed("@linear struct A(i32 v)\nimpl A { @implicit pub u0 drop(Self self) {} }\nu8 main() { 0 }", "public implicit"),
-        "struct A(i32 v)\nimpl A { @implicit pub u0 drop(Self self) {} }\nu8 main() { 0 }"
+        fixed(implicit, "cannot be `pub`"),
+        "@linear struct A(i32 v)\nimpl A { @implicit u0 drop(Self self) {} }\nu8 main() { 0 }"
     );
+    let explicit = "@linear struct A(i32 v)\nimpl A {\n    pub u0 drop(Self self) {}\n}\nu8 main() { 0 }";
+    err_labeled(
+        explicit,
+        "the destructor of the linear type `A` cannot be `pub` [a public destructor would let every module destroy a \
+         value of `A` (`x->drop()`), so `@linear` would gain nothing over an affine type: the values of a linear type \
+         end only in the consuming functions its module offers; hint: remove `pub` and offer public consuming \
+         functions instead, e.g. `pub u0 close(Self self) { Self::drop(self) }`; or remove `@linear` and mark the \
+         destructor `@implicit` to make `A` affine; hint: remove `pub`]",
+        &["`A` is declared `@linear` here"],
+    );
+    assert_eq!(fixed(explicit, "cannot be `pub`"), explicit.replace("pub u0", "u0"));
+    // the error is at the keyword, also after attributes on the same line
+    let (_, diags) = check(explicit);
+    let d = diags.errors().find(|d| d.msg.contains("cannot be `pub`")).expect("the error");
+    assert_eq!(&explicit[d.span.lo..d.span.hi], "pub");
+    err(
+        "@linear struct A(i32 v)\nimpl A { @implicit(on_error) pub u0 drop(Self self) {} }\nu8 main() { 0 }",
+        "hint: remove `pub` and mark a public consuming method `@implicit(on_error)` instead, e.g. \
+         `@implicit(on_error) pub u0 abort(Self self) { Self::drop(self) }`",
+    );
+    // a public error-path destructor with another name is fine
+    ok("@linear struct A(i32 v)\nimpl A { @implicit(on_error) pub u0 give_up(Self self) {} }\nu8 main() { 0 }");
 }
 
 /// `@affine` was removed (D137): an error whose fix deletes it.

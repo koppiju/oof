@@ -15,6 +15,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   writes the `&`. Range indexes (`week[1..]`), owners passed as links, string literals and f-strings passed as
   `[]char`, and arrays converted to growable arrays are unchanged (language reference: Conversions, "No implicit
   slice of a whole array").
+- The destructor of a linear type is always private: `pub u0 drop(Self self)` on a `@linear` type is a compile
+  error now, like `@implicit pub` before, since a public destructor lets every module destroy the values and the
+  type gains nothing over an affine one. The module offers public consuming functions instead
+  (`pub u0 close(Self self) { Self::drop(self) }`). The public error-path destructor of `std.io::BufWriter` is
+  therefore `give_up` (`w->give_up()`; before, `w->drop()`).
 - Calling the destructor of a linear type outside of its module (`o->drop()`, `Order::drop(o)`) now says that
   the destructor is private to the type's module, labels the functions that consume the value there and hints at
   passing the value to one of them, `orders::cancel(o)`. Before, it was reported as an ordinary private function

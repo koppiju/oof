@@ -874,7 +874,7 @@ fn hover_shows_types_signatures_docs_and_remaining_checks() {
 fn hover_explains_keywords_attributes_and_sigils() {
     let main = uri(&workspace("hover_syntax").join("main.oof"));
     let text = "use std.io\nextern \"C\" {\n    @nowait #mut u8 malloc(usize n)\n    u0 free(#mut u8 p)\n}\n\
-                @linear\nstruct Res(i32 id)\nimpl Res {\n    @implicit(on_error) pub u0 drop(Self self) {}\n}\n\
+                @linear\nstruct Res(i32 id)\nimpl Res {\n    @implicit(on_error) pub u0 give_up(Self self) {}\n}\n\
                 u8 main() {\n    sync n := 0\n    lock n as mut v { v += 1 }\n    \
                 #own u8 p = unsafe malloc(8) as #own u8\n    unsafe free(p)\n    ?u32 o = none\n    k := o else 7\n    \
                 return 0\n}\n";

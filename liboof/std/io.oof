@@ -380,9 +380,9 @@ impl BufWriter[W: Write] {
     }
 
     /// Gives the writer up where an error leaves a function that holds it (`@implicit(on_error)`): the buffered bytes
-    /// are dropped, and the destination is given up by its own error-path destructor. `w->drop()` does the same on
-    /// purpose.
-    @implicit(on_error) pub u0 drop(Self self) {}
+    /// are dropped, and the destination is given up by its own error-path destructor. `w->give_up()` does the same
+    /// on purpose.
+    @implicit(on_error) pub u0 give_up(Self self) {}
 
     /// Passes the buffered bytes on to the destination. On an error, the bytes not written stay buffered.
     u0 mut.write_buffer() !IoErr {

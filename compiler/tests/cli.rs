@@ -119,10 +119,10 @@ fn linear_errors_suggest_only_visible_consumers() {
     assert!(stderr.contains("note: `Child::wait` consumes values of `Child`\n"), "{stderr}");
     assert!(stderr.contains("the destructor `Child::drop` is private to module `std.process`"), "{stderr}");
     assert!(stderr.contains("  note: hint: consume `c` with `c->wait()`\n"), "{stderr}");
-    // `BufWriter::drop` is the public error-path destructor: it may be called to give a writer up
-    let msg = "error: value of linear type `BufWriter[Writer]` must be consumed: call `BufWriter::drop`\n";
+    // `BufWriter::give_up` is the public error-path destructor: it may be called to give a writer up
+    let msg = "error: value of linear type `BufWriter[Writer]` must be consumed: call `BufWriter::give_up`\n";
     assert!(stderr.contains(msg), "{stderr}");
-    assert!(stderr.contains("  note: `BufWriter::drop` is `@implicit(on_error)`: it runs implicitly only where"), "{stderr}");
+    assert!(stderr.contains("  note: `BufWriter::give_up` is `@implicit(on_error)`: it runs implicitly only where"), "{stderr}");
     assert!(!stderr.contains("@linear` from") && !stderr.contains("error-path destructor,"), "{stderr}");
 
     let file = std::path::Path::new("tests/programs/linear_private_drop_other_module_forgotten.oof");
@@ -130,13 +130,17 @@ fn linear_errors_suggest_only_visible_consumers() {
     assert_eq!(code, Some(1));
     assert!(stderr.contains("error: value of linear type `Token` must be consumed: call `Token::spend`\n"), "{stderr}");
     assert!(stderr.contains("token.oof:10:12: note: `Token::spend` consumes values of `Token`\n"), "{stderr}");
-    let hint = "hint: consume `t` with `t->spend()`; or make the destructor of `Token` `pub`\n";
+    // the destructor of a linear type is never `pub`, so making it public is no fix
+    let hint = "hint: consume `t` with `t->spend()`\n";
     assert!(stderr.contains(hint), "{stderr}");
     assert!(!stderr.contains("Token::burn") && !stderr.contains("call `Token::drop`"), "{stderr}");
     let seal = "error: value of linear type `Seal` must be consumed: pass it on, since no function that consumes it can \
                 be called here\n";
     assert!(stderr.contains(seal), "{stderr}");
     assert!(stderr.contains("hint: let `s` leave this scope: return it, move it into a field"), "{stderr}");
+    let public = "; or give the module of `Seal` a public function that consumes it, e.g. `pub u0 close(Self self) \
+                  { Self::drop(self) }`\n";
+    assert!(stderr.contains(public), "{stderr}");
 }
 
 /// Calling the destructor of a linear type outside of its module, provided (`Order`) or written without `pub`

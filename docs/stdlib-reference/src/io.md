@@ -265,7 +265,7 @@ stream: `mut r := BufReader(f)`, then `r.read_line(&mut line)`.
 | `@linear pub struct BufWriter[W: Write]` | A buffered writer to the destination `W`. Implements `Write`; `flush` passes the buffered bytes on and flushes the destination. |
 | `pub Self init(W inner)` | A buffered writer to `inner`: `BufWriter(file)`. |
 | `pub W finish(Self self) !IoErr` | Passes the buffered bytes on, flushes the destination and returns it. On an error the writer and the destination are given up by their error-path destructors. |
-| `@implicit(on_error) pub u0 drop(Self self)` | Gives the writer up where an error leaves a function that holds it: drops the buffered bytes and gives the destination up by its own error-path destructor. `w->drop()` does it on purpose. |
+| `@implicit(on_error) pub u0 give_up(Self self)` | Gives the writer up where an error leaves a function that holds it: drops the buffered bytes and gives the destination up by its own error-path destructor. `w->give_up()` does it on purpose (*since 0.0.9-preview*; before, the method was the public destructor `drop`, which a linear type can no longer have). |
 
 If writing fails, the bytes not written stay in the buffer, so a later `flush` tries them again.
 

@@ -364,12 +364,12 @@ impl Conn {
     pub u0 try_close(Self c) !NetErr { sock, .. := c; sock->try_close()! }
 
     /// Gives the connection up without reporting a failure.
-    @implicit(on_error) pub u0 drop(Self self) {}
+    @implicit(on_error) pub u0 give_up(Self self) {}
 }
 
 u0 greet(SocketAddr a) !NetErr {
     mut c := connect(a)!
-    c.send("hello")!            // if this fails, `c` is given up by `Conn::drop`
+    c.send("hello")!            // if this fails, `c` is given up by `Conn::give_up`
     c->try_close()!             // success path: still explicit, its error is reported
 }
 ```
@@ -378,16 +378,18 @@ u0 greet(SocketAddr a) !NetErr {
    not only the destructor `drop`): exactly one parameter, `Self` by value, the result `u0`, no error clause and no type
    parameters of its own, since the exit calls it with the value alone and nothing could receive a result or an
    error. A type has at most one such method; marking two is an error that names both. The method stays an
-   ordinary, explicit one: the type is linear, and the method can be called where it is visible (`c->drop()` gives
-   a value up on purpose, ignoring what `try_close` would report). The rules below call it the error-path
-   destructor, whatever its name.
+   ordinary, explicit one: the type is linear, and the method can be called where it is visible (`c->give_up()`
+   gives a value up on purpose, ignoring what `try_close` would report). The rules below call it the error-path
+   destructor, whatever its name. The destructor `drop` of a linear type is never `pub` (*since 0.0.9-preview*, see
+   [Structs](items/structs.md#linear-structs)), so an error-path destructor that acts in every module is a public
+   method with another name, such as `give_up`; a private `@implicit(on_error) u0 drop` acts inside its module only.
 2. It acts where it is visible, like `@implicit`: everywhere for a `pub` one, inside the declaring module for a
    private one. Elsewhere error exits treat the type as linear (the error names the functions that consume it).
 3. At an error exit, every live value (variables, parameters, temporaries of the expression) is destroyed in the
    usual order. A value of a linear type with a visible error-path destructor is given up by calling it. Tuples and
    optionals are given up part by part: `(Conn, u32)` gives up its `Conn`, a `?Conn` only if it holds one (a test of
    the tag, no runtime check). Any other linear value left at an error exit is a compile error, as before.
-4. An error-path destructor with an empty body (`@implicit(on_error) pub u0 drop(Self self) {}`) gives up the fields
+4. An error-path destructor with an empty body (`@implicit(on_error) pub u0 give_up(Self self) {}`) gives up the fields
    of `self` in error mode: each field with a visible error-path destructor is given up by it, the others are
    destroyed as usual. In general, the fields left at the end of an error-path destructor's body may hold such
    values. That is how a wrapper (`Conn` above, `BufWriter` of `std.io`) gets one in one line. Like a destructor's, the
@@ -413,7 +415,7 @@ impl Tx {
     pub u0 commit(Self tx) !DbErr { .. }
 
     /// Rolls the transaction back.
-    @implicit(on_error) pub u0 abort(Self self) { conn, .. := self; conn.send("ROLLBACK") catch {}; conn->drop() }
+    @implicit(on_error) pub u0 abort(Self self) { conn, .. := self; conn.send("ROLLBACK") catch {}; conn->give_up() }
 }
 
 u0 transfer(&mut Db db, u64 amount) !DbErr {
@@ -429,7 +431,7 @@ close them on every path, error exits included, ignoring a failure. `BufWriter` 
 bytes. `Child` and `Future` have none: giving them up would have to wait for another process or thread.
 
 An error-path destructor is a hidden call, though no runtime check: it does not appear in the text report. The
-editor shows an inlay hint after every exit that gives something up with the calls it makes (`on error: c->drop(),
+editor shows an inlay hint after every exit that gives something up with the calls it makes (`on error: c->give_up(),
 tx->abort()`; the hover lists the methods), `--report=json` lists the exits under `error_releases` (each entry with
 the method, `"destructor": "Tx::abort"`, and the call, `"call": "tx->abort()"`), and `--report=waits|panics|allocs` attribute
 what the destructor does to the exit.

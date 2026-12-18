@@ -703,7 +703,7 @@ pub const ATTRIBUTE_DOCS: &[AttrDoc] = &[
     attr(
         "implicit",
         "@implicit pub u0 drop(Self self) { .. }            // at every scope end\n\
-         @implicit(on_error) pub u0 drop(Self self) { .. }  // only at error exits\n\
+         @implicit(on_error) u0 drop(Self self) { .. }      // only at error exits\n\
          @implicit(on_error) pub u0 abort(Self self) { .. } // or another consuming method\n\
          @implicit pub Self init(f64 degrees) { .. }        // Celsius c = 21.5",
         "language-reference/src/ownership/lifecycle.md#destructors",
