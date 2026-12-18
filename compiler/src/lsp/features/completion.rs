@@ -216,13 +216,24 @@ impl FileView<'_> {
         let builtin = |members: &[(&str, CompletionItemKind, &str)]| -> Vec<CompletionItem> {
             members.iter().map(|(name, kind, detail)| plain_item(name, *kind, detail, Rank::Member)).collect()
         };
+        let declared = self.def_items(self.builtin_methods_of(typed, dereferenced(typed, ty)).into_iter(), Rank::Member);
         match typed.types.kind(dereferenced(typed, ty)) {
-            TyKind::Buffer(_) => builtin(&[
-                ("len", field, "usize len"),
-                ("push", method, "u0 .push(T value)"),
-                ("pop", method, "?T .pop()"),
-            ]),
-            TyKind::Array { .. } | TyKind::Slice { .. } => builtin(&[("len", field, "usize len")]),
+            TyKind::Buffer(_) => {
+                let mut items = builtin(&[
+                    ("len", field, "usize len"),
+                    ("push", method, "u0 .push(T value)"),
+                    ("pop", method, "?T .pop()"),
+                    ("swap_remove", method, "?T .swap_remove(usize index)"),
+                ]);
+                items.extend(declared);
+                items
+            }
+            TyKind::Array { .. } | TyKind::Slice { .. } => {
+                let mut items = builtin(&[("len", field, "usize len")]);
+                items.extend(declared);
+                items
+            }
+            TyKind::Int(_) | TyKind::Float(_) | TyKind::Char | TyKind::Bool => declared,
             // the elements of a tuple (D153): `0`, `1`, ..
             TyKind::Tuple(elems) => elems
                 .iter()
@@ -295,9 +306,38 @@ impl FileView<'_> {
                 fields.chain(self.methods(typed, *def)).collect()
             }
             TyKind::Enum { def, .. } => self.methods(typed, *def),
+            // an `ext` type has its own methods and those of its representation (D150)
+            TyKind::Ext { def, .. } => {
+                let own: Vec<DefId> = self.methods(typed, *def);
+                let repr = typed.exts.get(def).map(|e| e.repr);
+                let inherited = repr.map(|r| self.members_of(r)).unwrap_or_default();
+                let inherited = inherited.into_iter().chain(repr.map(|r| self.builtin_methods_of(typed, r)).unwrap_or_default());
+                let program = &self.analysis.program;
+                let mut all = own;
+                for f in inherited {
+                    if !all.iter().any(|g| program.def(*g).name == program.def(f).name) {
+                        all.push(f);
+                    }
+                }
+                return all.into_iter().filter(|d| self.accessible(*d)).collect();
+            }
             _ => Vec::new(),
         };
         members.into_iter().filter(|d| self.accessible(*d) && applies_to(typed, *d, ty)).collect()
+    }
+
+    /// The methods that the standard library declares for the built-in type `ty` (D198, D202): those whose impl
+    /// covers `ty`, and for an array, a growable array or a mutable slice also those of the slices of its elements.
+    fn builtin_methods_of(&self, typed: &Typed, ty: TyId) -> Vec<DefId> {
+        let program = &self.analysis.program;
+        let mut out: Vec<DefId> = Vec::new();
+        for &f in &typed.builtin_methods {
+            let is_method = fn_sig(typed, f).is_some_and(|s| s.receiver.is_some());
+            if is_method && covers(typed, f, ty) && !out.iter().any(|g| program.def(*g).name == program.def(f).name) {
+                out.push(f);
+            }
+        }
+        out
     }
 
     /// The methods of the struct or enum `def`.
@@ -427,6 +467,41 @@ fn applies_to(typed: &Typed, f: DefId, ty: TyId) -> bool {
         Some(pattern) => typed.types.instance_args(pattern, ty).is_some(),
         None => true,
     }
+}
+
+/// Whether the impl of the function `f` of a built-in type covers a receiver of type `ty`: its self type matches
+/// `ty` (or, for a slice pattern, the elements of an array, growable array or mutable slice), and the type arguments
+/// this gives satisfy the bounds of the impl's parameters.
+fn covers(typed: &Typed, f: DefId, ty: TyId) -> bool {
+    let Some(pattern) = fn_sig(typed, f).and_then(|s| s.self_ty) else { return false };
+    let args = typed.types.instance_args(pattern, ty).or_else(|| {
+        let TyKind::Slice { elem: pe, .. } = typed.types.kind(pattern) else { return None };
+        match typed.types.kind(ty) {
+            TyKind::Array { elem, .. } | TyKind::Buffer(elem) | TyKind::Slice { mutable: true, elem } => {
+                typed.types.instance_args(*pe, *elem)
+            }
+            _ => None,
+        }
+    });
+    let Some(args) = args else { return false };
+    let Some(generics) = typed.generic.generics.get(&f) else { return true };
+    let params = generics.params.iter().take(generics.inherited);
+    params.zip(args).all(|(p, a)| a.is_none_or(|a| p.bounds.iter().all(|b| bound_holds(typed, *b, a))))
+}
+
+/// Whether the type `ty` satisfies the bound `tr`, as far as completion needs it: the numeric marker traits by the
+/// kind of the type, the traits every primitive type implements, and the trait impls of the program.
+fn bound_holds(typed: &Typed, tr: DefId, ty: TyId) -> bool {
+    let kind = typed.types.kind(ty);
+    if let Some(class) = typed.generic.lang.num.class_of(tr) {
+        return class.admits(kind);
+    }
+    let lang = &typed.generic.lang;
+    let primitive = matches!(kind, TyKind::Int(_) | TyKind::Float(_) | TyKind::Char | TyKind::Bool);
+    if primitive && [lang.copy, lang.clone, lang.eq, lang.ord, lang.fmt].contains(&Some(tr)) {
+        return true;
+    }
+    typed.generic.impls.iter().any(|i| i.trait_ == tr && typed.types.instance_args(i.self_ty, ty).is_some())
 }
 
 /// An item with a label, a kind and a detail.

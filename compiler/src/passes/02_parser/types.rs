@@ -182,14 +182,27 @@ impl Parser {
             self.bump();
             self.bump();
             let mutable = self.eat_kw(Keyword::Mut);
-            return Ok(TypeKind::Slice { mutable, elem: Box::new(self.ty()?) });
+            let elem = self.ty()?;
+            self.element_bound(&elem)?;
+            return Ok(TypeKind::Slice { mutable, elem: Box::new(elem) });
         }
         self.delimited(false, |p| p.bracketed_inner())
     }
 
+    /// In an impl header, `: Bound {+ Bound}` after the element type of a sequence type: the bounds of the type
+    /// parameter the element type names (`impl []T: Eq`, `impl [T: Copy]`, D202).
+    pub(super) fn element_bound(&mut self, elem: &Type) -> PResult<()> {
+        if self.header_bounds.is_some() && self.at(Punct::Colon) {
+            self.header_bound(elem)?;
+        }
+        Ok(())
+    }
+
     fn bracketed_inner(&mut self) -> PResult<TypeKind> {
         self.expect(Punct::LBracket)?;
-        let elem = Box::new(self.ty()?);
+        let elem = self.ty()?;
+        self.element_bound(&elem)?;
+        let elem = Box::new(elem);
         if self.eat(Punct::Semi) {
             let len = Box::new(self.expr()?);
             self.expect(Punct::RBracket)?;
@@ -322,7 +335,7 @@ impl Parser {
 
     /// `: Bound {+ Bound}` after the type argument `ty` in an impl header (D122): the bounds of the type parameter
     /// `ty` names. Recorded in `header_bounds`; `ty` must be a plain name.
-    fn header_bound(&mut self, ty: &Type) -> PResult<()> {
+    pub(super) fn header_bound(&mut self, ty: &Type) -> PResult<()> {
         let colon = self.bump();
         let mut bounds = vec![self.path()?];
         while self.eat(Punct::Plus) {

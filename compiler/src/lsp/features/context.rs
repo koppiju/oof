@@ -312,7 +312,12 @@ impl<'a> FileView<'a> {
             }
         };
         let tcx = TyCx { program: &self.analysis.program, typed };
-        Some(PassedReceiver { text, ty, copied: tcx.is_copy(ty) })
+        // an `ext` type is copied exactly if its representation is (the type checker's types still have them)
+        let mut repr = ty;
+        while let TyKind::Ext { def, .. } = typed.types.kind(repr) {
+            repr = typed.exts.get(def)?.repr;
+        }
+        Some(PassedReceiver { text, ty, copied: tcx.is_copy(repr) })
     }
 
     /// The type of the field `name` of a value of type `ty` (after dereferencing).

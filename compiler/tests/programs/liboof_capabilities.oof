@@ -13,15 +13,15 @@ Atomic[u32] events = Atomic[u32](0)
 
 @nowait @nopanic @noalloc
 u32 integers(u32 x) {
-    a := num::checked_add(x, 1) ?? 0
-    b := num::saturating_mul(x, 3) +% num::wrapping_sub(x, 1)
-    c := bits::count_ones(x) +% bits::rotate_left(x, 3)
-    d := num::isqrt(x) +% (num::parse[u32]("12") catch _ { 0 })
+    a := x.checked_add(1) ?? 0
+    b := x.saturating_mul(3) +% x.wrapping_sub(1)
+    c := x.count_ones() +% x.rotate_left(3)
+    d := x.isqrt() +% (u32::parse("12") catch _ { 0 })
     a +% b +% c +% d
 }
 
 @nowait @nopanic @noalloc
-f64 floats(f64 x) { math::hypot(math::clamp(x, 0.0, 3.0), 4.0) + math::lerp(0.0, 1.0, 0.5) }
+f64 floats(f64 x) { (x.clamp(0.0, 3.0)).hypot(4.0) + (0.0).lerp(1.0, 0.5) }
 
 @nowait @nopanic @noalloc
 u32 tick() {

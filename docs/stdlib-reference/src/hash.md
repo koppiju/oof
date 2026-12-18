@@ -1,10 +1,9 @@
 # std.hash
 
-Hashing: the `Hash` trait, which the keys of [`Map`](collections.md) and the elements of `Set` implement, and a fast
-non-cryptographic hasher.
+Hashing: the `Hash` trait, which the keys of [`Map`](collections.md) and the elements of `Set` implement, with its
+method `x.hash_code()`, and a fast non-cryptographic hasher.
 
 ```oof
-use std.hash                    // for hash::hash_of
 use std.hash::{ Hash, Hasher }
 ```
 
@@ -26,7 +25,7 @@ first.
 | `pub u64 .finish()` | The hash of what was fed so far (below 2^32). The hasher can be fed further. |
 | `pub trait Hash` | A value that can be fed to a `Hasher`. Equal values (`==`) must feed the same bytes. |
 | `u0 .hash(&mut Hasher h)` | Feeds the parts of the value to `h`. `this` is only borrowed. |
-| `pub u64 hash_of[T: Hash](&T x)` | The hash of `x`, from a hasher in its initial state. `x` is only borrowed. |
+| `u64 .hash_code()` | The hash of the value, from a hasher in its initial state: `key.hash_code()`. Provided by the trait; `this` is only borrowed. |
 
 `Hash` is implemented for `u8`, `u16`, `u32`, `u64`, `usize`, `i8`, `i16`, `i32`, `i64`, `isize`, `char`, `u1`,
 `[]char`, `[]u8`, `[char]` and `[u8]`. Nothing here fails or allocates.
@@ -35,7 +34,6 @@ first.
 
 ```oof
 use std.io
-use std.hash
 use std.hash::{ Hash, Hasher }
 
 struct Point(i32 x, i32 y)
@@ -48,13 +46,13 @@ impl Hash for Point {
 }
 
 u8 main() {
-    a := hash::hash_of(&Point(1, 2))
-    b := hash::hash_of(&Point(1, 2))
-    c := hash::hash_of(&Point(2, 1))
+    a := Point(1, 2).hash_code()
+    b := Point(1, 2).hash_code()
+    c := Point(2, 1).hash_code()
     io::println(f"{a == b} {a == c}")
     mut h := Hasher()
     h.write_text("ab")
-    io::println(h.finish() == hash::hash_of(&"ab".to_str()))
+    io::println(h.finish() == "ab".to_str().hash_code())
     0
 }
 ```

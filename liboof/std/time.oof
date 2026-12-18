@@ -13,11 +13,11 @@ impl Duration {
     /// A duration of `ns` nanoseconds.
     pub Duration from_nanos(u64 ns) { Duration(ns) }
     /// A duration of `us` microseconds, saturating at the largest duration.
-    pub Duration from_micros(u64 us) { Duration(num::saturating_mul(us, 1_000)) }
+    pub Duration from_micros(u64 us) { Duration(us.saturating_mul(1_000)) }
     /// A duration of `ms` milliseconds, saturating at the largest duration.
-    pub Duration from_millis(u64 ms) { Duration(num::saturating_mul(ms, 1_000_000)) }
+    pub Duration from_millis(u64 ms) { Duration(ms.saturating_mul(1_000_000)) }
     /// A duration of `s` seconds, saturating at the largest duration.
-    pub Duration from_secs(u64 s) { Duration(num::saturating_mul(s, 1_000_000_000)) }
+    pub Duration from_secs(u64 s) { Duration(s.saturating_mul(1_000_000_000)) }
 
     /// The duration in nanoseconds.
     pub u64 .as_nanos() { this.ns }

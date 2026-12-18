@@ -3,10 +3,8 @@
 // one machine instruction or one call of the C math library.
 
 pub use cix.num::{float}
-pub use cix.math::{abs, min, max, minimum, maximum, pow, powi, sqrt, sin, cos, tan, exp, exp2, log, log2, log10}
-pub use cix.cmp::{floor, ceil, trunc, round, round_even}
-pub use cix.float::{fma, mul_add, copy_sign, is_nan, is_infinite, is_finite}
-use cix.math
+use cix.math as cmath
+use cix.cmp as ccmp
 use cix.float as fp
 
 /// π, the ratio of a circle's circumference to its diameter.
@@ -24,32 +22,204 @@ pub f64 LN_10 = 2.302585092994046
 
 /// `x` limited to `lo..=hi`: `lo` below, `hi` above, NaN stays NaN. Expects `lo <= hi`.
 @nowait @nopanic @noalloc
-pub T clamp[T: float](T x, T lo, T hi) { if x < lo { lo } else if x > hi { hi } else { x } }
+T clamp[T: float](T x, T lo, T hi) { if x < lo { lo } else if x > hi { hi } else { x } }
 
 /// -1, 0 or 1 with the sign of `x` (0 for both zeros), NaN for NaN.
 @nowait @nopanic @noalloc
-pub T signum[T: float](T x) { if x > 0 { 1 } else if x < 0 { -1 } else { x } }
+T signum[T: float](T x) { if x > 0 { 1 } else if x < 0 { -1 } else { x } }
 
 /// `x` radians in degrees.
 @nowait @nopanic @noalloc
-pub T to_degrees[T: float](T x) { x * (180.0 / PI) as T }
+T to_degrees[T: float](T x) { x * (180.0 / PI) as T }
 /// `x` degrees in radians.
 @nowait @nopanic @noalloc
-pub T to_radians[T: float](T x) { x * (PI / 180.0) as T }
+T to_radians[T: float](T x) { x * (PI / 180.0) as T }
 
 /// The point at the fraction `t` of the way from `a` to `b`: `a` for 0, `b` for 1; `t` outside 0 to 1 extrapolates. One
 /// fused multiply-add.
 @nowait @nopanic @noalloc
-pub T lerp[T: float](T a, T b, T t) { fp::fma(t, b - a, a) }
+T lerp[T: float](T a, T b, T t) { fp::fma(t, b - a, a) }
 
 /// The length of the hypotenuse of a right triangle with legs `a` and `b`, without overflow for large legs.
 @nowait @nopanic @noalloc
-pub T hypot[T: float](T a, T b) {
-    x := math::abs(a)
-    y := math::abs(b)
-    big := math::max(x, y)
-    small := math::min(x, y)
+T hypot[T: float](T a, T b) {
+    x := cmath::abs(a)
+    y := cmath::abs(b)
+    big := cmath::max(x, y)
+    small := cmath::min(x, y)
     if big == 0 || fp::is_infinite(big) { return big }
     r := small / big
-    big * math::sqrt(1 + r * r)
+    big * cmath::sqrt(1 + r * r)
+}
+
+/// The mathematics of the floating point types: `x.sqrt()`, `x.floor()`, `a.hypot(b)`.
+impl T: float {
+    /// The absolute value.
+    @nowait @nopanic @noalloc
+    pub T .abs() { cmath::abs(*this) }
+
+    /// The smaller of `this` and `b`; a NaN operand is ignored.
+    @nowait @nopanic @noalloc
+    pub T .min(T b) { cmath::min(*this, b) }
+
+    /// The larger of `this` and `b`; a NaN operand is ignored.
+    @nowait @nopanic @noalloc
+    pub T .max(T b) { cmath::max(*this, b) }
+
+    /// The smaller of `this` and `b`, NaN if either is NaN; -0.0 is below 0.0.
+    @nowait @nopanic @noalloc
+    pub T .minimum(T b) { cmath::minimum(*this, b) }
+
+    /// The larger of `this` and `b`, NaN if either is NaN; 0.0 is above -0.0.
+    @nowait @nopanic @noalloc
+    pub T .maximum(T b) { cmath::maximum(*this, b) }
+
+    /// `this` to the power `b`.
+    @nowait @nopanic @noalloc
+    pub T .pow(T b) { cmath::pow(*this, b) }
+
+    /// `this` to the integer power `n`.
+    @nowait @nopanic @noalloc
+    pub T .powi(i32 n) { cmath::powi(*this, n) }
+
+    /// The square root; NaN for negative values.
+    @nowait @nopanic @noalloc
+    pub T .sqrt() { cmath::sqrt(*this) }
+
+    /// The sine of `this` radians.
+    @nowait @nopanic @noalloc
+    pub T .sin() { cmath::sin(*this) }
+
+    /// The cosine of `this` radians.
+    @nowait @nopanic @noalloc
+    pub T .cos() { cmath::cos(*this) }
+
+    /// The tangent of `this` radians.
+    @nowait @nopanic @noalloc
+    pub T .tan() { cmath::tan(*this) }
+
+    /// e to the power `this`.
+    @nowait @nopanic @noalloc
+    pub T .exp() { cmath::exp(*this) }
+
+    /// 2 to the power `this`.
+    @nowait @nopanic @noalloc
+    pub T .exp2() { cmath::exp2(*this) }
+
+    /// The natural logarithm.
+    @nowait @nopanic @noalloc
+    pub T .ln() { cmath::log(*this) }
+
+    /// The base-2 logarithm.
+    @nowait @nopanic @noalloc
+    pub T .log2() { cmath::log2(*this) }
+
+    /// The base-10 logarithm.
+    @nowait @nopanic @noalloc
+    pub T .log10() { cmath::log10(*this) }
+
+    /// The largest integral value not above `this`.
+    @nowait @nopanic @noalloc
+    pub T .floor() { ccmp::floor(*this) }
+
+    /// The smallest integral value not below `this`.
+    @nowait @nopanic @noalloc
+    pub T .ceil() { ccmp::ceil(*this) }
+
+    /// `this` rounded toward zero.
+    @nowait @nopanic @noalloc
+    pub T .trunc() { ccmp::trunc(*this) }
+
+    /// `this` rounded to the nearest integral value, halfway cases away from zero.
+    @nowait @nopanic @noalloc
+    pub T .round() { ccmp::round(*this) }
+
+    /// `this` rounded to the nearest integral value, halfway cases to the even one.
+    @nowait @nopanic @noalloc
+    pub T .round_even() { ccmp::round_even(*this) }
+
+    /// `this * b + c` with a single rounding.
+    @nowait @nopanic @noalloc
+    pub T .fma(T b, T c) { fp::fma(*this, b, c) }
+
+    /// `this * b + c`, with a single rounding where that is faster than two.
+    @nowait @nopanic @noalloc
+    pub T .mul_add(T b, T c) { fp::mul_add(*this, b, c) }
+
+    /// The magnitude of `this` with the sign of `sign`.
+    @nowait @nopanic @noalloc
+    pub T .copy_sign(T sign) { fp::copy_sign(*this, sign) }
+
+    /// Whether the value is NaN.
+    @nowait @nopanic @noalloc
+    pub u1 .is_nan() { fp::is_nan(*this) }
+
+    /// Whether the value is positive or negative infinity.
+    @nowait @nopanic @noalloc
+    pub u1 .is_infinite() { fp::is_infinite(*this) }
+
+    /// Whether the value is neither infinite nor NaN.
+    @nowait @nopanic @noalloc
+    pub u1 .is_finite() { fp::is_finite(*this) }
+
+    /// `this` limited to `lo..=hi`: `lo` below, `hi` above, NaN stays NaN. Expects `lo <= hi`.
+    @nowait @nopanic @noalloc
+    pub T .clamp(T lo, T hi) { clamp(*this, lo, hi) }
+
+    /// -1, 0 or 1 with the sign of `this` (0 for both zeros), NaN for NaN.
+    @nowait @nopanic @noalloc
+    pub T .signum() { signum(*this) }
+
+    /// `this` radians in degrees.
+    @nowait @nopanic @noalloc
+    pub T .to_degrees() { to_degrees(*this) }
+
+    /// `this` degrees in radians.
+    @nowait @nopanic @noalloc
+    pub T .to_radians() { to_radians(*this) }
+
+    /// The point at the fraction `t` of the way from `this` to `b`: `this` for 0, `b` for 1; `t` outside 0 to 1
+    /// extrapolates. One fused multiply-add.
+    @nowait @nopanic @noalloc
+    pub T .lerp(T b, T t) { lerp(*this, b, t) }
+
+    /// The length of the hypotenuse of a right triangle with legs `this` and `b`, without overflow for large legs.
+    @nowait @nopanic @noalloc
+    pub T .hypot(T b) { hypot(*this, b) }
+}
+
+/// The limits and special values of `f32`.
+impl f32 {
+    /// The largest finite value.
+    pub f32 MAX = 3.4028234663852886e38
+    /// The smallest finite value, `-MAX`.
+    pub f32 MIN = -3.4028234663852886e38
+    /// The smallest positive normal value.
+    pub f32 MIN_POSITIVE = 1.17549435e-38
+    /// The difference between 1.0 and the next larger value.
+    pub f32 EPSILON = 1.1920929e-7
+    /// Positive infinity.
+    pub f32 INFINITY = 1.0 / 0.0
+    /// Negative infinity.
+    pub f32 NEG_INFINITY = -1.0 / 0.0
+    /// Not a number: compares unequal to every value, itself included; test it with `x.is_nan()`.
+    pub f32 NAN = 0.0 / 0.0
+}
+
+/// The limits and special values of `f64`.
+impl f64 {
+    /// The largest finite value.
+    pub f64 MAX = 1.7976931348623157e308
+    /// The smallest finite value, `-MAX`.
+    pub f64 MIN = -1.7976931348623157e308
+    /// The smallest positive normal value.
+    pub f64 MIN_POSITIVE = 2.2250738585072014e-308
+    /// The difference between 1.0 and the next larger value.
+    pub f64 EPSILON = 2.220446049250313e-16
+    /// Positive infinity.
+    pub f64 INFINITY = 1.0 / 0.0
+    /// Negative infinity.
+    pub f64 NEG_INFINITY = -1.0 / 0.0
+    /// Not a number: compares unequal to every value, itself included; test it with `x.is_nan()`.
+    pub f64 NAN = 0.0 / 0.0
 }

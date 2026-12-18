@@ -1,7 +1,18 @@
 # Built-in types
 
-The compiler provides some operations on built-in types directly; they need no import. The methods that the
-standard library declares for text are listed on the pages of [`std.str`](str.md) and [`std.string`](string.md).
+The compiler provides some operations on built-in types directly; they need no import. Beyond them, modules of the
+standard library declare methods, associated functions and constants of the built-in types, which exist in a
+program that uses the module:
+
+| Type | Module | Examples |
+|---|---|---|
+| integers | [`std.num`](num.md), [`std.bits`](bits.md) | `u32::MAX`, `u32::parse("42")`, `x.checked_add(y)`, `x.count_ones()` |
+| `f32`, `f64` | [`std.math`](math.md) | `f64::EPSILON`, `x.sqrt()`, `x.floor()` |
+| `char` | [`std.num`](num.md), [`std.str`](str.md) | `c.digit_value(16)`, `c.is_space()` |
+| slices, arrays, growable arrays | [`std.slice`](slice.md), [`std.mem`](mem.md) | `a.sort()`, `s.index_of(&x)`, `dst.copy_from(src)`, `v.append(items)` |
+| text (`[]char`, `[char]`) | [`std.str`](str.md), [`std.string`](string.md) | `s.trim()`, `s.split(',')`, `parts.join(", ")` |
+
+Type `.` after a value to see what can be done with it.
 
 ## Arrays and slices: `[T; N]`, `[]T`, `[]mut T`
 

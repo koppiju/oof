@@ -95,7 +95,7 @@ fn provided_destructor(name: &ast::Ident, generics: &[ast::GenericParam]) -> Ite
         span,
     };
     let body = Block { id: UNNUMBERED, stmts: vec![], tail: None, span };
-    let drop = item(ItemKind::Fn(FnItem { sig, body: Some(body) }), span);
+    let drop = item(ItemKind::Fn(FnItem { sig, body: Some(body), constant: false }), span);
     let imp = ImplItem {
         provided: true,
         generics: generics.to_vec(),

@@ -2,7 +2,7 @@
 //
 //     oofc build cat.oof -o cat && ./cat notes.txt
 use std.env
-use std.fs
+use std.fs::{ Path }
 use std.io
 
 // Copies standard input to standard output.
@@ -25,8 +25,9 @@ u8 main() {
     }
     mut u8 status = 0
     for i in 1..env::arg_count() {
-        path := env::arg(i) ?? continue
-        text := fs::read_all(path) catch e {
+        name := env::arg(i) ?? continue
+        Path path = name
+        text := path.read_bytes() catch e {
             io::eprintln(f"cat: {path}: {e}")
             status = 1
             continue

@@ -4,7 +4,8 @@
 use std::collections::{BTreeMap, HashSet};
 
 use super::{Checker, path_str};
-use crate::datastructures::ir::ast;
+use crate::datastructures::cix::CixOp;
+use crate::datastructures::ir::{ast, hir};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -224,6 +225,49 @@ impl<'p> Checker<'p> {
                 args.iter().for_each(|a| self.scan_const(&a.value, scan));
             }
             _ => scan.constant = false,
+        }
+    }
+
+    /// Whether the function `f` is an associated constant (D201).
+    pub(super) fn is_assoc_constant(&self, f: DefId) -> bool {
+        self.fn_items.get(&f).is_some_and(|i| i.f.constant)
+    }
+
+    /// Reports the value of an associated constant (D201, the body `body`, declared at `span`) unless it is a
+    /// constant expression: literals, operators and casts of constants, immutable globals, other associated
+    /// constants, constructors of structs and variants, and the type queries of `cix.num` (`num::bits[T]()`), which
+    /// are constants once the type arguments are known.
+    pub(super) fn check_constant_value(&mut self, body: &hir::Body, span: Span) {
+        let hir::ExprKind::Block(b) = &body.expr(body.value).kind else { return };
+        let constant = b.stmts.is_empty() && b.tail.is_some_and(|t| self.is_constant_expr(body, t));
+        if !constant {
+            self.error_because(
+                span,
+                "the value of an associated constant must be a constant expression",
+                "the constant is the same value wherever it is used",
+                "use literals, operators, casts, other constants and the type queries of `cix.num` (`num::bits[T]()`)",
+            );
+        }
+    }
+
+    /// Whether the expression `e` of `body` is a constant expression in the sense of [`Self::check_constant_value`].
+    fn is_constant_expr(&self, body: &hir::Body, e: hir::ExprId) -> bool {
+        use hir::ExprKind as K;
+        let all = |es: &[hir::ExprId]| es.iter().all(|x| self.is_constant_expr(body, *x));
+        match &body.expr(e).kind {
+            K::Lit(_) | K::Str(_) | K::Const(_) | K::None | K::SizeOf(_) => true,
+            K::Some(x) | K::Cast(x) | K::Coerce { expr: x, .. } | K::Repeat { elem: x, .. } => self.is_constant_expr(body, *x),
+            K::Unary { operand, .. } => self.is_constant_expr(body, *operand),
+            K::Binary { lhs, rhs, .. } => all(&[*lhs, *rhs]),
+            K::List(xs) | K::Tuple(xs) => all(xs),
+            K::StructInit { fields, .. } | K::VariantInit { fields, .. } => all(fields),
+            K::Static(d) => !self.static_items.get(d).is_some_and(|(_, item, s)| Self::is_mutable_static(item, s)),
+            K::Call { callee, args, .. } => {
+                let query = matches!(self.cix.get(callee), Some(CixOp::Bits | CixOp::MinValue | CixOp::MaxValue | CixOp::IsSigned));
+                (query || self.is_assoc_constant(*callee)) && all(args)
+            }
+            K::Block(b) => b.stmts.is_empty() && b.tail.is_some_and(|t| self.is_constant_expr(body, t)),
+            _ => false,
         }
     }
 

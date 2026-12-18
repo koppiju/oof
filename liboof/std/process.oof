@@ -33,12 +33,12 @@ impl Command {
     /// The command that starts `program` without arguments: `Command("ls")`. The program is searched in `PATH` unless
     /// its name contains a `/`; the name is copied.
     pub Self init([]char program) {
-        Self(mem::to_array(program), new [[char]], false, false, false)
+        Self(program.to_array(), new [[char]], false, false, false)
     }
 
     /// Adds the argument `a` (copied). Arguments are passed as they are, without a shell: no quoting is needed.
     pub u0 mut.arg([]char a) {
-        this.args.push(mem::to_array(a))
+        this.args.push(a.to_array())
     }
 
     /// Connects the program's standard input to a pipe; after `spawn`, write to it through `Child::take_stdin` and
@@ -54,10 +54,10 @@ impl Command {
     /// Starts the program and returns at once. The `Child` is linear: it must be waited for with `c->wait()`. Standard
     /// output is flushed first. Errors: `NOT_FOUND` if the program does not exist, `DENIED`, `TOO_MANY`, `OTHER`.
     pub Child .spawn() !ProcessErr {
-        mut [char] argv = mem::to_array(this.program[..])
+        mut [char] argv = this.program[..].to_array()
         argv.push('\0')
         for &a in this.args[..] {
-            mem::append(&mut argv, a[..])
+            argv.append(a[..])
             argv.push('\0')
         }
         pipes := process::Pipes(this.pipe_stdin, this.pipe_stdout, this.pipe_stderr)
@@ -130,7 +130,7 @@ u1 read_some(&mut fs::File f, &mut [u8] out) {
     mut [u8; 4096] buf = [0; 4096]
     n := f.read(&mut buf) catch { return false }
     if n == 0 || n > buf.len { return false }
-    if n <= buf.len { mem::append(out, buf[..n]) }
+    if n <= buf.len { out.append(buf[..n]) }
     true
 }
 

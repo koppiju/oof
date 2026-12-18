@@ -3,7 +3,6 @@
 // sets, double-ended queues, heaps, and building text. All of it is proven statically.
 use std.collections::{ Deque, Heap, Map, Set }
 use std.hash::{ Hash }
-use std.hash
 use std.io
 use std.string
 
@@ -68,8 +67,7 @@ u0 sets_and_queues() {
 }
 
 u8 main() {
-    []char ab = "ab"
-    io::println(f"{hash::hash_of(&Point(1, 2)) == hash::hash_of(&Point(1, 2))} {hash::hash_of(&ab) == hash::hash_of(&"ab".copy())}")
+    io::println(f"{Point(1, 2).hash_code() == Point(1, 2).hash_code()} {"ab".copy().hash_code() == "ab".copy().hash_code()}")
     maps()
     sets_and_queues()
     parts := new ["a".copy(), "bc".copy(), "d".copy()]

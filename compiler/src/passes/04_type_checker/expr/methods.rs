@@ -8,7 +8,7 @@ use super::Expect;
 use super::concurrency::is_promise_fn;
 use super::overloads::Cand;
 use crate::datastructures::ir::ast;
-use super::memory::is_sequence;
+use super::memory::is_builtin_receiver;
 use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind, Intrinsic};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
@@ -137,14 +137,12 @@ impl<'p> Checker<'p> {
             }
             match kind {
                 TyKind::Owner { target, .. } | TyKind::Link { target, .. } => place = self.deref_expr(place, target),
-                // an array or growable array has the methods of the slice of its elements (D198)
-                TyKind::Array { elem, .. } | TyKind::Buffer(elem) if {
-                    let slice = self.types.intern(TyKind::Slice { mutable: false, elem });
-                    !self.builtin_methods_named(slice, &name.name).is_empty()
-                } =>
+                // an array or growable array has the methods of the slices of its elements, a mutable slice those of
+                // the read-only slice (D198)
+                TyKind::Array { elem, .. } | TyKind::Buffer(elem) | TyKind::Slice { mutable: true, elem }
+                    if let Some(slice) = self.slice_with_method(kind.clone(), elem, &name.name) =>
                 {
-                    let slice = self.types.intern(TyKind::Slice { mutable: false, elem });
-                    place = self.add_derived_expr(ExprKind::Coerce { kind: Coercion::ToSlice, expr: place }, slice, place);
+                    place = self.view_as_slice(place, slice, receiver.span, &name.name);
                 }
                 // an `ext` type inherits the methods of its representation (D150)
                 TyKind::Ext { .. } => {
@@ -170,6 +168,12 @@ impl<'p> Checker<'p> {
                         && matches!(k, TyKind::Array { .. } | TyKind::Slice { .. } | TyKind::Buffer(_))
                     {
                         d.hint("`len` is a field: write `x.len`")
+                    } else if is_builtin_receiver(&k) {
+                        d.note(format!("the methods of `{ts}` are declared by modules of the standard library, and \
+                                        exist in programs that use them"))
+                            .hint("check the spelling, or import the module that declares the method (`use std.str`, \
+                                   `use std.string`, `use std.slice`, `use std.mem`, `use std.num`, `use std.bits`, \
+                                   `use std.math`)")
                     } else {
                         d.note(format!("the methods of `{ts}` are declared in its `impl` blocks and in the traits it \
                                         implements"))
@@ -182,19 +186,65 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The methods `name` of the built-in sequence type `ty` declared by the standard library (`impl []char`, D198):
-    /// those whose impl covers `ty`.
+    /// The slice type of elements `elem` whose methods (of the standard library) include `name`, for a receiver of
+    /// kind `kind`: the read-only slice `[]elem` first, then, for an array or growable array, `[]mut elem`.
+    fn slice_with_method(&mut self, kind: TyKind, elem: TyId, name: &str) -> Option<TyId> {
+        let views: &[bool] = if matches!(kind, TyKind::Slice { .. }) { &[false] } else { &[false, true] };
+        for &mutable in views {
+            let slice = self.types.intern(TyKind::Slice { mutable, elem });
+            if !self.builtin_methods_named(slice, name).is_empty() {
+                return Some(slice);
+            }
+        }
+        None
+    }
+
+    /// The receiver `place` viewed as the slice type `slice`: a slice of the array or growable array, or the
+    /// read-only view of a mutable slice. A mutable slice needs a place that may be changed.
+    fn view_as_slice(&mut self, place: ExprId, slice: TyId, span: Span, name: &str) -> ExprId {
+        let kind = match self.kind_of(self.ety(place)) {
+            TyKind::Slice { .. } => Coercion::LinkWeaken,
+            _ => Coercion::ToSlice,
+        };
+        if matches!(self.kind_of(slice), TyKind::Slice { mutable: true, .. }) {
+            let what = format!("cannot call the method `{name}` of `{}`, which changes the elements, on this place", self.ty_str(slice));
+            self.require_mutable_place(place, span, &what);
+        }
+        self.add_derived_expr(ExprKind::Coerce { kind, expr: place }, slice, place)
+    }
+
+    /// The methods `name` of the built-in type `ty` declared by the standard library (`impl []char`,
+    /// `impl[T: int] T`, D198): those whose impl covers `ty`.
     fn builtin_methods_named(&mut self, ty: TyId, name: &str) -> Vec<DefId> {
-        if !is_sequence(&self.kind_of(ty)) {
+        self.builtin_fns_named(ty, name, true)
+    }
+
+    /// The functions `name` of the inherent impls of built-in types that cover `ty`: the methods (`methods`) or the
+    /// associated functions (`u32::parse`). An impl covers `ty` if its self type matches `ty` and the type arguments
+    /// this gives satisfy the bounds of the impl's parameters.
+    pub(super) fn builtin_fns_named(&mut self, ty: TyId, name: &str, methods: bool) -> Vec<DefId> {
+        if !is_builtin_receiver(&self.kind_of(ty)) {
             return Vec::new();
         }
         let named: Vec<DefId> = self
             .builtin_methods
             .iter()
             .copied()
-            .filter(|f| self.program.def(*f).name == name && self.fns.get(f).is_some_and(|s| s.receiver.is_some()))
+            .filter(|f| self.program.def(*f).name == name && self.fns.get(f).is_some_and(|s| s.receiver.is_some() == methods))
             .collect();
-        named.into_iter().filter(|f| self.impl_args_for(*f, ty).is_some()).collect()
+        named.into_iter().filter(|f| self.builtin_impl_covers(*f, ty)).collect()
+    }
+
+    /// Whether the impl of the function `f` (of a built-in type) covers the type `ty`.
+    fn builtin_impl_covers(&mut self, f: DefId, ty: TyId) -> bool {
+        let Some(args) = self.impl_args_for(f, ty) else { return false };
+        let generics = self.generics_of(f);
+        let bounds: Vec<(TyId, DefId)> = generics.params[..generics.inherited]
+            .iter()
+            .zip(args)
+            .flat_map(|(p, a)| p.bounds.iter().map(move |b| (a, *b)))
+            .collect();
+        bounds.into_iter().all(|(a, b)| self.implements(a, b))
     }
 
     /// The field `name` of the struct `def` if it holds a function pointer.

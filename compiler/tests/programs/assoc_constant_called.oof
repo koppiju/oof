@@ -1,0 +1,9 @@
+//@ compile-fail: `Limits::MAX` is a constant, not a function
+// An associated constant is named without parentheses (D201).
+struct Limits(u8 x)
+
+impl Limits {
+    pub u8 MAX = 9
+}
+
+u8 main() { Limits::MAX() }

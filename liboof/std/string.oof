@@ -9,12 +9,12 @@ use .mem
 /// read.
 impl []char {
     /// A copy of the text as a new growable array: `"ada".copy()`.
-    pub [char] .copy() { mem::to_array(*this) }
+    pub [char] .copy() { (*this).to_array() }
 
     /// The text followed by `other`, as a new string.
     pub [char] .concat([]char other) {
         mut out := this.copy()
-        mem::append(&mut out, other)
+        out.append(other)
         out
     }
 
@@ -44,7 +44,7 @@ impl []char {
         s := *this
         mut [char] out = new [char]
         if from.len == 0 {
-            mem::append(&mut out, s)
+            out.append(s)
             return out
         }
         mut usize i = 0
@@ -53,7 +53,7 @@ impl []char {
             rest := s[i..]
             if from.len <= rest.len { here = rest[..from.len] == from }
             if here {
-                mem::append(&mut out, to)
+                out.append(to)
                 i +|= from.len
             } else {
                 if i < s.len { out.push(s[i]) }
@@ -67,7 +67,7 @@ impl []char {
     pub [char] .repeat(usize n) {
         mut [char] out = new [char]
         s := *this
-        for _ in 0..n { mem::append(&mut out, s) }
+        for _ in 0..n { out.append(s) }
         out
     }
 }
@@ -80,9 +80,9 @@ impl [][char] {
         mut u1 first = true
         s := *this
         for &p in s {
-            if !first { mem::append(&mut out, sep) }
+            if !first { out.append(sep) }
             first = false
-            mem::append(&mut out, p[..])
+            out.append(p[..])
         }
         out
     }
@@ -96,9 +96,9 @@ impl [][]char {
         mut u1 first = true
         s := *this
         for p in s {
-            if !first { mem::append(&mut out, sep) }
+            if !first { out.append(sep) }
             first = false
-            mem::append(&mut out, p)
+            out.append(p)
         }
         out
     }
