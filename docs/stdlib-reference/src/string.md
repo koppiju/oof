@@ -7,10 +7,13 @@ new growable `[char]`, owned by the caller.
 use std.string
 ```
 
+The prelude loads this module into every program, so its methods, associated functions and constants need
+no `use`; a `use std.string` is needed only to name its items through the module (`string::x`).
+
 Like those of [`std.str`](str.md), the operations are methods of built-in types, declared by this module: methods
-of `[]char` (which string literals, slices and growable arrays have) and of lists of text. They exist in a program
-that uses this module. An f-string becomes text where `[char]` is expected (`[char] s = f"x = {x}"`), or with `.to_str()`; searching, trimming and
-splitting are in `std.str`.
+of `[]char` (which string literals, slices and growable arrays have) and of lists of text. An f-string becomes text
+where `[char]` is expected (`[char] s = f"x = {x}"`), or with `.to_str()`; searching, trimming and splitting are in
+`std.str`.
 
 Nothing here fails; every method allocates its result (and running out of memory ends the program like every
 allocation). The receiver and the arguments are only read.
@@ -46,8 +49,6 @@ impl [][]char { .. }
 
 ```oof
 use std.io
-use std.str
-use std.string
 
 u8 main() {
     parts := "x y z".split(' ')

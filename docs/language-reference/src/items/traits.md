@@ -418,9 +418,9 @@ own its components:
    `impl [T: Copy]`) or the whole self type, which must then have a numeric bound (`impl T: int` in `std.num` gives
    every integer type `T::MAX`, `T::parse(..)` and `x.checked_add(y)`). The functions and constants of a built-in
    type are named through it, `u32::parse("42")`, `u32::MAX`, also through a type parameter whose bounds admit the
-   impl (`T::MAX` for `T: int`). Their methods exist in a program that
-   loads the module (by a `use` in any of its modules), and a `use` of the module counts as used by a call of one
-   of them. Such an impl in any other module is an error; a program adds methods to a built-in type through an
+   impl (`T::MAX` for `T: int`). Their methods exist in every program: the
+   prelude loads the modules that declare them (*since 0.0.8*), and only the functions a program reaches are
+   compiled. A `use` of such a module counts as used by a call of one of them. Such an impl in any other module is an error; a program adds methods to a built-in type through an
    [`ext`](ext.md) type or a trait of its own. The methods of a slice type `[]T` also apply to arrays `[T; N]` and
    growable arrays `[T]` (and string literals): a method call on them that finds no method of their own uses the
    slice of their elements as the receiver.

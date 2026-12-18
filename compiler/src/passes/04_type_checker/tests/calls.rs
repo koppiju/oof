@@ -171,10 +171,11 @@ fn statics() {
 /// with the constant initializers first.
 #[test]
 fn globals_with_run_time_initializers() {
-    let t = ok("@tls mut u32 t = 1\n@tls mut u32 u = seed()\nu32 A = E + 1\nu32 E = seed()\nu32 K = 3\n\
+    let (t, own) = ok_own("@tls mut u32 t = 1\n@tls mut u32 u = seed()\nu32 A = E + 1\nu32 E = seed()\nu32 K = 3\n\
                 u32 seed() { 1 }\nu8 main() { 0 }");
     // declared as `t`, `u`, `A`, `E`, `K` (definitions are numbered in declaration order)
-    let [k, a, e, tc, u] = t.init_order[..] else { panic!("expected 5 initializers: {:?}", t.init_order) };
+    let order: Vec<DefId> = t.init_order.iter().copied().filter(|g| own.contains(g)).collect();
+    let [k, a, e, tc, u] = order[..] else { panic!("expected 5 initializers: {order:?}") };
     assert!(tc < u && u < a && a < e && e < k, "order K, A, E, t, u: {:?}", t.init_order);
     assert!(!t.runtime_inits.contains(&k) && !t.runtime_inits.contains(&tc), "`K` and `t` are constant");
     assert!([a, e, u].iter().all(|d| t.runtime_inits.contains(d)), "`A` reads the run-time global `E`");

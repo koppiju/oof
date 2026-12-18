@@ -1,8 +1,8 @@
 # Built-in types
 
 The compiler provides some operations on built-in types directly; they need no import. Beyond them, modules of the
-standard library declare methods, associated functions and constants of the built-in types, which exist in a
-program that uses the module:
+standard library declare methods, associated functions and constants of the built-in types. The prelude loads these
+modules into every program, so their methods need no import either:
 
 | Type | Module | Examples |
 |---|---|---|

@@ -108,12 +108,13 @@ fn smu_globals() {
 /// D103: `smu` globals may have run-time initializers, which run after the constant ones in declaration order.
 #[test]
 fn smu_globals_with_run_time_initializers() {
-    let t = ok("smu [u32] b = make()\nsmu u32 a = lock b as v { v.len as u32 }\nu32 K = 3\n\
+    let (t, own) = ok_own("smu [u32] b = make()\nsmu u32 a = lock b as v { v.len as u32 }\nu32 K = 3\n\
                 [u32] make() { new [K, 4] }\nu8 main() { 0 }");
-    assert_eq!(t.init_order.len(), 3);
-    assert_eq!(t.runtime_inits.len(), 2);
-    assert!(!t.runtime_inits.contains(&t.init_order[0]), "the constant global `K` comes first");
-    assert!(t.init_order[1] < t.init_order[2], "then `b` and `a` in declaration order");
+    let order: Vec<DefId> = t.init_order.iter().copied().filter(|g| own.contains(g)).collect();
+    assert_eq!(order.len(), 3);
+    assert_eq!(t.runtime_inits.iter().filter(|g| own.contains(g)).count(), 2);
+    assert!(!t.runtime_inits.contains(&order[0]), "the constant global `K` comes first");
+    assert!(order[1] < order[2], "then `b` and `a` in declaration order");
     err_labeled(
         "@linear struct Conn(u32 fd)\nsmu Conn c = Conn(1)\nu8 main() { 0 }",
         "the `smu` global `c` of type `Conn` cannot be destroyed when the program ends",

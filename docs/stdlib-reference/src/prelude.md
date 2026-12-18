@@ -5,7 +5,12 @@ without `use` ([name resolution](../../language-reference/book/items/modules.htm
 in the module itself or imported explicitly takes precedence.
 
 Besides the items below, the prelude makes the comparison and formatting traits of [`std.cmp`](cmp.md) and
-[`std.fmt`](fmt.md) available everywhere: `Eq`, `Ord`, `Ordering`, `Fmt` and `Formatter` need no import.
+[`std.fmt`](fmt.md) available everywhere: `Eq`, `Ord`, `Ordering`, `Fmt` and `Formatter` need no import. It also
+loads the modules that declare the methods of the built-in types ([`std.str`](str.md), [`std.string`](string.md),
+[`std.slice`](slice.md), [`std.mem`](mem.md), [`std.num`](num.md), [`std.bits`](bits.md), [`std.math`](math.md)),
+so that every value offers its methods without a `use`: type `.` after a value to see what it can do. Their
+module names are not imported: an item named through the module (`math::PI`) still needs the `use`. The
+compiler builds only the library functions a program reaches.
 
 ## Traits
 

@@ -32,7 +32,7 @@ use crate::datastructures::ir::mir::RtKind;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::mir_build::{self, MirOutput, TyCx};
-use crate::passes::monomorphization;
+use crate::passes::monomorphization::{self, LibraryFns};
 use crate::passes::resolver::{Program, load_source};
 use crate::passes::type_checker::check_program;
 use crate::utils::diag::Diags;
@@ -45,24 +45,27 @@ struct Out {
     hbc: super::HbcOutput,
 }
 
-/// Compiles `src` and runs hybrid borrow checking in optimized mode.
+/// Compiles `src` and runs hybrid borrow checking in optimized mode, on the monomorphized program (as the driver
+/// does): generic items are replaced by their instances, and only the library functions the program reaches are
+/// analysed.
 fn run(src: &str) -> Out {
     run_in_mode(src, HbcMode::Optimized)
 }
 
 /// Compiles `src` and runs hybrid borrow checking in the given mode.
 fn run_in_mode(src: &str, mode: HbcMode) -> Out {
-    run_pipeline(src, mode.into(), false)
+    run_pipeline(src, mode.into(), true)
 }
 
 /// Compiles `src` and runs hybrid borrow checking with the given settings.
 fn run_with(src: &str, settings: super::Settings) -> Out {
-    run_pipeline(src, settings, false)
+    run_pipeline(src, settings, true)
 }
 
-/// Like [`run`], on the monomorphized program (as the driver does): generic items are replaced by their instances.
-fn run_monomorphized(src: &str) -> Out {
-    run_pipeline(src, HbcMode::Optimized.into(), true)
+/// Like [`run`], without monomorphization: the instances of a generic struct are one type, which share the
+/// invariants of their fields; the library's functions are all analysed with the program.
+fn run_unmonomorphized(src: &str) -> Out {
+    run_pipeline(src, HbcMode::Optimized.into(), false)
 }
 
 fn run_pipeline(src: &str, settings: super::Settings, monomorphize: bool) -> Out {
@@ -72,7 +75,7 @@ fn run_pipeline(src: &str, settings: super::Settings, monomorphize: bool) -> Out
     let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
     assert!(errors.is_empty(), "front end errors: {errors:#?}");
     if monomorphize {
-        let (instances, mono_errors) = monomorphization::run(&mut program, typed);
+        let (instances, mono_errors) = monomorphization::run(&mut program, typed, LibraryFns::Reached);
         assert!(mono_errors.is_empty(), "monomorphization errors: {mono_errors:#?}");
         typed = instances;
     }
@@ -89,7 +92,7 @@ impl Out {
         self.program
             .defs
             .iter()
-            .find(|(_, d)| d.name == name && matches!(d.kind, DefKind::Fn | DefKind::AssocFn))
+            .find(|(_, d)| d.module == self.program.root && d.name == name && matches!(d.kind, DefKind::Fn | DefKind::AssocFn))
             .unwrap_or_else(|| panic!("no function `{name}`"))
             .0
     }

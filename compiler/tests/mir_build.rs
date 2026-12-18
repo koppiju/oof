@@ -35,7 +35,7 @@ impl Built {
             .program
             .defs
             .iter()
-            .find(|(_, d)| d.name == name && matches!(d.kind, DefKind::Fn | DefKind::AssocFn))
+            .find(|(_, d)| d.module == self.program.root && d.name == name && matches!(d.kind, DefKind::Fn | DefKind::AssocFn))
             .unwrap_or_else(|| panic!("no function `{name}`"));
         &self.mir.bodies[&def]
     }
@@ -364,7 +364,8 @@ fn owner_installed_into_heap_is_checked() {
 
 #[test]
 fn every_site_is_in_the_table_with_dense_ordinals() {
-    let b = build(&format!(
+    // monomorphized as by the driver, so that the bodies are those of the program and the library functions it calls
+    let b = build_monomorphized(&format!(
         "{POINT}i32 f([i32; 4] a, usize i, usize j) {{ a[i] + a[j] }}\nu8 main() {{\n mut p := new Point(1, 2)\n &Point r = &*p\n p = new Point(3, 4)\n 0\n}}"
     ));
     let mut seen = Vec::new();
@@ -1321,7 +1322,7 @@ fn build_monomorphized(src: &str) -> Built {
     let typed = check_program(&program, &mut diags);
     let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
     assert!(errors.is_empty(), "front end errors: {errors:#?}");
-    let (mut typed, mono_errors) = oof::passes::monomorphization::run(&mut program, typed);
+    let (mut typed, mono_errors) = oof::passes::monomorphization::run(&mut program, typed, Default::default());
     assert!(mono_errors.is_empty(), "monomorphization errors: {mono_errors:#?}");
     let lift_errors = mir_build::lift(&mut program, &mut typed);
     assert!(lift_errors.is_empty(), "context lifting errors: {lift_errors:#?}");

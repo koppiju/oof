@@ -166,8 +166,16 @@ impl FileView<'_> {
         let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
         match body.and_then(|b| fn_sig(typed, b.owner)).and_then(|s| s.errset) {
             Some(errset) => self.error_id_items(errset),
-            None => self.ids_items(typed.errors.ids.clone()),
+            None => self.ids_items(self.visible_error_ids(typed)),
         }
+    }
+
+    /// The error ids of the error sets whose names are visible in the module (declared or imported).
+    fn visible_error_ids(&self, typed: &Typed) -> Vec<DefId> {
+        let program = &self.analysis.program;
+        let visible = |set: DefId| program.lookup(self.module, &program.def(set).name) == Some(Binding::Def(set));
+        let in_visible_set = |id: &DefId| program.def(*id).parent.is_some_and(visible);
+        typed.errors.ids.iter().copied().filter(in_visible_set).collect()
     }
 
     /// The error ids of the error set type `ty` (see [`Self::ids_items`]).

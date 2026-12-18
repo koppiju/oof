@@ -169,11 +169,11 @@ impl<'p> Checker<'p> {
                     {
                         d.hint("`len` is a field: write `x.len`")
                     } else if is_builtin_receiver(&k) {
-                        d.note(format!("the methods of `{ts}` are declared by modules of the standard library, and \
-                                        exist in programs that use them"))
-                            .hint("check the spelling, or import the module that declares the method (`use std.str`, \
-                                   `use std.string`, `use std.slice`, `use std.mem`, `use std.num`, `use std.bits`, \
-                                   `use std.math`)")
+                        d.note(format!("the methods of `{ts}` are those the standard library declares for it (in \
+                                        `std.str`, `std.string`, `std.slice`, `std.mem`, `std.num`, `std.bits` and \
+                                        `std.math`), and the methods of the traits it implements"))
+                            .hint("check the spelling; the standard library reference lists the methods of every \
+                                   built-in type")
                     } else {
                         d.note(format!("the methods of `{ts}` are declared in its `impl` blocks and in the traits it \
                                         implements"))

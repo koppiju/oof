@@ -7,6 +7,9 @@ elements, as methods (`dst.copy_from(src)`, `v.append(items)`), and the size of 
 use std.mem
 ```
 
+The prelude loads this module into every program, so its methods, associated functions and constants need
+no `use`; a `use std.mem` is needed only to name its items through the module (`mem::x`).
+
 Each operation means exactly the element-wise assignments it is described by (`dst[i] = src[i]`,
 `out.push(x)`), including the link counts of elements that are links, so they are safe for every `T: Copy`. For
 plain data the C compiler turns the loops into `memcpy` and `memset`. Raw byte copies are

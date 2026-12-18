@@ -7,6 +7,9 @@ a set, as methods of the integer types.
 use std.bits
 ```
 
+The prelude loads this module into every program, so its methods, associated functions and constants need
+no `use`; a `use std.bits` is needed only to name its items through the module (`bits::x`).
+
 With the module in the program, every integer type has these methods (`x.count_ones()`, `x.rotate_left(3)`) and
 the associated functions `T::from_be` and `T::from_le` (`u32::from_be(x)`); the unsigned types also have the powers
 of two. They are declared by `impl T: int` and `impl T: unsigned`. Every method is defined for every input (zero,
@@ -50,7 +53,6 @@ them leaves the value unchanged. They return a new value; the receiver is copied
 
 ```oof
 use std.io
-use std.bits
 
 u8 main() {
     x := 0b0110_1000u8

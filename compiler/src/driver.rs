@@ -16,7 +16,7 @@ use crate::datastructures::types::sigs::Typed;
 use crate::passes::codegen;
 use crate::passes::hbc::{self, HbcOutput};
 use crate::passes::mir_build::{self, MirOutput};
-use crate::passes::monomorphization;
+use crate::passes::monomorphization::{self, LibraryFns};
 use crate::passes::report;
 use crate::passes::resolver::{DiskSources, Program, SourceProvider, load_program_from};
 use crate::datastructures::symbols::SymbolTable;
@@ -49,6 +49,9 @@ pub struct Options {
     /// build the program for testing (`oofc test`): with its `@test` functions, which the C `main` runs one at a
     /// time; otherwise they are removed before monomorphization
     pub tests: bool,
+    /// the concrete library functions that are compiled: those the program reaches (the default), or all of the
+    /// loaded library modules (the tests of the library, which prove all of it static)
+    pub library: LibraryFns,
 }
 
 /// Result of a successful compilation.
@@ -179,7 +182,7 @@ pub fn back_end(
             typed.fns.remove(&t);
         }
     }
-    let (mut typed, mono_diags) = monomorphization::run(program, typed);
+    let (mut typed, mono_diags) = monomorphization::run(program, typed, options.library);
     diags.list.extend(mono_diags);
     return_on_errors!(diags);
     diags.list.extend(mir_build::lift(program, &mut typed));

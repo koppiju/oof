@@ -100,7 +100,7 @@ fn element_storage_loses_its_header_unless_a_relocation_check_remains() {
 
 #[test]
 fn instances_of_generic_types_are_decided_separately() {
-    let o = run_monomorphized(&format!(
+    let o = run(&format!(
         "struct Box[T](T v)\n{NODE}u0 f(&mut Node x, &Node y) {{ x.next = none\n i32 k = y.v }}\n\
          u8 main() {{ a := new Box[i32](1)\n mut n := new Node(1, some(new Node(2, none)))\n\
          b := new Box[*mut Node](new Node(3, none))\n f(&mut *n, &*n.next?!)\n 0 }}"

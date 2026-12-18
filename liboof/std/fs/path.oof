@@ -2,7 +2,6 @@
 // the operations on paths, as functions (`fs::join(a, b)`) and as methods of `Path` (`p.parent()`). `std.fs`
 // re-exports them. Pure functions: nothing here touches the file system.
 
-use std.mem
 use std.fs
 use sal.fs::{ Metadata, FsErr }
 use sal.fs as sal_fs

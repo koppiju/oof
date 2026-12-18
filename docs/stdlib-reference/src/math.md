@@ -7,6 +7,9 @@ and `f64`, and the limits of both types.
 use std.math
 ```
 
+The prelude loads this module into every program, so its methods, associated functions and constants need
+no `use`; a `use std.math` is needed only to name its items through the module (`math::x`).
+
 With the module in the program, `f32` and `f64` have the methods below (`x.sqrt()`, `x.floor()`, `a.hypot(b)`),
 declared once by `impl T: float`, and the constants `f64::MAX`, `f64::EPSILON`, `f64::INFINITY`, ... Each method
 compiles to one machine instruction or one call of the C math library and is `@nowait @nopanic @noalloc`. None of

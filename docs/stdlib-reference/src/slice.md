@@ -7,6 +7,9 @@ Algorithms on slices: searching, counting, reversing and sorting in place, as me
 use std.slice
 ```
 
+The prelude loads this module into every program, so its methods, associated functions and constants need
+no `use`; a `use std.slice` is needed only to name its items through the module (`slice::x`).
+
 The methods are declared for `[]T` (and `[]mut T` where they change the elements), with the bounds each needs:
 `impl []T: Eq`, `impl []T: Ord`, `impl []mut T: Ord + Copy`, ... Arrays and growable arrays have them too: a method
 call on an array or growable array that finds no method of its own uses the slice of its elements. The methods
@@ -37,7 +40,6 @@ Text (`[]char`) has these methods as well: `"hello".starts_with("he")`, `line.en
 
 ```oof
 use std.io
-use std.slice
 
 u8 main() {
     mut [i32; 8] a = [5, -2, 9, 1, 7, 1, 0, 3]
