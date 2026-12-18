@@ -8,6 +8,13 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- **Breaking:** an array `[T; N]` or a growable array `[T]` no longer converts to a slice by itself: a whole list is
+  passed as a slice with an explicit link, `total(&week)` for a `[]u32` parameter and `zero(&mut week)` for a
+  `[]mut u32` (also `Path p = &name` for a `[char]`), so that the borrow is visible where the list is passed.
+  `total(week)` is an error that names the slice type and the parameter, and its fix (a quick fix in the editor)
+  writes the `&`. Range indexes (`week[1..]`), owners passed as links, string literals and f-strings passed as
+  `[]char`, and arrays converted to growable arrays are unchanged (language reference: Conversions, "No implicit
+  slice of a whole array").
 - The object invariants follow `replace` on a slot — a field or variable that holds a pointer or an optional
   pointer, as in `replace(&mut this.head, none)` — as the moves it performs: the old value leaves the slot and the
   new one enters it. Before, such a call was a write the inference could not follow, and it gave up the invariants

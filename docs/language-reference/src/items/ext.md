@@ -102,8 +102,9 @@ Whether values convert between `N` and `S` depends on the attributes of the entr
 | none | no conversion outside of the module declaring `N`; inside it, with `as` |
 
 *Since 0.0.9* (D198), a value whose type converts implicitly to the representation `S` of an `@implicit` type `N`
-converts to `N` as well, through `S`: for `@implicit ext []char as Path`, a string literal and a growable array
-`[char]` (which convert to `[]char`) convert to `Path`, without a copy. Only this one step through the
+converts to `N` as well, through `S`: for `@implicit ext []char as Path`, a string literal and a link `&name` to a
+growable array `[char]` (which convert to `[]char`) convert to `Path`, without a copy. The growable array itself
+does not (*since 0.0.9-preview*: a whole list is borrowed as a slice only with `&`). Only this one step through the
 representation is taken: the value must not need another `ext` conversion to reach `S`, and a conversion from `N`
 does not continue beyond `S` (`?Path` is not reached from `[]char` in one conversion).
 
