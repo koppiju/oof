@@ -26,6 +26,7 @@
 //! | [`lifetime`] | `L`, `R` (links into locals, regions of owned heap storage, counted heap root types, refutation), `l` |
 //! | [`access`] | `A` (the views that may be held on the root of the access: private roots, root types), `a` (also of contexts) |
 //! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `A` conflicting with contexts |
+//! | [`lengths`] | what may change the length of a sequence (shared by `bounds` and `conditions`) |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence, an earlier check of the same values) |
 //! | [`assumptions`] | `S` (the checks of `assume` statements: proven if the condition is known to be true) |
 //! | [`facts`] | `L`, `R`, `A`, `D` proven by an earlier test or check of the same predicate (`assume unlinked(x)`) |
@@ -77,6 +78,7 @@ pub(crate) mod feasibility;
 pub(crate) mod headers;
 pub(crate) mod in_place;
 pub(crate) mod global_writes;
+pub(crate) mod lengths;
 pub(crate) mod lifetime;
 pub(crate) mod linear_globals;
 pub(crate) mod ownership;

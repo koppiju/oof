@@ -44,7 +44,7 @@
 //! `False(c)` fact is kept only if every path has it, so the exception adds facts at most once per join point and
 //! boolean, and the iteration still terminates.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 mod hints;
 mod order;
@@ -52,6 +52,7 @@ mod order;
 use self::hints::Hints;
 use self::order::Order;
 use super::dataflow::forward;
+use super::lengths::{Lengths, Resize, replaces};
 use super::summaries::{destroyed_places, runs_destructors};
 use super::types::TypeRel;
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
@@ -62,7 +63,7 @@ use crate::datastructures::ir::mir::{
     TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::ty::TyKind;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Val {
@@ -166,43 +167,6 @@ fn join(acc: &mut State, new: &State) -> bool {
     changed
 }
 
-/// Whether the storage at the place `p` may contain the place `q` (same root, and every projection of `p` may
-/// select the same part as the corresponding one of `q`: equal fields, any two indices, any two variants).
-fn may_contain(p: &Place, q: &Place) -> bool {
-    let same_root = match (p.global, q.global) {
-        (None, None) => p.local == q.local,
-        (g, h) => g == h,
-    };
-    let may_equal = |x: &Projection, y: &Projection| match (x, y) {
-        (Projection::Field(a), Projection::Field(b)) => a == b,
-        (Projection::ConstIndex(a), Projection::ConstIndex(b)) => a == b,
-        _ => true,
-    };
-    same_root
-        && p.projection.len() <= q.projection.len()
-        && p.projection.iter().zip(&q.projection).all(|(x, y)| may_equal(x, y))
-}
-
-/// The locals whose own storage a link or raw pointer is taken to: they may change through it. A link through a
-/// dereference (`&(*p).f`) or to an element of a slice (`&s[i]`) points into a target, which leaves the local itself
-/// (the link, the slice and its length) unchanged.
-fn locals_linked_in_place(rel: &TypeRel, body: &Body) -> HashSet<Local> {
-    let is_slice = |l: Local| matches!(rel.kind(body.local(l).ty), TyKind::Slice { .. });
-    let statements = body.blocks.iter().flat_map(|bb| &bb.statements);
-    statements
-        .filter_map(|st| match &st.kind {
-            StatementKind::Assign(_, Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. })
-                if place.global.is_none()
-                    && !place.has_deref()
-                    && (place.projection.is_empty() || !is_slice(place.local)) =>
-            {
-                Some(place.local)
-            }
-            _ => None,
-        })
-        .collect()
-}
-
 fn place_mentions(p: &Place, l: Local) -> bool {
     (p.global.is_none() && p.local == l) || p.projection.iter().any(|x| matches!(x, Projection::Index(i) if *i == l))
 }
@@ -210,27 +174,13 @@ fn place_mentions(p: &Place, l: Local) -> bool {
 pub(crate) struct Bounds<'r> {
     pub rel: &'r TypeRel<'r>,
     pub body: &'r Body,
-    /// locals whose own storage is linked: they may change through links
-    addressed: HashSet<Local>,
+    /// what may change the lengths of the body's sequences
+    lengths: Lengths<'r>,
 }
 
 impl<'r> Bounds<'r> {
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body) -> Bounds<'r> {
-        Bounds { rel, body, addressed: locals_linked_in_place(rel, body) }
-    }
-
-    /// Whether the length of the sequence at `p` may change through aliases (calls, writes through links): it is
-    /// reached through a dereference or is a global, or it is a growable array in a local whose address is taken.
-    /// The handle of a growable array in a local that no link points into changes only by writes to the local
-    /// (a callee or a write through a link cannot reach it), and the length of a slice is part of its value.
-    fn volatile(&self, p: &Place) -> bool {
-        let buffer = || self.place_kind(p).is_none_or(|k| matches!(k, TyKind::Buffer(_)));
-        p.global.is_some() || p.has_deref() || (self.addressed.contains(&p.local) && buffer())
-    }
-
-    /// The kind of the type of a place, if sized.
-    fn place_kind(&self, p: &Place) -> Option<&TyKind> {
-        self.rel.place_ty(&self.body.locals, p).map(|t| self.rel.kind(t))
+        Bounds { rel, body, lengths: Lengths::new(rel, body) }
     }
 
     fn val(op: &Operand) -> Option<Val> {
@@ -250,46 +200,29 @@ impl<'r> Bounds<'r> {
     /// A write to (or a move out of) the place `p`: it ends the length facts of the sequences it may replace. A
     /// write inside an element (`a[i] = x`, `(*s)[i] = x`) leaves the length of the sequence as it is.
     fn write(&self, s: &mut State, p: &Place) {
-        s.retain(|f| !len_fact(f).is_some_and(|q| may_contain(p, q)));
+        s.retain(|f| !len_fact(f).is_some_and(|q| replaces(p, q)));
         if p.has_deref() {
             // a value without sequences, links or owners in it cannot change a length elsewhere when it is
             // overwritten (`v[i] = 0` through a link), but it may be a local that a link points to
-            match self.rel.place_ty(&self.body.locals, p) {
-                Some(t) if !self.may_hold_lengths(t, 0) => self.kill_addressed(s),
-                _ => self.kill_aliased(s),
+            if self.lengths.write_may_resize(p) {
+                self.kill_aliased(s)
+            } else {
+                self.kill_addressed(s)
             }
-        }
-    }
-
-    /// Whether overwriting a value of type `ty` may change the length of a sequence reached through another
-    /// place: it contains a sequence, or something that reaches one (a link, an owner, a raw pointer, a parameter).
-    fn may_hold_lengths(&self, ty: TyId, depth: usize) -> bool {
-        let typed = &self.rel.tcx.typed;
-        match self.rel.kind(ty) {
-            TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Errset(_) => false,
-            TyKind::Never | TyKind::Fn(_) => false,
-            TyKind::Array { elem, .. } | TyKind::Optional(elem) => self.may_hold_lengths(*elem, depth + 1),
-            TyKind::Struct { def, .. } if depth < 8 => typed
-                .structs
-                .get(def)
-                .is_none_or(|st| st.fields.iter().any(|f| self.may_hold_lengths(f.ty, depth + 1))),
-            TyKind::Enum { def, .. } if depth < 8 => typed.enums.get(def).is_none_or(|e| {
-                e.variants.iter().flat_map(|v| &v.fields).any(|f| self.may_hold_lengths(*f, depth + 1))
-            }),
-            _ => true,
         }
     }
 
     /// Kills the facts about locals whose address is taken (a write through a link may change them).
     fn kill_addressed(&self, s: &mut State) {
-        s.retain(|f| !self.addressed.iter().any(|&l| mentions_local(f, l)));
+        s.retain(|f| !self.lengths.addressed().iter().any(|&l| mentions_local(f, l)));
     }
 
     /// Kills the facts that a write through a link may invalidate: lengths of sequences reached through
     /// dereferences (or shared), and every fact about a local whose address is taken.
     fn kill_aliased(&self, s: &mut State) {
         s.retain(|f| {
-            !len_fact(f).is_some_and(|q| self.volatile(q)) && !self.addressed.iter().any(|&l| mentions_local(f, l))
+            !len_fact(f).is_some_and(|q| self.lengths.volatile(q))
+                && !self.lengths.addressed().iter().any(|&l| mentions_local(f, l))
         });
     }
 
@@ -473,9 +406,8 @@ impl<'r> Bounds<'r> {
                 callee,
                 Callee::Intrinsic { kind: Intrinsic::Println | Intrinsic::Print | Intrinsic::Len, .. }
             );
-            let resizing = matches!(callee, Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, .. });
-            if resizing {
-                self.resize(s, args);
+            if let Some(resize) = self.lengths.resize(callee, args) {
+                self.resize(s, &resize, args);
             } else if !printing {
                 self.kill_aliased(s);
                 for a in args {
@@ -529,27 +461,11 @@ impl<'r> Bounds<'r> {
         Order::new(s).holds(index, len, true)
     }
 
-    /// `push` / `pop` of the growable array `args[0]` (a place of the array or a link to it): they run no code of
-    /// the program and change the length of that array only. The facts about its length end, and — if it is
-    /// reached through a dereference or a local whose address is taken — those about every volatile length of
-    /// the same type (another place may name the same array; an array of another type is another array); the
-    /// values moved in or out are written.
-    fn resize(&self, s: &mut State, args: &[Operand]) {
-        let Some(arg) = args.first().and_then(Operand::place) else {
-            self.kill_aliased(s);
-            return;
-        };
-        let linked = self.place_kind(arg).is_some_and(|k| matches!(k, TyKind::Link { .. }));
-        let buffer = if linked { arg.project(Projection::Deref) } else { arg.clone() };
-        s.retain(|f| !len_fact(f).is_some_and(|q| may_contain(&buffer, q)));
-        if self.volatile(&buffer) {
-            let ty = self.rel.place_ty(&self.body.locals, &buffer);
-            let may_be_it =
-                |q: &Place| ty.is_none() || self.rel.place_ty(&self.body.locals, q).is_none_or(|u| Some(u) == ty);
-            let same_array = |q: &Place| self.volatile(q) && may_be_it(q);
-            s.retain(|f| !len_fact(f).is_some_and(same_array));
-        }
-        for a in &args[1..] {
+    /// `push` / `pop` (`resize`): the facts about the lengths it may change end ([`Lengths::resized`]); the values
+    /// moved in or out are written.
+    fn resize(&self, s: &mut State, resize: &Resize, args: &[Operand]) {
+        s.retain(|f| !len_fact(f).is_some_and(|q| self.lengths.resized(resize, q)));
+        for a in args.iter().skip(1) {
             if let Operand::Move(p) = a {
                 self.write(s, p);
             }

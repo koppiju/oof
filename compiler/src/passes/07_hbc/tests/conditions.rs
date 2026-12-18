@@ -165,3 +165,42 @@ fn verdicts_do_not_depend_on_the_order_of_facts() {
         assert_eq!(variable_errors(src), Vec::<String>::new());
     }
 }
+
+/// The length rules of the bounds analysis (`lengths`): a write into an element, a call and a copy of the link keep
+/// a length; a remainder by the length is below it; a growable array passed as a slice has its length.
+#[test]
+fn lengths_survive_what_cannot_change_them() {
+    proven("u0 q([]mut i64 a, usize hi: hi <= a.len) { if hi < 2 { return }\n a[0] = 1\n q(a, hi - 1)\n a[1] = 2\n \
+            q(a, hi) }\nu8 main() { 0 }");
+    proven("u0 r(&mut [i64] v, usize i: i < v.len) { v[i] = 0 }\n\
+            u0 m(&mut [i64] v, usize x) { if v.len < 1 { return }\n n := v.len\n k := x % n\n r(v, k) }\n\
+            u8 main() { 0 }");
+    proven("u0 q([]mut i64 a, usize hi: hi <= a.len) { }\n\
+            u8 main() { mut w := new [1 as i64, 2]\n if 2 <= w.len { q(&mut w, 2) }\n 0 }");
+}
+
+/// What may change a length still ends the fact: a `pop` through the link, a callee given a link to the array.
+#[test]
+fn lengths_end_where_they_may_change() {
+    rejected(
+        "u0 r(&mut [i64] v, usize i: i < v.len) { v[i] = 0 }\n\
+         u0 m(&mut [i64] v) { if v.len < 1 { return }\n n := v.len - 1\n discard v.pop()\n r(v, n) }\nu8 main() { 0 }",
+        "is not known to hold",
+    );
+    rejected(
+        "u0 r(&mut [i64] v, usize i: i < v.len) { discard v.pop() }\n\
+         u8 main() { mut w := new [1 as i64, 2]\n n := w.len\n for i in 0..n { r(&mut w, i) }\n 0 }",
+        "is not known to hold",
+    );
+}
+
+/// A condition read through a link argument is written as the program would write it: `ents.len`, not
+/// `(&mut ents).len`.
+#[test]
+fn conditions_through_link_arguments_read_as_written() {
+    rejected(
+        "u0 r(&mut [i64] v, usize i: i < v.len) { v[i] = 0 }\n\
+         u8 main() { mut ents := new [1 as i64, 2]\n r(&mut ents, 5)\n 0 }",
+        "the precondition `5 < ents.len` of `r`",
+    );
+}
