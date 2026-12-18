@@ -1,0 +1,9 @@
+listening: family 4, address 0x7f000001, a port was picked: true
+connected at once: true
+peer: family 4, address 0x7f000001
+ready: 1, stream readable true, listener 0
+received hello
+no pending error: true
+nodelay 1, read timeout 2000000000 ns
+a negative value: INVALID
+resolved: family 4, address 0x7f000001, port 7

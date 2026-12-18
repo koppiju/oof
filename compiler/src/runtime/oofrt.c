@@ -1151,6 +1151,32 @@ int32_t oofrt_error_code(int e) {
     case EBUSY: return OOFSAL_EBUSY;
     case EMFILE:
     case ENFILE: return OOFSAL_ETOO_MANY;
+    case ECONNREFUSED: return OOFSAL_EREFUSED;
+    case ECONNRESET: return OOFSAL_ERESET;
+    case ECONNABORTED: return OOFSAL_EABORTED;
+    case ETIMEDOUT: return OOFSAL_ETIMED_OUT;
+    case EADDRINUSE: return OOFSAL_EADDR_IN_USE;
+    case EADDRNOTAVAIL: return OOFSAL_EADDR_NOT_AVAILABLE;
+    case ENETUNREACH:
+    case ENETDOWN:
+    case EHOSTUNREACH:
+#ifdef EHOSTDOWN
+    case EHOSTDOWN:
+#endif
+        return OOFSAL_EUNREACHABLE;
+    case ENOTCONN: return OOFSAL_ENOT_CONNECTED;
+    case EAGAIN:
+#if defined(EWOULDBLOCK) && EWOULDBLOCK != EAGAIN
+    case EWOULDBLOCK:
+#endif
+        return OOFSAL_EWOULD_BLOCK;
+    case EAFNOSUPPORT:
+    case EPROTONOSUPPORT: return OOFSAL_EUNSUPPORTED;
+    case EISCONN:
+    case EALREADY:
+    case EDESTADDRREQ:
+    case EMSGSIZE:
+    case ENOTSOCK: return OOFSAL_EINVALID;
     default: return OOFSAL_EOTHER;
     }
 }

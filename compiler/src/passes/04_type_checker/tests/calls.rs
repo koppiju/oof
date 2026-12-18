@@ -13,6 +13,18 @@ fn overload_resolution() {
     ok("u0 f([]u32 s) {}\nu0 f(u32 x) {}\nu8 main() { [u32; 2] a = [1, 2]; f(&a); f(3); 0 }");
 }
 
+/// A slice `a[lo..hi]` passed where every overload takes a mutable slice is mutable, so the element type selects
+/// the overload.
+#[test]
+fn overloads_taking_mutable_slices_accept_subslices() {
+    let src = "u0 fill([]mut u8 s) {}\nu0 fill([]mut char s) {}\nu0 show([]u8 s) {}\nu0 show([]mut char s) {}\n";
+    ok(&format!("{src}u8 main() {{ mut [char; 4] b = ['a'; 4]; fill(b[1..]); 0 }}"));
+    ok(&format!("{src}u8 main() {{ mut [u8; 2] c = [0; 2]; fill(c[..1]); 0 }}"));
+    // with an immutable candidate the slice stays immutable: it matches `show([]u8)` only
+    ok(&format!("{src}u8 main() {{ [u8; 2] c = [0; 2]; show(c[..1]); 0 }}"));
+    err(&format!("{src}u8 main() {{ [char; 4] b = ['a'; 4]; fill(b[1..]); 0 }}"), "cannot create a mutable slice");
+}
+
 #[test]
 fn methods_and_associated_functions() {
     let src = "@copy struct Counter(u32 n)\nimpl Counter {\n Counter zero() { Counter(0) }\n u32 .get() { this.n }\n u0 mut.add(u32 d) { this.n += d }\n}\n";

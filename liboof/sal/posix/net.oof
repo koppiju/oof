@@ -1,0 +1,424 @@
+// Sockets, readiness and name resolution on the BSD socket interface, through the helpers `oofsal_net_*` of
+// `compiler/src/runtime/sal_posix_net.c`, which hide the differences between Linux and macOS (socket address layouts,
+// close-on-exec and non-blocking flags, SIGPIPE). Addresses cross to C as four `u64` (`raw`/`cooked` below).
+
+use cix.arith
+use .codes
+use .sys
+
+/// Why a network operation failed.
+pub errset NetErr (
+    /// Nobody listens at the address.
+    REFUSED,
+    /// The peer dropped the connection.
+    RESET,
+    /// The network or this machine dropped the connection.
+    ABORTED,
+    /// A timeout expired: connecting, reading or writing with a timeout, or a name server did not answer.
+    TIMED_OUT,
+    /// Another socket is bound to the address.
+    ADDR_IN_USE,
+    /// The address is not one of this machine.
+    ADDR_NOT_AVAILABLE,
+    /// No route to the host or network.
+    UNREACHABLE,
+    /// The socket is not connected.
+    NOT_CONNECTED,
+    /// Writing after the peer closed the connection (never a SIGPIPE).
+    BROKEN_PIPE,
+    /// A non-blocking socket has nothing to do now; try again when a `poll` reports it ready.
+    WOULD_BLOCK,
+    /// A signal ended the wait.
+    INTERRUPTED,
+    /// A host name does not resolve, or a Unix socket path does not exist.
+    NOT_FOUND,
+    /// Not permitted: a port below 1024, a broadcast without the option.
+    DENIED,
+    /// The process or the system has too many open descriptors.
+    TOO_MANY,
+    /// An argument the system rejects: a malformed address, a datagram that is too large.
+    INVALID,
+    /// An address family or option the system lacks.
+    UNSUPPORTED,
+    /// Any other failure.
+    OTHER,
+)
+
+// The network error of the helper error code `code` (`0 -% n` for a helper result `n < 0`, as in `sal.fs`).
+NetErr error(i64 code) {
+    if code == codes::REFUSED { return NetErr::REFUSED }
+    if code == codes::RESET { return NetErr::RESET }
+    if code == codes::ABORTED { return NetErr::ABORTED }
+    if code == codes::TIMED_OUT { return NetErr::TIMED_OUT }
+    if code == codes::ADDR_IN_USE { return NetErr::ADDR_IN_USE }
+    if code == codes::ADDR_NOT_AVAILABLE { return NetErr::ADDR_NOT_AVAILABLE }
+    if code == codes::UNREACHABLE { return NetErr::UNREACHABLE }
+    if code == codes::NOT_CONNECTED { return NetErr::NOT_CONNECTED }
+    if code == codes::BROKEN_PIPE { return NetErr::BROKEN_PIPE }
+    if code == codes::WOULD_BLOCK { return NetErr::WOULD_BLOCK }
+    if code == codes::INTERRUPTED { return NetErr::INTERRUPTED }
+    if code == codes::NOT_FOUND { return NetErr::NOT_FOUND }
+    if code == codes::DENIED { return NetErr::DENIED }
+    if code == codes::TOO_MANY { return NetErr::TOO_MANY }
+    if code == codes::INVALID { return NetErr::INVALID }
+    if code == codes::UNSUPPORTED { return NetErr::UNSUPPORTED }
+    NetErr::OTHER
+}
+
+// The result of a helper call that returns a count or `-code`.
+i64 checked(i64 n) !NetErr {
+    if n < 0 { oof error(0 -% n) }
+    n
+}
+
+/// The address family of a new socket: IPv4, IPv6 or a Unix domain socket (a path in the file system).
+@copy
+pub enum Domain(
+    /// IPv4.
+    V4,
+    /// IPv6.
+    V6,
+    /// A Unix domain socket, named by a path in the file system.
+    Unix,
+)
+
+/// The type of a new socket: a byte stream (TCP, or a Unix stream socket) or datagrams (UDP).
+@copy
+pub enum Kind(
+    /// A connected byte stream: TCP, or a Unix stream socket.
+    Stream,
+    /// Separate datagrams: UDP.
+    Datagram,
+)
+
+// The helpers' code of a socket type.
+u8 kind_code(Kind k) {
+    match k {
+        Stream => 1,
+        Datagram => 2,
+    }
+}
+
+/// A socket address in the form every port understands. `family` is 4 or 6 (0: no address, as for the peer of a
+/// Unix socket); the IP address is 128 bits big-endian in `hi` (the first 8 bytes) and `lo` (the last 8; an IPv4
+/// address is the low 32 bits of `lo`, `hi` is 0); `flowinfo` and `scope_id` are used by IPv6 only.
+@copy
+pub struct SockAddr(pub u8 family, pub u64 hi, pub u64 lo, pub u16 port, pub u32 flowinfo, pub u32 scope_id)
+
+// The helpers' portable address of `a`: `hi`, `lo`, the family, port and flow information packed into one word
+// (bits 0-7, 8-23 and 32-63), the scope id.
+[u64; 4] raw(SockAddr a) {
+    packed := a.family as u64 | arith::shl_wrap(a.port as u64, 8) | arith::shl_wrap(a.flowinfo as u64, 32)
+    [a.hi, a.lo, packed, a.scope_id as u64]
+}
+
+// The address of the helpers' portable address `r`.
+SockAddr cooked([u64; 4] r) {
+    port := arith::shr_wrap(r[2], 8) & 0xffff
+    SockAddr((r[2] & 0xff) as u8, r[0], r[1], port as u16, arith::shr_wrap(r[2], 32) as u32, r[3] as u32)
+}
+
+/// Which direction of a connection `Socket::shutdown` ends.
+@copy
+pub enum Shutdown(
+    /// No more reads.
+    Read,
+    /// No more writes: the peer reads the end of the stream.
+    Write,
+    /// Both directions.
+    Both,
+)
+
+/// A socket option for `Socket::set_option` and `Socket::option`. The switches (`NoDelay`, `KeepAlive`,
+/// `ReuseAddr`, `Broadcast`, `NonBlocking`, `V6Only`, `MulticastLoop`) take 0 or 1, the timeouts nanoseconds (0: no
+/// timeout), the others a count (`Ttl` and `MulticastTtl` in hops, the buffers in bytes). `Ttl`, `MulticastLoop`
+/// and `MulticastTtl` act on IPv4 or IPv6 as the socket is.
+@copy
+pub enum Opt(
+    /// `TCP_NODELAY`: send small writes at once instead of collecting them (0 or 1).
+    NoDelay,
+    /// `SO_KEEPALIVE`: probe an idle connection to notice a dead peer (0 or 1).
+    KeepAlive,
+    /// `SO_REUSEADDR`: bind to an address that a closed connection still occupies (0 or 1).
+    ReuseAddr,
+    /// `SO_BROADCAST`: allow sending datagrams to broadcast addresses (0 or 1).
+    Broadcast,
+    /// Fail with `WOULD_BLOCK` instead of waiting (0 or 1).
+    NonBlocking,
+    /// The longest wait of a read in nanoseconds; 0 for none.
+    ReadTimeout,
+    /// The longest wait of a write in nanoseconds; 0 for none.
+    WriteTimeout,
+    /// The time to live of outgoing packets in hops (IPv4) or the hop limit (IPv6).
+    Ttl,
+    /// `IPV6_V6ONLY`: an IPv6 socket accepts no IPv4 traffic (0 or 1).
+    V6Only,
+    /// Whether the machine receives its own multicast datagrams (0 or 1).
+    MulticastLoop,
+    /// The time to live of outgoing multicast datagrams in hops.
+    MulticastTtl,
+    /// The size of the receive buffer in bytes.
+    RecvBuffer,
+    /// The size of the send buffer in bytes.
+    SendBuffer,
+)
+
+// The helpers' code of an option (`OOFSAL_OPT_*` in `sal_posix_net.c`).
+u8 opt_code(Opt o) {
+    match o {
+        NoDelay => 1,
+        KeepAlive => 2,
+        ReuseAddr => 3,
+        Broadcast => 4,
+        NonBlocking => 5,
+        ReadTimeout => 6,
+        WriteTimeout => 7,
+        Ttl => 8,
+        V6Only => 9,
+        MulticastLoop => 10,
+        MulticastTtl => 11,
+        RecvBuffer => 12,
+        SendBuffer => 13,
+    }
+}
+
+/// An open socket. Linear: it must be closed with `s->close()`.
+@linear
+pub struct Socket(i32 fd)
+
+/// A new socket of the family `domain` and the type `kind`; non-blocking if `nonblocking`. It is not inherited by
+/// started programs, and writing to it after the peer closed fails with `BROKEN_PIPE` instead of raising SIGPIPE.
+@nowait @nopanic @noalloc
+pub Socket open(Domain domain, Kind kind, u1 nonblocking) !NetErr {
+    u8 d = match domain {
+        V4 => 4,
+        V6 => 6,
+        Unix => 1,
+    }
+    fd := checked(unsafe sys::oofsal_net_socket(d, kind_code(kind), nonblocking as u8))!
+    Socket(fd as i32)
+}
+
+impl Socket {
+    /// The socket with the open descriptor `fd`, which it owns from now on (it closes it): nothing else may use or
+    /// close the descriptor. Unsafe: `fd` must be a socket that no other handle owns, without `SO_LINGER` (so that
+    /// closing never blocks).
+    @nowait @nopanic @noalloc
+    pub unsafe Socket from_fd(i32 fd) {
+        discard unsafe sys::oofsal_net_adopt(fd)
+        Socket(fd)
+    }
+
+    /// The socket's descriptor, still owned by the socket.
+    @nowait @nopanic @noalloc
+    pub i32 .fd() { this.fd }
+
+    /// Gives up the socket without closing it: the caller owns the returned descriptor.
+    @nowait @nopanic @noalloc
+    pub i32 into_fd(Self s) {
+        fd := s.fd
+        Socket::drop(s)
+        fd
+    }
+
+    /// Binds the socket to the local address `a` (port 0: a free port the system picks).
+    @nowait @nopanic @noalloc
+    pub u0 mut.bind(SockAddr a) !NetErr {
+        r := raw(a)
+        discard checked(unsafe sys::oofsal_net_bind(this.fd, &r as #u64))!
+    }
+
+    /// Binds a Unix domain socket to the path `path`, which it creates (`ADDR_IN_USE` if it exists).
+    @nopanic @noalloc
+    pub u0 mut.bind_unix([]char path) !NetErr {
+        discard checked(unsafe sys::oofsal_net_bind_unix(this.fd, path as #char, path.len))!
+    }
+
+    /// Lets a bound stream socket accept connections, at most `backlog` of them waiting at once.
+    @nowait @nopanic @noalloc
+    pub u0 mut.listen(u32 backlog) !NetErr {
+        discard checked(unsafe sys::oofsal_net_listen(this.fd, backlog))!
+    }
+
+    /// Waits for a connection (unless the socket is non-blocking: `WOULD_BLOCK`) and returns its new socket, which
+    /// is blocking, and the peer's address.
+    @nopanic @noalloc
+    pub (Socket, SockAddr) mut.accept() !NetErr {
+        mut [u64; 4] peer = [0; 4]
+        fd := checked(unsafe sys::oofsal_net_accept(this.fd, &mut peer as #mut u64))!
+        (Socket(fd as i32), cooked(peer))
+    }
+
+    /// Connects to `to`. With `timeout_ns >= 0` it waits at most that long (`TIMED_OUT`). With a negative timeout
+    /// a blocking socket waits until the connection is made or fails, and a non-blocking socket returns `false`
+    /// while it is still being made (it is writable once done; `take_error` then tells how it went). `true` once
+    /// connected.
+    @nopanic @noalloc
+    pub u1 mut.connect(SockAddr to, i64 timeout_ns) !NetErr {
+        r := raw(to)
+        checked(unsafe sys::oofsal_net_connect(this.fd, &r as #u64, timeout_ns))! == 0
+    }
+
+    /// Connects a Unix domain socket to the socket at `path`.
+    @nopanic @noalloc
+    pub u0 mut.connect_unix([]char path) !NetErr {
+        discard checked(unsafe sys::oofsal_net_connect_unix(this.fd, path as #char, path.len))!
+    }
+
+    /// Receives into `buf`; returns the number of bytes, 0 at the end of a stream. With `peek` the data stays
+    /// queued for the next receive.
+    @nopanic @noalloc
+    pub usize mut.recv([]mut u8 buf, u1 peek) !NetErr {
+        checked(unsafe sys::oofsal_net_recv(this.fd, buf as #mut u8, buf.len, peek as u8))! as usize
+    }
+    /// Like `recv` of bytes, into text.
+    @nopanic @noalloc
+    pub usize mut.recv([]mut char buf, u1 peek) !NetErr {
+        checked(unsafe sys::oofsal_net_recv(this.fd, (buf as #mut char) as #mut u8, buf.len, peek as u8))! as usize
+    }
+
+    /// Sends `bytes`; returns the number of bytes sent, which may be smaller than `bytes.len` on a stream.
+    @nopanic @noalloc
+    pub usize mut.send([]u8 bytes) !NetErr {
+        checked(unsafe sys::oofsal_net_send(this.fd, bytes as #u8, bytes.len))! as usize
+    }
+    /// Like `send` of bytes, for text.
+    @nopanic @noalloc
+    pub usize mut.send([]char text) !NetErr {
+        checked(unsafe sys::oofsal_net_send(this.fd, (text as #char) as #u8, text.len))! as usize
+    }
+
+    /// Receives a datagram into `buf` (the part that does not fit is lost); returns its length and its sender.
+    @nopanic @noalloc
+    pub (usize, SockAddr) mut.recv_from([]mut u8 buf, u1 peek) !NetErr {
+        mut [u64; 4] from = [0; 4]
+        r := unsafe sys::oofsal_net_recv_from(this.fd, buf as #mut u8, buf.len, peek as u8, &mut from as #mut u64)
+        n := checked(r)!
+        (n as usize, cooked(from))
+    }
+
+    /// Sends `bytes` as one datagram to `to`; returns the number of bytes sent.
+    @nopanic @noalloc
+    pub usize mut.send_to([]u8 bytes, SockAddr to) !NetErr {
+        r := raw(to)
+        checked(unsafe sys::oofsal_net_send_to(this.fd, bytes as #u8, bytes.len, &r as #u64))! as usize
+    }
+
+    /// Ends reading, writing or both on a connection; the peer sees the end of the stream after a write shutdown.
+    @nowait @nopanic @noalloc
+    pub u0 mut.shutdown(Shutdown how) !NetErr {
+        u8 h = match how {
+            Read => 0,
+            Write => 1,
+            Both => 2,
+        }
+        discard checked(unsafe sys::oofsal_net_shutdown(this.fd, h))!
+    }
+
+    /// The local address of the socket.
+    @nowait @nopanic @noalloc
+    pub SockAddr .local_addr() !NetErr { name(this.fd, 0)! }
+
+    /// The address of the connected peer (`NOT_CONNECTED` if there is none).
+    @nowait @nopanic @noalloc
+    pub SockAddr .peer_addr() !NetErr { name(this.fd, 1)! }
+
+    /// Sets the option `o` to `value` (see `Opt` for the units).
+    @nowait @nopanic @noalloc
+    pub u0 mut.set_option(Opt o, i64 value) !NetErr {
+        discard checked(unsafe sys::oofsal_net_set_option(this.fd, opt_code(o), value))!
+    }
+
+    /// The value of the option `o`.
+    @nowait @nopanic @noalloc
+    pub i64 .option(Opt o) !NetErr {
+        checked(unsafe sys::oofsal_net_option(this.fd, opt_code(o)))!
+    }
+
+    /// The pending error of the socket, which it clears (`none` if there is none): how a non-blocking connect
+    /// ended, or an error a datagram socket received.
+    @nowait @nopanic @noalloc
+    pub ?NetErr mut.take_error() !NetErr {
+        code := checked(unsafe sys::oofsal_net_take_error(this.fd))!
+        if code == 0 { return none }
+        error(code)
+    }
+
+    /// Joins (`join`) or leaves the multicast group `group`: IPv4 on the interface with the address `iface` (0.0.0.0:
+    /// the system's choice), IPv6 on the interface with the index `iface.scope_id` (0: the system's choice).
+    @nowait @nopanic @noalloc
+    pub u0 mut.membership(u1 join, SockAddr group, SockAddr iface) !NetErr {
+        g := raw(group)
+        i := raw(iface)
+        discard checked(unsafe sys::oofsal_net_membership(this.fd, join as u8, &g as #u64, &i as #u64))!
+    }
+
+    /// Closes the socket. The handle is released also when closing fails.
+    @nowait @nopanic @noalloc
+    pub u0 close(Self s) !NetErr {
+        fd := s.fd
+        Socket::drop(s)
+        discard checked(unsafe sys::oofsal_net_close(fd))!
+    }
+}
+
+// The local (`peer` 0) or remote (1) address of the socket `fd`.
+SockAddr name(i32 fd, u8 peer) !NetErr {
+    mut [u64; 4] a = [0; 4]
+    discard checked(unsafe sys::oofsal_net_name(fd, peer, &mut a as #mut u64))!
+    cooked(a)
+}
+
+/// Interest and readiness for `poll`: readable (data, a connection to accept, or the end of the stream).
+pub u8 READABLE = 1
+/// Interest and readiness: writable.
+pub u8 WRITABLE = 2
+/// Readiness: the peer hung up.
+pub u8 HANGUP = 4
+/// Readiness: an error is pending or the descriptor is not open.
+pub u8 ERROR = 8
+
+/// Waits until one of the descriptors `fds` is ready for what `interest` asks (`READABLE`, `WRITABLE`), at most
+/// `timeout_ns` (negative: no limit). Writes the readiness bits of each descriptor to `ready` and returns how many
+/// are ready, 0 after the timeout. The three slices must have the same length (`INVALID` otherwise); a negative
+/// descriptor is skipped.
+@nopanic
+pub usize poll([]i32 fds, []u8 interest, []mut u8 ready, i64 timeout_ns) !NetErr {
+    if interest.len != fds.len || ready.len != fds.len { oof::INVALID }
+    n := checked(unsafe sys::oofsal_net_poll(fds as #i32, interest as #u8, ready as #mut u8, fds.len, timeout_ns))!
+    n as usize
+}
+
+/// The addresses a host name resolved to, read one by one with `next`. Linear: it must be closed with
+/// `l->close()`.
+@linear
+pub struct Lookup(#mut u8 list, #mut u8 cursor, u16 port)
+
+/// Resolves the host name or numeric address `host` for sockets of the type `kind`; the addresses carry the port
+/// `port`. Blocks while name servers are asked.
+@nopanic
+pub Lookup resolve([]char host, u16 port, Kind kind) !NetErr {
+    mut #mut u8 list = 0usize as #mut u8
+    r := unsafe sys::oofsal_net_resolve(host as #char, host.len, kind_code(kind), &mut list as #mut #mut u8)
+    discard checked(r)!
+    Lookup(list, list, port)
+}
+
+impl Lookup {
+    /// The next address, `none` after the last.
+    @nowait @nopanic @noalloc
+    pub ?SockAddr mut.next() {
+        mut [u64; 4] a = [0; 4]
+        found := unsafe sys::oofsal_net_resolve_next(&mut this.cursor as #mut #mut u8, this.port, &mut a as #mut u64)
+        if found <= 0 { return none }
+        cooked(a)
+    }
+
+    /// Releases the list.
+    @nowait @nopanic @noalloc
+    pub u0 close(Self l) {
+        list := l.list
+        Lookup::drop(l)
+        discard unsafe sys::oofsal_net_resolve_free(list)
+    }
+}

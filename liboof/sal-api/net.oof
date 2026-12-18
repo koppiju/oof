@@ -1,0 +1,197 @@
+// The SAL interface of `sal.net` (liboof §5.2): what every port provides, as declarations; a port module must
+// declare exactly these public items with these signatures.
+//
+// One socket type for every kind of socket, roughly one system call per function; `std.net` builds the typed
+// sockets (`TcpStream`, `UdpSocket`, ...) and the address types on it.
+
+/// Why a network operation failed.
+///
+/// `REFUSED`: nobody listens at the address; `RESET`/`ABORTED`: the peer or the network dropped the connection;
+/// `TIMED_OUT`: a timeout expired (connecting, reading or writing with a timeout, or a name server did not answer);
+/// `ADDR_IN_USE`: another socket is bound to the address; `ADDR_NOT_AVAILABLE`: the address is not one of this
+/// machine; `UNREACHABLE`: no route to the host or network; `NOT_CONNECTED`: the socket is not connected;
+/// `BROKEN_PIPE`: writing after the peer closed (never a SIGPIPE); `WOULD_BLOCK`: a non-blocking socket has nothing
+/// to do now; `INTERRUPTED`: a signal ended the wait; `NOT_FOUND`: a host name does not resolve, or a Unix socket
+/// path does not exist; `DENIED`: not permitted (a port below 1024, a broadcast without the option); `TOO_MANY`: the
+/// process or system has too many open descriptors; `INVALID`: an argument the system rejects (a malformed address,
+/// a datagram that is too large); `UNSUPPORTED`: an address family or option the system lacks; `OTHER`: anything else.
+pub errset NetErr (
+    REFUSED, RESET, ABORTED, TIMED_OUT, ADDR_IN_USE, ADDR_NOT_AVAILABLE, UNREACHABLE, NOT_CONNECTED, BROKEN_PIPE,
+    WOULD_BLOCK, INTERRUPTED, NOT_FOUND, DENIED, TOO_MANY, INVALID, UNSUPPORTED, OTHER,
+)
+
+/// The address family of a new socket: IPv4, IPv6 or a Unix domain socket (a path in the file system).
+@copy
+pub enum Domain(V4, V6, Unix)
+
+/// The type of a new socket: a byte stream (TCP, or a Unix stream socket) or datagrams (UDP).
+@copy
+pub enum Kind(Stream, Datagram)
+
+/// A socket address in the form every port understands. `family` is 4 or 6 (0: no address, as for the peer of a
+/// Unix socket); the IP address is 128 bits big-endian in `hi` (the first 8 bytes) and `lo` (the last 8; an IPv4
+/// address is the low 32 bits of `lo`, `hi` is 0); `flowinfo` and `scope_id` are used by IPv6 only.
+@copy
+pub struct SockAddr(pub u8 family, pub u64 hi, pub u64 lo, pub u16 port, pub u32 flowinfo, pub u32 scope_id)
+
+/// Which direction of a connection `Socket::shutdown` ends.
+@copy
+pub enum Shutdown(Read, Write, Both)
+
+/// A socket option for `Socket::set_option` and `Socket::option`. The switches (`NoDelay`, `KeepAlive`,
+/// `ReuseAddr`, `Broadcast`, `NonBlocking`, `V6Only`, `MulticastLoop`) take 0 or 1, the timeouts nanoseconds (0: no
+/// timeout), the others a count (`Ttl` and `MulticastTtl` in hops, the buffers in bytes). `Ttl`, `MulticastLoop`
+/// and `MulticastTtl` act on IPv4 or IPv6 as the socket is.
+@copy
+pub enum Opt(
+    NoDelay, KeepAlive, ReuseAddr, Broadcast, NonBlocking, ReadTimeout, WriteTimeout, Ttl, V6Only, MulticastLoop,
+    MulticastTtl, RecvBuffer, SendBuffer,
+)
+
+/// An open socket. Linear: it must be closed with `s->close()`.
+@linear
+pub struct Socket
+
+/// A new socket of the family `domain` and the type `kind`; non-blocking if `nonblocking`. It is not inherited by
+/// started programs, and writing to it after the peer closed fails with `BROKEN_PIPE` instead of raising SIGPIPE.
+@nowait @nopanic @noalloc
+pub Socket open(Domain domain, Kind kind, u1 nonblocking) !NetErr
+
+impl Socket {
+    /// The socket with the open descriptor `fd`, which it owns from now on (it closes it): nothing else may use or
+    /// close the descriptor. Unsafe: `fd` must be a socket that no other handle owns, without `SO_LINGER` (so that
+    /// closing never blocks).
+    @nowait @nopanic @noalloc
+    pub unsafe Socket from_fd(i32 fd)
+
+    /// The socket's descriptor, still owned by the socket.
+    @nowait @nopanic @noalloc
+    pub i32 .fd()
+
+    /// Gives up the socket without closing it: the caller owns the returned descriptor.
+    @nowait @nopanic @noalloc
+    pub i32 into_fd(Self s)
+
+    /// Binds the socket to the local address `a` (port 0: a free port the system picks).
+    @nowait @nopanic @noalloc
+    pub u0 mut.bind(SockAddr a) !NetErr
+
+    /// Binds a Unix domain socket to the path `path`, which it creates (`ADDR_IN_USE` if it exists).
+    @nopanic @noalloc
+    pub u0 mut.bind_unix([]char path) !NetErr
+
+    /// Lets a bound stream socket accept connections, at most `backlog` of them waiting at once.
+    @nowait @nopanic @noalloc
+    pub u0 mut.listen(u32 backlog) !NetErr
+
+    /// Waits for a connection (unless the socket is non-blocking: `WOULD_BLOCK`) and returns its new socket, which
+    /// is blocking, and the peer's address.
+    @nopanic @noalloc
+    pub (Socket, SockAddr) mut.accept() !NetErr
+
+    /// Connects to `to`. With `timeout_ns >= 0` it waits at most that long (`TIMED_OUT`). With a negative timeout
+    /// a blocking socket waits until the connection is made or fails, and a non-blocking socket returns `false`
+    /// while it is still being made (it is writable once done; `take_error` then tells how it went). `true` once
+    /// connected.
+    @nopanic @noalloc
+    pub u1 mut.connect(SockAddr to, i64 timeout_ns) !NetErr
+
+    /// Connects a Unix domain socket to the socket at `path`.
+    @nopanic @noalloc
+    pub u0 mut.connect_unix([]char path) !NetErr
+
+    /// Receives into `buf`; returns the number of bytes, 0 at the end of a stream. With `peek` the data stays
+    /// queued for the next receive.
+    @nopanic @noalloc
+    pub usize mut.recv([]mut u8 buf, u1 peek) !NetErr
+
+    /// Like `recv` of bytes, into text.
+    @nopanic @noalloc
+    pub usize mut.recv([]mut char buf, u1 peek) !NetErr
+
+    /// Sends `bytes`; returns the number of bytes sent, which may be smaller than `bytes.len` on a stream.
+    @nopanic @noalloc
+    pub usize mut.send([]u8 bytes) !NetErr
+
+    /// Like `send` of bytes, for text.
+    @nopanic @noalloc
+    pub usize mut.send([]char text) !NetErr
+
+    /// Receives a datagram into `buf` (the part that does not fit is lost); returns its length and its sender.
+    @nopanic @noalloc
+    pub (usize, SockAddr) mut.recv_from([]mut u8 buf, u1 peek) !NetErr
+
+    /// Sends `bytes` as one datagram to `to`; returns the number of bytes sent.
+    @nopanic @noalloc
+    pub usize mut.send_to([]u8 bytes, SockAddr to) !NetErr
+
+    /// Ends reading, writing or both on a connection; the peer sees the end of the stream after a write shutdown.
+    @nowait @nopanic @noalloc
+    pub u0 mut.shutdown(Shutdown how) !NetErr
+
+    /// The local address of the socket.
+    @nowait @nopanic @noalloc
+    pub SockAddr .local_addr() !NetErr
+
+    /// The address of the connected peer (`NOT_CONNECTED` if there is none).
+    @nowait @nopanic @noalloc
+    pub SockAddr .peer_addr() !NetErr
+
+    /// Sets the option `o` to `value` (see `Opt` for the units).
+    @nowait @nopanic @noalloc
+    pub u0 mut.set_option(Opt o, i64 value) !NetErr
+
+    /// The value of the option `o`.
+    @nowait @nopanic @noalloc
+    pub i64 .option(Opt o) !NetErr
+
+    /// The pending error of the socket, which it clears (`none` if there is none): how a non-blocking connect
+    /// ended, or an error a datagram socket received.
+    @nowait @nopanic @noalloc
+    pub ?NetErr mut.take_error() !NetErr
+
+    /// Joins (`join`) or leaves the multicast group `group`: IPv4 on the interface with the address `iface` (0.0.0.0:
+    /// the system's choice), IPv6 on the interface with the index `iface.scope_id` (0: the system's choice).
+    @nowait @nopanic @noalloc
+    pub u0 mut.membership(u1 join, SockAddr group, SockAddr iface) !NetErr
+
+    /// Closes the socket. The handle is released also when closing fails.
+    @nowait @nopanic @noalloc
+    pub u0 close(Self s) !NetErr
+}
+
+/// Interest and readiness for `poll`: readable (data, a connection to accept, or the end of the stream).
+pub u8 READABLE = 1
+/// Interest and readiness: writable.
+pub u8 WRITABLE = 2
+/// Readiness: the peer hung up.
+pub u8 HANGUP = 4
+/// Readiness: an error is pending or the descriptor is not open.
+pub u8 ERROR = 8
+
+/// Waits until one of the descriptors `fds` is ready for what `interest` asks (`READABLE`, `WRITABLE`), at most
+/// `timeout_ns` (negative: no limit). Writes the readiness bits of each descriptor to `ready` and returns how many
+/// are ready, 0 after the timeout. The three slices must have the same length (`INVALID` otherwise); a negative
+/// descriptor is skipped.
+@nopanic
+pub usize poll([]i32 fds, []u8 interest, []mut u8 ready, i64 timeout_ns) !NetErr
+
+/// The addresses a host name resolved to, read one by one with `next`. Linear: it must be closed with
+/// `l->close()`.
+@linear
+pub struct Lookup
+
+/// Resolves the host name or numeric address `host` for sockets of the type `kind`; the addresses carry the port
+/// `port`. Blocks while name servers are asked.
+@nopanic
+pub Lookup resolve([]char host, u16 port, Kind kind) !NetErr
+
+impl Lookup {
+    /// The next address, `none` after the last.
+    @nowait @nopanic @noalloc
+    pub ?SockAddr mut.next()
+
+    /// Releases the list.
+    @nowait @nopanic @noalloc
+    pub u0 close(Self l)
+}

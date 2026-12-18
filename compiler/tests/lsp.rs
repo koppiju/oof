@@ -916,7 +916,7 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     let text = "use std.\nu8 main() { 0 }\n";
     // `fs` twice: the module `std.fs` and the directory of its submodule `std.fs.path`
     let std = [
-        "atomic", "bits", "cmp", "collections", "env", "fmt", "fs", "fs", "hash", "io", "math", "mem", "num",
+        "atomic", "bits", "cmp", "collections", "env", "fmt", "fs", "fs", "hash", "io", "math", "mem", "net", "num",
         "prelude", "process", "random", "slice", "str", "string", "time",
     ];
     assert_eq!(labels(&mut client, text, "use std."), std);

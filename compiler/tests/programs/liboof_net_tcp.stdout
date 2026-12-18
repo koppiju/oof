@@ -1,0 +1,9 @@
+listening on the loopback: true, a port was picked: true
+nodelay true, peer is the server: true
+client: echoed hello, echo
+server echoed 11 bytes
+read timeout set: true
+read with a timeout: TIMED_OUT
+zero timeout: INVALID
+write after the peer closed fails: true
+connect to a closed port: REFUSED

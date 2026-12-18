@@ -1,0 +1,67 @@
+//@ run
+// `sal.net` of the port `posix` directly: one socket type for streams and datagrams, addresses in the port's
+// portable form, options, readiness with `poll`, and name resolution read entry by entry.
+use sal.net
+use std.io
+
+// 127.0.0.1 with the port `port`.
+net::SockAddr loopback(u16 port) { net::SockAddr(4, 0, 0x7f00_0001, port, 0, 0) }
+
+u0 stream(&mut net::Socket l, &mut net::Socket c) !net::NetErr {
+    l.set_option(net::Opt::ReuseAddr, 1)!
+    l.bind(loopback(0))!
+    l.listen(4)!
+    a := l.local_addr()!
+    io::println(f"listening: family {a.family}, address {a.lo:#x}, a port was picked: {a.port != 0}")
+    io::println(f"connected at once: {c.connect(a, 1_000_000_000)!}")
+    mut s, peer := l.accept()!
+    io::println(f"peer: family {peer.family}, address {peer.lo:#x}")
+    served(&mut s, l, c) catch e {
+        s->close() catch {}
+        oof e
+    }
+    s->close()!
+}
+
+u0 served(&mut net::Socket s, &net::Socket l, &mut net::Socket c) !net::NetErr {
+    discard c.send("hello")!
+    [i32; 2] fds = [s.fd(), l.fd()]
+    [u8; 2] interest = [net::READABLE, net::READABLE]
+    mut [u8; 2] ready = [0; 2]
+    n := net::poll(&fds, &interest, &mut ready, 1_000_000_000)!
+    io::println(f"ready: {n}, stream readable {ready[0] & net::READABLE != 0}, listener {ready[1]}")
+    mut [char; 16] buf = ['\0'; 16]
+    k := s.recv(&mut buf, false)!
+    if k <= buf.len { io::println(f"received {buf[..k]}") }
+    io::println(f"no pending error: {s.take_error()! == none}")
+}
+
+u0 options(&mut net::Socket c) !net::NetErr {
+    c.set_option(net::Opt::NoDelay, 1)!
+    c.set_option(net::Opt::ReadTimeout, 2_000_000_000)!
+    io::println(f"nodelay {c.option(net::Opt::NoDelay)!}, read timeout {c.option(net::Opt::ReadTimeout)!} ns")
+    discard c.set_option(net::Opt::Ttl, -1) catch e { io::println(f"a negative value: {e}") }
+}
+
+u0 lookup() !net::NetErr {
+    mut l := net::resolve("127.0.0.1", 7, net::Kind::Datagram)!
+    while some(a) = l.next() { io::println(f"resolved: family {a.family}, address {a.lo:#x}, port {a.port}") }
+    l->close()
+}
+
+u8 main() {
+    mut l := net::open(net::Domain::V4, net::Kind::Stream, false)!!
+    mut c := net::open(net::Domain::V4, net::Kind::Stream, false) catch e {
+        l->close() catch {}
+        io::println(f"open: {e}")
+        return 1
+    }
+    stream(&mut l, &mut c) catch e { io::println(f"stream: {e}") }
+    options(&mut c) catch e { io::println(f"options: {e}") }
+    c->close()!!
+    fd := l->into_fd()
+    l2 := unsafe net::Socket::from_fd(fd)
+    l2->close()!!
+    lookup() catch e { io::println(f"lookup: {e}") }
+    0
+}

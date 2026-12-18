@@ -2,12 +2,12 @@
 //! (`generics.rs`), ranking the implicit conversions of the arguments, and evaluating reordered named arguments in
 //! source order (`docs/language-reference/src/expr/calls.md#overload-resolution`).
 
-use super::Expect;
+use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{self, ExprId, ExprKind, LocalKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::TyId;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::{Checker, plural};
 use crate::utils::diag::{Diag, Label};
 
@@ -213,7 +213,7 @@ impl<'p> Checker<'p> {
         }
         // several candidates: check the arguments without expectations, instantiate the generic candidates from
         // the argument types, and rank the conversions
-        let mut ids = self.check_args_unhinted(args);
+        let mut ids = self.check_args_of_overloads(cands, &matching, args);
         let mut viable: Vec<Viable> = Vec::new();
         for (cand, map) in matching {
             let Some((params, ty_args)) = self.instantiate_cand(&cands[cand], &ids, &map) else { continue };
@@ -249,6 +249,27 @@ impl<'p> Checker<'p> {
             self.report_candidates(msg, name, viable.iter().map(|v| &cands[v.cand]), span);
         }
         None
+    }
+
+    /// Checks the arguments of a call with several matching candidates without expectations, except that a slice
+    /// `a[lo..hi]` is mutable where every candidate takes a mutable slice: `s.read(buf[n..])` selects among
+    /// `read([]mut u8)` and `read([]mut char)` by the element type.
+    fn check_args_of_overloads(
+        &mut self,
+        cands: &[Cand],
+        matching: &[(usize, Vec<usize>)],
+        args: &[ast::Arg],
+    ) -> Vec<ExprId> {
+        let mut ids = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            let is_slice = matches!(&unparen(&a.value).kind,
+                ast::ExprKind::Index { index, .. } if matches!(unparen(index).kind, ast::ExprKind::Range { .. }));
+            let params: Vec<TyId> = matching.iter().map(|(c, map)| cands[*c].params[map[i]].1).collect();
+            let all_mutable = params.iter().all(|t| matches!(self.kind_of(*t), TyKind::Slice { mutable: true, .. }));
+            let expect = if is_slice && all_mutable { Expect::Hint(params[0]) } else { Expect::None };
+            ids.push(self.check_expr(&a.value, expect));
+        }
+        ids
     }
 
     /// Reports a failed overload resolution, listing the candidates.
