@@ -1,0 +1,142 @@
+//@ run
+// A first-fit memory allocator with an address-ordered, doubly linked block list and coalescing on free. Kernel
+// after the classic free-list allocators (K&R section 8.7; Doug Lea's malloc boundary tags; the "implicit list with
+// coalescing" allocator of CS:APP ch. 9.9). The blocks describe ranges of a simulated heap: every block owns its
+// successor and links to its predecessor.
+// Written from scratch.
+use std.io
+
+struct Block(
+    usize start,
+    usize size,
+    u1 free,
+    ?*mut Block next,
+    ?&mut Block prev,
+)
+
+struct Heap(
+    ?*mut Block first,
+    usize capacity,
+    u32 blocks,
+)
+
+impl Heap {
+    Self with(usize capacity) {
+        Heap(some(new Block(0, capacity, true, none, none)), capacity, 1)
+    }
+
+    // first fit; splits the block if it is larger than needed. Returns the start address.
+    ?usize mut.alloc(usize size) {
+        mut ?&mut Block cur = this.first
+        while some(b) = cur {
+            if b.free && b.size >= size {
+                if b.size > size {
+                    // split: a new free block for the rest, inserted behind `b`
+                    mut rest := new Block(b.start + size, b.size - size, true, none, some(b))
+                    if some(mut after) = b.next {
+                        after.prev = some(&mut *rest)
+                        rest.next = some(after)
+                    }
+                    b.next = some(rest)
+                    b.size = size
+                    this.blocks += 1
+                }
+                b.free = false
+                return some(b.start)
+            }
+            cur = b.next
+        }
+        none
+    }
+
+    // merges `b` with its successor if both are free
+    u0 mut.merge_next(&mut Block b) {
+        if some(mut n) = b.next {
+            if b.free && n.free {
+                b.size += n.size
+                if some(mut after) = n.next {
+                    after.prev = some(b)
+                    b.next = some(after)
+                }
+                n.prev = none
+                this.blocks -= 1
+                // `n` is destroyed here
+            } else {
+                b.next = some(n)
+            }
+        }
+    }
+
+    u1 mut.release(usize start) {
+        mut ?&mut Block cur = this.first
+        while some(b) = cur {
+            if b.start == start && !b.free {
+                b.free = true
+                this.merge_next(b)
+                if some(p) = b.prev { this.merge_next(p) }
+                return true
+            }
+            cur = b.next
+        }
+        false
+    }
+
+    u0 .dump() {
+        mut ?&Block cur = this.first
+        while some(b) = cur {
+            io::print(f"[{b.start}+{b.size}{if b.free { " free" } else { "" }}] ")
+            cur = b.next
+        }
+        io::println(f"({this.blocks} blocks)")
+    }
+
+    usize .largest_free() {
+        mut usize best = 0
+        mut ?&Block cur = this.first
+        while some(b) = cur {
+            if b.free && b.size > best { best = b.size }
+            cur = b.next
+        }
+        best
+    }
+}
+
+u8 main() {
+    mut h := Heap::with(1000)
+    a := h.alloc(100)?!
+    b := h.alloc(200)?!
+    c := h.alloc(50)?!
+    d := h.alloc(300)?!
+    h.dump()
+    io::println(f"too big: {h.alloc(500) == none}")
+    discard h.release(b)
+    discard h.release(d)
+    h.dump()
+    discard h.release(c)
+    h.dump()
+    e := h.alloc(120)?!
+    io::println(f"e at {e}, double free {h.release(c)}")
+    discard h.release(a)
+    discard h.release(e)
+    h.dump()
+    io::println(f"largest {h.largest_free()}")
+
+    // a small stress run: allocate and free in a fixed pseudo-random pattern
+    mut live := new [usize]
+    mut u64 seed = 12345
+    for round in 0..2000 {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        if seed % 3 != 0 || live.len == 0 {
+            if some(p) = h.alloc((seed / 8 % 40) as usize + 1) { live.push(p) }
+        } else {
+            k := (seed / 16) as usize % live.len
+            last := live.len - 1
+            p := live[k]
+            live[k] = live[last]
+            discard live.pop()
+            discard h.release(p)
+        }
+    }
+    io::println(f"live {live.len} blocks {h.blocks} largest {h.largest_free()}")
+    0
+}

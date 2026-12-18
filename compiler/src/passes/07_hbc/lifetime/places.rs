@@ -80,8 +80,11 @@ impl LinkFlow<'_> {
             // the object may have moved into the region of another local since the link was created
             Tgt::Owned(_) if self.may_store_links(t) => self.held_in_heap(s),
             Tgt::Owned(_) => BTreeSet::new(),
-            // what the callers stored there, and what this function stored there (an escape)
-            Tgt::Param(i) | Tgt::ParamOwned(i) | Tgt::Carried(i) => [Tgt::Carried(i)].into(),
+            // what the callers stored there, and what this function lodged behind its parameters (anything else
+            // it stored there escaped)
+            Tgt::Param(i) | Tgt::ParamOwned(i) | Tgt::Carried(i) => {
+                [Tgt::Carried(i)].into_iter().chain(Self::lodged(s)).collect()
+            }
             Tgt::Other | Tgt::Exposed => [Tgt::Other].into(),
         }
     }

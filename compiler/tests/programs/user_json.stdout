@@ -1,0 +1,5 @@
+{"name":"oof","version":[0,0,12],"tags":["safe","fast"],"deps":{"libc":2,"m":1,"opt":null},"stable":false}
+sum 15
+removed true false
+{"name":"oof","version":[0,0,26,"rc1"],"tags":null,"deps":{"libc":4,"opt":null,"z":[2,4]},"stable":false}
+sum 36

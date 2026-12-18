@@ -1,0 +1,170 @@
+//@ run
+// Text adventure / state machine. Kernel modelled on the classic "tiny adventure" tutorials (e.g. Helder Daniel's
+// "How to program a text adventure in C", and the room/exit/item structure of Colossal Cave clones): rooms linked
+// to each other by exits, items lying in rooms or carried by the player, a scripted list of commands.
+// Written from scratch; idiomatic first draft (rooms own their items, exits are links between rooms).
+use std.io
+
+struct Item([]char name, u32 weight)
+
+struct Room(
+    []char name,
+    ?&mut Room north,
+    ?&mut Room south,
+    ?&mut Room east,
+    ?&mut Room west,
+    [*Item] items,
+    u1 dark,
+)
+
+@copy
+enum Dir(North, South, East, West)
+
+@copy
+enum Cmd(
+    Go(Dir),
+    Take([]char),
+    Drop([]char),
+    Look,
+    Inventory,
+)
+
+struct Player(
+    &mut Room here,
+    [*Item] bag,
+    u32 moves,
+    u32 carried,
+)
+
+*mut Room room([]char name, u1 dark) {
+    new Room(name, none, none, none, none, new [*Item], dark)
+}
+
+u0 connect(&mut Room a, Dir d, &mut Room b) {
+    match d {
+        North => { a.north = some(b); b.south = some(a) },
+        South => { a.south = some(b); b.north = some(a) },
+        East => { a.east = some(b); b.west = some(a) },
+        West => { a.west = some(b); b.east = some(a) },
+    }
+}
+
+u1 same([]char a, []char b) {
+    if a.len != b.len { return false }
+    for i in 0..a.len {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+?usize find(&[*Item] items, []char name) {
+    for i in 0..items.len {
+        if same(items[i].name, name) { return some(i) }
+    }
+    none
+}
+
+// removes element `i` (the last element takes its place)
+*Item take_at(&mut [*Item] items, usize i) {
+    last := items.len - 1
+    swap(&mut items[i], &mut items[last])
+    items.pop()?!
+}
+
+impl Player {
+    u0 mut.go(Dir d) {
+        ?&mut Room next = match d {
+            North => this.here.north,
+            South => this.here.south,
+            East => this.here.east,
+            West => this.here.west,
+        }
+        if some(r) = next {
+            this.here = r
+            this.moves += 1
+            io::println(f"You walk to the {r.name}.")
+        } else {
+            io::println("You can't go that way.")
+        }
+    }
+
+    u0 mut.take([]char name) {
+        if some(i) = find(&this.here.items, name) {
+            item := take_at(&mut this.here.items, i)
+            if this.carried + item.weight > 10 {
+                io::println(f"The {item.name} is too heavy.")
+                this.here.items.push(item)
+            } else {
+                this.carried += item.weight
+                io::println(f"Taken: {item.name}.")
+                this.bag.push(item)
+            }
+        } else {
+            io::println(f"There is no {name} here.")
+        }
+    }
+
+    u0 mut.put([]char name) {
+        if some(i) = find(&this.bag, name) {
+            item := take_at(&mut this.bag, i)
+            this.carried -= item.weight
+            io::println(f"Dropped: {item.name}.")
+            this.here.items.push(item)
+        } else {
+            io::println(f"You don't carry a {name}.")
+        }
+    }
+
+    u0 .look() {
+        if this.here.dark && find(&this.bag, "lamp") == none {
+            io::println("It is pitch dark.")
+            return
+        }
+        io::println(f"You are in the {this.here.name}.")
+        for it in &this.here.items {
+            io::println(f"  a {it.name} lies here")
+        }
+    }
+
+    u0 .inventory() {
+        io::println(f"You carry {this.bag.len} items, weight {this.carried}.")
+    }
+}
+
+u8 main() {
+    mut rooms := new [*mut Room]
+    rooms.push(room("hall", false))
+    rooms.push(room("kitchen", false))
+    rooms.push(room("cellar", true))
+    rooms.push(room("garden", false))
+    connect(&mut *rooms[0], North, &mut *rooms[1])
+    connect(&mut *rooms[1], East, &mut *rooms[2])
+    connect(&mut *rooms[0], West, &mut *rooms[3])
+    connect(&mut *rooms[3], North, &mut *rooms[3])     // a loop: walking north in the garden leads back
+
+    rooms[0].items.push(new Item("lamp", 2))
+    rooms[1].items.push(new Item("knife", 1))
+    rooms[2].items.push(new Item("anvil", 30))
+    rooms[2].items.push(new Item("gold", 7))
+    rooms[3].items.push(new Item("spade", 3))
+
+    mut player := Player(&mut *rooms[0], new [*Item], 0, 0)
+
+    script := [
+        Cmd::Look, Cmd::Take("lamp"), Cmd::Go(North), Cmd::Take("knife"), Cmd::Go(East), Cmd::Look,
+        Cmd::Take("anvil"), Cmd::Take("gold"), Cmd::Go(West), Cmd::Go(South), Cmd::Go(West), Cmd::Go(North),
+        Cmd::Take("spade"), Cmd::Take("spade"), Cmd::Drop("gold"), Cmd::Take("spade"), Cmd::Look,
+        Cmd::Go(South), Cmd::Inventory, Cmd::Drop("sword"),
+    ]
+    for c in script {
+        match c {
+            Go(d) => player.go(d),
+            Take(n) => player.take(n),
+            Drop(n) => player.put(n),
+            Look => player.look(),
+            Inventory => player.inventory(),
+        }
+    }
+    io::println(f"moves {player.moves}")
+    0
+}

@@ -1,0 +1,52 @@
+//@ run
+//@ report: 0 checks (with 0 bookkeeping operations), 0 unsafe in 0 functions
+// "Link first, then move in": `join` links the new person while it is still a local and moves it into the ring
+// afterwards. The link is lodged: for the callers it is a link into the ring, stored in the ring, exactly as if the
+// person had been moved in first. The constructor returns a ring whose links point into its own storage; it
+// arrives closed. Nothing is checked at run time.
+use std.io
+
+struct Person(u32 id, ?&mut Person next)
+struct Ring([*mut Person] people, ?&mut Person last)
+
+impl Ring {
+    Self of(u32 n) {
+        mut r := Ring(new [*mut Person], none)
+        for i in 0..n { r.join(i) }
+        r
+    }
+
+    u0 mut.join(u32 id) {
+        mut p := new Person(id, none)
+        link := &mut *p
+        if some(l) = this.last {
+            link.next = l.next
+            l.next = some(link)
+        } else {
+            link.next = some(link)
+        }
+        this.last = some(link)
+        this.people.push(p)
+    }
+
+    u32 .sum() {
+        mut u32 s = 0
+        if some(l) = this.last {
+            mut &Person at = l
+            for i in 0..this.people.len {
+                s += at.id
+                if some(n) = at.next { at = n }
+            }
+        }
+        s
+    }
+}
+
+u8 main() {
+    mut r := Ring(new [*mut Person], none)
+    r.join(1)
+    r.join(2)
+    made := Ring::of(5)
+    io::println(f"{r.sum()} {made.sum()}")
+    0
+}

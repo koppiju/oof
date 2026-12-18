@@ -14,7 +14,8 @@ use super::regions::{Regions, Tracking};
 use crate::datastructures::instrumentation::{InstrInfo, Reason, ReasonKind, Verdict, category};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, InstrId, Local, Operand, PartialMember, Place, Projection, RtOpKind, Rvalue, StatementKind,
+    TerminatorKind,
 };
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::hbc::assumable;
@@ -30,8 +31,8 @@ use crate::utils::items::def_module;
 /// A lifetime or relocation check of a body.
 enum CheckSite<'b> {
     /// the lifetime check of a destruction group, or of one place (`CheckUnlinked`: `predicate`; `test`: the test
-    /// of a memory predicate, which does not fail)
-    Lifetime { places: &'b [Place], predicate: bool, test: bool },
+    /// of a memory predicate, which does not fail; `storage`: the members that take part with their storage only)
+    Lifetime { places: &'b [Place], storage: Vec<usize>, predicate: bool, test: bool },
     /// the relocation check of a growable array (`CheckBufferUnlinked`, or the check of `push` or `pop`; `None`: the
     /// buffer is not known)
     Relocation(Option<&'b Place>),
@@ -43,13 +44,16 @@ fn check_sites(body: &Body) -> Vec<(InstrId, usize, CheckSite<'_>)> {
     for (b, bb) in body.blocks.iter().enumerate() {
         for st in &bb.statements {
             match &st.kind {
-                StatementKind::DestroyGroup { places, check: Some(id), .. } => {
-                    out.push((*id, b, CheckSite::Lifetime { places, predicate: false, test: false }))
+                StatementKind::DestroyGroup { places, partial, check: Some(id) } => {
+                    let only_storage = |(i, m): &(usize, PartialMember)| (*m == PartialMember::Storage).then_some(*i);
+                    let storage = partial.iter().filter_map(only_storage).collect();
+                    out.push((*id, b, CheckSite::Lifetime { places, storage, predicate: false, test: false }))
                 }
                 StatementKind::Rt(op) => match &op.kind {
                     RtOpKind::CheckUnlinked { place } => {
                         let places = std::slice::from_ref(place);
-                        out.push((op.id, b, CheckSite::Lifetime { places, predicate: true, test: op.test.is_some() }))
+                        let (storage, test) = (Vec::new(), op.test.is_some());
+                        out.push((op.id, b, CheckSite::Lifetime { places, storage, predicate: true, test }))
                     }
                     RtOpKind::CheckBufferUnlinked { buffer } => {
                         out.push((op.id, b, CheckSite::Relocation(Some(buffer))))
@@ -267,13 +271,17 @@ impl Hbc<'_, '_> {
         for (id, b, site) in check_sites(body) {
             let mut found = Found::default();
             match site {
-                CheckSite::Lifetime { places, predicate, test } => {
+                CheckSite::Lifetime { places, storage, predicate, test } => {
                     for (i, p) in places.iter().enumerate() {
                         let roots = match predicate {
                             true => unlinked_test_roots(cx.rel, body, p, &|_| false),
                             false => destruction_roots(cx.rel, body, std::slice::from_ref(p), true, &|_| false),
                         };
-                        cx.heap(id, b, i, &roots, &mut found);
+                        // the frame storage of a local that takes part with its storage only (a move out of it, or
+                        // its end after the move) is all that its check inspects: what the value owns lives on
+                        if !(storage.contains(&i) && p.whole_local().is_some()) {
+                            cx.heap(id, b, i, &roots, &mut found);
+                        }
                         // `unlinked` of a part of a root does not inspect the root itself (D159)
                         if !predicate || p.is_whole_root() {
                             cx.frame(id, b, p, &mut found);

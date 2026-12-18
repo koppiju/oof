@@ -17,14 +17,23 @@
 //!   storage it does not know afterwards. `departs_into(i)`: the same into storage that parameter `i` gives access
 //!   to; the caller knows that storage unless the argument reaches beyond its own locals. Returning an owning
 //!   value is neither: it arrives in the destination of the call, which the caller's own analysis follows.
+//! - `departs_found`: the function may move such a value into storage it reaches through links its callers stored
+//!   (found behind a parameter). A function with neither `departs` nor `departs_found` *settles*: owned storage
+//!   leaves its locals only for the storage its link parameters point into (or own), for its result, or by being
+//!   destroyed.
+//! - `lodges`: where a function that settles may leave a link into heap storage that was its own (an object it
+//!   allocated or was given by value) and that it handed to its callers: behind a parameter, or in its result
+//!   ([`Lodge`], `lifetime::link_flow`, "Lodged links"). The caller labels such a link with the regions the storage
+//!   may have arrived in: those of the arguments with `departs_into`, and the one of the result.
 //! - `stores_into(i)`: the function may store a link value into the storage parameter `i` gives access to: the
 //!   storage a link parameter points into, or storage reached from there (or from a value parameter) by reading
 //!   links. The caller's picture of the links in its carriers reached through the argument is then incomplete; it
 //!   adds "some link the analysis does not track" to them (what was stored escaped in the callee, see
 //!   `lifetime::link_flow`).
-//! - `returns_foreign`: the function may return a link that is not derived from its parameters (a link read from a
-//!   global or through a raw pointer, a link into storage of its own, the result of a callee that does so). The
-//!   result of a call of a function without it points only into what the arguments give access to.
+//! - `returns_foreign`: the function may return a link that is neither derived from its parameters nor lodged (a
+//!   link read from a global or through a raw pointer, a link into storage of its own that it does not hand to
+//!   its callers, the result of a callee that does so). The result of a call of a function without it points only
+//!   into what the arguments give access to, and into the regions lodged links are labelled with.
 //! - `returns(i)`: how a returned link may be derived from parameter `i` ([`Returned`]): it points into the storage
 //!   root link parameter `i` points into, into heap storage that root owns, or it is a link the callers stored in
 //!   what the parameter gives access to (or derived from one). The result of a call is derived from an argument
@@ -48,9 +57,12 @@
 //! destructor ([`callees`]). Calls through function pointers and to functions without a body (`extern`) use the
 //! unknown-callee summary: every parameter retained and its metadata used, every root type destroyed.
 //!
-//! *Soundness.* All summaries are least fixpoints over the call graph starting from "no effect": an effect is
-//! recorded as soon as one statement of the function or one callee's summary has it, and the iteration stops when
-//! no summary changes, so every finite chain of (explicit or implicit) calls that has an effect is accounted for.
+//! *Soundness.* The summaries are a fixpoint over the call graph, reached from "no effect": an effect is recorded as
+//! soon as one statement of the function or one callee's summary has it, and the iteration stops when no summary
+//! changes, so every finite chain of (explicit or implicit) calls that has an effect is accounted for. `lodges` is
+//! the one summary that can shrink on the way — when a function turns out not to settle, its lodged links become
+//! ordinary escapes — but `departs` and `departs_found` only grow, so this happens once per function, and what
+//! the other summaries recorded from the links lodged until then stays (an over-approximation).
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -73,6 +85,16 @@ pub(crate) struct Mix {
     pub below: bool,
     /// the parameter behind which it is stored
     pub behind: usize,
+    /// it is stored into storage reached through the links found behind that parameter; otherwise into the storage
+    /// the parameter points into, or storage owned by it
+    pub reached: bool,
+}
+
+/// One place where a function may leave a lodged link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Lodge {
+    /// the parameter behind which the link is stored; `None`: the link is returned (in the result)
+    pub behind: Option<usize>,
     /// it is stored into storage reached through the links found behind that parameter; otherwise into the storage
     /// the parameter points into, or storage owned by it
     pub reached: bool,
@@ -112,6 +134,11 @@ pub(crate) struct Summaries {
     /// per function with a body: whether it may move owned storage out of the regions of its locals into storage
     /// parameter `i` gives access to
     pub departs_into: HashMap<DefId, Vec<bool>>,
+    /// per function with a body: whether it may move owned storage out of the regions of its locals into storage
+    /// reached through links its callers stored
+    pub departs_found: HashMap<DefId, bool>,
+    /// per function with a body: where it may leave lodged links
+    pub lodges: HashMap<DefId, BTreeSet<Lodge>>,
     /// per function with a body: whether links may be stored into what parameter `i` gives access to
     pub stores_into: HashMap<DefId, Vec<bool>>,
     /// per function with a body: whether it may return a link that is not derived from its parameters
@@ -158,6 +185,17 @@ impl Summaries {
         self.departs_into.get(&f).is_none_or(|v| v.get(i).copied().unwrap_or(true))
     }
 
+    /// Whether owned storage leaves the locals of `f` only for the storage its link parameters point into (or
+    /// own), for its result, or by being destroyed (false for unknown functions).
+    pub fn settles(&self, f: DefId) -> bool {
+        self.departs.get(&f) == Some(&false) && self.departs_found.get(&f) == Some(&false)
+    }
+
+    /// Where `f` may leave lodged links (nowhere for unknown callees, whose links are not followed at all).
+    pub fn lodges(&self, f: DefId) -> BTreeSet<Lodge> {
+        self.lodges.get(&f).cloned().unwrap_or_default()
+    }
+
     /// Whether `f` may return a link that is not derived from its parameters; `None` for unknown callees.
     pub fn returns_foreign(&self, f: DefId) -> Option<bool> {
         self.returns_foreign.get(&f).copied()
@@ -180,11 +218,13 @@ impl Summaries {
 
     /// Whether the context function `f` is *quiet* about its link parameter `i`: it keeps neither the link nor a
     /// link it finds in the storage the link points into, stores neither behind another parameter (where it would
-    /// outlive the context), and leaves the region the link points into alone ([`RegionSummary::untouched`]).
+    /// outlive the context), lodges no link, and leaves the region the link points into alone
+    /// ([`RegionSummary::untouched`]).
     pub fn quiet_context(&self, f: DefId, i: usize) -> bool {
         let keeps_nothing = self.retains(f, i) == Some(false)
             && self.leaks(f, i) == Some(false)
-            && self.mixes(f, i).is_empty();
+            && self.mixes(f, i).is_empty()
+            && self.lodges(f).is_empty();
         keeps_nothing && self.regions.get(&f).is_some_and(|r| r.untouched(i))
     }
 
@@ -276,6 +316,8 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
         leaks: no_params(bodies),
         departs: bodies.keys().map(|d| (*d, false)).collect(),
         departs_into: no_params(bodies),
+        departs_found: bodies.keys().map(|d| (*d, false)).collect(),
+        lodges: bodies.keys().map(|d| (*d, BTreeSet::new())).collect(),
         returns_foreign: bodies.keys().map(|d| (*d, false)).collect(),
         returns: bodies.iter().map(|(d, b)| (*d, vec![Returned::default(); b.arg_count])).collect(),
         mixes: bodies.iter().map(|(d, b)| (*d, vec![Mixed::default(); b.arg_count])).collect(),
@@ -296,12 +338,21 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
             changed |= mark(sums.leaks.get_mut(d).expect("summary"), leaked);
             let written = marked_params(rel, body, &sums, Tgt::param, &stored_into);
             changed |= mark(sums.stores_into.get_mut(d).expect("summary"), written);
-            let (anywhere, into) = departures(rel, body, &sums);
-            if !sums.departs[d] && anywhere {
+            let departures = departures(rel, body, &sums);
+            if !sums.departs[d] && departures.anywhere {
                 sums.departs.insert(*d, true);
                 changed = true;
             }
-            changed |= mark(sums.departs_into.get_mut(d).expect("summary"), into);
+            if !sums.departs_found[d] && departures.found {
+                sums.departs_found.insert(*d, true);
+                changed = true;
+            }
+            changed |= mark(sums.departs_into.get_mut(d).expect("summary"), departures.into);
+            let lodged = lodged_links(rel, body, &sums);
+            if lodged != sums.lodges[d] {
+                sums.lodges.insert(*d, lodged);
+                changed = true;
+            }
             if !sums.returns_foreign[d] && returns_foreign(rel, body, &sums) {
                 sums.returns_foreign.insert(*d, true);
                 changed = true;
@@ -406,26 +457,59 @@ fn stored_into(e: &Event) -> Option<&BTreeSet<Tgt>> {
     }
 }
 
-/// Whether `body` may move owned storage out of the regions of its locals into storage its callers do not know
-/// (the `departs` summary), and the parameters into whose storage it may move some (`departs_into`), with the
-/// current summaries of the callees.
-fn departures(rel: &TypeRel, body: &Body, sums: &Summaries) -> (bool, Vec<usize>) {
-    let (mut anywhere, mut into) = (false, Vec::new());
-    LinkFlow::new(rel, body, sums).run(&mut |_, e| match e {
-        Event::Departs(None) => anywhere = true,
-        Event::Departs(Some(params)) => into.extend(params.into_iter().map(|i| i as usize)),
-        _ => {}
-    });
-    (anywhere, into)
+/// Where owned storage may leave the regions of the locals of a body.
+#[derive(Default)]
+struct Departures {
+    /// into storage the callers do not know (the `departs` summary)
+    anywhere: bool,
+    /// into storage these parameters give access to (`departs_into`)
+    into: Vec<usize>,
+    /// into storage reached through links the callers stored (`departs_found`)
+    found: bool,
 }
 
-/// Whether `body` may return a link that is not derived from its parameters (the `returns_foreign` summary, with the
-/// current summaries of the callees).
-fn returns_foreign(rel: &TypeRel, body: &Body, sums: &Summaries) -> bool {
-    let mut found = false;
+/// Where `body` may move owned storage out of the regions of its locals, with the current summaries of the
+/// callees.
+fn departures(rel: &TypeRel, body: &Body, sums: &Summaries) -> Departures {
+    let mut out = Departures::default();
     LinkFlow::new(rel, body, sums).run(&mut |_, e| {
+        let Event::Departs { into, found } = e else { return };
+        out.found |= found;
+        match into {
+            None => out.anywhere = true,
+            Some(params) => out.into.extend(params.into_iter().map(|i| i as usize)),
+        }
+    });
+    out
+}
+
+/// Where `body` may leave lodged links (the `lodges` summary, with the current summaries: a body that does not
+/// settle lodges nothing).
+fn lodged_links(rel: &TypeRel, body: &Body, sums: &Summaries) -> BTreeSet<Lodge> {
+    let flow = LinkFlow::new(rel, body, sums);
+    let mut out = BTreeSet::new();
+    flow.run(&mut |_, e| match e {
+        Event::Mixes { from, into } if from.iter().any(|t| flow.lodges(*t)) => {
+            let reached = |d: &Tgt| matches!(d, Tgt::Carried(_));
+            let lodge = |d: &Tgt| Some(Lodge { behind: Some(d.param()? as usize), reached: reached(d) });
+            out.extend(into.iter().filter_map(lodge));
+        }
+        Event::Escape(targets, Escape::Returned) if targets.iter().any(|t| flow.lodges(*t)) => {
+            out.insert(Lodge { behind: None, reached: false });
+        }
+        _ => {}
+    });
+    out
+}
+
+/// Whether `body` may return a link that is neither derived from its parameters nor lodged (the `returns_foreign`
+/// summary, with the current summaries of the callees).
+fn returns_foreign(rel: &TypeRel, body: &Body, sums: &Summaries) -> bool {
+    let flow = LinkFlow::new(rel, body, sums);
+    let mut found = false;
+    flow.run(&mut |_, e| {
         if let Event::Escape(targets, Escape::Returned) = e {
-            found |= targets.iter().any(|t| t.param().is_none());
+            found |= targets.iter().any(|t| t.param().is_none() && !flow.lodges(*t));
         }
     });
     found

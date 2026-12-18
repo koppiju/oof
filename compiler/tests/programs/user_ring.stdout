@@ -1,0 +1,4 @@
+josephus(9, 5) = 8
+josephus(41, 3) = 31
+josephus(1000, 7) = 404
+schedule(50) = 126775

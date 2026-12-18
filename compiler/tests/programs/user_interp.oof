@@ -1,0 +1,187 @@
+//@ run
+// A tree-walking interpreter for a tiny Lisp: reader, AST, closures and environment chains.
+// Kernel after Peter Norvig's "lis.py" (norvig.com/lispy.html) and the environment model of SICP 3.2: every call
+// creates a frame that links to the frame of the closure's definition; closures link to their defining frame.
+// Written from scratch. First draft: frames are owned by the interpreter and live until it ends (no collection).
+use std.io
+
+enum Expr(
+    Num(i64),
+    Var([]char),
+    Lambda([]char, *Expr),              // parameter, body
+    Call(*Expr, *Expr),
+    If(*Expr, *Expr, *Expr),
+    Prim(char, *Expr, *Expr),
+    LetRec([]char, *Expr, *Expr),       // name, value, body
+)
+
+@copy
+enum Value(
+    Num(i64),
+    Closure(&Expr, &Env),               // the lambda expression and the frame it was created in
+    Unbound,
+)
+
+struct Env(
+    []char name,
+    Value value,
+    ?&Env parent,
+)
+
+struct Reader([]char src, usize pos)
+
+u1 same([]char a, []char b) {
+    if a.len != b.len { return false }
+    for i in 0..a.len {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+impl Reader {
+    u0 mut.skip() {
+        while this.pos < this.src.len && (this.src[this.pos] == ' ' || this.src[this.pos] == '\n') { this.pos += 1 }
+    }
+
+    []char mut.word() {
+        this.skip()
+        start := this.pos
+        while this.pos < this.src.len {
+            c := this.src[this.pos]
+            if c == ' ' || c == '(' || c == ')' || c == '\n' { break }
+            this.pos += 1
+        }
+        this.src[start..this.pos]
+    }
+
+    u0 mut.expect(char c) {
+        this.skip()
+        if this.pos >= this.src.len || this.src[this.pos] != c { oof::SYNTAX!! }
+        this.pos += 1
+    }
+
+    *Expr mut.expr() {
+        this.skip()
+        if this.src[this.pos] != '(' {
+            w := this.word()
+            if w[0] >= '0' && w[0] <= '9' {
+                mut i64 n = 0
+                for c in w { n = n * 10 + (c as u8 - '0' as u8) as i64 }
+                return new Expr::Num(n)
+            }
+            return new Expr::Var(w)
+        }
+        this.pos += 1
+        this.skip()
+        if this.src[this.pos] == '(' {
+            f := this.expr()
+            a := this.expr()
+            this.expect(')')
+            return new Expr::Call(f, a)
+        }
+        head := this.word()
+        *Expr e = if same(head, "lambda") {
+            p := this.word()
+            new Expr::Lambda(p, this.expr())
+        } else if same(head, "if") {
+            c := this.expr()
+            t := this.expr()
+            new Expr::If(c, t, this.expr())
+        } else if same(head, "letrec") {
+            n := this.word()
+            v := this.expr()
+            new Expr::LetRec(n, v, this.expr())
+        } else if head.len == 1 && (head[0] == '+' || head[0] == '-' || head[0] == '*' || head[0] == '<') {
+            l := this.expr()
+            new Expr::Prim(head[0], l, this.expr())
+        } else {
+            f := new Expr::Var(head)
+            new Expr::Call(f, this.expr())
+        }
+        this.expect(')')
+        e
+    }
+}
+
+struct Interp(
+    [*mut Env] frames,
+    u64 calls,
+)
+
+Value lookup(&Env env, []char name) {
+    mut ?&Env cur = some(env)
+    while some(e) = cur {
+        if same(e.name, name) { return e.value }
+        cur = e.parent
+    }
+    Value::Unbound
+}
+
+impl Interp {
+    &mut Env mut.frame([]char name, Value value, ?&Env parent) {
+        this.frames.push(new Env(name, value, parent))
+        &mut *this.frames[this.frames.len - 1]
+    }
+
+    Value mut.eval(&Expr e, &Env env) {
+        match *e {
+            Num(n) => Value::Num(n),
+            Var(name) => lookup(env, name),
+            Lambda(_, _) => Value::Closure(e, env),
+            If(c, t, f) => {
+                if Value::Num(0) = this.eval(c, env) { this.eval(f, env) } else { this.eval(t, env) }
+            },
+            Prim(op, l, r) => {
+                a := this.num(l, env)
+                b := this.num(r, env)
+                match op {
+                    '+' => Value::Num(a + b),
+                    '-' => Value::Num(a - b),
+                    '*' => Value::Num(a * b),
+                    _ => Value::Num(if a < b { 1 } else { 0 }),
+                }
+            },
+            LetRec(name, v, body) => {
+                f := this.frame(name, Value::Unbound, some(env))
+                f.value = this.eval(v, f)
+                this.eval(body, f)
+            },
+            Call(fe, ae) => {
+                fv := this.eval(fe, env)
+                av := this.eval(ae, env)
+                if Value::Closure(lam, cenv) = fv {
+                    if Expr::Lambda(param, body) = *lam {
+                        this.calls += 1
+                        f := this.frame(param, av, some(cenv))
+                        return this.eval(body, f)
+                    }
+                }
+                oof::NOT_A_FUNCTION!!
+            },
+        }
+    }
+
+    i64 mut.num(&Expr e, &Env env) {
+        if Value::Num(n) = this.eval(e, env) { return n }
+        oof::NOT_A_NUMBER!!
+    }
+}
+
+i64 run([]char src) {
+    mut r := Reader(src, 0)
+    prog := r.expr()
+    mut it := Interp(new [*mut Env], 0)
+    global := new Env("nil", Value::Num(0), none)
+    v := it.num(&*prog, &*global)
+    io::println(f"{v} ({it.calls} calls, {it.frames.len} frames)")
+    v
+}
+
+u8 main() {
+    discard run("(+ 1 (* 2 3))")
+    discard run("(letrec fib (lambda n (if (< n 2) n (+ (fib (- n 1)) (fib (- n 2))))) (fib 18))")
+    discard run("(letrec adder (lambda a (lambda b (+ a b))) (letrec inc (adder 1) (inc (inc 40))))")
+    discard run("(letrec twice (lambda f (lambda x (f (f x)))) (((twice twice) (lambda x (* x 2))) 3))")
+    discard run("(letrec even (lambda n (if (< n 1) 1 (if (< n 2) 0 (even (- n 2))))) (+ (even 10) (even 7)))")
+    0
+}

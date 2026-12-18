@@ -1,0 +1,118 @@
+//@ run
+// Huffman coding: frequency count, tree construction with a priority queue of subtrees, code table, encode, decode.
+// Kernel after the textbook algorithm (CLRS 16.3; Rosetta Code "Huffman coding", C version): the queue owns the
+// subtrees and merges the two lightest until one tree is left.
+// Written from scratch.
+use std.io
+
+struct HNode(
+    u32 freq,
+    char sym,
+    ?*HNode left,
+    ?*HNode right,
+)
+
+struct Queue([*HNode] items)
+
+impl Queue {
+    u0 mut.push(*HNode n) {
+        this.items.push(n)
+        mut i := this.items.len - 1
+        while i > 0 {
+            p := (i - 1) / 2
+            if this.items[p].freq <= this.items[i].freq { break }
+            swap(&mut this.items[p], &mut this.items[i])
+            i = p
+        }
+    }
+
+    ?*HNode mut.pop() {
+        if this.items.len == 0 { return none }
+        last := this.items.len - 1
+        swap(&mut this.items[0], &mut this.items[last])
+        top := this.items.pop()
+        mut usize i = 0
+        loop {
+            l := 2 * i + 1
+            r := l + 1
+            mut m := i
+            if l < this.items.len && this.items[l].freq < this.items[m].freq { m = l }
+            if r < this.items.len && this.items[r].freq < this.items[m].freq { m = r }
+            if m == i { break }
+            swap(&mut this.items[m], &mut this.items[i])
+            i = m
+        }
+        top
+    }
+}
+
+*HNode build([]char text) {
+    mut [u32; 128] freq = [0; 128]
+    for c in text { freq[c as u8 as usize] += 1 }
+    mut q := Queue(new [*HNode])
+    for i in 0..128 {
+        if freq[i] > 0 { q.push(new HNode(freq[i], i as u8 as char, none, none)) }
+    }
+    loop {
+        a := q.pop()?!
+        if some(b) = q.pop() {
+            q.push(new HNode(a.freq + b.freq, '\0', some(a), some(b)))
+        } else {
+            return a
+        }
+    }
+}
+
+@copy
+struct Code(u32 bits, u32 len)
+
+// fills `table` with the code of every symbol below `n`
+u0 codes(&HNode n, u32 bits, u32 len, &mut [Code; 128] table) {
+    if some(l) = &n.left {
+        codes(l, bits << 1, len + 1, table)
+        if some(r) = &n.right { codes(r, (bits << 1) | 1, len + 1, table) }
+    } else {
+        table[n.sym as u8 as usize] = Code(bits, len)
+    }
+}
+
+[u1] encode([]char text, &[Code; 128] table) {
+    mut out := new [u1]
+    for c in text {
+        code := &table[c as u8 as usize]
+        mut k := code.len
+        while k > 0 {
+            k -= 1
+            out.push((code.bits >> k) & 1 == 1)
+        }
+    }
+    out
+}
+
+u0 decode(&[u1] bits, &HNode root) {
+    mut &HNode cur = root
+    for b in bits {
+        if b {
+            if some(r) = &cur.right { cur = r }
+        } else {
+            if some(l) = &cur.left { cur = l }
+        }
+        if cur.left == none {
+            io::print(f"{cur.sym}")
+            cur = root
+        }
+    }
+    io::println("")
+}
+
+u8 main() {
+    text := "this is an example of a huffman tree, and of how the tree is used to encode a text"
+    tree := build(text)
+    mut [Code; 128] table = [Code(0, 0); 128]
+    codes(&*tree, 0, 0, &mut table)
+    bits := encode(text, &table)
+    io::println(f"{text.len} chars, {bits.len} bits, root weight {tree.freq}")
+    io::println(f"e = {table['e' as u8 as usize].len} bits, x = {table['x' as u8 as usize].len} bits")
+    decode(&bits, &*tree)
+    0
+}

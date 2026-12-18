@@ -1,0 +1,148 @@
+//@ run
+// A compiler pass over a control-flow graph with back edges: reachability, removal of dead blocks, and backward
+// liveness analysis to a fixed point. Kernel after the textbook algorithms (Appel, "Modern Compiler Implementation",
+// ch. 10; the block/predecessor/successor structure of LLVM's `BasicBlock`): blocks are owned by the function and
+// link to their successors and predecessors.
+// Written from scratch.
+use std.io
+
+@copy
+struct Instr(u8 def, u8 use1, u8 use2)       // registers 0..63; 255 = none
+
+struct Block(
+    u32 id,
+    [Instr] code,
+    [&mut Block] succs,
+    [&mut Block] preds,
+    u64 live_in,
+    u64 live_out,
+    u1 reachable,
+)
+
+struct Func([*mut Block] blocks)
+
+u64 bit(u8 r) {
+    if r == 255 { 0 } else { 1u64 << (r as u64) }
+}
+
+impl Block {
+    // the registers live before the block, given the registers live after it
+    u64 .transfer(u64 out) {
+        mut live := out
+        mut i := this.code.len
+        while i > 0 {
+            i -= 1
+            ins := this.code[i]
+            live = (live & ~bit(ins.def)) | bit(ins.use1) | bit(ins.use2)
+        }
+        live
+    }
+}
+
+impl Func {
+    u0 mut.block(u32 id) {
+        this.blocks.push(new Block(id, new [Instr], new [&mut Block], new [&mut Block], 0, 0, false))
+    }
+
+    u0 mut.emit(usize b, u8 def, u8 use1, u8 use2) {
+        this.blocks[b].code.push(Instr(def, use1, use2))
+    }
+
+    u0 mut.edge(usize a, usize b) {
+        from := &mut *this.blocks[a]
+        to := &mut *this.blocks[b]
+        from.succs.push(to)
+        to.preds.push(from)
+    }
+
+    u0 mut.mark() {
+        mut work := new [&mut Block]
+        entry := &mut *this.blocks[0]
+        entry.reachable = true
+        work.push(entry)
+        while some(b) = work.pop() {
+            for s in &mut b.succs {
+                if !s.reachable {
+                    s.reachable = true
+                    work.push(*s)
+                }
+            }
+        }
+    }
+
+    // removes the blocks that `mark` did not reach; returns how many
+    usize mut.sweep() {
+        // first cut the edges from dead blocks, so that no live block links to a dead one
+        for b in &mut this.blocks {
+            mut usize k = 0
+            while k < b.preds.len {
+                if b.preds[k].reachable {
+                    k += 1
+                } else {
+                    last := b.preds.len - 1
+                    swap(&mut b.preds[k], &mut b.preds[last])
+                    discard b.preds.pop()
+                }
+            }
+        }
+        // the dead blocks may link to each other (dead loops): they are moved out together and destroyed as a group
+        mut dead := new [*mut Block]
+        mut usize i = 0
+        while i < this.blocks.len {
+            if this.blocks[i].reachable {
+                i += 1
+            } else {
+                last := this.blocks.len - 1
+                swap(&mut this.blocks[i], &mut this.blocks[last])
+                dead.push(this.blocks.pop()?!)
+            }
+        }
+        dead.len
+    }
+
+    // backward liveness; returns the number of passes until nothing changed
+    u32 mut.liveness() {
+        mut u32 passes = 0
+        mut changed := true
+        while changed {
+            changed = false
+            passes += 1
+            mut i := this.blocks.len
+            while i > 0 {
+                i -= 1
+                b := &mut *this.blocks[i]
+                mut u64 out = 0
+                for s in &b.succs { out = out | s.live_in }
+                inn := b.transfer(out)
+                if out != b.live_out || inn != b.live_in {
+                    b.live_out = out
+                    b.live_in = inn
+                    changed = true
+                }
+            }
+        }
+        passes
+    }
+}
+
+u8 main() {
+    mut f := Func(new [*mut Block])
+    for i in 0..7 { f.block(i) }
+    // 0: i = 0; s = 0        1: if i < n       2: s = s + i; i = i + 1 (back to 1)
+    // 3: r = s (exit)        4, 5: dead code jumping into the loop and to each other     6: dead
+    f.emit(0, 1, 255, 255); f.emit(0, 2, 255, 255)
+    f.emit(1, 3, 1, 0)
+    f.emit(2, 2, 2, 1); f.emit(2, 1, 1, 255)
+    f.emit(3, 4, 2, 255)
+    f.emit(4, 5, 6, 255); f.emit(5, 6, 5, 255); f.emit(6, 7, 7, 255)
+    f.edge(0, 1); f.edge(1, 2); f.edge(2, 1); f.edge(1, 3)
+    f.edge(4, 5); f.edge(5, 4); f.edge(5, 2); f.edge(6, 6)
+
+    f.mark()
+    io::println(f"removed {f.sweep()} of 7")
+    io::println(f"passes {f.liveness()}")
+    for b in &f.blocks {
+        io::println(f"block {b.id}: in {b.live_in} out {b.live_out} preds {b.preds.len} succs {b.succs.len}")
+    }
+    0
+}

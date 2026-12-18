@@ -1,0 +1,206 @@
+//@ panic: access conflicts with a held view
+// Known false panic: `find(&top, ..)` under `if Obj(top) = &mut doc` reads the members through a link derived
+// from the arm's own binding, and the runtime check cannot tell that access from one through another path (the
+// array of members stores the matched type, so its accesses are checked against the arm's view). The output once
+// that is fixed is `user_json.stdout`.
+// A JSON reader with a document tree (DOM), a printer, lookups and in-place edits.
+// Kernel after the usual small C JSON libraries (cJSON by Dave Gamble, MIT; jsmn by Serge Zaitsev, MIT): a
+// recursive-descent parser over a text buffer; strings are slices of the input (zero-copy, as in jsmn).
+// Written from scratch.
+use std.io
+
+enum Json(
+    Null,
+    Bool(u1),
+    Num(i64),
+    Str([]char),
+    Arr([Json]),
+    Obj([Member]),
+)
+
+struct Member([]char key, Json value)
+
+struct Parser([]char src, usize pos)
+
+u1 same([]char a, []char b) {
+    if a.len != b.len { return false }
+    for i in 0..a.len {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+impl Parser {
+    char .peek() {
+        if this.pos < this.src.len { this.src[this.pos] } else { '\0' }
+    }
+
+    u0 mut.ws() {
+        while this.peek() == ' ' || this.peek() == '\n' { this.pos += 1 }
+    }
+
+    u0 mut.expect(char c) {
+        this.ws()
+        if this.peek() != c { oof::JSON_SYNTAX!! }
+        this.pos += 1
+    }
+
+    []char mut.string() {
+        this.expect('"')
+        start := this.pos
+        while this.peek() != '"' { this.pos += 1 }
+        s := this.src[start..this.pos]
+        this.pos += 1
+        s
+    }
+
+    Json mut.value() {
+        this.ws()
+        c := this.peek()
+        if c == '{' {
+            this.pos += 1
+            mut members := new [Member]
+            this.ws()
+            if this.peek() == '}' { this.pos += 1; return Json::Obj(members) }
+            loop {
+                this.ws()
+                key := this.string()
+                this.expect(':')
+                members.push(Member(key, this.value()))
+                this.ws()
+                if this.peek() == ',' { this.pos += 1 } else { break }
+            }
+            this.expect('}')
+            return Json::Obj(members)
+        }
+        if c == '[' {
+            this.pos += 1
+            mut items := new [Json]
+            this.ws()
+            if this.peek() == ']' { this.pos += 1; return Json::Arr(items) }
+            loop {
+                items.push(this.value())
+                this.ws()
+                if this.peek() == ',' { this.pos += 1 } else { break }
+            }
+            this.expect(']')
+            return Json::Arr(items)
+        }
+        if c == '"' { return Json::Str(this.string()) }
+        if c == 't' { this.pos += 4; return Json::Bool(true) }
+        if c == 'f' { this.pos += 5; return Json::Bool(false) }
+        if c == 'n' { this.pos += 4; return Json::Null }
+        mut i64 sign = 1
+        if c == '-' { sign = -1; this.pos += 1 }
+        mut i64 n = 0
+        while this.peek() >= '0' && this.peek() <= '9' {
+            n = n * 10 + (this.peek() as u8 - '0' as u8) as i64
+            this.pos += 1
+        }
+        Json::Num(sign * n)
+    }
+}
+
+u0 print(&Json j) {
+    match *j {
+        Null => io::print("null"),
+        Bool(b) => io::print(if b { "true" } else { "false" }),
+        Num(n) => io::print(f"{n}"),
+        Str(s) => io::print(f"\"{s}\""),
+        Arr(items) => {
+            io::print("[")
+            for i in 0..items.len {
+                if i > 0 { io::print(",") }
+                print(&items[i])
+            }
+            io::print("]")
+        },
+        Obj(members) => {
+            io::print("{")
+            for i in 0..members.len {
+                if i > 0 { io::print(",") }
+                io::print(f"\"{members[i].key}\":")
+                print(&members[i].value)
+            }
+            io::print("}")
+        },
+    }
+}
+
+// the index of the member `key`
+?usize find(&[Member] members, []char key) {
+    for i in 0..members.len {
+        if same(members[i].key, key) { return some(i) }
+    }
+    none
+}
+
+i64 sum(&Json j) {
+    match *j {
+        Num(n) => n,
+        Arr(items) => {
+            mut i64 s = 0
+            for x in &items { s += sum(x) }
+            s
+        },
+        Obj(members) => {
+            mut i64 s = 0
+            for m in &members { s += sum(&m.value) }
+            s
+        },
+        _ => 0,
+    }
+}
+
+// doubles every number in the document
+u0 scale(&mut Json j) {
+    match &mut *j {
+        Num(n) => { *j = Json::Num(n * 2) },
+        Arr(items) => { for x in &mut items { scale(x) } },
+        Obj(members) => { for m in &mut members { scale(&mut m.value) } },
+        _ => {},
+    }
+}
+
+// removes the member `key`; returns whether it existed
+u1 remove(&mut [Member] members, []char key) {
+    if some(i) = find(members, key) {
+        last := members.len - 1
+        swap(&mut members[i], &mut members[last])
+        discard members.pop()
+        return true
+    }
+    false
+}
+
+u8 main() {
+    text := "{\"name\": \"oof\", \"version\": [0, 0, 12], \"tags\": [\"safe\", \"fast\"], \"deps\": {\"libc\": 2, \"m\": 1, \"opt\": null}, \"stable\": false}"
+    mut p := Parser(text, 0)
+    mut doc := p.value()
+    print(&doc)
+    io::println("")
+    io::println(f"sum {sum(&doc)}")
+
+    if Obj(top) = &mut doc {
+        if some(i) = find(&top, "version") {
+            if Arr(items) = &mut top[i].value {
+                if items.len > 2 { items[2] = Json::Num(13) }
+                items.push(Json::Str("rc1"))
+            }
+        }
+        if some(i) = find(&top, "deps") {
+            if Obj(deps) = &mut top[i].value {
+                io::println(f"removed {remove(&mut deps, "m")} {remove(&mut deps, "zlib")}")
+                deps.push(Member("z", Json::Arr(new [Json::Num(1), Json::Num(2)])))
+            }
+        }
+    }
+    scale(&mut doc)
+    if Obj(top) = &mut doc {
+        if some(i) = find(&top, "tags") { top[i].value = Json::Null }
+    }
+    print(&doc)
+    io::println("")
+    io::println(f"sum {sum(&doc)}")
+    0
+}

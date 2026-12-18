@@ -128,6 +128,31 @@ fn region_summaries_describe_merges_openings_and_links() {
 }
 
 #[test]
+fn region_summaries_list_owners_moved_through_found_links() {
+    let src = "struct N(i32 v)\nstruct Slot(?*mut N n, ?&mut N last)\nstruct Shelf(?&mut Slot to)\n\
+               u0 stash(&mut Shelf s, &mut Slot from) { if some(d) = s.to { d.n = from.n } }\n\
+               u0 put(&mut Shelf s, *mut N x) { if some(d) = s.to { d.n = some(x) } }\n\
+               ?*mut N take(&mut Shelf s) { if some(d) = s.to { return d.n }\n none }\n\
+               u0 lend(&mut Slot r, &mut Shelf s) { mut p := new N(1)\n r.last = some(&mut *p)\n\
+               if some(d) = s.to { d.n = some(p) } }\n\
+               u0 forward(&mut Shelf s, &mut Slot from) { stash(s, from) }\n\
+               u8 main() { 0 }";
+    summaries_of(src, |s| {
+        assert_eq!(s("stash").strays, [(1, 0)].into(), "from the slot into what the shelf's link reaches");
+        assert_eq!(s("stash").class, vec![0, 1, 2], "which is no region of the function: nothing merges in it");
+        assert_eq!(s("put").strays, [(1, 0)].into(), "the same for an owner passed by value");
+        assert_eq!(s("take").strays, [(1, 0)].into(), "and for a value taken out of found storage: the result");
+        // storage of the callers arrives in the result: links they hold may point into it, so it stays open for
+        // them as well (`Step::Arrives`)
+        assert!(s("take").open[1], "storage of the callers arrives in the result");
+        assert_eq!(s("lend").stray_opens, [1].into(), "a linked object of the function's own arrives there");
+        assert!(s("lend").strays.is_empty());
+        assert_eq!(s("forward").strays, [(1, 0)].into(), "effects of callees are included");
+        assert!(!s("stash").untouched(0) && !s("stash").untouched(1));
+    });
+}
+
+#[test]
 fn parameter_regions_are_closed_if_every_call_passes_a_closed_region() {
     let reset = "u0 reset(&mut Box b) { b.p = new N(9) }\n";
     let o = run(&format!(

@@ -21,6 +21,7 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 | `--statements N` | approximate maximum number of statements per program (default 36) |
 | `--context-weight W` | weight of context blocks among the statements (default 5; e.g. 20 for a campaign on contexts) |
 | `--graph-percent P` | percentage of programs with graph and callback scenarios (default 30; e.g. 100 for a campaign on them) |
+| `--insert-percent P` | percentage of programs with scenarios of insert functions and constructors (default 30; e.g. 100 for a campaign on them) |
 | `--max-per-signature K` | minimize and save at most `K` violations per signature (default 2; `0`: only report) |
 | `--reduce-budget N` | candidates tried per minimization (default 600) |
 | `--timeout-ms T` | timeout of one run of a compiled program (default 10000) |
@@ -119,6 +120,15 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   walked (`fg_cut`) or destroy an element of the array whose element the caller still links to (`fg_renew`,
   `fg_shrink`, `fg_trenew`), next to harmless ones of the same signature. The arrays die at the end of the scope as
   one group, or one of them explicitly first; the subject's destructor may read through its links to observers.
+- `inserts.rs`: linked structures built by functions (each scenario a function `fl_runN()` called by `main`, with a
+  random stream of its own): rings `FlR` that own their nodes in a growable array and link to them; insert functions
+  in both orders — "link first, then move in" (`fl_link_first`, by value `fl_adopt`, into an optional owner
+  `fl_spare`) and "move in first, then link" (`fl_move_first`) — and inserts whose node ends elsewhere: destroyed in
+  the callee (`fl_maybe`), in the other ring (`fl_cross`), in a global (`fl_stray`), in a ring found through a stored
+  link (`fl_found`, and `fl_shift` for owners that already have links to them); constructors returning self-linked
+  values (`fl_make`, `fl_make_opt`, `fl_make_boxed`); optional-returning functions with link payloads (`fl_pick`,
+  `fl_last`, `fl_newest`), whose results are used across kills and inserts; kills (`pop`, overwrites, a replaced
+  ring), with and without a sweep of the links first, and exchanges of owners between the rings.
 - global variables: an immutable `i32 FZ_K` (links to it never dangle), a shared-mutable `smu i32 fz_shared`, and a
   thread-local `@tls mut ?*S fz_slot`, which owns heap storage that no local owns.
 - `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves

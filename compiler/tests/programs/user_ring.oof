@@ -1,0 +1,104 @@
+//@ run
+// The Josephus problem on a circular list, and a round-robin scheduler on the same ring. Kernel after the classic
+// C exercise (Sedgewick, "Algorithms in C", program 3.9: a circular linked list from which every k-th node is
+// removed). A ring cannot be owned by its own nodes: the nodes are owned by an array, and `next` links form the
+// circle.
+// Written from scratch.
+use std.io
+
+struct Person(
+    u32 id,
+    ?&mut Person next,
+    u32 work,
+)
+
+struct Ring(
+    [*mut Person] people,
+    ?&mut Person last,          // the person before the one whose turn it is
+)
+
+impl Ring {
+    Self of(u32 n) {
+        mut r := Ring(new [*mut Person], none)
+        for i in 1..=n { r.join(i) }
+        r
+    }
+
+    // inserts a new person behind `last`
+    u0 mut.join(u32 id) {
+        mut p := new Person(id, none, id * 7 % 5 + 1)
+        link := &mut *p
+        if some(l) = this.last {
+            link.next = l.next
+            l.next = some(link)
+        } else {
+            link.next = some(link)
+        }
+        this.last = some(link)
+        this.people.push(p)
+    }
+
+    // removes the person after `last` and returns the id
+    u32 mut.leave() {
+        l := this.last?!
+        victim := l.next?!
+        id := victim.id
+        if this.people.len == 1 {
+            this.last = none
+        } else {
+            l.next = victim.next
+        }
+        victim.next = none
+        for i in 0..this.people.len {
+            if this.people[i].id == id {
+                last := this.people.len - 1
+                swap(&mut this.people[i], &mut this.people[last])
+                discard this.people.pop()
+                break
+            }
+        }
+        id
+    }
+
+    u0 mut.step(u32 k) {
+        for i in 0..k {
+            if some(l) = this.last { this.last = l.next }
+        }
+    }
+}
+
+u32 josephus(u32 n, u32 k) {
+    mut ring := Ring::of(n)
+    mut u32 survivor = 0
+    while ring.people.len > 0 {
+        ring.step(k - 1)
+        survivor = ring.leave()
+    }
+    survivor
+}
+
+// round robin: everybody works one unit per turn and leaves when done; returns the order of leaving as a checksum
+u64 schedule(u32 n) {
+    mut ring := Ring::of(n)
+    mut u64 sum = 0
+    mut u64 turn = 0
+    while ring.people.len > 0 {
+        turn += 1
+        cur := ring.last?!.next?!
+        cur.work -= 1
+        if cur.work == 0 {
+            sum += ring.leave() as u64 * turn
+        } else {
+            ring.step(1)
+        }
+    }
+    sum
+}
+
+u8 main() {
+    io::println(f"josephus(9, 5) = {josephus(9, 5)}")
+    io::println(f"josephus(41, 3) = {josephus(41, 3)}")
+    io::println(f"josephus(1000, 7) = {josephus(1000, 7)}")
+    io::println(f"schedule(50) = {schedule(50)}")
+    0
+}
