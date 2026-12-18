@@ -1,0 +1,10 @@
+//@ panic: runtime check B0002 in f failed
+// The `false` side of `j < a.len && a[j] > 0` learns nothing about `j`: the access there is checked, and fails.
+i64 f([]i64 a, usize j) {
+    if j < a.len && a[j] > 0 { 0 } else { a[j] }
+}
+
+u8 main() {
+    v := [1 as i64, 2]
+    f(v[..], 5) as u8
+}

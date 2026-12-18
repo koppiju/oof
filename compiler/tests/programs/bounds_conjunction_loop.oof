@@ -1,0 +1,26 @@
+//@ run
+//@ report: 0 checks
+// Insertion sort: the facts of every part of the loop condition `j > 0 && j <= a.len && a[j - 1] > x` reach the
+// body, so `a[j - 1]` there needs no bounds check (and the program has none at all).
+use std.io
+
+u0 sort([]mut i64 a) {
+    for i in 1..a.len {
+        x := a[i]
+        mut j := i
+        while j > 0 && j <= a.len && a[j - 1] > x {
+            v := a[j - 1]
+            if j < a.len { a[j] = v }
+            j -= 1
+        }
+        if j < a.len { a[j] = x }
+    }
+}
+
+u8 main() {
+    mut v := new [5 as i64, 3, 9, 1, 4]
+    sort(v[..])
+    for x in v { io::print(f"{x} ") }
+    io::println("")
+    0
+}

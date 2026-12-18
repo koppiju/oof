@@ -321,7 +321,7 @@ following the report removes the check:
 |---|---|
 | the index is a parameter the function never assigns, and the array is reached from a parameter | add the precondition: "add the precondition `src < verts.len` to the parameter `src` of `bfs`; the callers then show it where they call `bfs`" — offered as a quick fix in the editor, which writes `: src < verts.len` after the parameter |
 | the index is below a parameter (`for i in lo..hi`) | the precondition `hi <= a.len` on that parameter, also as a quick fix |
-| the index is below a local bound that is not the length (`n := 3; for i in 0..n { a[i] }`) | "iterate with `for i in 0..a.len`, or test `n <= a.len` before the index is used" |
+| the index is below a local bound that is not the length (`n := 3; for i in 0..n { a[i] }`), and nothing in the loop around the check may change the length | "iterate with `for i in 0..a.len`, or test `n <= a.len` before the index is used" |
 | the same index expression was checked before (`p.nodes[first as usize]` twice) | "bind `first as usize` to a variable once and index with it" |
 | the index is read from memory (`p.nodes[p.free]`), returned by a call, a remainder, or a constant | "test `p.free < p.nodes.len` before indexing, or use `p.nodes.get(p.free)`, which returns `none` instead of panicking" ([`get`](../../../stdlib-reference/book/slice.html)) |
 

@@ -280,7 +280,9 @@ impl<'r> Bounds<'r> {
                             (Some(x), Some(y)) if x != Val::L(d) && y != Val::L(d) => {
                                 self.comparison(s, d, Fact::Cmp(d, *op, x, y))
                             }
-                            _ => vec![],
+                            // a comparison of values the facts cannot name (an element: the last part of
+                            // `j > lo && j <= a.len && a[j - 1] > x`): what holds now still holds whenever it is true
+                            _ => self.facts_when_true(s, d),
                         }
                     }
                     // `d = !c`: the negated comparison, and what `c` implies when `d` is the other way round
@@ -586,7 +588,7 @@ impl<'r> Bounds<'r> {
                         Verdict::Proven
                     } else {
                         let remedy = match &values {
-                            (Some(i), Some(n)) => hints.get_or_init(|| Hints::new(self)).remedy(&s, i, n),
+                            (Some(i), Some(n)) => hints.get_or_init(|| Hints::new(self)).remedy(&s, b, i, n),
                             _ => None,
                         };
                         Verdict::Residual(vec![Reason::new(

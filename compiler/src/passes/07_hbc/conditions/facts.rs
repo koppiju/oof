@@ -528,19 +528,26 @@ impl<'r> Facts<'r> {
         out
     }
 
-    /// Joins the state `new` arriving at a block into `acc`: the facts both have, and the facts of one side
-    /// *implied* by a `u1` local that the other side shows to have the other value (`implied`: at a loop head only
-    /// the intersection is kept, so that the in-states there only shrink).
+    /// Joins the state `new` arriving at a block into `acc`: the facts both have, the facts of one side *implied* by
+    /// a `u1` local that the other side shows to have the other value, and the implied facts of one side that the
+    /// other side entails (it has the fact, or shows the local to have the other value: so a block reached again in a
+    /// loop keeps what the parts of `a && b` showed). `implied`: at a loop head only the intersection is kept, so that
+    /// the in-states there only shrink.
     pub fn join(acc: &mut State, new: &State, implied: bool) -> bool {
         let before = acc.clone();
         let mut out: State = acc.intersection(new).cloned().collect();
         if implied {
             for (x, y) in [(&before, new), (new, &before)] {
-                for (c, v) in known_bools(y) {
+                let known = known_bools(y);
+                for (c, v) in &known {
                     let only_x = x.iter().filter(|f| !y.contains(f) && !matches!(f, Fact::Implied { .. }));
-                    let kept: Vec<Fact> = only_x.map(|f| Fact::Implied { c, value: !v, fact: Box::new(f.clone()) }).collect();
-                    out.extend(kept);
+                    out.extend(only_x.map(|f| Fact::Implied { c: *c, value: !v, fact: Box::new(f.clone()) }));
                 }
+                let entailed = |f: &&Fact| match f {
+                    Fact::Implied { c, value, fact } => y.contains(fact) || known.contains(&(*c, !*value)),
+                    _ => false,
+                };
+                out.extend(x.iter().filter(entailed).cloned());
             }
         }
         let changed = out != before;

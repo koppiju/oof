@@ -10,7 +10,11 @@ use super::order::Order;
 use super::{Bounds, Fact, State, Val};
 use crate::datastructures::instrumentation::{Insertion, Remedy};
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::mir::{Local, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind};
+use crate::datastructures::ir::hir::Intrinsic;
+use crate::datastructures::ir::mir::{
+    Body, Callee, Local, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind,
+};
+use crate::passes::mir_build::successors;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::hbc::versioning::assigned_locals;
 use crate::utils::items::item_path;
@@ -60,7 +64,8 @@ impl<'b, 'r> Hints<'b, 'r> {
 
     /// The change that proves the check `index < len` at a point with the facts `s`, if the facts show what is
     /// missing.
-    pub(super) fn remedy(&self, s: &State, index: &Val, len: &Val) -> Option<Remedy> {
+    /// `block`: the block of the check.
+    pub(super) fn remedy(&self, s: &State, block: usize, index: &Val, len: &Val) -> Option<Remedy> {
         let order = Order::new(s);
         let array = order.sequence_of(len).and_then(|p| self.source_place(p))?;
         if let Some(c) = order.constant_of(index) {
@@ -69,7 +74,10 @@ impl<'b, 'r> Hints<'b, 'r> {
         let Val::L(i) = index else { return None };
         self.parameter(&order, index, &array)
             .or_else(|| self.repeated(s, &order, *i, len))
-            .or_else(|| self.bound(&order, index, &array))
+            .or_else(|| {
+                let lost = self.length_lost_in_loop(block, &array.place);
+                self.bound(&order, index, &array).filter(|_| !lost)
+            })
             .or_else(|| self.data_index(&order, *i, &array))
     }
 
@@ -98,6 +106,32 @@ impl<'b, 'r> Hints<'b, 'r> {
             "the index is below `{n}`, which is not known to be at most `{a}.len`: iterate with `for i in 0..{a}.len`, \
              or test `{n} <= {a}.len` before the index is used."
         )))
+    }
+
+    /// Whether the length of `array` may change in a loop around `block`: it is volatile, and a block on a cycle
+    /// through `block` calls code the analysis does not see, resizes an array or writes something that may hold a
+    /// length through a link. A test of the bound before the loop would not reach the check then.
+    fn length_lost_in_loop(&self, block: usize, array: &Place) -> bool {
+        let lengths = &self.bounds.lengths;
+        if !lengths.volatile(array) {
+            return false;
+        }
+        let body = self.bounds.body;
+        let around = blocks_on_cycles_through(body, block);
+        around.into_iter().any(|b| {
+            let bb = &body.blocks[b];
+            let call = match &bb.terminator.kind {
+                TerminatorKind::Call { callee, .. } => !matches!(
+                    callee,
+                    Callee::Intrinsic { kind: Intrinsic::Println | Intrinsic::Print | Intrinsic::Len, .. }
+                ),
+                _ => false,
+            };
+            let write = bb.statements.iter().any(|st| {
+                matches!(&st.kind, StatementKind::Assign(dest, _) if dest.has_deref() && lengths.write_may_resize(dest))
+            });
+            call || write
+        })
     }
 
     /// The index is computed by the same expression from the same values as the index of a bounds check that passed
@@ -235,7 +269,7 @@ impl<'b, 'r> Hints<'b, 'r> {
         let text = self.bounds.rel.tcx.place_desc(&body.locals, p);
         let text = text.strip_prefix('*').unwrap_or(&text).to_string();
         let from_parameter = body.args().any(|a| a == p.local) && self.assignments[p.local.0 as usize] == 0;
-        Some(SourcePlace { text, from_parameter })
+        Some(SourcePlace { place: p.clone(), text, from_parameter })
     }
 
     fn name(&self, l: Local) -> Option<String> {
@@ -253,8 +287,27 @@ impl<'b, 'r> Hints<'b, 'r> {
     }
 }
 
+/// The blocks that lie on a cycle of the control-flow graph through `block` (none if it is in no loop).
+fn blocks_on_cycles_through(body: &Body, block: usize) -> Vec<usize> {
+    let reach = |from: usize| {
+        let mut seen = vec![false; body.blocks.len()];
+        let next = |b: usize| successors(&body.blocks[b].terminator.kind).into_iter().map(|s| s.0 as usize);
+        let mut work: Vec<usize> = next(from).collect();
+        while let Some(b) = work.pop() {
+            if !std::mem::replace(&mut seen[b], true) {
+                work.extend(next(b));
+            }
+        }
+        seen
+    };
+    let from_block = reach(block);
+    (0..body.blocks.len()).filter(|&b| from_block[b] && reach(b)[block]).collect()
+}
+
 /// An array as written in the source.
 struct SourcePlace {
+    /// the place of the array
+    place: Place,
     text: String,
     /// the place is a parameter or reached through one, and the body never assigns the parameter
     from_parameter: bool,

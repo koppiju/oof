@@ -185,8 +185,11 @@ fn solve(cx: &Facts, entry: State) -> Vec<Option<State>> {
     let joins = RefCell::new(vec![0u32; cx.body.blocks.len()]);
     let join = |b: usize, acc: &mut State, new: &State| {
         let mut joins = joins.borrow_mut();
-        joins[b] += 1;
-        Facts::join(acc, new, !heads[b] && joins[b] <= IMPLIED_JOINS)
+        let changed = Facts::join(acc, new, !heads[b] && joins[b] < IMPLIED_JOINS);
+        if changed {
+            joins[b] += 1;
+        }
+        changed
     };
     let transfer = |b: usize, s: &State| {
         let mut s = s.clone();
@@ -211,9 +214,10 @@ fn solve(cx: &Facts, entry: State) -> Vec<Option<State>> {
     forward_at(cx.body, entry, &join, &transfer)
 }
 
-/// How often the in-state of a block may be joined with implied facts; after that only the intersection is kept,
-/// under which in-states only shrink (implied facts make the join not monotone, so a block whose inputs keep
-/// changing could otherwise change back and forth).
+/// How often the in-state of a block may change by a join with implied facts; after that only the intersection is
+/// kept, under which in-states only shrink (implied facts make the join not monotone, so a block whose inputs keep
+/// changing could otherwise change back and forth). Joins that change nothing do not count: in a loop, the join after
+/// the parts of `a && b` is visited again in every round of the solver, and would otherwise lose the facts of `a`.
 const IMPLIED_JOINS: u32 = 8;
 
 /// The effect of a statement: that of [`Facts::statement`], and after the obligation of a write the variable's
