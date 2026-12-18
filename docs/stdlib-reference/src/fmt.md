@@ -32,7 +32,8 @@ pub trait Fmt {
 
 **Who implements `Fmt`.** The numbers, `u1`, `char` and the strings `[]char`, `[N]char` and `[char]`; every error
 set (written as the error id, `NOT_FOUND`; with `{e:#}` as `IoErr::NOT_FOUND`); every optional `?T` and owner `*T`
-whose `T` implements it (`none` / `some(..)`; an owner as its target); a struct or enum declared `@impl(Fmt)`
+whose `T` implements it (`none` / `some(..)`; an owner as its target); arrays, slices and growable arrays of
+elements that implement it (`[1, 2, 3]`, nested sequences nested; `#` reaches the elements, *since 0.0.8*); a struct or enum declared `@impl(Fmt)`
 (written `Point(x: 1, y: -2)`, `Circle(r: 1.5)`; with `{v:#}` the variant is qualified by its enum,
 `Shape::Square(side: 2)`; link fields are written shallowly as `&Node`); and any type that implements it by hand.
 

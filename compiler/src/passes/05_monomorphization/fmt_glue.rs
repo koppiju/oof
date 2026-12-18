@@ -4,11 +4,14 @@
 //! formatter qualified by the enum, `Option::Some(1)` (D154). The payload is written to the same formatter, so the
 //! alternate form reaches nested values: `Option::Some(Color::Red)`. An optional is written as `none` or `some(..)`,
 //! an owner as its target (owned data is part of the value, and ownership is a forest), a link inside a derived
-//! `Fmt` shallowly as `&Name`, so that a back link cannot recurse (D156).
+//! `Fmt` shallowly as `&Name`, so that a back link cannot recurse (D156). An array, slice or growable array of other
+//! elements than characters is written as `[a, b, c]`, each element by its `Fmt` with the same formatter (D203).
 
 use super::Mono;
 use super::glue::Builder;
-use crate::datastructures::ir::hir::{Arm, BindingMode, Cond, ExprId, ExprKind, Intrinsic, LocalKind, PatKind, Stmt};
+use crate::datastructures::ir::hir::{
+    Arm, BindingMode, Cond, ElemAccess, ExprId, ExprKind, ForIter, Intrinsic, Lit, LocalKind, PatKind, Stmt,
+};
 use crate::datastructures::types::display::render_ty;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::format_spec::{FormatSpec, Piece, template};
@@ -91,8 +94,8 @@ impl Mono<'_> {
     }
 
     /// Writes the value at `place` of type `ty`: by the intrinsic if it is primitive, a string or an error id; an
-    /// optional as `none` or `some(..)`, an owner as its target, a link shallowly as `&Name` (D156); else by its
-    /// `Fmt::fmt`.
+    /// optional as `none` or `some(..)`, an owner as its target, a link shallowly as `&Name` (D156), another sequence
+    /// as `[a, b]` (D203); else by its `Fmt::fmt`.
     fn write_value(&mut self, b: &mut Builder, w: &mut FieldWriter, place: ExprId, ty: TyId) {
         let ch = self.typed.common.char;
         let value = match self.typed.types.kind(ty).clone() {
@@ -115,6 +118,13 @@ impl Mono<'_> {
                 let kind = crate::datastructures::ir::hir::Coercion::ToSlice;
                 Some(b.expr(ExprKind::Coerce { kind, expr: place }, slice))
             }
+            TyKind::Array { len: 0, .. } => {
+                w.pieces.push(Piece::Text(b"[]".to_vec()));
+                return;
+            }
+            TyKind::Slice { elem, .. } | TyKind::Array { elem, .. } | TyKind::Buffer(elem) => {
+                return self.write_sequence(b, w, place, elem);
+            }
             _ => None,
         };
         if let Some(v) = value {
@@ -130,6 +140,41 @@ impl Mono<'_> {
         let unit = self.typed.common.unit;
         let call = b.expr(ExprKind::Call { callee, ty_args: vec![], args: vec![this, out] }, unit);
         w.stmts.push(Stmt::Expr(call));
+    }
+
+    /// `[a, b, c]` for the sequence (array, slice or growable array) at `place` with elements of type `elem`:
+    /// `mut sep := false; for &e in place { if sep { write ", " }; sep = true; write *e }` between the brackets.
+    fn write_sequence(&mut self, b: &mut Builder, w: &mut FieldWriter, place: ExprId, elem: TyId) {
+        let (unit, bool_ty) = (self.typed.common.unit, self.typed.common.bool);
+        w.pieces.push(Piece::Text(b"[".to_vec()));
+        self.flush(b, w);
+        let sep = b.local("sep", bool_ty, true, LocalKind::Var);
+        let no = b.expr(ExprKind::Lit(Lit::Bool(false)), bool_ty);
+        w.stmts.push(Stmt::Local { local: sep, init: Some(no) });
+        // the separator before every element but the first
+        let mut comma =
+            FieldWriter { stmts: Vec::new(), pieces: vec![Piece::Text(b", ".to_vec())], values: Vec::new() };
+        self.flush(b, &mut comma);
+        let comma = b.block(comma.stmts, None, unit);
+        let sep_now = b.expr(ExprKind::Local(sep), bool_ty);
+        let write_sep = b.expr(ExprKind::If { cond: Cond::Expr(sep_now), then: comma, else_: None }, unit);
+        let sep_place = b.expr(ExprKind::Local(sep), bool_ty);
+        let yes = b.expr(ExprKind::Lit(Lit::Bool(true)), bool_ty);
+        let set_sep = b.expr(ExprKind::Assign { op: None, place: sep_place, value: yes }, unit);
+        // the element, through a link to it
+        let elem_link = self.typed.types.link(false, elem);
+        let e = b.local("e", elem_link, false, LocalKind::Binding);
+        let e_expr = b.expr(ExprKind::Local(e), elem_link);
+        let value = b.expr(ExprKind::Deref(e_expr), elem);
+        let stmts = vec![Stmt::Expr(write_sep), Stmt::Expr(set_sep)];
+        let mut item = FieldWriter { stmts, pieces: Vec::new(), values: Vec::new() };
+        self.write_value(b, &mut item, value, elem);
+        self.flush(b, &mut item);
+        let body = b.block(item.stmts, None, unit);
+        let iter = ForIter::Elements { seq: place, access: ElemAccess::Link { mutable: false } };
+        let lp = b.expr(ExprKind::For { binding: e, iter, body, collect: None }, unit);
+        w.stmts.push(Stmt::Expr(lp));
+        w.pieces.push(Piece::Text(b"]".to_vec()));
     }
 
     /// `match place { some(v) => write "some(" *v ")", none => write "none" }` for the optional value at `place`;
