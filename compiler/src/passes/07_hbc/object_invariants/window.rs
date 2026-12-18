@@ -8,6 +8,9 @@
 //! value that is moved as a whole keeps its symbol; the storage it leaves, which pointers may still refer to, gets
 //! a symbol of its own ([`State::vacate`]).
 //!
+//! A body with too many paths for that is executed in pieces: its windows also end where paths join
+//! ([`Window::cut`]).
+//!
 //! This module holds the walk over the paths of a body ([`Window::run`]), the sync points and the execution of
 //! statements and operands; [`places`] where a place lies and the case splits, [`facts`] the facts about locals
 //! and the views of loop heads, [`broken`] the check at the end of a window, [`feasible`] the pruning of impossible
@@ -46,8 +49,9 @@ use crate::passes::hbc::types::TypeRel;
 use crate::passes::mir_build::PTy;
 use crate::utils::fx_hash::FxHashSet;
 
-/// The statements (with repetitions after case splits) one body may take; a body that needs more is given up. (The
-/// bodies of the test programs that are not given up take 7 000 at most.)
+/// The statements (with repetitions after case splits) one body may take. A body that needs more is executed in
+/// pieces ([`Window::cut`]), and given up if it needs more that way too. (The bodies of the test programs that are
+/// executed whole take 7 000 at most.)
 const MAX_STEPS: usize = 16_000;
 
 /// The same for a body with callees that are executed through: given up, it is executed again as it is.
@@ -280,6 +284,7 @@ pub(super) fn check(rel: &TypeRel, through: &Through, inv: &Candidates) -> Outco
         viewed_candidates: BTreeMap::new(),
         head_facts: BTreeMap::new(),
         links: std::cell::OnceCell::new(),
+        joins: if through.in_pieces() { through.joins(rel) } else { Vec::new() },
     };
     if let Err(why) = window.run() {
         return Outcome { exploded: why == TOO_MANY_PATHS, ..given_up(rel, body, inv, why) };
@@ -346,6 +351,9 @@ struct Window<'r> {
     head_facts: BTreeMap<usize, std::rc::Rc<HeadFacts>>,
     /// what the links in the locals of the body were taken of, found when the first `swap` is met ([`swap`])
     links: std::cell::OnceCell<super::scan::Links>,
+    /// the joins of a body that is executed in pieces ([`Through::joins`]), at which its windows end
+    /// ([`Window::cut`]); empty for a body that is executed whole
+    joins: Vec<bool>,
 }
 
 /// The assumed facts of a loop head: about owners, fields and indexes, and those that speak about locals the body
@@ -478,20 +486,15 @@ impl Window<'_> {
                         self.fail_fact(Fact::HeadIx(body.owner, b, r), &st);
                     }
                     let viewed = view.map(|v| Fact::View(body.owner, b, v)).or(st.viewed);
-                    // (a value that was passed to the window and is not named yet is not judged here)
-                    let mut seen_as = seen_as;
-                    for l in std::mem::take(&mut seen_as.rare.pending.assume_transit) {
-                        let ty = self.body.locals[l.0 as usize].ty;
-                        let passed = self.inv.detached.iter().filter(|s| super::holds_plainly(self.rel, ty, **s));
-                        seen_as.rare.unseen_free.extend(passed.copied());
-                    }
-                    self.sync(&State { viewed, ..*seen_as }, "at a loop head");
+                    self.sync(&State { viewed, ..self.unnamed_passed(*seen_as) }, "at a loop head");
                     *st = st.next_window(self.body.locals.len());
                     st.rare.pending.assume = facts;
                     st.rare.pending.assume_fields = fields;
                     st.rare.pending.assume_ix = ix_facts;
                     st.rare.pending.assume_view = view;
                     st.viewed = viewed;
+                } else if self.joins.get(b) == Some(&true) {
+                    self.cut(&mut st);
                 }
                 if st.objs.is_empty() && !seen.insert((b, blank(&st))) {
                     continue;
@@ -578,6 +581,33 @@ impl Window<'_> {
             st.locals.insert(l, v);
         }
         st
+    }
+
+    /// The state as a sync point inside the body judges it: a value that was passed to the window and is not named
+    /// yet is not followed there. It may be an object that no object holds, with any link.
+    fn unnamed_passed(&self, mut st: State) -> State {
+        for l in std::mem::take(&mut st.rare.pending.assume_transit) {
+            let ty = self.body.locals[l.0 as usize].ty;
+            let passed = self.inv.detached.iter().filter(|s| super::holds_plainly(self.rel, ty, **s));
+            st.rare.unseen_free.extend(passed.copied());
+        }
+        st
+    }
+
+    /// Ends the window at the join a path has arrived at in `st` (in a body that is executed in pieces), and
+    /// starts the next one there.
+    ///
+    /// The join is a sync point like a loop head that has no facts and no view: the state is judged as it is there
+    /// ([`Window::sync`]), and what it does not re-establish fails. The next window starts where this one ends,
+    /// with no statement between them, so every statement of the body is still executed in a window, by the same
+    /// rules. It starts with what every window starts with — the invariants, which the end of this one has
+    /// judged, and which locals hold a value — and with nothing the path knew.
+    ///
+    /// That is what a cut costs, and what bounds the paths: those that are cut at a join go on from one state (or
+    /// few, [`blank`]), where they doubled before.
+    fn cut(&mut self, st: &mut State) {
+        self.sync(&self.unnamed_passed(st.clone()), "at a join of the many paths");
+        *st = st.next_window(self.body.locals.len());
     }
 
     /// Whether the local is one of the body as it is executed.

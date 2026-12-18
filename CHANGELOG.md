@@ -42,6 +42,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   new one enters it. Before, such a call was a write the inference could not follow, and it gave up the invariants
   of the fields the slot may be; a list whose `pop_front` takes the head out with `replace` now keeps no lifetime
   check and no counted link.
+- The object invariants no longer give up a function with many paths. A function with about ten guarded
+  statements (`if i < p.spare.len { .. }`) has more paths than the inference follows one by one; it used to drop
+  every invariant such a function could touch, and the lifetime checks those invariants proved came back all over
+  the program. Now the function is checked in pieces: the invariants must hold wherever its paths join, and the
+  paths go on as one from there. An invariant that is broken across a join of such a function is still dropped,
+  and the report names the join.
 - Fixed (memory safety): the object invariants were assumed to hold right behind `push`, `pop` and the other
   built-in operations on an array of owners or on an index, and behind the memory predicates, although the check
   of a function executes these in the middle of a window, where an invariant may be broken. A function that

@@ -48,9 +48,52 @@ pub(super) struct Through {
     heads: OnceCell<Vec<bool>>,
     /// the quiet loops, once they were asked for ([`Through::quiet_loops`])
     quiet: OnceCell<BTreeMap<usize, Vec<usize>>>,
+    /// the body is executed in pieces ([`Through::cut_at_joins`])
+    in_pieces: bool,
 }
 
 impl Through {
+    /// Has the body executed in pieces from now on: every join ([`Through::joins`]) ends a window. That is for a
+    /// body with too many paths to be executed whole, and it stays that way (the body has no fewer paths when less
+    /// is assumed). Only a body that is executed as it is can be cut; one with copies of callees is first executed
+    /// without them. Returns whether this changes how the body is executed.
+    pub(super) fn cut_at_joins(&mut self) -> bool {
+        let cut = self.calls.is_empty() && !self.in_pieces;
+        self.in_pieces |= cut;
+        cut
+    }
+
+    /// Whether the body is executed in pieces.
+    pub(super) fn in_pieces(&self) -> bool {
+        self.in_pieces
+    }
+
+    /// The *joins* of the body, at which it is cut when it is executed in pieces. A join is a block that more than
+    /// one edge leads to and that is not
+    ///
+    /// - a loop head (a sync point already, or the head of a quiet loop, which is none),
+    /// - a block of a quiet loop (the state there stands for every way round: [`quiet_loops`]),
+    /// - a block that ends the execution (no window ends on a path into a panic).
+    pub(super) fn joins(&self, rel: &TypeRel) -> Vec<bool> {
+        let body = &self.body;
+        let mut edges = vec![0usize; body.blocks.len()];
+        for bb in &body.blocks {
+            for t in successors(&bb.terminator.kind) {
+                edges[t.0 as usize] += 1;
+            }
+        }
+        let heads = self.heads();
+        let quiet = self.quiet_loops(rel);
+        let ends = |b: usize| {
+            matches!(body.blocks[b].terminator.kind, TerminatorKind::Panic(_) | TerminatorKind::PanicError { .. } | TerminatorKind::Unreachable)
+        };
+        let mut joins: Vec<bool> = (0..body.blocks.len()).map(|b| edges[b] > 1 && !heads[b] && !ends(b)).collect();
+        for b in quiet.values().flatten() {
+            joins[*b] = false;
+        }
+        joins
+    }
+
     /// The loop heads of the body as it is executed: its own, and those of the copies, which a call that is executed
     /// through enters.
     pub(super) fn heads(&self) -> &[bool] {
@@ -105,6 +148,7 @@ impl Through {
             copied_from: vec![None; body.blocks.len()],
             heads: OnceCell::new(),
             quiet: OnceCell::new(),
+            in_pieces: false,
         }
     }
 
