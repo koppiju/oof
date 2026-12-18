@@ -58,6 +58,8 @@ impl Client {
     fn start() -> Client {
         let mut child = Command::new(env!("CARGO_BIN_EXE_oofc"))
             .arg("lsp")
+            // the server writes the copies of the library sources there, not into the user's cache
+            .env("XDG_CACHE_HOME", Path::new(env!("CARGO_TARGET_TMPDIR")).join("lsp-cache"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -430,6 +432,83 @@ fn definitions_and_references_span_the_modules_of_the_program() {
     let mut with_declaration = uses.clone();
     with_declaration.push((util.clone(), position(util_text, "answer", 0)));
     assert_eq!(references(&mut client, true), with_declaration);
+    client.shutdown();
+}
+
+/// The file of a `file://` URI.
+fn path_of(uri: &Value) -> PathBuf {
+    PathBuf::from(uri.as_str().unwrap().strip_prefix("file://").unwrap())
+}
+
+impl Client {
+    /// The declaration found by go to definition at the `n`-th occurrence of `needle`, as its file, the contents
+    /// of the file and the start of the range.
+    fn definition_in_file(&mut self, uri: &str, text: &str, needle: &str, n: usize) -> (PathBuf, String, Value) {
+        let definition = self.request("textDocument/definition", at(uri, text, needle, n));
+        let file = path_of(&definition["uri"]);
+        let contents = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{definition}: {e}"));
+        (file, contents, definition["range"]["start"].clone())
+    }
+}
+
+/// Go to definition opens the copies of the library sources (std, sal, cix), which are analysed like the
+/// program's own files once open, without diagnostics of their own.
+#[test]
+fn definitions_lead_into_the_library_sources() {
+    let main = uri(&workspace("library_definitions").join("main.oof"));
+    let text = "use std.time::{Duration, unix_secs}\nuse sal.time as clock\nuse cix.bits\n\n\
+                u8 main() {\n    Duration d = Duration::from_secs(2)\n    _ms := d.as_millis()\n    _now := unix_secs()\n    \
+                _mono := clock::monotonic_ns()\n    u32 seven = 7\n    _ones := bits::popcount(seven)\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let library = |file: &str| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../liboof").join(file)).unwrap();
+    let cases = [
+        ("unix_secs", 1, "std/time.oof", "unix_secs", 0),
+        ("Duration", 1, "std/time.oof", "Duration(pub", 0),
+        ("as_millis", 0, "std/time.oof", "as_millis", 0),
+        ("popcount", 0, "cix/bits.oof", "popcount", 0),
+        ("monotonic_ns", 0, "sal/posix/time.oof", "monotonic_ns", 0),
+    ];
+    for (needle, n, file, declaration, m) in cases {
+        let (path, contents, start) = client.definition_in_file(&main, text, needle, n);
+        assert!(path.ends_with(file), "{needle}: {}", path.display());
+        assert_eq!(contents, library(file), "{needle}: the copy has the embedded contents");
+        assert_eq!(start, position(&contents, declaration, m), "{needle}");
+        assert!(std::fs::metadata(&path).unwrap().permissions().readonly(), "{needle}: the copy is read-only");
+    }
+
+    // the references with the declaration include the declaration in the library
+    let mut params = at(&main, text, "unix_secs", 1);
+    params["context"] = json!({ "includeDeclaration": true });
+    let references = client.request("textDocument/references", params);
+    let files: Vec<PathBuf> = references.as_array().unwrap().iter().map(|l| path_of(&l["uri"])).collect();
+    assert!(files.iter().any(|f| f.ends_with("std/time.oof")), "{references}");
+
+    // a second jump, from inside std: `Instant::now` calls `time::monotonic_ns` of sal
+    let (path, std_text, _) = client.definition_in_file(&main, text, "unix_secs", 1);
+    let std_time = format!("file://{}", path.display());
+    client.open(&std_time, &std_text);
+    let (sal, _, _) = client.definition_in_file(&std_time, &std_text, "monotonic_ns", 0);
+    assert!(sal.ends_with("sal/posix/time.oof"), "{}", sal.display());
+    let hover = client.hover(&std_time, &std_text, "Duration", 2).unwrap();
+    assert!(hover.contains("struct Duration"), "{hover}");
+    let symbols = client.request("textDocument/documentSymbol", json!({ "textDocument": { "uri": std_time } }));
+    let names: Vec<&str> = symbols.as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"Duration") && names.contains(&"unix_secs"), "{names:?}");
+    // the library file is not checked on its own and gets no diagnostics; the program's definitions still work
+    client.change(&main, 2, text);
+    loop {
+        let message = client.receive();
+        let params = &message["params"];
+        if message["method"] == json!("textDocument/publishDiagnostics") {
+            assert!(params["uri"] != json!(std_time) || params["diagnostics"] == json!([]), "{message}");
+            if params["uri"] == json!(main) {
+                break;
+            }
+        }
+    }
+    let (path, _, _) = client.definition_in_file(&main, text, "popcount", 0);
+    assert!(path.ends_with("cix/bits.oof"), "{}", path.display());
     client.shutdown();
 }
 
@@ -873,6 +952,47 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     let (insert, fix) = edit(&mut client, "use std::\nu8 main() { 0 }\n", "use std::", ".io");
     assert_eq!(insert, json!("io"));
     assert_eq!(fix, json!({ "range": { "start": { "line": 0, "character": 7 }, "end": { "line": 0, "character": 9 } }, "newText": "." }));
+    client.shutdown();
+}
+
+/// The names a module re-exports (`pub use sal.fs::{ File, FileKind as Kind }` in `std.fs`) are offered under the
+/// name they are bound to, in `use` items (module loaded or not) and after `fs::` in expressions; hover and go to
+/// definition lead to the original declaration.
+#[test]
+fn completion_offers_re_exported_items() {
+    let main = uri(&workspace("completion_re_exports").join("main.oof"));
+    let mut client = Client::start();
+    let labels = |client: &mut Client, text: &str, needle: &str| -> Vec<String> {
+        client.change(&main, 2, text);
+        let items = client.completions_after(&main, text, needle, 0);
+        items.iter().map(|i| i.split(": ").next().unwrap().to_string()).collect()
+    };
+    client.open(&main, "u8 main() { 0 }\n");
+    let expected = ["File", "FsErr", "Metadata", "Kind"];
+    // `std.fs` is not loaded: its source is read
+    let text = "use std.fs::\nu8 main() { 0 }\n";
+    let items = labels(&mut client, text, "use std.fs::");
+    assert!(expected.iter().all(|e| items.iter().any(|i| i == e)), "{items:?}");
+    assert!(!items.iter().any(|i| i == "FileKind" || i == "OpenFlags"), "{items:?}");
+    // `std.fs` is loaded
+    let text = "use std.fs\nuse std.fs::{ \nu8 main() { 0 }\n";
+    let items = labels(&mut client, text, "std.fs::{ ");
+    assert!(expected.iter().all(|e| items.iter().any(|i| i == e)), "{items:?}");
+    assert!(!items.iter().any(|i| i == "FileKind"), "{items:?}");
+    // in an expression
+    let text = "use std.fs\nu8 main() {\n    k := fs::\n    0\n}\n";
+    let items = labels(&mut client, text, "fs::");
+    assert!(expected.iter().all(|e| items.iter().any(|i| i == e)), "{items:?}");
+    // hover and go to definition of a re-exported name lead to `sal.fs`
+    let text = "use std.fs::{ Kind }\nu8 main() {\n    Kind k = Kind::Dir\n    0\n}\n";
+    client.change(&main, 3, text);
+    let hover = client.hover(&main, text, "Kind", 1).unwrap();
+    assert!(hover.contains("FileKind"), "{hover}");
+    let (path, contents, start) = client.definition_in_file(&main, text, "Kind", 1);
+    assert!(path.ends_with("sal/posix/fs.oof"), "{}", path.display());
+    let mut declaration = position(&contents, "enum FileKind", 0);
+    declaration["character"] = json!(declaration["character"].as_u64().unwrap() + "enum ".len() as u64);
+    assert_eq!(start, declaration);
     client.shutdown();
 }
 

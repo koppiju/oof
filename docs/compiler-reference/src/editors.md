@@ -80,6 +80,26 @@ functions and of their instances refer to the generic definitions.
 
 After an edit, the next request waits for the front end only (see above).
 
+### Navigating into the library
+
+*Since 0.0.8.* Go to definition, find references and hover work for the names of liboof (`std`, `sal` with the
+port's modules, `cix`) as for the program's own: go to definition opens the library source. The library is
+embedded in the compiler, so the server writes read-only copies of its sources into the cache directory, in
+`<cache>/oof/liboof-<version>-<fingerprint>/` laid out like `liboof/` in the repository (`std/time.oof`,
+`sal/posix/time.oof`, `cix/bits.oof`, `sal-api/time.oof`). `<cache>` is `$XDG_CACHE_HOME` if set, otherwise
+`~/Library/Caches` on macOS and `~/.cache` elsewhere. The fingerprint is a hash of the embedded sources, so every
+build of the compiler gets its own directory and never shows the sources of another build; old directories can be
+deleted at any time.
+
+An open library file is answered by the program that uses its module: hover, go to definition (also further into
+the library), find references, the outline and semantic tokens work in it. It is never checked on its own and gets
+no diagnostics; edits to it have no effect (the compiler always uses its embedded copy). The VS Code extension
+marks the copies read-only (`files.readonlyInclude`). Opening a library file whose module no open program uses
+gives no answers.
+
+Modules of the program outside the workspace are files on disk and are opened directly. Package dependencies
+(`dep.<package>`) are not supported by the compiler yet; once they are, their modules are files too.
+
 ## Editing
 
 *(since 0.0.6)*
@@ -103,7 +123,7 @@ After an edit, the next request waits for the front end only (see above).
   `oof::`, the error ids of the enclosing function's error set are offered (qualified where two of its sets share
   a name), each with the declaration of its set. In a `use` or `ext` item, completion offers the roots `std`
   and `src`, after `std.` the modules of the standard library, after `.` or `src.` (and further components) the
-  modules and directories there, unsaved files included, and after `::` the public items of the module. *Since
+  modules and directories there, unsaved files included, and after `::` the public items of the module (*since 0.0.8*, also the items it re-exports with `pub use`, under the name they are bound to: `Kind` for `pub use sal.fs::{ FileKind as Kind }`). *Since
   0.0.7* the separator is corrected on the way: after `use .geo.` the public items of `geo` are offered as well,
   labelled `::Point`, and accepting one writes `use .geo::Point`; after `use std::` the submodules are offered as
   `.io`, and accepting one writes `use std.io`. Also *since 0.0.7*, attributes are completed from the compiler's table of attributes: after `@` (which triggers completion)

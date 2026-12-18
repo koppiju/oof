@@ -9,14 +9,14 @@
 
 use lsp_types::{CompletionItem, CompletionItemKind, TextEdit};
 
-use crate::datastructures::ir::ast::{self, ItemKind};
+use crate::datastructures::ir::ast::{self, ItemKind, UseTree};
 use crate::datastructures::span::Span;
 use crate::passes::parser::parse_module;
 use crate::passes::resolver::{Layer, Library, library_module, module_target};
 
 use super::super::FileView;
 use super::super::context::is_name_char;
-use super::{Rank, plain_item};
+use super::{Rank, bound_as, plain_item};
 
 /// What the text of a `use` or `ext` item before the name being written asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,14 +138,46 @@ impl FileView<'_> {
             return intrinsics.iter().map(function).chain(public_items(source)).collect();
         }
         let Ok(source) = self.sources.read(&file) else { return Vec::new() };
-        public_items(&source).collect()
+        public_items(&source)
     }
 }
 
-/// The completions of the public items declared in `source`.
-fn public_items(source: &str) -> impl Iterator<Item = CompletionItem> {
+/// The completions of the public items declared in `source`, and of the items it re-exports with `pub use`.
+fn public_items(source: &str) -> Vec<CompletionItem> {
     let (module, _) = parse_module(source);
-    module.items.into_iter().filter(|i| i.is_pub).filter_map(|i| item_completion(&i))
+    let items = |item: &ast::Item| match &item.kind {
+        ItemKind::Use(u) => re_exported_items(u),
+        _ => item_completion(item).into_iter().collect(),
+    };
+    module.items.iter().filter(|i| i.is_pub).flat_map(items).collect()
+}
+
+/// The completions of the public items declared in `source` (without its re-exports, so that modules
+/// re-exporting each other's items are never read in a cycle).
+fn declared_items(source: &str) -> Vec<CompletionItem> {
+    let (module, _) = parse_module(source);
+    module.items.iter().filter(|i| i.is_pub).filter_map(item_completion).collect()
+}
+
+/// The completions of the entries of the `pub use` item `u` (`pub use sal.fs::{ File, FileKind as Kind }`), each
+/// under the name it is bound to. Their kind and detail are taken from the declaration if `u` names a library
+/// module that declares the item itself; otherwise (a module of the program, whose file is not read here, or an
+/// item re-exported twice) they are generic.
+fn re_exported_items(u: &ast::UseItem) -> Vec<CompletionItem> {
+    let UseTree::Items(entries) = &u.tree else { return Vec::new() };
+    let dotted = u.module.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(".");
+    let declared = match library_module(&dotted).filter(|_| !u.relative) {
+        Some((source, _)) => declared_items(source),
+        None => Vec::new(),
+    };
+    let from = format!("from {}{dotted}", if u.relative { "." } else { "" });
+    let item = |entry: &ast::UseEntry| {
+        let original = declared.iter().find(|i| i.label == entry.name.name).cloned();
+        let original = original
+            .unwrap_or_else(|| plain_item(&entry.name.name, CompletionItemKind::REFERENCE, &from, Rank::Item));
+        bound_as(original, &entry.alias.as_ref().unwrap_or(&entry.name).name)
+    };
+    entries.iter().map(item).collect()
 }
 
 /// The completion of a public item of a module that the program does not load (yet).

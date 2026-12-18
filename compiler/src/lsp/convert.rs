@@ -8,6 +8,8 @@ use crate::datastructures::types::def::ModuleId;
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Severity};
 
+use super::library::document_path;
+
 /// Maps byte offsets of a text to LSP positions: zero-based lines and characters counted in UTF-16 code units (the
 /// default position encoding of the protocol).
 pub struct LineIndex<'a> {
@@ -74,10 +76,19 @@ impl DiagSource {
     }
 }
 
-/// The files of a program's modules, for locating diagnostics. Modules without a file on disk (the embedded
-/// standard library) have no URI; diagnostics located in them are dropped.
+/// The file of one module as the editor shows it.
+struct ModuleFile<'p> {
+    url: Url,
+    index: LineIndex<'p>,
+    /// the module belongs to liboof (its file is the copy in the cache, see [`super::library`])
+    library: bool,
+}
+
+/// The files of a program's modules, for locating declarations and diagnostics. Library modules are located in the
+/// copies of the library sources ([`document_path`]); a module without a file (a library module when there is no
+/// copy) has no URI.
 pub struct ProgramFiles<'p> {
-    modules: Vec<Option<(Url, LineIndex<'p>)>>,
+    modules: Vec<Option<ModuleFile<'p>>>,
 }
 
 impl<'p> ProgramFiles<'p> {
@@ -85,29 +96,41 @@ impl<'p> ProgramFiles<'p> {
         let modules = program
             .modules
             .iter()
-            .map(|m| Url::from_file_path(&m.file).ok().map(|url| (url, LineIndex::new(&m.source))))
+            .map(|m| {
+                let url = Url::from_file_path(document_path(m)?).ok()?;
+                Some(ModuleFile { url, index: LineIndex::new(&m.source), library: m.is_library() })
+            })
             .collect();
         ProgramFiles { modules }
     }
 
-    /// The URIs of the modules that have a file.
+    /// The URIs of the program's own modules (not those of the library, which have no diagnostics).
     pub fn urls(&self) -> impl Iterator<Item = &Url> {
-        self.modules.iter().flatten().map(|(url, _)| url)
+        self.modules.iter().flatten().filter(|f| !f.library).map(|f| &f.url)
     }
 
     /// The line index of the file of `module`.
     pub fn index(&self, module: ModuleId) -> Option<&LineIndex<'p>> {
-        self.modules.get(module.0 as usize)?.as_ref().map(|(_, index)| index)
+        self.file(module).map(|f| &f.index)
     }
 
+    /// The location of `span` in the file of `module`.
     pub fn location(&self, module: ModuleId, span: Span) -> Option<Location> {
-        let (url, index) = self.modules.get(module.0 as usize)?.as_ref()?;
-        Some(Location::new(url.clone(), index.range(span)))
+        let file = self.file(module)?;
+        Some(Location::new(file.url.clone(), file.index.range(span)))
+    }
+
+    fn file(&self, module: ModuleId) -> Option<&ModuleFile<'p>> {
+        self.modules.get(module.0 as usize)?.as_ref()
     }
 
     /// The LSP form of `d` with the URI of its file: labels become related information, notes are appended to the
-    /// message. `None` if `d` is located in a module without a file.
+    /// message. `None` if `d` is located in a library module or a module without a file: the editor shows the
+    /// library's files for reading only, so they get no diagnostics (labels located there are kept).
     pub fn diagnostic(&self, d: &Diag, source: DiagSource) -> Option<(Url, Diagnostic)> {
+        if self.file(d.module)?.library {
+            return None;
+        }
         let location = self.location(d.module, d.span)?;
         let related: Vec<_> = d
             .labels

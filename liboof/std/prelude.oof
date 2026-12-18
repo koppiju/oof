@@ -3,12 +3,12 @@
 // compiler, and so are the memory predicates `unlinked`, `owns`, `unviewed` and `unlocked`
 // (`docs/language-reference/src/hbc/assume.md`).
 //
-// The `use` items load the modules with the traits the compiler knows (`Eq`, `Ord`, `Fmt`, ..) into every program;
-// nothing in the prelude names them.
+// The `pub use` items re-export the traits the compiler knows (`Eq`, `Ord`, `Fmt`, ..) and load their modules into
+// every program; nothing in the prelude names them.
 @!allow(unused_import)
 
-use std.cmp::{Eq, Ord, Ordering}
-use std.fmt::{Fmt, Formatter}
+pub use std.cmp::{Eq, Ord, Ordering}
+pub use std.fmt::{Fmt, Formatter}
 
 /// The values of the type are duplicated bit by bit on every transfer instead of being moved. The compiler implements
 /// it for the numbers, `u1`, `char`, links, and structs and enums declared `@copy`; it cannot be implemented by hand.

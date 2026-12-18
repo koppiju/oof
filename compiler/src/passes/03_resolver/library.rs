@@ -170,6 +170,23 @@ impl Library {
     }
 }
 
+/// The files of the library embedded in the compiler: their paths relative to `liboof/` (`/`-separated) and their
+/// contents, for tools that show the sources (every port and the SAL reference modules included).
+pub fn embedded_files() -> &'static [(&'static str, &'static str)] {
+    embedded::LIBRARY
+}
+
+/// The file of the library module `name` (`std.a.b` → `std/a/b.oof`, `sal.fs` → `sal/<port>/fs.oof`), relative to
+/// `liboof/`, when the SAL port is `port`: the inverse of [`module_name`]. `None` if `name` is not in a layer.
+pub fn module_file(name: &str, port: &str) -> Option<String> {
+    let (root, rest) = name.split_once('.')?;
+    let rest = rest.replace('.', "/");
+    match Layer::of_module(name)? {
+        Layer::Sal => Some(format!("{root}/{port}/{rest}.oof")),
+        Layer::Cix | Layer::Std => Some(format!("{root}/{rest}.oof")),
+    }
+}
+
 /// The dotted module name of the library file `path` (relative to `liboof/`, `/`-separated) when the SAL port is
 /// `port`: `std/a/b.oof` → `std.a.b`, `sal/<port>/fs.oof` → `sal.fs`; `None` for the files of other ports and for
 /// files outside the layer directories.
@@ -225,6 +242,18 @@ mod tests {
         assert_eq!(module_name("sal/none/fs.oof", "posix"), None);
         assert_eq!(module_name("cix/bits.oof", "posix").as_deref(), Some("cix.bits"));
         assert_eq!(module_name("notes/x.oof", "posix"), None);
+    }
+
+    #[test]
+    fn module_files_invert_module_names() {
+        assert_eq!(module_file("std.collections.fixed", "posix").as_deref(), Some("std/collections/fixed.oof"));
+        assert_eq!(module_file("sal.fs", "posix").as_deref(), Some("sal/posix/fs.oof"));
+        assert_eq!(module_file("src.main", "posix"), None);
+        for (path, _) in embedded_files() {
+            if let Some(name) = module_name(path, DEFAULT_PORT) {
+                assert_eq!(module_file(&name, DEFAULT_PORT).as_deref(), Some(*path));
+            }
+        }
     }
 
     #[test]
