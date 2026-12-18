@@ -1,5 +1,5 @@
 //! `poof new` and `poof init`: create a project — a `poof.toml`, the root file `main.oof` with a "Hello, world!"
-//! program (which greets its first command-line argument instead of the world, if there is one: `poof run -- Ada`)
+//! program (which greets its first command-line argument instead of the world, if there is one: `poof run -- oof`)
 //! and a `.gitignore` for the build output.
 
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ use crate::project::TARGET_DIR;
 
 /// The root file of a new project.
 const HELLO: &str = "use std.env\nuse std.io\n\n\
-// Greets the first command-line argument (`poof run -- Ada`), or the world.\n\
+// Greets the first command-line argument (`poof run -- oof`), or the world.\n\
 u8 main() {\n    name := env::arg(1) else \"world\"\n    io::println(f\"Hello, {name}!\")\n    0\n}\n";
 
 /// The `poof.toml` of a new project called `name`.
