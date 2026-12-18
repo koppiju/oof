@@ -94,6 +94,7 @@ mod test_fns;
 mod traits;
 mod types;
 mod union_enums;
+mod whole_slices;
 
 pub use self::lints::{Lint, allowed_at, lint_modules, lint_program};
 pub use self::queries::{

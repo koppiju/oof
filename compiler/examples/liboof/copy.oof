@@ -25,11 +25,11 @@ u8 main() {
     }
     source := env::arg(1) else return 2
     target := env::arg(2) else return 2
-    mut from := File::open(source) catch e {
+    mut from := File::open(&source) catch e {
         io::eprintln(f"copy: {source}: {e}")
         return 1
     }
-    mut to := File::create(target) catch e {
+    mut to := File::create(&target) catch e {
         io::eprintln(f"copy: {target}: {e}")
         return 1
     }

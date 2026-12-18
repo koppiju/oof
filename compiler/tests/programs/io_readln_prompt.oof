@@ -13,7 +13,7 @@ u0 rest() !IoErr {
 }
 
 u8 main() {
-    k := usize::parse(io::readln("num > "))!!
+    k := usize::parse(&io::readln("num > "))!!
     io::println(f"twice: {k * 2}")
     player := 1
     name := io::readln(f"name of player {player} > ")

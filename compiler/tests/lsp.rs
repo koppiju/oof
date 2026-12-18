@@ -223,7 +223,7 @@ fn missing_preconditions_are_quick_fixes() {
     let text = "struct Player([char] name, u32 score)\n&Player best([]Player players) {\n    mut usize top = 0\n    \
                 for i in 1..players.len {\n        if players[i].score > players[top].score { top = i }\n    }\n    \
                 &players[top]\n}\nu8 main() {\n    mut players := new [Player]\n    players.push(Player(\"ada\", 12))\n    \
-                p := best(players)\n    io::println(f\"{p.name}\")\n    0\n}\nuse std.io\n";
+                p := best(&players)\n    io::println(f\"{p.name}\")\n    0\n}\nuse std.io\n";
     client.open(&main, text);
     let diagnostics = client.diagnostics(&main);
     assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
@@ -296,7 +296,7 @@ fn unproven_overflow_checks_are_reported() {
     let main = uri(&workspace("overflow_note").join("main.oof"));
     let mut client = Client::start();
     let text = "u32 sum([]u32 a) {\n    mut u32 s = 0\n    for x in a { s = s + x }\n    s\n}\n\
-                u8 main() {\n    _x := sum([1, 2])\n    0\n}\n";
+                u8 main() {\n    _x := sum(&[1, 2])\n    0\n}\n";
     client.open(&main, text);
     let message = only_note(&mut client, &main, text, "s + x", NoteKind::Arithmetic);
     let headline = "runtime check in `sum`: `s + x` may overflow, and the compiler cannot prove that the result fits in \
@@ -355,13 +355,13 @@ fn unproven_slices_are_reported_and_index_checks_not_duplicated() {
     let main = uri(&workspace("slice_note").join("main.oof"));
     let mut client = Client::start();
     let text = "u32 first([]u32 a, usize lo, usize hi) {\n    s := a[lo..hi]\n    s.len as u32\n}\n\
-                u8 main() {\n    _x := first([1, 2, 3], 0, 2)\n    0\n}\n";
+                u8 main() {\n    _x := first(&[1, 2, 3], 0, 2)\n    0\n}\n";
     client.open(&main, text);
     let message = only_note(&mut client, &main, text, "a[lo..hi]", NoteKind::Information);
     assert!(message.starts_with("runtime check in `first`: slice of `a`, and the compiler cannot prove"), "{message}");
     let hover = client.hover(&main, text, "a[lo..hi]", 0).unwrap();
     assert!(hover.contains("`if lo <= hi && hi <= a.len`"), "{hover}");
-    let indexed = "u32 at([]u32 a, usize i) {\n    a[i]\n}\nu8 main() {\n    _x := at([1, 2, 3], 0)\n    0\n}\n";
+    let indexed = "u32 at([]u32 a, usize i) {\n    a[i]\n}\nu8 main() {\n    _x := at(&[1, 2, 3], 0)\n    0\n}\n";
     client.change(&main, 2, indexed);
     let message = only_note(&mut client, &main, indexed, "a[i]", NoteKind::Information);
     assert!(message.starts_with("runtime check B0001 in `at`"), "{message}");
@@ -1167,6 +1167,22 @@ fn fixes_of_diagnostics_are_quick_fixes() {
     assert_eq!(actions[0]["title"], json!("Remove `static`"));
     let edit = &actions[0]["edit"]["changes"][&main][0];
     assert_eq!((edit["range"]["end"]["character"].clone(), edit["newText"].clone()), (json!(7), json!("")));
+    client.shutdown();
+}
+
+/// A whole array passed where a slice is expected offers to link to it (D-2026-12-11c).
+#[test]
+fn a_whole_array_passed_as_a_slice_offers_the_link() {
+    let main = uri(&workspace("whole_slice").join("main.oof"));
+    let text = "u32 total([]u32 xs) { 0 }\nu8 main() {\n    [u32; 2] week = [1, 2]\n    total(week) as u8\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let range = json!({ "start": { "line": 3, "character": 11 }, "end": { "line": 3, "character": 11 } });
+    let params = json!({ "textDocument": { "uri": main }, "range": range, "context": { "diagnostics": [] } });
+    let actions = client.request("textDocument/codeAction", params);
+    assert_eq!(actions[0]["title"], json!("Write `&week`"));
+    let edit = &actions[0]["edit"]["changes"][&main][0];
+    assert_eq!((edit["range"]["start"]["character"].clone(), edit["newText"].clone()), (json!(10), json!("&week")));
     client.shutdown();
 }
 

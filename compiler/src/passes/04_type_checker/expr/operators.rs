@@ -635,6 +635,11 @@ impl<'p> Checker<'p> {
             }
             return c;
         }
+        // `a as []T` borrows a whole list only as `&a as []T` (D-2026-12-11c)
+        if let Some(d) = self.whole_list_mismatch(v, target) {
+            self.emit(d);
+            return self.add_expr(ExprKind::Cast(v), target, span, origin);
+        }
         let (fk, tk) = (self.kind_of(from), self.kind_of(target));
         if !self.cast_allowed(&fk, &tk) && !self.param_cast_allowed(from, target) {
             let (fs, ts) = (self.ty_str(from), self.ty_str(target));

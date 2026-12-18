@@ -659,7 +659,7 @@ fn bounds_of_fields_that_may_change_stay() {
 #[test]
 fn bounds_of_fields_across_loops() {
     let inside = "[]char .f() { if this.at <= this.s.len { mut n := 0usize\n mut t := this.s[..]\n \
-                  while n < 3 { t = this.s[this.at..]\n n += 1 }\n return t }\n this.s }";
+                  while n < 3 { t = this.s[this.at..]\n n += 1 }\n return t }\n this.s[..] }";
     assert!(slices_unchecked(&field_method("P", inside), "f"));
     assert!(slices_unchecked(&field_method("V", inside), "f"));
     let after = |body: &str| {

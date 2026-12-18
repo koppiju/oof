@@ -33,6 +33,6 @@ u8 main() {
     ?u32 missing = none
     y := if sign(-1) == 2 { missing else 4 } else missing else 5
     z := if sign(0) == 1 { 1 } else missing else 6
-    io::println(f"{y} {z} {first_even([1u32, 3, 8, 9])}")
+    io::println(f"{y} {z} {first_even(&[1u32, 3, 8, 9])}")
     0
 }

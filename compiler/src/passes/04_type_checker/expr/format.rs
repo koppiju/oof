@@ -234,10 +234,10 @@ impl<'p> Checker<'p> {
     pub(super) fn convert_text(&mut self, text: ExprId, ty: TyId) -> ExprId {
         match self.kind_of(ty) {
             TyKind::Link { mutable: false, target } => {
-                let value = self.coerce(text, target);
+                let value = self.text_as(text, target);
                 self.add_derived_expr(ExprKind::Link { mutable: false, place: value }, ty, text)
             }
-            _ => self.coerce(text, ty),
+            _ => self.text_as(text, ty),
         }
     }
 
@@ -412,7 +412,7 @@ impl<'p> Checker<'p> {
             HoleKind::Text => {
                 let slice = self.types.intern(TyKind::Slice { mutable: false, elem: self.common.char });
                 w.pieces.push(Piece::Hole(spec));
-                w.values.push(self.coerce(v, slice));
+                w.values.push(self.operand_as_slice(v, slice));
             }
             HoleKind::Fmt => {
                 let (Some(fmt_fn), unit) = (self.lang.fmt_fn, self.common.unit) else { return };

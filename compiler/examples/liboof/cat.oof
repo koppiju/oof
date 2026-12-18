@@ -35,13 +35,13 @@ u8 main() {
     mut u8 status = 0
     for i in 1..env::arg_count() {
         name := env::arg(i) else continue
-        Path path = name
+        Path path = &name
         text := read_file(path) catch e {
             io::eprintln(f"cat: {path}: {e}")
             status = 1
             continue
         }
-        io::stdout().write(text)
+        io::stdout().write(&text)
     }
     status
 }

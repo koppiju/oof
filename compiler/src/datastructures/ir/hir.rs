@@ -269,7 +269,9 @@ pub enum Coercion {
     OwnerToLink,
     /// `?*T` place → `?&T` / `?&mut T`
     OptionalOwnerToLink,
-    /// `[T; N]` or `[T]` place → `[]T` / `[]mut T`
+    /// `[T; N]` or `[T]` place → `[]T` / `[]mut T`: the slice of all elements, written `&a` (or `&mut a`) or created
+    /// by the compiler (method receivers, comparisons, glue); never an implicit conversion of a whole list
+    /// (D-2026-12-11c)
     ToSlice,
     /// `[T; N]`, or `&[T; N]` with copy elements, → `[T]`: a new growable array with the elements. The operand is
     /// the collecting `for` loop that moves or copies them into it, of type `[T]` too; the node marks its

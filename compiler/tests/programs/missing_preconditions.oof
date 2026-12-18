@@ -21,6 +21,6 @@ u8 main() {
     mut players := new [Player]
     players.push(Player("ada", 12))
     players.push(Player("bob", 30))
-    io::println(f"best: {best(players).name} {share(10, 2)} {add(1, 2)} {add2(3, 4)} {sub(5, 1)}")
+    io::println(f"best: {best(&players).name} {share(10, 2)} {add(1, 2)} {add2(3, 4)} {sub(5, 1)}")
     0
 }

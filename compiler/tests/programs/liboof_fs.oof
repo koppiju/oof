@@ -11,14 +11,14 @@ use std.process
 // A directory in the temporary directory that no other run of this program uses.
 [char] temp_dir() {
     tmp := env::var("TMPDIR") else "/tmp"
-    Path base = tmp
+    Path base = &tmp
     base.join(f"oof-fs-{process::pid()}")
 }
 
 u0 run(Path dir) !fs::FsErr | HeapErr {
     dir.create_dir()!
     a_name := dir.join("a.txt")
-    Path a = a_name
+    Path a = &a_name
     put(a, "first line\n")!
     mut f := File::append(a)!
     f.try_write_text("second line\n") catch e {
@@ -35,7 +35,7 @@ u0 run(Path dir) !fs::FsErr | HeapErr {
     m := a.metadata()!
     io::println(f"size {m.size}, a file: {m.kind == fs::Kind::File}")
     b_name := dir.join("b.txt")
-    Path b = b_name
+    Path b = &b_name
     a.rename(b)!
     io::println(f"after rename: {a.exists()} {b.exists()}")
     for e in dir.read_dir()! { io::println(f"entry {e.name()}, kind {e.kind()!}, at {(e.path() as []char) == b_name}") }
@@ -73,12 +73,12 @@ u0 write_private(Path p, []char text) !fs::FsErr {
 // Copies a file larger than one buffer, and a file of `/proc` whose size the system reports as 0, where there is one.
 u0 copies(Path dir) !fs::FsErr | HeapErr {
     big_name := dir.join("x/big.txt")
-    Path big = big_name
+    Path big = &big_name
     mut [char] text = new [char]
     for i in 0..20000 { text.append(f"{i}\n") }
-    put(big, text)!
+    put(big, &text)!
     copy_name := dir.join("x/big.copy")
-    Path big_copy = copy_name
+    Path big_copy = &copy_name
     n := big.copy(big_copy)!
     io::println(f"copied {n} bytes, same contents {contents(big_copy)! == text}")
     big.remove_file()!
@@ -100,18 +100,18 @@ u0 show_kinds([]char name, Path p) {
 // Open options, kinds, copying, permissions, canonical paths and whole directory trees.
 u0 trees(Path dir) !fs::FsErr | HeapErr {
     deep_name := dir.join("x/y/z")
-    Path deep = deep_name
+    Path deep = &deep_name
     deep.create_dir_all()!
     deep.create_dir_all()!
     io::println(f"create_dir_all: {deep.is_dir()}")
     s_name := dir.join("x/secret.txt")
-    Path secret = s_name
+    Path secret = &s_name
     write_private(secret, "top secret")!
     write_private(secret, "again") catch e { io::println(f"create_new twice: {e}") }
     m := secret.symlink_metadata()!
     io::println(f"private: {m.permissions.mode() == 0o600}, {m.size} bytes")
     c_name := dir.join("x/y/copy.txt")
-    Path copied = c_name
+    Path copied = &c_name
     io::println(f"copied {secret.copy(copied)!} bytes: {contents(copied)!}, private {copied.metadata()!.permissions.mode() == 0o600}")
     copies(dir)!
     copied.set_permissions(Permissions::from_mode(0o644))!
@@ -123,17 +123,17 @@ u0 trees(Path dir) !fs::FsErr | HeapErr {
     rw->try_close()!
     io::println(f"overwritten in place: {contents(copied)!}")
     h_name := dir.join("x/hard.txt")
-    Path hard = h_name
+    Path hard = &h_name
     hard.hard_link_to(copied)!
     copied.remove_file()!
     io::println(f"hard link keeps the contents: {contents(hard)!}")
     hard.rename(copied)!
-    (dir.join("x/dir_link") as Path).hard_link_to(deep) catch e { io::println(f"hard link to a directory: {e}") }
+    (&dir.join("x/dir_link") as Path).hard_link_to(deep) catch e { io::println(f"hard link to a directory: {e}") }
     show_kinds("directory", deep)
     show_kinds("file", copied)
     show_kinds("missing", "/no/such/path")
     up_name := dir.join("x/up")
-    Path up = up_name
+    Path up = &up_name
     up.symlink_to("..")!
     show_kinds("link to a directory", up)
     io::println(f"link target {up.read_link()!}, kind {up.symlink_metadata()!.kind}")
@@ -142,22 +142,22 @@ u0 trees(Path dir) !fs::FsErr | HeapErr {
         new [char]
     }
     top_name := dir.join("top")
-    Path top = top_name
+    Path top = &top_name
     top.symlink_to("x")!
     top.remove_dir_all()!
     io::println(f"link removed alone: {!top.is_symlink()} {deep.is_dir()}")
     f_name := deep.join("f")
-    put(f_name, "x")!
+    put(&f_name, "x")!
     file_in_way := dir.join("x/secret.txt/sub")
-    (file_in_way as Path).create_dir_all() catch e { io::println(f"create_dir_all through a file: {e == fs::FsErr::NotDir || e == fs::FsErr::Exists}") }
+    (&file_in_way as Path).create_dir_all() catch e { io::println(f"create_dir_all through a file: {e == fs::FsErr::NotDir || e == fs::FsErr::Exists}") }
     real := dir.canonicalize()!
-    Path real_path = real
+    Path real_path = &real
     []char real_name = real_path.file_name() else ""
     []char dir_name = dir.file_name() else "x"
     io::println(f"canonical: absolute {real_path.is_absolute()}, same name {real_name == dir_name}")
     secret.remove_dir_all() catch e { io::println(f"remove_dir_all on a file: {e}") }
     x_name := dir.join("x")
-    Path x = x_name
+    Path x = &x_name
     x.remove_dir_all()!
     io::println(f"tree removed: {!x.exists()}, link inside not followed: {dir.is_dir()}")
 }
@@ -167,29 +167,29 @@ u0 trees(Path dir) !fs::FsErr | HeapErr {
 // removed alone.
 u0 tree_with_links(Path dir) !fs::FsErr | HeapErr {
     out_name := dir.join("outside")
-    Path outside = out_name
+    Path outside = &out_name
     outside.create_dir()!
     keep_name := outside.join("keep.txt")
-    Path keep = keep_name
+    Path keep = &keep_name
     put(keep, "keep")!
     t_name := dir.join("t")
-    Path t = t_name
+    Path t = &t_name
     mut [char] deep_name = t.join("sub")
     for _ in 0..200 { deep_name.append("/d") }
-    Path deep = deep_name
+    Path deep = &deep_name
     deep.create_dir_all()!
-    put(t.join("a.txt"), "a")!
-    for i in 0..300 { put(t.join(f"file{i}"), "x")! }
-    put(deep.join("bottom.txt"), "b")!
-    (t.join("to_dir") as Path).symlink_to(outside)!
-    (t.join("to_file") as Path).symlink_to(keep)!
-    (t.join("sub/up") as Path).symlink_to("..")!
-    (deep.join("dangling") as Path).symlink_to("no/such/target")!
+    put(&t.join("a.txt"), "a")!
+    for i in 0..300 { put(&t.join(f"file{i}"), "x")! }
+    put(&deep.join("bottom.txt"), "b")!
+    (&t.join("to_dir") as Path).symlink_to(outside)!
+    (&t.join("to_file") as Path).symlink_to(keep)!
+    (&t.join("sub/up") as Path).symlink_to("..")!
+    (&deep.join("dangling") as Path).symlink_to("no/such/target")!
     rl_name := dir.join("root_link")
-    Path root_link = rl_name
+    Path root_link = &rl_name
     root_link.symlink_to(t)!
     root_link.remove_dir_all()!
-    io::println(f"root link removed alone: {!root_link.is_symlink()}, tree intact {(deep.join("bottom.txt") as Path).is_file()}")
+    io::println(f"root link removed alone: {!root_link.is_symlink()}, tree intact {(&deep.join("bottom.txt") as Path).is_file()}")
     t.remove_dir_all()!
     io::println(f"tree with links removed: {!t.exists()}, outside kept: {contents(keep)!}, {outside.read_dir()!.len} entry")
     outside.remove_dir_all()!
@@ -198,10 +198,10 @@ u0 tree_with_links(Path dir) !fs::FsErr | HeapErr {
 // The entries of a directory with their names, paths and kinds; a link is listed as a link.
 u0 listing(Path dir) !fs::FsErr {
     l_name := dir.join("listed")
-    Path l = l_name
-    (l.join("sub") as Path).create_dir_all()!
-    put(l.join("file"), "x")!
-    (l.join("link") as Path).symlink_to("sub")!
+    Path l = &l_name
+    (&l.join("sub") as Path).create_dir_all()!
+    put(&l.join("file"), "x")!
+    (&l.join("link") as Path).symlink_to("sub")!
     mut usize files = 0
     mut usize dirs = 0
     mut usize links = 0
@@ -218,26 +218,26 @@ u0 listing(Path dir) !fs::FsErr {
 
 u8 main() {
     dir := temp_dir()
-    run(dir) catch e {
+    run(&dir) catch e {
         io::println(f"unexpected error {e}")
         return 1
     }
-    Path d = dir
+    Path d = &dir
     d.create_dir_all() catch e {
         io::println(f"unexpected error {e}")
         return 1
     }
-    trees(dir) catch e {
+    trees(&dir) catch e {
         io::println(f"unexpected error {e}")
         d.remove_dir_all() catch {}
         return 1
     }
-    listing(dir) catch e {
+    listing(&dir) catch e {
         io::println(f"unexpected error {e}")
         d.remove_dir_all() catch {}
         return 1
     }
-    tree_with_links(dir) catch e {
+    tree_with_links(&dir) catch e {
         io::println(f"unexpected error {e}")
         d.remove_dir_all() catch {}
         return 1

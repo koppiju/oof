@@ -14,8 +14,8 @@
 //! - `&mut [T]`, `&[]T` and links to `[T; 0]`: a link to such an empty value stored in a temporary, like every value
 //!   that is linked (`docs/language-reference/src/expr/index.md#places-and-values`); a mutable link cannot share storage.
 //!
-//! This is the typing of a literal, not a conversion of a value: an empty list never borrows anything, so it is
-//! unaffected by the implicit borrow of an array or growable array as a slice.
+//! This is the typing of a literal, not a conversion of a value: an empty list never borrows anything, so it needs no
+//! `&`, unlike a whole array or growable array passed as a slice (D-2026-12-11c).
 
 use super::Checker;
 use super::coerce::{RANK_EXACT, RANK_LINK};

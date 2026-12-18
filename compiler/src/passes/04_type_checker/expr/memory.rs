@@ -180,8 +180,17 @@ impl<'p> Checker<'p> {
             // `&"text"` or `&a` where a link to a slice is expected links to the slice of the elements, not to a
             // link or an array
             if !mutable && matches!(self.kind_of(target), TyKind::Slice { .. }) {
-                v = self.try_coerce_in_place(v, target).unwrap_or(v);
+                v = match self.slice_of_whole(v, target) {
+                    Some(slice) => slice,
+                    None => self.try_coerce_in_place(v, target).unwrap_or(v),
+                };
             }
+        }
+        // `&a` where a slice is expected (`[]u32 s = &[1, 2, 3]`): the elements take the slice's element type
+        if let Some(TyKind::Slice { elem, .. }) = ex.ty().map(|t| self.kind_of(t))
+            && let TyKind::Array { elem: x, .. } | TyKind::Buffer(x) = self.kind_of(self.ety(v))
+        {
+            self.eq_infer(x, elem, true);
         }
         let t = self.ety_default(v);
         if self.is_sync_place(v) {

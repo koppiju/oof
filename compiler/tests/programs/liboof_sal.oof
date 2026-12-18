@@ -58,9 +58,9 @@ u0 shared_position(&mut fs::File f) !fs::FsErr {
 // Copies the file `from` (5 bytes) inside the system into new files: one that is written at its position (done
 // where the system can, `Unsupported` elsewhere) and one in append mode (`Unsupported` everywhere).
 u0 copies_inside([]char from) !fs::FsErr {
-    plain := copy_inside(from, temp_path("copy"), fs::OpenFlags(false, true, true, true, false, false, fs::Permissions::from_mode(0o600)))!
+    plain := copy_inside(from, &temp_path("copy"), fs::OpenFlags(false, true, true, true, false, false, fs::Permissions::from_mode(0o600)))!
     io::println(f"copied inside: {(plain else 5) == 5}")
-    appended := copy_inside(from, temp_path("append"), fs::OpenFlags(false, false, true, true, false, true, fs::Permissions::from_mode(0o600)))!
+    appended := copy_inside(from, &temp_path("append"), fs::OpenFlags(false, false, true, true, false, true, fs::Permissions::from_mode(0o600)))!
     io::println(f"copied inside in append mode: {appended == none}")
 }
 
@@ -92,37 +92,37 @@ u0 copies_inside([]char from) !fs::FsErr {
 
 u0 files() !fs::FsErr {
     path := temp_path("data.txt")
-    mut f := fs::open(path, fs::OpenFlags(true, true, true, true, false, false, fs::Permissions::from_mode(0o600)))!
+    mut f := fs::open(&path, fs::OpenFlags(true, true, true, true, false, false, fs::Permissions::from_mode(0o600)))!
     write_and_read(&mut f) catch e {
         f->try_close() catch {}
         oof e
     }
     f->try_close()!
-    m := fs::metadata(path)!
+    m := fs::metadata(&path)!
     io::println(f"size {m.size}, kind {m.kind}")
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))!
-    io::println(f"permissions by path: {fs::metadata(path)!.permissions.mode() == 0o600}")
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))!
+    io::println(f"permissions by path: {fs::metadata(&path)!.permissions.mode() == 0o600}")
     mut [char; 4096] real = ['\0'; 4096]
-    n := fs::real_path(path, &mut real)!
+    n := fs::real_path(&path, &mut real)!
     io::println(f"real path absolute: {n > 0 && real[0] == '/'}")
     link := temp_path("data.link")
-    fs::hard_link(path, link)!
-    fs::hard_link(path, link) catch e { io::println(f"hard link twice: {e}") }
-    io::println(f"hard link: size {fs::metadata(link)!.size}, kind {fs::symlink_metadata(link)!.kind}")
-    fs::remove_file(link)!
-    copies_inside(path)!
-    fs::open(path, fs::OpenFlags(true, false, false, true, false, false, fs::Permissions::from_mode(0o666))) catch e {
+    fs::hard_link(&path, &link)!
+    fs::hard_link(&path, &link) catch e { io::println(f"hard link twice: {e}") }
+    io::println(f"hard link: size {fs::metadata(&link)!.size}, kind {fs::symlink_metadata(&link)!.kind}")
+    fs::remove_file(&link)!
+    copies_inside(&path)!
+    fs::open(&path, fs::OpenFlags(true, false, false, true, false, false, fs::Permissions::from_mode(0o666))) catch e {
         io::println(f"create_new on an existing file: {e}")
-        fs::remove_file(path)!
+        fs::remove_file(&path)!
         return
     }->try_close()!
 }
 
 u0 directories() !fs::FsErr {
     dir := temp_path("dir")
-    fs::create_dir(dir)!
-    fs::create_dir(dir) catch e { io::println(f"create twice: {e}") }
-    mut d := fs::open_dir(dir)!
+    fs::create_dir(&dir)!
+    fs::create_dir(&dir) catch e { io::println(f"create twice: {e}") }
+    mut d := fs::open_dir(&dir)!
     mut [char; 256] name = ['\0'; 256]
     n := d.next(&mut name) catch e {
         d->try_close() catch {}
@@ -130,8 +130,8 @@ u0 directories() !fs::FsErr {
     }
     d->try_close()!
     io::println(f"empty directory has an entry: {n != none}")
-    fs::remove_dir(dir)!
-    fs::remove_dir(dir) catch e { io::println(f"remove twice: {e}") }
+    fs::remove_dir(&dir)!
+    fs::remove_dir(&dir) catch e { io::println(f"remove twice: {e}") }
 }
 
 // The number of entries the stream `d` lists; closes it.
@@ -179,33 +179,33 @@ u0 handle_operations(&mut fs::DirHandle h, []char dir, []char outside) !fs::FsEr
     h.remove_file("sub")!
     h.remove_file("file")!
     [char] kept = f"{outside}/kept"
-    io::println(f"outside kept: {fs::metadata(kept)!.kind}, entries left {count_entries(h.entries()!)!}")
+    io::println(f"outside kept: {fs::metadata(&kept)!.kind}, entries left {count_entries(h.entries()!)!}")
 }
 
 // Directory handles: entries listed, opened and removed relative to an open directory, symbolic links never followed.
 u0 directory_handles() !fs::FsErr {
     dir := temp_path("handles")
     outside := temp_path("outside")
-    fs::create_dir(dir)!
-    fs::create_dir(outside)!
+    fs::create_dir(&dir)!
+    fs::create_dir(&outside)!
     fs::open(f"{outside}/kept", fs::OpenFlags(false, true, true, false, false, false, fs::Permissions::from_mode(0o666)))!->try_close()!
     fs::create_dir(f"{dir}/sub")!
     fs::open(f"{dir}/file", fs::OpenFlags(false, true, true, false, false, false, fs::Permissions::from_mode(0o666)))!->try_close()!
-    fs::symlink(dir, f"{outside}/link")!
+    fs::symlink(&dir, f"{outside}/link")!
     discard fs::open_dir_handle(f"{outside}/link") catch e {
         io::println(f"open_dir_handle of a link: {e}")
-        fs::open_dir_handle(dir)!
+        fs::open_dir_handle(&dir)!
     }->try_close()!
-    mut h := fs::open_dir_handle(dir)!
-    handle_operations(&mut h, dir, outside) catch e {
+    mut h := fs::open_dir_handle(&dir)!
+    handle_operations(&mut h, &dir, &outside) catch e {
         h->try_close() catch {}
         oof e
     }
     h->try_close()!
-    fs::remove_dir(dir)!
+    fs::remove_dir(&dir)!
     fs::remove_file(f"{outside}/link")!
     fs::remove_file(f"{outside}/kept")!
-    fs::remove_dir(outside)!
+    fs::remove_dir(&outside)!
 }
 
 // The metadata of `path`, or the error printed.

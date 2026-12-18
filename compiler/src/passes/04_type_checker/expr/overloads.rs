@@ -9,7 +9,7 @@ use crate::datastructures::ir::hir::{self, ExprId, ExprKind, LocalKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::type_checker::coerce::RANK_LINK;
+use crate::passes::type_checker::coerce::{RANK_LINK, RANK_WIDEN};
 use crate::passes::type_checker::{Checker, plural};
 use crate::utils::diag::{Diag, Label};
 
@@ -223,12 +223,22 @@ impl<'p> Checker<'p> {
         let fstrings: Vec<bool> = args.iter().map(|a| is_fstring(&a.value)).collect();
         let mut ids = self.check_args_of_overloads(cands, &matching, args);
         let mut viable: Vec<Viable> = Vec::new();
+        // the first candidate that only whole lists passed without `&` keep from matching, with those arguments
+        let mut near: Option<(usize, Vec<(ExprId, TyId)>)> = None;
         for (cand, map) in matching {
             let Some((params, ty_args)) = self.instantiate_cand(&cands[cand], &ids, &fstrings, &map) else { continue };
-            let ranks: Option<Vec<u8>> =
+            let ranks: Vec<Option<u8>> =
                 ids.iter().enumerate().map(|(i, id)| self.arg_rank(*id, params[map[i]], fstrings[i])).collect();
-            if let Some(ranks) = ranks {
-                viable.push(Viable { cand, map, ranks, params, ty_args });
+            match ranks.iter().copied().collect::<Option<Vec<u8>>>() {
+                Some(ranks) => viable.push(Viable { cand, map, ranks, params, ty_args }),
+                None if near.is_none() => {
+                    let failed = ranks.iter().enumerate().filter(|(_, r)| r.is_none());
+                    let failed: Vec<(ExprId, TyId)> = failed.map(|(i, _)| (ids[i], params[map[i]])).collect();
+                    if failed.iter().all(|&(id, param)| self.whole_list_for_slice(id, param).is_some()) {
+                        near = Some((cand, failed));
+                    }
+                }
+                None => {}
             }
         }
         let best: Vec<usize> = (0..viable.len())
@@ -257,7 +267,11 @@ impl<'p> Checker<'p> {
                 if fstring { "f-string".to_string() } else { self.ty_str(t) }
             })
             .collect();
-        if viable.is_empty() {
+        if viable.is_empty()
+            && let Some((cand, failed)) = near
+        {
+            self.report_whole_list_args(name, &cands[cand], failed);
+        } else if viable.is_empty() {
             let msg = format!("no overload of `{}` matches the argument types ({})", name, arg_tys.join(", "));
             self.report_candidates(msg, name, cands.iter(), span);
         } else {
@@ -265,6 +279,21 @@ impl<'p> Checker<'p> {
             self.report_candidates(msg, name, viable.iter().map(|v| &cands[v.cand]), span);
         }
         None
+    }
+
+    /// Reports the arguments `failed` (with their parameter types), whole arrays or growable arrays that the
+    /// overload `cand` of `name` would take as slices if they were passed with `&` (D-2026-12-11c), each with its
+    /// fix.
+    fn report_whole_list_args(&mut self, name: &str, cand: &Cand, failed: Vec<(ExprId, TyId)>) {
+        let sig = self.sig_str(name, cand);
+        for (id, param) in failed {
+            let Some(d) = self.whole_list_mismatch(id, param) else { continue };
+            let d = match self.cand_label(cand, format!("the overload `{sig}` takes a slice")) {
+                Some(l) => d.with_label(l),
+                None => d.note(format!("the overload `{sig}` takes a slice")),
+            };
+            self.emit(d);
+        }
     }
 
     /// Checks the arguments of a call with several matching candidates without expectations, except that a slice
@@ -293,15 +322,18 @@ impl<'p> Checker<'p> {
     }
 
     /// The rank of the conversion of the checked argument `id` to the parameter type `param`; an argument that is
-    /// an f-string (`fstring`, checked as its text) converts only to the text types (`format.rs`), a link to its
-    /// temporary text ranking like any other link.
+    /// an f-string (`fstring`, checked as its text) converts only to the text types (`format.rs`), a slice of or a
+    /// link to its temporary text ranking like any other link.
     fn arg_rank(&mut self, id: ExprId, param: TyId, fstring: bool) -> Option<u8> {
         if !fstring {
             return self.coerce_rank(id, param);
         }
         match self.text_conversion(param)? {
             TextConversion::Link => Some(RANK_LINK),
-            TextConversion::Owned | TextConversion::Slice => self.coerce_rank(id, param),
+            // the text is borrowed as a slice (or an `@implicit` `ext` type of one) without `&` (`convert_text`)
+            TextConversion::Slice if self.implicit_ext_repr(param).is_some() => Some(RANK_WIDEN),
+            TextConversion::Slice => Some(RANK_LINK),
+            TextConversion::Owned => self.coerce_rank(id, param),
         }
     }
 

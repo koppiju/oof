@@ -340,7 +340,7 @@ u8 main() {
         return 1
     }
     name := dir.join("notes.txt")
-    Path file = name
+    Path file = &name
     mut w := File::create(file)!!
     w.write_text("first line\n")
     w->close()
@@ -356,7 +356,7 @@ u8 main() {
     io::println(f"{m.size} bytes, a file: {m.kind == fs::Kind::File}")
     io::println(f"{file.file_name() else ""} in {file.parent() else ""}, extension {file.extension() else ""}")
     backup := dir.join("notes.bak")
-    io::println(f"copied {file.copy(backup)!!} bytes")
+    io::println(f"copied {file.copy(&backup)!!} bytes")
     Path missing = "no-such-file"
     n := text_len(missing) catch e {
         io::println(f"error: {e}")

@@ -36,6 +36,7 @@ mod symbols;
 mod traits;
 mod tuples;
 mod union_enums;
+mod whole_slices;
 
 use std::collections::HashSet;
 

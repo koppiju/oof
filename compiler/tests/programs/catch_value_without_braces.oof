@@ -41,7 +41,7 @@ u8 main() {
     u64 g = div(10, 0) catch 5 as u64                   // (div(10, 0) catch 5) as u64
     ?u32 h = div(10, 0) catch none
     io::println(f"{a} {b} {c} {d} {e} {f} {g} {h else 6}")
-    io::println(f"{sum_quotients([0, 10, 0, 20])} {first_quotient([3])} {first_quotient([0, 3])}")
+    io::println(f"{sum_quotients(&[0, 10, 0, 20])} {first_quotient(&[3])} {first_quotient(&[0, 3])}")
     io::println(f"{div(9, 3) catch 0} {div(9, 0) catch fallback}")
     0
 }

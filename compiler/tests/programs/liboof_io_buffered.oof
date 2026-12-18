@@ -54,7 +54,7 @@ u64 read_bytes(File file, usize chunk) !IoErr {
 
 u0 run(Path dir) !IoErr {
     name := dir.join("lines.txt")
-    Path path = name
+    Path path = &name
     write_lines(path)!
     read_lines(File::open(path)!)->try_close()!
     io::println(f"bytes in chunks of 7: {read_bytes(File::open(path)!, 7)!}")
@@ -65,9 +65,9 @@ u0 run(Path dir) !IoErr {
 
 u8 main() {
     tmp := env::var("TMPDIR") else "/tmp"
-    Path base = tmp
+    Path base = &tmp
     dir_name := base.join(f"oof-bufio-{process::pid()}")
-    Path dir = dir_name
+    Path dir = &dir_name
     dir.create_dir() catch e {
         io::println(f"cannot create the directory: {e}")
         return 1

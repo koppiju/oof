@@ -33,8 +33,8 @@ u8 main() {
     mut fig := Figure(new [Chart])
     fig.charts.push(Chart(Text(new [[char]]), Text(new [[char]])))
     ax := &mut fig.charts[0]
-    ax.retitle(numbered(1))
-    ax.retitle(numbered(2))
+    ax.retitle(&numbered(1))
+    ax.retitle(&numbered(2))
     mut names := new [[char]]
     names.push("x".copy())
     io::println(f"{fig.charts[0].title.versions.len} {ticks(names)}")

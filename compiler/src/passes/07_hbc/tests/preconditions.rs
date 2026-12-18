@@ -29,7 +29,7 @@ const BEST: &str = "struct Player([char] name, u32 score)\n\
     &Player best([]Player players) {\n    mut usize top = 0\n    for i in 1..players.len {\n        \
     if players[i].score > players[top].score { top = i }\n    }\n    &players[top]\n}\n\
     u8 main() { mut players := new [Player]\n players.push(Player(\"ada\", 12))\n players.push(Player(\"bob\", 30))\n \
-    p := best(players)\n 0 }\n";
+    p := best(&players)\n 0 }\n";
 
 /// The owner's example of the tour: `top` is below the length on every path except for an empty array.
 #[test]
