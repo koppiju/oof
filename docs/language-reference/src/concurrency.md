@@ -187,7 +187,14 @@ only if no link to it exists. The same holds for the objects owned by a variable
 outside may point into them (links into the variable's own storage are allowed: the context's view protects it).
 
 Isolation is proven statically where possible: when the value's type stores no links (except to shared-mutable
-storage) and owns no objects of a type that any link of the program points into. Otherwise it is checked when the
+storage) and owns no objects of a type that any link of the program points into; or when the value is a variable
+that is *sealed* where it is moved into the context (*preview, D183*): it got a fresh value
+— one without links that nothing links into, or the result of a function that returns only such values or sealed
+variables of its own — and since then only functions that keep it sealed were given a link to it, while no link
+into its objects is left in another variable. A function keeps its link parameter sealed if every link it stores
+through the parameter points into objects the parameter's target owns (among them the objects the function moves
+there), it keeps no such link elsewhere, moves no object away, and has no other parameter with links or owners.
+`push_back` of the list below is such a function, so the list needs no check. Otherwise isolation is checked when the
 context starts, and the check is listed in the report with the code `T`: the check visits the value's ownership
 subtree, discounts the links between its objects, and fails if a counted link from outside points into it or one of
 its links points outside.

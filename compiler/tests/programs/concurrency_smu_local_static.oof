@@ -1,0 +1,21 @@
+//@ run
+// A local `smu` variable used by contexts that are all joined in its scope needs no lifetime check where it is
+// destroyed: the links the contexts were given ended at their joins, and the links of the `lock` blocks with them.
+// `main` is static: no runtime check is left.
+use std.io
+
+u0 add(&smu i64 c, i64 n) {
+    for i in 0..n { lock *c as mut v { v += 1 } }
+}
+
+@static
+u8 main() {
+    smu i64 counter = 0
+    mut workers := new [Promise[u0]]
+    for i in 0..4 { workers.push(context { add(&counter, 100) }) }
+    extra := context { lock counter as mut v { v += 1 } }
+    for w in workers { w->join() }
+    extra->join()
+    lock counter as v { io::println(f"counter {v}") }
+    0
+}

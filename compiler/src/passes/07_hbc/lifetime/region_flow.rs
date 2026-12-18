@@ -60,7 +60,11 @@ impl LinkFlow<'_> {
             ev(Event::Strays { from: from.roots.clone(), opened: false, behind: to.found });
         }
         let into = to.roots;
-        if !into.is_empty() {
+        if into.is_empty() {
+            if !from.roots.is_empty() {
+                ev(Event::OwnersOut(from));
+            }
+        } else {
             let labelled = Some(self.heap_holders(s).into_iter().map(|(_, root)| root).collect());
             ev(Event::Owners { into, from, labelled });
         }
@@ -238,6 +242,15 @@ impl LinkFlow<'_> {
             }
         }
         let dest = if self.owns(destination) { self.place_reach(s, destination).roots } else { BTreeSet::new() };
+        if !matches!(callee, Callee::Intrinsic { .. }) {
+            // owning values moved into the callee leave the regions of the function
+            for a in args.iter().filter(|a| matches!(a, Operand::Move(_))) {
+                let from = self.owner_source(s, a);
+                if !from.roots.is_empty() {
+                    ev(Event::OwnersOut(from));
+                }
+            }
+        }
         match callee {
             Callee::Fn(f) => self.call_events(s, &during, point, *f, dest, ev),
             Callee::Indirect(_) => self.unknown_call(s, args, dest, ev),

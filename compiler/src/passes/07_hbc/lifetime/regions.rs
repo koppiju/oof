@@ -89,6 +89,8 @@
 //! the fully instrumented program. The argument does not depend on which links are counted, so it composes with
 //! the uncounted-holder analysis and the type-level filter (`lifetime`).
 
+mod sealed;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::derived::Derived;
@@ -174,12 +176,20 @@ pub(crate) struct Regions {
     /// members of a destruction group; one place for the other checks)
     checks: HashMap<InstrId, Vec<Tracking>>,
     bodies: HashMap<DefId, FnRegions>,
+    /// the isolation checks of sealed locals moved into contexts ([`sealed`])
+    isolated: HashSet<InstrId>,
 }
 
 impl Regions {
     /// The tracking of the `i`-th place inspected by `check` (untracked if the analysis did not see the check).
     pub(crate) fn tracking(&self, check: InstrId, i: usize) -> &Tracking {
         self.checks.get(&check).and_then(|v| v.get(i)).unwrap_or(&Tracking::Untracked)
+    }
+
+    /// Whether the isolation check `check` moves a sealed local that nothing else links into ([`sealed`]): the
+    /// value is isolated although it stores links.
+    pub(crate) fn isolated(&self, check: InstrId) -> bool {
+        self.isolated.contains(&check)
     }
 
     /// The storage roots the place of the view operation or access check `op` may lie in, judged at the point `at`
@@ -543,7 +553,10 @@ impl FnRegions {
             | Event::Retain(..)
             | Event::StoresInto(_)
             | Event::Mixes { .. }
-            | Event::Departs { .. } => {}
+            | Event::Departs { .. }
+            | Event::StoredIn { .. }
+            | Event::StoredBehind { .. }
+            | Event::OwnersOut(_) => {}
         });
         let ins = states_at_entries(body, &steps);
         // derived links: which holders cannot point into the storage a check inspects or a callee is given
@@ -573,6 +586,21 @@ impl FnRegions {
         let state = state_at(&self.steps, &self.ins, at, after);
         let unknown = self.params.iter().zip(closed).filter(|(_, closed)| !**closed).map(|(p, _)| *p);
         Point { state, unknown_params: unknown.collect() }
+    }
+
+    /// Whether the region of `r` is tracked before the statement (or terminator) at `at`, with no fact about the
+    /// parameters.
+    fn tracked_at(&self, at: Location, r: Root) -> bool {
+        self.point(at, false, &vec![false; self.params.len()]).tracked(r)
+    }
+
+    /// Whether the region of `r` is tracked before the statement (or terminator) at `at` (or `after` it), with no
+    /// fact about the parameters, and none of the regions `labelled` (the labels of the holders and carriers at
+    /// that point) is of its class: no link into its heap storage exists.
+    fn closed_unlinked(&self, at: Location, after: bool, r: Root, labelled: &BTreeSet<Root>) -> bool {
+        let point = self.point(at, after, &vec![false; self.params.len()]);
+        let class = point.state.classes.rep(r);
+        point.tracked(r) && !labelled.iter().any(|l| point.state.classes.rep(*l) == class)
     }
 
     /// The summary of the body (see [`RegionSummary`]): by the classes of all merges of the body, wherever they
@@ -693,7 +721,8 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &
             checks.insert(c.check, c.places.iter().map(|p| point.tracking(p, c, harmless)).collect());
         }
     }
-    Regions { checks, bodies: analyses }
+    let isolated = sealed::analyze(rel, bodies, summaries, &analyses);
+    Regions { checks, bodies: analyses, isolated }
 }
 
 /// The functions whose callers are not all known calls: their address is taken, they run as a context, or they are

@@ -1,6 +1,7 @@
 //@ run
 // A doubly linked list (with internal `prev` links) is moved into a context: it is isolated (no link from outside
-// points into it, its links stay inside), which the isolation check `T` verifies when the context starts.
+// points into it, its links stay inside). The compiler proves it: `push_back` keeps the list sealed, so the
+// isolation check `T` of the context start is not needed.
 use std.io
 
 struct Node(

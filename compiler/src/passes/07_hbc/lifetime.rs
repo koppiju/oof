@@ -36,7 +36,9 @@
 //!
 //! A local that keeps its count because (2) or (3) fails for another check still needs no lifetime check where (1)
 //! holds and no holder may contain a link into it at that check (D160): its count is exact, so it is zero there.
-//! Only escapes (and shared-mutable storage) carry over to every check of the local (`LocalLinks::unseen`).
+//! Only escapes carry over to every check of the local (`LocalLinks::unseen`). This includes shared-mutable locals,
+//! which keep their header for the lock: the links other threads hold are those given to contexts, which end at
+//! the join of a quiet context and are escapes otherwise.
 //!
 //! (Implemented in [`header_free`].)
 //!

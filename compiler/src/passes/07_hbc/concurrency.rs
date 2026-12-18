@@ -6,7 +6,8 @@
 //!   bookkeeping, erased with the other views where no remaining check observes them (`access`).
 //! - **Isolation** (`T`) is proven for a value whose type stores no links (except to shared-mutable storage) and
 //!   owns no heap objects of a type that any link of the program may point into (`lifetime::linkable_roots`): then
-//!   no link can connect the value with other storage.
+//!   no link can connect the value with other storage. It is also proven for a whole local that is *sealed* where
+//!   it is moved into the context (`lifetime::regions::sealed`): all its links stay inside it.
 //! - **Lock acquisitions** (`K`) stay: they wait while another thread holds a conflicting lock.
 //! - **Deadlock checks** (`D`, rule D45: a thread never waits while it holds a lock). The *held locks* of every
 //!   point of a body are the `lock` blocks on shared-mutable storage around it (a forward analysis, as an interval
@@ -92,7 +93,11 @@ pub(crate) fn classify(
                             let linking = Linking { check: id, holders, in_loop: cyclic[b] };
                             held_links(rel, body, &linking, INTO_CHECKED_STORAGE)
                         };
-                        verdicts.insert(id, isolation(rel, body, a.mode, op, &linkable, tracking, &held));
+                        let v = match regions.isolated(id) {
+                            true => Verdict::Proven,
+                            false => isolation(rel, body, a.mode, op, &linkable, tracking, &held),
+                        };
+                        verdicts.insert(id, v);
                     }
                 }
             }

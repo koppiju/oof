@@ -1,0 +1,78 @@
+//@ run
+// Doubly linked lists moved into contexts without an isolation check: every list is built by functions that keep it
+// sealed (all links they store into it point into its own nodes), so it is isolated where the context starts. The
+// builder returns a fresh isolated list, and `l` gets a new one in every round.
+use std.io
+
+struct Node(
+    i32 value,
+    ?*Node next,
+    ?&mut Node prev,
+)
+
+struct List(
+    ?*Node head,
+    ?&mut Node tail,
+    usize len,
+)
+
+impl List {
+    List empty() { List(none, none, 0) }
+
+    u0 mut.push_back(i32 value) {
+        mut node := new Node(value, none, this.tail)
+        &mut Node new_tail = &mut *node
+        if some(t) = this.tail {
+            t.next = some(node)
+        } else {
+            this.head = some(node)
+        }
+        this.tail = some(new_tail)
+        this.len += 1
+    }
+
+    i64 .sum_backwards() {
+        mut i64 s = 0
+        mut ?&Node cur = this.tail
+        while some(n) = cur {
+            s += n.value
+            cur = n.prev
+        }
+        s
+    }
+
+    u0 mut.fill(i32 n) { for i in 1..=n { this.push_back(i) } }
+
+    List range(i32 n) {
+        mut l := List::empty()
+        l.fill(n)
+        l
+    }
+}
+
+Promise[i64] worker(i32 n) {
+    mut l := List::range(n)
+    l.push_back(1000)
+    context {
+        mut list := l
+        list.sum_backwards()
+    }
+}
+
+u8 main() {
+    mut workers := new [Promise[i64]]
+    for k in 1..=3 { workers.push(worker(10 * k)) }
+    for w in workers { io::println(f"{w->join()}") }
+    mut i64 total = 0
+    for k in 1..=3 {
+        mut l := List::empty()
+        l.fill(k)
+        p := context {
+            mut list := l
+            list.sum_backwards()
+        }
+        total += p->join()
+    }
+    io::println(f"{total}")
+    0
+}

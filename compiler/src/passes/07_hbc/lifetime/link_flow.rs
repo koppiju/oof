@@ -286,6 +286,22 @@ pub(crate) enum Event {
         op: InstrId,
         targets: BTreeSet<Tgt>,
     },
+    /// link values with the targets `links` are stored into the region of the tracked local `carrier`: directly
+    /// (`via` is empty), or through a link with one of the targets `via` (for the sealed regions, `sealed`)
+    StoredIn {
+        carrier: Local,
+        via: BTreeSet<Tgt>,
+        links: BTreeSet<Tgt>,
+    },
+    /// link values with the targets `links` are stored into storage that belongs to no local of the function, which
+    /// links with the targets `into` point into (for the sealing summaries, `sealed`)
+    StoredBehind {
+        into: BTreeSet<Tgt>,
+        links: BTreeSet<Tgt>,
+    },
+    /// a value that owns heap storage moves out of the regions `from` into storage that lies in no region of the
+    /// function, or into a callee (for the sealed regions, `sealed`)
+    OwnersOut(Reach),
 }
 
 /// What a check that reads link counts of heap storage inspects, for the region analysis.
@@ -349,6 +365,19 @@ pub(crate) struct LinkFlow<'r> {
     /// *lodged* (see the module documentation): the function moves owned storage only into the storage its link
     /// parameters point into and into its result (`Summaries::settles`)
     lodging: bool,
+    /// the link parameters their functions seal (`sealed`): such a callee stores into what the argument gives
+    /// access to only links into that storage. Only the analysis of sealed regions sets it
+    sealing: Option<&'r Sealing>,
+}
+
+/// What the analysis of sealed regions (`sealed`) knows about the functions of the program.
+#[derive(Debug, Default)]
+pub(crate) struct Sealing {
+    /// per function, the link parameters it seals
+    pub params: std::collections::HashMap<DefId, Vec<bool>>,
+    /// the functions that return a fresh isolated value: all its links stay inside it and nothing links into it
+    /// (`false`: the value contains no link at all)
+    pub fresh: std::collections::HashMap<DefId, bool>,
 }
 
 /// Places named by a runtime operation (whose roots' metadata it may read or write).
@@ -381,7 +410,12 @@ impl<'r> LinkFlow<'r> {
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body, summaries: &'r Summaries) -> LinkFlow<'r> {
         let (promises, contained) = (Promises::new(rel, body), contained_pointers(rel, body));
         let lodging = summaries.settles(body.owner);
-        LinkFlow { rel, body, summaries, pin_in_place: false, promises, contained, lodging }
+        LinkFlow { rel, body, summaries, pin_in_place: false, promises, contained, lodging, sealing: None }
+    }
+
+    /// The analysis with the labels of the links that sealing callees store (see [`Self::sealed_stores`]).
+    pub(super) fn with_sealing(self, sealing: &'r Sealing) -> LinkFlow<'r> {
+        LinkFlow { sealing: Some(sealing), ..self }
     }
 
     /// The analysis in [`Self::pin_in_place`] mode.
@@ -606,7 +640,12 @@ impl<'r> LinkFlow<'r> {
                     Self::mark_departed(s);
                 }
             }
-            Pos::In { local, .. } => self.store_in(s, local, tg, into.whole, ev),
+            Pos::In { local, .. } => {
+                if !tg.is_empty() {
+                    ev(Event::StoredIn { carrier: local, via: BTreeSet::new(), links: tg.clone() });
+                }
+                self.store_in(s, local, tg, into.whole, ev)
+            }
             Pos::At(at) => {
                 // an object in heap storage lies in the region of some carrier, as long as none has left
                 let anywhere = !Self::departed(s);
@@ -620,9 +659,11 @@ impl<'r> LinkFlow<'r> {
                     return;
                 }
                 for x in self.writable(s, &inside) {
+                    ev(Event::StoredIn { carrier: x, via: inside.clone(), links: tg.clone() });
                     self.store_in(s, x, tg.clone(), false, ev);
                 }
                 if !outside.is_empty() {
+                    ev(Event::StoredBehind { into: outside.clone(), links: tg.clone() });
                     // links derived from the parameters stored behind parameters are the `mixes` summary, and
                     // lodged links the `lodges` summary: they tell the callers exactly what is stored where;
                     // anything else is a link they cannot follow
@@ -704,6 +745,9 @@ impl<'r> LinkFlow<'r> {
         }
         if f.and_then(|f| sums.uses_metadata(f, i)) != Some(false) {
             ev(Event::Uses(self.reachable(s, t)));
+        }
+        if arg.link && f.is_some_and(|f| self.seals(f, i)) {
+            return self.sealed_stores(s, t);
         }
         if f.and_then(|f| sums.stores_into(f, i)) != Some(false) {
             self.foreign_stores(s, t, ev);
@@ -791,7 +835,7 @@ impl<'r> LinkFlow<'r> {
     }
 
     /// The links an operand gives a callee.
-    fn arg(&self, s: &Pts, op: &Operand) -> Arg {
+    pub(super) fn arg(&self, s: &Pts, op: &Operand) -> Arg {
         let ty = op.place().and_then(|p| self.rel.place_ty(&self.body.locals, p));
         Arg {
             targets: self.operand_targets(s, op).unwrap_or_default(),
@@ -808,6 +852,30 @@ impl<'r> LinkFlow<'r> {
             s.entry(x).or_default().insert(Tgt::Other);
         }
         ev(Event::StoresInto(reached));
+    }
+
+    /// Whether the function `f` seals its link parameter `i` (only known to the analysis of sealed regions).
+    pub(super) fn seals(&self, f: DefId, i: usize) -> bool {
+        self.sealing.and_then(|s| s.params.get(&f)).and_then(|v| v.get(i)).copied().unwrap_or(false)
+    }
+
+    /// Whether the function `f` returns a fresh isolated value, and whether that value may contain links (only
+    /// known to the analysis of sealed regions).
+    pub(super) fn returns_fresh(&self, f: DefId) -> Option<bool> {
+        self.sealing.and_then(|s| s.fresh.get(&f)).copied()
+    }
+
+    /// A callee that seals the parameter it is given a link with the `targets` for keeps no link, and stores into
+    /// the storage it reaches only links it found there, links into heap storage owned by the target, and links
+    /// into objects it moved there: all of them point at what the argument reaches or into storage owned by it.
+    fn sealed_stores(&self, s: &mut Pts, targets: &BTreeSet<Tgt>) {
+        let reached = self.reachable(s, targets);
+        let found = reached.difference(targets).copied();
+        let labels: BTreeSet<Tgt> = reached.iter().map(|t| t.owned()).chain(found).collect();
+        let into: BTreeSet<Tgt> = reached.into_iter().filter(|t| self.may_store_links(*t)).collect();
+        for x in self.writable(s, &into) {
+            s.entry(x).or_default().extend(labels.iter().copied());
+        }
     }
 
     /// A call of `f` (`None`: an unknown function), given `args`, which may take owned storage out of the regions
@@ -945,6 +1013,23 @@ impl<'r> LinkFlow<'r> {
         }
     }
 
+    /// The locals moved as a whole into a call that are not exposed before it, while no argument gives the callee a
+    /// link to their frame storage: what the callee does with the links in the moved value concerns the heap
+    /// storage that leaves with the value, not the local, which may hold a new value later. (Only the analysis of
+    /// sealed regions makes this distinction.)
+    fn unexposed_moves(&self, s: &Pts, args: &[Operand], given: &[Arg]) -> BTreeSet<Local> {
+        if self.sealing.is_none() {
+            return BTreeSet::new();
+        }
+        let reached: BTreeSet<Tgt> = given.iter().flat_map(|a| self.reachable(s, &a.targets)).collect();
+        let whole = |a: &Operand| match a {
+            Operand::Move(p) => p.whole_local().filter(|_| p.global.is_none()),
+            _ => None,
+        };
+        let exposed = |h: &Local| s.get(h).is_some_and(|t| t.contains(&Tgt::Exposed));
+        args.iter().filter_map(whole).filter(|h| !exposed(h) && !reached.contains(&Tgt::Local(*h))).collect()
+    }
+
     /// The local whose frame storage `p` lies in, if it does not leave it.
     fn local_root(&self, p: &Place) -> Option<Local> {
         (p.global.is_none() && self.rel.first_crossing(&self.body.locals, p).1 == Crossing::None).then_some(p.local)
@@ -1022,6 +1107,7 @@ impl<'r> LinkFlow<'r> {
             Callee::Fn(f) => self.lodged_by(s, *f, &given, destination, ev),
             _ => BTreeSet::new(),
         };
+        let unexposed = self.unexposed_moves(s, args, &given);
         // a function may return a link it is given, one it reads from what it is given, or one into storage owned
         // by what it reaches; and, unless its summary says otherwise, any other link
         let derived_only = matches!(callee, Callee::Fn(f) if self.summaries.returns_foreign(*f) == Some(false));
@@ -1078,6 +1164,9 @@ impl<'r> LinkFlow<'r> {
                 && let Some(h) = p.whole_local()
             {
                 Self::clear(s, h);
+                if unexposed.contains(&h) {
+                    s.remove(&h);
+                }
             }
         }
         // an owning value moved into a callee that keeps owned storage in what its parameters give access to (see
@@ -1090,6 +1179,12 @@ impl<'r> LinkFlow<'r> {
         let leaves = |a: &Operand| matches!(a, Operand::Move(p) if self.owns(p));
         if keeps && args.iter().any(leaves) {
             Self::depart(s, ev);
+        }
+        // the links in a fresh isolated value point into the heap storage it owns, which the destination owns now
+        if let (Callee::Fn(f), Some(d)) = (callee, destination.whole_local())
+            && let Some(links) = self.returns_fresh(*f)
+        {
+            result = if links { [Tgt::Owned(d)].into() } else { BTreeSet::new() };
         }
         let carries = self.rel.place_ty(&self.body.locals, destination).is_some_and(|t| self.rel.carries_links(t));
         self.assign(s, destination, if carries { result } else { BTreeSet::new() }, ev);
@@ -1155,7 +1250,7 @@ impl<'r> LinkFlow<'r> {
     }
 
     /// The in-state of every block.
-    fn solve(&self) -> Vec<Option<Pts>> {
+    pub(super) fn solve(&self) -> Vec<Option<Pts>> {
         let join = |acc: &mut Pts, new: &Pts| {
             let mut changed = false;
             for (h, t) in new {
@@ -1203,10 +1298,10 @@ impl<'r> LinkFlow<'r> {
 }
 
 /// The links an argument gives a callee.
-struct Arg {
-    targets: BTreeSet<Tgt>,
+pub(super) struct Arg {
+    pub targets: BTreeSet<Tgt>,
     /// the argument is a link (or slice); otherwise a value that carries links
-    link: bool,
+    pub link: bool,
 }
 
 /// How link values are stored somewhere ([`LinkFlow::store`]).
@@ -1337,6 +1432,6 @@ pub(super) fn owned_only(crossings: &[(usize, Crossing)]) -> bool {
 
 /// The local whose whole value a move out of `p` takes: the local itself, or its payload (of an optional, which
 /// leaves `none`, or of a fallible call's result, which is not used afterwards).
-fn moved_holder(p: &Place) -> Option<Local> {
+pub(super) fn moved_holder(p: &Place) -> Option<Local> {
     (p.global.is_none() && p.projection.iter().all(|x| matches!(x, Projection::Payload))).then_some(p.local)
 }
