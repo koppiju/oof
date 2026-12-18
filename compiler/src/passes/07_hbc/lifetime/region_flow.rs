@@ -97,6 +97,18 @@ impl LinkFlow<'_> {
         self.reachable(s, &found)
     }
 
+    /// [`Self::found_through`] for the callee of the call `call`, at any time while it runs: also what it reaches
+    /// through the links it parks behind the argument itself ([`Self::parked_by`]).
+    fn found_during(&self, s: &Pts, call: &Call, behind: usize) -> BTreeSet<Tgt> {
+        let Some(arg) = call.args.get(behind) else { return BTreeSet::new() };
+        let mut out = self.found_through(s, arg);
+        if let Some(parked) = call.parked.get(behind).filter(|p| !p.is_empty()) {
+            out.extend(self.reachable(s, parked));
+            out.extend(parked.iter().filter(|t| **t == Tgt::Other));
+        }
+        out
+    }
+
     /// The callee may move owning values between the regions of its slots and storage it reaches through the links
     /// found behind its parameters (`RegionSummary::strays`, `stray_opens`): the regions that storage may lie in
     /// merge with the regions of the slots, or are opened if what arrives there may be linked from anywhere; what
@@ -104,8 +116,10 @@ impl LinkFlow<'_> {
     fn stray_events(&self, s: &Pts, call: &Call, summary: &RegionSummary, ev: Sink) {
         let result = summary.class.len() - 1;
         for (slot, behind) in &summary.strays {
-            let Some(arg) = call.args.get(*behind) else { continue };
-            let there = Reach::of_targets(&self.found_through(s, arg));
+            if *behind >= call.args.len() {
+                continue;
+            }
+            let there = Reach::of_targets(&self.found_during(s, call, *behind));
             // the regions of the slot, and whether the callee can move owning values into them
             let (here, writable) = match call.reaches.get(*slot) {
                 Some(a) => (a.reach.clone(), a.link),
@@ -128,8 +142,8 @@ impl LinkFlow<'_> {
         // owning values the callee moves between places it finds behind these parameters: the regions found there
         // are one from here on, and what lies behind a parameter of this function is its callers' to connect
         let mut shuffled = Reach::default();
-        for arg in summary.shuffles.iter().filter_map(|behind| call.args.get(*behind)) {
-            shuffled.extend(&Reach::of_targets(&self.found_through(s, arg)));
+        for behind in &summary.shuffles {
+            shuffled.extend(&Reach::of_targets(&self.found_during(s, call, *behind)));
         }
         if !shuffled.found.is_empty() {
             self.arrives_behind(&shuffled, &shuffled.found, ev);
@@ -137,8 +151,8 @@ impl LinkFlow<'_> {
         if !shuffled.roots.is_empty() {
             ev(Event::Owners { into: shuffled.roots.clone(), from: shuffled, labelled: None });
         }
-        for arg in summary.stray_opens.iter().filter_map(|behind| call.args.get(*behind)) {
-            let there = Reach::of_targets(&self.found_through(s, arg));
+        for behind in &summary.stray_opens {
+            let there = Reach::of_targets(&self.found_during(s, call, *behind));
             if !there.found.is_empty() {
                 ev(Event::Strays { from: BTreeSet::new(), opened: true, behind: there.found });
             }
@@ -452,7 +466,17 @@ impl LinkFlow<'_> {
         if !linked.is_empty() {
             ev(Event::HeapLink(linked));
         }
-        self.stray_events(s, &Call { args, reaches: &reaches, dest: &dest }, summary, ev);
+        if !summary.keeps_found_storage() {
+            let given: Vec<_> = args.iter().map(|a| self.arg(s, a)).collect();
+            let mut parked = self.parked_by(s, f, &given);
+            // a link the callee stores there that its callers cannot follow leads into storage nobody tracks
+            for (i, parked) in parked.iter_mut().enumerate() {
+                if self.summaries.stores_into(f, i) != Some(false) {
+                    parked.insert(Tgt::Other);
+                }
+            }
+            self.stray_events(s, &Call { args, reaches: &reaches, dest: &dest, parked: &parked }, summary, ev);
+        }
         ev(Event::CallSite(CallSite { callee: f, args: reaches, holders: self.heap_holders(during) }));
     }
 
@@ -557,6 +581,8 @@ struct Call<'c> {
     args: &'c [Operand],
     reaches: &'c [ArgReach],
     dest: &'c BTreeSet<Root>,
+    /// per argument, the targets of the links the callee may park behind it (`LinkFlow::parked_by`)
+    parked: &'c [BTreeSet<Tgt>],
 }
 
 /// Whether the terminator is a call whose result is stored into the whole local `l`.

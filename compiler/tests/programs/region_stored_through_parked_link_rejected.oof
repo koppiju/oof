@@ -1,0 +1,29 @@
+//@ compile-fail: destroying `_gone` at the end of the scope, but `keep` may still link into it and is used afterwards
+// `grab` parks the link of its second argument behind the first and stores a link it takes through the parked one
+// behind the third: the effects of the first argument come first, when nothing is parked yet.
+use std.io
+
+struct Item(i64 w)
+struct Room([*Item] items)
+struct Player(&mut Room here)
+struct Shelf(?&mut Room spot)
+struct Keep(?&Item l)
+// a link taken through the parked link is stored behind a third parameter
+u0 grab(&mut Shelf s, &mut Player p, &mut Keep k) {
+    s.spot = some(p.here)
+    if some(r) = s.spot { k.l = some(&*r.items[0]) }
+    s.spot = none
+}
+u8 main() {
+    room1 := new Room(new [*Item])
+    room1.items.push(new Item(7))
+    mut keep := Keep(none)
+    {
+        mut player := Player(&mut *room1)
+        mut shelf := Shelf(none)
+        grab(&mut shelf, &mut player, &mut keep)
+    }
+    { _gone := room1.items.pop()?! }
+    io::println(f"{keep.l?!.w}")
+    0
+}
