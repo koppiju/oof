@@ -8,10 +8,14 @@ text. It is not a value of its own: it is formatted where it is used, without al
 
 - the argument of `io::print` / `io::println` (written to standard output) and of `io::eprint` / `io::eprintln`
   (standard error, *since 0.0.8*), see [`std.io`](../../../stdlib-reference/book/io.html),
-- the argument of `out.write(..)` in an implementation of `Fmt` (written to the formatter `out`), or
-- the receiver of `.to_str()`, which collects the text in a new growable array `[char]`.
+- the argument of `out.write(..)` in an implementation of `Fmt` (written to the formatter `out`),
+- the receiver of `.to_str()`, which collects the text in a new growable array `[char]`, or
+- where text `[char]` or `[]char` is expected (*since 0.0.8*): an argument, a declaration with a type, a return
+  value, a field of a constructor, ...; the f-string is converted as with `.to_str()` (see
+  [Conversions](../types/conversions.md#growable-arrays)).
 
-Anywhere else an f-string is an error with a fix that appends `.to_str()`. These sinks also take a single value
+Anywhere else (where no text type is expected, e.g. `s := f".."`) an f-string is an error with a fix that appends
+`.to_str()`. These sinks also take a single value
 instead of an f-string: `io::println(x)` is `io::println(f"{x}")`.
 
 ```oof
@@ -20,7 +24,7 @@ n := 42
 io::println(f"{name}: {n} = 0x{n:x} = 0b{n:b}")    // oof: 42 = 0x2a = 0b101010
 io::println(f"[{n:>6}] [{n:<6}] [{n:^6}] [{n:06}]") // [    42] [42    ] [  42  ] [000042]
 io::println(f"{3.14159:.2} {{braces}}")             // 3.14 {braces}
-[char] label = f"item {n}".to_str()
+[char] label = f"item {n}"                         // a new [char], like f"item {n}".to_str()
 ```
 
 ## Holes

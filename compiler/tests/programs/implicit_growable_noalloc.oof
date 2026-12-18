@@ -1,0 +1,11 @@
+//@ compile-fail: the implicit conversion to a growable array `[char]` allocates a new buffer (a slice `[]char` would take the value without a copy)
+// The implicit conversion to a growable array allocates, which a `@noalloc` function must not do.
+u0 keep([char] s) { }
+
+@noalloc
+u0 log() { keep("message") }
+
+u8 main() {
+    log()
+    0
+}

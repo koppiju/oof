@@ -19,7 +19,7 @@ pub struct Formatter(#mut u8 sink, u1 alt)
 
 pub trait Fmt {
     u0 .fmt(&mut Formatter out)
-    [char] .to_str() { f"{this}".to_str() }
+    [char] .to_str() { f"{this}" }
 }
 ```
 

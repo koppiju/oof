@@ -1,0 +1,9 @@
+//@ compile-fail: a link to an array converts to a growable array `[[char]]` only if its elements are copy values
+// A link to an array of move elements does not convert: the conversion would have to copy them.
+u0 keep([[char]] names) { }
+
+u8 main() {
+    [[char]; 1] a = ["ada"]
+    keep(&a)
+    0
+}

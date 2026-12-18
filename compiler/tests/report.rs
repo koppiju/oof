@@ -297,3 +297,12 @@ fn site_reports_list_what_breaks_a_capability() {
     assert!(panics.contains("an allocation panics when memory is exhausted"), "{panics}");
     assert!(!panics.contains("acquires a lock"), "{panics}");
 }
+
+/// `--report=allocs` lists every implicit conversion to a growable array at the converted expression.
+#[test]
+fn site_report_lists_implicit_conversions_to_growable_arrays() {
+    let (allocs, _) = check_output("implicit_growable.oof", &["--report=allocs"]);
+    let conversion = "the implicit conversion to a growable array `[char]` allocates a new buffer";
+    assert!(allocs.contains(&format!("implicit_growable.oof:34:25: in `main`: {conversion}")), "{allocs}");
+    assert!(allocs.contains("in `bytes`: the implicit conversion to a growable array `[u8]`"), "{allocs}");
+}

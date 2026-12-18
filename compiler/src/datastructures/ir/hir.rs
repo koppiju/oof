@@ -204,6 +204,10 @@ pub enum Coercion {
     OptionalOwnerToLink,
     /// `[T; N]` or `[T]` place → `[]T` / `[]mut T`
     ToSlice,
+    /// `[T; N]`, or `&[T; N]` with copy elements, → `[T]`: a new growable array with the elements. The operand is
+    /// the collecting `for` loop that moves or copies them into it, of type `[T]` too; the node marks its
+    /// allocations as those of an implicit conversion (for the capability check and its reports)
+    ToGrowable,
     /// `T` → `?T`
     WrapSome,
     /// `none` to a specific optional type, `never` to any type

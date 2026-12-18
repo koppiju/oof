@@ -19,6 +19,17 @@ pub(super) const RANK_LINK: u8 = 1;
 pub(super) const RANK_WIDEN: u8 = 2;
 /// `T` → `?T`, `none` → `?T`
 pub(super) const RANK_WRAP: u8 = 3;
+/// `[T; N]`, `&[T; N]` → `[T]`: allocates and copies, so every other conversion is preferred
+pub(super) const RANK_ALLOC: u8 = 4;
+
+/// Whether a conversion may allocate a new growable array (`growable.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Allocating {
+    /// where the target type is given by the context (a declaration, a parameter, a return type, ...)
+    Allowed,
+    /// where expressions meet in a common type (operands, branches): no `[T]` was asked for
+    Excluded,
+}
 
 /// Whether every value of `a` is a value of `b` (and the widening is implicit: `usize`/`isize`/64-bit types
 /// never widen implicitly).
@@ -266,7 +277,13 @@ impl<'p> Checker<'p> {
 
     /// Tries to convert `e` to type `to`. With `commit`, inference variables are bound and `Coerce` nodes are
     /// created; otherwise only the rank of the conversion is computed.
-    pub(super) fn coerce_impl(&mut self, e: ExprId, to: TyId, commit: bool) -> Option<(ExprId, u8)> {
+    pub(super) fn coerce_impl(
+        &mut self,
+        e: ExprId,
+        to: TyId,
+        commit: bool,
+        allocating: Allocating,
+    ) -> Option<(ExprId, u8)> {
         let from = self.resolve(self.ety(e));
         let to = self.resolve(to);
         if let Some(r) = self.eq_infer(from, to, commit) {
@@ -366,11 +383,18 @@ impl<'p> Checker<'p> {
             }
             _ => {}
         }
+        // `[T; N]`, `&[T; N]` → `[T]`, a new growable array
+        if let (TyKind::Buffer(elem), Allocating::Allowed) = (&tk, allocating)
+            && let Some(source) = self.growable_source(e, from, *elem, commit)
+        {
+            let id = if commit { self.convert_to_growable(e, source, to, *elem) } else { e };
+            return Some((id, RANK_ALLOC));
+        }
         // an `ext` type and its representation, if declared `@implicit` (D150)
         if self.ext_converts(from, to, false, commit) {
             return Some((mk(self, Coercion::Reinterpret, e), RANK_WIDEN));
         }
-        if let Some(r) = self.coerce_through_ext(e, to, commit) {
+        if let Some(r) = self.coerce_through_ext(e, to, commit, allocating) {
             return Some(r);
         }
         // `T` → `?T`; a new owner `*mut T` may be frozen on the way (`?*T x = new T(..)`)
@@ -385,12 +409,18 @@ impl<'p> Checker<'p> {
     /// The conversion of a value to an `@implicit` `ext` type `N` through its representation `S` (D198): a value
     /// that converts implicitly to `S` (by a conversion of its own, not through another `ext` type) converts to `N`.
     /// So a string literal and a growable array `[char]` convert to `@implicit ext []char as Path`, without a copy.
-    fn coerce_through_ext(&mut self, e: ExprId, to: TyId, commit: bool) -> Option<(ExprId, u8)> {
+    fn coerce_through_ext(
+        &mut self,
+        e: ExprId,
+        to: TyId,
+        commit: bool,
+        allocating: Allocating,
+    ) -> Option<(ExprId, u8)> {
         let repr = self.implicit_ext_repr(to)?;
         if self.implicit_ext_repr(repr).is_some() {
             return None;
         }
-        let (value, rank) = self.coerce_impl(e, repr, commit)?;
+        let (value, rank) = self.coerce_impl(e, repr, commit, allocating)?;
         let id = match commit {
             true => self.add_derived_expr(ExprKind::Coerce { kind: Coercion::Reinterpret, expr: value }, to, e),
             false => e,
@@ -445,12 +475,17 @@ impl<'p> Checker<'p> {
 
     /// The rank of converting `e` to `to`, or `None` if it is not convertible.
     pub(super) fn coerce_rank(&mut self, e: ExprId, to: TyId) -> Option<u8> {
-        self.coerce_impl(e, to, false).map(|r| r.1)
+        self.coerce_impl(e, to, false, Allocating::Allowed).map(|r| r.1)
     }
 
     /// Converts `e` to `to` if possible (binding inference variables).
     pub(super) fn try_coerce(&mut self, e: ExprId, to: TyId) -> Option<ExprId> {
-        self.coerce_impl(e, to, true).map(|r| r.0)
+        self.coerce_impl(e, to, true, Allocating::Allowed).map(|r| r.0)
+    }
+
+    /// Converts `e` to `to` if possible without allocating, where expressions meet in a common type.
+    fn try_coerce_in_place(&mut self, e: ExprId, to: TyId) -> Option<ExprId> {
+        self.coerce_impl(e, to, true, Allocating::Excluded).map(|r| r.0)
     }
 
     /// Converts `e` to `to`, reporting a type mismatch if that is impossible.
@@ -527,7 +562,10 @@ impl<'p> Checker<'p> {
         };
         let notes = match note {
             Some(n) => vec![n.to_string()],
-            None => numeric_mismatch_notes(&fk, &tk),
+            None => match self.growable_mismatch_notes(from, to) {
+                Some(notes) => notes,
+                None => numeric_mismatch_notes(&fk, &tk),
+            },
         };
         let d = Diag::error(self.module, span, msg).local_label(span, format!("this has type `{fs}`"));
         let mut d = match self.ext_mismatch(d, e, from, to) {
@@ -562,12 +600,12 @@ impl<'p> Checker<'p> {
         }
         let lt = self.resolve(lt);
         if self.types.kind(lt) != &TyKind::Never
-            && let Some(r2) = self.try_coerce(r, lt)
+            && let Some(r2) = self.try_coerce_in_place(r, lt)
         {
             return Some((l, r2, lt));
         }
         let rt = self.resolve(rt);
-        if let Some(l2) = self.try_coerce(l, rt) {
+        if let Some(l2) = self.try_coerce_in_place(l, rt) {
             return Some((l2, r, rt));
         }
         // values of any two error sets can be compared (`docs/language-reference/src/items/errsets.md#error-sets-as-types`)
@@ -597,10 +635,10 @@ impl<'p> Checker<'p> {
             candidates.push(slice);
         }
         for cand in candidates {
-            let ok = branches.iter().all(|b| self.coerce_rank(*b, cand).is_some());
+            let ok = branches.iter().all(|b| self.coerce_impl(*b, cand, false, Allocating::Excluded).is_some());
             if ok {
                 for b in branches.iter_mut() {
-                    *b = self.try_coerce(*b, cand).unwrap_or(*b);
+                    *b = self.try_coerce_in_place(*b, cand).unwrap_or(*b);
                 }
                 return Some(self.resolve(cand));
             }

@@ -56,6 +56,8 @@ impl Builder<'_, '_> {
             }
             ExprKind::Intrinsic { kind, args } => self.intrinsic_into(dest, *kind, args),
             ExprKind::Coerce { kind: Coercion::ImplicitCtor(def), expr } => self.call_into(dest, *def, &[*expr]),
+            // the collecting loop that fills the new growable array
+            ExprKind::Coerce { kind: Coercion::ToGrowable, expr } => self.expr_into(dest, *expr),
             ExprKind::New(x) if matches!(self.kind(hir.expr(e).ty), TyKind::Buffer(_)) => {
                 self.buffer_literal_into(dest, *x)
             }

@@ -26,6 +26,9 @@ exist; they are never chained.
 | `&[T; N]`, `&[T]` | `[]T` | slice of all elements of the linked array or buffer |
 | `&mut [T; N]`, `&mut [T]` | `[]mut T` (or `[]T`) | |
 | string literal `&[char; N]` | `[]char` | the slice of the literal's static storage (*since 0.0.7*) |
+| `[T; N]` | `[T]` | a new growable array; the elements are moved in (copied if they are copy values of a place) (*since 0.0.8*, see [Growable arrays](#growable-arrays)) |
+| `&[T; N]`, `&mut [T; N]` with copy `T`, string literals | `[T]` | a new growable array with copies of the elements (*since 0.0.8*) |
+| f-string | `[char]`, `[]char` | the formatted text in a new `[char]`, as with `.to_str()` (*since 0.0.8*, see [f-strings](../expr/format.md)) |
 | `?*T`, `?*mut T` | `?&T` (`?&mut T` from a `?*mut T` that is not frozen) | optional link to the owner's target |
 | `T` | `?T` | wraps in `some`; a `*mut T` may freeze on the way (`?*T x = new T(..)`) |
 | `none` | `?T` | |
@@ -51,6 +54,39 @@ statement, or until the end of the variable's scope if the conversion initialize
 []u32 s = &a              // &[u32; 3] converts to []u32
 &Point r = new Point(1, 2) // the owner is stored in a temporary that lives as long as r
 ```
+
+### Growable arrays
+
+*Since 0.0.8.* Where a growable array `[T]` is expected, an array `[T; N]`, a link to an array of copy elements
+`&[T; N]` (in particular a string literal) and an f-string (into `[char]`) convert to a new growable array: a new
+buffer is allocated and the elements are moved or copied into it. Text needs no `.to_str()` or `.copy()` any more:
+
+```oof
+mut names := Map[u32, [char]]()
+discard names.insert(0, "hansi")      // the literal is copied into a new [char]
+[char] label(u32 n) { f"item {n}" }    // the f-string becomes the returned [char]
+[u8] bytes() { [u8; 3] a = [1, 2, 3]; a }
+```
+
+- The conversion applies only where the target type is given: a declaration with a type, an assignment, an argument,
+  a return value, a field of a constructor, an element of a list literal, the right operand of `??`, `as`. It never
+  applies where expressions meet in a common type (the operands of `==`, the branches of an `if` without expected
+  type) and not to the receiver of a method call, whose method is looked up on the receiver's own type:
+  `x := "abc"` stays a `&[char; 3]`, and `buf == "abc"` compares without allocating.
+- Every other conversion is preferred: an overload taking a slice `[]T` wins over one taking `[T]`.
+- A link copies the elements, so they must be copy values: `&[[char]; 2]` does not convert to `[[char]]` (pass
+  the array itself to move its elements).
+- A slice `[]T` and a link `&[T]` to a growable array do *not* convert: that would copy a sequence of any length
+  without a trace in the code. Copy them explicitly with `s.to_array()` (`s.copy()` for text).
+- The conversion allocates: in a [`@noalloc`](../items/capabilities.md) function it is an error like `new` or
+  `push`, labelled at the converted expression, and `--report=allocs` lists it. Take a slice parameter `[]T` where
+  the value is only read, which needs no copy. Hybrid borrow checking adds no runtime check for it: the elements are
+  pushed onto a buffer that no link can reach yet.
+
+Rationale: text is the common case — string literals are links to static storage, but containers and structs own
+their text as `[char]` — and the explicit copies (`"..".copy()`, `f"..".to_str()`) were noise. The conversion
+stays visible where it matters: only fixed-size sources convert, so the cost is bounded by the source text, and the
+capability check and the reports name every one.
 
 `u32`/`i32` do not convert implicitly to `f32` (16 777 217 is the first integer `f32` cannot represent), and the
 64-bit integers `u64`, `i64`, `usize`, `isize` convert implicitly to no floating point type; `as` converts them with

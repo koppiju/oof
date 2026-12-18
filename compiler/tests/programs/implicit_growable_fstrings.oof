@@ -1,0 +1,20 @@
+//@ run
+// f-strings become text `[char]` where text is expected, as with `.to_str()` (book: `expr/format.md`).
+use std.io
+
+struct Entry([char] key, u32 n)
+
+u0 take([char] s) { io::println(s) }
+u0 view([]char s) { io::println(s) }
+[char] label(u32 n) { f"item {n}" }
+
+u8 main() {
+    take(f"owned {1}")
+    view(f"viewed {2}")
+    e := Entry(f"k{3}", 3)
+    [char] l = f"l{4}"
+    mut [[char]] lines = [f"a{5}", "b"]
+    lines.push(f"c{6}")
+    io::println(f"{label(7)} {e.key} {l} {lines.len} {lines[2]}")
+    0
+}

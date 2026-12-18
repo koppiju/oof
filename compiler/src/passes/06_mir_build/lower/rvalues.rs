@@ -46,7 +46,7 @@ impl Builder<'_, '_> {
                     Operand::Move(p) if this.tcx.has_link(this.ty(*x)) => Rvalue::Cast(Operand::Copy(p), ty),
                     op => Rvalue::Cast(op, ty),
                 },
-                ExprKind::Coerce { kind, expr } if !matches!(kind, Coercion::ImplicitCtor(_)) => {
+                ExprKind::Coerce { kind, expr } if !matches!(kind, Coercion::ImplicitCtor(_) | Coercion::ToGrowable) => {
                     this.coerce_rvalue(*kind, *expr, ty)
                 }
                 ExprKind::StructInit { def, fields } => {
@@ -114,6 +114,7 @@ impl Builder<'_, '_> {
                 Rvalue::Link { mutable, place: self.sequence_place(base) }
             }
             Coercion::ImplicitCtor(_) => unreachable!("handled as a call"),
+            Coercion::ToGrowable => unreachable!("handled as a collecting loop"),
         }
     }
 
