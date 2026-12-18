@@ -51,6 +51,7 @@
     - [Destruction](hbc/destruction.md)
     - [Address stability](hbc/address-stability.md)
     - [Runtime checks](hbc/runtime-checks.md)
+    - [The stack](hbc/stack.md)
     - [The instrumentation report](hbc/report.md)
     - [Assumptions: `assume`](hbc/assume.md)
     - [Static mode](hbc/static-mode.md)

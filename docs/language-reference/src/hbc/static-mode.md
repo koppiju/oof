@@ -17,6 +17,9 @@ also [Strict mode](#strict-mode). The
 static mode of a function is the strictest of the modes declared on the function, its `impl` block and its module,
 and the one given on the command line.
 
+[Stack checks](stack.md#requiring-a-proven-stack) are not forbidden by these modes; `--static-stack` forbids them
+(*since 0.0.8*).
+
 Within code in static mode, every entry of the [instrumentation report](report.md) of kind *check* is a compile error
 with the entry's text, reasons and hints, the location of the `@static` attribute (or a note naming `--static`) and
 the declarations the reasons are about:

@@ -145,7 +145,10 @@ A struct without a field list is an error everywhere else.
 ## The port `posix`
 
 The language runtime stands on the port too (design of liboof §7, step 1): it allocates from the port's heap,
-writes panic messages through its panic output, starts threads and waits for locks through it. These functions
+writes panic messages through its panic output, starts threads and waits for locks through it. *Since 0.0.8*
+it also tells where the stack of the running thread lies (`oofport_stack_extent`, for the
+[stack checks](../hbc/stack.md#stack-checks)), and a thread is started with the stack size the program needs
+(the [bound](../hbc/stack.md#bounds) of its context), to which the port adds what the thread needs besides. These functions
 (`oofport_…`, declared in `oofrt_port_posix.h` and implemented in `oofrt_port_posix.c`) are part of every
 program and need no initialization; the header also gives the storage class of thread-local variables
 (`OOFPORT_TLS`), used for the runtime's per-thread state and for `@tls` globals. No other part of the runtime or

@@ -1,0 +1,16 @@
+//@ panic: runtime check P0001 in down failed: the stack is exhausted
+//@ report: P0001  check           stack
+//@ report: `down` calls itself, and the compiler cannot bound how deep the recursion goes
+// A recursion that is deeper than the stack: the stack check of `down` stops the program before the stack
+// overflows (book: hbc/stack.md).
+use std.io
+
+u64 down(u64 n) {
+    if n == 0 { 0 } else { 1 + down(n - 1) }
+}
+
+u8 main() {
+    io::println(f"{down(1000)}")
+    io::println(f"{down(1000000000)}")
+    0
+}

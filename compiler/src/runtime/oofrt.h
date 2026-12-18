@@ -195,6 +195,38 @@ void oofrt_fail(const oofrt_site *site, const char *msg);
 #include "oofrt_port_posix.h"
 
 /* --------------------------------------------------------------------------------------------- */
+/* stack                                                                                         */
+/* --------------------------------------------------------------------------------------------- */
+
+/* The stack checks `P` (book: `hbc/stack.md`). The compiler bounds the stack every piece of code needs between two
+ * checks; the largest such need is the *reserve*. A check passes if at least the reserve remains below the frame of
+ * the checking function, so the code after a passing check cannot leave the stack before it reaches the next check.
+ *
+ * `oofrt_stack_limit` is the lowest address a checking function's frame may start at: the low end of the thread's
+ * stack plus the reserve. It is set by the first stack check of a thread (nothing runs before `main` or when a
+ * thread starts): until then it is `UINTPTR_MAX`, so that the first check takes the slow path; it is 0 where the
+ * port does not know the stack (the checks then pass). The reserve is computed after code generation, from the
+ * frame sizes and the call graph of the generated code, and linked into the program; the definition here (weak)
+ * stands in where no bound was computed. */
+extern OOFPORT_TLS uintptr_t oofrt_stack_limit;
+/* bytes that must remain below the frame of a function whose stack check passes */
+extern const size_t oofrt_stack_reserve;
+
+/* the slow path of the stack check of the site, in a function whose frame is at `frame`: sets the limit of the
+ * thread at its first check, else (or if the check fails then as well) panics */
+void oofrt_stack_slow(uintptr_t frame, const oofrt_site *site);
+
+/* P: at least the reserve remains below the frame of the function that contains the check. A macro: the frame
+ * must be that of the function, never the one of an inlined helper's caller's caller. */
+#define OOFRT_STACK_CHECK(site) \
+    do { \
+        uintptr_t oof_frame = (uintptr_t)__builtin_frame_address(0); \
+        if (__builtin_expect(oof_frame < oofrt_stack_limit, 0)) { \
+            oofrt_stack_slow(oof_frame, site); \
+        } \
+    } while (0)
+
+/* --------------------------------------------------------------------------------------------- */
 /* allocation                                                                                    */
 /* --------------------------------------------------------------------------------------------- */
 
@@ -385,6 +417,9 @@ void *oofrt_env_alloc(size_t size);
 oofrt_task *oofrt_task_new(void (*run)(void *env), void *env, void *result);
 /* a: the task holds a view on `root` (exclusive: only its thread may access the root) until it is joined */
 void oofrt_task_view(oofrt_task *task, oofrt_header *root, bool exclusive, const oofrt_site *site);
+/* the thread of the task gets a stack for `bytes` of frames of the program (0: the default size of the system),
+ * plus what the thread itself needs outside of them */
+void oofrt_task_stack(oofrt_task *task, size_t bytes);
 void oofrt_task_start(oofrt_task *task);
 /* the functions every context thread runs when it starts and before it ends: they initialize and destroy the
  * thread's `@tls` globals. Set by the generated `main` before the first context starts. */

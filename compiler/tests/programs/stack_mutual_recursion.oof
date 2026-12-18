@@ -1,0 +1,14 @@
+//@ run
+//@ report: P0001  check           stack
+//@ report: `even` calls `odd`, which calls `even` again
+// Mutual recursion is checked once per round, at the function the cycle is entered through.
+use std.io
+
+u1 even(u32 n) { if n == 0 { true } else { odd(n - 1) } }
+
+u1 odd(u32 n) { if n == 0 { false } else { even(n - 1) } }
+
+u8 main() {
+    io::println(f"{even(10)} {odd(7)} {even(100001)}")
+    0
+}

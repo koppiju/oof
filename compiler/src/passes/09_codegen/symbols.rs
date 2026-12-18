@@ -3,8 +3,9 @@
 
 use std::fmt::Write as _;
 
-use super::Cx;
+use super::{Cx, stack_usage};
 use crate::datastructures::ir::mir::{self, InstrId};
+use crate::datastructures::stack::STACK_CHECK_ID;
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::ty::TyId;
 use crate::utils::items;
@@ -84,7 +85,7 @@ impl Cx<'_> {
         let symbol = (is_extern && !self.bodies.contains_key(&def)).then(|| self.program.def(def).name.clone());
         let name = match &symbol {
             Some(symbol) => format!("oof_x_{symbol}"),
-            None => format!("oof_f_{}", def.0),
+            None => stack_usage::body_symbol(def),
         };
         if !self.bodies.contains_key(&def)
             && self.protos_done.insert(def)
@@ -161,6 +162,22 @@ impl Cx<'_> {
             c_str(file.as_bytes())
         );
         self.sites.insert(id, name.clone());
+        name
+    }
+
+    /// Name of the static `oofrt_site` of the stack check of the function `func` (`P0001`), which starts at
+    /// `span_lo` in `module`.
+    pub(crate) fn stack_site(&mut self, func: DefId, module: ModuleId, span_lo: usize) -> String {
+        let name = format!("oof_stack_site_{}", func.0);
+        let item = items::item_path(self.program, func);
+        let (file, line, col) = self.location(module, span_lo);
+        let _ = writeln!(
+            self.statics,
+            "static const oofrt_site {name} = {{{}, {}, {}, {line}, {col}, NULL}};",
+            c_str(STACK_CHECK_ID.as_bytes()),
+            c_str(item.as_bytes()),
+            c_str(file.as_bytes())
+        );
         name
     }
 

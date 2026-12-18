@@ -22,6 +22,7 @@ use crate::datastructures::symbols::SymbolTable;
 use crate::passes::type_checker::{check_program, collect_symbols};
 use crate::utils::diag::pretty::{ColorChoice, Renderer};
 use crate::utils::diag::{Diag, Diags, Severity, plain, unique};
+use crate::utils::items::item_path;
 
 /// Options of the pipeline.
 #[derive(Debug, Clone, Copy, Default)]
@@ -37,6 +38,9 @@ pub struct Options {
     /// `--report=all`: the report also lists the operations the program writes explicitly (the locks and views of
     /// `lock` blocks, D141; the checks of `assume` statements, D157)
     pub report_explicit: bool,
+    /// `--static-stack`: the stack use of the program must be proven — every stack check is a compile error, and
+    /// so is an entry point without a bound after code generation
+    pub static_stack: bool,
 }
 
 /// Result of a successful compilation.
@@ -171,6 +175,9 @@ pub fn back_end(program: &mut Program, typed: Typed, diags: Vec<Diag>, options: 
     if options.hbc == HbcMode::Optimized {
         diags.list.extend(report::static_mode::violations(program, &typed, &hbc.table, options.static_mode));
     }
+    if options.static_stack {
+        diags.list.extend(report::stack::violations(program, &hbc.stack));
+    }
     return_on_errors!(diags);
     Ok(BackEnd { typed, mir, hbc, warnings: diags.list })
 }
@@ -214,24 +221,33 @@ fn damaged_items(program: &Program, diags: &[Diag]) -> Option<Vec<(ModuleId, Spa
 /// compiler.
 pub fn compile(path: &Path, out: Option<&Path>, options: Options) -> Result<Compiled, Vec<String>> {
     let checked = check(path, &DiskSources, options).map_err(|r| plain::render_errors(&r.program, &r.diags))?;
-    let report = emit(&checked, out, &[], options.report_explicit).map_err(|e| vec![e])?;
+    let report = emit(&checked, out, &[], options).map_err(|e| vec![e])?;
     Ok(Compiled { report, table: checked.hbc.table })
 }
 
 /// The passes after [`check`]: builds the instrumentation report and, if `out` is given, generates the C code and
 /// compiles it into the executable `out` (with the C compiler flags `cflags`, then those of `OOFC_CFLAGS`). Returns
-/// the report (with the explicit operations if `explicit`), or the error of the C compiler.
-fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String], explicit: bool) -> Result<Report, String> {
+/// the report (with the explicit operations if `options` ask for them, and with the stack bounds of the built
+/// program), or the error of the C compiler — or, where a proven stack bound is required, of an entry point without
+/// one.
+fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String], options: Options) -> Result<Report, String> {
     if std::env::var_os("OOFC_DUMP_MIR").is_some() {
         dump_mir(checked);
     }
     let Checked { program, typed, mir, hbc, .. } = checked;
-    let report = report::build(program, typed, &hbc.table, explicit);
+    let mut report = report::build(program, typed, &hbc.table, &hbc.stack, options.report_explicit);
     if let Some(out) = out {
-        let c = codegen::emit_c(program, typed, &mir.bodies, &hbc.ownership, &hbc.headers);
+        let c = codegen::emit_c_with_stack_checks(program, typed, &mir.bodies, &hbc.ownership, &hbc.headers, &hbc.stack);
         let env_flags = std::env::var("OOFC_CFLAGS").unwrap_or_default();
         let flags: Vec<&str> = cflags.iter().map(String::as_str).chain(env_flags.split_whitespace()).collect();
-        codegen::build_executable_with(&c, out, &flags)?;
+        let symbols = codegen::stack_usage::Symbols::of(&hbc.stack, &|context| item_path(program, context));
+        report.stack = codegen::build_with_stack_bounds(&c, out, &flags, &symbols)?;
+        if let Some(stack) = &mut report.stack {
+            report::stack::name_functions(program, stack);
+        }
+        if options.static_stack && let Some(error) = report::stack::missing_bound(report.stack.as_ref()) {
+            return Err(error);
+        }
     }
     Ok(report)
 }
@@ -264,10 +280,10 @@ fn dump_mir(checked: &Checked) {
 
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all]] [--hbc=full|optimized] \
-                     [--strict|--static[=bounds]] [--no-cycle-checks] \
+                     [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] \
                      [--ownership-repr=parent|label|descent|interleaved] [--diagnostics=pretty|plain] \
                      [--color=auto|always|never]\n       \
-                     oofc check <file.oof> [--report[=text|json|all]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--no-cycle-checks] \
+                     oofc check <file.oof> [--report[=text|json|all]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] \
                      [--ownership-repr=parent|label|descent|interleaved] [--diagnostics=pretty|plain] \
                      [--color=auto|always|never]\n       \
                      oofc lsp";
@@ -340,6 +356,7 @@ impl Job {
             "--static" => self.options.static_mode = StaticMode::Checks,
             "--static=bounds" => self.options.static_mode = StaticMode::ChecksAndBounds,
             "--no-cycle-checks" => self.options.no_cycle_checks = true,
+            "--static-stack" => self.options.static_stack = true,
             _ if let Some(name) = flag.strip_prefix("--diagnostics=") => {
                 self.style = DiagStyle::from_name(name).ok_or_else(|| {
                     format!("error: unknown diagnostics style in `{flag}` (expected `pretty` or `plain`)")
@@ -405,7 +422,7 @@ pub fn run(job: &Job) -> i32 {
         }
     };
     print_diags(&checked.program, &checked.warnings, job);
-    match emit(&checked, job.out.as_deref(), &job.cflags, job.options.report_explicit) {
+    match emit(&checked, job.out.as_deref(), &job.cflags, job.options) {
         Ok(report) => {
             print_report(&checked.program, &report, job);
             0
@@ -441,6 +458,9 @@ fn print_report(program: &Program, instr_report: &Report, job: &Job) {
         (None, _) => {}
     }
     eprintln!("{}", report::summary_line(instr_report));
+    if let Some(stack) = &instr_report.stack {
+        eprintln!("{}", report::stack::summary_line(stack));
+    }
 }
 
 #[cfg(test)]

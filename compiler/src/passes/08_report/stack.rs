@@ -1,0 +1,287 @@
+//! The stack in the report (book: `hbc/stack.md`): the entries of the stack checks (`P`) hybrid borrow checking
+//! left ([`entries`]), the errors for them where the program requires a proven stack bound ([`violations`],
+//! [`missing_bound`]) and the line about the bounds of a built program ([`summary_line`]).
+
+use crate::datastructures::instrumentation::{EntryKind, ReportEntry};
+use crate::datastructures::stack::{CycleCall, EntryStack, STACK_CHECK_ID as CHECK_ID, StackCheck, StackPlan, StackUse};
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::passes::resolver::Program;
+use crate::utils::diag::{Diag, Severity};
+use crate::utils::items::{def_module, item_path, short_location};
+
+/// The letter of the ids of stack checks.
+pub(super) const CODE: char = 'P';
+
+const CHECKED: &str = "What is checked: when the function is entered, the program checks at run time that enough \
+                       stack remains for everything that runs before the next such check. If not, the program panics \
+                       instead of overflowing the stack.";
+
+const HINT: &str = "bound the depth with a parameter: an unsigned integer with a precondition (`u32 depth: depth <= \
+                    64`) that every recursive call passes as `depth - 1`; or replace the recursion by a loop with an \
+                    explicit work list.";
+
+const DESTRUCTION_HINT: &str = "destroy the value outside of the destructor (for example, move it out to the \
+                                 code that destroys the receiver), so that destroying one value runs the destructor \
+                                 only once.";
+
+/// "`f`" for the function or type `def`.
+fn name(program: &Program, def: DefId) -> String {
+    format!("`{}`", item_path(program, def))
+}
+
+/// Whether a call of the cycle of `check` is a destruction that runs a destructor.
+fn through_destruction(check: &StackCheck) -> bool {
+    check.calls.iter().any(|c| c.destroys.is_some())
+}
+
+/// The call `call` of `callee` in words: "calls `g`", or "destroys a value whose destruction runs `T::drop`".
+fn step(program: &Program, call: &CycleCall, callee: DefId) -> String {
+    match call.destroys {
+        Some(_) => format!("destroys a value whose destruction runs {}", name(program, callee)),
+        None => format!("calls {}", name(program, callee)),
+    }
+}
+
+/// "`even` calls `odd`, which calls `even` again": the cycle of `check` in words.
+fn cycle_text(program: &Program, check: &StackCheck) -> String {
+    let head = name(program, check.func);
+    let how = if check.through_pointer { " (through a function pointer)" } else { "" };
+    if check.cycle.len() <= 1 && !through_destruction(check) {
+        return format!("{head} calls itself{how}");
+    }
+    let next = check.cycle.iter().skip(1).chain([&check.func]);
+    let steps: Vec<String> = check.calls.iter().zip(next).map(|(call, callee)| step(program, call, *callee)).collect();
+    format!("{head} {} again{how}", steps.join(", which "))
+}
+
+/// The calls of the cycle of `check`, each with its module and a label ("calls `odd` again here").
+fn call_labels(program: &Program, check: &StackCheck) -> Vec<(ModuleId, Span, String)> {
+    let next = check.cycle.iter().skip(1).chain([&check.func]);
+    let label = |(call, callee): (&CycleCall, &DefId)| {
+        let again = if *callee == check.func { " again" } else { "" };
+        let what = match call.destroys {
+            None if call.caller == *callee => "calls itself here".to_string(),
+            None => format!("calls {}{again} here", name(program, *callee)),
+            Some(ty) => format!(
+                "destroys a value here whose destruction runs {}{again} (the destructor of {})",
+                name(program, *callee),
+                name(program, ty)
+            ),
+        };
+        (def_module(program, call.caller), call.span, what)
+    };
+    check.calls.iter().zip(next).map(label).collect()
+}
+
+/// Why the depth of the cycle of `check` is not proven.
+fn why_unproven(check: &StackCheck) -> &'static str {
+    match (check.through_pointer, through_destruction(check), check.cycle.len()) {
+        (true, _, _) => {
+            "Why it can't be proven: the compiler does not know which function the function pointer holds, so the \
+             call may reach every function whose address is taken, also one that leads back here."
+        }
+        (false, true, _) => {
+            "Why it can't be proven: destroying a value runs the destructors of everything it contains, so a \
+             destructor that destroys a value containing its own type runs again, as deep as such values nest in the data."
+        }
+        (false, false, 0 | 1) => {
+            "Why it can't be proven: the stack a program needs has a bound only if the depth of every recursion has \
+             one, and no parameter of the function gets smaller in every recursive call below a known bound."
+        }
+        (false, false, _) => {
+            "Why it can't be proven: the stack a program needs has a bound only if the depth of every recursion has \
+             one, and the compiler proves the depth only of a function that calls itself directly."
+        }
+    }
+}
+
+/// How to remove the stack check of `check`.
+fn hint(check: &StackCheck) -> &'static str {
+    if through_destruction(check) { DESTRUCTION_HINT } else { HINT }
+}
+
+/// The headline of the stack check `check`.
+fn message(program: &Program, check: &StackCheck) -> String {
+    format!("{}, and the compiler cannot bound how deep the recursion goes", cycle_text(program, check))
+}
+
+/// The report entries of the stack checks of `plan`, each with its function and source position.
+pub(super) fn entries(program: &Program, plan: &StackPlan) -> Vec<(DefId, usize, ReportEntry)> {
+    let entry = |check: &StackCheck| {
+        let module = def_module(program, check.func);
+        let (file, line, col) = short_location(program, module, check.span.lo);
+        let entry = ReportEntry {
+            id: CHECK_ID.to_string(),
+            kind: EntryKind::Check,
+            category: "stack".to_string(),
+            location: format!("{file}:{line}:{col}"),
+            operation: format!("entering `{}`", item_path(program, check.func)),
+            message: message(program, check),
+            explanation: vec![CHECKED.to_string(), why_unproven(check).to_string()],
+            checks: Some("that enough stack remains for everything that runs before the next stack check".to_string()),
+            reasons: vec![cycle_text(program, check)],
+            unproven: vec!["how deep the recursion goes".to_string()],
+            hints: vec![hint(check).to_string()],
+            observed_by: Vec::new(),
+            rt: None,
+            site: (module, check.span),
+            related: call_labels(program, check)
+                .into_iter()
+                .filter(|(m, _, _)| *m == module)
+                .map(|(_, span, what)| (span, what))
+                .collect(),
+        };
+        (check.func, check.span.lo, entry)
+    };
+    plan.checks.iter().map(entry).collect()
+}
+
+/// One error per stack check of `plan`: the program requires that its stack use is proven (`--static-stack`).
+pub fn violations(program: &Program, plan: &StackPlan) -> Vec<Diag> {
+    let violation = |check: &StackCheck| {
+        let item = item_path(program, check.func);
+        let msg = format!("a proven stack bound forbids the runtime stack check {CHECK_ID} in `{item}`: {}", message(program, check));
+        let module = def_module(program, check.func);
+        let diag = Diag::new(Severity::Error, module, check.span, msg)
+            .label(module, check.span, format!("`{item}` would check the stack here, when it is entered"));
+        call_labels(program, check)
+            .into_iter()
+            .fold(diag, |d, (module, span, what)| d.label(module, span, what))
+            .note(CHECKED)
+            .note(why_unproven(check))
+            .note("a proven stack bound is requested for the whole program (`--static-stack`)")
+            .hint(hint(check))
+    };
+    plan.checks.iter().map(violation).collect()
+}
+
+/// Replaces the C names of the functions of the program (`oof_f_N`) in the reasons why an entry point of `stack`
+/// has no bound by the paths and locations of the functions in the source.
+pub fn name_functions(program: &Program, stack: &mut StackUse) {
+    for why in stack.entries.iter_mut().filter_map(|e| e.unbounded.as_mut()) {
+        *why = source_names(program, why);
+    }
+}
+
+/// `text` with every C name `oof_f_N` of a declared function replaced by "`path` (file:line:col)".
+fn source_names(program: &Program, text: &str) -> String {
+    const PREFIX: &str = "oof_f_";
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(PREFIX) {
+        let digits = rest[at + PREFIX.len()..].bytes().take_while(u8::is_ascii_digit).count();
+        let end = at + PREFIX.len() + digits;
+        let starts_word = !rest[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_');
+        let ends_word = !rest[end..].starts_with(|c: char| c.is_alphanumeric() || c == '_');
+        let def = rest[at + PREFIX.len()..end].parse::<u32>().ok().map(DefId);
+        out.push_str(&rest[..at]);
+        match def.filter(|d| starts_word && ends_word && (d.0 as usize) < program.defs.len()) {
+            Some(def) => {
+                let module = def_module(program, def);
+                let (file, line, col) = short_location(program, module, program.def(def).span.lo);
+                out.push_str(&format!("`{}` ({file}:{line}:{col})", item_path(program, def)));
+            }
+            None => out.push_str(&rest[at..end]),
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The error of a build that requires a proven stack bound (`--static-stack`) and has none: the C compiler reports
+/// no frame sizes (`stack` is `None`), or an entry point has no bound. `None` if every entry point has one.
+pub fn missing_bound(stack: Option<&StackUse>) -> Option<String> {
+    const REQUESTED: &str = "error: a proven stack bound is requested (`--static-stack`)";
+    let Some(stack) = stack else {
+        return Some(format!(
+            "{REQUESTED}, but the C compiler does not report the frame sizes and calls of the generated code\n  \
+             note: the bounds are computed from the frame sizes and the call graph that GCC (version 10 or later) \
+             writes; other C compilers do not report them, so no bound can be proven\n  \
+             hint: build with GCC (`CC=gcc`), or without `--static-stack` (the stack checks then run with a default \
+             reserve)"
+        ));
+    };
+    let (entry, why) = stack.entries.iter().find_map(|e| e.unbounded.as_ref().map(|why| (&e.entry, why)))?;
+    Some(format!(
+        "{REQUESTED}, but the generated code of `{entry}` has none: {why}\n  \
+         note: the bound is computed on the generated code, which also contains the functions the compiler generates \
+         (destruction, ownership walks: `oof_<what>_N`) and the runtime (`oofrt_*`); the stack checks of the program \
+         cut only the recursions its own calls form, so a recursion through generated code keeps the stack use \
+         unknown\n  \
+         hint: the plan of the stack checks sees the calls of the program and the destructors that destruction \
+         runs, so a cycle it misses is a defect of the compiler (please report it with the program); until it is \
+         fixed, build without `--static-stack`, where the guard page of the system catches an overflow"
+    ))
+}
+
+/// The line about the stack printed after a build: the bound of every entry point, or why there is none.
+pub fn summary_line(stack: &StackUse) -> String {
+    let unbounded = stack.entries.iter().find_map(|e| e.unbounded.as_ref().map(|why| (&e.entry, why)));
+    if let Some((entry, why)) = unbounded {
+        return format!("stack: no bound for {entry}: {why}");
+    }
+    let bytes = |e: &EntryStack| e.bytes.unwrap_or(0);
+    let (main, contexts) = match stack.entries.split_first() {
+        Some((main, contexts)) => (bytes(main), contexts),
+        None => return "stack: no entry point".to_string(),
+    };
+    let contexts = match contexts.iter().map(bytes).max() {
+        Some(most) => format!(", a context at most {most} bytes"),
+        None => String::new(),
+    };
+    let external = format!("{} bytes of each bound are the allowance for the C library", stack.external);
+    match stack.reserve {
+        Some(reserve) if !stack.proven() => format!(
+            "stack: not bounded statically, the stack checks keep {reserve} bytes in reserve; up to its first check \
+             main needs at most {main} bytes{contexts} ({external})"
+        ),
+        _ => format!("stack: proven, main needs at most {main} bytes{contexts} ({external})"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(name: &str, bytes: Option<u64>, checked: bool, unbounded: Option<&str>) -> EntryStack {
+        EntryStack { entry: name.to_string(), bytes, checked, unbounded: unbounded.map(str::to_string) }
+    }
+
+    #[test]
+    fn the_summary_names_the_bounds() {
+        let stack = StackUse {
+            entries: vec![entry("main", Some(500), false, None), entry("worker", Some(900), false, None)],
+            reserve: None,
+            external: 100,
+        };
+        let line = summary_line(&stack);
+        assert!(line.starts_with("stack: proven, main needs at most 500 bytes, a context at most 900 bytes"), "{line}");
+    }
+
+    #[test]
+    fn the_summary_names_the_reserve_of_the_checks() {
+        let stack = StackUse { entries: vec![entry("main", Some(64), true, None)], reserve: Some(312), external: 100 };
+        assert!(summary_line(&stack).contains("the stack checks keep 312 bytes in reserve"));
+    }
+
+    #[test]
+    fn a_missing_bound_explains_itself() {
+        let why = "recursion without a stack check: oof_check_1 -> oofrt_work_drain -> oof_check_1";
+        let stack = StackUse { entries: vec![entry("main", None, false, Some(why))], reserve: None, external: 100 };
+        let error = missing_bound(Some(&stack)).expect("no bound");
+        assert!(error.contains(&format!("the generated code of `main` has none: {why}")), "{error}");
+        assert!(error.contains("\n  note: ") && error.contains("\n  hint: "), "{error}");
+        assert!(missing_bound(None).expect("no frames").contains("hint: build with GCC"));
+        let proven = StackUse { entries: vec![entry("main", Some(64), false, None)], reserve: None, external: 100 };
+        assert_eq!(missing_bound(Some(&proven)), None);
+    }
+
+    #[test]
+    fn the_summary_says_why_there_is_no_bound() {
+        let why = "recursion without a stack check: a -> a";
+        let stack = StackUse { entries: vec![entry("main", None, false, Some(why))], reserve: None, external: 100 };
+        assert_eq!(summary_line(&stack), format!("stack: no bound for main: {why}"));
+    }
+}

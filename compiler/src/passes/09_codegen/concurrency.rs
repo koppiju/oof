@@ -21,8 +21,8 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
-use super::Cx;
 use super::work_list::StepOf;
+use super::{Cx, stack_usage};
 use crate::datastructures::ir::mir::{self, Callee, TerminatorKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -87,7 +87,7 @@ impl<'a> Cx<'a> {
     /// them on first use.
     pub(crate) fn context_env(&mut self, func: DefId) -> (String, String) {
         let env = format!("oof_ctx_{}", func.0);
-        let run = format!("oof_ctx_run_{}", func.0);
+        let run = stack_usage::context_entry(func);
         if !self.ctx_done.insert(func) {
             return (env, run);
         }
@@ -116,6 +116,8 @@ impl<'a> Cx<'a> {
             self.glue_bodies,
             "struct {env} {{\n    char unused;\n{fields}}};\nstatic void {run}(void *p) {{\n    struct {env} *e = p;\n    (void)e;\n    {store}\n}}\n"
         );
+        // the stack the context needs: 0 (unknown) unless the build links the bound it computed
+        let _ = writeln!(self.glue_bodies, "__attribute__((weak)) const size_t {} = 0;", stack_usage::context_symbol(func));
         (env, run)
     }
 

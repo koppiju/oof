@@ -18,7 +18,7 @@ Each entry consists of
 |---|---|
 | identifier | category code and number, e.g. `L0003`; see below |
 | kind | *check*, *check (assumed)* (the check of an [`assume`](assume.md), `S`, listed only with `--report=all`), *test* (a [memory predicate](assume.md#memory-predicates) outside of `assume`), *bookkeeping*, *unsafe* or *blocking* (an operation that may wait for another thread, `K`) |
-| category | lifetime, relocation, access, ownership, bounds, isolation, deadlock, blocking, or condition (an assumed condition) |
+| category | lifetime, relocation, access, ownership, bounds, isolation, deadlock, stack ([the stack](stack.md), *since 0.0.8*), blocking, or condition (an assumed condition) |
 | location | the source location of the operation that is instrumented |
 | operation | what is being done, e.g. "destroying `head` at the end of the scope" |
 | message | the headline as a sentence: what happens and why it needs a runtime operation, e.g. "overwriting `prev.next` destroys the `Node` it holds, and the compiler cannot prove that no link still points into it" (*since 0.0.7*) |
@@ -225,7 +225,11 @@ phrases), `hints` and `observed_by` (*since 0.0.7*: for bookkeeping, the reporte
 it, as `{"item": "Node::append", "check": "L0001"}`, the assumption `S0001` for a test in an `assume`); the
 `summary` counts `checks` (the assumed ones included), `assumed`, `bookkeeping`, `unsafe`, `blocking` and `tests`,
 besides the numbers of functions and of instrumented, eliminated and disabled operations. *Since 0.0.6* the field
-`unsafe` replaces `assumptions`.
+`unsafe` replaces `assumptions`. *Since 0.0.8* the `summary` also counts `stack_checks` (the [stack checks](stack.md#stack-checks),
+included in `checks`), and the report of `oofc build` has a field `stack` with the [stack bounds](stack.md#bounds):
+`entries` (one per entry point, `main` first, each with `entry`, `bytes`, `checked` and `unbounded`, the reason
+where there is no bound), `reserve` and `external` (the allowance per call of a C function). It is missing where the
+C compiler reports no frame sizes.
 
 The compiler also prints a one-line summary of the report after every build. The full report is not shown by
 default, so that prototypes with many checks remain usable.

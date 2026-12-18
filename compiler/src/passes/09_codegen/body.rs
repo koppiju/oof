@@ -96,7 +96,10 @@ impl Cx<'_> {
         let proto = self.body_prototype(body);
         let mut out = String::new();
         let _ = writeln!(out, "/* {} */", items::item_path(self.program, body.owner));
-        let _ = writeln!(out, "{proto} {{");
+        // a function that checks the stack keeps a frame of its own: the bounds are computed per function
+        let stack_check = self.stack_checks.get(&body.owner).copied();
+        let attribute = if stack_check.is_some() { "__attribute__((noinline)) " } else { "" };
+        let _ = writeln!(out, "{attribute}{proto} {{");
         for (i, decl) in body.locals.iter().enumerate() {
             if self.is_zst(decl.ty) {
                 continue;
@@ -115,6 +118,10 @@ impl Cx<'_> {
                 continue;
             }
             let _ = writeln!(out, "    {} = p{};", local_expr(&f, arg), arg.0);
+        }
+        if let Some(reported) = stack_check {
+            let site = self.stack_site(body.owner, module, reported.lo);
+            let _ = writeln!(out, "    OOFRT_STACK_CHECK(&{site});");
         }
         // the result of a fallible function is a success until a failure is assigned (see `mir::RETURN_PLACE`)
         if let TyKind::Fallible { .. } = self.kind(body.local(RETURN_PLACE).ty) {

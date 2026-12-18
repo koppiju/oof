@@ -2,7 +2,7 @@
 
 | Variable | Effect |
 |---|---|
-| `CC` | the C compiler `oofc build` runs (default `cc`). It is called with `-std=c11 -O1 -pthread`, the generated C file and the runtime `oofrt.c` |
+| `CC` | the C compiler `oofc build` runs (default `cc`). It is called with `-std=c11 -O1 -pthread`, the generated C file and the runtime `oofrt.c`. *Since 0.0.8*: the two files are compiled at the same time, then linked; GCC 10 or later (recognised by its predefined macros) also gets `-fcallgraph-info=su`, from whose output the build computes the [stack bounds](../../language-reference/book/hbc/stack.html) |
 | `OOFC_CFLAGS` | additional flags for the C compiler, separated by whitespace, appended after the default flags (e.g. `OOFC_CFLAGS="-O2 -march=native"`, or `-fsanitize=address,undefined` when testing the runtime) |
 | `NO_COLOR` | when set to a non-empty value, `--color=auto` prints no colours |
 | `OOFC_DUMP_MIR` | when set, `oofc build` and `oofc check` print the MIR of every function and the chosen object header layouts to standard error (for debugging the compiler) |

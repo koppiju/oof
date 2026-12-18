@@ -36,6 +36,15 @@ use super::destruction::Phase;
 use super::ownership::OwnerWalk;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
+/// The end of the C name of every work item: the stack bounds of the generated code take the functions with such
+/// names as the targets of the calls through a pointer in `oofrt_work_drain` (`stack_usage.rs`).
+pub(crate) const WORK_ITEM_SUFFIX: &str = "_item";
+
+/// Whether the C function `name` is a work item, one of the functions `oofrt_work_drain` calls.
+pub(crate) fn is_work_item(name: &str) -> bool {
+    name.ends_with(WORK_ITEM_SUFFIX)
+}
+
 /// A family of glue functions besides the destruction phases whose members for recursive types are split into an
 /// entry and a step like the phase glue (the walks are read-only or order-independent, so deferring is invisible).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,7 +140,7 @@ impl<'a> Cx<'a> {
     /// Name of the work item `<callee>_item(p, aux, site)` that runs the C statement `call` (a call of `callee`
     /// with arguments made of `p`, `aux` and `site`), emitted on the first request.
     pub(crate) fn work_trampoline(&mut self, callee: &str, call: &str) -> String {
-        let name = format!("{callee}_item");
+        let name = format!("{callee}{WORK_ITEM_SUFFIX}");
         if self.work_items.insert(name.clone()) {
             self.emit_work_item(&name, &format!("    {call}\n"));
         }
@@ -189,12 +198,12 @@ impl<'a> Cx<'a> {
         Some(self.work_trampoline(&g, &format!("{g}(({cty} *)p, (oofrt_header *)aux, site);")))
     }
 
-    /// Name of the work item `oof_hooks_N_elem(p, i, site)` running the `hooks` glue of element `i` of the growable
+    /// Name of the work item `oof_hooks_N_elem_item(p, i, site)` running the `hooks` glue of element `i` of the growable
     /// array `p` of the recursive type `ty` (with element type `elem`), after pushing itself for element `i + 1`;
     /// `None` if the phase does nothing for the elements.
     fn hooks_elements(&mut self, ty: TyId, elem: TyId) -> Option<String> {
         let g = self.part_glue(Phase::Hooks, elem)?;
-        let name = format!("oof_hooks_{}_elem", ty.0);
+        let name = format!("oof_hooks_{}_elem{WORK_ITEM_SUFFIX}", ty.0);
         let ecty = self.cty(elem);
         let root = self.storage_root(elem, "b->data");
         let body = format!(
@@ -242,7 +251,7 @@ impl<'a> Cx<'a> {
     /// Name of the work item `oof_<phase>_N_item(o, _, site)` of the recursive owner type `ty` (with target `target`):
     /// the phase on the object `o`, then its lifetime check (`check`) or its release (`free`).
     fn object_item(&mut self, phase: Phase, ty: TyId, target: TyId) -> String {
-        let name = format!("oof_{}_{}_item", phase.name(), ty.0);
+        let name = format!("oof_{}_{}{WORK_ITEM_SUFFIX}", phase.name(), ty.0);
         let tcty = self.cty_ref(target);
         let header = self.object_header(target, "o");
         let mut body = format!("    {tcty} *o = p;\n");
@@ -266,7 +275,7 @@ impl<'a> Cx<'a> {
     /// element type `elem`): the phase on the `len` elements at `data`, then the lifetime check (`check`) or the
     /// release (`free`) of their storage.
     fn storage_item(&mut self, phase: Phase, ty: TyId, elem: TyId) -> String {
-        let name = format!("oof_{}_{}_item", phase.name(), ty.0);
+        let name = format!("oof_{}_{}{WORK_ITEM_SUFFIX}", phase.name(), ty.0);
         let ecty = self.cty(elem);
         let storage = self.storage_root(elem, "d");
         let mut body = format!("    {ecty} *d = p;\n");
@@ -290,6 +299,7 @@ impl<'a> Cx<'a> {
 
     /// Emits the prototype and the definition of a work item.
     fn emit_work_item(&mut self, name: &str, body: &str) {
+        debug_assert!(is_work_item(name), "the stack bounds find the work items by their names: {name}");
         let sig = format!("static void {name}(void *p, uintptr_t aux, const oofrt_site *site)");
         let _ = writeln!(self.glue_protos, "{sig};");
         let _ = writeln!(self.glue_bodies, "{sig} {{\n    (void)aux; (void)site;\n{body}}}\n");
