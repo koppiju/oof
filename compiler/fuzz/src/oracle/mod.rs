@@ -173,39 +173,60 @@ pub fn check(runner: &Runner, source: &Path, configs: &[Config], tag: &str) -> (
 
 const REACHED_MARKER: &str = "@@oof-fuzz-reached@@";
 
-/// Runs the program (in the full configuration of `v`) with a marker printed before the line of the refuted check,
-/// or at the start of the block that line opens, and reports whether the marker was printed without a subsequent
-/// panic. The refuted statement counts as not reached if the code after the marker may exit the block early.
+/// Runs the program (in the full configuration of `v`) with a marker printed before the refuted check (see
+/// [`probes`]) and reports whether the marker was printed without a subsequent panic. The refuted statement counts as
+/// not reached if the code after the marker may exit the block early.
 fn refuted_statement_reached(runner: &Runner, source: &Path, v: &Violation, tag: &str) -> bool {
     let mut location = v.detail.split("<program>:").nth(1).unwrap_or("").split(':');
     let Some(line) = location.next().and_then(|l| l.parse::<usize>().ok()) else { return true };
     let column = location.next().and_then(|c| c.parse::<usize>().ok());
     let Ok(text) = std::fs::read_to_string(source) else { return true };
-    let mut lines: Vec<&str> = text.lines().collect();
+    let lines: Vec<&str> = text.lines().collect();
     if line == 0 || line > lines.len() {
         return true;
     }
     if exits_early(&lines, line - 1) || column.is_some_and(|c| in_catch_fallback(lines[line - 1], c)) {
         return false;
     }
+    let probe = runner.work_dir.join(format!("{tag}-probe.oof"));
+    let full = v.configs.iter().copied().find(|c| c.hbc == HbcMode::Full).unwrap_or(CONFIGS[0]);
+    for program in probes(&lines, line) {
+        if std::fs::write(&probe, program).is_err() {
+            return true;
+        }
+        match runner.outcome(&probe, full, tag) {
+            Outcome::Ran(r) => return r.stdout.contains(REACHED_MARKER) && r.panic.is_none() && !r.timed_out,
+            // the marker cannot stand there (e.g. between the arms of a `match`): try the next place
+            Outcome::Rejected(_) => {}
+            _ => return true,
+        }
+    }
+    // no probe compiles (e.g. the line continues an expression): keep the violation
+    true
+}
+
+/// Copies of the program with a marker printed before the (1-based) `line` of a refuted check, in the order they
+/// are tried. The location of a check in a block (e.g. the destruction of a place bound by `if some(..) = ..`) may be
+/// the block's header: then the marker goes first into the block, and before the header if it cannot stand there
+/// (the header of a `match` opens its arms, and the check lies in the scrutinee). A marker before the header may be
+/// printed although the check is not reached, which keeps the violation: the error is on the side of reporting.
+fn probes(lines: &[&str], line: usize) -> Vec<String> {
     let target = lines[line - 1];
     let indent = &target[..target.len() - target.trim_start().len()];
-    // the location of a check in a block (e.g. the destruction of a place bound by `if some(..) = ..`) may be the
-    // block's header: then the marker goes into the block
-    let (at, indent) =
-        if target.trim_end().ends_with('{') { (line, format!("{indent}    ")) } else { (line - 1, indent.to_string()) };
-    let marker = format!("{indent}io::println(\"{REACHED_MARKER}\")");
-    lines.insert(at, &marker);
-    let probe = runner.work_dir.join(format!("{tag}-probe.oof"));
-    if std::fs::write(&probe, lines.join("\n") + "\n").is_err() {
-        return true;
+    let mut places = Vec::new();
+    if target.trim_end().ends_with('{') {
+        places.push((line, format!("{indent}    ")));
     }
-    let full = v.configs.iter().copied().find(|c| c.hbc == HbcMode::Full).unwrap_or(CONFIGS[0]);
-    match runner.outcome(&probe, full, tag) {
-        Outcome::Ran(r) => r.stdout.contains(REACHED_MARKER) && r.panic.is_none() && !r.timed_out,
-        // the probe does not compile (e.g. the line continues an expression): keep the violation
-        _ => true,
-    }
+    places.push((line - 1, indent.to_string()));
+    places
+        .into_iter()
+        .map(|(at, indent)| {
+            let marker = format!("{indent}io::println(\"{REACHED_MARKER}\")");
+            let mut probe = lines.to_vec();
+            probe.insert(at, &marker);
+            probe.join("\n") + "\n"
+        })
+        .collect()
 }
 
 fn violation(kind: &str, detail: String, configs: &[Config]) -> Verdict {
@@ -361,4 +382,28 @@ fn stdout_diff(a: &str, b: &str) -> String {
         }
     }
     unreachable!()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn marker(indent: &str) -> String {
+        format!("{indent}io::println(\"{REACHED_MARKER}\")")
+    }
+
+    #[test]
+    fn probe_marker_precedes_a_statement() {
+        let lines = ["u8 main() {", "    a", "    0", "}"];
+        assert_eq!(probes(&lines, 2), vec![format!("u8 main() {{\n{}\n    a\n    0\n}}\n", marker("    "))]);
+    }
+
+    #[test]
+    fn probe_marker_of_a_block_header_falls_back_before_the_header() {
+        // the check may lie in the scrutinee of a `match`, where a marker between the arms does not compile
+        let lines = ["u8 main() {", "    match f(x.v) {", "    _ => 0,", "    }", "}"];
+        let [inside, before] = probes(&lines, 2).try_into().expect("two probes");
+        assert!(inside.contains(&format!("match f(x.v) {{\n{}\n", marker("        "))));
+        assert!(before.contains(&format!("{}\n    match f(x.v) {{\n", marker("    "))));
+    }
 }
