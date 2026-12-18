@@ -2,4 +2,5 @@
 // declare exactly these public items with these signatures.
 
 // Gives the processor to another thread that is ready to run, if there is one.
+@nopanic @noalloc
 pub u0 yield_now()

@@ -789,8 +789,8 @@ fn completion_offers_modules_and_their_items_in_use_items() {
 }
 
 /// Attributes are completed from the compiler's attribute table: after `@` the ones that apply to the next item (with
-/// a snippet for the arguments of `@impl`), after `@!` at the start of a module the inner ones, and the arguments
-/// inside `@impl(`; removed attributes such as `@affine` are never offered.
+/// a snippet for the arguments of `@impl`), before a function type its capabilities, after `@!` at the start of a
+/// module the inner ones, and the arguments inside `@impl(`; removed attributes such as `@affine` are never offered.
 #[test]
 fn completion_offers_the_attributes_valid_at_the_position() {
     let main = uri(&workspace("completion_attributes").join("main.oof"));
@@ -813,10 +813,19 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     let text = "@\nmut i32 counter = 0\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "@"), ["tls"]);
     let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    u0 drop(Self self) {}\n}\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "    @"), ["implicit", "implicit_discardable", "static", "static(bounds)", "strict"]);
+    let destructor = ["implicit", "implicit_discardable", "noalloc", "nopanic", "nowait", "static", "static(bounds)", "strict"];
+    assert_eq!(labels(&mut client, text, "    @"), destructor);
     // a constructor's result is never discarded
     let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    Self init(u8 a) { Self(1) }\n}\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "    @"), ["implicit", "static", "static(bounds)", "strict"]);
+    assert_eq!(labels(&mut client, text, "    @"), ["implicit", "noalloc", "nopanic", "nowait", "static", "static(bounds)", "strict"]);
+    // capabilities (D170): on functions, and as qualifiers of function types (only those, and each once)
+    let text = "@nowait\n@\nu0 handler() {}\nu8 main() { 0 }\n";
+    let on_fn = labels(&mut client, text, "@nowait\n@");
+    assert!(on_fn.contains(&"noalloc".to_string()) && !on_fn.contains(&"nowait".to_string()), "{on_fn:?}");
+    let text = "u0 run(@ fn u0 (u8) f) {}\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "run(@"), ["noalloc", "nopanic", "nowait"]);
+    let text = "u0 run(@nowait @ fn u0 (u8) f) {}\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "@nowait @"), ["noalloc", "nopanic"]);
     // `@noescape` only in `extern` blocks
     let text = "extern \"C\" {\n    @\n    i32 puts(#char s)\n}\nu8 main() { 0 }\n";
     assert!(labels(&mut client, text, "    @").contains(&"noescape".to_string()));

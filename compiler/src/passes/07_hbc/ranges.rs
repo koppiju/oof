@@ -3,7 +3,8 @@
 //! A forward interval analysis over the integer locals of a body. It knows, at every program point, an interval
 //! ([`Interval`]) containing the value of each *tracked* local. An `Add`, `Sub` or `Mul` whose mathematical result
 //! lies in the range of its type for all values in the intervals of its operands cannot overflow: it becomes
-//! [`Rvalue::UncheckedBinary`], which the code generator emits without the check.
+//! [`Rvalue::UncheckedBinary`], which the code generator emits without the check (so does the negation `-x` of a
+//! signed integer whose interval excludes the smallest value, as `0 - x`).
 //!
 //! Intervals come from constants (immutable constant globals included), copies, casts (`u8 as i64` is in
 //! `0..=255`), interval arithmetic, remainders and divisions by positive divisors, masks, right shifts, the lengths
@@ -85,9 +86,16 @@ pub(crate) fn elide_overflow_checks(rel: &TypeRel, bodies: &mut HashMap<DefId, B
     let summaries = summaries(rel, bodies);
     for body in bodies.values_mut() {
         for (block, statement) in Ranges::new(rel, body, &summaries).proven_sites() {
-            let StatementKind::Assign(_, rv) = &mut body.blocks[block].statements[statement].kind else { continue };
-            if let Rvalue::Binary(op, a, b) = rv {
-                *rv = Rvalue::UncheckedBinary(*op, a.clone(), b.clone());
+            let StatementKind::Assign(dest, rv) = &mut body.blocks[block].statements[statement].kind else { continue };
+            match rv {
+                Rvalue::Binary(op, a, b) => *rv = Rvalue::UncheckedBinary(*op, a.clone(), b.clone()),
+                // `-x` is `0 - x`, which the code generator emits without a check
+                Rvalue::Unary(UnOp::Neg, o) => {
+                    let Some(ty) = rel.place_ty(&body.locals, dest) else { continue };
+                    let zero = Operand::Const(Const::Int { value: 0, ty });
+                    *rv = Rvalue::UncheckedBinary(BinOp::Sub, zero, o.clone());
+                }
+                _ => {}
             }
         }
     }
@@ -445,15 +453,22 @@ impl<'r> Ranges<'r> {
         }
     }
 
-    /// Whether the statement is an integer `Add`, `Sub` or `Mul` that cannot overflow: for all operand values in
-    /// their intervals the mathematical result is in the range of the type the operation is computed in.
+    /// Whether the statement is an integer `Add`, `Sub` or `Mul`, or the negation of a signed integer, that cannot
+    /// overflow: for all operand values in their intervals the mathematical result is in the range of the type the
+    /// operation is computed in.
     fn cannot_overflow(&self, s: &State, st: &StatementKind) -> bool {
-        let StatementKind::Assign(dest, Rvalue::Binary(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), a, b)) = st
-        else {
-            return false;
-        };
+        let StatementKind::Assign(dest, rv) = st else { return false };
         let dest_int = self.rel.place_ty(&self.body.locals, dest).and_then(|t| self.int_of(t));
-        self.arith(s, *op, a, b).is_some_and(|(int, r)| dest_int == Some(int) && r.within(Interval::of(int)))
+        match rv {
+            Rvalue::Binary(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), a, b) => {
+                self.arith(s, *op, a, b).is_some_and(|(int, r)| dest_int == Some(int) && r.within(Interval::of(int)))
+            }
+            Rvalue::Unary(UnOp::Neg, o) => self.operand(s, o).is_some_and(|(int, r)| {
+                let negated = Interval { lo: -r.hi, hi: -r.lo };
+                int.is_signed() && dest_int == Some(int) && negated.within(Interval::of(int))
+            }),
+            _ => false,
+        }
     }
 
     // ---- transfer ----

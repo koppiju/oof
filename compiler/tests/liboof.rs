@@ -2,7 +2,7 @@
 //!
 //! - every library module is proven entirely static: programs that use all of them get no instrumentation report
 //!   entry located in a library file (owner requirement; `--report=all`, so `lock` blocks and `assume` count too),
-//!   and no library function keeps an operation that may panic (checked arithmetic, an unwrap);
+//!   and no library function keeps an operation that may panic (checked arithmetic or negation, an unwrap);
 //! - the parts that need the process environment (command-line arguments, environment variables, standard input)
 //!   behave as documented; `tests/programs/liboof_*.oof` cover the rest.
 
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use oof::datastructures::instrumentation::{EntryKind, Report};
-use oof::datastructures::ir::ast::BinOp;
+use oof::datastructures::ir::ast::{BinOp, UnOp};
 use oof::datastructures::ir::mir::{Body, Const, Operand, Rvalue, StatementKind, TerminatorKind};
 use oof::datastructures::span::Span;
 use oof::datastructures::types::ty::TyKind;
@@ -128,6 +128,10 @@ fn panicking_operations(c: &Checked) -> Vec<String> {
                     Rvalue::Binary(op, a, b) if may_panic(*op) && is_int(c, body, a) && is_int(c, body, b) => {
                         out.push(format!("checked `{}` in {}", op.symbol(), at(st.origin.span)));
                     }
+                    // the negation of a signed integer overflows for the smallest value
+                    Rvalue::Unary(UnOp::Neg, a) if is_signed_int(c, body, a) => {
+                        out.push(format!("checked negation in {}", at(st.origin.span)));
+                    }
                     Rvalue::SliceOf { checked: true, .. } => {
                         out.push(format!("bounds-checked slice in {}", at(st.origin.span)))
                     }
@@ -155,6 +159,16 @@ fn is_int(c: &Checked, body: &Body, op: &Operand) -> bool {
         Operand::Const(Const::Int { .. }) => true,
         _ => false,
     }
+}
+
+/// Whether the operand is a signed integer (whose negation is checked).
+fn is_signed_int(c: &Checked, body: &Body, op: &Operand) -> bool {
+    let ty = match op {
+        Operand::Copy(p) | Operand::Move(p) => mir_build::place_ty(&c.program, &c.typed, body, p),
+        Operand::Const(Const::Int { ty, .. }) => Some(*ty),
+        _ => None,
+    };
+    ty.is_some_and(|t| matches!(c.typed.types.kind(t), TyKind::Int(i) if i.is_signed()))
 }
 
 /// A program whose own code keeps a link into its heap object: the check is the program's, and the library only

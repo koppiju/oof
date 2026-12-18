@@ -98,6 +98,7 @@ impl<'p> Checker<'p> {
             }
             (TyKind::Fn(f), TyKind::Fn(g))
                 if f.is_unsafe == g.is_unsafe
+                    && f.caps == g.caps
                     && f.params.len() == g.params.len()
                     && f.errset == g.errset
                     && f.conds == g.conds =>
@@ -312,6 +313,9 @@ impl<'p> Checker<'p> {
             (TyKind::Fn(f), TyKind::Fn(g)) if self.fn_conditions_weaken(f, g, commit) => {
                 return Some((mk(self, Coercion::Precondition, e), RANK_WIDEN));
             }
+            (TyKind::Fn(f), TyKind::Fn(g)) if self.fn_caps_drop(f, g, commit) => {
+                return Some((mk(self, Coercion::DropCapabilities, e), RANK_WIDEN));
+            }
             (TyKind::Optional(x), TyKind::Optional(y)) => {
                 let (kx, ky) = (self.kind_of(*x), self.kind_of(*y));
                 match (kx, ky) {
@@ -405,6 +409,21 @@ impl<'p> Checker<'p> {
         errsets_fit && self.eq_infer(same_sig, g_ty, commit).is_some()
     }
 
+    /// Whether a pointer to a function of type `f` converts to `g` because `g` promises fewer capabilities (D170):
+    /// with `g`'s capabilities, `f` is `g` or converts to it as above. A caller of `g` relies only on `g`'s
+    /// capabilities; the reverse would promise what the function does not keep.
+    fn fn_caps_drop(&mut self, f: &FnTy, g: &FnTy, commit: bool) -> bool {
+        if f.caps == g.caps || !f.caps.includes(g.caps) {
+            return false;
+        }
+        let same_caps = FnTy { caps: g.caps, ..f.clone() };
+        let f_ty = self.types.intern(TyKind::Fn(same_caps.clone()));
+        let g_ty = self.types.intern(TyKind::Fn(g.clone()));
+        self.eq_infer(f_ty, g_ty, commit).is_some()
+            || self.fn_errsets_widen(&same_caps, g, commit)
+            || self.fn_conditions_weaken(&same_caps, g, commit)
+    }
+
     /// The rank of converting `e` to `to`, or `None` if it is not convertible.
     pub(super) fn coerce_rank(&mut self, e: ExprId, to: TyId) -> Option<u8> {
         self.coerce_impl(e, to, false).map(|r| r.1)
@@ -466,6 +485,10 @@ impl<'p> Checker<'p> {
                       a call through the pointer must establish it (a function without a precondition converts to \
                       every function type with one)")
             }
+            (TyKind::Fn(f), TyKind::Fn(g)) if !f.caps.includes(g.caps) => Some(
+                "a function converts to a function type with capabilities (`@nowait fn ..`) only if it declares them \
+                 (`@nowait u0 f()`), since a call through the pointer relies on them",
+            ),
             (TyKind::Fn(FnTy { errset: None, .. }), TyKind::Fn(FnTy { errset: Some(_), .. })) => {
                 Some("a function without error set clause cannot be used as a fallible function pointer yet")
             }

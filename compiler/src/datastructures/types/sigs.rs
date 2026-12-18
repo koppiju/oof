@@ -12,6 +12,7 @@ use super::def::DefId;
 use super::generics::GenericItems;
 use super::ty::{Common, FnTy, TyId, Types};
 use crate::datastructures::cix::CixOp;
+use crate::datastructures::capabilities::CapDecl;
 use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::hir;
 
@@ -130,6 +131,9 @@ pub struct FnSig {
     /// the static mode declared by `@static` on the function, its impl or its module (book: `hbc/static-mode.md`);
     /// the `--static` flag of the driver raises it for the whole program
     pub static_mode: StaticDecl,
+    /// the capabilities declared by `@nowait`, `@nopanic` and `@noalloc` (D170): verified against the body and
+    /// everything it calls (`passes::report::capabilities`), promised without verification by an `extern` function
+    pub caps: CapDecl,
 }
 
 impl FnSig {
@@ -137,6 +141,7 @@ impl FnSig {
     pub fn fn_ty(&self) -> FnTy {
         let params = self.params.iter().map(|p| p.ty).collect();
         let mut ty = FnTy::plain(self.is_unsafe, params, self.ret, self.errset);
+        ty.caps = self.caps.caps;
         if self.params.iter().any(|p| p.cond.is_some()) {
             ty.conds = self.params.iter().map(|p| p.cond.as_ref().map(|c| c.expr.clone())).collect();
             ty.names = ParamNames(self.params.iter().map(|p| Some(p.name.clone())).collect());

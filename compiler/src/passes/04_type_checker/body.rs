@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use super::Checker;
+use crate::datastructures::capabilities::Caps;
 use crate::datastructures::ir::ast::NodeId;
 use crate::datastructures::ir::hir::{self, ExprId, LocalId, PatId};
 use crate::datastructures::span::Span;
@@ -52,6 +53,8 @@ pub(super) struct LambdaCx {
     /// the return type: the one of the expected function type, or else the type of the first `return` operand
     /// (`None`: not known yet)
     pub ret: Option<TyId>,
+    /// the capabilities of the expected function type (D170): the lambda declares them
+    pub caps: Caps,
 }
 
 /// The state of the body (function or global initializer) being checked.

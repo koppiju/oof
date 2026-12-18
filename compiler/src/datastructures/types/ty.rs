@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use super::def::DefId;
+use crate::datastructures::capabilities::Caps;
 use super::conditions::{CondExpr, ParamNames};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -146,12 +147,15 @@ pub struct FnTy {
     pub conds: Vec<Option<CondExpr>>,
     /// the names of the parameters, to show the conditions (not part of the type's identity)
     pub names: ParamNames,
+    /// the capabilities every function of the type has (`@nowait fn u0 (u8)`, D170). Part of the type: a function
+    /// type converts to one with fewer capabilities, not the reverse (`coerce`)
+    pub caps: Caps,
 }
 
 impl FnTy {
     /// A function type without conditions.
     pub fn plain(is_unsafe: bool, params: Vec<TyId>, ret: TyId, errset: Option<TyId>) -> FnTy {
-        FnTy { is_unsafe, params, ret, errset, conds: Vec::new(), names: ParamNames::default() }
+        FnTy { is_unsafe, params, ret, errset, conds: Vec::new(), names: ParamNames::default(), caps: Caps::NONE }
     }
 
     /// The conjuncts of all preconditions.

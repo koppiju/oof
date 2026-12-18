@@ -25,7 +25,8 @@ use super::super::sorted_defs;
 use super::super::types::TypeRel;
 use super::order::{Event, Explain, Held, Inferred, LockKey, ORDER_NOTE, Order, compare, events};
 use super::sites::{Location, held_lock_sites};
-use super::waits::{self, Summary, Wording};
+use super::super::call_summaries::{self, Summary, Wording};
+use super::waits;
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
 use crate::datastructures::ir::mir::{Body, InstrId, Place};
 use crate::datastructures::span::Span;
@@ -269,9 +270,9 @@ impl Checker<'_, '_> {
                  shared-mutable storage is held"
             );
             let diag = self.explain.held(Diag::error(self.module(d), span, msg), d, at, first);
-            let here = |f: &str| format!("`{f}` joins or cancels a context here");
+            let here = |_, _, f: &str| format!("`{f}` joins or cancels a context here");
             let w = Wording { here: &here, which: "may join a context" };
-            let diag = waits::explain(self.explain.program, &self.joins, (g, &()), &w, diag);
+            let diag = call_summaries::explain(self.explain.program, &self.joins, (g, &()), &w, diag);
             return Some(
                 diag.note(
                     "a thread that holds a lock on shared-mutable storage must not wait for a context (D45): \

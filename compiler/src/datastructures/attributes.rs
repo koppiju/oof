@@ -159,6 +159,30 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
         doc: "strict mode: every runtime check the compiler would insert is a compile error; checks written as \
               `assume` are allowed",
     },
+    AttrSpec {
+        name: "nowait",
+        targets: &[AttrTarget::Fn],
+        args: &[],
+        optional_args: false,
+        doc: "the function never blocks, nor does anything it calls: no `lock` that may wait, no join, no blocking \
+              system call (checked; promised by an `extern` function)",
+    },
+    AttrSpec {
+        name: "nopanic",
+        targets: &[AttrTarget::Fn],
+        args: &[],
+        optional_args: false,
+        doc: "the function never panics, nor does anything it calls: no runtime check that may fail, no overflow, \
+              no `!!`, no allocation (checked; promised by an `extern` function)",
+    },
+    AttrSpec {
+        name: "noalloc",
+        targets: &[AttrTarget::Fn],
+        args: &[],
+        optional_args: false,
+        doc: "the function never allocates heap memory, nor does anything it calls (checked; promised by an \
+              `extern` function)",
+    },
 ];
 
 /// The attribute named `name`, if the language has one.

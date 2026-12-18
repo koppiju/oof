@@ -9,6 +9,7 @@ argument (`--report=json`, not `--report json`), except `-o <output>`.
 | `--report`, `--report=text` | build, check | print the instrumentation report in readable form | no report |
 | `--report=json` | build, check | print the instrumentation report as JSON | no report |
 | `--report=all` | build, check | *since 0.0.7*: the text report including the operations the program writes explicitly (acquiring and releasing the locks and views of `lock` blocks and of match arms with in-place bindings, D141; the checks of `assume` statements and the bookkeeping only they read, D157), which are not listed or counted otherwise | no report |
+| `--report=waits`, `--report=panics`, `--report=allocs` | build, check | *since 0.0.8*: instead of the instrumentation report, the sites of the program that may wait, panic or allocate, one line each with the function and the reason (what the [capability attributes](../../language-reference/book/items/capabilities.html) `@nowait`, `@nopanic`, `@noalloc` forbid, D170) | no report |
 | `--hbc=optimized` (`--hbc=opt`) | build, check | run the static analyses of hybrid borrow checking and remove every check they prove unnecessary | ✓ |
 | `--hbc=full` | build, check | keep every dynamic check (no static elimination); for measuring what the analyses save | |
 | `--strict` | build, check | strict mode for the whole program (*since 0.0.6*): every remaining runtime check the compiler would insert is an error, except bounds checks; the checks of `assume` statements are allowed | off |

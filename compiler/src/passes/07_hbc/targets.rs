@@ -53,6 +53,10 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::types::TypeRel;
 
+/// The message of the panic after the last comparison of a devirtualized call: unreachable if the target sets are
+/// sound (so the capability `@nopanic` does not count it).
+pub(crate) const OUTSIDE_TARGET_SET: &str = "call through a function pointer outside its target set";
+
 /// The most targets a devirtualized call may have; larger sets keep the call through the pointer.
 const MAX_TARGETS: usize = 8;
 
@@ -521,7 +525,7 @@ fn rewrite_call(body: &mut Body, b: usize, targets: &[DefId], bool_ty: TyId) {
                 vec![compare(*g)],
                 TerminatorKind::If { cond: Operand::Copy(Place::local(test)), then: call_block(k + 1), else_: test_block(k + 1) },
             ),
-            None => block(Vec::new(), TerminatorKind::Panic("call through a function pointer outside its target set".into())),
+            None => block(Vec::new(), TerminatorKind::Panic(OUTSIDE_TARGET_SET.into())),
         };
         new_blocks.push(next);
     }

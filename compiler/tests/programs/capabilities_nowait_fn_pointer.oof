@@ -1,0 +1,7 @@
+//@ compile-fail: this function is declared `@nowait`, but the function pointer it calls is not
+u0 run(u32 x) {}
+
+@nowait
+u0 dispatch(fn u0 (u32) f) { f(1) }
+
+u8 main() { dispatch(run); 0 }

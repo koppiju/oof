@@ -305,8 +305,10 @@ pub enum TypeKind {
     Smu(Box<Type>),
     /// `#T`, `#mut T`, `#own T` (D128; `own` is a contextual keyword after `#`)
     Raw { mutable: bool, own: bool, target: Box<Type> },
-    /// `[unsafe] fn R (A, B) [!E]`, parameters optionally named and with conditions: `fn R (A a, B b: b != 0)`
+    /// `[@cap ..] [unsafe] fn R (A, B) [!E]`, parameters optionally named and with conditions: `fn R (A a, B b: b
+    /// != 0)`; the capability qualifiers (`@nowait`, D170) are the names after `@`
     Fn {
+        caps: Vec<Ident>,
         is_unsafe: bool,
         ret: Box<Type>,
         params: Vec<FnTypeParam>,

@@ -3,6 +3,7 @@
 use super::{PResult, Parser};
 use crate::datastructures::ir::ast::{FnTypeParam, GenericParam, Ident, Path, Type, TypeKind};
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
+use crate::datastructures::capabilities::Capability;
 use crate::datastructures::span::Span;
 
 use crate::datastructures::types::ty::PRIMITIVE_TYPE_NAMES;
@@ -15,6 +16,7 @@ impl Parser {
             TokenKind::Ident(_) => true,
             TokenKind::Keyword(Keyword::SelfType | Keyword::Fn) => true,
             TokenKind::Keyword(Keyword::Unsafe) => self.nth_is_kw(1, Keyword::Fn),
+            TokenKind::Punct(Punct::At) => self.at_fn_caps(0),
             TokenKind::Punct(
                 Punct::Question
                 | Punct::Star
@@ -92,14 +94,7 @@ impl Parser {
                 Parenthesized::One(ty) => return Ok(ty),
                 Parenthesized::Tuple(elems) => TypeKind::Tuple(elems),
             },
-            TokenKind::Keyword(Keyword::Unsafe) => {
-                self.bump();
-                if !self.at_kw(Keyword::Fn) {
-                    return Err(self.unexpected("`fn`"));
-                }
-                self.fn_type(true)?
-            }
-            TokenKind::Keyword(Keyword::Fn) => self.fn_type(false)?,
+            TokenKind::Punct(Punct::At) | TokenKind::Keyword(Keyword::Unsafe | Keyword::Fn) => self.fn_type()?,
             TokenKind::Keyword(Keyword::SelfType) if !self.nth_is(1, Punct::ColonColon) => {
                 self.bump();
                 TypeKind::SelfType
@@ -135,7 +130,7 @@ impl Parser {
             TokenKind::Ident(_)
                 | TokenKind::Keyword(Keyword::SelfType | Keyword::Fn | Keyword::Unsafe)
                 | TokenKind::Punct(P::Question | P::Star | P::And | P::AndAnd | P::Hash | P::LBracket | P::LParen)
-        )
+        ) || self.at_fn_caps(offset)
     }
 
     /// After `&`: `[mut] T`.
@@ -191,15 +186,43 @@ impl Parser {
         })
     }
 
-    /// `fn [R] ( [T {, T}] ) [!E {| E}]`; an omitted return type is `u0` (with an empty span after `fn`). A tuple
-    /// return type is written before the parameters: `fn (u32, u1) (u32)`.
-    fn fn_type(&mut self, is_unsafe: bool) -> PResult<TypeKind> {
+    /// Whether capability qualifiers of a function type start `offset` tokens ahead (D170): one or more `@name`
+    /// with the name of a capability, followed by `fn` or `unsafe fn`. Before an item, such attributes qualify the
+    /// function type the item starts with, not the item: `@nowait fn u0 (u8) handler = f` declares a global of
+    /// type `@nowait fn u0 (u8)`.
+    pub(super) fn at_fn_caps(&self, mut offset: usize) -> bool {
+        let mut any = false;
+        while self.nth_is(offset, Punct::At) {
+            if !matches!(self.peek_at(offset + 1), TokenKind::Ident(name) if Capability::from_name(name).is_some()) {
+                return false;
+            }
+            offset += 2;
+            any = true;
+        }
+        let unsafe_fn = self.nth_is_kw(offset, Keyword::Unsafe) && self.nth_is_kw(offset + 1, Keyword::Fn);
+        any && (self.nth_is_kw(offset, Keyword::Fn) || unsafe_fn)
+    }
+
+    /// `{@cap} [unsafe] fn [R] ( [T {, T}] ) [!E {| E}]`; an omitted return type is `u0` (with an empty span after
+    /// `fn`). A tuple return type is written before the parameters: `fn (u32, u1) (u32)`.
+    fn fn_type(&mut self) -> PResult<TypeKind> {
+        let mut caps = Vec::new();
+        while self.eat(Punct::At) {
+            let name = self.expect_ident()?;
+            if Capability::from_name(&name.name).is_some() {
+                caps.push(name);
+            } else {
+                let msg = format!("`@{}` is not a capability of function types", name.name);
+                self.error_hint(&msg, name.span, "a function type takes `@nowait`, `@nopanic` and `@noalloc`");
+            }
+        }
+        let is_unsafe = self.eat_kw(Keyword::Unsafe);
         let fn_span = self.expect_kw(Keyword::Fn)?;
         let omitted = self.at(Punct::LParen) && !self.nth_is(self.closing_paren_offset() + 1, Punct::LParen);
         let ret = if omitted { implicit_u0(fn_span.hi) } else { self.ty()? };
         let params = self.delimited(false, |p| p.fn_type_params())?;
         let errset = if self.eat(Punct::Bang) { self.errset_paths()? } else { vec![] };
-        Ok(TypeKind::Fn { is_unsafe, ret: Box::new(ret), params, errset })
+        Ok(TypeKind::Fn { caps, is_unsafe, ret: Box::new(ret), params, errset })
     }
 
     /// `( [T [name [: cond]] {, T [name [: cond]]} [,]] )`: the parameters of a function type.

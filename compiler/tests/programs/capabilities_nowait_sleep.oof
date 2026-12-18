@@ -1,0 +1,8 @@
+//@ compile-fail: calls `sys::oofsal_sleep`, a foreign function not declared `@nowait`
+// sleeping is a blocking system call: `sal.time::sleep_ns` does not promise `@nowait`
+use sal.time
+
+@nowait
+u0 pause() { time::sleep_ns(10) catch _ {} }
+
+u8 main() { pause(); 0 }

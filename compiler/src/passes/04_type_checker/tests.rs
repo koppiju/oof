@@ -6,6 +6,7 @@ mod aliases;
 mod assume;
 mod blocks;
 mod calls;
+mod capabilities;
 mod collect;
 mod conditions;
 mod concurrency;

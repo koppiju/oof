@@ -303,6 +303,22 @@ lock from as mut a, to as mut b {  // always ok: both locks are acquired togethe
 }
 ```
 
+### Code that must not wait
+
+The rules above keep a thread from waiting *while it holds a lock*. Some code must not wait at all: an interrupt
+handler, a callback of a real-time loop. `@nowait` (*since 0.0.8*, D170) on a function states that
+neither it nor anything it calls blocks: no `lock` block that still acquires a lock after the analysis (blocks that
+are erased or atomic do not wait, see [Locks that cost nothing](#locks-that-cost-nothing)), no join or cancel, no
+context start and no blocking system call. The compiler checks it through the call chain; see
+[Capabilities](items/capabilities.md).
+
+```oof
+smu i64 ticks = 0
+
+@nowait
+u0 tick() { lock ticks as mut t { t += 1 } }   // one access to a one-word global: atomic, never waits
+```
+
 ### Nested locks
 
 *Preview (D142, D183).* Locks on shared-mutable storage are acquired in one global **lock order**. Two threads that

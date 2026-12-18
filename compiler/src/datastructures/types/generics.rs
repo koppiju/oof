@@ -272,6 +272,7 @@ impl Types {
             }
             (TyKind::Fn(fp), TyKind::Fn(fa)) => {
                 fp.is_unsafe == fa.is_unsafe
+                    && fp.caps == fa.caps
                     && fp.errset == fa.errset
                     && fp.params.len() == fa.params.len()
                     && m(&fp.ret, &fa.ret)

@@ -1,0 +1,14 @@
+//@ compile-fail: calls `puts`, a foreign function not declared `@nowait`
+// a foreign function promises only what it declares; `abs` is declared `@nowait`, `puts` is not
+extern "C" {
+    @nowait @nopanic @noalloc i32 abs(i32 x)
+    @noescape i32 puts(#char s)
+}
+
+@nowait
+i32 both(i32 x) {
+    discard unsafe puts("x" as #char)
+    unsafe abs(x)
+}
+
+u8 main() { both(-3) as u8 }

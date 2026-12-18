@@ -4,4 +4,5 @@
 use .sys
 
 // Gives the processor to another thread that is ready to run, if there is one.
+@nopanic @noalloc
 pub u0 yield_now() { unsafe sys::oofport_thread_yield() }

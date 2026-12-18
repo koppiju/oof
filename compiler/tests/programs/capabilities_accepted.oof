@@ -1,0 +1,48 @@
+//@ run
+// Functions that keep their capabilities (D170): a `lock` block no other thread contends (erased) and one that is a
+// single access to a one-word global (atomic) do not wait; wrapping arithmetic does not panic; calls through
+// pointers whose types promise the capabilities, and lambdas converted to such types, are allowed.
+use std.io
+use std.atomic::{Atomic}
+use std.num
+use sal.time
+
+smu i64 ticks = 0
+Atomic[u32] flag = Atomic[u32](0)
+
+// one access to a one-word global: an atomic access, which never waits
+@nowait @noalloc
+u0 tick() { lock ticks as mut t { t += 1 } }
+
+@nowait @nopanic @noalloc
+u32 mix(u32 h, u32 x) { (h ^ x) *% 16777619 }
+
+// the capabilities hold through the call chain
+@nowait @nopanic @noalloc
+u32 hash3(u32 a, u32 b, u32 c) { mix(mix(mix(2166136261, a), b), c) }
+
+@nowait @nopanic @noalloc
+u0 apply(@nowait @nopanic @noalloc fn u32 (u32, u32) f, &mut u32 acc, u32 x) { *acc = f(*acc, x) }
+
+// library functions declared with capabilities
+@nowait @nopanic @noalloc
+u32 library(u32 x) {
+    discard flag.fetch_add(1)
+    (num::checked_add(x, 1) ?? 0) +% num::saturating_mul(x, 2)
+}
+
+@nowait @nopanic @noalloc
+u1 clock_runs() { time::monotonic_ns() >= 0 }
+
+u8 main() {
+    mut ps := new [Promise[u0]]
+    for i in 0..2 { ps.push(context { for k in 0..100 { tick() } }) }
+    for p in ps { p->join() }
+    mut acc := 1u32
+    apply(mix, &mut acc, 7)
+    apply((h, x) => h +% x, &mut acc, 5)
+    // a function with capabilities converts to a pointer type with fewer
+    fn u32 (u32, u32) plain = mix
+    lock ticks as t { io::println(f"{t} {hash3(1, 2, 3)} {acc} {plain(1, 1)} {library(4)} {flag.load()} {clock_runs()}") }
+    0
+}

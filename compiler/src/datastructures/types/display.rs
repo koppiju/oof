@@ -74,7 +74,9 @@ pub fn render_ty_aliased(
                 }
             }
             let errset = f.errset.map(|e| format!(" !{}", r(e))).unwrap_or_default();
-            format!("{}fn {} ({}){}", if f.is_unsafe { "unsafe " } else { "" }, r(f.ret), params.join(", "), errset)
+            let caps = if f.caps.is_empty() { String::new() } else { format!("{} ", f.caps) };
+            let unsafe_ = if f.is_unsafe { "unsafe " } else { "" };
+            format!("{caps}{unsafe_}fn {} ({}){}", r(f.ret), params.join(", "), errset)
         }
         TyKind::Promise(t) => format!("Promise[{}]", r(t)),
         TyKind::Smu(t) => format!("smu {}", r(t)),

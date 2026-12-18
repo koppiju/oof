@@ -1,0 +1,7 @@
+//@ compile-fail: panics if the error is not handled (`!!`)
+use std.num
+
+@nopanic
+i64 parse_or_panic([]char s) { num::parse[i64](s)!! }
+
+u8 main() { parse_or_panic("12") as u8 }

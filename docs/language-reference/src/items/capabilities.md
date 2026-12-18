@@ -1,0 +1,124 @@
+# Capabilities: `@nowait`, `@nopanic`, `@noalloc`
+
+*Since 0.0.8, D170.*
+
+Some code must not do certain things at all: an interrupt handler must not block, a real-time loop must not
+allocate, a function that runs while a system is shutting down must not panic. A *capability attribute* on a
+function states such a promise, and the compiler checks it:
+
+| Attribute | The function, and everything it may call, never ... |
+|---|---|
+| `@nowait` | blocks: no `lock` block that another thread may hold, no join or cancel of a context, no context start, no blocking system call (sleeping, reading the console or a file, waiting on an address or for a process) |
+| `@nopanic` | panics: no runtime check that may fail, no integer operation whose overflow (or division by zero, or out-of-range shift) is not excluded, no `!!` or `oof e!!`, no allocation (an allocation panics when memory is exhausted) |
+| `@noalloc` | allocates heap memory: no `new`, no growth of a growable array (`push`), no context start (its task), no formatted output (its text buffer), no destruction of a recursive structure (the runtime's work list may grow) |
+
+```oof
+@nowait @nopanic @noalloc
+u32 mix(u32 h, u32 x) { (h ^ x) *% 16777619 }
+
+// the promises hold through the call chain: `hash3` only calls `mix`
+@nowait @nopanic @noalloc
+u32 hash3(u32 a, u32 b, u32 c) { mix(mix(mix(2166136261, a), b), c) }
+```
+
+The attributes are written on functions, methods, constructors and destructors, and on the functions of an
+`extern` block. Unlike [static mode](../hbc/static-mode.md), which constrains only the code written in the static
+region, capabilities are **transitive**: a function that calls an allocating function allocates. The compiler
+follows every call (also the destructors that destructions run, and the targets of calls through function pointers
+that it resolved), so no annotation is needed on the functions in between.
+
+## What breaks a capability
+
+A *site* is something a function does itself that a capability forbids. The compiler reads the sites from the
+program after [hybrid borrow checking](../hbc/index.md), so only what remains counts:
+
+- A `lock` block waits only if it still acquires a lock. A block that no other thread can contend for is erased,
+  and a block that is one access to a one-word global becomes an atomic access ([Locks that cost
+  nothing](../concurrency.md#locks-that-cost-nothing)); neither waits.
+- A runtime check panics only if the analysis kept it. The error names the check as the
+  [report](../hbc/report.md) does, with the reason why it could not be proven.
+- `a + b` panics only if the range analysis could not exclude an overflow; wrapping (`+%`) and saturating (`+|`)
+  arithmetic never panic.
+
+A call of a function with a body is not a site: its sites count for the caller. A call of a function that declares
+the capability is not followed: that function is checked where it is declared, so every broken promise is reported
+once, at the declaration it breaks. A call of an `extern` function is a site for every capability the function
+does not declare: what foreign code does is promised, not checked (`@nowait @nopanic @noalloc i32 abs(i32 x)`).
+
+A broken promise is a compile error at the function. It labels the attribute, the sites in the function itself and,
+for every call that leads to a site, the chain of calls down to it:
+
+```text
+error: `on_event` is declared `@nowait`, but it may wait
+  9 │ @nowait                      ── `@nowait` is declared here
+ 10 │ u0 on_event(i64 x) { handle(x) }
+    │                      ───────── `on_event` calls `handle` here, which may wait
+  7 │ u0 handle(i64 x) { record(x) }
+    │                    ───────── `handle` calls `record` here, which may wait
+  5 │ u0 record(i64 x) { lock log as mut l { l.push(x) } }
+    │                    ───────────────── in `record`: acquires a lock that another thread may hold
+```
+
+A generic function is checked for each instance the program uses, like static mode. The check runs on the optimized
+program; with `--hbc=full` (every check and every lock kept on purpose) it is not enforced.
+
+## Function types
+
+A function type carries capabilities as qualifiers, written before `fn`: `@nowait fn u0 (u8)`,
+`@nowait @noalloc unsafe fn u0 (#u8)`. A call through such a pointer relies on them, so
+
+- a function converts to a function type with capabilities only if it declares them; a function type converts to
+  one with fewer capabilities, never to one with more (`@nowait fn u0 (u8)` to `fn u0 (u8)`);
+- a lambda converted to a function type with capabilities declares them, and its body is checked like a function's;
+- a function that declares a capability may call through a pointer only if the pointer's type has the capability
+  too, a compile error otherwise (a `context` block runs on its own thread and is exempt).
+
+```oof
+@nowait
+u0 dispatch(@nowait fn u0 (u32) handler, u32 event) { handler(event) }
+
+@nowait
+u0 on_tick(u32 t) { }
+
+dispatch(on_tick, 1)                  // ok: `on_tick` declares `@nowait`
+dispatch((t) => on_tick(t + 1), 2)    // ok: the lambda declares `@nowait` and keeps it
+```
+
+Capability attributes right before `fn` always qualify the function type: `@nowait fn u0 (u8) handler = f` declares
+a global of type `@nowait fn u0 (u8)`. A function that returns a function type and declares a capability writes the
+return type in parentheses: `@nowait (fn u0 ()) pick()`.
+
+## Reports
+
+`--report=waits`, `--report=panics` and `--report=allocs` list the sites of the whole program that break the
+capability, one line each, with the function and the reason:
+
+```text
+main.oof:3:18: in `note`: acquires a lock that another thread may hold (a contended `lock` block)
+main.oof:7:19: in `main`: waits for a context to end (`Promise::join`)
+2 sites may wait
+```
+
+## The library
+
+liboof declares the capabilities its functions keep, so that code with capabilities can call them: the integer
+helpers of `std.num` and `std.bits`, the float helpers of `std.math` and every operation of
+[`std.atomic`](../stdlib/index.md) are `@nowait @nopanic @noalloc`; `sal.time::monotonic_ns`, `wall_ns`,
+`sal.process::pid` and `sal.sync::wake_one`/`wake_all` as well; `sal.time::sleep_ns`, `sal.sync::wait` and
+`sal.thread::yield_now` are `@nopanic @noalloc` but may wait. The SAL interface declares them, so every port keeps
+them. The compiler checks the declarations of the library like those of the program.
+
+## Interrupt handlers
+
+`@nowait` is the entry condition of interrupt handlers (D185, planned): a handler interrupts arbitrary code, possibly
+code that holds a lock the handler would wait for. Interrupt handlers will also need `@noalloc` unless the allocator
+is interrupt-safe.
+
+## Limits
+
+- Freeing memory (destroying an owner) is not an allocation.
+- Allocating is not waiting: the allocator's internal locks are held briefly and never while waiting for anything.
+- Stack overflow is not a panic site; [`--static-stack`](../hbc/stack.md) proves stack bounds. A function that is
+  part of a recursion whose depth is not proven bounded checks the stack and counts as a panic site.
+- With the ownership representation `descent` (`--ownership-repr=descent`) an ownership check may use the runtime's
+  work list, which may grow on the heap; `@noalloc` does not see this.
