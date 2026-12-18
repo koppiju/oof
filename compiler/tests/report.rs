@@ -212,16 +212,16 @@ fn json_lists_every_lock_block_with_its_lowering() {
     assert!(!default_report("locks_kept.oof").contains("locks:"));
 }
 
-/// With `--atomic-locks`, the contended single-access blocks of a one-word global become atomic accesses.
+/// The contended single-access blocks of a one-word global become atomic accesses, unless `--no-atomic-locks`.
 #[test]
-fn atomic_locks_are_reported_with_the_option_only() {
+fn atomic_locks_are_reported_unless_turned_off() {
     let summary = |flags: &[&str]| {
         let (stdout, stderr) = check_output("locks_atomic.oof", flags);
         stdout + &stderr
     };
-    let with = summary(&["--report=all", "--atomic-locks"]);
+    let with = summary(&["--report=all"]);
     assert!(with.contains("locks: 2 `lock` blocks: 1 never contended (no lock), 1 atomic, 0 acquire a lock"), "{with}");
-    let without = summary(&["--report=all"]);
+    let without = summary(&["--report=all", "--no-atomic-locks"]);
     assert!(without.contains("locks: 2 `lock` blocks: 1 never contended (no lock), 0 atomic, 1 acquire a lock"), "{without}");
 }
 

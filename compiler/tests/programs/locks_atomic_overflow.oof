@@ -1,0 +1,16 @@
+//@ run
+//@ panic: integer overflow
+// An overflow in an atomically lowered update panics for a value the global held, as under the lock (several
+// threads may report it).
+smu i32 v = 1
+
+u0 grow() {
+    for _ in 0..100 { lock v as mut x { x = (x * 3 + 1) % 2000000000 * 2 } }
+}
+
+u8 main() {
+    a := context { grow() }
+    grow()
+    a->join()
+    0
+}

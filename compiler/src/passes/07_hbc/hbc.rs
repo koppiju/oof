@@ -129,7 +129,7 @@ pub struct Settings {
     /// the remaining checks need
     pub ownership_repr: OwnershipRepr,
     /// whether contended `lock` blocks that are one access to a one-word global become atomic accesses
-    /// (`--atomic-locks`, off by default: D186)
+    /// (on by default, D186; `--no-atomic-locks` keeps their locks)
     pub atomic_locks: bool,
 }
 
@@ -139,7 +139,7 @@ impl Default for Settings {
             mode: HbcMode::default(),
             cycle_checks: true,
             ownership_repr: OwnershipRepr::default(),
-            atomic_locks: false,
+            atomic_locks: true,
         }
     }
 }

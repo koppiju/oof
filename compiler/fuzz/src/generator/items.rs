@@ -99,7 +99,7 @@ impl Gen {
             out.push(format!("i32 {CONSTANT} = 7"));
         }
         if self.globals.shared {
-            out.push(format!("smu i32 {SHARED} = 0"));
+            out.push(format!("smu i64 {SHARED} = 0"));
         }
         if let Some(s) = self.globals.slot {
             out.push(format!("@tls mut ?*mut {} {SLOT} = none", struct_name(s)));

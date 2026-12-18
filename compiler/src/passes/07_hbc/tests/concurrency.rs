@@ -18,6 +18,11 @@ fn deadlock_checks_outside_of_locks_are_proven() {
     assert!(errors(&o).is_empty(), "{:?}", errors(&o));
 }
 
+/// Runs hybrid borrow checking with `--no-atomic-locks`: for tests of which blocks contend.
+fn run_locked(src: &str) -> Out {
+    run_with(src, crate::passes::hbc::Settings { atomic_locks: false, ..Default::default() })
+}
+
 /// The `lock` blocks of the item with the path `item` (a function, or a context `f::context#1`), in id order:
 /// `true` for the blocks that acquire nothing.
 fn erased(o: &Out, item: &str) -> Vec<bool> {
@@ -123,17 +128,42 @@ u0 work() {{ {block} }}
  0 }}"
         )
     };
-    let atomic = |src: &str| run_with(src, crate::passes::hbc::Settings { atomic_locks: true, ..Default::default() });
-    let o = atomic(&src("lock hits as mut h { h += 1 }"));
+    let o = run(&src("lock hits as mut h { h += 1 }"));
     assert_eq!(o.hbc.table.locks.atomic, 1);
     assert!(o.all_proven("work", RtKind::LockAcquire));
-    // only with `--atomic-locks` (D186)
-    let o = run(&src("lock hits as mut h { h += 1 }"));
+    // not with `--no-atomic-locks` (D186)
+    let o = run_locked(&src("lock hits as mut h { h += 1 }"));
     assert_eq!((o.hbc.table.locks.atomic, o.hbc.table.locks.kept), (0, 1));
     // two accesses in one block need the lock
-    let o = atomic(&src("lock hits as mut h { h += 1
+    let o = run(&src("lock hits as mut h { h += 1
  h *= 2 }"));
     assert_eq!((o.hbc.table.locks.atomic, o.hbc.table.locks.kept), (0, 1));
+}
+
+#[test]
+fn updates_computed_through_temporaries_become_atomic() {
+    let src = |block: &str| {
+        format!(
+            "smu i64 hits = 0
+u0 work(i64 t) {{ {block} }}
+             u8 main() {{ p := context {{ work(2) }}
+ work(3)
+ Promise::join(p)
+ 0 }}"
+        )
+    };
+    let kept = |block: &str| {
+        let o = run(&src(block));
+        (o.hbc.table.locks.atomic, o.hbc.table.locks.kept)
+    };
+    // the read of the old value and the arithmetic on it form one read-modify-write
+    assert_eq!(kept("lock hits as mut h { h = (h + t) % 1000 }"), (1, 0));
+    assert_eq!(kept("lock hits as mut h { h = (h * 3 + t) / 7 - 1 }"), (1, 0));
+    assert_eq!(kept("lock hits as mut h { old := h\n h = old + t }"), (1, 0));
+    // a local read before it is assigned in the update would change in every round of the loop
+    assert_eq!(kept("mut x := t\n lock hits as mut h { y := x + h\n x = y\n h = y }"), (0, 1));
+    // a read of the old value without a write is a read block's shape, not a write block's
+    assert_eq!(kept("lock hits as mut h { x := h + t }"), (0, 1));
 }
 
 #[test]
@@ -295,7 +325,7 @@ fn context_views_and_definite_conflicts() {
 /// the blocks of the thread that starts the context.
 #[test]
 fn blocks_in_initializers_of_thread_locals_overlap_with_the_surroundings_of_contexts() {
-    let o = run("smu i64 c = 0
+    let o = run_locked("smu i64 c = 0
 i64 seed() { lock c as mut v { v += 1 }
  0 }
 @tls mut i64 t = seed()

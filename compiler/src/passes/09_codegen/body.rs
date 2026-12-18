@@ -84,13 +84,22 @@ struct FnCx<'b> {
     out: String,
     /// site of the last relocation check, used for buffer growth inside `push`
     last_r_site: Option<String>,
+    /// the binding of the atomically lowered `lock` block whose update is open: the code is inside its
+    /// compare-and-swap loop (`Cx::atomic_access`)
+    update: Option<Local>,
+}
+
+impl<'b> FnCx<'b> {
+    fn new(body: &'b Body, module: ModuleId) -> FnCx<'b> {
+        FnCx { body, module, headered: HashSet::new(), out: String::new(), last_r_site: None, update: None }
+    }
 }
 
 impl Cx<'_> {
     /// The C function of a body.
     pub(crate) fn gen_body(&mut self, body: &Body) -> String {
         let module = items::def_module(self.program, body.owner);
-        let mut f = FnCx { body, module, headered: HashSet::new(), out: String::new(), last_r_site: None };
+        let mut f = FnCx::new(body, module);
         self.find_headered(&mut f);
 
         let proto = self.body_prototype(body);
@@ -141,7 +150,7 @@ impl Cx<'_> {
     /// (`link_repr::decide`).
     pub(crate) fn rooted_link_targets(&mut self, body: &Body) -> Vec<TyId> {
         let module = items::def_module(self.program, body.owner);
-        let mut f = FnCx { body, module, headered: HashSet::new(), out: String::new(), last_r_site: None };
+        let mut f = FnCx::new(body, module);
         self.find_headered(&mut f);
         let mut targets = Vec::new();
         for stmt in body.blocks.iter().flat_map(|b| &b.statements) {
@@ -206,11 +215,11 @@ impl Cx<'_> {
     }
 
     fn gen_block(&mut self, f: &mut FnCx, block: &BasicBlock) {
-        for stmt in &block.statements {
+        for (k, stmt) in block.statements.iter().enumerate() {
             let origin = stmt.origin;
             match &stmt.kind {
                 StatementKind::Assign(place, rv) => {
-                    let code = match self.atomic_access(f, place, rv, origin) {
+                    let code = match self.atomic_access(f, place, rv, origin, &block.statements[k + 1..]) {
                         Some(code) => code,
                         None => self.assign(f, place, rv, origin),
                     };

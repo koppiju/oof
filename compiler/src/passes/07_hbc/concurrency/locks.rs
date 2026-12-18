@@ -8,8 +8,8 @@
 //! - **Atomic.** A shared-mutable global of one machine word whose contended blocks all consist of one access —
 //!   a read block that only computes on locals, or a write block with a single assignment to the variable — needs
 //!   no lock: a read block works on a copy loaded at its start, a write block becomes a compare-and-swap loop
-//!   around its assignment ([`shape`]). Such a block never waits. Only with `--atomic-locks` (D186: off by
-//!   default until the lowering has been fuzzed longer).
+//!   around its assignment ([`shape`]). Such a block never waits. On by default (D186);
+//!   `--no-atomic-locks` keeps the locks.
 //! - **Kept.** Everything else acquires the reader-writer lock as before.
 //!
 //! The statements of a `lock` block stay in the body (with fewer or no targets): they are the points where the
@@ -82,7 +82,8 @@ enum Lowering {
 pub(crate) struct Options {
     /// a deadlock check remains in the program: erased blocks still count as held locks
     pub count_erased: bool,
-    /// contended blocks that are one access to a one-word global become atomic accesses (`--atomic-locks`, D186)
+    /// contended blocks that are one access to a one-word global become atomic accesses (D186; off with
+    /// `--no-atomic-locks`)
     pub atomic: bool,
 }
 
@@ -360,7 +361,9 @@ mod shape {
     /// The link binding of the block `site` on the global `g` and its atomic lowering, if the block has the shape:
     /// it lies in one basic block, binds one link to the global (and counts it) and otherwise only computes on locals of its
     /// function — reading the global through the link (after a write, what the block wrote), and, in a write
-    /// block, assigning to it exactly once, before any read outside of that assignment.
+    /// block, assigning to it exactly once. In a write block, the reads of the global before that assignment open
+    /// its *update* ([`Update`]): the statements from the first such read up to the assignment run together in the
+    /// compare-and-swap loop, `v = (v + t) % 1000` as well as `v = v + t`.
     pub(super) fn atomic_block(body: &Body, site: &LockSite, g: DefId) -> Option<(Local, AtomicLock)> {
         let (b, first) = site.at;
         let &[(rb, last)] = site.releases.as_slice() else { return None };
@@ -370,9 +373,13 @@ mod shape {
         let exclusive = site.targets[0].1;
         let mut binding: Option<Local> = None;
         let mut writes = 0;
+        let mut update: Option<Update> = None;
         for st in &body.blocks[b].statements[first + 1..last] {
             match &st.kind {
-                StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop => {}
+                StatementKind::StorageLive(_) | StatementKind::Nop => {}
+                // inside the update, only computations: everything else would be repeated by the loop
+                _ if update.is_some() && !matches!(st.kind, StatementKind::Assign(..)) => return None,
+                StatementKind::StorageDead(_) => {}
                 // the end of the binding's link (its lifetime check, if any, concerns the binding itself)
                 StatementKind::DestroyGroup { places, .. }
                     if binding.is_some() && places.iter().all(|p| p.whole_local() == binding) => {}
@@ -388,17 +395,23 @@ mod shape {
                 StatementKind::Assign(dest, rv) => {
                     let link = binding?;
                     let cell = Place { local: link, projection: vec![Projection::Deref], global: None };
-                    let reads_cell = rv.operands().iter().any(|o| o.place() == Some(&cell));
                     if !computes(rv, &cell) {
                         return None;
+                    }
+                    let reads_cell = rv.operands().iter().any(|o| o.place() == Some(&cell));
+                    if exclusive && writes == 0 && reads_cell && update.is_none() {
+                        update = Some(Update::default());
                     }
                     if *dest == cell {
                         writes += 1;
                         if !exclusive || writes > 1 {
                             return None;
                         }
-                    } else if !local_place(dest, link) || (reads_cell && exclusive && writes == 0) {
+                        update = None;
+                    } else if !local_place(dest, link) {
                         return None;
+                    } else if let Some(update) = &mut update {
+                        update.assign(dest, rv)?;
                     }
                 }
                 _ => return None,
@@ -406,6 +419,30 @@ mod shape {
         }
         let link = binding?;
         (!exclusive || writes == 1).then_some((link, AtomicLock { global: g, write: exclusive }))
+    }
+
+    /// The statements of an update so far: they are repeated until the compare-and-swap succeeds, so each must
+    /// compute the same values in every round. That holds if every local they assign is assigned once, as a whole,
+    /// and not read by the update before.
+    #[derive(Default)]
+    struct Update {
+        read: BTreeSet<Local>,
+        written: BTreeSet<Local>,
+    }
+
+    impl Update {
+        /// Records the assignment of `rv` to `dest` (a place in a local); `None` if it breaks the rule.
+        fn assign(&mut self, dest: &Place, rv: &Rvalue) -> Option<()> {
+            for p in rv.operands().into_iter().filter_map(Operand::place) {
+                self.read.extend(p.global.is_none().then_some(p.local));
+                self.read.extend(p.projection.iter().filter_map(|j| match j {
+                    Projection::Index(l) => Some(*l),
+                    _ => None,
+                }));
+            }
+            let l = dest.whole_local()?;
+            (!self.read.contains(&l) && self.written.insert(l)).then_some(())
+        }
     }
 
     /// Whether the rvalue only computes on constants, places in locals and the locked cell.
