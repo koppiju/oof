@@ -1,0 +1,55 @@
+//@ run
+//@ hbc: optimized
+// Chains, objects whose only recursive part is one owner of an object of their own type (list nodes), are
+// destroyed by a loop per phase instead of the work list (book: `hbc/destruction.md`, "Stack usage"): a chain of
+// enum values, and a chain whose nodes own further objects (with destructors) and hold counted links.
+use std.io
+
+@tls
+mut i64 PAYLOADS = 0
+
+struct Payload(i64 id)
+impl Payload { @implicit pub u0 drop(Self self) { PAYLOADS += 1 } }
+
+struct Anchor(i64 id)
+
+enum Chain(
+    Link(i64, *Chain),
+    End,
+)
+
+struct PNode(?*PNode next, *Payload data, ?&Anchor anchor)
+
+i64 sum(&Chain c) {
+    mut i64 s = 0
+    mut &Chain cur = c
+    mut u1 more = true
+    while more {
+        match *cur {
+            Chain::Link(v, rest) => {
+                s += v
+                cur = rest
+            },
+            Chain::End => more = false,
+        }
+    }
+    s
+}
+
+u8 main() {
+    n := 1000000
+    {
+        mut *Chain c = new Chain::End
+        for i in 0..n { c = new Chain::Link(i as i64, c) }
+        io::println(f"enum chain: sum {sum(&*c)}")
+    }
+    io::println("destroyed the enum chain")
+    anchor := new Anchor(7)
+    {
+        mut ?*PNode h = none
+        for i in 0..n { h = some(new PNode(h, new Payload(i as i64), some(&*anchor))) }
+        io::println("built the node chain")
+    }
+    io::println(f"node chain: {PAYLOADS} payloads destroyed, anchor {anchor.id}")
+    0
+}

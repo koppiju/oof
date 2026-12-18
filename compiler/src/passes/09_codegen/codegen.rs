@@ -173,6 +173,9 @@ pub(crate) struct Cx<'a> {
     work_items: HashSet<String>,
     /// the family whose recursive step is being generated (`work_list.rs`)
     step_of: Option<work_list::StepOf>,
+    /// the chain type whose descent step is being generated: the step follows the next object in a loop instead of
+    /// deferring it (`descent.rs`)
+    chain_step: Option<TyId>,
     /// ownership glue (`ownership.rs`)
     pub(crate) owner_walk_names: HashMap<(ownership::OwnerWalk, TyId), String>,
     pub(crate) owner_walk_queue: Vec<(ownership::OwnerWalk, TyId)>,
@@ -247,6 +250,7 @@ impl<'a> Cx<'a> {
             recursive: HashMap::new(),
             work_items: HashSet::new(),
             step_of: None,
+            chain_step: None,
             owner_walk_names: HashMap::new(),
             owner_walk_queue: Vec::new(),
             descent_scopes: Vec::new(),

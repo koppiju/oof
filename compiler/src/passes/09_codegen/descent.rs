@@ -159,6 +159,9 @@ impl<'a> Cx<'a> {
         if !self.defers(StepOf::Descent(scope, args.budget()), ty) {
             return args.call(glue, ptr);
         }
+        if self.chain_step == Some(ty) {
+            return format!("oof_next = {ptr};");
+        }
         let step = format!("{glue}_step");
         match args {
             Args::Unlimited { dest, site } => {
@@ -242,10 +245,17 @@ impl<'a> Cx<'a> {
     pub(crate) fn gen_descent_glue(&mut self, glue: DescentGlue) {
         let (scope, budget, ty) = glue;
         let name = self.descent_names[&glue].clone();
+        let chain = budget == Budget::Unlimited && self.is_recursive(ty) && self.chain_link(ty).is_some();
         let body = match self.is_recursive(ty) {
-            true => self.generating_step(StepOf::Descent(scope, budget), |cx| cx.descent_body(glue)),
+            true => self.generating_step(StepOf::Descent(scope, budget), |cx| {
+                cx.chain_step = chain.then_some(ty);
+                let body = cx.descent_body(glue);
+                cx.chain_step = None;
+                body
+            }),
             false => self.descent_body(glue),
         };
+        let body = if chain { Self::chain_loop(&self.cty(ty), &body) } else { body };
         if !self.is_recursive(ty) {
             let proto = self.descent_prototype(&name, budget, ty);
             let _ = writeln!(self.glue_bodies, "{proto} {{\n{body}}}\n");
@@ -270,6 +280,18 @@ impl<'a> Cx<'a> {
                 let _ = writeln!(self.glue_bodies, "{proto} {{\n{body}}}\n");
             }
         }
+    }
+
+    /// The body of the descent step of a chain type (`work_list.rs`, [`Self::chain_link`]) with the statements
+    /// `body`, which store the next object of the chain in `oof_next` instead of deferring its descent: the step
+    /// follows the chain in a loop, in constant stack space and without a round trip through the work list per
+    /// object (a descent only checks, so the order of the visits does not matter).
+    fn chain_loop(cty: &str, body: &str) -> String {
+        let body: String = body.lines().map(|l| format!("    {l}\n")).collect();
+        format!(
+            "    for (;;) {{\n        {cty} *oof_next = NULL;\n{body}        if (!oof_next) return;\n        \
+             p = oof_next;\n    }}\n"
+        )
     }
 
     /// The statements of the descent glue `glue`.

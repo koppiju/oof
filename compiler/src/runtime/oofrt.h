@@ -302,12 +302,50 @@ static inline void oofrt_free(void *payload, unsigned header_words) {
  * block (allocation failure panics), which is released when the list is empty again. */
 typedef void (*oofrt_work_fn)(void *p, uintptr_t aux, const oofrt_site *site);
 
+/* A deferred call `run(p, aux, site)`. */
+typedef struct oofrt_work {
+    oofrt_work_fn run;
+    void *p;
+    uintptr_t aux;
+    const oofrt_site *site;
+} oofrt_work;
+
+/* The work list of the running thread; `items` is NULL until the first push, then the inline array or a heap block.
+ * Pushing and taking marks are inline (they run once per destroyed node); growing and running the items are not. */
+typedef struct oofrt_work_list {
+    oofrt_work *items;
+    size_t len;
+    size_t cap;
+} oofrt_work_list;
+
+extern OOFPORT_TLS oofrt_work_list oofrt_works;
+
+/* makes room for one more item (allocation failure panics) */
+void oofrt_work_grow(void);
+/* runs the most recently pushed item until the list is back at `mark`, then releases a heap block if the list is
+ * empty; the only place that calls work items (through a pointer) */
+void oofrt_work_run(size_t mark);
+
 /* the current height of the work list */
-size_t oofrt_work_mark(void);
+static inline size_t oofrt_work_mark(void) {
+    return oofrt_works.len;
+}
+
 /* defers `run(p, aux, site)` */
-void oofrt_work_push(oofrt_work_fn run, void *p, uintptr_t aux, const oofrt_site *site);
-/* runs the most recently pushed item until the list is back at `mark` (items may push further items) */
-void oofrt_work_drain(size_t mark);
+static inline void oofrt_work_push(oofrt_work_fn run, void *p, uintptr_t aux, const oofrt_site *site) {
+    if (__builtin_expect(oofrt_works.len == oofrt_works.cap, 0)) {
+        oofrt_work_grow();
+    }
+    oofrt_works.items[oofrt_works.len++] = (oofrt_work){run, p, aux, site};
+}
+
+/* runs the pending items until the list is back at `mark` (items may push further items). Most entries of recursive
+ * glue push nothing (an empty owner), so the call is skipped then: the list is exactly as the last run left it. */
+static inline void oofrt_work_drain(size_t mark) {
+    if (oofrt_works.len > mark) {
+        oofrt_work_run(mark);
+    }
+}
 
 /* --------------------------------------------------------------------------------------------- */
 /* hybrid borrow checking                                                                        */

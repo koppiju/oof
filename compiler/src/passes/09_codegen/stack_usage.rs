@@ -49,7 +49,7 @@ type Callable = fn(&str) -> bool;
 const RUNTIME_CALLBACKS: [(&str, Callable); 3] = [
     ("oofrt_update_views", |f| f.starts_with("oofrt_add_") || f.starts_with("oofrt_remove_")),
     ("oofrt_check_interleaved", |f| f.starts_with("oof_within_")),
-    ("oofrt_work_drain", work_list::is_work_item),
+    ("oofrt_work_run", work_list::is_work_item),
 ];
 
 /// The C name of the function with the MIR body of `def`.
@@ -509,12 +509,12 @@ mod tests {
 
     #[test]
     fn the_work_list_reaches_the_work_items() {
-        let nodes = [("main", 16), ("p.c:oof_free_3", 32), ("rt.c:oofrt_work_drain", 48), ("p.c:oof_free_3_item", 64), ("p.c:oof_free_3_step", 80)];
+        let nodes = [("main", 16), ("p.c:oof_free_3", 32), ("rt.c:oofrt_work_run", 48), ("p.c:oof_free_3_item", 64), ("p.c:oof_free_3_step", 80)];
         let calls = [
             ("main", "p.c:oof_free_3"),
             ("p.c:oof_free_3", "p.c:oof_free_3_step"),
-            ("p.c:oof_free_3", "rt.c:oofrt_work_drain"),
-            ("rt.c:oofrt_work_drain", POINTER_CALL),
+            ("p.c:oof_free_3", "rt.c:oofrt_work_run"),
+            ("rt.c:oofrt_work_run", POINTER_CALL),
             ("p.c:oof_free_3_item", "p.c:oof_free_3_step"),
         ];
         let stack = analyze(&call_graph(&nodes, &calls), &Symbols::default());
