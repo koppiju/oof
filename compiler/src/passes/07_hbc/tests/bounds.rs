@@ -195,3 +195,39 @@ fn bounds_guard_shapes() {
                   s.w[i] = 1\n s.v[i] = s.w[i] } }\nu8 main() { 0 }";
     assert!(run(writes).all_proven("f", RtKind::BoundsCheck));
 }
+
+/// A push to a local array changes no other length: the loop over an array reached through a link stays proven.
+#[test]
+fn a_push_to_a_local_array_keeps_other_lengths() {
+    let o = run("struct N([u64] adj)\nu64 f(&N n) { mut out := new [u64]\n \
+                 for k in 0..n.adj.len { out.push(n.adj[k]) }\n out.len as u64 }\nu8 main() { 0 }");
+    assert!(o.all_proven("f", RtKind::BoundsCheck));
+}
+
+/// A `pop` through a link may shorten another place's array of the same type: the length read before it is gone.
+#[test]
+fn a_pop_through_a_link_ends_lengths_of_the_same_type() {
+    let o = run("struct H([i64] items)\nu0 f(&mut H h) { n := h.items.len\n l := &mut h.items\n discard l.pop()\n \
+                 h.items[n - 1] = 0 }\nu8 main() { 0 }");
+    assert_eq!(o.reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
+}
+
+/// The length of a local array no link points into survives calls; one whose address is taken does not.
+#[test]
+fn calls_end_only_lengths_they_can_reach() {
+    let o = run("u64 g(u64 x) { x }\nu64 f() { mut v := new [1u64, 2]\n n := v.len\n mut u64 s = 0\n \
+                 for i in 0..n { s += g(v[i]) }\n s }\nu8 main() { 0 }");
+    assert!(o.all_proven("f", RtKind::BoundsCheck));
+    let o = run("u0 shrink(&mut [i64] v) { discard v.pop() }\nu0 f() { mut v := new [1 as i64, 2]\n n := v.len\n \
+                 shrink(&mut v)\n v[n - 1] = 0 }\nu8 main() { 0 }");
+    assert_eq!(o.reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
+}
+
+/// An unsigned remainder by the length is below it; a remainder by another value says nothing about the length.
+#[test]
+fn a_remainder_by_the_length_is_in_bounds() {
+    let o = run("u64 f([]u64 a, usize x) { if a.len == 0 { return 0 }\n a[x % a.len] }\nu8 main() { 0 }");
+    assert!(o.all_proven("f", RtKind::BoundsCheck));
+    let o = run("u64 f([]u64 a, usize x, usize m) { a[x % m] }\nu8 main() { 0 }");
+    assert_eq!(o.reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
+}

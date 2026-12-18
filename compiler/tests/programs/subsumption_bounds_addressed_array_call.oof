@@ -1,0 +1,12 @@
+//@ panic: runtime check B0001 in main failed
+// A callee given a link to the array may shorten it: the length read before the call does not bound the index
+// after it.
+u0 shrink(&mut [i64] v) { discard v.pop() }
+
+u8 main() {
+    mut v := new [1 as i64, 2, 3]
+    n := v.len
+    shrink(&mut v)
+    v[n - 1] = 0
+    0
+}

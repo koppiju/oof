@@ -1,0 +1,17 @@
+//@ panic: runtime check B0001 in f failed
+// A `pop` through a link may shorten an array that another place names: the length read before it does not
+// bound the index afterwards.
+struct H([i64] items)
+
+u0 f(&mut H h) {
+    n := h.items.len
+    l := &mut h.items
+    discard l.pop()
+    h.items[n - 1] = 0
+}
+
+u8 main() {
+    mut h := H(new [1 as i64, 2, 3])
+    f(&mut h)
+    0
+}

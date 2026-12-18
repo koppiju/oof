@@ -1,0 +1,32 @@
+//@ run
+//@ report: 0 checks
+// The length of an array read through a link stays known across pushes to a local array, and the length of a local
+// array no link points into stays known across calls; a remainder by the length is below it.
+use std.io
+
+struct Node([u64] adj)
+
+u64 gather(&Node n) {
+    mut out := new [u64]
+    for k in 0..n.adj.len { out.push(n.adj[k] + 1) }
+    mut u64 s = 0
+    for k in 0..out.len { s += out[k] }
+    s
+}
+
+u64 twice(u64 x) { x * 2 }
+
+u8 main() {
+    mut n := Node(new [u64])
+    for i in 0..10 { n.adj.push(i as u64) }
+    mut v := new [u64]
+    for i in 0..10 { v.push(i as u64) }
+    len := v.len
+    mut u64 t = 0
+    for i in 0..len {
+        t += twice(v[i])
+        t += v[(i * 7 + 3) % len]
+    }
+    io::println(f"{gather(&n)} {t}")
+    0
+}
