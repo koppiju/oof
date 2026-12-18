@@ -37,7 +37,9 @@ impl<'p> Checker<'p> {
     /// (`docs/language-reference/src/expr/operators.md#arithmetic-operators`, `#bitwise-operators`).
     fn arith_op_defined(&mut self, op: BinOp, t: TyId) -> bool {
         match op {
-            // `%` of a type parameter needs an integer bound (`docs/language-reference/src/cix/num.md`)
+            // the wrapping and saturating operators (D168) are integer arithmetic
+            _ if op.is_wrapping_or_saturating() => self.is_int(t),
+            // `%` of a type parameter needs an integer bound (`docs/language-reference/src/stdlib/numeric-bounds.md`)
             BinOp::Rem if self.param_num_class(t).is_some() => self.is_int(t),
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => self.is_numeric(t),
             BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor => self.is_int(t) || matches!(self.kind_of(t), TyKind::Bool),
@@ -305,6 +307,16 @@ impl<'p> Checker<'p> {
                     .err(span, format!("owners cannot be compared with `{}` (type `{}`)", op.symbol(), ts))
                     .note("it is not clear whether the targets or the identities are meant")
                     .hint("compare the targets with `*a == *b`, or the identities with `&*a == &*b`");
+                self.emit(d);
+            }
+            _ if op.is_wrapping_or_saturating() => {
+                let kind = if matches!(op, BinOp::AddSat | BinOp::SubSat) { "saturating" } else { "wrapping" };
+                let plain = &op.symbol()[..1];
+                let d = self
+                    .err(span, format!("operator `{}` cannot be applied to values of type `{ts}`", op.symbol()))
+                    .note(format!("`{}` is {kind} integer arithmetic: it handles overflow beyond the range of an \
+                                   integer type", op.symbol()))
+                    .hint(format!("use `{plain}` for other numbers, or convert the operands to an integer type with `as`"));
                 self.emit(d);
             }
             (_, TyKind::Param { name, .. }) if self.param_num_class(t).is_some() => {

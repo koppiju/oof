@@ -19,7 +19,11 @@ end of input.
 (   )   [   ]   {   }
 ==  !=  <=  >=  &&  ||  <<  >>  +=  -=  *=  /=  %=  &=  |=  ^=  <<= >>=
 ::  :=  ..  ..= =>  ->  !!  ??  ?!
++%  -%  *%  +|  -|  +%= -%= *%= +|= -|=
 ```
+
+The wrapping and saturating operators (`+%`, `+|`, …, *since 0.0.8*) are tokens of their own: `a +|b` is `a`, `+|`,
+`b`.
 
 `->` (the [move call](../expr/calls.md#move-calls)) is a token since 0.0.6: `a->b` is no longer `a - >b`.
 

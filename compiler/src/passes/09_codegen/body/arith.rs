@@ -88,6 +88,7 @@ impl Cx<'_> {
         };
         let acty = self.cty(aty);
         match op {
+            _ if op.is_wrapping_or_saturating() => super::cix::wrapping_or_saturating(op, int, dst, &va, &vb),
             BinOp::Add | BinOp::Sub | BinOp::Mul => {
                 let builtin = overflow_builtin(op);
                 let p = self.panic_call(f, "integer overflow", origin);
@@ -169,6 +170,10 @@ fn c_binop(op: BinOp) -> &'static str {
         BinOp::And => "&",
         BinOp::Or => "|",
         BinOp::Coalesce => "??",
+        // never emitted as C operators: `binary` lowers them like the `cix.arith` intrinsics
+        BinOp::AddWrap | BinOp::AddSat => "+",
+        BinOp::SubWrap | BinOp::SubSat => "-",
+        BinOp::MulWrap => "*",
     }
 }
 

@@ -161,7 +161,8 @@ See [Expressions and statements](../expr/index.md) and [Operators](../expr/opera
 ```text
 expression      = assign_expr ;
 assign_expr     = range_expr [ assign_op assign_expr ] ;              // non-associative
-assign_op       = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
+assign_op       = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
+                | "+%=" | "-%=" | "*%=" | "+|=" | "-|=" ;
 range_expr      = [ coalesce ] ( ".." | "..=" ) [ coalesce ] | coalesce ;
 coalesce        = or_expr [ "??" coalesce ] ;
 or_expr         = and_expr { "||" and_expr } ;
@@ -173,8 +174,8 @@ bitor           = bitxor { "|" bitxor } ;
 bitxor          = bitand { "^" bitand } ;
 bitand          = shift { "&" shift } ;
 shift           = additive { ( "<<" | ">>" ) additive } ;
-additive        = mult { ( "+" | "-" ) mult } ;
-mult            = cast { ( "*" | "/" | "%" ) cast } ;
+additive        = mult { ( "+" | "-" | "+%" | "-%" | "+|" | "-|" ) mult } ;
+mult            = cast { ( "*" | "/" | "%" | "*%" ) cast } ;
 cast            = prefix { "as" type } ;
 prefix          = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "discard" ) prefix
                 | "unsafe" expression

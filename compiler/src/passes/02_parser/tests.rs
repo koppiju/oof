@@ -53,28 +53,7 @@ fn fn_type_param_str(p: &FnTypeParam) -> String {
 }
 
 fn binop_str(op: BinOp) -> &'static str {
-    use BinOp::*;
-    match op {
-        Mul => "*",
-        Div => "/",
-        Rem => "%",
-        Add => "+",
-        Sub => "-",
-        Shl => "<<",
-        Shr => ">>",
-        BitAnd => "&",
-        BitXor => "^",
-        BitOr => "|",
-        Lt => "<",
-        Le => "<=",
-        Gt => ">",
-        Ge => ">=",
-        Eq => "==",
-        Ne => "!=",
-        And => "&&",
-        Or => "||",
-        Coalesce => "??",
-    }
+    op.symbol()
 }
 
 fn opt_sx(e: &Option<Box<Expr>>) -> String {
@@ -363,6 +342,17 @@ fn arithmetic_precedence_and_associativity() {
     assert_eq!(e("a - b - c"), "(- (- a b) c)");
     assert_eq!(e("a / b % c * d"), "(* (% (/ a b) c) d)");
     assert_eq!(e("(a + b) * c"), "(* (paren (+ a b)) c)");
+}
+
+/// The wrapping and saturating operators (D168) bind like `+`, `-` and `*`.
+#[test]
+fn wrapping_and_saturating_operators() {
+    assert_eq!(e("a +% b *% c"), "(+% a (*% b c))");
+    assert_eq!(e("a -| b +| c"), "(+| (-| a b) c)");
+    assert_eq!(e("a *% b -% c"), "(-% (*% a b) c)");
+    assert_eq!(e("a +| b == c"), "(== (+| a b) c)");
+    assert_eq!(e("x +%= 1"), "(+%= x 1)");
+    assert_eq!(e("x -|= y"), "(-|= x y)");
 }
 
 #[test]
