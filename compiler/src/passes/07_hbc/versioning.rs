@@ -151,7 +151,7 @@ pub(crate) fn definitely_assigned(body: &Body) -> Vec<Option<HashSet<Local>>> {
 }
 
 /// The locals a block assigns as a whole: by assignments and by the call that ends it.
-fn assigned_locals(bb: &BasicBlock) -> impl Iterator<Item = Local> + '_ {
+pub(crate) fn assigned_locals(bb: &BasicBlock) -> impl Iterator<Item = Local> + '_ {
     let by_statements = bb.statements.iter().filter_map(|st| match &st.kind {
         StatementKind::Assign(dest, _) => dest.whole_local(),
         _ => None,

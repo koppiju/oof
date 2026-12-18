@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, HashMap};
 use self::held_views::Registrations;
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::instrumentation::{
-    CheckRef, Classified, EntryKind, HbcMode, InstrTable, ItemReport, LockBlock, Reason, ReasonKind, Report,
+    CheckRef, Classified, EntryKind, HbcMode, InstrTable, Insertion, ItemReport, LockBlock, Reason, ReasonKind, Report,
     ReportEntry, ReportLock, ReportLockTarget, ReportSummary, SiteRole, SubsumedCheck, Verdict, needed_by,
 };
 use crate::datastructures::ir::hir::{self, ExprKind};
@@ -31,7 +31,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::mir_build::pretty::instr_id;
 use crate::passes::resolver::Program;
-use crate::utils::diag::{Diag, Severity};
+use crate::utils::diag::{Diag, Fix, Severity};
 use crate::utils::items::{def_module, item_path, short_location};
 
 /// Output format of `--report`.
@@ -149,6 +149,7 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, stack_plan: &
             rt: Some(kind),
             site: (module, e.info.origin.span),
             related: [e.info.related.clone(), views.labels].concat(),
+            fixes: insertions(&reasons),
         };
         let key = (e.info.origin.span.lo, kind.code() as u8, e.info.id.ordinal);
         items.entry(e.info.id.item).or_default().push((key, entry));
@@ -325,7 +326,18 @@ pub(super) fn group_note(g: &groups::Group) -> Diag {
     let label = |item: &str, b: &ReportEntry| format!("{} ({})", wording::purpose(b, e), entry_ref(item, g.item, b));
     let d = g.bookkeeping.iter().fold(d, |d, (item, b)| d.label(b.site.0, b.site.1, label(item, b)));
     let d = e.explanation.iter().fold(d, |d, n| d.note(n.clone()));
-    e.hints.iter().fold(d, |d, h| d.note(wording::how_to_remove(h)))
+    let d = e.hints.iter().fold(d, |d, h| d.note(wording::how_to_remove(h)));
+    e.fixes.iter().fold(d, |d, f| d.fix(quick_fix(f)))
+}
+
+/// The insertions of the remedies among `reasons` (quick fixes).
+fn insertions(reasons: &[Reason]) -> Vec<Insertion> {
+    reasons.iter().filter_map(|r| r.remedy.as_ref()?.insertion.clone()).collect()
+}
+
+/// The quick fix of an insertion.
+fn quick_fix(i: &Insertion) -> Fix {
+    Fix::replace(i.title.clone(), Span::new(i.at, i.at), i.text.clone())
 }
 
 /// The headline of the entry `e` of `item`: "runtime check L0001 in `List::pop`: overwriting `prev.next` destroys
@@ -364,7 +376,8 @@ fn entry_diag(program: &Program, views: &Registrations, e: &Classified, severity
     let d = Diag::new(severity, module, e.info.origin.span, msg);
     let d = views.labels.into_iter().fold(d, |d, (s, m)| d.label(module, s, m));
     let d = wording::explanation(entry_kind(kind), kind, &reasons).into_iter().fold(d, Diag::note);
-    wording::hints(kind, &reasons, &views.bindings).into_iter().fold(d, |d, h| d.hint(h))
+    let d = wording::hints(kind, &reasons, &views.bindings).into_iter().fold(d, |d, h| d.hint(h));
+    insertions(&reasons).iter().fold(d, |d, f| d.fix(quick_fix(f)))
 }
 
 /// `check` as an item path and report id.
@@ -432,6 +445,7 @@ fn add_source_entries(
             rt: None,
             site: (module, a.span),
             related: Vec::new(),
+            fixes: Vec::new(),
         };
         items.entry(a.item).or_default().push(((a.span.lo, what.code as u8, *n), entry));
     }

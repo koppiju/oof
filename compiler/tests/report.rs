@@ -30,6 +30,13 @@ fn dlist_report() {
     snapshot("dlist.oof", "dlist.report", HbcMode::Optimized);
 }
 
+/// Each residual bounds check says what is missing: a precondition, iterating over the length, binding an index
+/// expression once, or testing an index read from data.
+#[test]
+fn bounds_checks_name_what_would_prove_them() {
+    snapshot("bounds_hints.oof", "bounds_hints.report", HbcMode::Optimized);
+}
+
 /// A place behind an optional is printed as written, with `?!` (`tail.prev?!.next`).
 #[test]
 fn report_prints_unwrapped_optionals_as_written() {

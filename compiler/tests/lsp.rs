@@ -618,6 +618,27 @@ fn strict_mode_errors_offer_to_insert_an_assume() {
     client.shutdown();
 }
 
+/// A bounds check whose index is a parameter offers the precondition that proves it as a quick fix.
+#[test]
+fn residual_bounds_checks_offer_their_precondition() {
+    let main = uri(&workspace("bounds_precondition").join("main.oof"));
+    let text = "i64 pick([]i64 a, usize i) {\n    a[i]\n}\nu8 main() {\n    a := [1 as i64, 2]\n    pick(a[..], 1) as u8\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    // the remaining runtime checks are known once the diagnostics are published
+    let diagnostics = client.diagnostics(&main);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+    let at = position(text, "a[i]", 0);
+    let params = json!({ "textDocument": { "uri": main }, "range": { "start": at, "end": at }, "context": { "diagnostics": [] } });
+    let actions = client.request("textDocument/codeAction", params);
+    assert_eq!(actions[0]["title"], json!("Add the precondition `i < a.len`"), "{actions:?}");
+    let edit = &actions[0]["edit"]["changes"][&main][0];
+    assert_eq!(edit["newText"], json!(": i < a.len"));
+    let end_of_i = json!({ "line": 0, "character": 25 });
+    assert_eq!((edit["range"]["start"].clone(), edit["range"]["end"].clone()), (end_of_i.clone(), end_of_i));
+    client.shutdown();
+}
+
 /// The semantic tokens of the document `uri` as `(text, type, modifiers)`, decoded with the legend of the server.
 fn semantic_tokens(client: &mut Client, uri: &str, text: &str) -> Vec<(String, String, Vec<String>)> {
     let legend = client.capabilities["semanticTokensProvider"]["legend"].clone();

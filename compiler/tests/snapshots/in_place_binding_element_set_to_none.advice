@@ -9,7 +9,7 @@ Advice: runtime check B0001 in `f`: index into `m.slots`, and the compiler canno
    │ 
    │ Note 2: Why it can't be proven: the index is computed at run time and not known to be smaller than the length.
    │ 
-   │ Note 3: How to remove it: iterate with `for x in a` or `for i in 0..a.len`, or index with constants.
+   │ Note 3: How to remove it: test `0 < m.slots.len` before indexing (`if 0 < m.slots.len { .. }`), or use `m.slots.get(0)`, which returns `none` instead of panicking.
 ───╯
 
 Advice: runtime check A0004 in `f`: write to `m.slots[..]` while a view may be held, and the compiler cannot prove that no match arm binding in place holds a conflicting view of the value

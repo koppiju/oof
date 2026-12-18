@@ -411,7 +411,11 @@ pub fn hints(kind: RtKind, reasons: &[Reason], bindings: &[String]) -> Vec<Strin
             }
         }
         RtKind::BoundsCheck => {
-            out.push("iterate with `for x in a` or `for i in 0..a.len`, or index with constants.")
+            let remedies: Vec<&str> = reasons.iter().filter_map(|r| Some(r.remedy.as_ref()?.hint.as_str())).collect();
+            if remedies.is_empty() {
+                out.push("iterate with `for x in a` or `for i in 0..a.len`, or index with constants.")
+            }
+            out.extend(remedies);
         }
         RtKind::ViewRegistration if has(ReasonKind::Threads) => out.push(
             "pass a copy or move the value into the context instead: a context holds this view while it runs.",
