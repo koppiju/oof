@@ -1,0 +1,21 @@
+//@ run
+//@ report: 0 checks
+// The lengths of growable arrays built by pushes are known: a literal of three elements, ten pushes in a loop, and
+// `n` pushes in a loop over `0..n`, so the accesses below need no bounds checks.
+use std.io
+
+u64 sum_first(usize n) {
+    mut v := new [u64]
+    for i in 0..n { v.push(i as u64) }
+    mut u64 s = 0
+    for i in 0..n { s += v[i] }
+    s
+}
+
+u8 main() {
+    w := new [1 as u64, 2, 3]
+    mut v := new [u64]
+    for i in 0..10 { v.push(i as u64) }
+    io::println(f"{w[2] + v[9]} {sum_first(5)}")
+    0
+}

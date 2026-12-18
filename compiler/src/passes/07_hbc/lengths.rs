@@ -113,6 +113,13 @@ pub(crate) struct Resize {
     volatile: bool,
 }
 
+impl Resize {
+    /// The place of the array, if the analysis can name it.
+    pub fn buffer(&self) -> Option<&Place> {
+        self.buffer.as_ref()
+    }
+}
+
 /// Whether a write to the place `p` may replace the sequence at `q`: the storage at `p` may contain `q` (same root,
 /// and every projection of `p` may select the same part as the corresponding one of `q`: equal fields, any two
 /// indices, any two variants). A write into an element of `q` does not.

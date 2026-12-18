@@ -5,6 +5,10 @@
 //! - `Eq(a, b)`: the locals hold the same value (from copies),
 //! - `Const(a, c)`: `a` holds the constant `c`,
 //! - `LenOf(a, P)`: `a` holds the current length of the sequence at place `P`,
+//! - `LenIs { seq, base, k }`: the sequence holds `base + k` elements (`base`: a local or 0), known from the pushes that
+//!   built a new growable array: `new` (or a literal) gives 0, a `push` adds one, `i = 0` makes a constant length
+//!   relative to `i`, and `i = i + 1` (exact) takes one off a relative one, so a loop that pushes once per round of
+//!   its counter keeps `len = i` (mechanized as the loop invariant `push_loop_len` of the bounds model),
 //! - `Cmp(c, op, x, y)`: the boolean `c` holds `x op y` for a comparison `op` (`<`, `<=`, `>`, `>=`), or its negation
 //!   (`c = !d` of such a `d`),
 //! - `Lt(x, y)`, `Le(x, y)`: `x < y` / `x <= y` holds: on the edges of a branch on a compared boolean (the `false`
@@ -76,6 +80,9 @@ enum Fact {
     Eq(Local, Local),
     Const(Local, u128),
     LenOf(Local, Place),
+    /// the sequence at `seq` holds `base + k` elements (`base`: a local, `None` for 0), known from the pushes that
+    /// built a new growable array: `k` after `k` pushes, `i` in a loop that pushes once per round of its counter `i`
+    LenIs { seq: Place, base: Option<Local>, k: u128 },
     /// `c` holds `x op y` (`op` is `Lt`, `Le`, `Gt` or `Ge`)
     Cmp(Local, BinOp, Val, Val),
     Lt(Val, Val),
@@ -99,6 +106,7 @@ fn mentions_local(f: &Fact, l: Local) -> bool {
         Fact::Eq(a, b) => *a == l || *b == l,
         Fact::Const(a, _) | Fact::False(a) | Fact::True(a) => *a == l,
         Fact::LenOf(a, p) => *a == l || place_mentions(p, l),
+        Fact::LenIs { seq, base, .. } => place_mentions(seq, l) || *base == Some(l),
         Fact::Cmp(c, _, x, y) => *c == l || v(x) || v(y),
         Fact::Lt(x, y) | Fact::Le(x, y) | Fact::Checked { index: x, len: y, .. } => v(x) || v(y),
         Fact::When(c, f) | Fact::Unless(c, f) => *c == l || mentions_local(f, l),
@@ -108,10 +116,40 @@ fn mentions_local(f: &Fact, l: Local) -> bool {
 /// The length fact in `f` (also inside an implication).
 fn len_fact(f: &Fact) -> Option<&Place> {
     match f {
-        Fact::LenOf(_, q) => Some(q),
+        Fact::LenOf(_, q) | Fact::LenIs { seq: q, .. } => Some(q),
         Fact::When(_, f) | Fact::Unless(_, f) => len_fact(f),
         _ => None,
     }
+}
+
+/// `d = 0`: the lengths known as constants, as lengths relative to `d` (`len = d + k`), so that a loop that counts
+/// `d` up once per push keeps them (`counted_up`).
+fn counted_from_zero(s: &State, d: Local) -> Vec<Fact> {
+    let relative = |f: &Fact| match f {
+        Fact::LenIs { seq, base: None, k } if !place_mentions(seq, d) => {
+            Some(Fact::LenIs { seq: seq.clone(), base: Some(d), k: *k })
+        }
+        _ => None,
+    };
+    s.iter().filter_map(relative).collect()
+}
+
+/// `d = d + 1` (exact: the addition panics instead of wrapping): a length relative to `d` is one smaller relative to
+/// the new value (`len = d + k` becomes `len = d' + (k - 1)`).
+fn counted_up(s: &State, d: Local, rv: &Rvalue) -> Vec<Fact> {
+    let (Rvalue::Binary(BinOp::Add, a, b) | Rvalue::UncheckedBinary(BinOp::Add, a, b)) = rv else { return Vec::new() };
+    let is_d = |o: &Operand| o.place().and_then(Place::whole_local) == Some(d);
+    let one = |o: &Operand| matches!(o, Operand::Const(Const::Int { value: 1, .. }));
+    if !(is_d(a) && one(b) || one(a) && is_d(b)) {
+        return Vec::new();
+    }
+    let shifted = |f: &Fact| match f {
+        Fact::LenIs { seq, base: Some(x), k } if *x == d && *k >= 1 => {
+            Some(Fact::LenIs { seq: seq.clone(), base: Some(d), k: k - 1 })
+        }
+        _ => None,
+    };
+    s.iter().filter_map(shifted).collect()
 }
 
 /// The order `x op y` of a comparison `op` as an `Lt` or `Le` fact; `negated`: of `!(x op y)`.
@@ -243,7 +281,14 @@ impl<'r> Bounds<'r> {
                 };
                 // facts derived from the old value of `d` are computed before `d` is killed
                 let generated: Vec<Fact> = match rv {
-                    Rvalue::Use(Operand::Const(Const::Int { value, .. })) => vec![Fact::Const(d, *value)],
+                    Rvalue::Use(Operand::Const(Const::Int { value, .. })) => {
+                        let mut out = vec![Fact::Const(d, *value)];
+                        if *value == 0 {
+                            out.extend(counted_from_zero(s, d));
+                        }
+                        out
+                    }
+                    Rvalue::NewBuffer => vec![Fact::LenIs { seq: Place::local(d), base: None, k: 0 }],
                     Rvalue::Use(Operand::Copy(q) | Operand::Move(q))
                         if q.global.is_none() && q.projection.is_empty() && q.local != d =>
                     {
@@ -330,8 +375,10 @@ impl<'r> Bounds<'r> {
                     _ if self.is_bool(d) => self.facts_when_true(s, d),
                     _ => vec![],
                 };
+                let counted = counted_up(s, d, rv);
                 Self::kill_local(s, d);
                 s.extend(generated);
+                s.extend(counted);
             }
             StatementKind::SetNone(p) => self.write(s, p),
             // a dead local keeps the value it had (facts about it stay true); it gets a new value only after
@@ -409,7 +456,8 @@ impl<'r> Bounds<'r> {
                 Callee::Intrinsic { kind: Intrinsic::Println | Intrinsic::Print | Intrinsic::Len, .. }
             );
             if let Some(resize) = self.lengths.resize(callee, args) {
-                self.resize(s, &resize, args);
+                let push = matches!(callee, Callee::Intrinsic { kind: Intrinsic::Push, .. });
+                self.resize(s, &resize, push, args);
             } else if !printing {
                 self.kill_aliased(s);
                 for a in args {
@@ -463,10 +511,23 @@ impl<'r> Bounds<'r> {
         Order::new(s).holds(index, len, true)
     }
 
-    /// `push` / `pop` (`resize`): the facts about the lengths it may change end ([`Lengths::resized`]); the values
-    /// moved in or out are written.
-    fn resize(&self, s: &mut State, resize: &Resize, args: &[Operand]) {
+    /// `push` / `pop` (`resize`): the facts about the lengths it may change end ([`Lengths::resized`]), except that a
+    /// `push` adds one to the known length of its array; the values moved in or out are written.
+    fn resize(&self, s: &mut State, resize: &Resize, push: bool, args: &[Operand]) {
+        let grown: Vec<Fact> = match resize.buffer() {
+            Some(buffer) if push => s
+                .iter()
+                .filter_map(|f| match f {
+                    Fact::LenIs { seq, base, k } if seq == buffer => {
+                        Some(Fact::LenIs { seq: seq.clone(), base: *base, k: k + 1 })
+                    }
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         s.retain(|f| !len_fact(f).is_some_and(|q| self.lengths.resized(resize, q)));
+        s.extend(grown);
         for a in args.iter().skip(1) {
             if let Operand::Move(p) = a {
                 self.write(s, p);

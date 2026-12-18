@@ -1,0 +1,8 @@
+//@ panic: runtime check B0001 in main failed
+// A `pop` after the pushes shortens the array: the index of the last pushed element is checked, and fails.
+u8 main() {
+    mut v := new [u64]
+    for i in 0..10 { v.push(i as u64) }
+    discard v.pop()
+    v[9] as u8
+}
