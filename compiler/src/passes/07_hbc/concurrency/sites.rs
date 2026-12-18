@@ -2,7 +2,7 @@
 //! context whose view an access conflicts with. Both are found by backward searches from the error's location.
 
 use crate::datastructures::ir::hir::Intrinsic;
-use crate::datastructures::ir::mir::{Body, Callee, Local, RtOpKind, StatementKind, TerminatorKind};
+use crate::datastructures::ir::mir::{Body, Callee, Local, Place, RtOpKind, StatementKind, TerminatorKind};
 use crate::datastructures::span::Span;
 use super::super::dataflow::{Visit, calls_before};
 use crate::passes::mir_build::predecessors;
@@ -11,9 +11,12 @@ use crate::passes::mir_build::predecessors;
 /// terminator).
 pub(super) type Location = (usize, usize);
 
-/// The lock acquisitions still held at `at`: on every path back from `at`, the first acquisition not matched by a
-/// later release.
-pub(super) fn held_lock_sites(body: &Body, at: Location) -> Vec<Span> {
+/// Which `lock` blocks a search for held blocks reports, by their targets.
+pub(super) type KeepBlock<'k> = &'k dyn Fn(&[(Place, bool)]) -> bool;
+
+/// The lock acquisitions still held at `at` whose targets `keep` accepts: on every path back from `at`, the first
+/// such acquisition not matched by a later release.
+pub(super) fn held_lock_sites(body: &Body, at: Location, keep: KeepBlock) -> Vec<Span> {
     let preds = predecessors(body);
     let mut found: Vec<Span> = Vec::new();
     // (block, end position, number of releases seen that still need their acquisition)
@@ -25,12 +28,13 @@ pub(super) fn held_lock_sites(body: &Body, at: Location) -> Vec<Span> {
         for st in stmts[..end.min(stmts.len())].iter().rev() {
             match &st.kind {
                 StatementKind::ReleaseLocks { .. } => open += 1,
-                StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. }) => {
-                    if open == 0 {
+                StatementKind::Rt(op) if let RtOpKind::AcquireLocks { targets } = &op.kind => {
+                    if open > 0 {
+                        open -= 1;
+                    } else if keep(targets) {
                         hit = Some(st.origin.span);
                         break;
                     }
-                    open -= 1;
                 }
                 _ => {}
             }

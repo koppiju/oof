@@ -1,8 +1,8 @@
 //! Concurrency (`docs/language-reference/src/concurrency.md`): `lock` blocks, context starts, joins and cancellation.
 //!
 //! - A `lock` block registers a held view on every ordinary target (`a`) and acquires the reader-writer locks of all
-//!   shared-mutable targets together (`K`), after the deadlock check `D` (the thread must not hold a lock when it may
-//!   wait, D45). The views and locks are released at the exit of the block's scope.
+//!   shared-mutable targets together (`K`), after the lock-order check `D` (a thread acquires locks only in the lock
+//!   order, D45/D142). The views and locks are released at the exit of the block's scope.
 //! - A context start ([`hir::ExprKind::Spawn`]) passes the captured locals to the lifted function: copies, moves, or
 //!   links (`&x`, `&mut x`, `&smu x`). The start registers the context's view on every local passed by link for
 //!   reading or writing (`a`, released when the promise is joined) and checks the isolation (`T`) of the values the
@@ -15,7 +15,7 @@ use super::scopes::{HeldView, ScopeKind};
 use crate::datastructures::instrumentation::ViewHolder;
 use crate::datastructures::ir::hir::{self, Capture, CaptureMode, ExprId, Intrinsic, LockTarget};
 use crate::datastructures::ir::mir::{
-    Callee, Operand, Place, RtKind, RtOpKind, Rvalue, Spawn, SpawnArg, Wait,
+    Callee, Operand, Place, RtKind, RtOpKind, Rvalue, Spawn, SpawnArg,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
@@ -33,8 +33,11 @@ impl Builder<'_, '_> {
         let header = self.lock_header(targets);
         if !locks.is_empty() {
             let names: Vec<String> = locks.iter().map(|(p, _)| format!("`{}`", self.desc(p))).collect();
-            self.at_span(header, |b| b.deadlock_check(Wait::Lock, format!("lock {}", names.join(", "))));
-            let desc = format!("blocking: acquire the lock of {} (may wait for another thread)", names.join(", "));
+            let targets = locks.iter().map(|(p, _)| p.clone()).collect();
+            let names = names.join(", ");
+            let desc = format!("lock order check: the lock of {names} must follow the locks the thread holds");
+            self.at_span(header, |b| b.rt(RtKind::DeadlockCheck, RtOpKind::CheckLockOrder { targets }, desc));
+            let desc = format!("blocking: acquire the lock of {names} (may wait for another thread)");
             self.explicit_rt(RtKind::LockAcquire, RtOpKind::AcquireLocks { targets: locks.clone() }, desc, header);
             self.scopes[depth].locks = locks;
         }
@@ -72,10 +75,10 @@ impl Builder<'_, '_> {
         Span::new(self.origin.span.lo, end.max(self.origin.span.lo))
     }
 
-    /// The deadlock check `D` before a wait (`what` describes it).
-    fn deadlock_check(&mut self, wait: Wait, what: String) {
+    /// The deadlock check `D` before a join or cancel (`what` names it).
+    fn deadlock_check(&mut self, what: &str) {
         let desc = format!("deadlock check: `{what}` may wait");
-        self.rt(RtKind::DeadlockCheck, RtOpKind::CheckNoLocksHeld { wait }, desc);
+        self.rt(RtKind::DeadlockCheck, RtOpKind::CheckNoLocksHeld, desc);
     }
 
     /// `Promise::join(p)` / `Promise::cancel(p)`: the deadlock check, then the wait. The value of a cancelled context
@@ -83,7 +86,7 @@ impl Builder<'_, '_> {
     pub(super) fn join_into(&mut self, dest: &Place, kind: Intrinsic, promise: ExprId) {
         let p = self.operand(promise);
         let what = if kind == Intrinsic::Cancel { "Promise::cancel" } else { "Promise::join" };
-        self.deadlock_check(Wait::Join, what.to_string());
+        self.deadlock_check(what);
         let callee = Callee::Intrinsic { kind, site: None };
         if kind == Intrinsic::Cancel {
             let value = match self.kind(self.ty(promise)) {

@@ -1,0 +1,24 @@
+//@ compile-fail: deadlock: `a` and `b` are locked in opposite orders
+// D142: two functions nest the locks of `a` and `b` in opposite orders; two threads running them at the same time
+// could each hold one lock and wait for the other. The error names both nestings (`backward` through a call).
+smu i64 a = 1
+smu i64 b = 2
+
+u0 forward() {
+    lock a as x {
+        lock b as mut y { y += x }
+    }
+}
+
+u0 add_a(i64 n) { lock a as mut x { x += n } }
+
+u0 backward() {
+    lock b as y { add_a(y) }
+}
+
+u8 main() {
+    p := context { forward() }
+    backward()
+    Promise::join(p)
+    0
+}

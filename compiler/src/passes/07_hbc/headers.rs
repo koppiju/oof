@@ -222,10 +222,15 @@ impl<'a> HeaderUses<'a> {
                 let roots = self.roots_of(body, targets.iter().map(|(p, _)| p));
                 self.views.extend(&roots)
             }
+            // the root's address (shared-mutable storage always has its header)
+            RtOpKind::CheckLockOrder { targets } => {
+                let roots = self.roots_of(body, targets.iter());
+                self.views.extend(&roots)
+            }
             RtOpKind::SetParent { owner, parent_place } => self.add_ownership(body, owner, parent_place.as_ref()),
             RtOpKind::CheckNotAncestor { owner, destination } => self.add_ownership(body, owner, Some(destination)),
             // these read no header: lengths, the thread's lock count
-            RtOpKind::CheckBounds { .. } | RtOpKind::CheckNoLocksHeld { .. } | RtOpKind::FailAssumption { .. } => {}
+            RtOpKind::CheckBounds { .. } | RtOpKind::CheckNoLocksHeld | RtOpKind::FailAssumption { .. } => {}
         }
     }
 

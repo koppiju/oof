@@ -1,0 +1,17 @@
+//@ panic: runtime check D
+// D142 with lock erasure: no other thread locks `first` or `second`, so their locks are erased, but they keep their
+// place in the lock order while a lock-order check remains: the program fails the same check as with the locks.
+smu i64 first = 1
+smu i64 second = 2
+
+u0 add(&smu i64 to, i64 n) {
+    lock *to as mut t { t += n }
+}
+
+u8 main() {
+    add(&first, 1)
+    lock second as s {
+        add(&first, s)
+    }
+    0
+}

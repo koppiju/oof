@@ -21,7 +21,7 @@ static void count_up(void *p) {
     bool exclusive = true;
     for (int i = 0; i < 1000; i++) {
         oofrt_check_no_locks(&site);
-        oofrt_lock(&e->root, &exclusive, 1, &site);
+        oofrt_lock(&e->root, &exclusive, 1, NULL, &site);
         *e->value += 1;
         oofrt_check_access(e->root, true, true, &site);
         oofrt_unlock(&e->root, &exclusive, 1);
@@ -46,7 +46,7 @@ static void keep_reading(void *p) {
     reader_env *e = p;
     bool shared = false;
     while (!__atomic_load_n(e->stop, __ATOMIC_ACQUIRE)) {
-        oofrt_lock(&e->root, &shared, 1, &site);
+        oofrt_lock(&e->root, &shared, 1, NULL, &site);
         sleep_ms(1);
         oofrt_unlock(&e->root, &shared, 1);
         __atomic_add_fetch(e->reads, 1, __ATOMIC_RELAXED);
@@ -61,7 +61,7 @@ typedef struct writer_env {
 static void write_once(void *p) {
     writer_env *e = p;
     bool exclusive = true;
-    oofrt_lock(&e->root, &exclusive, 1, &site);
+    oofrt_lock(&e->root, &exclusive, 1, NULL, &site);
     oofrt_check_access(e->root, true, true, &site);
     __atomic_store_n(e->written, 1, __ATOMIC_RELEASE);
     oofrt_unlock(&e->root, &exclusive, 1);
@@ -79,7 +79,7 @@ static void mixed_locking(void *p) {
     mixed_env *e = p;
     for (int i = 0; i < 5000; i++) {
         bool write = rand_r(&e->seed) % 4 == 0;
-        oofrt_lock(&e->root, &write, 1, &site);
+        oofrt_lock(&e->root, &write, 1, NULL, &site);
         oofrt_check_access(e->root, write, true, &site);
         uint32_t *inside = write ? e->writers : e->readers;
         __atomic_add_fetch(inside, 1, __ATOMIC_SEQ_CST);
@@ -163,7 +163,7 @@ typedef struct cancel_env {
 static void locked_increment(void *p) {
     cancel_env *e = p;
     bool exclusive = true;
-    oofrt_lock(&e->root, &exclusive, 1, &site);
+    oofrt_lock(&e->root, &exclusive, 1, NULL, &site);
     e->value += 1;
     e->cancelled_in_block = oofrt_cancelled();
     oofrt_unlock(&e->root, &exclusive, 1);
@@ -194,7 +194,7 @@ static void cancellation_tests(void) {
     oofrt_frame_header smu = OOFRT_SMU_FRAME_HEADER;
     cancel_env e = {smu.words, NULL, 0, false};
     bool exclusive = true;
-    oofrt_lock(&e.root, &exclusive, 1, &site);
+    oofrt_lock(&e.root, &exclusive, 1, NULL, &site);
     cancel_env *env = oofrt_env_alloc(sizeof *env);
     *env = e;
     oofrt_task *waiter = oofrt_task_new(locked_increment, env, NULL);
@@ -270,7 +270,7 @@ static void concurrency_tests(void) {
     oofrt_frame_header smu2 = OOFRT_SMU_FRAME_HEADER;
     oofrt_header *both[3] = {smu2.words, smu.words, smu2.words};
     bool modes[3] = {false, true, true};
-    oofrt_lock(both, modes, 3, &site);
+    oofrt_lock(both, modes, 3, NULL, &site);
     assert(oofrt_access_conflict(*oofrt_views_of(smu.words), true) == NULL);
     assert(oofrt_access_conflict(*oofrt_views_of(smu2.words), true) == NULL);
     oofrt_unlock(both, modes, 3);
@@ -352,6 +352,43 @@ static void work_list_tests(void) {
         assert(work_trace[i + 1] == i);
     }
     assert(work_trace[102] == 200);
+}
+
+/* the lock order (D142): keys (level, address) must increase; erased blocks keep the thread's greatest key */
+static void lock_order_tests(void) {
+    oofrt_frame_header a = OOFRT_SMU_FRAME_HEADER, b = OOFRT_SMU_FRAME_HEADER;
+    bool ok = true;
+    oofrt_site test = site;
+    test.result = &ok;
+    oofrt_check_lock_order(0, a.words, &test); /* nothing held: any lock */
+    oofrt_lock1(a.words, true, 2, &site);
+    oofrt_check_lock_order(3, b.words, &test);
+    oofrt_check_lock_order(OOFRT_LEVEL_UNNAMED, b.words, &test);
+    assert(ok);
+    oofrt_check_lock_order(1, b.words, &test);
+    assert(!ok);
+    ok = true;
+    oofrt_check_lock_order(2, a.words, &test); /* the held lock itself */
+    assert(!ok);
+    ok = true;
+    oofrt_hold();
+    oofrt_check_lock_order(3, b.words, &test);
+    assert(ok);
+    oofrt_unhold();
+    /* several locks: acquired by level first, the greatest key counts */
+    oofrt_frame_header c = OOFRT_SMU_FRAME_HEADER;
+    oofrt_header *roots[2] = {b.words, c.words};
+    bool modes[2] = {true, true};
+    uint32_t levels[2] = {OOFRT_LEVEL_UNNAMED, 5};
+    oofrt_lock(roots, modes, 2, levels, &site);
+    oofrt_check_lock_order(6, a.words, &test);
+    assert(!ok);
+    oofrt_unlock(roots, modes, 2);
+    oofrt_unlock1(a.words, true);
+    ok = true;
+    oofrt_check_lock_order(0, a.words, &test);
+    oofrt_check_no_locks(&test);
+    assert(ok);
 }
 
 int main(void) {
@@ -490,6 +527,7 @@ int main(void) {
     fair_lock_tests();
     cancellation_tests();
     work_list_tests();
+    lock_order_tests();
     puts("ok");
     return 0;
 }

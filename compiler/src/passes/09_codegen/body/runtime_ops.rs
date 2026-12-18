@@ -163,8 +163,9 @@ impl Cx<'_> {
                 let (root, atomic) = self.root_and_atomic(f, place);
                 format!("oofrt_check_access_lent({root}, {write}, {}, {atomic}, &{site});", lent_expr(lent))
             }
-            RtOpKind::AcquireLocks { targets } => self.lock(f, targets, &site),
-            RtOpKind::CheckNoLocksHeld { .. } => format!("oofrt_check_no_locks(&{site});"),
+            RtOpKind::AcquireLocks { targets } => self.lock(f, op.id, targets, &site),
+            RtOpKind::CheckNoLocksHeld => format!("oofrt_check_no_locks(&{site});"),
+            RtOpKind::CheckLockOrder { targets } => self.check_lock_order(f, targets, &site),
             RtOpKind::FailAssumption { text, .. } => {
                 let msg = c_str(format!("the assumed condition `{text}` does not hold").as_bytes());
                 format!("oofrt_fail(&{site}, {msg});")
@@ -227,7 +228,7 @@ impl Cx<'_> {
                 let (root, atomic) = self.root_and_atomic(f, place);
                 format!("oofrt_check_access({root}, {write}, {atomic}, {q});")
             }
-            RtOpKind::CheckNoLocksHeld { .. } => format!("oofrt_check_no_locks({q});"),
+            RtOpKind::CheckNoLocksHeld => format!("oofrt_check_no_locks({q});"),
             RtOpKind::CheckNotAncestor { owner, destination } => {
                 let o = self.place(f, owner);
                 let dest = self.root_of(f, destination);

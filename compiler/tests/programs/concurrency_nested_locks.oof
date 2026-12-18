@@ -1,0 +1,37 @@
+//@ run
+//@ report: 0 checks
+// D142: nested `lock` blocks in the lock order. `rate` is locked around `total` (directly and through `add`), so
+// `rate` comes before `total` although it is declared after it; a `smu` local comes after every global. Every
+// nesting is proven: no lock-order check remains.
+use std.io
+
+smu i64 total = 0
+smu i64 rate = 2
+
+u0 add(i64 n) {
+    lock total as mut t { t += n }
+}
+
+u0 work(&smu i64 seen) {
+    for i in 0..500 {
+        lock rate as r {
+            add(r)
+            lock total as mut t { t += 1 }
+            lock *seen as mut s { s += 1 }
+        }
+    }
+}
+
+u8 main() {
+    smu i64 seen = 0
+    a := context { work(&seen) }
+    b := context { work(&seen) }
+    Promise::join(a)
+    Promise::join(b)
+    lock rate as mut r, total as t {
+        r = 3
+        io::println(f"total {t}")
+    }
+    lock seen as s { io::println(f"seen {s}") }
+    0
+}

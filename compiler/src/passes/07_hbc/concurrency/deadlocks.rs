@@ -1,0 +1,317 @@
+//! The deadlock checks `D` (rules D45 and D142): a thread never waits for a context while it holds a lock, and it
+//! acquires locks only in the lock order ([`super::order`]).
+//!
+//! The *held locks* of every point of a body are the `lock` blocks on shared-mutable storage around it (a forward
+//! analysis, per key an interval of possible counts). The *locks held at entry* of a function are those its
+//! callers may hold at their calls (or at destructions that run it), transitively; calls through function
+//! pointers pass them to every function whose address is taken. Context starts do not count as calls: the started
+//! function runs on another thread, which holds no locks.
+//!
+//! - A **join** (or cancel) is *refuted* (a compile error) if a lock is held at it on every path, *proven* if no lock
+//!   can be held there, *residual* otherwise. A call made while a lock is definitely held to a function that may
+//!   join (`waits`) is an error too, naming the chain of calls to the join.
+//! - A **lock** is *proven* if every lock that may be held there (by the body or at entry) comes before every target
+//!   in the lock order. It is *refuted* if a lock held on every path comes after a target: an unnamed lock held
+//!   while a global is locked, or two unnamed locks (ordered by address, so by chance); two globals in the wrong
+//!   order are a cycle of nestings, which the inference reports. A call under a definitely held lock to a function
+//!   that may lock out of order is an error as well. Everything else is *residual*: the runtime check compares the
+//!   keys and panics on an acquisition out of order (locks through links, locks the callers or some paths hold).
+//!
+//! A wait right after `assume unlocked` (its check proven by a fact) does not count.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use super::super::sorted_defs;
+use super::super::types::TypeRel;
+use super::order::{Event, Explain, Held, Inferred, LockKey, ORDER_NOTE, Order, compare, events};
+use super::sites::{Location, held_lock_sites};
+use super::waits::{self, Summary, Wording};
+use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
+use crate::datastructures::ir::mir::{Body, InstrId, Place};
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::DefId;
+use crate::passes::resolver::Program;
+use crate::utils::diag::Diag;
+use crate::utils::items::{def_module, item_path};
+
+type Events = HashMap<DefId, Vec<(Held, Location, Event)>>;
+
+/// Verdicts of the deadlock checks, and the errors for definite waits while a lock is held and definite
+/// acquisitions out of order (`infeasible`: the sites that no execution reaches, `by_facts`: the checks proven by
+/// facts).
+pub(super) fn classify(
+    rel: &TypeRel,
+    program: &Program,
+    bodies: &HashMap<DefId, Body>,
+    (infeasible, by_facts): (&HashSet<InstrId>, &HashSet<InstrId>),
+    inferred: &Inferred,
+    verdicts: &mut HashMap<InstrId, Verdict>,
+    diags: &mut Vec<Diag>,
+) {
+    let order = &inferred.order;
+    let events: Events = sorted_defs(bodies).into_iter().map(|d| (d, events(rel, &bodies[&d], order))).collect();
+    let checker = Checker {
+        entry: entry_locks(rel, bodies, &events),
+        joins: waits::joins(rel, bodies, by_facts),
+        explain: Explain { rel, program, bodies, order, locks: &waits::locks(rel, bodies, by_facts, order) },
+        cyclic: &inferred.cyclic,
+        infeasible,
+    };
+    for d in sorted_defs(bodies) {
+        for (s, at, e) in &events[&d] {
+            match e {
+                Event::Join { id, span, test } => {
+                    let (v, diag) = checker.join(d, s, *at, (*id, *span, *test));
+                    verdicts.insert(*id, v);
+                    diags.extend(diag);
+                }
+                Event::Lock { id, span, targets, keys } => {
+                    let (v, diag) = checker.lock(d, s, *at, (*id, *span), (targets, keys));
+                    verdicts.insert(*id, v);
+                    diags.extend(diag);
+                }
+                Event::Call { callee: Some(g), span } => diags.extend(checker.call(d, s, *at, *g, *span)),
+                Event::Call { callee: None, .. } => {}
+            }
+        }
+    }
+}
+
+/// The locks the callers of every function may hold when they call it (see the module documentation).
+fn entry_locks(rel: &TypeRel, bodies: &HashMap<DefId, Body>, events: &Events) -> HashMap<DefId, BTreeSet<LockKey>> {
+    let address_taken = rel.called_indirectly(bodies);
+    let mut out: HashMap<DefId, BTreeSet<LockKey>> = HashMap::new();
+    let defs = sorted_defs(bodies);
+    loop {
+        let mut changed = false;
+        for d in &defs {
+            let mine = out.get(d).cloned().unwrap_or_default();
+            for (s, _, e) in &events[d] {
+                let Event::Call { callee, .. } = e else { continue };
+                let held: BTreeSet<LockKey> = mine.iter().copied().chain(s.possibly()).collect();
+                if held.is_empty() {
+                    continue;
+                }
+                let targets: Vec<DefId> = match callee {
+                    Some(f) => vec![*f],
+                    None => address_taken.iter().copied().collect(),
+                };
+                for f in targets {
+                    let theirs = out.entry(f).or_default();
+                    let before = theirs.len();
+                    theirs.extend(held.iter().copied());
+                    changed |= theirs.len() != before;
+                }
+            }
+        }
+        if !changed {
+            return out;
+        }
+    }
+}
+
+/// What the checks of the deadlock rule know about the program.
+struct Checker<'c, 'r> {
+    entry: HashMap<DefId, BTreeSet<LockKey>>,
+    joins: Summary<()>,
+    explain: Explain<'c, 'r>,
+    /// the globals on reported cycles of nestings
+    cyclic: &'c BTreeSet<DefId>,
+    infeasible: &'c HashSet<InstrId>,
+}
+
+/// Whether the lock `next` is acquired out of order whenever the lock `held` is held (`o`: their order): it comes
+/// before it, or both are unnamed storage, ordered by address — by chance.
+fn certain(held: LockKey, next: LockKey, o: Order) -> bool {
+    matches!(o, Order::After | Order::Address) && held != LockKey::Linked && next != LockKey::Linked
+}
+
+/// Whether two globals lie on a cycle of nestings, which the inference reports (two globals out of order that are
+/// not on one were nested where the inference did not look: through a call resolved later).
+fn on_cycle(cyclic: &BTreeSet<DefId>, held: LockKey, next: LockKey) -> bool {
+    matches!((held, next), (LockKey::Global(a), LockKey::Global(b)) if cyclic.contains(&a) && cyclic.contains(&b))
+}
+
+impl Checker<'_, '_> {
+    fn module(&self, d: DefId) -> crate::datastructures::types::def::ModuleId {
+        def_module(self.explain.program, d)
+    }
+
+    fn called_under_lock(&self, d: DefId) -> Reason {
+        let name = item_path(self.explain.program, d);
+        Reason::new(ReasonKind::Parameter, format!("`{name}` may be called while a lock is held"))
+    }
+
+    /// The verdict of the deadlock check of a join (`test`: of the test `unlocked`), and its error.
+    fn join(
+        &self,
+        d: DefId,
+        s: &Held,
+        at: Location,
+        (id, span, test): (InstrId, Span, bool),
+    ) -> (Verdict, Option<Diag>) {
+        let possibly = s.possibly().next().is_some();
+        let definitely = s.definitely().next().is_some();
+        if definitely && !test && !self.infeasible.contains(&id) {
+            let msg = "deadlock: waiting for a context while holding a lock on shared-mutable storage".to_string();
+            let body = &self.explain.bodies[&d];
+            let diag = held_lock_sites(body, at, &|_| true)
+                .into_iter()
+                .fold(Diag::error(self.module(d), span, msg.clone()), |diag, s| {
+                    diag.local_label(s, "this `lock` block holds a lock on shared-mutable storage until its end")
+                })
+                .local_label(span, "waiting for a context here")
+                .note(
+                    "a thread that holds a lock on shared-mutable storage must not wait for a context (D45): the \
+                     context might wait for the lock",
+                )
+                .hint("join or cancel promises after the `lock` block");
+            return (Verdict::Refuted(msg), Some(diag));
+        }
+        let v = if possibly {
+            Verdict::Residual(vec![Reason::new(
+                ReasonKind::PathJoin,
+                "a lock on shared-mutable storage may be held here",
+            )])
+        } else if self.entry.contains_key(&d) {
+            Verdict::Residual(vec![self.called_under_lock(d)])
+        } else {
+            Verdict::Proven
+        };
+        (v, None)
+    }
+
+    /// The verdict of the lock-order check of a `lock` block on the `targets` (with their `keys`), and its error.
+    fn lock(
+        &self,
+        d: DefId,
+        s: &Held,
+        at: Location,
+        (id, span): (InstrId, Span),
+        (targets, keys): (&[Place], &BTreeSet<LockKey>),
+    ) -> (Verdict, Option<Diag>) {
+        let order = self.explain.order;
+        let body = &self.explain.bodies[&d];
+        let name = |k: LockKey| {
+            let place = targets.iter().find(|p| super::order::target_key(self.explain.rel, body, p, order) == k);
+            match place {
+                Some(p) => format!("`{}`", self.explain.rel.tcx.place_desc(&body.locals, p)),
+                None => self.explain.key_name(k),
+            }
+        };
+        for h in s.definitely() {
+            for k in keys {
+                let o = compare(order, h, *k);
+                if on_cycle(self.cyclic, h, *k) {
+                    return (Verdict::Refuted("the locks are nested in a cycle".into()), None);
+                }
+                if certain(h, *k, o) && !self.infeasible.contains(&id) {
+                    let msg = match o {
+                        Order::Address => format!(
+                            "deadlock: {} is locked while a lock on other shared-mutable storage that is not a global \
+                             is held",
+                            name(*k)
+                        ),
+                        _ => format!(
+                            "deadlock: {} is locked while a lock that comes later in the lock order is held",
+                            name(*k)
+                        ),
+                    };
+                    let diag = Diag::error(self.module(d), span, msg.clone());
+                    let diag =
+                        self.explain.held(diag, d, at, h).local_label(span, format!("{} is locked here", name(*k)));
+                    return (Verdict::Refuted(msg), Some(diag.note(ORDER_NOTE).hint(order_hint(h, *k))));
+                }
+            }
+        }
+        let mut reasons = Vec::new();
+        let out_of_order = |held: &mut dyn Iterator<Item = LockKey>| {
+            held.flat_map(|h| keys.iter().map(move |k| (h, *k))).find(|(h, k)| compare(order, *h, *k) != Order::Before)
+        };
+        if let Some((h, k)) = out_of_order(&mut s.possibly()) {
+            let detail = match compare(order, h, k) {
+                Order::Unknown => format!(
+                    "{} or a held lock is reached through a link: their order in the lock order is only known at \
+                     run time",
+                    name(k)
+                ),
+                _ => format!(
+                    "a lock on {} that comes later in the lock order is held here on some paths",
+                    self.explain.key_name(h)
+                ),
+            };
+            reasons.push(Reason::new(ReasonKind::LockOrder, detail));
+        }
+        if let Some(entry) = self.entry.get(&d)
+            && let Some((h, _)) = out_of_order(&mut entry.iter().copied())
+        {
+            let f = item_path(self.explain.program, d);
+            let detail = format!(
+                "`{f}` may be called while a lock on {} is held, which may come later in the lock order",
+                self.explain.key_name(h)
+            );
+            reasons.push(Reason::new(ReasonKind::LockOrder, detail));
+        }
+        match reasons.is_empty() {
+            true => (Verdict::Proven, None),
+            false => (Verdict::Residual(reasons), None),
+        }
+    }
+
+    /// The error of a call of `g` made while a lock is definitely held, if `g` may join or lock out of order.
+    fn call(&self, d: DefId, s: &Held, at: Location, g: DefId, span: Span) -> Option<Diag> {
+        let held: Vec<LockKey> = s.definitely().collect();
+        let first = *held.first()?;
+        let callee = item_path(self.explain.program, g);
+        if self.joins.contains_key(&g) {
+            let msg = format!(
+                "deadlock: `{callee}` may wait for a context (join or cancel), but it is called while a lock on \
+                 shared-mutable storage is held"
+            );
+            let diag = self.explain.held(Diag::error(self.module(d), span, msg), d, at, first);
+            let here = |f: &str| format!("`{f}` joins or cancels a context here");
+            let w = Wording { here: &here, which: "may join a context" };
+            let diag = waits::explain(self.explain.program, &self.joins, (g, &()), &w, diag);
+            return Some(
+                diag.note(
+                    "a thread that holds a lock on shared-mutable storage must not wait for a context (D45): \
+                                    the context might wait for the lock",
+                )
+                .hint(
+                    "move the call after the `lock` block; or, if the join can never happen while a lock is held, \
+                       state it before the join with `assume unlocked` (checked at run time)",
+                ),
+            );
+        }
+        let locks = self.explain.locks.get(&g)?;
+        let (h, k) = held
+            .iter()
+            .flat_map(|h| locks.keys().map(move |k| (*h, *k)))
+            .find(|(h, k)| !on_cycle(self.cyclic, *h, *k) && certain(*h, *k, compare(self.explain.order, *h, *k)))?;
+        let msg = format!(
+            "deadlock: `{callee}` may lock {}, but it is called while a lock that comes later in the lock order is \
+             held",
+            self.explain.key_name(k)
+        );
+        let diag = self.explain.held(Diag::error(self.module(d), span, msg), d, at, h);
+        let diag = self.explain.calls(diag.local_label(span, format!("`{callee}` is called here")), g, k);
+        Some(diag.note(ORDER_NOTE).hint(order_hint(h, k)).hint(
+            "if the call never locks while a lock is held, state it before its `lock` block with `assume unlocked` \
+             (checked at run time)",
+        ))
+    }
+}
+
+/// How to avoid acquiring a lock with the key `next` while one with the key `held` is held.
+fn order_hint(held: LockKey, next: LockKey) -> &'static str {
+    match (held, next) {
+        (LockKey::Unnamed, LockKey::Global(_)) => {
+            "lock the global first: put this `lock` block around the other one, or take both locks together in one \
+             block (`lock a as x, b as y { .. }`), which acquires them in the lock order"
+        }
+        _ => {
+            "take both locks together in one `lock` block (`lock a as x, b as y { .. }`), which acquires them in the \
+             lock order"
+        }
+    }
+}

@@ -64,7 +64,7 @@ fn statement_predicate(rel: &TypeRel, body: &Body, st: &Statement) -> Option<(In
                 RtOpKind::CheckAccess { place, lent: Lent::No, .. } => {
                     name(rel, body, place).map(|n| format!("unviewed({n})"))
                 }
-                RtOpKind::CheckNoLocksHeld { .. } => Some("unlocked".to_string()),
+                RtOpKind::CheckNoLocksHeld | RtOpKind::CheckLockOrder { .. } => Some("unlocked".to_string()),
                 _ => None,
             };
             (op.id, condition, false)

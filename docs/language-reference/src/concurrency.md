@@ -262,11 +262,11 @@ view. Inside the block the place is accessed through the binding, which denotes 
 `s.hits`, `&s` act directly on it).
 
 - On `smu` storage, a lock block acquires the storage's reader-writer lock and **waits** if another thread holds a
-  conflicting lock. Locks taken by one block are acquired together, in an order fixed by the implementation, so that
+  conflicting lock. Locks taken by one block are acquired together, in the [lock order](#nested-locks), so that
   two blocks locking the same places in a different order cannot deadlock each other (see
   [Deadlock freedom](#deadlock-freedom)).
-- Acquiring a lock that the *same* thread already holds in a conflicting mode can never succeed; it is a compile error
-  or, if it cannot be detected statically, a panic.
+- Acquiring a lock that the *same* thread already holds can never succeed; it is a compile error or, if it cannot be
+  detected statically, a panic.
 - On ordinary storage (not `smu`), a lock block is a [held view](hbc/links-views.md#held-views): conflicts are rejected
   statically or panic, they never wait.
 
@@ -277,25 +277,118 @@ link outlasting the block (a check `A`) panics unless the thread holds the lock.
 
 ## Deadlock freedom
 
-Safe oof code cannot deadlock. This follows from one rule:
+Safe oof code cannot deadlock. This follows from two rules:
 
-> **A thread never waits while it holds a lock.**
+> **A thread never waits for a context while it holds a lock, and it acquires locks only in the lock order.**
 
-Waiting means acquiring a lock on `smu` storage or joining or cancelling a promise. Consequently, inside a `lock` block on `smu` storage
+Waiting for a context means joining or cancelling a promise. Consequently, inside a `lock` block on `smu` storage
 
-- no further lock on `smu` storage may be acquired — take several locks together in one `lock` block instead,
-  which acquires them atomically in a fixed global order;
 - no promise may be joined or cancelled; a `context` started inside the block must therefore be joined after it, so
   its promise must not capture links to variables local to the block;
-- no function may be called that may do either of these.
+- further locks on `smu` storage may be acquired only if they come *after* every lock held in the
+  [lock order](#nested-locks) (*preview, D142*; before, no nested lock was allowed at all) — in particular, the same
+  storage cannot be locked again;
+- no function may be called that may do what the block itself may not.
 
 ```oof
+smu Account from = ..
+smu Account to = ..
+
 lock from as mut a {
-    lock to as mut b { .. }        // error: waiting for a lock while holding one
+    lock to as mut b { .. }        // ok if no code nests them the other way round (see Nested locks)
 }
-lock from as mut a, to as mut b {  // ok: both locks are acquired together
+lock from as mut a, to as mut b {  // always ok: both locks are acquired together, in the lock order
     a.balance -= amount
     b.balance += amount
+}
+```
+
+### Nested locks
+
+*Preview (D142, D183).* Locks on shared-mutable storage are acquired in one global **lock order**. Two threads that
+both acquire their locks in this order can never wait for each other in a cycle: the thread that holds the greatest
+lock among them can always proceed. The order is fixed without annotations:
+
+1. **`smu` globals named in `lock` blocks** come first. The compiler infers their order from the program: when a
+   `lock` block on `b` runs while a block on `a` may be held — directly inside it, or in a function called there —
+   then `a` comes before `b`. Globals that are never nested keep their declaration order.
+2. **All other shared-mutable storage** — `smu` locals and objects behind `*smu` owners — comes after every global,
+   ordered by its address, which the program does not control.
+
+A `lock` block with several targets acquires them together in the lock order, so it never conflicts with the order.
+Nestings that contradict each other form a **cycle**, which is a compile error naming every nesting on it:
+
+```oof
+smu i64 a = 1
+smu i64 b = 2
+u0 forward() { lock a as x { lock b as mut y { y += x } } }
+u0 backward() { lock b as y { lock a as mut x { x += y } } }
+```
+
+```text
+error: deadlock: `a` and `b` are locked in opposite orders
+note: this `lock` block holds the lock of `a` until its end
+note: `b` is locked here, while `a` is held
+note: this `lock` block holds the lock of `b` until its end
+note: `a` is locked here, while `b` is held
+hint: nest the `lock` blocks of these globals in the same order everywhere, or take the locks together in one block
+      (`lock a as x, b as y { .. }`), which acquires them in the lock order
+```
+
+Locking a global while it is already held is the shortest cycle (`deadlock: `a` is locked while it is already held`):
+the thread would wait for itself. Every nested acquisition gets a **lock-order check** `D`, which is
+
+- **erased** where the analysis proves the order: the outer locks are named globals that come before the inner ones
+  (or the inner one is other storage, which comes after every global), here or in every caller;
+- a **compile error** where it is out of order on every path: a global locked while other storage is held (the global
+  comes first), or two `smu` locals or `*smu` objects nested (their order is that of their addresses, so the nesting
+  would deadlock by chance) — take such locks together in one block instead;
+- **kept** where the order depends on data: a lock reached through a link (`lock *to as mut t`) may be any linked
+  global or other storage, and a function may be called under different locks. The check compares the keys at run
+  time and panics if the lock comes before a held one: a reported, reproducible failure instead of a rare deadlock.
+
+```oof
+smu i64 first = 1
+smu i64 second = 2
+u0 move_into(&smu i64 from, &smu i64 to) {
+    lock *from as mut f {
+        lock *to as mut t { t += f }   // D: the order depends on the links
+    }
+}
+move_into(&first, &second)             // ok: `first` comes before `second`
+move_into(&second, &first)             // panics in the check D: out of order
+```
+
+A call made inside a `lock` block on `smu` storage to a function that **may join** a context, or that may lock storage
+that comes before a held lock, is a compile error as well (*since 0.0.6*, Q43). A function may do so if it does on
+*some* path, or calls a function that may — directly or through a destructor that a destruction in it runs. The error
+shows the chain of calls:
+
+```text
+error: deadlock: `outer` may lock `total`, but it is called while a lock that comes later in the lock order is held
+note: this `lock` block holds a lock on shared-mutable storage that is not a global until its end
+note: `outer` is called here
+note: `outer` calls `maybe` here, which may lock `total`
+note: `maybe` locks `total` here
+hint: lock the global first: put this `lock` block around the other one, or take both locks together in one block
+      (`lock a as x, b as y { .. }`), which acquires them in the lock order
+```
+
+A wait or lock directly preceded by `assume unlocked` (see [Assumptions](hbc/assume.md)) does not count: the program
+states there that no caller holds a lock, and the assumption is checked at run time. Calls through function pointers
+are not followed (neither for the errors nor for the inferred order); the checks in the functions whose address is
+taken stay where the callers may hold locks. Like every other runtime check, `D` turns a potential deadlock into a
+reported, reproducible failure at the point of the mistake, instead of a hang.
+
+```oof
+smu i64 total = 0
+u0 add_one() { lock total as mut t { t += 1 } }
+u0 apply(fn u0 () f) { f() }
+
+smu i64 other = 0                      // a local `smu` variable, after every global in the lock order
+lock other as mut o {
+    add_one()              // error: `add_one` may lock `total`, which comes before `other`
+    apply(add_one)         // the lock in `add_one` keeps its check `D`, which panics here
 }
 ```
 
@@ -314,43 +407,14 @@ Because promises stay on the spawn tree, joins form a tree. A thread that holds 
 until it releases them; every waiting thread therefore waits for a thread that makes progress, and the graph of
 waiting threads can never contain a cycle.
 
-The compiler checks the rule statically. Every wait gets a deadlock check `D`, which is
+The compiler checks the rules statically. Every join and cancel gets a deadlock check `D`, which is
 
-- a compile error if a lock is held at the wait on every path (a nested `lock`, a join inside a `lock` block);
+- a compile error if a lock is held at the join on every path;
 - erased if no lock can be held there and the function is never called while a lock may be held (directly, through
   other functions, or — for functions whose address is taken — through a function pointer);
 - kept otherwise: it panics if the thread is about to wait while holding a lock.
 
-A call made inside a `lock` block on `smu` storage to a function that **may wait** is a compile error as well
-(*since 0.0.6*, Q43; until 0.0.5 only a function that waits on every path was an error, others kept a check). A
-function may wait if it contains a wait on *some* path, or calls a function that may wait — directly or through a
-destructor that a destruction in it runs. The error shows the chain of calls down to the wait:
-
-```text
-error: deadlock: `outer` may wait (lock or join), but it is called while a lock on shared-mutable storage is held
-note: this `lock` block holds a lock on shared-mutable storage until its end
-note: `outer` calls `maybe` here, which may wait
-note: `maybe` waits here (it locks shared-mutable storage or joins)
-hint: move the call after the `lock` block; or, if the wait can never happen while a lock is held, state it before
-      the wait with `assume unlocked` (checked at run time)
-```
-
-A wait directly preceded by `assume unlocked` (see [Assumptions](hbc/assume.md)) does not count: the program states
-there that no caller holds a lock, and the assumption is checked at run time. Calls through function pointers are not
-followed; the waits of the functions whose address is taken keep their runtime check `D`. Like every other runtime check, `D` turns a potential deadlock into a reported, reproducible failure at the
-point of the mistake, instead of a hang. Acquiring a lock that the same thread already holds is covered by the same
-check.
-
-```oof
-smu i64 total = 0
-u0 add_one() { lock total as mut t { t += 1 } }
-u0 apply(fn u0 () f) { f() }
-
-lock other as mut o {
-    add_one()              // error: `add_one` may wait (lock or join)
-    apply(add_one)         // the wait in `add_one` keeps its check `D`, which panics here
-}
-```
+Locks get the lock-order checks of [Nested locks](#nested-locks).
 
 The guarantee assumes that lock blocks terminate; an infinite loop inside a lock block blocks all threads that wait
 for the lock, as it would without locks.
@@ -438,8 +502,13 @@ The v1 implementation (compiler and runtime `oofrt`):
   promise is joined or cancelled); there is no thread pool. The block is compiled into a function of its own (named
   `f::context#n` in the report) whose parameters are the variables it uses.
 - **Locks.** The reader-writer lock of shared-mutable storage lives in the header of its storage root (no extra
-  memory). A `lock` block locks all its `smu` targets in the order of their addresses; a root named twice is locked
-  once. *Preview (D183):* the lock is fair — threads that wait get it in the order in which they arrived (a writer,
+  memory). A `lock` block locks all its `smu` targets in the lock order — by level (the inferred position of a global;
+  all other storage has the greatest level), then by address; a root named twice is locked once. Each thread keeps
+  the greatest key it holds per `lock` block it is in (a small stack in thread-local storage, at most 64 nested
+  blocks); the check `D` of a nested lock compares the new key with it. A lock through a link finds the level of
+  its root by comparing it with the globals the program links (only those). Locks that cost nothing (see below)
+  keep their place in the order while a check `D` remains, so that a program fails the same checks whether or not
+  its locks were erased. *Preview (D183):* the lock is fair — threads that wait get it in the order in which they arrived (a writer,
   or a run of readers), so a writer gets in while readers keep arriving and no thread starves as long as `lock`
   blocks end. A thread spins briefly and then sleeps on the system's wait/wake primitive (`oofport_wait`) until
   the last holder hands the lock over; waiting threads need no memory besides their own stack frame.

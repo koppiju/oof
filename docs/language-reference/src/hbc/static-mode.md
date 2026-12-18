@@ -60,11 +60,13 @@ for the whole program with `--strict`; the strictest of the declared modes appli
 states it, the `assume` that would replace it; where the operation starts a line, editors offer to insert it:
 
 ```text
-error: strict mode forbids the runtime deadlock check D0001 in `add_one`: `lock `total`` may wait
-note: What is checked: before the thread may wait, the program checks at run time that it holds no lock; if it does,
-      it stops with a panic instead of risking a deadlock.
-note: Why it can't be proven: `add_one` may be called while a lock is held, and this depends on what the callers
-      pass, which the compiler does not see here.
+error: strict mode forbids the runtime deadlock check D0001 in `add_one`: the lock of `total` must follow the locks
+       the thread holds
+note: What is checked: before the lock is acquired, the program checks at run time that it comes after every lock
+      the thread holds in the lock order; if it does not, it stops with a panic instead of risking a deadlock.
+note: Why it can't be proven: `add_one` may be called while a lock on shared-mutable storage that is not a global is
+      held, which may come later in the lock order, and the compiler orders only the locks of `smu` globals that
+      `lock` blocks name and locks held on every path.
 note: strict mode requires every runtime check to be written in the source as an `assume`: the analysis could not
       prove that this check always succeeds, for the reasons above
 hint: check it at run time where the program knows it holds: insert `assume unlocked`
