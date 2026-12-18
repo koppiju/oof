@@ -709,7 +709,9 @@ impl Point {
     /// Whether the call passes a closed region to parameter `i` of the callee: the argument lies in tracked regions
     /// only, no holder of the caller links into their heap storage during the call (other than the `harmless`
     /// ones: they point at the storage the parameter points at or at storage that owns it, not into what it owns),
-    /// and no other argument reaches them.
+    /// no other argument reaches them, and no argument gives the callee a link into them that it finds in storage
+    /// (a link to the frame of the local is in no holder's label, and the callee labels what it reads through
+    /// such a link with the parameter it found the link behind, not with this one).
     fn passes_closed(&self, call: &CallSite, i: usize, harmless: &BTreeSet<Local>) -> bool {
         let Some(arg) = call.args.get(i) else { return false };
         if arg.reach.roots.is_empty() && !arg.reach.foreign {
@@ -719,6 +721,7 @@ impl Point {
             && self.all_tracked(&arg.reach.roots)
             && self.linking(&arg.reach.roots, &call.holders, harmless).is_empty()
             && !call.args.iter().enumerate().any(|(j, other)| j != i && overlap(&self.state, arg, other))
+            && !call.args.iter().any(|other| finds(&self.state, other, arg))
     }
 
     /// The storage root a link with target `t` points into, for views (`params`: the regions of the parameters).
@@ -743,6 +746,12 @@ fn overlap(state: &State, a: &ArgReach, b: &ArgReach) -> bool {
     } else {
         !state.classes_of(&a.reach.roots).is_disjoint(&state.classes_of(&b.reach.roots))
     }
+}
+
+/// Whether the callee may reach the regions of the argument `a` through a link it finds in what the argument
+/// `finder` gives access to (which may be `a` itself).
+fn finds(state: &State, finder: &ArgReach, a: &ArgReach) -> bool {
+    !state.classes_of(&finder.found.roots).is_disjoint(&state.classes_of(&a.reach.roots))
 }
 
 /// The holder whose link is the callee's only way into the storage around its target (`derived::Survivor`): a link

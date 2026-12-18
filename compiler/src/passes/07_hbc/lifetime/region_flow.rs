@@ -34,19 +34,21 @@ impl LinkFlow<'_> {
     }
 
     /// What the callee can reach through an argument: the regions of the targets of a link, or the region an
-    /// owning value is moved out of.
+    /// owning value is moved out of; and what it finds through the links stored there (also in a plain value that
+    /// carries links).
     fn arg_reach(&self, s: &Pts, o: &Operand) -> ArgReach {
         let Some(p) = o.place() else { return ArgReach::default() };
+        let found = Reach::of_targets(&self.found_through(s, o));
         if let Some(h) = self.held_link(p) {
             let targets = s.get(&h).cloned().unwrap_or_default();
             let exact = !targets.iter().any(|t| t.in_heap());
-            return ArgReach { reach: Reach::of_targets(&targets), exact, link: true, copied_from: None };
+            return ArgReach { reach: Reach::of_targets(&targets), exact, link: true, copied_from: None, found };
         }
         if self.owns(p) {
             let exact = self.in_own_region(p);
-            return ArgReach { reach: self.place_reach(s, p), exact, link: false, copied_from: None };
+            return ArgReach { reach: self.place_reach(s, p), exact, link: false, copied_from: None, found };
         }
-        ArgReach::default()
+        ArgReach { found, ..ArgReach::default() }
     }
 
     /// A value with the given sources is stored into `dest`.
