@@ -7,6 +7,8 @@
 //! `::Point`, and accepting one replaces the `.` by `::`; after `use std::` the submodules of `std` are offered as
 //! `.io`, and accepting one replaces the `::` by `.`.
 
+use std::collections::HashSet;
+
 use lsp_types::{CompletionItem, CompletionItemKind, TextEdit};
 
 use crate::datastructures::ir::ast::{self, ItemKind, UseTree};
@@ -121,7 +123,7 @@ impl FileView<'_> {
             true => plain_item(&name, CompletionItemKind::FOLDER, "directory", Rank::Item),
             false => module(&name, &format!("module {prefix}{name}")),
         };
-        others.map(item).collect()
+        merge_module_directories(others.map(item).collect())
     }
 
     /// The public items of the module named by `path`: from the program if it is loaded, otherwise from its file.
@@ -207,7 +209,24 @@ fn library_entries(dir: &str) -> Vec<CompletionItem> {
             out.push(item);
         }
     }
-    out
+    merge_module_directories(out)
+}
+
+/// `entries` with each module that has a directory of the same name (`std.fs` and `std/fs`, which holds
+/// `std.fs.path`) offered once, as the module: accepting it allows both `use std.fs` and `use std.fs.path`.
+fn merge_module_directories(entries: Vec<CompletionItem>) -> Vec<CompletionItem> {
+    let named = |kind: CompletionItemKind| -> HashSet<String> {
+        entries.iter().filter(|i| i.kind == Some(kind)).map(|i| i.label.clone()).collect()
+    };
+    let (modules, directories) = (named(CompletionItemKind::MODULE), named(CompletionItemKind::FOLDER));
+    let merged = |mut item: CompletionItem| {
+        if item.kind == Some(CompletionItemKind::MODULE) && directories.contains(&item.label) {
+            item.detail = item.detail.map(|d| format!("{d}, and its directory of submodules"));
+        }
+        item
+    };
+    let shadowed = |i: &CompletionItem| i.kind == Some(CompletionItemKind::FOLDER) && modules.contains(&i.label);
+    entries.into_iter().filter(|i| !shadowed(i)).map(merged).collect()
 }
 
 #[cfg(test)]
@@ -242,5 +261,19 @@ mod tests {
         assert_eq!(separator("use std::"), Some("::"));
         assert_eq!(separator("use std.io::{ x, "), None);
         assert_eq!(separator("use ."), None);
+    }
+
+    #[test]
+    fn a_module_and_its_directory_are_offered_once() {
+        let module = |name: &str| {
+            plain_item(name, CompletionItemKind::MODULE, &format!("module std.{name}"), Rank::Item)
+        };
+        let folder = |name: &str| plain_item(name, CompletionItemKind::FOLDER, "directory", Rank::Item);
+        let merged = merge_module_directories(vec![module("fs"), folder("fs"), folder("tools"), module("io")]);
+        let shown: Vec<(&str, Option<CompletionItemKind>)> =
+            merged.iter().map(|i| (i.label.as_str(), i.kind)).collect();
+        let (module_kind, folder_kind) = (Some(CompletionItemKind::MODULE), Some(CompletionItemKind::FOLDER));
+        assert_eq!(shown, [("fs", module_kind), ("tools", folder_kind), ("io", module_kind)]);
+        assert_eq!(merged[0].detail.as_deref(), Some("module std.fs, and its directory of submodules"));
     }
 }

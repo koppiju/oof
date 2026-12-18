@@ -235,9 +235,9 @@ impl<'p> Checker<'p> {
         true
     }
 
-    /// The value of the associated constant `path` (D201): its function called without arguments, for the type of
-    /// the path (`Pair[u8]::ZERO`, `Self::ZERO` in a generic impl, `u32::MAX` with the type `ty` of a built-in
-    /// type).
+    /// The value of the associated constant `path` (D201) for the type of the path (`Pair[u8]::ZERO`, `Self::ZERO`
+    /// in a generic impl, `u32::MAX` with the type `ty` of a built-in type): the value itself if it folds
+    /// (`assoc_consts`), otherwise its function called without arguments.
     pub(super) fn assoc_constant_value(
         &mut self,
         path: &ast::Path,
@@ -252,6 +252,11 @@ impl<'p> Checker<'p> {
             (None, "Self", Some(st)) => self.type_args_of(st),
             _ => vec![],
         };
+        if let Some(&f) = fs.first()
+            && let Some(value) = self.folded_constant_expr(f, &known, span, origin)
+        {
+            return value;
+        }
         self.call_fns(&path_str(path), fs, &known, &[], ex, span, origin)
     }
 

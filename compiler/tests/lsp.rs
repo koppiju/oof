@@ -914,9 +914,9 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     let text = "use src.geo.\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "use src.geo."), ["shapes"]);
     let text = "use std.\nu8 main() { 0 }\n";
-    // `fs` twice: the module `std.fs` and the directory of its submodule `std.fs.path`
+    // `fs` once: the module `std.fs`, which also stands for the directory of its submodule `std.fs.path`
     let std = [
-        "atomic", "bits", "cmp", "collections", "env", "fmt", "fs", "fs", "hash", "io", "math", "mem", "net", "num",
+        "atomic", "bits", "cmp", "collections", "env", "fmt", "fs", "hash", "io", "math", "mem", "net", "num",
         "prelude", "process", "random", "slice", "str", "string", "time",
     ];
     assert_eq!(labels(&mut client, text, "use std."), std);

@@ -6,9 +6,9 @@
 
 use super::Expect;
 use super::concurrency::is_promise_fn;
+use super::memory::is_builtin_receiver;
 use super::overloads::Cand;
 use crate::datastructures::ir::ast;
-use super::memory::is_builtin_receiver;
 use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind, Intrinsic};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
@@ -154,45 +154,22 @@ impl<'p> Checker<'p> {
                     self.report_fn_field_call(ty, field, receiver.span, name);
                     return self.reject_call(args, span, origin);
                 }
-                k => {
-                    let ts = self.ty_str(ty);
-                    let msg = format!("no method `{}` on type `{}`", name.name, ts);
-                    let declared = match k {
-                        TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
-                            Some(self.def_label(def, format!("`{ts}` is declared here")))
-                        }
-                        _ => None,
-                    };
-                    let d = self.err(name.span, msg).with_label_opt(declared);
-                    let d = if name.name == "len"
-                        && matches!(k, TyKind::Array { .. } | TyKind::Slice { .. } | TyKind::Buffer(_))
-                    {
-                        d.hint("`len` is a field: write `x.len`")
-                    } else if is_builtin_receiver(&k) {
-                        d.note(format!("the methods of `{ts}` are those the standard library declares for it (in \
-                                        `std.str`, `std.string`, `std.slice`, `std.mem`, `std.num`, `std.bits` and \
-                                        `std.math`), and the methods of the traits it implements"))
-                            .hint("check the spelling; the standard library reference lists the methods of every \
-                                   built-in type")
-                    } else {
-                        d.note(format!("the methods of `{ts}` are declared in its `impl` blocks and in the traits it \
-                                        implements"))
-                            .hint(format!("check the spelling, or declare the method in an `impl {ts}` block"))
-                    };
-                    self.emit(d);
+                _ => {
+                    self.report_no_method(ty, name, receiver.span, !args.is_empty());
                     return self.reject_call(args, span, origin);
                 }
             }
         }
     }
 
-    /// The slice type of elements `elem` whose methods (of the standard library) include `name`, for a receiver of
-    /// kind `kind`: the read-only slice `[]elem` first, then, for an array or growable array, `[]mut elem`.
+    /// The slice type of elements `elem` that has a method `name` (of the standard library or of a trait implemented
+    /// for the slice, `impl Hash for []char`), for a receiver of kind `kind`: the read-only slice `[]elem` first, then,
+    /// for an array or growable array, `[]mut elem`.
     fn slice_with_method(&mut self, kind: TyKind, elem: TyId, name: &str) -> Option<TyId> {
         let views: &[bool] = if matches!(kind, TyKind::Slice { .. }) { &[false] } else { &[false, true] };
         for &mutable in views {
             let slice = self.types.intern(TyKind::Slice { mutable, elem });
-            if !self.builtin_methods_named(slice, name).is_empty() {
+            if self.has_method(slice, name) {
                 return Some(slice);
             }
         }
@@ -441,13 +418,14 @@ impl<'p> Checker<'p> {
         self.wrap_prelude(resolved.prelude, call)
     }
 
-    /// What `name` denotes as a method of a receiver of type `ty` (one step of the automatic dereferencing): the
-    /// inherent methods first, then the methods of the traits (`docs/language-reference/src/items/traits.md#method-resolution`).
     /// Whether a receiver of type `ty` has a method `name` (without dereferencing).
     pub(super) fn has_method(&mut self, ty: TyId, name: &str) -> bool {
         !matches!(self.lookup_method(ty, name), MethodLookup::None | MethodLookup::AssocOnly)
     }
 
+    /// What `name` denotes as a method of a receiver of type `ty` (one step of the automatic dereferencing): the
+    /// inherent methods first, then the methods of the traits
+    /// (`docs/language-reference/src/items/traits.md#method-resolution`).
     fn lookup_method(&mut self, ty: TyId, name: &str) -> MethodLookup {
         let builtin = self.builtin_methods_named(ty, name);
         if !builtin.is_empty() {

@@ -9,8 +9,8 @@ ignored, with one exception: a line break can end a statement or an item (see
 [Statement termination](../expr/blocks.md#statement-termination)). The lexer therefore records for every token
 whether a line break precedes it.
 
-There are six kinds of tokens: identifiers, keywords, [labels](keywords.md#labels), literals, punctuation and the
-end of input.
+There are five kinds of tokens: identifiers, keywords, literals, punctuation and the end of input. There are no
+label tokens: oof has no loop labels (see [No labels](keywords.md#no-labels)).
 
 ## Punctuation
 

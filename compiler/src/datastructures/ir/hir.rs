@@ -42,6 +42,9 @@ pub struct Body {
     /// the names that did not resolve, with the type expected there: where an enum is expected, editors offer its
     /// variants (D120)
     pub unresolved_names: Vec<(Span, TyId)>,
+    /// the uses of associated constants that the type checker replaced by their values (D201), with the constant
+    /// each one names: editors find the constant through them
+    pub folded_constants: Vec<(ExprId, DefId)>,
 }
 
 impl Body {
@@ -87,6 +90,9 @@ impl Body {
             pats: x.pats.into_iter().map(|p| p.expect("copied pattern")).collect(),
             value,
             unresolved_names: self.unresolved_names.clone(),
+            folded_constants: (self.folded_constants.iter())
+                .filter_map(|(e, c)| Some((*x.expr_map.get(e)?, *c)))
+                .collect(),
         }
     }
 

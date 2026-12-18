@@ -1,0 +1,312 @@
+//! The values of associated constants (D201) at compile time: `u32::MAX`, `u16::BITS`, `f64::EPSILON`,
+//! `Self::LIMIT`. A constant whose value is a number, `char` or `u1` is folded like a constant global: its uses
+//! become the value itself, so it may appear in array lengths (`[u8; u16::BITS]`) and in the initializers of
+//! constant globals, which are then folded too (`docs/language-reference/src/items/traits.md#associated-constants`).
+//!
+//! The value is evaluated from the constant's declaration for the type arguments of its impl (`impl T: int` with
+//! `T = u16`), so the type queries of `cix.num` (`bits[T]()`) give the values of the concrete type. Constants of
+//! other types (`Self::ORIGIN = Point(0, 0)`) and constants used with a type parameter (`T::MAX` in a generic
+//! function) stay calls of their functions; monomorphization makes those concrete.
+//!
+//! The lookup reads the declarations directly (not the function signatures), so it works from the start of type
+//! checking, also for the array lengths in the fields of structs.
+
+use super::Checker;
+use super::consts::{const_binary, truncate};
+use super::expr::is_builtin_receiver;
+use super::types::primitive;
+use crate::datastructures::cix::{CixOp, cix_intrinsic};
+use crate::datastructures::ir::{ast, hir};
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::{DefId, DefKind};
+use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
+use crate::passes::resolver::Binding;
+
+/// The value of a folded constant.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum ConstValue {
+    /// an integer or `char` (a byte)
+    Int(i128),
+    Float(f64),
+    Bool(bool),
+}
+
+impl ConstValue {
+    /// The value as a HIR literal of a value of type `ty` (integers in two's complement, as the type checker
+    /// stores literals).
+    fn literal(self, ty: &TyKind) -> hir::Lit {
+        match (self, ty) {
+            (ConstValue::Int(v), TyKind::Char) => hir::Lit::Char(v as u8),
+            (ConstValue::Int(v), _) => hir::Lit::Int(v as u128),
+            (ConstValue::Float(v), _) => hir::Lit::Float(v),
+            (ConstValue::Bool(b), _) => hir::Lit::Bool(b),
+        }
+    }
+}
+
+impl Checker<'_> {
+    /// The associated constant that `path` names in the current context (`u32::MAX`, `T::BITS`, `Self::LIMIT`,
+    /// `Point::ORIGIN`) and the type arguments of its impl, if it names one.
+    pub(super) fn assoc_constant_of_path(&mut self, path: &ast::Path) -> Option<(DefId, Vec<TyId>)> {
+        if let [ty, name] = path.segments.as_slice()
+            && let Some(ty) = self.builtin_type_named(&ty.name)
+        {
+            return self.builtin_constant(ty, &name.name);
+        }
+        let fs = match (path.segments.as_slice(), self.self_def) {
+            ([ty, name], Some(def)) if ty.name == "Self" => self.program.assoc_fns(def, &name.name),
+            _ => match self.program.resolve_path(self.module, path) {
+                Some(Binding::Fns(fs)) => fs,
+                _ => return None,
+            },
+        };
+        let [f] = fs.as_slice() else { return None };
+        if !self.is_assoc_constant(*f) {
+            return None;
+        }
+        let args = match (path.segments[0].name.as_str(), self.self_ty) {
+            ("Self", Some(st)) => self.type_args_of(st),
+            _ => vec![],
+        };
+        Some((*f, args))
+    }
+
+    /// The built-in type a path names before `::` (`u32`, a type parameter, `Self` in an impl of a built-in type).
+    fn builtin_type_named(&mut self, name: &str) -> Option<TyId> {
+        match (name, self.self_ty) {
+            ("Self", Some(st)) if is_builtin_receiver(&self.kind_of(st)) => Some(st),
+            ("Self", _) => None,
+            (name, _) => match primitive(name) {
+                Some(kind) => Some(self.types.intern(kind)),
+                None => self.lookup_param(name),
+            },
+        }
+    }
+
+    /// The associated constant `name` that the standard library declares for the built-in type `ty`, and the type
+    /// arguments of its impl: the first impl whose self type matches and whose bounds `ty` satisfies.
+    fn builtin_constant(&mut self, ty: TyId, name: &str) -> Option<(DefId, Vec<TyId>)> {
+        let candidates: Vec<DefId> = self
+            .builtin_methods
+            .iter()
+            .copied()
+            .filter(|f| self.is_assoc_constant(*f) && self.program.def(*f).name == name)
+            .collect();
+        candidates.into_iter().find_map(|f| Some((f, self.constant_impl_args(f, ty)?)))
+    }
+
+    /// The type arguments of the impl of the constant `f` for the type `ty`, if the impl covers it.
+    fn constant_impl_args(&mut self, f: DefId, ty: TyId) -> Option<Vec<TyId>> {
+        let pattern = self.fn_items.get(&f)?.self_ty?;
+        let args: Vec<TyId> = self.types.instance_args(pattern, ty)?.into_iter().collect::<Option<_>>()?;
+        let generics = self.generics_of(f);
+        let bounds: Vec<(TyId, DefId)> = generics.params[..generics.inherited]
+            .iter()
+            .zip(&args)
+            .flat_map(|(p, a)| p.bounds.iter().map(move |b| (*a, *b)))
+            .collect();
+        bounds.into_iter().all(|(a, b)| self.implements(a, b)).then_some(args)
+    }
+
+    /// The folded value of the constant `f` with the impl's type arguments `args`, if it is a number, `char` or
+    /// `u1` that can be computed at compile time (memoized; `None` for a constant that reads itself).
+    pub(super) fn assoc_constant_folded(&mut self, f: DefId, args: &[TyId]) -> Option<ConstValue> {
+        if args.iter().any(|a| self.types.has_params(*a)) {
+            return None;
+        }
+        let key = (f, args.to_vec());
+        if let Some(v) = self.assoc_const_cache.get(&key) {
+            return *v;
+        }
+        if !self.const_evaluating.insert(f) {
+            return None;
+        }
+        let saved = self.save_context();
+        self.enter_fn(f);
+        let info = &self.fn_items[&f];
+        let (value, ret) = (info.f.body.as_ref().and_then(|b| b.tail.as_deref()), &info.f.sig.ret);
+        let ty = self.lower_ty(ret);
+        let ty = self.types.subst(ty, args);
+        let v = value.and_then(|e| self.eval_constant(e, args)).and_then(|v| self.fit_constant(v, ty));
+        self.restore_context(saved);
+        self.const_evaluating.remove(&f);
+        self.assoc_const_cache.insert(key, v);
+        v
+    }
+
+    /// The literal of the folded constant `f` with the impl's type arguments `args`, if it folds.
+    pub(super) fn folded_constant_expr(
+        &mut self,
+        f: DefId,
+        args: &[TyId],
+        span: Span,
+        origin: ast::NodeId,
+    ) -> Option<hir::ExprId> {
+        let v = self.assoc_constant_folded(f, args)?;
+        let ty = self.fns.get(&f)?.ret;
+        let ty = self.types.subst(ty, args);
+        let lit = v.literal(&self.kind_of(ty));
+        let e = self.add_expr(hir::ExprKind::Lit(lit), ty, span, origin);
+        self.b.folded_constants.push((e, f));
+        Some(e)
+    }
+
+    /// Evaluates the value `e` of a constant in its declaration's context; `args` are the impl's type arguments.
+    fn eval_constant(&mut self, e: &ast::Expr, args: &[TyId]) -> Option<ConstValue> {
+        use ast::ExprKind as K;
+        use ConstValue::*;
+        Some(match &e.kind {
+            K::Lit(ast::Lit::Int { value, .. }) => Int(*value as i128),
+            K::Lit(ast::Lit::Float { value, .. }) => Float(*value),
+            K::Lit(ast::Lit::Bool(b)) => Bool(*b),
+            K::Lit(ast::Lit::Char(c)) => Int(*c as i128),
+            K::Paren(inner) => self.eval_constant(inner, args)?,
+            K::Block(b) if b.stmts.is_empty() => self.eval_constant(b.tail.as_deref()?, args)?,
+            K::Unary { op, operand } => match (op, self.eval_constant(operand, args)?) {
+                (ast::UnOp::Neg, Int(v)) => Int(-v),
+                (ast::UnOp::Neg, Float(v)) => Float(-v),
+                (ast::UnOp::BitNot, Int(v)) => Int(!v),
+                (ast::UnOp::Not, Bool(b)) => Bool(!b),
+                _ => return None,
+            },
+            K::Binary { op, lhs, rhs } => {
+                let (a, b) = (self.eval_constant(lhs, args)?, self.eval_constant(rhs, args)?);
+                binary(*op, a, b)?
+            }
+            K::Cast { expr, ty } => {
+                let v = self.eval_constant(expr, args)?;
+                let ty = self.lower_ty(ty);
+                let ty = self.types.subst(ty, args);
+                cast(v, &self.kind_of(ty))?
+            }
+            K::Path { path, .. } => self.eval_constant_path(path, args)?,
+            K::Call { callee, args: call_args } if call_args.is_empty() => {
+                let (path, ty_arg) = generic_callee(callee)?;
+                let op = self.type_query_named(path)?;
+                let ty = self.lower_ty(&ty_arg);
+                let ty = self.types.subst(ty, args);
+                type_query(op, &self.kind_of(ty))?
+            }
+            _ => return None,
+        })
+    }
+
+    /// The value of a path in a constant: another associated constant or an immutable integer global.
+    fn eval_constant_path(&mut self, path: &ast::Path, args: &[TyId]) -> Option<ConstValue> {
+        if let Some((f, inner)) = self.assoc_constant_of_path(path) {
+            let inner: Vec<TyId> = inner.into_iter().map(|t| self.types.subst(t, args)).collect();
+            return self.assoc_constant_folded(f, &inner);
+        }
+        match self.program.resolve_path(self.module, path) {
+            Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Static => {
+                self.const_static(d).ok().map(ConstValue::Int)
+            }
+            _ => None,
+        }
+    }
+
+    /// The type query of `cix.num` (`bits`, `min_value`, `max_value`, `is_signed`) that `path` names.
+    fn type_query_named(&mut self, path: &ast::Path) -> Option<CixOp> {
+        let Some(Binding::Fns(fs)) = self.program.resolve_path(self.module, path) else { return None };
+        let [f] = fs.as_slice() else { return None };
+        let op = match self.cix.get(f) {
+            Some(op) => *op,
+            None => {
+                let item = self.fn_items.get(f)?.item;
+                let attr = item.attrs.iter().find(|a| a.name.name == "intrinsic")?;
+                let [ast::Expr { kind: ast::ExprKind::Lit(ast::Lit::Str(name)), .. }] = attr.args.as_slice() else {
+                    return None;
+                };
+                cix_intrinsic(&String::from_utf8_lossy(name))?.op
+            }
+        };
+        op.is_type_query().then_some(op)
+    }
+
+    /// The value `v` as a value of the constant's type `ty`, if it is one: an integer in the type's range, a
+    /// `char`, a float (rounded to `f32`), a `u1`.
+    fn fit_constant(&mut self, v: ConstValue, ty: TyId) -> Option<ConstValue> {
+        match (v, self.kind_of(ty)) {
+            (ConstValue::Int(v), TyKind::Int(it)) => {
+                let (lo, hi) = it.range();
+                (lo..=hi).contains(&v).then_some(ConstValue::Int(v))
+            }
+            (ConstValue::Int(v), TyKind::Char) => (0..=u8::MAX as i128).contains(&v).then_some(ConstValue::Int(v)),
+            (ConstValue::Int(v), TyKind::Float(f)) => Some(ConstValue::Float(round(v as f64, f))),
+            (ConstValue::Float(v), TyKind::Float(f)) => Some(ConstValue::Float(round(v, f))),
+            (ConstValue::Bool(b), TyKind::Bool) => Some(ConstValue::Bool(b)),
+            _ => None,
+        }
+    }
+}
+
+/// The function and the one type argument of a callee `f[T]` (written as brackets after a path, or with the
+/// type arguments of the path).
+fn generic_callee(callee: &ast::Expr) -> Option<(&ast::Path, ast::Type)> {
+    match &callee.kind {
+        ast::ExprKind::Path { path, type_args } => match type_args.as_slice() {
+            [t] => Some((path, t.clone())),
+            _ => None,
+        },
+        ast::ExprKind::Index { base, index } => match &base.kind {
+            ast::ExprKind::Path { path, type_args } if type_args.is_empty() => Some((path, index.as_type()?)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `v` rounded to the float type `f`.
+fn round(v: f64, f: FloatTy) -> f64 {
+    match f {
+        FloatTy::F32 => v as f32 as f64,
+        FloatTy::F64 => v,
+    }
+}
+
+/// A binary operator on constants: the integer operators as for array lengths, the arithmetic of floats and the
+/// logic of `u1`.
+fn binary(op: ast::BinOp, a: ConstValue, b: ConstValue) -> Option<ConstValue> {
+    use ast::BinOp::*;
+    use ConstValue::*;
+    Some(match (a, b) {
+        (Int(a), Int(b)) => Int(const_binary(op, a, b).ok()?),
+        (Float(a), Float(b)) => Float(match op {
+            Add => a + b,
+            Sub => a - b,
+            Mul => a * b,
+            Div => a / b,
+            _ => return None,
+        }),
+        (Bool(a), Bool(b)) => Bool(match op {
+            And => a && b,
+            Or => a || b,
+            _ => return None,
+        }),
+        _ => return None,
+    })
+}
+
+/// `v as` a value of the type `ty`: integers truncate as `as` does, integers and floats convert to floats.
+fn cast(v: ConstValue, ty: &TyKind) -> Option<ConstValue> {
+    match (v, ty) {
+        (ConstValue::Int(v), TyKind::Int(it)) => Some(ConstValue::Int(truncate(v, it.bits(), it.is_signed()))),
+        (ConstValue::Int(v), TyKind::Float(f)) => Some(ConstValue::Float(round(v as f64, *f))),
+        (ConstValue::Float(v), TyKind::Float(f)) => Some(ConstValue::Float(round(v, *f))),
+        _ => None,
+    }
+}
+
+/// The value of the type query `op` of `cix.num` for the concrete type `ty` (as monomorphization computes it).
+fn type_query(op: CixOp, ty: &TyKind) -> Option<ConstValue> {
+    let (bits, range, signed) = match ty {
+        TyKind::Int(i) => (i.bits(), i.range(), i.is_signed()),
+        _ => return None,
+    };
+    Some(match op {
+        CixOp::Bits => ConstValue::Int(bits as i128),
+        CixOp::MinValue => ConstValue::Int(range.0),
+        CixOp::MaxValue => ConstValue::Int(range.1),
+        _ => ConstValue::Bool(signed),
+    })
+}

@@ -101,3 +101,17 @@ fn ext_names_follow_the_item_rules() {
     err("ext u64 as u32\nu8 main() { 0 }", "`u32` is a primitive type and cannot name an `ext` type");
     err("ext [T] as List[u8]\nu8 main() { 0 }", "`u8` names something visible here");
 }
+
+/// A method call is looked up on the receiver's own type: text does not find the methods of an `@implicit` ext type
+/// of text. The error says how to convert first, and its fix converts with `as`.
+#[test]
+fn methods_of_text_ext_types_need_a_conversion() {
+    let src = "@implicit ext []char as Name\nimpl Name {\n pub usize .size() { this.len }\n}\n\
+               u8 main() {\n n := \"ab\".size()\n 0\n}\n";
+    let d = error_with(src, "no method `size`");
+    let hint = "`size` is a method of `Name`; convert first: `Name n = \"ab\"` or `(\"ab\" as Name).size()`";
+    assert_eq!(d.hints()[0], hint);
+    let converted = fixed(src, "no method `size`");
+    assert!(converted.contains("n := (\"ab\" as Name).size()"), "{converted}");
+    ok(&converted);
+}

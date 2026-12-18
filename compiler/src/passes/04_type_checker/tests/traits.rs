@@ -213,3 +213,15 @@ fn trait_and_item_errors_name_the_declarations() {
     let d = error_with(src, "`Node` contains itself");
     assert!(d.hints()[0].contains("`*Node`"), "{:?}", d.hints());
 }
+
+/// The methods of a trait implemented for a slice type are found for slice receivers, and, like the methods the
+/// standard library declares for slices, for arrays, growable arrays and string literals of its elements.
+#[test]
+fn trait_methods_apply_to_slices() {
+    let size = "trait Size {\n usize .size()\n}\nimpl Size for []u8 {\n usize .size() { this.len }\n}\n";
+    ok(&format!(
+        "{size}u8 main() {{\n [u8; 3] a = [1, 2, 3]\n []u8 s = &a\n [u8] v = [4]\n n := s.size() + a.size() + v.size()\n 0\n}}"
+    ));
+    ok("use std.hash::{ Hash, Hasher }\nu8 main() {\n []char ab = \"ab\"\n mut h := Hasher()\n ab.hash(&mut h)\n \
+        x := \"ab\".hash_code()\n 0\n}");
+}

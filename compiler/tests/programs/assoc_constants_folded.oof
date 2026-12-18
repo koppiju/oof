@@ -1,0 +1,23 @@
+//@ run
+// Associated constants of numbers, `char` and `u1` are compile-time constants (D201): in array lengths, also of
+// struct fields, and in the initializers of constant globals, for the concrete type they are named through.
+use std.io
+
+struct Buffer([u8; u16::BITS] bytes)
+
+impl Buffer {
+    pub usize HALF = 4
+    pub usize SIZE = Self::HALF * 2
+}
+
+u32 LIMIT = u32::MAX - 1
+i8 LOW = i8::MIN
+f32 BIG = f32::MAX
+[u8; Buffer::SIZE] PAD = [7; 8]
+
+u8 main() {
+    b := Buffer([1; 16])
+    [u64; u8::BITS] words = [0; 8]
+    io::println(f"{b.bytes.len} {PAD.len} {words.len} {LIMIT} {LOW} {BIG == f32::MAX} {i32::SIGNED} {u16::MAX}")
+    0
+}

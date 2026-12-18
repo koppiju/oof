@@ -53,6 +53,12 @@ impl<'a> BodyScope<'a> {
         BodyScope { owner, body, origins, pattern_variants }
     }
 
+    /// The associated constant whose value the HIR expression created from `node` is (D201).
+    fn folded_constant(&self, node: NodeId) -> Option<DefId> {
+        let exprs = self.origins.get(&node)?;
+        self.body.folded_constants.iter().find(|(e, _)| exprs.contains(e)).map(|(_, c)| *c)
+    }
+
     /// The first HIR expression created from `node` for which `f` yields something.
     fn find<T>(&self, node: NodeId, f: impl Fn(&hir::ExprKind) -> Option<T>) -> Option<T> {
         self.origins.get(&node)?.iter().find_map(|e| f(&self.body.expr(*e).kind))
@@ -303,7 +309,8 @@ impl<'a> Walker<'a, '_> {
             // not in the namespaces: an error id looked up in the error set of the function (`oof::E`), or a function or
             // constant of a built-in type (`u32::parse(..)`, `u32::MAX`), found through the call it makes
             let scope = self.body.as_ref()?;
-            let def = scope.find(node, named_def).or_else(|| scope.find(call.unwrap_or(node), called))?;
+            let def = scope.find(node, named_def).or_else(|| scope.find(call.unwrap_or(node), called));
+            let def = def.or_else(|| scope.folded_constant(node))?;
             self.record_def(path.segments.last()?.span, def);
             return Some(def);
         }

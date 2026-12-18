@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use super::assoc_consts::ConstValue;
 use super::{Checker, path_str};
 use crate::datastructures::cix::CixOp;
 use crate::datastructures::ir::{ast, hir};
@@ -100,6 +101,7 @@ impl<'p> Checker<'p> {
                     }
                 }
             }
+            K::Path { path, .. } if let Some(v) = self.assoc_constant_int(module, path) => v?,
             K::Path { path, .. } => match self.program.resolve_path(module, path) {
                 Some(Binding::Def(d)) => match self.program.def(d).kind {
                     DefKind::Static => self.const_static(d)?,
@@ -111,6 +113,20 @@ impl<'p> Checker<'p> {
             _ => return Err(NOT_CONST.into()),
         };
         Ok(v)
+    }
+
+    /// The value of the associated constant that `path` names in `module` (`u16::BITS`), if it names one: an error
+    /// if it is not an integer that folds.
+    fn assoc_constant_int(&mut self, module: ModuleId, path: &ast::Path) -> Option<Result<i128, String>> {
+        let saved = self.module;
+        self.module = module;
+        let found = self.assoc_constant_of_path(path);
+        self.module = saved;
+        let (f, args) = found?;
+        Some(match self.assoc_constant_folded(f, &args) {
+            Some(ConstValue::Int(v)) => Ok(v),
+            _ => Err(format!("`{}` is not an integer constant known at compile time", path_str(path))),
+        })
     }
 
     /// Lowers a type of `module` while evaluating a constant (keeping `Self` of the current context).
@@ -130,7 +146,7 @@ impl<'p> Checker<'p> {
     }
 
     /// The value of the immutable global `d` (memoized; cycles are reported as errors).
-    fn const_static(&mut self, d: DefId) -> Result<i128, String> {
+    pub(super) fn const_static(&mut self, d: DefId) -> Result<i128, String> {
         if let Some(v) = self.const_cache.get(&d) {
             return v.ok_or_else(|| NOT_CONST.to_string());
         }
@@ -315,7 +331,7 @@ impl<'p> Checker<'p> {
 }
 
 /// Evaluates a binary operator on integer constants.
-fn const_binary(op: ast::BinOp, a: i128, b: i128) -> Result<i128, String> {
+pub(super) fn const_binary(op: ast::BinOp, a: i128, b: i128) -> Result<i128, String> {
     use ast::BinOp::*;
     let r = match op {
         Add => a.checked_add(b),

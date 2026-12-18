@@ -52,7 +52,7 @@ u8 main() {
     io::println(f"{a == b} {a == c}")
     mut h := Hasher()
     h.write_text("ab")
-    io::println(h.finish() == "ab".to_str().hash_code())
+    io::println(h.finish() == "ab".hash_code())
     0
 }
 ```
