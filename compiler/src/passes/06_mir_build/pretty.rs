@@ -166,6 +166,7 @@ fn rvalue(rv: &Rvalue, ty: &dyn Fn(TyId) -> String) -> String {
         Rvalue::Repeat(o, n) => format!("[{}; {n}]", op(o)),
         Rvalue::New(o) => format!("new({})", op(o)),
         Rvalue::NewBuffer => "new_buffer".into(),
+        Rvalue::SizeOf(t) => format!("sizeof({})", ty(*t)),
         Rvalue::Len(p) => format!("len({})", place(p)),
         Rvalue::IsSome(p) => format!("is_some({})", place(p)),
         Rvalue::Discriminant(p) => format!("discriminant({})", place(p)),

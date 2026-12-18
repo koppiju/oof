@@ -108,6 +108,12 @@ impl Cx<'_> {
                 format!("{{ {tcty} v = {v}; {tcty} *o = {alloc}; *o = v;{init} {dst} = o; }}")
             }
             Rvalue::NewBuffer => format!("{dst} = (oofrt_buffer){{0}};"),
+            // the size of the C type as emitted, so it follows the representation choices (e.g. thin links, D121)
+            Rvalue::SizeOf(t) if self.is_zst(*t) => format!("{dst} = 0;"),
+            Rvalue::SizeOf(t) => {
+                let cty = self.cty(*t);
+                format!("{dst} = sizeof({cty});")
+            }
             Rvalue::Len(p) => {
                 let pc = self.place(f, p);
                 let l = self.len_expr(f, pc);

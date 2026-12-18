@@ -22,3 +22,6 @@ have a `*_refuted.oof` twin with `//@ compile-fail`. The report of `dlist.oof` i
 The concurrent programs (`concurrency_*.oof` with `//@ run`) are additionally built with ThreadSanitizer
 (`OOFC_CFLAGS=-fsanitize=thread`) in both modes and must run without race reports (test
 `concurrent_programs_are_race_free`, skipped if the C compiler cannot build with ThreadSanitizer).
+The programs that manage raw memory (`//@ run` programs calling `malloc`) are built with AddressSanitizer
+(`OOFC_CFLAGS=-fsanitize=address`) in both modes and must run without reports (test
+`raw_memory_programs_are_asan_clean`); `sizeof_layouts.oof` fills blocks of exactly `sizeof(T)` bytes for many types.

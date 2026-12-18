@@ -1,0 +1,73 @@
+//@ run
+// `sizeof(T)` is the size of the C type the backend emits for `T`. Every value below is written into a `malloc`ed
+// block of exactly `sizeof(T)` bytes and read back, so a size that is too small is a heap overflow (the test
+// `raw_memory_programs_are_asan_clean` runs this program under AddressSanitizer). Only sizes that are the same for
+// every representation are printed: those of links, slices and optionals depend on the representation of links.
+use std.io
+
+extern "C" {
+    #own u8 malloc(usize bytes)
+    u0 free(#own u8 p)
+}
+
+struct Mixed(u8 a, u64 b, u16 c)
+struct Nested(Mixed m, [u16; 3] xs, u1 flag)
+enum Shape(Circle(f64 r), Rect(f32 w, f32 h), Empty)
+
+f32 area(Shape s) {
+    match s {
+        Circle(r) => 3.0 * (r as f32) * (r as f32),
+        Rect(w, h) => w * h,
+        Empty => 0.0,
+    }
+}
+
+// a global initializer with `sizeof` of a layout-dependent type is computed when the program starts
+usize MIXED = sizeof(Mixed)
+
+// `sizeof` of a type parameter is the size of the type argument
+usize size_of_param[T]() { sizeof(T) }
+
+u8 main() {
+    io::println(f"scalars {sizeof(u8)} {sizeof(i16)} {sizeof(u32)} {sizeof(u64)} {sizeof(usize)} {sizeof(u1)} {sizeof(char)} {sizeof(f32)} {sizeof(f64)}")
+    io::println(f"pointer {sizeof(#own u8)} array {sizeof([u16; 3])}")
+    io::println(f"structs {sizeof(Mixed)} {sizeof(Nested)}")
+
+    #own Mixed m = unsafe malloc(sizeof(Mixed)) as #own Mixed
+    unsafe *m = Mixed(1, 2, 3)
+    mm := unsafe *m
+    io::println(f"mixed {mm.a} {mm.b} {mm.c}")
+
+    #own Nested n = unsafe malloc(sizeof(Nested)) as #own Nested
+    unsafe *n = Nested(Mixed(4, 5, 6), [7, 8, 9], true)
+    nn := unsafe *n
+    io::println(f"nested {nn.m.b} {nn.xs[2]} {nn.flag}")
+
+    #own Shape s = unsafe malloc(sizeof(Shape)) as #own Shape
+    unsafe *s = Rect(2.0, 3.0)
+    io::println(f"shape {area(unsafe *s)}")
+
+    #own ?Mixed o = unsafe malloc(sizeof(?Mixed)) as #own ?Mixed
+    unsafe *o = some(Mixed(10, 11, 12))
+    oo := unsafe *o
+    if some(x) = oo { io::println(f"optional {x.b}") }
+
+    // links and slices are written as `none`, whose representation spans the whole link or slice (a link stored
+    // in raw memory would stay counted: its target could not be destroyed)
+    #own ?&Mixed l = unsafe malloc(sizeof(?&Mixed)) as #own ?&Mixed
+    unsafe *l = none
+    if none = unsafe *l { io::println("link none") }
+    #own ?[]u8 sl = unsafe malloc(sizeof(?[]u8)) as #own ?[]u8
+    unsafe *sl = none
+    if none = unsafe *sl { io::println("slice none") }
+    io::println(f"generic {size_of_param[Mixed]() == sizeof(Mixed)} {size_of_param[u16]()} global {MIXED == sizeof(Mixed)}")
+    io::println(f"links {sizeof(&Mixed) >= sizeof(#own u8)} {sizeof(?&Mixed) == sizeof(&Mixed)} {sizeof([]u8) >= 2 * sizeof(usize)}")
+
+    unsafe free(l as #own u8)
+    unsafe free(sl as #own u8)
+    unsafe free(m as #own u8)
+    unsafe free(n as #own u8)
+    unsafe free(s as #own u8)
+    unsafe free(o as #own u8)
+    0
+}

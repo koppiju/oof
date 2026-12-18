@@ -440,6 +440,9 @@ pub enum Rvalue {
     /// (`hi == None`: up to the end). With `checked`, the bounds are checked (lo <= hi <= len, panics otherwise);
     /// the bounds analysis clears it where it proves them (`passes::hbc::bounds::elide_slice_checks`)
     SliceOf { mutable: bool, place: Place, lo: Operand, hi: Option<Operand>, checked: bool },
+    /// `sizeof(T)` of a type whose size depends on the layout the code generator chooses (a `usize`); types with a
+    /// fixed size (`Types::fixed_size`) are folded to a constant instead
+    SizeOf(TyId),
 }
 
 impl Rvalue {

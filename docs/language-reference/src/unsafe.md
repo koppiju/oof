@@ -83,6 +83,9 @@ unsafe *slot = Noisy(1)                 // nothing destroyed: the block is unini
 }
 ```
 
+`sizeof(Noisy)` is the size of the C type emitted for `Noisy`, so the block holds exactly one value (see
+[`sizeof`](expr/operators.md#typeof-and-sizeof)).
+
 Overwriting an initialized value of a type with a destructor without moving it out first leaks the old value (its
 destructor never runs); a warning for this case where the compiler can tell is planned.
 
