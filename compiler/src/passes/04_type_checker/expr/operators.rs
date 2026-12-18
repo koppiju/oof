@@ -191,6 +191,9 @@ impl<'p> Checker<'p> {
             if let Some(call) = self.trait_comparison(op, l, r, t, span, origin) {
                 return call;
             }
+            if let Some(call) = self.optional_comparison(op, l, r, t, span, origin) {
+                return call;
+            }
             self.report_undefined_operator(op, t, span);
         }
         let res = if is_cmp { bool_ty } else { t };
@@ -219,6 +222,26 @@ impl<'p> Checker<'p> {
         let args = vec![self.link_to(l, t, false), self.link_to(r, t, false)];
         let bool_ty = self.common.bool;
         Some(self.add_expr(ExprKind::Call { callee: member, ty_args: vec![t], args }, bool_ty, span, origin))
+    }
+
+    /// `a == b` / `a != b` of optionals of the copy type `t` whose payload implements `Eq` through the trait (not with
+    /// a built-in `==`): `std.cmp::optional_eq(a, b)`, negated for `!=`. `None` for other operators and types.
+    fn optional_comparison(&mut self, op: BinOp, l: ExprId, r: ExprId, t: TyId, span: Span, origin: ast::NodeId) -> Option<ExprId> {
+        if !matches!(op, BinOp::Eq | BinOp::Ne) {
+            return None;
+        }
+        let TyKind::Optional(inner) = self.kind_of(t) else { return None };
+        let (eq, callee) = (self.lang.eq?, self.lang.optional_eq?);
+        if !self.is_copy(t) || !self.implements(inner, eq) {
+            return None;
+        }
+        let args = vec![l, r];
+        let bool_ty = self.common.bool;
+        let call = self.add_expr(ExprKind::Call { callee, ty_args: vec![inner], args }, bool_ty, span, origin);
+        Some(match op {
+            BinOp::Eq => call,
+            _ => self.add_expr(ExprKind::Unary { op: UnOp::Not, operand: call }, bool_ty, span, origin),
+        })
     }
 
     /// `e == none` (`is_none`) / `e != none`: tests an optional of any payload type for emptiness

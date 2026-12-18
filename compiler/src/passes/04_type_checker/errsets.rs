@@ -21,11 +21,16 @@ enum ErrsetRef {
 }
 
 impl ErrsetRef {
-    /// The error set named by a path whose binding in the current module is `binding`: a declared error set, or
-    /// the predeclared `all` and `empty` if the name is not declared otherwise. `None` if it names something else.
+    /// The error set named by a path whose binding in the current module is `binding`: a declared error set (also
+    /// through a type alias), or the predeclared `all` and `empty` if the name is not declared otherwise. `None` if it names something else.
     fn of(path: &ast::Path, binding: Option<&Binding>, program: &Program) -> Option<ErrsetRef> {
         match (binding, path.segments.as_slice()) {
             (Some(Binding::Def(d)), _) if program.def(*d).kind == DefKind::Errset => Some(ErrsetRef::Named(*d)),
+            // an alias of an error set (`pub use fs::FsErr as FsErr`) stands for it
+            (Some(Binding::Def(d)), _) if program.def(*d).kind == DefKind::TypeAlias => match program.named_target(*d) {
+                Some(Binding::Def(t)) if program.def(t).kind == DefKind::Errset => Some(ErrsetRef::Named(t)),
+                _ => None,
+            },
             (None, [name]) if name.name == "all" => Some(ErrsetRef::All),
             (None, [name]) if name.name == "empty" => Some(ErrsetRef::Empty),
             _ => None,

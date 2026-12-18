@@ -1,5 +1,6 @@
 //! `poof new` and `poof init`: create a project — a `poof.toml`, the root file `main.oof` with a "Hello, world!"
-//! program and a `.gitignore` for the build output.
+//! program (which greets its first command-line argument instead of the world, if there is one: `poof run -- Ada`)
+//! and a `.gitignore` for the build output.
 
 use std::path::{Path, PathBuf};
 
@@ -7,7 +8,9 @@ use crate::manifest::{DEFAULT_ROOT, FILE_NAME, check_package_name};
 use crate::project::TARGET_DIR;
 
 /// The root file of a new project.
-const HELLO: &str = "use std.io\n\nu8 main() {\n    io::println(\"Hello, world!\")\n    0\n}\n";
+const HELLO: &str = "use std.env\nuse std.io\n\n\
+// Greets the first command-line argument (`poof run -- Ada`), or the world.\n\
+u8 main() {\n    name := env::arg(1) ?? f\"world\".to_str()\n    io::println(f\"Hello, {name}!\")\n    0\n}\n";
 
 /// The `poof.toml` of a new project called `name`.
 fn manifest_text(name: &str) -> String {

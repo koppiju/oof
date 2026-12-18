@@ -1,0 +1,22 @@
+//@ run
+// A type alias of an error set stands for the set: in error set clauses, `oof::` and paths to its ids.
+use std.io
+
+errset Inner ( BROKEN, LOST )
+use Inner as Failure
+
+u32 f(u1 bad) !Failure {
+    if bad { oof::Failure::BROKEN }
+    1
+}
+
+u32 g() !Failure { oof::LOST }
+
+u8 main() {
+    a := f(true) catch e {
+        io::println(f"{e}")
+        0
+    }
+    io::println(f"{a} {f(false) catch { 9 }} {g() catch { 9 }}")
+    0
+}

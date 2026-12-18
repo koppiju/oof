@@ -161,10 +161,10 @@ u8 main() {
 
 | Type | Operations |
 |---|---|
-| `Map[K: Hash + Eq, V]` | `Map[K, V]()`, `len`, `is_empty`, `contains(&K)`, `insert(K, V) → ?V` (the old value), `remove(&K) → ?V`, `get(&K) → ?&V`, `clear`; with `V: Copy` `get_copy(&K) → ?V` and `values() → [V]`; with `K: Copy` `keys() → [K]` |
+| `Map[K: Hash + Eq, V]` | `Map[K, V]()`, `len`, `is_empty`, `contains(&K)`, `insert(K, V) → ?V` (the old value), `remove(&K) → ?V`, `get(&K) → ?&V`, `key_at(i) → ?&K` and `value_at(i) → ?&V` (the entries by position, `0..len`), `clear`; with `V: Copy` `get_copy(&K) → ?V` and `values() → [V]`; with `K: Copy` `keys() → [K]` |
 | `Set[T: Hash + Eq]` | `Set[T]()`, `len`, `is_empty`, `contains(&T)`, `insert(T) → u1` (whether it was new), `remove(&T) → u1`, `clear`; with `T: Copy` `elements() → [T]` |
 | `Deque[T]` | `Deque[T]()`, `len`, `is_empty`, `push_back`, `push_front`, `pop_back → ?T`, `pop_front → ?T`, `clear`; with `T: Copy` `get_copy(i)`, `front_copy()`, `back_copy()` |
-| `Heap[T: Ord]` | `Heap[T]()`, `len`, `is_empty`, `push(T)`, `pop() → ?T` (the largest); with `T: Copy` `peek_copy()` |
+| `Heap[T: Ord]` | `Heap[T]()`, `len`, `is_empty`, `push(T)`, `pop() → ?T` (the largest), `peek() → ?&T`; with `T: Copy` `peek_copy()` |
 
 A `Map` keeps its entries densely, in the order of insertion until a removal moves the last entry into the gap,
 with an open-addressing index over them; `keys()` and `values()` list them in that order. `get` returns a link
