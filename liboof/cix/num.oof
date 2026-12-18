@@ -1,0 +1,23 @@
+// Numeric marker traits (`docs/language-reference/src/stdlib/numeric-bounds.md`). The compiler implements them for exactly the
+// machine number types of their class; they cannot be implemented by hand. A bound `T: int` lets a generic body use
+// the built-in operators, literals and `as` conversions of the integer types, and implies `Copy`, `Eq` and `Ord`.
+
+// Every integer and floating point type.
+pub trait num {}
+// `u8`..`u64`, `usize`, `i8`..`i64`, `isize`.
+pub trait int {}
+// `i8`..`i64`, `isize`.
+pub trait signed {}
+// `u8`..`u64`, `usize`.
+pub trait unsigned {}
+// `f32`, `f64`.
+pub trait float {}
+
+// The width of `T` in bits (`bits[u16]()` is 16). Like the other type queries, a constant after monomorphization.
+@intrinsic("num.bits") pub u32 bits[T: num]()
+// The smallest value of `T` (`min_value[i8]()` is -128).
+@intrinsic("num.min_value") pub T min_value[T: int]()
+// The largest value of `T` (`max_value[u8]()` is 255).
+@intrinsic("num.max_value") pub T max_value[T: int]()
+// Whether `T` has negative values: the signed integer types and the float types.
+@intrinsic("num.is_signed") pub u1 is_signed[T: num]()

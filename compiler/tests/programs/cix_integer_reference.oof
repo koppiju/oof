@@ -1,0 +1,195 @@
+//@ run
+// Every integer intrinsic of `cix.bits`, `cix.arith`, `cix.math` and `cix.cmp`, compared with a plain-oof reference
+// implementation for edge-case operands of every integer type. The references work on the bit patterns of the
+// values in `u64` (`pat`) and on their values in `i64` (`val`), without intrinsics.
+use std.io
+use cix.num
+use cix.num::{int}
+use cix.bits
+use cix.arith
+use cix.math
+use cix.cmp
+
+u64 ONES = 0xffffffffffffffff
+
+// The operands: every pattern converted to `T` (truncated).
+[u64; 18] PATTERNS = [0, 1, 2, 3, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0xffff, 0x7fffffff, 0x80000000, 0xffffffff,
+    0x7fffffffffffffff, 0x8000000000000000, 0xffffffffffffffff, 0x0123456789abcdef, 0xfedcba9876543210]
+
+u64 mask[T: int]() {
+    w := num::bits[T]()
+    if w == 64 { ONES } else { (1u64 << w) - 1 }
+}
+
+// The bit pattern of `x`, zero-extended.
+u64 pat[T: int](T x) { (x as u64) & mask[T]() }
+
+// The value of `x` (its pattern, sign-extended for signed types).
+i64 val[T: int](T x) { x as i64 }
+
+// `x + y` modulo 2^64.
+u64 add64(u64 x, u64 y) { if x > ONES - y { x - (ONES - y) - 1 } else { x + y } }
+
+// `x - y` modulo 2^64.
+u64 sub64(u64 x, u64 y) { if x >= y { x - y } else { ONES - (y - x) + 1 } }
+
+// `x * y` modulo 2^64, from 32-bit halves.
+u64 mul64(u64 x, u64 y) {
+    xh := x >> 32
+    xl := x & 0xffffffff
+    yh := y >> 32
+    yl := y & 0xffffffff
+    cross := add64(xh * yl, xl * yh) & 0xffffffff
+    add64(xl * yl, cross << 32)
+}
+
+u1 add_overflows[T: int](T a, T b) {
+    if num::is_signed[T]() {
+        x := val(a)
+        y := val(b)
+        lo := val(num::min_value[T]())
+        hi := val(num::max_value[T]())
+        (y > 0 && x > hi - y) || (y < 0 && x < lo - y)
+    } else {
+        pat(a) > mask[T]() - pat(b)
+    }
+}
+
+u1 sub_overflows[T: int](T a, T b) {
+    if num::is_signed[T]() {
+        x := val(a)
+        y := val(b)
+        lo := val(num::min_value[T]())
+        hi := val(num::max_value[T]())
+        (y < 0 && x > hi + y) || (y > 0 && x < lo + y)
+    } else {
+        pat(a) < pat(b)
+    }
+}
+
+u1 mul_overflows[T: int](T a, T b) {
+    if num::is_signed[T]() {
+        x := val(a)
+        y := val(b)
+        lo := val(num::min_value[T]())
+        hi := val(num::max_value[T]())
+        if x > 0 {
+            if y > 0 { x > hi / y } else { y < lo / x }
+        } else if y > 0 {
+            x < lo / y
+        } else {
+            x != 0 && y < hi / x
+        }
+    } else {
+        pat(a) != 0 && pat(b) > mask[T]() / pat(a)
+    }
+}
+
+// The number of mismatches between the intrinsics and the references for the operand `a` (and `b`).
+u32 check_unary[T: int](T a) {
+    p := pat(a)
+    w := num::bits[T]() as u64
+    mut u32 bad = 0
+    mut u64 ones = 0
+    mut u64 lead = w
+    mut u64 trail = w
+    mut u64 rev = 0
+    mut u64 swapped = 0
+    for i in 0..w {
+        bit := (p >> i) & 1
+        ones += bit
+        rev |= bit << (w - 1 - i)
+    }
+    for i in 0..w {
+        if (p >> (w - 1 - i)) & 1 == 1 { lead = i; break }
+    }
+    for i in 0..w {
+        if (p >> i) & 1 == 1 { trail = i; break }
+    }
+    for k in 0..w / 8 {
+        swapped |= ((p >> (8 * k)) & 0xff) << (w - 8 - 8 * k)
+    }
+    if pat(bits::popcount(a)) != ones { bad += 1 }
+    if pat(bits::leading_zeros(a)) != lead { bad += 1 }
+    if pat(bits::trailing_zeros(a)) != trail { bad += 1 }
+    if pat(bits::bit_reverse(a)) != rev { bad += 1 }
+    if pat(bits::byte_swap(a)) != swapped { bad += 1 }
+    abs := if !num::is_signed[T]() || val(a) >= 0 || a == num::min_value[T]() { a } else { (0 - val(a)) as T }
+    if math::abs(a) != abs { bad += 1 }
+    bad
+}
+
+u32 check_binary[T: int](T a, T b) {
+    pa := pat(a)
+    pb := pat(b)
+    m := mask[T]()
+    w := num::bits[T]()
+    lo := num::min_value[T]()
+    hi := num::max_value[T]()
+    mut u32 bad = 0
+    signed := num::is_signed[T]()
+    // overflow flags and wrapped results
+    o := arith::add_overflow(a, b)
+    if o.overflowed != add_overflows(a, b) || pat(o.value) != add64(pa, pb) & m { bad += 1 }
+    o2 := arith::sub_overflow(a, b)
+    if o2.overflowed != sub_overflows(a, b) || pat(o2.value) != sub64(pa, pb) & m { bad += 1 }
+    o3 := arith::mul_overflow(a, b)
+    if o3.overflowed != mul_overflows(a, b) || pat(o3.value) != mul64(pa, pb) & m { bad += 1 }
+    if pat(arith::add_wrap(a, b)) != add64(pa, pb) & m { bad += 1 }
+    if pat(arith::sub_wrap(a, b)) != sub64(pa, pb) & m { bad += 1 }
+    if pat(arith::mul_wrap(a, b)) != mul64(pa, pb) & m { bad += 1 }
+    // saturation
+    add_sat := if !add_overflows(a, b) { o.value } else if signed && val(b) < 0 { lo } else { hi }
+    if arith::add_sat(a, b) != add_sat { bad += 1 }
+    sub_sat := if !sub_overflows(a, b) { o2.value } else if !signed { lo } else if val(b) < 0 { hi } else { lo }
+    if arith::sub_sat(a, b) != sub_sat { bad += 1 }
+    sat := if signed && val(a) < 0 { lo } else { hi }
+    shl_sat := if pa == 0 {
+        a
+    } else if pb >= w as u64 {
+        sat
+    } else {
+        r := (pa << pb) & m
+        back := if signed { (val(r as T) >> pb) == val(a) } else { r >> pb == pa }
+        if back { r as T } else { sat }
+    }
+    if arith::shl_sat(a, b) != shl_sat { bad += 1 }
+    // shifts modulo the width
+    n := (pb & 0xffffffff) as u32
+    s := n % w
+    if pat(arith::shl_wrap(a, n)) != (pa << s) & m { bad += 1 }
+    shr := if signed { pat((val(a) >> s) as T) } else { pa >> s }
+    if pat(arith::shr_wrap(a, n)) != shr { bad += 1 }
+    // funnel shifts by `b` modulo the width
+    f := (pb % w as u64)
+    fshl := if f == 0 { pa } else { ((pa << f) | (pb >> (w as u64 - f))) & m }
+    fshr := if f == 0 { pb } else { ((pb >> f) | (pa << (w as u64 - f))) & m }
+    if pat(bits::funnel_shl(a, b, b)) != fshl { bad += 1 }
+    if pat(bits::funnel_shr(a, b, b)) != fshr { bad += 1 }
+    // comparisons
+    if math::min(a, b) != (if a < b { a } else { b }) { bad += 1 }
+    if math::max(a, b) != (if a > b { a } else { b }) { bad += 1 }
+    three := if a < b { -1i8 } else if a > b { 1i8 } else { 0i8 }
+    if cmp::compare(a, b) != three { bad += 1 }
+    // division where it is defined
+    if b != 0 && !(signed && a == lo && val(b) == -1) {
+        if unsafe arith::div_unchecked(a, b) != a / b || unsafe arith::rem_unchecked(a, b) != a % b { bad += 1 }
+    }
+    bad
+}
+
+u32 check_type[T: int]() {
+    mut u32 bad = 0
+    for pa in PATTERNS {
+        a := pa as T
+        bad += check_unary(a)
+        for pb in PATTERNS { bad += check_binary(a, pb as T) }
+    }
+    bad
+}
+
+u8 main() {
+    io::println(f"u8: {check_type[u8]()}, u16: {check_type[u16]()}, u32: {check_type[u32]()}, u64: {check_type[u64]()}, usize: {check_type[usize]()}")
+    io::println(f"i8: {check_type[i8]()}, i16: {check_type[i16]()}, i32: {check_type[i32]()}, i64: {check_type[i64]()}, isize: {check_type[isize]()}")
+    0
+}

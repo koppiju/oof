@@ -2,8 +2,9 @@
 // are bytes; Unicode belongs to `std.utf` (planned). Nothing here allocates except `copy`, `split`, `lines`,
 // `concat`, `to_upper` and `to_lower`, which return new growable arrays.
 
-// Why `parse_*` rejected its input.
-pub errset ParseErr ( EMPTY, INVALID_DIGIT, OVERFLOW )
+// Why `parse_*` rejected its input (`std.num::ParseErr`, which parses every integer type).
+pub use std.num::{ParseErr}
+use std.num
 
 use .mem
 
@@ -142,35 +143,8 @@ pub [char] to_lower([]char s) {
     out
 }
 
-// The decimal number `s` (digits only, no sign or spaces).
-pub u64 parse_u64([]char s) !ParseErr {
-    if s.len == 0 { oof::EMPTY }
-    mut u64 v = 0
-    for c in s {
-        if !is_digit(c) { oof::INVALID_DIGIT }
-        d := (c as u8 - '0' as u8) as u64
-        if v > (18_446_744_073_709_551_615u64 - d) / 10 { oof::OVERFLOW }
-        v = v * 10 + d
-    }
-    v
-}
+// The decimal number `s`: digits with an optional `+` (`std.num::parse[u64]`).
+pub u64 parse_u64([]char s) !ParseErr { num::parse[u64](s)! }
 
-// The decimal number `s` with an optional sign (`-12`, `+7`, `42`).
-pub i64 parse_i64([]char s) !ParseErr {
-    first := 0usize
-    mut u1 negative = false
-    mut u1 signed = false
-    if first < s.len {
-        negative = s[first] == '-'
-        signed = negative || s[first] == '+'
-    }
-    digits := if signed { s[1..] } else { s }
-    m := parse_u64(digits)!
-    if negative {
-        if m > 9_223_372_036_854_775_808u64 { oof::OVERFLOW }
-        if m == 9_223_372_036_854_775_808u64 { return -9_223_372_036_854_775_807 - 1 }
-        return -(m as i64)
-    }
-    if m > 9_223_372_036_854_775_807u64 { oof::OVERFLOW }
-    m as i64
-}
+// The decimal number `s` with an optional sign (`-12`, `+7`, `42`; `std.num::parse[i64]`).
+pub i64 parse_i64([]char s) !ParseErr { num::parse[i64](s)! }

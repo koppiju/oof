@@ -1,0 +1,5 @@
+//@ panic: integer overflow
+// An instance keeps the overflow checks of the concrete type: `add_one[u8](255)` overflows.
+use cix.num::{int}
+T add_one[T: int](T a) { a + 1 }
+u8 main() { add_one(255u8) }

@@ -14,6 +14,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::def::{DefId, ModuleId};
+use super::numeric::NumMarkers;
 use super::sigs::{ExtSig, FnSig};
 use super::ty::{TyId, TyKind, Types};
 use crate::datastructures::ir::hir;
@@ -115,6 +116,8 @@ pub struct LangItems {
     /// `std.fmt::text_formatter` and `std.fmt::text_finish`, which `.to_str()` of an f-string calls
     pub text_formatter: Option<DefId>,
     pub text_finish: Option<DefId>,
+    /// the numeric marker traits of `cix.num`
+    pub num: NumMarkers,
 }
 
 /// The generic part of the front end's output, consumed by monomorphization. After monomorphization, the

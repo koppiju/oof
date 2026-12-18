@@ -1,4 +1,23 @@
-// Copying elements between slices and growable arrays. Every function is proven statically (no bounds checks).
+// Safe memory operations on slices and growable arrays (`docs/language-reference/src/stdlib/mem.md`): copying,
+// appending, filling and swapping elements of copy types. Each operation means exactly the element-wise assignments it
+// is described by (`dst[i] = src[i]`, `out.push(x)`), including the link counts of elements that are links; the C
+// compiler turns the loops over plain data into `memcpy`/`memset`. Comparing slices needs no function: `a == b` and
+// `a < b` compare sequences element by element (D167).
+//
+// None of them fails: an operation on slices of different lengths works on the common prefix and says how many
+// elements it touched.
+
+// The size of a value of type `T` in bytes.
+pub usize size_of[T]() { sizeof(T) }
+
+// Copies `src[i]` to `dst[i]` for every index of the shorter slice; returns the number of elements copied. The
+// slices cannot overlap (a `[]mut T` excludes every other link to its elements).
+pub usize copy[T: Copy]([]mut T dst, []T src) {
+    for i in 0..dst.len {
+        if i < src.len { dst[i] = src[i] } else { return i }
+    }
+    dst.len
+}
 
 // Appends copies of the elements of `items` to `out`, in order.
 pub u0 append[T: Copy](&mut [T] out, []T items) {
@@ -12,16 +31,21 @@ pub [T] to_array[T: Copy]([]T items) {
     out
 }
 
-// Copies the elements of `src` to the start of `dst`, as many as both have; returns their number.
-pub usize copy[T: Copy]([]mut T dst, []T src) {
-    mut usize n = 0
-    for i in 0..dst.len {
-        if i < dst.len {
-            if i < src.len {
-                dst[i] = src[i]
-                n += 1
-            }
+// Sets every element of `dst` to `value`.
+pub u0 fill[T: Copy]([]mut T dst, T value) {
+    for i in 0..dst.len { dst[i] = value }
+}
+
+// Exchanges the elements of `a` and `b` for every index of the shorter slice; returns the number exchanged.
+pub usize swap_elements[T: Copy]([]mut T a, []mut T b) {
+    for i in 0..a.len {
+        if i < b.len {
+            t := a[i]
+            a[i] = b[i]
+            b[i] = t
+        } else {
+            return i
         }
     }
-    n
+    a.len
 }

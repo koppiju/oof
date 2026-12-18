@@ -1,0 +1,15 @@
+//@ run
+// The hints of `cix.hint` do not change what the program computes.
+use std.io
+use cix.hint
+use cix.bits
+u8 main() {
+    io::println(hint::expect(true, true))
+    io::println(hint::black_box(41) + 1)
+    hint::spin_loop()
+    mut u8 x = 0
+    hint::prefetch(&x as #u8)
+    io::println(bits::little_endian())
+    if !bits::little_endian() { hint::trap() }
+    0
+}

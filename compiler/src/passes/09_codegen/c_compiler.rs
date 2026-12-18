@@ -55,6 +55,8 @@ pub fn build_executable_with(c_source: &str, out_path: &Path, extra_flags: &[&st
         write(&dir.join("sal_posix.c"), SAL_POSIX_C)?;
         cmd.arg(dir.join("sal_posix.c"));
     }
+    // the math functions of `cix.math` (part of libc on macOS, where `-lm` is accepted as well)
+    cmd.arg("-lm");
     let output = cmd.output().map_err(|e| format!("cannot run C compiler `{cc}`: {e}"))?;
     if !output.status.success() {
         return Err(format!(

@@ -1,0 +1,114 @@
+//@ run
+// Every function of the core modules of liboof (`std.num`, `std.bits`, `std.math`, `std.mem`, `std.slice`,
+// `std.atomic`) for a
+// few types. Besides checking the results, `tests/liboof.rs` checks that none of the library functions
+// reached here needs a runtime check.
+use std.io
+use std.num
+use std.bits
+use std.math
+use std.mem
+use std.slice
+use std.atomic::{Atomic}
+
+u0 numbers[T: num::int](T a, T b) {
+    io::println(f"{num::checked_add(a, b) ?? 0} {num::checked_sub(a, b) ?? 0} {num::checked_mul(a, b) ?? 0} {num::checked_neg(a) ?? 0}")
+    io::println(f"{num::checked_div(a, b) ?? 0} {num::checked_rem(a, b) ?? 0} {num::checked_shl(a, 3) ?? 0} {num::checked_shr(a, 70) ?? 0}")
+    io::println(f"{num::checked_abs(a) ?? 0} {num::checked_pow(a, 3) ?? 0} {num::wrapping_pow(a, 5)} {num::saturating_pow(a, 5)}")
+    io::println(f"{num::wrapping_add(a, b)} {num::wrapping_sub(a, b)} {num::wrapping_mul(a, b)} {num::wrapping_neg(a)} {num::wrapping_shl(a, 9)} {num::wrapping_shr(a, 9)}")
+    io::println(f"{num::saturating_add(a, b)} {num::saturating_sub(a, b)} {num::saturating_mul(a, b)}")
+    o := num::overflowing_add(a, b)
+    p := num::overflowing_sub(a, b)
+    q := num::overflowing_mul(a, b)
+    io::println(f"{o.value} {o.overflowed} {p.value} {p.overflowed} {q.value} {q.overflowed}")
+    io::println(f"{num::signum(a)} {num::count_digits(a, 10) ?? 0} {num::count_digits(b, 2) ?? 0} {num::count_digits(a, 1) == none}")
+    io::println(f"{num::bits[T]()} {num::min_value[T]()} {num::max_value[T]()} {num::is_signed[T]()}")
+}
+
+u0 bit_operations[T: num::int](T x) {
+    io::println(f"{bits::count_ones(x)} {bits::count_zeros(x)} {bits::leading_zeros(x)} {bits::trailing_zeros(x)} {bits::leading_ones(x)} {bits::trailing_ones(x)}")
+    io::println(f"{bits::rotate_left(x, 3)} {bits::rotate_right(x, 3)} {bits::reverse_bits(x)} {bits::swap_bytes(x)}")
+    io::println(f"{bits::from_be(bits::to_be(x)) == x} {bits::from_le(bits::to_le(x)) == x} {bits::to_le(x) == x}")
+    io::println(f"{bits::test(x, 0)} {bits::test(x, 99)} {bits::set(x, 1)} {bits::clear(x, 0)} {bits::toggle(x, 2)} {bits::set(x, 99) == x}")
+}
+
+u0 unsigned_numbers[T: num::unsigned](T x) {
+    io::println(f"{num::isqrt(x)} {bits::is_power_of_two(x)} {bits::next_power_of_two(x) ?? 0}")
+}
+
+u0 floats[T: num::float](T x) {
+    io::println(f"{math::clamp(x, 0.0, 1.0)} {math::signum(x)} {math::lerp(0.0, 10.0, 0.25)} {math::hypot(3.0, 4.0)}")
+    io::println(f"{math::to_degrees(math::to_radians(x))} {math::sqrt(math::abs(x))} {math::floor(x)} {math::round_even(x)}")
+    io::println(f"{math::is_nan(math::sqrt(-1.0))} {math::copy_sign(2.0, x)} {math::fma(x, 2.0, 1.0)}")
+}
+
+u0 slices() {
+    mut [i32; 8] a = [5, -2, 9, 1, 7, 1, 0, 3]
+    io::println(f"{slice::index_of(&a, &1) ?? 99} {slice::last_index_of(&a, &1) ?? 99} {slice::contains(&a, &4)} {slice::count(&a, &1)}")
+    io::println(f"{slice::min(&a) ?? 0} {slice::max(&a) ?? 0} {slice::is_sorted(&a)} {slice::starts_with(&a, &[5, -2])}")
+    slice::sort(&mut a)
+    io::println(f"{a[0]} {a[1]} {a[2]} {a[3]} {a[4]} {a[5]} {a[6]} {a[7]} {slice::is_sorted(&a)}")
+    io::println(f"{slice::binary_search(&a, &7) ?? 99} {slice::binary_search(&a, &4) == none}")
+    slice::reverse(&mut a)
+    io::println(f"{a[0]} {a[7]}")
+    mut [i32; 3] b = [0, 0, 0]
+    io::println(f"{mem::copy(&mut b, &a)} {b[0]} {b[2]}")
+    mem::fill(&mut b, 4)
+    mut [i32; 2] c = [1, 2]
+    mut [i32] grown = mem::to_array(&b)
+    mem::append(&mut grown, &c)
+    io::println(f"{b[1]} {grown.len} {slice::count(&grown, &4)}")
+    io::println(f"{mem::swap_elements(&mut b, &mut c)} {b[0]} {c[1]} {mem::size_of[i64]()}")
+}
+
+u0 atomics() {
+    a := Atomic[u32](5)
+    a.store(7)
+    io::println(f"{a.load()} {a.fetch_add(3)} {a.swap(1)} {a.load_acquire()}")
+    e := a.compare_exchange(1, 9)
+    io::println(f"{e.previous} {e.exchanged} {a.load_relaxed()} {a.fetch_max(20)} {a.fetch_min(2)} {a.fetch_sub(3)}")
+    a.store_release(12)
+    a.store_relaxed(12)
+    io::println(f"{a.fetch_and(10)} {a.fetch_or(5)} {a.fetch_xor(1)} {a.load()}")
+}
+
+// The number `text` in base `radix`, or why it is not one.
+u0 parsed[T: num::int]([]char text, u32 radix) {
+    v := num::parse_radix[T](text, radix) catch e {
+        io::println(f"error {e}")
+        return
+    }
+    io::println(v)
+}
+
+u8 main() {
+    atomics()
+    numbers(100u8, 7u8)
+    numbers(-128i8, -1i8)
+    numbers(-7i32, 3i32)
+    numbers(9223372036854775807i64, 2i64)
+    numbers(0usize, 0usize)
+    bit_operations(0x81u8)
+    bit_operations(-2i16)
+    bit_operations(0x0123456789abcdefu64)
+    unsigned_numbers(0u8)
+    unsigned_numbers(255u8)
+    unsigned_numbers(1000000u32)
+    unsigned_numbers(18446744073709551615u64)
+    floats(0.5)
+    floats(-2.5f32)
+    parsed[i16]("-32768", 10)
+    parsed[i16]("32768", 10)
+    parsed[u8]("+255", 10)
+    parsed[u8]("-1", 10)
+    parsed[i32]("", 10)
+    parsed[i32]("-", 10)
+    parsed[i32]("12x", 10)
+    parsed[u32]("ff", 16)
+    parsed[i64]("-Z", 36)
+    parsed[i64]("1", 37)
+    io::println(f"{num::digit_value('7', 10) ?? 99} {num::digit_value('f', 16) ?? 99} {num::digit_value('g', 16) == none}")
+    io::println(f"{math::PI} {math::E} {math::TAU} {math::SQRT_2} {math::LN_2} {math::LN_10}")
+    slices()
+    0
+}

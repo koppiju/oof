@@ -40,7 +40,9 @@ parameter `T` can therefore only be used in ways that are valid for every type:
    a bound `Copy` implies `Clone`,
 4. `==`, `!=` need the bound `Eq`, and `<`, `<=`, `>`, `>=` the bound `Ord`
    (see [Comparison operators](../expr/operators.md#comparison-operators)),
-5. it has no fields, and no other operators apply to it.
+5. it has no fields, and no other operators apply to it, unless it has a numeric bound (`T: int`, *since 0.0.8*):
+   then it has the operators, literals and `as` conversions of the number types the bound stands for
+   (see [Numeric bounds](../stdlib/numeric-bounds.md)).
 
 ```oof
 T sum[T](T a, T b) { a + b }     // error: `+` cannot be applied to values of type `T`

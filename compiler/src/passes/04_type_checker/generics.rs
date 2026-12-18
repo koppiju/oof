@@ -315,6 +315,7 @@ impl<'p> Checker<'p> {
             _ if is_copy => "`Copy` cannot be implemented: the copy types are the primitive types, links, the types \
                 declared `@copy`, and arrays and optionals of copy types"
                 .to_string(),
+            _ if self.lang.num.class_of(ob.trait_).is_some() => self.marker_note(ob.trait_).unwrap_or_default(),
             _ if Some(ob.trait_) == self.lang.affine => "`Affine` cannot be implemented: the affine types are the copy \
                 types, structs and enums declared without `@linear`, and types with an `@implicit pub` destructor"
                 .to_string(),
@@ -351,7 +352,10 @@ impl<'p> Checker<'p> {
                 let bounds = self.generics.params.get(index as usize).map(|p| p.bounds.clone()).unwrap_or_default();
                 // every copy type is a clone type
                 let implied = Some(tr) == lang.clone && lang.copy.is_some_and(|c| bounds.contains(&c));
-                return bounds.contains(&tr) || implied;
+                if let Some(class) = lang.num.class_of(tr) {
+                    return self.implements_marker(ty, class);
+                }
+                return bounds.contains(&tr) || implied || self.marker_implies(ty, tr);
             }
             TyKind::IntVar(_) | TyKind::FloatVar(_) if !self.is_lang_trait(tr) => {
                 let t = self.resolve_default(ty);
@@ -361,6 +365,10 @@ impl<'p> Checker<'p> {
         }
         if Some(tr) == lang.copy {
             return self.is_copy(ty);
+        }
+        // closed membership: only the machine number types themselves, not `ext` types of them
+        if let Some(class) = lang.num.class_of(tr) {
+            return self.implements_marker(ty, class);
         }
         // an `ext` type inherits the impls of its representation unless it implements the trait itself (D150)
         if let Some(repr) = self.ext_repr(ty) {

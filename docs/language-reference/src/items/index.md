@@ -101,6 +101,7 @@ editors complete from, and suggests the closest name for a misspelled one).
 | `@tls` | global variable | one instance per thread | [Global variables](globals.md) |
 | `@test` | function | marks a test (*planned*; reported as unknown until then) | [Functions](functions.md#test-functions) |
 | `@static` | function, impl, module (`@!static`) | forbids runtime memory-safety checks | [Static mode](../hbc/static-mode.md) |
+| `@intrinsic("name")` | body-less function in a `cix` module (*since 0.0.8*) | the compiler implements the function | [Compiler intrinsics](../stdlib/cix.md#declarations) |
 
 ```oof
 @impl(Clone)

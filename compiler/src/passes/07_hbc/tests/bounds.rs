@@ -74,3 +74,35 @@ fn bounds_while_loop_over_field_length() {
                  u8 main() { 0 }");
     assert!(o.all_proven("has", RtKind::BoundsCheck));
 }
+
+
+/// Writing an element leaves the length of the sequence as it is: a loop that fills a slice or copies between two
+/// slices needs no bounds check.
+#[test]
+fn bounds_writes_to_elements_keep_the_length() {
+    let o = run("u0 fill([]mut i32 a) { for i in 0..a.len { a[i] = 0 } }\nu8 main() { 0 }");
+    assert!(o.all_proven("fill", RtKind::BoundsCheck));
+    let copy = "u0 copy([]mut i32 d, []i32 s) { for i in 0..d.len { if i < s.len { d[i] = s[i] } } }\nu8 main() { 0 }";
+    assert!(run(copy).all_proven("copy", RtKind::BoundsCheck));
+}
+
+/// Replacing the sequence ends what is known about its length, also through an element that may be the same one.
+#[test]
+fn bounds_replacing_the_sequence_stays() {
+    let o = run("i32 f([]i32 a, []i32 b) { mut s := a\n mut x := 0\n for i in 0..s.len { s = b\n x = s[i] }\n x }\n\
+                 u8 main() { 0 }");
+    assert_eq!(o.reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
+    let o = run("i32 f(usize j) { mut [[i32]; 2] v = [new [1], new [2]]\n mut x := 0\n \
+                 for i in 0..v[0].len { v[j] = new [i32]\n x = v[0][i] }\n x }\nu8 main() { 0 }");
+    assert!(!o.reasons("f", RtKind::BoundsCheck).is_empty());
+}
+
+/// A call cannot change the length of a slice (it is part of the slice value): comparisons through `Ord` between
+/// accesses keep the proof.
+#[test]
+fn bounds_calls_keep_the_length_of_a_slice() {
+    let src = "@copy struct P(i32 v)\nimpl Ord for P { Ordering .cmp(&P o) { Ordering::Less } }\n\
+               u1 f([]P s, &P x, usize m) { if m < s.len { if s[m] < *x { return true }\n return s[m] > *x }\n false }\n\
+               u8 main() { 0 }";
+    assert!(run(src).all_proven("f", RtKind::BoundsCheck));
+}

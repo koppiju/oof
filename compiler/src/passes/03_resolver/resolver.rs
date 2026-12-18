@@ -123,6 +123,9 @@ fn root_module_name(file: &FsPath) -> String {
 /// The module whose public names are available in every module (`docs/language-reference/src/items/modules.md#name-resolution`).
 pub const PRELUDE: &str = "std.prelude";
 
+/// The module declaring the numeric marker traits (`docs/language-reference/src/cix/num.md`).
+pub const NUM_MODULE: &str = "cix.num";
+
 /// The source of the library module `name` and the names of the intrinsic functions it declares (for tools that
 /// list a module's items without loading it).
 pub fn library_module(name: &str) -> Option<(&'static str, Vec<&'static str>)> {
@@ -351,7 +354,7 @@ pub fn load_source(source: &str, diags: &mut Diags) -> Program {
 }
 
 /// Like [`load_source`], with the library modules taken from `library`.
-fn load_source_with(source: &str, library: &Library, diags: &mut Diags) -> Program {
+pub(crate) fn load_source_with(source: &str, library: &Library, diags: &mut Diags) -> Program {
     let mut loader = Loader {
         program: Program::default(),
         by_name: HashMap::new(),

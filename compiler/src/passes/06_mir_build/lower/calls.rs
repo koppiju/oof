@@ -116,6 +116,11 @@ impl Builder<'_, '_> {
             Intrinsic::Unlinked | Intrinsic::Owns | Intrinsic::Unviewed | Intrinsic::Unlocked => {
                 self.predicate_into(dest, kind, args)
             }
+            // the operands of the `cix` intrinsics are copy values (numbers, raw pointers)
+            Intrinsic::Cix(_) => {
+                let ops = args.iter().map(|a| self.call_arg(*a)).collect();
+                self.emit_call(dest, callee(None), ops);
+            }
             // the type checker lowers `ignore(p)` to `ExprKind::Leak`
             Intrinsic::Ignore => {}
         }

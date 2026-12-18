@@ -1,0 +1,10 @@
+// Raw memory operations (`docs/language-reference/src/stdlib/cix.md#cixmem`). They copy bytes, not values: copying a value that
+// contains links skips their link counts (obligation 7 of `docs/language-reference/src/unsafe.md`); safe code uses
+// `std.mem`.
+
+// Copies `n` bytes from `src` to `dst`. Both ranges must be valid and must not overlap.
+@intrinsic("llvm.memcpy") pub unsafe u0 copy(#mut u8 dst, #u8 src, usize n)
+// Copies `n` bytes from `src` to `dst`. Both ranges must be valid; they may overlap.
+@intrinsic("llvm.memmove") pub unsafe u0 move(#mut u8 dst, #u8 src, usize n)
+// Sets `n` bytes at `dst` to `value`. The range must be valid.
+@intrinsic("llvm.memset") pub unsafe u0 set(#mut u8 dst, u8 value, usize n)

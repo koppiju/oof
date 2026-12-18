@@ -1,0 +1,23 @@
+// Bit operations on integers (`docs/language-reference/src/stdlib/cix.md#cixbits`). Every operation is defined for every input,
+// including zero.
+
+use cix.num::{int}
+
+// The number of one bits.
+@intrinsic("llvm.ctpop") pub T popcount[T: int](T x)
+// The number of zero bits above the highest one bit; the width of `T` for zero.
+@intrinsic("llvm.ctlz") pub T leading_zeros[T: int](T x)
+// The number of zero bits below the lowest one bit; the width of `T` for zero.
+@intrinsic("llvm.cttz") pub T trailing_zeros[T: int](T x)
+// The bytes of `x` in reverse order (`x` itself for 8-bit types).
+@intrinsic("llvm.bswap") pub T byte_swap[T: int](T x)
+// The bits of `x` in reverse order.
+@intrinsic("llvm.bitreverse") pub T bit_reverse[T: int](T x)
+// The upper half of the double-width value `hi:lo` shifted left by `n` modulo the width. With `hi == lo` it rotates
+// left.
+@intrinsic("llvm.fshl") pub T funnel_shl[T: int](T hi, T lo, T n)
+// The lower half of the double-width value `hi:lo` shifted right by `n` modulo the width. With `hi == lo` it rotates
+// right.
+@intrinsic("llvm.fshr") pub T funnel_shr[T: int](T hi, T lo, T n)
+// Whether the target stores the least significant byte of a number first (a constant of the target).
+@intrinsic("target.little_endian") pub u1 little_endian()

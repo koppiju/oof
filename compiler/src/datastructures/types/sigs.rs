@@ -11,6 +11,7 @@ use super::conditions::{Condition, ParamNames};
 use super::def::DefId;
 use super::generics::GenericItems;
 use super::ty::{Common, FnTy, TyId, Types};
+use crate::datastructures::cix::CixOp;
 use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::hir;
 
@@ -226,6 +227,9 @@ pub struct Typed {
     /// the instances of generic structs and enums → their generic declarations (`Pair[u32, u1]` → `Pair`), filled by
     /// monomorphization: messages that ask to change a declaration name the declaration, not the instance
     pub generic_of: HashMap<DefId, DefId>,
+    /// the functions declared `@intrinsic("..")` (`docs/language-reference/src/stdlib/cix.md`): they have no body;
+    /// monomorphization replaces their calls by [`hir::Intrinsic::Cix`] or, for the type queries, by constants
+    pub cix: HashMap<DefId, CixOp>,
 }
 
 impl Typed {

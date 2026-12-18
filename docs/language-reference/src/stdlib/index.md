@@ -37,7 +37,9 @@ error: dependencies are not supported yet
 | [`std.string`](std.md#stdstring) | `join`, `replace`, `repeat` | preview, since 0.0.8 |
 | [`std.str`](std.md#stdstr), [`std.path`](std.md#stdpath) | byte-string and path helpers | preview, since 0.0.8 |
 | [`sal.*`](sal.md) | `rt`, `console`, `fs`, `env`, `time`, `random`, `heap`, `process`, `thread`, `sync` | preview, since 0.0.8 |
-| `cix.*`, `std.num`, `std.bits`, `std.math` | compiler intrinsics and the numeric core | planned |
+| [`cix.*`](cix.md) | compiler intrinsics: bit operations, overflow-aware arithmetic, math, atomics, volatile accesses, hints | preview, since 0.0.8 |
+| [`std.num`](num.md), [`std.bits`](bits.md), [`std.math`](math.md) | the numeric core: [numeric bounds](numeric-bounds.md), checked/wrapping/saturating arithmetic, parsing, bit operations, float functions | preview, since 0.0.8 |
+| [`std.mem`](mem.md), [`std.slice`](slice.md), [`std.atomic`](atomic.md) | copying, filling, comparing, searching and sorting slices; atomic integers | preview, since 0.0.8 |
 
 ## Static by construction
 

@@ -1,0 +1,63 @@
+//@ run
+// The float intrinsics of `cix.math`, `cix.cmp` and `cix.float` at their edge cases (NaN, signed zeros, halfway
+// cases), and the memory, atomic and volatile intrinsics on a local.
+use std.io
+use cix.math
+use cix.cmp
+use cix.float
+use cix.mem
+use cix.atomic
+use cix.atomic::{Ordering}
+use cix.volatile
+
+u0 floats() {
+    nan := math::sqrt(-1.0)
+    io::println(f"{float::is_nan(nan)} {float::is_nan(1.0)} {float::is_finite(nan)} {float::is_infinite(math::log(0.0))}")
+    io::println(f"{math::min(nan, 2.0)} {math::max(2.0, nan)} {float::is_nan(math::minimum(nan, 2.0))} {float::is_nan(math::maximum(2.0, nan))}")
+    io::println(f"{float::copy_sign(1.0, math::minimum(0.0, -0.0))} {float::copy_sign(1.0, math::maximum(-0.0, 0.0))}")
+    io::println(f"{math::abs(-2.5)} {math::abs(-0.0f32)} {math::pow(2.0, 10.0)} {math::powi(1.5f32, 2)} {math::sqrt(16.0f32)}")
+    io::println(f"{cmp::floor(-1.5)} {cmp::ceil(-1.5)} {cmp::trunc(-1.7)} {cmp::round(2.5)} {cmp::round(-2.5)} {cmp::round_even(2.5)} {cmp::round_even(3.5)}")
+    io::println(f"{math::exp(0.0)} {math::exp2(10.0)} {math::log2(1024.0)} {math::log10(1000.0)} {math::sin(0.0)} {math::cos(0.0)} {math::tan(0.0)}")
+    io::println(f"{float::fma(2.0, 3.0, 1.0)} {float::mul_add(2.0f32, 3.0f32, 1.0f32)} {float::copy_sign(3.0, -1.0)}")
+}
+
+u0 memory() {
+    mut [u8; 8] a = [1, 2, 3, 4, 5, 6, 7, 8]
+    mut [u8; 8] b = [0, 0, 0, 0, 0, 0, 0, 0]
+    pa := &mut a as #mut u8
+    pb := &mut b as #mut u8
+    unsafe {
+        mem::copy(pb, pa as #u8, 4)
+        mem::move(pa + 1, pa as #u8, 6)
+        mem::set(pb + 6, 9, 2)
+    }
+    io::println(f"{a[0]}{a[1]}{a[2]}{a[3]}{a[4]}{a[5]}{a[6]}{a[7]} {b[0]}{b[1]}{b[2]}{b[3]}{b[4]}{b[5]}{b[6]}{b[7]}")
+}
+
+u0 atomics() {
+    mut i32 c = 10
+    p := &mut c as #mut i32
+    unsafe {
+        old := atomic::swap(p, 7, Ordering::AcqRel)
+        atomic::store(p, atomic::load(p as #i32, Ordering::Relaxed) + 1, Ordering::Release)
+        add := atomic::fetch_add(p, 2147483647, Ordering::SeqCst)
+        sub := atomic::fetch_sub(p, 1, Ordering::SeqCst)
+        io::println(f"{old} {add} {sub} {atomic::load(p as #i32, Ordering::SeqCst)}")
+        atomic::store(p, 12, Ordering::SeqCst)
+        io::println(f"{atomic::fetch_and(p, 10, Ordering::SeqCst)} {atomic::fetch_or(p, 5, Ordering::SeqCst)} {atomic::fetch_xor(p, 1, Ordering::SeqCst)} {atomic::load(p as #i32, Ordering::SeqCst)}")
+        io::println(f"{atomic::fetch_min(p, -3, Ordering::SeqCst)} {atomic::fetch_max(p, 4, Ordering::SeqCst)} {atomic::load(p as #i32, Ordering::SeqCst)}")
+        e := atomic::compare_exchange(p, 5, 6, Ordering::SeqCst, Ordering::SeqCst)
+        f := atomic::compare_exchange(p, 4, 6, Ordering::SeqCst, Ordering::Relaxed)
+        io::println(f"{e.previous} {e.exchanged} {f.previous} {f.exchanged} {volatile::read(p as #i32)}")
+        volatile::write(p, -1)
+        io::println(c)
+    }
+    atomic::fence(Ordering::SeqCst)
+}
+
+u8 main() {
+    floats()
+    memory()
+    atomics()
+    0
+}

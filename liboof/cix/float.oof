@@ -1,0 +1,16 @@
+// Floating point operations (`docs/language-reference/src/stdlib/cix.md#cixfloat`).
+
+use cix.num::{float}
+
+// `a * b + c` with a single rounding.
+@intrinsic("llvm.fma") pub T fma[T: float](T a, T b, T c)
+// `a * b + c`, with a single rounding where that is faster than two.
+@intrinsic("llvm.fmuladd") pub T mul_add[T: float](T a, T b, T c)
+// The magnitude of `a` with the sign of `b`.
+@intrinsic("llvm.copysign") pub T copy_sign[T: float](T a, T b)
+// Whether `x` is NaN.
+@intrinsic("fpclass.nan") pub u1 is_nan[T: float](T x)
+// Whether `x` is positive or negative infinity.
+@intrinsic("fpclass.infinite") pub u1 is_infinite[T: float](T x)
+// Whether `x` is neither infinite nor NaN.
+@intrinsic("fpclass.finite") pub u1 is_finite[T: float](T x)

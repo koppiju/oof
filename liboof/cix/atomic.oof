@@ -1,0 +1,37 @@
+// Atomic operations on raw pointers (`docs/language-reference/src/stdlib/cix.md#cixatomic`). The pointer must be valid and
+// aligned, and every concurrent access to the location must be atomic. The ordering arguments must be constants.
+
+use cix.num::{int}
+
+// The memory ordering of an atomic operation, from the weakest to the strongest.
+@copy pub enum Ordering(Relaxed, Acquire, Release, AcqRel, SeqCst)
+
+// The previous value of a compare-exchange and whether the new value was written.
+@copy pub struct Exchange[T: int](pub T previous, pub u1 exchanged)
+
+// Reads `*p` (not `Release` or `AcqRel`).
+@intrinsic("atomic.load") pub unsafe T load[T: int](#T p, Ordering order)
+// Writes `v` to `*p` (not `Acquire` or `AcqRel`).
+@intrinsic("atomic.store") pub unsafe u0 store[T: int](#mut T p, T v, Ordering order)
+// Writes `v` to `*p` and returns the previous value.
+@intrinsic("atomic.swap") pub unsafe T swap[T: int](#mut T p, T v, Ordering order)
+// Writes `desired` to `*p` if it holds `expected`. `fail` orders the read of a failed exchange: not `Release` or
+// `AcqRel`, and not stronger than `success`.
+@intrinsic("atomic.cmpxchg")
+pub unsafe Exchange[T] compare_exchange[T: int](#mut T p, T expected, T desired, Ordering success, Ordering fail)
+// Adds `v` to `*p` (wrapping) and returns the previous value.
+@intrinsic("atomic.fetch_add") pub unsafe T fetch_add[T: int](#mut T p, T v, Ordering order)
+// Subtracts `v` from `*p` (wrapping) and returns the previous value.
+@intrinsic("atomic.fetch_sub") pub unsafe T fetch_sub[T: int](#mut T p, T v, Ordering order)
+// `*p &= v`; returns the previous value.
+@intrinsic("atomic.fetch_and") pub unsafe T fetch_and[T: int](#mut T p, T v, Ordering order)
+// `*p |= v`; returns the previous value.
+@intrinsic("atomic.fetch_or") pub unsafe T fetch_or[T: int](#mut T p, T v, Ordering order)
+// `*p ^= v`; returns the previous value.
+@intrinsic("atomic.fetch_xor") pub unsafe T fetch_xor[T: int](#mut T p, T v, Ordering order)
+// `*p = min(*p, v)`; returns the previous value.
+@intrinsic("atomic.fetch_min") pub unsafe T fetch_min[T: int](#mut T p, T v, Ordering order)
+// `*p = max(*p, v)`; returns the previous value.
+@intrinsic("atomic.fetch_max") pub unsafe T fetch_max[T: int](#mut T p, T v, Ordering order)
+// A memory fence (not `Relaxed`).
+@intrinsic("atomic.fence") pub u0 fence(Ordering order)
