@@ -231,7 +231,7 @@ not moved or copied, and may be different kinds of sequences:
 []char cmd = "list"
 u1 a = cmd == "list"               // true: the same bytes
 u1 b = [1, 2, 3] < [1, 3]          // true: 2 < 3 decides
-mut [char] name = str::copy("ab")
+mut [char] name = "ab".copy()
 u1 c = name == "ab" && name[..1] < name[1..]    // true
 ```
 

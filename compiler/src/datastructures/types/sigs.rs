@@ -242,6 +242,9 @@ pub struct Typed {
     /// the functions declared `@intrinsic("..")` (`docs/language-reference/src/stdlib/cix.md`): they have no body;
     /// monomorphization replaces their calls by [`hir::Intrinsic::Cix`] or, for the type queries, by constants
     pub cix: HashMap<DefId, CixOp>,
+    /// the methods of the inherent impls of built-in sequence types, which only `std` declares (`impl []char`,
+    /// D198): a method call finds them through the receiver's type, and a `use` of their module counts as used
+    pub builtin_methods: Vec<DefId>,
 }
 
 impl Typed {

@@ -1,20 +1,23 @@
 //@ run
-// The pure helpers of `std.str`, `std.path`, `std.cmp` and `std.mem`, including the error paths of parsing.
+// The text methods of `std.str` and `std.string`, the paths of `std.fs.path`, `std.cmp` and `std.mem`, including the
+// error paths of parsing.
 use std.cmp
 use std.mem
 use std.io
-use std.path
+use std.fs.path
+use std.fs.path::{ Path }
 use std.str
+use std.string
 
 u0 show_parse([]char s) {
-    v := str::parse_i64(s) catch e {
+    v := s.parse_i64() catch e {
         io::println(f"parse '{s}': {e}")
         return
     }
     io::println(f"parse '{s}' = {v}")
 }
 
-u0 show(?[]char part) {
+u0 show(?Path part) {
     match part {
         some(p) => io::println(f"'{p}'"),
         none => io::println("none"),
@@ -23,22 +26,22 @@ u0 show(?[]char part) {
 
 u8 main() {
     io::println(f"{"abc" == "abc"} {"abc" == "abd"} {"ab" == "abc"}")
-    io::println(f"{str::starts_with("hello", "he")} {str::ends_with("hello", "lo")} {str::ends_with("lo", "hello")}")
-    io::println(f"{str::find("hello world", "o w") ?? 99} {str::find("hello", "xyz") ?? 99} {str::find("", "") ?? 99}")
-    io::println(f"{str::find_char("a,b", ',') ?? 99} {str::rfind_char("a,b,c", ',') ?? 99} {str::contains("abc", "bc")}")
-    io::println(f"[{str::trim("  padded \t\n")}] [{str::trim_start("  x ")}] [{str::trim_end(" x  ")}] [{str::trim("   ")}]")
-    for part in str::split("a,,b", ',') { io::print(f"<{part}>") }
+    io::println(f"{"hello".starts_with("he")} {"hello".ends_with("lo")} {"lo".ends_with("hello")}")
+    io::println(f"{"hello world".find("o w") ?? 99} {"hello".find("xyz") ?? 99} {"".find("") ?? 99}")
+    io::println(f"{"a,b".find_char(',') ?? 99} {"a,b,c".rfind_char(',') ?? 99} {"abc".contains("bc")}")
+    io::println(f"[{"  padded \t\n".trim()}] [{"  x ".trim_start()}] [{" x  ".trim_end()}] [{"   ".trim()}]")
+    for part in "a,,b".split(',') { io::print(f"<{part}>") }
     io::println("")
-    for line in str::lines("one\r\ntwo\n\nthree\n") { io::print(f"<{line}>") }
+    for line in "one\r\ntwo\n\nthree\n".lines() { io::print(f"<{line}>") }
     io::println("")
-    io::println(f"{str::concat("foo", "bar")} {str::to_upper("MiXed 1")} {str::to_lower("MiXed 1")}")
+    io::println(f"{"foo".concat("bar")} {"MiXed 1".to_upper()} {"MiXed 1".to_lower()}")
     show_parse("42")
     show_parse("-9223372036854775808")
     show_parse("+7")
     show_parse("9223372036854775808")
     show_parse("")
     show_parse("12x")
-    u := str::parse_u64("18446744073709551615") catch { 0 }
+    u := "18446744073709551615".parse_u64() catch { 0 }
     io::println(f"u64 max {u}")
     io::println(f"{path::join("a/b", "c.txt")} {path::join("a/", "c")} {path::join("a", "/abs")} {path::join("", "c")}")
     show(path::file_name("dir/file.tar.gz"))

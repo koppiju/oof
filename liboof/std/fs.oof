@@ -1,4 +1,5 @@
-// Files and directories, built on `sal.fs`. Paths are byte strings (`[]char`); `std.path` joins and splits them.
+// Files and directories, built on `sal.fs`. Paths are byte strings (`[]char`); the functions of `std.fs.path`
+// (`join`, `parent`, ...), re-exported here, join and split them.
 //
 // A `File` is linear: every file must be closed with `f->close()`, which can fail. The whole-file functions
 // (`read_all`, `write_all`, ...) open and close the file themselves.
@@ -12,19 +13,23 @@ use sal.fs::{ OpenFlags }
 // names (`File`, `Dir`, `Symlink` or `Other`).
 pub use sal.fs::{ File, FsErr, Metadata, FileKind as Kind }
 
-// Opens the file `path` for reading.
-pub File open([]char path) !FsErr {
-    fs::open(path, OpenFlags(true, false, false, false, false, false))!
+// The path functions of `std.fs.path` (`use std.fs.path` imports the module itself). The import binds the module
+// name `path` in this module, so the parameters here are named `p`.
+pub use .fs.path::{ Path, SEPARATOR, is_absolute, join, file_name, parent, extension }
+
+// Opens the file `p` for reading.
+pub File open(Path p) !FsErr {
+    fs::open(p, OpenFlags(true, false, false, false, false, false))!
 }
 
-// Opens the file `path` for writing: creates it if it does not exist and empties it if it does.
-pub File create([]char path) !FsErr {
-    fs::open(path, OpenFlags(false, true, true, false, true, false))!
+// Opens the file `p` for writing: creates it if it does not exist and empties it if it does.
+pub File create(Path p) !FsErr {
+    fs::open(p, OpenFlags(false, true, true, false, true, false))!
 }
 
-// Opens the file `path` for appending: creates it if it does not exist; every write goes to its end.
-pub File append([]char path) !FsErr {
-    fs::open(path, OpenFlags(false, true, true, false, false, true))!
+// Opens the file `p` for appending: creates it if it does not exist; every write goes to its end.
+pub File append(Path p) !FsErr {
+    fs::open(p, OpenFlags(false, true, true, false, false, true))!
 }
 
 // Appends the rest of the file `f` to `out`.
@@ -47,9 +52,9 @@ pub u0 read_to_end(&mut File f, &mut [char] out) !FsErr {
     }
 }
 
-// The contents of the file `path`.
-pub [u8] read_all([]char path) !FsErr {
-    mut f := open(path)!
+// The contents of the file `p`.
+pub [u8] read_all(Path p) !FsErr {
+    mut f := open(p)!
     mut out := new [u8]
     read_to_end(&mut f, &mut out) catch e {
         f->close() catch {}
@@ -59,9 +64,9 @@ pub [u8] read_all([]char path) !FsErr {
     out
 }
 
-// The contents of the file `path` as text (bytes, not checked to be UTF-8).
-pub [char] read_text([]char path) !FsErr {
-    mut f := open(path)!
+// The contents of the file `p` as text (bytes, not checked to be UTF-8).
+pub [char] read_text(Path p) !FsErr {
+    mut f := open(p)!
     mut out := new [char]
     read_to_end(&mut f, &mut out) catch e {
         f->close() catch {}
@@ -88,9 +93,9 @@ pub u0 write_all(&mut File f, []char text) !FsErr {
     }
 }
 
-// Replaces the contents of the file `path` (created if missing) by `bytes`.
-pub u0 write_file([]char path, []u8 bytes) !FsErr {
-    mut f := create(path)!
+// Replaces the contents of the file `p` (created if missing) by `bytes`.
+pub u0 write_file(Path p, []u8 bytes) !FsErr {
+    mut f := create(p)!
     write_all(&mut f, bytes) catch e {
         f->close() catch {}
         oof e
@@ -98,9 +103,9 @@ pub u0 write_file([]char path, []u8 bytes) !FsErr {
     f->close()!
 }
 
-// Replaces the contents of the file `path` (created if missing) by `text`.
-pub u0 write_file([]char path, []char text) !FsErr {
-    mut f := create(path)!
+// Replaces the contents of the file `p` (created if missing) by `text`.
+pub u0 write_file(Path p, []char text) !FsErr {
+    mut f := create(p)!
     write_all(&mut f, text) catch e {
         f->close() catch {}
         oof e
@@ -108,30 +113,30 @@ pub u0 write_file([]char path, []char text) !FsErr {
     f->close()!
 }
 
-// Whether `path` names an existing file, directory or other entry (following symbolic links).
-pub u1 exists([]char path) {
-    discard fs::metadata(path) catch { return false }
+// Whether `p` names an existing file, directory or other entry (following symbolic links).
+pub u1 exists(Path p) {
+    discard fs::metadata(p) catch { return false }
     true
 }
 
-// The metadata of `path`, following symbolic links.
-pub Metadata metadata([]char path) !FsErr { fs::metadata(path)! }
+// The metadata of `p`, following symbolic links.
+pub Metadata metadata(Path p) !FsErr { fs::metadata(p)! }
 
-// Removes the file `path` (`IS_DIR` for a directory: use `remove_dir`).
-pub u0 remove([]char path) !FsErr { fs::remove_file(path)! }
+// Removes the file `p` (`IS_DIR` for a directory: use `remove_dir`).
+pub u0 remove(Path p) !FsErr { fs::remove_file(p)! }
 
-// Removes the empty directory `path` (`NOT_EMPTY` otherwise).
-pub u0 remove_dir([]char path) !FsErr { fs::remove_dir(path)! }
+// Removes the empty directory `p` (`NOT_EMPTY` otherwise).
+pub u0 remove_dir(Path p) !FsErr { fs::remove_dir(p)! }
 
 // Renames `from` to `to`, replacing a file `to` if it exists.
-pub u0 rename([]char from, []char to) !FsErr { fs::rename(from, to)! }
+pub u0 rename(Path from, Path to) !FsErr { fs::rename(from, to)! }
 
-// Creates the directory `path`; its parent must exist.
-pub u0 create_dir([]char path) !FsErr { fs::create_dir(path)! }
+// Creates the directory `p`; its parent must exist.
+pub u0 create_dir(Path p) !FsErr { fs::create_dir(p)! }
 
-// The names of the entries of the directory `path` (without `.` and `..`), in the order the system lists them.
-pub [[char]] read_dir([]char path) !FsErr {
-    mut d := fs::open_dir(path)!
+// The names of the entries of the directory `p` (without `.` and `..`), in the order the system lists them.
+pub [[char]] read_dir(Path p) !FsErr {
+    mut d := fs::open_dir(p)!
     mut names := new [[char]]
     read_names(&mut d, &mut names) catch e {
         d->close() catch {}

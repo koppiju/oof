@@ -1,0 +1,27 @@
+//@ run
+// A value that converts implicitly to the representation of an `@implicit` ext type converts to the ext type (D198):
+// a string literal, a slice and a growable array all become a `Name` (an ext of `[]char`) without a copy, and the
+// methods of text apply to arrays, growable arrays and literals through the slice of their elements.
+use std.io
+use std.str
+use std.string
+
+@implicit ext []char as Name
+
+impl Name {
+    u1 .is_short() { this.len < 4 }
+}
+
+u1 short(Name n) { n.is_short() }
+
+u8 main() {
+    owned := "growable".copy()
+    []char view = owned[1..3]
+    io::println(f"{short("abc")} {short(owned)} {short(view)}")
+    Name n = owned
+    []char back = n
+    io::println(f"{back.len} {n.is_short()}")
+    [char; 3] fixed = ['x', ' ', 'y']
+    io::println(f"[{"  lit ".trim()}] [{owned.trim()}] {fixed.contains(" ")} {fixed.find_char('y') ?? 9}")
+    0
+}

@@ -8,7 +8,8 @@ use super::Expect;
 use super::concurrency::is_promise_fn;
 use super::overloads::Cand;
 use crate::datastructures::ir::ast;
-use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic};
+use super::memory::is_sequence;
+use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind, Intrinsic};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::FieldSig;
@@ -136,6 +137,15 @@ impl<'p> Checker<'p> {
             }
             match kind {
                 TyKind::Owner { target, .. } | TyKind::Link { target, .. } => place = self.deref_expr(place, target),
+                // an array or growable array has the methods of the slice of its elements (D198)
+                TyKind::Array { elem, .. } | TyKind::Buffer(elem) if {
+                    let slice = self.types.intern(TyKind::Slice { mutable: false, elem });
+                    !self.builtin_methods_named(slice, &name.name).is_empty()
+                } =>
+                {
+                    let slice = self.types.intern(TyKind::Slice { mutable: false, elem });
+                    place = self.add_derived_expr(ExprKind::Coerce { kind: Coercion::ToSlice, expr: place }, slice, place);
+                }
                 // an `ext` type inherits the methods of its representation (D150)
                 TyKind::Ext { .. } => {
                     let repr = self.ext_repr(ty).expect("an ext type");
@@ -170,6 +180,21 @@ impl<'p> Checker<'p> {
                 }
             }
         }
+    }
+
+    /// The methods `name` of the built-in sequence type `ty` declared by the standard library (`impl []char`, D198):
+    /// those whose impl covers `ty`.
+    fn builtin_methods_named(&mut self, ty: TyId, name: &str) -> Vec<DefId> {
+        if !is_sequence(&self.kind_of(ty)) {
+            return Vec::new();
+        }
+        let named: Vec<DefId> = self
+            .builtin_methods
+            .iter()
+            .copied()
+            .filter(|f| self.program.def(*f).name == name && self.fns.get(f).is_some_and(|s| s.receiver.is_some()))
+            .collect();
+        named.into_iter().filter(|f| self.impl_args_for(*f, ty).is_some()).collect()
     }
 
     /// The field `name` of the struct `def` if it holds a function pointer.
@@ -374,6 +399,10 @@ impl<'p> Checker<'p> {
     }
 
     fn lookup_method(&mut self, ty: TyId, name: &str) -> MethodLookup {
+        let builtin = self.builtin_methods_named(ty, name);
+        if !builtin.is_empty() {
+            return MethodLookup::Inherent(builtin);
+        }
         let mut assoc_only = false;
         if let TyKind::Struct { def, .. } | TyKind::Enum { def, .. } | TyKind::Ext { def, .. } = self.kind_of(ty) {
             let fs = self.program.assoc_fns(def, name);

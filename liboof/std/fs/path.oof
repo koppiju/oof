@@ -1,0 +1,125 @@
+// Paths as byte strings with `/` as separator (POSIX), the module `std.fs.path`: the borrowed path type `Path` and
+// the operations on paths, as functions (`fs::join(a, b)`) and as methods of `Path` (`p.parent()`). `std.fs`
+// re-exports them. Pure functions: nothing here touches the file system.
+
+use std.mem
+
+// The separator of path components.
+pub char SEPARATOR = '/'
+
+// A borrowed path: a `[]char` of its own type. String literals, slices `[]char` and growable arrays `[char]` convert
+// to it implicitly (without a copy), and it converts back to `[]char`.
+@implicit pub ext []char as Path
+
+impl Path {
+    // Whether the path is absolute (starts with `/`).
+    pub u1 .is_absolute() { is_absolute(*this) }
+
+    // The path and `rest` joined by one separator, as a new growable array.
+    pub [char] .join(Path rest) { join(*this, rest) }
+
+    // The last component, or `none` for `""` and `"/"`.
+    pub ?Path .file_name() { file_name(*this) }
+
+    // The path without its last component, or `none` for `""` and `"/"`.
+    pub ?Path .parent() { parent(*this) }
+
+    // The extension of the last component, or `none`.
+    pub ?Path .extension() { extension(*this) }
+}
+
+// Whether `p` is absolute (starts with `/`).
+pub u1 is_absolute(Path p) {
+    first := 0usize
+    first < p.len && p[first] == SEPARATOR
+}
+
+// Whether `p` ends with a separator.
+u1 ends_with_separator([]char p) {
+    last := p.len -% 1
+    last < p.len && p[last] == SEPARATOR
+}
+
+// `base` and `rest` joined by one separator; `rest` alone if it is absolute (starts with `/`) or `base` is empty.
+pub [char] join(Path base, Path rest) {
+    mut [char] out = new [char]
+    if is_absolute(rest) || base.len == 0 {
+        mem::append(&mut out, rest)
+        return out
+    }
+    mem::append(&mut out, base)
+    if !ends_with_separator(base) { out.push(SEPARATOR) }
+    mem::append(&mut out, rest)
+    out
+}
+
+// `p` without trailing separators (except for the root `/` itself).
+[]char without_trailing([]char p) {
+    mut usize hi = p.len
+    while 1 < hi && hi <= p.len {
+        last := hi - 1
+        if p[last] != SEPARATOR { return p[..hi] }
+        hi = last
+    }
+    if hi <= p.len { p[..hi] } else { p }
+}
+
+// The index of the last separator in `p`, or `none`.
+?usize last_separator([]char p) {
+    mut usize i = p.len
+    while i > 0 {
+        i -= 1
+        if i < p.len && p[i] == SEPARATOR { return i }
+    }
+    none
+}
+
+// Whether `p` is empty or the root `/`: the paths without a last component.
+u1 empty_or_root([]char p) { p.len == 0 || p.len == 1 && is_absolute(p) }
+
+// The last component of `p` (`"a/b.txt"` → `"b.txt"`, `"a/b/"` → `"b"`), or `none` for `""` and `"/"`.
+pub ?Path file_name(Path p) { as_path(last_component(p)) }
+
+// `p` without its last component (`"a/b/c"` → `"a/b"`, `"/a"` → `"/"`, `"a"` → `""`), or `none` for `""` and
+// `"/"`.
+pub ?Path parent(Path p) { as_path(without_last_component(p)) }
+
+// The extension of the last component without the dot (`"a/b.tar.gz"` → `"gz"`), or `none` if it has none (a
+// leading dot, as in `".profile"`, starts no extension).
+pub ?Path extension(Path p) { as_path(extension_of(p)) }
+
+// `s` as a path.
+?Path as_path(?[]char s) {
+    t := s ?? return none
+    Path q = t
+    q
+}
+
+// The last component of `p`, see `file_name`.
+?[]char last_component([]char p) {
+    q := without_trailing(p)
+    if empty_or_root(q) { return none }
+    i := last_separator(q) ?? return q
+    if i < q.len { q[i + 1..] } else { q }
+}
+
+// `p` without its last component, see `parent`.
+?[]char without_last_component([]char p) {
+    q := without_trailing(p)
+    if empty_or_root(q) { return none }
+    i := last_separator(q) ?? return q[..0]
+    // the separator is kept only where it is the root (`"/a"` → `"/"`)
+    if i == 0 && 1 <= q.len { return q[..1] }
+    if i <= q.len { q[..i] } else { q[..0] }
+}
+
+// The extension of the last component of `p`, see `extension`.
+?[]char extension_of([]char p) {
+    name := last_component(p) ?? return none
+    mut usize i = name.len
+    while i > 1 {
+        i -= 1
+        if i < name.len && name[i] == '.' { return name[i + 1..] }
+    }
+    none
+}

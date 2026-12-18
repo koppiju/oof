@@ -5,7 +5,6 @@ use std.collections::{ Deque, Heap, Map, Set }
 use std.hash::{ Hash }
 use std.hash
 use std.io
-use std.str
 use std.string
 
 @copy
@@ -18,10 +17,10 @@ enum Shape(Dot, Circle(u32 r), Rect(u32 w, u32 h))
 
 u0 maps() {
     mut m := Map[[char], [char]]()
-    discard m.insert(str::copy("one"), str::copy("eins"))
-    discard m.insert(str::copy("two"), str::copy("zwei"))
-    old := m.insert(str::copy("one"), str::copy("uno")) ?? str::copy("-")
-    k := str::copy("one")
+    discard m.insert("one".copy(), "eins".copy())
+    discard m.insert("two".copy(), "zwei".copy())
+    old := m.insert("one".copy(), "uno".copy()) ?? "-".copy()
+    k := "one".copy()
     if some(v) = m.get(&k) { io::println(f"one = {v}, was {old}, {m.len()} entries") }
     for i in 0..m.len() {
         if some(key) = m.key_at(i) {
@@ -29,7 +28,7 @@ u0 maps() {
         }
     }
     io::println("")
-    gone := m.remove(&k) ?? str::copy("-")
+    gone := m.remove(&k) ?? "-".copy()
     io::println(f"removed {gone}: {m.contains(&k)}, {m.len()} left")
     mut n := Map[u32, u64]()
     for i in 0..1000u32 { discard n.insert(i, (i as u64) * 3) }
@@ -48,11 +47,11 @@ u0 sets_and_queues() {
     io::println(f"{s.insert(Shape::Circle(1))} {s.insert(Shape::Circle(1))} {s.insert(Shape::Dot)} {s.len()}")
     io::println(f"{s.contains(&Shape::Dot)} {s.remove(&Shape::Dot)} {s.contains(&Shape::Dot)} {s.elements().len}")
     mut d := Deque[[char]]()
-    d.push_back(str::copy("b"))
-    d.push_front(str::copy("a"))
-    d.push_back(str::copy("c"))
-    first := d.pop_front() ?? str::copy("-")
-    last := d.pop_back() ?? str::copy("-")
+    d.push_back("b".copy())
+    d.push_front("a".copy())
+    d.push_back("c".copy())
+    first := d.pop_front() ?? "-".copy()
+    last := d.pop_back() ?? "-".copy()
     io::println(f"{first} {last} {d.len()}")
     mut q := Deque[i32]()
     for i in 0..20 {
@@ -70,10 +69,10 @@ u0 sets_and_queues() {
 
 u8 main() {
     []char ab = "ab"
-    io::println(f"{hash::hash_of(&Point(1, 2)) == hash::hash_of(&Point(1, 2))} {hash::hash_of(&ab) == hash::hash_of(&str::copy("ab"))}")
+    io::println(f"{hash::hash_of(&Point(1, 2)) == hash::hash_of(&Point(1, 2))} {hash::hash_of(&ab) == hash::hash_of(&"ab".copy())}")
     maps()
     sets_and_queues()
-    parts := new [str::copy("a"), str::copy("bc"), str::copy("d")]
-    io::println(f"{string::join(parts[..], ", ")} {string::replace("a.b.c", ".", "::")} {string::repeat("ab", 3)}")
+    parts := new ["a".copy(), "bc".copy(), "d".copy()]
+    io::println(f"{parts[..].join(", ")} {"a.b.c".replace(".", "::")} {"ab".repeat(3)}")
     0
 }

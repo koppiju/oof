@@ -1,0 +1,8 @@
+//@ compile-fail: only the standard library declares methods of built-in types
+// The methods of the built-in sequence types are declared by `std` only (D198): a program gives `[]char` methods
+// through an `ext` type or a trait of its own.
+impl []char {
+    pub u1 .is_blank() { this.trim().len == 0 }
+}
+
+u8 main() { 0 }

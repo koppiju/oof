@@ -1,113 +1,127 @@
-// Byte strings (`[]char`): searching, trimming, splitting and parsing; compare them with `==` and `<`. Characters
-// are bytes; Unicode belongs to `std.utf` (planned). Nothing here allocates except `copy`, `split`, `lines`,
-// `concat`, `to_upper` and `to_lower`, which return new growable arrays.
+// Text (`[char]` and the view `[]char`): searching, trimming, splitting and parsing, as methods of `[]char`
+// (`s.trim()`, `"a,b".split(',')`). They work on string literals, slices and growable arrays alike, since an array
+// or growable array has the methods of the slice of its elements. Compare text with `==` and `<`. Characters are
+// bytes; Unicode belongs to `std.utf` (planned). Nothing here allocates except `split` and `lines`, which return
+// new growable arrays; building text is `std.string`. The methods exist in a program that uses this module
+// (`use std.str`).
 
-// Why `parse_*` rejected its input (`std.num::ParseErr`, which parses every integer type).
+// Why `parse_u64` and `parse_i64` rejected their input (`std.num::ParseErr`, which parses every integer type).
 pub use std.num::{ParseErr}
 use std.num
 
-use .mem
-
-// Whether `s` starts with `prefix`.
-pub u1 starts_with([]char s, []char prefix) {
-    if prefix.len > s.len { return false }
-    s[..prefix.len] == prefix
-}
-
-// Whether `s` ends with `suffix`.
-pub u1 ends_with([]char s, []char suffix) {
-    if suffix.len > s.len { return false }
-    s[s.len - suffix.len..] == suffix
-}
-
-// The first index at which `needle` occurs in `s`, or `none`; an empty `needle` occurs at 0.
-pub ?usize find([]char s, []char needle) {
-    for i in 0..s.len {
-        rest := s[i..]
-        if rest.len < needle.len { return none }
-        if rest[..needle.len] == needle { return i }
+impl []char {
+    // Whether the text starts with `prefix`.
+    pub u1 .starts_with([]char prefix) {
+        s := *this
+        if prefix.len > s.len { return false }
+        s[..prefix.len] == prefix
     }
-    if needle.len == 0 { 0 } else { none }
-}
 
-// The first index of the byte `c` in `s`, or `none`.
-pub ?usize find_char([]char s, char c) {
-    for i in 0..s.len {
-        if s[i] == c { return i }
+    // Whether the text ends with `suffix`.
+    pub u1 .ends_with([]char suffix) {
+        s := *this
+        if suffix.len > s.len { return false }
+        s[s.len - suffix.len..] == suffix
     }
-    none
-}
 
-// The last index of the byte `c` in `s`, or `none`.
-pub ?usize rfind_char([]char s, char c) {
-    mut usize i = s.len
-    while i > 0 {
-        i -= 1
-        if i < s.len && s[i] == c { return i }
+    // The first index at which `needle` occurs, or `none`; an empty `needle` occurs at 0.
+    pub ?usize .find([]char needle) {
+        s := *this
+        for i in 0..s.len {
+            rest := s[i..]
+            if rest.len < needle.len { return none }
+            if rest[..needle.len] == needle { return i }
+        }
+        if needle.len == 0 { 0 } else { none }
     }
-    none
-}
 
-// Whether `needle` occurs in `s`.
-pub u1 contains([]char s, []char needle) { find(s, needle) != none }
+    // The first index of the byte `c`, or `none`.
+    pub ?usize .find_char(char c) {
+        s := *this
+        for i in 0..s.len {
+            if s[i] == c { return i }
+        }
+        none
+    }
+
+    // The last index of the byte `c`, or `none`.
+    pub ?usize .rfind_char(char c) {
+        s := *this
+        mut usize i = s.len
+        while i > 0 {
+            i -= 1
+            if i < s.len && s[i] == c { return i }
+        }
+        none
+    }
+
+    // Whether `needle` occurs in the text.
+    pub u1 .contains([]char needle) { this.find(needle) != none }
+
+    // The text without leading white space.
+    pub []char .trim_start() {
+        s := *this
+        for lo in 0..s.len {
+            if !is_space(s[lo]) { return s[lo..] }
+        }
+        s[s.len..]
+    }
+
+    // The text without trailing white space.
+    pub []char .trim_end() {
+        s := *this
+        mut usize hi = s.len
+        while 0 < hi && hi <= s.len {
+            last := hi - 1
+            if !is_space(s[last]) { return s[..hi] }
+            hi = last
+        }
+        s[..0]
+    }
+
+    // The text without leading and trailing white space.
+    pub []char .trim() { this.trim_start().trim_end() }
+
+    // The parts between the occurrences of the byte `sep`, as copies (`"a,,b"` → `"a"`, `""`, `"b"`).
+    pub [[char]] .split(char sep) {
+        mut [[char]] parts = new [[char]]
+        mut [char] part = new [char]
+        s := *this
+        for c in s {
+            if c == sep {
+                parts.push(replace(&mut part, new [char]))
+            } else {
+                part.push(c)
+            }
+        }
+        parts.push(part)
+        parts
+    }
+
+    // The lines without their line breaks (`\n` or `\r\n`); a line break at the end starts no further line.
+    pub [[char]] .lines() {
+        mut [[char]] out = new [[char]]
+        for line in this.split('\n') {
+            out.push(without_cr(line))
+        }
+        // a line break at the end starts no further line
+        last := out.len -% 1
+        if last < out.len && out[last].len == 0 { discard out.pop() }
+        out
+    }
+
+    // The decimal number the text is: digits with an optional `+` (`std.num::parse[u64]`).
+    pub u64 .parse_u64() !ParseErr { num::parse[u64](*this)! }
+
+    // The decimal number the text is, with an optional sign (`-12`, `+7`, `42`; `std.num::parse[i64]`).
+    pub i64 .parse_i64() !ParseErr { num::parse[i64](*this)! }
+}
 
 // Whether `c` is a space, tab, line feed, carriage return, vertical tab or form feed.
 pub u1 is_space(char c) { c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0b' || c == '\x0c' }
 
 // Whether `c` is an ASCII digit `0`–`9`.
 pub u1 is_digit(char c) { c >= '0' && c <= '9' }
-
-// `s` without leading white space.
-pub []char trim_start([]char s) {
-    for lo in 0..s.len {
-        if !is_space(s[lo]) { return s[lo..] }
-    }
-    s[s.len..]
-}
-
-// `s` without trailing white space.
-pub []char trim_end([]char s) {
-    mut usize hi = s.len
-    while 0 < hi && hi <= s.len {
-        last := hi - 1
-        if !is_space(s[last]) { return s[..hi] }
-        hi = last
-    }
-    s[..0]
-}
-
-// `s` without leading and trailing white space.
-pub []char trim([]char s) { trim_end(trim_start(s)) }
-
-// A copy of `s`.
-pub [char] copy([]char s) { mem::to_array(s) }
-
-// The parts of `s` between the occurrences of the byte `sep`, as copies (`"a,,b"` → `"a"`, `""`, `"b"`).
-pub [[char]] split([]char s, char sep) {
-    mut [[char]] parts = new [[char]]
-    mut [char] part = new [char]
-    for c in s {
-        if c == sep {
-            parts.push(replace(&mut part, new [char]))
-        } else {
-            part.push(c)
-        }
-    }
-    parts.push(part)
-    parts
-}
-
-// The lines of `s` without their line breaks (`\n` or `\r\n`); a line break at the end starts no further line.
-pub [[char]] lines([]char s) {
-    mut [[char]] out = new [[char]]
-    for line in split(s, '\n') {
-        out.push(without_cr(line))
-    }
-    // a line break at the end starts no further line
-    last := out.len -% 1
-    if last < out.len && out[last].len == 0 { discard out.pop() }
-    out
-}
 
 // `line` without a carriage return at its end.
 [char] without_cr([char] line) {
@@ -116,34 +130,3 @@ pub [[char]] lines([]char s) {
     if last < l.len && l[last] == '\r' { discard l.pop() }
     l
 }
-
-// `a` followed by `b`, as a new string.
-pub [char] concat([]char a, []char b) {
-    mut out := copy(a)
-    mem::append(&mut out, b)
-    out
-}
-
-// A copy of `s` with the ASCII letters in upper case.
-pub [char] to_upper([]char s) {
-    mut [char] out = new [char]
-    for c in s {
-        if c >= 'a' && c <= 'z' { out.push((c as u8 -% 32) as char) } else { out.push(c) }
-    }
-    out
-}
-
-// A copy of `s` with the ASCII letters in lower case.
-pub [char] to_lower([]char s) {
-    mut [char] out = new [char]
-    for c in s {
-        if c >= 'A' && c <= 'Z' { out.push((c as u8 +% 32) as char) } else { out.push(c) }
-    }
-    out
-}
-
-// The decimal number `s`: digits with an optional `+` (`std.num::parse[u64]`).
-pub u64 parse_u64([]char s) !ParseErr { num::parse[u64](s)! }
-
-// The decimal number `s` with an optional sign (`-12`, `+7`, `42`; `std.num::parse[i64]`).
-pub i64 parse_i64([]char s) !ParseErr { num::parse[i64](s)! }

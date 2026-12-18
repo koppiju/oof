@@ -7,6 +7,8 @@ use super::body::BodyCx;
 use super::consts::{ConstScan, InitDeps};
 use super::init_order::runtime_inits;
 use super::{Checker, FnInfo, ImplInfo};
+use super::expr::is_sequence;
+use crate::passes::resolver::Layer;
 use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::{ast, hir};
 use crate::datastructures::types::def::{DefId, ModuleId};
@@ -227,6 +229,9 @@ impl<'p> Checker<'p> {
                 if trait_impl.is_none() {
                     self.imply_fn_bounds(d, module, &f.sig);
                 }
+                if trait_impl.is_none() && self_def.is_none() {
+                    self.builtin_methods.push(d);
+                }
                 let info = FnInfo {
                     module,
                     item: member,
@@ -245,9 +250,14 @@ impl<'p> Checker<'p> {
     }
 
     /// An inherent impl must be in the module that declares its struct or enum. Its type may be any instance of a
-    /// generic one, also a concrete or partially concrete one (`impl Node[u32]`, `impl Pair[T, u8]`, D131).
+    /// generic one, also a concrete or partially concrete one (`impl Node[u32]`, `impl Pair[T, u8]`, D131). The
+    /// built-in sequence types (arrays, growable arrays, slices) get methods from the standard library only (D198):
+    /// `impl []char` in `std.str`.
     fn check_inherent_impl(&mut self, module: ModuleId, imp: &ast::ImplItem, self_ty: TyId, self_def: Option<DefId>) -> bool {
         let Some(self_def) = self_def else {
+            if is_sequence(&self.kind_of(self_ty)) {
+                return self.check_builtin_impl(module, imp);
+            }
             if !self.is_error_or_never(self_ty) {
                 self.error_because(
                     imp.self_ty.span,
@@ -269,6 +279,21 @@ impl<'p> Checker<'p> {
             self.emit(d);
         }
         true
+    }
+
+    /// Whether the module may declare an inherent impl of a built-in sequence type: only the modules of `std` may,
+    /// so that the methods of the built-in types are the same in every program (D198).
+    fn check_builtin_impl(&mut self, module: ModuleId, imp: &ast::ImplItem) -> bool {
+        if Layer::of_module(&self.program.module(module).name) == Some(Layer::Std) {
+            return true;
+        }
+        self.error_because(
+            imp.self_ty.span,
+            "only the standard library declares methods of built-in types",
+            "the methods of arrays, growable arrays and slices are the same in every program",
+            "make a type of it with `ext T as Name` and declare the methods for that type, or declare a trait for them",
+        );
+        false
     }
 
     /// Every type parameter of an impl must occur in its self type (otherwise calls could not determine it). The

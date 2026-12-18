@@ -141,13 +141,12 @@ and bytes implement it) and hashed with `Hash`:
 ```oof
 use std.collections::{ Map }
 use std.io
-use std.str
 
 u8 main() {
     mut ages := Map[[char], u32]()
-    discard ages.insert(str::copy("ada"), 36)
-    discard ages.insert(str::copy("alan"), 41)
-    key := str::copy("ada")
+    discard ages.insert("ada".copy(), 36)
+    discard ages.insert("alan".copy(), 41)
+    key := "ada".copy()
     io::println(f"{ages.get_copy(&key) ?? 0} {ages.len()}")     // 36 2
     0
 }
@@ -168,24 +167,31 @@ checks (see the open problems in the release notes for the shapes the analysis c
 
 ## `std.string`
 
-*Since 0.0.8.* Building text into new `[char]`: `join([][char] parts, []char sep)`,
-`join_slices([][]char parts, []char sep)`, `replace(s, from, to)` (left to right, without overlaps) and
-`repeat(s, n)`. `copy`, `concat`, `split` and the case conversions are in `std.str`; an f-string becomes text with
-`f"..".to_str()`.
+*Since 0.0.8.* Building text into new `[char]`, as methods of `[]char` (*since 0.0.8*, see `std.str`):
+`s.copy()`, `s.concat(other)`, `s.to_upper()`, `s.to_lower()`, `s.replace(from, to)` (left to right, without
+overlaps), `s.repeat(n)`, and `parts.join(sep)` for a list of `[char]` or of `[]char`. An f-string becomes text
+with `f"..".to_str()`.
 
 ## `std.str`
 
-Byte-string helpers on `[]char` (characters are bytes; Unicode is planned for `std.utf`): `equal`, `starts_with`,
-`ends_with`, `find` and `find_char`/`rfind_char` (→ `?usize`), `contains`, `trim`, `trim_start`, `trim_end`
-(→ subslices of the argument), `is_space`, `is_digit`, and the allocating `copy`, `concat`, `split(s, char)`,
-`lines`, `to_upper`, `to_lower`. `u64 parse_u64([]char)` and `i64 parse_i64([]char)` are
-`std.num::parse` for these types and fail with its `ParseErr` (`EMPTY`, `INVALID_DIGIT`, `OVERFLOW`,
-`INVALID_RADIX`); [`std.num`](num.md) parses every integer type in any base.
+Text helpers (characters are bytes; Unicode is planned for `std.utf`). *Since 0.0.8* they are methods of `[]char`,
+declared by the standard library ([methods of built-in types](../items/traits.md#the-orphan-rule)); string
+literals and growable arrays `[char]` have them too: `s.starts_with(p)`, `s.ends_with(p)`, `s.find(needle)`,
+`s.find_char(c)`, `s.rfind_char(c)` (→ `?usize`), `s.contains(needle)`, `s.trim()`, `s.trim_start()`,
+`s.trim_end()` (→ subslices of `s`), and the allocating `s.split(char)` and `s.lines()`. `s.parse_u64()` and
+`s.parse_i64()` are `std.num::parse` for these types and fail with its `ParseErr` (`EMPTY`, `INVALID_DIGIT`,
+`OVERFLOW`, `INVALID_RADIX`); [`std.num`](num.md) parses every integer type in any base. `str::is_space(c)` and
+`str::is_digit(c)` classify single characters. The methods exist in a program that uses the module (`use std.str`,
+`use std.string`), in all of its modules.
 
-## `std.path`
+## `std.fs.path`
 
-POSIX paths with `/`: `[char] join(base, rest)`, `?[]char file_name(p)`, `?[]char parent(p)`, `?[]char extension(p)`
-and `u1 is_absolute(p)`. Pure functions: nothing touches the file system.
+POSIX paths with `/`. *Since 0.0.8* the borrowed path type `Path` (`@implicit pub ext []char as Path`): string
+literals, slices `[]char` and growable arrays `[char]` convert to it implicitly, without a copy. The functions
+`[char] join(Path base, Path rest)`, `?Path file_name(Path p)`, `?Path parent(Path p)`, `?Path extension(Path p)` and
+`u1 is_absolute(Path p)` are also methods of `Path` (`p.parent()`). Pure functions: nothing touches the file
+system. `std.fs` re-exports them (`fs::Path`, `fs::join`, `fs::parent`, ...) and takes its paths as `Path`;
+`use std.fs.path` imports the module itself.
 
 ## Examples
 

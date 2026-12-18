@@ -195,10 +195,10 @@ fn is_signed_int(c: &Checked, body: &Body, op: &Operand) -> bool {
 fn library_bookkeeping_serves_only_the_programs_checks() {
     let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("liboof-keeps-a-slice.oof");
     // the trimmed slice is stored in `k.s`, which is cleared only on one path before `line` is overwritten
-    let src = "use std.io\nuse std.str\nstruct Keep(?[]char s)\nu0 stash(&mut Keep k, []char s) { k.s = some(s) }\n\
-               u8 main() {\n    mut k := new Keep(none)\n    mut line := str::copy(\"  padded  \")\n    \
-               stash(&mut *k, str::trim(line))\n    if some(s) = k.s { io::println(f\"[{s}]\") }\n    \
-               if line.len > 3 { k.s = none }\n    line = str::copy(\"done\")\n    io::println(line)\n    0\n}\n";
+    let src = "use std.io\nuse std.str\nuse std.string\nstruct Keep(?[]char s)\nu0 stash(&mut Keep k, []char s) { k.s = some(s) }\n\
+               u8 main() {\n    mut k := new Keep(none)\n    mut line := \"  padded  \".copy()\n    \
+               stash(&mut *k, line.trim())\n    if some(s) = k.s { io::println(f\"[{s}]\") }\n    \
+               if line.len > 3 { k.s = none }\n    line = \"done\".copy()\n    io::println(line)\n    0\n}\n";
     std::fs::write(&file, src).unwrap();
     let compiled = compile(&file, None, Options::default()).unwrap();
     let entries: Vec<_> = compiled.report.items.iter().flat_map(|i| &i.entries).collect();
@@ -306,12 +306,12 @@ fn eprintln_formats_like_println() {
 /// Only the library functions a program uses (transitively) are emitted into its C code.
 #[test]
 fn programs_contain_only_the_library_functions_they_use() {
-    let exe = build_program("pruned", "use std.io\nuse std.str\nu8 main() {\n    io::stdout().write(str::trim(\"  x \")) catch {}\n    0\n}\n");
+    let exe = build_program("pruned", "use std.io\nuse std.str\nu8 main() {\n    io::stdout().write(\"  x \".trim()) catch {}\n    0\n}\n");
     let c = std::fs::read_to_string(exe.with_extension("c.d").join("liboof-pruned.c")).unwrap();
-    for used in ["/* str::trim */", "/* str::trim_end */", "/* io::Writer::write */", "/* console::write_out */"] {
+    for used in ["/* str::<impl>::trim */", "/* str::<impl>::trim_end */", "/* io::Writer::write */", "/* console::write_out */"] {
         assert!(c.contains(used), "{used} is missing");
     }
-    for unused in ["/* io::read_line */", "/* str::split */", "/* console::read */", "/* str::parse_u64 */"] {
+    for unused in ["/* io::read_line */", "/* str::<impl>::split */", "/* console::read */", "/* str::<impl>::parse_u64 */"] {
         assert!(!c.contains(unused), "{unused} is emitted although nothing calls it");
     }
     let out = Command::new(&exe).output().unwrap();

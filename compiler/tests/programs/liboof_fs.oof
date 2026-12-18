@@ -1,21 +1,20 @@
 //@ run
-// `std.fs`: whole-file reads and writes, appending, metadata, directories, renaming and removing, and the
-// errors of missing files and directories.
+// `std.fs`: path functions, whole-file reads and writes, appending, metadata, directories, renaming and removing,
+// and the errors of missing files and directories.
 use std.env
 use std.fs
 use std.io
-use std.path
 use std.process
 
 // A directory in the temporary directory that no other run of this program uses.
 [char] temp_dir() {
     base := env::var("TMPDIR") ?? f"/tmp".to_str()
-    path::join(base, f"oof-fs-{process::pid()}".to_str())
+    fs::join(base, f"oof-fs-{process::pid()}".to_str())
 }
 
 u0 run([]char dir) !fs::FsErr {
     fs::create_dir(dir)!
-    a := path::join(dir, "a.txt")
+    a := fs::join(dir, "a.txt")
     fs::write_file(a, "first line\n")!
     mut f := fs::append(a)!
     fs::write_all(&mut f, "second line\n") catch e {
@@ -29,7 +28,7 @@ u0 run([]char dir) !fs::FsErr {
     io::println(f"{bytes.len} bytes, first {bytes[0]}, exists {fs::exists(a)}")
     m := fs::metadata(a)!
     io::println(f"size {m.size}, a file: {m.kind == fs::Kind::File}")
-    b := path::join(dir, "b.txt")
+    b := fs::join(dir, "b.txt")
     fs::rename(a, b)!
     io::println(f"after rename: {fs::exists(a)} {fs::exists(b)}")
     names := fs::read_dir(dir)!

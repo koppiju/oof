@@ -101,6 +101,12 @@ Whether values convert between `N` and `S` depends on the attributes of the entr
 | `@explicit` | explicit conversion with `as` in both directions |
 | none | no conversion outside of the module declaring `N`; inside it, with `as` |
 
+*Since 0.0.8* (D198), a value whose type converts implicitly to the representation `S` of an `@implicit` type `N`
+converts to `N` as well, through `S`: for `@implicit ext []char as Path`, a string literal and a growable array
+`[char]` (which convert to `[]char`) convert to `Path`, without a copy. Only this one step through the
+representation is taken: the value must not need another `ext` conversion to reach `S`, and a conversion from `N`
+does not continue beyond `S` (`?Path` is not reached from `[]char` in one conversion).
+
 A conversion does not change the bits of the value: it reinterprets them as the other type. For move types the
 conversion is a transfer: the source is moved. The conversions apply to values only. A link `&N` does not convert
 to `&S`. To pass a value of `N` to a function expecting `&S`, convert the value, or link to it after conversion.
