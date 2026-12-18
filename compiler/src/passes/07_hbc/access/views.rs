@@ -20,6 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::place_roots;
+use crate::datastructures::instrumentation::ViewHolder;
 use crate::datastructures::ir::hir::CaptureMode;
 use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, Local, Place, RtOpKind, StatementKind, TerminatorKind,
@@ -39,12 +40,15 @@ const MAX_NESTING: u8 = 8;
 /// A view that may be held at a point of a body.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct View {
-    /// the registrations (`enter_view` operations, or the view site of a context start) that may have created it
-    pub ops: Vec<InstrId>,
+    /// the registrations (`enter_view` operations, or the view site of a context start) that may have created it,
+    /// with what holds the view they register (`lock` blocks and match arms may register the same lexical view)
+    pub ops: Vec<(InstrId, ViewHolder)>,
     /// it excludes reads as well
     pub exclusive: bool,
     /// the possible root types of the storage root it is held on
     pub types: TySet,
+    /// the place it is registered on (`None` for the view of a context start, held on the target of a link)
+    pub place: Option<Place>,
 }
 
 /// The views that may be held at a point, as indices into the views of the body ([`BodyViews::views`]).
@@ -115,10 +119,10 @@ impl<'b> BodyViews<'b> {
         // lexical views first: their indices are those of `lexical`
         for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
             if let StatementKind::Rt(op) = &st.kind
-                && let RtOpKind::EnterView { place, mutable } = &op.kind
+                && let RtOpKind::EnterView { place, mutable, holder } = &op.kind
             {
                 let v = out.lexical_view(place, *mutable);
-                out.views[v].ops.push(op.id);
+                out.views[v].ops.push((op.id, *holder));
                 out.views[v].types.extend(&place_roots(rel, body, place));
             }
         }
@@ -132,7 +136,8 @@ impl<'b> BodyViews<'b> {
                 });
                 let types = target.map(TySet::one).unwrap_or_else(TySet::all);
                 out.started.entry(b).or_default().insert(out.views.len());
-                out.views.push(View { ops: vec![site], exclusive: a.mode == CaptureMode::Write, types });
+                let exclusive = a.mode == CaptureMode::Write;
+                out.views.push(View { ops: vec![(site, ViewHolder::Context)], exclusive, types, place: None });
             }
         }
         let join = |acc: &mut Held, new: &Held| acc.join(new);
@@ -152,7 +157,8 @@ impl<'b> BodyViews<'b> {
             return i;
         }
         self.lexical.push(key);
-        self.views.push(View { ops: Vec::new(), exclusive: mutable, types: TySet::default() });
+        let place = Some(place.clone());
+        self.views.push(View { ops: Vec::new(), exclusive: mutable, types: TySet::default(), place });
         self.lexical.len() - 1
     }
 
@@ -164,7 +170,7 @@ impl<'b> BodyViews<'b> {
             at(k, s);
             if let StatementKind::Rt(op) = &st.kind {
                 match &op.kind {
-                    RtOpKind::EnterView { place, mutable } => {
+                    RtOpKind::EnterView { place, mutable, .. } => {
                         if let Some(v) = self.lexical.iter().position(|(p, m)| p == place && m == mutable) {
                             let n = s.lexical.entry(v).or_insert(0);
                             *n = (*n + 1).min(MAX_NESTING);
@@ -216,25 +222,43 @@ impl<'b> BodyViews<'b> {
     }
 }
 
-/// The root types on which views may be held while a function runs: all of them, and those of views that exclude
-/// reads.
+/// The root types on which views may be held while a function runs, by what holds the views and whether they
+/// exclude reads (what holds them words the checks that conflict with them).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Under {
-    pub held: TySet,
-    pub exclusive: TySet,
+    views: BTreeMap<(ViewHolder, bool), TySet>,
 }
 
 impl Under {
     pub(crate) fn add(&mut self, view: &View) {
-        self.held.extend(&view.types);
-        if view.exclusive {
-            self.exclusive.extend(&view.types);
+        for (_, h) in &view.ops {
+            self.add_types(*h, &view.types, view.exclusive);
         }
     }
 
+    /// Views held by `holder` on roots of the `types`, excluding reads if `exclusive`.
+    pub(crate) fn add_types(&mut self, holder: ViewHolder, types: &TySet, exclusive: bool) {
+        self.views.entry((holder, exclusive)).or_default().extend(types);
+    }
+
+    /// The views that conflict with a write (`write`) or a read of a root of the `types`: the root types they may be
+    /// held on among the `types`, and what may hold them.
+    pub(crate) fn conflicts(&self, types: &TySet, write: bool) -> (TySet, BTreeSet<ViewHolder>) {
+        let mut on = TySet::default();
+        let mut holders = BTreeSet::new();
+        for ((h, exclusive), held) in &self.views {
+            if (write || *exclusive) && held.intersects(types) {
+                on.extend(&held.intersection(types));
+                holders.insert(*h);
+            }
+        }
+        (on, holders)
+    }
+
     fn extend(&mut self, o: &Under) {
-        self.held.extend(&o.held);
-        self.exclusive.extend(&o.exclusive);
+        for (k, types) in &o.views {
+            self.views.entry(*k).or_default().extend(types);
+        }
     }
 }
 

@@ -147,7 +147,7 @@ impl Cx<'_> {
                     None => "/* relocation check on a non-buffer */".to_string(),
                 }
             }
-            RtOpKind::EnterView { place, mutable } => {
+            RtOpKind::EnterView { place, mutable, .. } => {
                 let (root, atomic) = self.root_and_atomic(f, place);
                 format!("oofrt_enter_view({root}, {mutable}, {atomic}, &{site});")
             }

@@ -6,6 +6,7 @@
 //! source excerpts ([`pretty`]), text ([`text`]) or JSON ([`json`]); [`summary_line`] is printed after every build.
 
 pub mod groups;
+mod held_views;
 pub mod json;
 pub mod pretty;
 pub mod stack;
@@ -15,6 +16,7 @@ pub mod wording;
 
 use std::collections::{BTreeMap, HashMap};
 
+use self::held_views::Registrations;
 use crate::datastructures::instrumentation::{
     CheckRef, Classified, EntryKind, HbcMode, InstrTable, ItemReport, Reason, ReasonKind, Report, ReportEntry,
     ReportSummary, SiteRole, Verdict, needed_by,
@@ -65,6 +67,7 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, stack_plan: &
         ..Default::default()
     };
     let readers_of = Readers::new(table, explicit);
+    let registrations = Registrations::new(table);
     for e in &table.entries {
         // operations the program writes itself (D141, D157) are neither listed nor counted, unless asked for
         if !explicit && written(e) {
@@ -116,26 +119,26 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, stack_plan: &
             _ => summary.bookkeeping += 1,
         }
         let operation = operation_text(&e.info.description);
-        let listed_reasons = wording::reasons(&reasons);
+        let views = registrations.of(&reasons, true);
         let entry = ReportEntry {
             id: instr_id(&e.info.id),
             kind: entry_kind,
             category: e.info.category.to_string(),
             location: format!("{file}:{line}:{col}"),
-            message: wording::message(entry_kind, Some(kind), &operation, &listed_reasons),
+            message: wording::message(entry_kind, Some(kind), &operation, &reasons),
             explanation: wording::explanation(entry_kind, kind, &reasons),
             operation,
-            checks: wording::checks(kind).map(str::to_string),
-            reasons: listed_reasons,
+            checks: wording::checks(kind, &reasons),
+            reasons: wording::reasons(&reasons),
             unproven: wording::unproven(kind, &reasons),
             hints: match entry_kind {
                 EntryKind::Test => vec![TEST_HINT.to_string()],
-                _ => wording::hints(kind, &reasons),
+                _ => wording::hints(kind, &reasons, &views.bindings),
             },
             observed_by: readers.iter().map(|o| check_ref(program, o)).collect(),
             rt: Some(kind),
             site: (module, e.info.origin.span),
-            related: e.info.related.clone(),
+            related: [e.info.related.clone(), views.labels].concat(),
         };
         let key = (e.info.origin.span.lo, kind.code() as u8, e.info.id.ordinal);
         items.entry(e.info.id.item).or_default().push((key, entry));
@@ -302,14 +305,17 @@ pub(super) fn what_entry(e: &ReportEntry) -> String {
     }
 }
 
-/// A diagnostic with message `msg` at the site of the residual entry `e`, with its explanation and hints as notes.
-fn entry_diag(program: &Program, e: &Classified, severity: Severity, msg: String) -> Diag {
+/// A diagnostic with message `msg` at the site of the residual entry `e`, with the locations of the views it
+/// conflicts with as labels (of the `registrations` of the program) and its explanation and hints as notes.
+fn entry_diag(program: &Program, views: &Registrations, e: &Classified, severity: Severity, msg: String) -> Diag {
     let module = def_module(program, e.info.id.item);
     let reasons = residual_reasons(&e.verdict);
+    let views = views.of(&reasons, false);
     let kind = e.info.id.kind;
     let d = Diag::new(severity, module, e.info.origin.span, msg);
+    let d = views.labels.into_iter().fold(d, |d, (s, m)| d.label(module, s, m));
     let d = wording::explanation(entry_kind(kind), kind, &reasons).into_iter().fold(d, Diag::note);
-    wording::hints(kind, &reasons).into_iter().fold(d, |d, h| d.hint(h))
+    wording::hints(kind, &reasons, &views.bindings).into_iter().fold(d, |d, h| d.hint(h))
 }
 
 /// `check` as an item path and report id.

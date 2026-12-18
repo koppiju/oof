@@ -28,11 +28,18 @@ impl Builder<'_, '_> {
     /// Evaluates the guard `guard` of an arm whose pattern has matched with the bindings `binds`: link bindings are
     /// established, by-value bindings refer to the matched parts in place. Continues in `self.cur` if the guard
     /// holds; otherwise exits the scopes from `depth` on and jumps to `next`. Returns the bindings to establish once
-    /// the guard has succeeded.
-    pub(super) fn guard(&mut self, binds: Vec<Bind>, guard: ExprId, depth: usize, next: BlockId) -> Vec<Bind> {
+    /// the guard has succeeded. `matched`: the matched expression.
+    pub(super) fn guard(
+        &mut self,
+        binds: Vec<Bind>,
+        guard: ExprId,
+        matched: ExprId,
+        depth: usize,
+        next: BlockId,
+    ) -> Vec<Bind> {
         let (links, by_value): (Vec<Bind>, Vec<Bind>) =
             binds.into_iter().partition(|b| matches!(b.mode, BindingMode::Link { .. }));
-        self.bind(links);
+        self.bind(links, matched);
         for b in &by_value {
             self.guard_bindings.insert(b.local, b.place.clone());
         }

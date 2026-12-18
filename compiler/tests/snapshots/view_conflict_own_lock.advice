@@ -1,0 +1,41 @@
+Advice: runtime check A0001 in `twice`: read of `b.total` while a view may be held, and the compiler cannot prove that no `lock` block holds a conflicting view of the value
+   ╭─[ tests/programs/view_conflict_own_lock.oof:8:9 ]
+   │
+ 8 │         b.total += 1
+   │         ──────┬─────  
+   │               ╰─────── access check
+   │
+   ├─[ tests/programs/view_conflict_own_lock.oof:7:5 ]
+   │
+ 7 │     lock *a as mut v {
+   │     ────────┬───────  
+   │             ╰───────── this `lock` block holds a view of `*a` until it ends
+   │ 
+   │ Note 1: What is checked: before the access, the program checks at run time that no `lock` block holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+   │ 
+   │ Note 2: Why it can't be proven: a `lock` block holds a view of `*a` during the access, and `b.total` may reach the same storage through another path than the block's binding.
+   │ 
+   │ Note 3: How to remove it: access the value through the binding of the `lock` block while the block runs, not through other paths.
+───╯
+
+Advice: runtime check A0002 in `twice`: write to `b.total` while a view may be held, and the compiler cannot prove that no `lock` block holds a conflicting view of the value
+   ╭─[ tests/programs/view_conflict_own_lock.oof:8:9 ]
+   │
+ 8 │         b.total += 1
+   │         ──────┬─────  
+   │               ╰─────── access check
+   │
+   ├─[ tests/programs/view_conflict_own_lock.oof:7:5 ]
+   │
+ 7 │     lock *a as mut v {
+   │     ────────┬───────  
+   │             ╰───────── this `lock` block holds a view of `*a` until it ends
+   │ 
+   │ Note 1: What is checked: before the access, the program checks at run time that no `lock` block holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+   │ 
+   │ Note 2: Why it can't be proven: a `lock` block holds a view of `*a` during the access, and `b.total` may reach the same storage through another path than the block's binding.
+   │ 
+   │ Note 3: How to remove it: access the value through the binding of the `lock` block while the block runs, not through other paths.
+───╯
+
+2 checks (with 0 bookkeeping operations), 0 unsafe in 1 function

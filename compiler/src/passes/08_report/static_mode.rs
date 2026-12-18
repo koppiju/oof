@@ -25,10 +25,12 @@ use crate::utils::diag::{Diag, Fix, Severity};
 use crate::utils::items::item_path;
 
 use super::entry_diag;
+use super::held_views::Registrations;
 
 /// One error per residual entry of `table` that the static mode of its item forbids; `program_mode` is the mode
 /// requested for the whole program (`--static`).
 pub fn violations(program: &Program, typed: &Typed, table: &InstrTable, program_mode: StaticMode) -> Vec<Diag> {
+    let registrations = Registrations::new(table);
     table
         .entries
         .iter()
@@ -43,7 +45,7 @@ pub fn violations(program: &Program, typed: &Typed, table: &InstrTable, program_
                 (false, true) => (program_mode, None),
                 (false, false) => return None,
             };
-            Some(violation(program, e, by))
+            Some(violation(program, &registrations, e, by))
         })
         .collect()
 }
@@ -51,7 +53,12 @@ pub fn violations(program: &Program, typed: &Typed, table: &InstrTable, program_
 /// The error for the residual entry `e`, forbidden by the mode `by.0`, declared by the attribute `by.1` (`None`: by
 /// `--strict` / `--static`): the entry's text, its reasons and hints, the attribute and the declarations the reasons
 /// are about; for a check that has a memory predicate, the `assume` that replaces it (in strict mode).
-fn violation(program: &Program, e: &Classified, (mode, attr): (StaticMode, Option<(ModuleId, Span)>)) -> Diag {
+fn violation(
+    program: &Program,
+    registrations: &Registrations,
+    e: &Classified,
+    (mode, attr): (StaticMode, Option<(ModuleId, Span)>),
+) -> Diag {
     let id = &e.info.id;
     let what = match id.kind {
         RtKind::Assumption => format!("the assumption {id}"),
@@ -63,7 +70,7 @@ fn violation(program: &Program, e: &Classified, (mode, attr): (StaticMode, Optio
         item_path(program, id.item),
         super::operation_text(&e.info.description),
     );
-    let d = entry_diag(program, e, Severity::Error, msg);
+    let d = entry_diag(program, registrations, e, Severity::Error, msg);
     let d = match (mode, id.kind) {
         (_, RtKind::Assumption) => d
             .note("static mode requires memory safety to be proven at compile time: an `assume` is checked at run time")

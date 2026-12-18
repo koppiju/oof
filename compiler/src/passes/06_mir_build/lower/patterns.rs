@@ -1,14 +1,14 @@
 //! Pattern tests and bindings.
 
 use super::Builder;
+use crate::datastructures::instrumentation::ViewHolder;
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::hir::{BindingMode, LocalId, PatId, PatKind};
+use crate::datastructures::ir::hir::{BindingMode, ExprId, LocalId, PatId, PatKind};
 use crate::datastructures::ir::mir::{
     BlockId, Const, Local, Operand, Origin, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind,
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
-use crate::datastructures::span::Span;
 use crate::utils::diag::Diag;
 use super::scopes::HeldView;
 
@@ -144,7 +144,8 @@ impl Builder<'_, '_> {
     /// Moving a payload field out of an enum place consumes the whole enum (book: `expr/match.md`, "Bindings"):
     /// the enum is moved into a temporary first (so that drop elaboration sees the place moved out), the bindings
     /// take their fields from there, and the fields that no binding moves out are destroyed right away.
-    pub(super) fn bind(&mut self, mut binds: Vec<Bind>) {
+    /// `matched`: the matched expression (the scrutinee), where the views of in-place bindings are explained.
+    pub(super) fn bind(&mut self, mut binds: Vec<Bind>, matched: ExprId) {
         let consumed = self.consume_enums(&mut binds);
         // payload fields moved into bindings (copied fields stay in the enum and are destroyed with the rest)
         let taken: Vec<Place> = binds
@@ -152,7 +153,7 @@ impl Builder<'_, '_> {
             .filter(|b| b.mode == BindingMode::Value && !self.tcx.is_copy(self.place_ty_id(&b.place)))
             .map(|b| b.place.clone())
             .collect();
-        self.hold_in_place_views(&binds);
+        self.hold_in_place_views(&binds, matched);
         for b in binds {
             let l = self.declare(b.local);
             let ty = self.body.locals[l.0 as usize].ty;
@@ -182,25 +183,50 @@ impl Builder<'_, '_> {
 
     /// The held views of the arm whose bindings are `binds` (D121): one per storage root of its in-place bindings,
     /// shared or (if one of them is mutable) exclusive, released when the arm's scope ends. While the arm runs, the
-    /// matched value keeps its variant.
-    fn hold_in_place_views(&mut self, binds: &[Bind]) {
-        let mut roots: Vec<(Place, bool, Span)> = Vec::new();
+    /// matched value keeps its variant. Each registration relates the matched expression `matched` and its bindings,
+    /// which the report labels at the accesses that conflict with the view.
+    fn hold_in_place_views(&mut self, binds: &[Bind], matched: ExprId) {
+        let mut roots: Vec<(Place, bool, Vec<LocalId>)> = Vec::new();
         for b in binds {
             let BindingMode::Link { mutable, in_place: true } = b.mode else { continue };
             // the storage root lies behind the last link the place crosses
             let last_deref = b.place.projection.iter().rposition(|p| matches!(p, Projection::Deref)).map_or(0, |i| i + 1);
             let root = Place { projection: b.place.projection[..last_deref].to_vec(), ..b.place.clone() };
             match roots.iter_mut().find(|(r, _, _)| *r == root) {
-                Some((_, m, _)) => *m |= mutable,
-                None => roots.push((root, mutable, self.hir.local(b.local).span)),
+                Some((_, m, locals)) => {
+                    *m |= mutable;
+                    locals.push(b.local);
+                }
+                None => roots.push((root, mutable, vec![b.local])),
             }
         }
         let depth = self.scopes.len() - 1;
-        for (place, mutable, span) in roots {
-            let desc = format!("held view: register the view of a match arm on `{}`", self.desc(&place));
-            let enter = RtOpKind::EnterView { place: place.clone(), mutable };
-            self.explicit_rt(RtKind::ViewRegistration, enter, desc, span);
+        for (place, mutable, locals) in roots {
+            let root = self.matched_desc(&place, matched);
+            let span = self.hir.local(locals[0]).span;
+            let desc = format!("held view: register the view of a match arm on `{root}`");
+            let enter = RtOpKind::EnterView { place: place.clone(), mutable, holder: ViewHolder::Arm };
+            let id = self.explicit_rt(RtKind::ViewRegistration, enter, desc, span);
+            let held = format!("matched in place: the arm holds a view of `{root}` until it ends");
+            self.sites.add_related(id, self.hir.expr(matched).span, held);
+            for l in locals {
+                let decl = self.hir.local(l);
+                let points = format!("`{}` points into `{root}` while the arm runs", decl.name);
+                self.sites.add_related(id, decl.span, points);
+                self.sites.add_subject(id, decl.name.clone());
+            }
             self.scopes[depth].views.push(HeldView { place, mutable, span, arm: true });
+        }
+    }
+
+    /// The matched value at `root`, a part of the scrutinee `matched`: the place, or for the target of the
+    /// temporary link a scrutinee `&x` evaluates to, `x` by its source text.
+    fn matched_desc(&self, root: &Place, matched: ExprId) -> String {
+        let whole_target = root.projection == [Projection::Deref] && self.in_temporary(&Place::local(root.local));
+        let text = self.source_text(matched);
+        match text.strip_prefix("&mut ").or_else(|| text.strip_prefix('&')) {
+            Some(target) if whole_target => target.trim().to_string(),
+            _ => self.desc(root),
         }
     }
 

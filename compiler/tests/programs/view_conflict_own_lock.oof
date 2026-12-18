@@ -1,0 +1,17 @@
+//@ panic: access conflicts with a held view
+// The access through `b` may reach the storage the `lock` block of the same function holds a view of: the access
+// check names the block, and the report labels its header.
+use std.io
+struct Acc(i32 total)
+u0 twice(&mut Acc a, &mut Acc b) {
+    lock *a as mut v {
+        b.total += 1
+        v.total += 1
+    }
+}
+u8 main() {
+    mut acc := Acc(0)
+    twice(&mut acc, &mut acc)
+    io::println(f"{acc.total}")
+    0
+}

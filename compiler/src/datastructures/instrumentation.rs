@@ -29,6 +29,9 @@ pub struct InstrInfo {
     /// other locations of the item's module that explain the operation (the declaration of a destroyed variable),
     /// with a message each
     pub related: Vec<(Span, String)>,
+    /// the variables the operation is about, which the hints of the checks it causes name: the in-place bindings of
+    /// a match arm's view
+    pub subjects: Vec<String>,
 }
 
 /// What an instrumentation site is for.
@@ -180,6 +183,9 @@ pub enum ReasonKind {
     DynamicIndex,
     /// the fact depends on the arguments passed by the callers
     Parameter,
+    /// a view the function itself holds (a `lock` block, a match arm that binds in place, a context it started) may
+    /// be held on the accessed storage; the detail says which and why the access conflicts with it
+    HeldView,
     /// the storage may be used by several threads (contexts, shared-mutable storage)
     Threads,
     /// links may point into a heap object that lies in no tracked region (`passes::hbc::lifetime::regions`): such
@@ -203,11 +209,35 @@ pub struct Reason {
     pub detail: String,
     /// the declarations the reason is about (e.g. the field `Node.prev`), shown as locations by static-mode errors
     pub about: Vec<DefId>,
+    /// for access checks: the views the access may conflict with, by what holds them, with the registration of each
+    /// view of the running function (`None`: a view of a caller), whose locations the report labels
+    pub views: Vec<(ViewHolder, Option<InstrId>)>,
+}
+
+/// What holds a view that an access may conflict with (book: `hbc/links-views.md`, "Held views"). The report words
+/// an access check after it: the conflict, why it matters and how to avoid it differ between them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ViewHolder {
+    /// a `lock` block on ordinary storage, until the block ends
+    Lock,
+    /// a match arm (or the pattern of an `if` or `while`) that binds a payload in place (D121), until the arm ends:
+    /// the matched value must keep its variant and payload while the bindings point into it
+    Arm,
+    /// a running context that uses the storage by link, until its promise is joined
+    Context,
+    /// the lock of shared-mutable storage: an access through a link taken in its `lock` block must hold it
+    SmuLock,
 }
 
 impl Reason {
     pub fn new(kind: ReasonKind, detail: impl Into<String>) -> Reason {
-        Reason { kind, detail: detail.into(), about: Vec::new() }
+        Reason { kind, detail: detail.into(), about: Vec::new(), views: Vec::new() }
+    }
+
+    /// The reason with the views it is about (see [`Reason::views`]).
+    pub fn views(mut self, views: Vec<(ViewHolder, Option<InstrId>)>) -> Reason {
+        self.views = views;
+        self
     }
 
     /// The reason with the declarations it is about.

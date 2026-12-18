@@ -1,0 +1,23 @@
+Advice: runtime check A0005 in `main`: write to `l.total` while a view may be held, and the compiler cannot prove that no running context holds a conflicting view of the value
+    ╭─[ tests/programs/view_conflict_own_context.oof:12:5 ]
+    │
+ 12 │     l.total += 1
+    │     ──────┬─────  
+    │           ╰─────── access check
+    │
+    ├─[ tests/programs/view_conflict_own_context.oof:8:10 ]
+    │
+  8 │ ╭─▶     p := context {
+    ┆ ┆   
+ 11 │ ├─▶     }
+    │ │           
+    │ ╰─────────── a shared view of `acc` while the context runs so that the check in line 12 can see it (a0001)
+    │     
+    │     Note 1: What is checked: before the access, the program checks at run time that no running context holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+    │     
+    │     Note 2: Why it can't be proven: a context started here may still be running and uses the storage accessed here by link: its promise is not joined before the access to `l.total`.
+    │     
+    │     Note 3: How to remove it: join the context's promise before this access, or give the context a copy of the value or move the value into it instead of a link.
+────╯
+
+1 check (with 1 bookkeeping operation), 0 unsafe in 1 function

@@ -175,3 +175,34 @@ fn explicit_locks_are_not_counted_in_the_summary() {
     let all = run("--report=all");
     assert!(all.contains("2 of 3 runtime operations eliminated statically"), "{all}");
 }
+
+/// The advice on an access check is worded after what holds the view it conflicts with, and labels where the running
+/// function holds it: a match arm (the matched expression and its in-place bindings, by the source names of the types),
+/// a pattern condition `if some(e) = &..`, a `lock` block (its header), a context (its start); the views of callers
+/// by the types they may be held on.
+#[test]
+fn access_check_advice_names_what_holds_the_view() {
+    for program in [
+        "in_place_binding_variant_overwritten",
+        "in_place_binding_element_set_to_none",
+        "match_in_place_callback_conflict",
+        "view_conflict_caller_slots",
+        "view_conflict_own_lock",
+        "lock_conflict",
+        "view_conflict_own_context",
+        "concurrency_write_conflict",
+    ] {
+        let (advice, _) = check_output(&format!("{program}.oof"), &["--report"]);
+        compare(&format!("{program}.advice"), &advice);
+    }
+}
+
+/// Internal names of types (`struct#0`) never reach the report: a caller's view on a growable array of optionals is
+/// named `[?E]`, and the type parameters of generic code that may hold the types are left out.
+#[test]
+fn access_check_names_types_as_written() {
+    let (advice, _) = check_output("view_conflict_caller_slots.oof", &["--report"]);
+    assert!(advice.contains("a value of type `[?E]`") && !advice.contains('#'), "{advice}");
+    let (advice, _) = check_output("match_in_place_callback_conflict.oof", &["--report"]);
+    assert!(advice.contains("a value of type `Opt`") && !advice.contains("`T`"), "{advice}");
+}

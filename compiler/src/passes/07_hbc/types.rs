@@ -470,10 +470,6 @@ impl<'a> TypeRel<'a> {
 
     /// Human-readable name of a root type for reports.
     pub fn name(&self, t: TyId) -> String {
-        match self.kind(t) {
-            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.tcx.program.def(*def).name.clone(),
-            TyKind::Buffer(e) => format!("[{}]", self.name(*e)),
-            _ => crate::passes::mir_build::pretty::ty_name(self.tcx.typed, t),
-        }
+        self.tcx.ty_str(t)
     }
 }

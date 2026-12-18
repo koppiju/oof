@@ -12,6 +12,7 @@
 
 use super::Builder;
 use super::scopes::{HeldView, ScopeKind};
+use crate::datastructures::instrumentation::ViewHolder;
 use crate::datastructures::ir::hir::{self, Capture, CaptureMode, ExprId, Intrinsic, LockTarget};
 use crate::datastructures::ir::mir::{
     Callee, Operand, Place, RtKind, RtOpKind, Rvalue, Spawn, SpawnArg, Wait,
@@ -39,9 +40,12 @@ impl Builder<'_, '_> {
         }
         for (p, t) in places {
             if !t.smu {
-                let desc = format!("held view: register a view of `{}`", self.desc(&p));
-                let enter = RtOpKind::EnterView { place: p.clone(), mutable: t.mutable };
-                self.explicit_rt(RtKind::ViewRegistration, enter, desc, header);
+                let target = self.desc(&p);
+                let desc = format!("held view: register a view of `{target}`");
+                let enter = RtOpKind::EnterView { place: p.clone(), mutable: t.mutable, holder: ViewHolder::Lock };
+                let id = self.explicit_rt(RtKind::ViewRegistration, enter, desc, header);
+                let held = format!("this `lock` block holds a view of `{target}` until it ends");
+                self.sites.add_related(id, header, held);
                 let view = HeldView { place: p.clone(), mutable: t.mutable, span: header, arm: false };
                 self.scopes[depth].views.push(view);
             }

@@ -149,11 +149,51 @@ reason under `reasons`, what it means for the proof under `unproven`); the kinds
 | *loop* | the fact holds in the first iteration of a loop but cannot be shown to hold in later ones |
 | *dynamic index* | the accessed element depends on a value computed at run time |
 | *parameter* | the fact depends on the arguments passed by the callers |
+| *held view* | the function itself holds a view (a `lock` block, a match arm that binds in place, a context it started) that may be on the accessed storage |
 | *heap target* | links may point into a heap object that is not part of a tracked [region](lifetime.md#links-into-owned-storage) (it is reached through a parameter whose callers the analysis cannot vouch for, or its region was opened); such links are counted at run time |
 | *threads* | the storage may be used by several threads: a context holds a view on it, or it is shared-mutable storage that another thread may lock |
 | *metadata use* | another runtime operation (an access or ownership check or its bookkeeping) reads the metadata of the local variable, so it keeps its header and the links into it stay counted |
 | *maybe some* | an optional is destroyed or overwritten where the compiler cannot show that it is `none` (when it is, nothing is destroyed and no check is needed, D132) |
 | *assumed* | the program assumes the condition of an [`assume`](assume.md) statement, which the analysis does not prove |
+
+An access check (`A`) is worded after what holds the view it guards against, since each needs a different fix: a
+`lock` block (access the value through the block's binding), a match arm that binds in place (copy what is needed out
+of the binding, or make the access after the arm), a running context (join it first), or the lock of shared-mutable
+storage. A view of the running function adds the reason *held view*, and the entry labels where it is held: the
+`lock` block's header, the context start, or for a match arm the matched expression and every in-place binding that
+points into it. A view of a caller is described by the root types it may be held on, by their names in the source
+(`[?Entry]`, `List[u32]`):
+
+```text
+Advice: runtime check A0002 in `f`: write to `m.slot` while a view may be held, and the compiler cannot prove that
+no match arm binding in place holds a conflicting view of the value
+    ╭─[ slot.oof:11:13 ]
+    │
+ 11 │             m.slot = S::B(0)
+    │             ────────┬───────
+    │                     ╰───────── access check
+    │
+    ├─[ slot.oof:9:11 ]
+    │
+  9 │     match &m.slot {
+    │           ───┬───
+    │              ╰───── matched in place: the arm holds a view of `m.slot` until it ends
+ 10 │         S::A(e) => {
+    │              ┬
+    │              ╰── `e` points into `m.slot` while the arm runs
+    │
+    │ Note 1: What is checked: before the access, the program checks at run time that no match arm binding in place
+    │ holds a conflicting view of the value; if one does, it stops with a panic instead of letting a binding point
+    │ into a payload that was overwritten or destroyed.
+    │
+    │ Note 2: Why it can't be proven: a match arm that binds in place is still running, and its binding may point
+    │ into the storage accessed here: writing `m.slot` would overwrite or destroy the payload the binding still
+    │ points into.
+    │
+    │ Note 3: How to remove it: copy what you need out of `e` before this access, or make the access after the arm
+    │ ends: the arm keeps its view of the matched value while `e` may point into it.
+────╯
+```
 
 The reason *unused link* of earlier versions is gone since 0.0.6: a link variable that is not used after a check has
 ended at its last use (see [How long a link lives](lifetime.md#how-long-a-link-lives)).
