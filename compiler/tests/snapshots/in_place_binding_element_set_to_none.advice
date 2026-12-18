@@ -34,18 +34,4 @@ Advice: runtime check A0004 in `f`: write to `m.slots[..]` while a view may be h
    │ Note 3: How to remove it: copy what you need out of `e` before this access, or make the access after the arm ends: the arm keeps its view of the matched value while `e` may point into it.
 ───╯
 
-Advice: runtime check B0002 in `f`: index into `m.slots`, and the compiler cannot prove that the index is smaller than the length
-   ╭─[ tests/programs/in_place_binding_element_set_to_none.oof:9:29 ]
-   │
- 9 │  if some(e) = &m.slots[0] { m.slots[0] = none
-   │                             ─────┬────  
-   │                                  ╰────── bounds check
-   │ 
-   │ Note 1: What is checked: before the element is accessed, the program checks at run time that the index is smaller than the length; if it is not, it stops with a panic instead of accessing memory outside the array.
-   │ 
-   │ Note 2: Why it can't be proven: the index is computed at run time and not known to be smaller than the length.
-   │ 
-   │ Note 3: How to remove it: iterate with `for x in a` or `for i in 0..a.len`, or index with constants.
-───╯
-
-3 checks (with 0 bookkeeping operations), 0 unsafe in 1 function
+2 checks (with 0 bookkeeping operations), 0 unsafe in 1 function

@@ -1,0 +1,13 @@
+//@ panic: runtime check B0002 in f failed
+// `pop` shortens the array: the second access with the same index is checked again, and fails.
+u0 f(&mut [i64] v, usize i) {
+    v[i] = 1
+    discard v.pop()
+    v[i] = 2
+}
+
+u8 main() {
+    mut v := new [1 as i64, 2, 3]
+    f(&mut v, 2)
+    0
+}

@@ -107,3 +107,43 @@ fn full_instrumentation_subsumes_nothing() {
     let o = run_in_mode(&format!("{ACC}{f}{}", caller("f(&mut *y)")), HbcMode::Full);
     assert!(o.hbc.table.subsumed.is_empty());
 }
+
+/// `a[i] = a[i] + 1` reads the index and the length into new temporaries for each access: the first check
+/// subsumes the others (value numbering: copies of one local, lengths of one sequence).
+#[test]
+fn a_bounds_check_subsumes_checks_of_the_same_index_and_length() {
+    let o = run("u0 bump([]mut i64 a, usize i) { a[i] = a[i] + 1\n a[i] += a[i] }\nu8 main() { 0 }");
+    let v = o.verdicts("bump", RtKind::BoundsCheck);
+    assert_eq!(v.iter().filter(|v| matches!(v, Verdict::Residual(_))).count(), 1, "{v:?}");
+    let subsumed = o.subsumed("bump");
+    assert_eq!(subsumed.len(), 3, "{subsumed:?}");
+    assert!(subsumed.iter().all(|(_, by)| *by == subsumed[0].1));
+}
+
+/// Each instruction between two bounds checks of the same index and array after which the second one is checked
+/// again: a change of the length, of the index, a call, a new slice in the variable, and a loop that may run zero
+/// times.
+#[test]
+fn bounds_invalidators_end_subsumption() {
+    let cases = [
+        "u0 f(&mut [i64] v, usize i) { v[i] = 1\n discard v.pop()\n v[i] = 2 }",
+        "u0 f([]mut i64 a, usize j) { mut i := j\n a[i] = 1\n i = i + 1\n a[i] = 2 }",
+        "u0 g(&mut [i64] v) { discard v.pop() }\nu0 f(&mut [i64] v, usize i) { v[i] = 1\n g(v)\n v[i] = 2 }",
+        "u0 f([]mut i64 a, []mut i64 b, usize i) { mut s := a\n s[i] = 1\n s = b\n s[i] = 2 }",
+        "u0 f([]mut i64 a, usize i, usize n) { for j in 0..n { a[i] = j as i64 }\n a[i] = 1 }",
+    ];
+    for f in cases {
+        let o = run(&format!("{f}\nu8 main() {{ 0 }}"));
+        let v = o.verdicts("f", RtKind::BoundsCheck);
+        assert!(v.iter().all(|v| matches!(v, Verdict::Residual(_))), "{f}: {v:?}");
+        assert!(o.subsumed("f").is_empty(), "{f}: {:?}", o.subsumed("f"));
+    }
+}
+
+/// A check before a loop dominates the checks in its body and after it.
+#[test]
+fn a_bounds_check_before_a_loop_subsumes_the_checks_in_it() {
+    let o = run("u0 f([]mut i64 a, usize i, usize n) { a[i] = 0\n for j in 0..n { a[i] = j as i64 }\n a[i] = 1 }\n\
+                 u8 main() { 0 }");
+    assert_eq!(o.subsumed("f"), [(1, 0), (2, 0)]);
+}

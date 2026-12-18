@@ -1,0 +1,12 @@
+//@ panic: runtime check B0002 in f failed
+// The bounds check in the loop body does not prove the one after the loop: the loop may run zero times.
+u0 f([]mut i64 a, usize i, usize n) {
+    for j in 0..n { a[i] = j as i64 }
+    a[i] = 7
+}
+
+u8 main() {
+    mut v := new [1 as i64, 2, 3]
+    f(v[..], 5, 0)
+    0
+}

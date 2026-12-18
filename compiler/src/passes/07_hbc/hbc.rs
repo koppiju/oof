@@ -26,10 +26,10 @@
 //! | [`lifetime`] | `L`, `R` (links into locals, regions of owned heap storage, counted heap root types, refutation), `l` |
 //! | [`access`] | `A` (the views that may be held on the root of the access: private roots, root types), `a` (also of contexts) |
 //! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `A` conflicting with contexts |
-//! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
+//! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence, an earlier check of the same values) |
 //! | [`assumptions`] | `S` (the checks of `assume` statements: proven if the condition is known to be true) |
 //! | [`facts`] | `L`, `R`, `A`, `D` proven by an earlier test or check of the same predicate (`assume unlinked(x)`) |
-//! | [`subsumption`] | `A` proven by an earlier access check of the same root that dominates it and still holds (reported with that check) |
+//! | [`subsumption`] | `A` proven by an earlier access check of the same root that dominates it and still holds (reported with that check; `B` checks subsumed by `bounds` are reported the same way) |
 //! | [`in_place`] | static obligation of in-place payload bindings: no link into them outlives their arm (D121) |
 //! | [`returned_links`] | static obligation: no link into the function's own frame reaches its result or an out-parameter (D151) |
 //! | [`conditions`] | static obligations of preconditions at calls and of conditions of variables at writes (D86, D148; in every mode) |
@@ -361,7 +361,9 @@ impl Hbc<'_, '_> {
         for d in &defs {
             let body = &mir.bodies[d];
             self.verdicts.extend(ownership::Ownership::new(rel, body, &summaries).run());
-            self.verdicts.extend(bounds::Bounds::new(rel, body).run());
+            let (verdicts, subsumed) = bounds::Bounds::new(rel, body).run();
+            self.verdicts.extend(verdicts);
+            self.subsumed.extend(subsumed);
         }
         self.verdicts.extend(access::classify(rel, &mir.bodies, &regions));
         let (verdicts, diags) = concurrency::classify(

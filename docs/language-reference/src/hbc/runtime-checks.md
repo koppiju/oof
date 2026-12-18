@@ -147,9 +147,22 @@ u0 step(&mut Particle p) {
 }
 ```
 
+A bounds check (`B`) is removed in the same way where an earlier bounds check of the same index and the same
+length passed on every path to it: the index is the same value (the same variable, or a copy of it, not assigned
+since) and so is the length (the length of the same array, which no `push`, `pop`, call or assignment of the array
+variable may have changed since). So `a[i] = a[i] + 1` has one bounds check, not two:
+
+```oof
+u0 bump([]mut i64 a, usize i) {
+    a[i] = a[i] + 1    // B0002 (`a[i]` on the right): checked; B0001 (the left side): subsumed by B0002
+    a[i] += a[i]       // both subsumed by B0002
+}
+```
+
 A check inside a loop is not subsumed by itself in the previous iteration, and a check after a loop is not
-subsumed by a check in its body: the loop may run zero times. The report lists every subsumed check with the
-check that subsumes it (see [the report](report.md#subsumed-checks)). The other checks are not subsumed this way.
+subsumed by a check in its body: the loop may run zero times. A check before the loop subsumes the checks in its
+body and after it. The report lists every subsumed check with the check that subsumes it (see
+[the report](report.md#subsumed-checks)). The other checks are not subsumed this way.
 
 Bookkeeping is reported separately from checks because it can remain even where a check is proven. A held view that
 is statically known not to conflict with anything inside its own block must still be registered if an access
