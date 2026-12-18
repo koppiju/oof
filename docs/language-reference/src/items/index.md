@@ -77,7 +77,7 @@ attr_args       = "(" [ expression { "," expression } [ "," ] ] ")" ;
 ```
 
 The arguments of an attribute are syntactically expressions; each attribute accepts only specific arguments
-(for example `@static(bounds)`).
+(for example `@static(bounds, arith)`).
 
 An attribute applies to the next item, impl member, extern member, or `ext` entry. An *inner* attribute
 `@!name` applies to the whole module and may only appear at the start of a module, before its first item. An
@@ -99,7 +99,7 @@ editors complete from, and suggests the closest name for a misspelled one).
 | `@tls` | global variable | one instance per thread | [Global variables](globals.md) |
 | `@test` | function | marks a test, run by `oofc test` (*since 0.0.12, preview*) | [Functions](functions.md#test-functions) |
 | `@allow(name, ..)` | function, struct, enum, global variable, impl, module (`@!allow`) | silences the named warnings in the item (*since 0.0.12, preview*) | [Warnings](../../../compiler-reference/book/warnings.html) |
-| `@static` | function, impl, module (`@!static`) | forbids runtime memory-safety checks | [Static mode](../hbc/static-mode.md) |
+| `@static` | function, impl, module (`@!static`) | forbids runtime memory-safety checks; the arguments `bounds`, `arith`, `stack` and `all` add further categories of checks | [Static mode](../hbc/static-mode.md) |
 | `@nowait`, `@nopanic`, `@noalloc` | function, method, `extern` function; before `fn` in a function type | the function never blocks, panics or allocates, nor does anything it calls (*since 0.0.13 (preview)*) | [Capabilities](capabilities.md) |
 | `@intrinsic("name")` | body-less function in a `cix` module (*since 0.0.8*) | the compiler implements the function | [Compiler intrinsics](../stdlib/cix.md#declarations) |
 

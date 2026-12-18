@@ -119,34 +119,33 @@ impl OwnershipRepr {
     }
 }
 
-/// Static mode of a function (book: `hbc/static-mode.md`): which residual runtime checks attributed to it are
+/// Static mode of a function (book: `hbc/static-mode.md`): which residual memory-safety checks attributed to it are
 /// compile errors. Ordered by strictness, so that the mode of a function is the maximum of the modes declared on it,
-/// its `impl` block and its module.
+/// its `impl` block and its module. The checks of the [`StaticCategory`]s are errors only where a category is
+/// requested in addition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum StaticMode {
     /// every residual check is allowed (the default)
     #[default]
     Off,
-    /// `@strict` / `--strict` (D104): every residual check the compiler inserted, except bounds checks (`B`), is an
-    /// error; the checks of `assume` statements are allowed (every runtime check is written in the source)
+    /// `@strict` / `--strict` (D104): every residual memory-safety check the compiler inserted is an error; the
+    /// checks of `assume` statements are allowed (every runtime check is written in the source)
     Strict,
-    /// `@static` / `--static`: every residual check except bounds checks is an error, assumptions included
+    /// `@static` / `--static`: every residual memory-safety check is an error, assumptions included
     Checks,
-    /// `@static(bounds)` / `--static=bounds`: bounds checks are errors as well
-    ChecksAndBounds,
 }
 
 impl StaticMode {
-    /// Whether a residual operation of kind `kind` is a compile error in this mode. Bookkeeping and blocking
-    /// operations never are: bookkeeping only remains while some check observes it, and waiting for a lock is not
-    /// a memory-safety check.
+    /// Whether a residual operation of kind `kind` is a compile error in this mode, without the categories of
+    /// [`StaticCategory`] (bounds checks are [`StaticCategory::Bounds`]). Bookkeeping and blocking operations never
+    /// are: bookkeeping only remains while some check observes it, and waiting for a lock is not a memory-safety
+    /// check.
     pub fn forbids(self, kind: RtKind) -> bool {
         match self {
             StaticMode::Off => false,
-            _ if !kind.is_check() => false,
-            StaticMode::Strict => kind != RtKind::BoundsCheck && kind != RtKind::Assumption,
-            StaticMode::Checks => kind != RtKind::BoundsCheck,
-            StaticMode::ChecksAndBounds => true,
+            _ if !kind.is_check() || kind == RtKind::BoundsCheck => false,
+            StaticMode::Strict => kind != RtKind::Assumption,
+            StaticMode::Checks => true,
         }
     }
 
@@ -159,18 +158,142 @@ impl StaticMode {
     }
 }
 
-/// The static mode of an item with the `@static` attribute that declares it (none for the default mode).
+/// A category of runtime checks besides memory safety that static mode forbids only where it is requested, as an
+/// argument of `@static` or `--static=` (D-2026-12-17e). `all` requests every category, also those added later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StaticCategory {
+    /// the bounds checks of indexing (`B`)
+    Bounds,
+    /// the integer operations that may panic: overflows (`V`) and divisions by zero (`Z`) of the report
+    Arith,
+    /// the stack checks (`P`) of recursions whose depth is not proven
+    Stack,
+}
+
+impl StaticCategory {
+    /// Every category, in the order of their names in messages.
+    pub const ALL: [StaticCategory; 3] = [StaticCategory::Bounds, StaticCategory::Arith, StaticCategory::Stack];
+
+    /// The argument that requests the category (`@static(arith)`, `--static=arith`).
+    pub fn name(self) -> &'static str {
+        match self {
+            StaticCategory::Bounds => "bounds",
+            StaticCategory::Arith => "arith",
+            StaticCategory::Stack => "stack",
+        }
+    }
+
+    /// The category requested by the argument `name`.
+    pub fn from_name(name: &str) -> Option<StaticCategory> {
+        StaticCategory::ALL.into_iter().find(|c| c.name() == name)
+    }
+
+    /// The checks of the category, for messages ("bounds checks").
+    pub fn checks(self) -> &'static str {
+        match self {
+            StaticCategory::Bounds => "bounds checks",
+            StaticCategory::Arith => "arithmetic checks",
+            StaticCategory::Stack => "stack checks",
+        }
+    }
+
+    /// The category of the residual operations of kind `kind`, if they belong to one.
+    pub fn of_kind(kind: RtKind) -> Option<StaticCategory> {
+        (kind == RtKind::BoundsCheck).then_some(StaticCategory::Bounds)
+    }
+
+    fn bit(self) -> u8 {
+        1 << self as u8
+    }
+}
+
+/// A set of [`StaticCategory`]s.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StaticCategories(u8);
+
+impl StaticCategories {
+    /// What a list of categories may be, for messages.
+    pub const EXPECTED: &'static str = "`all` or a comma-separated list of `bounds`, `arith` and `stack`";
+
+    /// Every category (`all`).
+    pub fn all() -> StaticCategories {
+        StaticCategory::ALL.into_iter().fold(StaticCategories::default(), StaticCategories::with)
+    }
+
+    /// The set with `category` added.
+    pub fn with(self, category: StaticCategory) -> StaticCategories {
+        StaticCategories(self.0 | category.bit())
+    }
+
+    /// The categories of both sets.
+    pub fn union(self, other: StaticCategories) -> StaticCategories {
+        StaticCategories(self.0 | other.0)
+    }
+
+    pub fn contains(self, category: StaticCategory) -> bool {
+        self.0 & category.bit() != 0
+    }
+
+    /// The categories named by `list`: `all`, or a comma-separated list of category names ([`Self::EXPECTED`]);
+    /// `None` if a name is unknown.
+    pub fn parse(list: &str) -> Option<StaticCategories> {
+        list.split(',').map(str::trim).try_fold(StaticCategories::default(), |set, name| match name {
+            "all" => Some(StaticCategories::all()),
+            _ => StaticCategory::from_name(name).map(|c| set.with(c)),
+        })
+    }
+}
+
+/// Where a static mode or category of an item is requested.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StaticOrigin {
+    /// an attribute (`@static`, `@strict`) on the item, its `impl` block or its module
+    Attribute(ModuleId, Span),
+    /// a flag for the whole program (`--static`, `--strict`, `--static=<categories>`)
+    Program,
+}
+
+/// The static mode of an item and the categories requested for it, each with where it is requested (none for the
+/// default mode).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StaticDecl {
     pub mode: StaticMode,
-    /// the attribute
-    pub attr: Option<(ModuleId, Span)>,
+    /// where `mode` is requested
+    pub origin: Option<StaticOrigin>,
+    /// per [`StaticCategory`] (in the order of [`StaticCategory::ALL`]), where it is requested
+    categories: [Option<StaticOrigin>; StaticCategory::ALL.len()],
 }
 
 impl StaticDecl {
-    /// The stricter of the two declarations (`self` if they are equally strict).
+    /// The declaration of `@static` with the categories `categories` (or of `@strict`, with none), at `origin`.
+    pub fn new(mode: StaticMode, categories: StaticCategories, origin: StaticOrigin) -> StaticDecl {
+        let at = |c: StaticCategory| categories.contains(c).then_some(origin);
+        StaticDecl { mode, origin: Some(origin), categories: StaticCategory::ALL.map(at) }
+    }
+
+    /// The declaration with the requests of both: the stricter mode (`self`'s if they are equally strict) and every
+    /// category of either (where `self` requests it, if both do).
     pub fn max(self, other: StaticDecl) -> StaticDecl {
-        if other.mode > self.mode { other } else { self }
+        let (mode, origin) = if other.mode > self.mode { (other.mode, other.origin) } else { (self.mode, self.origin) };
+        let mut categories = self.categories;
+        for (mine, theirs) in categories.iter_mut().zip(other.categories) {
+            *mine = mine.or(theirs);
+        }
+        StaticDecl { mode, origin, categories }
+    }
+
+    /// Where `category` is requested, if it is.
+    pub fn category(&self, category: StaticCategory) -> Option<StaticOrigin> {
+        self.categories[category as usize]
+    }
+
+    /// Where a residual operation of kind `kind` is made a compile error, by the mode or by a category of this
+    /// declaration; `None` if it is allowed.
+    pub fn forbids(&self, kind: RtKind) -> Option<StaticOrigin> {
+        match StaticCategory::of_kind(kind) {
+            Some(c) => self.category(c),
+            None => self.origin.filter(|_| self.mode.forbids(kind)),
+        }
     }
 }
 

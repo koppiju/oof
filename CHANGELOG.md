@@ -22,6 +22,16 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   one; `--report=all` explains each. `--no-arith-report` (`arith-report = false` in `poof.toml`) leaves them out,
   and `--static=arith` (`static = "arith"`) makes them errors with the same advice. `+%`, `+|`, `try_add` and
   operations proven safe have no entry; `@nopanic` is unchanged.
+- Static mode takes categories of further checks as arguments, which add up: `@static(bounds, arith)`,
+  `@static(stack)`, or `@static(all)` for every category (also those added later). `arith` makes the arithmetic
+  checks of the item errors and `stack` its stack checks, as the flags do for the whole program; `@static` alone
+  keeps its meaning. The flags take the same names, `--static=all` or `--static=bounds,arith,stack` (several
+  `--static` flags add up), and `static` in `poof.toml` takes `"all"`, a list such as `"bounds,arith"` or an array
+  `["bounds", "stack"]`. Each error labels the attribute that requests the category and hints how to allow the
+  checks again. An unknown argument (`@static(bound)`) is an error that lists the categories and suggests the
+  closest one.
+- **Breaking:** `--static-stack` is short for `--static=stack`, so it now also requires static mode (memory safety)
+  for the whole program, like every other `--static` flag.
 - **Breaking:** an array `[T; N]` or a growable array `[T]` no longer converts to a slice by itself: a whole list is
   passed as a slice with an explicit link, `total(&week)` for a `[]u32` parameter and `zero(&mut week)` for a
   `[]mut u32` (also `Path p = &name` for a `[char]`), so that the borrow is visible where the list is passed.

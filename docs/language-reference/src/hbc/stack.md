@@ -1,6 +1,6 @@
 # The stack
 
-> **Status:** preview *since 0.0.12*. The bounds, the stack checks and `--static-stack` are implemented; the
+> **Status:** preview *since 0.0.12*. The bounds, the stack checks and `--static=stack` are implemented; the
 > limits at the end of this chapter are open, and the details may change.
 
 A program that overflows its stack writes outside of its memory. On a hosted system a guard page turns most
@@ -103,11 +103,14 @@ Stack checks count among the checks of the summary: a program with 0 checks has 
 
 ## Requiring a proven stack
 
-`--static-stack` makes every stack check a compile error, and also fails the build if the generated code of an entry
-point has no bound for another reason (the message names the cycle, with the functions of the program by their names
-and locations). A program built with it runs in a stack whose size was known when it was built. The flag is separate
-from [`--static`](static-mode.md), because recursion over data (tree walks, recursive descent parsers) is common in
-programs that are otherwise fully static.
+`--static=stack` (or its short form `--static-stack`) makes every stack check a compile error, and also fails the
+build if the generated code of an entry point has no bound for another reason (the message names the cycle, with the
+functions of the program by their names and locations). A program built with it runs in a stack whose size was known
+when it was built. `@static(stack)` (*since 0.0.12 (preview)*, D-2026-12-17e) does the same for the stack checks of
+one item: of a function, the methods of an `impl` block or a module; the bound of the whole program is then not
+required. Stack checks are a [category](static-mode.md#categories) of static mode, separate from plain `--static`,
+because recursion over data (tree walks, recursive descent parsers) is common in programs that are otherwise fully
+static; `--static=all` and `@static(all)` include it.
 
 ```text
 error: a proven stack bound forbids the runtime stack check P0001 in `even`: `even` calls `odd`, which calls `even` again, and the compiler cannot bound how deep the recursion goes
@@ -127,7 +130,7 @@ The error labels every call of the cycle.
 The bounds need a C compiler that reports frame sizes and calls: GCC 10 or later, recognised by the macros it
 predefines. With another compiler (clang, also the default `cc` of macOS) the build compiles without that report, no
 bound is printed, the threads of tasks keep the default size of the system, and the stack checks still run, with a
-default reserve of 64 KiB. `--static-stack` then fails, since nothing can be proven. The limit of a thread comes from the
+default reserve of 64 KiB. `--static=stack` then fails, since nothing can be proven. The limit of a thread comes from the
 [SAL port](../stdlib/sal.md#the-port-posix), which knows the stack of a thread on Linux and macOS; elsewhere the
 checks pass and the guard page of the system is the only protection.
 

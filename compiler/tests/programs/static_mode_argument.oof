@@ -1,4 +1,4 @@
-//@ compile-fail: the only argument of `@static` is `bounds`
+//@ compile-fail: the arguments of `@static` are `all` or a comma-separated list of `bounds`, `arith` and `stack`
 @static(bound)
 u32 at([]u32 values, usize i) { values[i] }
 

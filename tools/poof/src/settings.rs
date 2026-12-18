@@ -4,9 +4,9 @@
 
 use std::ops::Range;
 
-use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr, StaticMode};
+use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr, StaticCategories, StaticCategory, StaticMode};
 use oof::datastructures::layout::Metadata;
-use oof::driver::{DiagStyle, Job, static_extras};
+use oof::driver::{DiagStyle, Job};
 use oof::passes::report;
 use oof::utils::diag::pretty::ColorChoice;
 use oof::utils::suggest::closest;
@@ -33,8 +33,9 @@ pub enum ReportSetting {
 pub struct Settings {
     pub report: Option<ReportSetting>,
     pub hbc: Option<HbcMode>,
-    /// the static mode for the whole program and whether arithmetic checks are errors (`--static=arith`)
-    pub static_mode: Option<(StaticMode, bool)>,
+    /// the static mode for the whole program and the further categories of checks that are errors
+    /// (`--static=<categories>`)
+    pub static_mode: Option<(StaticMode, StaticCategories)>,
     /// whether the report lists the arithmetic checks (`false`: like `oofc --no-arith-report`)
     pub arith_report: Option<bool>,
     pub ownership_repr: Option<OwnershipRepr>,
@@ -63,7 +64,7 @@ const KEYS: [Key; 13] = [
     Key { name: "report", about: "which instrumentation report is printed (like `oofc --report`)" },
     Key { name: "arith-report", about: "whether the report lists arithmetic checks (`false`: like `--no-arith-report`)" },
     Key { name: "hbc", about: "how much instrumentation hybrid borrow checking removes (like `oofc --hbc`)" },
-    Key { name: "static", about: "which remaining runtime checks are errors (like `oofc --strict` / `--static`)" },
+    Key { name: "static", about: "which remaining runtime checks are errors (like `oofc --strict` / `--static=<categories>`)" },
     Key { name: "ownership-repr", about: "the runtime representation of the ownership forest" },
     Key { name: "metadata", about: "where the metadata of memory-safety checks lives (like `oofc --metadata`)" },
     Key { name: "cycle-checks", about: "whether ownership cycle checks are kept (`false`: like `--no-cycle-checks`)" },
@@ -173,8 +174,8 @@ impl Settings {
         }
         let options = &mut job.options;
         options.hbc = self.hbc.unwrap_or(options.hbc);
-        (options.static_mode, options.static_arith) =
-            self.static_mode.unwrap_or((options.static_mode, options.static_arith));
+        (options.static_mode, options.static_categories) =
+            self.static_mode.unwrap_or((options.static_mode, options.static_categories));
         if let Some(on) = self.arith_report {
             options.no_arith_report = !on;
         }
@@ -257,22 +258,36 @@ impl Value<'_, '_> {
         self.value.get_ref().as_bool().ok_or_else(|| self.mismatch(&self.found(), "`true` or `false`"))
     }
 
-    /// `static`: `"off"` / `false`, `"strict"`, `"on"` / `true`, or the checks that are errors as well, like
-    /// `oofc --static=<extras>`: `"bounds"`, `"arith"` or `"bounds,arith"`.
-    fn static_mode(&self) -> Result<(StaticMode, bool), Diag> {
-        match self.value.get_ref().as_bool() {
-            Some(on) => Ok((if on { StaticMode::Checks } else { StaticMode::Off }, false)),
-            None => {
-                let names = ["off", "strict", "on", "bounds", "arith", "bounds,arith"];
-                let mode = |name: &str| match name {
-                    "off" => (StaticMode::Off, false),
-                    "strict" => (StaticMode::Strict, false),
-                    "on" => (StaticMode::Checks, false),
-                    extras => static_extras(extras).expect("one of the names"),
-                };
-                let choices: Vec<(&str, (StaticMode, bool))> = names.iter().map(|n| (*n, mode(n))).collect();
-                self.choice(&choices)
-            }
+    /// `static`: `"off"` / `false`, `"strict"`, `"on"` / `true`, or static mode with further categories of checks,
+    /// like `oofc --static=<categories>` (D-2026-12-17e): `"all"`, a comma-separated list (`"bounds,arith"`) or an
+    /// array of names (`["bounds", "stack"]`).
+    fn static_mode(&self) -> Result<(StaticMode, StaticCategories), Diag> {
+        let none = StaticCategories::default();
+        let value = self.value.get_ref();
+        if let Some(on) = value.as_bool() {
+            return Ok((if on { StaticMode::Checks } else { StaticMode::Off }, none));
+        }
+        let list = match value.as_array() {
+            Some(items) => items.iter().map(|i| i.get_ref().as_str()).collect::<Option<Vec<_>>>().map(|n| n.join(",")),
+            None => value.as_str().map(str::to_string),
+        };
+        let expected = "`\"off\"`, `\"strict\"`, `\"on\"` or categories of checks: `\"all\"`, `\"bounds,arith\"` or \
+                        `[\"bounds\", \"stack\"]`";
+        match list.as_deref() {
+            None => Err(self.mismatch(&self.found(), expected)),
+            Some("off") => Ok((StaticMode::Off, none)),
+            Some("strict") => Ok((StaticMode::Strict, none)),
+            Some("on") => Ok((StaticMode::Checks, none)),
+            Some(list) => StaticCategories::parse(list).map(|c| (StaticMode::Checks, c)).ok_or_else(|| {
+                let unknown = list.split(',').map(str::trim).find(|n| StaticCategories::parse(n).is_none());
+                let names = StaticCategory::ALL.map(StaticCategory::name);
+                let similar = unknown.and_then(|n| closest(n, names.into_iter().chain(["all", "off", "strict", "on"])));
+                let d = self.invalid(&self.found(), expected);
+                match similar {
+                    Some(similar) => d.hint(format!("did you mean `\"{similar}\"`?")),
+                    None => d.hint(format!("the categories are {}", StaticCategories::EXPECTED)),
+                }
+            }),
         }
     }
 
@@ -330,7 +345,8 @@ mod tests {
         let s = parse(src).unwrap();
         assert_eq!(s.report, Some(ReportSetting::Json));
         assert_eq!(s.hbc, Some(HbcMode::Full));
-        assert_eq!(s.static_mode, Some((StaticMode::ChecksAndBounds, false)));
+        let categories = |names: &[StaticCategory]| names.iter().fold(StaticCategories::default(), |s, c| s.with(*c));
+        assert_eq!(s.static_mode, Some((StaticMode::Checks, categories(&[StaticCategory::Bounds]))));
         assert_eq!(s.ownership_repr, Some(OwnershipRepr::Label));
         assert_eq!(s.metadata, Some(Metadata::Header));
         assert_eq!(s.cycle_checks, Some(false));
@@ -340,11 +356,17 @@ mod tests {
         assert_eq!(s.opt_level, Some(2));
         assert_eq!(s.debug_info, Some(true));
         assert_eq!(s.cflags, Some(vec!["-march=native".to_string()]));
-        assert_eq!(parse("static = true").unwrap().static_mode, Some((StaticMode::Checks, false)));
-        assert_eq!(parse("static = \"strict\"").unwrap().static_mode, Some((StaticMode::Strict, false)));
-        assert_eq!(parse("static = \"arith\"").unwrap().static_mode, Some((StaticMode::Checks, true)));
-        let both = parse("static = \"bounds,arith\"").unwrap().static_mode;
-        assert_eq!(both, Some((StaticMode::ChecksAndBounds, true)));
+        let none = StaticCategories::default();
+        assert_eq!(parse("static = true").unwrap().static_mode, Some((StaticMode::Checks, none)));
+        assert_eq!(parse("static = \"strict\"").unwrap().static_mode, Some((StaticMode::Strict, none)));
+        let arith = categories(&[StaticCategory::Arith]);
+        assert_eq!(parse("static = \"arith\"").unwrap().static_mode, Some((StaticMode::Checks, arith)));
+        let both = categories(&[StaticCategory::Bounds, StaticCategory::Arith]);
+        assert_eq!(parse("static = \"bounds,arith\"").unwrap().static_mode, Some((StaticMode::Checks, both)));
+        // D-2026-12-17e: `all` and arrays of categories
+        let all = Some((StaticMode::Checks, StaticCategories::all()));
+        assert_eq!(parse("static = \"all\"").unwrap().static_mode, all);
+        assert_eq!(parse("static = [\"stack\", \"bounds\", \"arith\"]").unwrap().static_mode, all);
         // D141, D157: `report = "all"` is the text report with the explicit locks and assumptions
         let all = parse("report = \"all\"").unwrap();
         assert_eq!(all.report, Some(ReportSetting::All));
@@ -377,6 +399,15 @@ mod tests {
     }
 
     #[test]
+    fn invalid_static_categories_suggest_similar_ones() {
+        let errs = parse("static = \"bonds,arith\"\n").unwrap_err();
+        assert_eq!(errs[0].0, "invalid value `\"bonds,arith\"` for `static`");
+        assert_eq!(errs[0].1.as_deref(), Some("did you mean `\"bounds\"`?"));
+        let errs = parse("static = [\"stack\", 1]\n").unwrap_err();
+        assert_eq!(errs[0].0, "invalid value of type array for `static`");
+    }
+
+    #[test]
     fn layers_override_the_keys_they_set() {
         let mut s = parse("hbc = \"full\"\ncflags = [\"-a\"]\n").unwrap();
         s.overlay(&parse("cflags = [\"-b\"]\nopt-level = 2\n").unwrap());
@@ -391,7 +422,7 @@ mod tests {
         let src = "report = \"text\"\ncycle-checks = false\nopt-level = 2\ndebug-info = true\ncflags = [\"-x\"]\n\
                    arith-report = false\nstatic = \"arith\"\n";
         parse(src).unwrap().apply(&mut job);
-        assert!(job.options.no_arith_report && job.options.static_arith);
+        assert!(job.options.no_arith_report && job.options.static_categories.contains(StaticCategory::Arith));
         assert_eq!(job.report, Some(report::Format::Text));
         assert!(job.options.no_cycle_checks);
         assert!(!job.options.no_error_traces, "error traces stay on unless a layer turns them off");

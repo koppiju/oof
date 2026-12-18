@@ -12,7 +12,9 @@ use crate::datastructures::dependencies::{Dependencies, package_of};
 use crate::datastructures::ir::ast::ItemKind;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
-use crate::datastructures::instrumentation::{HbcMode, InstrTable, OwnershipRepr, Report, StaticMode};
+use crate::datastructures::instrumentation::{
+    HbcMode, InstrTable, OwnershipRepr, Report, StaticCategories, StaticCategory, StaticMode,
+};
 use crate::datastructures::layout::{Metadata, MirrorTier};
 use crate::datastructures::native::{NativeLibs, Origin};
 use crate::datastructures::types::sigs::Typed;
@@ -70,12 +72,12 @@ pub struct Options {
     pub ownership_repr: OwnershipRepr,
     /// where the metadata of storage roots lives at run time
     pub metadata: Metadata,
-    /// static mode for the whole program (`--strict`, `--static`, `--static=bounds`), in addition to the `@static`
-    /// and `@strict` declarations
+    /// static mode for the whole program (`--strict`, `--static`), in addition to the `@static` and `@strict`
+    /// declarations
     pub static_mode: StaticMode,
-    /// `--static=arith`: every integer operation of the program whose check remains (an arithmetic check of the
-    /// report, D-2026-12-17a) is a compile error
-    pub static_arith: bool,
+    /// the categories of further checks that are errors in the whole program (`--static=bounds,arith,stack`,
+    /// `--static=all`, D-2026-12-17e); `stack` also fails a build whose generated code has no stack bound
+    pub static_categories: StaticCategories,
     /// `--no-cycle-checks`: remove the ownership cycle checks (ownership cycles then leak)
     pub no_cycle_checks: bool,
     /// `--no-atomic-locks`: keep the locks of contended `lock` blocks that are one access to a one-word global
@@ -119,9 +121,6 @@ pub struct Options {
     pub report_explicit: bool,
     /// `--no-arith-report`: the report leaves out the integer operations whose checks remain (D-2026-12-17a)
     pub no_arith_report: bool,
-    /// `--static-stack`: the stack use of the program must be proven — every stack check is a compile error, and
-    /// so is an entry point without a bound after code generation
-    pub static_stack: bool,
     /// build the program for testing (`oofc test`): with its `@test` functions, which the C `main` runs one at a
     /// time; otherwise they are removed before monomorphization
     pub tests: bool,
@@ -133,6 +132,13 @@ pub struct Options {
 }
 
 impl Options {
+    /// Requests static mode for the whole program (`--static`), with the further `categories` (`--static=...`), in
+    /// addition to what is already requested.
+    pub fn request_static(&mut self, categories: StaticCategories) {
+        self.static_mode = self.static_mode.max(StaticMode::Checks);
+        self.static_categories = self.static_categories.union(categories);
+    }
+
     /// The backend that builds the executable: the one named, or the default for the build ([`Backend::Auto`]); an
     /// error for a build with debug information by the C backend, which emits none.
     pub fn codegen_backend(&self) -> Result<Backend, String> {
@@ -328,19 +334,17 @@ pub fn back_end(
     let mut hbc = timing::time("hbc", || hbc::run(program, &typed, &mut mir, settings));
     diags.list.append(&mut hbc.diags);
     return_on_errors!(diags);
+    let whole_program = (options.static_mode, options.static_categories);
+    let requirements = report::static_mode::Requirements::new(program, &typed, whole_program);
     // full instrumentation keeps every check on purpose, so static mode and capabilities only constrain the
     // optimized analysis
     if options.hbc == HbcMode::Optimized {
         let _phase = timing::phase("static mode and capabilities");
-        diags.list.extend(report::static_mode::violations(program, &typed, &hbc.table, options.static_mode));
-        if options.static_arith {
-            diags.list.extend(report::static_mode::arithmetic_violations(program, &typed, &mir.bodies, &hbc));
-        }
+        diags.list.extend(report::static_mode::violations(&requirements, &hbc.table));
+        diags.list.extend(report::static_mode::arithmetic_violations(&requirements, &mir.bodies, &hbc));
         diags.list.extend(report::capabilities::violations(program, &typed, &mir.bodies, &hbc));
     }
-    if options.static_stack {
-        diags.list.extend(report::stack::violations(program, &hbc.stack));
-    }
+    diags.list.extend(report::stack::violations(&requirements, program, &hbc.stack));
     return_on_errors!(diags);
     Ok(BackEnd { typed, mir, hbc, warnings: diags.list })
 }
@@ -470,7 +474,8 @@ fn emit(
         if let Some(stack) = &mut report.stack {
             report::stack::name_functions(program, stack);
         }
-        if options.static_stack && let Some(error) = report::stack::missing_bound(report.stack.as_ref()) {
+        let proven_stack = options.static_categories.contains(StaticCategory::Stack);
+        if proven_stack && let Some(error) = report::stack::missing_bound(report.stack.as_ref()) {
             return Err(error);
         }
     }
@@ -517,10 +522,10 @@ fn dump_mir(checked: &Checked) {
 
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] \
-                     [--strict|--static[=bounds|arith|bounds,arith]] [--no-arith-report] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
+                     [--strict|--static[=all|bounds,arith,stack]] [--no-arith-report] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--backend=c|llvm] [-g|--debug-info] [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
-                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds|arith|bounds,arith]] [--no-arith-report] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
+                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=all|bounds,arith,stack]] [--no-arith-report] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
                      oofc test <file.oof> [-o <output>] [build options]\n       \
@@ -610,17 +615,19 @@ impl Job {
             "-g" | "--debug-info" => self.options.debug_info = true,
             "--hbc=full" => self.options.hbc = HbcMode::Full,
             "--hbc=optimized" | "--hbc=opt" => self.options.hbc = HbcMode::Optimized,
-            "--strict" => self.options.static_mode = StaticMode::Strict,
-            "--static" => self.options.static_mode = StaticMode::Checks,
+            "--strict" => self.options.static_mode = self.options.static_mode.max(StaticMode::Strict),
+            "--static" => self.options.request_static(StaticCategories::default()),
+            "--static-stack" => self.options.request_static(StaticCategories::default().with(StaticCategory::Stack)),
             "--no-arith-report" => self.options.no_arith_report = true,
-            _ if let Some(extras) = flag.strip_prefix("--static=") => {
-                (self.options.static_mode, self.options.static_arith) = static_extras(extras).ok_or_else(|| {
-                    format!("error: unknown static mode in `{flag}` (expected `bounds`, `arith` or `bounds,arith`)")
+            _ if let Some(list) = flag.strip_prefix("--static=") => {
+                let categories = StaticCategories::parse(list).ok_or_else(|| {
+                    let expected = StaticCategories::EXPECTED;
+                    format!("error: unknown category of static mode in `{flag}` (expected {expected})")
                 })?;
+                self.options.request_static(categories);
             }
             "--no-cycle-checks" => self.options.no_cycle_checks = true,
             "--no-atomic-locks" => self.options.no_atomic_locks = true,
-            "--static-stack" => self.options.static_stack = true,
             "--warnings=error" => self.deny_warnings = true,
             "--warnings=warn" => self.deny_warnings = false,
             "--time-passes" => self.time_passes = true,
@@ -677,21 +684,6 @@ impl Job {
         }
         Ok(true)
     }
-}
-
-/// The static mode for the whole program that `--static=<extras>` (and `static` in `poof.toml`) requests: static mode
-/// with the checks named by `extras`, a comma-separated list of `bounds` (bounds checks) and `arith` (the arithmetic
-/// checks of the report), as the mode and whether arithmetic checks are errors; `None` if a name is unknown.
-pub fn static_extras(extras: &str) -> Option<(StaticMode, bool)> {
-    let (mut mode, mut arith) = (StaticMode::Checks, false);
-    for name in extras.split(',').map(str::trim) {
-        match name {
-            "bounds" => mode = StaticMode::ChecksAndBounds,
-            "arith" => arith = true,
-            _ => return None,
-        }
-    }
-    Some((mode, arith))
 }
 
 /// What the option `--link-lib` or `--link-search` takes, for its usage error.
@@ -932,7 +924,8 @@ mod tests {
         }
         assert_eq!(job.report, Some(report::Format::Json));
         assert_eq!(job.options.hbc, HbcMode::Full);
-        assert_eq!(job.options.static_mode, StaticMode::ChecksAndBounds);
+        assert_eq!(job.options.static_mode, StaticMode::Checks);
+        assert_eq!(job.options.static_categories, StaticCategories::default().with(StaticCategory::Bounds));
         assert!(job.options.no_cycle_checks);
         assert!(job.options.no_atomic_locks);
         assert!(job.options.no_count_fusion);
@@ -949,14 +942,33 @@ mod tests {
         assert_eq!(job.apply_flag("main.oof"), Ok(false));
         assert!(job.apply_flag("--diagnostics=fancy").unwrap_err().contains("`pretty` or `plain`"));
         // D-2026-12-17a: the arithmetic checks of the report
-        assert!(!job.options.static_arith && !job.options.no_arith_report);
+        assert!(!job.options.no_arith_report);
         assert_eq!(job.apply_flag("--no-arith-report"), Ok(true));
         assert!(job.options.no_arith_report);
-        assert_eq!(job.apply_flag("--static=arith"), Ok(true));
-        assert_eq!((job.options.static_mode, job.options.static_arith), (StaticMode::Checks, true));
-        assert_eq!(job.apply_flag("--static=arith,bounds"), Ok(true));
-        assert_eq!((job.options.static_mode, job.options.static_arith), (StaticMode::ChecksAndBounds, true));
-        assert!(job.apply_flag("--static=overflow").unwrap_err().contains("`bounds`, `arith` or `bounds,arith`"));
+        assert!(job.apply_flag("--static=overflow").unwrap_err().contains("`all` or a comma-separated list"));
+    }
+
+    /// D-2026-12-17e: `--static=` adds categories of checks to static mode, `all` adds every one, and the flags add
+    /// up; `--static-stack` is `--static=stack`.
+    #[test]
+    fn static_flags_add_categories() {
+        let categories = |flags: &[&str]| {
+            let mut job = Job::new(PathBuf::from("main.oof"), None);
+            for flag in flags {
+                assert_eq!(job.apply_flag(flag), Ok(true), "{flag}");
+            }
+            assert_eq!(job.options.static_mode, StaticMode::Checks, "{flags:?}");
+            StaticCategory::ALL.into_iter().filter(|c| job.options.static_categories.contains(*c)).collect::<Vec<_>>()
+        };
+        use StaticCategory::{Arith, Bounds, Stack};
+        assert_eq!(categories(&["--static"]), []);
+        assert_eq!(categories(&["--static=arith"]), [Arith]);
+        assert_eq!(categories(&["--static=arith,bounds"]), [Bounds, Arith]);
+        assert_eq!(categories(&["--static=bounds, stack"]), [Bounds, Stack]);
+        assert_eq!(categories(&["--static=all"]), [Bounds, Arith, Stack]);
+        assert_eq!(categories(&["--static-stack"]), [Stack]);
+        assert_eq!(categories(&["--static=bounds", "--static-stack", "--strict"]), [Bounds, Stack]);
+        assert_eq!(categories(&["--strict", "--static=arith"]), [Arith]);
     }
 
     /// A program the front end rejects is checked again with every module of the prelude; an accepted one keeps

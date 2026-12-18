@@ -149,7 +149,8 @@ pub fn build(
     summary.eliminated += stack_plan.bounded.len();
     // the checks of integer operations are no instrumentation sites: they are counted among the checks only
     if contents.arithmetic {
-        for (item, key, entry) in checked_operations::arithmetic_entries(program, typed, bodies, hbc) {
+        let own = |f| checked_operations::is_own(program, f);
+        for (item, key, entry) in checked_operations::arithmetic_entries(program, typed, bodies, hbc, own) {
             summary.checks += 1;
             items.entry(item).or_default().push((key, entry));
         }

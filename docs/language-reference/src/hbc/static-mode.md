@@ -12,13 +12,12 @@ impl Matrix { ... }          // all methods
 @!static                     // as the first item of a module: the whole module
 ```
 
-and for whole programs with the compiler flag `--static` (`--static=bounds` corresponds to `@static(bounds)`); see
-also [Strict mode](#strict-mode). The
-static mode of a function is the strictest of the modes declared on the function, its `impl` block and its module,
-and the one given on the command line.
+and for whole programs with the compiler flag `--static`; see also [Strict mode](#strict-mode). The static mode of a
+function is the strictest of the modes declared on the function, its `impl` block and its module, and the one given on
+the command line.
 
-[Stack checks](stack.md#requiring-a-proven-stack) are not forbidden by these modes; `--static-stack` forbids them
-(*since 0.0.12, preview*).
+Static mode is about memory safety. Its arguments add further [categories](#categories) of runtime checks that are
+errors as well: `@static(bounds, arith)`, or `@static(all)` for every category.
 
 Within code in static mode, every entry of the [instrumentation report](report.md) of kind *check* (also *check (invariant)*) is a compile error
 with the entry's text, reasons and hints, the location of the `@static` attribute (or a note naming `--static`) and
@@ -35,29 +34,42 @@ list.oof:1:56: note: `Node.prev` is declared here; the reason above is about it
   note: static mode requires memory safety to be proven at compile time: the analysis could not prove that this check always succeeds, for the reasons above
 ```
 
-Bounds checks (`B`) are exempt unless `@static(bounds)` is given, because they are often intended. `@static` takes no
-other argument. *Since 0.0.6* the checks of [`assume`](assume.md) statements (`S`) are errors in static mode too: an
-assumption is checked at run time, and static mode means that no memory-safety check runs at all.
+Bounds checks (`B`) are exempt unless the category `bounds` is requested, because they are often intended. *Since
+0.0.6* the checks of [`assume`](assume.md) statements (`S`) are errors in static mode too: an assumption is checked at
+run time, and static mode means that no memory-safety check runs at all.
 
-### Arithmetic checks
+### Categories
 
-*Since 0.0.9-preview* (D-2026-12-17a). The [arithmetic checks](report.md#arithmetic-checks) of the report (`V`, `Z`:
-integer operations that may overflow or divide by zero) are not memory-safety checks, so neither static nor strict mode
-forbids them. `--static=arith` (`static = "arith"` in `poof.toml`) does, for the whole program, in addition to what
-`--static` forbids; `--static=bounds,arith` forbids bounds checks as well. Each error carries the advice of the report
-entry, with the quick fix of a missing precondition where there is one:
+*Since 0.0.9-preview* (D-2026-12-17e). The arguments of `@static` add categories of checks that are not about memory
+safety; each is an error in the item in addition to what `@static` forbids:
+
+| category | checks | since |
+|---|---|---|
+| `bounds` | the bounds checks of indexing (`B`) | 0.0.1 |
+| `arith` | the [arithmetic checks](report.md#arithmetic-checks) of the report (`V`, `Z`: integer operations that may overflow or divide by zero) | 0.0.9-preview |
+| `stack` | the [stack checks](stack.md#requiring-a-proven-stack) (`P`) of recursions whose depth is not proven | 0.0.12 (preview) |
+| `all` | every category above, and every category added later | 0.0.9-preview |
+
+The categories combine: `@static(bounds, arith)`. For the whole program the flag takes the same names,
+`--static=bounds,arith` or `--static=all` (`static = "all"` or `static = ["bounds", "stack"]` in `poof.toml`);
+several `--static` flags add up, and `--static-stack` is a short form of `--static=stack`. For the whole program,
+`stack` also fails a build whose generated code has no proven stack bound ([the stack](stack.md#requiring-a-proven-stack)).
+A category is requested only by `@static` and `--static`: `@strict` and `--strict` take none.
+
+Each error carries the advice of the report entry, with the quick fix of a missing precondition where there is one,
+the attribute that requests the category, and how to allow the checks again:
 
 ```text
 score.oof:2:39: error: static mode forbids the runtime arithmetic check Z0001 in `average`: `points / rounds` divides by a value that may be 0, and the compiler cannot prove that it is not
 score.oof:2:39: note: checked at run time: it may panic
+score.oof:1:1: note: static mode for arithmetic checks (`arith`) is declared here
   note: What is checked: before dividing, the program checks at run time that the divisor is not 0; otherwise it panics.
   note: Why it can't be proven: nothing in `average` excludes 0 for the parameter `rounds`: `points / rounds` panics when `rounds` is 0.
-  note: static mode for arithmetic, requested for the whole program (`--static=arith`), requires every integer operation to be proven at compile time not to panic
+  note: static mode for arithmetic checks requires every integer operation to be proven at compile time not to panic
   note: hint: add the precondition `rounds != 0` to the parameter `rounds` of `average` (`u32 rounds: rounds != 0`); ..
   note: hint: add the precondition `rounds != 0`
+  note: hint: to allow the arithmetic checks here again, remove `arith` (or `all`) from the arguments of the attribute
 ```
-
-There is no `@static(arith)` yet, and `--strict` does not include it.
 
 An [`unreachable`](../expr/control-flow.md#unreachable) that the compiler cannot prove (its check `N`) is an error in
 static and in strict mode (*since 0.0.12, preview*): it is a claim the program makes, and both modes require the claims
@@ -104,7 +116,7 @@ note: strict mode is declared here
 | static (`@static`, `--static`) | errors | errors | allowed |
 | `@static(bounds)`, `--static=bounds` | errors | errors | errors |
 
-Arithmetic checks are errors only with `--static=arith` ([above](#arithmetic-checks)).
+Arithmetic and stack checks are errors only where their [category](#categories) is requested.
 
 Static obligations (the emptiness of arrays of linear elements) are errors in every mode.
 

@@ -113,7 +113,7 @@ use self::body::BodyCx;
 use self::generics::Obligation;
 use self::infer::InferTable;
 use crate::datastructures::cix::CixOp;
-use crate::datastructures::instrumentation::{StaticDecl, StaticMode};
+use crate::datastructures::instrumentation::{StaticCategories, StaticCategory, StaticDecl, StaticMode, StaticOrigin};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir;
 use crate::datastructures::span::Span;
@@ -127,6 +127,7 @@ use crate::datastructures::types::ty::{Common, TyId, Types};
 use crate::passes::resolver::{Binding, Program};
 use crate::utils::diag::{Diag, Diags, Edit, Fix};
 use crate::utils::fx_hash::FxHashMap;
+use crate::utils::suggest::closest;
 use crate::utils::timing;
 
 /// Type-checks a loaded program. Errors are reported to `diags`; the result is complete (with error types and
@@ -554,42 +555,59 @@ impl<'p> Checker<'p> {
     }
 
     /// The static mode declared by the `@static` and `@strict` attributes among `attrs` (book: `hbc/static-mode.md`):
-    /// `@strict`, `@static` or `@static(bounds)`, with the attribute. Reports arguments other than `bounds`.
+    /// `@strict`, or `@static` with the categories named by its arguments (`@static(bounds, arith)`, `@static(all)`),
+    /// with the attribute. Reports arguments that name no category.
     fn static_mode(&mut self, attrs: &[ast::Attribute]) -> StaticDecl {
         let mut decl = StaticDecl::default();
         for a in attrs.iter().filter(|a| a.name.name == "strict") {
             if let Some(arg) = a.args.first() {
                 let d = Diag::error(self.module, arg.span, "`@strict` takes no arguments")
                     .local_label(a.span, "strict mode is declared here")
-                    .note("`@strict` forbids every runtime check the compiler would insert, except bounds checks")
+                    .note("`@strict` forbids every memory-safety check the compiler would insert; it requests no \
+                           further categories of checks")
                     .hint("write `@strict`, or `@static(bounds)` to forbid bounds checks as well");
                 self.diags.push(d);
             }
-            decl = decl.max(StaticDecl { mode: StaticMode::Strict, attr: Some((self.module, a.span)) });
+            let origin = StaticOrigin::Attribute(self.module, a.span);
+            decl = decl.max(StaticDecl::new(StaticMode::Strict, StaticCategories::default(), origin));
         }
         for a in attrs.iter().filter(|a| a.name.name == "static") {
-            let mut mode = StaticMode::Checks;
-            for arg in &a.args {
-                match &arg.kind {
-                    ast::ExprKind::Path { path, type_args }
-                        if type_args.is_empty() && path.segments.len() == 1 && path.segments[0].name == "bounds" =>
-                    {
-                        mode = StaticMode::ChecksAndBounds
-                    }
-                    _ => {
-                        let msg = "the only argument of `@static` is `bounds` (`@static(bounds)`)";
-                        let d = Diag::error(self.module, arg.span, msg)
-                            .local_label(a.span, "static mode is declared here")
-                            .note("`@static` forbids every remaining runtime check except bounds checks; \
-                                   `@static(bounds)` forbids bounds checks too")
-                            .hint("write `@static` or `@static(bounds)`");
-                        self.diags.push(d);
-                    }
-                }
-            }
-            decl = decl.max(StaticDecl { mode, attr: Some((self.module, a.span)) });
+            let categories = a.args.iter().fold(StaticCategories::default(), |set, arg| {
+                set.union(self.static_category_arg(a, arg).unwrap_or_default())
+            });
+            let origin = StaticOrigin::Attribute(self.module, a.span);
+            decl = decl.max(StaticDecl::new(StaticMode::Checks, categories, origin));
         }
         decl
+    }
+
+    /// The categories the argument `arg` of the `@static` attribute `attr` requests: one category, or all for `all`.
+    /// Reports any other argument.
+    fn static_category_arg(&mut self, attr: &ast::Attribute, arg: &ast::Expr) -> Option<StaticCategories> {
+        let name = match &arg.kind {
+            ast::ExprKind::Path { path, type_args } if type_args.is_empty() && path.segments.len() == 1 => {
+                Some(path.segments[0].name.as_str())
+            }
+            _ => None,
+        };
+        let categories = name.and_then(StaticCategories::parse);
+        if categories.is_none() {
+            let msg = format!("the arguments of `@static` are {}", StaticCategories::EXPECTED);
+            let d = Diag::error(self.module, arg.span, msg)
+                .label(self.module, arg.span, "this names no category of runtime checks")
+                .local_label(attr.span, "static mode is declared here")
+                .note("`@static` forbids every remaining memory-safety check; its arguments add the bounds checks \
+                       (`bounds`), the integer operations that may panic (`arith`), the stack checks of unbounded \
+                       recursion (`stack`), or all of them (`all`)")
+                .hint("write `@static`, or name the categories to forbid as well, e.g. `@static(bounds, arith)`");
+            let names = StaticCategory::ALL.map(StaticCategory::name);
+            let d = match name.and_then(|n| closest(n, names.into_iter().chain(["all"]))) {
+                Some(similar) => d.hint(format!("did you mean `{similar}`?")),
+                None => d,
+            };
+            self.diags.push(d);
+        }
+        categories
     }
 
     fn def_of(&self, module: ModuleId, node: ast::NodeId) -> Option<DefId> {
