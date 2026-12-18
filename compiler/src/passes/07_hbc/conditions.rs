@@ -250,7 +250,7 @@ fn conjunct_facts(cx: &Facts, s: &State, c: &CondExpr<Place>) -> Vec<facts::Fact
             CondExpr::Cmp(op, a, b) => (*op, a, b, false),
             _ => return Vec::new(),
         },
-        CondExpr::Test(t) => return term_val(cx, s, t).map(|v| vec![facts::Fact::Same(v, Val::Int(1))]).unwrap_or_default(),
+        CondExpr::Test(t) => return term_val(cx, s, t).map(|v| vec![facts::Fact::same(v, Val::Int(1))]).unwrap_or_default(),
         _ => return Vec::new(),
     };
     let float = is_float(cx, a);

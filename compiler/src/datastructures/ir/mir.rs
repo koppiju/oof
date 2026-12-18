@@ -138,7 +138,7 @@ pub struct Origin {
 // PLACES AND OPERANDS
 // ------------------------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Place {
     pub local: Local,
     pub projection: Vec<Projection>,
@@ -223,7 +223,7 @@ impl Place {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Projection {
     /// field by index
     Field(u32),

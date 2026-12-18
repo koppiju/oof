@@ -48,7 +48,7 @@
 //! serves checks); then the lifetime analysis runs on what remains (it needs to know which runtime operations
 //! still read the metadata of a local; its type-level filter uses the result of the uncounted-holder analysis,
 //! which does not depend on `L`/`R` verdicts), then link counts (`l`) are erased where no remaining
-//! lifetime or relocation check can observe them, and the checks of `assume` statements are classified. Finally
+//! lifetime, relocation or isolation check can observe them, and the checks of `assume` statements are classified. Finally
 //! the arithmetic proven not to overflow loses its overflow check, and loops whose index arithmetic grows with the
 //! loop counter are versioned. Header elision looks at the final bodies.
 //!

@@ -30,7 +30,7 @@ pub enum CondExpr<B = TermBase> {
 }
 
 /// A comparison operator of a condition.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum CmpOp {
     Eq,
     Ne,

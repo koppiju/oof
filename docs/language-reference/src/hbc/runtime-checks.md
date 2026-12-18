@@ -44,7 +44,7 @@ Since 0.0.6 its emptiness is a static obligation (D100): an array not proven emp
 
 | Code | Bookkeeping | Maintains | Needed by |
 |---|---|---|---|
-| `l` | increment / decrement of a link count; exposure of the target of a link converted to a raw pointer (*since 0.0.7*, see [Unsafe code](../unsafe.md#obligations-towards-hybrid-borrow-checking)) | link count of the target root | `L`, `R` |
+| `l` | increment / decrement of a link count; exposure of the target of a link converted to a raw pointer (*since 0.0.7*, see [Unsafe code](../unsafe.md#obligations-towards-hybrid-borrow-checking)) | link count of the target root | `L`, `R`, `T` |
 | `a` | registration of a held view (of a `lock` block, or of a context for as long as it runs) | access state of the root | `A` |
 | `o` | update of the ownership parent (or root, see [the ownership forest](ownership-forest.md#representations)) | ownership parent (root) of a heap object | `O` (not with `--ownership-repr=descent`, *since 0.0.6*) |
 

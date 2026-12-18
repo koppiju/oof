@@ -16,8 +16,13 @@
 //!
 //! Integer constants (and `u1`, `char`) are [`Val::Int`]; facts between integers are normalized to non-strict
 //! constraints (`a < b` is `a <= b - 1`).
+//!
+//! *Determinism.* The join is the intersection of fact sets, so the same knowledge must have one representation on
+//! every path: the symmetric facts `Same` and `Ne` keep their values in order ([`Fact::same`], [`Fact::ne`]), and
+//! states are ordered sets, so that every choice made while iterating over a state (the value a dead one is renamed
+//! to in [`kill`], the target of a link in [`Facts::normalize`]) is the same in every run.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::super::summaries::{destroyed_places, runs_destructors};
 use super::super::types::TypeRel;
@@ -30,7 +35,7 @@ use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermBase};
 use crate::datastructures::types::ty::TyKind;
 
 /// A value the analysis reasons about.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Val {
     /// the value at a place (without index projections)
     At(Place),
@@ -57,13 +62,13 @@ impl Val {
 }
 
 /// A fact about values.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Fact {
-    /// the two values are the same
+    /// the two values are the same (in order: built by [`Fact::same`])
     Same(Val, Val),
     /// `a <= b + k` (`a < b + k` if `strict`; only floats have strict facts)
     Le { a: Val, b: Val, k: i128, strict: bool },
-    /// `a != b`
+    /// `a != b` (in order: built by [`Fact::ne`])
     Ne(Val, Val),
     /// the `u1` local holds whether `a op b` holds (`float`: the operands are floats)
     Cmp { c: Local, op: CmpOp, a: Val, b: Val, float: bool },
@@ -75,6 +80,16 @@ pub(crate) enum Fact {
 }
 
 impl Fact {
+    /// The fact that `a` and `b` are the same, with the values in order (one representation per pair).
+    pub fn same(a: Val, b: Val) -> Fact {
+        if b < a { Fact::Same(b, a) } else { Fact::Same(a, b) }
+    }
+
+    /// The fact that `a` and `b` differ, with the values in order.
+    pub fn ne(a: Val, b: Val) -> Fact {
+        if b < a { Fact::Ne(b, a) } else { Fact::Ne(a, b) }
+    }
+
     /// The values the fact mentions (for implied facts, those of the fact; the condition is checked separately).
     pub fn vals(&self) -> Vec<&Val> {
         match self {
@@ -87,9 +102,9 @@ impl Fact {
     /// The fact with every value replaced by `f(value)`.
     fn map_vals(&self, f: &dyn Fn(&Val) -> Val) -> Fact {
         match self {
-            Fact::Same(a, b) => Fact::Same(f(a), f(b)),
+            Fact::Same(a, b) => Fact::same(f(a), f(b)),
             Fact::Le { a, b, k, strict } => Fact::Le { a: f(a), b: f(b), k: *k, strict: *strict },
-            Fact::Ne(a, b) => Fact::Ne(f(a), f(b)),
+            Fact::Ne(a, b) => Fact::ne(f(a), f(b)),
             Fact::Cmp { c, op, a, b, float } => Fact::Cmp { c: *c, op: *op, a: f(a), b: f(b), float: *float },
             Fact::Points(l, p) => Fact::Points(*l, p.clone()),
             Fact::Implied { c, value, fact } => Fact::Implied { c: *c, value: *value, fact: Box::new(fact.map_vals(f)) },
@@ -105,7 +120,8 @@ impl Fact {
     }
 }
 
-pub(crate) type State = HashSet<Fact>;
+/// The facts known at a point (ordered: see the determinism note of the module).
+pub(crate) type State = BTreeSet<Fact>;
 
 /// The facts of a comparison `a op b` that holds.
 pub(crate) fn relation(op: CmpOp, a: Val, b: Val, float: bool) -> Vec<Fact> {
@@ -115,8 +131,8 @@ pub(crate) fn relation(op: CmpOp, a: Val, b: Val, float: bool) -> Vec<Fact> {
     };
     match op {
         CmpOp::Eq if float => vec![le(a.clone(), b.clone(), false), le(b, a, false)],
-        CmpOp::Eq => vec![Fact::Same(a.clone(), b.clone()), le(a.clone(), b.clone(), false), le(b, a, false)],
-        CmpOp::Ne => vec![Fact::Ne(a, b)],
+        CmpOp::Eq => vec![Fact::same(a.clone(), b.clone()), le(a.clone(), b.clone(), false), le(b, a, false)],
+        CmpOp::Ne => vec![Fact::ne(a, b)],
         CmpOp::Lt => vec![le(a, b, true)],
         CmpOp::Le => vec![le(a, b, false)],
         CmpOp::Gt => vec![le(b, a, true)],
@@ -314,7 +330,7 @@ impl<'r> Facts<'r> {
     /// copies become exact differences); differences and comparisons end.
     fn shift(&self, s: &mut State, target: &Place, k: i128) {
         let v = Val::At(target.clone());
-        let (about, rest): (Vec<Fact>, Vec<Fact>) = s.drain().partition(|f| f.vals().contains(&&v) || f.condition().is_some_and(|c| Some(c) == target.whole_local()));
+        let (about, rest): (Vec<Fact>, Vec<Fact>) = std::mem::take(s).into_iter().partition(|f| f.vals().contains(&&v) || f.condition().is_some_and(|c| Some(c) == target.whole_local()));
         *s = rest.into_iter().collect();
         if target.has_deref() {
             self.kill_volatile(s);
@@ -335,17 +351,17 @@ impl<'r> Facts<'r> {
         let whole = dest.whole_local();
         match rv {
             Rvalue::Use(o) => {
-                let mut out: Vec<Fact> = self.val(s, o).map(|v| Fact::Same(d, v)).into_iter().collect();
+                let mut out: Vec<Fact> = self.val(s, o).map(|v| Fact::same(d, v)).into_iter().collect();
                 // a copy of a slice has its length
                 let slice = self.rel.place_ty(&self.body.locals, dest).is_some_and(|t| matches!(self.rel.kind(t), TyKind::Slice { .. }));
                 if let (true, Some(p)) = (slice, o.place())
                     && let (Some(a), Some(b)) = (self.len_val(s, dest), self.len_val(s, p))
                 {
-                    out.push(Fact::Same(a, b));
+                    out.push(Fact::same(a, b));
                 }
                 out
             }
-            Rvalue::Len(p) => self.len_val(s, p).map(|v| vec![Fact::Same(d, v)]).unwrap_or_default(),
+            Rvalue::Len(p) => self.len_val(s, p).map(|v| vec![Fact::same(d, v)]).unwrap_or_default(),
             Rvalue::Binary(op, a, b) | Rvalue::UncheckedBinary(op, a, b) => {
                 let (Some(va), Some(vb)) = (self.val(s, a), self.val(s, b)) else { return Vec::new() };
                 if let (Some(cmp), Some(c)) = (cmp_of(*op), whole) {
@@ -374,7 +390,7 @@ impl<'r> Facts<'r> {
                 .enumerate()
                 .filter_map(|(i, o)| {
                     let field = self.place_val(s, &dest.project(Projection::Field(i as u32)))?;
-                    Some(Fact::Same(field, self.val(s, o)?))
+                    Some(Fact::same(field, self.val(s, o)?))
                 })
                 .collect(),
             Rvalue::Link { place, .. } => match whole {
@@ -383,7 +399,7 @@ impl<'r> Facts<'r> {
             },
             Rvalue::SliceOf { place, lo: Operand::Const(Const::Int { value: 0, .. }), hi: None, .. } => {
                 let (Some(slice), Some(len)) = (self.len_val(s, dest), self.len_val(s, place)) else { return Vec::new() };
-                vec![Fact::Same(slice, len)]
+                vec![Fact::same(slice, len)]
             }
             _ => Vec::new(),
         }
@@ -426,7 +442,7 @@ impl<'r> Facts<'r> {
             }
         }
         if let Some(v) = self.place_val(&s, &Place::local(c)) {
-            out.insert(Fact::Same(v, Val::Int(value as i128)));
+            out.insert(Fact::same(v, Val::Int(value as i128)));
         }
         out
     }
@@ -455,7 +471,7 @@ impl<'r> Facts<'r> {
     pub fn switch(&self, s: &State, value: &Operand, k: u128) -> State {
         let mut out = s.clone();
         if let Some(v) = self.val(s, value) {
-            out.insert(Fact::Same(v, Val::Int(k as i128)));
+            out.insert(Fact::same(v, Val::Int(k as i128)));
         }
         out
     }
@@ -506,7 +522,7 @@ fn axioms(rel: &TypeRel, body: &Body) -> Vec<(Place, CondExpr<Place>)> {
 /// (`dead_local`: link targets, conditions). A fact about a value that is the same as one that does not change is
 /// kept as a fact about that one: it held for both before, and the other one keeps its value.
 fn kill(s: &mut State, dead: &dyn Fn(&Val) -> bool, dead_local: &dyn Fn(Local) -> bool) {
-    let mut subst: std::collections::HashMap<Val, Val> = std::collections::HashMap::new();
+    let mut subst: BTreeMap<Val, Val> = BTreeMap::new();
     for f in s.iter() {
         if let Fact::Same(a, b) = f {
             for (x, y) in [(a, b), (b, a)] {
