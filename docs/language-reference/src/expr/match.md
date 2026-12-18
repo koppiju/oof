@@ -144,9 +144,9 @@ selected — that is, after its guard has succeeded:
 - This holds for an optional place reached through a link as well (`*l`, `l.f`): moving out of it leaves `none`,
   which requires the place to be mutable (a `&mut` link); through an immutable link only copy types can be bound.
 - If the scrutinee is a *link to an optional* (`&?T` or `&mut ?T`), the optional it links to is matched without
-  moving: bindings of copy types receive copies; a binding of an owner type receives a link `&T` to the owned object
-  (`&mut T` for an owner `*mut T` through a `&mut` link that is not frozen). The same holds for an enum place reached
-  through a link.
+  moving: bindings of copy types receive copies (except `mut` bindings through a `&mut` link, see below); a binding
+  of an owner type receives a link `&T` to the owned object (`&mut T` for an owner `*mut T` through a `&mut` link
+  that is not frozen). The same holds for an enum place reached through a link.
 - A binding of any other move type through a link is bound *in place* (*since 0.0.6*): like the binding of a
   [`lock` block](../hbc/links-views.md#held-views), it denotes the matched part itself (`p.x`, `p.f()`, `&p` act on
   the payload inside the matched value), it is in scope only in its arm, and it cannot be moved out of. The arm
@@ -209,6 +209,34 @@ The compiler points there instead of to `mut e`: assigning to such an immutable 
 { e.count += 1 }`) is an error whose hint is to match `&mut this.slots[i]`, and a `mut` binding of this kind that is
 only assigned to — never read, moved or linked afterwards — gets the warning that its changes are lost, with the
 same hint. Moving the value out and back (`this.slots[i] = some(e)`) or matching a temporary value is not affected.
+
+A payload of a copy type is changed in place in the same way (*since 0.0.8*, D187): through a `&mut` link that
+is not frozen, a binding declared `mut` is bound in place like a move-type payload, so assigning to it changes the
+matched value. Without `mut` the binding cannot be assigned and stays a copy; through a `&` link or by value, a
+`mut` binding is a copy the arm may change freely:
+
+```oof
+enum Json(Num(i64), Str([]char))
+
+u0 double(&mut Json j) {
+    if Num(mut n) = j { n = n * 2 }                       // changes the number inside *j
+}
+
+u0 bump(&mut ?u32 count) {
+    if some(mut c) = count { c += 1 }                     // changes the optional itself
+}
+
+u32 steps(&Json j) {
+    mut k := 0u32
+    if Num(mut n) = j { while n > 0 { n -= 1; k += 1 } }  // a copy: *j is not changed
+    k
+}
+```
+
+Like every in-place binding, such a binding makes the arm hold an exclusive view of the matched value; to change
+the value through another path in the arm (`*j = Json::Str("x")`), bind the payload without `mut`. Fields bound by
+copy are read before the arm's view is held, so a pattern may bind one field in place and copy another
+(`Items(items, next) => items.push(next)`).
 
 ## Guards
 

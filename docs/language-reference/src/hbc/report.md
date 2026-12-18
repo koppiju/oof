@@ -17,7 +17,7 @@ Each entry consists of
 | Field | Content |
 |---|---|
 | identifier | category code and number, e.g. `L0003`; see below |
-| kind | *check*, *check (assumed)* (the check of an [`assume`](assume.md), `S`, listed only with `--report=all`), *test* (a [memory predicate](assume.md#memory-predicates) outside of `assume`), *bookkeeping*, *unsafe* or *blocking* (an operation that may wait for another thread, `K`) |
+| kind | *check*, *check (assumed)* (the check of an [`assume`](assume.md), `S`, listed only with `--report=all`), *check (invariant)* (a check that states an invariant of the program's data, see [below](#invariants-and-gaps), *since 0.0.8*), *test* (a [memory predicate](assume.md#memory-predicates) outside of `assume`), *bookkeeping*, *unsafe* or *blocking* (an operation that may wait for another thread, `K`) |
 | category | lifetime, relocation, access, ownership, bounds, isolation, deadlock, stack ([the stack](stack.md), *since 0.0.8*), blocking, or condition (an assumed condition) |
 | location | the source location of the operation that is instrumented |
 | operation | what is being done, e.g. "destroying `head` at the end of the scope" |
@@ -155,6 +155,7 @@ reason under `reasons`, what it means for the proof under `unproven`); the kinds
 | *metadata use* | another runtime operation (an access or ownership check or its bookkeeping) reads the metadata of the local variable, so it keeps its header and the links into it stay counted |
 | *maybe some* | an optional is destroyed or overwritten where the compiler cannot show that it is `none` (when it is, nothing is destroyed and no check is needed, D132) |
 | *assumed* | the program assumes the condition of an [`assume`](assume.md) statement, which the analysis does not prove |
+| *removal* | the destroyed value was removed from a structure that stays alive; it marks the check as an [invariant](#invariants-and-gaps) (*since 0.0.8*) |
 
 An access check (`A`) is worded after what holds the view it guards against, since each needs a different fix: a
 `lock` block (access the value through the block's binding), a match arm that binds in place (copy what is needed out
@@ -197,6 +198,34 @@ no match arm binding in place holds a conflicting view of the value
 
 The reason *unused link* of earlier versions is gone since 0.0.6: a link variable that is not used after a check has
 ended at its last use (see [How long a link lives](lifetime.md#how-long-a-link-lives)).
+
+## Invariants and gaps
+
+*Since 0.0.8 (D187).* Most remaining checks are gaps of the analysis: the program is safe for a reason the compiler
+does not see, and a rewrite (or a better compiler) removes them. Some checks are different: they state an invariant
+of the program's data that no reading of the code around the check can establish. The report marks the clear case
+of these as kind *check (invariant)* (and counts them in the summary, `2 checks (1 invariant, ..)`): a lifetime
+check on an object **removed from a structure that stays alive** and is reached through a link or an owner —
+moved out of a field or an element there (`if some(n) = b.next`, `victim := *link`, an overwrite of
+`this.items[i]`), or popped from such a growable array (`this.units.pop()`) — that stays only because links stored
+in other objects may point to it. Whether such a link is left behind depends on what the
+structure contains: "no unit targets a dead unit", "no transfer refers to the closed account". In C this is where a
+dangling pointer would be left; the check stops the program instead.
+
+```oof
+u0 mut.bury(usize i: i < this.units.len) {
+    last := this.units.len - 1
+    swap(&mut this.units[i], &mut this.units[last])
+    discard this.units.pop()    // L0001, check (invariant): other units may still target the removed one
+}
+```
+
+Such a check is worth keeping, or making explicit: test `unlinked(..)` of the object first and handle the other case
+(`if !unlinked(*this.units[i]) { return false }`), so that the check never fails. The criterion is deliberately
+narrow: a check on a removed object with another reason as well (a path join, a parameter, an optional that may not
+be `none`), or the removal of a whole group (`dead` blocks collected in a local array and destroyed at the end of
+its scope), keeps the kind *check* even where it states an invariant too. A check of kind *check (invariant)* is
+still an error in [static mode](static-mode.md).
 
 ## Lifetime checks of live link variables
 
@@ -259,11 +288,11 @@ instrumentation, so they do not change when the analysis proves more.
 
 `--report=json` produces the same information in a machine-readable format, suitable for comparing the reports of
 two versions of a program. It keeps one entry per operation, with the fields `id`, `kind` (`"check"`, `"check
-(assumed)"`, `"test"`, `"bookkeeping"`, `"unsafe"` or `"blocking"`), `category`, `location`, `operation`, `message`
+(assumed)"`, `"check (invariant)"`, `"test"`, `"bookkeeping"`, `"unsafe"` or `"blocking"`), `category`, `location`, `operation`, `message`
 and `explanation` (the sentences shown on the terminal), `checks`, `reasons` and `unproven` (the same as short
 phrases), `hints` and `observed_by` (*since 0.0.7*: for bookkeeping, the reported operations that read
 it, as `{"item": "Node::append", "check": "L0001"}`, the assumption `S0001` for a test in an `assume`); the
-`summary` counts `checks` (the assumed ones included), `assumed`, `bookkeeping`, `unsafe`, `blocking` and `tests`,
+`summary` counts `checks` (the assumed ones and the invariants included), `assumed`, `invariant` (*since 0.0.8*), `bookkeeping`, `unsafe`, `blocking` and `tests`,
 besides the numbers of functions and of instrumented, eliminated and disabled operations. *Since 0.0.6* the field
 `unsafe` replaces `assumptions`. *Since 0.0.8* the `summary` also counts `stack_checks` (the [stack checks](stack.md#stack-checks),
 included in `checks`), and the report of `oofc build` has a field `stack` with the [stack bounds](stack.md#bounds):

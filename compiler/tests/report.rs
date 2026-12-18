@@ -206,3 +206,24 @@ fn access_check_names_types_as_written() {
     let (advice, _) = check_output("match_in_place_callback_conflict.oof", &["--report"]);
     assert!(advice.contains("a value of type `Opt`") && !advice.contains("`T`"), "{advice}");
 }
+
+/// D187: the removal of a unit other units may target is an invariant of the data, not a gap of the analysis: its
+/// check has the kind `check (invariant)` (in JSON and in the text form), the summaries count it, and its
+/// explanation says so.
+#[test]
+fn invariant_checks_are_marked() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let compiled = compile(&root.join("tests/programs/user_game.oof"), None, Options::default()).expect("compiles");
+    let json: serde_json::Value = serde_json::from_str(&report::json::render(&compiled.report)).expect("valid json");
+    assert_eq!(json["summary"]["invariant"], 1);
+    let entries = json["items"].as_array().unwrap().iter().flat_map(|i| i["entries"].as_array().unwrap());
+    let invariant: Vec<_> = entries.filter(|e| e["kind"] == "check (invariant)").collect();
+    assert_eq!(invariant.len(), 1, "{invariant:?}");
+    assert_eq!(invariant[0]["category"], "lifetime");
+    let text = report::text::render(&compiled.report);
+    assert!(text.contains("check (invariant) lifetime"), "{text}");
+    assert!(text.contains("What kind of check: an invariant of your data structure"), "{text}");
+    assert!(text.contains("checks (1 invariant, with"), "{text}");
+    let (_, summary) = check_output("user_game.oof", &["--report"]);
+    assert!(summary.contains("(1 invariant, with"), "{summary}");
+}

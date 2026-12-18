@@ -1,0 +1,37 @@
+//@ run
+//@ report: 0 checks (with 0 bookkeeping operations), 0 unsafe in 0 functions
+// D187: a `mut` binding of a copy payload matched through a mutable link is bound in place, so assigning to it
+// changes the matched value (an enum payload, an optional, an element of an array). Through a shared link it is a
+// copy that the arm may change freely.
+use std.io
+enum J(Num(i64 n), Two(i64 a, i64 b), Txt([]char s))
+struct Counter(?i64 c)
+u0 bump(&mut Counter k) { if some(mut c) = &mut k.c { c += 1 } }
+i64 count_down(&J j) {
+    mut steps := 0
+    if Num(mut n) = j { while n > 0 { n -= 1; steps += 1 } }
+    steps
+}
+u0 clamp(&mut J j) {
+    match j {
+        Num(mut n) if n > 100 => { n = 100 }
+        Two(mut a, b) => { a = a + b }
+        _ => {}
+    }
+}
+u8 main() {
+    mut k := Counter(some(1))
+    bump(&mut k)
+    if some(c) = k.c { io::println(f"c {c}") }
+    mut j := J::Num(500)
+    io::println(f"steps {count_down(&j)}")
+    clamp(&mut j)
+    if Num(n) = &j { io::println(f"n {n}") }
+    mut t := J::Two(1, 2)
+    clamp(&mut t)
+    if Two(a, b) = &t { io::println(f"two {a} {b}") }
+    mut arr := new [J::Num(7), J::Num(200)]
+    for x in &mut arr { if Num(mut n) = x { n = n + 1 } }
+    for x in &arr { if Num(n) = x { io::println(f"arr {n}") } }
+    0
+}

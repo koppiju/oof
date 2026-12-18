@@ -10,6 +10,12 @@ use std::collections::BTreeSet;
 use crate::datastructures::instrumentation::{EntryKind, Reason, ReasonKind, ReportEntry, ViewHolder};
 use crate::datastructures::ir::mir::RtKind;
 
+/// The note of a check that states an invariant of the program's data structure (D187).
+const INVARIANT: &str = "What kind of check: an invariant of your data structure rather than a gap of the \
+                         compiler's analysis. An object removed from a structure must not stay linked from what \
+                         remains, and whether it is depends on the data the program has built, not on the code \
+                         around the removal (a C program would leave a dangling pointer here).";
+
 /// What a check (or the test of a memory predicate) of kind `kind` with these reasons verifies at run time; `None`
 /// for bookkeeping and blocking operations.
 pub fn checks(kind: RtKind, reasons: &[Reason]) -> Option<String> {
@@ -160,7 +166,7 @@ fn missing_fact(kind: ReasonKind) -> Option<&'static str> {
             "other runtime checks read what is recorded about this variable at run time, so links into it are counted"
         }
         // the reason says it all
-        ReasonKind::DynamicIndex | ReasonKind::MaybeSome | ReasonKind::HeldView => return None,
+        ReasonKind::DynamicIndex | ReasonKind::MaybeSome | ReasonKind::HeldView | ReasonKind::Removal => return None,
     })
 }
 
@@ -244,14 +250,14 @@ pub fn message(entry: EntryKind, kind: Option<RtKind>, operation: &str, reasons:
         // the operation says that it may wait
         (EntryKind::Blocking, _) => operation.to_string(),
         // "destroying `x`, `y` at the end of the scope" destroys several values
-        (EntryKind::Check, Some(RtKind::LifetimeCheck)) if operation.contains("`, `") => {
+        (EntryKind::Check | EntryKind::InvariantCheck, Some(RtKind::LifetimeCheck)) if operation.contains("`, `") => {
             format!("{operation}, and the compiler cannot prove that no link still points into them")
         }
-        (EntryKind::Check, Some(k)) => match goal(k, reasons) {
+        (EntryKind::Check | EntryKind::InvariantCheck, Some(k)) => match goal(k, reasons) {
             Some(goal) => format!("{operation}, and the compiler cannot prove {goal}"),
             None => operation.to_string(),
         },
-        (EntryKind::Check, None) => operation.to_string(),
+        (EntryKind::Check | EntryKind::InvariantCheck, None) => operation.to_string(),
     }
 }
 
@@ -267,6 +273,9 @@ pub fn explanation(entry: EntryKind, kind: RtKind, reasons: &[Reason]) -> Vec<St
                 .to_string(),
         ),
         _ => out.extend(checked(kind, reasons).map(|c| format!("What is checked: {c}"))),
+    }
+    if entry == EntryKind::InvariantCheck {
+        out.push(INVARIANT.to_string());
     }
     let why = match entry {
         EntryKind::Bookkeeping => "Why it is needed",
@@ -346,6 +355,12 @@ pub fn hints(kind: RtKind, reasons: &[Reason], bindings: &[String]) -> Vec<Strin
                     "clear the links into the object before it is destroyed (for example, set \
                      the `prev` fields that point to it to `none`), test that an optional is `none` before \
                      overwriting it, or keep the linked objects in one destruction group.",
+                );
+            }
+            if has(ReasonKind::Removal) {
+                out.push(
+                    "to refuse the removal of a linked object instead of stopping, test it first \
+                     (`if !unlinked(*a[i]) { return false }`): the check stays, but it no longer fails.",
                 );
             }
             if has(ReasonKind::HeapTarget) {

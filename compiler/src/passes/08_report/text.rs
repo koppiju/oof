@@ -21,6 +21,10 @@
 //!   S0001  check (assumed) condition       a.oof:4:5
 //!          the program assumes `n > 0`, and checks it at run time
 //! ```
+//!
+//! Checks that state an invariant of a data structure rather than a gap of the analysis (D187: a removal of an object
+//! that links stored in other objects may point to) are of kind `check (invariant)`, counted the same way
+//! (`3 checks (1 invariant, with ..)`).
 
 use std::fmt::Write as _;
 
@@ -66,10 +70,7 @@ fn entry(s: &mut String, e: &ReportEntry) {
 /// `1 check (with 3 bookkeeping operations), 0 unsafe in 1 function`, ending with a newline.
 pub fn summary(sum: &ReportSummary) -> String {
     let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    let assumed = match sum.assumed {
-        0 => String::new(),
-        a => format!("{a} assumed, "),
-    };
+    let assumed = kinds_of_checks(sum);
     let optional = |n: usize, one: &str, many: &str| if n == 0 { String::new() } else { format!(", {}", plural(n, one, many)) };
     format!(
         "{} ({assumed}with {}), {} unsafe{}{} in {}{}\n",
@@ -81,6 +82,23 @@ pub fn summary(sum: &ReportSummary) -> String {
         plural(sum.functions, "function", "functions"),
         disabled_note(sum),
     )
+}
+
+/// `1 assumed, 2 invariants, ` (the checks of `assume` statements and those that state an invariant of a data
+/// structure, D187), or empty: the start of the parenthesis after the number of checks in both summaries.
+pub fn kinds_of_checks(sum: &ReportSummary) -> String {
+    let mut out = String::new();
+    if sum.assumed > 0 {
+        let _ = write!(out, "{} assumed, ", sum.assumed);
+    }
+    match sum.invariant {
+        0 => {}
+        1 => out.push_str("1 invariant, "),
+        n => {
+            let _ = write!(out, "{n} invariants, ");
+        }
+    }
+    out
 }
 
 /// `; N ownership cycle checks disabled ...` if `--no-cycle-checks` removed checks, else empty: appended to both

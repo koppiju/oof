@@ -200,6 +200,11 @@ pub enum ReasonKind {
     /// detail names the place. A missing fact rather than a cause: the report lists it as the reason the check is
     /// not proven
     MaybeSome,
+    /// the destroyed value was removed from a structure that stays alive (moved out of a part of another value, or
+    /// popped from an array), and only links stored in objects may point into it: whether such links are left
+    /// depends on the contents of the structure, not on the code around the removal. Marks the check as an
+    /// invariant of the data structure (D187) rather than a gap of the analysis; the detail names the structure
+    Removal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -328,6 +333,10 @@ pub enum EntryKind {
     /// the check of an `assume` statement (`S`)
     #[serde(rename = "check (assumed)")]
     AssumedCheck,
+    /// a check that states an invariant of the program's data structure rather than a gap of the analysis
+    /// (D187): see [`ReasonKind::Removal`]
+    #[serde(rename = "check (invariant)")]
+    InvariantCheck,
     Bookkeeping,
     /// an `unsafe` context (`U`): memory safety is assumed there, not checked
     Unsafe,
@@ -342,6 +351,7 @@ impl EntryKind {
         match self {
             EntryKind::Check => "check",
             EntryKind::AssumedCheck => "check (assumed)",
+            EntryKind::InvariantCheck => "check (invariant)",
             EntryKind::Bookkeeping => "bookkeeping",
             EntryKind::Unsafe => "unsafe",
             EntryKind::Blocking => "blocking",
@@ -425,6 +435,8 @@ pub struct ReportSummary {
     pub checks: usize,
     /// checks of `assume` statements
     pub assumed: usize,
+    /// checks that state an invariant of a data structure ([`EntryKind::InvariantCheck`])
+    pub invariant: usize,
     pub bookkeeping: usize,
     /// `unsafe` contexts (`U` entries)
     #[serde(rename = "unsafe")]

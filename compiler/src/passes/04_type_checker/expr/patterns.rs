@@ -128,7 +128,7 @@ impl<'p> Checker<'p> {
                     self.emit(d);
                 }
                 bound.push((name.name.clone(), name.span));
-                let (mode, lty) = self.binding_mode(name, ty, cx);
+                let (mode, lty) = self.binding_mode(name, *is_mut, ty, cx);
                 let l = self.b.add_local(&name.name, lty, *is_mut, LocalKind::Binding, name.span);
                 if let (BindingMode::Value, Some(place)) = (mode, cx.place)
                     && !self.is_copy(lty)
@@ -458,9 +458,15 @@ impl<'p> Checker<'p> {
         self.add_pat(kind, ty, span, origin)
     }
 
-    /// How the binding `name` of a part of type `ty` obtains its value, and the type of the bound variable.
-    fn binding_mode(&mut self, name: &ast::Ident, ty: TyId, cx: &PatCtx) -> (BindingMode, TyId) {
+    /// How the binding `name` (declared `mut` if `is_mut`) of a part of type `ty` obtains its value, and the type of
+    /// the bound variable.
+    fn binding_mode(&mut self, name: &ast::Ident, is_mut: bool, ty: TyId, cx: &PatCtx) -> (BindingMode, TyId) {
         if self.is_copy(ty) {
+            // a `mut` binding of a copy payload matched through a mutable link is bound in place (D187): assigning
+            // to it changes the matched value, as for a move-type payload (a copy would silently lose the change)
+            if is_mut && self.binds_in_place(cx) {
+                return (BindingMode::Link { mutable: true, in_place: true }, self.types.link(true, ty));
+            }
             // a mutable link copied out of a frozen value only reads
             let ty = if cx.frozen { self.freeze_ty(ty, false) } else { ty };
             return (BindingMode::Value, ty);
@@ -490,6 +496,13 @@ impl<'p> Checker<'p> {
         // parts moved out of a frozen value stay frozen
         let ty = if cx.frozen { self.freeze_ty(ty, cx.frozen_owners) } else { ty };
         (BindingMode::Value, ty)
+    }
+
+    /// Whether a part matched in the context `cx` can be bound in place and written: it is reached through a
+    /// mutable link that is not frozen, and it is not an element of a tuple outside of any payload (those are bound
+    /// as ordinary links, see [`Self::binding_mode`]).
+    fn binds_in_place(&self, cx: &PatCtx) -> bool {
+        cx.binds_links && cx.mutable && !cx.frozen && (!cx.in_tuple || cx.in_payload)
     }
 
     fn report_optional_pat_mismatch(&mut self, ty: TyId, span: Span) {

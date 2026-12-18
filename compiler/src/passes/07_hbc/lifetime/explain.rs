@@ -6,7 +6,10 @@
 //! holder). After the check, the first uses of the holder and its end (the end of its scope, or an assignment
 //! replacing the whole link, unless it ends right at its last use) show how long the link lives.
 
-use crate::datastructures::ir::mir::{Body, InstrId, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind};
+use crate::datastructures::ir::hir::Intrinsic;
+use crate::datastructures::ir::mir::{
+    Body, Callee, InstrId, Local, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind,
+};
 use crate::datastructures::span::Span;
 use crate::passes::mir_build::{predecessors, successors};
 
@@ -210,6 +213,46 @@ pub(crate) fn moved_out_of(body: &Body, l: Local) -> Option<(Place, Span)> {
         match q.whole_local() {
             Some(next) => cur = next,
             None => return Some((q.clone(), st.origin.span)),
+        }
+    }
+    None
+}
+
+/// The structure the value of local `l` was removed from (D187): following the moves of whole locals `l` was
+/// assigned exactly once from, also out of the payload of an optional local (`if some(v) = victim`), the part of
+/// another value it was moved out of (a field, an element, storage behind a link or an owner; `(*link)` for
+/// `victim := *link`), or the growable array a `pop` returned it from. `None` if the value comes from anything else
+/// (a call, a new object, a global, several assignments).
+pub(crate) fn removed_from(body: &Body, l: Local) -> Option<Place> {
+    let mut cur = l;
+    // every step goes to a different local, so the chain is at most as long as the number of locals
+    for _ in 0..body.locals.len() {
+        let mut moves = body.blocks.iter().flat_map(|bb| &bb.statements).filter(|st| assigns(&st.kind, cur));
+        let mut pops = body.blocks.iter().filter_map(|bb| match &bb.terminator.kind {
+            TerminatorKind::Call { callee: Callee::Intrinsic { kind: Intrinsic::Pop, .. }, args, destination, .. }
+                if destination.whole_local() == Some(cur) =>
+            {
+                args.first().and_then(Operand::place)
+            }
+            _ => None,
+        });
+        match (moves.next(), moves.next(), pops.next(), pops.next()) {
+            (Some(st), None, None, None) => {
+                let StatementKind::Assign(_, Rvalue::Use(Operand::Move(q))) = &st.kind else { return None };
+                let mut q = q.clone();
+                while q.projection.last() == Some(&Projection::Payload) {
+                    q.projection.pop();
+                }
+                if q.global.is_some() {
+                    return None;
+                }
+                match q.whole_local() {
+                    Some(next) => cur = next,
+                    None => return Some(q),
+                }
+            }
+            (None, None, Some(array), None) => return Some(array.clone()),
+            _ => return None,
         }
     }
     None
