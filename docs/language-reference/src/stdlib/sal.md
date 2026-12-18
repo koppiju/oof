@@ -104,6 +104,14 @@ for keys and seeds. `errset RandomErr ( UNSUPPORTED, OTHER )`.
 `unsafe ?#mut u8 realloc(#mut u8 p, usize size)` and `unsafe u0 free(#mut u8 p)`: the C library's heap. The
 caller owns every block it gets (see [Unsafe code and FFI](../unsafe.md)).
 
+## `sal.thread` and `sal.sync`
+
+`sal.thread::yield_now()` gives the processor to another ready thread; starting and joining threads is the job of
+the runtime (`context` blocks). `sal.sync` is the waiting primitive the runtime builds its locks on, on raw
+pointers and therefore `unsafe`: `wait(#mut u32 addr, u32 expected, u64 timeout_ns)` blocks while
+`*addr == expected` until a wake, the timeout (0: none) or spuriously; `wake_one(addr)` and `wake_all(addr)` wake
+the waiters. On Linux it is a futex, on macOS `os_sync_wait_on_address` (macOS 14.4 and later) or `__ulock_wait`.
+
 ## `sal.process`
 
 `u32 pid()`, the id of the process, and `never exit(u8 code)`, like `sal.rt::exit`.
@@ -116,7 +124,31 @@ the process, also across interruptions by signals (the linear handle is consumed
 reaped), and returns `Exited(code)` or `Signaled(signal)`. `close(?fs::File)` closes an optional pipe end.
 `unsafe File fs::File::from_fd(i32 fd)` turns an open file descriptor into a `File`.
 
+## The interface and its ports
+
+The interface of every SAL module is fixed by liboof, in *reference modules* (`liboof/sal-api/x.oof` for
+`sal.x`, *since 0.0.8*): declarations only, functions without bodies, and handle types without fields
+(`@linear pub struct File`), whose fields each port supplies. When a program uses a SAL module, the compiler
+checks the port's module against its reference module: it must declare exactly the public items of the interface,
+with the same signatures and attributes (compared as written, ignoring layout and comments). A mismatch is reported
+at the port's module:
+
+```text
+error: `open` differs from the SAL interface of `sal.fs`
+  = note: the interface declares: pub File open([]char path, OpenFlags flags) !FsErr
+```
+
+Public items that the interface does not declare are errors too, so code written against the interface works on
+every port. Modules of a port without a reference module (`sal.sys`, `sal.codes` of `posix`) are internal to it.
+A struct without a field list is an error everywhere else.
+
 ## The port `posix`
+
+The language runtime stands on the port too (design of liboof §7, step 1): it allocates from the port's heap,
+writes panic messages through its panic output, starts threads and waits for locks through it. These functions
+(`oofport_…`, in `oofrt_port_posix.c`) are part of every program and need no initialization; the modules
+`sal.heap`, `sal.rt`, `sal.thread` and `sal.sync` call the same functions. A thread that fails to take a `lock`
+a few times waits on the runtime's sequence of lock releases instead of spinning.
 
 The port is written in oof (`liboof/sal/posix/`) on top of the C library. Where Linux and macOS differ — the
 location of `errno` (`__errno_location()` on glibc, `__error()` on macOS), the values of the `O_*` and `SEEK_*`

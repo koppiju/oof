@@ -227,3 +227,9 @@ fn static_mode_arguments_are_checked() {
 fn entry_hooks_only_in_sal_modules() {
     err("@entry_hook\nu0 setup() {}\nu8 main() { 0 }", "`@entry_hook` is only allowed in modules of `sal`");
 }
+
+/// A struct without a field list is an opaque type of a SAL reference module; anywhere else it is an error.
+#[test]
+fn opaque_structs_only_in_reference_modules() {
+    err("pub struct Handle\nu8 main() { 0 }", "the struct `Handle` has no field list");
+}

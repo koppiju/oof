@@ -34,7 +34,7 @@ error: dependencies are not supported yet
 | [`std.process`](std.md#stdprocess) | `pid`, `exit`, `Command`, linear `Child`, exit statuses, pipes | preview, since 0.0.8 |
 | [`std.mem`](std.md#stdmem) | copying elements between slices and growable arrays | preview, since 0.0.8 |
 | [`std.str`](std.md#stdstr), [`std.path`](std.md#stdpath) | byte-string and path helpers | preview, since 0.0.8 |
-| [`sal.*`](sal.md) | `rt`, `console`, `fs`, `env`, `time`, `random`, `heap`, `process` | preview, since 0.0.8 |
+| [`sal.*`](sal.md) | `rt`, `console`, `fs`, `env`, `time`, `random`, `heap`, `process`, `thread`, `sync` | preview, since 0.0.8 |
 | `cix.*`, `std.num`, `std.bits`, `std.math` | compiler intrinsics and the numeric core | planned |
 
 ## Static by construction

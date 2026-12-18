@@ -1,0 +1,16 @@
+// The SAL interface of `sal.heap` (liboof §5.2): what every port provides, as declarations; a port module must
+// declare exactly these public items with these signatures.
+
+// The largest alignment `alloc` and `realloc` guarantee.
+pub usize MAX_ALIGN = 16
+
+// A new uninitialized block of `size` bytes aligned to `align` (at most `MAX_ALIGN`), or `none` if no memory is
+// left or the alignment is too large.
+pub unsafe ?#mut u8 alloc(usize size, usize align)
+
+// The block `p` resized to `size` bytes, keeping its contents up to the smaller size; `none` if no memory is left
+// (then `p` is unchanged).
+pub unsafe ?#mut u8 realloc(#mut u8 p, usize size)
+
+// Releases the block `p` (from `alloc` or `realloc`).
+pub unsafe u0 free(#mut u8 p)

@@ -6,6 +6,9 @@ use std::process::Command;
 /// Source of the runtime, copied next to the generated C file.
 pub const OOFRT_H: &str = include_str!("../../runtime/oofrt.h");
 pub const OOFRT_C: &str = include_str!("../../runtime/oofrt.c");
+/// Source of the part of the SAL port `posix` the runtime stands on (heap, panic output, threads, waiting), included
+/// by `oofrt.c`.
+pub const OOFRT_PORT_C: &str = include_str!("../../runtime/oofrt_port_posix.c");
 /// Source of the C helpers of the SAL port `posix` (`liboof/sal/posix/sys.oof`).
 pub const SAL_POSIX_C: &str = include_str!("../../runtime/sal_posix.c");
 
@@ -37,6 +40,7 @@ pub fn build_executable_with(c_source: &str, out_path: &Path, extra_flags: &[&st
     write(&c_file, c_source)?;
     write(&dir.join("oofrt.h"), OOFRT_H)?;
     write(&dir.join("oofrt.c"), OOFRT_C)?;
+    write(&dir.join("oofrt_port_posix.c"), OOFRT_PORT_C)?;
 
     let cc = std::env::var("CC").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "cc".to_string());
     let mut cmd = Command::new(&cc);

@@ -10,6 +10,8 @@ use sal.heap
 use sal.process
 use sal.random
 use sal.rt
+use sal.sync
+use sal.thread
 use sal.time
 use std.io
 
@@ -102,6 +104,14 @@ u8 main() {
     io::println(f"heap byte {unsafe *p}")
     unsafe heap::free(p)
     io::println(f"pid positive: {process::pid() > 0}")
+    thread::yield_now()
+    mut u32 word = 1
+    // the value differs from `expected`: returns at once; waking nobody is fine
+    unsafe sync::wait(&mut word as #mut u32, 0, 0)
+    unsafe sync::wait(&mut word as #mut u32, 1, 1_000_000)        // times out after 1 ms
+    unsafe sync::wake_one(&mut word as #mut u32)
+    unsafe sync::wake_all(&mut word as #mut u32)
+    io::println(f"waited: {word}")
     io::println(f"only the program name: {env::arg_count() == 1}")
     rt::exit(3)
 }

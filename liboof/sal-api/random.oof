@@ -1,0 +1,8 @@
+// The SAL interface of `sal.random` (liboof §5.2): what every port provides, as declarations; a port module must
+// declare exactly these public items with these signatures.
+
+// Why no random bytes could be obtained.
+pub errset RandomErr ( UNSUPPORTED, OTHER )
+
+// Fills `buf` with random bytes.
+pub u0 fill([]mut u8 buf) !RandomErr

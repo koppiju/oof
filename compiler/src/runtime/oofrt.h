@@ -155,6 +155,27 @@ _Noreturn void oofrt_panic_error(const char *error, const char *callee, const ch
 void oofrt_fail(const oofrt_site *site, const char *msg);
 
 /* --------------------------------------------------------------------------------------------- */
+/* the SAL port (oofrt_port_<port>.c): what the runtime needs of the environment                  */
+/* --------------------------------------------------------------------------------------------- */
+
+/* heap blocks aligned for every type the compiler generates (16 bytes); NULL when no memory is left */
+void *oofport_alloc(size_t size);
+void *oofport_zalloc(size_t size);
+void *oofport_realloc(void *p, size_t size);
+void oofport_free(void *p);
+/* best-effort output of panic messages (standard error) */
+void oofport_panic_write(const char *bytes, size_t len);
+_Noreturn void oofport_abort(void);
+/* threads: a handle fits into a uintptr_t; 0 on success */
+int oofport_thread_start(uintptr_t *thread, void *(*run)(void *), void *arg);
+int oofport_thread_join(uintptr_t thread);
+void oofport_thread_yield(void);
+/* blocks while `*addr == expected` until a wake on `addr`, at most `timeout_ns` (0: no limit), or spuriously;
+ * wakes one or all waiters */
+void oofport_wait(uint32_t *addr, uint32_t expected, uint64_t timeout_ns);
+void oofport_wake(uint32_t *addr, bool all);
+
+/* --------------------------------------------------------------------------------------------- */
 /* allocation                                                                                    */
 /* --------------------------------------------------------------------------------------------- */
 
@@ -177,7 +198,7 @@ static inline void *oofrt_alloc(size_t size, size_t align, unsigned header_words
     size_t header = oofrt_header_size(header_words, align);
     size_t total = header + (size ? size : 1);
     /* a header starts zeroed; without one nothing needs to be */
-    char *block = oofrt_check_oom(header ? calloc(1, total) : malloc(total));
+    char *block = oofrt_check_oom(header ? oofport_zalloc(total) : oofport_alloc(total));
     return block + header;
 }
 
@@ -214,7 +235,7 @@ static inline void oofrt_free(void *payload, unsigned header_words) {
         if (header_words) {
             oofrt_forget(payload, (oofrt_header *)block);
         }
-        free(block);
+        oofport_free(block);
     }
 }
 

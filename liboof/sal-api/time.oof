@@ -1,0 +1,15 @@
+// The SAL interface of `sal.time` (liboof §5.2): what every port provides, as declarations; a port module must
+// declare exactly these public items with these signatures.
+
+// Why sleeping ended early.
+pub errset TimeErr ( INTERRUPTED, OTHER )
+
+// Nanoseconds of the monotonic clock: it never goes backwards and is not changed by setting the system time; its
+// starting point is unspecified (usually the boot of the system).
+pub i64 monotonic_ns()
+
+// Nanoseconds since 1970-01-01 00:00 UTC by the system's wall clock (which may jump when the time is set).
+pub i64 wall_ns()
+
+// Sleeps for `ns` nanoseconds; `INTERRUPTED` if a signal ended the sleep early.
+pub u0 sleep_ns(u64 ns) !TimeErr
