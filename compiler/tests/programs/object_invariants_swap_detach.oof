@@ -1,0 +1,37 @@
+//@ run
+//@ report: 0 checks
+// `detach` takes a child out of the array of its parent by `swap` with the last element and `pop`: the swap
+// exchanges two elements of one array (possibly one element with itself), so every child is still held by the
+// node its parent link points to, and nothing is checked or counted.
+use std.io
+
+struct Node(i64 id, ?&mut Node parent, [*mut Node] kids)
+
+impl Node {
+    u0 mut.add(i64 id) {
+        c := new Node(id, none, new [*mut Node])
+        c.parent = some(this)
+        this.kids.push(c)
+    }
+
+    ?*mut Node mut.detach(i64 id) {
+        for i in 0..this.kids.len {
+            if this.kids[i].id == id {
+                last := this.kids.len - 1
+                swap(&mut this.kids[i], &mut this.kids[last])
+                gone := this.kids.pop() else return none
+                gone.parent = none
+                return some(gone)
+            }
+        }
+        none
+    }
+}
+
+u8 main() {
+    root := new Node(0, none, new [*mut Node])
+    for i in 1..4 { root.add(i) }
+    if some(gone) = root.detach(2) { io::println(f"detached {gone.id}") }
+    io::println(f"{root.kids.len}")
+    0
+}

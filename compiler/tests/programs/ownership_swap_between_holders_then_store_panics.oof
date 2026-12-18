@@ -1,0 +1,21 @@
+//@ panic: runtime check O
+// NEGATIVE: `y` owned `x` when the function started. `x` is taken out, a `swap` between two objects hangs `y`
+// below `x`, and `x` is stored below `y` again.
+use std.io
+
+struct Node(i64 id, ?*mut Node next, ?*mut Node side)
+u0 evil(&mut Node z) {
+    if some(y) = &mut z.side {
+        mut x := y.next
+        if some(xn) = &mut x {
+            swap(&mut z.side, &mut xn.side)
+        }
+        y.next = x
+    }
+}
+u8 main() {
+    z := new Node(0, none, new Node(1, new Node(2, none, none), none))
+    evil(&mut *z)
+    io::println(f"{z.id}")
+    0
+}

@@ -1,0 +1,4 @@
+b: 61 tail 6
+a: 0 tail -1
+a: 9 tail 9
+kept 1 2

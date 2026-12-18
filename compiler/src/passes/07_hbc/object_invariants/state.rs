@@ -362,9 +362,15 @@ impl Buf {
     /// The order of the elements changed (or an element was stored at a position the path does not know): what
     /// depends on positions and on the length is forgotten.
     pub(super) fn reordered(&mut self) {
+        self.permuted();
+        self.len = None;
+    }
+
+    /// Two elements changed places (`swap`): the array holds the same elements, and as many; what depends on
+    /// positions is forgotten.
+    pub(super) fn permuted(&mut self) {
         self.reads.clear();
         self.scanned.clear();
-        self.len = None;
     }
 }
 
@@ -750,9 +756,10 @@ pub(super) struct State {
     /// a statement of the window has run: what is assumed now is no longer known of the start of the window
     pub started: bool,
     /// A statement of the window may have stored an owner somewhere else than in a pointer variable of the function
-    /// (`Window::stores_owner`). Until then no object owns anything it did not own at the start of the window: what
-    /// an object owns changes only where an owner is stored. The proof of an ownership check rests on that
-    /// ([`super::window`], `Exec::closes_no_cycle`).
+    /// (`Window::stores_owner`), or a `swap` may have exchanged owners between two holders (`Exec::swap`). Until
+    /// then no object owns anything it did not own at the start of the window: what an object owns changes only
+    /// where an owner is stored. The proof of an ownership check rests on that ([`super::window`],
+    /// `Exec::closes_no_cycle`).
     pub owner_stored: bool,
 }
 

@@ -1,0 +1,27 @@
+//@ panic: runtime check L
+// NEGATIVE: both links of the `swap` name the one element of the array, which is then popped with its parent
+// link left in place; the parent is destroyed first.
+use std.io
+
+struct Node(i64 id, ?&mut Node parent, [*mut Node] kids)
+impl Node {
+    u0 mut.add(i64 id) {
+        c := new Node(id, none, new [*mut Node])
+        c.parent = some(this)
+        this.kids.push(c)
+    }
+    ?*mut Node mut.take(usize i, usize j) {
+        swap(&mut this.kids[i], &mut this.kids[j])
+        this.kids.pop()
+    }
+}
+u8 main() {
+    mut ?*mut Node kept = none
+    {
+        root := new Node(0, none, new [*mut Node])
+        root.add(1)
+        kept = root.take(0, 0)
+    }
+    if some(k) = &kept { if some(p) = k.parent { io::println(f"stale parent {p.id}") } }
+    0
+}

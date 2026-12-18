@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use super::{Candidate, Candidates, FieldRef, Written, field_ty, written};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, Local, LocalDecl, Operand, Place, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, Local, LocalDecl, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -221,7 +221,7 @@ impl Scan<'_> {
         match o {
             // a struct value moved out of the object a pointer points to is the same object in another place
             Operand::Move(p)
-                if p.projection.last() == Some(&crate::datastructures::ir::mir::Projection::Deref)
+                if p.projection.last() == Some(&Projection::Deref)
                     && self.rel.place_ty(locals, p).is_some_and(|t| matches!(self.rel.kind(t), TyKind::Struct { .. })) => {}
             Operand::Move(p) => self.write(locals, p),
             Operand::Copy(p) => {
@@ -260,9 +260,23 @@ impl Scan<'_> {
         }
     }
 
+    /// A `swap` the window check follows ([`super::swap`]) writes the two slots its arguments link to, like an
+    /// assignment through each link: a link to an element writes an element, a link to a variable of the function
+    /// a variable, any other link storage that may be a field ([`Self::write`]).
+    fn followed_swap(&mut self, locals: &[LocalDecl], links: &Links, args: &[Operand]) {
+        for arg in args {
+            let Some(link) = arg.place() else { continue };
+            if links.to_element(arg) {
+                self.element_write(self.target(self.rel.place_ty(locals, link)).flatten());
+            } else if !links.to_variable(arg) {
+                self.write(locals, &link.clone().project(Projection::Deref));
+            }
+        }
+    }
+
     fn body(&mut self, bodies: &FxHashMap<DefId, Body>, body: &Body) {
         let locals = &body.locals;
-        let element_links = element_links(self.rel, body);
+        let links = Links::of(self.rel, body);
         for bb in &body.blocks {
             for st in &bb.statements {
                 match &st.kind {
@@ -321,6 +335,9 @@ impl Scan<'_> {
                     | Intrinsic::Owns
                     | Intrinsic::Unviewed
                     | Intrinsic::Unlocked => {}
+                    Intrinsic::Swap if super::swap::followed(self.rel, locals, &links, args).is_some() => {
+                        self.followed_swap(locals, &links, args);
+                    }
                     _ => {
                         // `swap`, `replace` and the low-level intrinsics write through their pointer arguments; a
                         // link that was taken of an element writes an element
@@ -328,9 +345,7 @@ impl Scan<'_> {
                         let written = if *kind == Intrinsic::Replace { &args[..args.len().min(1)] } else { &args[..] };
                         let pointers = written.iter().filter_map(|a| Some((a, self.target(self.operand_ty(locals, a)?)?)));
                         for (arg, target) in pointers.collect::<Vec<_>>() {
-                            let to_element = matches!(arg, Operand::Copy(p) | Operand::Move(p)
-                                if p.whole_local().is_some_and(|l| element_links.contains(&l)));
-                            if to_element {
+                            if links.to_element(arg) {
                                 self.element_write(target);
                                 // (the window check follows `replace` on an element; no other intrinsic)
                                 if *kind != Intrinsic::Replace {
@@ -348,31 +363,56 @@ impl Scan<'_> {
     }
 }
 
-/// The locals that only ever hold a link taken of an element (of a buffer, a slice or an array; [`Written::Element`]):
-/// every assignment to them is such a link.
-pub(super) fn element_links(rel: &TypeRel, body: &Body) -> BTreeSet<Local> {
-    let mut links = BTreeSet::new();
-    let mut others: BTreeSet<Local> = (1..=body.arg_count as u32).map(Local).collect();
-    for bb in &body.blocks {
-        for st in &bb.statements {
-            match &st.kind {
-                StatementKind::Assign(dest, Rvalue::Link { place, .. })
-                    if dest.projection.is_empty() && matches!(written(rel, &body.locals, place), Written::Element(_)) =>
-                {
-                    links.insert(dest.local);
+/// The locals of a body that only ever hold a link taken of one kind of place: every assignment to them is such a
+/// link (a parameter is assigned by the caller).
+pub(super) struct Links {
+    /// links taken of an element (of a buffer, a slice or an array; [`Written::Element`])
+    pub elements: BTreeSet<Local>,
+    /// links taken of a variable of the function ([`Written::Local`])
+    pub variables: BTreeSet<Local>,
+}
+
+impl Links {
+    pub(super) fn of(rel: &TypeRel, body: &Body) -> Links {
+        let (mut elements, mut variables) = (BTreeSet::new(), BTreeSet::new());
+        let mut others: BTreeSet<Local> = (1..=body.arg_count as u32).map(Local).collect();
+        for bb in &body.blocks {
+            for st in &bb.statements {
+                match &st.kind {
+                    StatementKind::Assign(dest, Rvalue::Link { place, .. }) if dest.projection.is_empty() => {
+                        match written(rel, &body.locals, place) {
+                            Written::Element(_) => elements.insert(dest.local),
+                            Written::Local => variables.insert(dest.local),
+                            Written::Field(_) | Written::Target(_) => others.insert(dest.local),
+                        };
+                    }
+                    StatementKind::Assign(dest, _) | StatementKind::SetNone(dest) => {
+                        others.insert(dest.local);
+                    }
+                    _ => {}
                 }
-                StatementKind::Assign(dest, _) | StatementKind::SetNone(dest) => {
-                    others.insert(dest.local);
-                }
-                _ => {}
+            }
+            if let TerminatorKind::Call { destination, .. } = &bb.terminator.kind {
+                others.insert(destination.local);
             }
         }
-        if let TerminatorKind::Call { destination, .. } = &bb.terminator.kind {
-            others.insert(destination.local);
-        }
+        // (a local with links of two kinds is of neither)
+        let mixed: Vec<Local> = elements.intersection(&variables).copied().collect();
+        others.extend(mixed);
+        elements.retain(|l| !others.contains(l));
+        variables.retain(|l| !others.contains(l));
+        Links { elements, variables }
     }
-    links.retain(|l| !others.contains(l));
-    links
+
+    /// Whether the operand is a local that holds links to elements.
+    fn to_element(&self, o: &Operand) -> bool {
+        o.place().and_then(Place::whole_local).is_some_and(|l| self.elements.contains(&l))
+    }
+
+    /// Whether the operand is a local that holds links to variables of the function.
+    fn to_variable(&self, o: &Operand) -> bool {
+        o.place().and_then(Place::whole_local).is_some_and(|l| self.variables.contains(&l))
+    }
 }
 
 /// The candidates the window check cannot be trusted with, each with the reason.
