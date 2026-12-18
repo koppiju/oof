@@ -146,6 +146,29 @@ fn json_report() {
     assert!(check["unproven"].as_array().is_some_and(|u| !u.is_empty()), "{check}");
 }
 
+/// Every check erased by subsumption is listed in the JSON report with the check that subsumes it, and counted.
+#[test]
+fn json_lists_subsumed_checks_with_their_reason() {
+    let (stdout, _) = check_output("subsumption_runs.oof", &["--report=json"]);
+    let json: serde_json::Value = serde_json::from_str(&stdout[stdout.find('{').expect("JSON")..]).expect("JSON");
+    let subsumed = json["subsumed"].as_array().expect("a list of subsumed checks");
+    assert_eq!(json["summary"]["subsumed"], subsumed.len());
+    assert_eq!(
+        subsumed[0],
+        serde_json::json!({
+            "item": "add",
+            "id": "A0003",
+            "location": "subsumption_runs.oof:11:5",
+            "by": "A0001",
+            "by_location": "subsumption_runs.oof:10:5",
+        })
+    );
+    // none of them is an entry of its own
+    let entries = json["items"].as_array().unwrap().iter().flat_map(|i| i["entries"].as_array().unwrap());
+    let ids: Vec<&str> = entries.map(|e| e["id"].as_str().unwrap()).collect();
+    assert!(subsumed.iter().all(|c| !ids.contains(&c["id"].as_str().unwrap())), "{ids:?}");
+}
+
 #[test]
 fn unsafe_contexts_are_reported() {
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));

@@ -1,0 +1,19 @@
+//@ panic: runtime check A0002 in f failed
+// The access check in the loop body does not prove the one after the loop: the loop may run zero times, and then
+// only the check after the loop sees the view.
+@copy struct A(i64 t)
+
+u0 f(&mut A a, i64 n) {
+    for i in 0..n { a.t = i }
+    a.t = 7
+}
+
+u8 main() {
+    x := new A(0)
+    lx := &mut *x
+    lock *x as mut v {
+        f(lx, 0)
+        v.t += 1
+    }
+    0
+}

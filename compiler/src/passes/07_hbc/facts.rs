@@ -14,7 +14,8 @@
 //! - `Fresh(x)`: the local `x` holds the owner of an object allocated by `new` in this body, and no link into `x` was
 //!   created since (D188 E: to know the fields of fresh objects `none` across calls).
 //!
-//! **Generation.** After a check that does not fail (a deadlock check, an access check of a write): it succeeded.
+//! **Generation.** After a check that does not fail (a deadlock check): it succeeded. (A passed access check proves
+//! later access checks by check subsumption, [`super::subsumption`].)
 //! A test (`unlinked(x)` in `if unlinked(x)` or in an `assume`) generates its fact *under the condition* that its
 //! result local is `true`; the `true` edge of a branch on the local makes it unconditional. A move of a place with
 //! the fact `Unlinked` (or `IsNone`) into a whole local carries the fact over to the local. Every action that kills
@@ -41,7 +42,7 @@
 //! |---|---|
 //! | `Unlinked(P)` | a link creation or `l` retain (anywhere), a call other than printing or a length, a destruction that may run a destructor, an assignment to, move out of or the end of `P`'s local, a write through a dereference, a lock acquisition or release |
 //! | `Unlocked` | a lock acquisition on shared-mutable storage |
-//! | `Unviewed(P)` | a view registration, a lock acquisition or release, a call other than printing or a length, a destruction that may run a destructor |
+//! | `Unviewed(P)` | a view registration, a lock acquisition or release, a call other than printing or a length, a destruction that may run a destructor, an assignment to, move out of or the end of `P`'s local; for `P` reached through a link also a write through a dereference (it may redirect the link) |
 //! | `IsNone(P)` | an assignment to, move out of or the end of `P`'s local (or of an index local of `P`), a write through a dereference (it may reach `P`), a call other than printing or a length, a destruction that may run a destructor, a lock acquisition or release; except (D188 E) writes the place cannot see and code that cannot reach it (below) |
 //! | `Fresh(x)` | a link creation naming a place of `x`, a copy of `x`, a whole assignment to, move out of or the end of `x`, a lock acquisition or release |
 //! | `Points(l, P)`, `Const(c, v)` | the same as `IsNone`, for `l` / `c` and the locals `P` depends on |
@@ -209,12 +210,16 @@ fn callees_first(bodies: &HashMap<DefId, Body>) -> Vec<DefId> {
 }
 
 /// The fact a test or check establishes when it succeeds (facts are tracked for places of locals only: globals may
-/// change through other threads).
-fn fact_of(op: &RtOpKind) -> Option<Fact> {
-    match op {
+/// change through other threads). An access check that passes establishes nothing here: the access checks it
+/// proves are found by check subsumption ([`super::subsumption`]), which names the check; only the test
+/// `unviewed(p)` makes `Unviewed(p)` a fact.
+fn fact_of(op: &RtOp) -> Option<Fact> {
+    match &op.kind {
         RtOpKind::CheckUnlinked { place } if place.global.is_none() => Some(Fact::Unlinked(place.clone())),
         RtOpKind::CheckNoLocksHeld => Some(Fact::Unlocked),
-        RtOpKind::CheckAccess { place, write: true, lent: Lent::No } if place.global.is_none() => Some(Fact::Unviewed(place.clone())),
+        RtOpKind::CheckAccess { place, write: true, lent: Lent::No } if place.global.is_none() && op.test.is_some() => {
+            Some(Fact::Unviewed(place.clone()))
+        }
         _ => None,
     }
 }
@@ -267,9 +272,13 @@ fn is_unlinked(f: &Fact) -> bool {
 }
 
 /// Whether a write through a link may change what the fact says: the value of a place (also of a local a link
-/// points into).
+/// points into), or the root a place reached through a link lies in (the link may be overwritten).
 fn about_values(f: &Fact) -> bool {
-    matches!(f, Fact::IsNone(_) | Fact::Points(..) | Fact::Const(..))
+    match f {
+        Fact::IsNone(_) | Fact::Points(..) | Fact::Const(..) => true,
+        Fact::Unviewed(p) => p.has_deref(),
+        Fact::Unlinked(_) | Fact::Unlocked | Fact::Fresh(_) => false,
+    }
 }
 
 /// The facts an unknown callee or destructor may invalidate: all but `Unlocked` (a callee releases the locks it
@@ -440,14 +449,7 @@ impl Facts<'_> {
     /// views ([`Facts::unknown_code`]); the values moved into it are gone and its destination is written.
     fn terminator(&self, s: &mut State, t: &TerminatorKind) {
         let TerminatorKind::Call { callee, args, destination, .. } = t else { return };
-        let harmless = matches!(
-            callee,
-            Callee::Intrinsic {
-                kind: Intrinsic::Println | Intrinsic::Print | Intrinsic::Len | Intrinsic::Cancelled,
-                ..
-            }
-        );
-        if !harmless {
+        if !is_transparent(callee) {
             self.unknown_code(s);
         }
         for a in args {
@@ -485,6 +487,15 @@ impl Facts<'_> {
         }
         successors(&bb.terminator.kind).into_iter().map(|x| (x, Some(s.clone()))).collect()
     }
+}
+
+/// Whether a call of `callee` can neither register views, create links nor take locks: printing, lengths and
+/// the test whether the running context is cancelled. Every other call may run code the analyses do not see.
+pub(crate) fn is_transparent(callee: &Callee) -> bool {
+    matches!(
+        callee,
+        Callee::Intrinsic { kind: Intrinsic::Println | Intrinsic::Print | Intrinsic::Len | Intrinsic::Cancelled, .. }
+    )
 }
 
 /// The facts `Unlinked(dest)` (for a whole local `dest`), `IsNone` and `Fresh` that the move `dest = move p` carries
@@ -622,7 +633,7 @@ fn rt_op(s: &mut State, op: &RtOp) {
         RtOpKind::AcquireLocks { .. } => s.clear(),
         _ => {}
     }
-    let Some(fact) = fact_of(&op.kind) else { return };
+    let Some(fact) = fact_of(op) else { return };
     match op.test.as_ref() {
         Some(result) => {
             if let Some(r) = result.whole_local() {

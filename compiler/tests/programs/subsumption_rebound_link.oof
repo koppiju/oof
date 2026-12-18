@@ -1,0 +1,22 @@
+//@ panic: runtime check A0002 in f failed
+// Assigning a link variable ends what an access check through it showed: the access through the new link is
+// checked again, and fails.
+@copy struct A(i64 t)
+
+u0 f(&mut A a, &mut A b) {
+    mut &mut A p = a
+    p.t = 1
+    p = b
+    p.t = 2
+}
+
+u8 main() {
+    x := new A(0)
+    y := new A(0)
+    ly := &mut *y
+    lock *y as mut v {
+        f(&mut *x, ly)
+        v.t += 1
+    }
+    0
+}

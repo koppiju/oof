@@ -6,7 +6,7 @@
 //! - The report pass (`passes::report`) turns the classified table plus the `unsafe` contexts of the program into a
 //!   [`Report`] (book: `hbc/report.md`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
@@ -308,6 +308,8 @@ pub struct InstrTable {
     pub entries: Vec<Classified>,
     /// checks removed by an option although not proven (`--no-cycle-checks`); their verdict is `Proven`
     pub disabled: HashSet<InstrId>,
+    /// proven checks erased because an earlier check that dominates them subsumes them, with that check
+    pub subsumed: HashMap<InstrId, InstrId>,
     /// how the `lock` blocks on shared-mutable storage are lowered: counted, and block by block
     pub locks: LockSummary,
     pub lock_blocks: Vec<LockBlock>,
@@ -508,6 +510,8 @@ pub struct ReportSummary {
     pub instrumented: usize,
     /// runtime operations erased by the static analysis
     pub eliminated: usize,
+    /// checks among `eliminated` that an earlier check subsumes ([`Report::subsumed`])
+    pub subsumed: usize,
     /// ownership cycle checks removed by `--no-cycle-checks` (not proven: cycles they would catch leak)
     pub disabled_cycle_checks: usize,
     /// stack checks (`P`), counted among the checks
@@ -530,6 +534,25 @@ pub struct Report {
     /// them, with `--report=all`)
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub locks: Vec<ReportLock>,
+    /// the checks erased because an earlier check subsumes them, by item and position
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subsumed: Vec<SubsumedCheck>,
+}
+
+/// A check erased because an earlier check that dominates it passed, and nothing since could have made it fail: its
+/// status in the report (erased) with that check as the reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SubsumedCheck {
+    /// item path of the function the check is in
+    pub item: String,
+    /// e.g. `A0004`
+    pub id: String,
+    /// `file:line:col` of the check
+    pub location: String,
+    /// the subsuming check (in the same function), e.g. `A0002`
+    pub by: String,
+    /// `file:line:col` of the subsuming check
+    pub by_location: String,
 }
 
 /// A `lock` block on shared-mutable storage in the JSON report: what it costs at run time (D186).

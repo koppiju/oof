@@ -1,0 +1,24 @@
+//@ run
+//@ report: A0007  erased          add             subsumption_runs.oof:13:5: subsumed by the check A0002 at subsumption_runs.oof:10:5
+// Access checks subsumed by an earlier check of the same object (the first write check proves the others while no
+// view is registered in between): the program behaves as with every check (differential run).
+use std.io
+
+@copy struct Acc(i64 total, i64 count)
+
+u0 add(&mut Acc a, i64 x) {
+    a.total += x
+    a.count += 1
+    i64 mean = a.total / a.count
+    a.total = a.total + mean - mean
+}
+
+u8 main() {
+    a := new Acc(0, 0)
+    b := new Acc(0, 0)
+    lock *a as mut _v { add(&mut *b, 5) }
+    for i in 0..10 { add(&mut *a, i) }
+    io::println(f"{a.total}")
+    io::println(f"{b.count}")
+    0
+}

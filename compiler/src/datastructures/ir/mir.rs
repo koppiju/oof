@@ -779,7 +779,7 @@ pub enum RtOpKind {
 }
 
 /// Whether a link is lent by the holder of a held view (D193, `passes::hbc::access::lending`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Lent {
     #[default]
     No,
