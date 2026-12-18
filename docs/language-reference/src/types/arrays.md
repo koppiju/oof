@@ -84,6 +84,9 @@ zeros := new [0u8; 16]             // [u8], 16 elements
 nodes := new [new Node(1), new Node(2)]   // [*Node]: the owners move into the array
 ```
 
+Since 0.0.8 a plain list literal also converts to a growable array where one is expected (`[u8] v = [1, 2]`),
+like every array ([Conversions](conversions.md#growable-arrays)); `new [..]` creates one where no type is expected.
+
 Growing the buffer may move its elements to a new allocation. While a link into the buffer exists, an operation that
 would relocate it is rejected statically or panics at run time (see [Address stability](../hbc/address-stability.md)).
 
@@ -97,3 +100,34 @@ mut v := new [10, 20, 30, 40]
 x := v.swap_remove(1)             // some(20); v is [10, 40, 30]
 y := v.swap_remove(7)             // none; v is unchanged
 ```
+
+## Collection literals
+
+*Since 0.0.8* (D200). Where a library collection is expected, an array literal initializes it:
+
+```oof
+Set s = [1, 2, 3, 4]                     // Set[i32]
+Map m = [
+    (0, "ju"),
+    (1, "joseph")
+]                                        // Map[i32, [char]]
+Map[u32, [[char]]] groups = [(0, ["a", "b"]), (1, [])]
+Set[u8] empty = []
+usize n = count([7, 8])                  // a parameter `Set[u8] s`
+```
+
+- A type takes part by declaring the associated function `Self from_elements([E] elements)` in an inherent impl;
+  liboof's `Set[T]`, `Deque[T]` and `Heap[T]` do with `E = T`, `Map[K, V]` with `E = (K, V)`. The literal's elements
+  are checked against `E`, so the implicit conversions apply to them (`"ju"` becomes a `[char]`), moved into a new
+  growable array in order, and passed to `from_elements`. A map keeps the last entry of a key, like repeated
+  `insert`; a key given twice as a constant is a warning (`duplicate_key`, see the compiler reference).
+- The literal applies wherever the collection type is expected: declarations, assignments, arguments, returns,
+  constructor fields, `push`. A fixed array *value* does not initialize a collection; only a literal does.
+- In a local variable declaration the type arguments may be left out (`Set s = [..]`): they are taken from the
+  elements, the first one deciding, with text literals taken as `[char]` and integer literals as `i32` unless the
+  declaration names the type (`Set[u8] s = [1, 2]`). An empty literal needs the type arguments.
+- The literal allocates (the collection and the growable array with the elements): in a `@noalloc` function it is
+  an error at the literal, and `--report=allocs` lists it.
+
+Traits cannot have type parameters yet, so the protocol is a function name rather than a trait `FromElements[E]`;
+it will become one with generic traits.

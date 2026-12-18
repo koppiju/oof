@@ -1,0 +1,44 @@
+//@ run
+// Array literals initialize library collections where one is expected (book: `types/arrays.md#collection-literals`),
+// and a variable declared with a generic type without type arguments takes them from its initializer.
+use std.collections::{ Deque, Heap, Map, Set }
+use std.io
+
+struct Registry(Set[u32] ids, Map[u32, [char]] names)
+
+// as a parameter and as a return value
+usize count(Set[u8] s) { s.len() }
+Map[u32, [char]] people() { [(0, "ju"), (1, "joseph")] }
+
+u8 main() {
+    // the owner's examples: the type arguments come from the elements, text literals become `[char]`
+    Set s = [1, 2, 3, 4]
+    Map m = [
+        (0, "ju"),
+        (1, "joseph")
+    ]
+    io::println(f"{s.len()} {s.contains(&3)} {m.len()}")
+    if some(name) = m.get(&1) { io::println(name) }
+
+    // explicit type arguments, empty literals, repeated elements
+    Set[u8] few = [7, 7, 8]
+    Set[u8] none_yet = []
+    Map[u32, [[char]]] nested = [(0, ["a", "b"]), (1, [])]
+    io::println(f"{few.len()} {none_yet.len()} {nested.len()}")
+    if some(list) = nested.get(&0) { io::println(f"{list.len} {list[1]}") }
+
+    // arguments, returns, fields, assignments, pushes
+    r := Registry([1, 2], people())
+    mut Set[u32] t = [1]
+    t = [4, 5, 6]
+    mut v := new [Set[u8]]
+    v.push([1, 1, 2])
+    io::println(f"{count([1, 2, 3])} {r.ids.len()} {r.names.len()} {t.len()} {v[0].len()}")
+
+    // queues and heaps
+    mut Deque q = ["b", "c"]
+    q.push_front("a")
+    mut Heap h = [5, 1, 9]
+    io::println(f"{q.pop_front() ?? "-"} {q.len()} {h.pop() ?? 0}")
+    0
+}

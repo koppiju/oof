@@ -8,6 +8,7 @@ mod blocks;
 mod calls;
 mod capabilities;
 mod collect;
+mod collections;
 mod conditions;
 mod concurrency;
 mod control_flow;

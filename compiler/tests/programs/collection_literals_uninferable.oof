@@ -1,0 +1,8 @@
+//@ compile-fail: cannot infer the type arguments of `Set`
+// An empty literal has no element to take the type arguments of the collection from.
+use std.collections::{ Set }
+
+u8 main() {
+    Set s = []
+    s.len() as u8
+}

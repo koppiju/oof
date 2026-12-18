@@ -53,6 +53,13 @@ T sum[T](T a, T b) { a + b }     // error: `+` cannot be applied to values of ty
 A generic struct or enum written as a type must be given one type argument per type parameter: `Pair[u8, u1]`.
 Every type argument must satisfy the bounds of its parameter.
 
+*Since 0.0.8*, the type of a local variable declared with an initializer may name a generic type without any type
+arguments: `Set s = [1, 2]`, `Map m = make_map()`. The arguments are then taken from the initializer, as `x := e`
+takes the whole type: from the elements of a [collection literal](arrays.md#collection-literals), otherwise from the
+initializer's type, which must be the same generic type. Either all type arguments are given or none; fields,
+parameters, return types and declarations without initializer need them all. When the initializer does not
+determine them (an empty literal `Set s = []`), the error explains why and proposes `Set[T]`.
+
 At a call of a generic function, constructor or associated function, the type arguments are given explicitly or
 inferred:
 

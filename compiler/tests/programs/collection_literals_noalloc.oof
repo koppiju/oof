@@ -1,0 +1,11 @@
+//@ compile-fail: the collection literal allocates a new `Set[u8]` and a growable array with its elements
+// A collection literal allocates, which a `@noalloc` function must not do.
+use std.collections::{ Set }
+
+@noalloc
+usize count() {
+    Set[u8] s = [1, 2]
+    s.len()
+}
+
+u8 main() { count() as u8 }

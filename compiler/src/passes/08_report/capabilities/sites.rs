@@ -54,7 +54,9 @@ impl<'a> Sites<'a> {
 
     /// The sites of `body`, in the order of its blocks.
     pub fn of(&self, body: &Body) -> Vec<Site> {
-        let conversions = self.growable_conversions(body.owner);
+        let implicit = self.implicit_allocations(body.owner);
+        // an implicit allocation is one site, however many pushes fill its growable array
+        let mut reported = HashSet::new();
         let mut out = Vec::new();
         let mut add = |cap, span, what: String| out.push(Site { cap, span, what });
         if self.stack_checks.contains(&body.owner) {
@@ -84,9 +86,11 @@ impl<'a> Sites<'a> {
             let span = bb.terminator.origin.span;
             match &bb.terminator.kind {
                 TerminatorKind::Call { callee: Callee::Intrinsic { kind: Intrinsic::Push, site: None }, .. }
-                    if let Some(&ty) = conversions.get(&span) =>
+                    if let Some(&(kind, ty)) = implicit.get(&span) =>
                 {
-                    alloc(&mut add, span, self.conversion_text(ty));
+                    if reported.insert(span) {
+                        alloc(&mut add, span, self.implicit_allocation_text(kind, ty));
+                    }
                 }
                 TerminatorKind::Call { callee, .. } => self.call(body, callee, span, &mut add),
                 TerminatorKind::Panic(msg) if msg != OUTSIDE_TARGET_SET => add(NoPanic, span, format!("panics: {msg}")),
@@ -99,28 +103,34 @@ impl<'a> Sites<'a> {
         out
     }
 
-    /// The implicit conversions to growable arrays in the body of `f` (`Coercion::ToGrowable`), by their span, with
-    /// the type `[T]` they produce: the pushes of the loop filling the new array have the span of the conversion.
-    fn growable_conversions(&self, f: DefId) -> HashMap<Span, TyId> {
+    /// The allocations the program does not write in the body of `f`: the implicit conversions to growable arrays
+    /// and the collection literals (`Coercion::ToGrowable`, `Coercion::CollectionLiteral`), by their span, with the
+    /// kind and the type they produce. The pushes that fill their new growable arrays have the same span.
+    fn implicit_allocations(&self, f: DefId) -> HashMap<Span, (Coercion, TyId)> {
         let typed = self.rel.tcx.typed;
         let Some(hir) = typed.bodies.get(&f).or_else(|| typed.statics.get(&f).map(|(_, b)| b)) else {
             return HashMap::new();
         };
-        let converted = |e: &&hir::Expr| matches!(e.kind, ExprKind::Coerce { kind: Coercion::ToGrowable, .. });
-        hir.exprs.iter().filter(converted).map(|e| (e.span, e.ty)).collect()
+        let implicit = |e: &hir::Expr| match e.kind {
+            ExprKind::Coerce { kind: kind @ (Coercion::ToGrowable | Coercion::CollectionLiteral), .. } => {
+                Some((e.span, (kind, e.ty)))
+            }
+            _ => None,
+        };
+        hir.exprs.iter().filter_map(implicit).collect()
     }
 
-    /// What the implicit conversion to the growable array type `ty` does, with the slice type that avoids it.
-    fn conversion_text(&self, ty: TyId) -> String {
-        let slice = match self.rel.kind(ty) {
-            TyKind::Buffer(elem) => format!("[]{}", self.rel.name(*elem)),
-            _ => "[]T".into(),
-        };
-        format!(
-            "the implicit conversion to a growable array `{}` allocates a new buffer (a slice `{slice}` would take \
-             the value without a copy)",
-            self.rel.name(ty)
-        )
+    /// What the implicit allocation `kind` producing a value of type `ty` does, with how to avoid it.
+    fn implicit_allocation_text(&self, kind: Coercion, ty: TyId) -> String {
+        let name = self.rel.name(ty);
+        match (kind, self.rel.kind(ty)) {
+            (Coercion::ToGrowable, TyKind::Buffer(elem)) => format!(
+                "the implicit conversion to a growable array `{name}` allocates a new buffer (a slice `[]{}` would \
+                 take the value without a copy)",
+                self.rel.name(*elem)
+            ),
+            _ => format!("the collection literal allocates a new `{name}` and a growable array with its elements"),
+        }
     }
 
     /// The sites of an assignment to `dest`: checked arithmetic, checked slicing, `new`.
