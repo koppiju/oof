@@ -2,14 +2,11 @@
 
 ## Unreleased
 
-- *(preview)* The arithmetic checks that remain get a green wavy underline over the whole operation (and a mark in
-  the overview ruler), since VS Code draws a hint only as faint dots at its start: theme colour `oof.arithmeticCheck`
-  (default: the comment green of the default themes, `#6A9955` dark, `#008000` light), setting `oof.highlightArithmeticChecks` (default on) to turn it off.
-  Information notes (index, slice and the other runtime checks) are unchanged.
 - *(preview)* The arithmetic checks that remain (an overflow, a division by a divisor that may be 0, a shift amount
-  that may be out of range, a negation of the minimum) are shown as hints (faint dots, source `oof-hbc`, code
-  `arithmetic`) with a hover that explains them and names a way to remove them (a precondition as quick fix, a test,
-  a wider type, `+%`/`+|`); slices whose bounds are not proven are shown as information, like index checks.
+  that may be out of range, a negation of the minimum) are shown as entries of the instrumentation report, like the
+  other runtime checks (information, source `oof-hbc`), with a hover that explains them and names a way to remove
+  them (a precondition as quick fix, a test, a wider type, `+%`/`+|`); the further checks of a function are related
+  locations of its first one. Slices whose bounds are not proven are shown as information, like index checks.
 - Setting `oof.diagnostics.delay` (default 200 ms): how long the files must stay unchanged after an edit before the
   language server checks them for diagnostics.
 - The prefix `f` of an f-string (`f"x = {x}"`) is coloured like the modifier `mut`

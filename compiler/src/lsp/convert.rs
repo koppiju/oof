@@ -2,7 +2,7 @@
 //! file URIs.
 
 use lsp_types::{
-    Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, Location, NumberOrString, Position, Range, Url,
+    Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, Location, Position, Range, Url,
 };
 
 use crate::datastructures::span::Span;
@@ -65,34 +65,25 @@ impl<'a> LineIndex<'a> {
 pub enum DiagSource {
     /// an error or warning of the compiler
     Compiler,
-    /// a runtime operation that hybrid borrow checking could not prove away (the instrumentation report, and the
-    /// slices whose bounds are checked)
+    /// a runtime operation that hybrid borrow checking could not prove away (the instrumentation report, its
+    /// arithmetic checks included, and the slices whose bounds are checked)
     Hbc,
-    /// an integer operation whose overflow, division or shift check remains: also `oof-hbc`, but with the code
-    /// `arithmetic` and as a hint, which editors show unobtrusively (these checks rarely matter for safety)
-    Arithmetic,
 }
 
 impl DiagSource {
     fn name(self) -> &'static str {
         match self {
             DiagSource::Compiler => "oof",
-            DiagSource::Hbc | DiagSource::Arithmetic => "oof-hbc",
+            DiagSource::Hbc => "oof-hbc",
         }
-    }
-
-    /// The diagnostic code that tells the kinds of a source apart (`arithmetic`), so that clients can style them.
-    fn code(self) -> Option<NumberOrString> {
-        (self == DiagSource::Arithmetic).then(|| NumberOrString::String("arithmetic".into()))
     }
 
     /// The severity a diagnostic of `severity` from this source is shown with.
     fn severity(self, severity: Severity) -> DiagnosticSeverity {
-        match (self, severity) {
-            (DiagSource::Arithmetic, _) => DiagnosticSeverity::HINT,
-            (_, Severity::Error) => DiagnosticSeverity::ERROR,
-            (_, Severity::Warning) => DiagnosticSeverity::WARNING,
-            (_, Severity::Note) => DiagnosticSeverity::INFORMATION,
+        match severity {
+            Severity::Error => DiagnosticSeverity::ERROR,
+            Severity::Warning => DiagnosticSeverity::WARNING,
+            Severity::Note => DiagnosticSeverity::INFORMATION,
         }
     }
 
@@ -174,7 +165,6 @@ impl<'p> ProgramFiles<'p> {
         let diagnostic = Diagnostic {
             range: location.range,
             severity: Some(source.severity(d.severity)),
-            code: source.code(),
             source: Some(source.name().to_string()),
             message: message.join("\n"),
             related_information: (!related.is_empty()).then_some(related),

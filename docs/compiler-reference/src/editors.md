@@ -25,25 +25,22 @@ An [`unreachable`](../../language-reference/book/expr/control-flow.html#unreacha
 is such an entry too (check `N`, *since 0.0.12, preview*): an information note at the expression, whose hover says
 how to make the claim provable; a proven one shows nothing.
 
-*Since 0.0.12 (preview).* The checks of operations that are no entries of the instrumentation report are shown too:
+*Since 0.0.12 (preview).* A **slice** `a[lo..hi]` whose bounds are not proven is no entry of the instrumentation
+report, but is shown the same way: severity *information*, like a bounds check.
 
-- a **slice** `a[lo..hi]` whose bounds are not proven: severity *information*, like a bounds check;
-- an **arithmetic check**: an overflow of `+`, `-`, `*` or of the negation of a signed integer, a division or
-  remainder by a divisor that may be 0 (or `MIN / -1`), a shift by an amount that may be out of range. These have
-  severity *hint* and the diagnostic code `arithmetic`, so editors show them unobtrusively and clients can style
-  them apart; their range is the operation itself (`s + x` of `s = s + x`, the whole `s += x`). The VS Code
-  extension underlines them with a green wavy line (the theme colour `oof.arithmeticCheck`, setting
-  `oof.highlightArithmeticChecks`), since VS Code draws a hint only as faint dots at its start. They are the
-  integer operations that `--report=panics` lists
-  ([capabilities](../../language-reference/book/items/capabilities.html#reports)); an arithmetic check
-  panics but never makes the program unsafe, so they can usually be neglected.
+The **arithmetic checks** of the report (an overflow of `+`, `-`, `*` or of the negation of a signed integer, a
+division or remainder by a divisor that may be 0 or `MIN / -1`, a shift by an amount that may be out of range: `V`
+and `Z`) are entries like the others (*since 0.0.9-preview*, D-2026-12-17d): an information note at the first such
+operation of a function, the further ones as its related locations, each range the operation itself (`s + x` of
+`s = s + x`, the whole `s += x`). An arithmetic check panics but never makes the program unsafe, so they can usually
+be neglected.
 
 Their hover explains what is checked and why it is not proven, and names a way to make the check static: the
 missing precondition (with a quick fix where it is one insertion, ``add the precondition `b != 0` ``), else a test
 before the operation (`if s <= 1000 && x <= 1000`, `if d != 0`, `if s < 32`), a mask (`s & 31`), a wider type
 (`a as u64 + b as u64`) or the [wrapping and saturating
 operators](../../language-reference/book/expr/operators.html#wrapping-and-saturating-arithmetic) (`+%`, `+|`). The
-instances of a generic function share one note per operation; the functions of liboof get none.
+instances of a generic function share one note per slice; the functions of liboof get none.
 
 *Preview.* An error of a [capability](../../language-reference/book/items/capabilities.html#what-breaks-a-capability)
 (`@nowait`, `@nopanic`, `@noalloc`) is shown at every location that breaks it, not once at the function: an error

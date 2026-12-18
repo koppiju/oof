@@ -32,6 +32,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   closest one.
 - **Breaking:** `--static-stack` is short for `--static=stack`, so it now also requires static mode (memory safety)
   for the whole program, like every other `--static` flag.
+- The language server shows the arithmetic checks as the entries of the report they are, like the other runtime
+  checks (information notes; the further checks of a function are related locations of its first one), instead of
+  separate hints with the code `arithmetic`. The VS Code extension no longer underlines them in green (the setting
+  `oof.highlightArithmeticChecks` and the colour `oof.arithmeticCheck` are gone).
 - **Breaking:** an array `[T; N]` or a growable array `[T]` no longer converts to a slice by itself: a whole list is
   passed as a slice with an explicit link, `total(&week)` for a `[]u32` parameter and `zero(&mut week)` for a
   `[]mut u32` (also `Path p = &name` for a `[char]`), so that the borrow is visible where the list is passed.

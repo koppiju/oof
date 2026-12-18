@@ -14,10 +14,8 @@ Language support for oof (`.oof`) files:
 - diagnostics from the oof language server `oofc lsp`: compiler errors and warnings while you type, and every
   runtime check that hybrid borrow checking could not remove, shown as an information diagnostic (source
   `oof-hbc`) whose hover lists what is checked, why it can't be proven and how to remove it; *(preview)* the
-  arithmetic checks that remain (overflow, division by zero, shift amount, negation) are shown as hints (diagnostic
-  code `arithmetic`), since they rarely matter, with a green wavy underline over the whole operation (theme colour
-  `oof.arithmeticCheck`, setting `oof.highlightArithmeticChecks`), and slices with unproven bounds as information
-  like index checks;
+  arithmetic checks of the report (overflow, division by zero, shift amount, negation) and slices with unproven
+  bounds are shown the same way;
 - debugging with lldb-dap (see [Debugging](#debugging));
 - hover (types, signatures, doc comments and the runtime checks that remain at the cursor), go to definition, find
   references and the outline of a file (document symbols), also while the code is half-written.
@@ -117,10 +115,6 @@ override.
   (`if some(x) = ..`, match arms), `catch e` and `lock .. as v` get no type hints either way.
 - `oof.inlayHints.implicitConversions` (default off): show the calls of `@implicit` constructors as inlay hints
   around the converted value (`Celsius(` … `)`). Hovering a converted value names the conversion in any case.
-- `oof.highlightArithmeticChecks` (default on): underline the arithmetic checks that remain with a green wavy line
-  over the whole operation (`s + x`, `s += x`), marked in the overview ruler too. VS Code draws a hint only as a few
-  faint dots at its start. The colour is the theme colour `oof.arithmeticCheck` (change it with
-  `workbench.colorCustomizations`). Off: only the faint dots.
 
 ## Grammar
 
