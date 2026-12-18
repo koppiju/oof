@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks, 0 bookkeeping operations
+//@ report: 2 checks (2 arithmetic), 0 bookkeeping operations
 // D149: a context writes `p.x` and is joined; then the enclosing code writes `p.x` again. The context's view and
 // link end at the join, so nothing is checked or counted at run time.
 use std.io

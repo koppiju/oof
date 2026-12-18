@@ -39,6 +39,26 @@ Bounds checks (`B`) are exempt unless `@static(bounds)` is given, because they a
 other argument. *Since 0.0.6* the checks of [`assume`](assume.md) statements (`S`) are errors in static mode too: an
 assumption is checked at run time, and static mode means that no memory-safety check runs at all.
 
+### Arithmetic checks
+
+*Since 0.0.9-preview* (D-2026-12-17a). The [arithmetic checks](report.md#arithmetic-checks) of the report (`V`, `Z`:
+integer operations that may overflow or divide by zero) are not memory-safety checks, so neither static nor strict mode
+forbids them. `--static=arith` (`static = "arith"` in `poof.toml`) does, for the whole program, in addition to what
+`--static` forbids; `--static=bounds,arith` forbids bounds checks as well. Each error carries the advice of the report
+entry, with the quick fix of a missing precondition where there is one:
+
+```text
+score.oof:2:39: error: static mode forbids the runtime arithmetic check Z0001 in `average`: `points / rounds` divides by a value that may be 0, and the compiler cannot prove that it is not
+score.oof:2:39: note: checked at run time: it may panic
+  note: What is checked: before dividing, the program checks at run time that the divisor is not 0; otherwise it panics.
+  note: Why it can't be proven: nothing in `average` excludes 0 for the parameter `rounds`: `points / rounds` panics when `rounds` is 0.
+  note: static mode for arithmetic, requested for the whole program (`--static=arith`), requires every integer operation to be proven at compile time not to panic
+  note: hint: add the precondition `rounds != 0` to the parameter `rounds` of `average` (`u32 rounds: rounds != 0`); ..
+  note: hint: add the precondition `rounds != 0`
+```
+
+There is no `@static(arith)` yet, and `--strict` does not include it.
+
 An [`unreachable`](../expr/control-flow.md#unreachable) that the compiler cannot prove (its check `N`) is an error in
 static and in strict mode (*since 0.0.12, preview*): it is a claim the program makes, and both modes require the claims
 to be proven. A point that may be reached is written as an explicit panic, `oof "..."!!`.
@@ -83,6 +103,8 @@ note: strict mode is declared here
 | strict (`@strict`, `--strict`) | errors | allowed, reported | allowed |
 | static (`@static`, `--static`) | errors | errors | allowed |
 | `@static(bounds)`, `--static=bounds` | errors | errors | errors |
+
+Arithmetic checks are errors only with `--static=arith` ([above](#arithmetic-checks)).
 
 Static obligations (the emptiness of arrays of linear elements) are errors in every mode.
 

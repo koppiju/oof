@@ -167,7 +167,9 @@ fn assume_report_lists_the_bookkeeping_its_test_reads() {
 #[test]
 fn dlist_report_contents() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let compiled = compile(&root.join("tests/programs/dlist.oof"), None, snapshot_options()).expect("compiles");
+    // the memory-safety operations only: `List::sum` keeps the overflow checks of its sums
+    let options = Options { no_arith_report: true, ..snapshot_options() };
+    let compiled = compile(&root.join("tests/programs/dlist.oof"), None, options).expect("compiles");
     let text = report::text::render(&compiled.report);
     // the destruction of the list stays a lifetime check because of the stored `prev`/`tail` links
     assert!(text.contains("destroying `l` at the end of the scope"));
@@ -198,7 +200,9 @@ fn json_report() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let compiled = compile(&root.join("tests/programs/dlist.oof"), None, snapshot_options()).expect("compiles");
     let json: serde_json::Value = serde_json::from_str(&report::json::render(&compiled.report)).expect("valid json");
-    assert_eq!(json["summary"]["checks"], 3);
+    // 3 lifetime checks and the 3 arithmetic checks of the sums
+    assert_eq!(json["summary"]["checks"], 6);
+    assert_eq!(json["summary"]["by_category"]["arithmetic"], 3);
     assert_eq!(json["items"][0]["item"], "List::push_back");
     // one entry per operation; a bookkeeping entry names the checks that need it (D133)
     let entries = json["items"][0]["entries"].as_array().unwrap();
@@ -341,7 +345,8 @@ fn access_check_advice_names_what_holds_the_view() {
     }
 }
 
-/// D243: a task's accesses through its own link need no check; the owner's program has no runtime operation left.
+/// D243: a task's accesses through its own link need no check; the owner's program has no memory-safety operation
+/// left (only the overflow checks of its additions).
 #[test]
 fn task_own_link_needs_no_check() {
     let (report, summary) = check_output("concurrency_own_view_owner.oof", &["--report"]);
@@ -353,7 +358,8 @@ fn task_own_link_needs_no_check() {
 #[test]
 fn lent_or_local_parameter_needs_no_check() {
     let summary = default_report("lexically_free_lent_or_local.oof");
-    assert!(summary.starts_with("0 checks, "), "{summary}");
+    // the only check left is the overflow of `c.n += 1`
+    assert!(summary.contains("\n1 check (1 arithmetic), "), "{summary}");
 }
 
 /// The advice of access checks speaks of tasks, never of contexts (the former name of tasks), except for unsafe
@@ -470,9 +476,10 @@ fn library_checks_are_reported_at_the_calls_of_the_program() {
     assert!(!summary.contains("hbc:"), "{summary}");
 
     let (stdout, summary) = check_output("report_library_check_at_call.oof", &["--report=json", flags[0], flags[1]]);
-    assert!(summary.contains("hbc: 1 check (1 relocation)"), "{summary}");
+    // and the overflow check of the program's sum, which is no operation of hybrid borrow checking
+    assert!(summary.contains("hbc: 2 checks (1 arithmetic, 1 relocation)"), "{summary}");
     let json: serde_json::Value = serde_json::from_str(&stdout).expect("JSON");
-    assert_eq!(json["summary"]["by_category"], serde_json::json!({ "relocation": 1 }));
+    assert_eq!(json["summary"]["by_category"], serde_json::json!({ "arithmetic": 1, "relocation": 1 }));
     let s = &json["summary"];
     assert_eq!(s["instrumented"].as_u64().unwrap() - s["eliminated"].as_u64().unwrap(), 1, "{s}");
     let items = json["items"].as_array().unwrap();
@@ -500,14 +507,16 @@ fn library_checks_are_reported_at_the_calls_of_the_program() {
 }
 
 /// The summary counts every kind of runtime operation alike: the operations that remain, M - N of "N of M runtime
-/// operations eliminated", are the listed checks (stack checks included) and bookkeeping operations.
+/// operations eliminated", are the listed checks (stack checks included, arithmetic checks excluded: they are no
+/// operations of hybrid borrow checking) and bookkeeping operations.
 #[test]
 fn summary_counts_add_up() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for program in ["dlist.oof", "report_library_check_at_call.oof", "append_stops_early.oof", "bounds_hints.oof"] {
         let compiled = compile(&root.join("tests/programs").join(program), None, snapshot_options()).expect("compiles");
         let s = &compiled.report.summary;
-        let remaining = s.checks + s.bookkeeping + s.tests + s.blocking;
+        let arithmetic = s.by_category.get("arithmetic").copied().unwrap_or_default();
+        let remaining = s.checks - arithmetic + s.bookkeeping + s.tests + s.blocking;
         assert_eq!(s.instrumented - s.eliminated - s.disabled_cycle_checks, remaining, "{program}: {s:?}");
         assert_eq!(s.by_category.values().sum::<usize>(), s.checks, "{program}: {s:?}");
     }
@@ -528,4 +537,40 @@ fn remaining_explicit_bookkeeping_is_counted() {
     let (stdout, _) = check_output("report_explicit_view_counted.oof", &["--report=json"]);
     let json: serde_json::Value = serde_json::from_str(&stdout[stdout.find('{').expect("JSON")..]).expect("JSON");
     assert_eq!(json["summary"]["explicit_bookkeeping"], 2, "{stdout}");
+}
+
+/// D-2026-12-17a: the integer operations that may panic are checks of the report (`V`, `Z`) with the advice of
+/// `--report=panics`; `--report=all` explains each, JSON lists each with its quick fix, `--no-arith-report` leaves
+/// them out and `--static=arith` makes them errors.
+#[test]
+fn arithmetic_checks_are_reported() {
+    const PROGRAM: &str = "report_arithmetic_checks.oof";
+    let (advice, summary) = check_output(PROGRAM, &["--report"]);
+    // one excerpt per function: the further check of `checksum` is a label of the first one's
+    assert_eq!(advice.matches("Advice:").count(), 3, "{advice}");
+    assert!(advice.contains("arithmetic check V0002: `h * 31 + id` may overflow"), "{advice}");
+    assert!(summary.is_empty(), "{summary}");
+    let (all, _) = check_output(PROGRAM, &["--report=all", "--diagnostics=plain"]);
+    assert!(!all.contains("Also:") && all.contains("  V0002  check           arithmetic"), "{all}");
+    let (json, _) = check_output(PROGRAM, &["--report=json"]);
+    let json: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+    assert_eq!(json["summary"]["by_category"]["arithmetic"], 4, "{json}");
+    let average = &json["items"][0]["entries"][0];
+    assert_eq!((average["id"].as_str(), average["category"].as_str()), (Some("Z0001"), Some("arithmetic")), "{json}");
+    assert_eq!(average["fixes"][0]["insert"], ": rounds != 0", "{json}");
+    let (_, summary) = check_output(PROGRAM, &["--no-arith-report"]);
+    assert!(summary.starts_with("hbc: 0 checks, 0 bookkeeping operations"), "{summary}");
+}
+
+/// `--static=arith` makes every arithmetic check an error with the advice of its entry; `--static` alone does not.
+#[test]
+fn static_arith_forbids_arithmetic_checks() {
+    const PROGRAM: &str = "report_arithmetic_checks.oof";
+    let (_, errors) = check_output(PROGRAM, &["--static", "--diagnostics=plain"]);
+    assert!(!errors.contains("error:"), "{errors}");
+    let (_, errors) = check_output(PROGRAM, &["--static=arith", "--diagnostics=plain"]);
+    assert_eq!(errors.matches(": error: static mode forbids the runtime arithmetic check").count(), 4, "{errors}");
+    assert!(errors.contains("check Z0001 in `average`: `points / rounds` divides by a value that may be 0"), "{errors}");
+    assert!(errors.contains("hint: add the precondition `rounds != 0`"), "{errors}");
+    assert!(errors.contains("(`--static=arith`)"), "{errors}");
 }

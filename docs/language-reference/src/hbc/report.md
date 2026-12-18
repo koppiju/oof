@@ -18,7 +18,7 @@ Each entry consists of
 |---|---|
 | identifier | category code and number, e.g. `L0003`; see below |
 | kind | *check* (also the check `N` of an [`unreachable`](../expr/control-flow.md#unreachable) the compiler cannot prove, category *reachability*), *check (assumed)* (the check of an [`assume`](assume.md), `S`, listed only with `--report=all`), *check (invariant)* (a check that states an invariant of the program's data, see [below](#invariants-and-gaps), *since 0.0.12*), *test* (a [memory predicate](assume.md#memory-predicates) outside of `assume`), *bookkeeping*, *unsafe* or *blocking* (an operation that may wait for another thread, `K`) |
-| category | lifetime, relocation, access, ownership, bounds, isolation, deadlock, stack ([the stack](stack.md), *since 0.0.12, preview*), blocking, condition (an assumed condition), or reachability (an `unreachable`, *since 0.0.12, preview*) |
+| category | lifetime, relocation, access, ownership, bounds, isolation, deadlock, stack ([the stack](stack.md), *since 0.0.12, preview*), blocking, condition (an assumed condition), reachability (an `unreachable`, *since 0.0.12, preview*), or arithmetic (an integer operation that may panic, [below](#arithmetic-checks), *since 0.0.9-preview*) |
 | location | the source location of the operation that is instrumented |
 | operation | what is being done, e.g. "destroying `head` at the end of the scope" |
 | message | the headline as a sentence: what happens and why it needs a runtime operation, e.g. "overwriting `prev.next` destroys the `Node` it holds, and the compiler cannot prove that no link still points into it" (*since 0.0.7*) |
@@ -155,6 +155,44 @@ responsible for it (see [Unsafe code and FFI](../unsafe.md)). These entries neve
 report contains neither checks nor *unsafe* entries is memory safe by static proof alone.
 
 Since 0.0.6 the kind is called *unsafe*; before, it was called *assumption*.
+
+## Arithmetic checks
+
+*Since 0.0.9-preview* (D-2026-12-17a). Integer arithmetic is checked: an operation whose result does not fit its type,
+or a division by zero, panics. Every such operation in the program's own code that the compiler cannot prove safe is
+an entry of kind *check* and category *arithmetic*:
+
+| Code | Operations | Fails if |
+|---|---|---|
+| `V` | `+`, `-`, `*`, the negation `-x` of a signed integer, `<<`, `>>` | the result does not fit the type (for unsigned `-`: the result would be negative); the shift amount is not below the width |
+| `Z` | `/`, `%` | the divisor is 0, or the operation is `MIN / -1` (`MIN % -1`) of a signed type |
+
+The entries carry the same advice as `--report=panics` and the errors of `@nopanic`: the
+[missing precondition](#missing-preconditions) where one proves the operation (`d != 0`, `b <= a`, the largest
+bound that keeps a sum in range), with its quick fix, else the general ways (a test before the operation, a wider
+type, the wrapping or saturating operator). Operations that cannot panic have no entry: `+%`, `-%`, `*%`, `+|`, `-|`,
+the methods `checked_add` and friends (which return `none` instead), and every operation whose operands the compiler
+bounds by constants, conversions, masks, tests or preconditions. The integer operations of the library (`std`) are not
+listed; those of [dependencies](../items/modules.md#dependencies) are, like their other checks.
+
+```text
+average (score.oof:2)
+  Z0001  check           arithmetic      score.oof:2:39
+         `points / rounds` divides by a value that may be 0, and the compiler cannot prove that it is not
+         What is checked: before dividing, the program checks at run time that the divisor is not 0; otherwise it panics.
+         Why it can't be proven: nothing in `average` excludes 0 for the parameter `rounds`: `points / rounds` panics when `rounds` is 0.
+         How to remove it: add the precondition `rounds != 0` to the parameter `rounds` of `average` (`u32 rounds: rounds != 0`); ..
+```
+
+The summary counts them among the checks, in their own category (`3 checks (2 arithmetic, 1 bounds)`); they are not
+among the "runtime operations" of hybrid borrow checking that the summary says were eliminated. A function with
+several arithmetic checks lists the further ones one line each after its first one (`Also: V0002 ...`, in the source
+excerpts as labels of the first one's excerpt); `--report=all` explains each of them in full, and `--report=json`
+always lists them all.
+
+`--no-arith-report` (`arith-report = false` in `poof.toml`) leaves them out of the report and its summary, for
+programs that accept their arithmetic checks. `--static=arith` makes them [errors](static-mode.md#arithmetic-checks).
+[`@nopanic`](../items/capabilities.md) covers them as before, in the function and everything it calls.
 
 ## Deliberate leaks
 
@@ -512,12 +550,14 @@ The report ends with a summary of what remains, counted by kind, and of what the
   operations eliminated statically
 ```
 
-The checks are counted by category (`lifetime`, `relocation`, `access`, `ownership`, `bounds`, `stack`, ...), and
+The checks are counted by category (`lifetime`, `relocation`, `access`, `ownership`, `bounds`, `stack`, `arithmetic`
+(*since 0.0.9-preview*), ...), and
 how many of them are checks of `assume` statements or [invariants](#invariants-and-gaps) follows after a semicolon
 (`3 checks (2 lifetime, 1 condition; 1 assumed, 1 invariant)`); blocking operations and tests are added when there
 are any. "N of M runtime operations" covers every kind of runtime operation the report lists, stack checks included
 (one per function of a recursion; a recursion whose depth is proven bounded eliminates it), so M − N is exactly
-the number of remaining checks, bookkeeping operations, tests and blocking operations. `--hbc=full` appends
+the number of remaining checks (except the [arithmetic checks](#arithmetic-checks), which are no runtime operations
+of hybrid borrow checking), bookkeeping operations, tests and blocking operations. `--hbc=full` appends
 `[full instrumentation]`.
 
 The compiler prints the same line, prefixed with `hbc:`, after every build or check on standard error, except when

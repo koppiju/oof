@@ -1,5 +1,5 @@
 //@ panic: runtime check T0001 in main failed
-//@ report: 3 checks (1 isolation, 1 lifetime, 1 relocation)
+//@ report: 5 checks (2 arithmetic, 1 isolation, 1 lifetime, 1 relocation)
 // A link taken before its target moved into `sync` storage would read that storage in this thread while another
 // thread writes it under the lock: the isolation check of the creation fails before the thread starts.
 use std.io

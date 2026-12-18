@@ -1,5 +1,5 @@
 //@ run
-//@ report: 1 check (1 lifetime), 1 bookkeeping operation
+//@ report: 2 checks (1 arithmetic, 1 lifetime), 1 bookkeeping operation
 //@ report: escape_after_early_return.oof:25:1
 // A link to a local escapes only where it is handed to `Log::watch`, which keeps it. The early return before that
 // call destroys `count` while no link to it can exist: no check there. The destruction after the call keeps its

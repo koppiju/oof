@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks, 0 bookkeeping operations
+//@ report: 3 checks (3 arithmetic), 0 bookkeeping operations
 // owner_list: a minimal list: owning `next`, linking `prev` and `tail`.
 // Invariants an inference would need:
 //   I1  head == none  <=>  tail == none

@@ -1,5 +1,5 @@
 //@ run
-//@ report: 2 checks (2 bounds)
+//@ report: 7 checks (5 arithmetic, 2 bounds)
 // A directed graph whose vertices have unique ids (`add_vertex` refuses a known id): the ids are distinct in the
 // array of vertices, every edge leads to a vertex of the same graph, and the out-edges and back edges mirror each
 // other. So `unlink(p.out, id)` removes exactly the edge to the vertex `id`, and the vertex that `remove_vertex`

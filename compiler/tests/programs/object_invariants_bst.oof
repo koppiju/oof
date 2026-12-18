@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks, 0 bookkeeping operations
+//@ report: 8 checks (8 arithmetic), 0 bookkeeping operations
 // bst_parent: a binary search tree with parent links. `left` and `right` own the children, `parent` links back.
 // Operations: insert (iterative), lookup, delete (a node with two children takes the key of its successor, which
 // is then unlinked), rotations (through a link to the owner slot of the rotated node), promote (rotates a node

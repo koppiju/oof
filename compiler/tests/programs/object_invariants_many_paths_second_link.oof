@@ -1,5 +1,5 @@
 //@ run
-//@ report: 3 checks (3 lifetime
+//@ report: 6 checks (3 arithmetic, 3 lifetime
 //@ warning: the variable `c1` is never used
 //@ warning: the variable `c2` is never used
 //@ warning: the variable `t1` is never used

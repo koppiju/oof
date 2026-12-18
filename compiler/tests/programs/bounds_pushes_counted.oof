@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 2 checks (2 arithmetic)
 // The lengths of growable arrays built by pushes are known: a literal of three elements, ten pushes in a loop, and
 // `n` pushes in a loop over `0..n`, so the accesses below need no bounds checks.
 use std.io

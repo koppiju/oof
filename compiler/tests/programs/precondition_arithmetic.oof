@@ -1,6 +1,6 @@
 //@ run
-//@ report: 0 checks
-//@ report-all: (2 condition; 2 assumed)
+//@ report: 2 checks (2 arithmetic)
+//@ report-all: (2 arithmetic, 2 condition; 2 assumed)
 // Preconditions may compute with integers (`+ - * / %`, Q101). `n * n <= a.len` lets `mul` index its flat n x n
 // matrices with `i * n + j` without bounds or overflow checks: the product rule bounds `i * n + j` by `n * n` for
 // `i, j < n`. The callers show the condition once per call: `square` by its own precondition, `main` by `assume`.

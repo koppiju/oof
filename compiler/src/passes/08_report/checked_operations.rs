@@ -1,15 +1,22 @@
-//! The integer operations and slices whose checks remain, as notes for editors (preview). Their checks are no
-//! instrumentation sites, so the instrumentation report does not list them: an overflow of `+`, `-`, `*` or of the
-//! negation of a signed integer, a division or remainder by zero (or `MIN / -1`), a shift by an amount out of range
-//! and the bounds of a slice `a[lo..hi]`. They are the operations of the panic sites (`--report=panics`, D170) that
-//! hybrid borrow checking did not prove ([`super::capabilities::sites`]), so the same operations are shown, with the
-//! missing precondition of D242 where there is one. The functions of the library are left out: their files get no
-//! diagnostics in the editor.
+//! The integer operations and slices whose checks remain. Their checks are no instrumentation sites: they are the
+//! operations of the panic sites (`--report=panics`, D170) that hybrid borrow checking did not prove
+//! ([`super::capabilities::sites`]): an overflow of `+`, `-`, `*` or of the negation of a signed integer, a division
+//! or remainder by zero (or `MIN / -1`), a shift by an amount out of range and the bounds of a slice `a[lo..hi]`.
+//! Each is described with the missing precondition of D242 where there is one, in three forms:
+//! - the arithmetic ones as checks of the instrumentation report (D-2026-12-17a, [`arithmetic_entries`]): an
+//!   overflow, a shift amount or a negation with the letter [`OVERFLOW_CODE`], a division with [`DIVISION_CODE`],
+//!   both of the category [`CATEGORY`] (`--no-arith-report` leaves them out); `--static=arith` makes them errors
+//!   (`super::static_mode`);
+//! - all of them as notes for editors ([`notes`]), which show the arithmetic ones less prominently;
+//! - as the sites of a `@nopanic` function that break it (`super::capabilities`, through [`note`]).
+//!
+//! The functions of the library are left out of the report and the notes: their files get no diagnostics in the
+//! editor, and the program cannot change their code.
 
 use super::capabilities::sites::{CheckedOperation, OperationCheck, Site, Sites};
-use super::quick_fix;
 use super::wording::how_to_remove;
-use crate::datastructures::instrumentation::InstrTable;
+use super::{SortKey, entry_fix, quick_fix};
+use crate::datastructures::instrumentation::{EntryKind, InstrTable, Insertion, ReportEntry};
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{Body, Rvalue, StatementKind};
 use crate::datastructures::stack::StackPlan;
@@ -24,7 +31,16 @@ use crate::passes::mir_build::TyCx;
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Severity};
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
-use crate::utils::items::{def_module, item_path};
+use crate::utils::items::{def_module, item_path, short_location};
+
+/// The letter of the ids of the report entries of overflows, shift amounts and negations (`V0001`).
+pub const OVERFLOW_CODE: char = 'V';
+
+/// The letter of the ids of the report entries of divisions and remainders (`Z0001`).
+pub const DIVISION_CODE: char = 'Z';
+
+/// The category of the report entries of integer operations.
+pub const CATEGORY: &str = "arithmetic";
 
 /// The notes of the operations whose checks remain, by kind: editors show the arithmetic ones less prominently.
 #[derive(Debug, Default)]
@@ -46,22 +62,40 @@ pub fn notes(
     table: &InstrTable,
     stack: &StackPlan,
 ) -> Notes {
-    let tcx = TyCx::new(program, typed);
-    let rel = TypeRel::new(&tcx);
-    let sites = Sites::new(&rel, table, stack, bodies);
     let mut seen = FxHashSet::default();
     let mut out = Notes::default();
-    for f in sorted_defs(bodies) {
-        let module = def_module(program, f);
-        if program.module(module).is_library() {
-            continue;
+    each_remaining(program, typed, bodies, table, stack, |sites, op| {
+        if seen.insert((op.module, op.site.span, op.op.check)) {
+            let list = if op.is_arithmetic() { &mut out.arithmetic } else { &mut out.slices };
+            list.push(op.note(sites));
         }
-        let body = &bodies[&f];
-        for site in sites.checked_operations(body) {
-            let Some(op) = site.checked.filter(|op| seen.insert((module, site.span, op.check))) else { continue };
-            let list = if op.check == OperationCheck::SliceBounds { &mut out.slices } else { &mut out.arithmetic };
-            list.extend(note(&rel, &sites, body, module, &site));
+    });
+    out
+}
+
+/// The report entries of the integer operations of the program's own functions whose checks remain (D-2026-12-17a),
+/// each with its function and sort key: numbered per function and letter in source order. Every instance of a
+/// generic function has entries of its own, like the other checks of the report.
+pub(super) fn arithmetic_entries(
+    program: &Program,
+    typed: &Typed,
+    bodies: &FxHashMap<DefId, Body>,
+    table: &InstrTable,
+    stack: &StackPlan,
+) -> Vec<(DefId, SortKey, ReportEntry)> {
+    let mut out: Vec<(DefId, SortKey, ReportEntry)> = Vec::new();
+    each_remaining(program, typed, bodies, table, stack, |sites, op| {
+        if op.is_arithmetic() {
+            out.push((op.body.owner, (op.site.span.lo, op.code() as u8, 0), op.entry(sites)));
         }
+    });
+    out.sort_by_key(|(item, key, _)| (*item, *key));
+    let mut ordinals: FxHashMap<(DefId, u8), u32> = FxHashMap::default();
+    for (item, key, entry) in &mut out {
+        let n = ordinals.entry((*item, key.1)).or_default();
+        *n += 1;
+        key.2 = *n;
+        entry.id = format!("{}{n:04}", key.1 as char);
     }
     out
 }
@@ -74,6 +108,33 @@ pub(crate) fn note(rel: &TypeRel, sites: &Sites, body: &Body, module: ModuleId, 
     Some(Operation { rel, body, module, site, op }.note(sites))
 }
 
+/// Calls `visit` with every integer operation and slice of the program's own functions whose check remains in the
+/// final `bodies`, by function (in the order of their ids) and in the order of their blocks.
+fn each_remaining(
+    program: &Program,
+    typed: &Typed,
+    bodies: &FxHashMap<DefId, Body>,
+    table: &InstrTable,
+    stack: &StackPlan,
+    mut visit: impl FnMut(&Sites, &Operation),
+) {
+    let tcx = TyCx::new(program, typed);
+    let rel = TypeRel::new(&tcx);
+    let sites = Sites::new(&rel, table, stack, bodies);
+    for f in sorted_defs(bodies) {
+        let module = def_module(program, f);
+        if program.module(module).is_library() {
+            continue;
+        }
+        let body = &bodies[&f];
+        for site in sites.checked_operations(body) {
+            if let Some(op) = site.checked {
+                visit(&sites, &Operation { rel: &rel, body, module, site: &site, op });
+            }
+        }
+    }
+}
+
 /// An operation whose check remains, with what the note needs to describe it.
 struct Operation<'a> {
     rel: &'a TypeRel<'a>,
@@ -83,26 +144,93 @@ struct Operation<'a> {
     op: CheckedOperation,
 }
 
+/// What is said about an operation whose check remains ([`Operation::explain`]).
+struct Explanation {
+    /// the operation quoted (`` `a + b` ``)
+    expr: String,
+    /// the headline: what may go wrong and what the compiler cannot prove
+    message: String,
+    /// the sentence after "What is checked: "
+    checked: String,
+    /// the sentence after "Why it can't be proven: "
+    why: String,
+    /// the sentence after "How to remove it: "
+    hint: String,
+    /// the quick fix of the hint, if it is one insertion
+    insertion: Option<Insertion>,
+}
+
 impl Operation<'_> {
+    /// Whether the operation is an integer operation (not a slice): one of the report's arithmetic checks.
+    fn is_arithmetic(&self) -> bool {
+        self.op.check != OperationCheck::SliceBounds
+    }
+
+    /// The letter of the operation's report entry ([`OVERFLOW_CODE`] or [`DIVISION_CODE`]).
+    fn code(&self) -> char {
+        match self.op.check {
+            OperationCheck::Division(_) => DIVISION_CODE,
+            _ => OVERFLOW_CODE,
+        }
+    }
+
     /// The note: the headline, what is checked, why it is not proven and how to remove the check: the precondition
     /// of D242 where one proves it (as a quick fix where it is one insertion), else the guards and operators that
     /// need no check.
     fn note(&self, sites: &Sites) -> Diag {
         let program = self.rel.tcx.program;
-        let expr = quoted_operation(&program.module(self.module).source, self.site.span);
-        let advice = sites.advice(self.body, self.site);
-        let headline = format!("runtime check in `{}`: {}", item_path(program, self.body.owner), self.headline(&expr));
+        let e = self.explain(sites);
+        let headline = format!("runtime check in `{}`: {}", item_path(program, self.body.owner), e.message);
         let d = Diag::new(Severity::Note, self.module, self.site.span, headline)
-            .note(format!("What is checked: {}", self.checked(&expr)));
-        let why = advice.as_ref().map_or_else(|| self.why(&expr), |a| format!("{}.", a.why));
-        let d = d.note(format!("Why it can't be proven: {why}"));
-        // the precondition that proves the check, else the general ways
-        let hint = advice.as_ref().map_or_else(|| self.hint(), |a| a.remedy.hint.clone());
-        let d = d.note(how_to_remove(&hint));
-        match advice.and_then(|a| a.remedy.insertion) {
+            .note(format!("What is checked: {}", e.checked))
+            .note(format!("Why it can't be proven: {}", e.why))
+            .note(how_to_remove(&e.hint));
+        match e.insertion {
             Some(i) => d.fix(quick_fix(&i)),
             None => d,
         }
+    }
+
+    /// The report entry of the operation, without its id (the caller numbers the entries of a function).
+    fn entry(&self, sites: &Sites) -> ReportEntry {
+        let program = self.rel.tcx.program;
+        let e = self.explain(sites);
+        let (file, line, col) = short_location(program, self.module, self.site.span.lo);
+        ReportEntry {
+            id: String::new(),
+            kind: EntryKind::Check,
+            category: CATEGORY.to_string(),
+            location: format!("{file}:{line}:{col}"),
+            operation: e.expr,
+            message: e.message,
+            explanation: vec![format!("What is checked: {}", e.checked), format!("Why it can't be proven: {}", e.why)],
+            checks: Some(e.checked),
+            reasons: vec![e.why],
+            unproven: Vec::new(),
+            hints: vec![e.hint],
+            observed_by: Vec::new(),
+            rt: None,
+            site: (self.module, self.site.span),
+            related: Vec::new(),
+            fixes: e.insertion.into_iter().map(|i| entry_fix(program, self.module, i)).collect(),
+            inside: None,
+            called_at: Vec::new(),
+            links_from: Vec::new(),
+        }
+    }
+
+    /// What the note and the report entry say: the precondition of D242 where one proves the check, else the general
+    /// reason and the guards and operators that need no check.
+    fn explain(&self, sites: &Sites) -> Explanation {
+        let program = self.rel.tcx.program;
+        let expr = quoted_operation(&program.module(self.module).source, self.site.span);
+        let advice = sites.advice(self.body, self.site);
+        let why = advice.as_ref().map_or_else(|| self.why(&expr), |a| format!("{}.", a.why));
+        let (hint, insertion) = match advice {
+            Some(a) => (a.remedy.hint, a.remedy.insertion),
+            None => (self.hint(), None),
+        };
+        Explanation { message: self.headline(&expr), checked: self.checked(&expr), why, hint, insertion, expr }
     }
 
     /// The headline after "runtime check in `f`: ".

@@ -19,6 +19,8 @@ written as one argument (`--report=json`, not `--report json`), except `-o <outp
 | `--strict` | build, check | strict mode for the whole program (*since 0.0.6*): every remaining runtime check the compiler would insert is an error, except bounds checks; the checks of `assume` statements are allowed | off |
 | `--static` | build, check | static mode for the whole program: every remaining runtime check is an error, except bounds checks; *since 0.0.6* the checks of `assume` statements too | off |
 | `--static=bounds` | build, check | as `--static`, and remaining bounds checks are errors too | off |
+| `--static=arith`, `--static=bounds,arith` | build, check | *since 0.0.9-preview (D-2026-12-17a)*: as `--static` (or `--static=bounds`), and the remaining [arithmetic checks](../../language-reference/book/hbc/report.html#arithmetic-checks) (`V`, `Z`: integer operations that may overflow or divide by zero) are errors too, each with the advice of its report entry; not part of `--strict` | off |
+| `--no-arith-report` | build, check | *since 0.0.9-preview (D-2026-12-17a)*: the report leaves out the [arithmetic checks](../../language-reference/book/hbc/report.html#arithmetic-checks) (`V`, `Z`), in its entries and in its summary | arithmetic checks listed |
 | `--static-stack` | build, check | *since 0.0.12 (preview)*: the stack use of the program must be proven ([the stack](../../language-reference/book/hbc/stack.html)): every stack check (`P`) is an error, and `build` fails if the generated code of an entry point has no stack bound (or the C compiler reports no frame sizes: only GCC 10 or later does) | off |
 | `--no-count-fusion` | build, check | keep the link counting that is undone before any check can read it (language reference: `hbc/runtime-checks.md`, "Count fusion"). For measuring what fusion removes and for narrowing down a problem; the program behaves the same with and without it | off: counts are fused |
 | `--no-pins` | build, check | apply every link-count update where it happens instead of netting the updates of one root across a chain of calls that receive the same link (language reference: `hbc/runtime-checks.md`, "Pinned windows"). Only with `--metadata=table`; the program behaves the same with and without | off: windows are used |
@@ -74,12 +76,9 @@ The test suite runs every program with both backends.
 
 ## The instrumentation report
 
-The report lists every runtime check the compiler inserted, with its site, the reason it could not be proven
+The report lists every runtime check the compiler inserted (*since 0.0.9-preview* also the integer operations that
+may panic, `V` and `Z`), with its site, the reason it could not be proven
 statically and a hint how to make it static. Its contents, categories and the JSON schema are described in the
 language reference ([The instrumentation report](../../language-reference/book/hbc/report.html)); static mode is described in
 [Static mode](../../language-reference/book/hbc/static-mode.html). `@static` (or `@strict`) on a function or module enables static
 (or strict) mode locally, `--static` (or `--strict`) for the whole program.
-
-## Planned
-
-- `--report-overflow`: list the remaining integer overflow checks in the report (off by default).

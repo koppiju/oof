@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks, 0 bookkeeping operations
+//@ report: 2 checks (2 arithmetic), 0 bookkeeping operations
 // Unlinking a node of a doubly linked list: the rest of the list is taken from below the node and hung behind its
 // predecessor, which owned the node — and so the rest — at the start of the window (`prev` mirrors `next`). No owner
 // was stored in the window before, so the rest owns nothing it did not own then, and the move closes no cycle.

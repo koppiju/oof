@@ -1,5 +1,5 @@
 //@ panic: runtime check L0001 in cut failed
-//@ report: 2 checks (2 lifetime)
+//@ report: 4 checks (2 arithmetic, 2 lifetime)
 // NEGATIVE: `Top` owns `List`s through the owner field `spare` and, stored inline, through the `Outer` its field
 // `o` owns. `cur` links to the list inside `t.o`; with `spare == none` the start state is still feasible (the
 // list need not be held by `spare`), so dropping `t.o` keeps the check on the read of `t.cur`.

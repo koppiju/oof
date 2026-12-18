@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr, StaticMode};
 use oof::datastructures::layout::Metadata;
-use oof::driver::{DiagStyle, Job};
+use oof::driver::{DiagStyle, Job, static_extras};
 use oof::passes::report;
 use oof::utils::diag::pretty::ColorChoice;
 use oof::utils::suggest::closest;
@@ -33,7 +33,10 @@ pub enum ReportSetting {
 pub struct Settings {
     pub report: Option<ReportSetting>,
     pub hbc: Option<HbcMode>,
-    pub static_mode: Option<StaticMode>,
+    /// the static mode for the whole program and whether arithmetic checks are errors (`--static=arith`)
+    pub static_mode: Option<(StaticMode, bool)>,
+    /// whether the report lists the arithmetic checks (`false`: like `oofc --no-arith-report`)
+    pub arith_report: Option<bool>,
     pub ownership_repr: Option<OwnershipRepr>,
     pub metadata: Option<Metadata>,
     pub cycle_checks: Option<bool>,
@@ -56,8 +59,9 @@ pub(crate) struct Key {
 }
 
 /// The keys of a settings table.
-const KEYS: [Key; 12] = [
+const KEYS: [Key; 13] = [
     Key { name: "report", about: "which instrumentation report is printed (like `oofc --report`)" },
+    Key { name: "arith-report", about: "whether the report lists arithmetic checks (`false`: like `--no-arith-report`)" },
     Key { name: "hbc", about: "how much instrumentation hybrid borrow checking removes (like `oofc --hbc`)" },
     Key { name: "static", about: "which remaining runtime checks are errors (like `oofc --strict` / `--static`)" },
     Key { name: "ownership-repr", about: "the runtime representation of the ownership forest" },
@@ -103,6 +107,7 @@ impl Settings {
                 ];
                 self.report = Some(v.choice(&names)?);
             }
+            "arith-report" => self.arith_report = Some(v.boolean()?),
             "hbc" => self.hbc = Some(v.choice(&[("optimized", HbcMode::Optimized), ("full", HbcMode::Full)])?),
             "static" => self.static_mode = Some(v.static_mode()?),
             "ownership-repr" => {
@@ -142,6 +147,7 @@ impl Settings {
         pick(&mut self.report, &over.report);
         pick(&mut self.hbc, &over.hbc);
         pick(&mut self.static_mode, &over.static_mode);
+        pick(&mut self.arith_report, &over.arith_report);
         pick(&mut self.ownership_repr, &over.ownership_repr);
         pick(&mut self.metadata, &over.metadata);
         pick(&mut self.cycle_checks, &over.cycle_checks);
@@ -167,7 +173,11 @@ impl Settings {
         }
         let options = &mut job.options;
         options.hbc = self.hbc.unwrap_or(options.hbc);
-        options.static_mode = self.static_mode.unwrap_or(options.static_mode);
+        (options.static_mode, options.static_arith) =
+            self.static_mode.unwrap_or((options.static_mode, options.static_arith));
+        if let Some(on) = self.arith_report {
+            options.no_arith_report = !on;
+        }
         options.ownership_repr = self.ownership_repr.unwrap_or(options.ownership_repr);
         options.metadata = self.metadata.unwrap_or(options.metadata);
         if let Some(on) = self.cycle_checks {
@@ -188,7 +198,7 @@ impl Settings {
 
 /// The error of the key `key` at `span`, which is no setting.
 fn unknown_key(key: &str, span: Range<usize>, table_name: &str) -> Diag {
-    let negatable = ["cycle-checks", "debug-info", "error-traces"];
+    let negatable = ["arith-report", "cycle-checks", "debug-info", "error-traces"];
     let hint = match key.strip_prefix("no-").filter(|rest| negatable.contains(rest)) {
         Some(positive) => format!("write `{positive} = false`"),
         None => match closest(key, key_names()) {
@@ -247,16 +257,22 @@ impl Value<'_, '_> {
         self.value.get_ref().as_bool().ok_or_else(|| self.mismatch(&self.found(), "`true` or `false`"))
     }
 
-    /// `static`: `"off"` / `false`, `"strict"`, `"on"` / `true` or `"bounds"`.
-    fn static_mode(&self) -> Result<StaticMode, Diag> {
+    /// `static`: `"off"` / `false`, `"strict"`, `"on"` / `true`, or the checks that are errors as well, like
+    /// `oofc --static=<extras>`: `"bounds"`, `"arith"` or `"bounds,arith"`.
+    fn static_mode(&self) -> Result<(StaticMode, bool), Diag> {
         match self.value.get_ref().as_bool() {
-            Some(on) => Ok(if on { StaticMode::Checks } else { StaticMode::Off }),
-            None => self.choice(&[
-                ("off", StaticMode::Off),
-                ("strict", StaticMode::Strict),
-                ("on", StaticMode::Checks),
-                ("bounds", StaticMode::ChecksAndBounds),
-            ]),
+            Some(on) => Ok((if on { StaticMode::Checks } else { StaticMode::Off }, false)),
+            None => {
+                let names = ["off", "strict", "on", "bounds", "arith", "bounds,arith"];
+                let mode = |name: &str| match name {
+                    "off" => (StaticMode::Off, false),
+                    "strict" => (StaticMode::Strict, false),
+                    "on" => (StaticMode::Checks, false),
+                    extras => static_extras(extras).expect("one of the names"),
+                };
+                let choices: Vec<(&str, (StaticMode, bool))> = names.iter().map(|n| (*n, mode(n))).collect();
+                self.choice(&choices)
+            }
         }
     }
 
@@ -314,7 +330,7 @@ mod tests {
         let s = parse(src).unwrap();
         assert_eq!(s.report, Some(ReportSetting::Json));
         assert_eq!(s.hbc, Some(HbcMode::Full));
-        assert_eq!(s.static_mode, Some(StaticMode::ChecksAndBounds));
+        assert_eq!(s.static_mode, Some((StaticMode::ChecksAndBounds, false)));
         assert_eq!(s.ownership_repr, Some(OwnershipRepr::Label));
         assert_eq!(s.metadata, Some(Metadata::Header));
         assert_eq!(s.cycle_checks, Some(false));
@@ -324,8 +340,11 @@ mod tests {
         assert_eq!(s.opt_level, Some(2));
         assert_eq!(s.debug_info, Some(true));
         assert_eq!(s.cflags, Some(vec!["-march=native".to_string()]));
-        assert_eq!(parse("static = true").unwrap().static_mode, Some(StaticMode::Checks));
-        assert_eq!(parse("static = \"strict\"").unwrap().static_mode, Some(StaticMode::Strict));
+        assert_eq!(parse("static = true").unwrap().static_mode, Some((StaticMode::Checks, false)));
+        assert_eq!(parse("static = \"strict\"").unwrap().static_mode, Some((StaticMode::Strict, false)));
+        assert_eq!(parse("static = \"arith\"").unwrap().static_mode, Some((StaticMode::Checks, true)));
+        let both = parse("static = \"bounds,arith\"").unwrap().static_mode;
+        assert_eq!(both, Some((StaticMode::ChecksAndBounds, true)));
         // D141, D157: `report = "all"` is the text report with the explicit locks and assumptions
         let all = parse("report = \"all\"").unwrap();
         assert_eq!(all.report, Some(ReportSetting::All));
@@ -369,9 +388,10 @@ mod tests {
     #[test]
     fn settings_apply_to_a_job() {
         let mut job = Job::new("main.oof".into(), None);
-        parse("report = \"text\"\ncycle-checks = false\nopt-level = 2\ndebug-info = true\ncflags = [\"-x\"]\n")
-            .unwrap()
-            .apply(&mut job);
+        let src = "report = \"text\"\ncycle-checks = false\nopt-level = 2\ndebug-info = true\ncflags = [\"-x\"]\n\
+                   arith-report = false\nstatic = \"arith\"\n";
+        parse(src).unwrap().apply(&mut job);
+        assert!(job.options.no_arith_report && job.options.static_arith);
         assert_eq!(job.report, Some(report::Format::Text));
         assert!(job.options.no_cycle_checks);
         assert!(!job.options.no_error_traces, "error traces stay on unless a layer turns them off");

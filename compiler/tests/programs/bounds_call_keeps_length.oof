@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 2 checks (2 arithmetic)
 // Callees given `&mut v` that do not resize it (by their length summaries) keep what the caller knows about its
 // length: `v[i]` for `i < n` after the calls needs no bounds check.
 use std.io

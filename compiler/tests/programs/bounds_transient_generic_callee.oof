@@ -1,5 +1,5 @@
 //@ panic: runtime check B0002 in main failed
-//@ report: 2 checks (2 bounds)
+//@ report: 5 checks (3 arithmetic, 2 bounds)
 // Generic callees: `shrink[i32]` pops from the array, and `keep[&mut [i32]]` stores the link behind its other
 // parameter, through which `drain` pops.
 struct Slot[T](?T v)

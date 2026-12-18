@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 3 checks (3 arithmetic)
 //@ warning: `a` is declared `mut` but never changed
 //@ warning: `b` is declared `mut` but never changed
 //@ warning: the function `drop_cell` is never used

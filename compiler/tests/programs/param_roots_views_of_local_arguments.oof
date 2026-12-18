@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks, 0 bookkeeping operations, 0 unsafe contexts, in 0 functions
+//@ report: 3 checks (3 arithmetic), 0 bookkeeping operations, 0 unsafe contexts, in 2 functions
 // D243 parameter roots for views: `hold` locks a field of its parameter's target, and every caller passes a local
 // `W`, so the view lies in no `O`: the writes `poke` makes through a link to an `O` need no checks, and the view
 // no registration. A match arm binding in place through a parameter whose callers pass a local optional, likewise.

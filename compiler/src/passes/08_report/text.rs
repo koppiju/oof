@@ -29,13 +29,25 @@
 //!          the program assumes `n > 0`, and checks it at run time
 //! ```
 //!
+//! The further arithmetic checks of a function follow its first one, one line each (`--report=all` lists each with
+//! its explanation):
+//!
+//! ```text
+//! checksum (a.oof:10)
+//!   V0001  check           arithmetic      a.oof:12:25
+//!          `h * 31` may overflow, and the compiler cannot prove that the result fits in `u32`
+//!          ..
+//!          Also: V0002  a.oof:12:25     `h * 31 + id` may overflow, and the compiler cannot prove that ..
+//!          Details of the further arithmetic checks: --report=all
+//! ```
+//!
 //! Checks that state an invariant of a data structure rather than a gap of the analysis (D187: a removal of an object
 //! that links stored in other objects may point to) are of kind `check (invariant)`, counted the same way
 //! (`3 checks (1 invariant, with ..)`).
 
 use std::fmt::Write as _;
 
-use super::{entry_ref, groups, wording};
+use super::{ARITHMETIC_DETAILS, entry_ref, groups, wording};
 use crate::datastructures::instrumentation::{Report, ReportEntry, ReportSummary, SubsumedCheck};
 
 /// The text form of `report`: the groups (D133) by item — each check with its headline sentence, what it checks,
@@ -54,6 +66,12 @@ pub fn render(report: &Report) -> String {
             for (item, b) in &g.bookkeeping {
                 let id = entry_ref(item, g.item, b);
                 let _ = writeln!(s, "         Needs: {id:<6} {:<15} {}", b.location, wording::purpose(b, g.head));
+            }
+            for a in &g.arithmetic {
+                let _ = writeln!(s, "         Also: {:<6} {:<15} {}", a.id, a.location, a.message);
+            }
+            if !g.arithmetic.is_empty() {
+                let _ = writeln!(s, "         {ARITHMETIC_DETAILS}");
             }
         }
         s.push('\n');

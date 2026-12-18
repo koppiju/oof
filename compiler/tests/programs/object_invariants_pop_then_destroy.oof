@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks, 0 bookkeeping operations
+//@ report: 6 checks (6 arithmetic), 0 bookkeeping operations
 // A doubly linked list popped at the front and destroyed in the same window: `pop_front` is executed as a part of
 // the caller's window, so the new head hangs below the dead old head when `l` is destroyed. The chain of its owners
 // at the start of the window leads to `l` through the destroyed node, so no `tail` link of another list can point

@@ -13,6 +13,25 @@ List::push_back (dlist.oof:20)
          Why the old value may not be `none`: the compiler knows that `this.head` is `none` only after a failed `some(..)` test, after `none` was assigned to it or its value was moved out, or in a new object built with `none` there (each with no later write that may reach it), and none of these is the case here.
          How to remove it: clear the links into the object before it is destroyed (for example, set the `prev` fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group.
          Needs: l0002  dlist.oof:22:30 counts the link stored in `new_tail` so that the check in line 26 can see it
+  V0001  check           arithmetic      dlist.oof:29:9
+         `this.len += 1` may overflow, and the compiler cannot prove that the result fits in `usize`
+         What is checked: the program checks at run time that the result of `this.len += 1` fits in `usize` (from 0 to 18446744073709551615); otherwise it panics.
+         Why it can't be proven: the compiler follows the ranges of integer values through constants, conversions, masks, remainders and the tests and preconditions before an operation, and nothing there bounds the operands of `this.len += 1` so that the result fits.
+         How to remove it: bound the operands by a test before the operation or by preconditions of the function (`if a <= 1000 && b <= 1000`) or use the wrapping `+%` or the saturating `+|` if that result is intended.
+
+List::sum (dlist.oof:32)
+  V0001  check           arithmetic      dlist.oof:36:13
+         `s += n.value` may overflow, and the compiler cannot prove that the result fits in `i64`
+         What is checked: the program checks at run time that the result of `s += n.value` fits in `i64` (from -9223372036854775808 to 9223372036854775807); otherwise it panics.
+         Why it can't be proven: the compiler follows the ranges of integer values through constants, conversions, masks, remainders and the tests and preconditions before an operation, and nothing there bounds the operands of `s += n.value` so that the result fits.
+         How to remove it: bound the operands by a test before the operation or by preconditions of the function (`if a <= 1000 && b <= 1000`) or use the wrapping `+%` or the saturating `+|` if that result is intended.
+
+List::sum_backwards (dlist.oof:42)
+  V0001  check           arithmetic      dlist.oof:46:13
+         `s += n.value` may overflow, and the compiler cannot prove that the result fits in `i64`
+         What is checked: the program checks at run time that the result of `s += n.value` fits in `i64` (from -9223372036854775808 to 9223372036854775807); otherwise it panics.
+         Why it can't be proven: the compiler follows the ranges of integer values through constants, conversions, masks, remainders and the tests and preconditions before an operation, and nothing there bounds the operands of `s += n.value` so that the result fits.
+         How to remove it: bound the operands by a test before the operation or by preconditions of the function (`if a <= 1000 && b <= 1000`) or use the wrapping `+%` or the saturating `+|` if that result is intended.
 
 main (dlist.oof:53)
   L0001  check           lifetime        dlist.oof:58:1
@@ -22,4 +41,4 @@ main (dlist.oof:53)
          How to remove it: clear the links into the object before it is destroyed (for example, set the `prev` fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group.
          Needs: l0002 in `List::push_back` dlist.oof:22:30 counts the link stored in `new_tail` so that the check in line 58 can see it
 
-3 checks (3 lifetime), 1 bookkeeping operation, 0 unsafe contexts, in 2 functions; 17 of 21 runtime operations eliminated statically
+6 checks (3 arithmetic, 3 lifetime), 1 bookkeeping operation, 0 unsafe contexts, in 4 functions; 17 of 21 runtime operations eliminated statically

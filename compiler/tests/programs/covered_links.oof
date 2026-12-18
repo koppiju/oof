@@ -1,6 +1,6 @@
 //@ run
 //@ no-object-invariants
-//@ report: 4 checks (4 lifetime; 1 invariant), 2 bookkeeping operations, 0 unsafe contexts, in 4 functions
+//@ report: 9 checks (5 arithmetic, 4 lifetime; 1 invariant), 2 bookkeeping operations, 0 unsafe contexts, in 4 functions
 // Covered links (`hbc::fusion`): a copy of a link that stays stored needs no count of its own, even across a
 // lifetime check. `push_back` holds a copy `t` of the stored tail link while it overwrites `t.next` (a check of
 // the nodes that slot owns); `nth` walks the list with a cursor whose last value is copied into `last`, which is

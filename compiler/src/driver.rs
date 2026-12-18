@@ -73,6 +73,9 @@ pub struct Options {
     /// static mode for the whole program (`--strict`, `--static`, `--static=bounds`), in addition to the `@static`
     /// and `@strict` declarations
     pub static_mode: StaticMode,
+    /// `--static=arith`: every integer operation of the program whose check remains (an arithmetic check of the
+    /// report, D-2026-12-17a) is a compile error
+    pub static_arith: bool,
     /// `--no-cycle-checks`: remove the ownership cycle checks (ownership cycles then leak)
     pub no_cycle_checks: bool,
     /// `--no-atomic-locks`: keep the locks of contended `lock` blocks that are one access to a one-word global
@@ -114,6 +117,8 @@ pub struct Options {
     /// `--report=all`: the report also lists the operations the program writes explicitly (the locks and views of
     /// `lock` blocks, D141; the checks of `assume` statements, D157)
     pub report_explicit: bool,
+    /// `--no-arith-report`: the report leaves out the integer operations whose checks remain (D-2026-12-17a)
+    pub no_arith_report: bool,
     /// `--static-stack`: the stack use of the program must be proven — every stack check is a compile error, and
     /// so is an entry point without a bound after code generation
     pub static_stack: bool,
@@ -328,6 +333,10 @@ pub fn back_end(
     if options.hbc == HbcMode::Optimized {
         let _phase = timing::phase("static mode and capabilities");
         diags.list.extend(report::static_mode::violations(program, &typed, &hbc.table, options.static_mode));
+        if options.static_arith {
+            let (bodies, table, stack) = (&mir.bodies, &hbc.table, &hbc.stack);
+            diags.list.extend(report::static_mode::arithmetic_violations(program, &typed, bodies, table, stack));
+        }
         diags.list.extend(report::capabilities::violations(program, &typed, &mir.bodies, &hbc.table, &hbc.stack));
     }
     if options.static_stack {
@@ -420,7 +429,8 @@ fn emit(
     }
     let Checked { program, typed, mir, hbc, .. } = checked;
     let mut report = timing::time("report", || {
-        let mut report = report::build(program, typed, &hbc.table, &hbc.stack, &mir.bodies, options.report_explicit);
+        let contents = report::Contents { explicit: options.report_explicit, arithmetic: !options.no_arith_report };
+        let mut report = report::build(program, typed, &hbc.table, &hbc.stack, &mir.bodies, contents);
         report.error_releases = report::error_releases(program, &mir.error_releases);
         report
     });
@@ -508,10 +518,10 @@ fn dump_mir(checked: &Checked) {
 
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] \
-                     [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
+                     [--strict|--static[=bounds|arith|bounds,arith]] [--no-arith-report] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--backend=c|llvm] [-g|--debug-info] [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
-                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
+                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds|arith|bounds,arith]] [--no-arith-report] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
                      oofc test <file.oof> [-o <output>] [build options]\n       \
@@ -603,7 +613,12 @@ impl Job {
             "--hbc=optimized" | "--hbc=opt" => self.options.hbc = HbcMode::Optimized,
             "--strict" => self.options.static_mode = StaticMode::Strict,
             "--static" => self.options.static_mode = StaticMode::Checks,
-            "--static=bounds" => self.options.static_mode = StaticMode::ChecksAndBounds,
+            "--no-arith-report" => self.options.no_arith_report = true,
+            _ if let Some(extras) = flag.strip_prefix("--static=") => {
+                (self.options.static_mode, self.options.static_arith) = static_extras(extras).ok_or_else(|| {
+                    format!("error: unknown static mode in `{flag}` (expected `bounds`, `arith` or `bounds,arith`)")
+                })?;
+            }
             "--no-cycle-checks" => self.options.no_cycle_checks = true,
             "--no-atomic-locks" => self.options.no_atomic_locks = true,
             "--static-stack" => self.options.static_stack = true,
@@ -663,6 +678,21 @@ impl Job {
         }
         Ok(true)
     }
+}
+
+/// The static mode for the whole program that `--static=<extras>` (and `static` in `poof.toml`) requests: static mode
+/// with the checks named by `extras`, a comma-separated list of `bounds` (bounds checks) and `arith` (the arithmetic
+/// checks of the report), as the mode and whether arithmetic checks are errors; `None` if a name is unknown.
+pub fn static_extras(extras: &str) -> Option<(StaticMode, bool)> {
+    let (mut mode, mut arith) = (StaticMode::Checks, false);
+    for name in extras.split(',').map(str::trim) {
+        match name {
+            "bounds" => mode = StaticMode::ChecksAndBounds,
+            "arith" => arith = true,
+            _ => return None,
+        }
+    }
+    Some((mode, arith))
 }
 
 /// What the option `--link-lib` or `--link-search` takes, for its usage error.
@@ -919,6 +949,15 @@ mod tests {
         assert!(job.time_passes);
         assert_eq!(job.apply_flag("main.oof"), Ok(false));
         assert!(job.apply_flag("--diagnostics=fancy").unwrap_err().contains("`pretty` or `plain`"));
+        // D-2026-12-17a: the arithmetic checks of the report
+        assert!(!job.options.static_arith && !job.options.no_arith_report);
+        assert_eq!(job.apply_flag("--no-arith-report"), Ok(true));
+        assert!(job.options.no_arith_report);
+        assert_eq!(job.apply_flag("--static=arith"), Ok(true));
+        assert_eq!((job.options.static_mode, job.options.static_arith), (StaticMode::Checks, true));
+        assert_eq!(job.apply_flag("--static=arith,bounds"), Ok(true));
+        assert_eq!((job.options.static_mode, job.options.static_arith), (StaticMode::ChecksAndBounds, true));
+        assert!(job.apply_flag("--static=overflow").unwrap_err().contains("`bounds`, `arith` or `bounds,arith`"));
     }
 
     /// A program the front end rejects is checked again with every module of the prelude; an accepted one keeps

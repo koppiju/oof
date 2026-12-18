@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks, 0 bookkeeping operations
+//@ report: 2 checks (2 arithmetic), 0 bookkeeping operations
 // owner_list_pop: the minimal list with a correct `pop`: `this.tail = some(pre_last)` before
 // `pre_last.next = none`, so nothing links to the last node when it is destroyed. Target: 0 checks.
 // Invariants an inference would need (see `owner_list.oof`): I1, I2, I3 (`last.prev = some(p)` => `p.next` owns

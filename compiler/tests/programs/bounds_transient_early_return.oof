@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 1 check (1 arithmetic)
 // Calls given the only link to `v` on both sides of an early return. `add` resizes `[i32]` arrays behind its link,
 // but only the call given a link to `v` can reach `v`, and `bump` keeps lengths: `v.len == 2` holds after every call,
 // on the path that returns early and on the one that goes on.

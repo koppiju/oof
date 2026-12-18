@@ -18,6 +18,15 @@ which may fail and then panic, or **bookkeeping**, which cannot fail but maintai
 | `D` | deadlock | a wait (`Future::join`, `Future::cancel`) that may happen while the thread holds a lock, or a `lock` on shared-mutable storage whose place in the [lock order](../concurrency.md#nested-locks) is not proven ([deadlock freedom](../concurrency.md#deadlock-freedom)) | the thread holds a lock on shared-mutable storage (before a join), or a lock that does not come before the new one (before a `lock`) |
 | `P` | stack | entering a function through which a recursion without a proven depth is entered ([the stack](stack.md); *since 0.0.12, preview*) | less stack remains than the code up to the next stack check can need |
 
+*Since 0.0.9-preview* (D-2026-12-17a) the report also lists the checks of integer operations that remain, which are
+no operations of hybrid borrow checking but checks of the program's logic
+([arithmetic checks](report.md#arithmetic-checks)):
+
+| Code | Check | Inserted before | Fails if |
+|---|---|---|---|
+| `V` | arithmetic | `+`, `-`, `*` of integers, the negation of a signed integer, `<<`, `>>` | the result does not fit the type; the shift amount is not below the width of the type |
+| `Z` | arithmetic | `/`, `%` of integers | the divisor is 0, or the division is `MIN / -1` of a signed type |
+
 Besides checks and bookkeeping, the report lists every *blocking* operation, which may wait for another thread:
 
 | Code | Operation |

@@ -1,3 +1,17 @@
+Advice: runtime check V0001 in `fib`: `fib(n - 1) + fib(n - 2)` may overflow, and the compiler cannot prove that the result fits in `usize`
+    ╭─[ tests/programs/report_library_check_at_call.oof:17:17 ]
+    │
+ 17 │     else { r := fib(n - 1) + fib(n - 2); discard m.insert(n, r); r }
+    │                 ───────────┬───────────  
+    │                            ╰───────────── arithmetic check
+    │ 
+    │ Note 1: What is checked: the program checks at run time that the result of `fib(n - 1) + fib(n - 2)` fits in `usize` (from 0 to 18446744073709551615); otherwise it panics.
+    │ 
+    │ Note 2: Why it can't be proven: the compiler follows the ranges of integer values through constants, conversions, masks, remainders and the tests and preconditions before an operation, and nothing there bounds the operands of `fib(n - 1) + fib(n - 2)` so that the result fits.
+    │ 
+    │ Note 3: How to remove it: bound the operands by a test before the operation or by preconditions of the function (`if a <= 1000 && b <= 1000`) or use the wrapping `+%` or the saturating `+|` if that result is intended.
+────╯
+
 Advice: runtime check R0001 in `collections::Map[usize, usize]::insert` (called from `fib`): `push` onto `this.entries` may relocate its buffer, and the compiler cannot prove that no link or slice points into its elements
     ╭─[ tests/programs/report_library_check_at_call.oof:17:50 ]
     │
@@ -26,4 +40,4 @@ Advice: runtime check R0001 in `collections::Map[usize, usize]::insert` (called 
     │ Note 4: How to remove it: call `m.get_copy(&n)` instead of `m.get(&n)`: it returns a copy of the value instead of a link into the elements. The check disappears once your code takes no links into them.
 ────╯
 
-1 check (1 relocation), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 45 of 46 runtime operations eliminated statically
+2 checks (1 arithmetic, 1 relocation), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 45 of 46 runtime operations eliminated statically

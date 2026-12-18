@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 3 checks (3 arithmetic)
 // The function pushes onto its `sync` local while the workers it lent the local run; the workers link into the
 // local's array only inside their blocks. The type of the local is clean (nothing installed into `sync` storage
 // can link elsewhere), so its region is closed like that of any local: after the joins, its destruction needs no

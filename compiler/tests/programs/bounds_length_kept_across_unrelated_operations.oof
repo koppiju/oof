@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 9 checks (9 arithmetic)
 // The length of an array read through a link stays known across pushes to a local array, and the length of a local
 // array no link points into stays known across calls; a remainder by the length is below it.
 use std.io

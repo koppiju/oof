@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 3 checks (3 arithmetic)
 //@ warning: the function `pause` is never used
 //@ warning: the variable `c1` is never used
 // As `object_invariants_many_paths_guarded_swaps`, with a call in the middle of the body (a sync point of its own)

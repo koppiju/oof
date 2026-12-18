@@ -8,6 +8,15 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The instrumentation report lists the integer operations that may panic and that the compiler cannot prove safe, as
+  checks of the category `arithmetic`: `V` for `+`, `-`, `*`, negation and shifts that may overflow, `Z` for `/`
+  and `%` that may divide by zero (or compute `MIN / -1`). Each entry carries the advice `--report=panics` gives
+  (the missing precondition such as `d != 0` or `b <= a`, with its quick fix, or a wider type, `+%`, `+|`). The
+  summary counts them among the checks (`3 checks (2 arithmetic, 1 bounds)`), so "0 checks" now also means that no
+  arithmetic check is left. The further arithmetic checks of a function are listed one line each after its first
+  one; `--report=all` explains each. `--no-arith-report` (`arith-report = false` in `poof.toml`) leaves them out,
+  and `--static=arith` (`static = "arith"`) makes them errors with the same advice. `+%`, `+|`, `checked_add` and
+  operations proven safe have no entry; `@nopanic` is unchanged.
 - **Breaking:** an array `[T; N]` or a growable array `[T]` no longer converts to a slice by itself: a whole list is
   passed as a slice with an explicit link, `total(&week)` for a `[]u32` parameter and `zero(&mut week)` for a
   `[]mut u32` (also `Path p = &name` for a `[char]`), so that the borrow is visible where the list is passed.

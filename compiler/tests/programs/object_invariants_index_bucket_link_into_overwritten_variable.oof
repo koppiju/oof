@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 2 checks (2 arithmetic)
 // A link to the array of a flat index kept while its holder is overwritten whole reaches the array of the new
 // value: an entry the new value owns, pushed through it, keeps the index invariants, and no check is needed.
 use std.io

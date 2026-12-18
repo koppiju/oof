@@ -93,9 +93,9 @@ pub(crate) struct CheckedOperation {
     pub statement: usize,
 }
 
-/// What the check of an integer operation or a slice excludes. These checks are no instrumentation sites, so the
-/// instrumentation report does not list them: hybrid borrow checking turns the operations it proves into unchecked
-/// ones (`hbc::ranges`, `hbc::conditions`, `hbc::bounds`).
+/// What the check of an integer operation or a slice excludes. These checks are no instrumentation sites: hybrid borrow
+/// checking turns the operations it proves into unchecked ones (`hbc::ranges`, `hbc::conditions`, `hbc::bounds`), and
+/// the report lists the arithmetic ones that remain (`report::checked_operations`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum OperationCheck {
     /// `+`, `-`, `*`: a result outside the range of the type

@@ -247,7 +247,9 @@ impl BackEndInput {
         let BackEndInput { index, mut program, typed, diags } = self;
         match driver::back_end(&mut program, typed, diags, Options::default()) {
             Ok(BackEnd { typed, mir, hbc, warnings }) => {
-                let report = report::build(&program, &typed, &hbc.table, &hbc.stack, &mir.bodies, false);
+                // the arithmetic checks get notes of their own, which editors show less prominently
+                let contents = report::Contents { explicit: false, arithmetic: false };
+                let report = report::build(&program, &typed, &hbc.table, &hbc.stack, &mir.bodies, contents);
                 let mut residual = report::residual_diags(&report);
                 let (bodies, table, stack) = (&mir.bodies, &hbc.table, &hbc.stack);
                 let notes = report::checked_operations::notes(&program, &typed, bodies, table, stack);

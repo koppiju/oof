@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 2 checks (2 arithmetic)
 // A recursion with a proven depth needs no stack check: `n` is smaller in every recursive call and at most 1000
 // (book: hbc/stack.md). The stack of the program is then proven, and the contexts run on stacks sized by the bound.
 use std.io

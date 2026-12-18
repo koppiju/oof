@@ -1,6 +1,6 @@
 //@ run
 //@ warning: is never used
-//@ report: 0 checks
+//@ report: 1 check (1 arithmetic)
 use std.io
 use std.thread
 u0 adapt(&mut usize x) { for i in 0 .. 20 { *x += i } }

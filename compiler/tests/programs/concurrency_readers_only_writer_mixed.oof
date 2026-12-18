@@ -1,5 +1,5 @@
 //@ run
-//@ report: 3 checks (2 bounds, 1 isolation)
+//@ report: 9 checks (6 arithmetic, 2 bounds, 1 isolation)
 // A writer lent an element of the array and two readers lent the whole array are started in one loop. When the
 // second reader starts, the first one runs and links into the array; the writer's start may have run before (in
 // an earlier iteration), and a writer's links would be counted, so the check of the second start stays. (Here the

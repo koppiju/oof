@@ -1285,8 +1285,8 @@ fn rests_on_residual(
 /// Removes the overflow checks of the unsigned `a - b` with `b <= a`, of the `a + 1` with `a < y` and of the unsigned
 /// products and row-major sums below a product computed before (`i * n + j` below `n * n`) that the order facts prove
 /// (as `ranges::elide_overflow_checks` does for the ones its intervals prove), and the bounds checks of the slices
-/// `p[lo..hi]` whose bounds they prove (they become `checked: false`; not instrumentation sites: they have no verdicts
-/// and are not reported). One run of the analysis per body serves both: it reads a checked and an unchecked operation
+/// `p[lo..hi]` whose bounds they prove (they become `checked: false`; not instrumentation sites: they have no verdicts;
+/// the report lists the overflow checks that remain). One run of the analysis per body serves both: it reads a checked and an unchecked operation
 /// alike, so the overflow checks it removes do not change the facts the slices are proven with. The overflow rules
 /// other than those of products also hold where the result is stored straight into a field or element (`ts.pointer
 /// += 1` through a link): they need only the type of the result and the facts about the operands before the

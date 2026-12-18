@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks, 0 bookkeeping operations, 0 unsafe contexts, in 0 functions
+//@ report: 1 check (1 arithmetic), 0 bookkeeping operations, 0 unsafe contexts, in 1 function
 // The program of the report of library checks at the calls that reach them: `tests/report.rs` compiles it with
 // `--no-thread-locals --no-untaken-counts`, which keep the relocation check of `Map::insert`, reported at the call
 // `m.insert(n, r)` with the links from `m.get(&n)`. With every analysis the check is proven: no link into the

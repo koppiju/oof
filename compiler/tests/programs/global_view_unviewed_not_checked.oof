@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 2 checks (2 arithmetic)
 //@ report: 4 of 4 runtime operations eliminated statically
 // a thread-local global no view is ever held on gets no access checks (not even ones proven statically), even
 // though a `lock` block views a local of its type: only the operations on the local remain

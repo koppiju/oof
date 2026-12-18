@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks, 0 bookkeeping operations
+//@ report: 4 checks (4 arithmetic), 0 bookkeeping operations
 // A loop that only reads a map through its iterator needs no runtime check (D225), like the index loop over
 // `key_at` and `value_at`.
 use std.collections::{ Map }

@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 3 checks (3 arithmetic)
 // A subtree is taken out of its slot, a function is called, and the subtree is put back: the call is executed as a
 // part of the caller's window (call-through execution), so the parent links are still known to mirror the child
 // links afterwards, and the destructions need no check.

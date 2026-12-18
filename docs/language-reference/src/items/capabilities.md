@@ -146,6 +146,10 @@ main.oof:1:23: in `f`: a division by zero (or an overflow) is not excluded
   How to remove it: add the precondition `d != 0` to the parameter `d` of `f` (`u32 d: d != 0`); the callers then show it where they call `f`. Or, if callers may pass `d == 0`, return an optional (`?u32`): test `d != 0` and return `none` otherwise.
 ```
 
+*Since 0.0.9-preview* the integer operations of the program that may panic are also listed by the default
+instrumentation report, as [arithmetic checks](../hbc/report.md#arithmetic-checks) (`V`, `Z`) with the same advice,
+so `--report=panics` is needed only for the other kinds of panics and for the sites inside the library.
+
 ## The library
 
 liboof declares the capabilities its functions keep, so that code with capabilities can call them: the integer

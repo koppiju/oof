@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks, 0 bookkeeping operations, 0 unsafe contexts, in 0 functions
+//@ report: 4 checks (4 arithmetic), 0 bookkeeping operations, 0 unsafe contexts, in 4 functions
 // D187: a `mut` binding of a copy payload matched through a mutable link is bound in place, so assigning to it
 // changes the matched value (an enum payload, an optional, an element of an array). Through a shared link it is a
 // copy that the arm may change freely.

@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 3 checks (3 arithmetic)
 // A scheduler over intrusive queues remembers the task that ran last by a link. The link points to a task in one of
 // the scheduler's queues or to one that was just taken out (`OwnedOrFree(Scheduler.last)`), so a destroyed task is
 // linked by its own scheduler only, whose link is cleared where the ids are equal: `step` compares the ids of two

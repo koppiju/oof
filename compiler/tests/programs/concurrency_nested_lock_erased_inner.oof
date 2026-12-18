@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 2 checks (2 arithmetic)
 //@ report-all: 2 never contended (no lock)
 // D142 with lock erasure: `log` is only used by `main`, so its lock is erased; the nesting inside `total` (which a
 // context contends for) stays proven.
