@@ -51,6 +51,13 @@ pub(crate) struct View {
     pub place: Option<Place>,
 }
 
+impl View {
+    /// Whether it is held by `lock` blocks or match arms (not by a context).
+    pub(crate) fn is_lexical(&self) -> bool {
+        self.place.is_some()
+    }
+}
+
 /// The views that may be held at a point, as indices into the views of the body ([`BodyViews::views`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Held {
@@ -242,12 +249,14 @@ impl Under {
     }
 
     /// The views that conflict with a write (`write`) or a read of a root of the `types`: the root types they may be
-    /// held on among the `types`, and what may hold them.
-    pub(crate) fn conflicts(&self, types: &TySet, write: bool) -> (TySet, BTreeSet<ViewHolder>) {
+    /// held on among the `types`, and what may hold them. An access through a lent link (`lent`, D193) conflicts
+    /// with no view of a `lock` block or match arm.
+    pub(crate) fn conflicts(&self, types: &TySet, write: bool, lent: bool) -> (TySet, BTreeSet<ViewHolder>) {
         let mut on = TySet::default();
         let mut holders = BTreeSet::new();
         for ((h, exclusive), held) in &self.views {
-            if (write || *exclusive) && held.intersects(types) {
+            let lexical = matches!(h, ViewHolder::Lock | ViewHolder::Arm);
+            if (write || *exclusive) && !(lent && lexical) && held.intersects(types) {
                 on.extend(&held.intersection(types));
                 holders.insert(*h);
             }

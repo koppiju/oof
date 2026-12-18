@@ -2,8 +2,10 @@
 
 use std::fmt::Write as _;
 
-use super::{FnCx, local_expr};
-use crate::datastructures::ir::mir::{BasicBlock, Callee, Operand, Origin, Place, RETURN_PLACE, TerminatorKind};
+use super::{FnCx, lent_expr, local_expr};
+use crate::datastructures::ir::mir::{
+    BasicBlock, Callee, Lent, Operand, Origin, Place, RETURN_PLACE, TerminatorKind,
+};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::codegen::{Cx, c_str};
 
@@ -39,8 +41,8 @@ impl Cx<'_> {
                 let _ = write!(s, " default: goto bb{}; }}", otherwise.0);
                 s
             }
-            TerminatorKind::Call { callee, args, destination, target } => {
-                let mut s = self.call(f, callee, args, destination, origin);
+            TerminatorKind::Call { callee, args, destination, target, lent } => {
+                let mut s = self.call(f, callee, args, lent, destination, origin);
                 let _ = write!(s, " goto bb{};", target.0);
                 s
             }
@@ -69,8 +71,17 @@ impl Cx<'_> {
         let _ = writeln!(f.out, "    {code}");
     }
 
-    /// `dest = callee(args);` (zero-sized arguments and results omitted).
-    pub(super) fn call(&mut self, f: &mut FnCx, callee: &Callee, args: &[Operand], dest: &Place, origin: Origin) -> String {
+    /// `dest = callee(args);` (zero-sized arguments and results omitted), followed by the lending flags `lent` of the
+    /// callee's flagged parameters.
+    pub(super) fn call(
+        &mut self,
+        f: &mut FnCx,
+        callee: &Callee,
+        args: &[Operand],
+        lent: &[Lent],
+        dest: &Place,
+        origin: Origin,
+    ) -> String {
         let d = self.place(f, dest);
         let dty = self.place_ty(&d);
         let dest_zst = dty.map(|t| self.is_zst(t)).unwrap_or(true);
@@ -99,6 +110,12 @@ impl Cx<'_> {
             }
             vals.push(self.operand(f, a, pty));
         }
+        // a flag the call does not pass is cleared: the callee then checks its accesses against all views
+        let flags = match callee {
+            Callee::Fn(def) => self.bodies.get(def).map_or(0, |b| b.lending_flags.len()),
+            _ => 0,
+        };
+        vals.extend((0..flags).map(|i| lent_expr(lent.get(i).unwrap_or(&Lent::No))));
         let call = format!("{callee_expr}({})", vals.join(", "));
         if dest_zst { format!("{call};") } else { format!("{} = {call};", d.expr) }
     }

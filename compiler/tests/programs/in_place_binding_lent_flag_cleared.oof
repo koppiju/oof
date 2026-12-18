@@ -1,0 +1,21 @@
+//@ panic: access conflicts with a held view
+// D193: the arm lends `p` to `touch`, but the second call passes a link to other storage of the viewed root (the
+// struct that holds the matched value). That call clears the lending flag, and the write in `touch` conflicts with
+// the arm's view.
+use std.io
+struct Pair(?*Node next, i64 b)
+enum Node(Link(Pair), Nil)
+struct Shelf(Node node, Pair spare)
+
+u0 touch(&mut Pair q) { q.b += 1 }
+
+u8 main() {
+    mut s := Shelf(Node::Link(Pair(none, 1)), Pair(none, 10))
+    h := &mut s
+    if Link(p) = &mut h.node {
+        touch(&mut p)
+        io::println(f"{p.b}")
+        touch(&mut h.spare)
+    }
+    0
+}

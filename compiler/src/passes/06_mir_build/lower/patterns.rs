@@ -5,7 +5,7 @@ use crate::datastructures::instrumentation::ViewHolder;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::{BindingMode, ExprId, LocalId, PatId, PatKind};
 use crate::datastructures::ir::mir::{
-    BlockId, Const, Local, Operand, Origin, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind,
+    BlockId, Const, InstrId, Local, Operand, Origin, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind,
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
@@ -162,7 +162,7 @@ impl Builder<'_, '_> {
             let op = self.move_or_copy(b.place, ty);
             self.assign(Place::local(l), Rvalue::Use(op));
         }
-        self.hold_in_place_views(&links, matched);
+        let registrations = self.hold_in_place_views(&links, matched);
         for b in links {
             let BindingMode::Link { mutable, in_place } = b.mode else { continue };
             let l = self.declare(b.local);
@@ -171,6 +171,9 @@ impl Builder<'_, '_> {
                 // accesses through the binding are made through the arm's view
                 self.lock_bindings.insert(l);
                 self.body.in_place.insert(l);
+                if let Some((_, id)) = registrations.iter().find(|(local, _)| *local == b.local) {
+                    self.body.lenders.insert(l, *id);
+                }
             } else if matches!(self.place_kind(&p), Some(TyKind::Owner { .. })) {
                 p = p.project(Projection::Deref);
             }
@@ -185,8 +188,9 @@ impl Builder<'_, '_> {
     /// The held views of the arm whose bindings are `binds` (D121): one per storage root of its in-place bindings,
     /// shared or (if one of them is mutable) exclusive, released when the arm's scope ends. While the arm runs, the
     /// matched value keeps its variant. Each registration relates the matched expression `matched` and its bindings,
-    /// which the report labels at the accesses that conflict with the view.
-    fn hold_in_place_views(&mut self, binds: &[Bind], matched: ExprId) {
+    /// which the report labels at the accesses that conflict with the view. Returns the registration of the view of
+    /// every in-place binding.
+    fn hold_in_place_views(&mut self, binds: &[Bind], matched: ExprId) -> Vec<(LocalId, InstrId)> {
         let mut roots: Vec<(Place, bool, Vec<LocalId>)> = Vec::new();
         for b in binds {
             let BindingMode::Link { mutable, in_place: true } = b.mode else { continue };
@@ -202,6 +206,7 @@ impl Builder<'_, '_> {
             }
         }
         let depth = self.scopes.len() - 1;
+        let mut registrations = Vec::new();
         for (place, mutable, locals) in roots {
             let root = self.matched_desc(&place, matched);
             let span = self.hir.local(locals[0]).span;
@@ -215,9 +220,11 @@ impl Builder<'_, '_> {
                 let points = format!("`{}` points into `{root}` while the arm runs", decl.name);
                 self.sites.add_related(id, decl.span, points);
                 self.sites.add_subject(id, decl.name.clone());
+                registrations.push((l, id));
             }
             self.scopes[depth].views.push(HeldView { place, mutable, span, arm: true });
         }
+        registrations
     }
 
     /// The matched value at `root`, a part of the scrutinee `matched`: the place, or for the target of the

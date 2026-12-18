@@ -13,7 +13,7 @@ impl Builder<'_, '_> {
         // `pop` and `replace` return values taken out of (possibly heap) storage; other results come from a frame
         let from_heap = matches!(callee, Callee::Intrinsic { kind: Intrinsic::Pop | Intrinsic::Replace, .. });
         let next = self.new_block();
-        self.terminate(TerminatorKind::Call { callee, args, destination: dest.clone(), target: next });
+        self.terminate(TerminatorKind::Call { callee, args, destination: dest.clone(), target: next, lent: Vec::new() });
         self.cur = next;
         let Some(ty) = self.tcx.place_ty_id(&self.body.locals, dest) else { return };
         if ty == self.tcx.typed.common.never {

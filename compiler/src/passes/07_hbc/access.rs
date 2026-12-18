@@ -37,6 +37,7 @@
 //! again while the view is held: the containing function is not recursive and the program makes no indirect
 //! calls (a site re-executes only after the view of its previous execution has been released at the scope exit).
 
+pub(crate) mod lending;
 pub(crate) mod views;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -47,7 +48,7 @@ use super::lifetime::regions::{Regions, ViewRoot};
 use super::{concurrency, sorted_defs};
 use super::types::{Crossing, TySet, TypeRel};
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict, ViewHolder};
-use crate::datastructures::ir::mir::{Body, InstrId, Place, RtOpKind, StatementKind};
+use crate::datastructures::ir::mir::{Body, InstrId, Lent, Place, RtOpKind, StatementKind};
 use crate::datastructures::types::def::DefId;
 
 /// Possible root types of the storage root containing `p` (empty for globals, which carry no metadata).
@@ -118,6 +119,15 @@ pub(crate) fn access_checks(op: &RtOpKind) -> Option<&Place> {
     }
 }
 
+/// The place of an access check that may read the views of `lock` blocks and match arms: one not made through a
+/// link that is always lent (D193).
+fn unlent_access_checks(op: &RtOpKind) -> Option<&Place> {
+    match op {
+        RtOpKind::CheckAccess { place, lent: Lent::No | Lent::IfLent(_), .. } => Some(place),
+        _ => None,
+    }
+}
+
 /// The views of the whole program by root type (the views every access was checked against before the per-root
 /// analysis; still what functions with unknown callers run under), and the root types locked by `lock` blocks on
 /// shared-mutable storage.
@@ -148,9 +158,9 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>, regions: &R
         let (views, under) = (&views[&d], &under[&d]);
         views.for_each_point(&mut |at, held| {
             let Some(StatementKind::Rt(op)) = body.blocks[at.0].statements.get(at.1).map(|st| &st.kind) else { return };
-            let RtOpKind::CheckAccess { place, write } = &op.kind else { return };
+            let RtOpKind::CheckAccess { place, write, lent } = &op.kind else { return };
             let held: Vec<&View> = held.iter().map(|v| &views.views[*v]).collect();
-            let check = Access { id: op.id, at, place, write: *write };
+            let check = Access { id: op.id, at, place, write: *write, lent: *lent };
             out.insert(op.id, check.verdict(rel, body, regions, &held, under, &locked));
         });
     }
@@ -167,6 +177,10 @@ struct Access<'b> {
     at: Location,
     place: &'b Place,
     write: bool,
+    /// whether it is made through a link lent by the holder of a view on its root (D193): the views of `lock` blocks
+    /// and match arms do not conflict with a lent access. One lent only if the caller lent the parameter
+    /// (`Lent::IfLent`) is judged as not lent: the verdict must hold for both values of the flag
+    lent: Lent,
 }
 
 impl Access<'_> {
@@ -184,9 +198,10 @@ impl Access<'_> {
         let types = place_roots(rel, body, self.place);
         let roots = regions.view_roots(self.id, self.at);
         let shared = roots.contains(&ViewRoot::Shared);
+        let lent = self.lent == Lent::Yes;
         let mut reasons = Vec::new();
-        // the views of this function on the same root
-        for view in held.iter().filter(|v| self.write || v.exclusive) {
+        // the views of this function on the same root (of a lent access: those of its contexts only)
+        for view in held.iter().filter(|v| (self.write || v.exclusive) && !(lent && v.is_lexical())) {
             let view_roots: BTreeSet<ViewRoot> =
                 view.ops.iter().flat_map(|(op, _)| regions.view_roots(*op, self.at)).collect();
             let same_private = roots.iter().any(|r| *r != ViewRoot::Shared && view_roots.contains(r));
@@ -197,7 +212,7 @@ impl Access<'_> {
         }
         // the views of the callers, and the locks of shared-mutable storage
         let (mut conflicts, mut holders) =
-            if shared { under.conflicts(&types, self.write) } else { (TySet::default(), BTreeSet::new()) };
+            if shared { under.conflicts(&types, self.write, lent) } else { (TySet::default(), BTreeSet::new()) };
         if roots.iter().any(|r| !matches!(r, ViewRoot::Frame(_))) && locked.intersects(&types) {
             conflicts.extend(&locked.intersection(&types));
             holders.insert(ViewHolder::SmuLock);
@@ -206,7 +221,14 @@ impl Access<'_> {
             let param = self.place.global.is_none() && (1..=body.arg_count as u32).contains(&self.place.local.0);
             let kind = if param { ReasonKind::Parameter } else { ReasonKind::PathJoin };
             let (on, how) = (type_names(rel, &conflicts), held_by(&holders));
-            let detail = format!("a caller may hold a view of {on} during the access ({how})");
+            let mut detail = format!("a caller may hold a view of {on} during the access ({how})");
+            if let Lent::IfLent(p) = self.lent {
+                let p = rel.tcx.place_desc(&body.locals, &Place::local(p));
+                detail.push_str(&format!(
+                    "; the check is skipped when the caller passes `{p}` from the binding of the view's holder, but not \
+                     every call does"
+                ));
+            }
             reasons.push(Reason::new(kind, detail).views(holders.into_iter().map(|h| (h, None)).collect()));
         }
         if reasons.is_empty() { Verdict::Proven } else { Verdict::Residual(reasons) }
@@ -313,7 +335,7 @@ pub(crate) fn erasable_views(
     erased: &HashSet<InstrId>,
 ) -> (HashSet<InstrId>, HashMap<InstrId, Vec<InstrId>>) {
     let checks: Vec<Site> =
-        sites(rel, bodies, &access_checks).into_iter().filter(|s| !erased.contains(&s.id)).collect();
+        sites(rel, bodies, &unlent_access_checks).into_iter().filter(|s| !erased.contains(&s.id)).collect();
     let enters = sites(rel, bodies, &enter_views);
     let rec = recursive(rel, bodies);
     let mut out = HashSet::new();
@@ -376,7 +398,7 @@ fn readers(
             for (k, st) in bb.statements.iter().enumerate() {
                 let StatementKind::Rt(op) = &st.kind else { continue };
                 let (place, writes) = match &op.kind {
-                    RtOpKind::CheckAccess { place, write } => (place, *write),
+                    RtOpKind::CheckAccess { place, write, .. } => (place, *write),
                     RtOpKind::EnterView { place, mutable, .. } => (place, *mutable),
                     _ => continue,
                 };

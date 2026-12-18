@@ -15,7 +15,7 @@ use super::types::TypeRel;
 use crate::datastructures::instrumentation::Assumable;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Operand, Place, RtOpKind, Statement, StatementKind, TerminatorKind,
+    Body, Callee, InstrId, Lent, Operand, Place, RtOpKind, Statement, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 
@@ -60,7 +60,10 @@ fn statement_predicate(rel: &TypeRel, body: &Body, st: &Statement) -> Option<(In
         StatementKind::Rt(op) if op.test.is_none() => {
             let condition = match &op.kind {
                 RtOpKind::CheckBufferUnlinked { buffer } => name(rel, body, buffer).map(|n| format!("unlinked({n})")),
-                RtOpKind::CheckAccess { place, .. } => name(rel, body, place).map(|n| format!("unviewed({n})")),
+                // a lent access is made while its lender's view is held: `unviewed` would be false there
+                RtOpKind::CheckAccess { place, lent: Lent::No, .. } => {
+                    name(rel, body, place).map(|n| format!("unviewed({n})"))
+                }
                 RtOpKind::CheckNoLocksHeld { .. } => Some("unlocked".to_string()),
                 _ => None,
             };

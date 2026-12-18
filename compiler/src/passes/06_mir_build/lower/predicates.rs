@@ -19,7 +19,7 @@ use super::Builder;
 use crate::datastructures::instrumentation::SiteRole;
 use crate::datastructures::ir::ast::UnOp;
 use crate::datastructures::ir::hir::{ExprId, Intrinsic};
-use crate::datastructures::ir::mir::{Operand, Place, RtKind, RtOp, RtOpKind, Rvalue, StatementKind, Wait};
+use crate::datastructures::ir::mir::{Lent, Operand, Place, RtKind, RtOp, RtOpKind, Rvalue, StatementKind, Wait};
 
 impl Builder<'_, '_> {
     /// `dest = kind(args)` for a memory predicate `kind` (see the module documentation).
@@ -31,7 +31,7 @@ impl Builder<'_, '_> {
             Intrinsic::Owns => {
                 (RtKind::OwnershipCheck, RtOpKind::CheckNotAncestor { owner: place(0), destination: place(1) })
             }
-            Intrinsic::Unviewed => (RtKind::AccessCheck, RtOpKind::CheckAccess { place: place(0), write: true }),
+            Intrinsic::Unviewed => (RtKind::AccessCheck, RtOpKind::CheckAccess { place: place(0), write: true, lent: Lent::No }),
             // a test waits for nothing; the kind of wait only names the wait in diagnostics of refuted checks
             _ => (RtKind::DeadlockCheck, RtOpKind::CheckNoLocksHeld { wait: Wait::Lock }),
         };

@@ -1,8 +1,4 @@
-//@ panic: access conflicts with a held view
-// Known false panic: `find(&top, ..)` under `if Obj(top) = &mut doc` reads the members through a link derived
-// from the arm's own binding, and the runtime check cannot tell that access from one through another path (the
-// array of members stores the matched type, so its accesses are checked against the arm's view). The output once
-// that is fixed is `user_json.stdout`.
+//@ run
 // A JSON reader with a document tree (DOM), a printer, lookups and in-place edits.
 // Kernel after the usual small C JSON libraries (cJSON by Dave Gamble, MIT; jsmn by Serge Zaitsev, MIT): a
 // recursive-descent parser over a text buffer; strings are slices of the input (zero-copy, as in jsmn).

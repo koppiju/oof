@@ -6,8 +6,8 @@
 //! static move state, so that the compiler's static rules (use after move, moves through immutable links, ...) are
 //! respected; [`indexing`] adds reads with variable indices that may change through links, calls and destructors,
 //! [`exchange`] `replace` and `swap`, [`concurrency`] context blocks and shared-mutable storage, [`tuples`]
-//! tuples (D153), [`graphs`] graph and callback scenarios, and [`inserts`] linked structures built by insert
-//! functions and constructors.
+//! tuples (D153), [`graphs`] graph and callback scenarios, [`inserts`] linked structures built by insert
+//! functions and constructors, and [`lending`] links lent by match arms and `lock` blocks to helpers (D193).
 //! Dynamic violations (dangling links, relocation while linked, ownership cycles, out-of-bounds indices, ...) are
 //! *not* avoided: they are what the runtime checks have to catch.
 //!
@@ -22,6 +22,7 @@ mod graphs;
 mod indexing;
 mod inserts;
 mod items;
+mod lending;
 mod scope;
 mod stmt;
 mod tuples;
@@ -46,11 +47,20 @@ pub struct Limits {
     pub graph_percent: usize,
     /// the percentage of programs with scenarios of insert functions and constructors ([`inserts`])
     pub insert_percent: usize,
+    /// the percentage of programs with lending scenarios ([`lending`])
+    pub lend_percent: usize,
 }
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { statements: 36, block_depth: 3, context_weight: 5, graph_percent: 30, insert_percent: 30 }
+        Limits {
+            statements: 36,
+            block_depth: 3,
+            context_weight: 5,
+            graph_percent: 30,
+            insert_percent: 30,
+            lend_percent: 20,
+        }
     }
 }
 

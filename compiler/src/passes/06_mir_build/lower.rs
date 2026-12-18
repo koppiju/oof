@@ -224,6 +224,8 @@ pub(crate) fn lower_body(
         uncounted_links: Default::default(),
             unpacked: Default::default(),
             in_place: Default::default(),
+            lenders: Default::default(),
+            lending_flags: Default::default(),
     };
     let mut b = Builder {
         tcx,

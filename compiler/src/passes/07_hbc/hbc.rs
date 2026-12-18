@@ -165,6 +165,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         let resolution = targets::devirtualize(&rel, &mut mir.bodies);
         rel.set_escaping(resolution.escaping);
     }
+    access::lending::mark_lent_accesses(&rel, &mut mir.bodies);
     let plan = ownership::descent::plan(&rel, &mir.bodies, settings.ownership_repr);
     if settings.mode == HbcMode::Optimized {
         let mut hbc =

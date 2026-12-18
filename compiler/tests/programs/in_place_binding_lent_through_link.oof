@@ -1,0 +1,28 @@
+//@ run
+// D193: links derived from an in-place binding stay lent through copies, through fields of the payload and through
+// callees that pass their parameter on (also recursively): none of these accesses conflicts with the arm's view.
+// (The payload stores the matched type, so accesses to it are checked against views of arms.)
+use std.io
+struct Pair(?*Node next, i64 b)
+enum Node(Link(Pair), Nil)
+
+i64 depth(&Pair p, i64 n) {
+    if n == 0 { return p.b }
+    depth(p, n - 1)
+}
+
+u0 bump(&mut i64 b) { *b += 1 }
+
+u0 cut(&mut Pair p) { p.next = none }
+
+u8 main() {
+    mut n := Node::Link(Pair(some(new Node::Nil), 1))
+    if Link(p) = &mut n {
+        l := &p
+        bump(&mut p.b)
+        io::println(f"depth {depth(l, 3)}")
+        cut(&mut p)
+        io::println(f"cut {p.next == none} b {p.b}")
+    }
+    0
+}

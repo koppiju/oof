@@ -20,7 +20,7 @@
 use super::Builder;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Callee, Origin, Place, Projection, RtKind, RtOp, RtOpKind, Rvalue, Statement, StatementKind, TerminatorKind,
+    Callee, Lent, Origin, Place, Projection, RtKind, RtOp, RtOpKind, Rvalue, Statement, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
@@ -134,7 +134,7 @@ impl Builder<'_, '_> {
         self.origin = origin;
         let what = if write { "write to" } else { "read of" };
         let id = self.site_on(RtKind::AccessCheck, &format!("access check: {what} {{}} while a view may be held"), &p);
-        Some(Statement { kind: StatementKind::Rt(RtOp { id, kind: RtOpKind::CheckAccess { place: p, write }, test: None }), origin })
+        Some(Statement { kind: StatementKind::Rt(RtOp { id, kind: RtOpKind::CheckAccess { place: p, write, lent: Lent::No }, test: None }), origin })
     }
 
     /// The checks of an access to `p`: of its root and of its owning root (see the module documentation).

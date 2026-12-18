@@ -39,11 +39,13 @@ impl Builder<'_, '_> {
             self.scopes[depth].locks = locks;
         }
         for (p, t) in places {
+            let mut registration = None;
             if !t.smu {
                 let target = self.desc(&p);
                 let desc = format!("held view: register a view of `{target}`");
                 let enter = RtOpKind::EnterView { place: p.clone(), mutable: t.mutable, holder: ViewHolder::Lock };
                 let id = self.explicit_rt(RtKind::ViewRegistration, enter, desc, header);
+                registration = Some(id);
                 let held = format!("this `lock` block holds a view of `{target}` until it ends");
                 self.sites.add_related(id, header, held);
                 let view = HeldView { place: p.clone(), mutable: t.mutable, span: header, arm: false };
@@ -51,6 +53,9 @@ impl Builder<'_, '_> {
             }
             let l = self.declare(t.binding);
             self.lock_bindings.insert(l);
+            if let Some(id) = registration {
+                self.body.lenders.insert(l, id);
+            }
             if t.mutable {
                 self.carry_condition(l, &p);
             }

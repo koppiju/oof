@@ -1,0 +1,20 @@
+//@ run
+// D193: the binding of a `lock` block is lent to the callees it is passed to (directly or through a link derived
+// from it): their accesses are made through the block's view.
+use std.io
+@copy
+struct Acc(i32 total, i32 n)
+u0 add(&mut Acc a, i32 v) { a.total += v
+ a.n += 1 }
+u0 count(&mut i32 n) { *n += 10 }
+u8 main() {
+    mut a := new Acc(0, 0)
+    lock *a as mut v {
+        add(&mut v, 5)
+        l := &mut v
+        add(l, 7)
+        count(&mut v.n)
+    }
+    io::println(f"{a.total} {a.n}")
+    0
+}

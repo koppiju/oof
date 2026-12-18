@@ -23,10 +23,10 @@ mod terminators;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
-use super::symbols::{ORIGINAL_PARAM, UNPACKED_PARAM};
+use super::symbols::{ORIGINAL_PARAM, UNPACKED_PARAM, lending_flag};
 use super::{Cx, c_str};
 use crate::datastructures::ir::mir::{
-    BasicBlock, Body, Local, Operand, Origin, Place, Projection, RETURN_PLACE, RtOpKind, Rvalue, StatementKind,
+    BasicBlock, Body, Lent, Local, Operand, Origin, Place, Projection, RETURN_PLACE, RtOpKind, Rvalue, StatementKind,
 };
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -310,6 +310,15 @@ fn frame_header(decl: &crate::datastructures::ir::mir::LocalDecl) -> &'static st
 /// Whether `place` is a whole link holder whose link is not counted (destroying it releases nothing).
 fn uncounted_holder(body: &Body, place: &Place) -> bool {
     place.whole_local().is_some_and(|l| body.uncounted_links.contains(&l))
+}
+
+/// The C value of a lending flag (D193): a constant, or the flag of the running function's parameter.
+fn lent_expr(lent: &Lent) -> String {
+    match lent {
+        Lent::No => "false".to_string(),
+        Lent::Yes => "true".to_string(),
+        Lent::IfLent(p) => lending_flag(*p),
+    }
 }
 
 /// The C lvalue of a local.

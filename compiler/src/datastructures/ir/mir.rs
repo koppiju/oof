@@ -47,6 +47,13 @@ pub struct Body {
     /// The bindings of payload parts matched through a link, bound in place (D121): links derived from them must not
     /// outlive their arms (`passes::hbc::in_place`).
     pub in_place: std::collections::BTreeSet<Local>,
+    /// The bindings through which a held view is used (in-place bindings of match arms, bindings of `lock` blocks on
+    /// ordinary storage), with the registration (`enter_view`) of their view: links derived from them are *lent*
+    /// by the view's holder (D193, `passes::hbc::access::lending`).
+    pub lenders: std::collections::BTreeMap<Local, InstrId>,
+    /// The link parameters that take a hidden *lending flag* (D193): some calls pass a lent link for them, others
+    /// do not; the flag tells the accesses through the parameter which one it is (`Lent::IfLent`).
+    pub lending_flags: Vec<Local>,
 }
 
 impl Body {
@@ -533,6 +540,8 @@ pub enum TerminatorKind {
         args: Vec<Operand>,
         destination: Place,
         target: BlockId,
+        /// the lending flags passed to the callee, one per parameter in its `Body::lending_flags` (D193)
+        lent: Vec<Lent>,
     },
     Return,
     /// an unconditional panic
@@ -701,8 +710,11 @@ pub enum RtOpKind {
     EnterView { place: Place, mutable: bool, holder: ViewHolder },
     /// `a`: unregister the held view
     ExitView { place: Place, mutable: bool },
-    /// `A`: the access must not conflict with a held view
-    CheckAccess { place: Place, write: bool },
+    /// `A`: the access must not conflict with a held view. `lent`: whether the access goes through a link lent by
+    /// the holder of a view on the accessed root (D193); the views of `lock` blocks and match arms on the root are
+    /// then the holder's own or do not conflict, so only the views of contexts and the locks of shared-mutable
+    /// storage are checked
+    CheckAccess { place: Place, write: bool, lent: Lent },
     /// `o`: the owner in `owner` is now stored in the root containing `parent_place`. In an implicit destructor, an
     /// `o` on (a part of) a field of the receiver applies only if the availability mask passed to the destructor
     /// marks the field available (the moved-out fields of the receiver hold stale owners)
@@ -720,6 +732,16 @@ pub enum RtOpKind {
     /// panics, naming the condition (its source `text`). The operation is the only statement of the block an `assume`
     /// branches to when its condition is false, so the analyses learn the condition from the branch.
     FailAssumption { cond: Local, text: String },
+}
+
+/// Whether a link is lent by the holder of a held view (D193, `passes::hbc::access::lending`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Lent {
+    #[default]
+    No,
+    Yes,
+    /// if the caller lent the parameter (its lending flag is set)
+    IfLent(Local),
 }
 
 /// What a thread waits for (deadlock freedom, D45).
