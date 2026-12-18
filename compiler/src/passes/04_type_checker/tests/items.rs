@@ -184,7 +184,7 @@ fn removed_and_misplaced_type_attributes() {
     // the attribute table (`datastructures::attributes`): unknown attributes and attributes in the wrong place
     err("@tls\nstruct S(i32 v)\nu8 main() { 0 }", "`@tls` cannot be written on structs [`@tls` applies to global variables");
     err("@inmpl(Clone)\nstruct S(i32 v)\nu8 main() { 0 }", "unknown attribute `@inmpl` [hint: did you mean `@impl`?");
-    err("@foo\nu8 main() { 0 }", "the attributes of functions are `@implicit`, `@implicit_discardable`, `@noescape`, `@static`, `@strict`");
+    err("@foo\nu8 main() { 0 }", "the attributes of functions are `@implicit`, `@implicit_discardable`, `@entry_hook`, `@noescape`, `@static`, `@strict`");
     err("@!stric\nu8 main() { 0 }", "unknown attribute `@stric` [hint: did you mean `@strict`?");
     err("@!tls\nu8 main() { 0 }", "`@tls` cannot be written on modules");
     err("@copy struct S(i32 v)\nimpl S {\n @tls\n u0 f() {}\n}\nu8 main() { 0 }", "`@tls` cannot be written on functions");
@@ -220,4 +220,10 @@ fn destructors_are_called_explicitly_only_if_explicit() {
 fn static_mode_arguments_are_checked() {
     let src = "@static(bound)\nu8 main() { 0 }";
     err_labeled(src, "the only argument of `@static` is `bounds`", &["static mode is declared here"]);
+}
+
+/// `@entry_hook` prepares a SAL port before `main`: a program's own module cannot declare one.
+#[test]
+fn entry_hooks_only_in_sal_modules() {
+    err("@entry_hook\nu0 setup() {}\nu8 main() { 0 }", "`@entry_hook` is only allowed in modules of `sal`");
 }

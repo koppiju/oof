@@ -1,6 +1,7 @@
 // Files and directories. Paths are byte strings (`[]char`), passed to the system unchanged; path manipulation
 // belongs to `std.path`. Handles (`File`, `Dir`) are linear: every one must be closed.
 
+use .codes
 use .sys
 
 // Why a file system operation failed.
@@ -11,21 +12,19 @@ pub errset FsErr (
 
 // The file system error of the helper error code `code`.
 FsErr error(i64 code) {
-    match code {
-        2 => FsErr::NOT_FOUND,
-        3 => FsErr::DENIED,
-        4 => FsErr::EXISTS,
-        5 => FsErr::IS_DIR,
-        6 => FsErr::NOT_DIR,
-        7 => FsErr::NO_SPACE,
-        8 => FsErr::INTERRUPTED,
-        9 => FsErr::INVALID,
-        10 => FsErr::UNSUPPORTED,
-        11 => FsErr::NOT_EMPTY,
-        13 => FsErr::BUSY,
-        14 => FsErr::TOO_MANY,
-        _ => FsErr::OTHER,
-    }
+    if code == codes::NOT_FOUND { return FsErr::NOT_FOUND }
+    if code == codes::DENIED { return FsErr::DENIED }
+    if code == codes::EXISTS { return FsErr::EXISTS }
+    if code == codes::IS_DIR { return FsErr::IS_DIR }
+    if code == codes::NOT_DIR { return FsErr::NOT_DIR }
+    if code == codes::NO_SPACE { return FsErr::NO_SPACE }
+    if code == codes::INTERRUPTED { return FsErr::INTERRUPTED }
+    if code == codes::INVALID { return FsErr::INVALID }
+    if code == codes::UNSUPPORTED { return FsErr::UNSUPPORTED }
+    if code == codes::NOT_EMPTY { return FsErr::NOT_EMPTY }
+    if code == codes::BUSY { return FsErr::BUSY }
+    if code == codes::TOO_MANY { return FsErr::TOO_MANY }
+    FsErr::OTHER
 }
 
 // The result of a helper call that returns a count or `-code`.
@@ -131,6 +130,14 @@ impl File {
         File::drop(f)
         discard checked(unsafe sys::oofsal_close(fd))!
     }
+}
+
+// Waits until `a` or `b` can be read without blocking (data is there, or the end of the file, or an error to
+// report): bit 0 of the result for `a`, bit 1 for `b`. For reading two pipes without one of them filling up while
+// the reader waits on the other.
+pub u8 wait_readable(&File a, &File b) !FsErr {
+    r := checked(unsafe sys::oofsal_wait_readable(a.fd, b.fd))!
+    r as u8
 }
 
 // The metadata of `path`, following symbolic links.

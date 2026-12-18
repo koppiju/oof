@@ -1,6 +1,7 @@
 // Processes: the running process, and starting other programs and waiting for them.
 
 use .fs
+use .codes
 use .sys
 
 // Why starting or waiting for a program failed.
@@ -8,11 +9,11 @@ pub errset ProcessErr ( NOT_FOUND, DENIED, INTERRUPTED, INVALID, TOO_MANY, OTHER
 
 // The process error of the helper error code `code`.
 ProcessErr error(i64 code) {
-    if code == sys::NOT_FOUND { return ProcessErr::NOT_FOUND }
-    if code == sys::DENIED { return ProcessErr::DENIED }
-    if code == sys::INTERRUPTED { return ProcessErr::INTERRUPTED }
-    if code == sys::INVALID { return ProcessErr::INVALID }
-    if code == sys::TOO_MANY { return ProcessErr::TOO_MANY }
+    if code == codes::NOT_FOUND { return ProcessErr::NOT_FOUND }
+    if code == codes::DENIED { return ProcessErr::DENIED }
+    if code == codes::INTERRUPTED { return ProcessErr::INTERRUPTED }
+    if code == codes::INVALID { return ProcessErr::INVALID }
+    if code == codes::TOO_MANY { return ProcessErr::TOO_MANY }
     ProcessErr::OTHER
 }
 

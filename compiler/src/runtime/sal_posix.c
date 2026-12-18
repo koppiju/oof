@@ -24,6 +24,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -175,6 +176,22 @@ int64_t oofsal_create_dir(const char *path, size_t len) {
     return mkdir(buf, 0777) < 0 ? oofsal_fail() : 0;
 }
 
+/* Waits until `a` or `b` can be read without blocking (data, the end of the file, or an error to report): bit 0 for
+ * `a`, bit 1 for `b`. */
+int64_t oofsal_wait_readable(int32_t a, int32_t b) {
+    struct pollfd fds[2] = {{a, POLLIN, 0}, {b, POLLIN, 0}};
+    if (poll(fds, 2, -1) < 0) {
+        return oofsal_fail();
+    }
+    int64_t ready = 0;
+    for (int i = 0; i < 2; i++) {
+        if (fds[i].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) {
+            ready |= 1 << i;
+        }
+    }
+    return ready;
+}
+
 /* ---- directories ------------------------------------------------------------------------------------------- */
 
 /* Opens the directory `path`; stores the handle in `*dir`. */
@@ -221,7 +238,7 @@ int64_t oofsal_close_dir(void *dir) {
 
 /* ---- environment ------------------------------------------------------------------------------------------- */
 
-/* The command-line arguments, stored by the C `main` of programs that use `sal.env` (and only by them). */
+/* The command-line arguments, stored by the entry hook of `sal.env` (only in programs that use it). */
 static int oofsal_argc;
 static char **oofsal_argv;
 

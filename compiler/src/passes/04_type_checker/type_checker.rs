@@ -49,6 +49,7 @@
 mod affinity;
 mod aliases;
 mod body;
+mod entry_hooks;
 mod moved_out;
 mod coerce;
 mod conditions;
@@ -229,6 +230,8 @@ pub(super) struct Checker<'p> {
     generics: Generics,
     /// state of the body being checked
     b: BodyCx,
+    /// the entry hooks declared so far (`entry_hooks.rs`)
+    entry_hooks: Vec<DefId>,
 }
 
 impl<'p> Checker<'p> {
@@ -283,6 +286,7 @@ impl<'p> Checker<'p> {
             self_def: None,
             generics: Generics::default(),
             b: BodyCx::default(),
+            entry_hooks: Vec::new(),
         }
     }
 

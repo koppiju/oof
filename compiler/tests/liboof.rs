@@ -74,10 +74,10 @@ fn the_library_needs_no_runtime_checks() {
         used.extend(Library::embedded().module_names().filter(|m| source.contains(&format!("use {m}"))).map(String::from));
     }
     assert!(offending.is_empty(), "runtime operations in library code:\n{}", offending.join("\n"));
-    // every module a program can use directly is exercised (`sal.sys` is internal to the port)
+    // every module a program can use directly is exercised (`sal.sys` and `sal.codes` are internal to the port)
     let missing: Vec<&str> = Library::embedded()
         .module_names()
-        .filter(|m| !used.contains(*m) && !["std.prelude", "std.fmt", "sal.sys"].contains(m))
+        .filter(|m| !used.contains(*m) && !["std.prelude", "std.fmt", "sal.sys", "sal.codes"].contains(m))
         .filter(|m| Layer::of_module(m) != Some(Layer::Cix))
         .collect();
     assert!(missing.is_empty(), "library modules no test program uses: {missing:?}");
@@ -149,9 +149,14 @@ fn cat_copies_standard_input_and_files() {
 fn programs_without_arguments_keep_a_plain_main() {
     let exe = build_example("timing");
     let c = std::fs::read_to_string(exe.with_extension("c.d").join("liboof-timing.c")).unwrap();
-    assert!(c.contains("int main(void)") && !c.contains("oofsal_set_args"), "the C main takes no arguments");
+    assert!(c.contains("int main(void) {\n    oof_init_globals();"), "no setup before `main`");
+    assert!(!c.contains("/* env::receive_args */"), "the entry hook of `sal.env` is not emitted");
     let c = std::fs::read_to_string(build_example("env").with_extension("c.d").join("liboof-env.c")).unwrap();
-    assert!(c.contains("int main(int argc, char **argv)") && c.contains("oofsal_set_args(argc, argv);"));
+    // the entry hook of `sal.env` receives the arguments before anything else runs
+    let main = &c[c.find("int main(int argc, char **argv) {").expect("main receives the arguments")..];
+    let first = main.lines().nth(1).unwrap_or_default().trim();
+    assert!(first.starts_with("oof_f_") && first.ends_with("(argc, (void *)argv);"), "{first}");
+    assert!(c.contains("/* env::receive_args */"));
 }
 
 #[test]

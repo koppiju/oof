@@ -275,6 +275,8 @@ impl<'p> Checker<'p> {
         let module_static = self.module_static.get(&module).copied().unwrap_or_default();
         let static_mode = self.static_mode(&item.attrs).max(impl_static).max(module_static);
         let noescape = self.noescape_attr(&item.attrs, is_extern);
+        let method_or_generic = self_ty.is_some() || !f.sig.generics.is_empty();
+        let entry_hook = self.check_entry_hook(def, (module, &item.attrs), (&params, ret, errset), method_or_generic);
         FnSig {
             params,
             ret,
@@ -285,6 +287,7 @@ impl<'p> Checker<'p> {
             is_unsafe: sig.is_unsafe || is_extern,
             is_extern,
             noescape,
+            entry_hook,
             static_mode,
         }
     }

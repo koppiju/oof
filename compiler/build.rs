@@ -5,6 +5,9 @@
 //! Every `.oof` file below `liboof/` becomes one entry of the generated table `LIBRARY` (`$OUT_DIR/liboof.rs`,
 //! included by `src/passes/03_resolver/library.rs`), sorted by path. The resolver derives module names and layers
 //! from the paths.
+//!
+//! One module is generated: `sal.codes` of the port `posix`, the error codes of the port's C helpers as oof
+//! constants, read from their single definition, the `OOFSAL_E…` enum of `src/runtime/oofrt.h`.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -13,19 +16,44 @@ fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../liboof");
     assert!(root.is_dir(), "liboof not found at {}: build the compiler from a checkout of the repository", root.display());
     println!("cargo:rerun-if-changed={}", root.display());
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR is set by cargo"));
     let mut files = Vec::new();
     collect(&root, &mut files);
+    files.push(generate_error_codes(&out_dir));
     files.sort();
     let mut table = String::from("/// The files of liboof: their paths relative to `liboof/` and their contents.\n");
     table.push_str("pub static LIBRARY: &[(&str, &str)] = &[\n");
     for file in &files {
-        let relative = file.strip_prefix(&root).expect("below liboof/");
+        let relative = file.strip_prefix(&root).or_else(|_| file.strip_prefix(&out_dir)).expect("a library file");
         let relative: Vec<&str> = relative.iter().map(|c| c.to_str().expect("UTF-8 file name")).collect();
         writeln!(table, "    ({:?}, include_str!({:?})),", relative.join("/"), file.display().to_string()).unwrap();
     }
     table.push_str("];\n");
-    let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR is set by cargo")).join("liboof.rs");
-    std::fs::write(out, table).expect("cannot write the liboof table");
+    std::fs::write(out_dir.join("liboof.rs"), table).expect("cannot write the liboof table");
+}
+
+/// Writes `$OUT_DIR/sal/posix/codes.oof`, the module `sal.codes`: one constant per `OOFSAL_E<NAME> = <n>` line of
+/// the enum in `src/runtime/oofrt.h`. Returns its path.
+fn generate_error_codes(out_dir: &Path) -> PathBuf {
+    let header = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/runtime/oofrt.h");
+    println!("cargo:rerun-if-changed={}", header.display());
+    let text = std::fs::read_to_string(&header).expect("cannot read oofrt.h");
+    let mut module = String::from(
+        "// Generated from the `OOFSAL_E…` enum of `compiler/src/runtime/oofrt.h` (the only definition): the error\n\
+         // codes the C helpers of the port return as `-code`. Each SAL module maps them to the ids of its error sets.\n",
+    );
+    let mut count = 0;
+    for line in text.lines() {
+        let Some((name, value)) = line.trim().strip_prefix("OOFSAL_E").and_then(|l| l.split_once('=')) else { continue };
+        let value = value.trim().trim_end_matches(',');
+        writeln!(module, "pub i64 {} = {value}", name.trim()).unwrap();
+        count += 1;
+    }
+    assert!(count > 0, "no OOFSAL_E… codes found in {}", header.display());
+    let file = out_dir.join("sal/posix/codes.oof");
+    std::fs::create_dir_all(file.parent().expect("a directory")).expect("cannot create the generated library directory");
+    std::fs::write(&file, module).expect("cannot write sal/posix/codes.oof");
+    file
 }
 
 /// The `.oof` files below `dir`, recursively.

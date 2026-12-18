@@ -66,6 +66,7 @@ errset FsErr ( NOT_FOUND, DENIED, EXISTS, IS_DIR, NOT_DIR, NOT_EMPTY, NO_SPACE, 
 | `u0 f->close()` | consumes the handle (released also on failure) |
 | `Metadata metadata([]char)`, `symlink_metadata([]char)` | follows symbolic links, or not |
 | `u0 remove_file`, `remove_dir`, `create_dir([]char)`, `rename([]char from, []char to)` | |
+| `u8 wait_readable(&File a, &File b)` | waits until one of two files (pipes) can be read: bit 0 for `a`, bit 1 for `b` |
 | `Dir open_dir([]char)`, `?DirEntry d.next([]mut char name)`, `u0 d->close()` | directory entries except `.` and `..`; the name is written into the caller's buffer (256 bytes always suffice) |
 
 Every function can fail with `FsErr`. Paths are byte strings passed to the system unchanged (at most 4095 bytes,

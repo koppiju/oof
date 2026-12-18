@@ -71,6 +71,24 @@ system, so `std` may call it directly (the formatting machinery of `std.fmt` doe
 systems, built on the C library. It is selected for every hosted target. Ports for bare metal (`none`), WASI and
 Windows are planned.
 
+## Entry hooks
+
+A program starts like a C program: without features that need preparation, the oof `main` runs right after the C
+library's startup, with no setup of its own. A SAL port module that needs preparation marks one function
+`@entry_hook` (*since 0.0.8*). It runs before the global variables are initialized and before `main`, but only in
+programs that use other code of its module; in all others it is not even compiled. It takes no parameters or the C
+`main`'s arguments, `(i32 argc, #mut #mut char argv)`, and returns `u0`:
+
+```text
+// liboof/sal/posix/env.oof
+@entry_hook
+u0 receive_args(i32 argc, #mut #mut char argv) { unsafe sys::oofsal_set_args(argc, argv) }
+```
+
+So only a program that uses the command-line arguments gets a C `main(int argc, char **argv)`; every other program
+gets `main(void)`. `@entry_hook` is allowed only in `sal` modules, at most once per module, and not on methods or
+generic functions.
+
 ## Source layout
 
 liboof lives in the directory `liboof/` of the compiler repository: `liboof/std/a/b.oof` is the module `std.a.b`,

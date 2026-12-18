@@ -613,7 +613,8 @@ void oofrt_text_free(void *text);
 /* ---- SAL port `posix` ---------------------------------------------------------------------- */
 
 /* The portable error codes of the helpers of the SAL port `posix` (oofrt.c, sal_posix.c): a helper that can fail
- * returns `-code`. liboof/sal/posix/sys.oof declares the same values; each SAL module maps them to its error ids. */
+ * returns `-code`. This enum is their only definition: compiler/build.rs generates the oof constants of the module
+ * `sal.codes` from it (one line `OOFSAL_E<NAME> = <n>,` per code); each SAL module maps them to its error ids. */
 enum {
     OOFSAL_EOTHER = 1,
     OOFSAL_ENOT_FOUND = 2,

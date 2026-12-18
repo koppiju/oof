@@ -1,5 +1,5 @@
 //@ run
-// `std.process`: starting programs with arguments, exit statuses, capturing output, pipes to standard input and
+// `std.process`: starting programs with arguments, exit statuses, capturing output and errors, pipes to standard input and
 // output, and a program that does not exist.
 use std.io
 use std.process::{ Command, ExitStatus }
@@ -23,7 +23,13 @@ u8 main() {
     mut captured := Command("echo")
     captured.arg("captured")
     out := captured.output()!!
-    io::println(f"output: {out.stdout.len} bytes, {out.status}")
+    io::println(f"output: {out.stdout.len} bytes, {out.stderr.len} on stderr, {out.status}")
+    // much more than a pipe holds, on both streams at once: read as it arrives, nothing blocks
+    mut chatty := Command("sh")
+    chatty.arg("-c")
+    chatty.arg("i=0; while [ $i -lt 20000 ]; do echo out; echo err >&2; i=$((i+1)); done; exit 4")
+    both := chatty.output()!!
+    io::println(f"both: {both.stdout.len} and {both.stderr.len} bytes, {both.status}")
     missing := Command("no-such-program-for-oof").status() catch e {
         io::println(f"missing: {e}")
         ExitStatus::Exited(127)
