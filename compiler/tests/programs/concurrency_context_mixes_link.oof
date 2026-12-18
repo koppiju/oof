@@ -8,11 +8,11 @@ u8 main() {
     mut i32 cs = 0
     mut *mut S0 x = new S0(1, none)
     p := context {
-        mut *mut S0 old = replace(&mut x, new S0(1, some(&cs)))
+        *mut S0 _old = replace(&mut x, new S0(1, some(&cs)))
         1
     }
     cs += Promise::join(p)
     q := context { x.v }
-    i32 r = Promise::join(q)
+    i32 _r = Promise::join(q)
     0
 }

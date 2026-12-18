@@ -10,7 +10,7 @@ struct S(i32 a, *Node b)
 struct Holder(?&i32 r)
 
 u8 main() {
-    mut h := new Holder(none)
+    h := new Holder(none)
     mut i := 0
     while i < 3 {
         s := S(i, new Node(i))

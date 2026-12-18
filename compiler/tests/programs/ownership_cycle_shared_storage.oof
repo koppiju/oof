@@ -14,7 +14,7 @@ u0 put(&smu Inner i, *Outer o) {
 u8 main() {
     *smu Inner shared = new Inner(1, none)
     &smu Inner link = &*shared
-    mut outer := new Outer(2, shared)
+    outer := new Outer(2, shared)
     put(link, outer)                            // `outer` owns the storage behind `link`
     0
 }

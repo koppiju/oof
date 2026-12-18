@@ -2,6 +2,10 @@
 // (`docs/language-reference/src/items/modules.md#name-resolution`). `replace` and `swap` are implemented by the
 // compiler, and so are the memory predicates `unlinked`, `owns`, `unviewed` and `unlocked`
 // (`docs/language-reference/src/hbc/assume.md`).
+//
+// The `use` items load the modules with the traits the compiler knows (`Eq`, `Ord`, `Fmt`, ..) into every program;
+// nothing in the prelude names them.
+@!allow(unused_import)
 
 use std.cmp::{Eq, Ord, Ordering}
 use std.fmt::{Fmt, Formatter}

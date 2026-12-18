@@ -3,7 +3,7 @@
 struct Bag(i32 v, [*mut Bag] kids)
 
 u8 main() {
-    mut a := new Bag(1, new [*mut Bag])
+    a := new Bag(1, new [*mut Bag])
     a.kids.push(new Bag(2, new [*mut Bag]))
     &mut Bag inner = &mut *a.kids[0]
     inner.kids.push(a)                  // `a` would own itself through its element

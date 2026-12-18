@@ -19,7 +19,7 @@ enum Expr(Num(i32), Neg(*Expr))
 
 u8 main() {
     mut head := Node(1, none, none)
-    mut second := new Node(2, none, none)
+    second := new Node(2, none, none)
     second.prev = some(&mut head)
     head.next = some(second)
     io::println(f"{head}")

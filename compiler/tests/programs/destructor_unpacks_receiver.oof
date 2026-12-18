@@ -43,14 +43,14 @@ impl E {
 
 u8 main() {
     {
-        h := Holder(new Leaf(1), Leaf(2), Ticket(3))
+        _h := Holder(new Leaf(1), Leaf(2), Ticket(3))
     }
     {
-        o := new Holder(new Leaf(4), Leaf(5), Ticket(6))
+        _o := new Holder(new Leaf(4), Leaf(5), Ticket(6))
     }
     {
-        e := E::A(new Leaf(7))
-        f := E::B
+        _e := E::A(new Leaf(7))
+        _f := E::B
     }
     io::println("end")
     0

@@ -5,7 +5,7 @@
 // so calls through pointers of that type are not resolved (D155) and `add_one` may be called from anywhere.
 extern "C" { #mut u8 malloc(usize n) }
 @copy struct Cb(fn u0 () f)
-u0 cast() {
+u0 _cast() {
     p := unsafe malloc(8) as #mut Cb
     g := unsafe (*p).f
     g()
@@ -18,7 +18,7 @@ u0 apply(fn u0 () f) { f() }
 
 u8 main() {
     smu i64 other = 0
-    lock other as mut o {
+    lock other as mut _o {
         apply(add_one)
     }
     0

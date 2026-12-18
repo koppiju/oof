@@ -39,7 +39,7 @@ u8 main() {
 
     mut items := new [*Item]
     for i in 0..4 {
-        mut it := new Item(i as i64, new [i64])
+        it := new Item(i as i64, new [i64])
         fill(&mut it.values, 3)
         items.push(it)
     }

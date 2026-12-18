@@ -17,7 +17,7 @@ impl Ring {
     }
 
     u0 mut.join(u32 id) {
-        mut p := new Person(id, none)
+        p := new Person(id, none)
         link := &mut *p
         if some(l) = this.last {
             link.next = l.next
@@ -33,7 +33,7 @@ impl Ring {
         mut u32 s = 0
         if some(l) = this.last {
             mut &Person at = l
-            for i in 0..this.people.len {
+            for _ in 0..this.people.len {
                 s += at.id
                 if some(n) = at.next { at = n }
             }

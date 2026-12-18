@@ -20,7 +20,7 @@ use crate::passes::monomorphization;
 use crate::passes::report;
 use crate::passes::resolver::{DiskSources, Program, SourceProvider, load_program_from};
 use crate::datastructures::symbols::SymbolTable;
-use crate::passes::type_checker::{check_program, collect_symbols};
+use crate::passes::type_checker::{check_program, collect_symbols, lint_program};
 use crate::utils::diag::pretty::{ColorChoice, Renderer};
 use crate::utils::diag::{Diag, Diags, Severity, plain, unique};
 use crate::utils::items::item_path;
@@ -53,6 +53,8 @@ pub struct Options {
 pub struct Compiled {
     pub report: Report,
     pub table: InstrTable,
+    /// the warnings, rendered in the plain form ([`plain::render`]), each once
+    pub warnings: Vec<String>,
 }
 
 /// Compiles the program rooted at `path` into the executable `out` (optimized hybrid borrow checking). On failure,
@@ -143,6 +145,9 @@ pub fn front_end(path: &Path, sources: &dyn SourceProvider) -> FrontEnd {
     }
     let typed = check_program(&program, &mut diags);
     let symbols = collect_symbols(&program, &typed);
+    if !diags.has_errors() {
+        diags.list.extend(lint_program(&program, &typed, &symbols));
+    }
     FrontEnd { program, typed: Some(typed), symbols, diags: diags.list }
 }
 
@@ -225,12 +230,13 @@ fn damaged_items(program: &Program, diags: &[Diag]) -> Option<Vec<(ModuleId, Spa
 }
 
 /// Compiles the program rooted at `path`; writes the executable `out` if given (otherwise only checks the program).
-/// Returns the instrumentation report; on failure the plain rendered errors ([`plain::render`]) or the error of the C
-/// compiler.
+/// Returns the instrumentation report and the warnings; on failure the plain rendered errors ([`plain::render`]) or
+/// the error of the C compiler.
 pub fn compile(path: &Path, out: Option<&Path>, options: Options) -> Result<Compiled, Vec<String>> {
     let checked = check(path, &DiskSources, options).map_err(|r| plain::render_errors(&r.program, &r.diags))?;
     let report = emit(&checked, out, &[], options).map_err(|e| vec![e])?;
-    Ok(Compiled { report, table: checked.hbc.table })
+    let warnings = unique(&checked.warnings).into_iter().map(|d| plain::render(&checked.program, d)).collect();
+    Ok(Compiled { report, table: checked.hbc.table, warnings })
 }
 
 /// The passes after [`check`]: builds the instrumentation report and, if `out` is given, generates the C code and
@@ -290,10 +296,10 @@ fn dump_mir(checked: &Checked) {
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] \
                      [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] \
                      [--ownership-repr=parent|label|descent|interleaved] [--diagnostics=pretty|plain] \
-                     [--color=auto|always|never]\n       \
+                     [--color=auto|always|never] [--warnings=error|warn]\n       \
                      oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] \
                      [--ownership-repr=parent|label|descent|interleaved] [--diagnostics=pretty|plain] \
-                     [--color=auto|always|never]\n       \
+                     [--color=auto|always|never] [--warnings=error|warn]\n       \
                      oofc lsp";
 
 /// The form in which diagnostics and the text report are printed (`--diagnostics=...`).
@@ -332,6 +338,8 @@ pub struct Job {
     pub color: ColorChoice,
     /// extra flags of the C compiler; those of the environment variable `OOFC_CFLAGS` follow them
     pub cflags: Vec<String>,
+    /// `--warnings=error`: a program with warnings fails like one with errors (for CI)
+    pub deny_warnings: bool,
 }
 
 impl Job {
@@ -345,6 +353,7 @@ impl Job {
             style: DiagStyle::default(),
             color: ColorChoice::default(),
             cflags: Vec::new(),
+            deny_warnings: false,
         }
     }
 
@@ -369,6 +378,8 @@ impl Job {
             "--no-cycle-checks" => self.options.no_cycle_checks = true,
             "--no-atomic-locks" => self.options.no_atomic_locks = true,
             "--static-stack" => self.options.static_stack = true,
+            "--warnings=error" => self.deny_warnings = true,
+            "--warnings=warn" => self.deny_warnings = false,
             _ if let Some(name) = flag.strip_prefix("--diagnostics=") => {
                 self.style = DiagStyle::from_name(name).ok_or_else(|| {
                     format!("error: unknown diagnostics style in `{flag}` (expected `pretty` or `plain`)")
@@ -434,6 +445,10 @@ pub fn run(job: &Job) -> i32 {
         }
     };
     print_diags(&checked.program, &checked.warnings, job);
+    if job.deny_warnings && checked.warnings.iter().any(|d| d.severity == Severity::Warning) {
+        eprintln!("error: the program has warnings, and `--warnings=error` makes them errors");
+        return 1;
+    }
     match emit(&checked, job.out.as_deref(), &job.cflags, job.options) {
         Ok(report) => {
             if let Some(report::Format::Sites(cap)) = job.report {
@@ -499,8 +514,15 @@ mod tests {
     #[test]
     fn flags_set_the_options_of_a_job() {
         let mut job = Job::new(PathBuf::from("main.oof"), None);
-        let flags =
-            ["--report=json", "--hbc=full", "--static=bounds", "--no-cycle-checks", "--no-atomic-locks", "--diagnostics=plain"];
+        let flags = [
+            "--report=json",
+            "--hbc=full",
+            "--static=bounds",
+            "--no-cycle-checks",
+            "--no-atomic-locks",
+            "--diagnostics=plain",
+            "--warnings=error",
+        ];
         for flag in flags {
             assert_eq!(job.apply_flag(flag), Ok(true), "{flag}");
         }
@@ -510,6 +532,7 @@ mod tests {
         assert!(job.options.no_cycle_checks);
         assert!(job.options.no_atomic_locks);
         assert_eq!(job.style, DiagStyle::Plain);
+        assert!(job.deny_warnings);
         assert_eq!(job.apply_flag("main.oof"), Ok(false));
         assert!(job.apply_flag("--diagnostics=fancy").unwrap_err().contains("`pretty` or `plain`"));
     }

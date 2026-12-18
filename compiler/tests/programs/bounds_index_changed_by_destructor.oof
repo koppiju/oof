@@ -13,7 +13,7 @@ u8 main() {
     a := [1, 2, 3]
     mut i := 0usize
     if i < a.len {
-        { b := Bumper(&mut i) }
+        { _b := Bumper(&mut i) }
         x := a[i]
         io::println(f"read {x}")
     }

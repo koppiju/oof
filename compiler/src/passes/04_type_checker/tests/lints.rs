@@ -1,0 +1,246 @@
+//! The lints (`lints.rs`): warnings about unused code, unreachable code and operations on constants that always
+//! fail.
+
+use crate::passes::resolver::load_source;
+use crate::passes::type_checker::{check_program, collect_symbols, lint_program};
+use crate::utils::diag::{Diag, Diags, Severity};
+
+/// The diagnostics of the lints of the single-module program `src` (which must type-check).
+#[track_caller]
+fn lint(src: &str) -> Vec<Diag> {
+    let mut diags = Diags::default();
+    let program = load_source(src, &mut diags);
+    let typed = check_program(&program, &mut diags);
+    let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
+    assert!(errors.is_empty(), "unexpected type errors: {errors:#?}\nin:\n{src}");
+    lint_program(&program, &typed, &collect_symbols(&program, &typed))
+}
+
+/// The messages of the lints of `src`, warnings and errors.
+#[track_caller]
+fn messages(src: &str) -> Vec<String> {
+    lint(src).iter().map(|d| format!("{}: {}", d.severity.name(), d.msg)).collect()
+}
+
+/// `stmts` in `u8 main() { .. 0 }`.
+fn main(stmts: &str) -> String {
+    format!("u8 main() {{\n{stmts}\n0\n}}\n")
+}
+
+/// The only diagnostic of the lints of `src`.
+#[track_caller]
+fn only(src: &str) -> Diag {
+    let diags = lint(src);
+    assert_eq!(diags.len(), 1, "expected one diagnostic, got {:#?}", diags.iter().map(|d| &d.msg).collect::<Vec<_>>());
+    diags.into_iter().next().unwrap()
+}
+
+#[track_caller]
+fn clean(src: &str) {
+    assert_eq!(messages(src), Vec::<String>::new(), "in:\n{src}");
+}
+
+#[test]
+fn unused_variables_are_reported_with_a_fix() {
+    let src = main("x := 1\ny := 2\ndiscard y");
+    let d = only(&src);
+    assert_eq!((d.severity, d.msg.as_str()), (Severity::Warning, "the variable `x` is never used"));
+    assert_eq!(d.labels_by_line(&src), vec!["2: `x` is declared here"]);
+    assert!(d.fixed(&src).contains("_x := 1"));
+    assert!(d.notes.iter().any(|n| n.contains("`@allow(unused_variable)`")));
+    // a variable that is only assigned
+    let src = main("mut u32 x = 1\nx = 2");
+    let d = only(&src);
+    assert_eq!(d.msg, "the variable `x` is assigned but never read");
+    assert!(d.labels_by_line(&src).contains(&"3: `x` is assigned here, but the value is never read".to_string()));
+}
+
+#[test]
+fn unused_bindings_of_loops_and_patterns() {
+    let src = main("mut s := 0\nfor i in 0..3 { s += 1 }\ndiscard s");
+    let d = only(&src);
+    assert_eq!(d.msg, "the variable `i` is never used");
+    assert!(d.fixed(&src).contains("for _ in 0..3"), "{}", d.fixed(&src));
+    assert_eq!(messages(&main("?u32 o = some(1)\nif some(v) = o { }")), ["warning: the variable `v` is never used"]);
+}
+
+#[test]
+fn unused_variables_that_are_silenced() {
+    // `_`, parameters, used variables, `@allow`
+    clean(&main("_x := 1"));
+    clean("u32 f(u32 a) { 1 }\nu8 main() { discard f(1); 0 }");
+    clean(&main("x := 1\ndiscard x"));
+    clean("@allow(unused_variable)\nu8 main() {\nx := 1\n0\n}");
+    clean("@!allow(unused_variable)\nu8 main() {\nx := 1\n0\n}");
+}
+
+#[test]
+fn mut_that_is_never_needed() {
+    let src = main("mut x := 1\ndiscard x");
+    let d = only(&src);
+    assert_eq!(d.msg, "`x` is declared `mut` but never changed");
+    assert_eq!(d.fixed(&src), main("x := 1\ndiscard x"));
+    // an owner's target changes without `mut` on the variable
+    let point = "struct P(i32 x)\n";
+    let src = format!("{point}{}", main("mut p := new P(1)\np.x = 2\ndiscard p"));
+    assert_eq!(messages(&src), ["warning: `p` is declared `mut` but never changed"]);
+    // `&mut [T] v` in a type is no declaration modifier
+    let src = "u0 f(&mut [u8] v) { v.push(1) }\nu8 main() {\nmut [u8] w = new [u8]\nf(&mut w)\n0\n}";
+    clean(src);
+}
+
+#[test]
+fn changes_that_need_mut() {
+    let point = "pub struct P(i32 x)\nimpl P { pub u0 mut.set(i32 v) { this.x = v } }\n";
+    for stmts in [
+        "mut x := 1\nx += 1\ndiscard x",
+        "mut p := P(1)\np.x = 2\ndiscard p",
+        "mut p := P(1)\np.set(3)\ndiscard p",
+        "mut p := P(1)\nr := &mut p\nr.x = 1",
+        "mut [u8] v = new [u8]\nv.push(1)\ndiscard v",
+        "mut [i32; 2] a = [1, 2]\nfor x in &mut a { *x = 0 }\ndiscard a",
+        "mut [i32; 2] a = [1, 2]\na[0] = 3\ndiscard a",
+        "mut [i32; 2] a = [1, 2]\n[]mut i32 s = a[..]\ns[0] = 1",
+        "mut p := new P(1)\np = new P(2)\ndiscard p",
+    ] {
+        clean(&format!("{point}{}", main(stmts)));
+    }
+    // a binding that links to the matched value: `mut` makes the link mutable
+    clean(
+        "struct C(?i64 c)\nu0 bump(&mut C k) { if some(mut c) = &mut k.c { c += 1 } }\nu8 main() { mut k := C(none)\nbump(&mut k)\n0 }",
+    );
+}
+
+/// D173: a `mut` binding that holds a value moved out of a place and is only changed gets the warning that the
+/// changes are lost, and no other warning about the same variable.
+#[test]
+fn lost_changes_of_values_moved_out_of_places() {
+    let table = "struct Slot(u32 count)\npub struct Table(?Slot slot)\nimpl Table {\n";
+    let src = |body: &str| format!("{table}    pub u0 mut.bump() {{ {body} }}\n}}\nu8 main() {{ 0 }}");
+    let d = only(&src("if some(mut e) = this.slot { e.count += 1 }"));
+    assert_eq!(d.msg, "the changes to `e` are lost");
+    assert!(d.hints().contains(&"match a mutable link to change the value in place: `&mut this.slot`"));
+    // assigned as a whole: not also unused or assigned but never read
+    assert_eq!(messages(&src("if some(mut e) = this.slot { e = Slot(2) }")), ["warning: the changes to `e` are lost"]);
+    clean(&src("if some(e) = &mut this.slot { e.count += 1 }"));
+    // the changed value is used, or the matched value was a temporary: nothing is lost
+    clean(&src("if some(mut e) = this.slot { e.count += 1\n this.slot = some(e) }"));
+    clean(&src("if some(mut e) = some(Slot(1)) { e.count += 1\ndiscard e }"));
+}
+
+#[test]
+fn unused_private_items() {
+    let src = "u32 helper(u32 x) { if x > 0 { helper(x - 1) } else { 0 } }\nstruct S(u32 a)\nimpl S { pub u32 .get() { this.a } }\nenum E(A, B)\nu32 G = 3\nu8 main() { 0 }\n";
+    assert_eq!(
+        messages(src),
+        [
+            "warning: the function `helper` is never used",
+            "warning: the struct `S` is never used",
+            "warning: the enum `E` is never used",
+            "warning: the global variable `G` is never used",
+        ]
+    );
+    let d = lint(src).remove(0);
+    assert_eq!(d.fixed(src).lines().next(), Some("struct S(u32 a)"));
+    // public, `_`, used, `@allow`
+    clean("pub u32 helper() { 1 }\nu32 _later() { 2 }\nstruct S(u32 a)\nu8 main() { s := S(1)\ndiscard s.a\n0 }");
+    clean("@allow(unused_item)\nu32 helper() { 1 }\nu8 main() { 0 }");
+}
+
+#[test]
+fn unused_imports() {
+    let src = "use std.io\nu8 main() { 0 }\n";
+    let d = only(src);
+    assert_eq!(d.msg, "the module `std.io` is imported as `io` but `io` is never used");
+    assert_eq!(d.fixed(src), "u8 main() { 0 }\n");
+    let src = "use std.math::{min, max}\nu8 main() { discard min(1, 2); 0 }\n";
+    let d = only(src);
+    assert_eq!(d.msg, "the import `max` is never used");
+    assert_eq!(d.fixed(src), "use std.math::{min}\nu8 main() { discard min(1, 2); 0 }\n");
+    assert_eq!(
+        messages("use std.math::{min, max}\nu8 main() { 0 }\n"),
+        ["warning: none of the imports `min`, `max` is used"]
+    );
+    assert_eq!(
+        messages("use std.math::*\nu8 main() { 0 }\n"),
+        ["warning: nothing that `use std.math::*` imports is used"]
+    );
+    clean("use std.math::*\nu8 main() { discard min(1, 2); 0 }\n");
+    clean("use std.io\nu8 main() { io::println(\"hi\"); 0 }\n");
+    clean("pub use std.math::{min}\nu8 main() { 0 }\n");
+    clean("@!allow(unused_import)\nuse std.io\nu8 main() { 0 }\n");
+}
+
+#[test]
+fn unreachable_code() {
+    let src = "u8 main() {\n    return 0\n    x := 1\n    discard x\n    0\n}\n";
+    let d = only(src);
+    assert_eq!(d.msg, "this code is never executed");
+    assert_eq!(d.labels_by_line(src), vec!["2: this never completes, so nothing after it in the block runs"]);
+    assert_eq!(d.fixed(src), "u8 main() {\n    return 0\n    \n}\n");
+    let after_break = main("mut n := 0\nloop {\nbreak\nn += 1\n}\ndiscard n");
+    assert_eq!(messages(&after_break), ["warning: this code is never executed"]);
+    let after_panic = main("oof::STOP!!\nx := 1");
+    assert_eq!(messages(&after_panic).len(), 2, "unreachable and unused: {:?}", messages(&after_panic));
+    let src = "never stop() { oof::STOP!! }\nu8 main() {\nstop()\nreturn 1\n}\n";
+    assert_eq!(messages(src), ["warning: this code is never executed"]);
+    // a branch that returns does not end the block
+    clean(&main("u32 x = 1\nif x > 0 { return 1 }\ndiscard x"));
+    clean("@allow(unreachable_code)\nu8 main() {\nreturn 0\nreturn 1\n}\n");
+}
+
+#[test]
+fn operations_on_constants_that_always_fail() {
+    let d = only(&main("discard (1u8 << 9)"));
+    assert_eq!((d.severity, d.msg.as_str()), (Severity::Error, "shift by 9 is out of range for `u8`"));
+    let src = main("discard (200u8 + 100)");
+    let d = only(&src);
+    assert_eq!(d.msg, "this arithmetic always overflows: the result 300 does not fit `u8`");
+    assert!(d.notes[0].contains("`200 + 100` is 300, but `u8` holds 0 to 255"), "{:?}", d.notes);
+    for (stmts, msg) in [
+        // the shifted value or the dividend need not be constant
+        ("u32 a = 5\ndiscard (a << 32)", "shift by 32 is out of range for `u32`"),
+        ("u32 a = 5\ndiscard (a / 0)", "division by zero: the divisor is always 0"),
+        ("u32 a = 5\ndiscard (a % (2 - 2))", "remainder by zero: the divisor is always 0"),
+        ("mut u8 a = 5\na <<= 8\ndiscard a", "shift by 8 is out of range for `u8`"),
+        (
+            "discard (1000000 * 1000000)",
+            "this arithmetic always overflows: the result 1000000000000 does not fit `i32`",
+        ),
+        ("discard ((0u8 - 1) as u32)", "the result -1 does not fit `u8`"),
+    ] {
+        let found = messages(&main(stmts));
+        assert!(found.iter().any(|m| m.contains(msg)), "{stmts}: {found:?}");
+    }
+    let src = "u8 LIMIT = 250\nu8 main() { discard (LIMIT + 10); 0 }\n";
+    assert_eq!(messages(src), ["error: this arithmetic always overflows: the result 260 does not fit `u8`"]);
+    // in range, wrapping, saturating, truncated by `as`
+    clean(&main(
+        "discard (1u8 << 7)\ndiscard (255u8 +% 1)\ndiscard (250u8 +| 10)\ndiscard (300 as u8)\ndiscard (100u8 + 155)",
+    ));
+}
+
+#[test]
+fn allow_names_existing_warnings() {
+    let src = "@allow(unused_varible)\nu8 main() { 0 }\n";
+    let d = only(src);
+    assert_eq!(d.msg, "`@allow` names a warning that does not exist");
+    assert!(d.hints().contains(&"did you mean `unused_variable`?"), "{:?}", d.notes);
+}
+
+/// Method calls find the methods of a trait only if it is in scope: they use its import.
+#[test]
+fn trait_imports_are_used_by_method_calls() {
+    let module = "pub trait Shout { u32 .shout() }\nimpl Shout for u32 { u32 .shout() { *this * 2 } }\n";
+    let src = "use .loud::{Shout}\nu8 main() { x := 2u32\nreturn x.shout() as u8 }\n";
+    let mut diags = Diags::default();
+    let mut sources = crate::passes::resolver::Overlay::default();
+    let root = std::path::PathBuf::from("/virtual/main.oof");
+    sources.set(root.clone(), src.to_string());
+    sources.set(std::path::PathBuf::from("/virtual/loud.oof"), module.to_string());
+    let program = crate::passes::resolver::load_program_from(&root, &sources, &mut diags);
+    let typed = check_program(&program, &mut diags);
+    assert!(!diags.has_errors(), "{:#?}", diags.list);
+    let lints = lint_program(&program, &typed, &collect_symbols(&program, &typed));
+    assert!(lints.is_empty(), "{:#?}", lints.iter().map(|d| &d.msg).collect::<Vec<_>>());
+}

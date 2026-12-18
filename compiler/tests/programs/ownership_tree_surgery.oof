@@ -7,17 +7,17 @@ struct Node(i32 v, ?*mut Node next)
 struct Tree(i32 v, ?*mut Tree left, ?*mut Tree right)
 
 u0 unlink_after(&mut Node p) {
-    mut ?*mut Node victim = p.next
-    if some(mut v) = victim {
+    ?*mut Node victim = p.next
+    if some(v) = victim {
         p.next = v.next
     }
 }
 
 u0 rotate_right(&mut ?*mut Tree slot) {
-    mut ?*mut Tree taken = *slot
-    if some(mut n) = taken {
-        mut ?*mut Tree lo = n.left
-        if some(mut l) = lo {
+    ?*mut Tree taken = *slot
+    if some(n) = taken {
+        ?*mut Tree lo = n.left
+        if some(l) = lo {
             n.left = l.right
             l.right = some(n)
             *slot = some(l)
@@ -28,7 +28,7 @@ u0 rotate_right(&mut ?*mut Tree slot) {
 }
 
 u0 swing(&mut Tree t) {
-    mut ?*mut Tree l = t.left
+    ?*mut Tree l = t.left
     if some(x) = l {
         if some(r) = &mut t.right {
             r.left = some(x)
@@ -59,7 +59,7 @@ u0 show(&?*mut Tree t) {
 }
 
 u8 main() {
-    mut list := new Node(1, some(new Node(2, some(new Node(3, some(new Node(4, none)))))))
+    list := new Node(1, some(new Node(2, some(new Node(3, some(new Node(4, none)))))))
     unlink_after(&mut *list)
     io::println(f"{digits(&*list)}")
     unlink_after(&mut *list.next?!)

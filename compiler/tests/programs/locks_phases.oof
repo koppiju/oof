@@ -9,11 +9,11 @@ smu i64 total = 0
 u8 main() {
     for i in 0..1000 { lock total as mut t { t += i as i64 } }
     w := context {
-        for i in 0..1000 { lock total as mut t { t += 1 } }
+        for _ in 0..1000 { lock total as mut t { t += 1 } }
     }
     w->join()
     mut s := 0i64
-    for i in 0..1000 { lock total as t { s += t } }
+    for _ in 0..1000 { lock total as t { s += t } }
     io::println(f"{s}")
     0
 }

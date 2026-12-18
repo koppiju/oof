@@ -1,4 +1,5 @@
 //@ run
+//@ warning: this `assume` always holds: `true`
 //@ report-all: S0001  check (assumed) condition
 //@ report-all: (3 assumed, with
 // `assume` checks its condition at run time and lets the program continue if it holds (D104); `--report=all` lists

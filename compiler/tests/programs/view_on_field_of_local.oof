@@ -6,7 +6,7 @@ use std.io
 struct Inner(i32 v, [i32] items)
 struct Outer(i32 id, Inner inner)
 u0 touch(&mut Inner p) {
-    lock *p as mut v {
+    lock *p as mut _v {
         io::println(f"{p.v}")
     }
 }

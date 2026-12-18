@@ -9,9 +9,9 @@ struct Node(
 
 u8 main() {
     mut first := new Node(1, none, none)
-    mut second := new Node(2, none, none)
+    second := new Node(2, none, none)
     second.prev = some(&mut *first)
-    keep := some(second)
+    _keep := some(second)
     first = new Node(3, none, none)     // destroys the old first node: 'second.prev' still links to it
     0
 }

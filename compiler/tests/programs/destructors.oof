@@ -24,9 +24,9 @@ impl Tree {
 }
 
 u8 main() {
-    a := Leaf(1)
-    t := new Tree(2, new Leaf(3), Leaf(4))
-    b := Leaf(5)
+    _a := Leaf(1)
+    _t := new Tree(2, new Leaf(3), Leaf(4))
+    _b := Leaf(5)
     io::println("end of main")
     0
 }

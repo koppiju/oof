@@ -18,6 +18,7 @@ mod generics;
 mod intrinsics;
 mod items;
 mod lambdas;
+mod lints;
 mod literals_operators;
 mod memory;
 mod numeric;

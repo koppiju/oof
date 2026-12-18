@@ -34,6 +34,8 @@ struct Directives {
     hbc_optimized: bool,
     /// compile with `--no-atomic-locks` (`//@ no-atomic-locks`): every contended `lock` block acquires its lock
     no_atomic_locks: bool,
+    /// substrings of the expected warnings: each warning must contain one of them, and each must be found
+    warnings: Vec<String>,
 }
 
 fn directives(src: &str) -> Directives {
@@ -52,6 +54,7 @@ fn directives(src: &str) -> Directives {
             "compile-fail" => d.compile_fail = Some(val),
             "report" => d.report.push(val),
             "report-all" => d.report_all.push(val),
+            "warning" => d.warnings.push(val),
             "no-atomic-locks" => d.no_atomic_locks = true,
             "hbc" => match val.as_str() {
                 "full" => d.hbc_full = true,
@@ -92,6 +95,7 @@ fn run_program(path: &Path, repr: OwnershipRepr) -> Result<(), String> {
         };
     }
     let compiled = result.map_err(|errs| format!("compilation failed:\n{}", errs.join("\n")))?;
+    check_warnings(&d.warnings, &compiled.warnings)?;
     let text = report::text::render(&compiled.report);
     for r in &d.report {
         if !text.contains(r.as_str()) {
@@ -149,6 +153,19 @@ fn run_program(path: &Path, repr: OwnershipRepr) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The program has exactly the warnings its `//@ warning:` directives expect: every warning contains one of the
+/// `expected` texts, and every text is found in a warning.
+fn check_warnings(expected: &[String], warnings: &[String]) -> Result<(), String> {
+    let first_lines: Vec<&str> = warnings.iter().map(|w| w.lines().next().unwrap_or_default()).collect();
+    if let Some(w) = first_lines.iter().find(|w| !expected.iter().any(|e| w.contains(e.as_str()))) {
+        return Err(format!("unexpected warning (add `//@ warning: TEXT` if it is intended):\n{w}"));
+    }
+    match expected.iter().find(|e| !first_lines.iter().any(|w| w.contains(e.as_str()))) {
+        Some(e) => Err(format!("expected a warning containing `{e}`, got:\n{}", first_lines.join("\n"))),
+        None => Ok(()),
+    }
 }
 
 /// Runs every program (or those whose name contains `$OOF_PROGRAM`) with the given ownership representation.

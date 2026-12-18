@@ -6,7 +6,7 @@ use std.io
 struct Node(i32 v, ?*mut Node next)
 
 u8 main() {
-    mut a := new Node(1, some(new Node(2, none)))
+    a := new Node(1, some(new Node(2, none)))
     r := &*a
     io::println(f"{unlinked(a.next)} {unlinked(a)}")
     s := &*a.next?!

@@ -26,7 +26,7 @@ impl Ring {
 
     // inserts a new person behind `last`
     u0 mut.join(u32 id) {
-        mut p := new Person(id, none, id * 7 % 5 + 1)
+        p := new Person(id, none, id * 7 % 5 + 1)
         link := &mut *p
         if some(l) = this.last {
             link.next = l.next
@@ -61,7 +61,7 @@ impl Ring {
     }
 
     u0 mut.step(u32 k) {
-        for i in 0..k {
+        for _ in 0..k {
             if some(l) = this.last { this.last = l.next }
         }
     }

@@ -9,7 +9,7 @@ u0 keep(&mut Holder h, []i32 s) {
 }
 
 u8 main() {
-    mut h := new Holder(none)
+    h := new Holder(none)
     {
         arr := [1, 2, 3, 4]
         keep(&mut *h, &arr)

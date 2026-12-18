@@ -26,6 +26,8 @@ argument (`--report=json`, not `--report json`), except `-o <output>`.
 | `--diagnostics=plain` | build, check | one line per location (`file:line:col: error: message`), stable for scripts | |
 | `--color=auto` | build, check | colours if the output is a terminal and `NO_COLOR` is not set | ✓ |
 | `--color=always`, `--color=never` | build, check | colours always or never | |
+| `--warnings=error` | build, check | *since 0.0.8*: a program with [warnings](warnings.md) fails (exit code 1) after they are printed; no executable is written | off |
+| `--warnings=warn` | build, check | warnings are printed and the build goes on | ✓ |
 
 ## The instrumentation report
 

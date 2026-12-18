@@ -20,12 +20,12 @@ impl Node {
 }
 
 u8 main() {
-    mut n2 := new Node(2, none, none, none, none)
-    mut h := new Node(0, some(new Node(1, some(n2), none, none, none)), none, none, none)
+    n2 := new Node(2, none, none, none, none)
+    h := new Node(0, some(new Node(1, some(n2), none, none, none)), none, none, none)
     &mut Node b = &mut *h.a?!
     &mut Node xl = &mut *b.a?!
     b.b = some(new Node(3, none, none, some(xl), some(&mut *h)))
-    mut x := b.a
+    x := b.a
     b.b = x
     io::println("done")
     0

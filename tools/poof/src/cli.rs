@@ -48,7 +48,7 @@ options:
   --release        short for `--mode release`
 
 The options of `oofc` override the settings of poof.toml: --report[=text|json|all], --hbc=full|optimized,
---strict, --static[=bounds], --no-cycle-checks, --ownership-repr=<repr>, --diagnostics=pretty|plain,
+--strict, --static[=bounds], --no-cycle-checks, --ownership-repr=<repr>, --diagnostics=pretty|plain, --warnings=error,
 --color=auto|always|never.";
 
 /// Parses the arguments after the program name; on a usage error, returns the message.

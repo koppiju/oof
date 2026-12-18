@@ -8,8 +8,8 @@ u0 cut(&mut Node tail) {
 }
 
 u8 main() {
-    mut a := new Node(1, none, none)
-    mut b := new Node(2, none, some(&mut *a))
+    a := new Node(1, none, none)
+    b := new Node(2, none, some(&mut *a))
     cut(&mut *b)
     0
 }

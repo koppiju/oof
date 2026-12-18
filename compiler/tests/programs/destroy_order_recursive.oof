@@ -13,7 +13,7 @@ impl Node {
     @implicit pub u0 drop(Self self) {
         io::println(f"node {self.id}")
         if self.id == 4 {
-            scratch := new Node(40, some(leaf(41)), Guard(42), none, new [*Node])
+            _scratch := new Node(40, some(leaf(41)), Guard(42), none, new [*Node])
         }
     }
 }
@@ -38,12 +38,12 @@ u8 main() {
         mut kids := new [*Node]
         kids.push(leaf(6))
         kids.push(leaf(7))
-        t := new Node(1, some(new Node(2, some(leaf(3)), Guard(20), some(leaf(4)), new [*Node])), Guard(10),
+        _t := new Node(1, some(new Node(2, some(leaf(3)), Guard(20), some(leaf(4)), new [*Node])), Guard(10),
             some(leaf(5)), kids)
         io::println("tree built")
     }
     {
-        e := new Expr::Pair(new Expr::Pair(new Expr::Lit(Guard(1)), Guard(2), new Expr::Lit(Guard(3))), Guard(4),
+        _e := new Expr::Pair(new Expr::Pair(new Expr::Lit(Guard(1)), Guard(2), new Expr::Lit(Guard(3))), Guard(4),
             new Expr::Lit(Guard(5)))
         io::println("expression built")
     }

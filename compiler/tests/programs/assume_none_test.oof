@@ -5,7 +5,7 @@ use std.io
 struct Node(i32 v)
 
 u8 main() {
-    mut ?*Node next = none
+    ?*Node next = none
     assume next == none
     io::println("none")
     assume next != none

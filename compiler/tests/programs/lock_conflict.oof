@@ -6,13 +6,13 @@ use std.io
 struct Acc(i32 total)
 u0 add(&mut Acc a, i32 v) { a.total += v }
 u8 main() {
-    mut acc := new Acc(0)
+    acc := new Acc(0)
     lock *acc as mut v {
         v.total += 5
     }
     add(acc, 2)
     io::println(f"total {acc.total}")
-    lock *acc as mut v {
+    lock *acc as mut _v {
         add(acc, 1)
     }
     0

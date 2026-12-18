@@ -8,9 +8,9 @@ struct Node(i32 v, ?*mut Node next)
 u0 graft(&mut Node r, &mut Node src) { r.next = src.next }
 
 u8 main() {
-    mut s := new Node(1, some(new Node(2, none)))
+    s := new Node(1, some(new Node(2, none)))
     &mut Node w = &mut *s.next?!
-    mut x := new Node(3, none)
+    x := new Node(3, none)
     graft(&mut *x, &mut *s)
     w.next = some(x)
     io::println("unreachable")

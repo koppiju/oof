@@ -8,7 +8,7 @@ u0 add(&mut Acc a, i32 v) { a.total += v
  a.n += 1 }
 u0 count(&mut i32 n) { *n += 10 }
 u8 main() {
-    mut a := new Acc(0, 0)
+    a := new Acc(0, 0)
     lock *a as mut v {
         add(&mut v, 5)
         l := &mut v

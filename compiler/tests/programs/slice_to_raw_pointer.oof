@@ -15,7 +15,7 @@ u1 same([]char a, []char b) {
 u8 main() {
     []char word = "abcd"
     io::println(f"{same(word[1..], "bcd")} {same(word[..2], "ax")}")
-    mut [u8; 3] bytes = [1, 2, 3]
+    [u8; 3] bytes = [1, 2, 3]
     []u8 all = &bytes
     io::println(f"{unsafe memcmp(all as #u8, all[1..] as #u8, 1) < 0}")
     0

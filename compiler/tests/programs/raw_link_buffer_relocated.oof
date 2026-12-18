@@ -7,7 +7,7 @@ struct Holder(?&Node link)
 u8 main() {
     mut v := new [Node]
     v.push(Node(1))
-    mut h := new Holder(none)
+    h := new Holder(none)
     #Node p = &v[0] as #Node
     unsafe { h.link = some(&*p) }
     for i in 0..10 { v.push(Node(i)) }

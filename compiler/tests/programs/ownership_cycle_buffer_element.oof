@@ -4,7 +4,7 @@ struct Elem(i32 v, ?*Holder child)
 struct Holder([Elem] items)
 
 u8 main() {
-    mut x := new Holder(new [Elem])
+    x := new Holder(new [Elem])
     x.items.push(Elem(1, none))
     &mut Elem r = &mut x.items[0]
     r.child = some(x)                   // x would own itself through its element storage

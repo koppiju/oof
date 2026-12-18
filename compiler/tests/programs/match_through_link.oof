@@ -11,8 +11,8 @@ struct Node(
 
 // the `push_front` example of docs/language-reference/src/hbc/overview.md
 u0 push_front(&mut ?*mut Node head, i32 value) {
-    mut node := new Node(value, none, none)
-    if some(mut old) = *head {        // moves the old first node out of head (head is none now)
+    node := new Node(value, none, none)
+    if some(old) = *head {        // moves the old first node out of head (head is none now)
         old.prev = some(&mut *node)
         node.next = some(old)
     }

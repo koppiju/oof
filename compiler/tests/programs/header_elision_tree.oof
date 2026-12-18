@@ -28,7 +28,7 @@ u0 bump(&mut Tree t) {
 }
 
 u8 main() {
-    mut t := build(4, 1)
+    t := build(4, 1)
     io::println(f"sum {sum(&*t)}")
     bump(&mut *t)
     io::println(f"bumped {sum(&*t)}")

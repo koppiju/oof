@@ -10,7 +10,7 @@ struct Node(i32 v, ?&Node peer)
 u0 link(&mut Node a, &Node b) { a.peer = some(b) }
 
 u8 main() {
-    mut a := new Node(1, none)
+    a := new Node(1, none)
     mut b := new Node(2, none)
     link(&mut *a, &*b)
     a.peer = none

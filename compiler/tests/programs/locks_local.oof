@@ -4,7 +4,7 @@
 use std.io
 
 u0 count(&smu i64 c, i64 n) {
-    for i in 0..n { lock *c as mut v { v += 1 } }
+    for _ in 0..n { lock *c as mut v { v += 1 } }
 }
 
 u8 main() {

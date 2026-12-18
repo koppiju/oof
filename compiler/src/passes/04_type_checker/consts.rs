@@ -29,7 +29,7 @@ impl Default for ConstScan {
 }
 
 /// Truncates `v` to the integer type of `bits` bits (two's complement), as `as` does.
-fn truncate(v: i128, bits: u32, signed: bool) -> i128 {
+pub(super) fn truncate(v: i128, bits: u32, signed: bool) -> i128 {
     let masked = (v as u128) & (u128::MAX >> (128 - bits));
     if signed && masked >> (bits - 1) == 1 { masked as i128 - (1i128 << bits) } else { masked as i128 }
 }

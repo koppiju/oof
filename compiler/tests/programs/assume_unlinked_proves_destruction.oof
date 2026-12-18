@@ -9,8 +9,8 @@ use std.io
 struct Node(i32 v, ?&Node peer)
 
 u8 main() {
-    mut a := new Node(1, none)
-    mut b := new Node(2, none)
+    a := new Node(1, none)
+    b := new Node(2, none)
     a.peer = some(&*b)
     io::println(f"{a.v} links to {a.peer?!.v}")
     a.peer = none

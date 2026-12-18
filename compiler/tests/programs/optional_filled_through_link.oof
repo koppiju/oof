@@ -16,7 +16,7 @@ impl Node {
 struct Holder(i32 id, ?*Node head)
 
 u0 push_front(&mut ?*Node head, i32 value) {
-    mut node := new Node(value, none)
+    node := new Node(value, none)
     *head = some(node)
 }
 

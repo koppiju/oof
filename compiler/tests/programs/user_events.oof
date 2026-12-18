@@ -99,7 +99,7 @@ impl Loop {
 u8 main() {
     mut clicks := Counter("clicks", 0, 0)
     mut ticks := Counter("ticks", 0, 0)
-    mut once_c := new Counter("once", 0, 0)
+    once_c := new Counter("once", 0, 0)
     mut l := Loop(0, new [Timer], new [Handler], 0)
     l.subscribe(1, add, &mut clicks)
     l.subscribe(1, add, &mut ticks)

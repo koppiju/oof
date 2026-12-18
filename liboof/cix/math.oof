@@ -1,6 +1,6 @@
 // Arithmetic functions (`docs/language-reference/src/stdlib/cix.md#cixmath`).
 
-use cix.num::{num, int, float}
+use cix.num::{num, float}
 
 // The absolute value. The minimum of a signed integer type is its own absolute value (it wraps).
 @intrinsic("abs") pub T abs[T: num](T x)

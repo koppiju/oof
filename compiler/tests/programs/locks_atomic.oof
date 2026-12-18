@@ -7,7 +7,7 @@ use std.io
 smu i64 hits = 0
 
 u0 work(i64 n) {
-    for i in 0..n { lock hits as mut h { h += 1 } }
+    for _ in 0..n { lock hits as mut h { h += 1 } }
 }
 
 u8 main() {

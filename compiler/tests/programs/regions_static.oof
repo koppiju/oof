@@ -41,7 +41,7 @@ u8 main() {
         inner := &mut a.corners
         inner.push(Point(1, 1))             // through a link to the array's handle
     }
-    mut b := new Shape(2, new [Point], none)
+    b := new Shape(2, new [Point], none)
     fill(&mut b.corners, 2)
     a.next = some(b)
     if some(n) = &a.next { io::println(f"{n.id} {sum(n.corners[..])}") }

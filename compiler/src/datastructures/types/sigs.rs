@@ -15,6 +15,7 @@ use crate::datastructures::cix::CixOp;
 use crate::datastructures::capabilities::CapDecl;
 use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::hir;
+use crate::datastructures::span::Span;
 
 #[derive(Debug, Clone)]
 pub struct FieldSig {
@@ -224,6 +225,9 @@ pub struct Typed {
     pub runtime_inits: HashSet<DefId>,
     /// type-checked function bodies
     pub bodies: HashMap<DefId, hir::Body>,
+    /// the bindings of each body (generic ones included) that hold a value a pattern moved out of a place, with the
+    /// span of the place (D173); the lint about lost changes reads them
+    pub moved_out: HashMap<DefId, Vec<(hir::LocalId, Span)>>,
     /// the `main` function, if the program has one
     pub main: Option<DefId>,
     /// generic items, traits and implementations; emptied by monomorphization, after which `structs`, `enums`,

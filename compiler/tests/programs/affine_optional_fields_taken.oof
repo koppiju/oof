@@ -26,10 +26,10 @@ u8 main() {
     mut hs := new [Promise[i32]]
     hs.push(context { 3 })
     {
-        w := Worker(1, some(Lease(7)), some(context { 2 }), some(hs))
+        _w := Worker(1, some(Lease(7)), some(context { 2 }), some(hs))
         io::println("working")
     }
-    w := Worker(2, none, none, none)
+    _w := Worker(2, none, none, none)
     io::println("done")
     0
 }

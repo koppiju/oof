@@ -7,7 +7,7 @@ struct Node(i32 value, ?*Node next)
 ?*Node take_next(&mut Node n) { n.next }
 
 u8 main() {
-    mut head := new Node(1, some(new Node(2, none)))
+    head := new Node(1, some(new Node(2, none)))
     second := take_next(head)
     io::println(f"{head.next == none} {second != none}")
     if some(s) = second { io::println(f"{s.value}") }

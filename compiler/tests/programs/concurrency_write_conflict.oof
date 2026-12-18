@@ -14,7 +14,7 @@ u8 main() {
     p := context {
         &Acc a = &acc
         mut s := 0
-        for i in 0..1000 { s += a.total }
+        for _ in 0..1000 { s += a.total }
         s
     }
     bump(l)

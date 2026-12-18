@@ -5,20 +5,19 @@
 // D163: `pop` of the list in `modules/node_list_addresses.oof` compares the addresses of its head and its tail
 // through raw pointers. Pointers that are only compared give no access to the nodes, so no link to `ls` escapes:
 // destroying `ls` at the end of `main` needs no lifetime check; only the two overwrites in `pop` keep theirs.
-use std.io
 
 use .modules.node_list_addresses::List
 
 u8 main() {
     mut ls := List::empty()
     ls.push(32)
-    e1 := ls.pop()
-    e2 := ls.pop()
-    e3 := ls.pop()
+    _e1 := ls.pop()
+    _e2 := ls.pop()
+    _e3 := ls.pop()
     ls.push(45)
     ls.push(46)
     ls.push(47)
-    e4 := ls.pop()
+    _e4 := ls.pop()
     ls.push(48)
     ls.print()
     0

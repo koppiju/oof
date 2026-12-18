@@ -9,7 +9,7 @@ struct Ring([*mut Person] people, ?&mut Person last)
 
 impl Ring {
     u0 mut.join(u32 id) {
-        mut p := new Person(id)
+        p := new Person(id)
         this.last = some(&mut *p)
         if id % 2 == 0 { this.people.push(p) }
     }

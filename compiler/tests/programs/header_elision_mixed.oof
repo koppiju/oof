@@ -35,7 +35,7 @@ u0 disconnect(&mut Net net) {
 }
 
 u8 main() {
-    mut net := new Net(new [*mut Node])
+    net := new Net(new [*mut Node])
     for i in 0..6 {
         net.nodes.push(new Node(i as i64, none, new Payload(10 * i as i64)))
     }

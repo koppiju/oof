@@ -32,8 +32,8 @@ impl Heap {
             if b.free && b.size >= size {
                 if b.size > size {
                     // split: a new free block for the rest, inserted behind `b`
-                    mut rest := new Block(b.start + size, b.size - size, true, none, some(b))
-                    if some(mut after) = b.next {
+                    rest := new Block(b.start + size, b.size - size, true, none, some(b))
+                    if some(after) = b.next {
                         after.prev = some(&mut *rest)
                         rest.next = some(after)
                     }
@@ -51,10 +51,10 @@ impl Heap {
 
     // merges `b` with its successor if both are free
     u0 mut.merge_next(&mut Block b) {
-        if some(mut n) = b.next {
+        if some(n) = b.next {
             if b.free && n.free {
                 b.size += n.size
-                if some(mut after) = n.next {
+                if some(after) = n.next {
                     after.prev = some(b)
                     b.next = some(after)
                 }
@@ -124,7 +124,7 @@ u8 main() {
     // a small stress run: allocate and free in a fixed pseudo-random pattern
     mut live := new [usize]
     mut u64 seed = 12345
-    for round in 0..2000 {
+    for _ in 0..2000 {
         seed = (seed * 1103515245 + 12345) % 2147483648
         if seed % 3 != 0 || live.len == 0 {
             if some(p) = h.alloc((seed / 8 % 40) as usize + 1) { live.push(p) }

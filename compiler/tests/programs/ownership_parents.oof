@@ -8,9 +8,9 @@ struct Bag(i32 v, [*mut Bag] kids)
 
 // a rotation through a temporary: `child` is moved out of `root` before `root` is installed below it
 *mut Node rotate(*mut Node root) {
-    mut r := root
+    r := root
     ?*mut Node l = r.left                      // moving out of an optional field leaves `none`
-    mut child := l?!
+    child := l?!
     child.right = some(r)
     child
 }
@@ -31,24 +31,24 @@ u8 main() {
 
     // a child moved out of its parent through a temporary straight into a growable array; then the old parent is
     // installed below it
-    mut p := new Node(3, some(leaf(4)), none)
+    p := new Node(3, some(leaf(4)), none)
     mut nodes := new [*mut Node]
     nodes.push(p.left?!)
     nodes[0].right = some(p)
     io::println(f"node {nodes[0].v} sum {sum(&*nodes[0])}")
 
     // an element of a bag moved out with `pop`, then the bag is pushed into its former element
-    mut a := new Bag(1, new [*mut Bag])
+    a := new Bag(1, new [*mut Bag])
     a.kids.push(new Bag(2, new [*mut Bag]))
-    mut b := a.kids.pop()?!
+    b := a.kids.pop()?!
     b.kids.push(a)
     io::println(f"bag {b.v} holds {b.kids.len}")
 
     // owners in a local growable array moved into a heap object and back out
     mut items := new [*mut Bag]
     for i in 0..10 { items.push(new Bag(i, new [*mut Bag])) }
-    mut holder := new Bag(100, items)
-    mut first := holder.kids.pop()?!
+    holder := new Bag(100, items)
+    first := holder.kids.pop()?!
     first.kids.push(holder)
     io::println(f"first {first.v} holds {first.kids.len}")
     0

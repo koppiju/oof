@@ -375,8 +375,12 @@ impl<'p> Checker<'p> {
             let ty = self.resolve_default(self.b.pats[i].ty);
             self.b.pats[i].ty = ty;
         }
-        self.warn_lost_changes();
         let b = std::mem::take(&mut self.b);
+        if let Some(owner) = b.owner
+            && !b.moved_out_bindings.is_empty()
+        {
+            self.moved_out.insert(owner, b.moved_out_bindings.clone());
+        }
         hir::Body {
             owner: b.owner.expect("body without owner"),
             params: b.params,

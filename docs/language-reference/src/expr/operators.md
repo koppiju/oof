@@ -196,7 +196,8 @@ so they suit code that must be static, such as hashes, checksums and random numb
 ## Shift operators
 
 `a << n` and `a >> n` shift an integer `a`. `n` may have any integer type; the result has the type of `a`.
-If `n` is negative or not smaller than the bit width of `a`, the program panics. Bits shifted out are discarded;
+If `n` is negative or not smaller than the bit width of `a`, the program panics (a constant such `n` is a compile
+error, *since 0.0.8*). Bits shifted out are discarded;
 `<<` does not check for overflow. `>>` is a logical shift for unsigned and an arithmetic shift for signed types.
 
 ## Bitwise operators

@@ -4,7 +4,7 @@
 struct Holder(?[]i32 items)
 
 u8 main() {
-    mut h := new Holder(none)
+    h := new Holder(none)
     {
         arr := [1, 2, 3, 4]
         h.items = some(arr[1..3])

@@ -12,7 +12,7 @@ struct DList(?*DNode head, ?&mut DNode tail)
 
 impl DList {
     u0 mut.push_back(i64 value) {
-        mut node := new DNode(value, none, this.tail)
+        node := new DNode(value, none, this.tail)
         &mut DNode new_tail = &mut *node
         if some(t) = this.tail {
             t.next = some(node)
@@ -48,23 +48,23 @@ DList list(i64 n) {
 u8 main() {
     n := 1000000
     mut l := list(n)
-    mut x := new DNode(-1, none, none)
+    x := new DNode(-1, none, none)
     graft(&mut *x, &mut l)
     other := new DNode(-2, none, none)
     &mut DNode w = &mut *other
     io::println(f"owns: {owns(x, w.value)}")
     w.next = some(x)
     io::println(f"installed under the node of value {w.value}")
-    mut deep := list(n)
-    mut y := new DNode(-3, none, none)
+    deep := list(n)
+    y := new DNode(-3, none, none)
     mut l3 := list(n)
     graft(&mut *y, &mut l3)
     &mut DNode last = deep.tail?!
     last.next = some(y)
     io::println(f"installed under the node of value {last.value}")
-    mut l2 := list(n)
+    l2 := list(n)
     p := context {
-        mut moved := l2
+        moved := l2
         moved.sum()
     }
     io::println(f"sum: {Promise::join(p)}")

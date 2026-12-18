@@ -5,9 +5,9 @@ use std.io
 struct Node(i32 v)
 struct Holder(?&Node link)
 u8 main() {
-    mut h := new Holder(none)
+    h := new Holder(none)
     {
-        mut Node x = Node(7)
+        Node x = Node(7)
         #Node p = &x as #Node
         unsafe { h.link = some(&*p) }
     }
