@@ -340,6 +340,15 @@ impl Analysis<'_, '_> {
         completed
     }
 
+    /// The state at the end of block `bb` (after its terminator) whose in-state is `s`.
+    pub fn block_exit(&self, locals: &[LocalDecl], bb: &BasicBlock, mut s: State) -> State {
+        for st in &bb.statements {
+            self.statement_effect(locals, &mut s, &st.kind);
+        }
+        self.terminator_effect(locals, &mut s, &bb.terminator.kind);
+        s
+    }
+
     /// The in-state of every block (`None` for unreachable blocks).
     pub fn fixpoint(&self, body: &Body) -> Vec<Option<State>> {
         let nb = body.blocks.len();
@@ -350,12 +359,8 @@ impl Analysis<'_, '_> {
         queued[0] = true;
         while let Some(b) = work.pop() {
             queued[b] = false;
-            let mut s = ins[b].clone().expect("state");
             let bb = &body.blocks[b];
-            for st in &bb.statements {
-                self.statement_effect(&body.locals, &mut s, &st.kind);
-            }
-            self.terminator_effect(&body.locals, &mut s, &bb.terminator.kind);
+            let s = self.block_exit(&body.locals, bb, ins[b].clone().expect("state"));
             for (succ, out) in self.edge_states(&body.locals, bb, s) {
                 let i = succ.0 as usize;
                 let changed = match &mut ins[i] {

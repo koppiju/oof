@@ -757,6 +757,23 @@ fn implicit_destruction_of_linear_values_is_an_error() {
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
 }
 
+/// A linear value consumed on some paths only: the error labels the branch on which it escapes, with the hint to add
+/// the missing `else`; in the type's own module removing `@linear` is offered too.
+#[test]
+fn linear_errors_label_the_branch_that_misses_the_value() {
+    let src = "@linear struct L(i32 v)\nu0 f(u1 c) {\n l := L(1)\n if c {\n  l->drop()\n }\n}\nu8 main() { 0 }\n";
+    let (labels, hints) = labels_and_hints(src);
+    assert_eq!(labels, ["4: `l` is not consumed if this condition is false", "1: `L` is declared here"]);
+    let remove = "consume `l` with `l->drop()`; or remove `@linear` from the declaration of `L` to destroy its values \
+                  implicitly";
+    assert_eq!(hints, ["add `else { l->drop() }` to consume `l` there too", remove]);
+    // the `then` branch misses it, the `else` branch consumes it: no `else` to add
+    let src = "@linear struct L(i32 v)\nu0 f(u1 c) {\n l := L(1)\n if c {\n } else {\n  l->drop()\n }\n}\nu8 main() { 0 }\n";
+    let (labels, hints) = labels_and_hints(src);
+    assert_eq!(labels[0], "4: `l` is not consumed if this condition is true");
+    assert_eq!(hints, [remove]);
+}
+
 /// The error for an instance of a generic linear type names the generic declaration where a fix changes it, and the
 /// variable to consume.
 #[test]

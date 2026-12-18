@@ -105,7 +105,10 @@ error: value of linear type `Ticket` must be consumed: call `Ticket::redeem` or 
 The error labels the declaration of the linear type, says why it is linear, and names the consuming functions
 visible at that point: the type's associated functions and the free functions of its module taking a value of the
 type, the functions of the current module taking one (*since 0.0.9-preview*; not the function the error is in), and
-`T::drop` if it is explicit and visible. A struct or enum with a destructor is responsible for its fields: destroying it checks only the type
+`T::drop` if it is explicit and visible. Where the value is consumed on some paths only, the error also labels the
+branch on which it escapes, e.g. an `if` without `else`, with the hint to add an `else` that consumes it (*since
+0.0.9-preview*). A fix that changes the type itself, such as removing `@linear`, is suggested only in the type's own
+module. A struct or enum with a destructor is responsible for its fields: destroying it checks only the type
 itself, not the types of its fields.
 
 Two kinds of values hold no linear value even though their type could:

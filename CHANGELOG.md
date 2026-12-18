@@ -15,6 +15,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   writes the `&`. Range indexes (`week[1..]`), owners passed as links, string literals and f-strings passed as
   `[]char`, and arrays converted to growable arrays are unchanged (language reference: Conversions, "No implicit
   slice of a whole array").
+- The error for a linear value consumed on some paths only labels the branch on which it escapes (`b` is not
+  consumed if this condition is false) and, for an `if` without `else`, hints at an `else` that consumes it,
+  `else { orders::cancel(b) }`. Changes to the declaration of the type (removing `@linear`, adding an error-path
+  destructor named `drop`) are suggested only in its own module; elsewhere the error-path hint proposes a public
+  method such as `give_up`, since the destructor of a linear type is never `pub`.
 - The destructor of a linear type is always private: `pub u0 drop(Self self)` on a `@linear` type is a compile
   error now, like `@implicit pub` before, since a public destructor lets every module destroy the values and the
   type gains nothing over an affine one. The module offers public consuming functions instead

@@ -1,0 +1,14 @@
+//@ compile-fail: value of linear type `Order` must be consumed: call `modules.orders::cancel` or `modules.orders::ship`
+// A linear value consumed on some paths only: the error labels the branch on which it escapes (here the `if`
+// without `else`) and hints at an `else` that consumes it. `Order` is declared in another module, so the error does
+// not suggest removing its `@linear`.
+use src.modules.orders
+
+u8 main() {
+    b := orders::place(2)
+    paid := false
+    if paid {
+        orders::ship(b)
+    }
+    0
+}

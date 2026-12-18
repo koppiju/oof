@@ -23,6 +23,7 @@
 
 mod dataflow;
 mod diagnostics;
+mod leak;
 mod linearity;
 mod move_checks;
 mod move_paths;
@@ -30,6 +31,7 @@ mod plan;
 mod rewrite;
 
 use self::dataflow::Analysis;
+use self::leak::Flow;
 use self::diagnostics::UseChecker;
 use self::linearity::LinearityChecker;
 use self::move_paths::Paths;
@@ -72,6 +74,7 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
     // diagnostics and drop plans
     let mut checker = UseChecker::new(&cx, body, module);
     let mut linearity = LinearityChecker::new(tcx, body, module);
+    let flow = Flow { cx: &cx, body, ins: &ins };
     let mut plans: FxHashMap<(usize, usize), Plan> = FxHashMap::default();
     let mut completions: FxHashMap<(usize, usize), Vec<usize>> = FxHashMap::default();
     let mut flagged: Vec<usize> = Vec::new();
@@ -85,7 +88,7 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
             checker.statement(&s, (b, k));
             failing |= assigns_failure(&st.kind);
             if let Some(mut plan) = cx.plan_site(&body.locals, &st.kind, &s) {
-                linearity.site(body, &mut plan, st.origin, failing);
+                linearity.site(&flow, b, &mut plan, st.origin, failing);
                 for f in plan.actions.iter().flat_map(|a| a.flags()) {
                     if !flagged.contains(&f) {
                         flagged.push(f);

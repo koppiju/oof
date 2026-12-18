@@ -38,6 +38,7 @@
 use std::collections::HashSet;
 
 use super::dataflow::{Analysis, State};
+use super::leak::{Branch, Edge, Flow};
 use super::plan::{Action, Plan, Role, SiteKind};
 use crate::datastructures::ir::mir::{Body, ErrorRelease, Local, Origin, Place, Projection, RETURN_PLACE};
 use crate::datastructures::types::def::{DefId, ModuleId};
@@ -82,6 +83,8 @@ struct Exit<'p> {
     site: &'p SiteKind,
     /// the value is destroyed only if it is still there (consumed on some paths only)
     maybe: bool,
+    /// for a `maybe` value: the branch on which it escapes consumption, if found
+    branch: Option<Branch>,
     /// the site is a scope exit of the function failing with an error
     failing: bool,
     origin: Origin,
@@ -145,7 +148,9 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
     /// linear elements with their emptiness obligation. `failing`: the site is a scope exit of the function failing
     /// with an error (`!` passing one on, or `oof`), where values with a visible error-path destructor are given up
     /// by it.
-    pub fn site(&mut self, body: &Body, plan: &mut Plan, origin: Origin, failing: bool) {
+    /// `block`: the block of the site in `flow.body`.
+    pub fn site(&mut self, flow: &Flow, block: usize, plan: &mut Plan, origin: Origin, failing: bool) {
+        let body = flow.body;
         let mut actions = Vec::with_capacity(plan.actions.len());
         for mut action in std::mem::take(&mut plan.actions) {
             let Some(ty) = self.tcx.place_ty_id(&body.locals, &action.place) else {
@@ -184,7 +189,13 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
                 }
             }
             if self.reported.insert(action.place.local) {
-                let exit = Exit { site: &plan.kind, maybe: action.flag.is_some(), failing, origin };
+                let maybe = action.flag.is_some();
+                // the branch on which the value escapes consumption
+                let branch = maybe
+                    .then(|| flow.cx.exact(&body.locals, &action.place))
+                    .flatten()
+                    .and_then(|p| flow.unconsumed_branch(p, block));
+                let exit = Exit { site: &plan.kind, maybe, branch, failing, origin };
                 let mut d = self.report(body, &action.place, Found { ty, linear }, exit);
                 if matches!(action.role, Role::Destructor(_)) {
                     let desc = self.tcx.place_desc(&body.locals, &action.place);
@@ -431,7 +442,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
     /// The error for the implicit destruction of the value at `place` at the drop site `exit`.
     fn report(&self, body: &Body, place: &Place, found: Found, exit: Exit) -> Diag {
         let (tcx, Found { ty, linear }) = (self.tcx, found);
-        let Exit { site, maybe, failing, origin } = exit;
+        let Exit { site, maybe, branch, failing, origin } = exit;
         let rule = rule(tcx, tcx.kind(linear), self.module).expect("a linear type");
         let lts = tcx.ty_str(linear);
         let msg = format!("value of linear type `{lts}` must be consumed: {}", self.how_to_consume(&rule));
@@ -478,6 +489,9 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         };
         if maybe {
             d = d.note("it is consumed on some paths only; consume it on every path");
+        }
+        if let Some(branch) = branch {
+            d = self.with_branch(d, &rule, branch, &what, &desc);
         }
         if linear != ty {
             d = d.note(format!("{what} has type `{}`, which stores a value of type `{lts}`", tcx.ty_str(ty)));
@@ -537,16 +551,26 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             return None;
         }
         let n = self.decl_name(*s);
+        let local = self.tcx.def_module(*s) == self.module;
+        let dtor = self.tcx.typed.destructor(*s).map(|d| d.def);
         match self.tcx.typed.on_error_release(*s) {
+            // the destructor of a linear type is never `pub`: another method takes its place
+            Some(m) if Some(m) == dtor => Some(format!(
+                "or mark a public consuming method of `{n}` `@implicit(on_error)` instead of its destructor, e.g. \
+                 `@implicit(on_error) pub u0 give_up(Self self) {{ .. }}`, so that it gives values of `{n}` up on \
+                 error exits here too"
+            )),
             Some(m) => Some(format!(
                 "or make the error-path destructor `{n}::{}` `pub`, so that it gives values of `{n}` up on error exits \
                  here too",
                 self.tcx.program.def(m).name
             )),
             None => Some(format!(
-                "or give `{n}` an error-path destructor, `@implicit(on_error) u0 drop(Self self) {{ .. }}` (or another \
+                "or give `{n}` an error-path destructor, `@implicit(on_error) {}u0 {}(Self self) {{ .. }}` (or another \
                  method `u0 name(Self self)` marked so): it gives the values of `{n}` up wherever an error leaves a \
-                 function, while every other path still consumes them explicitly"
+                 function, while every other path still consumes them explicitly",
+                if local { "" } else { "pub " },
+                if local { "drop" } else { "give_up" }
             )),
         }
     }
@@ -574,6 +598,37 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             "consume `{x}` on the error path as well: handle the error and pass it on only afterwards, \
              `catch e {{ {consume}; oof e }}`"
         )
+    }
+
+    /// `d` with a label at the branch on which the value (`what`, written `desc`) escapes consumption, and for an
+    /// `if` without `else` the hint to add one that consumes it.
+    fn with_branch(&self, d: Diag, rule: &Rule, branch: Branch, what: &str, desc: &str) -> Diag {
+        // the branch is an `if`, a loop condition or the test of a `match` arm (by the source text at its location)
+        let source = &self.tcx.program.module(self.module).source;
+        let text = source.get(branch.origin.span.lo..branch.origin.span.hi).unwrap_or_default();
+        let keyword = |k: &str| text.strip_prefix(k).is_some_and(|r| r.starts_with(|c: char| !c.is_alphanumeric() && c != '_'));
+        let (is_if, is_loop) = (keyword("if"), keyword("while"));
+        let label = match branch.edge {
+            Edge::Then if is_if => format!("{what} is not consumed if this condition is true"),
+            Edge::Else { .. } if is_if => format!("{what} is not consumed if this condition is false"),
+            Edge::Then if is_loop => format!("{what} is not consumed when this loop runs"),
+            Edge::Else { .. } if is_loop => format!("{what} is not consumed when this loop ends here"),
+            Edge::Then => format!("{what} is not consumed if this matches"),
+            Edge::Else { .. } => format!("{what} is not consumed if this does not match"),
+            Edge::Case => format!("{what} is not consumed on some of the paths that branch here"),
+        };
+        let d = d.label(self.module, branch.origin.span, label);
+        let consume = match rule {
+            Rule::Future => Some(format!("{desc}->join()")),
+            Rule::Explicit(s) | Rule::Private(s) => self.consumers(*s).first().map(|c| c.call(desc)),
+            Rule::OwnRaw => None,
+        };
+        match (branch.edge, consume) {
+            (Edge::Else { missing: true }, Some(call)) if is_if => {
+                d.hint(format!("add `else {{ {call} }}` to consume {what} there too"))
+            }
+            _ => d,
+        }
     }
 
     /// How a value of a linear type is consumed: by the consuming functions visible here, or else by passing it on
@@ -676,9 +731,11 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             ),
         };
         let dtor = self.tcx.typed.destructor(s).expect("a linear type has a destructor");
+        // a fix that changes the declaration of the type is offered only in its own module
+        let local = self.tcx.def_module(s) == self.module;
         let change = match rule {
             _ if !self.editable(s) => None,
-            Rule::Explicit(_) if dtor.provided => {
+            Rule::Explicit(_) if dtor.provided && local => {
                 Some(format!("remove `@linear` from the declaration of `{n}` to destroy its values implicitly"))
             }
             Rule::Explicit(_) if self.destructor_callable(s) => {
@@ -689,12 +746,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
                 "give the module of `{n}` a public function that consumes it, e.g. `pub u0 close(Self self) \
                  {{ Self::drop(self) }}`"
             )),
-            Rule::Explicit(_) => None,
-            Rule::Private(_) => Some(format!(
-                "remove `@linear` from the declaration of `{n}` and make its destructor `@implicit pub` to destroy its \
-                 values implicitly everywhere"
-            )),
-            Rule::Future | Rule::OwnRaw => None,
+            Rule::Explicit(_) | Rule::Private(_) | Rule::Future | Rule::OwnRaw => None,
         };
         match change {
             Some(change) => format!("hint: {consume}; or {change}"),
