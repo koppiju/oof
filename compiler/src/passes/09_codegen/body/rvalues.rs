@@ -121,7 +121,7 @@ impl Cx<'_> {
                 };
                 format!("{dst} = {e};")
             }
-            Rvalue::SliceOf { place, lo, hi, .. } => {
+            Rvalue::SliceOf { place, lo, hi, checked, .. } => {
                 let pc = self.place(f, place);
                 let whole = self.make_link(f, dty, pc);
                 let scty = self.cty(dty);
@@ -131,9 +131,17 @@ impl Cx<'_> {
                     Some(h) => self.operand(f, h, Some(usize_)),
                     None => "s.len".to_string(),
                 };
-                let p = self.panic_call(f, "slice out of bounds", origin);
+                // the bounds analysis proved `lo <= hi <= len` for an unchecked slice
+                let check = match checked {
+                    true => {
+                        let p = self.panic_call(f, "slice out of bounds", origin);
+                        format!("if (lo > hi || hi > s.len) {p}; ")
+                    }
+                    false => String::new(),
+                };
                 format!(
-                    "{{ {scty} s = {whole}; uint64_t lo = (uint64_t)({lo}), hi = (uint64_t)({hi}); if (lo > hi || hi > s.len) {p}; s.ptr += lo; s.len = hi - lo; {dst} = s; }}"
+                    "{{ {scty} s = {whole}; uint64_t lo = (uint64_t)({lo}), hi = (uint64_t)({hi}); {check}\
+                     s.ptr += lo; s.len = hi - lo; {dst} = s; }}"
                 )
             }
             Rvalue::Failure(error) => {

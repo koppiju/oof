@@ -28,7 +28,8 @@ impl Writer {
     pub u0 .write([]char text) !ConsoleErr {
         mut usize done = 0
         while done < text.len {
-            done += this.write_some(text[done..])!
+            // a write returns at most the bytes it was given, so `done` stays within the text
+            done +|= this.write_some(text[done..])!
         }
     }
 
@@ -36,7 +37,7 @@ impl Writer {
     pub u0 .write([]u8 bytes) !ConsoleErr {
         mut usize done = 0
         while done < bytes.len {
-            done += this.write_some(bytes[done..])!
+            done +|= this.write_some(bytes[done..])!
         }
     }
 
@@ -86,9 +87,7 @@ pub ?[char] read_line() !ConsoleErr {
         if c[0] == '\n' { break }
         line.push(c[0])
     }
-    if line.len > 0 {
-        last := line.len - 1
-        if last < line.len && line[last] == '\r' { discard line.pop() }
-    }
+    last := line.len -% 1
+    if last < line.len && line[last] == '\r' { discard line.pop() }
     line
 }

@@ -22,11 +22,12 @@ pub u1 ends_with([]char s, []char suffix) {
 
 // The first index at which `needle` occurs in `s`, or `none`; an empty `needle` occurs at 0.
 pub ?usize find([]char s, []char needle) {
-    if needle.len > s.len { return none }
-    for i in 0..s.len - needle.len + 1 {
-        if s[i..i + needle.len] == needle { return i }
+    for i in 0..s.len {
+        rest := s[i..]
+        if rest.len < needle.len { return none }
+        if rest[..needle.len] == needle { return i }
     }
-    none
+    if needle.len == 0 { 0 } else { none }
 }
 
 // The first index of the byte `c` in `s`, or `none`.
@@ -58,19 +59,21 @@ pub u1 is_digit(char c) { c >= '0' && c <= '9' }
 
 // `s` without leading white space.
 pub []char trim_start([]char s) {
-    mut usize lo = 0
-    while lo < s.len && is_space(s[lo]) { lo += 1 }
-    s[lo..]
+    for lo in 0..s.len {
+        if !is_space(s[lo]) { return s[lo..] }
+    }
+    s[s.len..]
 }
 
 // `s` without trailing white space.
 pub []char trim_end([]char s) {
     mut usize hi = s.len
-    while hi > 0 {
+    while 0 < hi && hi <= s.len {
         last := hi - 1
-        if last < s.len && is_space(s[last]) { hi = last } else { break }
+        if !is_space(s[last]) { return s[..hi] }
+        hi = last
     }
-    s[..hi]
+    s[..0]
 }
 
 // `s` without leading and trailing white space.
@@ -101,20 +104,16 @@ pub [[char]] lines([]char s) {
         out.push(without_cr(line))
     }
     // a line break at the end starts no further line
-    if out.len > 0 {
-        last := out.len - 1
-        if last < out.len && out[last].len == 0 { discard out.pop() }
-    }
+    last := out.len -% 1
+    if last < out.len && out[last].len == 0 { discard out.pop() }
     out
 }
 
 // `line` without a carriage return at its end.
 [char] without_cr([char] line) {
     mut l := line
-    if l.len > 0 {
-        last := l.len - 1
-        if last < l.len && l[last] == '\r' { discard l.pop() }
-    }
+    last := l.len -% 1
+    if last < l.len && l[last] == '\r' { discard l.pop() }
     l
 }
 
@@ -129,7 +128,7 @@ pub [char] concat([]char a, []char b) {
 pub [char] to_upper([]char s) {
     mut [char] out = new [char]
     for c in s {
-        if c >= 'a' && c <= 'z' { out.push((c as u8 - 32) as char) } else { out.push(c) }
+        if c >= 'a' && c <= 'z' { out.push((c as u8 -% 32) as char) } else { out.push(c) }
     }
     out
 }
@@ -138,7 +137,7 @@ pub [char] to_upper([]char s) {
 pub [char] to_lower([]char s) {
     mut [char] out = new [char]
     for c in s {
-        if c >= 'A' && c <= 'Z' { out.push((c as u8 + 32) as char) } else { out.push(c) }
+        if c >= 'A' && c <= 'Z' { out.push((c as u8 +% 32) as char) } else { out.push(c) }
     }
     out
 }

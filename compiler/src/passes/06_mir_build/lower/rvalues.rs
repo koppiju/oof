@@ -77,7 +77,7 @@ impl Builder<'_, '_> {
                             h
                         }
                     });
-                    Rvalue::SliceOf { mutable, place: p, lo, hi }
+                    Rvalue::SliceOf { mutable, place: p, lo, hi, checked: true }
                 }
                 ExprKind::SizeOf(t) => Rvalue::Use(this.usize_const(this.size_of(*t) as u128)),
                 _ => Rvalue::Use(Operand::Move(this.eval_to_temp(e))),

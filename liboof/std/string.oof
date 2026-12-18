@@ -39,10 +39,11 @@ pub [char] replace([]char s, []char from, []char to) {
     mut usize i = 0
     while i < s.len {
         mut u1 here = false
-        if from.len <= s.len - i { here = s[i..i + from.len] == from }
+        rest := s[i..]
+        if from.len <= rest.len { here = rest[..from.len] == from }
         if here {
             mem::append(&mut out, to)
-            i += from.len
+            i +|= from.len
         } else {
             if i < s.len { out.push(s[i]) }
             i += 1

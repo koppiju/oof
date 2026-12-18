@@ -5,6 +5,8 @@
 // numbers, `char`, `u1` and text (`[]char`, `[]u8`) implement it, and `@impl(Hash)` lets the compiler implement it
 // for a struct or an enum (its fields in order; for an enum the variant first).
 
+use cix.arith
+
 // The FNV-1a offset basis and prime (32 bits).
 u64 OFFSET = 2166136261
 u64 PRIME = 16777619
@@ -17,9 +19,9 @@ impl Hasher {
     // A hasher in its initial state: `Hasher()`.
     pub Self init() { Self(OFFSET) }
 
-    // Feeds the byte `b`. The state stays below 2^32, so the product cannot overflow.
+    // Feeds the byte `b` (FNV-1a: the product is taken modulo 2^32).
     pub u0 mut.write_u8(u8 b) {
-        this.state = ((this.state ^ b as u64) * PRIME) & 0xffff_ffff
+        this.state = ((this.state ^ b as u64) *% PRIME) & 0xffff_ffff
     }
 
     // Feeds the 8 bytes of `v`, lowest first.
@@ -27,7 +29,7 @@ impl Hasher {
         mut x := v
         for _ in 0..8 {
             this.write_u8((x & 0xff) as u8)
-            x = x >> 8
+            x = arith::shr_wrap(x, 8)
         }
     }
 

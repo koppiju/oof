@@ -58,7 +58,7 @@ impl Command {
             argv.push('\0')
         }
         pipes := process::Pipes(this.pipe_stdin, this.pipe_stdout, this.pipe_stderr)
-        child, stdin, stdout, stderr := process::spawn(argv[..], this.args.len + 1, pipes)!
+        child, stdin, stdout, stderr := process::spawn(argv[..], this.args.len +| 1, pipes)!
         Child(child, stdin, stdout, stderr)
     }
 
@@ -124,7 +124,7 @@ u1 read_some(&mut fs::File f, &mut [u8] out) {
     mut [u8; 4096] buf = [0; 4096]
     n := f.read(&mut buf) catch { return false }
     if n == 0 || n > buf.len { return false }
-    mem::append(out, buf[..n])
+    if n <= buf.len { mem::append(out, buf[..n]) }
     true
 }
 

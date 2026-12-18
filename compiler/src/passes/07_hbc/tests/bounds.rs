@@ -1,6 +1,7 @@
 //! Bounds checks (`B`).
 
 use super::*;
+use crate::datastructures::ir::mir::{Rvalue, StatementKind};
 
 #[test]
 fn bounds_loop_over_length() {
@@ -105,4 +106,92 @@ fn bounds_calls_keep_the_length_of_a_slice() {
                u1 f([]P s, &P x, usize m) { if m < s.len { if s[m] < *x { return true }\n return s[m] > *x }\n false }\n\
                u8 main() { 0 }";
     assert!(run(src).all_proven("f", RtKind::BoundsCheck));
+}
+
+/// The facts of the left operand of `&&` hold in the body of the condition: the two lengths of a loop over two
+/// slices are both known.
+#[test]
+fn bounds_conjunctions_keep_both_sides() {
+    let src = "u0 copy([]mut i32 d, []i32 s) { mut usize i = 0\n while i < d.len && i < s.len { d[i] = s[i]\n i += 1 } }\n\
+               u8 main() { 0 }";
+    assert!(run(src).all_proven("copy", RtKind::BoundsCheck));
+    let src = "i32 f([]i32 a, usize i) { if 0 < a.len && i < a.len { a[i] } else { 0 } }\nu8 main() { 0 }";
+    assert!(run(src).all_proven("f", RtKind::BoundsCheck));
+    // a disjunction does not make either side hold
+    let src = "i32 f([]i32 a, usize i, u1 b) { if i < a.len || b { a[i] } else { 0 } }\nu8 main() { 0 }";
+    assert!(!run(src).all_proven("f", RtKind::BoundsCheck));
+}
+
+/// A boolean that holds a comparison where it is `true` and is `false` otherwise keeps the comparison, also across
+/// other branches; one that may be `true` without the comparison does not.
+#[test]
+fn bounds_booleans_carry_comparisons() {
+    let src = "i32 f([]i32 a, usize i, u1 x) { mut c := false\n if x { c = i < a.len }\n if c { a[i] } else { 0 } }\n\
+               u8 main() { 0 }";
+    assert!(run(src).all_proven("f", RtKind::BoundsCheck));
+    let src = "i32 f([]i32 a, usize i, u1 x) { mut c := true\n if x { c = i < a.len }\n if c { a[i] } else { 0 } }\n\
+               u8 main() { 0 }";
+    assert!(!run(src).all_proven("f", RtKind::BoundsCheck));
+    // the negation of a comparison: `!(i >= a.len)` is `i < a.len`
+    let src = "i32 f([]i32 a, usize i) { if !(i >= a.len) { a[i] } else { 0 } }\nu8 main() { 0 }";
+    assert!(run(src).all_proven("f", RtKind::BoundsCheck));
+    // the `false` edge of `i >= a.len`
+    let src = "i32 f([]i32 a, usize i) { if i >= a.len { return 0 }\n a[i] }\nu8 main() { 0 }";
+    assert!(run(src).all_proven("f", RtKind::BoundsCheck));
+}
+
+/// Whether every slice `p[lo..hi]` of the function `f` has its bounds check removed.
+fn slices_unchecked(o: &Out, f: &str) -> bool {
+    let body = &o.mir.bodies[&o.def(f)];
+    let slices = body.blocks.iter().flat_map(|b| &b.statements).filter_map(|st| match &st.kind {
+        StatementKind::Assign(_, Rvalue::SliceOf { checked, .. }) => Some(*checked),
+        _ => None,
+    });
+    let checked: Vec<bool> = slices.collect();
+    !checked.is_empty() && checked.iter().all(|c| !c)
+}
+
+/// The bounds of a slice are proven from the order facts: a prefix or suffix of a known length, an inner range.
+#[test]
+fn bounds_of_slices_are_proven() {
+    let src = "u1 f([]char s, []char p) { if p.len > s.len { return false }\n t := s[..p.len]\n t.len == p.len }\n\
+               u8 main() { 0 }";
+    assert!(slices_unchecked(&run(src), "f"));
+    let src = "[]char f([]char s, usize k) { if k > s.len { return s }\n s[s.len - k..] }\nu8 main() { 0 }";
+    assert!(slices_unchecked(&run(src), "f"));
+    let src = "[]char f([]char s, usize a, usize b) { if a <= b && b <= s.len { s[a..b] } else { s } }\nu8 main() { 0 }";
+    assert!(slices_unchecked(&run(src), "f"));
+    let src = "u8 f() { a := [1u8, 2, 3]\n t := a[1..]\n t[0] }\nu8 main() { 0 }";
+    assert!(slices_unchecked(&run(src), "f"));
+    // without the facts the check stays
+    let src = "[]char f([]char s, usize k) { s[..k] }\nu8 main() { 0 }";
+    assert!(!slices_unchecked(&run(src), "f"));
+    let src = "[]char f([]char s, usize a, usize b) { if b <= s.len { s[a..b] } else { s } }\nu8 main() { 0 }";
+    assert!(!slices_unchecked(&run(src), "f"));
+}
+
+/// A guard on a positive constant: `1 <= s.len` makes `s[..1]` safe, also as the right operand of `&&`.
+#[test]
+fn bounds_constant_guards() {
+    let src = "[]char f([]char s, usize i) { if i == 0 && 1 <= s.len { return s[..1] }\n s }\nu8 main() { 0 }";
+    assert!(slices_unchecked(&run(src), "f"));
+    let src = "char f([]char s, usize i) { if i > 0 && i <= s.len { s[i - 1] } else { 'x' } }\nu8 main() { 0 }";
+    assert!(run(src).all_proven("f", RtKind::BoundsCheck));
+}
+
+/// Further shapes of guards: a length read into a local, a constant index after a comparison with 0, a negated
+/// boolean on an early return, and element writes through a link between the guard and the access.
+#[test]
+fn bounds_guard_shapes() {
+    let alias = "struct S([i32] v)\nu0 f(&mut S s, usize i) { n := s.v.len\n if i < n { s.v[i] = 0 } }\nu8 main() { 0 }";
+    assert!(run(alias).all_proven("f", RtKind::BoundsCheck));
+    let constant = "i32 f([i32] items) { if 0 < items.len { items[0] } else { 0 } }\nu8 main() { 0 }";
+    assert!(run(constant).all_proven("f", RtKind::BoundsCheck));
+    let negated = "i32 f([]i32 a, usize i) { c := i < a.len && 0 < i\n if !c { return 0 }\n a[i] }\nu8 main() { 0 }";
+    assert!(run(negated).all_proven("f", RtKind::BoundsCheck));
+    let early = "i32 f([]i32 a, usize i) { ok := i < a.len\n if ok {} else { return 0 }\n a[i] }\nu8 main() { 0 }";
+    assert!(run(early).all_proven("f", RtKind::BoundsCheck));
+    let writes = "struct S([i32] v, [i32] w)\nu0 f(&mut S s, usize i) { if i < s.v.len && i < s.w.len { \
+                  s.w[i] = 1\n s.v[i] = s.w[i] } }\nu8 main() { 0 }";
+    assert!(run(writes).all_proven("f", RtKind::BoundsCheck));
 }

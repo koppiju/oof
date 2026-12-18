@@ -208,3 +208,14 @@ fn impls_for_some_instances() {
     err("@copy struct Node[T](T v)\nimpl Node[u32] { Self one() { Node(1) } }\nu8 main() { n := Node[i8]::one()\n 0 }",
         "`one` is not defined for `Node[i8]`");
 }
+
+/// A type argument that only an untyped literal argument determines takes the expected type of the call.
+#[test]
+fn literal_arguments_take_the_expected_type() {
+    let src = "T id[T](T x) { x }\nu8 main() { u8 a = id(200)\n a }";
+    let t = ok(src);
+    assert_eq!(call_ty_args(&t, "id", src), vec!["u8"]);
+    ok("use cix.arith\nuse cix.num::{int}\nT one_at[T: int](u32 n) { T x = arith::shl_wrap(1, n)\n x }\nu8 main() { 0 }");
+    // a literal that does not fit the expected type is reported against it
+    err("T id[T](T x) { x }\nu8 main() { u8 a = id(300)\n a }", "integer literal `300` does not fit in `u8`");
+}

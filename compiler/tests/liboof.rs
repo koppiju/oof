@@ -106,31 +106,13 @@ fn library_functions_cannot_panic() {
     assert!(findings.is_empty(), "operations that may panic in library code:\n{}", findings.join("\n"));
 }
 
-/// The library modules whose functions still contain checked arithmetic or checked slicing; they are being
-/// converted to the `cix` operations, and the list must only shrink.
-const NOT_YET_PANIC_FREE: [&str; 13] = [
-    "std.collections",
-    "std.fmt",
-    "std.fs",
-    "std.hash",
-    "std.io",
-    "std.path",
-    "std.process",
-    "std.random",
-    "std.str",
-    "std.string",
-    "std.time",
-    "sal.env",
-    "sal.rt",
-];
-
 /// The operations of library functions that may panic, with their function and line.
 fn panicking_operations(c: &Checked) -> Vec<String> {
     let mut out = Vec::new();
     for (def, body) in &c.mir.bodies {
         let d = c.program.def(*def);
         let module = c.program.module(d.module);
-        if !module.is_library() || NOT_YET_PANIC_FREE.contains(&module.name.as_str()) {
+        if !module.is_library() {
             continue;
         }
         let at = |span: Span| {
@@ -141,10 +123,13 @@ fn panicking_operations(c: &Checked) -> Vec<String> {
             for st in &bb.statements {
                 let StatementKind::Assign(_, rv) = &st.kind else { continue };
                 match rv {
-                    Rvalue::Binary(op, a, b) if may_panic(*op) && (is_int(c, body, a) || is_int(c, body, b)) => {
+                    // raw pointer arithmetic (`p + i`) wraps
+                    Rvalue::Binary(op, a, b) if may_panic(*op) && is_int(c, body, a) && is_int(c, body, b) => {
                         out.push(format!("checked `{}` in {}", op.symbol(), at(st.origin.span)));
                     }
-                    Rvalue::SliceOf { .. } => out.push(format!("bounds-checked slice in {}", at(st.origin.span))),
+                    Rvalue::SliceOf { checked: true, .. } => {
+                        out.push(format!("bounds-checked slice in {}", at(st.origin.span)))
+                    }
                     _ => {}
                 }
             }

@@ -170,12 +170,13 @@ fn rvalue(rv: &Rvalue, ty: &dyn Fn(TyId) -> String) -> String {
         Rvalue::IsSome(p) => format!("is_some({})", place(p)),
         Rvalue::Discriminant(p) => format!("discriminant({})", place(p)),
         Rvalue::Failure(o) => format!("failure({})", op(o)),
-        Rvalue::SliceOf { mutable, place: p, lo, hi } => format!(
-            "&{}{}[{}..{}]",
+        Rvalue::SliceOf { mutable, place: p, lo, hi, checked } => format!(
+            "&{}{}[{}..{}]{}",
             mut_prefix(*mutable),
             place(p),
             op(lo),
-            hi.as_ref().map(op).unwrap_or_default()
+            hi.as_ref().map(op).unwrap_or_default(),
+            if *checked { "" } else { " (unchecked)" }
         ),
     }
 }

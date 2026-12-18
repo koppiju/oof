@@ -4,6 +4,7 @@
 // Like all of liboof, every function is proven statically.
 
 use .hash::{ Hash }
+use cix.arith
 
 // Text and bytes implement `Eq` (element by element, like `==` on them), so that they can be keys; here, so that
 // only programs that use collections compile these functions.
@@ -69,9 +70,11 @@ impl Map[K: Hash + Eq, V] {
             []mut Entry[K, V] entries = this.entries[..]
             if k < entries.len { return replace(&mut entries[k].value, value) }
         }
-        if 2 * (this.entries.len + 1) > this.index.len { this.grow() }
+        // at most half of the index slots are in use: `2 * (len + 1) > slots` is `len >= slots / 2`
+        if this.entries.len >= this.index.len / 2 { this.grow() }
         this.entries.push(Entry(key, value))
-        this.place_entry(this.entries.len - 1)
+        // the array is not empty after the push
+        this.place_entry(this.entries.len -% 1)
         none
     }
 
@@ -94,7 +97,7 @@ impl Map[K: Hash + Eq, V] {
 
     // Doubles the index table (at least 8 slots) and places every entry again.
     u0 mut.grow() {
-        mut usize slots = this.index.len * 2
+        mut usize slots = this.index.len +| this.index.len
         if slots < 8 { slots = 8 }
         this.index = new [u32]
         for _ in 0..slots { this.index.push(0) }
@@ -134,7 +137,7 @@ impl Map[K: Hash + Eq, V] {
             return some(value)
         }
         // the last entry takes the removed one's position: its index slot names the new position
-        old := this.entries.len + 1
+        old := this.entries.len +| 1
         {
             []mut u32 index = this.index[..]
             for s in 0..index.len {
@@ -213,11 +216,11 @@ impl Map[K: Hash + Eq + Copy, V] {
 // The index slot where the search for `key` starts in a table of `n` slots.
 usize home[K: Hash](&K key, usize n) {
     if n == 0 { return 0 }
-    (hash::hash_of(key) % n as u64) as usize
+    unsafe arith::rem_unchecked(hash::hash_of(key), n as u64) as usize
 }
 
 // The slot after `i` in a probe sequence over `n` slots.
-usize next(usize i, usize n) { if i + 1 >= n { 0 } else { i + 1 } }
+usize next(usize i, usize n) { if i +| 1 >= n { 0 } else { i +| 1 } }
 
 // --------------------------------------------------------------------------------------------
 // Set
@@ -279,12 +282,12 @@ impl Deque[T] {
     usize .slot(usize i) {
         n := this.slots.len
         if n == 0 { return 0 }
-        (this.head + i) % n
+        unsafe arith::rem_unchecked(this.head +% i, n)
     }
 
     // Doubles the number of slots (at least 8), moving the elements to the start in order.
     u0 mut.grow() {
-        mut usize n = this.slots.len * 2
+        mut usize n = this.slots.len +| this.slots.len
         if n < 8 { n = 8 }
         mut [?T] slots = new [?T]
         for i in 0..this.len {
@@ -309,7 +312,8 @@ impl Deque[T] {
     pub u0 mut.push_front(T x) {
         if this.len == this.slots.len { this.grow() }
         n := this.slots.len
-        h := if this.head == 0 { n - 1 } else { this.head - 1 }
+        // the slots are not empty after `grow`
+        h := if this.head == 0 { n -% 1 } else { this.head -% 1 }
         this.head = h
         []mut ?T slots = this.slots[..]
         if h < slots.len { slots[h] = some(x) }
@@ -394,7 +398,8 @@ impl Heap[T: Ord] {
     pub u0 mut.push(T x) {
         this.items.push(x)
         []mut T items = this.items[..]
-        mut usize i = items.len - 1
+        // the array is not empty after the push
+        mut usize i = items.len -% 1
         while i > 0 {
             parent := (i - 1) / 2
             mut u1 smaller = false
@@ -425,8 +430,8 @@ impl Heap[T: Ord] {
         []mut T items = this.items[..]
         mut usize i = 0
         loop {
-            l := 2 * i + 1
-            r := l + 1
+            l := i +| i +| 1
+            r := l +| 1
             mut usize largest = i
             if l < items.len {
                 if largest < items.len {

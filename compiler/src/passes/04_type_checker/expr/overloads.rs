@@ -334,7 +334,9 @@ impl<'p> Checker<'p> {
 
     /// Completes the type arguments `subst` inferred from the arguments with the expected type of the result. A type
     /// argument inferred as a new owner `*mut T` (or `?*mut T`) is frozen if the expected type asks for `*T`
-    /// (`Pair[u8, *i32] p = Pair(7, new 40)`): the argument freezes on the way.
+    /// (`Pair[u8, *i32] p = Pair(7, new 40)`): the argument freezes on the way. A type argument that only an untyped
+    /// literal determined takes the expected type if the literal can have it (`u8 x = id(1)`,
+    /// `T x = arith::shl_wrap(1, n)`): the literal's own type would otherwise be its default.
     fn match_expected_result(&mut self, g: &CandGenerics, expected: TyId, subst: &mut [Option<TyId>]) {
         let mut from_expected = vec![None; subst.len()];
         self.match_ty(g.result, expected, &mut from_expected);
@@ -342,6 +344,10 @@ impl<'p> Checker<'p> {
             match (*s, e) {
                 (None, e) => *s = e,
                 (Some(a), Some(e)) if self.freezes(a, e, false) => *s = Some(e),
+                (Some(a), Some(e)) if self.is_literal_var(a) && self.eq_infer(a, e, false).is_some() => {
+                    self.eq_infer(a, e, true);
+                    *s = Some(e);
+                }
                 _ => {}
             }
         }

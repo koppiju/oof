@@ -573,6 +573,12 @@ impl<'p> Checker<'p> {
         Some(self.types.intern(TyKind::Slice { mutable: false, elem }))
     }
 
+    /// Whether `ty` is an unbound literal variable (the type of an untyped integer or float literal expression).
+    pub(super) fn is_literal_var(&mut self, ty: TyId) -> bool {
+        let t = self.infer.shallow(&mut self.types, ty);
+        InferTable::var_of(&self.types, t).is_some()
+    }
+
     /// Whether `ty` is an unbound integer variable (the type of an untyped integer literal expression).
     pub(super) fn is_int_var(&mut self, ty: TyId) -> bool {
         let t = self.infer.shallow(&mut self.types, ty);
