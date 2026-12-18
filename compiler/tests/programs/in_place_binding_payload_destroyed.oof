@@ -1,0 +1,14 @@
+//@ panic: access conflicts with a held view
+// The arm holds a view on the storage that holds the matched element. Setting the element to `none` through the
+// array would destroy the payload, and with it the array `e.items` the binding still reads: the write is checked
+// against the view.
+use std.io
+struct E([i32] items)
+struct M([?E] slots)
+i32 f(&mut M m) { if m.slots.len == 0 { return 0 }
+ if some(e) = &m.slots[0] { m.slots[0] = none
+ return e.items[1] }
+ 0 }
+u8 main() { mut m := M(new [some(E(new [4, 5, 6]))])
+ io::println(f"{f(&mut m)}")
+ 0 }

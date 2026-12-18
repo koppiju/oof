@@ -1,0 +1,19 @@
+//@ panic: access conflicts with a held view
+// The arm holds a view on the struct whose field is matched. Overwriting the field with another variant would let
+// the binding `e` read the new payload as the old one (an integer as an owner).
+use std.io
+struct E(*mut i64 p)
+enum S(A(E), B(i64))
+struct M(S slot)
+i64 f(&mut M m) {
+    match &m.slot {
+        S::A(e) => {
+            m.slot = S::B(0x41414141)
+            return *e.p
+        }
+        S::B(v) => { return v }
+    }
+}
+u8 main() { mut m := M(S::A(E(new 4)))
+ io::println(f"{f(&mut m)}")
+ 0 }

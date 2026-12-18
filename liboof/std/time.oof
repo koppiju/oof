@@ -29,8 +29,10 @@ impl Duration {
 
     // The difference of both durations, 0 if `other` is longer.
     pub Duration .minus(Duration other) {
-        if other.ns >= this.ns { return Duration(0) }
-        Duration(this.ns - other.ns)
+        a := this.ns
+        b := other.ns
+        if b >= a { return Duration(0) }
+        Duration(a - b)
     }
 }
 

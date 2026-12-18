@@ -43,9 +43,11 @@ impl Builder<'_, '_> {
         (depth, fail)
     }
 
-    /// Continues in the `fail` block of [`Self::enter_pattern`]: exits and closes the pattern's scope.
+    /// Continues in the `fail` block of [`Self::enter_pattern`]: exits and closes the pattern's scope. The views of
+    /// the in-place bindings were entered where the pattern matched: there is none to release here.
     fn leave_failed_pattern(&mut self, depth: usize, fail: BlockId) {
         self.cur = fail;
+        self.scopes[depth].views.retain(|view| !view.arm);
         self.cleanup(depth);
         self.scopes.pop();
     }

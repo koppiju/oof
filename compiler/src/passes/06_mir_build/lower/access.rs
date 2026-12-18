@@ -83,7 +83,16 @@ impl Builder<'_, '_> {
         }
         let path = self.path_types(p);
         let named = self.body.local(p.local).name.is_some();
-        path.iter().enumerate().any(|(i, (_, t))| (i > 0 || named) && self.held.all.contains(t))
+        path.iter().enumerate().any(|(i, (_, t))| (i > 0 || named) && (self.held.all.contains(t) || self.stores_matched(*t)))
+    }
+
+    /// Whether a value of the type stores a value that an arm with in-place bindings may hold a view of (D121):
+    /// inline, or in heap storage it owns. A write to the field or element that holds the matched value — or to
+    /// anything around it — changes what the bindings of the arm denote (`m.slot = none` under `some(e) = &m.slot`
+    /// leaves `e` without a payload); the access check is what finds the view of the arm.
+    fn stores_matched(&self, ty: TyId) -> bool {
+        let matched = |k: &TyKind| self.held.matched.iter().any(|m| self.tcx.kind(*m) == k);
+        !self.held.matched.is_empty() && self.tcx.reaches(ty, true, &matched)
     }
 
     /// The owning root of `p` if it is another root than `p`'s own and contexts hold views on roots of its type: the

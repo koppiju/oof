@@ -1,0 +1,31 @@
+//@ run
+//@ hbc: full
+// The view of an in-place binding is entered where the pattern matches and released at the end of the arm; where
+// the pattern does not match, no view was entered and none is released (a release without a view left the root
+// looking exclusively viewed, and the next access to it failed).
+use std.io
+
+struct Item(u64 v)
+struct Slots([?Item] items)
+
+u64 value(&Slots s, usize i) {
+    if i >= s.items.len { return 0 }
+    if some(x) = &s.items[i] { return x.v }
+    0
+}
+
+u8 main() {
+    s := Slots(new [none, some(Item(7)), none])
+    mut u64 sum = 0
+    for i in 0..3 { sum += value(&s, i) }
+    mut usize holes = 0
+    for &slot in s.items[..] {
+        if some(x) = slot { sum += x.v } else { holes += 1 }
+    }
+    while some(x) = &s.items[1] {
+        sum += x.v
+        break
+    }
+    io::println(f"{sum} {holes}")
+    0
+}
