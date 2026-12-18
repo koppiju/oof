@@ -184,6 +184,13 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
               `extern` function)",
     },
     AttrSpec {
+        name: "test",
+        targets: &[AttrTarget::Fn],
+        args: &[],
+        optional_args: false,
+        doc: "a test: a function `u0 name()` that the test runner (`oofc test`) calls; it fails if it panics",
+    },
+    AttrSpec {
         name: "allow",
         targets: &[
             AttrTarget::Fn,

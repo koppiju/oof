@@ -248,16 +248,21 @@ u8 main() {
 
 ## Test functions
 
-A function marked `@test` is a test. It takes no parameters, returns `u0`, has no error set clause, and is not
-`pub`. Test functions are compiled only when the program is built for testing, and the test runner calls each one
-in turn. A test fails if it panics.
+*Since 0.0.8.* A function marked `@test` is a test. It is a function of a module (not of an `impl`
+block, a trait or an `extern` block), takes no parameters, returns `u0`, has no error set clause, and is neither
+`pub` nor `unsafe`. A test passes if it returns and fails if it panics.
 
 ```oof
-use std.test::assert
+u32 div(u32 a, u32 b) !MathErr { .. }
 
 @test
 u0 div_by_zero_fails() {
     u32 r = div(1, 0) catch { 7 }
-    assert(r == 7)
+    if r != 7 { oof::WRONG_RESULT!! }
 }
 ```
+
+Test functions are type-checked with the program, but they belong to it only when it is built for testing:
+[`oofc test`](../../../compiler-reference/book/commands.html#oofc-test) (and `poof test`) builds the program with them
+and runs each test in a process of its own, so that a panicking test does not stop the others, and reports every
+result. No code may call a test or take its address. A module built for testing needs no `main`.

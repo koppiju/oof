@@ -99,7 +99,8 @@ editors complete from, and suggests the closest name for a misspelled one).
 | `@entry_hook` | function of a `sal` module | runs before `main` in programs that use the module (*since 0.0.8*) | [liboof](../stdlib/index.md#entry-hooks) |
 | `@noescape` | function of an `extern` block | uses its pointer arguments only during the call (*since 0.0.8*) | [`extern`](extern.md#noescape) |
 | `@tls` | global variable | one instance per thread | [Global variables](globals.md) |
-| `@test` | function | marks a test (*planned*; reported as unknown until then) | [Functions](functions.md#test-functions) |
+| `@test` | function | marks a test, run by `oofc test` (*since 0.0.8*) | [Functions](functions.md#test-functions) |
+| `@allow(name, ..)` | function, struct, enum, global variable, impl, module (`@!allow`) | silences the named warnings in the item (*since 0.0.8*) | [Warnings](../../../compiler-reference/book/warnings.html) |
 | `@static` | function, impl, module (`@!static`) | forbids runtime memory-safety checks | [Static mode](../hbc/static-mode.md) |
 | `@nowait`, `@nopanic`, `@noalloc` | function, method, `extern` function; before `fn` in a function type | the function never blocks, panics or allocates, nor does anything it calls (*since 0.0.8*) | [Capabilities](capabilities.md) |
 | `@intrinsic("name")` | body-less function in a `cix` module (*since 0.0.8*) | the compiler implements the function | [Compiler intrinsics](../stdlib/cix.md#declarations) |

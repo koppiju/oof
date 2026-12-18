@@ -13,6 +13,7 @@ fn main() -> ExitCode {
             Command::Build => commands::build(&inv),
             Command::Run => commands::run(&inv),
             Command::Check => commands::check(&inv),
+            Command::Test => commands::test(&inv),
             Command::Report => commands::report(&inv),
             Command::Clean => commands::clean(&inv),
             Command::Help => {

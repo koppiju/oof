@@ -356,6 +356,23 @@ fn stack_checks_need_no_setup_before_main() {
     assert_eq!(String::from_utf8_lossy(&run.stdout), "true true false\n");
 }
 
+/// `oofc test` runs every `@test` function in a process of its own and reports each one; `oofc build` leaves them
+/// out of the program.
+#[test]
+fn test_runs_each_test_function() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("tests.oof");
+    std::fs::write(&src, "@test\nu0 passes() {}\n@test\nu0 panics() { oof::STOP!! }\n@test\nu0 passes_too() {}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_oofc")).args(["test"]).arg(&src).output().expect("failed to run the compiler");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(text.starts_with("running 3 tests\ntest passes ... ok\ntest panics ... FAILED\ntest passes_too ... ok\n"), "{text}");
+    assert!(text.contains("---- panics ----\npanic: error STOP"), "{text}");
+    assert!(text.ends_with("test result: FAILED. 2 passed; 1 failed\n"), "{text}");
+    assert!(dir.join("tests.test").exists());
+}
+
 /// Warnings do not fail a build, unless `--warnings=error` makes them errors (for CI).
 #[test]
 fn warnings_fail_the_build_only_with_warnings_error() {

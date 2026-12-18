@@ -43,7 +43,8 @@ Lines and columns count from 1; columns count bytes (so a non-ASCII character be
 `NO_COLOR` (see [Options](options.md)). The language server sends the same diagnostics to the editor, with lines and
 columns converted to the editor's positions.
 
-Diagnostics found in several instances of a generic function are printed once.
+Diagnostics found in several instances of a generic function are printed once. The warnings and how to silence
+them are listed in [Warnings](warnings.md).
 
 ## Read-only owners
 

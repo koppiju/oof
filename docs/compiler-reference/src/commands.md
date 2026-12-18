@@ -3,6 +3,7 @@
 ```text
 oofc build <file.oof> [options]     compile the program into an executable
 oofc check <file.oof> [options]     check the program without producing an executable
+oofc test <file.oof> [options]      build the program with its tests and run them
 oofc lsp                            run the language server on standard input and output
 ```
 
@@ -26,6 +27,30 @@ no file. It accepts the options of `build` except `-o` (*since 0.0.6* also `--ow
 ownership checks decides which ownership bookkeeping the report lists). Use it to see the errors and the report
 quickly, e.g. in scripts or before committing.
 
+## `oofc test`
+
+*Since 0.0.8.* Builds the program with its [test functions](../../language-reference/book/items/functions.html#test-functions)
+(`@test`) into the executable given with `-o`, by default the root file's path with the extension `.test`
+(`src/main.oof` → `src/main.test`), and runs every test in a process of its own, in declaration order: a test
+passes if it returns, and fails if it panics, without stopping the other tests. The root module needs no `main`.
+It accepts the options of `build`.
+
+```text
+running 2 tests
+test adds ... ok
+test overflows ... FAILED
+
+---- overflows ----
+panic: integer overflow
+  at main.oof:9:15
+
+test result: FAILED. 1 passed; 1 failed
+```
+
+The results go to standard output; the exit code is 0 if every test passed and 1 if one failed or the program has
+errors. `oofc build` and `oofc check` leave the test functions out of the program (they are type-checked, and
+no code may call them).
+
 ## `oofc lsp`
 
 Runs the language server; see [Editor support](editors.md). It takes no options.
@@ -35,7 +60,7 @@ Runs the language server; see [Editor support](editors.md). It takes no options.
 | Code | Meaning |
 |---|---|
 | 0 | success (the report, if requested, was printed) |
-| 1 | the program has errors, or the C compiler failed |
+| 1 | the program has errors (or warnings with `--warnings=error`), the C compiler failed, or a test failed (`oofc test`) |
 | 2 | wrong usage: unknown command or option, missing file |
 
 ## Output streams

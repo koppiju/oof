@@ -25,6 +25,7 @@ poof init [<name>]    create a project in the current directory (named after it 
 poof build            compile the project into target/<mode>/<name>
 poof run [-- <args>]  build the project and run it with <args>
 poof check            check the project without producing an executable
+poof test             build the project with its tests into target/<mode>/<name>-test and run each test
 poof report           check the project and print its instrumentation report
 poof clean            remove target/ (with --mode: only target/<mode>/)
 poof help             print the usage
@@ -46,6 +47,9 @@ directory or a parent directory. They take these options:
   `<name>.c.d/`). `check` and `report` write no files.
 - `poof run` builds and then runs the executable with the arguments after `--`; it exits with the program's exit
   code (128 plus the signal number if the program was killed by a signal).
+- `poof test` (*since 0.0.8*) builds the project with its `@test` functions into
+  `target/<mode>/<name>-test` and runs each test in a process of its own, like [`oofc test`](commands.md#oofc-test);
+  it exits with 1 if a test fails.
 - `poof report` prints the report as text unless the settings or the command line ask for JSON
   (`report = "json"`, `--report=json`).
 - Exit codes are those of `oofc` ([Commands](commands.md#exit-codes)): 0 on success, 1 for errors in `poof.toml` or

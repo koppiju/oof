@@ -228,6 +228,9 @@ pub struct Typed {
     /// the bindings of each body (generic ones included) that hold a value a pattern moved out of a place, with the
     /// span of the place (D173); the lint about lost changes reads them
     pub moved_out: HashMap<DefId, Vec<(hir::LocalId, Span)>>,
+    /// the test functions (`@test`), in declaration order; the program is built with them only for testing
+    /// (`Options::tests`), otherwise they are removed before monomorphization
+    pub tests: Vec<DefId>,
     /// the `main` function, if the program has one
     pub main: Option<DefId>,
     /// generic items, traits and implementations; emptied by monomorphization, after which `structs`, `enums`,

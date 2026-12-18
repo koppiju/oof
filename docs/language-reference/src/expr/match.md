@@ -208,7 +208,9 @@ impl Table {
 The compiler points there instead of to `mut e`: assigning to such an immutable binding (`if some(e) = this.slots[i]
 { e.count += 1 }`) is an error whose hint is to match `&mut this.slots[i]`, and a `mut` binding of this kind that is
 only assigned to — never read, moved or linked afterwards — gets the warning that its changes are lost, with the
-same hint. Moving the value out and back (`this.slots[i] = some(e)`) or matching a temporary value is not affected.
+same hint (a [warning](../../../compiler-reference/book/warnings.html) of the group `unused_variable`: the variable
+gets no other warning about being unused or not needing `mut`). Moving the value out and back
+(`this.slots[i] = some(e)`) or matching a temporary value is not affected.
 
 A payload of a copy type is changed in place in the same way (*since 0.0.8*, D187): through a `&mut` link that
 is not frozen, a binding declared `mut` is bound in place like a move-type payload, so assigning to it changes the

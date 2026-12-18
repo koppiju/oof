@@ -119,6 +119,21 @@ pub fn check(inv: &Invocation) -> i32 {
     }
 }
 
+/// `poof test`: builds the project with its tests into `target/<mode>/<name>-test` and runs each test (see
+/// `oof::driver::run_tests`); returns 1 if a test failed.
+pub fn test(inv: &Invocation) -> i32 {
+    let Some(cx) = Context::load(inv) else { return 1 };
+    let mut job = cx.job(inv, true);
+    let exe = cx.project.executable(&cx.mode);
+    let name = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    job.out = Some(exe.with_file_name(format!("{name}-test")));
+    if let Err(e) = std::fs::create_dir_all(cx.project.mode_dir(&cx.mode)) {
+        eprintln!("error: cannot create `{}`: {e}", cx.project.mode_dir(&cx.mode).display());
+        return 1;
+    }
+    driver::run_tests(&job)
+}
+
 /// `poof report`: checks the project and prints its instrumentation report (as text unless the settings or the
 /// command line ask for JSON).
 pub fn report(inv: &Invocation) -> i32 {

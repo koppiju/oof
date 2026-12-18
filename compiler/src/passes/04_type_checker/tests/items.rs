@@ -233,3 +233,25 @@ fn entry_hooks_only_in_sal_modules() {
 fn opaque_structs_only_in_reference_modules() {
     err("pub struct Handle\nu8 main() { 0 }", "the struct `Handle` has no field list");
 }
+
+/// `@test` functions: `u0 name()`, not `pub`, not a member; no code calls them or takes their address.
+#[test]
+fn test_functions() {
+    let t = ok("@test\nu0 adds() { }\n@test\nu0 more() { }\nu8 main() { 0 }");
+    assert_eq!(t.tests.len(), 2);
+    for (decl, why) in [
+        ("@test\nu32 f() { 1 }", "takes no parameters and returns `u0`"),
+        ("@test\nu0 f(u32 a) { }", "takes no parameters and returns `u0`"),
+        ("@test\npub u0 f() { }", "neither `pub` nor `unsafe`"),
+        ("errset E(A)\n@test\nu0 f() !E { }", "cannot fail with an error"),
+        ("struct S(u32 a)\nimpl S { @test\n u0 f() { } }", "a function of a module"),
+    ] {
+        err(&format!("{decl}\nu8 main() {{ 0 }}"), why);
+    }
+    err_labeled(
+        "@test\nu0 t() { }\nu8 main() { t()\n 0 }",
+        "the test `t` cannot be called or used as a value",
+        &["`t` is declared `@test` here"],
+    );
+    err("@test\nu0 t() { }\nu8 main() { f := t\n f()\n 0 }", "the test `t` cannot be called or used as a value");
+}
