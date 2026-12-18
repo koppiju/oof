@@ -1,4 +1,5 @@
 pub mod cancel;
+pub mod consumers;
 pub mod core_dumps;
 pub mod debug_support;
 pub mod diag;

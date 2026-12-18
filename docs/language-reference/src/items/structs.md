@@ -128,8 +128,12 @@ must then be consumed on every path:
 
 Letting a value go out of scope, `discard`, overwriting it, or destroying it as part of another value is a compile
 error, which names the consuming functions visible there (see [Destructors](../ownership/lifecycle.md#destructors)):
-outside the declaring module only the public ones, so a private destructor (like the one of `std.process::Child`) is
-never suggested; where no consuming function is visible, the error explains how the value can leave the scope instead.
+the type's own ones (outside the declaring module only the public ones, so a private destructor like the one of
+`std.process::Child` is never suggested) and, *since 0.0.9-preview*, the functions of the current module that take
+the value, except the function the error is in; where no consuming function is visible, the error explains how the
+value can leave the scope instead. Calling the private destructor outside the declaring module (`f->drop()`,
+`File::drop(f)`) is a compile error as well: it names the same consuming functions and hints at passing the value to
+one of them (*since 0.0.9-preview*; before, it was reported as an ordinary private function).
 
 ```oof
 @linear

@@ -1,0 +1,19 @@
+//@ compile-fail: value of linear type `Order` must be consumed: call `modules.orders::cancel`, `modules.orders::ship` or `refund`
+// The error for a forgotten linear value names the consuming functions of the type's module and those of this
+// module (`refund`), but never the function it is reported in (`hold` does not suggest itself).
+use src.modules.orders
+use src.modules.orders::Order
+
+u0 refund(Order o) {
+    orders::cancel(o)
+}
+
+u0 hold(Order o) {
+}
+
+u8 main() {
+    refund(orders::place(1))
+    hold(orders::place(2))
+    b := orders::place(3)
+    0
+}

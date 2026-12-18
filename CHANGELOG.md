@@ -15,6 +15,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   writes the `&`. Range indexes (`week[1..]`), owners passed as links, string literals and f-strings passed as
   `[]char`, and arrays converted to growable arrays are unchanged (language reference: Conversions, "No implicit
   slice of a whole array").
+- Calling the destructor of a linear type outside of its module (`o->drop()`, `Order::drop(o)`) now says that
+  the destructor is private to the type's module, labels the functions that consume the value there and hints at
+  passing the value to one of them, `orders::cancel(o)`. Before, it was reported as an ordinary private function
+  with the hint to declare `drop` `pub`, pointing at the type when the compiler provides the destructor. The error
+  for a forgotten linear value also names the consuming functions of the current module now (`refund(Order o)`),
+  except the function the error is in.
 - The object invariants follow `replace` on a slot — a field or variable that holds a pointer or an optional
   pointer, as in `replace(&mut this.head, none)` — as the moves it performs: the old value leaves the slot and the
   new one enters it. Before, such a call was a write the inference could not follow, and it gave up the invariants

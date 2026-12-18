@@ -1,0 +1,21 @@
+//@ compile-fail: the destructor of the linear type `Order` is private to module `modules.orders`
+// Outside of its module, the destructor of a linear type cannot be called, whether the compiler provides it
+// (`Order`) or the module writes it without `pub` (`Token`): the error names the consuming functions visible here,
+// the local `refund` included, and suggests passing the value to one of them instead of making the destructor `pub`.
+use src.modules.orders
+use src.modules.orders::Order
+use src.modules.token::Token
+
+u0 refund(Order o) {
+    orders::cancel(o)
+}
+
+u8 main() {
+    a := orders::place(1)
+    a->drop()
+    b := orders::place(2)
+    Order::drop(b)
+    t := Token::make(3)
+    t->drop()
+    0
+}
