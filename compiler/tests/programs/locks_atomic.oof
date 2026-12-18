@@ -1,0 +1,22 @@
+//@ run
+//@ atomic-locks
+// Two contexts update a one-word global at the same time, each block is one assignment: the blocks become
+// compare-and-swap loops, the read-out after the joins needs nothing.
+//@ report-all: 1 never contended (no lock), 1 atomic, 0 acquire a lock
+use std.io
+
+smu i64 hits = 0
+
+u0 work(i64 n) {
+    for i in 0..n { lock hits as mut h { h += 1 } }
+}
+
+u8 main() {
+    a := context { work(20000) }
+    b := context { work(20000) }
+    work(100)
+    a->join()
+    b->join()
+    lock hits as h { io::println(f"hits {h}") }
+    0
+}

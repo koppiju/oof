@@ -8,7 +8,9 @@
 //!   owns no heap objects of a type that any link of the program may point into (`lifetime::linkable_roots`): then
 //!   no link can connect the value with other storage. It is also proven for a whole local that is *sealed* where
 //!   it is moved into the context (`lifetime::regions::sealed`): all its links stay inside it.
-//! - **Lock acquisitions** (`K`) stay: they wait while another thread holds a conflicting lock.
+//! - **Lock acquisitions** (`K`) wait while another thread holds a conflicting lock. They are classified after the
+//!   checks ([`locks`]): a lock that no other thread can contend for is erased, a block that is one access to a
+//!   machine word becomes an atomic access.
 //! - **Deadlock checks** (`D`, rule D45: a thread never waits while it holds a lock). The *held locks* of every
 //!   point of a body are the `lock` blocks on shared-mutable storage around it (a forward analysis, as an interval
 //!   of possible counts). A function is *called under a lock* if a call to it (or a destructor run by a
@@ -29,6 +31,8 @@
 //!
 //! The errors name the `lock` blocks held at a wait and the context start an access conflicts with (`sites.rs`).
 
+mod alive;
+pub(crate) mod locks;
 mod sites;
 mod waits;
 

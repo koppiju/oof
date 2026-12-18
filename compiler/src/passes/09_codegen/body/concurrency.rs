@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use super::{FnCx, PlaceC};
 use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
-use crate::datastructures::ir::mir::{Operand, Origin, Place, Spawn};
+use crate::datastructures::ir::mir::{Operand, Origin, Place, Projection, Rvalue, Spawn};
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::codegen::{Cx, stack_usage};
 
@@ -67,6 +67,70 @@ impl Cx<'_> {
             _ => String::new(),
         };
         format!("{{ oofrt_task *t = {t}; {wait}(t);{value} oofrt_task_free(t); }}")
+    }
+
+    /// The acquisition of the locks of a `lock` block. A block whose locks hybrid borrow checking erased acquires
+    /// nothing (it is only counted as a held lock if a deadlock check of the program reads the count); a single
+    /// lock takes the inlined fast path.
+    pub(super) fn lock(&mut self, f: &FnCx, targets: &[(Place, bool)], site: &str) -> String {
+        match targets {
+            [] if f.body.locks.count_erased => format!("oofrt_hold(); /* {site} */"),
+            [] => format!("/* lock erased: {site} */"),
+            [(p, exclusive)] => format!("oofrt_lock1({}, {exclusive}, &{site});", self.root_of(f, p)),
+            _ => format!("oofrt_lock({}, &{site});", self.lock_args(f, targets)),
+        }
+    }
+
+    /// The release of the locks of a `lock` block (see [`Self::lock`]).
+    pub(super) fn unlock(&mut self, f: &FnCx, targets: &[(Place, bool)]) -> String {
+        match targets {
+            [] if f.body.locks.count_erased => "oofrt_unhold();".to_string(),
+            [] => String::new(),
+            [(p, exclusive)] => format!("oofrt_unlock1({}, {exclusive});", self.root_of(f, p)),
+            _ => format!("oofrt_unlock({});", self.lock_args(f, targets)),
+        }
+    }
+
+    /// The code of an assignment in a `lock` block that is one atomic access to a shared-mutable global
+    /// (`mir::LockLowering::atomic`); `None` for every other assignment.
+    ///
+    /// - The binding of the block links to a private cell instead of the global. A read block loads the cell from
+    ///   the global once, here: the block reads one value, as it would under the lock.
+    /// - The assignment of a write block through the binding runs on the cell inside a compare-and-swap loop: the
+    ///   cell starts with the value last seen in the global, and the result is stored only if the global still
+    ///   holds that value. The assignment reads nothing else that another thread may change, so repeating it is
+    ///   not observable; a panic in it (overflow) happens for a value the global did hold.
+    pub(super) fn atomic_access(&mut self, f: &mut FnCx, dest: &Place, rv: &Rvalue, origin: Origin) -> Option<String> {
+        if let (Some(l), Rvalue::Link { place, .. }) = (dest.whole_local(), rv)
+            && let Some(lock) = f.body.locks.atomic.get(&l)
+        {
+            let global = self.place(f, place);
+            let cty = self.cty(self.place_ty(&global)?);
+            let cell = format!("oof_cell_{}", l.0);
+            let load = match lock.write {
+                true => String::new(),
+                false => format!(" {cell} = __atomic_load_n(&{}, __ATOMIC_SEQ_CST);", global.expr),
+            };
+            let dst = self.place(f, dest);
+            let dty = self.place_ty(&dst)?;
+            let link = self.make_link(f, dty, PlaceC { expr: cell.clone(), ..global });
+            return Some(format!("{cty} {cell};{load} {} = {link};", dst.expr));
+        }
+        let cell_of = |p: &Place| {
+            (p.global.is_none() && p.projection == [Projection::Deref]).then_some(p.local)
+        };
+        let l = cell_of(dest)?;
+        let lock = f.body.locks.atomic.get(&l).filter(|lock| lock.write)?;
+        let global = self.place(f, &Place::global(lock.global));
+        let cty = self.cty(self.place_ty(&global)?);
+        let cell = format!("oof_cell_{}", l.0);
+        let assign = self.assign(f, dest, rv, origin);
+        Some(format!(
+            "{{ {cty} *oof_p = &{}; {cty} oof_seen = __atomic_load_n(oof_p, __ATOMIC_RELAXED); \
+             do {{ {cell} = oof_seen; {assign} }} while (!__atomic_compare_exchange_n(oof_p, &oof_seen, {cell}, 1, \
+             __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)); }}",
+            global.expr
+        ))
     }
 
     /// The arguments of `oofrt_lock` / `oofrt_unlock` for the targets of a `lock` block on shared-mutable storage:

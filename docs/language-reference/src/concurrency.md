@@ -65,7 +65,11 @@ for w in workers { total += w->join() }        // consumes `workers`: every prom
 
 Cancellation is cooperative: a cancelled context stops when it checks `context::cancelled()` (a `u1`, `false`
 outside of contexts and in contexts that have not been cancelled); `cancel` returns only after the context has
-finished, and destroys its value.
+finished, and destroys its value. *Preview (D183):* joins are cancellation points, lock acquisitions are not. A
+context that is cancelled while it joins (or cancels) another context passes the cancellation on: in the joined
+context, and in the contexts that one joins, `context::cancelled()` is `true` from then on, and the join still
+waits for it to finish. A cancelled context that waits for a lock takes it and runs its block as usual (blocks are
+short, since nothing may wait inside them).
 
 ```oof
 p := context {
@@ -359,6 +363,63 @@ variable may hold a promise (see [Deadlock freedom](#deadlock-freedom)). Globals
 also the thread of each context — when it starts, destroyed when it ends. The initializer of a `@tls` global cannot
 start a context. See [Global variables](items/globals.md#run-time-initializers).
 
+## Locks that cost nothing
+
+*Preview (D186), not in a released version yet.*
+
+A `lock` block on `smu` storage is written by the program, but what it costs is decided by the compiler, per block
+and per target:
+
+- **No lock.** A target is *contended* if another `lock` block that may run at the same time on another thread locks
+  storage that may be the same, and one of the two locks it for writing. A target that is not contended is not
+  acquired at all: no other thread can be inside a conflicting block, so the acquisition would never wait and
+  nothing would ever wait for it. Contexts are structured, so "may run at the same time" is a static question: a
+  context runs from its start to the join of its promise (and the thread of every context runs the initializers of
+  the `@tls` globals when it starts). Storage that is set up before the first context starts,
+  used by one context at a time, read by several contexts at once (read locks never conflict), or used after the
+  joins needs no lock in those phases.
+- **One atomic access** (only with the option `--atomic-locks`, off by default until this lowering has been tested
+  longer). A `smu` global of one machine word (an integer or `u1`) whose contended blocks all consist of one access
+  needs no lock either: a read block that only computes on local variables works on a copy loaded once, a write
+  block with a single assignment to the variable (`c += 1`, `c = x`) is a compare-and-swap loop around that
+  assignment. Such a block never waits.
+- **A lock.** Every other target acquires the reader-writer lock.
+
+```oof
+smu i64 total = 0
+
+u8 main() {
+    for i in 0..1000 { lock total as mut t { t += i as i64 } }   // no context yet: no lock
+    w := context {
+        for i in 0..1000 { lock total as mut t { t += 1 } }      // `main` waits in the join: no lock
+    }
+    w->join()
+    lock total as t { io::println(f"{t}") }                       // the context has finished: no lock
+    0
+}
+```
+
+A context is live from its start until its promise is joined or cancelled in the function that starts it (directly,
+through an array of promises, or by a callee that joins its parameter). A context whose promise leaves that
+function — returned, stored, moved into another context — may run at any time, and every block it can reach keeps
+its locks.
+
+The block itself stays what it is for the language: the deadlock rule (D45) and the access rules are decided on
+the blocks as written, whether or not they acquire something. Two things keep a lock although nothing contends:
+an [access check](hbc/runtime-checks.md) through a link that may point into the storage (the check reads the lock),
+and, only as a counter of held locks, a deadlock check that remains in the program.
+
+With `--report=all` the summary says how the blocks are lowered, and every block that still acquires a lock names
+a block it contends with:
+
+```text
+locks: 5 `lock` blocks: 4 never contended (no lock), 0 atomic, 1 acquire a lock
+```
+
+Since a program without contexts has no contended block at all, `smu` with `lock` blocks is the recommended form of
+mutable global state: in single-threaded code it costs as much as a plain variable, and once contexts use it the
+compiler adds exactly the locks they need.
+
 ## Atomic bookkeeping
 
 Link counts and view states are updated with atomic operations only on storage that several threads may use at the
@@ -377,8 +438,11 @@ The v1 implementation (compiler and runtime `oofrt`):
   promise is joined or cancelled); there is no thread pool. The block is compiled into a function of its own (named
   `f::context#n` in the report) whose parameters are the variables it uses.
 - **Locks.** The reader-writer lock of shared-mutable storage lives in the header of its storage root (no extra
-  memory); waiting spins briefly and then yields the processor. A `lock` block locks all its `smu` targets in the
-  order of their addresses; a root named twice is locked once.
+  memory). A `lock` block locks all its `smu` targets in the order of their addresses; a root named twice is locked
+  once. *Preview (D183):* the lock is fair — threads that wait get it in the order in which they arrived (a writer,
+  or a run of readers), so a writer gets in while readers keep arriving and no thread starves as long as `lock`
+  blocks end. A thread spins briefly and then sleeps on the system's wait/wake primitive (`oofport_wait`) until
+  the last holder hands the lock over; waiting threads need no memory besides their own stack frame.
 - **Contexts as calls.** For the analyses of the enclosing function, starting a context is like calling a function
   that keeps the links it is given until its promise is joined (*since 0.0.7*, D149): the promise holds them like a
   link variable while it is moved between variables, into arrays of promises and to functions that join it, and
@@ -399,14 +463,16 @@ The v1 implementation (compiler and runtime `oofrt`):
   run time as before.
 - **Shared-mutable storage** is a local variable, a global or a heap object (`*smu T`); `smu` struct fields are not
   supported yet.
-- **Cancellation** is only observed through `context::cancelled()`; a cancelled context does not stop at waits.
+- **Cancellation** is only observed through `context::cancelled()`; a cancelled context does not stop at waits. A
+  context reads the flag of its own promise and of the contexts that join it, one after the other (each of them
+  waits in its join, so the chain is alive).
 - **Panics** inside a context abort the whole program.
 - **`this`** is a link, so a context inside a method cannot use `this` (use a local variable first).
 
 ## Open points
 
 - Unstructured (detached) contexts that may outlive their scope, restricted to isolated and `smu` captures.
-- Cancellation at wait points, and the behaviour of panics inside contexts (currently: the whole program aborts).
+- The behaviour of panics inside contexts (currently: the whole program aborts).
 - `smu` struct fields: a lock per field (a nested storage root) or per object.
 - Fewer access checks on storage that is shared-mutable (links taken in a `lock` block that provably end in the
   block).

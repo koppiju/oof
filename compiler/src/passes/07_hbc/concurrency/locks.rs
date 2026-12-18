@@ -1,0 +1,424 @@
+//! Pay-as-you-go locks: what a `lock` block on shared-mutable storage costs is decided per block and per target.
+//!
+//! - **Erased.** A target is *contended* if another block that may overlap with this one ([`alive`]) locks storage
+//!   that may be the same, and one of the two locks it exclusively. A target that is not contended is removed
+//!   from the acquisition and from its releases: no other thread can be inside a conflicting block, so the
+//!   acquisition would never wait and nothing would ever wait for it. Accesses in blocks that never overlap are
+//!   ordered by the start and the join of the contexts in between. A block without remaining targets is *proven*.
+//! - **Atomic.** A shared-mutable global of one machine word whose contended blocks all consist of one access —
+//!   a read block that only computes on locals, or a write block with a single assignment to the variable — needs
+//!   no lock: a read block works on a copy loaded at its start, a write block becomes a compare-and-swap loop
+//!   around its assignment ([`shape`]). Such a block never waits. Only with `--atomic-locks` (D186: off by
+//!   default until the lowering has been fuzzed longer).
+//! - **Kept.** Everything else acquires the reader-writer lock as before.
+//!
+//! The statements of a `lock` block stay in the body (with fewer or no targets): they are the points where the
+//! other analyses forget what they know about shared-mutable storage, and the deadlock rule (D45) is decided on
+//! the blocks as written, before this pass.
+//!
+//! A lock is also read by the access checks through links leaked from a `lock` block, and by the registration of
+//! views on places inside shared-mutable storage; blocks on storage that such a remaining operation may concern
+//! keep their locks. If a deadlock check remains in the program, erased blocks still count as held locks
+//! (`LockLowering::count_erased`): the check must fail exactly where it failed before.
+//!
+//! *Soundness.* Mechanised for the erasure in `oof-cc-research` (lock erasure: the program without the erased
+//! acquisitions has the same steps in every reachable state as the program with them).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use super::super::access::place_roots;
+use super::super::types::{TySet, TypeRel};
+use super::alive::{self, Aliveness, LockSite};
+use crate::datastructures::instrumentation::{
+    InstrInfo, LockBlock, LockCost, LockSummary, Reason, ReasonKind, Verdict,
+};
+use crate::datastructures::ir::mir::{
+    AtomicLock, Body, InstrId, Local, Operand, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind,
+};
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::TyKind;
+use crate::passes::resolver::Program;
+use crate::utils::items::{def_module, item_path, short_location};
+
+/// The storage a lock target names.
+enum Root {
+    /// a shared-mutable global, locked by name
+    Global(DefId),
+    /// storage reached through a local or a link
+    Other,
+}
+
+/// A lock target with what is known about its storage.
+struct Target {
+    root: Root,
+    /// the types the storage root may have (the lock of a root is found through its type)
+    types: TySet,
+    exclusive: bool,
+    /// `total`, `*counter`: for the report
+    name: String,
+}
+
+impl Target {
+    fn may_alias(&self, other: &Target) -> bool {
+        match (&self.root, &other.root) {
+            (Root::Global(a), Root::Global(b)) => a == b,
+            _ => self.types.intersects(&other.types),
+        }
+    }
+}
+
+/// What the pass decides for one target.
+#[derive(Debug, Clone, PartialEq)]
+enum Lowering {
+    Erased,
+    Atomic,
+    /// the lock stays, for these reasons
+    Kept(Vec<Reason>),
+}
+
+/// What the lowering of the `lock` blocks may do.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Options {
+    /// a deadlock check remains in the program: erased blocks still count as held locks
+    pub count_erased: bool,
+    /// contended blocks that are one access to a one-word global become atomic accesses (`--atomic-locks`, D186)
+    pub atomic: bool,
+}
+
+/// The lowering of the `lock` blocks of a program.
+#[derive(Debug, Default)]
+pub(crate) struct Lowered {
+    /// the verdicts of the acquisitions: proven if the block acquires no lock (it never waits)
+    pub verdicts: HashMap<InstrId, Verdict>,
+    pub summary: LockSummary,
+    pub blocks: Vec<LockBlock>,
+}
+
+/// Decides the lowering of every `lock` block and rewrites the acquisitions and releases of `bodies` accordingly.
+pub(crate) fn lower(
+    rel: &TypeRel,
+    program: &Program,
+    bodies: &mut HashMap<DefId, Body>,
+    instrs: &[InstrInfo],
+    options: Options,
+) -> Lowered {
+    let alive = alive::analyze(rel, bodies);
+    let targets: HashMap<InstrId, Vec<Target>> =
+        alive.sites.iter().map(|s| (s.id, site_targets(rel, &bodies[&s.id.item], s))).collect();
+    let observed = lock_readers(rel, bodies);
+    let locate = |id: InstrId| {
+        let span = instrs.iter().find(|i| i.id == id).map(|i| i.origin.span.lo).unwrap_or(0);
+        let (file, line, col) = short_location(program, def_module(program, id.item), span);
+        format!("{file}:{line}:{col} (in `{}`)", item_path(program, id.item))
+    };
+    // 1. contention
+    let mut plan: BTreeMap<InstrId, Vec<Lowering>> = BTreeMap::new();
+    for site in &alive.sites {
+        let lowered = targets[&site.id]
+            .iter()
+            .map(|t| {
+                if t.types.intersects(&observed) {
+                    let why = format!("a remaining access check or view registration reads the lock of {}", t.name);
+                    return Lowering::Kept(vec![Reason::new(ReasonKind::MetadataUse, why)]);
+                }
+                match contenders(&alive, &targets, site.id, t).as_slice() {
+                    [] => Lowering::Erased,
+                    others => Lowering::Kept(contention_reasons(t, site.id, others, &alive, &locate)),
+                }
+            })
+            .collect();
+        plan.insert(site.id, lowered);
+    }
+    // 2. atomic globals
+    let atomic = match options.atomic {
+        true => atomic_globals(rel, bodies, &alive, &targets, &plan),
+        false => HashMap::new(),
+    };
+    for site in &alive.sites {
+        if let [Target { root: Root::Global(g), .. }] = targets[&site.id].as_slice()
+            && let Some(blocks) = atomic.get(g)
+            && let Some(lock) = blocks.get(&site.id)
+        {
+            plan.insert(site.id, vec![Lowering::Atomic]);
+            let body = bodies.get_mut(&site.id.item).expect("body");
+            body.locks.atomic.insert(lock.0, lock.1.clone());
+        }
+    }
+    // 3. rewrite, verdicts
+    let summary = LockSummary { blocks: alive.sites.len(), ..LockSummary::default() };
+    let mut out = Lowered { summary, ..Lowered::default() };
+    for site in &alive.sites {
+        let lowered = &plan[&site.id];
+        let cost = |l: &Lowering| match l {
+            Lowering::Erased => LockCost::None,
+            Lowering::Atomic => LockCost::Atomic,
+            Lowering::Kept(_) => LockCost::Lock,
+        };
+        let names = targets[&site.id].iter().map(|t| t.name.clone());
+        out.blocks.push(LockBlock { id: site.id, targets: names.zip(lowered.iter().map(cost)).collect() });
+        let body = bodies.get_mut(&site.id.item).expect("body");
+        body.locks.count_erased = options.count_erased;
+        let kept: Vec<(Place, bool)> = site
+            .targets
+            .iter()
+            .zip(lowered)
+            .filter(|(_, l)| matches!(l, Lowering::Kept(_)))
+            .map(|(t, _)| t.clone())
+            .collect();
+        out.summary.targets += site.targets.len();
+        out.summary.kept_targets += kept.len();
+        rewrite(body, site, &kept);
+        let verdict = if lowered.iter().all(|l| *l == Lowering::Erased) {
+            out.summary.erased += 1;
+            Verdict::Proven
+        } else if lowered == &[Lowering::Atomic] {
+            out.summary.atomic += 1;
+            Verdict::Proven
+        } else {
+            out.summary.kept += 1;
+            let reasons = lowered.iter().flat_map(|l| match l {
+                Lowering::Kept(r) => r.clone(),
+                _ => Vec::new(),
+            });
+            Verdict::Residual(reasons.collect())
+        };
+        out.verdicts.insert(site.id, verdict);
+    }
+    out
+}
+
+/// The targets of a lock block with their storage.
+fn site_targets(rel: &TypeRel, body: &Body, site: &LockSite) -> Vec<Target> {
+    site.targets
+        .iter()
+        .map(|(p, exclusive)| {
+            let mut types = place_roots(rel, body, p);
+            let ty = match p.global {
+                Some(g) if p.projection.is_empty() => Some(rel.tcx.static_ty(g)),
+                _ => rel.place_ty(&body.locals, p),
+            };
+            if let Some(t) = ty {
+                types.extend(&TySet::one(t));
+                if let TyKind::Smu(inner) = rel.kind(t) {
+                    types.extend(&TySet::one(*inner));
+                }
+            }
+            let root = match p.global {
+                Some(g) if p.projection.is_empty() => Root::Global(g),
+                _ => Root::Other,
+            };
+            let name = format!("`{}`", rel.tcx.place_desc(&body.locals, p));
+            Target { root, types, exclusive: *exclusive, name }
+        })
+        .collect()
+}
+
+/// The root types whose locks the remaining access checks and view registrations may read.
+fn lock_readers(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> TySet {
+    let mut out = TySet::default();
+    for body in bodies.values() {
+        for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
+            if let StatementKind::Rt(op) = &st.kind
+                && let RtOpKind::CheckAccess { place, .. }
+                | RtOpKind::EnterView { place, .. }
+                | RtOpKind::ExitView { place, .. } = &op.kind
+            {
+                out.extend(&place_roots(rel, body, place));
+                if let Some(t) = rel.place_ty(&body.locals, place) {
+                    out.extend(&TySet::one(t));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The blocks that contend with the target `t` of the block `site`: they may overlap with it and lock storage that
+/// may be the same, in a conflicting mode.
+fn contenders(alive: &Aliveness, targets: &HashMap<InstrId, Vec<Target>>, site: InstrId, t: &Target) -> Vec<InstrId> {
+    let mut out: Vec<InstrId> = alive
+        .sites
+        .iter()
+        .map(|s| s.id)
+        .filter(|other| alive.may_overlap(site, *other))
+        .filter(|other| targets[other].iter().any(|u| (t.exclusive || u.exclusive) && t.may_alias(u)))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Why the lock of `t` in the block `site` stays: the blocks it contends with.
+fn contention_reasons(
+    t: &Target,
+    site: InstrId,
+    others: &[InstrId],
+    alive: &Aliveness,
+    locate: &dyn Fn(InstrId) -> String,
+) -> Vec<Reason> {
+    let mut reasons = Vec::new();
+    if others.contains(&site) {
+        let why = format!("several contexts may run this block on {} at the same time", t.name);
+        reasons.push(Reason::new(ReasonKind::Threads, why));
+    }
+    let other: Vec<&InstrId> = others.iter().filter(|o| **o != site).collect();
+    if let Some(first) = other.first() {
+        let more = match other.len() - 1 {
+            0 => String::new(),
+            n => format!(" (and {n} more)"),
+        };
+        let unbounded = if alive.unbounded > 0 { "; a context whose promise leaves its function may run at any time" } else { "" };
+        let why = format!(
+            "another thread may be in the `lock` block at {}{more} while this block locks {}{unbounded}",
+            locate(**first),
+            t.name
+        );
+        reasons.push(Reason::new(ReasonKind::Threads, why));
+    }
+    reasons
+}
+
+/// Removes the targets of the block `site` that are not in `kept` from its acquisition and its releases.
+fn rewrite(body: &mut Body, site: &LockSite, kept: &[(Place, bool)]) {
+    let (b, k) = site.at;
+    if let StatementKind::Rt(op) = &mut body.blocks[b].statements[k].kind
+        && let RtOpKind::AcquireLocks { targets } = &mut op.kind
+    {
+        *targets = kept.to_vec();
+    }
+    for (b, k) in &site.releases {
+        if let StatementKind::ReleaseLocks { targets } = &mut body.blocks[*b].statements[*k].kind {
+            *targets = kept.to_vec();
+        }
+    }
+}
+
+/// The lock blocks of one global that become atomic accesses: per block, the link binding and its lowering.
+type AtomicBlocks = HashMap<InstrId, (Local, AtomicLock)>;
+
+/// The shared-mutable globals that need no lock (see the module documentation), with their contended blocks.
+fn atomic_globals(
+    rel: &TypeRel,
+    bodies: &HashMap<DefId, Body>,
+    alive: &Aliveness,
+    targets: &HashMap<InstrId, Vec<Target>>,
+    plan: &BTreeMap<InstrId, Vec<Lowering>>,
+) -> HashMap<DefId, AtomicBlocks> {
+    // the globals with a contended target
+    let mut candidates: BTreeSet<DefId> = BTreeSet::new();
+    for site in &alive.sites {
+        for (t, l) in targets[&site.id].iter().zip(&plan[&site.id]) {
+            if let (Root::Global(g), Lowering::Kept(r)) = (&t.root, l)
+                && r.iter().all(|r| r.kind == ReasonKind::Threads)
+                && matches!(rel.kind(rel.tcx.static_ty(*g)), TyKind::Int(_) | TyKind::Bool)
+            {
+                candidates.insert(*g);
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    'globals: for g in candidates {
+        let mut blocks = AtomicBlocks::new();
+        for site in &alive.sites {
+            let ts = &targets[&site.id];
+            let named = |t: &Target| matches!(t.root, Root::Global(d) if d == g);
+            let ty = TySet::one(rel.tcx.static_ty(g));
+            // the lock may be taken through a link: it must exist
+            if ts.iter().any(|t| !matches!(t.root, Root::Global(_)) && t.types.intersects(&ty)) {
+                continue 'globals;
+            }
+            let Some(i) = ts.iter().position(named) else { continue };
+            if plan[&site.id][i] == Lowering::Erased {
+                continue;
+            }
+            let body = &bodies[&site.id.item];
+            match (ts.len(), shape::atomic_block(body, site, g)) {
+                (1, Some(lock)) => {
+                    blocks.insert(site.id, lock);
+                }
+                _ => continue 'globals,
+            }
+        }
+        out.insert(g, blocks);
+    }
+    out
+}
+
+/// Whether a deadlock check remains among the verdicts: then erased blocks are still counted as held locks.
+pub(crate) fn deadlock_check_remains(verdicts: &HashMap<InstrId, Verdict>) -> bool {
+    verdicts.iter().any(|(id, v)| id.kind == RtKind::DeadlockCheck && matches!(v, Verdict::Residual(_)))
+}
+
+/// The shape of a `lock` block that is one atomic access.
+mod shape {
+    use super::*;
+
+    /// The link binding of the block `site` on the global `g` and its atomic lowering, if the block has the shape:
+    /// it lies in one basic block, binds one link to the global (and counts it) and otherwise only computes on locals of its
+    /// function — reading the global through the link (after a write, what the block wrote), and, in a write
+    /// block, assigning to it exactly once, before any read outside of that assignment.
+    pub(super) fn atomic_block(body: &Body, site: &LockSite, g: DefId) -> Option<(Local, AtomicLock)> {
+        let (b, first) = site.at;
+        let &[(rb, last)] = site.releases.as_slice() else { return None };
+        if rb != b {
+            return None;
+        }
+        let exclusive = site.targets[0].1;
+        let mut binding: Option<Local> = None;
+        let mut writes = 0;
+        for st in &body.blocks[b].statements[first + 1..last] {
+            match &st.kind {
+                StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop => {}
+                // the end of the binding's link (its lifetime check, if any, concerns the binding itself)
+                StatementKind::DestroyGroup { places, .. }
+                    if binding.is_some() && places.iter().all(|p| p.whole_local() == binding) => {}
+                // the count of the binding's link (bookkeeping on the header of the global)
+                StatementKind::Rt(op)
+                    if matches!(&op.kind, RtOpKind::Retain { link } | RtOpKind::Release { link }
+                        if binding.is_some() && link.whole_local() == binding) => {}
+                StatementKind::Assign(dest, Rvalue::Link { place, .. })
+                    if binding.is_none() && place.global == Some(g) && place.projection.is_empty() =>
+                {
+                    binding = Some(dest.whole_local()?);
+                }
+                StatementKind::Assign(dest, rv) => {
+                    let link = binding?;
+                    let cell = Place { local: link, projection: vec![Projection::Deref], global: None };
+                    let reads_cell = rv.operands().iter().any(|o| o.place() == Some(&cell));
+                    if !computes(rv, &cell) {
+                        return None;
+                    }
+                    if *dest == cell {
+                        writes += 1;
+                        if !exclusive || writes > 1 {
+                            return None;
+                        }
+                    } else if !local_place(dest, link) || (reads_cell && exclusive && writes == 0) {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+        }
+        let link = binding?;
+        (!exclusive || writes == 1).then_some((link, AtomicLock { global: g, write: exclusive }))
+    }
+
+    /// Whether the rvalue only computes on constants, places in locals and the locked cell.
+    fn computes(rv: &Rvalue, cell: &Place) -> bool {
+        let simple = matches!(
+            rv,
+            Rvalue::Use(_) | Rvalue::Unary(..) | Rvalue::Binary(..) | Rvalue::UncheckedBinary(..) | Rvalue::Cast(..)
+        );
+        let link = cell.local;
+        simple
+            && rv.operands().into_iter().all(|o| match o {
+                Operand::Const(_) => true,
+                Operand::Copy(p) | Operand::Move(p) => p == cell || local_place(p, link),
+            })
+    }
+
+    /// Whether the place lies in the frame storage of a local other than the link binding `link`.
+    fn local_place(p: &Place, link: Local) -> bool {
+        p.global.is_none() && !p.has_deref() && !p.uses_local(link)
+    }
+}

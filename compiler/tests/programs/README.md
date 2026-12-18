@@ -11,6 +11,7 @@ Each `.oof` file is compiled and run by `tests/programs.rs`. Directives in comme
 | `//@ report: TEXT` | the text instrumentation report (`--report`) must contain TEXT |
 | `//@ report-all: TEXT` | the text report with the operations the program writes itself (`--report=all`: `lock` blocks, `assume`) must contain TEXT |
 | `//@ hbc: full` | compile with full instrumentation (no static elimination); used for programs whose violation the optimizing analysis would reject at compile time |
+| `//@ atomic-locks` | compile with `--atomic-locks` (contended `lock` blocks that are one access to a one-word global become atomic accesses) |
 | `//@ hbc: optimized` | compile with optimized instrumentation only, without the differential run below; used for programs whose fully instrumented build would be too slow at the size they need (e.g. destroying structures millions of nodes deep) |
 
 Programs without `//@ hbc: full` are compiled twice — with optimized hybrid borrow checking (default) and with full
@@ -19,7 +20,7 @@ violation the optimized analysis refutes at compile time keep `//@ hbc: full` (s
 have a `*_refuted.oof` twin with `//@ compile-fail`. The report of `dlist.oof` is snapshot-tested in `tests/report.rs`
 (`tests/snapshots/dlist.report`, regenerate with `UPDATE_SNAPSHOTS=1`).
 
-The concurrent programs (`concurrency_*.oof` with `//@ run`) are additionally built with ThreadSanitizer
+The concurrent programs (`//@ run` programs that start contexts or use `smu` storage) are additionally built with ThreadSanitizer
 (`OOFC_CFLAGS=-fsanitize=thread`) in both modes and must run without race reports (test
 `concurrent_programs_are_race_free`, skipped if the C compiler cannot build with ThreadSanitizer).
 The programs that manage raw memory (`//@ run` programs calling `malloc`) are built with AddressSanitizer

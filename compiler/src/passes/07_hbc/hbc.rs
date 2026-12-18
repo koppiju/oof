@@ -128,11 +128,19 @@ pub struct Settings {
     /// the runtime lowering of the ownership checks: it decides which bookkeeping (`o`) and which header fields
     /// the remaining checks need
     pub ownership_repr: OwnershipRepr,
+    /// whether contended `lock` blocks that are one access to a one-word global become atomic accesses
+    /// (`--atomic-locks`, off by default: D186)
+    pub atomic_locks: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { mode: HbcMode::default(), cycle_checks: true, ownership_repr: OwnershipRepr::default() }
+        Settings {
+            mode: HbcMode::default(),
+            cycle_checks: true,
+            ownership_repr: OwnershipRepr::default(),
+            atomic_locks: false,
+        }
     }
 }
 
@@ -159,6 +167,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     emptiness::remove_obligations(&mut mir.bodies);
     conditions::remove_obligations(&mut mir.bodies);
     let mut root_headers = RootHeaders::default();
+    let mut locks = concurrency::locks::Lowered::default();
     let mut disabled = HashSet::new();
     if settings.mode == HbcMode::Optimized {
         // calls through function pointers become direct calls of their targets (D155): the analyses join over them
@@ -170,7 +179,8 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     if settings.mode == HbcMode::Optimized {
         let mut hbc =
             Hbc { program, rel: &rel, plan: &plan, verdicts: &mut verdicts, observers: &mut observers, diags: &mut diags };
-        let counted = hbc.optimize(mir, &failure_free, settings.cycle_checks, &mut disabled);
+        let counted;
+        (counted, locks) = hbc.optimize(mir, &failure_free, settings, &mut disabled);
         root_headers = headers::root_headers(&rel, &mir.bodies, &counted, &plan);
     } else if !settings.cycle_checks {
         disabled = cycle_checks(mir);
@@ -193,7 +203,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         })
         .collect();
     HbcOutput {
-        table: InstrTable { mode: settings.mode, entries, disabled },
+        table: InstrTable { mode: settings.mode, entries, disabled, locks: locks.summary, lock_blocks: locks.blocks },
         diags,
         headers: root_headers,
         ownership: plan,
@@ -286,17 +296,17 @@ impl Hbc<'_, '_> {
     }
 
     /// Classifies all operations and erases the proven ones, phase by phase (see the module documentation).
-    /// Returns the counted heap root types (`lifetime`, "Links into heap objects").
-    /// Without `cycle_checks`, the ownership checks are removed right after their classification (so that the
-    /// parent updates only they observe are erased too) and collected in `disabled`.
+    /// Returns the counted heap root types (`lifetime`, "Links into heap objects") and how the `lock` blocks are
+    /// lowered. Without cycle checks (`settings`), the ownership checks are removed right after their
+    /// classification (so that the parent updates only they observe are erased too) and collected in `disabled`.
     /// `failure_free`: the functions that cannot fail (`feasibility`).
     fn optimize(
         &mut self,
         mir: &mut MirOutput,
         failure_free: &HashSet<DefId>,
-        cycle_checks: bool,
+        settings: Settings,
         disabled: &mut HashSet<InstrId>,
-    ) -> TySet {
+    ) -> (TySet, concurrency::locks::Lowered) {
         let rel = self.rel;
         let defs = sorted_defs(&mir.bodies);
         let mut summaries = summaries::compute(rel, &mir.bodies);
@@ -319,7 +329,7 @@ impl Hbc<'_, '_> {
         self.verdicts.extend(verdicts);
         self.diags.extend(diags);
         self.prove_by_facts(&by_facts, &[RtKind::AccessCheck, RtKind::DeadlockCheck]);
-        if !cycle_checks {
+        if !settings.cycle_checks {
             *disabled = self::cycle_checks(mir);
             for id in disabled.iter() {
                 self.verdicts.insert(*id, Verdict::Proven);
@@ -341,6 +351,13 @@ impl Hbc<'_, '_> {
             self.observed_by(id, o);
         }
         self.erase(mir);
+
+        // 2b. locks that are never contended, and blocks that are one atomic access (the access checks and views
+        // that read locks are the remaining ones)
+        let count_erased = concurrency::locks::deadlock_check_remains(self.verdicts);
+        let lowering = concurrency::locks::Options { count_erased, atomic: settings.atomic_locks };
+        let mut locks = concurrency::locks::lower(rel, self.program, &mut mir.bodies, &mir.instrs, lowering);
+        self.verdicts.extend(std::mem::take(&mut locks.verdicts));
 
         // 3. lifetime and relocation checks (the metadata uses of callees are those of the remaining operations)
         summaries::compute_metadata_uses(rel, &mir.bodies, &mut summaries);
@@ -402,7 +419,7 @@ impl Hbc<'_, '_> {
 
         // 7. loop versioning (the versioned bounds checks keep their verdicts: they remain in the original loops)
         versioning::version_loops(rel, &mut mir.bodies);
-        counted
+        (counted, locks)
     }
 }
 

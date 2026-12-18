@@ -308,7 +308,7 @@ uint32_t oofrt_thread_id(void) {
 
 static uint32_t oofrt_fresh_tid(void) {
     uint32_t id = __atomic_fetch_add(&oofrt_next_tid, 1, __ATOMIC_RELAXED);
-    if (id >= (uint32_t)OOFRT_SMU_WRITER) {
+    if (id > (uint32_t)OOFRT_SMU_COUNT) {
         oofrt_panic("too many contexts", "<runtime>", 0, 0);
     }
     return id;
@@ -320,38 +320,182 @@ void oofrt_check_no_locks(const oofrt_site *site) {
     }
 }
 
-/* tries to take the lock of one smu root; false if another thread holds a conflicting lock */
-static bool oofrt_try_lock(oofrt_header *root, bool exclusive) {
-    int64_t old = __atomic_load_n(oofrt_views_of(root), __ATOMIC_RELAXED);
-    int32_t thread = oofrt_thread_views(old);
-    int32_t next;
-    if (exclusive) {
-        if (thread != OOFRT_SMU) {
-            return false;
+/* Fair reader-writer locks of shared-mutable roots (D183; the abstract protocol is proven in the concurrency
+ * mechanisation of the research repository, `FairLock`: exclusion, no overtaking, every waiting thread gets the lock
+ * after a bounded number of releases). The lock is the thread half of the root's view word: OOFRT_SMU, then either
+ * OOFRT_SMU_WRITER plus the writer's id or the number of readers, and OOFRT_SMU_PARKED while threads wait.
+ *
+ * - Fast paths, one compare-and-swap: a thread takes the lock if nobody waits and the lock is compatible; a holder
+ *   gives it up if nobody waits, or if it is a reader and other readers remain.
+ * - Waiting: a thread that cannot take the lock after a short spin locks the parking bucket of the root (a static
+ *   table keyed by the root's address), sets the parked bit, appends a waiter record that lives in its own frame and
+ *   waits on the record's state word (`oofport_wait`).
+ * - Hand-off: the last holder that sees the parked bit does not free the lock. Under the bucket's mutex it grants
+ *   the lock to the longest compatible prefix of the root's queue (one writer, or a run of readers), stores the new
+ *   lock word (with the parked bit iff threads still wait) and wakes exactly the granted threads. While the parked
+ *   bit is set, arriving threads queue behind the waiting ones, readers on a read-held lock too: a writer gets in
+ *   while readers keep arriving.
+ *
+ * Acquiring a lock is not a cancellation point (D183): a cancelled context that waits for a lock takes it and runs
+ * its block, which is short (it cannot wait, D45). Changes of the low half of the word (held views of match arms)
+ * never make a lock available, so a wait needs no time bound. */
+
+/* whether a lock whose thread half (without the parked bit) is `held` can be taken in the given mode */
+static bool oofrt_lock_free_for(int32_t held, bool exclusive) {
+    int32_t count = held & OOFRT_SMU_COUNT;
+    return !(held & OOFRT_SMU_WRITER) && (exclusive ? count == 0 : count < OOFRT_SMU_COUNT);
+}
+
+/* the thread half of a lock in the state `held` after the thread `tid` took it */
+static int32_t oofrt_lock_taken(int32_t held, bool exclusive, uint32_t tid) {
+    return exclusive ? OOFRT_SMU | OOFRT_SMU_WRITER | (int32_t)tid : held + 1;
+}
+
+/* replaces the thread half of the view word `*old` of `root` by `thread` if the word is still `*old` */
+static bool oofrt_lock_update(oofrt_header *root, int64_t *old, int32_t thread) {
+    int64_t next = oofrt_views(oofrt_lock_views(*old), thread);
+    return __atomic_compare_exchange_n(oofrt_views_of(root), old, next, true, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+}
+
+typedef struct oofrt_lock_waiter {
+    oofrt_header *root;
+    bool exclusive;
+    uint32_t tid;
+    /* 0 while waiting, 1 once the lock has been handed over */
+    uint32_t granted;
+    struct oofrt_lock_waiter *next;
+} oofrt_lock_waiter;
+
+/* the waiting threads of the roots that hash to the bucket, in the order of their arrival */
+typedef struct {
+    oofrt_mutex mutex;
+    oofrt_lock_waiter *head, *tail;
+} oofrt_lock_bucket;
+
+#define OOFRT_LOCK_BUCKETS 64
+static oofrt_lock_bucket oofrt_lock_buckets[OOFRT_LOCK_BUCKETS];
+
+static oofrt_lock_bucket *oofrt_lock_bucket_of(oofrt_header *root) {
+    return &oofrt_lock_buckets[((uintptr_t)root >> 4) % OOFRT_LOCK_BUCKETS];
+}
+
+/* what the thread that hands a lock over gives up itself */
+typedef enum { OOFRT_GIVES_NOTHING, OOFRT_GIVES_READ, OOFRT_GIVES_WRITE } oofrt_gives;
+
+/* Grants the lock of `root` to the longest compatible prefix of its queue, after the caller gave up what `gives`
+ * says, and wakes the granted threads. The bucket is locked. While the parked bit is set the lock word changes only
+ * here and by readers that leave while others remain (a decrement), which the compare-and-swap loop absorbs. */
+static void oofrt_hand_over(oofrt_lock_bucket *b, oofrt_header *root, oofrt_gives gives) {
+    int64_t old = __atomic_load_n(oofrt_views_of(root), __ATOMIC_ACQUIRE);
+    size_t take;
+    for (;;) {
+        int32_t held = oofrt_thread_views(old) & ~OOFRT_SMU_PARKED;
+        if (gives == OOFRT_GIVES_WRITE) {
+            held = OOFRT_SMU;
+        } else if (gives == OOFRT_GIVES_READ) {
+            held -= 1;
         }
-        next = OOFRT_SMU | OOFRT_SMU_WRITER | (int32_t)oofrt_thread_id();
-    } else {
-        if ((thread & OOFRT_SMU_WRITER) || (thread & OOFRT_SMU_COUNT) == OOFRT_SMU_COUNT) {
-            return false;
+        bool rest = false;
+        take = 0;
+        for (oofrt_lock_waiter *w = b->head; w; w = w->next) {
+            if (w->root != root) {
+                continue;
+            }
+            if (!rest && oofrt_lock_free_for(held, w->exclusive)) {
+                held = oofrt_lock_taken(held, w->exclusive, w->tid);
+                take++;
+            } else {
+                rest = true;
+            }
         }
-        next = thread + 1;
+        if (oofrt_lock_update(root, &old, held | (rest ? OOFRT_SMU_PARKED : 0))) {
+            break;
+        }
     }
-    int64_t new_views = oofrt_views(oofrt_lock_views(old), next);
-    int64_t *views = oofrt_views_of(root);
-    return __atomic_compare_exchange_n(views, &old, new_views, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+    oofrt_lock_waiter *granted = NULL, **granted_tail = &granted, *prev = NULL;
+    for (oofrt_lock_waiter *w = b->head; w && take;) {
+        oofrt_lock_waiter *next = w->next;
+        if (w->root == root) {
+            *(prev ? &prev->next : &b->head) = next;
+            if (b->tail == w) {
+                b->tail = prev;
+            }
+            w->next = NULL;
+            *granted_tail = w;
+            granted_tail = &w->next;
+            take--;
+        } else {
+            prev = w;
+        }
+        w = next;
+    }
+    while (granted) {
+        oofrt_lock_waiter *w = granted;
+        granted = w->next; /* read before the store: the waiter's frame may be gone right after it */
+        __atomic_store_n(&w->granted, 1, __ATOMIC_RELEASE);
+        oofport_wake(&w->granted, false);
+    }
+}
+
+#define OOFRT_LOCK_SPINS 64
+
+static void oofrt_acquire(oofrt_header *root, bool exclusive) {
+    uint32_t tid = oofrt_thread_id();
+    int64_t old = __atomic_load_n(oofrt_views_of(root), __ATOMIC_RELAXED);
+    for (unsigned spins = 0; spins < OOFRT_LOCK_SPINS; spins++) {
+        int32_t held = oofrt_thread_views(old);
+        if (held & OOFRT_SMU_PARKED) {
+            break; /* threads wait already: queue behind them */
+        }
+        if (oofrt_lock_free_for(held, exclusive)) {
+            if (oofrt_lock_update(root, &old, oofrt_lock_taken(held, exclusive, tid))) {
+                return;
+            }
+        } else {
+            old = __atomic_load_n(oofrt_views_of(root), __ATOMIC_RELAXED);
+        }
+    }
+    oofrt_lock_bucket *b = oofrt_lock_bucket_of(root);
+    oofrt_lock_waiter me = {root, exclusive, tid, 0, NULL};
+    oofrt_mutex_lock(&b->mutex);
+    old = __atomic_load_n(oofrt_views_of(root), __ATOMIC_ACQUIRE);
+    for (;;) {
+        int32_t held = oofrt_thread_views(old);
+        if (!(held & OOFRT_SMU_PARKED) && oofrt_lock_free_for(held, exclusive)) {
+            /* the lock became free and nobody waits: take it (the queue of the root is empty) */
+            if (oofrt_lock_update(root, &old, oofrt_lock_taken(held, exclusive, tid))) {
+                oofrt_mutex_unlock(&b->mutex);
+                return;
+            }
+        } else if ((held & OOFRT_SMU_PARKED) || oofrt_lock_update(root, &old, held | OOFRT_SMU_PARKED)) {
+            break;
+        }
+    }
+    *(b->tail ? &b->tail->next : &b->head) = &me;
+    b->tail = &me;
+    /* a holder that gave the lock up before the parked bit was set did not hand it over: grant it now if possible */
+    oofrt_hand_over(b, root, OOFRT_GIVES_NOTHING);
+    oofrt_mutex_unlock(&b->mutex);
+    while (!__atomic_load_n(&me.granted, __ATOMIC_ACQUIRE)) {
+        oofport_wait(&me.granted, 0, 0);
+    }
 }
 
 static void oofrt_release_lock(oofrt_header *root, bool exclusive) {
     int64_t old = __atomic_load_n(oofrt_views_of(root), __ATOMIC_RELAXED);
     for (;;) {
-        int32_t thread = oofrt_thread_views(old);
-        int32_t next = exclusive ? OOFRT_SMU : thread - 1;
-        int64_t new_views = oofrt_views(oofrt_lock_views(old), next);
-        int64_t *views = oofrt_views_of(root);
-        if (__atomic_compare_exchange_n(views, &old, new_views, true, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+        int32_t held = oofrt_thread_views(old);
+        if ((held & OOFRT_SMU_PARKED) && (exclusive || (held & OOFRT_SMU_COUNT) == 1)) {
+            break; /* the last holder hands the lock over to the waiting threads */
+        }
+        if (oofrt_lock_update(root, &old, exclusive ? OOFRT_SMU : held - 1)) {
             return;
         }
     }
+    oofrt_lock_bucket *b = oofrt_lock_bucket_of(root);
+    oofrt_mutex_lock(&b->mutex);
+    oofrt_hand_over(b, root, exclusive ? OOFRT_GIVES_WRITE : OOFRT_GIVES_READ);
+    oofrt_mutex_unlock(&b->mutex);
 }
 
 /* The distinct roots of a lock block in address order (the global acquisition order), each with its strongest
@@ -383,32 +527,6 @@ static size_t oofrt_lock_order(oofrt_header **roots, const bool *exclusive, size
 
 #define OOFRT_MAX_LOCKS 64
 
-/* Waiting for a lock: a thread that fails to take a lock a few times waits on the global sequence number of
- * lock releases. It registers as a waiter, reads the sequence number and tries once more before it waits, and every
- * release that finds a waiter increments the number and wakes the waiters, so a release after the last try is
- * never missed. A wait is also bounded (1 ms), because other changes of a root's views (the end of a held view of
- * a match arm) can make a lock available without a release. */
-static uint32_t oofrt_lock_seq;
-static uint32_t oofrt_lock_waiters;
-
-static void oofrt_acquire(oofrt_header *root, bool exclusive) {
-    for (unsigned tries = 0; !oofrt_try_lock(root, exclusive); tries++) {
-        if (tries < 64) {
-            continue;
-        }
-        __atomic_add_fetch(&oofrt_lock_waiters, 1, __ATOMIC_SEQ_CST);
-        uint32_t seq = __atomic_load_n(&oofrt_lock_seq, __ATOMIC_SEQ_CST);
-        bool taken = oofrt_try_lock(root, exclusive);
-        if (!taken) {
-            oofport_wait(&oofrt_lock_seq, seq, 1000000);
-        }
-        __atomic_sub_fetch(&oofrt_lock_waiters, 1, __ATOMIC_SEQ_CST);
-        if (taken) {
-            return;
-        }
-    }
-}
-
 void oofrt_lock(oofrt_header **roots, const bool *exclusive, size_t n, const oofrt_site *site) {
     oofrt_header *order[OOFRT_MAX_LOCKS];
     bool modes[OOFRT_MAX_LOCKS];
@@ -422,6 +540,25 @@ void oofrt_lock(oofrt_header **roots, const bool *exclusive, size_t n, const oof
     oofrt_held_locks += 1;
 }
 
+void oofrt_lock1(oofrt_header *root, bool exclusive, const oofrt_site *site) {
+    (void)site;
+    oofrt_acquire(root, exclusive);
+    oofrt_held_locks += 1;
+}
+
+void oofrt_unlock1(oofrt_header *root, bool exclusive) {
+    oofrt_release_lock(root, exclusive);
+    oofrt_held_locks -= 1;
+}
+
+void oofrt_hold(void) {
+    oofrt_held_locks += 1;
+}
+
+void oofrt_unhold(void) {
+    oofrt_held_locks -= 1;
+}
+
 void oofrt_unlock(oofrt_header **roots, const bool *exclusive, size_t n) {
     oofrt_header *order[OOFRT_MAX_LOCKS];
     bool modes[OOFRT_MAX_LOCKS];
@@ -430,12 +567,6 @@ void oofrt_unlock(oofrt_header **roots, const bool *exclusive, size_t n) {
         oofrt_release_lock(order[i], modes[i]);
     }
     oofrt_held_locks -= 1;
-    /* a full fence orders the releases before the read of the waiters (see `oofrt_acquire`) */
-    __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    if (__atomic_load_n(&oofrt_lock_waiters, __ATOMIC_RELAXED)) {
-        __atomic_add_fetch(&oofrt_lock_seq, 1, __ATOMIC_RELAXED);
-        oofport_wake(&oofrt_lock_seq, true);
-    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -447,6 +578,10 @@ struct oofrt_task {
     uint32_t id;
     /* set by `oofrt_task_cancel`, read by `context::cancelled()` in the task */
     bool cancelled;
+    /* the context that joins (or cancels) the task, NULL before the join or if `main` joins it. A join is a
+     * cancellation point (D183): the task observes the cancellation of its joiner (`oofrt_cancelled`). The joiner
+     * waits in the join until the task has finished, so it outlives every read of this field by the task */
+    oofrt_task *joiner;
     void (*run)(void *env);
     void *env;
     void *result;
@@ -520,6 +655,7 @@ void oofrt_task_start(oofrt_task *task) {
 }
 
 void oofrt_task_join(oofrt_task *task) {
+    __atomic_store_n(&task->joiner, oofrt_current_task, __ATOMIC_RELEASE);
     if (oofport_thread_join(task->thread) != 0) {
         oofrt_panic("cannot join the thread of a context", "<runtime>", 0, 0);
     }
@@ -545,7 +681,13 @@ void oofrt_task_free(oofrt_task *task) {
 }
 
 bool oofrt_cancelled(void) {
-    return oofrt_current_task && __atomic_load_n(&oofrt_current_task->cancelled, __ATOMIC_RELAXED);
+    /* the chain of joiners: each one waits in its join for the one before, so all of them are alive */
+    for (oofrt_task *t = oofrt_current_task; t; t = __atomic_load_n(&t->joiner, __ATOMIC_ACQUIRE)) {
+        if (__atomic_load_n(&t->cancelled, __ATOMIC_RELAXED)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */

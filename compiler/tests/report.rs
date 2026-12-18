@@ -172,8 +172,63 @@ fn explicit_locks_are_not_counted_in_the_summary() {
     };
     let default = run("--report");
     assert!(default.contains("2 of 2 runtime operations eliminated statically"), "{default}");
+    // listed on request; here no other context exists, so the block acquires nothing and counts as eliminated
     let all = run("--report=all");
-    assert!(all.contains("2 of 3 runtime operations eliminated statically"), "{all}");
+    assert!(all.contains("3 of 3 runtime operations eliminated statically"), "{all}");
+    assert!(all.contains("locks: 1 `lock` block: 1 never contended (no lock), 0 atomic, 0 acquire a lock"), "{all}");
+}
+
+/// A `lock` block that still acquires a lock names a block it contends with, and how to avoid the lock.
+#[test]
+fn kept_locks_name_their_contenders() {
+    let (stdout, stderr) = check_output("locks_kept.oof", &["--report=all", "--diagnostics=plain"]);
+    let all = stdout + &stderr;
+    assert!(all.contains("several contexts may run this block on `log` at the same time"), "{all}");
+    assert!(all.contains("another thread may be in the `lock` block at locks_kept.oof:19:5 (in `main`)"), "{all}");
+    assert!(all.contains("use the storage only while no other context that locks it runs"), "{all}");
+    assert!(!default_report("locks_kept.oof").contains("locks:"));
+}
+
+/// The JSON report lists every `lock` block on shared-mutable storage with what it costs, target by target, also
+/// without `--report=all` (D186); the text report only counts them, and only with `--report=all`.
+#[test]
+fn json_lists_every_lock_block_with_its_lowering() {
+    let (stdout, _) = check_output("locks_kept.oof", &["--report=json"]);
+    let json: serde_json::Value = serde_json::from_str(&stdout[stdout.find('{').expect("JSON")..]).expect("JSON");
+    let blocks = json["locks"].as_array().expect("a list of lock blocks");
+    let all: Vec<(&str, &str)> =
+        blocks.iter().map(|b| (b["item"].as_str().unwrap(), b["lowering"].as_str().unwrap())).collect();
+    assert_eq!(all, [("note", "lock"), ("main", "lock"), ("main", "none")]);
+    // the block of `main` that runs beside the contexts locks `log`, but nothing contends for `counter`
+    let targets: Vec<(&str, &str)> = blocks[1]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["target"].as_str().unwrap(), t["lowering"].as_str().unwrap()))
+        .collect();
+    assert_eq!(targets, [("`log`", "lock"), ("`counter`", "none")]);
+    assert_eq!(blocks[1]["location"], "locks_kept.oof:19:5");
+    assert!(json["summary"].get("locks").is_none(), "counted only with --report=all");
+    assert!(!default_report("locks_kept.oof").contains("locks:"));
+}
+
+/// With `--atomic-locks`, the contended single-access blocks of a one-word global become atomic accesses.
+#[test]
+fn atomic_locks_are_reported_with_the_option_only() {
+    let summary = |flags: &[&str]| {
+        let (stdout, stderr) = check_output("locks_atomic.oof", flags);
+        stdout + &stderr
+    };
+    let with = summary(&["--report=all", "--atomic-locks"]);
+    assert!(with.contains("locks: 2 `lock` blocks: 1 never contended (no lock), 1 atomic, 0 acquire a lock"), "{with}");
+    let without = summary(&["--report=all"]);
+    assert!(without.contains("locks: 2 `lock` blocks: 1 never contended (no lock), 0 atomic, 1 acquire a lock"), "{without}");
+}
+
+/// The report without the operations the program writes itself.
+fn default_report(program: &str) -> String {
+    let (stdout, stderr) = check_output(program, &["--report"]);
+    stdout + &stderr
 }
 
 /// The advice on an access check is worded after what holds the view it conflicts with, and labels where the running

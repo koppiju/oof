@@ -1,0 +1,18 @@
+//@ run
+// The promise leaves the function that starts the context: the context may run at any time.
+//@ report-all: a context whose promise leaves its function may run at any time
+use std.io
+
+smu [i64] xs = new [i64]
+
+Promise[u0] start() {
+    context { for i in 0..100 { lock xs as mut x { x.push(i as i64) } } }
+}
+
+u8 main() {
+    p := start()
+    lock xs as mut x { x.push(1) }
+    p->join()
+    lock xs as x { io::println(f"{x.len}") }
+    0
+}

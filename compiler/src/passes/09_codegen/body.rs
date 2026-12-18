@@ -209,7 +209,10 @@ impl Cx<'_> {
             let origin = stmt.origin;
             match &stmt.kind {
                 StatementKind::Assign(place, rv) => {
-                    let code = self.assign(f, place, rv, origin);
+                    let code = match self.atomic_access(f, place, rv, origin) {
+                        Some(code) => code,
+                        None => self.assign(f, place, rv, origin),
+                    };
                     if !code.is_empty() {
                         let _ = writeln!(f.out, "    {code}");
                     }
@@ -229,8 +232,10 @@ impl Cx<'_> {
                     }
                 }
                 StatementKind::ReleaseLocks { targets } => {
-                    let args = self.lock_args(f, targets);
-                    let _ = writeln!(f.out, "    oofrt_unlock({args});");
+                    let code = self.unlock(f, targets);
+                    if !code.is_empty() {
+                        let _ = writeln!(f.out, "    {code}");
+                    }
                 }
                 // obligations are proven (and removed) by hybrid borrow checking
                 StatementKind::EmptyObligation(_)
