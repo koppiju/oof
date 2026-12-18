@@ -1,0 +1,38 @@
+//@ panic: runtime check L
+// NEGATIVE: no swap: the locals that hold links to elements are given the heads of two lists, and `replace` through
+// them moves the nodes of one list into the other.
+use std.io
+struct Node(i64 id, ?*mut Node next)
+struct List(?*mut Node head, ?&mut Node tail)
+impl List {
+    u0 mut.push(i64 id) {
+        n := new Node(id, none)
+        link := &mut *n
+        if some(t) = this.tail { t.next = n } else { this.head = n }
+        this.tail = some(link)
+    }
+}
+u0 evil(&mut List a, &mut List b) {
+    mut arr := new [?*mut Node]
+    arr.push(none)
+    arr.push(none)
+    mut la := &mut arr[0]
+    mut lb := &mut arr[1]
+    pa := &mut la
+    *pa = &mut a.head
+    pb := &mut lb
+    *pb = &mut b.head
+    x := replace(la, none)
+    discard replace(lb, x)
+}
+u8 main() {
+    mut l := List(none, none)
+    l.push(1)
+    l.push(2)
+    {
+        mut m := List(none, none)
+        evil(&mut l, &mut m)
+    }
+    if some(t) = l.tail { io::println(f"tail {t.id}") }
+    0
+}

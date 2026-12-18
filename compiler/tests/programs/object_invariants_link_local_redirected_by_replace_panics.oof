@@ -1,0 +1,36 @@
+//@ panic: runtime check L
+// NEGATIVE: the locals that hold links to elements are given the heads of two lists by `replace` on the locals.
+use std.io
+struct Node(i64 id, ?*mut Node next)
+struct List(?*mut Node head, ?&mut Node tail)
+impl List {
+    u0 mut.push(i64 id) {
+        n := new Node(id, none)
+        link := &mut *n
+        if some(t) = this.tail { t.next = n } else { this.head = n }
+        this.tail = some(link)
+    }
+}
+u0 evil(&mut List a, &mut List b) {
+    mut arr := new [?*mut Node]
+    arr.push(none)
+    arr.push(none)
+    mut la := &mut arr[0]
+    mut lb := &mut arr[1]
+    discard replace(&mut la, &mut a.head)
+    discard replace(&mut lb, &mut b.head)
+    swap(la, lb)
+}
+u8 main() {
+    mut l := List(none, none)
+    l.push(1)
+    l.push(2)
+    {
+        mut m := List(none, none)
+        m.push(3)
+        m.push(4)
+        evil(&mut l, &mut m)
+    }
+    if some(t) = l.tail { io::println(f"tail {t.id}") }
+    0
+}

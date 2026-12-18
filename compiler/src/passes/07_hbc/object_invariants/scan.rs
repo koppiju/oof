@@ -364,7 +364,8 @@ impl Scan<'_> {
 }
 
 /// The locals of a body that only ever hold a link taken of one kind of place: every assignment to them is such a
-/// link (a parameter is assigned by the caller).
+/// link (a parameter is assigned by the caller), and nothing points to the local itself, so no write through a pointer
+/// gives it another link.
 pub(super) struct Links {
     /// links taken of an element (of a buffer, a slice or an array; [`Written::Element`])
     pub elements: BTreeSet<Local>,
@@ -391,6 +392,10 @@ impl Links {
                     }
                     _ => {}
                 }
+                // (a local whose own storage is linked can be given another link through that link)
+                if let StatementKind::Assign(_, rvalue) = &st.kind {
+                    others.extend(storage_linked(rvalue));
+                }
             }
             if let TerminatorKind::Call { destination, .. } = &bb.terminator.kind {
                 others.insert(destination.local);
@@ -412,6 +417,17 @@ impl Links {
     /// Whether the operand is a local that holds links to variables of the function.
     fn to_variable(&self, o: &Operand) -> bool {
         o.place().and_then(Place::whole_local).is_some_and(|l| self.variables.contains(&l))
+    }
+}
+
+/// The local whose own storage the rvalue takes a link, a raw pointer or a slice of (a place that reaches the
+/// storage through a pointer is storage of something else).
+fn storage_linked(rvalue: &Rvalue) -> Option<Local> {
+    match rvalue {
+        Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. } => {
+            (!place.projection.contains(&Projection::Deref)).then_some(place.local)
+        }
+        _ => None,
     }
 }
 
