@@ -1,0 +1,19 @@
+//@ compile-fail: value of linear type `Job` must be consumed: call `Job::drop`
+// Moving a field out of a value of a linear type whose destructor the compiler provides consumes the value like
+// unpacking it; but on the path that only reads a field the value is still intact and must be consumed there too.
+use std.io
+
+@linear
+struct Job([u8] data, u32 id)
+
+u0 run(Job j) {
+    if j.id == 0 {
+        data := j.data
+        io::println(f"{data.len} bytes")
+    }
+}
+
+u8 main() {
+    run(Job([1u8], 0))
+    0
+}

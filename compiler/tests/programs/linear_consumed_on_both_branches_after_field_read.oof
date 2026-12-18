@@ -1,0 +1,46 @@
+//@ run
+// A linear value whose fields are read before a branch is accepted when every path consumes it: by a consuming call
+// on each branch of an `if` with `else`, in every iteration of a consuming loop, or by moving a field out (which
+// consumes a value of a linear type whose destructor the compiler provides).
+use std.io
+use src.modules.orders
+
+@linear
+struct Job([u8] data, u32 id)
+
+u0 run(Job j) {
+    if j.id == 0 {
+        data := j.data
+        io::println(f"job 0 has {data.len} bytes")
+    } else {
+        io::println(f"job {j.id} is dropped")
+        j->drop()
+    }
+}
+
+u8 main() {
+    o := orders::place(1)
+    if o.id == 0 {
+        orders::ship(o)
+    } else {
+        orders::cancel(o)
+    }
+    p := orders::place(2)
+    id := p.id
+    if id == 2 {
+        orders::ship(p)
+    } else {
+        orders::cancel(p)
+    }
+    pending := [orders::place(3), orders::place(4)]
+    for q in pending {
+        if q.id % 2 == 0 {
+            orders::ship(q)
+        } else {
+            orders::cancel(q)
+        }
+    }
+    run(Job([1u8, 2u8], 0))
+    run(Job([3u8], 7))
+    0
+}

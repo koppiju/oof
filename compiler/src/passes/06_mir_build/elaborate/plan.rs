@@ -40,6 +40,13 @@ pub(super) enum Role {
     /// only the user destructor of the partially moved struct runs, told the availability of each field; its
     /// remaining parts are destroyed by actions of their own
     Destructor(Vec<Availability>),
+    /// a marker for the [linearity](super::linearity) check, which removes it (it is never elaborated): the value,
+    /// a struct with a destructor whose parts are tracked on their own, may still be intact here (on some path
+    /// nothing has been moved out of it, e.g. it was consumed as a whole on one branch and only a field was read on
+    /// the other). If its type is linear, this destroys a linear value implicitly, even where the other actions
+    /// destroy only its remaining fields (a destructor provided by the compiler does not run on a partially moved
+    /// value).
+    Intact,
     /// the value is given up by the error-path destructor `dtor` of its type (`@implicit(on_error)`, book:
     /// `errors.md`, "Error-path destructors"), called on it like `T::drop(x)`; set by the
     /// [linearity](super::linearity) check at error exits. `payload`: the place is an optional, whose payload is
@@ -167,6 +174,9 @@ impl Analysis<'_, '_> {
         }
         match self.tcx.kind(path.ty) {
             TyKind::Struct { def, .. } => {
+                if s.maybe_whole(p) && self.has_destructor(*def, &place) {
+                    out.push(Action::new(place.clone(), Some(p), Role::Intact));
+                }
                 if s.maybe_init(p) && self.runs_destructor(*def, &place) {
                     let fields = self.field_availability(p, *def, s);
                     let flag = s.maybe_uninit(p).then_some(p);
@@ -204,8 +214,19 @@ impl Analysis<'_, '_> {
     /// linear type consumes it like destructuring), and the place is not the receiver of the struct's own explicit
     /// destructor (whose body destroys only the fields).
     fn runs_destructor(&self, def: DefId, place: &Place) -> bool {
-        self.tcx.typed.destructor(def).is_some_and(|d| !d.provided)
-            && !(self.explicit_destructor_of == Some(def) && place.whole_local() == Some(Local(1)))
+        self.tcx.typed.destructor(def).is_some_and(|d| !d.provided) && !self.own_receiver(def, place)
+    }
+
+    /// Whether destroying the intact struct `def` at `place` runs a destructor: it has one, and the place is not the
+    /// receiver of the struct's own explicit destructor.
+    fn has_destructor(&self, def: DefId, place: &Place) -> bool {
+        self.tcx.typed.destructor(def).is_some() && !self.own_receiver(def, place)
+    }
+
+    /// Whether `place` is the receiver `self` of the explicit destructor of `def` that the body is: its body
+    /// destroys only the fields.
+    fn own_receiver(&self, def: DefId, place: &Place) -> bool {
+        self.explicit_destructor_of == Some(def) && place.whole_local() == Some(Local(1))
     }
 
     /// The availability of every field of the partially moved struct `def` at path `p`, assuming the struct itself

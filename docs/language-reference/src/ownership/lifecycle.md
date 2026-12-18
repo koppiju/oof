@@ -107,8 +107,12 @@ visible at that point: the type's associated functions and the free functions of
 type, the functions of the current module taking one (*since 0.0.9-preview*; not the function the error is in), and
 `T::drop` if it is explicit and visible. Where the value is consumed on some paths only, the error also labels the
 branch on which it escapes, e.g. an `if` without `else`, with the hint to add an `else` that consumes it (*since
-0.0.9-preview*). A fix that changes the type itself, such as removing `@linear`, is suggested only in the type's own
-module. A struct or enum with a destructor is responsible for its fields: destroying it checks only the type
+0.0.9-preview*). Reading a field does not consume the value, whether in the condition (`if o.id == 0 {
+orders::ship(o) }`) or copied into a variable first, and moving a field out of a value of a type with a provided
+destructor consumes it only on the paths that do so: the value must still be consumed on every other path (*since
+0.0.9-preview*; before, a value consumed on some paths only was accepted, and destroyed implicitly on the others,
+once one of its fields had been read or moved out). A fix that changes the type itself, such as removing `@linear`,
+is suggested only in the type's own module. A struct or enum with a destructor is responsible for its fields: destroying it checks only the type
 itself, not the types of its fields.
 
 Two kinds of values hold no linear value even though their type could:

@@ -34,6 +34,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `else { orders::cancel(b) }`. Changes to the declaration of the type (removing `@linear`, adding an error-path
   destructor named `drop`) are suggested only in its own module; elsewhere the error-path hint proposes a public
   method such as `give_up`, since the destructor of a linear type is never `pub`.
+- Fixed: a linear value consumed on some paths only was accepted, and destroyed implicitly on the other paths, once
+  one of its fields had been read (`if o.id == 0 { orders::ship(o) }`, also with the field copied into a variable
+  first, or in a consuming `for` loop) or moved out on another path. Such a value is now reported like any other
+  linear value that a branch misses, with the label on that branch and the hint to add an `else` that consumes it.
 - The destructor of a linear type is always private: `pub u0 drop(Self self)` on a `@linear` type is a compile
   error now, like `@implicit pub` before, since a public destructor lets every module destroy the values and the
   type gains nothing over an affine one. The module offers public consuming functions instead

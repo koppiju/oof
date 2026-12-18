@@ -1,0 +1,12 @@
+//@ compile-fail: value of linear type `Order` must be consumed: call `modules.orders::cancel` or `modules.orders::ship`
+// A condition that reads a field of a linear value does not consume it: reading `o.id` tracks the field on its own,
+// but `o` is still intact when the condition is false, so the `if` without `else` would destroy it implicitly.
+use src.modules.orders
+
+u8 main() {
+    o := orders::place(1)
+    if o.id == 0 {
+        orders::ship(o)
+    }
+    0
+}
