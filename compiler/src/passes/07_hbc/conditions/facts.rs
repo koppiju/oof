@@ -6,7 +6,7 @@
 //! | `Le { a, b, k }` | `a = b + k` / `a = b - k` (checked arithmetic: the result is exact), the edges of a branch on a comparison | the same |
 //! | `Ne(a, b)` | the edges of a branch on `a != b` / `a == b` | the same |
 //! | `Cmp(c, op, a, b)` | `c = a op b` | the same, for `c`, `a`, `b` |
-//! | `Points(l, P)` | `l = &P` (`*l` is `P`: places through `*l` are read as places of `P`) | an assignment to `l` |
+//! | `Points(l, P)` | `l = &P` (`*l` is `P`: places through `*l` are read as places of `P`) | an assignment to `l`; any action that may change a link or owner that `P` is reached through |
 //!
 //! A value may change by an assignment to (or a move out of, or `StorageLive` of) a place it overlaps, and — if it is
 //! reached through a dereference, is a global or is a local whose address is taken — by a write through a
@@ -533,11 +533,17 @@ fn kill(s: &mut State, dead: &dyn Fn(&Val) -> bool, dead_local: &dyn Fn(Local) -
         }
     }
     let renamed = |v: &Val| subst.get(v).cloned().unwrap_or_else(|| v.clone());
+    // a link's target is known as a place: it is another place once a link or owner on the way to it changes
+    let moved = |target: &Place| {
+        let derefs = (0..target.projection.len()).filter(|k| target.projection[*k] == Projection::Deref);
+        let mut holders = derefs.map(|k| Place { projection: target.projection[..k].to_vec(), ..target.clone() });
+        holders.any(|p| dead(&Val::At(p)))
+    };
+    let stale = |f: &Fact| matches!(f, Fact::Points(l, target) if dead_local(*l) || moved(target));
     let survives = |f: &Fact| {
         let points = match f {
-            Fact::Points(l, _) => dead_local(*l),
-            Fact::Implied { fact, .. } => matches!(&**fact, Fact::Points(l, _) if dead_local(*l)),
-            _ => false,
+            Fact::Implied { fact, .. } => stale(fact),
+            f => stale(f),
         };
         !points && !f.condition().is_some_and(dead_local) && !f.vals().into_iter().any(dead)
     };
