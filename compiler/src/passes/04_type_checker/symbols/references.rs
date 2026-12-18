@@ -213,8 +213,13 @@ impl<'a> Walker<'a, '_> {
             p.cond.iter().for_each(|c| self.expr(c));
         }
         f.sig.errset.iter().for_each(|p| self.item_path(p));
-        if let Some(block) = &f.body {
-            self.with_body(self.def_of(item.id), |w| w.block(block));
+        // a library function that the program does not reach has no checked body: its names are not recorded
+        let def = self.def_of(item.id);
+        let checked = def.is_some_and(|d| self.bodies.contains_key(&d));
+        if let Some(block) = &f.body
+            && (checked || !self.program.module(self.module).is_library())
+        {
+            self.with_body(def, |w| w.block(block));
         }
     }
 

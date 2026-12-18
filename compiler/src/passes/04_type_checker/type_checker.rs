@@ -73,6 +73,7 @@ mod items;
 mod lints;
 mod named_types;
 mod place;
+mod reached_bodies;
 mod signatures;
 mod structs;
 mod symbols;
@@ -97,6 +98,7 @@ use crate::datastructures::instrumentation::{StaticDecl, StaticMode};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir;
 use crate::datastructures::span::Span;
+use crate::datastructures::library::LibraryFns;
 use crate::datastructures::types::aliases::TypeAliases;
 use crate::datastructures::types::conditions::Condition;
 use crate::datastructures::types::def::{DefId, ModuleId};
@@ -109,6 +111,11 @@ use crate::utils::diag::{Diag, Diags, Edit, Fix};
 /// Type-checks a loaded program. Errors are reported to `diags`; the result is complete (with error types and
 /// `ExprKind::Error` nodes where checking failed) even if errors were reported.
 pub fn check_program(program: &Program, diags: &mut Diags) -> Typed {
+    check_program_with(program, diags, LibraryFns::Reached)
+}
+
+/// Like [`check_program`]; `library` selects the library function bodies that are checked (see `reached_bodies`).
+pub fn check_program_with(program: &Program, diags: &mut Diags, library: LibraryFns) -> Typed {
     let mut cx = Checker::new(program, diags);
     cx.collect_items();
     cx.alias_sigs();
@@ -126,7 +133,7 @@ pub fn check_program(program: &Program, diags: &mut Diags) -> Typed {
     cx.struct_rules();
     cx.check_deferred_obligations();
     cx.check_statics();
-    cx.check_fn_bodies();
+    cx.check_fn_bodies(library);
     cx.check_test_fns();
     cx.check_main();
     cx.finish()

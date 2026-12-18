@@ -4,6 +4,7 @@ pub mod cix;
 pub mod instrumentation;
 pub mod ir;
 pub mod layout;
+pub mod library;
 pub mod span;
 pub mod stack;
 pub mod symbols;

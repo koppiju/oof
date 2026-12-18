@@ -20,7 +20,7 @@ use oof::datastructures::symbols::{Symbol, SymbolKind, SymbolTable};
 use oof::datastructures::types::ty::TyKind;
 use oof::driver::{Checked, Options, check, compile, front_end};
 use oof::passes::mir_build;
-use oof::passes::monomorphization::LibraryFns;
+use oof::datastructures::library::LibraryFns;
 use oof::passes::resolver::{DiskSources, Layer, Library};
 use oof::passes::type_checker::lint_modules;
 use oof::utils::diag::plain;
@@ -124,7 +124,7 @@ fn library_functions_cannot_panic() {
 fn the_library_has_no_warnings() {
     let mut warnings = BTreeSet::new();
     for file in library_programs() {
-        let front = front_end(&file, &DiskSources);
+        let front = front_end(&file, &DiskSources, LibraryFns::All);
         let typed = front.typed.as_ref().filter(|_| !front.has_errors());
         let typed = typed.unwrap_or_else(|| panic!("{} does not type-check", file.display()));
         let diags = lint_modules(&front.program, typed, &front.symbols, &|m| m.is_library());
@@ -145,7 +145,7 @@ fn every_public_library_item_has_a_doc_comment() {
     let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("liboof-all-modules.oof");
     let uses: String = Library::embedded().module_names().map(|m| format!("use {m}\n")).collect();
     std::fs::write(&file, format!("{uses}u8 main() {{ 0 }}\n")).unwrap();
-    let front = front_end(&file, &DiskSources);
+    let front = front_end(&file, &DiskSources, LibraryFns::All);
     let mut missing = Vec::new();
     for (_, s) in front.symbols.symbols() {
         let module = front.program.module(s.module);

@@ -364,27 +364,32 @@ fn owner_installed_into_heap_is_checked() {
 
 #[test]
 fn every_site_is_in_the_table_with_dense_ordinals() {
-    // monomorphized as by the driver, so that the bodies are those of the program and the library functions it calls
-    let b = build_monomorphized(&format!(
-        "{POINT}i32 f([i32; 4] a, usize i, usize j) {{ a[i] + a[j] }}\nu8 main() {{\n mut p := new Point(1, 2)\n &Point r = &*p\n p = new Point(3, 4)\n 0\n}}"
+    let b = build(&format!(
+        "{POINT}i32 f([i32; 4] a, usize i, usize j) {{ a[i] + a[j] }}\nu0 grow(&mut [i32] v) {{ v.push(1)\n v.pop(); }}\n\
+         u8 main() {{\n mut p := new Point(1, 2)\n &Point r = &*p\n p = new Point(3, 4)\n 0\n}}"
     ));
-    let mut seen = Vec::new();
-    for body in b.mir.bodies.values() {
-        for bb in &body.blocks {
-            for st in &bb.statements {
-                match &st.kind {
-                    StatementKind::Rt(op) => seen.push(op.id),
-                    StatementKind::DestroyGroup { check: Some(id), .. } => seen.push(*id),
-                    _ => {}
-                }
-            }
-        }
-    }
+    assert_sites_are_the_table(&b);
+    // the two bounds checks of `f` are numbered in source order
+    let f = b.pretty("f");
+    assert!(f.find("B0001").unwrap() < f.find("B0002").unwrap());
+    // the instances of generic library code too (`Map` pushes onto its growable arrays)
+    let b = build_monomorphized(
+        "use std.collections::{ Map }\nu8 main() {\n mut m := Map[u32, u32]()\n discard m.insert(1, 2)\n 0\n}",
+    );
+    assert!(b.mir.instrs.iter().any(|i| i.id.kind == RtKind::RelocationCheck), "the instances push");
+    assert_sites_are_the_table(&b);
+}
+
+/// Every instrumentation site of the MIR bodies, in statements and in the calls that perform checks themselves
+/// (the relocation check of `push`, the sites of a context start, [`mir::BasicBlock::instr_ids`]), is in the table
+/// of sites, and the table has no other entries: the report, built from the table, lists every runtime operation
+/// (T3). The ordinals per item and kind are `0..n`.
+fn assert_sites_are_the_table(b: &Built) {
+    let mut seen: Vec<_> = b.mir.bodies.values().flat_map(|body| &body.blocks).flat_map(|bb| bb.instr_ids()).collect();
     seen.sort();
     seen.dedup();
     let table: Vec<_> = b.mir.instrs.iter().map(|i| i.id).collect();
     assert_eq!(seen, table);
-    // ordinals per (item, kind) are 0..n
     let mut by: std::collections::HashMap<(u32, RtKind), Vec<u32>> = Default::default();
     for id in &table {
         by.entry((id.item.0, id.kind)).or_default().push(id.ordinal);
@@ -392,9 +397,6 @@ fn every_site_is_in_the_table_with_dense_ordinals() {
     for (_, v) in by {
         assert_eq!(v, (0..v.len() as u32).collect::<Vec<_>>());
     }
-    // the two bounds checks of `f` are numbered in source order
-    let f = b.pretty("f");
-    assert!(f.find("B0001").unwrap() < f.find("B0002").unwrap());
 }
 
 #[test]
