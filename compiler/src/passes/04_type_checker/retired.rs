@@ -3,12 +3,14 @@
 //!
 //! The table lists the functions by module and name; the type checker consults it when a call names a function a
 //! module no longer has ([`Checker::retired_rename_hint`]) and when a call of a changed function fails to check
-//! ([`Checker::note_changed_signature`]).
+//! ([`Checker::note_changed_signature`]). Renamed methods of the integer types have a table of their own
+//! ([`Checker::renamed_int_method`]), consulted when a method call finds no method.
 
 use super::Checker;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Binding;
 use crate::utils::diag::{Diag, Fix};
 
@@ -81,6 +83,26 @@ const RETIRED: &[Retired] = &[
     },
 ];
 
+/// The methods of the integer types (`std.num`) that were renamed, by their old names: the methods that return `none`
+/// instead of panicking follow the `try_` convention of the library (D-2026-12-17c).
+const RENAMED_INT_METHODS: &[(&str, &str)] = &[
+    ("checked_add", "try_add"),
+    ("checked_sub", "try_sub"),
+    ("checked_mul", "try_mul"),
+    ("checked_neg", "try_neg"),
+    ("checked_div", "try_div"),
+    ("checked_rem", "try_rem"),
+    ("checked_shl", "try_shl"),
+    ("checked_shr", "try_shr"),
+    ("checked_abs", "try_abs"),
+    ("checked_pow", "try_pow"),
+];
+
+/// Why a renamed method of the integer types is not found.
+const RENAMED_INT_METHOD_WHY: &str = "the methods of the integer types that return `none` instead of panicking were \
+                                      renamed after the `try_` convention of the standard library: `checked_add` is \
+                                      `try_add` now, and so on for every `checked_` method";
+
 /// How a call of a function of `cix.mem` is written now.
 const MEM_HINT: &str = "pass pointers to the elements (`#own T` and `#mut T` lend themselves where `#T` is expected) \
                         and count elements, not bytes; for raw bytes, convert both pointers with `as #u8`";
@@ -116,6 +138,21 @@ impl Checker<'_> {
         if let Some(d) = self.diags.list.get_mut(before) {
             d.notes.push(r.why.to_string());
             d.notes.push(format!("hint: {hint}"));
+        }
+    }
+}
+
+impl Checker<'_> {
+    /// `d`, the error that a value of type `ty` has no method `name`, with why and the fix that renames the call if
+    /// `name` is the old name of a renamed method of the integer types; `Err(d)` unchanged otherwise.
+    pub(super) fn renamed_int_method(&mut self, d: Diag, ty: TyId, name: &ast::Ident) -> Result<Diag, Diag> {
+        let is_int = matches!(self.kind_of(ty), TyKind::Int(_));
+        match RENAMED_INT_METHODS.iter().find(|(old, _)| is_int && *old == name.name) {
+            Some((_, new)) => {
+                let fix = Fix::replace(format!("rename the method to `{new}`"), name.span, new.to_string());
+                Ok(d.note(RENAMED_INT_METHOD_WHY).fix(fix))
+            }
+            None => Err(d),
         }
     }
 }

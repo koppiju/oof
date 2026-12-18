@@ -29,7 +29,7 @@ u0 apply(@nowait @nopanic @noalloc fn u32 (u32, u32) f, &mut u32 acc, u32 x) { *
 @nowait @nopanic @noalloc
 u32 library(u32 x) {
     discard flag.fetch_add(1)
-    (x.checked_add(1) else 0) +% x.saturating_mul(2)
+    (x.try_add(1) else 0) +% x.saturating_mul(2)
 }
 
 @nowait @nopanic @noalloc

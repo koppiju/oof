@@ -43,6 +43,6 @@ u8 main() {
     }
     io::println(f"{ok} {over} {neg} {radix} {bad_radix} {empty}")
     x := 0x0fu8
-    io::println(f"{x.count_ones()} {x.checked_mul(20) else 0} {x.wrapping_mul(20)} {x.rotate_right(4)} {2.25.sqrt()}")
+    io::println(f"{x.count_ones()} {x.try_mul(20) else 0} {x.wrapping_mul(20)} {x.rotate_right(4)} {2.25.sqrt()}")
     0
 }

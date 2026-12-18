@@ -13,7 +13,7 @@ no `use`; a `use std.num` is needed only to name its items through the module (`
 
 With the module in the program, every integer type (`u8` .. `u64`, `usize`, `i8` .. `i64`, `isize`) has the
 constants `T::MIN`, `T::MAX`, `T::BITS` and `T::SIGNED`, the functions `T::parse` and `T::parse_radix`, and the
-arithmetic methods below: `u32::MAX`, `u32::parse("42")`, `x.checked_add(1)`, `n.isqrt()`. They are declared once
+arithmetic methods below: `u32::MAX`, `u32::parse("42")`, `x.try_add(1)`, `n.isqrt()`. They are declared once
 for all integer types, by an impl for every type of the bound `int` (`impl T: int`); in generic code with
 `T: int` they are available on `T` too (`T::MAX`, `a.wrapping_add(b)`). The floating point types `f32` and `f64`
 have `T::parse` (`impl T: float`, [below](#parsing-floating-point-numbers)); their constants and mathematics are
@@ -22,6 +22,11 @@ in [`std.math`](math.md).
 Nothing here panics or needs a runtime check: overflow is part of every result. The plain operators `+`, `-` and
 `*` stay checked (and are reported where the compiler cannot prove them safe); these methods are the explicit
 alternatives. Every function and method is `@nowait @nopanic @noalloc`. The receiver is a number, copied.
+
+*Since 0.0.9-preview* (D-2026-12-17c) the methods that return `none` instead of panicking follow the `try_`
+convention of the standard library: `try_add`, `try_sub`, `try_mul`, `try_neg`, `try_div`, `try_rem`, `try_shl`,
+`try_shr`, `try_abs` and `try_pow` were called `checked_add` and so on before. A call with the old name is an error
+that names the new one, with a fix that renames it.
 
 ## Bounds
 
@@ -96,16 +101,16 @@ the "C" locale every C program starts in.
 
 | Method | Description |
 |---|---|
-| `pub ?T .checked_add(T b)` | `this + b`, or `none` if the sum is out of range. |
-| `pub ?T .checked_sub(T b)` | `this - b`, or `none` if the difference is out of range. |
-| `pub ?T .checked_mul(T b)` | `this * b`, or `none` if the product is out of range. |
-| `pub ?T .checked_neg()` | `-this`, or `none` if it is out of range (the minimum of a signed type, every nonzero unsigned value). |
-| `pub ?T .checked_div(T b)` | `this / b` rounded toward zero, or `none` if `b` is zero or the quotient is out of range (`T::MIN / -1`). |
-| `pub ?T .checked_rem(T b)` | The remainder of `this / b` (with the sign of `this`), or `none` where `checked_div` is `none`. |
-| `pub ?T .checked_shl(u32 n)` | `this << n`, or `none` if `n` is at least the width of `T`. Bits shifted out are lost. |
-| `pub ?T .checked_shr(u32 n)` | `this >> n`, or `none` if `n` is at least the width of `T`. |
-| `pub ?T .checked_abs()` | The absolute value of `this`, or `none` for the minimum of a signed type. |
-| `pub ?T .checked_pow(u32 exp)` | `this` to the power `exp`, or `none` if the result is out of range. |
+| `pub ?T .try_add(T b)` | `this + b`, or `none` if the sum is out of range. |
+| `pub ?T .try_sub(T b)` | `this - b`, or `none` if the difference is out of range. |
+| `pub ?T .try_mul(T b)` | `this * b`, or `none` if the product is out of range. |
+| `pub ?T .try_neg()` | `-this`, or `none` if it is out of range (the minimum of a signed type, every nonzero unsigned value). |
+| `pub ?T .try_div(T b)` | `this / b` rounded toward zero, or `none` if `b` is zero or the quotient is out of range (`T::MIN / -1`). |
+| `pub ?T .try_rem(T b)` | The remainder of `this / b` (with the sign of `this`), or `none` where `try_div` is `none`. |
+| `pub ?T .try_shl(u32 n)` | `this << n`, or `none` if `n` is at least the width of `T`. Bits shifted out are lost. |
+| `pub ?T .try_shr(u32 n)` | `this >> n`, or `none` if `n` is at least the width of `T`. |
+| `pub ?T .try_abs()` | The absolute value of `this`, or `none` for the minimum of a signed type. |
+| `pub ?T .try_pow(u32 exp)` | `this` to the power `exp`, or `none` if the result is out of range. |
 | `pub T .wrapping_add(T b)` | `this + b` modulo 2^width. |
 | `pub T .wrapping_sub(T b)` | `this - b` modulo 2^width. |
 | `pub T .wrapping_mul(T b)` | `this * b` modulo 2^width. |
@@ -139,7 +144,7 @@ use std.io
 u8 main() {
     io::println(f"{u8::MAX} {i8::MIN} {u64::BITS} {i32::SIGNED}")
     x := 200u8
-    io::println(f"{x.checked_add(100) else 255} {x.wrapping_add(100)} {(-3i8).saturating_mul(100)} {1000000u32.isqrt()}")
+    io::println(f"{x.try_add(100) else 255} {x.wrapping_add(100)} {(-3i8).saturating_mul(100)} {1000000u32.isqrt()}")
     o := 16u8.overflowing_mul(17)
     io::println(f"{o.value} {o.overflowed} {'f'.digit_value(16) else 0} {255u32.count_digits(2) else 0}")
     n := u32::parse_radix("ff", 16) catch { 0 }

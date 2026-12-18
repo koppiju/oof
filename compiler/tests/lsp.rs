@@ -629,7 +629,7 @@ fn obvious_type_hints_follow_their_setting() {
     let mut client = Client::start();
     let text = "use std.num\nuse std.process::Command\nuse std.time::Instant\n\nu8 main() {\n    \
                 cmd := Command(\"ls\")\n    start := Instant::now()\n    \
-                if some(x) = 1u8.checked_add(2) { discard x }\n    \
+                if some(x) = 1u8.try_add(2) { discard x }\n    \
                 n := u8::parse(\"x\") catch e { if e == num::ParseErr::Empty { 1 } else { 2 } }\n    \
                 discard cmd\n    discard start\n    n\n}\n";
     client.open(&main, text);
@@ -954,7 +954,7 @@ fn hover_over_a_typed_walrus_declaration() {
 fn hover_shows_the_doc_comments_of_library_items() {
     let main = uri(&workspace("hover_library").join("main.oof"));
     let text = "use std.io\nuse std.str\nuse std.num\n\nu8 main() {\n    mut line := new [char]\n    discard io::stdin().read_line(&mut line)\n    \
-                io::println(line.trim())\n    io::println(1u8.checked_add(2) else 0)\n    io::println(u8::MAX)\n    \
+                io::println(line.trim())\n    io::println(1u8.try_add(2) else 0)\n    io::println(u8::MAX)\n    \
                 n := u8::parse(\"x\") catch e {\n        if e == num::ParseErr::Empty { 1 } else { 2 }\n    }\n    n\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
@@ -965,7 +965,7 @@ fn hover_shows_the_doc_comments_of_library_items() {
     assert!(read_line.contains("nothing after the line is consumed"), "the second line of the comment: {read_line}");
     let trim = client.hover(&main, text, "trim", 0).unwrap();
     assert!(trim.contains("without leading and trailing white space"), "{trim}");
-    let checked = client.hover(&main, text, "checked_add", 0).unwrap();
+    let checked = client.hover(&main, text, "try_add", 0).unwrap();
     assert!(checked.contains("or `none` if the sum is out of range"), "{checked}");
     let max = client.hover(&main, text, "MAX", 0).unwrap();
     assert!(max.contains("The largest value of the type"), "{max}");
@@ -1494,12 +1494,12 @@ fn completion_offers_the_methods_of_built_in_and_ext_types() {
     let text = format!("{program}    y := x.\n}}\n");
     client.open(&main, &text);
     let items = labels(&mut client, &text, "x.");
-    assert!(items.contains(&"checked_add".to_string()) && !items.contains(&"trim".to_string()), "{items:?}");
+    assert!(items.contains(&"try_add".to_string()) && !items.contains(&"trim".to_string()), "{items:?}");
     let text = format!("{program}    a.\n}}\n");
     client.change(&main, 2, &text);
     let items = labels(&mut client, &text, "a.");
     assert!(items.contains(&"len".to_string()) && items.contains(&"sort".to_string()), "{items:?}");
-    assert!(items.contains(&"index_of".to_string()) && !items.contains(&"checked_add".to_string()), "{items:?}");
+    assert!(items.contains(&"index_of".to_string()) && !items.contains(&"try_add".to_string()), "{items:?}");
     let text = format!("{program}    p.\n}}\n");
     client.change(&main, 3, &text);
     let items = labels(&mut client, &text, "p.");
@@ -1577,7 +1577,7 @@ fn completion_offers_every_method_of_every_receiver() {
         // an argument of a call that is not closed yet: the parser skipped the statement
         ("    io::println(\"yo\".", &["to_str", "to_upper", "len"]),
         ("    q := 'c'.", &["to_str", "is_digit", "cmp"]),
-        ("    q := 5.", &["to_str", "checked_add", "max"]),
+        ("    q := 5.", &["to_str", "try_add", "max"]),
         ("    q := 5u32.", &["to_str", "is_power_of_two"]),
         ("    q := 1.5.", &["to_str", "sqrt", "floor"]),
         ("    q := x.", &["to_str", "count_ones", "clamp", "eq"]),
@@ -1616,7 +1616,7 @@ fn completion_offers_every_method_of_every_receiver() {
     let text = format!("{program}    q := \"yo\".\n    0\n}}\n");
     client.change(&main, 30, &text);
     let items = client.completions_after(&main, &text, "\"yo\".", 0);
-    assert!(!items.iter().any(|i| i.starts_with("parent:") || i.starts_with("checked_add:")), "{items:?}");
+    assert!(!items.iter().any(|i| i.starts_with("parent:") || i.starts_with("try_add:")), "{items:?}");
     client.shutdown();
 }
 

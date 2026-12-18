@@ -104,20 +104,20 @@ fn operation(check: OperationCheck) -> String {
             };
             format!(
                 "bound the operands of `{}` by a precondition or a test, write {wrapping} (wrapping) or {saturating} \
-                 (saturating) where that is intended, or use `x.checked_{name}(y)` (`std.num`), which is `none` on \
+                 (saturating) where that is intended, or use `x.try_{name}(y)` (`std.num`), which is `none` on \
                  overflow",
                 op.symbol()
             )
         }
         OperationCheck::Division(op) => format!(
             "test that the divisor is not 0, or add the precondition `!= 0` to it (a signed `{0}` also overflows for \
-             `MIN {0} -1`), or use `x.checked_{1}(y)` (`std.num`), which is `none` instead",
+             `MIN {0} -1`), or use `x.try_{1}(y)` (`std.num`), which is `none` instead",
             op.symbol(),
             if op == BinOp::Rem { "rem" } else { "div" }
         ),
         OperationCheck::ShiftAmount(op) => format!(
             "mask the shift amount to the width of the type (`n & 63` for 64 bits) or test it, or use \
-             `x.wrapping_{0}(n)` or `x.checked_{0}(n)` (`std.num`)",
+             `x.wrapping_{0}(n)` or `x.try_{0}(n)` (`std.num`)",
             if op == BinOp::Shl { "shl" } else { "shr" }
         ),
         OperationCheck::Negation => {
@@ -163,7 +163,7 @@ mod tests {
     #[test]
     fn the_overflow_remedy_names_the_operation() {
         let r = of_site(NoPanic, &SiteKind::Operation(OperationCheck::Overflow(BinOp::Mul)), "a * b");
-        assert!(r.contains("operands of `*`") && r.contains("`*%`") && r.contains("checked_mul"), "{r}");
+        assert!(r.contains("operands of `*`") && r.contains("`*%`") && r.contains("try_mul"), "{r}");
     }
 
     #[test]

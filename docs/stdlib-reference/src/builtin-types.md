@@ -6,7 +6,7 @@ modules into every program, so their methods need no import either:
 
 | Type | Module | Examples |
 |---|---|---|
-| integers | [`std.num`](num.md), [`std.bits`](bits.md) | `u32::MAX`, `u32::parse("42")`, `x.checked_add(y)`, `x.count_ones()` |
+| integers | [`std.num`](num.md), [`std.bits`](bits.md) | `u32::MAX`, `u32::parse("42")`, `x.try_add(y)`, `x.count_ones()` |
 | `f32`, `f64` | [`std.math`](math.md) | `f64::EPSILON`, `x.sqrt()`, `x.floor()` |
 | `char` | [`std.num`](num.md), [`std.str`](str.md) | `c.digit_value(16)`, `c.is_space()` |
 | slices, arrays, growable arrays | [`std.slice`](slice.md), [`std.mem`](mem.md) | `a.sort()`, `s.index_of(&x)`, `dst.copy_from(src)`, `v.append(items)` |
