@@ -1,0 +1,21 @@
+//@ run
+//@ report-all: 3 `lock` blocks: 1 never contended (no lock), 0 atomic, 2 acquire a lock
+// A `smu` local of a generic struct type, locked by the function and by a task through `&smu Box[i64]`: the
+// two blocks contend, so both keep their locks (the type of the link parameter names the instance `Box[i64]`, the
+// same type as the local), and no increment is lost.
+use std.io
+
+struct Box[T](T v)
+
+u0 bump(&smu Box[i64] d) {
+    for _ in 0..20000 { lock *d as mut x { x.v += 1 } }
+}
+
+u8 main() {
+    smu Box[i64] d = Box(0i64)
+    t := context { bump(&d) }
+    for _ in 0..20000 { lock d as mut x { x.v += 1 } }
+    t->join()
+    lock d as x { io::println(f"{x.v}") }
+    0
+}

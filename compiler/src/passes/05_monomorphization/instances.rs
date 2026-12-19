@@ -59,6 +59,7 @@ impl Mono<'_> {
             TyKind::Owner { mutable, target } => TyKind::Owner { mutable, target: self.instantiate_types(target) },
             TyKind::Buffer(t) => TyKind::Buffer(self.instantiate_types(t)),
             TyKind::Promise(t) => TyKind::Promise(self.instantiate_types(t)),
+            TyKind::Smu(t) => TyKind::Smu(self.instantiate_types(t)),
             TyKind::Link { mutable, target } => TyKind::Link { mutable, target: self.instantiate_types(target) },
             TyKind::Slice { mutable, elem } => TyKind::Slice { mutable, elem: self.instantiate_types(elem) },
             TyKind::Raw { mutable, own, target } => TyKind::Raw { mutable, own, target: self.instantiate_types(target) },
