@@ -21,7 +21,8 @@
 //!   `a || b`, whose value is computed on two paths.
 //!
 //! *Soundness.* Only locals that can change by nothing but an assignment to the whole local are tracked: integer
-//! locals that are not shared-mutable and whose address is never taken ([`Body::addressed_locals`]; this is more
+//! locals that are not shared-mutable and that no `mut` link or raw address is taken of
+//! ([`Body::writable_through_links`]: a shared link cannot write its target; this is more
 //! conservative than ending the facts at the calls and writes that may reach a linked local, as the bounds analysis
 //! does). The same holds for the booleans with facts. Everything known about a local ends with every assignment
 //! to it, with a call that stores its result in it and with `StorageLive`. A checked operation that is not proven
@@ -342,7 +343,7 @@ struct Ranges<'r> {
 
 impl<'r> Ranges<'r> {
     fn new(rel: &'r TypeRel<'r>, body: &'r Body, summaries: &'r Summaries) -> Ranges<'r> {
-        let addressed = body.addressed_locals();
+        let addressed = body.writable_through_links();
         let stable: Vec<bool> =
             body.locals.iter().enumerate().map(|(i, d)| !d.smu && !addressed.contains(&Local(i as u32))).collect();
         let int_of = |i: usize| match rel.kind(body.locals[i].ty) {

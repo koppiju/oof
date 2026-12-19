@@ -45,6 +45,17 @@ fn facts_end_at_writes() {
     rejected(&src, "the precondition `g != 0` of `div` is not known to hold here");
 }
 
+/// A shared link cannot write its target: facts about a local survive the calls its shared links are passed to,
+/// but not those a `mut` link to it is passed to.
+#[test]
+fn shared_links_keep_the_facts_of_their_target() {
+    let fib = "usize peek(&usize p) { *p }\nu0 bump(&mut usize p) { *p = 1000 }\n\
+               usize fib(usize n: n <= 100) {\n if n <= 1 { return n }\n discard peek(&n)\n fib(n - 1) + fib(n - 2) }";
+    proven(&format!("{fib}\nu8 main() {{ 0 }}"));
+    let bumped = "usize bump_fib(usize n: n <= 100) {\n if n <= 1 { return n }\n mut m := n\n bump(&mut m)\n fib(m - 1) }";
+    rejected(&format!("{fib}\n{bumped}\nu8 main() {{ 0 }}"), "the precondition `(m - 1) <= 100` of `fib`");
+}
+
 /// A link to a place reached through another link keeps pointing to the old place when that link is assigned:
 /// what is read through it is no longer the value at the place as it is written.
 #[test]

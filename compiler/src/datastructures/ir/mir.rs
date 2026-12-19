@@ -112,11 +112,25 @@ impl Body {
     /// change through the link, without an assignment naming them. A link to a place reached through a
     /// dereference (`&(*l).f`) is not one to a part of `l`: it does not make `l` addressed.
     pub fn addressed_locals(&self) -> std::collections::HashSet<Local> {
+        self.locals_addressed_by(|_| true)
+    }
+
+    /// The locals that may change through a link, without an assignment naming them: those of
+    /// [`Self::addressed_locals`] that a `mut` link or a raw address is taken of. A shared link cannot write its
+    /// target, so a local that only shared links are taken of keeps its value (and the facts about it) across the
+    /// calls those links are passed to. Raw addresses count whether `mut` or not: unsafe code may write through either.
+    pub fn writable_through_links(&self) -> std::collections::HashSet<Local> {
+        self.locals_addressed_by(|rv| !matches!(rv, Rvalue::Link { mutable: false, .. }))
+    }
+
+    /// The locals (or parts of locals, but not places reached through a dereference) that a link or raw address
+    /// accepted by `taken` is taken of.
+    fn locals_addressed_by(&self, taken: impl Fn(&Rvalue) -> bool) -> std::collections::HashSet<Local> {
         let statements = self.blocks.iter().flat_map(|bb| &bb.statements);
         statements
             .filter_map(|st| match &st.kind {
-                StatementKind::Assign(_, Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. })
-                    if place.global.is_none() && !place.has_deref() =>
+                StatementKind::Assign(_, rv @ (Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. }))
+                    if place.global.is_none() && !place.has_deref() && taken(rv) =>
                 {
                     Some(place.local)
                 }
