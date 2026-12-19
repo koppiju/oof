@@ -108,29 +108,34 @@ impl Body {
         (1..=self.arg_count as u32).map(Local)
     }
 
-    /// The locals whose address is taken (by a link or a raw address of the local or of a part of it): they may
-    /// change through the link, without an assignment naming them. A link to a place reached through a
-    /// dereference (`&(*l).f`) is not one to a part of `l`: it does not make `l` addressed.
+    /// The locals whose address is taken (by a link, a raw address or a slice of the local or of a part of it):
+    /// they may change through the link, without an assignment naming them. A slice of an array stored in a local
+    /// (`a[..]`) points into the local's own storage; a slice of a growable array points into its element storage
+    /// (`(*v)[..]`). A link to a place reached through a dereference (`&(*l).f`) is not one to a part of `l`: it does
+    /// not make `l` addressed.
     pub fn addressed_locals(&self) -> std::collections::HashSet<Local> {
         self.locals_addressed_by(|_| true)
     }
 
     /// The locals that may change through a link, without an assignment naming them: those of
-    /// [`Self::addressed_locals`] that a `mut` link or a raw address is taken of. A shared link cannot write its
-    /// target, so a local that only shared links are taken of keeps its value (and the facts about it) across the
-    /// calls those links are passed to. Raw addresses count whether `mut` or not: unsafe code may write through either.
+    /// [`Self::addressed_locals`] that a `mut` link, a `mut` slice or a raw address is taken of. A shared link or
+    /// slice cannot write its target, so a local that only shared ones are taken of keeps its value (and the facts
+    /// about it) across the calls they are passed to. Raw addresses count whether `mut` or not: unsafe code may write
+    /// through either.
     pub fn writable_through_links(&self) -> std::collections::HashSet<Local> {
-        self.locals_addressed_by(|rv| !matches!(rv, Rvalue::Link { mutable: false, .. }))
+        self.locals_addressed_by(|rv| rv.mutably_linked_place().is_some() || matches!(rv, Rvalue::RawAddr { .. }))
     }
 
-    /// The locals (or parts of locals, but not places reached through a dereference) that a link or raw address
-    /// accepted by `taken` is taken of.
+    /// The locals (or parts of locals, but not places reached through a dereference) that a link, raw address or
+    /// slice accepted by `taken` is taken of.
     fn locals_addressed_by(&self, taken: impl Fn(&Rvalue) -> bool) -> std::collections::HashSet<Local> {
         let statements = self.blocks.iter().flat_map(|bb| &bb.statements);
         statements
             .filter_map(|st| match &st.kind {
-                StatementKind::Assign(_, rv @ (Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. }))
-                    if place.global.is_none() && !place.has_deref() && taken(rv) =>
+                StatementKind::Assign(
+                    _,
+                    rv @ (Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. }),
+                ) if place.global.is_none() && !place.has_deref() && taken(rv) =>
                 {
                     Some(place.local)
                 }
