@@ -590,7 +590,7 @@ u64 copy_rest(&mut sal_fs::File from, &mut sal_fs::File to, u32 permissions) !Fs
 
 /// The most bytes `copy_offloaded` asks the system to copy at once: large enough for few calls, small enough to stay
 /// below the limits of every system: 1 GiB.
-usize OFFLOAD_CHUNK = 1_073_741_824
+usize OFFLOAD_CHUNK = 1 << 30
 
 /// Copies `from` from its position into `to` inside the system (`File::copy_range_to`) until the end, or until the
 /// system cannot copy these files this way or reports no more bytes (which need not be the end, e.g. for the files of

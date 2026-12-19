@@ -317,3 +317,35 @@ fn ranges_of_fields_of_generic_structs() {
                     u8 main() { a := Tagged[u8](1, 10)\n b := Tagged[i64](7, 255)\n 0 }");
     assert_eq!(wide.checked("tag"), vec![Add]);
 }
+
+/// The shifts of `f` in `src` (followed by an empty `main`), each with whether it keeps its check of the amount.
+fn shifts(src: &str) -> Vec<bool> {
+    let o = run(&format!("{ANY}{src}\nu8 main() {{ 0 }}"));
+    let statements = o.mir.bodies[&o.def("f")].blocks.iter().flat_map(|bb| &bb.statements);
+    statements
+        .filter_map(|st| match &st.kind {
+            StatementKind::Assign(_, Rvalue::Binary(BinOp::Shl | BinOp::Shr, ..)) => Some(true),
+            StatementKind::Assign(_, Rvalue::UncheckedBinary(BinOp::Shl | BinOp::Shr, ..)) => Some(false),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn ranges_shifts_by_amounts_in_range() {
+    // a constant amount below the width of the shifted type, also with a result that wraps
+    assert_eq!(shifts("usize f() { 1 << 30 }"), vec![false]);
+    assert_eq!(shifts("u8 f(u8 x) { x << 7 }"), vec![false]);
+    assert_eq!(shifts("i64 f(i64 x) { x >> 63 }"), vec![false]);
+    // the amount is a bounded counter, or masked
+    assert_eq!(shifts("u64 f(u64 x) { mut u64 s = 0\n for i in 0..64u64 { s += x >> i }\n s }"), vec![false]);
+    assert_eq!(shifts("u32 f(u32 x, u32 n) { x << (n & 31) }"), vec![false]);
+}
+
+#[test]
+fn ranges_shifts_by_amounts_out_of_range_keep_their_check() {
+    assert_eq!(shifts("u32 f(u32 x, u32 n) { x << n }"), vec![true]);
+    assert_eq!(shifts("u8 f(u8 x) { x << 8 }"), vec![true]);
+    assert_eq!(shifts("i32 f(i32 x, i32 n) { if n < 32 { return x >> n }\n 0 }"), vec![true]);
+    assert_eq!(shifts("u64 f(u64 x) { mut u64 s = 0\n for i in 0..=64u64 { s += x >> i }\n s }"), vec![true]);
+}

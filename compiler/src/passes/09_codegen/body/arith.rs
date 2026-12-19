@@ -46,11 +46,17 @@ impl Cx<'_> {
 
     /// `dest = a op b` for integer arithmetic proven not to overflow (`Rvalue::UncheckedBinary`): the plain C
     /// operation. Its result is in the range of the operand type, so C's undefined signed overflow cannot occur and
-    /// the cast (which undoes the integer promotion of narrow types) preserves the value.
+    /// the cast (which undoes the integer promotion of narrow types) preserves the value. A shift (its amount proven
+    /// in range) wraps like a checked one.
     pub(super) fn unchecked_binary(&mut self, f: &FnCx, dest: Dest, op: BinOp, a: &Operand, b: &Operand) -> String {
         let BinaryOperands { aty, va, vb, .. } = self.binary_operands(f, dest.ty, a, b);
         let acty = self.cty(aty);
-        format!("{} = ({acty})({va} {} {vb});", dest.expr, c_binop(op))
+        match (op, self.kind(aty)) {
+            (BinOp::Shl | BinOp::Shr, TyKind::Int(int)) => {
+                format!("{} = {};", dest.expr, shift(op, *int, &acty, &va, &format!("(unsigned)({vb})")))
+            }
+            _ => format!("{} = ({acty})({va} {} {vb});", dest.expr, c_binop(op)),
+        }
     }
 
     /// `dest = whether a op b overflows` (`Rvalue::Overflows`), for integer `Add`, `Sub` and `Mul`.
@@ -108,12 +114,7 @@ impl Cx<'_> {
             BinOp::Shl | BinOp::Shr => {
                 let bits = int.bits();
                 let p = self.panic_call(f, "shift amount out of range", origin);
-                let ucty = int_cty(unsigned_of(int));
-                let shift = if op == BinOp::Shl {
-                    format!("({acty})(({ucty})x << s)")
-                } else {
-                    format!("({acty})(x >> s)")
-                };
+                let shift = shift(op, int, &acty, "x", "s");
                 let neg_check = match self.kind(bty) {
                     TyKind::Int(bi) if bi.is_signed() => format!("({vb}) < 0 || "),
                     _ => String::new(),
@@ -144,6 +145,15 @@ impl Cx<'_> {
             }
             _ => format!("(({a}) == ({b}))"),
         }
+    }
+}
+
+/// The C expression shifting `x` (of the integer type `int`, C type `acty`) by the amount `s` (in range): a left
+/// shift is computed unsigned, so bits shifted out are lost instead of overflowing.
+fn shift(op: BinOp, int: IntTy, acty: &str, x: &str, s: &str) -> String {
+    match op {
+        BinOp::Shl => format!("({acty})(({})({x}) << {s})", int_cty(unsigned_of(int))),
+        _ => format!("({acty})(({x}) >> {s})"),
     }
 }
 

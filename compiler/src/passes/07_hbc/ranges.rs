@@ -80,8 +80,8 @@ struct BodySummary {
     stores: HashMap<Field, Interval>,
 }
 
-/// Turns every integer `Add`, `Sub` and `Mul` of the bodies that is proven not to overflow into
-/// [`Rvalue::UncheckedBinary`].
+/// Turns every integer `Add`, `Sub` and `Mul` of the bodies that is proven not to overflow, and every shift whose
+/// amount is proven in range, into [`Rvalue::UncheckedBinary`].
 pub(crate) fn elide_overflow_checks(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) {
     let summaries = summaries(rel, bodies);
     for body in bodies.values_mut() {
@@ -455,7 +455,8 @@ impl<'r> Ranges<'r> {
 
     /// Whether the statement is an integer `Add`, `Sub` or `Mul`, or the negation of a signed integer, that cannot
     /// overflow: for all operand values in their intervals the mathematical result is in the range of the type the
-    /// operation is computed in.
+    /// operation is computed in; or an integer shift that cannot panic: its amount is in `0..bits` of the shifted
+    /// type for all values in its interval (a shift wraps, only an out-of-range amount panics).
     fn cannot_overflow(&self, s: &State, st: &StatementKind) -> bool {
         let StatementKind::Assign(dest, rv) = st else { return false };
         let dest_int = self.rel.place_ty(&self.body.locals, dest).and_then(|t| self.int_of(t));
@@ -463,6 +464,10 @@ impl<'r> Ranges<'r> {
             Rvalue::Binary(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), a, b) => {
                 self.arith(s, *op, a, b).is_some_and(|(int, r)| dest_int == Some(int) && r.within(Interval::of(int)))
             }
+            Rvalue::Binary(BinOp::Shl | BinOp::Shr, a, b) => match (self.operand(s, a), self.operand(s, b)) {
+                (Some((int, _)), Some((_, amount))) => amount.within(Interval { lo: 0, hi: int.bits() as i128 - 1 }),
+                _ => false,
+            },
             Rvalue::Unary(UnOp::Neg, o) => self.operand(s, o).is_some_and(|(int, r)| {
                 let negated = Interval { lo: -r.hi, hi: -r.lo };
                 int.is_signed() && dest_int == Some(int) && negated.within(Interval::of(int))
