@@ -359,3 +359,34 @@ fn length_summaries_of_callees() {
         assert_eq!(run(&program(g)).reasons("main", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex], "{g}");
     }
 }
+
+/// A signed counter that starts at a non-negative constant and only counts up stays non-negative; compared with the
+/// length converted to its type, it proves the check of the counter converted back (`bounds::signed`). A cast never
+/// makes a non-negative value larger, so this holds even where `a.len as i32` wraps.
+#[test]
+fn signed_counters_below_a_converted_length() {
+    let proven = [
+        "while i < a.len as i32 { s += a[i as usize]\n i += 1 }",
+        "n := a.len as i64\n while i < n { s += a[i as usize]\n i += 1 }",
+        "n := a.len as i8\n while i < n { s += a[i as usize]\n i += 2 }",
+        "while i < a.len as i32 { s += a[(i as u8) as usize]\n i += 1 }",
+        "while i < a.len as i32 { if i >= 0 { s += a[i as usize] }\n i -= 1 }",
+    ];
+    // a counter that may be negative (`-1 as usize` is the largest `usize`), one that counts down, a narrowing cast
+    // of the counter that may turn negative, a comparison with a negative constant
+    let residual = [
+        "i = -1\n while i < a.len as i32 { s += a[i as usize]\n i += 1 }",
+        "while i < a.len as i32 { s += a[i as usize]\n i -= 1 }",
+        "while i < a.len as i32 { s += a[(i as i8) as usize]\n i += 1 }",
+        "i = p\n if i > -5 && i < a.len as i32 { s += a[i as usize] }",
+    ];
+    let program = |body: &str| {
+        format!("i64 f([]i64 a, i32 p) {{ mut s := 0 as i64\n mut i := 0 as i32\n {body}\n s }}\nu8 main() {{ 0 }}")
+    };
+    for body in proven {
+        assert!(run(&program(body)).all_proven("f", RtKind::BoundsCheck), "{body}");
+    }
+    for body in residual {
+        assert_eq!(run(&program(body)).reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex], "{body}");
+    }
+}
