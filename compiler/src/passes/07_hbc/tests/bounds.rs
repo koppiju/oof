@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::datastructures::ir::mir::{Rvalue, StatementKind};
+use crate::datastructures::types::ty::{TyId, TyKind};
 
 #[test]
 fn bounds_loop_over_length() {
@@ -358,6 +359,34 @@ fn length_summaries_of_callees() {
     for g in ends {
         assert_eq!(run(&program(g)).reasons("main", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex], "{g}");
     }
+}
+
+/// Replacing an array through a link replaces the arrays inside its elements too, and so does a `pop` (a later push
+/// puts another element where the last one was): the length summary names every array type the replaced value
+/// contains, so no length of a caller's nested array survives the call (`resizes`).
+#[test]
+fn replacing_an_array_replaces_the_arrays_in_its_elements() {
+    let src = "struct Cell(u8 v)\nstruct Row([Cell] cells)\nstruct T([Row] rows)\n\
+               u0 replace(&mut T t) { t.rows = new [Row] }\nu0 shrink(&mut [Row] rows) { discard rows.pop() }\n\
+               u0 grow(&mut [Row] rows) { rows.push(Row(new [Cell])) }\nu8 main() { 0 }";
+    let o = run(src);
+    let tcx = TyCx { program: &o.program, typed: &o.typed };
+    let rel = TypeRel::new(&tcx);
+    let summaries = super::super::resizes::summaries(&rel, &o.mir.bodies);
+    // the element types of the array types a function may resize or replace
+    let resized = |f: &str| -> Vec<String> {
+        let summary = summaries[&o.def(f)].clone().expect("a known summary");
+        let elem = |t: &TyId| match rel.kind(*t) {
+            TyKind::Buffer(e) => tcx.ty_str(*e),
+            _ => panic!("not an array"),
+        };
+        let mut out: Vec<String> = summary.types.iter().map(elem).collect();
+        out.sort();
+        out
+    };
+    assert_eq!(resized("replace"), ["Cell", "Row"]);
+    assert_eq!(resized("shrink"), ["Cell", "Row"]);
+    assert_eq!(resized("grow"), ["Row"], "a push keeps the elements there are");
 }
 
 /// A signed counter that starts at a non-negative constant and only counts up stays non-negative; compared with the
