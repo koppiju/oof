@@ -36,7 +36,7 @@ impl World {
             name: "src".into(),
             file: PathBuf::from("test.oof"),
             source: source.to_string(),
-            ast: ast::Module { attrs: vec![], items: vec![] },
+            ast: Default::default(),
             names: HashMap::new(),
             globs: vec![],
             uses: vec![],

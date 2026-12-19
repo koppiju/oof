@@ -11,18 +11,20 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path as FsPath, PathBuf};
+use std::sync::Arc;
 
 use crate::datastructures::types::def::{Def, DefId, DefKind, Defs, ModuleId};
 use crate::utils::diag::{Diag, Diags};
 use crate::utils::suggest::closest;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::ast::{self, ItemKind, NodeId, UseTree};
-use crate::passes::parser::{parse_module, parse_module_cached, with_parser_stack};
+use crate::passes::parser::with_parser_stack;
 use crate::datastructures::span::Span;
 
 mod conformance;
 mod destructors;
 mod library;
+mod parsed;
 mod scope;
 mod sources;
 
@@ -48,7 +50,8 @@ pub struct ModuleData {
     pub name: String,
     pub file: PathBuf,
     pub source: String,
-    pub ast: ast::Module,
+    /// the syntax tree, shared with the cache of parsed library modules
+    pub ast: Arc<ast::Module>,
     pub names: HashMap<String, Binding>,
     /// modules whose public items are imported with `use M::*`
     pub globs: Vec<ModuleId>,
@@ -524,16 +527,15 @@ impl Loader<'_> {
 
     fn add_module(&mut self, name: String, file: PathBuf, source: String) -> ModuleId {
         let id = ModuleId(self.program.modules.len() as u32);
-        let (mut ast, errors) = match Layer::of_module(&name) {
-            Some(_) => parse_module_cached(&source),
-            None => parse_module(&source),
+        let (ast, errors) = match Layer::of_module(&name) {
+            Some(_) => parsed::parse_library_module(&source),
+            None => parsed::parse(&source),
         };
         for e in errors {
             let d = e.labels.into_iter().fold(Diag::error(id, e.span, e.msg), |d, (span, msg)| d.label(id, span, msg));
             let d = e.notes.into_iter().fold(d, Diag::note);
             self.diags.push(e.fixes.into_iter().fold(d, Diag::fix));
         }
-        destructors::add_provided_destructors(&mut ast);
         self.by_name.insert(name.clone(), id);
         self.program.modules.push(ModuleData {
             id,
@@ -685,12 +687,10 @@ impl Loader<'_> {
             self.declare(module, &ident, d);
         }
 
-        // the items are taken out while their definitions are created (collecting reads no module's own items)
-        let items = std::mem::take(&mut self.program.modules[module.0 as usize].ast.items);
-        for item in &items {
+        let ast = Arc::clone(&self.program.modules[module.0 as usize].ast);
+        for item in &ast.items {
             self.collect_item(module, item, None);
         }
-        self.program.modules[module.0 as usize].ast.items = items;
     }
 
     fn collect_item(&mut self, module: ModuleId, item: &ast::Item, parent: Option<DefId>) {

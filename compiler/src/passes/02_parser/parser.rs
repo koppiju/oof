@@ -37,9 +37,6 @@ mod tests;
 
 pub use self::ids::renumber_module;
 
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
-
 use crate::datastructures::ir::ast;
 use crate::passes::lexer::{lex, Keyword, Punct, Token, TokenKind};
 use crate::datastructures::span::Span;
@@ -77,22 +74,6 @@ pub fn parse_module(src: &str) -> (ast::Module, Vec<ParseError>) {
         ids::renumber_module(&mut module);
         (module, p.finish())
     })
-}
-
-/// Like [`parse_module`], for source text that does not change while the compiler runs (the modules of the
-/// library): each text is parsed once per process, later calls return a copy of the result. Programs, the tests and
-/// the language server compile many programs in one process, and every program loads the library modules of the
-/// prelude.
-pub fn parse_module_cached(src: &str) -> (ast::Module, Vec<ParseError>) {
-    type Parsed = (ast::Module, Vec<ParseError>);
-    static PARSED: OnceLock<Mutex<HashMap<String, Parsed>>> = OnceLock::new();
-    let cache = PARSED.get_or_init(Default::default);
-    if let Some(parsed) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(src) {
-        return parsed.clone();
-    }
-    let parsed = parse_module(src);
-    cache.lock().unwrap_or_else(|e| e.into_inner()).insert(src.to_string(), parsed.clone());
-    parsed
 }
 
 /// Stack size of the thread the parser runs on.
