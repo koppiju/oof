@@ -554,3 +554,17 @@ fn equalities_and_disequalities_order_their_operands() {
     let near = "i64 f([i64; 6] a, usize x) { if x != 5 { a[x] } else { 0 } }\nu8 main() { 0 }";
     assert_eq!(run(near).reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
 }
+
+/// Places whose index locals are equal are the same place: the length of `v[b]` read by the loop bound is the
+/// length of `v[b]` at the access, although every access copies `b` into a temporary of its own.
+#[test]
+fn bounds_places_with_equal_indices_are_the_same() {
+    let src = |inner: &str| {
+        format!(
+            "i64 f(&[[i64]] v, usize b, usize c) {{ if b >= v.len || c >= v.len {{ return 0 }}\n mut i64 s = 0\n \
+             for i in 0..v[b].len {{ s += v[{inner}][i] }}\n s }}\nu8 main() {{ 0 }}"
+        )
+    };
+    assert!(run(&src("b")).all_proven("f", RtKind::BoundsCheck));
+    assert_eq!(run(&src("c")).reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
+}

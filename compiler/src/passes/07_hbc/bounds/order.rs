@@ -7,12 +7,18 @@
 //! value of a place that a local holds is that local's canonical value. The order facts are then
 //! the edges of a graph over canonical values, to which the order of the constants adds an edge from every constant
 //! to every larger one; `x <= y` holds if `y` is reached from `x`, and `x < y` if a strict edge is on the way.
+//!
+//! Places are compared with their index locals replaced by the representatives of their classes of equal locals
+//! ([`Indices`]): `a[i]` and `a[j]` are the same element where `i` and `j` are known to be equal, so the lengths
+//! (and loaded values) of the two places are the same value (`for i in 0..this.v[b].len { this.v[b][i] }`, where
+//! every access copies `b` into a temporary of its own).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Unbounded};
 
 use super::{Fact, State, Val};
-use crate::datastructures::ir::mir::{Local, Place};
+use crate::datastructures::ir::mir::{Local, Place, Projection};
 
 /// A bound of a value: the bounding value, and whether the order between the two is strict.
 pub(super) type Bound = (Val, bool);
@@ -31,11 +37,38 @@ pub(super) struct Order {
     below: BTreeMap<Val, Vec<Bound>>,
     /// `(x, seq, strict)`: the canonical value `x` is below (strict) or at most the length of `seq`
     below_lengths: Vec<(Val, Place, bool)>,
+    /// the classes of index locals by which places are compared
+    indices: Indices,
 }
 
 /// Classes of equal locals (union-find).
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Classes(BTreeMap<Local, Local>);
+
+/// The classes of locals known to be equal by `Eq` facts, by which places are compared: two places are the same if
+/// they differ only in index locals of one class (both index the same element now).
+#[derive(Clone)]
+struct Indices(Classes);
+
+impl Indices {
+    /// The place with every index local replaced by the representative of its class.
+    fn normalized<'p>(&self, q: &'p Place) -> Cow<'p, Place> {
+        let renamed = |l: Local| self.0.find(l) != l;
+        if !q.projection.iter().any(|p| matches!(p, Projection::Index(l) if renamed(*l))) {
+            return Cow::Borrowed(q);
+        }
+        let projection = q.projection.iter().map(|p| match p {
+            Projection::Index(l) => Projection::Index(self.0.find(*l)),
+            other => other.clone(),
+        });
+        Cow::Owned(Place { projection: projection.collect(), ..q.clone() })
+    }
+
+    /// Whether the two places are the same place by the equal index locals.
+    fn same(&self, p: &Place, q: &Place) -> bool {
+        p == q || self.normalized(p) == self.normalized(q)
+    }
+}
 
 impl Classes {
     fn find(&self, l: Local) -> Local {
@@ -58,27 +91,32 @@ impl Classes {
 
 impl Order {
     pub(super) fn new(s: &State) -> Order {
-        // the locals that hold the length of each sequence
-        let mut holders: BTreeMap<&Place, Vec<Local>> = BTreeMap::new();
-        for f in s {
-            if let Fact::LenOf(a, seq) = f {
-                holders.entry(seq).or_default().push(*a);
-            }
-        }
-        let lengths = |seq: &Place| holders.get(seq).map(Vec::as_slice).unwrap_or_default();
-        // the locals that hold the value of each place
-        let mut loaders: BTreeMap<&Place, Vec<Local>> = BTreeMap::new();
-        for f in s {
-            if let Fact::Loaded(a, q) = f {
-                loaders.entry(q).or_default().push(*a);
-            }
-        }
         let mut classes = Classes::default();
         for f in s {
-            match f {
-                Fact::Eq(a, b) => classes.union(*a, *b),
-                Fact::LenIs { seq, base: Some(c), k: 0 } => lengths(seq).iter().for_each(|a| classes.union(*a, *c)),
-                _ => {}
+            if let Fact::Eq(a, b) = f {
+                classes.union(*a, *b)
+            }
+        }
+        let indices = Indices(classes.clone());
+        // the locals that hold the length of each sequence
+        let mut holders: BTreeMap<Cow<Place>, Vec<Local>> = BTreeMap::new();
+        for f in s {
+            if let Fact::LenOf(a, seq) = f {
+                holders.entry(indices.normalized(seq)).or_default().push(*a);
+            }
+        }
+        let lengths =
+            |seq: &Place| holders.get(indices.normalized(seq).as_ref()).map(Vec::as_slice).unwrap_or_default();
+        // the locals that hold the value of each place
+        let mut loaders: BTreeMap<Cow<Place>, Vec<Local>> = BTreeMap::new();
+        for f in s {
+            if let Fact::Loaded(a, q) = f {
+                loaders.entry(indices.normalized(q)).or_default().push(*a);
+            }
+        }
+        for f in s {
+            if let Fact::LenIs { seq, base: Some(c), k: 0 } = f {
+                lengths(seq).iter().for_each(|a| classes.union(*a, *c))
             }
         }
         for same in holders.values().chain(loaders.values()) {
@@ -106,9 +144,9 @@ impl Order {
             constants.get(&class).map_or(Val::L(class), |c| Val::C(*c))
         };
         let canon: BTreeMap<Local, Val> = named.map(|l| (l, canonical_of(l))).filter(|(l, v)| Val::L(*l) != *v).collect();
-        let loaded = loaders.into_iter().map(|(q, ls)| (q.clone(), ls[0])).collect();
+        let loaded = loaders.into_iter().map(|(q, ls)| (q.into_owned(), ls[0])).collect();
         let (lens, above, below) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
-        let mut o = Order { canon, loaded, lens, above, below, below_lengths: Vec::new() };
+        let mut o = Order { canon, loaded, lens, above, below, below_lengths: Vec::new(), indices: indices.clone() };
         for f in s {
             match f {
                 Fact::LenOf(a, seq) => o.lens.entry(o.canonical(&Val::L(*a))).or_default().push(seq.clone()),
@@ -145,7 +183,7 @@ impl Order {
         let local = |l: Local| self.canon.get(&l).cloned().unwrap_or(Val::L(l));
         match v {
             Val::L(l) => local(*l),
-            Val::P(q) => self.loaded.get(q).map_or_else(|| v.clone(), |l| local(*l)),
+            Val::P(q) => self.loaded.get(self.indices.normalized(q).as_ref()).map_or_else(|| v.clone(), |l| local(*l)),
             Val::C(_) => v.clone(),
         }
     }
@@ -215,9 +253,9 @@ impl Order {
     /// Whether `a < len(seq)` (`strict`) or `a <= len(seq)` follows from the facts: `a` is at most a local that holds
     /// the length, or a value known to be below the length.
     pub(super) fn below_length(&self, a: &Val, seq: &Place, strict: bool) -> bool {
-        let mut holders = self.lens.iter().filter(|(_, places)| places.contains(seq));
+        let mut holders = self.lens.iter().filter(|(_, places)| places.iter().any(|p| self.indices.same(p, seq)));
         holders.any(|(v, _)| self.holds(a, v, strict))
-            || self.below_lengths.iter().any(|(x, p, st)| p == seq && self.holds(a, x, strict && !st))
+            || self.below_lengths.iter().any(|(x, p, st)| self.indices.same(p, seq) && self.holds(a, x, strict && !st))
     }
 
     /// The sequences whose length is directly above the value `a`, each with whether `a` is below it (strict) or at
