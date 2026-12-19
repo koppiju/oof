@@ -1,0 +1,57 @@
+//@ run
+// A handler that consumes every linear value on each of its paths before leaving the function: the handles are closed
+// (the error of a close is dropped by `catch {}`), then the error is raised again with `oof` or another fallible call
+// passes its error on with `!`. The protected call borrows `dst`; the borrow ends before the handler runs.
+use std.io
+
+errset Err(FULL, GONE)
+
+@linear
+struct Handle(i32 fd)
+
+impl Handle {
+    u0 close(Self h) !Err {
+        fd := h.fd
+        Handle::drop(h)
+        if fd < 0 { oof Err::GONE }
+    }
+
+    usize mut.copy_to(&mut Handle to, usize max) !Err {
+        if max > 10 { oof Err::FULL }
+        max
+    }
+}
+
+u0 remove(u1 fails) !Err {
+    if fails { oof Err::GONE }
+}
+
+?usize copy(usize max, u1 raise, u1 remove_fails) !Err {
+    mut src := Handle(1)
+    mut dst := Handle(2)
+    copied := src.copy_to(&mut dst, max) catch e {
+        src->close() catch {}
+        dst->close() catch {}
+        if raise { oof e }
+        remove(remove_fails)!
+        return none
+    }
+    src->close() catch {}
+    dst->close()!
+    copied
+}
+
+u8 main() {
+    io::println(f"{copy(5, false, false) catch { none } ?? 0}")
+    io::println(f"{copy(50, false, false) catch { some(1) } == none}")
+    raised := copy(50, true, false) catch e {
+        io::println(f"raised: {e == Err::FULL}")
+        none
+    }
+    passed := copy(50, false, true) catch e {
+        io::println(f"passed on: {e == Err::GONE}")
+        none
+    }
+    io::println(f"{raised == none && passed == none}")
+    0
+}

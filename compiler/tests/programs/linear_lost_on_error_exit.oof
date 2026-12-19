@@ -1,0 +1,27 @@
+//@ compile-fail: catch e { dst->close() catch {}; oof e }
+// `src->close()!` passes the error of the close on: the function fails there while `dst` is still open, so `dst` would
+// be destroyed implicitly on that error path. The error explains the error exit and shows how to close `dst` first.
+errset Err(GONE)
+
+@linear
+struct Handle(i32 fd)
+
+impl Handle {
+    u0 close(Self h) !Err {
+        fd := h.fd
+        Handle::drop(h)
+        if fd < 0 { oof Err::GONE }
+    }
+}
+
+u0 close_both() !Err {
+    src := Handle(1)
+    dst := Handle(2)
+    src->close()!
+    dst->close()!
+}
+
+u8 main() {
+    close_both() catch {}
+    0
+}

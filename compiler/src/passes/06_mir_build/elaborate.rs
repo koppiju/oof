@@ -40,11 +40,17 @@ use self::rewrite::Rewriter;
 use super::{Sites, TyCx, reachable};
 use crate::datastructures::ir::ast::NodeId;
 use crate::datastructures::ir::mir::{
-    BasicBlock, Body, Const, Local, LocalDecl, Operand, Origin, Place, Rvalue, Statement, StatementKind,
+    BasicBlock, Body, Const, Local, LocalDecl, Operand, Origin, Place, RETURN_PLACE, Rvalue, Statement, StatementKind,
     TerminatorKind,
 };
 use crate::datastructures::types::def::ModuleId;
 use crate::utils::diag::Diag;
+
+/// Whether the statement makes the function fail: it assigns a failure to the return place, and the scope exits
+/// that follow leave the function with the error.
+fn assigns_failure(st: &StatementKind) -> bool {
+    matches!(st, StatementKind::Assign(p, Rvalue::Failure(_)) if p.whole_local() == Some(RETURN_PLACE))
+}
 
 /// Elaborates the drops of a lowered body; returns the diagnostics of the definite-initialization analysis.
 pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: ModuleId) -> Vec<Diag> {
@@ -65,10 +71,12 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
             continue;
         }
         let Some(mut s) = ins[b].clone() else { continue };
+        let mut failing = false;
         for (k, st) in bb.statements.iter().enumerate() {
             checker.statement(&s, (b, k));
+            failing |= assigns_failure(&st.kind);
             if let Some(mut plan) = cx.plan_site(&body.locals, &st.kind, &s) {
-                linearity.site(body, &mut plan, st.origin);
+                linearity.site(body, &mut plan, st.origin, failing);
                 for f in plan.actions.iter().flat_map(|a| a.flags()) {
                     if !flagged.contains(&f) {
                         flagged.push(f);
