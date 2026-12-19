@@ -1,0 +1,21 @@
+//@ panic: runtime check T0001 in run failed: the value is not isolated: a link from outside points into it
+// `run` moves the array into a task. Its caller still holds the link `first` into the elements: the link is
+// counted across the call, so the isolation check of the task start sees it and fails, instead of letting the
+// task destroy the array under the link.
+use std.io
+
+i64 run([i64] values) {
+    task := context {
+        mine := values
+        mine[0]
+    }
+    Promise::join(task)
+}
+
+u8 main() {
+    [i64] y = [1, 2, 3]
+    first := &y[0]
+    r := run(y)
+    io::println(f"{*first} {r}")
+    0
+}
