@@ -23,6 +23,7 @@ use crate::datastructures::span::Span;
 mod conformance;
 mod destructors;
 mod library;
+mod scope;
 mod sources;
 
 pub use destructors::DROP;

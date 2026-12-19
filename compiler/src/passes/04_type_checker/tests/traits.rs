@@ -225,3 +225,16 @@ fn trait_methods_apply_to_slices() {
     ok("use std.hash::{ Hash, Hasher }\nu8 main() {\n []char ab = \"ab\"\n mut h := Hasher()\n ab.hash(&mut h)\n \
         x := \"ab\".hash_code()\n 0\n}");
 }
+
+/// A method of a trait that is implemented for the receiver but not in scope is not found; the error names the trait
+/// and its module, and its fix imports the trait after the last `use` item.
+#[test]
+fn methods_of_unimported_traits_are_named_with_the_import() {
+    let src = "use std.io\n\nu8 main() {\n mut out := io::stdout()\n out.write_text(\"hi\")!!\n 0\n}\n";
+    let d = error_with(src, "no method `write_text` on type `Writer`");
+    assert!(d.notes.iter().any(|n| n.contains("the trait `Write` of the module `std.io`")), "{:#?}", d.notes);
+    assert_eq!(d.hints(), vec!["import the trait: `use std.io::{ Write }`"]);
+    let imported = fixed(src, "no method `write_text`");
+    assert!(imported.starts_with("use std.io\nuse std.io::{ Write }\n\nu8 main()"), "{imported}");
+    ok(&imported);
+}

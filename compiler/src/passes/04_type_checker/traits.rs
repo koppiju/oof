@@ -491,16 +491,6 @@ impl<'p> Checker<'p> {
     // method lookup
     // --------------------------------------------------------------------------------------------
 
-    /// Whether the trait `tr` is in scope in the current module: declared there, imported by `use` (explicitly,
-    /// under any name, or by a wildcard), or part of the prelude (`docs/language-reference/src/items/traits.md#visibility-of-methods`).
-    pub(super) fn trait_in_scope(&self, tr: DefId) -> bool {
-        let d = self.program.def(tr);
-        if d.module == self.module || self.program.lookup(self.module, &d.name) == Some(Binding::Def(tr)) {
-            return true;
-        }
-        self.program.module(self.module).names.values().any(|b| *b == Binding::Def(tr))
-    }
-
     /// The traits usable for a receiver (or `T::f` path) of type `ty` that have a member named `name`: the bounds of
     /// a type parameter; otherwise the traits in scope that are implemented for the type, slices included
     /// (`impl Hash for []char`). Trait impls of link types are not considered: method syntax looks through links to
@@ -524,7 +514,7 @@ impl<'p> Checker<'p> {
             }
             TyKind::Link { .. } | TyKind::Error => return vec![],
             _ => {
-                let mut ts: Vec<DefId> = self.traits.keys().copied().filter(|t| self.trait_in_scope(*t)).collect();
+                let mut ts: Vec<DefId> = self.traits.keys().copied().filter(|t| self.program.trait_in_scope(self.module, *t)).collect();
                 ts.sort();
                 ts
             }

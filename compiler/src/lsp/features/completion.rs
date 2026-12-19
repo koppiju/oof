@@ -248,7 +248,30 @@ impl FileView<'_> {
                 .enumerate()
                 .map(|(i, e)| plain_item(&i.to_string(), field, &format!("{} {i}", self.ty_text(*e)), Rank::Member))
                 .collect(),
-            _ => self.def_items(self.members_of(ty).into_iter(), Rank::Member),
+            _ => (self.members_of(ty).into_iter())
+                .flat_map(|def| {
+                    let items = self.def_items(std::iter::once(def), Rank::Member);
+                    items.into_iter().map(move |item| self.with_trait_import(item, def))
+                })
+                .collect(),
+        }
+    }
+
+    /// The member item `item` for `def`; for a method of a trait that is not in scope here, accepting it also
+    /// imports the trait (its `use` item is shown as label description), since the call needs it.
+    fn with_trait_import(&self, item: CompletionItem, def: DefId) -> CompletionItem {
+        let program = &self.analysis.program;
+        let Some(tr) = program.def(def).parent.filter(|p| program.def(*p).kind == DefKind::Trait) else { return item };
+        if program.trait_in_scope(self.module, tr) {
+            return item;
+        }
+        let edit = program.import_edit(self.module, tr);
+        let Some(range) = self.range(edit.span) else { return item };
+        let description = Some(program.use_line(tr));
+        CompletionItem {
+            label_details: Some(CompletionItemLabelDetails { detail: None, description }),
+            additional_text_edits: Some(vec![TextEdit { range, new_text: edit.text }]),
+            ..item
         }
     }
 

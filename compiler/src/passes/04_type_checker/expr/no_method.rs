@@ -33,6 +33,8 @@ impl Checker<'_> {
             d.hint("`len` is a field: write `x.len`")
         } else if let Some(ext) = self.is_text(ty).then(|| self.text_ext_with_method(&name.name)).flatten() {
             self.convert_text_hint(d, ext, &name.name, has_args, receiver)
+        } else if let Some(tr) = self.unimported_trait_with_method(ty, &name.name) {
+            self.import_trait_hint(d, tr, &name.name, &ts)
         } else if is_builtin_receiver(&kind) {
             d.note(format!(
                 "the methods of `{ts}` are those the standard library declares for it (in `std.str`, `std.string`, \
@@ -52,6 +54,37 @@ impl Checker<'_> {
                 .hint(format!("check the spelling, or declare the method in an `impl {ts}` block"))
         };
         self.emit(d);
+    }
+
+    /// A trait that is not in scope here, has a method `name` and is implemented for `ty` (the first by declaration
+    /// order if several are). Only the traits of the loaded modules are considered.
+    fn unimported_trait_with_method(&mut self, ty: TyId, name: &str) -> Option<DefId> {
+        let ty = self.resolve(ty);
+        if matches!(self.kind_of(ty), TyKind::Param { .. } | TyKind::Link { .. } | TyKind::Error) {
+            return None;
+        }
+        let mut traits: Vec<DefId> =
+            self.traits.keys().copied().filter(|t| !self.program.trait_in_scope(self.module, *t)).collect();
+        traits.sort();
+        traits.into_iter().find(|tr| {
+            let member = self.program.children(*tr).iter().copied().find(|m| self.program.def(*m).name == name);
+            let is_method = member.is_some_and(|m| self.fns.get(&m).is_some_and(|s| s.receiver.is_some()));
+            is_method && self.implements(ty, *tr)
+        })
+    }
+
+    /// The label, note and fix of the method `name` of the trait `tr`, which the receiver type (written `ts`)
+    /// implements but which is not in scope: import the trait.
+    fn import_trait_hint(&mut self, d: Diag, tr: DefId, name: &str, ts: &str) -> Diag {
+        let trait_name = self.program.def(tr).name.clone();
+        let module = self.program.module(self.program.def(tr).module).display_name().to_string();
+        let title = format!("import the trait: `{}`", self.program.use_line(tr));
+        d.with_label(self.def_label(tr, format!("`{name}` is a method of the trait `{trait_name}`, declared here")))
+            .note(format!(
+                "`{ts}` implements the trait `{trait_name}` of the module `{module}`, but a trait's methods can be \
+                 called only where the trait is in scope, and `{trait_name}` is not imported here"
+            ))
+            .fix(Fix { title, edits: vec![self.program.import_edit(self.module, tr)] })
     }
 
     /// For a method `name` of a blanket impl of the standard library (`impl T: Ord + Copy`, D208) that does not cover
