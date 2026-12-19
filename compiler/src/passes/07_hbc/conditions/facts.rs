@@ -5,7 +5,7 @@
 //! | `Same(a, b)` | a copy or move `a = b`, a length read `a = len(P)`, a whole slice `s = &P[0..]` (`len(s)` is `len(P)`), the edges of a branch or switch on `a` | any action that may change `a` or `b` |
 //! | `Le { a, b, k }` | `a = b + k` / `a = b - k` (checked arithmetic: the result is exact), the edges of a branch on a comparison | the same |
 //! | `Ne(a, b)` | the edges of a branch on `a != b` / `a == b` | the same |
-//! | `Cmp(c, op, a, b)` | `c = a op b` | the same, for `c`, `a`, `b` |
+//! | `Cmp(c, op, a, b)` | `c = a op b`; `c = !d` of a `d` with a comparison (negated) | the same, for `c`, `a`, `b` |
 //! | `Points(l, P)` | `l = &P` (`*l` is `P`: places through `*l` are read as places of `P`) | an assignment to `l`; any action that may change a link or owner that `P` is reached through |
 //!
 //! A value may change by an assignment to (or a move out of, or `StorageLive` of) a place it overlaps, and — if it is
@@ -84,7 +84,8 @@ pub(crate) enum Fact {
     /// the link local points to the place
     Points(Local, Place),
     /// the fact holds if the `u1` local `c` is `value` (from a join of a path where `c` has the other value: the
-    /// value of `a && b` and `a || b` is computed on two paths)
+    /// value of `a && b` and `a || b` is computed on two paths; `c = !d` implies with the other value what `d`
+    /// implies)
     Implied { c: Local, value: bool, fact: Box<Fact> },
 }
 
@@ -490,13 +491,24 @@ impl<'r> Facts<'r> {
                     _ => Vec::new(),
                 }
             }
+            // `c = !q`: the negated comparison, and what `q` implies as implied by the other value of `c`
+            // (`if !(i < n && n <= a.len) { return }`)
             Rvalue::Unary(UnOp::Not, Operand::Copy(p) | Operand::Move(p)) => {
                 let (Some(c), Some(q)) = (whole, p.whole_local()) else { return Vec::new() };
+                // `c` holds the negation of what `q` holds
+                let negation = |f: &Fact| match f {
+                    Fact::Cmp { c: x, op, a, b, float } if *x == q => negated(*op, *float)
+                        .map(|n| Fact::Cmp { c, op: n, a: a.clone(), b: b.clone(), float: *float }),
+                    _ => None,
+                };
+                let about_c = |f: &Fact| f.vals().iter().any(|v| v.place().is_some_and(|p| p.may_overlap(dest)));
                 s.iter()
                     .filter_map(|f| match f {
-                        Fact::Cmp { c: x, op, a, b, float } if *x == q => negated(*op, *float)
-                            .map(|n| Fact::Cmp { c, op: n, a: a.clone(), b: b.clone(), float: *float }),
-                        _ => None,
+                        Fact::Implied { c: x, value, fact } if *x == q && !about_c(fact) => {
+                            let fact = if fact.condition() == Some(q) { negation(fact)? } else { (**fact).clone() };
+                            Some(Fact::Implied { c, value: !value, fact: Box::new(fact) })
+                        }
+                        f => negation(f),
                     })
                     .collect()
             }
@@ -563,8 +575,15 @@ impl<'r> Facts<'r> {
         kill(s, &dead, &|l| self.addressed.contains(&l));
     }
 
-    /// The state on the edge of a branch on the `u1` local `c` that is taken if `c` is `value`.
-    pub fn branch(&self, s: &State, c: Local, value: bool) -> State {
+    /// The state on the edge of a branch on the `u1` local `c` that is taken if `c` is `value`; `None` if the facts
+    /// show `c` to have the other value (the edge is not taken: a state of a path that cannot reach it would make
+    /// the joins after it lose what the other paths know, as where the right operand of `a || f()` is a call, whose
+    /// path reaches the join after the path of `a`).
+    pub fn branch(&self, s: &State, c: Local, value: bool) -> Option<State> {
+        let other = |v: Val| Fact::same(v, Val::Int(i128::from(!value)));
+        if self.place_val(s, &Place::local(c)).is_some_and(|v| s.contains(&other(v))) {
+            return None;
+        }
         let mut out = s.clone();
         for f in s {
             if let Fact::Implied { c: x, value: v, fact } = f
@@ -588,7 +607,7 @@ impl<'r> Facts<'r> {
         if let Some(v) = self.place_val(&s, &Place::local(c)) {
             out.insert(Fact::same(v, Val::Int(value as i128)));
         }
-        out
+        Some(out)
     }
 
     /// Joins the state `new` arriving at a block into `acc`: the facts both have, the facts of one side *implied* by

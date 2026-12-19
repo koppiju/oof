@@ -26,18 +26,4 @@ Advice: runtime check B0001 in `clear`: index into `*slots`, and the compiler ca
    │ Note 3: How to remove it: test `0 < slots.len` before indexing (`if 0 < slots.len { .. }`), or use `slots.get(0)`, which returns `none` instead of panicking.
 ───╯
 
-Advice: runtime check B0001 in `f`: index into `m.slots`, and the compiler cannot prove that the index is smaller than the length
-    ╭─[ tests/programs/view_conflict_caller_slots.oof:10:19 ]
-    │
- 10 │     if some(e) = &m.slots[0] {
-    │                   ─────┬────  
-    │                        ╰────── bounds check
-    │ 
-    │ Note 1: What is checked: before the element is accessed, the program checks at run time that the index is smaller than the length; if it is not, it stops with a panic instead of accessing memory outside the array.
-    │ 
-    │ Note 2: Why it can't be proven: the index is computed at run time and not known to be smaller than the length.
-    │ 
-    │ Note 3: How to remove it: test `0 < m.slots.len` before indexing (`if 0 < m.slots.len { .. }`), or use `m.slots.get(0)`, which returns `none` instead of panicking.
-────╯
-
-3 checks (with 0 bookkeeping operations), 0 unsafe in 2 functions
+2 checks (with 0 bookkeeping operations), 0 unsafe in 1 function

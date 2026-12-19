@@ -36,6 +36,18 @@ fn dominating_tests_prove_preconditions() {
     );
 }
 
+/// `!c` implies with the other value what `c` implies: the parts of `a && b` hold on the `false` edge of `!(a && b)`.
+#[test]
+fn negated_conjunctions_prove_preconditions() {
+    let any = "u1 any() { true }\n";
+    proven(&format!("{DIV}{any}i32 f(i32 x) {{ if !(x != 0 && any()) {{ return 0 }}\n div(1, x) }}\nu8 main() {{ 0 }}"));
+    proven(&format!("{DIV}{any}i32 f(i32 x) {{ if x == 0 || any() {{ return 0 }}\n div(1, x) }}\nu8 main() {{ 0 }}"));
+    rejected(
+        &format!("{DIV}{any}i32 f(i32 x) {{ if !(x != 0 || any()) {{ return 0 }}\n div(1, x) }}\nu8 main() {{ 0 }}"),
+        "is not known to hold",
+    );
+}
+
 #[test]
 fn facts_end_at_writes() {
     let src = format!("{DIV}i32 f(i32 x) {{ mut y := x\n if y != 0 {{ y = x - 1\n div(1, y) }} else {{ 0 }} }}\nu8 main() {{ 0 }}");
@@ -89,19 +101,33 @@ fn lengths_of_arrays_and_slices() {
     rejected(&format!("{get}u32 f() {{ a := [1u32, 2]\n get(a[..], 2) }}\nu8 main() {{ 0 }}"), "never holds");
 }
 
-#[test]
-fn preconditions_remove_bounds_and_division_checks() {
-    let out = run("u32 get([]u32 xs, usize i: i < xs.len) { xs[i] }\nu32 per(u32 t, u32 n: n > 0) { t / n }\nu8 main() { 0 }");
-    assert!(out.all_proven("get", RtKind::BoundsCheck));
-    let statements = out.mir.bodies[&out.def("per")].blocks.iter().flat_map(|bb| &bb.statements);
-    let divisions: Vec<bool> = statements
+/// The divisions of the function `f`, each with whether it keeps its check.
+fn divisions(out: &Out, f: &str) -> Vec<bool> {
+    let statements = out.mir.bodies[&out.def(f)].blocks.iter().flat_map(|bb| &bb.statements);
+    statements
         .filter_map(|st| match &st.kind {
             StatementKind::Assign(_, Rvalue::Binary(BinOp::Div, ..)) => Some(true),
             StatementKind::Assign(_, Rvalue::UncheckedBinary(BinOp::Div, ..)) => Some(false),
             _ => None,
         })
-        .collect();
-    assert_eq!(divisions, vec![false]);
+        .collect()
+}
+
+#[test]
+fn preconditions_remove_bounds_and_division_checks() {
+    let out = run("u32 get([]u32 xs, usize i: i < xs.len) { xs[i] }\nu32 per(u32 t, u32 n: n > 0) { t / n }\nu8 main() { 0 }");
+    assert!(out.all_proven("get", RtKind::BoundsCheck));
+    assert_eq!(divisions(&out, "per"), vec![false]);
+}
+
+/// A branch that the facts show not to be taken leads to no state (the joins after it would lose what the other
+/// paths know); its divisions are never run.
+#[test]
+fn divisions_after_edges_that_are_not_taken_need_no_check() {
+    let out = run("u32 f(u32 t, u32 n) { c := true\n if c { return 0 }\n t / n }\n\
+                   u32 g(u32 t, u32 n, u1 c) { if c { return 0 }\n t / n }\nu8 main() { 0 }");
+    assert_eq!(divisions(&out, "f"), vec![false]);
+    assert_eq!(divisions(&out, "g"), vec![true]);
 }
 
 #[test]

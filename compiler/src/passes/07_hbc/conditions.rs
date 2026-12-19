@@ -100,7 +100,13 @@ fn proven_divisions(rel: &TypeRel, body: &Body, entry: State) -> Vec<(usize, usi
     let ins = solve(&cx, entry);
     let mut proven = Vec::new();
     for (b, bb) in body.blocks.iter().enumerate() {
-        let Some(mut s) = ins[b].clone() else { continue };
+        // a block that is not reached (the facts show the branch to it not to be taken, as the other arm of
+        // `if num::is_signed[T]()` in an instance) runs no division
+        let Some(mut s) = ins[b].clone() else {
+            let divisions = bb.statements.iter().enumerate().filter(|(_, st)| is_division(&st.kind));
+            proven.extend(divisions.map(|(i, _)| (b, i)));
+            continue;
+        };
         for (i, st) in bb.statements.iter().enumerate() {
             if let StatementKind::Assign(_, Rvalue::Binary(BinOp::Div | BinOp::Rem, x, y)) = &st.kind
                 && division_cannot_fail(&cx, &s, x, y)
@@ -200,7 +206,7 @@ fn solve(cx: &Facts, entry: State) -> Vec<Option<State>> {
         cx.terminator(&mut s, &bb.terminator.kind);
         match &bb.terminator.kind {
             TerminatorKind::If { cond, then, else_ } => match cond.place().and_then(Place::whole_local) {
-                Some(c) => vec![(*then, Some(cx.branch(&s, c, true))), (*else_, Some(cx.branch(&s, c, false)))],
+                Some(c) => vec![(*then, cx.branch(&s, c, true)), (*else_, cx.branch(&s, c, false))],
                 None => vec![(*then, Some(s.clone())), (*else_, Some(s))],
             },
             TerminatorKind::Switch { value, targets, otherwise } => {

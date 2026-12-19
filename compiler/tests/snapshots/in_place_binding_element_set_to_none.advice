@@ -1,17 +1,3 @@
-Advice: runtime check B0001 in `f`: index into `m.slots`, and the compiler cannot prove that the index is smaller than the length
-   ╭─[ tests/programs/in_place_binding_element_set_to_none.oof:9:16 ]
-   │
- 9 │  if some(e) = &m.slots[0] { m.slots[0] = none
-   │                ─────┬────  
-   │                     ╰────── bounds check
-   │ 
-   │ Note 1: What is checked: before the element is accessed, the program checks at run time that the index is smaller than the length; if it is not, it stops with a panic instead of accessing memory outside the array.
-   │ 
-   │ Note 2: Why it can't be proven: the index is computed at run time and not known to be smaller than the length.
-   │ 
-   │ Note 3: How to remove it: test `0 < m.slots.len` before indexing (`if 0 < m.slots.len { .. }`), or use `m.slots.get(0)`, which returns `none` instead of panicking.
-───╯
-
 Advice: runtime check A0004 in `f`: write to `m.slots[..]` while a view may be held, and the compiler cannot prove that no match arm binding in place holds a conflicting view of the value
    ╭─[ tests/programs/in_place_binding_element_set_to_none.oof:9:29 ]
    │
@@ -34,4 +20,4 @@ Advice: runtime check A0004 in `f`: write to `m.slots[..]` while a view may be h
    │ Note 3: How to remove it: copy what you need out of `e` before this access, or make the access after the arm ends: the arm keeps its view of the matched value while `e` may point into it.
 ───╯
 
-2 checks (with 0 bookkeeping operations), 0 unsafe in 1 function
+1 check (with 0 bookkeeping operations), 0 unsafe in 1 function

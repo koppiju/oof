@@ -494,3 +494,63 @@ fn bounds_of_elements_indexed_by_an_assigned_local_stay() {
         assert!(!slices_unchecked(&run(&program(update)), "f"), "{update}");
     }
 }
+
+/// On the `false` edge of `a || b` both operands are `false`: the facts of the right operand's path become
+/// implications of the operator's value at the join of its two paths (also in a loop, where that join is reached
+/// again). The `true` edge, a reassigned index and an index written through a `mut` link learn nothing.
+#[test]
+fn facts_of_both_parts_of_a_disjunction_hold_on_its_false_edge() {
+    let both = "i64 f([]i64 a, []i64 b, usize i, usize j) { if i >= a.len || j >= b.len { return 0 }\n a[i] + b[j] }";
+    assert!(run(&format!("{both}\nu8 main() {{ 0 }}")).all_proven("f", RtKind::BoundsCheck));
+    let negated = "i64 f([]i64 a, usize i, usize n) { if !(i < n && n <= a.len) { return 0 }\n a[i] }";
+    assert!(run(&format!("{negated}\nu8 main() {{ 0 }}")).all_proven("f", RtKind::BoundsCheck));
+    let looped = "i64 f([]i64 a, usize i) { mut s := 0 as i64\n mut x := i\n \
+                  while !(x >= a.len || s > 100) { s = s + a[x]\n x += 1 }\n s }";
+    assert!(run(&format!("{looped}\nu8 main() {{ 0 }}")).all_proven("f", RtKind::BoundsCheck));
+    // a call as the other operand: its path reaches the join of the operator last
+    for called in ["if i >= a.len || any() { return 0 }\n a[i]", "if !(i < a.len && any()) { return 0 }\n a[i]"] {
+        let src = format!("u1 any() {{ true }}\ni64 f([]i64 a, usize i) {{ {called} }}\nu8 main() {{ 0 }}");
+        assert!(run(&src).all_proven("f", RtKind::BoundsCheck), "{called}");
+    }
+    let stays = |body: &str| {
+        let src = format!(
+            "u0 bump(&mut usize p) {{ *p = 1000 }}\nu1 any() {{ true }}\n\
+             i64 f([]i64 a, []i64 b, usize i, usize j) {{ mut k := i\n {body} }}\nu8 main() {{ 0 }}"
+        );
+        assert_eq!(run(&src).reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex], "{body}");
+    };
+    stays("if k >= a.len || j >= b.len { return a[k] }\n 0");
+    stays("if k < a.len || j < b.len { return a[k] }\n 0");
+    stays("if k < a.len || any() { return a[k] }\n 0");
+    stays("if k >= a.len || j >= b.len { return 0 }\n k = k + 1\n a[k]");
+    stays("if k >= a.len || j >= b.len { return 0 }\n bump(&mut k)\n a[k]");
+}
+
+/// `x == y` orders its operands both ways, `x != y` strictly where `x <= y` is known (and an unsigned value is at
+/// least 0); a disequality alone gives no order.
+#[test]
+fn equalities_and_disequalities_order_their_operands() {
+    for body in [
+        "if a.len == 0 { return 0 }\n a[a.len - 1] + a[0]",
+        "if a.len != 0 { a[0] } else { 0 }",
+        "if n > a.len { return 0 }\n if n == a.len { return 0 }\n a[n]",
+        "if n <= a.len && n != a.len { a[n] } else { 0 }",
+        "if n < a.len { if m == n { return a[m] } }\n 0",
+        "if n > a.len || n == 0 { return 0 }\n a[n - 1]",
+    ] {
+        let src = format!("i64 f([]i64 a, usize n, usize m) {{ {body} }}\nu8 main() {{ 0 }}");
+        assert!(run(&src).all_proven("f", RtKind::BoundsCheck), "{body}");
+    }
+    let constant = "i64 f([i64; 8] a, usize x) { if x == 5 { a[x] } else { 0 } }\nu8 main() { 0 }";
+    assert!(run(constant).all_proven("f", RtKind::BoundsCheck));
+    for body in [
+        "if n != a.len { a[n] } else { 0 }",
+        "if n == m || n >= a.len { return 0 }\n a[m]",
+        "if n == 0 { return a[n] }\n 0",
+    ] {
+        let src = format!("i64 f([]i64 a, usize n, usize m) {{ {body} }}\nu8 main() {{ 0 }}");
+        assert_eq!(run(&src).reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex], "{body}");
+    }
+    let near = "i64 f([i64; 6] a, usize x) { if x != 5 { a[x] } else { 0 } }\nu8 main() { 0 }";
+    assert_eq!(run(near).reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
+}
