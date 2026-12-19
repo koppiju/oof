@@ -1,0 +1,14 @@
+//@ panic: division by zero
+// As `division_link_target_shifted_test_stored`, with the stored test copied into `c` first.
+&u8 ids(&u8 p) { p }
+
+u8 f(u8 a, mut u8 b) {
+    l := ids(&b)
+    t := *l > 0
+    c := t
+    b = b - 1
+    if c { return a / *l }
+    a
+}
+
+u8 main() { f(7, 1) }

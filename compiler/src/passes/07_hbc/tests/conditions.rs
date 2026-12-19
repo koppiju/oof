@@ -318,3 +318,57 @@ fn callers_use_length_summaries() {
         "is not known to hold",
     );
 }
+
+/// A write to a variable that a link with an unknown target may read (`l := ids(&b)`) ends the facts about `*l`
+/// also where it shifts the variable (`b -= 1`), and a fact about the new value never relates it to a value the write
+/// changes as well (`*l` after `b = *l + 1`, or `*m` after `*r += 1` of two links that may point to the same place).
+/// A fact about `*l` that is also about `b` (`*l == b`) is kept as one about `b`, and shifted with it.
+#[test]
+fn shifts_end_the_facts_of_links_that_may_reach_the_shifted_value() {
+    let ids = "&u8 ids(&u8 p) { p }\n&mut u8 idm(&mut u8 p) { p }\n";
+    let checked = [
+        "u8 f(u8 a, mut u8 b) { l := ids(&b)\n if *l > 0 { b -= 1\n return a / *l }\n a }",
+        "u8 f(u8 a, mut u8 b) { l := idm(&mut b)\n if *l > 0 { b = b - 1\n return a / *l }\n a }",
+        "@tls mut u8 B = 1\nu8 f(u8 a) { l := ids(&B)\n if *l > 0 { B -= 1\n return a / *l }\n a }",
+        "u8 f(u8 a, mut u8 b) { l := ids(&b)\n t := *l > 0\n c := t\n b = b - 1\n if c { return a / *l }\n a }",
+        "u8 f(u8 a, mut u8 b, u8 z) { l := ids(&b)\n \
+         if *l == b { b += 1\n if *l < b { return a }\n return a / z }\n a }",
+        "u8 f(u8 a, mut u8 b, u8 z) { l := ids(&b)\n b = *l + 1\n if *l < b { return a }\n a / z }",
+        "u8 f(u8 a, mut u8 b, u8 z) { m := ids(&b)\n r := idm(&mut b)\n \
+         if *m == *r { *r += 1\n if *m < *r { return a }\n return a / z }\n a }",
+    ];
+    for f in checked {
+        let out = run(&format!("{ids}{f}\nu8 main() {{ 0 }}"));
+        assert_eq!(divisions(&out, "f"), vec![true], "{f}");
+    }
+    let proven = [
+        // the target of `l` is known: `*l` is `b`, shifted with it
+        "u8 f(u8 a, mut u8 b) { l := &b\n if *l > 0 { b += 1\n return a / *l }\n a }",
+        // the facts about `b` itself are shifted
+        "u8 f(u8 a, mut u8 b) { l := ids(&b)\n if b > 0 { b += 1\n return a / b }\n a }",
+        // `*l > 0` is also about `b` where `*l == b`
+        "u8 f(u8 a, mut u8 b) { l := ids(&b)\n if *l == b && *l > 0 { b += 1\n return a / b }\n a }",
+    ];
+    for f in proven {
+        let out = run(&format!("{ids}{f}\nu8 main() {{ 0 }}"));
+        assert_eq!(divisions(&out, "f"), vec![false], "{f}");
+    }
+}
+
+/// A `push` or `pop` of an array in a local that links point into changes the length read through a link with an
+/// unknown target (`r := idv(&v)`); it keeps knowing the array's own length.
+#[test]
+fn resizes_end_the_lengths_of_links_that_may_reach_the_array() {
+    let idv = "&[u8] idv(&[u8] p) { p }\n";
+    let out = run(&format!(
+        "{idv}usize f(usize a) {{ mut v := new [u8]\n v.push(1)\n r := idv(&v)\n \
+         if (*r).len > 0 {{ discard v.pop()\n return a / (*r).len }}\n a }}\n\
+         usize g(usize a) {{ mut v := new [u8]\n v.push(1)\n r := idv(&v)\n \
+         if (*r).len == v.len {{ v.push(2)\n if (*r).len < v.len {{ return a }}\n \
+         return a / (v.len - v.len) }}\n a }}\n\
+         usize h(usize a) {{ mut v := new [u8]\n v.push(1)\n r := idv(&v)\n v.push(2)\n a / v.len }}\nu8 main() {{ 0 }}"
+    ));
+    assert_eq!(divisions(&out, "f"), vec![true]);
+    assert_eq!(divisions(&out, "g"), vec![true]);
+    assert_eq!(divisions(&out, "h"), vec![false]);
+}

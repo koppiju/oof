@@ -107,20 +107,25 @@ impl<'r> Lengths<'r> {
             return None;
         }
         let Some(arg) = args.first().and_then(Operand::place) else {
-            return Some(Resize { buffer: None, ty: None, aliased: true });
+            return Some(Resize { buffer: None, ty: None, aliased: true, linked: false });
         };
-        let linked = self.place_kind(arg).is_some_and(|k| matches!(k, TyKind::Link { .. }));
-        let buffer = if linked { arg.project(Projection::Deref) } else { arg.clone() };
+        let through_link = self.place_kind(arg).is_some_and(|k| matches!(k, TyKind::Link { .. }));
+        let buffer = if through_link { arg.project(Projection::Deref) } else { arg.clone() };
         let ty = self.rel.place_ty(&self.body.locals, &buffer);
         let aliased = buffer.has_deref() || buffer.global.is_some();
-        Some(Resize { buffer: Some(buffer), ty, aliased })
+        let linked = !aliased && self.addressed.contains(&buffer.local);
+        Some(Resize { buffer: Some(buffer), ty, aliased, linked })
     }
 
-    /// Whether the resize `r` may change the length of the sequence at `q`: it is that array, or `r` goes through a
-    /// link (or into a global) and `q` is a volatile array of the same type.
+    /// Whether the resize `r` may change the length of the sequence at `q`: it is that array; or `r` goes through a
+    /// link (or into a global) and `q` is a volatile array of the same type; or `r` resizes an array in a local that
+    /// links point into and `q`, of the same type, is reached through a link (`*r` of a link `r` returned by a call
+    /// may be the array).
     pub fn resized(&self, r: &Resize, q: &Place) -> bool {
         let same_type = || r.ty.is_none() || self.rel.place_ty(&self.body.locals, q).is_none_or(|u| Some(u) == r.ty);
-        r.buffer.as_ref().is_none_or(|b| replaces(b, q)) || (r.aliased && self.volatile(q) && same_type())
+        r.buffer.as_ref().is_none_or(|b| replaces(b, q))
+            || (r.aliased && self.volatile(q) && same_type())
+            || (r.linked && q.has_deref() && same_type())
     }
 
     /// The length a link to `place` gives a slice: the growable array whose element storage `*v` it points to, or the
@@ -153,12 +158,14 @@ pub(crate) enum Overwrite {
     Sequences,
 }
 
-/// A `push` or `pop`: the array it resizes (`None`: not known) with its type, and whether another place may name
-/// that array (it is reached through a link or is a global).
+/// A `push` or `pop`: the array it resizes (`None`: not known) with its type, whether another place may name that
+/// array (it is reached through a link or is a global), and whether it lies in a local that links point into (a
+/// place reached through a link may name it).
 pub(crate) struct Resize {
     buffer: Option<Place>,
     ty: Option<TyId>,
     aliased: bool,
+    linked: bool,
 }
 
 impl Resize {
@@ -170,6 +177,11 @@ impl Resize {
     /// Whether another place may name the array (it is reached through a link or is a global).
     pub fn is_aliased(&self) -> bool {
         self.aliased
+    }
+
+    /// Whether the array lies in a local that links point into: a place reached through a link may name it.
+    pub fn is_linked(&self) -> bool {
+        self.linked
     }
 }
 
