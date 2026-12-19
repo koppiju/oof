@@ -375,15 +375,15 @@ fn hover_shows_types_signatures_docs_and_remaining_checks() {
 #[test]
 fn hover_shows_the_doc_comments_of_library_items() {
     let main = uri(&workspace("hover_library").join("main.oof"));
-    let text = "use std.io\nuse std.str\nuse std.num\n\nu8 main() {\n    line := io::read_line()!! ?? \"\".to_str()\n    \
+    let text = "use std.io\nuse std.str\nuse std.num\n\nu8 main() {\n    mut line := new [char]\n    discard io::stdin().read_line(&mut line)!!\n    \
                 io::println(line.trim())\n    io::println(1u8.checked_add(2) ?? 0)\n    io::println(u8::MAX)\n    \
                 n := u8::parse(\"x\") catch e {\n        if e == num::ParseErr::EMPTY { 1 } else { 2 }\n    }\n    n\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
     client.diagnostics(&main);
     let read_line = client.hover(&main, text, "read_line", 0).unwrap();
-    assert!(read_line.contains("?[char] read_line()"), "{read_line}");
-    assert!(read_line.contains("The next line of standard input"), "{read_line}");
+    assert!(read_line.contains("u1 .read_line(&mut [char] line)"), "{read_line}");
+    assert!(read_line.contains("Reads the next line of standard input"), "{read_line}");
     assert!(read_line.contains("nothing after the line is consumed"), "the second line of the comment: {read_line}");
     let trim = client.hover(&main, text, "trim", 0).unwrap();
     assert!(trim.contains("without leading and trailing white space"), "{trim}");

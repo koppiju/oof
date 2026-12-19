@@ -387,7 +387,7 @@ fn programs_contain_only_the_library_functions_they_use() {
     for used in ["/* str::<impl>::trim */", "/* str::<impl>::trim_end */", "/* io::Writer::write */", "/* console::write_out */"] {
         assert!(c.contains(used), "{used} is missing");
     }
-    for unused in ["/* io::read_line */", "/* str::<impl>::split */", "/* console::read */", "/* str::<impl>::parse_u64 */"] {
+    for unused in ["/* io::Reader::read_line */", "/* str::<impl>::split */", "/* console::read */", "/* str::<impl>::parse_u64 */"] {
         assert!(!c.contains(unused), "{unused} is emitted although nothing calls it");
     }
     let out = Command::new(&exe).output().unwrap();
