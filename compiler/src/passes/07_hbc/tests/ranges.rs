@@ -364,9 +364,48 @@ fn ranges_negated_conditions() {
     assert!(proven("u8 f(u8 x) { if !(x < 100) { return 0 }\n x + 2 }"));
     assert!(proven("u8 f(u8 x, u8 y) { if !(x < 100 && y < 100) { return 0 }\n x + y }"));
     assert!(proven("u8 f(u8 x, u8 y) { if x >= 100 || y >= 100 { return 0 }\n x + y }"));
-    // (the bounds analysis runs where there is a bounds check)
     assert!(proven("i64 f([]i64 a) { if a.len == 0 { return 0 }\n a[a.len - 1] }"));
     assert!(proven("usize f(usize n) { if !(n != 0) { return 0 }\n n - 1 }"));
     assert_eq!(checked("u8 f(u8 x) { if !(x >= 10 && any()) { return x + 1 }\n 0 }"), vec![Add]);
     assert_eq!(checked("usize f(usize n) { if n == 0 || any() { return n - 1 }\n 0 }"), vec![Sub]);
+}
+
+/// Lengths of a sequence read twice while it keeps its length are the same value, also where the sequence is destroyed
+/// in between (at the end of the function): a length known not to be 0 (or at least `k`) where it is first read, or
+/// after a `push`, can be decremented where it is read again (`n - 1` without a bounds check nearby).
+#[test]
+fn ranges_repeated_length_reads() {
+    let proven_sources = [
+        "usize f([]i64 a) { if a.len == 0 { return 0 }\n a.len - 1 }",
+        "usize f([]i64 a) { if a.len == 0 { return 0 }\n x := a.len - 1\n x }",
+        "usize f([]i64 a) { if a.len > 0 { return a.len - 1 }\n 0 }",
+        "usize f([]i64 a) { if a.len < 2 { return 0 }\n a.len - 2 }",
+        "usize f([]i64 a) { n := a.len\n if n == 0 { return 0 }\n a.len - 1 }",
+        "usize f(mut [i64] v) { mut usize s = 0\n while v.len != 0 { s = v.len - 1\n discard v.pop() }\n s }",
+        "struct S([i64] v)\nusize f(&S s) { if s.v.len == 0 { return 0 }\n s.v.len - 1 }",
+        // a `push` leaves its array not empty
+        "usize f(mut [i64] v) { v.push(1)\n v.len - 1 }",
+        "struct S([i64] v)\nusize f(&mut S s) { s.v.push(1)\n s.v.len - 1 }",
+    ];
+    for src in proven_sources {
+        assert!(proven(src), "{src}");
+    }
+    // the length may have changed (or is another one) between the test and the subtraction
+    let changed = [
+        "usize f(mut [i64] v) { if v.len == 0 { return 0 }\n discard v.pop()\n v.len - 1 }",
+        "usize f(mut []i64 a, []i64 b) { if a.len == 0 { return 0 }\n a = b\n a.len - 1 }",
+        // (the old array is destroyed before it is replaced)
+        "usize f(mut [i64] v, [i64] w) { if v.len == 0 { return 0 }\n v = w\n v.len - 1 }",
+        "u0 shrink(&mut [i64] v) { discard v.pop() }\n\
+         usize f(mut [i64] v) { if v.len == 0 { return 0 }\n shrink(&mut v)\n v.len - 1 }",
+        "usize f(mut [i64] v) { l := &mut v\n if v.len == 0 { return 0 }\n *l = new [i64]\n v.len - 1 }",
+        "struct S([i64] v)\nu0 g(&mut S s) { discard s.v.pop() }\n\
+         usize f(&mut S s) { if s.v.len == 0 { return 0 }\n g(s)\n s.v.len - 1 }",
+        "usize f([]i64 a, []i64 b) { if a.len == 0 { return 0 }\n b.len - 1 }",
+        "usize f(mut [i64] v) { v.push(1)\n discard v.pop()\n v.len - 1 }",
+        "usize f(mut [i64] v, mut [i64] w) { v.push(1)\n w.len - 1 }",
+    ];
+    for src in changed {
+        assert_eq!(checked(src), vec![Sub], "{src}");
+    }
 }
