@@ -150,9 +150,7 @@ pub struct DirEntry(
 impl DirEntry {
     /// The name of the entry in its directory, e.g. `"notes.txt"`.
     pub Path .name() {
-        []char path = this.path
-        at := this.name_at
-        Path name = if at <= path.len { path[at..] } else { path }
+        Path name = if this.name_at <= this.path.len { this.path[this.name_at..] } else { this.path[..] }
         name
     }
 

@@ -390,3 +390,78 @@ fn signed_counters_below_a_converted_length() {
         assert_eq!(run(&program(body)).reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex], "{body}");
     }
 }
+
+/// The function `f` of the method body `body` of a struct with a slice field `s` and an index field `at` (`P`), or
+/// with a growable array field (`V`).
+fn field_method(ty: &str, body: &str) -> Out {
+    let decls = "struct P([]char s, usize at)\nstruct V([char] s, usize at)\nu0 any() { }\n";
+    run(&format!("{decls}impl {ty} {{ {body} }}\nu8 main() {{ 0 }}"))
+}
+
+/// A field read straight from its place keeps what is known about it while the place keeps its value: the guard
+/// `this.at <= this.s.len` proves the slice `this.s[this.at..]`, of a slice field and of a growable array field, and
+/// the index of an element read from a field.
+#[test]
+fn bounds_of_fields_read_through_a_link() {
+    let suffix = "[]char .f() { if this.at <= this.s.len { return this.s[this.at..] }\n this.s[..] }";
+    assert!(slices_unchecked(&field_method("P", suffix), "f"));
+    assert!(slices_unchecked(&field_method("V", suffix), "f"));
+    // a copy of the field into a local is the same value
+    let copied = "[]char .f() { at := this.at\n if at <= this.s.len { return this.s[this.at..] }\n this.s }";
+    assert!(slices_unchecked(&field_method("P", copied), "f"));
+    let element = "char .f() { if this.at < this.s.len { return this.s[this.at] }\n 'x' }";
+    assert!(field_method("P", element).all_proven("f", RtKind::BoundsCheck));
+}
+
+/// What is known about a field ends where it may change: a write to it, a call, a write through another link, or a
+/// `pop` and `push` of the array its element lies in.
+#[test]
+fn bounds_of_fields_that_may_change_stay() {
+    let guarded = |between: &str| {
+        let slice = format!("if this.at <= this.s.len {{ {between}\n return this.s[this.at..] }}");
+        format!("[]char mut.f(&mut usize r) {{ {slice}\n this.s }}")
+    };
+    // (proven with nothing in between, also in a `mut` method)
+    assert!(slices_unchecked(&field_method("P", &guarded("")), "f"));
+    for between in ["this.at = 100", "any()", "*r = 100"] {
+        assert!(!slices_unchecked(&field_method("P", &guarded(between)), "f"), "{between}");
+    }
+    let popped = "[]char f([]char s, &mut [usize] v) { if v[0] <= s.len { discard v.pop()\n v.push(100)\n \
+                  return s[v[0]..] }\n s }\nu8 main() { 0 }";
+    assert!(!slices_unchecked(&run(popped), "f"));
+}
+
+/// At a loop head, what is known about a field before the loop stays only if the body keeps it: a guard before a
+/// loop that does not touch the field proves the slice inside the loop, a loop that writes the field or calls a
+/// function leaves the slice after it checked.
+#[test]
+fn bounds_of_fields_across_loops() {
+    let inside = "[]char .f() { if this.at <= this.s.len { mut n := 0usize\n mut t := this.s[..]\n \
+                  while n < 3 { t = this.s[this.at..]\n n += 1 }\n return t }\n this.s }";
+    assert!(slices_unchecked(&field_method("P", inside), "f"));
+    assert!(slices_unchecked(&field_method("V", inside), "f"));
+    let after = |body: &str| {
+        format!(
+            "[]char mut.f() {{ if this.at <= this.s.len {{ mut n := 0usize\n while n < 3 {{ {body}\n n += 1 }}\n \
+             return this.s[this.at..] }}\n this.s }}"
+        )
+    };
+    assert!(slices_unchecked(&field_method("P", &after("")), "f"));
+    for body in ["this.at = 100", "this.at += 1", "any()"] {
+        assert!(!slices_unchecked(&field_method("P", &after(body)), "f"), "{body}");
+    }
+}
+
+/// A value computed from an element indexed by `i` is not a bound of the element indexed by the new value of `i`.
+#[test]
+fn bounds_of_elements_indexed_by_an_assigned_local_stay() {
+    let program = |update: &str| {
+        format!(
+            "[]char f([]char s, []usize v, usize k) {{ mut i := k\n if i < v.len && v[i] < i {{ {update}\n \
+             if i <= s.len && i < v.len {{ return s[v[i]..] }} }}\n s }}\nu8 main() {{ 0 }}"
+        )
+    };
+    for update in ["i = v[i] + 1", "i = i + 1", "i = i + 0"] {
+        assert!(!slices_unchecked(&run(&program(update)), "f"), "{update}");
+    }
+}

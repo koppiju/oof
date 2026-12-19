@@ -57,21 +57,23 @@ impl Bounds<'_> {
         self.int_of(self.body.local(l).ty)
     }
 
-    /// The integer type of an operand (a whole local or a constant), if it is an integer.
+    /// The integer type of an operand (a place or a constant), if it is an integer.
     fn operand_int_ty(&self, op: &Operand) -> Option<IntTy> {
         match op {
             Operand::Const(Const::Int { ty, .. }) => self.int_of(*ty),
-            _ => self.int_ty(op.place()?.whole_local()?),
+            _ => self.int_of(self.rel.place_ty(&self.body.locals, op.place()?)?),
         }
     }
 
-    /// Whether the value is known not to be negative: a constant (`Val::C` is never negative), an unsigned local, or a
-    /// signed local the facts put at or above 0.
+    /// Whether the value is known not to be negative: a constant (`Val::C` is never negative), an unsigned local or
+    /// place, or a signed one the facts put at or above 0.
     fn non_negative(&self, order: &Order, v: &Val) -> bool {
-        match v {
-            Val::C(_) => true,
-            Val::L(l) => self.int_ty(*l).is_some_and(|t| !t.is_signed()) || order.holds(&Val::C(0), v, false),
-        }
+        let ty = match v {
+            Val::C(_) => return true,
+            Val::L(l) => self.int_ty(*l),
+            Val::P(q) => self.rel.place_ty(&self.body.locals, q).and_then(|t| self.int_of(t)),
+        };
+        ty.is_some_and(|t| !t.is_signed()) || order.holds(&Val::C(0), v, false)
     }
 
     /// The facts about the signed or converted integer `d = rv` (computed before `d` is assigned): `0 <= d` where it

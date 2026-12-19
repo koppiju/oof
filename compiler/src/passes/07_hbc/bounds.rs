@@ -7,6 +7,10 @@
 //! - `LenOf(a, P)`: `a` holds the current length of the sequence at place `P`,
 //! - `BelowLen { x, seq, strict }`: `x <= len(seq)`, or `x < len(seq)` if `strict`: a bound by a length that no local
 //!   needs to hold (what remains of `LenOf(hi, P)` when `hi` moves down: `mut hi := a.len`, then `hi = mid`),
+//! - `Loaded(a, P)`: `a` holds the current value of the integer at the place `P`, a field or an element (`this.at`,
+//!   reached through a link, or a part of a local or a global); a later load of `P` gets the same value (`Eq`).
+//!   Operands read straight from such a place are values of their own (`Val::P`), the same as a local holding it,
+//!   so `if this.at <= this.s.len { this.s[this.at..] }` is proven as with the field copied into a local,
 //! - `LenIs { seq, base, k }`: the sequence holds `base + k` elements (`base`: a local or 0), known from the pushes that
 //!   built a new growable array: `new` (or a literal) gives 0, a `push` adds one, `i = 0` makes a constant length
 //!   relative to `i`, and `i = i + 1` (exact) takes one off a relative one, so a loop that pushes once per round of
@@ -45,20 +49,24 @@
 //! sequences (reached through a dereference, globals, growable arrays in locals whose address is taken) — by every call
 //! (other than printing; user destructors run by destructions count as calls) and every write through a dereference of
 //! a value that may contain a sequence (overwriting a number cannot change a length; overwriting a link or an owner
-//! changes no sequence, only which one a place found through a stored link or owner names). The handle
-//! of a growable array in a local that no link points into is reached by nothing but the local, and the length of a
-//! slice is part of its value, so calls keep their lengths. `push` and `pop` run no code of the program and change the
-//! length of their own array only: they kill its facts and, if it is volatile, those of the volatile sequences of the
-//! same type (an array of another type is another array). An unsigned `d = a % b` is below `b` (a zero divisor
-//! panics first). A local whose address is taken may also change through the link (`bump(&mut i)`, `*r = 50`): every
-//! fact mentioning such a local is killed by the same calls and writes through a dereference, and when other threads
-//! may run (lock acquisition and release). A fact holds at a program point only if it holds on every path to it,
-//! including loop back edges: the join ([`join`]) keeps the facts both states have, the facts of the state reached
-//! first that the other state entails (as they are or weakened to an order), and `When(c, f)` from a path on which
-//! `c` may be `true` if `c` is `false` on the other path, which is sound because the implication holds there
-//! vacuously. A `False(c)` fact is kept only if every path has it, so that exception adds facts at most once per join
-//! point and boolean. At a loop head the join infers invariants: the facts of the loop entry that the body
-//! re-establishes. The module [`join`] states why the result is sound and why the iteration terminates.
+//! changes no sequence, only which one a place found through a stored link or owner names). A fact about the value of a
+//! place (`Loaded`, `Val::P`) is killed like a length by writes to places that may contain it and, if the place is
+//! *volatile* (reached through a dereference, or in a global), by every call, every write through a dereference or into
+//! a global (whatever its type: overwriting a number may change it), every write to a local whose address is taken, and
+//! every `push`/`pop` of an array it may lie in; a part of a local whose address is taken ends by the rules for such
+//! locals. The handle of a growable array in a local that no link points into is reached by nothing but the local, and
+//! the length of a slice is part of its value, so calls keep their lengths. `push` and `pop` run no code of the program
+//! and change the length of their own array only: they kill its facts and, if it is volatile, those of the volatile
+//! sequences of the same type (an array of another type is another array). An unsigned `d = a % b` is below `b` (a zero
+//! divisor panics first). A local whose address is taken may also change through the link (`bump(&mut i)`, `*r = 50`):
+//! every fact mentioning such a local is killed by the same calls and writes through a dereference, and when other
+//! threads may run (lock acquisition and release). A fact holds at a program point only if it holds on every path to
+//! it, including loop back edges: the join ([`join`]) keeps the facts both states have, the facts of the state reached
+//! first that the other state entails (as they are or weakened to an order), and `When(c, f)` from a path on which `c`
+//! may be `true` if `c` is `false` on the other path, which is sound because the implication holds there vacuously. A
+//! `False(c)` fact is kept only if every path has it, so that exception adds facts at most once per join point and
+//! boolean. At a loop head the join infers invariants: the facts of the loop entry that the body re-establishes. The
+//! module [`join`] states why the result is sound and why the iteration terminates.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -90,6 +98,9 @@ use crate::datastructures::types::ty::TyKind;
 enum Val {
     L(Local),
     C(u128),
+    /// the current value of the integer at a place with a projection, or in a global (an operand read straight from
+    /// a field: `this.at <= this.s.len`)
+    P(Place),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -97,6 +108,8 @@ enum Fact {
     Eq(Local, Local),
     Const(Local, u128),
     LenOf(Local, Place),
+    /// the local holds the current value of the integer at the place (which has a projection or is a global)
+    Loaded(Local, Place),
     /// the sequence at `seq` holds `base + k` elements (`base`: a local, `None` for 0), known from the pushes that
     /// built a new growable array: `k` after `k` pushes, `i` in a loop that pushes once per round of its counter `i`
     LenIs { seq: Place, base: Option<Local>, k: u128 },
@@ -120,11 +133,15 @@ enum Fact {
 type State = BTreeSet<Fact>;
 
 fn mentions_local(f: &Fact, l: Local) -> bool {
-    let v = |x: &Val| matches!(x, Val::L(y) if *y == l);
+    let v = |x: &Val| match x {
+        Val::L(y) => *y == l,
+        Val::P(q) => place_mentions(q, l),
+        Val::C(_) => false,
+    };
     match f {
         Fact::Eq(a, b) => *a == l || *b == l,
         Fact::Const(a, _) | Fact::False(a) | Fact::True(a) => *a == l,
-        Fact::LenOf(a, p) => *a == l || place_mentions(p, l),
+        Fact::LenOf(a, p) | Fact::Loaded(a, p) => *a == l || place_mentions(p, l),
         Fact::LenIs { seq, base, .. } => place_mentions(seq, l) || *base == Some(l),
         Fact::BelowLen { x, seq, .. } => v(x) || place_mentions(seq, l),
         Fact::Cmp(c, _, x, y) => *c == l || v(x) || v(y),
@@ -140,6 +157,41 @@ fn len_fact(f: &Fact) -> Option<&Place> {
         Fact::When(_, f) | Fact::Unless(_, f) => len_fact(f),
         _ => None,
     }
+}
+
+/// The places of the integer values `f` is about (`Loaded`, `Val::P`; also inside an implication): the fact holds only
+/// while they keep their values.
+fn value_places(f: &Fact) -> Vec<&Place> {
+    fn of(v: &Val) -> Option<&Place> {
+        match v {
+            Val::P(q) => Some(q),
+            _ => None,
+        }
+    }
+    match f {
+        Fact::Loaded(_, q) | Fact::BelowLen { x: Val::P(q), .. } => vec![q],
+        Fact::Cmp(_, _, x, y) | Fact::Lt(x, y) | Fact::Le(x, y) | Fact::Checked { index: x, len: y, .. } => {
+            of(x).into_iter().chain(of(y)).collect()
+        }
+        Fact::When(_, f) | Fact::Unless(_, f) => value_places(f),
+        _ => Vec::new(),
+    }
+}
+
+/// Whether the value at `q` may change through aliases (calls, writes through links or into globals): it is reached
+/// through a dereference or lies in a global.
+fn volatile_value(q: &Place) -> bool {
+    q.has_deref() || q.global.is_some()
+}
+
+/// The facts `d = q` gives for a load of the integer at `q`: `q` holds the value now, and so does every local that
+/// loaded it before while it has not changed since (`Eq`).
+fn loaded(s: &State, d: Local, q: &Place) -> Vec<Fact> {
+    let earlier = s.iter().filter_map(|f| match f {
+        Fact::Loaded(e, p) if p == q && *e != d => Some(Fact::Eq(d.min(*e), d.max(*e))),
+        _ => None,
+    });
+    earlier.chain([Fact::Loaded(d, q.clone())]).collect()
 }
 
 /// `d = 0`: the lengths known as constants, as lengths relative to `d` (`len = d + k`), so that a loop that counts
@@ -173,7 +225,8 @@ fn counted_up(s: &State, d: Local, rv: &Rvalue) -> Vec<Fact> {
 }
 
 /// The locals a length fact depends on besides its sequence: the local holding the length, the base of a relative
-/// length, the conditions of implications, the index locals of the sequence's place.
+/// length, the conditions of implications, the index locals of the sequence's place, the locals of the place of a
+/// bounded value.
 fn len_holders(f: &Fact) -> Vec<Local> {
     let indices = |q: &Place| -> Vec<Local> {
         q.projection.iter().filter_map(|p| match p {
@@ -181,10 +234,12 @@ fn len_holders(f: &Fact) -> Vec<Local> {
             _ => None,
         }).collect()
     };
+    let locals = |q: &Place| [q.global.is_none().then_some(q.local).into_iter().collect(), indices(q)].concat();
     match f {
         Fact::LenOf(a, q) => [vec![*a], indices(q)].concat(),
         Fact::LenIs { seq, base, .. } => [base.iter().copied().collect(), indices(seq)].concat(),
         Fact::BelowLen { x: Val::L(x), seq, .. } => [vec![*x], indices(seq)].concat(),
+        Fact::BelowLen { x: Val::P(p), seq, .. } => [locals(p), indices(seq)].concat(),
         Fact::BelowLen { seq, .. } => indices(seq),
         Fact::When(c, g) | Fact::Unless(c, g) => [vec![*c], len_holders(g)].concat(),
         _ => Vec::new(),
@@ -251,6 +306,8 @@ impl<'r> Bounds<'r> {
             Operand::Copy(p) | Operand::Move(p) if p.global.is_none() && p.projection.is_empty() => {
                 Some(Val::L(p.local))
             }
+            // a part of a place, or a global, as it is now (not a move out of it, which ends what is known about it)
+            Operand::Copy(p) => Some(Val::P(p.clone())),
             _ => None,
         }
     }
@@ -263,6 +320,10 @@ impl<'r> Bounds<'r> {
     /// write inside an element (`a[i] = x`, `(*s)[i] = x`) leaves the length of the sequence as it is.
     fn write(&self, s: &mut State, p: &Place) {
         s.retain(|f| !len_fact(f).is_some_and(|q| replaces(p, q)));
+        // a write that may reach a value loaded through a link or from a global: any write through a link, into a
+        // global or into a local a link may point into
+        let aliasing = p.has_deref() || p.global.is_some() || self.lengths.addressed().contains(&p.local);
+        s.retain(|f| !value_places(f).into_iter().any(|q| replaces(p, q) || aliasing && volatile_value(q)));
         if p.has_deref() {
             // a value without sequences, links or owners in it cannot change a length elsewhere when it is
             // overwritten (`v[i] = 0` through a link), but it may be a local that a link points to; one with links
@@ -279,12 +340,15 @@ impl<'r> Bounds<'r> {
     /// length summary keeps ([`Lengths::survives_call`]).
     fn kill_at_call(&self, s: &mut State, callee: &Callee) {
         let addressed = self.lengths.addressed();
-        s.retain(|f| match len_fact(f) {
-            Some(q) => {
-                let resized = self.lengths.volatile(q) && !self.lengths.survives_call(callee, q);
-                !resized && !len_holders(f).iter().any(|l| addressed.contains(l))
-            }
-            None => !addressed.iter().any(|&l| mentions_local(f, l)),
+        s.retain(|f| {
+            let kept = match len_fact(f) {
+                Some(q) => {
+                    let resized = self.lengths.volatile(q) && !self.lengths.survives_call(callee, q);
+                    !resized && !len_holders(f).iter().any(|l| addressed.contains(l))
+                }
+                None => !addressed.iter().any(|&l| mentions_local(f, l)),
+            };
+            kept && !value_places(f).into_iter().any(volatile_value)
         });
     }
 
@@ -294,9 +358,10 @@ impl<'r> Bounds<'r> {
     }
 
     /// Kills the facts that a write through a link may invalidate: lengths of sequences reached through
-    /// dereferences (or shared), and every fact about a local whose address is taken.
+    /// dereferences (or shared), the values of volatile places, and every fact about a local whose address is taken.
     fn kill_aliased(&self, s: &mut State) {
-        self.kill_reached(s, |_| true)
+        self.kill_reached(s, |_| true);
+        s.retain(|f| !value_places(f).into_iter().any(volatile_value));
     }
 
     /// Kills the facts that a write through a link may invalidate if it may change the volatile lengths `lost`: the
@@ -345,6 +410,14 @@ impl<'r> Bounds<'r> {
                             vec![]
                         }
                     }
+                    // a field or an element of integer type
+                    Rvalue::Use(Operand::Copy(q))
+                        if (q.global.is_some() || !q.projection.is_empty())
+                            && !place_mentions(q, d)
+                            && self.rel.place_ty(&self.body.locals, q).is_some_and(|t| self.rel.is_int(t)) =>
+                    {
+                        loaded(s, d, q)
+                    }
                     // (the length of a growable array in a local whose address is taken is volatile: calls and
                     // writes through links end the fact)
                     Rvalue::Len(p) => match self.rel.place_ty(&self.body.locals, p).map(|t| self.rel.kind(t)) {
@@ -386,9 +459,9 @@ impl<'r> Bounds<'r> {
                 let counted = counted_up(s, d, rv);
                 let ordered = if self.int_ty(d).is_some() { self.integer_facts(s, d, rv) } else { Vec::new() };
                 Self::kill_local(s, d);
-                s.extend(generated);
-                s.extend(counted);
-                s.extend(ordered);
+                // (the value of a place indexed by `d` computed from the old value is that of another place now)
+                let stale = |f: &Fact| value_places(f).into_iter().any(|q| place_mentions(q, d));
+                s.extend(generated.into_iter().chain(counted).chain(ordered).filter(|f| !stale(f)));
             }
             StatementKind::SetNone(p) => self.write(s, p),
             // a dead local keeps the value it had (facts about it stay true); it gets a new value only after
@@ -573,6 +646,11 @@ impl<'r> Bounds<'r> {
             _ => Vec::new(),
         };
         s.retain(|f| !len_fact(f).is_some_and(|q| self.lengths.resized(resize, q)));
+        // an element of the array may be another one afterwards (`pop` then `push`)
+        let in_array = |q: &Place| {
+            resize.buffer().is_none_or(|b| replaces(b, q)) || resize.is_aliased() && volatile_value(q)
+        };
+        s.retain(|f| !value_places(f).into_iter().any(in_array));
         s.extend(grown);
         for a in args.iter().skip(1) {
             if let Operand::Move(p) = a {
@@ -663,20 +741,22 @@ impl<'r> Bounds<'r> {
     }
 
     /// The length of the sequence at `place` as a value: the constant length of an array, or a local holding the
-    /// current length (the target of a slice local has the length of the slice).
+    /// current length (the target of a slice has the length of the slice, the element storage of a growable array
+    /// the length of the array: `(*this.s)[..]` that of `this.s`).
     fn length(&self, s: &State, place: &Place) -> Option<Val> {
         let ty = self.rel.place_ty(&self.body.locals, place);
         if let Some(TyKind::Array { len, .. }) = ty.map(|t| self.rel.kind(t)) {
             return Some(Val::C(*len as u128));
         }
-        let is_slice = |p: &Place| {
-            self.rel.place_ty(&self.body.locals, p).is_some_and(|t| matches!(self.rel.kind(t), TyKind::Slice { .. }))
-        };
-        let slice_local = (place.global.is_none() && place.projection == [Projection::Deref])
-            .then(|| Place::local(place.local))
-            .filter(is_slice);
+        let target_of = place.projection.split_last().filter(|(last, _)| **last == Projection::Deref).map(|(_, rest)| {
+            Place { projection: rest.to_vec(), ..place.clone() }
+        });
+        let sequence = target_of.filter(|p| {
+            let kind = self.rel.place_ty(&self.body.locals, p).map(|t| self.rel.kind(t));
+            matches!(kind, Some(TyKind::Slice { .. } | TyKind::Buffer(_)))
+        });
         s.iter().find_map(|f| match f {
-            Fact::LenOf(l, q) if q == place || Some(q) == slice_local.as_ref() => Some(Val::L(*l)),
+            Fact::LenOf(l, q) if q == place || Some(q) == sequence.as_ref() => Some(Val::L(*l)),
             _ => None,
         })
     }
