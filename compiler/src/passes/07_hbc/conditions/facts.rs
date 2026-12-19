@@ -183,6 +183,8 @@ pub(crate) struct Facts<'r> {
     pub body: &'r Body,
     /// locals that a `mut` link or raw address is taken of: they may change through links
     addressed: HashSet<Local>,
+    /// locals that any link or raw address is taken of: links may read them
+    linked: HashSet<Local>,
     /// what may change the lengths of the body's sequences (the rules of the bounds analysis)
     lengths: Lengths<'r>,
     /// the midpoints of unsigned values the body computes
@@ -198,6 +200,7 @@ impl<'r> Facts<'r> {
             rel,
             body,
             addressed: body.writable_through_links(),
+            linked: body.addressed_locals(),
             lengths: Lengths::new(rel, body),
             midpoints: Midpoints::new(rel, body),
             axioms: axioms(rel, body),
@@ -324,19 +327,34 @@ impl<'r> Facts<'r> {
         self.lengths.volatile(p) || self.addressed.contains(&p.local) || self.smu(p)
     }
 
+    /// Whether links may point to (a part of) the storage of `p`, which is not reached through a dereference: a
+    /// global, a local that a link (shared or `mut`) or raw address is taken of, or shared-mutable storage.
+    fn linkable(&self, p: &Place) -> bool {
+        p.global.is_some() || self.linked.contains(&p.local) || self.smu(p)
+    }
+
     /// Whether `p` lies in a shared-mutable local.
     fn smu(&self, p: &Place) -> bool {
         p.global.is_none() && self.body.locals.get(p.local.0 as usize).is_some_and(|d| d.smu)
     }
 
     /// A write to (or a move out of) the place `p`. A write into an element leaves the length of the sequence as it
-    /// is; a write through a link of a value without sequences, links or owners in it changes no length.
+    /// is; a write through a link of a value without sequences, links or owners in it changes no length. A direct
+    /// write to a global or a local whose address is taken (also by a shared link) also ends the values and lengths
+    /// read through links that it may reach ([`TypeRel::write_may_reach`]): the link may lead to the written place.
     pub fn write(&self, s: &mut State, p: &Place) {
         let p = self.normalize(s, p);
         let local = p.global.is_none().then_some(p.local);
+        // a direct write to storage that links may point to (a global, a local whose address is taken, also by a
+        // shared link) may change what a link with an unknown target reads: `*r` of a link `r` returned by a call
+        // may be the written place
+        let written = (!p.has_deref() && self.linkable(&p)).then(|| self.rel.place_ty(&self.body.locals, &p));
+        let reached = |q: &Place| {
+            written.is_some_and(|w| w.is_none_or(|w| self.rel.write_may_reach(&self.body.locals, q, w)))
+        };
         let overwritten = |v: &Val| match v {
-            Val::Len(q) => replaces(&p, q),
-            v => v.place().is_some_and(|q| q.may_overlap(&p)),
+            Val::Len(q) => replaces(&p, q) || reached(q),
+            v => v.place().is_some_and(|q| q.may_overlap(&p) || reached(q)),
         };
         kill(s, &overwritten, &|l| Some(l) == local);
         if p.has_deref() {

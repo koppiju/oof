@@ -1,0 +1,16 @@
+//@ panic: division by zero
+// As `division_link_target_written_directly`, for a global the link leads to.
+@tls mut u32 G = 5
+
+&mut u32 id(&mut u32 p) { p }
+
+u32 f() {
+    r := id(&mut G)
+    if *r != 0 {
+        G = 0
+        return 10 / *r
+    }
+    0
+}
+
+u8 main() { f() as u8 }

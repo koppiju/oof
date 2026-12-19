@@ -1,0 +1,17 @@
+//@ panic: division by zero
+// A shared link into a field (target unknown to the compiler): writing the whole struct ends the test of `*r`.
+struct S(u32 n, u32 m)
+
+&u32 ids(&u32 p) { p }
+
+u32 f(u32 x) {
+    mut s := S(x, 1)
+    r := ids(&s.n)
+    if *r != 0 {
+        s = S(0, 1)
+        return 10 / *r
+    }
+    0
+}
+
+u8 main() { f(5) as u8 }

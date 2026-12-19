@@ -400,6 +400,13 @@ impl<'r> Bounds<'r> {
                 Overwrite::Pointers => self.kill_reached(s, |q| self.lengths.through_stored_pointer(q)),
                 Overwrite::Sequences => self.kill_aliased(s),
             }
+        } else if aliasing {
+            // a direct write to storage that links may point to may replace a sequence a link with an unknown
+            // target reaches (`r := id(&mut v)`, then `v = [7]`: `r.len` is the new length), or a link or owner on
+            // the way to one
+            let w = self.rel.place_ty(&self.body.locals, p);
+            let reached = |q: &Place| w.is_none_or(|w| self.rel.write_may_reach(&self.body.locals, q, w));
+            s.retain(|f| !len_fact(f).is_some_and(reached));
         }
     }
 
