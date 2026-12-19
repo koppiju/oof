@@ -1,4 +1,4 @@
-// Durations, the monotonic clock (`Instant`), the wall clock and sleeping. Built on `sal.time`.
+// Durations, the monotonic clock (`Instant`), the wall clock and sleeping (`d.sleep()`). Built on `sal.time`.
 
 use sal.time
 
@@ -40,6 +40,17 @@ impl Duration {
         if b >= a { return Duration(0) }
         Duration(a - b)
     }
+
+    /// Sleeps for at least this long: `Duration::from_millis(20).sleep()`. Continues sleeping after interruptions by
+    /// signals. Blocks the thread: not allowed in `@nowait` code or while holding a lock.
+    pub u0 .sleep() {
+        start := Instant::now()
+        mut u64 left = this.ns
+        while left > 0 {
+            time::sleep_ns(left) catch {}
+            left = this.minus(start.elapsed()).ns
+        }
+    }
 }
 
 /// A point in time of the monotonic clock, for measuring durations: it never goes backwards and does not change when
@@ -69,14 +80,3 @@ pub i64 unix_nanos() { time::wall_ns() }
 
 /// Seconds since 1970-01-01 00:00 UTC by the wall clock.
 pub i64 unix_secs() { time::wall_ns() / 1_000_000_000 }
-
-/// Sleeps for at least `d`; continues sleeping after interruptions by signals. Blocks the thread: not allowed in
-/// `@nowait` code or while holding a lock.
-pub u0 sleep(Duration d) {
-    start := Instant::now()
-    mut u64 left = d.ns
-    while left > 0 {
-        time::sleep_ns(left) catch {}
-        left = d.minus(start.elapsed()).ns
-    }
-}

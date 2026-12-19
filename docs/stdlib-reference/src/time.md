@@ -3,13 +3,13 @@
 Durations, the monotonic clock, the wall clock and sleeping. Built on [`sal.time`](sal.md#saltime).
 
 ```oof
-use std.time                              // time::sleep, time::unix_secs
+use std.time                              // time::unix_secs, time::unix_nanos
 use std.time::{ Duration, Instant }
 ```
 
 Use `Instant` (the monotonic clock) to measure how long something takes: it never goes backwards and does not
 change when the system time is set. Use `unix_nanos` and `unix_secs` (the wall clock) for timestamps. Nothing here
-fails: durations saturate instead of overflowing, and `sleep` continues after interruptions.
+fails: durations saturate instead of overflowing, and `d.sleep()` continues after interruptions.
 
 ## `Duration`
 
@@ -34,6 +34,7 @@ A span of time in whole nanoseconds, up to about 584 years. It formats as `Durat
 | `pub f64 .as_secs_f64()` | The duration in seconds, with fractions. |
 | `pub Duration .plus(Duration other)` | The sum of both durations, saturating at the largest duration. |
 | `pub Duration .minus(Duration other)` | The difference of both durations, 0 if `other` is longer. |
+| `pub u0 .sleep()` | Sleeps for at least this long: `Duration::from_millis(20).sleep()`; continues sleeping after interruptions by signals. It blocks the thread, so it may not be called in `@nowait` code or while holding a lock. *Since 0.0.8; it replaces the function `time::sleep(d)`.* |
 
 ## `Instant`
 
@@ -58,7 +59,6 @@ between them.
 |---|---|
 | `pub i64 unix_nanos()` | Nanoseconds since 1970-01-01 00:00 UTC by the wall clock, which may jump when the system time is set. |
 | `pub i64 unix_secs()` | Seconds since 1970-01-01 00:00 UTC by the wall clock. |
-| `pub u0 sleep(Duration d)` | Sleeps for at least `d`; continues sleeping after interruptions by signals. It blocks the thread, so it may not be called in `@nowait` code or while holding a lock. |
 
 ## Example
 
@@ -72,7 +72,7 @@ u8 main() {
     io::println(f"{d.as_secs()} s, {d.as_secs_f64()} s, {d.plus(Duration::from_secs(1)).as_millis()} ms")
     io::println(f"{Duration::from_secs(1).minus(d)} {d == Duration::from_micros(1_500_000)}")
     start := Instant::now()
-    time::sleep(Duration::from_millis(20))
+    Duration::from_millis(20).sleep()
     io::println(start.elapsed().as_millis() >= 20)
     io::println(time::unix_secs() > 1_700_000_000)
     0
