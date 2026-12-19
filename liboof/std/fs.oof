@@ -21,7 +21,7 @@ pub use .fs.path::{ Path, SEPARATOR }
 ///
 /// Errors: `NOT_FOUND`, `DENIED`, `IS_DIR`, `TOO_MANY`, `INVALID`, `OTHER`.
 pub File open(Path p) !FsErr {
-    fs::open(p, OpenFlags(true, false, false, false, false, false))!
+    fs::open(p, OpenFlags(true, false, false, false, false, false, 0o666))!
 }
 
 /// Opens the file `p` for writing: creates it if it does not exist and empties it if it does. The caller must close it
@@ -29,11 +29,11 @@ pub File open(Path p) !FsErr {
 ///
 /// Errors: `NOT_FOUND` (missing parent directory), `DENIED`, `IS_DIR`, `NO_SPACE`, `OTHER`.
 pub File create(Path p) !FsErr {
-    fs::open(p, OpenFlags(false, true, true, false, true, false))!
+    fs::open(p, OpenFlags(false, true, true, false, true, false, 0o666))!
 }
 
 /// Opens the file `p` for appending: creates it if it does not exist; every write goes to its end. The caller must
 /// close it with `f->close()`.
 pub File append(Path p) !FsErr {
-    fs::open(p, OpenFlags(false, true, true, false, false, true))!
+    fs::open(p, OpenFlags(false, true, true, false, false, true, 0o666))!
 }

@@ -1,7 +1,12 @@
 console out
 position 6
-read 4 bytes, first 's'
-size 10, kind File
+read 4 bytes, first 's', now at 10
+read_at 0: 10 bytes, first 'J', still at 10
+after set_len: size 5, kind File, owner only true
+permissions set: true
+size 5, kind File
+permissions by path: true
+real path absolute: true
 create_new on an existing file: EXISTS
 create twice: EXISTS
 empty directory has an entry: false

@@ -93,10 +93,10 @@ that is too small); `UNSUPPORTED`: the file system does not support the operatio
 
 | Type | Description |
 |---|---|
-| `@copy pub struct OpenFlags(pub u1 read, pub u1 write, pub u1 create, pub u1 create_new, pub u1 truncate, pub u1 append)` | How `open` opens a file. `read` and `write` select the access; `create` creates a missing file, `create_new` requires that it does not exist yet, `truncate` empties it, `append` makes every write go to its end. |
+| `@copy pub struct OpenFlags(pub u1 read, pub u1 write, pub u1 create, pub u1 create_new, pub u1 truncate, pub u1 append, pub u32 mode)` | How `open` opens a file. `read` and `write` select the access; `create` creates a missing file, `create_new` requires that it does not exist yet, `truncate` empties it, `append` makes every write go to its end. A created file gets the permission bits `mode` minus the umask (*`mode` since 0.0.8*). |
 | `@copy pub enum Seek(Start(u64 offset), Current(i64 offset), End(i64 offset))` | A position for `File::seek`: an offset from the start, from the current position or from the end. |
 | `@copy @impl(Fmt, Eq) pub enum FileKind(File, Dir, Symlink, Other)` | What a path names: a regular file, a directory, a symbolic link (only where links are not followed), anything else (a device, a pipe, a socket). |
-| `@copy @impl(Fmt) pub struct Metadata(pub u64 size, pub FileKind kind, pub i64 modified_s, pub u32 modified_ns)` | The size in bytes, the kind and the time of the last modification (seconds and nanoseconds since 1970-01-01 UTC). |
+| `@copy @impl(Fmt) pub struct Metadata(pub u64 size, pub FileKind kind, pub u32 permissions, pub i64 modified_s, pub u32 modified_ns)` | The size in bytes, the kind, the permission bits (the POSIX mode without the kind, e.g. `0o644`; *since 0.0.8*) and the time of the last modification (seconds and nanoseconds since 1970-01-01 UTC). |
 | `@linear pub struct File` | An open file or pipe end. Linear: it must be closed with `f->close()`. |
 | `@linear pub struct Dir` | An open directory, read entry by entry with `next`. Linear: it must be closed with `d->close()`. |
 | `@copy pub struct DirEntry(pub usize name_len, pub FileKind kind)` | An entry of a directory: the length of its name, which `next` wrote into the caller's buffer, and its kind. |
@@ -104,7 +104,7 @@ that is too small); `UNSUPPORTED`: the file system does not support the operatio
 ### Functions
 
 Every function can fail with `FsErr`. Paths are byte strings passed to the system unchanged. Files are opened with
-`O_CLOEXEC`; new files get the mode `0666` minus the process's umask.
+`O_CLOEXEC`; new files get the mode of `OpenFlags` minus the process's umask.
 
 | Function | Description |
 |---|---|
@@ -114,12 +114,25 @@ Every function can fail with `FsErr`. Paths are byte strings passed to the syste
 | `pub usize mut.read([]mut char buf) !FsErr` | The same for text. |
 | `pub usize mut.write([]u8 bytes) !FsErr` | Writes `bytes`. Returns the number of bytes written, which may be smaller than `bytes.len`. |
 | `pub usize mut.write([]char text) !FsErr` | The same for text. |
+| `pub usize .read_at([]mut u8 buf, u64 offset) !FsErr` | Reads into `buf` from the byte `offset` without moving the position (`pread`); 0 at or after the end. *Since 0.0.8.* |
+| `pub usize .read_at([]mut char buf, u64 offset) !FsErr` | The same for text. |
+| `pub usize mut.write_at([]u8 bytes, u64 offset) !FsErr` | Writes `bytes` at the byte `offset` without moving the position (`pwrite`); possibly fewer than given. In append mode, Linux writes at the end instead. *Since 0.0.8.* |
+| `pub usize mut.write_at([]char text, u64 offset) !FsErr` | The same for text. |
 | `pub u64 mut.seek(Seek to) !FsErr` | Moves the position for the next read or write. Returns the new position from the start. |
-| `pub u0 mut.sync() !FsErr` | Writes the file's data through to the storage device. |
+| `pub u64 .position() !FsErr` | The position for the next read or write, from the start. *Since 0.0.8.* |
+| `pub u0 mut.set_len(u64 len) !FsErr` | Truncates the file to `len` bytes or extends it with zeros (`ftruncate`); the position does not change. *Since 0.0.8.* |
+| `pub u0 mut.sync() !FsErr` | Writes the file's data and metadata through to the storage device and waits until it is there (`fsync`; on macOS `F_FULLFSYNC`, which also empties the drive's cache, falling back to `fsync` where the file system does not support it). |
+| `pub u0 mut.sync_data() !FsErr` | Like `sync`, but the metadata only as far as needed to read the data back (`fdatasync`; macOS: as `sync`). *Since 0.0.8.* |
+| `pub Metadata .metadata() !FsErr` | The metadata of the open file (`fstat`). *Since 0.0.8.* |
+| `pub u0 mut.set_permissions(u32 mode) !FsErr` | Sets the permission bits of the open file (`fchmod`). *Since 0.0.8.* |
 | `pub u0 close(Self f) !FsErr` | `f->close()`: closes the file. The handle is released also when closing fails; an error then means that written data may be lost. |
 | `pub u8 wait_readable(&File a, &File b) !FsErr` | Waits until `a` or `b` can be read without blocking (data, the end of the file, or an error to report): bit 0 of the result for `a`, bit 1 for `b`. For reading two pipes without one of them filling up while the reader waits on the other. |
 | `pub Metadata metadata([]char path) !FsErr` | The metadata of `path`, following symbolic links. |
 | `pub Metadata symlink_metadata([]char path) !FsErr` | The metadata of `path` itself, also if it is a symbolic link. |
+| `pub u0 set_permissions([]char path, u32 mode) !FsErr` | Sets the permission bits of `path`, following symbolic links (`chmod`). *Since 0.0.8.* |
+| `pub usize real_path([]char path, []mut char buf) !FsErr` | Writes the absolute form of `path` without symbolic links, `.` and `..` to the start of `buf` and returns its length (`realpath`; `INVALID` if it does not fit, 4096 bytes always suffice). *Since 0.0.8.* |
+| `pub u0 symlink([]char target, []char link) !FsErr` | Creates the symbolic link `link` pointing to `target`, stored as given. *Since 0.0.8.* |
+| `pub usize read_link([]char path, []mut char buf) !FsErr` | Writes the target of the symbolic link `path` to the start of `buf` and returns its length (`INVALID` for no link or a target that does not fit). *Since 0.0.8.* |
 | `pub u0 remove_file([]char path) !FsErr` | Removes the file `path` (not a directory). |
 | `pub u0 remove_dir([]char path) !FsErr` | Removes the empty directory `path`. |
 | `pub u0 rename([]char from, []char to) !FsErr` | Renames `from` to `to`, replacing a file `to` if it exists. |

@@ -71,7 +71,8 @@ static int oofsal_path(char *buf, const char *p, size_t len) {
 /* The open flags of liboof/sal/posix/fs.oof (`OpenFlags`, one bit each). */
 enum { OOFSAL_READ = 1, OOFSAL_WRITE = 2, OOFSAL_CREATE = 4, OOFSAL_TRUNCATE = 8, OOFSAL_APPEND = 16, OOFSAL_NEW = 32 };
 
-int64_t oofsal_open(const char *path, size_t len, uint32_t flags) {
+/* Opens `path` as `flags` say; a created file gets the permission bits `mode` minus the process's umask. */
+int64_t oofsal_open(const char *path, size_t len, uint32_t flags, uint32_t mode) {
     OOFSAL_PATH(buf, path, len);
     int rw = flags & (OOFSAL_READ | OOFSAL_WRITE | OOFSAL_APPEND);
     int oflags = (rw == OOFSAL_READ || rw == 0) ? O_RDONLY : (flags & OOFSAL_READ) ? O_RDWR : O_WRONLY;
@@ -79,7 +80,7 @@ int64_t oofsal_open(const char *path, size_t len, uint32_t flags) {
     if (flags & OOFSAL_TRUNCATE) oflags |= O_TRUNC;
     if (flags & OOFSAL_APPEND) oflags |= O_APPEND;
     if (flags & OOFSAL_NEW) oflags |= O_CREAT | O_EXCL;
-    int fd = open(buf, oflags | O_CLOEXEC, 0666);
+    int fd = open(buf, oflags | O_CLOEXEC, (mode_t)(mode & 07777));
     return fd < 0 ? oofsal_fail() : fd;
 }
 
@@ -100,8 +101,54 @@ int64_t oofsal_seek(int32_t fd, int64_t offset, int32_t whence) {
     return pos < 0 ? oofsal_fail() : (int64_t)pos;
 }
 
-int64_t oofsal_sync(int32_t fd) {
+/* Reads `len` bytes at most at the offset `offset` into `buf`; the file position does not change. */
+int64_t oofsal_read_at(int32_t fd, uint8_t *buf, size_t len, uint64_t offset) {
+    if (offset > (uint64_t)INT64_MAX) {
+        return -(int64_t)OOFSAL_EINVALID;
+    }
+    ssize_t n = pread(fd, buf, len, (off_t)offset);
+    return n < 0 ? oofsal_fail() : (int64_t)n;
+}
+
+/* Writes `len` bytes at most at the offset `offset`; the file position does not change. */
+int64_t oofsal_write_at(int32_t fd, const uint8_t *bytes, size_t len, uint64_t offset) {
+    if (offset > (uint64_t)INT64_MAX) {
+        return -(int64_t)OOFSAL_EINVALID;
+    }
+    ssize_t n = pwrite(fd, bytes, len, (off_t)offset);
+    return n < 0 ? oofsal_fail() : (int64_t)n;
+}
+
+/* Writes the data of `fd` (and with `all` its metadata) through to the storage device. On macOS `fsync` only hands
+ * the data to the drive, which may keep it in its cache: `F_FULLFSYNC` flushes that cache too. File systems that do
+ * not support it fail with ENOTSUP, EINVAL or ENOTTY, where `fsync` is the best there is. macOS has no
+ * `fdatasync` declaration, so both kinds use `F_FULLFSYNC` there. */
+int64_t oofsal_sync(int32_t fd, uint8_t all) {
+#if defined(__APPLE__)
+    (void)all;
+    if (fcntl(fd, F_FULLFSYNC) == 0) {
+        return 0;
+    }
+    if (errno != ENOTSUP && errno != EINVAL && errno != ENOTTY) {
+        return oofsal_fail();
+    }
     return fsync(fd) < 0 ? oofsal_fail() : 0;
+#else
+    return (all ? fsync(fd) : fdatasync(fd)) < 0 ? oofsal_fail() : 0;
+#endif
+}
+
+/* Truncates or extends the file `fd` to `len` bytes; new bytes read as zero. */
+int64_t oofsal_set_len(int32_t fd, uint64_t len) {
+    if (len > (uint64_t)INT64_MAX) {
+        return -(int64_t)OOFSAL_EINVALID;
+    }
+    return ftruncate(fd, (off_t)len) < 0 ? oofsal_fail() : 0;
+}
+
+/* Sets the permission bits of the open file `fd` to `mode` (`07777` at most). */
+int64_t oofsal_set_fd_permissions(int32_t fd, uint32_t mode) {
+    return fchmod(fd, (mode_t)(mode & 07777)) < 0 ? oofsal_fail() : 0;
 }
 
 /* Closes `fd`; the descriptor is released also on failure (POSIX leaves it unspecified, Linux and macOS release
@@ -120,25 +167,83 @@ static uint8_t oofsal_kind(mode_t mode) {
     return OOFSAL_KIND_OTHER;
 }
 
-/* Metadata of `path` (following symbolic links unless `nofollow`): size in bytes, kind, and the modification time
- * in seconds and nanoseconds since 1970. */
-int64_t oofsal_stat(const char *path, size_t len, uint8_t nofollow, uint64_t *size, uint8_t *kind, int64_t *mtime_s,
-                    uint32_t *mtime_ns) {
+/* Stores the metadata of `st`: size in bytes, kind, permission bits and the modification time in seconds and
+ * nanoseconds since 1970. */
+static void oofsal_metadata(const struct stat *st, uint64_t *size, uint8_t *kind, uint32_t *permissions,
+                            int64_t *mtime_s, uint32_t *mtime_ns) {
+    *size = (uint64_t)st->st_size;
+    *kind = oofsal_kind(st->st_mode);
+    *permissions = (uint32_t)(st->st_mode & 07777);
+#if defined(__APPLE__)
+    *mtime_s = (int64_t)st->st_mtimespec.tv_sec;
+    *mtime_ns = (uint32_t)st->st_mtimespec.tv_nsec;
+#else
+    *mtime_s = (int64_t)st->st_mtim.tv_sec;
+    *mtime_ns = (uint32_t)st->st_mtim.tv_nsec;
+#endif
+}
+
+/* Metadata of `path` (following symbolic links unless `nofollow`), see `oofsal_metadata`. */
+int64_t oofsal_stat(const char *path, size_t len, uint8_t nofollow, uint64_t *size, uint8_t *kind,
+                    uint32_t *permissions, int64_t *mtime_s, uint32_t *mtime_ns) {
     OOFSAL_PATH(buf, path, len);
     struct stat st;
     if ((nofollow ? lstat(buf, &st) : stat(buf, &st)) < 0) {
         return oofsal_fail();
     }
-    *size = (uint64_t)st.st_size;
-    *kind = oofsal_kind(st.st_mode);
-#if defined(__APPLE__)
-    *mtime_s = (int64_t)st.st_mtimespec.tv_sec;
-    *mtime_ns = (uint32_t)st.st_mtimespec.tv_nsec;
-#else
-    *mtime_s = (int64_t)st.st_mtim.tv_sec;
-    *mtime_ns = (uint32_t)st.st_mtim.tv_nsec;
-#endif
+    oofsal_metadata(&st, size, kind, permissions, mtime_s, mtime_ns);
     return 0;
+}
+
+/* Metadata of the open file `fd`, see `oofsal_metadata`. */
+int64_t oofsal_fstat(int32_t fd, uint64_t *size, uint8_t *kind, uint32_t *permissions, int64_t *mtime_s,
+                     uint32_t *mtime_ns) {
+    struct stat st;
+    if (fstat(fd, &st) < 0) {
+        return oofsal_fail();
+    }
+    oofsal_metadata(&st, size, kind, permissions, mtime_s, mtime_ns);
+    return 0;
+}
+
+/* Sets the permission bits of `path` (following symbolic links) to `mode` (`07777` at most). */
+int64_t oofsal_set_permissions(const char *path, size_t len, uint32_t mode) {
+    OOFSAL_PATH(buf, path, len);
+    return chmod(buf, (mode_t)(mode & 07777)) < 0 ? oofsal_fail() : 0;
+}
+
+/* Creates the symbolic link `link` pointing to `target` (stored as given, not resolved). */
+int64_t oofsal_symlink(const char *target, size_t target_len, const char *link, size_t link_len) {
+    OOFSAL_PATH(a, target, target_len);
+    OOFSAL_PATH(b, link, link_len);
+    return symlink(a, b) < 0 ? oofsal_fail() : 0;
+}
+
+/* Copies the target of the symbolic link `path` into `out` (`cap` bytes); returns its length. A target that fills
+ * `out` completely may have been cut off: `-OOFSAL_EINVALID` then. */
+int64_t oofsal_read_link(const char *path, size_t len, uint8_t *out, size_t cap) {
+    OOFSAL_PATH(buf, path, len);
+    ssize_t n = readlink(buf, (char *)out, cap);
+    if (n < 0) {
+        return oofsal_fail();
+    }
+    return (size_t)n >= cap ? -(int64_t)OOFSAL_EINVALID : (int64_t)n;
+}
+
+/* Copies the absolute path of `path` without symbolic links, `.` and `..` (`realpath`) into `out` (`cap` bytes);
+ * returns its length. */
+int64_t oofsal_real_path(const char *path, size_t len, uint8_t *out, size_t cap) {
+    OOFSAL_PATH(buf, path, len);
+    char resolved[PATH_MAX];
+    if (!realpath(buf, resolved)) {
+        return oofsal_fail();
+    }
+    size_t n = strlen(resolved);
+    if (n > cap) {
+        return -(int64_t)OOFSAL_EINVALID;
+    }
+    memcpy(out, resolved, n);
+    return (int64_t)n;
 }
 
 /* Removes a file. `unlink` of a directory fails with EISDIR on Linux but EPERM on macOS: both become IS_DIR. */
