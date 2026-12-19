@@ -17,6 +17,9 @@
 //!   its counter keeps `len = i` (mechanized as the loop invariant `push_loop_len` of the bounds model),
 //! - for a midpoint `mid = lo + (hi - lo) / 2` (or `(lo + hi) / 2` where `lo <= hi` is known) of unsigned values
 //!   (`midpoint`): `lo <= mid <= hi`, and `mid < hi` where `lo < hi` is known,
+//! - `Computed(d, op, x, y)`: `d` holds the result of the exact arithmetic `x op y`, so that the same computation
+//!   on equal values later is the same value (`Eq`), and `SumAtMost { x, y, bound }`: `x + y <= bound`, from a product
+//!   `x = i * y` with `i < k` and `bound = k * y`, which bounds a row-major index `i * n + j` ([`computed`]),
 //! - `Cmp(c, op, x, y)`: the boolean `c` holds `x op y` for a comparison `op` of integers (`<`, `<=`, `>`, `>=`, `==`,
 //!   `!=`), or its negation (`c = !d` of such a `d`),
 //! - `Lt(x, y)`, `Le(x, y)`: `x < y` / `x <= y` holds: on the edges of a branch on a compared boolean (the `false`
@@ -41,6 +44,9 @@
 //! - for `x == y` the orders `x <= y` and `y <= x`, and for `x != y` the strict order `x < y` where `x <= y` is known
 //!   (`0 < n` from `n != 0` for an unsigned `n`; `i < a.len` from `i <= a.len` and `i != a.len`), on the edges of a
 //!   branch and as implications of the compared boolean.
+//!
+//! Constants are integer literals that are not negative and reads of immutable globals with a constant initializer
+//! ([`Bounds::constant`]).
 //!
 //! A check `index < len` is proven if `index` is a constant smaller than a constant `len` (constant indices into
 //! arrays, whose length is part of the type), or if `index < len` follows from the order facts, where lengths of
@@ -76,6 +82,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+mod computed;
 mod hints;
 mod join;
 mod order;
@@ -123,6 +130,10 @@ enum Fact {
     BelowLen { x: Val, seq: Place, strict: bool },
     /// `c` holds `x op y` (`op` is `Lt`, `Le`, `Gt`, `Ge`, or `Eq` / `Ne` of integers)
     Cmp(Local, BinOp, Val, Val),
+    /// the integer local holds `x op y` of exact arithmetic (`+`, `-`, `*`, `/`, `%`; [`computed`])
+    Computed(Local, BinOp, Val, Val),
+    /// `x + y <= bound` (`x = i * y` with `i < k` and `bound = k * y`, unsigned; [`computed`])
+    SumAtMost { x: Val, y: Val, bound: Val },
     Lt(Val, Val),
     Le(Val, Val),
     /// the bounds check `by` passed: `index < len` (an `Lt` that names the check, for the report)
@@ -138,19 +149,25 @@ enum Fact {
 /// not reached) the outcome of a query must not depend on the order in which they are visited.
 type State = BTreeSet<Fact>;
 
-fn mentions_local(f: &Fact, l: Local) -> bool {
-    let v = |x: &Val| match x {
+/// Whether the value is the local `l` or the value of a place that mentions it.
+fn val_mentions(v: &Val, l: Local) -> bool {
+    match v {
         Val::L(y) => *y == l,
         Val::P(q) => place_mentions(q, l),
         Val::C(_) => false,
-    };
+    }
+}
+
+fn mentions_local(f: &Fact, l: Local) -> bool {
+    let v = |x: &Val| val_mentions(x, l);
     match f {
         Fact::Eq(a, b) => *a == l || *b == l,
         Fact::Const(a, _) | Fact::False(a) | Fact::True(a) => *a == l,
         Fact::LenOf(a, p) | Fact::Loaded(a, p) => *a == l || place_mentions(p, l),
         Fact::LenIs { seq, base, .. } => place_mentions(seq, l) || *base == Some(l),
         Fact::BelowLen { x, seq, .. } => v(x) || place_mentions(seq, l),
-        Fact::Cmp(c, _, x, y) => *c == l || v(x) || v(y),
+        Fact::Cmp(c, _, x, y) | Fact::Computed(c, _, x, y) => *c == l || v(x) || v(y),
+        Fact::SumAtMost { x, y, bound } => v(x) || v(y) || v(bound),
         Fact::Lt(x, y) | Fact::Le(x, y) | Fact::Checked { index: x, len: y, .. } => v(x) || v(y),
         Fact::When(c, f) | Fact::Unless(c, f) => *c == l || mentions_local(f, l),
     }
@@ -182,9 +199,12 @@ fn value_places(f: &Fact) -> Vec<&Place> {
     }
     match f {
         Fact::Loaded(_, q) | Fact::BelowLen { x: Val::P(q), .. } => vec![q],
-        Fact::Cmp(_, _, x, y) | Fact::Lt(x, y) | Fact::Le(x, y) | Fact::Checked { index: x, len: y, .. } => {
-            of(x).into_iter().chain(of(y)).collect()
-        }
+        Fact::Cmp(_, _, x, y)
+        | Fact::Computed(_, _, x, y)
+        | Fact::Lt(x, y)
+        | Fact::Le(x, y)
+        | Fact::Checked { index: x, len: y, .. } => of(x).into_iter().chain(of(y)).collect(),
+        Fact::SumAtMost { x, y, bound } => of(x).into_iter().chain(of(y)).chain(of(bound)).collect(),
         Fact::When(_, f) | Fact::Unless(_, f) => value_places(f),
         _ => Vec::new(),
     }
@@ -314,16 +334,32 @@ impl<'r> Bounds<'r> {
     }
 
     /// The operand as a value of the order facts: a whole local, or an integer constant that is not negative
-    /// ([`Self::int_const`]).
+    /// ([`Self::constant`]).
     fn val(&self, op: &Operand) -> Option<Val> {
+        if let Some(c) = self.constant(op) {
+            return Some(Val::C(c));
+        }
         match op {
-            Operand::Const(c @ Const::Int { .. }) => self.int_const(c).map(Val::C),
+            Operand::Const(_) => None,
             Operand::Copy(p) | Operand::Move(p) if p.global.is_none() && p.projection.is_empty() => {
                 Some(Val::L(p.local))
             }
             // a part of a place, or a global, as it is now (not a move out of it, which ends what is known about it)
             Operand::Copy(p) => Some(Val::P(p.clone())),
             _ => None,
+        }
+    }
+
+    /// The value of an integer constant that is not negative: a literal ([`Self::int_const`]), or a read of an
+    /// immutable global with a constant initializer (`usize N = 1000`), whose value no call or write changes.
+    fn constant(&self, op: &Operand) -> Option<u128> {
+        match op {
+            Operand::Const(c) => self.int_const(c),
+            Operand::Copy(p) | Operand::Move(p) => {
+                let global = p.global.filter(|_| p.projection.is_empty())?;
+                let value = *self.rel.tcx.typed.static_consts.get(&global)?;
+                u128::try_from(value).ok()
+            }
         }
     }
 
@@ -406,11 +442,15 @@ impl<'r> Bounds<'r> {
                 // facts derived from the old value of `d` are computed before `d` is killed
                 let generated: Vec<Fact> = match rv {
                     // (a negative constant has no `Val` and gives no fact: see `signed`)
-                    Rvalue::Use(Operand::Const(c @ Const::Int { .. })) => match self.int_const(c) {
-                        Some(0) => [vec![Fact::Const(d, 0)], counted_from_zero(s, d)].concat(),
-                        Some(value) => vec![Fact::Const(d, value)],
-                        None => vec![],
-                    },
+                    Rvalue::Use(o @ (Operand::Const(Const::Int { .. }) | Operand::Copy(_)))
+                        if let Some(value) = self.constant(o) =>
+                    {
+                        match value {
+                            0 => [vec![Fact::Const(d, 0)], counted_from_zero(s, d)].concat(),
+                            _ => vec![Fact::Const(d, value)],
+                        }
+                    }
+                    Rvalue::Use(Operand::Const(Const::Int { .. })) => vec![],
                     Rvalue::NewBuffer => vec![Fact::LenIs { seq: Place::local(d), base: None, k: 0 }],
                     Rvalue::Use(Operand::Copy(q) | Operand::Move(q))
                         if q.global.is_none() && q.projection.is_empty() && q.local != d =>
@@ -523,6 +563,7 @@ impl<'r> Bounds<'r> {
     /// that the new one keeps ([`updates`]).
     fn integer_facts(&self, s: &State, d: Local, rv: &Rvalue) -> Vec<Fact> {
         let mut out = self.arithmetic_facts(s, d, rv);
+        out.extend(self.computed_facts(s, d, rv));
         // the other rules read the order of the values: they give nothing for an unsigned local without facts that
         // is neither a midpoint nor a cast (most temporaries)
         let ordered = self.midpoints.of(d, rv).is_some()

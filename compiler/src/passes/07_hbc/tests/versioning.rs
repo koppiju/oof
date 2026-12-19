@@ -67,8 +67,9 @@ fn versioning_shares_terms_and_bounds() {
                      t[j * n + i] = m[i * n + j] + m[i * n + j] } } }";
     let shape = shape_of(transpose);
     assert_eq!((shape.overflow_tests, shape.fast_blocks), (4, 1));
-    // three bounds checks stay in the original inner loop only
-    assert_eq!(shape.bounds_checks, 3);
+    // two bounds checks stay in the original inner loop only (the second `m[i * n + j]` computes the same index
+    // again: the first check subsumes it)
+    assert_eq!(shape.bounds_checks, 2);
 }
 
 #[test]

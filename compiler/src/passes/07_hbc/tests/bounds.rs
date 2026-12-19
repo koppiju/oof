@@ -568,3 +568,63 @@ fn bounds_places_with_equal_indices_are_the_same() {
     assert!(run(&src("b")).all_proven("f", RtKind::BoundsCheck));
     assert_eq!(run(&src("c")).reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
 }
+
+/// A computation of the same integer arithmetic on the same values is the same value: the bound of the loop of
+/// pushes (`0..(n * n)`) is the bound of a later loop over the array, computed again.
+#[test]
+fn bounds_recomputed_arithmetic_is_the_same_value() {
+    let push_then_read = |between: &str| {
+        format!(
+            "i64 f(usize m) {{ mut n := m\n mut c := new [i64]\n for _ in 0..(n * n) {{ c.push(0) }}\n {between}\n \
+             mut i64 s = 0\n for i in 0..(n * n) {{ s += c[i] }}\n s }}\nu8 main() {{ 0 }}"
+        )
+    };
+    assert!(run(&push_then_read("")).all_proven("f", RtKind::BoundsCheck));
+    // `n` changes in between: the second product is another value
+    let changed = push_then_read("n += 1");
+    assert_eq!(run(&changed).reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
+    // the update `child += 1` of the operand of the tested `child + 1` makes `child` that value
+    let update = |step: &str| {
+        format!(
+            "i64 f([]i64 a, usize c, usize end: end <= a.len) {{ mut child := c\n \
+             if child + 1 < end {{ child += {step}\n return a[child] }}\n 0 }}\nu8 main() {{ 0 }}"
+        )
+    };
+    assert!(run(&update("1")).all_proven("f", RtKind::BoundsCheck));
+    assert_eq!(run(&update("2")).reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
+}
+
+/// A read of an immutable global with a constant initializer is that constant (also in arithmetic of constants:
+/// `N / 2`); a mutable one is not.
+#[test]
+fn bounds_constant_globals_are_constants() {
+    let src = |global: &str, between: &str| {
+        format!(
+            "{global}\nu0 g() {{ }}\ni64 f() {{ mut c := new [i64]\n for _ in 0..N {{ c.push(0) }}\n {between}\n \
+             c[N / 2] }}\nu8 main() {{ 0 }}"
+        )
+    };
+    assert!(run(&src("usize N = 10", "g()")).all_proven("f", RtKind::BoundsCheck));
+    let changed = src("@tls mut usize N = 10", "N = 100");
+    assert_eq!(run(&changed).reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
+}
+
+/// A row-major index `i * n + j` with `i < n` and `j < n` is below the product `n * n` (the length of the array of
+/// `n * n` elements); a row or a column past the last stays checked.
+#[test]
+fn bounds_row_major_index_below_product() {
+    let src = |rows: &str, cols: &str, index: &str| {
+        format!(
+            "i64 f(usize n) {{ mut c := new [i64]\n for _ in 0..(n * n) {{ c.push(0) }}\n mut i64 s = 0\n \
+             for i in 0..{rows} {{ for j in 0..{cols} {{ s += c[{index}] }} }}\n s }}\nu8 main() {{ 0 }}"
+        )
+    };
+    for index in ["i * n + j", "j + n * i", "i * n", "i * n + i"] {
+        assert!(run(&src("n", "n", index)).all_proven("f", RtKind::BoundsCheck), "{index}");
+    }
+    let past_the_end = [("(n + 1)", "n", "i * n + j"), ("n", "(n + 1)", "i * n + j"), ("n", "n", "i * (n + 1)")];
+    for (rows, cols, index) in past_the_end {
+        let o = run(&src(rows, cols, index));
+        assert_eq!(o.reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex], "{rows} {cols} {index}");
+    }
+}
