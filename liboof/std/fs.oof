@@ -1,6 +1,6 @@
-// Files and directories, built on `sal.fs`: opening files and reading and writing them whole. Paths are values of
-// the type `Path` of `std.fs.path`, re-exported here, whose methods do everything else with a path
-// (`p.read_text()`, `p.exists()`, `p.parent()`, ...).
+// Files and directories, built on `sal.fs`: opening files (`fs::open`, `create`, `append` and `OpenOptions` for any
+// other combination). Paths are values of the type `Path` of `std.fs.path`, re-exported here, whose methods do
+// everything else with a path (`p.read_text()`, `p.exists()`, `p.copy(to)`, `p.parent()`, ...).
 //
 // A `File` is linear: every file must be closed with `f->close()`, which can fail. It implements `std.io`'s `Read`
 // and `Write` (`f.read_to_end(&mut out)`, `f.write_all(bytes)`).
@@ -8,32 +8,105 @@
 use sal.fs
 use sal.fs::{ OpenFlags }
 
-/// From `sal.fs`: `File`, an open file (`read`, `write`, `seek`, `sync` and `close`); `FsErr`, why a file system
-/// operation failed; `Metadata`, the `size`, `kind`, `modified_s` and `modified_ns` of a file; `Kind`, what a path
-/// names (`File`, `Dir`, `Symlink` or `Other`).
-pub use sal.fs::{ File, FsErr, Metadata, FileKind as Kind }
+/// From `sal.fs`: `File`, an open file (`read`, `write`, `read_at`, `write_at`, `seek`, `position`, `set_len`,
+/// `sync`, `sync_data`, `metadata`, `set_permissions` and `close`); `FsErr`, why a file system operation failed;
+/// `Metadata`, the `size`, `kind`, `permissions`, `modified_s` and `modified_ns` of a file; `Kind`, what a path names
+/// (`File`, `Dir`, `Symlink` or `Other`); `Seek`, a position for `File::seek`.
+pub use sal.fs::{ File, FsErr, Metadata, FileKind as Kind, Seek }
 
 /// The path type of `std.fs.path` and its separator. The import binds the module name `path` in this module, so the
 /// parameters here are named `p`.
 pub use .fs.path::{ Path, SEPARATOR }
 
+/// The permission bits a new file gets unless `OpenOptions::mode` says otherwise: read and write for everyone, minus
+/// the process's umask (usually `0o644` then).
+u32 DEFAULT_MODE = 0o666
+
 /// Opens the existing file `p` for reading. The caller owns the file and must close it with `f->close()`.
 ///
 /// Errors: `NOT_FOUND`, `DENIED`, `IS_DIR`, `TOO_MANY`, `INVALID`, `OTHER`.
-pub File open(Path p) !FsErr {
-    fs::open(p, OpenFlags(true, false, false, false, false, false, 0o666))!
-}
+pub File open(Path p) !FsErr { OpenOptions().read().open(p)! }
 
 /// Opens the file `p` for writing: creates it if it does not exist and empties it if it does. The caller must close it
 /// with `f->close()`.
 ///
 /// Errors: `NOT_FOUND` (missing parent directory), `DENIED`, `IS_DIR`, `NO_SPACE`, `OTHER`.
-pub File create(Path p) !FsErr {
-    fs::open(p, OpenFlags(false, true, true, false, true, false, 0o666))!
-}
+pub File create(Path p) !FsErr { OpenOptions().write().create().truncate().open(p)! }
 
 /// Opens the file `p` for appending: creates it if it does not exist; every write goes to its end. The caller must
 /// close it with `f->close()`.
-pub File append(Path p) !FsErr {
-    fs::open(p, OpenFlags(false, true, true, false, false, true, 0o666))!
+pub File append(Path p) !FsErr { OpenOptions().append().create().open(p)! }
+
+/// How to open a file, for the combinations that `open`, `create` and `append` do not cover. Start from
+/// `OpenOptions()`, which asks for nothing, add what is needed and call `open`:
+///
+///     mut f := fs::OpenOptions().read().write().create_new().mode(0o600).open(p)!
+///
+/// A copy: each method returns new options and leaves its receiver as it was.
+@copy
+pub struct OpenOptions(OpenFlags flags)
+
+impl OpenOptions {
+    /// Options that ask for nothing yet: no access (`open` then opens for reading), no creation, new files with the
+    /// permissions `0o666` minus the umask.
+    pub Self init() { Self(OpenFlags(false, false, false, false, false, false, DEFAULT_MODE)) }
+
+    /// The options, with reading allowed.
+    pub OpenOptions .read() {
+        mut f := this.flags
+        f.read = true
+        OpenOptions(f)
+    }
+
+    /// The options, with writing allowed (at the position, which starts at 0).
+    pub OpenOptions .write() {
+        mut f := this.flags
+        f.write = true
+        OpenOptions(f)
+    }
+
+    /// The options, with writing allowed and every write going to the end of the file, also when another process
+    /// has written there in the meantime.
+    pub OpenOptions .append() {
+        mut f := this.flags
+        f.append = true
+        OpenOptions(f)
+    }
+
+    /// The options, with an existing file emptied when it is opened. Needs writing.
+    pub OpenOptions .truncate() {
+        mut f := this.flags
+        f.truncate = true
+        OpenOptions(f)
+    }
+
+    /// The options, with a missing file created.
+    pub OpenOptions .create() {
+        mut f := this.flags
+        f.create = true
+        OpenOptions(f)
+    }
+
+    /// The options, with the file created and `EXISTS` if it exists already: checking and creating are one step, so
+    /// no other process can create the file in between (for lock files and temporary files).
+    pub OpenOptions .create_new() {
+        mut f := this.flags
+        f.create_new = true
+        OpenOptions(f)
+    }
+
+    /// The options, with `mode` as the permission bits of a file that `open` creates (e.g. `0o600`: only the owner
+    /// may read and write it), minus the process's umask. An existing file keeps its permissions.
+    pub OpenOptions .mode(u32 mode) {
+        mut f := this.flags
+        f.mode = mode
+        OpenOptions(f)
+    }
+
+    /// Opens the file `p` with these options. The caller owns the file and must close it with `f->close()`.
+    ///
+    /// Errors: `NOT_FOUND`, `DENIED`, `EXISTS` (`create_new`), `IS_DIR` (a directory opened for writing), `NOT_DIR`,
+    /// `TOO_MANY`, `NO_SPACE`, `INVALID` (`truncate` without writing on some systems, a path too long or containing a
+    /// zero byte), `OTHER`.
+    pub File .open(Path p) !FsErr { fs::open(p, this.flags)! }
 }

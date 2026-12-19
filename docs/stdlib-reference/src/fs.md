@@ -1,11 +1,11 @@
 # std.fs and std.fs.path
 
-Files, directories and paths. `std.fs` opens files and reads and writes them as a whole, built on
-[`sal.fs`](sal.md#salfs); its submodule `std.fs.path` declares the path type `Path`, whose methods do everything
-else with a path: `p.read_text()`, `p.exists()`, `p.parent()`, `p.join("x")`. `std.fs` re-exports `Path`:
+Files, directories and paths. `std.fs` opens files, built on [`sal.fs`](sal.md#salfs); its submodule
+`std.fs.path` declares the path type `Path`, whose methods do everything else with a path: `p.read_text()`,
+`p.exists()`, `p.copy(to)`, `p.create_dir_all()`, `p.parent()`, `p.join("x")`. `std.fs` re-exports `Path`:
 
 ```oof
-use std.fs                   // fs::open, fs::create, fs::append, ...
+use std.fs                   // fs::open, fs::create, fs::append, fs::OpenOptions, ...
 use std.fs::{ Path }         // the path type and, with it, its methods
 ```
 
@@ -20,8 +20,8 @@ with `as`: `("a/b" as Path).parent()`. The error for `"a/b".parent()` says so.
 A `File` is *linear*: every file a program opens must be closed with `f->close()`, which consumes it. A program
 that can lose a file (forgets to close it, or returns early on some path) does not compile. Closing can fail, and
 the error is reported, because a failed close may mean that written data is lost. The whole-file methods of
-`Path` (`read_bytes`, `read_text`, `write_bytes`, `write_text`, `read_dir`) open and close the file themselves, on
-every path, also when reading or writing fails.
+`Path` (`read_bytes`, `read_text`, `write_bytes`, `write_text`, `read_dir`, `copy`, `remove_dir_all`) open and
+close their files and directories themselves, on every path, also when reading or writing fails.
 
 ## Errors
 
@@ -36,15 +36,33 @@ than 4095 bytes or containing a zero byte is `INVALID`.
 ## Re-exported from `sal.fs`
 
 ```oof
-pub use sal.fs::{ File, FsErr, Metadata, FileKind as Kind }
+pub use sal.fs::{ File, FsErr, Metadata, FileKind as Kind, Seek }
 ```
 
 | Item | Description |
 |---|---|
-| `File` | An open file or pipe end (linear). Its methods: `usize f.read([]mut u8 buf) !FsErr` and `f.read([]mut char buf)` (bytes read, 0 at the end), `usize f.write([]u8 bytes) !FsErr` and `f.write([]char text)` (bytes written, possibly fewer than given), `u64 f.seek(Seek to) !FsErr`, `u0 f.sync() !FsErr`, and `u0 f->close() !FsErr`. See [`sal.fs`](sal.md#salfs). Implements [`std.io`](io.md)'s `Read` and `Write`: `f.read_to_end(&mut out)`, `f.read_text_to_end(&mut text)`, `f.read_exact(buf)`, `f.write_all(bytes)`, `f.write_text(text)` (errors `IoErr`). |
+| `File` | An open file or pipe end (linear); its methods are listed below. Implements [`std.io`](io.md)'s `Read` and `Write`: `f.read_to_end(&mut out)`, `f.read_text_to_end(&mut text)`, `f.read_exact(buf)`, `f.write_all(bytes)`, `f.write_text(text)` (errors `IoErr`). |
 | `FsErr` | Why a file system operation failed (above). |
-| `Metadata` | `@copy struct Metadata(pub u64 size, pub FileKind kind, pub i64 modified_s, pub u32 modified_ns)`: the size in bytes, the kind and the time of the last modification (seconds and nanoseconds since 1970-01-01 00:00 UTC). |
+| `Metadata` | `@copy struct Metadata(pub u64 size, pub FileKind kind, pub u32 permissions, pub i64 modified_s, pub u32 modified_ns)`: the size in bytes, the kind, the permission bits (the POSIX mode without the kind, e.g. `0o644`; *since 0.0.8*) and the time of the last modification (seconds and nanoseconds since 1970-01-01 00:00 UTC). |
 | `Kind` | `FileKind` under the name `Kind`: what a path names, `Kind::File`, `Kind::Dir`, `Kind::Symlink` or `Kind::Other`. |
+| `Seek` | A position for `f.seek`: `Seek::Start(u64)`, `Seek::Current(i64)` or `Seek::End(i64)`. *Re-exported since 0.0.8.* |
+
+The methods of `File` (from [`sal.fs`](sal.md#salfs)); every one fails with `FsErr`:
+
+| Method | Description |
+|---|---|
+| `usize f.read([]mut u8 buf)`, `f.read([]mut char buf)` | Reads into the start of `buf` from the position; the number of bytes read, 0 at the end, possibly fewer than `buf.len`. |
+| `usize f.write([]u8 bytes)`, `f.write([]char text)` | Writes at the position (at the end in append mode); the number of bytes written, possibly fewer than given. |
+| `usize f.read_at([]mut u8 buf, u64 offset)`, `f.read_at([]mut char buf, u64 offset)` | Reads from the byte `offset` without moving the position. *Since 0.0.8.* |
+| `usize f.write_at([]u8 bytes, u64 offset)`, `f.write_at([]char text, u64 offset)` | Writes at the byte `offset` without moving the position (in append mode, Linux writes at the end). *Since 0.0.8.* |
+| `u64 f.seek(Seek to)` | Moves the position; returns the new one, counted from the start. |
+| `u64 f.position()` | The position, counted from the start. *Since 0.0.8.* |
+| `u0 f.set_len(u64 len)` | Truncates the file to `len` bytes or extends it with zeros. *Since 0.0.8.* |
+| `u0 f.sync()` | Writes data and metadata through to the storage device and waits for it (on macOS also out of the drive's cache). |
+| `u0 f.sync_data()` | Like `sync`, but the metadata only as far as needed to read the data back; faster on Linux. *Since 0.0.8.* |
+| `Metadata f.metadata()` | The size, kind, permissions and modification time of the open file. *Since 0.0.8.* |
+| `u0 f.set_permissions(u32 mode)` | Sets the permission bits of the open file, e.g. `0o600`. *Since 0.0.8.* |
+| `u0 f->close()` | Closes the file, consuming the handle; an error means that written data may be lost. |
 
 ## Opening, reading and writing files
 
@@ -53,6 +71,26 @@ pub use sal.fs::{ File, FsErr, Metadata, FileKind as Kind }
 | `pub File open(Path p) !FsErr` | Opens the existing file `p` for reading. The caller owns the file and must close it with `f->close()`. Errors: `NOT_FOUND`, `DENIED`, `IS_DIR`, `TOO_MANY`, `INVALID`, `OTHER`. |
 | `pub File create(Path p) !FsErr` | Opens the file `p` for writing: creates it if it does not exist and empties it if it does. The caller must close it with `f->close()`. Errors: `NOT_FOUND` (missing parent directory), `DENIED`, `IS_DIR`, `NO_SPACE`, `OTHER`. |
 | `pub File append(Path p) !FsErr` | Opens the file `p` for appending: creates it if it does not exist; every write goes to its end. The caller must close it with `f->close()`. |
+
+Any other combination is built with `OpenOptions` (*since 0.0.8*): start from `OpenOptions()`, which asks for
+nothing, add what is needed and call `open`. The options are a copy; each method returns new options.
+
+```oof
+mut f := fs::OpenOptions().read().write().create_new().mode(0o600).open(p)!
+```
+
+| Item | Description |
+|---|---|
+| `@copy pub struct OpenOptions` | How to open a file, for the combinations that `open`, `create` and `append` do not cover. |
+| `pub Self init()` | `OpenOptions()`: no access (`open` then opens for reading), no creation, new files with the permissions `0o666` minus the umask. |
+| `pub OpenOptions .read()` | With reading allowed. |
+| `pub OpenOptions .write()` | With writing allowed (at the position, which starts at 0). |
+| `pub OpenOptions .append()` | With writing allowed and every write going to the end of the file. |
+| `pub OpenOptions .truncate()` | With an existing file emptied when it is opened. Needs writing. |
+| `pub OpenOptions .create()` | With a missing file created. |
+| `pub OpenOptions .create_new()` | With the file created and `EXISTS` if it exists already, in one step (for lock files and temporary files). |
+| `pub OpenOptions .mode(u32 mode)` | With `mode` as the permission bits of a created file (e.g. `0o600`), minus the umask. An existing file keeps its permissions. |
+| `pub File .open(Path p) !FsErr` | Opens the file `p` with these options. Errors: `NOT_FOUND`, `DENIED`, `EXISTS` (`create_new`), `IS_DIR`, `NOT_DIR`, `TOO_MANY`, `NO_SPACE`, `INVALID`, `OTHER`. |
 
 A file open for reading or writing is read and written through its own methods (`f.read`, `f.write`, partial) and
 those of the traits `std.io::Read` and `Write` (*since 0.0.8*; they replace the functions `fs::read_to_end(&mut f,
@@ -119,7 +157,15 @@ part of a path (`parent`, `file_name`, `extension`) return a slice of it.
 | `pub ?Path .parent()` | The path without its last component, or `none` for `""` and `"/"`; see `parent`. |
 | `pub ?Path .extension()` | The extension of the last component, or `none`; see `extension`. |
 | `pub u1 .exists()` | Whether the path names an existing file, directory or other entry, following symbolic links: `false` for a dangling link and also when the path cannot be examined. |
-| `pub Metadata .metadata() !FsErr` | The size, kind and modification time of the file, following symbolic links. Errors: `NOT_FOUND`, `DENIED`, `NOT_DIR`, `INVALID`, `OTHER`. |
+| `pub u1 .is_file()` | Whether the path names a regular file, following symbolic links; `false` also when it cannot be examined. *Since 0.0.8.* |
+| `pub u1 .is_dir()` | Whether the path names a directory, following symbolic links; `false` also when it cannot be examined. *Since 0.0.8.* |
+| `pub u1 .is_symlink()` | Whether the path names a symbolic link (dangling or not). *Since 0.0.8.* |
+| `pub Metadata .metadata() !FsErr` | The size, kind, permissions and modification time of the file, following symbolic links. Errors: `NOT_FOUND`, `DENIED`, `NOT_DIR`, `INVALID`, `OTHER`. |
+| `pub Metadata .symlink_metadata() !FsErr` | The metadata of the path itself: for a symbolic link, the link, not its target. *Since 0.0.8.* |
+| `pub u0 .set_permissions(u32 mode) !FsErr` | Sets the permission bits, following symbolic links (e.g. `0o644`). *Since 0.0.8.* |
+| `pub [char] .canonicalize() !FsErr` | The absolute form of the path with every symbolic link resolved and without `.` and `..`; the path must exist. *Since 0.0.8.* |
+| `pub u0 .symlink_to(Path target) !FsErr` | Creates a symbolic link at this path pointing to `target`, stored as given (a relative target is resolved from the link's directory). *Since 0.0.8.* |
+| `pub [char] .read_link() !FsErr` | The target of the symbolic link as it was stored; `INVALID` if the path is no link. *Since 0.0.8.* |
 | `pub [u8] .read_bytes() !FsErr` | The whole contents of the file. Opens and closes the file itself, also when reading fails. Errors: those of `fs::open` and of reading. |
 | `pub [char] .read_text() !FsErr` | The whole contents of the file as text (not checked to be UTF-8). Opens and closes the file itself, also when reading fails. text := notes.read_text() catch e { .. } |
 | `pub u0 .write_bytes([]u8 bytes) !FsErr` | Replaces the contents of the file (created if missing) by `bytes`. Opens and closes the file itself, also when writing fails. |
@@ -128,6 +174,9 @@ part of a path (`parent`, `file_name`, `extension`) return a slice of it.
 | `pub u0 .remove_dir() !FsErr` | Removes the empty directory; `NOT_EMPTY` if it has entries. |
 | `pub u0 .rename(Path to) !FsErr` | Renames the file or directory to `to`, replacing a file `to` if it exists. Both must be on the same file system. |
 | `pub u0 .create_dir() !FsErr` | Creates the directory. Its parent must exist (`NOT_FOUND` otherwise); `EXISTS` if the path exists. |
+| `pub u0 .create_dir_all() !FsErr` | Creates the directory and every missing one on the way to it (`mkdir -p`); nothing to do if it exists. *Since 0.0.8.* |
+| `pub u0 .remove_dir_all() !FsErr` | Removes the directory with everything in it (`rm -r`); links inside are removed, not followed, and a link given as the path is removed alone. `NOT_DIR` for a file. Not meant for directories another process changes at the same time. *Since 0.0.8.* |
+| `pub u64 .copy(Path to) !FsErr` | Copies the contents and permission bits of the file to `to`, replacing it if it exists; returns the bytes copied. *Since 0.0.8.* |
 | `pub [[char]] .read_dir() !FsErr` | The names of the entries of the directory (without `.` and `..`), in the order the system lists them (not sorted). Opens and closes the directory itself. Errors: `NOT_FOUND`, `NOT_DIR`, `DENIED`, `OTHER`. |
 
 ## Example
@@ -139,8 +188,8 @@ use std.io
 use std.io::{ Write }
 
 u8 main() {
-    Path dir = "example-dir"
-    dir.create_dir() catch e {
+    Path dir = "example-dir/notes"
+    dir.create_dir_all() catch e {
         io::eprintln(f"cannot create {dir}: {e}")
         return 1
     }
@@ -158,15 +207,17 @@ u8 main() {
     m := file.metadata()!!
     io::println(f"{m.size} bytes, a file: {m.kind == fs::Kind::File}")
     io::println(f"{file.file_name() ?? ""} in {file.parent() ?? ""}, extension {file.extension() ?? ""}")
+    backup := dir.join("notes.bak")
+    io::println(f"copied {file.copy(backup)!!} bytes")
     Path missing = "no-such-file"
     text := missing.read_text() catch e {
         io::println(f"error: {e}")
         "".to_str()
     }
     io::println(text.len)
-    file.remove_file()!!
-    dir.remove_dir()!!
-    io::println(dir.exists())
+    Path top = "example-dir"
+    top.remove_dir_all()!!
+    io::println(top.exists())
     0
 }
 ```
@@ -175,7 +226,8 @@ u8 main() {
 first line
 second line
 23 bytes, a file: true
-notes.txt in example-dir, extension txt
+notes.txt in example-dir/notes, extension txt
+copied 23 bytes
 error: NOT_FOUND
 0
 false
@@ -183,4 +235,5 @@ false
 
 ## Planned
 
-Buffered files, and an `@affine` file type that closes itself (ignoring errors) for scripts.
+An `@affine` file type that closes itself (ignoring errors) for scripts; directory entries with their kinds
+(`read_dir` returns the names only); copying with the system's copy offload (`copy_file_range`, `fcopyfile`).

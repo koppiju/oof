@@ -7,6 +7,23 @@ entry b.txt
 remove a full directory: NOT_EMPTY
 remove a directory as a file: IS_DIR
 cleaned up: true
+create_dir_all: true
+create_new twice: EXISTS
+private: true, 10 bytes
+copied 10 bytes: top secret, private true
+permissions changed: true
+overwritten in place: TOP secret
+directory: file false, dir true, symlink false
+file: file true, dir false, symlink false
+missing: file false, dir false, symlink false
+link to a directory: file false, dir true, symlink true
+link target .., kind Symlink
+read_link of a file: INVALID
+link removed alone: true true
+create_dir_all through a file: true
+canonical: absolute true, same name true
+remove_dir_all on a file: NOT_DIR
+tree removed: true, link inside not followed: true
 read missing: NOT_FOUND
 write into a missing directory: NOT_FOUND
 list missing: NOT_FOUND
