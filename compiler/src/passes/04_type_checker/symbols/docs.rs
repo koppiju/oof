@@ -1,0 +1,151 @@
+//! The declarations of symbols in source syntax and their doc comments, rendered on demand from the program (hover,
+//! completion, signature help).
+
+use crate::datastructures::ir::ast::{self, ItemKind};
+use crate::datastructures::ir::hir;
+use crate::datastructures::symbols::{Entity, ItemPath, SymbolId, SymbolTable};
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::sigs::Typed;
+use crate::datastructures::types::ty::TyId;
+use crate::passes::resolver::{ModuleData, Program};
+
+use super::signatures::{self, Signatures, doc_comment};
+
+/// Renders what a symbol of `table` shows besides its name: its declaration and its doc comment. `program` and
+/// `typed` are those the table was built from (by [`super::collect_symbols`]).
+pub struct SymbolDocs<'a> {
+    program: &'a Program,
+    typed: &'a Typed,
+    table: &'a SymbolTable,
+}
+
+impl<'a> SymbolDocs<'a> {
+    pub fn new(program: &'a Program, typed: &'a Typed, table: &'a SymbolTable) -> Self {
+        SymbolDocs { program, typed, table }
+    }
+
+    /// The declaration of the symbol `id` in source syntax, as hover shows it: `u32 add(u32 a, u32 b)`,
+    /// `@copy struct Point(..)`, `mut u32 x` (with the inferred type of a local).
+    pub fn signature(&self, id: SymbolId) -> String {
+        let symbol = self.table.symbol(id);
+        let signatures = Signatures::new(self.program, self.typed, symbol.module);
+        match (self.table.entity(id), symbol.item) {
+            (Entity::Module(_), _) => format!("module {}", symbol.name),
+            (Entity::Local { owner, local }, _) => match self.local(owner, local) {
+                Some(l) => signatures.local(l),
+                None => symbol.name.clone(),
+            },
+            (Entity::Def(def), Some(path)) => Item { signatures, module: self.program.module(symbol.module), def }.signature(path),
+            (Entity::Def(_), None) => symbol.name.clone(),
+        }
+    }
+
+    /// The doc comment of the symbol `id` (its `///` lines, without the markers); modules and locals have none.
+    pub fn docs(&self, id: SymbolId) -> Option<String> {
+        let symbol = self.table.symbol(id);
+        symbol.item.and_then(|_| doc_comment(&self.program.module(symbol.module).source, symbol.span.lo))
+    }
+
+    /// The declaration of the local `local` of the body of `owner`.
+    fn local(&self, owner: DefId, local: hir::LocalId) -> Option<&'a hir::LocalDecl> {
+        let typed = self.typed;
+        let body = typed.bodies.get(&owner).or_else(|| typed.generic.bodies.get(&owner));
+        let body = body.or_else(|| typed.statics.get(&owner).map(|(_, b)| b))?;
+        body.locals.get(local.0 as usize)
+    }
+}
+
+/// The declaration of the definition `def`, declared by an item of `module`.
+struct Item<'a> {
+    signatures: Signatures<'a>,
+    module: &'a ModuleData,
+    def: DefId,
+}
+
+impl Item<'_> {
+    /// The declaration at `path` (see [`ItemPath`]).
+    fn signature(&self, path: ItemPath) -> String {
+        let top = &self.module.ast.items[path.item as usize];
+        let item = match path.member {
+            Some(m) => &members(top)[m as usize],
+            None => top,
+        };
+        let def = self.def;
+        let s = &self.signatures;
+        match (&item.kind, path.part.map(|p| p as usize)) {
+            (ItemKind::Alias(_), _) => self.alias(item),
+            (ItemKind::Ext(_), _) => source_from_keyword(self.module, item, "ext"),
+            (ItemKind::Struct(st), None) => s.struct_(def, st),
+            (ItemKind::Struct(st), Some(i)) => {
+                let f = &st.fields[i];
+                s.field_decl(f.is_pub, self.field_ty(self.item_def(item), def), &f.name.name)
+            }
+            (ItemKind::Enum(e), None) => s.enum_(def, e),
+            (ItemKind::Enum(e), Some(_)) => self.variant(&e.name.name, self.item_def(item)),
+            (ItemKind::Errset(e), None) => signatures::errset(e),
+            (ItemKind::Errset(e), Some(_)) => format!("{}::{}", e.name.name, self.name()),
+            (ItemKind::Fn(f), _) => s.function(def, &f.sig),
+            (ItemKind::Static(st), _) => s.global(def, st),
+            (ItemKind::Trait(t), _) => signatures::trait_(t),
+            (ItemKind::Impl(imp), _) => signatures::impl_(&self.module.source, imp),
+            // they declare no symbols
+            (ItemKind::Use(_) | ItemKind::Extern(_), _) => self.name(),
+        }
+    }
+
+    fn name(&self) -> String {
+        self.signatures.program.def(self.def).name.clone()
+    }
+
+    /// The definition the resolver created for `item`.
+    fn item_def(&self, item: &ast::Item) -> Option<DefId> {
+        self.signatures.program.node_defs.get(&(self.module.id, item.id)).copied()
+    }
+
+    /// The declaration of an alias as written (without its attributes), with its expansion if that is not visible
+    /// in the declaration: `use Text as Name // = [char]`.
+    fn alias(&self, item: &ast::Item) -> String {
+        let written = source_from_keyword(self.module, item, "use");
+        let expansion = self.signatures.typed.aliases.expansion(self.def).map(|t| self.signatures.plain_ty(t));
+        match expansion {
+            Some(e) if !written.contains(&format!(" {e} as ")) => format!("{written} // = {e}"),
+            _ => written,
+        }
+    }
+
+    /// The type of the field `field` of the struct `def`, or the error type if the struct is unknown.
+    fn field_ty(&self, def: Option<DefId>, field: DefId) -> TyId {
+        let typed = self.signatures.typed;
+        let sig = def.and_then(|d| typed.structs.get(&d));
+        let found = sig.and_then(|s| s.fields.iter().find(|f| f.def == field)).map(|f| f.ty);
+        found.unwrap_or(typed.common.error)
+    }
+
+    /// The declaration of the variant `self.def` of the enum `enum_def` named `enum_name`.
+    fn variant(&self, enum_name: &str, enum_def: Option<DefId>) -> String {
+        let sig = enum_def.and_then(|e| Some((e, self.signatures.typed.enums.get(&e)?)));
+        let found = sig.and_then(|(e, s)| Some((e, s.variants.iter().find(|v| v.def == self.def)?)));
+        match found {
+            Some((e, v)) => self.signatures.variant(enum_name, e, v),
+            None => enum_name.to_string(),
+        }
+    }
+}
+
+/// The members of a trait, impl or `extern` block (none for other items).
+fn members(item: &ast::Item) -> &[ast::Item] {
+    match &item.kind {
+        ItemKind::Trait(t) => &t.items,
+        ItemKind::Impl(imp) => &imp.items,
+        ItemKind::Extern(ext) => &ext.items,
+        _ => &[],
+    }
+}
+
+/// The source of `item` from its keyword `keyword` on (without attributes and `pub`).
+fn source_from_keyword(module: &ModuleData, item: &ast::Item, keyword: &str) -> String {
+    let text = module.source.get(item.span.lo..item.span.hi).unwrap_or_default();
+    let start = text.find(keyword).unwrap_or(0);
+    let pubness = if item.is_pub { "pub " } else { "" };
+    format!("{pubness}{}", text[start..].trim_end().trim_end_matches(';'))
+}

@@ -6,7 +6,7 @@ use lsp_types::{DocumentSymbol, Hover, HoverContents, Location, MarkupContent, M
 
 use crate::datastructures::ir::hir::ExprKind;
 use crate::datastructures::span::Span;
-use crate::datastructures::symbols::{Symbol, SymbolId, SymbolKind, SymbolTable};
+use crate::datastructures::symbols::{Symbol, SymbolId, SymbolKind};
 use crate::utils::diag::Diag;
 
 use super::FileView;
@@ -19,7 +19,7 @@ impl FileView<'_> {
         let symbol = self.table().at(self.module, offset);
         let residual: Vec<&Diag> = self.analysis.residual.iter().filter(|d| self.covers(d, offset)).collect();
         let element = if symbol.is_none() { self.tuple_element_at(offset) } else { None };
-        let mut sections: Vec<String> = symbol.iter().map(|(id, _)| symbol_text(self.table(), *id)).collect();
+        let mut sections: Vec<String> = symbol.iter().map(|(id, _)| self.symbol_text(*id)).collect();
         sections.extend(element.iter().map(|(text, _)| text.clone()));
         sections.extend(residual.iter().map(|d| residual_text(d)));
         if sections.is_empty() {
@@ -46,6 +46,21 @@ impl FileView<'_> {
             let tuple = self.ty_text(body.body.expr(base).ty);
             Some((format!("```oof\n{} {index}\n```\n\n*element* of `{tuple}`", self.ty_text(e.ty)), span))
         })
+    }
+
+    /// The hover text of the symbol `id`: its declaration as code, what it is and where it is declared, its doc
+    /// comment.
+    fn symbol_text(&self, id: SymbolId) -> String {
+        let symbol = self.table().symbol(id);
+        let mut text = format!("```oof\n{}\n```\n\n*{}*", self.signature(id), kind_name(symbol.kind));
+        if let Some(parent) = symbol.parent {
+            text.push_str(&format!(" in `{}`", self.table().symbol(parent).name));
+        }
+        if let Some(docs) = self.docs(id) {
+            text.push_str("\n\n");
+            text.push_str(&docs);
+        }
+        text
     }
 
     /// Whether the diagnostic `d` is located in this file at `offset`.
@@ -91,14 +106,14 @@ impl FileView<'_> {
         children: &HashMap<Option<SymbolId>, Vec<(SymbolId, &Symbol)>>,
     ) -> Vec<DocumentSymbol> {
         let members = children.get(&parent).map(Vec::as_slice).unwrap_or_default();
-        members.iter().filter_map(|(id, s)| self.document_symbol(s, self.document_symbols_in(Some(*id), children))).collect()
+        members.iter().filter_map(|(id, s)| self.document_symbol(*id, s, self.document_symbols_in(Some(*id), children))).collect()
     }
 
     #[allow(deprecated)] // `DocumentSymbol::deprecated` must be given, as `None`
-    fn document_symbol(&self, s: &Symbol, children: Vec<DocumentSymbol>) -> Option<DocumentSymbol> {
+    fn document_symbol(&self, id: SymbolId, s: &Symbol, children: Vec<DocumentSymbol>) -> Option<DocumentSymbol> {
         Some(DocumentSymbol {
             name: s.name.clone(),
-            detail: Some(s.signature.clone()),
+            detail: Some(self.signature(id)),
             kind: lsp_kind(s.kind),
             tags: None,
             deprecated: None,
@@ -114,19 +129,6 @@ fn is_outline_kind(kind: SymbolKind) -> bool {
     !matches!(kind, SymbolKind::Module | SymbolKind::Param | SymbolKind::Local)
 }
 
-/// The hover text of a symbol: its declaration as code, what it is and where it is declared, its doc comment.
-fn symbol_text(table: &SymbolTable, id: SymbolId) -> String {
-    let symbol = table.symbol(id);
-    let mut text = format!("```oof\n{}\n```\n\n*{}*", symbol.signature, kind_name(symbol.kind));
-    if let Some(parent) = symbol.parent {
-        text.push_str(&format!(" in `{}`", table.symbol(parent).name));
-    }
-    if let Some(docs) = &symbol.docs {
-        text.push_str("\n\n");
-        text.push_str(docs);
-    }
-    text
-}
 
 /// The hover text of a runtime operation that remains: the report entry with its reasons and hints.
 fn residual_text(d: &Diag) -> String {

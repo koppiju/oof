@@ -56,16 +56,42 @@ pub struct Symbol {
     /// the symbol this one is declared in: the struct of a field, the enum of a variant, the impl of a method, the
     /// function of a local
     pub parent: Option<SymbolId>,
-    /// the declaration in source syntax, as hover shows it: `u32 add(u32 a, u32 b)`, `@copy struct Point(..)`,
-    /// `mut u32 x` (with the inferred type of a local)
-    pub signature: String,
-    /// the doc comment of the declaration (its `///` lines, without the markers)
-    pub docs: Option<String>,
+    /// the item declaring the symbol (`None` for modules and locals). The declaration in source syntax and the doc
+    /// comment, which only hover and completion show, are rendered from it on demand
+    /// (`type_checker::SymbolDocs`), not when the table is built.
+    pub item: Option<ItemPath>,
     /// declared implicitly (the receiver `this`, located at the name of its method): `name_span` is not a
     /// declaration of the symbol
     pub implicit: bool,
     /// a variable that can be assigned: a local, parameter or global declared `mut` or `smu`
     pub mutable: bool,
+}
+
+/// Where a declaration is in the AST of its module: the index of the top-level item, of the member of a trait, impl
+/// or `extern` block (members are functions and globals, which have no members of their own), and of the part of a
+/// type: a field of a struct, a variant of an enum, an error id of an error set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemPath {
+    pub item: u32,
+    pub member: Option<u32>,
+    pub part: Option<u32>,
+}
+
+impl ItemPath {
+    /// The top-level item `index`.
+    pub fn top(index: usize) -> ItemPath {
+        ItemPath { item: index as u32, member: None, part: None }
+    }
+
+    /// The member `index` of this item.
+    pub fn member(self, index: usize) -> ItemPath {
+        ItemPath { member: Some(index as u32), ..self }
+    }
+
+    /// The part `index` of this item.
+    pub fn part(self, index: usize) -> ItemPath {
+        ItemPath { part: Some(index as u32), ..self }
+    }
 }
 
 /// A use of a name.
@@ -179,8 +205,7 @@ mod tests {
             name_span,
             span: name_span,
             parent: None,
-            signature: name.into(),
-            docs: None,
+            item: None,
             implicit: false,
             mutable: false,
         }

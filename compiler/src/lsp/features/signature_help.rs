@@ -31,8 +31,8 @@ impl FileView<'_> {
         // `x->f(..)` passes `x` as the first parameter (D101)
         let moves = matches!(trigger(source, start), Some((_, Trigger::Move { .. })));
         let active = active + u32::from(moves);
-        let symbols = self.callees(start, name_end).into_iter().map(|id| self.table().symbol(id));
-        let signatures: Vec<_> = symbols.filter_map(|s| signature(&s.signature, &s.name)).collect();
+        let callees = self.callees(start, name_end).into_iter();
+        let signatures: Vec<_> = callees.filter_map(|id| signature(&self.signature(id), &self.table().symbol(id).name)).collect();
         if signatures.is_empty() {
             return None;
         }

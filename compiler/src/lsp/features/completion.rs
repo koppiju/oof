@@ -202,12 +202,12 @@ impl FileView<'_> {
         for id in ids.iter().filter(|d| self.accessible(**d)) {
             let Some(mut item) = self.def_items(std::iter::once(*id), Rank::Member).pop() else { continue };
             let set = program.def(*id).parent.and_then(|s| self.table().of(Entity::Def(s)));
-            if let Some(set) = set.map(|s| self.table().symbol(s)) {
+            if let Some(set) = set {
                 if ambiguous(id) {
-                    item.label = format!("{}::{}", set.name, item.label);
+                    item.label = format!("{}::{}", self.table().symbol(set).name, item.label);
                 }
-                let docs = set.docs.as_deref().map(|d| format!("\n\n{d}")).unwrap_or_default();
-                let value = format!("```oof\n{}\n```{docs}", set.signature);
+                let docs = self.docs(set).map(|d| format!("\n\n{d}")).unwrap_or_default();
+                let value = format!("```oof\n{}\n```{docs}", self.signature(set));
                 item.documentation =
                     item.documentation.or(Some(Documentation::MarkupContent(MarkupContent { kind: MarkupKind::Markdown, value })));
             }
@@ -491,10 +491,9 @@ impl FileView<'_> {
     /// The item for the symbol `id`: its name, its declaration as detail, its doc comment.
     fn symbol_item(&self, id: SymbolId, rank: Rank) -> CompletionItem {
         let s = self.table().symbol(id);
-        let documentation = s.docs.as_ref().map(|docs| {
-            Documentation::MarkupContent(MarkupContent { kind: MarkupKind::Markdown, value: docs.clone() })
-        });
-        CompletionItem { documentation, ..plain_item(&s.name, completion_kind(s.kind), &s.signature, rank) }
+        let documentation =
+            self.docs(id).map(|value| Documentation::MarkupContent(MarkupContent { kind: MarkupKind::Markdown, value }));
+        CompletionItem { documentation, ..plain_item(&s.name, completion_kind(s.kind), &self.signature(id), rank) }
     }
 }
 
