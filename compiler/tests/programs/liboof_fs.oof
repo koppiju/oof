@@ -119,6 +119,39 @@ u0 trees(Path dir) !fs::FsErr {
     io::println(f"tree removed: {!x.exists()}, link inside not followed: {dir.is_dir()}")
 }
 
+// `remove_dir_all` on a tree of every kind of entry: files, a deep chain of directories, and links to a directory and
+// a file outside the tree, to an ancestor and to nothing. Links are removed, never followed; a root that is a link is
+// removed alone.
+u0 tree_with_links(Path dir) !fs::FsErr {
+    out_name := dir.join("outside")
+    Path outside = out_name
+    outside.create_dir()!
+    keep_name := outside.join("keep.txt")
+    Path keep = keep_name
+    keep.write_text("keep")!
+    t_name := dir.join("t")
+    Path t = t_name
+    mut [char] deep_name = t.join("sub")
+    for _ in 0..200 { deep_name.append("/d") }
+    Path deep = deep_name
+    deep.create_dir_all()!
+    (t.join("a.txt") as Path).write_text("a")!
+    for i in 0..300 { (t.join(f"file{i}") as Path).write_text("x")! }
+    (deep.join("bottom.txt") as Path).write_text("b")!
+    (t.join("to_dir") as Path).symlink_to(outside)!
+    (t.join("to_file") as Path).symlink_to(keep)!
+    (t.join("sub/up") as Path).symlink_to("..")!
+    (deep.join("dangling") as Path).symlink_to("no/such/target")!
+    rl_name := dir.join("root_link")
+    Path root_link = rl_name
+    root_link.symlink_to(t)!
+    root_link.remove_dir_all()!
+    io::println(f"root link removed alone: {!root_link.is_symlink()}, tree intact {(deep.join("bottom.txt") as Path).is_file()}")
+    t.remove_dir_all()!
+    io::println(f"tree with links removed: {!t.exists()}, outside kept: {keep.read_text()!}, {outside.read_dir()!.len} entry")
+    outside.remove_dir_all()!
+}
+
 u8 main() {
     dir := temp_dir()
     run(dir) catch e {
@@ -131,6 +164,11 @@ u8 main() {
         return 1
     }
     trees(dir) catch e {
+        io::println(f"unexpected error {e}")
+        d.remove_dir_all() catch {}
+        return 1
+    }
+    tree_with_links(dir) catch e {
         io::println(f"unexpected error {e}")
         d.remove_dir_all() catch {}
         return 1

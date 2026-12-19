@@ -33,7 +33,7 @@ on the port too: it allocates from `sal.heap`, writes panic messages through `sa
 - Failures are the ids of small error sets, one per module (`FsErr`, `ConsoleErr`, ...). The port maps the system's
   error codes to them; codes without a portable meaning become `OTHER`. The `std` modules re-export these sets, so
   the ids are the same at every layer.
-- Handles (`fs::File`, `fs::Dir`, `process::Child`) are [linear](../../language-reference/book/items/structs.html):
+- Handles (`fs::File`, `fs::Dir`, `fs::DirHandle`, `process::Child`) are [linear](../../language-reference/book/items/structs.html):
   forgetting to close or wait for one is a compile error.
 - Functions that cannot be made safe at this level (`sal.heap`, `sal.sync`) are `unsafe`.
 - Every function is proven statically: using `sal` adds no entry to the instrumentation report.
@@ -100,6 +100,7 @@ that is too small); `UNSUPPORTED`: the file system does not support the operatio
 | `@linear pub struct File` | An open file or pipe end. Linear: it must be closed with `f->close()`. |
 | `@linear pub struct Dir` | An open directory, read entry by entry with `next`. Linear: it must be closed with `d->close()`. |
 | `@copy pub struct DirEntry(pub usize name_len, pub FileKind kind)` | An entry of a directory: the length of its name, which `next` wrote into the caller's buffer, and its kind. |
+| `@linear pub struct DirHandle` | An open directory by which its entries are listed, opened and removed relative to it, never through a symbolic link (`openat`, `unlinkat`). Names given to it are single entries (not empty, not `.` or `..`, without `/`; `INVALID` otherwise), so it never reaches outside its directory, whatever another process does to the paths meanwhile. Linear: it must be closed with `h->close()`. *Since 0.0.8.* |
 
 ### Functions
 
@@ -140,6 +141,12 @@ Every function can fail with `FsErr`. Paths are byte strings passed to the syste
 | `pub Dir open_dir([]char path) !FsErr` | Opens the directory `path` for reading its entries. |
 | `pub ?DirEntry mut.next([]mut char name) !FsErr` | The next entry other than `.` and `..`, or `none` after the last one. Its name is written to the start of `name` (`INVALID` if it does not fit; 256 bytes always suffice). |
 | `pub u0 close(Self d) !FsErr` | `d->close()`: closes the directory; the handle is released also when closing fails. |
+| `pub DirHandle open_dir_handle([]char path) !FsErr` | Opens the directory `path` as a handle, not through a symbolic link at its last component (`O_DIRECTORY \| O_NOFOLLOW`): `NOT_DIR` for a link or a non-directory. *Since 0.0.8.* |
+| `pub DirHandle .open_subdir([]char name) !FsErr` | Opens the subdirectory `name` as a handle, not following a link (`openat`): `NOT_DIR` if it is no directory, also for a link to one. *Since 0.0.8.* |
+| `pub Dir .entries() !FsErr` | A stream over the entries from the first one (`fdopendir` on a duplicate of the descriptor, so the handle stays usable). *Since 0.0.8.* |
+| `pub u0 mut.remove_file([]char name) !FsErr` | Removes the entry `name` that is no directory: a file, or a link itself, never its target (`unlinkat`); `IS_DIR` for a directory. *Since 0.0.8.* |
+| `pub u0 mut.remove_dir([]char name) !FsErr` | Removes the empty subdirectory `name` (`unlinkat` with `AT_REMOVEDIR`); `NOT_DIR` for a link. *Since 0.0.8.* |
+| `pub u0 close(Self h) !FsErr` | `h->close()`: closes the handle; it is released also when closing fails. *Since 0.0.8.* |
 
 ## sal.env
 

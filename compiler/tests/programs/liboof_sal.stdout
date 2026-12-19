@@ -11,6 +11,16 @@ create_new on an existing file: EXISTS
 create twice: EXISTS
 empty directory has an entry: false
 remove twice: NOT_FOUND
+open_dir_handle of a link: NOT_DIR
+entries 2, listed again 2
+open_subdir file: NOT_DIR
+open_subdir ..: INVALID
+open_subdir sub/x: INVALID
+open_subdir : INVALID
+remove_file of a directory: IS_DIR
+open_subdir sub: NOT_DIR
+remove_dir of a link: NOT_DIR
+outside kept: File, entries left 0
 missing: NOT_FOUND
 open missing: NOT_FOUND
 monotonic clock advanced: true

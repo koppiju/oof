@@ -35,6 +35,11 @@ extern "C" {
     @nopanic @noescape pub i64 oofsal_open_dir(#char path, usize len, #mut #mut u8 dir)
     @nopanic @noalloc @noescape pub i64 oofsal_read_dir(#mut u8 dir, #mut u8 name, usize cap, #mut u8 kind)
     @nopanic @noalloc @noescape pub i64 oofsal_close_dir(#mut u8 dir)
+    @nopanic @noalloc @noescape pub i64 oofsal_open_dir_handle(#char path, usize len)
+    @nopanic @noalloc @noescape pub i64 oofsal_open_dir_at(i32 dir, #char name, usize len)
+    @nopanic @noescape pub i64 oofsal_list_dir_at(i32 dir, #mut #mut u8 stream)
+    @nopanic @noalloc @noescape pub i64 oofsal_remove_file_at(i32 dir, #char name, usize len)
+    @nopanic @noalloc @noescape pub i64 oofsal_remove_dir_at(i32 dir, #char name, usize len)
 
     @nopanic @noalloc @noescape pub i64 oofrt_console_write(i32 fd, #u8 bytes, usize len)
     @nopanic @noalloc @noescape pub i64 oofrt_console_flush()

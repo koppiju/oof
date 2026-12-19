@@ -45,6 +45,9 @@ extern char **environ;
 #ifndef PATH_MAX
 #define PATH_MAX 4096
 #endif
+#ifndef NAME_MAX
+#define NAME_MAX 255
+#endif
 
 /* `-code` of the current `errno`. */
 static int64_t oofsal_fail(void) {
@@ -246,28 +249,33 @@ int64_t oofsal_real_path(const char *path, size_t len, uint8_t *out, size_t cap)
     return (int64_t)n;
 }
 
-/* Removes a file. `unlink` of a directory fails with EISDIR on Linux but EPERM on macOS: both become IS_DIR. */
-int64_t oofsal_remove_file(const char *path, size_t len) {
-    OOFSAL_PATH(buf, path, len);
-    if (unlink(buf) == 0) {
-        return 0;
-    }
+/* `-code` of a failed `unlinkat(dir, name, 0)`. Removing a directory as a file fails with EISDIR on Linux but EPERM
+ * on macOS: both become IS_DIR. */
+static int64_t oofsal_unlink_failed(int dir, const char *name) {
     int e = errno;
     struct stat st;
-    if ((e == EPERM || e == EISDIR) && lstat(buf, &st) == 0 && S_ISDIR(st.st_mode)) {
+    if ((e == EPERM || e == EISDIR) && fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(st.st_mode)) {
         return -(int64_t)OOFSAL_EIS_DIR;
     }
     return -(int64_t)oofrt_error_code(e);
 }
 
-/* Removes an empty directory. POSIX allows EEXIST besides ENOTEMPTY for a directory with entries: both become
- * NOT_EMPTY. */
+/* `-code` of a failed `unlinkat(dir, name, AT_REMOVEDIR)`. POSIX allows EEXIST besides ENOTEMPTY for a directory with
+ * entries: both become NOT_EMPTY. */
+static int64_t oofsal_rmdir_failed(void) {
+    return errno == EEXIST ? -(int64_t)OOFSAL_ENOT_EMPTY : oofsal_fail();
+}
+
+/* Removes a file (or a symbolic link itself); IS_DIR for a directory. */
+int64_t oofsal_remove_file(const char *path, size_t len) {
+    OOFSAL_PATH(buf, path, len);
+    return unlink(buf) == 0 ? 0 : oofsal_unlink_failed(AT_FDCWD, buf);
+}
+
+/* Removes an empty directory. */
 int64_t oofsal_remove_dir(const char *path, size_t len) {
     OOFSAL_PATH(buf, path, len);
-    if (rmdir(buf) == 0) {
-        return 0;
-    }
-    return errno == EEXIST ? -(int64_t)OOFSAL_ENOT_EMPTY : oofsal_fail();
+    return rmdir(buf) == 0 ? 0 : oofsal_rmdir_failed();
 }
 
 int64_t oofsal_rename(const char *from, size_t from_len, const char *to, size_t to_len) {
@@ -339,6 +347,87 @@ int64_t oofsal_read_dir(void *dir, uint8_t *name, size_t cap, uint8_t *kind) {
 
 int64_t oofsal_close_dir(void *dir) {
     return closedir((DIR *)dir) < 0 ? oofsal_fail() : 0;
+}
+
+/* ---- directory handles: entries opened and removed relative to an open directory -------------------------------- */
+
+/* Copies the entry name `p`/`len` into `buf` (`NAME_MAX + 1` bytes) with a terminating zero; false unless it is one
+ * path component: not empty, not `.` or `..`, without `/` or a zero byte. Such a name never leaves the directory. */
+static int oofsal_entry_name(char *buf, const char *p, size_t len) {
+    if (len == 0 || len > NAME_MAX || memchr(p, '/', len) || memchr(p, 0, len)) {
+        return 0;
+    }
+    if ((len == 1 && p[0] == '.') || (len == 2 && p[0] == '.' && p[1] == '.')) {
+        return 0;
+    }
+    memcpy(buf, p, len);
+    buf[len] = 0;
+    return 1;
+}
+
+#define OOFSAL_ENTRY_NAME(buf, p, len)                                                                          \
+    char buf[NAME_MAX + 1];                                                                                     \
+    if (!oofsal_entry_name(buf, p, len)) return -(int64_t)OOFSAL_EINVALID
+
+/* Opens the directory `name` relative to `dir` (`AT_FDCWD`: a path relative to the current directory) without
+ * following a symbolic link at its last component; returns the descriptor. A symbolic link fails like any other
+ * non-directory, with NOT_DIR: `O_NOFOLLOW` reports it as ELOOP (Linux, macOS), EMLINK (FreeBSD) or EFTYPE
+ * (NetBSD). */
+static int64_t oofsal_open_dir_nofollow(int dir, const char *name) {
+    int fd = openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd >= 0) {
+        return fd;
+    }
+    int e = errno;
+#if defined(EFTYPE)
+    if (e == EFTYPE) e = ENOTDIR;
+#endif
+    if (e == ELOOP || e == EMLINK) e = ENOTDIR;
+    return -(int64_t)oofrt_error_code(e);
+}
+
+/* Opens the directory `path` as a handle, not through a symbolic link at its last component. */
+int64_t oofsal_open_dir_handle(const char *path, size_t len) {
+    OOFSAL_PATH(buf, path, len);
+    return oofsal_open_dir_nofollow(AT_FDCWD, buf);
+}
+
+/* Opens the subdirectory `name` of the directory `dir` as a handle, not through a symbolic link. */
+int64_t oofsal_open_dir_at(int32_t dir, const char *name, size_t len) {
+    OOFSAL_ENTRY_NAME(buf, name, len);
+    return oofsal_open_dir_nofollow(dir, buf);
+}
+
+/* Opens a stream over the entries of the directory `dir`, from the first one, on a duplicate of the descriptor: the
+ * handle stays open and usable after the stream is closed. Stores the stream in `*stream`. */
+int64_t oofsal_list_dir_at(int32_t dir, void **stream) {
+    int fd = fcntl(dir, F_DUPFD_CLOEXEC, 0);
+    if (fd < 0) {
+        return oofsal_fail();
+    }
+    DIR *d = fdopendir(fd);
+    if (!d) {
+        int64_t r = oofsal_fail();
+        close(fd);
+        return r;
+    }
+    /* the duplicate shares the position of `dir`, which an earlier listing may have moved */
+    rewinddir(d);
+    *stream = d;
+    return 0;
+}
+
+/* Removes the entry `name` of the directory `dir` that is not a directory; a symbolic link itself, never its target.
+ * IS_DIR for a directory. */
+int64_t oofsal_remove_file_at(int32_t dir, const char *name, size_t len) {
+    OOFSAL_ENTRY_NAME(buf, name, len);
+    return unlinkat(dir, buf, 0) == 0 ? 0 : oofsal_unlink_failed(dir, buf);
+}
+
+/* Removes the empty subdirectory `name` of the directory `dir`; NOT_DIR for a symbolic link. */
+int64_t oofsal_remove_dir_at(int32_t dir, const char *name, size_t len) {
+    OOFSAL_ENTRY_NAME(buf, name, len);
+    return unlinkat(dir, buf, AT_REMOVEDIR) == 0 ? 0 : oofsal_rmdir_failed();
 }
 
 /* ---- environment ------------------------------------------------------------------------------------------- */
