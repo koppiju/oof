@@ -159,6 +159,11 @@ impl File {
     /// `DENIED` (not the owner), `OTHER`.
     pub u0 mut.set_permissions(u32 mode) !FsErr
 
+    /// A second handle to the same open file, which the caller owns and must close: both share the position, so a
+    /// read or seek through one moves it for the other, and the open flags (append mode). The file stays open until
+    /// both are closed. The new descriptor is not inherited by started programs. Errors: `TOO_MANY`, `OTHER`.
+    pub File .try_clone() !FsErr
+
     /// Closes the file: `f->close()`. Consumes the handle, which is released also when closing fails; an error then
     /// means that written data may be lost.
     pub u0 close(Self f) !FsErr
@@ -188,6 +193,13 @@ pub usize real_path([]char path, []mut char buf) !FsErr
 /// resolved from the directory of the link when the link is followed, and it need not exist. Errors: `EXISTS`,
 /// `NOT_FOUND` (missing directory of `link`), `DENIED`, `NOT_DIR`, `NO_SPACE`, `INVALID`, `UNSUPPORTED`, `OTHER`.
 pub u0 symlink([]char target, []char link) !FsErr
+
+/// Creates the hard link `link` to the existing file `target`: a second name for the same file, which stays until
+/// every name is removed. A symbolic link `target` is linked itself, not followed; a directory cannot be linked.
+/// Errors: `EXISTS`, `NOT_FOUND`, `DENIED` (also for a directory), `NOT_DIR`, `NO_SPACE`, `INVALID`, `UNSUPPORTED`
+/// (the file system has no hard links), `OTHER` (`target` on another file system, or with the most links the file
+/// system allows).
+pub u0 hard_link([]char target, []char link) !FsErr
 
 /// Writes the target of the symbolic link `path`, as it was stored, to the start of `buf` and returns its length;
 /// `INVALID` if `path` is no symbolic link or the target does not fit (4096 bytes always suffice). Errors:

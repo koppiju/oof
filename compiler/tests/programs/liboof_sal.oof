@@ -41,6 +41,18 @@ u0 write_and_read(&mut fs::File f) !fs::FsErr {
     io::println(f"after set_len: size {meta.size}, kind {meta.kind}, owner only {meta.permissions == 0o600}")
     f.set_permissions(0o640)!
     io::println(f"permissions set: {f.metadata()!.permissions == 0o640}")
+    shared_position(f)!
+}
+
+// A clone of `f` shares its position and stays usable on its own; `f` stays open after the clone is closed.
+u0 shared_position(&mut fs::File f) !fs::FsErr {
+    mut g := f.try_clone()!
+    discard g.seek(fs::Seek::Start(1)) catch e {
+        g->close() catch {}
+        oof e
+    }
+    g->close()!
+    io::println(f"clone moved the position to {f.position()!}")
 }
 
 u0 files() !fs::FsErr {
@@ -58,6 +70,11 @@ u0 files() !fs::FsErr {
     mut [char; 4096] real = ['\0'; 4096]
     n := fs::real_path(path, &mut real)!
     io::println(f"real path absolute: {n > 0 && real[0] == '/'}")
+    link := temp_path("data.link")
+    fs::hard_link(path, link)!
+    fs::hard_link(path, link) catch e { io::println(f"hard link twice: {e}") }
+    io::println(f"hard link: size {fs::metadata(link)!.size}, kind {fs::symlink_metadata(link)!.kind}")
+    fs::remove_file(link)!
     fs::open(path, fs::OpenFlags(true, false, false, true, false, false, 0o666)) catch e {
         io::println(f"create_new on an existing file: {e}")
         fs::remove_file(path)!

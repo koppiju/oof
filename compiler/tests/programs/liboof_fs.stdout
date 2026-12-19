@@ -13,6 +13,8 @@ private: true, 10 bytes
 copied 10 bytes: top secret, private true
 permissions changed: true
 overwritten in place: TOP secret
+hard link keeps the contents: TOP secret
+hard link to a directory: DENIED
 directory: file false, dir true, symlink false
 file: file true, dir false, symlink false
 missing: file false, dir false, symlink false

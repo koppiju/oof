@@ -126,6 +126,7 @@ Every function can fail with `FsErr`. Paths are byte strings passed to the syste
 | `pub u0 mut.sync_data() !FsErr` | Like `sync`, but the metadata only as far as needed to read the data back (`fdatasync`; macOS: as `sync`). *Since 0.0.8.* |
 | `pub Metadata .metadata() !FsErr` | The metadata of the open file (`fstat`). *Since 0.0.8.* |
 | `pub u0 mut.set_permissions(u32 mode) !FsErr` | Sets the permission bits of the open file (`fchmod`). *Since 0.0.8.* |
+| `pub File .try_clone() !FsErr` | A second handle to the same open file (`fcntl` with `F_DUPFD_CLOEXEC`), which the caller must close as well: both share the position and the open flags. *Since 0.0.8.* |
 | `pub u0 close(Self f) !FsErr` | `f->close()`: closes the file. The handle is released also when closing fails; an error then means that written data may be lost. |
 | `pub u8 wait_readable(&File a, &File b) !FsErr` | Waits until `a` or `b` can be read without blocking (data, the end of the file, or an error to report): bit 0 of the result for `a`, bit 1 for `b`. For reading two pipes without one of them filling up while the reader waits on the other. |
 | `pub Metadata metadata([]char path) !FsErr` | The metadata of `path`, following symbolic links. |
@@ -133,6 +134,7 @@ Every function can fail with `FsErr`. Paths are byte strings passed to the syste
 | `pub u0 set_permissions([]char path, u32 mode) !FsErr` | Sets the permission bits of `path`, following symbolic links (`chmod`). *Since 0.0.8.* |
 | `pub usize real_path([]char path, []mut char buf) !FsErr` | Writes the absolute form of `path` without symbolic links, `.` and `..` to the start of `buf` and returns its length (`realpath`; `INVALID` if it does not fit, 4096 bytes always suffice). *Since 0.0.8.* |
 | `pub u0 symlink([]char target, []char link) !FsErr` | Creates the symbolic link `link` pointing to `target`, stored as given. *Since 0.0.8.* |
+| `pub u0 hard_link([]char target, []char link) !FsErr` | Creates the hard link `link` to the file `target` (`linkat` without following a symbolic link `target`, on every system). *Since 0.0.8.* |
 | `pub usize read_link([]char path, []mut char buf) !FsErr` | Writes the target of the symbolic link `path` to the start of `buf` and returns its length (`INVALID` for no link or a target that does not fit). *Since 0.0.8.* |
 | `pub u0 remove_file([]char path) !FsErr` | Removes the file `path` (not a directory). |
 | `pub u0 remove_dir([]char path) !FsErr` | Removes the empty directory `path`. |

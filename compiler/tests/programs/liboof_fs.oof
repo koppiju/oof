@@ -86,6 +86,13 @@ u0 trees(Path dir) !fs::FsErr {
     }
     rw->close()!
     io::println(f"overwritten in place: {copied.read_text()!}")
+    h_name := dir.join("x/hard.txt")
+    Path hard = h_name
+    hard.hard_link_to(copied)!
+    copied.remove_file()!
+    io::println(f"hard link keeps the contents: {hard.read_text()!}")
+    hard.rename(copied)!
+    (dir.join("x/dir_link") as Path).hard_link_to(deep) catch e { io::println(f"hard link to a directory: {e}") }
     show_kinds("directory", deep)
     show_kinds("file", copied)
     show_kinds("missing", "/no/such/path")

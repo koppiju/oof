@@ -256,6 +256,14 @@ impl File {
         discard checked(unsafe sys::oofsal_set_fd_permissions(this.fd, mode))!
     }
 
+    /// A second handle to the same open file, which the caller owns and must close: both share the position, so a
+    /// read or seek through one moves it for the other, and the open flags (append mode). The file stays open until
+    /// both are closed. The new descriptor is not inherited by started programs. Errors: `TOO_MANY`, `OTHER`.
+    pub File .try_clone() !FsErr {
+        fd := checked(unsafe sys::oofsal_duplicate(this.fd))!
+        File(fd as i32)
+    }
+
     /// Closes the file: `f->close()`. Consumes the handle, which is released also when closing fails; an error then
     /// means that written data may be lost.
     pub u0 close(Self f) !FsErr {
@@ -311,6 +319,15 @@ pub usize real_path([]char path, []mut char buf) !FsErr {
 /// `NOT_FOUND` (missing directory of `link`), `DENIED`, `NOT_DIR`, `NO_SPACE`, `INVALID`, `UNSUPPORTED`, `OTHER`.
 pub u0 symlink([]char target, []char link) !FsErr {
     discard checked(unsafe sys::oofsal_symlink(target as #char, target.len, link as #char, link.len))!
+}
+
+/// Creates the hard link `link` to the existing file `target`: a second name for the same file, which stays until
+/// every name is removed. A symbolic link `target` is linked itself, not followed; a directory cannot be linked.
+/// Errors: `EXISTS`, `NOT_FOUND`, `DENIED` (also for a directory), `NOT_DIR`, `NO_SPACE`, `INVALID`, `UNSUPPORTED`
+/// (the file system has no hard links), `OTHER` (`target` on another file system, or with the most links the file
+/// system allows).
+pub u0 hard_link([]char target, []char link) !FsErr {
+    discard checked(unsafe sys::oofsal_hard_link(target as #char, target.len, link as #char, link.len))!
 }
 
 /// Writes the target of the symbolic link `path`, as it was stored, to the start of `buf` and returns its length;
