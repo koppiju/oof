@@ -21,6 +21,7 @@ extern "C" {
     @nopanic @noalloc @noescape pub i64 oofsal_set_len(i32 fd, u64 len)
     @nopanic @noalloc @noescape pub i64 oofsal_set_fd_permissions(i32 fd, u32 mode)
     @nopanic @noalloc @noescape pub i64 oofsal_duplicate(i32 fd)
+    @nopanic @noalloc @noescape pub i64 oofsal_copy_range(i32 from, i32 to, usize len)
     @nopanic @noalloc @noescape pub i64 oofsal_close(i32 fd)
     @nopanic @noalloc @noescape pub i64 oofsal_wait_readable(i32 a, i32 b)
     @nopanic @noalloc @noescape pub i64 oofsal_stat(#char path, usize len, u8 nofollow, #mut u64 size, #mut u8 kind, #mut u32 permissions, #mut i64 mtime_s, #mut u32 mtime_ns)

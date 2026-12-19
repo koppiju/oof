@@ -256,6 +256,19 @@ impl File {
         discard checked(unsafe sys::oofsal_set_fd_permissions(this.fd, mode))!
     }
 
+    /// Copies at most `max` bytes from the position of this file to the position of `to` inside the system, without
+    /// passing them through the program, and moves both positions; the file system may share the data between the
+    /// files instead of copying it (reflinks on Btrfs and XFS). Returns the number of bytes copied, 0 at the end of
+    /// this file, but also for files whose size the system does not know (those of `/proc` on Linux): a caller that
+    /// copies a whole file finishes the copy through a buffer after a 0, which then ends at once at a real end.
+    /// `UNSUPPORTED` where the system cannot copy between these files this way (every system but Linux; on Linux
+    /// special files, a destination in append mode, different file systems before Linux 5.19): copy through a
+    /// buffer instead, from the positions where this stopped. Errors besides: `NO_SPACE`, `IS_DIR`, `INVALID`,
+    /// `OTHER`.
+    pub usize mut.copy_range_to(&mut File to, usize max) !FsErr {
+        checked(unsafe sys::oofsal_copy_range(this.fd, to.fd, max))! as usize
+    }
+
     /// A second handle to the same open file, which the caller owns and must close: both share the position, so a
     /// read or seek through one moves it for the other, and the open flags (append mode). The file stays open until
     /// both are closed. The new descriptor is not inherited by started programs. Errors: `TOO_MANY`, `OTHER`.

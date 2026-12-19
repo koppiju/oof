@@ -178,7 +178,7 @@ part of a path (`parent`, `file_name`, `extension`) return a slice of it.
 | `pub u0 .create_dir() !FsErr` | Creates the directory. Its parent must exist (`NOT_FOUND` otherwise); `EXISTS` if the path exists. |
 | `pub u0 .create_dir_all() !FsErr` | Creates the directory and every missing one on the way to it (`mkdir -p`); nothing to do if it exists. *Since 0.0.8.* |
 | `pub u0 .remove_dir_all() !FsErr` | Removes the directory with everything in it (`rm -r`); links inside are removed, not followed, and a link given as the path is removed alone. `NOT_DIR` for a file. Safe when another process changes the tree at the same time: each directory is opened relative to its parent's handle without following links, and each entry removed relative to its directory, so a directory replaced by a link meanwhile is removed as a link and nothing outside the tree is reached. Holds one open descriptor per directory level (`TOO_MANY` beyond the process's limit of open files). *Since 0.0.8.* |
-| `pub u64 .copy(Path to) !FsErr` | Copies the contents and permission bits of the file to `to`, replacing it if it exists; returns the bytes copied. *Since 0.0.8.* |
+| `pub u64 .copy(Path to) !FsErr` | Copies the contents and permission bits of the file to `to`, replacing it if it exists; returns the bytes copied. The system copies the data itself where it can, without passing it through the program (`copy_file_range` on Linux, which may share the data between the files on Btrfs and XFS); otherwise, and for the rest after the system stops, through a buffer. *Since 0.0.8.* |
 | `pub [[char]] .read_dir() !FsErr` | The names of the entries of the directory (without `.` and `..`), in the order the system lists them (not sorted). Opens and closes the directory itself. Errors: `NOT_FOUND`, `NOT_DIR`, `DENIED`, `OTHER`. |
 
 ## Example
@@ -238,4 +238,5 @@ false
 ## Planned
 
 An `@affine` file type that closes itself (ignoring errors) for scripts; directory entries with their kinds
-(`read_dir` returns the names only); copying with the system's copy offload (`copy_file_range`, `fcopyfile`).
+(`read_dir` returns the names only); copy offload on macOS (`fcopyfile`, `clonefile`), which copies through a buffer
+there.

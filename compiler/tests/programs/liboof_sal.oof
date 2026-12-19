@@ -55,6 +55,41 @@ u0 shared_position(&mut fs::File f) !fs::FsErr {
     io::println(f"clone moved the position to {f.position()!}")
 }
 
+// Copies the file `from` (5 bytes) inside the system into new files: one that is written at its position (done
+// where the system can, `UNSUPPORTED` elsewhere) and one in append mode (`UNSUPPORTED` everywhere).
+u0 copies_inside([]char from) !fs::FsErr {
+    plain := copy_inside(from, temp_path("copy"), fs::OpenFlags(false, true, true, true, false, false, 0o600))!
+    io::println(f"copied inside: {(plain ?? 5) == 5}")
+    appended := copy_inside(from, temp_path("append"), fs::OpenFlags(false, false, true, true, false, true, 0o600))!
+    io::println(f"copied inside in append mode: {appended == none}")
+}
+
+// The number of bytes `copy_range_to` copies from the file `from` into the new file `to`, opened with `flags`, or `none`
+// where the system cannot copy them this way. Removes `to` again.
+?usize copy_inside([]char from, []char to, fs::OpenFlags flags) !fs::FsErr {
+    mut src := fs::open(from, fs::OpenFlags(true, false, false, false, false, false, 0))!
+    mut dst := fs::open(to, flags) catch e {
+        src->close() catch {}
+        oof e
+    }
+    mut u1 unsupported = false
+    copied := src.copy_range_to(&mut dst, 100) catch e {
+        if e != fs::FsErr::UNSUPPORTED {
+            src->close() catch {}
+            dst->close() catch {}
+            oof e
+        }
+        unsupported = true
+        0
+    }
+    // the source is only read: closing it loses nothing
+    src->close() catch {}
+    dst->close()!
+    fs::remove_file(to)!
+    if unsupported { return none }
+    copied
+}
+
 u0 files() !fs::FsErr {
     path := temp_path("data.txt")
     mut f := fs::open(path, fs::OpenFlags(true, true, true, true, false, false, 0o600))!
@@ -75,6 +110,7 @@ u0 files() !fs::FsErr {
     fs::hard_link(path, link) catch e { io::println(f"hard link twice: {e}") }
     io::println(f"hard link: size {fs::metadata(link)!.size}, kind {fs::symlink_metadata(link)!.kind}")
     fs::remove_file(link)!
+    copies_inside(path)!
     fs::open(path, fs::OpenFlags(true, false, false, true, false, false, 0o666)) catch e {
         io::println(f"create_new on an existing file: {e}")
         fs::remove_file(path)!

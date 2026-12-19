@@ -125,8 +125,9 @@ impl Path {
     pub u0 .remove_dir_all() !FsErr { remove_dir_all(*this)! }
 
     /// Copies the contents and the permission bits of the file to `to`, replacing a file `to` if it exists. Returns
-    /// the number of bytes copied. Errors: those of opening, reading and writing the files (`IS_DIR` for a
-    /// directory).
+    /// the number of bytes copied. The system copies the data itself where it can, without passing it through the
+    /// program (`copy_file_range` on Linux, which may share the data between the files on Btrfs and XFS); elsewhere
+    /// it goes through a buffer. Errors: those of opening, reading and writing the files (`IS_DIR` for a directory).
     pub u64 .copy(Path to) !FsErr { copy(*this, to)! }
 
     /// The names of the entries of the directory (without `.` and `..`), in the order the system lists them (not
@@ -534,18 +535,44 @@ u64 copy(Path from, Path to) !FsErr {
 }
 
 /// Copies `from` from its position to the end into `to`, then gives `to` the permission bits `permissions` (an
-/// existing file keeps its own when it is opened). Returns the number of bytes copied. Both files stay open.
+/// existing file keeps its own when it is opened). Returns the number of bytes copied. Both files stay open. The
+/// system copies inside itself where it can (`copy_offloaded`), the rest goes through a buffer (`copy_buffered`).
 u64 copy_rest(&mut sal_fs::File from, &mut sal_fs::File to, u32 permissions) !FsErr {
+    mut total := copy_offloaded(from, to)!
+    total +|= copy_buffered(from, to)!
+    to.set_permissions(permissions)!
+    total
+}
+
+/// The most bytes `copy_offloaded` asks the system to copy at once: large enough for few calls, small enough to stay
+/// below the limits of every system: 1 GiB.
+usize OFFLOAD_CHUNK = 1_073_741_824
+
+/// Copies `from` from its position into `to` inside the system (`File::copy_range_to`) until the end, or until the
+/// system cannot copy these files this way or reports no more bytes (which need not be the end, e.g. for the files of
+/// `/proc`); `copy_buffered` then copies the rest from where this stopped. Returns the number of bytes copied.
+u64 copy_offloaded(&mut sal_fs::File from, &mut sal_fs::File to) !FsErr {
+    mut u64 total = 0
+    loop {
+        n := from.copy_range_to(to, OFFLOAD_CHUNK) catch e {
+            if e == FsErr::UNSUPPORTED { return total }
+            oof e
+        }
+        if n == 0 { return total }
+        total +|= n as u64
+    }
+}
+
+/// Copies `from` from its position to the end into `to` through a buffer; returns the number of bytes copied.
+u64 copy_buffered(&mut sal_fs::File from, &mut sal_fs::File to) !FsErr {
     mut [u8; 16384] buf = [0; 16384]
     mut u64 total = 0
     loop {
         n := from.read(&mut buf)!
-        if n == 0 || n > buf.len { break }
+        if n == 0 || n > buf.len { return total }
         if n <= buf.len { write_every(to, buf[..n])! }
         total +|= n as u64
     }
-    to.set_permissions(permissions)!
-    total
 }
 
 /// The names of the entries of the directory `p` (without `.` and `..`), in the order the system lists them (not

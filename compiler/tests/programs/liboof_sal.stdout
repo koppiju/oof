@@ -10,6 +10,8 @@ permissions by path: true
 real path absolute: true
 hard link twice: EXISTS
 hard link: size 5, kind File
+copied inside: true
+copied inside in append mode: true
 create_new on an existing file: EXISTS
 create twice: EXISTS
 empty directory has an entry: false
