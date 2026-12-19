@@ -1,11 +1,12 @@
 //@ compile-fail: the trait bound `Point: Ord` is not satisfied
 // Bounds are checked where type arguments are inferred: `Point` does not implement `Ord`.
-use std.cmp::max
+
+T larger[T: Ord](T a, T b) { if a > b { a } else { b } }
 
 @copy
 struct Point(i32 x, i32 y)
 
 u8 main() {
-    p := max(Point(1, 2), Point(3, 4))
+    p := larger(Point(1, 2), Point(3, 4))
     0
 }

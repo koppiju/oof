@@ -41,8 +41,8 @@ error: `int` cannot be implemented explicitly
 
 ## Implied traits
 
-Each bound implies `Copy`, `Clone`, `Eq`, `Ord` and `Fmt`: a `T: int` can be copied, compared, passed to
-`std.cmp::max` and written into an f-string.
+Each bound implies `Copy`, `Clone`, `Eq`, `Ord` and `Fmt`: a `T: int` can be copied, compared, limited with
+`a.max(b)` or `a.clamp(lo, hi)` (`std.cmp`) and written into an f-string.
 
 ## Literals
 

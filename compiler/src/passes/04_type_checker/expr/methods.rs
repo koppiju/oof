@@ -6,7 +6,7 @@
 
 use super::Expect;
 use super::concurrency::is_promise_fn;
-use super::memory::is_builtin_receiver;
+use super::memory::{is_builtin_receiver, is_sequence};
 use super::overloads::Cand;
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind, Intrinsic};
@@ -198,18 +198,50 @@ impl<'p> Checker<'p> {
 
     /// The functions `name` of the inherent impls of built-in types that cover `ty`: the methods (`methods`) or the
     /// associated functions (`u32::parse`). An impl covers `ty` if its self type matches `ty` and the type arguments
-    /// this gives satisfy the bounds of the impl's parameters.
+    /// this gives satisfy the bounds of the impl's parameters. Blanket impls are not among them: their methods are
+    /// looked up last (`blanket_methods_named`).
     pub(super) fn builtin_fns_named(&mut self, ty: TyId, name: &str, methods: bool) -> Vec<DefId> {
         if !is_builtin_receiver(&self.kind_of(ty)) {
             return Vec::new();
         }
         let named: Vec<DefId> = self
-            .builtin_methods
+            .std_impl_fns_named(name, methods)
+            .into_iter()
+            .filter(|f| !self.is_blanket_impl_fn(*f))
+            .collect();
+        named.into_iter().filter(|f| self.builtin_impl_covers(*f, ty)).collect()
+    }
+
+    /// The methods `name` of the standard library's blanket impls (`impl T: Ord + Copy`, D208) that cover `ty`. They
+    /// are found after the type's own methods and the methods of its traits, so a type can always replace them. Links
+    /// and owners are dereferenced instead, and sequences have the methods of their element slices (`a.max()`).
+    fn blanket_methods_named(&mut self, ty: TyId, name: &str) -> Vec<DefId> {
+        let kind = self.kind_of(ty);
+        if is_sequence(&kind) || matches!(kind, TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Error) {
+            return Vec::new();
+        }
+        let named: Vec<DefId> =
+            self.std_impl_fns_named(name, true).into_iter().filter(|f| self.is_blanket_impl_fn(*f)).collect();
+        named.into_iter().filter(|f| self.builtin_impl_covers(*f, ty)).collect()
+    }
+
+    /// The functions `name` of the standard library's impls of built-in types and type parameters: the methods
+    /// (`methods`) or the associated functions.
+    pub(super) fn std_impl_fns_named(&self, name: &str, methods: bool) -> Vec<DefId> {
+        self.builtin_methods
             .iter()
             .copied()
             .filter(|f| self.program.def(*f).name == name && self.fns.get(f).is_some_and(|s| s.receiver.is_some() == methods))
-            .collect();
-        named.into_iter().filter(|f| self.builtin_impl_covers(*f, ty)).collect()
+            .collect()
+    }
+
+    /// Whether `f` belongs to a blanket impl: an impl for a type parameter bounded by traits but not by a numeric
+    /// marker (`impl T: Ord + Copy`), whose methods belong to every type implementing those traits, structs included.
+    pub(super) fn is_blanket_impl_fn(&mut self, f: DefId) -> bool {
+        let Some(self_ty) = self.fns.get(&f).and_then(|s| s.self_ty) else { return false };
+        let TyKind::Param { index, .. } = self.kind_of(self_ty) else { return false };
+        let generics = self.generics_of(f);
+        generics.params.get(index as usize).is_some_and(|p| self.lang.num.strongest(&p.bounds).is_none())
     }
 
     /// Whether the impl of the function `f` (of a built-in type) covers the type `ty`.
@@ -444,8 +476,16 @@ impl<'p> Checker<'p> {
         let members = self.trait_members_named(ty, name, true);
         match members.as_slice() {
             [m] => MethodLookup::Trait(*m),
-            [] if assoc_only || !self.trait_members_named(ty, name, false).is_empty() => MethodLookup::AssocOnly,
-            [] => MethodLookup::None,
+            [] => {
+                let blanket = self.blanket_methods_named(ty, name);
+                if !blanket.is_empty() {
+                    MethodLookup::Inherent(blanket)
+                } else if assoc_only || !self.trait_members_named(ty, name, false).is_empty() {
+                    MethodLookup::AssocOnly
+                } else {
+                    MethodLookup::None
+                }
+            }
             _ => MethodLookup::Ambiguous(members),
         }
     }

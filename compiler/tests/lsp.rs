@@ -845,6 +845,34 @@ fn completion_offers_the_methods_of_built_in_and_ext_types() {
     client.shutdown();
 }
 
+/// D208: the methods of the blanket impl `impl T: Ord + Copy` are offered for numbers and for copy structs that
+/// implement `Ord`, not for other structs.
+#[test]
+fn completion_offers_the_methods_of_blanket_impls() {
+    let main = uri(&workspace("completion_blanket").join("main.oof"));
+    let mut client = Client::start();
+    let program = "@copy\nstruct V(u32 n)\nimpl Eq for V { u1 .eq(&V o) { this.n == o.n } }\n\
+                   impl Ord for V { Ordering .cmp(&V o) { this.n.cmp(&o.n) } }\n@copy\nstruct P(u32 n)\n\
+                   u8 main() {\n    x := 5u32\n    v := V(1)\n    p := P(2)\n";
+    let labels = |client: &mut Client, text: &str, needle: &str| -> Vec<String> {
+        let items = client.completions_after(&main, text, needle, 0);
+        items.iter().map(|i| i.split(": ").next().unwrap().to_string()).collect()
+    };
+    let text = format!("{program}    y := x.\n}}\n");
+    client.open(&main, &text);
+    let items = labels(&mut client, &text, "x.");
+    assert!(items.contains(&"max".to_string()) && items.contains(&"clamp".to_string()), "{items:?}");
+    let text = format!("{program}    w := v.\n}}\n");
+    client.change(&main, 2, &text);
+    let items = labels(&mut client, &text, "v.");
+    assert!(items.contains(&"min".to_string()) && items.contains(&"cmp".to_string()), "{items:?}");
+    let text = format!("{program}    q := p.\n}}\n");
+    client.change(&main, 3, &text);
+    let items = labels(&mut client, &text, "p.");
+    assert!(!items.contains(&"max".to_string()), "`P` does not implement `Ord`: {items:?}");
+    client.shutdown();
+}
+
 /// D116: in a pattern, the variants of the matched enum are offered (they are written without their enum).
 #[test]
 fn completion_offers_the_variants_of_the_matched_enum_in_patterns() {

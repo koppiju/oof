@@ -283,17 +283,18 @@ impl<'p> Checker<'p> {
 
     /// Whether the module may declare an inherent impl of a built-in type: only the modules of `std` may, so that the
     /// methods of the built-in types are the same in every program (D198). An impl for a type parameter must bound it
-    /// by a numeric marker trait (`impl[T: int] T`), so that its methods belong to the numbers only.
+    /// by a numeric marker trait (`impl T: int`), so that its methods belong to the numbers only, or by a trait that
+    /// declares functions (a blanket impl, `impl T: Ord + Copy`, D208), so that they belong to its implementations.
     fn check_builtin_impl(&mut self, module: ModuleId, imp: &ast::ImplItem, self_ty: TyId) -> bool {
         if Layer::of_module(&self.program.module(module).name) == Some(Layer::Std) {
             if let TyKind::Param { index, .. } = self.kind_of(self_ty)
-                && self.lang.num.strongest(&self.generics.params[index as usize].bounds).is_none()
+                && !self.admits_impl_for_param(&self.generics.params[index as usize].bounds.clone())
             {
                 self.error_because(
                     imp.self_ty.span,
-                    "an impl for a type parameter needs a numeric bound",
+                    "an impl for a type parameter needs a numeric bound or a trait bound",
                     "the methods of such an impl belong to every type the bound admits",
-                    "bound the parameter by `num`, `int`, `signed`, `unsigned` or `float`",
+                    "bound the parameter by `num`, `int`, `signed`, `unsigned`, `float`, or by a trait such as `Ord`",
                 );
                 return false;
             }
@@ -306,6 +307,13 @@ impl<'p> Checker<'p> {
             "make a type of it with `ext T as Name` and declare the methods for that type, or declare a trait for them",
         );
         false
+    }
+
+    /// Whether `bounds` restrict an impl for a type parameter enough: a numeric marker, or a trait other than the
+    /// intrinsic markers `Copy` and `Affine`, which hold for nearly every type.
+    fn admits_impl_for_param(&self, bounds: &[DefId]) -> bool {
+        let markers = [self.lang.copy, self.lang.affine];
+        self.lang.num.strongest(bounds).is_some() || bounds.iter().any(|b| !markers.contains(&Some(*b)))
     }
 
     /// Every type parameter of an impl must occur in its self type (otherwise calls could not determine it). The

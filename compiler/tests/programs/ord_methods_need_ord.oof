@@ -1,0 +1,10 @@
+//@ compile-fail: no method `max` on type `Point`
+// `max`, `min` and `clamp` of `std.cmp` belong to copy types implementing `Ord`: `Point` does not.
+
+@copy
+struct Point(i32 x, i32 y)
+
+u8 main() {
+    p := Point(1, 2).max(Point(3, 4))
+    0
+}
