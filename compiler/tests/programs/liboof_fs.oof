@@ -5,6 +5,7 @@ use std.env
 use std.fs
 use std.fs::{ Path }
 use std.io
+use std.io::{ Write }
 use std.process
 
 // A directory in the temporary directory that no other run of this program uses.
@@ -20,9 +21,10 @@ u0 run(Path dir) !fs::FsErr {
     Path a = a_name
     a.write_text("first line\n")!
     mut f := fs::append(a)!
-    fs::write_all(&mut f, "second line\n") catch e {
+    f.write_text("second line\n") catch e {
         f->close() catch {}
-        oof e
+        io::println(f"append failed: {e}")
+        oof fs::FsErr::OTHER
     }
     f->close()!
     text := a.read_text()!

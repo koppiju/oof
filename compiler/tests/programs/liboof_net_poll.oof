@@ -5,6 +5,7 @@
 use std.env
 use std.fs.path::{ Path }
 use std.io
+use std.io::{ Read, Write }
 use std.net
 use std.net::{ AsFd, Interest, Ipv4Addr, NetErr, Readiness, Shutdown, SocketAddr, TcpListener, TcpStream }
 use std.net::{ UnixListener, UnixStream }
@@ -118,16 +119,15 @@ u0 unix_echo(&mut UnixListener l, []char file) !NetErr {
         c->close() catch {}
         oof e
     }
-    c.write_all("over a unix socket") catch {}
+    // through `std.io::Write` and `Read`
+    c.write_line("over a unix socket") catch {}
     c.shutdown(Shutdown::Write) catch {}
-    mut [char; 64] buf = ['\0'; 64]
-    mut usize got = 0
-    while got < buf.len {
-        n := s.read(buf[got..]) catch { 0 }
-        if n == 0 { break }
-        got +|= n
-    }
-    if got <= buf.len { io::println(f"unix stream: {buf[..got]}") }
+    mut [u8; 5] head = [0; 5]
+    s.read_exact(&mut head) catch {}
+    mut [char] rest = new [char]
+    s.read_text_to_end(&mut rest) catch {}
+    // the first two of the five bytes read exactly, then the rest after them
+    io::print(f"unix stream: {head[0] as char}{head[1] as char} + {rest}")
     s->close() catch {}
     c->close()!
 }

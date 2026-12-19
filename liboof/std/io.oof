@@ -1,20 +1,130 @@
-// Input and output on the console.
+// Input and output: the byte stream traits `Read` and `Write`, and the console.
 //
 // `print` and `println` are implemented by the compiler: they write one value or an f-string
 // (`io::println(f"x = {x}")`) to standard output, `eprint` and `eprintln` to standard error; output errors are
-// ignored. The other functions are built on `sal.console`.
+// ignored. The other console functions are built on `sal.console`.
 //
 // Standard output is buffered (in the C library's buffer, shared with `print`): it is flushed when the program
 // ends normally, by `Writer::flush`, and before input is read. Standard error is unbuffered. A panic aborts
 // without flushing.
+//
+// `Read` and `Write` are implemented by files (here), the console's `Reader` and `Writer`, and the stream sockets of
+// `std.net`. Their provided methods fail with `IoErr`, the union of the error sets of all of them; the types' own
+// methods of the same names (`File::read`, `TcpStream::write_all`) keep their precise error sets.
 
 use sal.console
+use sal.fs::{ File, FsErr }
+use sal.net::{ NetErr }
 
 // `ConsoleErr`: why console input or output failed.
 pub use sal.console::{ ConsoleErr }
 
+/// Why a stream ended too early: `UNEXPECTED_END` when `read_exact` reaches the end of the stream before its buffer
+/// is full.
+pub errset EndErr (
+    /// The stream ended before the requested number of bytes was read.
+    UNEXPECTED_END,
+)
+
+/// Why a stream operation failed: an id of `FsErr` (files), `NetErr` (sockets), `ConsoleErr` (the console) or
+/// `EndErr`. Ids with the same name in several sets (`INTERRUPTED`, `INVALID`, `OTHER`, ...) are written through
+/// their own set: `FsErr::INTERRUPTED`.
+pub errset IoErr = FsErr | NetErr | ConsoleErr | EndErr
+
+/// A source of bytes: a file, standard input, a socket. An implementation defines `read`; the other methods are built
+/// on it.
+pub trait Read {
+    /// Reads into the start of `buf` and returns the number of bytes read: 0 only at the end of the stream (or for an
+    /// empty `buf`), and possibly fewer than `buf.len` before the end. Waits until data arrives on a blocking stream.
+    usize mut.read([]mut u8 buf) !IoErr
+
+    /// Fills all of `buf`, repeating partial reads. `UNEXPECTED_END` if the stream ends first; `buf` then holds the
+    /// bytes read so far at its start.
+    u0 mut.read_exact([]mut u8 buf) !IoErr {
+        mut usize done = 0
+        while done < buf.len {
+            n := this.read(buf[done..])!
+            if n == 0 { oof EndErr::UNEXPECTED_END }
+            // a read returns at most the bytes it was given, so `done` stays within the buffer
+            done +|= n
+        }
+    }
+
+    /// Reads to the end of the stream and appends the bytes to `out`. On an error, `out` keeps what was read before.
+    u0 mut.read_to_end(&mut [u8] out) !IoErr {
+        mut [u8; 4096] buf = [0; 4096]
+        loop {
+            n := this.read(&mut buf)!
+            if n == 0 || n > buf.len { return }
+            if n <= buf.len { out.append(buf[..n]) }
+        }
+    }
+
+    /// Reads to the end of the stream and appends the bytes to `out` as text (not checked to be UTF-8). On an error,
+    /// `out` keeps what was read before.
+    u0 mut.read_text_to_end(&mut [char] out) !IoErr {
+        mut [u8; 4096] buf = [0; 4096]
+        loop {
+            n := this.read(&mut buf)!
+            if n == 0 || n > buf.len { return }
+            if n <= buf.len {
+                for &b in buf[..n] { out.push(*b as char) }
+            }
+        }
+    }
+}
+
+/// A destination of bytes: a file, standard output or error, a socket. An implementation defines `write`, and
+/// `flush` if it buffers; the other methods are built on them.
+pub trait Write {
+    /// Writes from the start of `bytes` and returns the number of bytes written, which may be fewer than `bytes.len`.
+    usize mut.write([]u8 bytes) !IoErr
+
+    /// Writes all of `bytes`, repeating partial writes. On an error, an unknown part has been written.
+    u0 mut.write_all([]u8 bytes) !IoErr {
+        mut usize done = 0
+        while done < bytes.len {
+            // a write returns at most the bytes it was given, so `done` stays within the slice
+            done +|= this.write(bytes[done..])!
+        }
+    }
+
+    /// Writes all of `text` (its bytes), repeating partial writes.
+    u0 mut.write_text([]char text) !IoErr {
+        mut [u8; 1024] buf = [0; 1024]
+        mut usize done = 0
+        while done < text.len {
+            mut usize n = 0
+            while n < buf.len && done < text.len {
+                buf[n] = text[done] as u8
+                n += 1
+                done += 1
+            }
+            // the inner loop stops at the end of the buffer
+            if n <= buf.len { this.write_all(buf[..n])! }
+        }
+    }
+
+    /// Writes all of `text` and a line break `\n`.
+    u0 mut.write_line([]char text) !IoErr {
+        this.write_text(text)!
+        this.write_text("\n")!
+    }
+
+    /// Passes buffered data on to its destination; by default nothing (the stream does not buffer).
+    u0 mut.flush() !IoErr {}
+}
+
+impl Read for File {
+    usize mut.read([]mut u8 buf) !FsErr { this.read(buf)! }
+}
+
+impl Write for File {
+    usize mut.write([]u8 bytes) !FsErr { this.write(bytes)! }
+}
+
 /// A place text goes to: standard output (buffered) or standard error (unbuffered). A copy type; get one with
-/// `stdout()` or `stderr()`.
+/// `stdout()` or `stderr()`. Implements `Write`; its own methods write everything and need no mutable place.
 @copy
 pub struct Writer(u1 to_err)
 
@@ -63,7 +173,7 @@ impl Writer {
     }
 }
 
-/// The reader of standard input; get it with `stdin()`.
+/// The reader of standard input; get it with `stdin()`. Implements `Read`.
 @copy
 pub struct Reader()
 
@@ -77,6 +187,15 @@ impl Reader {
     /// Reads text into the start of `buf`, like `read([]mut u8)`. Returns the number of bytes read, 0 at the end of the
     /// input. Errors: `ConsoleErr`.
     pub usize .read([]mut char buf) !ConsoleErr { console::read(buf)! }
+}
+
+impl Write for Writer {
+    usize mut.write([]u8 bytes) !ConsoleErr { this.write_some(bytes)! }
+    override u0 mut.flush() !ConsoleErr { Writer::flush(this)! }
+}
+
+impl Read for Reader {
+    usize mut.read([]mut u8 buf) !ConsoleErr { Reader::read(this, buf)! }
 }
 
 /// The next line of standard input without its line break (`\n` or `\r\n`), or `none` at the end of the input; a last

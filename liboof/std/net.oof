@@ -1,5 +1,6 @@
 // Networking, built on `sal.net`: IP addresses and socket addresses, TCP and UDP sockets, Unix domain stream
-// sockets, name resolution and readiness (`PollSet`) for event loops.
+// sockets, name resolution and readiness (`PollSet`) for event loops. The stream sockets implement `std.io`'s `Read`
+// and `Write`.
 //
 //     mut s := net::TcpStream::connect("example.org", 80)!
 //     s.write_all("GET / HTTP/1.0\r\nHost: example.org\r\n\r\n")!
@@ -15,6 +16,7 @@ use cix.arith
 use sal.net
 use std.fmt::{ Fmt, Formatter }
 use std.hash::{ Hash }
+use std.io::{ Read, Write }
 use std.time::{ Duration }
 
 /// Why a network operation failed: `REFUSED`, `RESET`, `ABORTED`, `TIMED_OUT`, `ADDR_IN_USE`, `ADDR_NOT_AVAILABLE`,
@@ -695,6 +697,14 @@ impl AsFd for TcpStream {
     i32 .as_fd() { this.sock.fd() }
 }
 
+impl Read for TcpStream {
+    usize mut.read([]mut u8 buf) !NetErr { this.sock.recv(buf, false)! }
+}
+
+impl Write for TcpStream {
+    usize mut.write([]u8 bytes) !NetErr { this.sock.send(bytes)! }
+}
+
 // A new TCP stream connected to `addr`, waiting at most `timeout_ns` (negative: as long as it takes); a
 // `nonblocking` stream returns while the connection may still be in progress.
 TcpStream connected(SocketAddr addr, i64 timeout_ns, u1 nonblocking) !NetErr {
@@ -1004,6 +1014,14 @@ impl UnixStream {
 impl AsFd for UnixStream {
     /// The descriptor, still owned by the socket.
     i32 .as_fd() { this.sock.fd() }
+}
+
+impl Read for UnixStream {
+    usize mut.read([]mut u8 buf) !NetErr { this.sock.recv(buf, false)! }
+}
+
+impl Write for UnixStream {
+    usize mut.write([]u8 bytes) !NetErr { this.sock.send(bytes)! }
 }
 
 /// A Unix domain socket that accepts connections at a path. Linear: it must be closed with `l->close()`. Closing

@@ -10,6 +10,6 @@ numeric: 127.0.0.1:5
 empty host name: INVALID
 connected by name to the loopback: true
 connect to a missing socket: NOT_FOUND
-unix stream: over a unix socket
+unix stream: ov + a unix socket
 bind an existing path: ADDR_IN_USE
 socket file removed: true
