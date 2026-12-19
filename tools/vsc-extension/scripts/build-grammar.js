@@ -120,15 +120,17 @@ const repository = {
         patterns: [{ include: '#escapes' }],
     },
     // f-strings (0.0.7): `{{` and `}}` are braces, a hole `{expr}` / `{expr:spec}` is code
+    // The string scope covers the text, the quotes and the escapes of an f-string, but not its holes: a name in a
+    // hole would take the colour of the string in themes that colour no plain names.
     fstrings: {
-        name: 'string.quoted.double.format.oof',
         begin: '\\bf"',
-        beginCaptures: { 0: { name: 'punctuation.definition.string.begin.oof' } },
+        beginCaptures: { 0: { name: 'string.quoted.double.format.oof punctuation.definition.string.begin.oof' } },
         end: '"|$',
-        endCaptures: { 0: { name: 'punctuation.definition.string.end.oof' } },
+        endCaptures: { 0: { name: 'string.quoted.double.format.oof punctuation.definition.string.end.oof' } },
         patterns: [
+            { name: 'string.quoted.double.format.oof', match: '[^{}"\\\\]+' },
             { include: '#escapes' },
-            { name: 'constant.character.escape.brace.oof', match: '\\{\\{|\\}\\}' },
+            { name: 'string.quoted.double.format.oof constant.character.escape.brace.oof', match: '\\{\\{|\\}\\}' },
             {
                 name: 'meta.embedded.line.oof',
                 contentName: 'source.oof',
@@ -140,7 +142,8 @@ const repository = {
                     1: { name: 'constant.other.placeholder.oof' },
                     2: { name: 'punctuation.section.embedded.end.oof' },
                 },
-                patterns: [{ include: '$self' }],
+                // names that no other rule of the grammar scopes are variables here
+                patterns: [{ include: '$self' }, { name: 'variable.other.readwrite.oof', match: '\\b[A-Za-z_][A-Za-z0-9_]*\\b' }],
             },
         ],
     },

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Names in the holes of f-strings (`f"fib({i})"`) are coloured as code, not as the string around them: the string
+  scope covers only the text, the quotes and the escapes of an f-string.
 - The copies of the library sources that go to definition opens (`<cache>/oof/liboof-*/`) are read-only in the
   editor (configuration default of `files.readonlyInclude`).
 - Attributes are one token with their arguments (`@impl(Clone, Fmt)`; `impl` is no keyword there), of the semantic
