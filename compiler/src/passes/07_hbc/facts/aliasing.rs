@@ -38,6 +38,18 @@ impl<'r> Aliasing<'r> {
                 .all(|(_, c)| matches!(c, Crossing::Owner(_) | Crossing::Buffer(_)))
     }
 
+    /// Whether a link of the body may point into the frame storage of the local (see [`slot_linked`]).
+    pub(super) fn slot_linked(&self, l: Local) -> bool {
+        self.slot_linked.contains(&l)
+    }
+
+    /// Whether the place is found through a link: it is no owned path (it crosses a link, raw pointer or dereference
+    /// of unknown type, or its local is a binding that denotes linked storage). A write to storage the link may point
+    /// into changes the place without naming it.
+    pub(super) fn behind_link(&self, p: &Place) -> bool {
+        !self.owned_path(p)
+    }
+
     /// Whether the local denotes storage reached through a link (an in-place binding or a lender, D121/D193).
     fn aliased_binding(&self, l: Local) -> bool {
         self.body.in_place.contains(&l) || self.body.lenders.contains_key(&l)
@@ -46,7 +58,7 @@ impl<'r> Aliasing<'r> {
     /// Whether only the local itself reaches the place `q` (see the module documentation), given the locals whose
     /// owner targets are fresh.
     pub(super) fn protected(&self, fresh: &HashSet<Local>, q: &Place) -> bool {
-        if q.global.is_some() || self.slot_linked.contains(&q.local) || self.aliased_binding(q.local) {
+        if q.global.is_some() || self.slot_linked(q.local) || self.aliased_binding(q.local) {
             return false;
         }
         match self.rel.crossings(&self.body.locals, q)[..] {
@@ -74,9 +86,9 @@ fn diverge(a: &Place, b: &Place) -> bool {
     matches!(first_difference, Some((Projection::Field(i), Projection::Field(j))) if i != j)
 }
 
-/// The locals whose frame storage a link may point into: those a link creation of the body names (`&x`, `&x.f`, a
-/// slice of `x`; not `&*x` through the owner `x`, which links into its target), and the bindings that denote linked
-/// storage.
+/// The locals whose frame storage a link may point into: those a link creation of the body names without crossing
+/// a pointer (`&x`, `&x.f`, a slice of `x`; not `&*x` or `&x.f[i]` through an owner, link or growable array, which
+/// links into its target), and the bindings that denote linked storage.
 fn slot_linked(rel: &TypeRel, body: &Body) -> HashSet<Local> {
     let mut out: HashSet<Local> = body.in_place.iter().chain(body.lenders.keys()).copied().collect();
     let linked = body.blocks.iter().flat_map(|b| &b.statements).filter_map(|st| match &st.kind {
@@ -84,7 +96,7 @@ fn slot_linked(rel: &TypeRel, body: &Body) -> HashSet<Local> {
         _ => None,
     });
     for p in linked.filter(|p| p.global.is_none()) {
-        if !matches!(rel.first_crossing(&body.locals, p), (0, Crossing::Owner(_))) {
+        if matches!(rel.first_crossing(&body.locals, p), (_, Crossing::None)) {
             out.insert(p.local);
         }
     }

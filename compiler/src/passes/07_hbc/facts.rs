@@ -42,8 +42,8 @@
 //! |---|---|
 //! | `Unlinked(P)` | a link creation or `l` retain (anywhere), a call other than printing or a length, a destruction that may run a destructor, an assignment to, move out of or the end of `P`'s local, a write through a dereference, a lock acquisition or release |
 //! | `Unlocked` | a lock acquisition on shared-mutable storage |
-//! | `Unviewed(P)` | a view registration, a lock acquisition or release, a call other than printing or a length, a destruction that may run a destructor, an assignment to, move out of or the end of `P`'s local; for `P` reached through a link also a write through a dereference (it may redirect the link) |
-//! | `IsNone(P)` | an assignment to, move out of or the end of `P`'s local (or of an index local of `P`), a write through a dereference (it may reach `P`), a call other than printing or a length, a destruction that may run a destructor, a lock acquisition or release; except (D188 E) writes the place cannot see and code that cannot reach it (below) |
+//! | `Unviewed(P)` | a view registration, a lock acquisition or release, a call other than printing or a length, a destruction that may run a destructor, an assignment to, move out of or the end of `P`'s local; for `P` reached through a link also a write through a dereference or to a local that a link may point into (it may redirect the link) |
+//! | `IsNone(P)` | an assignment to, move out of or the end of `P`'s local (or of an index local of `P`), a write through a dereference (it may reach `P`), a write to a local that a link may point into (for `P` found through a link), a call other than printing or a length, a destruction that may run a destructor, a lock acquisition or release; except (D188 E) writes the place cannot see and code that cannot reach it (below) |
 //! | `Fresh(x)` | a link creation naming a place of `x`, a copy of `x`, a whole assignment to, move out of or the end of `x`, a lock acquisition or release |
 //! | `Points(l, P)`, `Const(c, v)` | the same as `IsNone`, for `l` / `c` and the locals `P` depends on |
 //!
@@ -54,7 +54,9 @@
 //! starts (calls). The lock count only grows by acquisitions in the body: a callee releases what it acquires. The
 //! analysis runs on the full instrumentation, before any operation is erased, so every retain and view
 //! registration is seen. `IsNone(P)`: an optional becomes `some` only by a write to it — through a place of its local
-//! (which kills the fact), through a link (every write through a dereference kills all such facts),
+//! (which kills the fact), through a link (every write through a dereference kills all such facts), through a
+//! local that a link on the way to `P` points into (a write to a local whose frame storage a link may point into
+//! kills the facts about places found through links),
 //! by a callee or destructor (calls and destructors kill it) or by another thread (only shared-mutable storage, whose
 //! lock acquisition kills it). The join keeps the facts that both states entail.
 //!
@@ -400,14 +402,17 @@ impl Facts<'_> {
     /// those about its local or depending on it end, except the `none` facts of places the write cannot change
     /// ([`Aliasing::independent`]) and, for a part of the local, the freshness of its target. `through_links`: the
     /// write may reach places of other locals (it goes through a dereference, or into a global), so the facts about
-    /// values end too, with the same exception.
+    /// values end too, with the same exception. A write to a local that a link may point into changes what is found
+    /// through that link without naming it: it ends the facts about values found through links
+    /// ([`Facts::behind_link`]).
     fn write(&self, s: &mut State, dest: &Place, through_links: bool) {
         let fresh = fresh_locals(s);
         let partial = dest.whole_local().is_none();
+        let linked_local = dest.global.is_none() && self.aliasing.slot_linked(dest.local);
         s.retain(|(c, f)| {
             let in_local =
                 dest.global.is_none() && (f.uses_local(dest.local) || c.is_some_and(|(x, _)| x == dest.local));
-            let elsewhere = through_links && about_values(f);
+            let elsewhere = about_values(f) && (through_links || (linked_local && self.behind_link(f)));
             if !in_local && !elsewhere {
                 return true;
             }
@@ -417,6 +422,14 @@ impl Facts<'_> {
                 _ => false,
             }
         });
+    }
+
+    /// Whether the fact is about a place found through a link ([`Aliasing::behind_link`]).
+    fn behind_link(&self, f: &Fact) -> bool {
+        match f {
+            Fact::IsNone(p) | Fact::Unviewed(p) | Fact::Points(_, p) => self.aliasing.behind_link(p),
+            Fact::Unlinked(_) | Fact::Unlocked | Fact::Const(..) | Fact::Fresh(_) => false,
+        }
     }
 
     /// The effect of reading the operand: a move out of a place writes it; a copy of a whole owner (never made for
