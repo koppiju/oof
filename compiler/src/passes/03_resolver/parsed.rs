@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use super::destructors;
 use crate::datastructures::ir::ast;
-use crate::passes::parser::{ParseError, parse_module};
+use crate::passes::parser::{ParseError, on_parser_threads, parse_module};
 
 /// A parsed module: its syntax tree and the syntax errors found.
 pub(super) type Parsed = (Arc<ast::Module>, Vec<ParseError>);
@@ -31,6 +31,19 @@ pub(super) fn parse_library_module(src: &str) -> Parsed {
     let parsed = parse(src);
     cache().insert(key, parsed.clone());
     parsed
+}
+
+/// Parses the library modules with the source texts `sources` that are not cached yet into the cache of
+/// [`parse_library_module`], in parallel: the modules a module uses, before it is collected and its `use` items load
+/// them one after the other.
+pub(super) fn prefetch_library_modules(sources: &[&str]) {
+    let missing: Vec<&str> = {
+        let cache = cache();
+        sources.iter().copied().filter(|src| !cache.contains_key(&SourceKey(src.to_string()))).collect()
+    };
+    if missing.len() > 1 {
+        on_parser_threads(&missing, |src| drop(parse_library_module(src)));
+    }
 }
 
 /// The parsed library modules by their source texts, locked.
@@ -69,5 +82,13 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &again), "the second parse is served from the cache");
         let (other, _) = parse_library_module(&b);
         assert!(!Arc::ptr_eq(&first, &other), "texts with the same length and prefix are different keys");
+    }
+
+    #[test]
+    fn prefetched_modules_are_cached() {
+        let sources = ["pub u32 prefetched_a() { 1 }\n", "pub u32 prefetched_b() { 2 }\n"];
+        prefetch_library_modules(&sources);
+        let cache = cache();
+        assert!(sources.iter().all(|src| cache.contains_key(&SourceKey(src.to_string()))));
     }
 }

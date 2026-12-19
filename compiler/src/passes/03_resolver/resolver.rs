@@ -9,7 +9,7 @@
 //! Names inside function bodies (locals, paths in expressions) are resolved later by the type checker,
 //! using the module namespaces built here (`Program::lookup`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 
@@ -688,9 +688,22 @@ impl Loader<'_> {
         }
 
         let ast = Arc::clone(&self.program.modules[module.0 as usize].ast);
+        self.prefetch_imports(module, &ast);
         for item in &ast.items {
             self.collect_item(module, item, None);
         }
+    }
+
+    /// Parses the library modules that the `use` items of `module` (with the syntax tree `ast`) load and that are
+    /// not loaded yet, in parallel ([`parsed::prefetch_library_modules`]); loading them then finds them parsed.
+    fn prefetch_imports(&self, module: ModuleId, ast: &ast::Module) {
+        let targets = ast.items.iter().filter_map(|item| match &item.kind {
+            ItemKind::Use(u) => self.module_target(module, u.relative, &u.module),
+            _ => None,
+        });
+        let names: BTreeSet<String> = targets.map(|(name, _)| name).filter(|n| !self.by_name.contains_key(n)).collect();
+        let sources: Vec<&str> = names.iter().filter_map(|name| self.library.source(name)).collect();
+        parsed::prefetch_library_modules(&sources);
     }
 
     fn collect_item(&mut self, module: ModuleId, item: &ast::Item, parent: Option<DefId>) {

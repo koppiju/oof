@@ -1649,6 +1649,18 @@ fn deeply_nested_input_is_rejected_without_overflow() {
     assert!(parse_expr(&src).1.is_empty());
 }
 
+/// Parsing on parallel threads runs on parser stacks too, so deeply nested input is rejected there without overflow.
+#[test]
+fn parser_threads_have_parser_stacks() {
+    let sources = ["u0 f() {}".to_string(), format!("u0 g() {{ {}; }}", "(".repeat(20_000))];
+    let errors = std::sync::Mutex::new(Vec::new());
+    on_parser_threads(&sources, |src| errors.lock().unwrap().push(parse_module(src).1.len()));
+    let mut errors = errors.into_inner().unwrap();
+    errors.sort();
+    assert_eq!(errors[0], 0);
+    assert!(errors[1] > 0);
+}
+
 // ------------------------------------------------------------------------------------------------
 // Optional semicolons (line breaks end statements)
 // ------------------------------------------------------------------------------------------------
