@@ -308,7 +308,7 @@ fn invariant_checks_are_marked() {
     let text = report::text::render(&compiled.report);
     assert!(text.contains("check (invariant) lifetime"), "{text}");
     assert!(text.contains("What kind of check: an invariant of your data structure"), "{text}");
-    assert!(text.contains("checks (1 invariant, with"), "{text}");
+    assert!(text.contains("check (1 invariant, with"), "{text}");
     let (_, summary) = check_output("user_game.oof", &["--report"]);
     assert!(summary.contains("(1 invariant, with"), "{summary}");
 }

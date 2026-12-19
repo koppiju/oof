@@ -118,17 +118,38 @@ fn a_signed_countdown_is_not_known_to_stay_non_negative() {
 }
 
 /// A check proven in the first round of a loop and not in a later one still leaves the fact of the passed check
-/// for the accesses after it.
+/// for the accesses after it: the callback may resize the array, so `i < len` is no invariant and the first read of
+/// `h.items[p]` stays, but the second one is subsumed by it.
 #[test]
 fn a_check_that_stays_subsumes_the_later_ones_in_the_loop() {
+    let src = "@copy struct Item(i64 key, i64 v)\nstruct Heap([Item] items)\n\
+               i64 f(&mut Heap h, fn u0 () cb) { if h.items.len == 0 { return 0 }\n mut i := h.items.len - 1\n \
+               mut i64 s = 0\n while i > 0 { p := (i - 1) / 2\n s += h.items[p].key\n s += h.items[p].v\n cb()\n \
+               i = p }\n s }";
+    assert_eq!(residual(src, "f"), 1);
+}
+
+/// Overwriting an element that holds a link changes no array: the sift-up loop of a heap of links keeps `i < len`.
+#[test]
+fn a_write_of_links_keeps_the_length_of_its_array() {
     let src = "struct V(i64 d)\n@copy struct Item(i64 key, &mut V v)\nstruct Heap([Item] items)\n\
                u0 f(&mut Heap h) { if h.items.len == 0 { return }\n mut i := h.items.len - 1\n \
                while i > 0 { p := (i - 1) / 2\n if h.items[p].key <= h.items[i].key { break }\n \
                t := h.items[p]\n h.items[p] = h.items[i]\n h.items[i] = t\n i = p } }";
-    let o = run(&format!("{src}\nu8 main() {{ 0 }}"));
-    let v = o.verdicts("f", RtKind::BoundsCheck);
-    let stay = v.iter().filter(|v| matches!(v, Verdict::Residual(_))).count();
-    assert!(stay < v.len(), "the repeated reads of `h.items[p]` are subsumed: {v:?}");
+    assert!(proven(src, "f"));
+}
+
+/// A place found through a link that is stored in memory may name another array after a link is overwritten
+/// through a link; an array found through a link in a local is still the same one.
+#[test]
+fn a_write_of_a_link_ends_the_lengths_found_through_stored_links() {
+    let types = "struct Node([i64] xs)\nstruct Holder([i64] own, &mut Node n)\n";
+    let stored = "i64 f(&mut Holder h, &mut Holder g, &mut Node other, usize i) { \
+                  if i < h.n.xs.len { g.n = other\n return h.n.xs[i] }\n 0 }";
+    assert_eq!(residual(&format!("{types}{stored}"), "f"), 1);
+    let local = "i64 f(&mut Holder h, &mut Holder g, &mut Node other, usize i) { \
+                 if i < h.own.len { g.n = other\n return h.own[i] }\n 0 }";
+    assert!(proven(&format!("{types}{local}"), "f"));
 }
 
 /// A counter that starts at the length itself (no other local holds it) stays at most the length while it only
