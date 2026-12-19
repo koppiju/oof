@@ -1,0 +1,57 @@
+//@ run
+//@ report: 4 checks (with 1 bookkeeping operation)
+//@ report: destroying `task` at the end of the scope
+// `step` clears `this.last` before it destroys the finished task. The destruction keeps its check: the task comes
+// out of the storage behind `this`, into which the callers may have stored other links (see
+// `region_result_of_param_dangling`). `drain` pops from a queue of its own: no link into its tasks exists, and
+// their destruction needs no check.
+use std.io
+
+struct Task(i64 id, i64 remaining, ?*mut Task next)
+
+struct Queue(?*mut Task head)
+
+impl Queue {
+    u0 mut.push(*mut Task task) { this.head = task }
+
+    ?*mut Task mut.pop() {
+        if this.head == none { return none }
+        first := this.head?!
+        this.head = first.next
+        first
+    }
+}
+
+struct Scheduler(Queue ready, ?&mut Task last)
+
+impl Scheduler {
+    // runs the first task for one time slice; false if there is none
+    u1 mut.step() {
+        task := this.ready.pop()?!
+        task.remaining -= 1
+        if task.remaining <= 0 {
+            this.last = none
+            return true
+        }
+        this.last = &mut *task
+        this.ready.push(task)
+        true
+    }
+}
+
+// the sum of the ids of the tasks of a queue built here
+i64 drain() {
+    mut q := Queue(new Task(3, 0, new Task(4, 0, none)))
+    mut i64 sum = 0
+    while some(task) = q.pop() { sum += task.id }
+    sum
+}
+
+u8 main() {
+    mut s := Scheduler(Queue(new Task(1, 2, none)), none)
+    for _ in 0..2 { discard s.step() }
+    mut i64 last = 0
+    if some(t) = s.last { last = t.id }
+    io::println(f"last {last}, drained {drain()}")
+    0
+}
