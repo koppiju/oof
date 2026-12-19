@@ -1,6 +1,7 @@
 //! Bounds checks (`B`).
 
 use super::*;
+use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{Rvalue, StatementKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
 
@@ -650,4 +651,28 @@ fn bounds_row_major_index_below_product() {
         let o = run(&src(rows, cols, index));
         assert_eq!(o.reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex], "{rows} {cols} {index}");
     }
+}
+
+/// The order of the constants relates a constant only to the larger constants, not to the values of places that the
+/// order of the variants puts after them: `s.i < v.len` says nothing about `100 < v.len`, and `v[100]` keeps its
+/// bounds check (`100 < v.len` tested before removes it); `*l == *r` of two links says nothing about `2 <= *r`, and
+/// `*r -= 2` keeps its overflow check.
+#[test]
+fn constants_are_not_below_the_values_of_places() {
+    let index = |test: &str| {
+        format!("struct S(usize i, u8 m)\nu8 f([]u8 v, S s) {{ if {test} {{ return v[100] }}\n 0 }}\nu8 main() {{ 0 }}")
+    };
+    let o = run(&index("s.i < v.len"));
+    assert_eq!(o.reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
+    assert!(run(&index("100 < v.len")).all_proven("f", RtKind::BoundsCheck));
+    let src = "&mut usize idm(&mut usize p) { p }\nusize f(usize a, mut usize b) { l := &b\n r := idm(&mut b)\n \
+               if *l == *r { *r -= 2\n if *l < b { return 1 }\n return a }\n a }\nu8 main() { 0 }";
+    let o = run(src);
+    let statements = o.mir.bodies[&o.def("f")].blocks.iter().flat_map(|bb| &bb.statements);
+    let subtractions = statements.filter_map(|st| match &st.kind {
+        StatementKind::Assign(_, Rvalue::Binary(BinOp::Sub, ..)) => Some(true),
+        StatementKind::Assign(_, Rvalue::UncheckedBinary(BinOp::Sub, ..)) => Some(false),
+        _ => None,
+    });
+    assert_eq!(subtractions.collect::<Vec<_>>(), vec![true]);
 }

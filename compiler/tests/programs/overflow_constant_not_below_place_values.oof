@@ -1,0 +1,17 @@
+//@ panic: integer overflow
+// `*l == *r` of two links to `b` orders the two values read through them; it says nothing about a constant, so
+// `*r -= 2` keeps its overflow check (`b` is 0).
+&mut usize idm(&mut usize p) { p }
+
+usize g(usize a, mut usize b) {
+    l := &b
+    r := idm(&mut b)
+    if *l == *r {
+        *r -= 2
+        if *l < b { return 1 }
+        return a
+    }
+    a
+}
+
+u8 main() { g(2, 0) as u8 }

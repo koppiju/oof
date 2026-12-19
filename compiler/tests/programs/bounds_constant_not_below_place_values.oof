@@ -1,0 +1,11 @@
+//@ panic: runtime check B0001 in f failed
+// `s.i < v.len` orders two values read from places; it says nothing about a constant, so the index 100 into the
+// one-element slice keeps its bounds check.
+struct S(usize i, u8 m)
+
+u8 f([]u8 v, S s) {
+    if s.i < v.len { return v[100] }
+    0
+}
+
+u8 main() { f([1u8][..], S(0, 0)) }
