@@ -8,6 +8,7 @@
 //! - an order fact `x < y` / `x <= y` (also of a passed check): itself, and `x <= y` for `x < y`,
 //! - an equality `x = y` or a constant `x = c`: the order facts between `x` (and `y`) and the values the first state
 //!   puts directly above or below it (`x <= y`, `y <= x`, `x < n` if `y < n`, `c <= x`, ...),
+//! - a length `x = len(P)`: `x <= len(P)`; a bound by a length: itself, or `x <= len(P)` for `x < len(P)`,
 //!
 //! and a candidate is kept if the facts of the other state entail it ([`Order::holds`]). For the locals of a lost
 //! equality or constant, the order facts of the *other* state about them are candidates too, kept if the first
@@ -30,8 +31,8 @@
 //! transfer functions and the entailment are sound (mechanized: `annotation_sound` and `houdini_inductive` of the
 //! bounds model's `LoopInvariants`).
 //!
-//! *Termination.* A join removes facts or replaces an equality, a constant or a passed check by order facts; it
-//! never adds one of those three, so each state changes finitely often.
+//! *Termination.* A join removes facts or replaces an equality, a constant, a length or a passed check by order
+//! facts; it never adds one of those four, so each state changes finitely often.
 
 use super::order::Order;
 use super::{Fact, State, Val};
@@ -98,11 +99,13 @@ fn invariants(acc: &State, new: &State, lost: &[Fact], unsigned: &dyn Fn(Local) 
     out
 }
 
-/// The candidate of a lost order fact: the fact itself (a passed check as its order).
+/// The candidate of a lost order fact: the fact itself (a passed check as its order), and of a lost length the
+/// bound by that length.
 fn weakened(f: &Fact) -> Option<Fact> {
     match f {
-        Fact::Lt(..) | Fact::Le(..) => Some(f.clone()),
+        Fact::Lt(..) | Fact::Le(..) | Fact::BelowLen { .. } => Some(f.clone()),
         Fact::Checked { index, len, .. } => Some(Fact::Lt(index.clone(), len.clone())),
+        Fact::LenOf(a, seq) => Some(Fact::BelowLen { x: Val::L(*a), seq: seq.clone(), strict: false }),
         _ => None,
     }
 }
@@ -144,12 +147,15 @@ impl<'a> Known<'a> {
         Known { order: Order::new(s), unsigned }
     }
 
-    /// The order facts between the local `l` and the values the facts put above or below it.
+    /// The order facts between the local `l` and the values the facts put above or below it, and its bounds by
+    /// lengths.
     fn orders_of(&self, l: Local) -> Vec<Fact> {
         let (order, l) = (&self.order, Val::L(l));
         let above = order.neighbours(&l, true).into_iter().map(|(y, strict)| ordered(l.clone(), y, strict));
         let below = order.neighbours(&l, false).into_iter().map(|(x, strict)| ordered(x, l.clone(), strict));
-        above.chain(below).collect()
+        let lengths = order.lengths_above(&l).into_iter();
+        let below_lengths = lengths.map(|(seq, strict)| Fact::BelowLen { x: l.clone(), seq: seq.clone(), strict });
+        above.chain(below).chain(below_lengths).collect()
     }
 
     /// Whether `x < y` (`strict`) or `x <= y` follows in this state.
@@ -165,6 +171,10 @@ impl<'a> Known<'a> {
         match f {
             Fact::Lt(x, y) if self.holds(&x, &y, true) => Some(Fact::Lt(x, y)),
             Fact::Lt(x, y) | Fact::Le(x, y) if self.holds(&x, &y, false) => Some(Fact::Le(x, y)),
+            Fact::BelowLen { x, seq, strict } => [strict, false]
+                .into_iter()
+                .find(|strict| self.order.below_length(&x, &seq, *strict))
+                .map(|strict| Fact::BelowLen { x, seq, strict }),
             _ => None,
         }
     }
