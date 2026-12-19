@@ -119,3 +119,39 @@ fn a_link_of_an_inner_block_kept_in_the_outer_block_is_an_error() {
         ["a link into the storage locked as `v` outlives its `lock` block: `k` still holds it when the block ends"]
     );
 }
+
+#[test]
+fn links_leaving_through_block_values_early_exits_and_bindings_are_errors() {
+    let cases = [
+        // the value of the `lock` expression, and of a `break` out of a loop around it
+        "k := lock *w as r { &r.n }\n i64 s = *k",
+        "k := loop { lock *w as r { break &r.n } }\n i64 s = *k",
+        // a `break` leaving the block early, a `continue` that reaches the use on the next iteration
+        "mut &i64 keep = &0\n for _ in 0..3 { lock *w as r { keep = &r.n\n break } }\n i64 s = *keep",
+        "mut &i64 keep = &0\n for i in 0..3 { if i == 2 { i64 s = *keep }\n lock *w as r { keep = &r.n\n continue } }",
+        // an element link of a `for` loop over the locked array
+        "mut &i64 keep = &0\n lock *w as r { for e in &r.v { keep = e } }\n i64 s = *keep",
+    ];
+    for c in cases {
+        let src = main_with(&format!("u0 peek(&sync World w) {{ {c} }}"));
+        assert_eq!(leaks(&src).len(), 1, "{c}: {:?}", run(&format!("{WORLD}{src}")).errors());
+    }
+}
+
+#[test]
+fn links_through_generic_callees_and_several_targets_are_errors() {
+    // a generic identity and a generic store into a growable array the caller holds
+    let generic = "T id[T](T x) { x }
+                   u0 put[T](&mut [T] a, T x) { a.push(x) }
+                   u0 peek(&sync World w) { mut &i64 keep = &0\n mut [&i64] all = []
+                   lock *w as r { keep = id(&r.n)\n put(&mut all, &r.n) }
+                   i64 s = *keep + *all[0] }";
+    assert_eq!(leaks(&main_with(generic)).len(), 2, "{:?}", leaks(&main_with(generic)));
+    // a `lock` block with two targets: the link of the second binding is checked like the first
+    let several = "sync World a = World([1], 2)\nsync World b = World([3], 4)
+                   u8 main() { mut &i64 keep = &0\n lock a as x, b as y { keep = &y.n }\n i64 s = *keep\n 0 }";
+    assert_eq!(
+        leaks(several),
+        ["a link into the storage locked as `y` outlives its `lock` block: `keep` still holds it when the block ends"]
+    );
+}

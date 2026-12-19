@@ -1,0 +1,30 @@
+//@ compile-fail: a link into the storage locked as `v` outlives its `lock` block: `l` still holds it when the block ends
+// A link into the locked storage kept in an optional declared outside the block and read after it: `writer`
+// writes `a` under its own lock meanwhile, so the read would race with it.
+use std.io
+use std.thread
+
+struct Acc(i64 a, i64 b)
+
+i64 leaker(&sync Acc s) {
+    mut i64 total = 0
+    for _ in 0..200000 {
+        mut ?&i64 l = none
+        lock *s as v { l = some(&v.a) }
+        if some(x) = l { total += *x }
+    }
+    total
+}
+
+u0 writer(&mut sync Acc s) {
+    for _ in 0..200000 { lock *s as mut v { v.a += 1 } }
+}
+
+u8 main() {
+    sync Acc acc = Acc(0, 0)
+    w := thread::spawn writer(&mut acc)
+    y := leaker(&acc)
+    w->join()
+    io::println(f"{y > 0}")
+    0
+}
