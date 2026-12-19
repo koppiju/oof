@@ -39,6 +39,7 @@ arrays and growable arrays too: `fixed.contains(" ")` for a `[char; 3]`. See
 | `v.push(x)` | appends `x`, which is moved into the array; may relocate the buffer |
 | `v.pop()` | removes the last element and returns it as `?T`: `none` if the array is empty |
 | `v.swap_remove(i)` | removes the element at `i` and returns it as `?T` (`none` if `i` is not below `v.len`); the last element takes its place, so the order of the others changes (*since 0.0.8*) |
+| `v.clear()` | removes and drops all elements, keeping the buffer ([`std.mem`](mem.md), *since 0.0.8*) |
 | `v.len`, `v[i]`, slicing, comparisons | as for arrays |
 | `for x in v`, `for &x in v`, `for &mut x in v` | copies of the elements (copy types) or the elements themselves, consuming `v`; links to the elements ([`for`](../../language-reference/book/expr/control-flow.html#for)) |
 

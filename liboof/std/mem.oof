@@ -1,9 +1,9 @@
 // Safe memory operations on slices and growable arrays (`docs/stdlib-reference/src/mem.md`): copying,
-// appending, filling and swapping elements of copy types, as methods (`dst.copy_from(src)`, `v.append(items)`). Each
-// operation means exactly the element-wise assignments it is described by (`dst[i] = src[i]`, `out.push(x)`),
-// including the link counts of elements that are links; the C compiler turns the loops over plain data into
-// `memcpy`/`memset`. Comparing slices needs no function: `a == b` and
-// `a < b` compare sequences element by element (D167).
+// appending, filling and swapping elements of copy types, as methods (`dst.copy_from(src)`, `v.append(items)`), and
+// emptying growable arrays of any element type (`v.clear()`). Each operation means exactly the element-wise
+// assignments it is described by (`dst[i] = src[i]`, `out.push(x)`), including the link counts of elements that are
+// links; the C compiler turns the loops over plain data into `memcpy`/`memset`. Comparing slices needs no function:
+// `a == b` and `a < b` compare sequences element by element (D167).
 //
 // None of them fails: an operation on slices of different lengths works on the common prefix and says how many
 // elements it touched.
@@ -32,6 +32,14 @@ impl [T: Copy] {
     /// Appends copies of the elements of `items`, in order. May relocate the buffer, so no link into the array may be
     /// alive.
     pub u0 mut.append([]T items) { append(this, items) }
+}
+
+/// Emptying a growable array.
+impl [T] {
+    /// Removes and drops all elements, keeping the buffer for new ones.
+    pub u0 mut.clear() {
+        while this.len > 0 { discard this.pop() }
+    }
 }
 
 /// The size of a value of type `T` in bytes, a constant: `mem::size_of[i64]()` is 8.
