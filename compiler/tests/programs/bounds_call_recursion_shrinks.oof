@@ -1,0 +1,15 @@
+//@ panic: runtime check B0001 in main failed
+// Two functions that call each other: one of them pops, so a call of the other may shrink the array too.
+u0 even(&mut [u64] v, u32 k) { if k > 0 { odd(v, k - 1) } }
+
+u0 odd(&mut [u64] v, u32 k) {
+    discard v.pop()
+    if k > 0 { even(v, k - 1) }
+}
+
+u8 main() {
+    mut v := new [1 as u64, 2, 3]
+    n := v.len
+    even(&mut v, 1)
+    v[n - 1] as u8
+}

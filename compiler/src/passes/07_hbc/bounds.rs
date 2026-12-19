@@ -155,6 +155,23 @@ fn counted_up(s: &State, d: Local, rv: &Rvalue) -> Vec<Fact> {
     s.iter().filter_map(shifted).collect()
 }
 
+/// The locals a length fact depends on besides its sequence: the local holding the length, the base of a relative
+/// length, the conditions of implications, the index locals of the sequence's place.
+fn len_holders(f: &Fact) -> Vec<Local> {
+    let indices = |q: &Place| -> Vec<Local> {
+        q.projection.iter().filter_map(|p| match p {
+            Projection::Index(i) => Some(*i),
+            _ => None,
+        }).collect()
+    };
+    match f {
+        Fact::LenOf(a, q) => [vec![*a], indices(q)].concat(),
+        Fact::LenIs { seq, base, .. } => [base.iter().copied().collect(), indices(seq)].concat(),
+        Fact::When(c, g) | Fact::Unless(c, g) => [vec![*c], len_holders(g)].concat(),
+        _ => Vec::new(),
+    }
+}
+
 /// The order `x op y` of a comparison `op` as an `Lt` or `Le` fact; `negated`: of `!(x op y)`.
 fn order_fact(op: BinOp, x: &Val, y: &Val, negated: bool) -> Option<Fact> {
     let (x, y) = (x.clone(), y.clone());
@@ -253,6 +270,19 @@ impl<'r> Bounds<'r> {
                 self.kill_addressed(s)
             }
         }
+    }
+
+    /// The facts a call of `callee` may invalidate: those of [`Self::kill_aliased`], except the lengths the callee's
+    /// length summary keeps ([`Lengths::survives_call`]).
+    fn kill_at_call(&self, s: &mut State, callee: &Callee) {
+        let addressed = self.lengths.addressed();
+        s.retain(|f| match len_fact(f) {
+            Some(q) => {
+                let resized = self.lengths.volatile(q) && !self.lengths.survives_call(callee, q);
+                !resized && !len_holders(f).iter().any(|l| addressed.contains(l))
+            }
+            None => !addressed.iter().any(|&l| mentions_local(f, l)),
+        });
     }
 
     /// Kills the facts about locals whose address is taken (a write through a link may change them).
@@ -482,7 +512,7 @@ impl<'r> Bounds<'r> {
                 let push = matches!(callee, Callee::Intrinsic { kind: Intrinsic::Push, .. });
                 self.resize(s, &resize, push, args);
             } else if !printing {
-                self.kill_aliased(s);
+                self.kill_at_call(s, callee);
                 for a in args {
                     if let Operand::Copy(p) | Operand::Move(p) = a {
                         self.write(s, p);

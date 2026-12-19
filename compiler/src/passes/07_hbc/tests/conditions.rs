@@ -264,3 +264,20 @@ fn slices_of_arrays_have_their_length() {
          s := w[..]\n r(s, 9)\n look(&w)\n look(&z)\n 0 }",
     );
 }
+
+/// A caller's precondition check keeps a length across a call whose length summary does not resize the array.
+#[test]
+fn callers_use_length_summaries() {
+    let r = "u0 r(&mut [u64] v, usize i: i < v.len) { v[i] = 0 }\n";
+    proven(&format!(
+        "{r}u0 look(&mut [u64] v) {{ v[0] = 1 }}\n\
+         u8 main() {{ mut v := new [1 as u64, 2, 3]\n look(&mut v)\n r(&mut v, 2)\n 0 }}"
+    ));
+    rejected(
+        &format!(
+            "{r}u0 shrink(&mut [u64] v) {{ discard v.pop() }}\n\
+             u8 main() {{ mut v := new [1 as u64, 2, 3]\n shrink(&mut v)\n r(&mut v, 2)\n 0 }}"
+        ),
+        "is not known to hold",
+    );
+}

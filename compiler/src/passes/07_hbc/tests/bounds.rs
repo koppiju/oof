@@ -317,13 +317,45 @@ fn midpoints_lie_between_their_ends() {
     assert_eq!(o.reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
 }
 
-/// A push to a local array changes no other array, even of the same type and with their addresses taken.
+/// A push to a local array changes no other array, even of the same type and with their addresses taken (and a
+/// call that resizes nothing keeps the lengths).
 #[test]
 fn a_push_to_a_local_array_keeps_other_arrays_of_its_type() {
     let o = run("u0 look(&[i64] v) { }\nu8 main() { mut a := new [i64]\n mut b := new [i64]\n \
                  for i in 0..10 { a.push(0)\n b.push(1) }\n look(&a)\n look(&b)\n x := a[9]\n 0 }");
-    assert_eq!(o.reasons("main", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex], "the call `look(&a)`");
+    assert!(o.all_proven("main", RtKind::BoundsCheck));
     let o = run("u0 look(&[i64] v) { }\nu8 main() { mut a := new [i64]\n mut b := new [i64]\n \
                  for i in 0..10 { a.push(0)\n b.push(1) }\n x := a[9]\n look(&a)\n look(&b)\n 0 }");
     assert!(o.all_proven("main", RtKind::BoundsCheck));
+}
+
+/// A call given `&mut v` keeps the length of `v` where the callee's length summary says it resizes no array of that
+/// type (`resizes`): also through further callees and through a function pointer whose target is known; a callee
+/// that pushes, pops or replaces such an array, directly, through a callee or in a recursion, ends it.
+#[test]
+fn length_summaries_of_callees() {
+    let keeps = [
+        "u0 g(&mut [u64] v) { for i in 0..v.len { v[i] += 1 } }",
+        "u0 h(&mut [u64] v) { v[0] = 1 }\nu0 g(&mut [u64] v) { if v.len > 0 { h(v) } }",
+        "u0 g(&mut [u64] v) { mut own := new [u64]\n own.push(1)\n mut other := new [i64]\n other.push(2) }",
+        "u0 h(&mut [u64] v) { }\nu0 g(&mut [u64] v) { fn u0 (&mut [u64]) f = h\n f(v) }",
+    ];
+    let ends = [
+        "u0 g(&mut [u64] v) { discard v.pop() }",
+        "u0 h(&mut [u64] v) { v.push(1) }\nu0 g(&mut [u64] v) { h(v) }",
+        "u0 g(&mut [u64] v) { *v = new [u64] }",
+        "u0 h(&mut [u64] v, u32 k) { discard v.pop()\n if k > 0 { g(v, k - 1) } }\n\
+         u0 g(&mut [u64] v, u32 k) { if k > 0 { h(v, k - 1) } }",
+        "u0 h(&mut [u64] v) { discard v.pop() }\nu0 g(&mut [u64] v) { fn u0 (&mut [u64]) f = h\n f(v) }",
+    ];
+    let call = |g: &str| if g.contains("u32 k") { "g(&mut v, 1)" } else { "g(&mut v)" };
+    let program = |g: &str| {
+        format!("{g}\nu8 main() {{ mut v := new [1 as u64, 2, 3]\n n := v.len\n {}\n x := v[n - 1]\n 0 }}", call(g))
+    };
+    for g in keeps {
+        assert!(run(&program(g)).all_proven("main", RtKind::BoundsCheck), "{g}");
+    }
+    for g in ends {
+        assert_eq!(run(&program(g)).reasons("main", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex], "{g}");
+    }
 }
