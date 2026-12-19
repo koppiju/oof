@@ -1,0 +1,33 @@
+//@ run
+// `poke` writes through the shared link it is given (cast to `#mut`), but `check` reaches no such cast: its test
+// `c.x < v.len` still establishes the precondition of `at` across the call `peek(&c)`.
+use std.io
+
+struct C(usize x)
+
+u0 poke(&C c) {
+    unsafe {
+        p := &c.x as #usize as #mut usize
+        *p = 2
+    }
+}
+
+usize peek(&C c) { c.x }
+
+i32 at(&[i32] v, usize i: i < v.len) { v[i] }
+
+i32 check(&[i32] v, C c) {
+    if c.x < v.len {
+        discard peek(&c)
+        return at(v, c.x)
+    }
+    0
+}
+
+u8 main() {
+    v := new [1 as i32, 2, 3]
+    c := C(0)
+    poke(&c)
+    io::println(f"{check(&v, c)}")
+    0
+}

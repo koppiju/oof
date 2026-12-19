@@ -19,6 +19,7 @@ mod ownership;
 mod ranges;
 mod regions;
 mod sealed;
+mod shared_writes;
 mod stack;
 mod subsumption;
 mod targets;

@@ -23,16 +23,16 @@
 //! A boolean `d = !c` holds the negation of what `c` holds: its comparison negated, its constant flipped, and its
 //! implied intervals with the other value (`if !(x < 100 && y < 100) { return }`).
 //!
-//! *Soundness.* Only locals that can change by nothing but an assignment to the whole local are tracked: integer
-//! locals that are not shared-mutable and that no `mut` link or raw address is taken of
-//! ([`Body::writable_through_links`]: a shared link cannot write its target; this is more
-//! conservative than ending the facts at the calls and writes that may reach a linked local, as the bounds analysis
-//! does). The same holds for the booleans with facts. Everything known about a local ends with every assignment
-//! to it, with a call that stores its result in it and with `StorageLive`. A checked operation that is not proven
-//! panics on overflow, so after it its result is in the range of the type: results are intersected with that range,
-//! never wrapped; a cast wraps, so its result is known only if the source fits the target type. The join keeps the
-//! hull of the intervals and the facts that hold on all paths. The ranges of returned values and of fields are
-//! justified at [`summaries`] and in [`fields`].
+//! *Soundness.* Only locals that can change by nothing but an assignment to the whole local are tracked: integer locals
+//! that are not shared-mutable and that no link through which they may change is taken of
+//! ([`TypeRel::writable_through_links`]: a `mut` link or raw address, and a shared link where unsafe code may write
+//! through it, [`super::shared_writes`]; this is more conservative than ending the facts at the calls and writes that
+//! may reach a linked local, as the bounds analysis does). The same holds for the booleans with facts. Everything known
+//! about a local ends with every assignment to it, with a call that stores its result in it and with `StorageLive`. A
+//! checked operation that is not proven panics on overflow, so after it its result is in the range of the type: results
+//! are intersected with that range, never wrapped; a cast wraps, so its result is known only if the source fits the
+//! target type. The join keeps the hull of the intervals and the facts that hold on all paths. The ranges of returned
+//! values and of fields are justified at [`summaries`] and in [`fields`].
 //!
 //! *Termination.* At loop heads the join widens: a growing bound jumps to the next *landmark* (the constants of the
 //! body and their neighbours, the bounds of the integer types), and after [`WIDENING_STEPS`] changes of a loop head
@@ -372,7 +372,7 @@ struct Ranges<'r> {
 
 impl<'r> Ranges<'r> {
     fn new(rel: &'r TypeRel<'r>, body: &'r Body, summaries: &'r Summaries) -> Ranges<'r> {
-        let addressed = body.writable_through_links();
+        let addressed = rel.writable_through_links(body);
         let stable: Vec<bool> =
             body.locals.iter().enumerate().map(|(i, d)| !d.smu && !addressed.contains(&Local(i as u32))).collect();
         let int_of = |i: usize| match rel.kind(body.locals[i].ty) {

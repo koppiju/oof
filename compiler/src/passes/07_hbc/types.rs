@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::datastructures::ir::mir::{Body, LocalDecl, Place, Projection};
+use crate::datastructures::ir::mir::{Body, Local, LocalDecl, Place, Projection};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::{PTy, TyCx};
@@ -96,6 +96,8 @@ pub(crate) struct TypeRel<'a> {
     escaping: std::cell::RefCell<Option<HashSet<DefId>>>,
     /// what each function may change of its callers' array lengths (`resizes`); `None` before they are computed
     resizes: std::cell::RefCell<Option<super::resizes::Summaries>>,
+    /// the functions that may write through shared links (`shared_writes`); `None` before they are computed
+    shared_writes: std::cell::RefCell<Option<super::shared_writes::SharedWrites>>,
 }
 
 impl<'a> TypeRel<'a> {
@@ -147,6 +149,7 @@ impl<'a> TypeRel<'a> {
             owned_buffers,
             escaping: Default::default(),
             resizes: Default::default(),
+            shared_writes: Default::default(),
         }
     }
 
@@ -162,6 +165,21 @@ impl<'a> TypeRel<'a> {
     /// Records the functions calls through pointers that stayed may call ([`Self::called_indirectly`]).
     pub fn set_escaping(&self, escaping: HashSet<DefId>) {
         *self.escaping.borrow_mut() = Some(escaping);
+    }
+
+    /// Records the functions that may write through shared links ([`super::shared_writes`]).
+    pub fn set_shared_writes(&self, writes: super::shared_writes::SharedWrites) {
+        *self.shared_writes.borrow_mut() = Some(writes);
+    }
+
+    /// The locals of `body` that may change through links without an assignment naming them
+    /// ([`super::shared_writes::SharedWrites::writable`]); before the writers are known, every local a link, slice or
+    /// raw address is taken of.
+    pub fn writable_through_links(&self, body: &Body) -> HashSet<Local> {
+        match &*self.shared_writes.borrow() {
+            Some(writes) => writes.writable(body),
+            None => body.addressed_locals(),
+        }
     }
 
     /// Records the length effect summaries of the functions ([`super::resizes`]).
