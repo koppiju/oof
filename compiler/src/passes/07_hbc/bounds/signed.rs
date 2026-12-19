@@ -28,7 +28,7 @@
 //! unsigned targets by the standard and for signed targets on every supported C compiler.)
 
 use super::order::Order;
-use super::{Bounds, Fact, State, Val};
+use super::{Bounds, Fact, Val};
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{Const, Local, Operand, Rvalue};
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
@@ -53,7 +53,7 @@ impl Bounds<'_> {
     }
 
     /// The integer type of a local, if it is an integer.
-    fn int_ty(&self, l: Local) -> Option<IntTy> {
+    pub(super) fn int_ty(&self, l: Local) -> Option<IntTy> {
         self.int_of(self.body.local(l).ty)
     }
 
@@ -76,13 +76,12 @@ impl Bounds<'_> {
 
     /// The facts about the signed or converted integer `d = rv` (computed before `d` is assigned): `0 <= d` where it
     /// follows from the right-hand side, and the facts of a cast (see the module documentation).
-    pub(super) fn signed_facts(&self, s: &State, d: Local, rv: &Rvalue) -> Vec<Fact> {
+    pub(super) fn signed_facts(&self, order: &Order, d: Local, rv: &Rvalue) -> Vec<Fact> {
         let Some(t) = self.int_ty(d) else { return Vec::new() };
-        let order = Order::new(s);
         // (an operand may be the old value of `d`, which the facts of `s` are about: `i = i + 1`)
-        let known = |o: &Operand| self.val(o).is_some_and(|x| self.non_negative(&order, &x));
+        let known = |o: &Operand| self.val(o).is_some_and(|x| self.non_negative(order, &x));
         let mut out = match rv {
-            Rvalue::Cast(x, _) => self.cast_facts(&order, d, t, x),
+            Rvalue::Cast(x, _) => self.cast_facts(order, d, t, x),
             _ => Vec::new(),
         };
         let non_negative = match rv {

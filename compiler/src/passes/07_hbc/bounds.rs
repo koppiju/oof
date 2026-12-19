@@ -14,11 +14,13 @@
 //! - `Cmp(c, op, x, y)`: the boolean `c` holds `x op y` for a comparison `op` (`<`, `<=`, `>`, `>=`), or its negation
 //!   (`c = !d` of such a `d`),
 //! - `Lt(x, y)`, `Le(x, y)`: `x < y` / `x <= y` holds: on the edges of a branch on a compared boolean (the `false`
-//!   edge of `x < y` gives `y <= x`), and `d <= a` after an unsigned `d = a - b` (which panics instead of wrapping),
+//!   edge of `x < y` gives `y <= x`), between the result of exact arithmetic and its operands (`d <= a` after an
+//!   unsigned `d = a - b`, which panics instead of wrapping), and for the new value of an updated local the bounds
+//!   of the old value that still hold ([`updates`]),
 //! - `Checked { index, len, by }`: the bounds check `by` passed, so `index < len` (check subsumption: a later check of
-//!   the same values, read into other temporaries, is proven and reported as subsumed by `by`; generated only where
-//!   the facts do not prove the check already; mechanized as `opt_abort_iff` / `opt_final_iff` of the bounds
-//!   subsumption model, whose `eq` / `isLen` facts are `Eq` / `LenOf` here),
+//!   the same values, read into other temporaries, is proven and reported as subsumed by `by` if `by` stays;
+//!   mechanized as `opt_abort_iff` / `opt_final_iff` of the bounds subsumption model, whose `eq` / `isLen` facts are
+//!   `Eq` / `LenOf` here),
 //! - `Le(0, d)` for a signed `d` that is not negative (a non-negative constant, a sum of such values, a cast that keeps
 //!   the value), and `d <= x` / `x <= d` for an integer cast `d = x as T` ([`signed`]: the order facts relate values as
 //!   mathematical integers, also across types, so a signed counter below `a.len as i32` proves `a[i as usize]`),
@@ -47,19 +49,24 @@
 //! same type (an array of another type is another array). An unsigned `d = a % b` is below `b` (a zero divisor
 //! panics first). A local whose address is taken may also change through the link (`bump(&mut i)`, `*r = 50`): every
 //! fact mentioning such a local is killed by the same calls and writes through a dereference, and when other threads
-//! may run (lock acquisition and release). The join is set intersection, so a fact holds at a program point only if it
-//! holds on every path to it, including loop back edges; the one exception keeps `When(c, f)` from a path on which `c`
-//! may be `true` if `c` is `false` on the other path, which is sound because the implication holds there vacuously. A
-//! `False(c)` fact is kept only if every path has it, so the exception adds facts at most once per join point and
-//! boolean, and the iteration still terminates.
+//! may run (lock acquisition and release). A fact holds at a program point only if it holds on every path to it,
+//! including loop back edges: the join ([`join`]) keeps the facts both states have, the facts of the state reached
+//! first that the other state entails (as they are or weakened to an order), and `When(c, f)` from a path on which
+//! `c` may be `true` if `c` is `false` on the other path, which is sound because the implication holds there
+//! vacuously. A `False(c)` fact is kept only if every path has it, so that exception adds facts at most once per join
+//! point and boolean. At a loop head the join infers invariants: the facts of the loop entry that the body
+//! re-establishes. The module [`join`] states why the result is sound and why the iteration terminates.
 
 use std::collections::{BTreeSet, HashMap};
 
 mod hints;
+mod join;
 mod order;
 mod signed;
+mod updates;
 
 use self::hints::Hints;
+use self::join::join;
 use self::order::Order;
 use super::dataflow::forward;
 use super::lengths::{Lengths, Resize, replaces};
@@ -210,25 +217,6 @@ fn negated(op: BinOp) -> BinOp {
     }
 }
 
-/// The join of two states: the facts of both, and an implication `When(c, f)` of one where `c` is `false` in the
-/// other (see the module documentation).
-fn join(acc: &mut State, new: &State) -> bool {
-    let vacuous = |f: &Fact, other: &State| match f {
-        Fact::When(c, _) => other.contains(&Fact::False(*c)),
-        Fact::Unless(c, _) => other.contains(&Fact::True(*c)),
-        _ => false,
-    };
-    let joined: State = acc
-        .iter()
-        .filter(|f| new.contains(f) || vacuous(f, new))
-        .chain(new.iter().filter(|f| !acc.contains(f) && vacuous(f, acc)))
-        .cloned()
-        .collect();
-    let changed = joined != *acc;
-    *acc = joined;
-    changed
-}
-
 fn place_mentions(p: &Place, l: Local) -> bool {
     (p.global.is_none() && p.local == l) || p.projection.iter().any(|x| matches!(x, Projection::Index(i) if *i == l))
 }
@@ -349,15 +337,6 @@ impl<'r> Bounds<'r> {
                         _ if !place_mentions(p, d) => vec![Fact::LenOf(d, p.clone())],
                         _ => vec![],
                     },
-                    // an unsigned remainder is below the divisor (a zero divisor panics before)
-                    Rvalue::Binary(BinOp::Rem, _, b) | Rvalue::UncheckedBinary(BinOp::Rem, _, b)
-                        if self.is_unsigned(d) =>
-                    {
-                        match self.val(b) {
-                            Some(y) if y != Val::L(d) => vec![Fact::Lt(Val::L(d), y)],
-                            _ => vec![],
-                        }
-                    }
                     Rvalue::Use(Operand::Const(Const::Bool(false))) => vec![Fact::False(d)],
                     Rvalue::Use(Operand::Const(Const::Bool(true))) => vec![Fact::True(d)],
                     Rvalue::Binary(op @ (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge), a, b) => {
@@ -385,44 +364,16 @@ impl<'r> Bounds<'r> {
                         out.retain(|f| !matches!(f, Fact::When(_, g) | Fact::Unless(_, g) if mentions_local(g, d)));
                         out
                     }
-                    // an unsigned difference that did not panic is at most the minuend, and below it if the
-                    // subtrahend is a positive constant
-                    Rvalue::Binary(BinOp::Sub, a, b) | Rvalue::UncheckedBinary(BinOp::Sub, a, b)
-                        if self.is_unsigned(d) =>
-                    {
-                        let positive = matches!(self.val(b), Some(Val::C(c)) if c > 0);
-                        match self.val(a) {
-                            Some(x) if x != Val::L(d) && positive => vec![Fact::Lt(Val::L(d), x)],
-                            Some(x) if x != Val::L(d) => vec![Fact::Le(Val::L(d), x)],
-                            _ => vec![],
-                        }
-                    }
-                    // `a + 1` that did not overflow is at most every value above `a`
-                    Rvalue::Binary(BinOp::Add, a, b) | Rvalue::UncheckedBinary(BinOp::Add, a, b) => {
-                        let x = match (self.val(a), self.val(b)) {
-                            (Some(x), Some(Val::C(1))) | (Some(Val::C(1)), Some(x)) if x != Val::L(d) => Some(x),
-                            _ => None,
-                        };
-                        let above = |f: &Fact| match f {
-                            Fact::Lt(y, z) if Some(y) == x.as_ref() && *z != Val::L(d) => {
-                                Some(Fact::Le(Val::L(d), z.clone()))
-                            }
-                            _ => None,
-                        };
-                        s.iter().filter_map(above).collect()
-                    }
                     // any other boolean: the facts that hold now hold whenever it is `true` (`a && x == y`)
                     _ if self.is_bool(d) => self.facts_when_true(s, d),
                     _ => vec![],
                 };
                 let counted = counted_up(s, d, rv);
-                let between = self.midpoint_facts(s, d, rv);
-                let signed = self.signed_facts(s, d, rv);
+                let ordered = if self.int_ty(d).is_some() { self.integer_facts(s, d, rv) } else { Vec::new() };
                 Self::kill_local(s, d);
                 s.extend(generated);
                 s.extend(counted);
-                s.extend(between);
-                s.extend(signed);
+                s.extend(ordered);
             }
             StatementKind::SetNone(p) => self.write(s, p),
             // a dead local keeps the value it had (facts about it stay true); it gets a new value only after
@@ -449,23 +400,43 @@ impl<'r> Bounds<'r> {
         }
     }
 
-    /// A bounds check that does not fail establishes `index < len` (check subsumption), unless the facts prove it
-    /// already: a later check of the same values is then subsumed by this one.
+    /// A bounds check that does not fail establishes `index < len` (check subsumption). The fact is generated whether
+    /// or not the facts prove the check already: the transfer function must not depend on what is known (a state that
+    /// loses the proving facts in a later round of a loop would otherwise never get the fact of the passed check).
+    /// [`rests_on_residual`] tells the checks a passed check really proves from those proven without one.
     fn passed(&self, s: &mut State, op: &RtOp) {
         if let RtOpKind::CheckBounds { index, len } = &op.kind
             && let (Some(index), Some(len)) = (self.val(index), self.val(len))
-            && !Self::proves(s, &index, &len)
         {
             s.insert(Fact::Checked { index, len, by: op.id });
         }
     }
 
+    /// The order facts about the integer `d = rv`, computed from the facts about its operands and its old value
+    /// (before `d` is assigned): those of arithmetic, midpoints, signs and casts, and the bounds of the old value
+    /// that the new one keeps ([`updates`]).
+    fn integer_facts(&self, s: &State, d: Local, rv: &Rvalue) -> Vec<Fact> {
+        let mut out = self.arithmetic_facts(s, d, rv);
+        // the other rules read the order of the values: they give nothing for an unsigned local without facts that
+        // is neither a midpoint nor a cast (most temporaries)
+        let ordered = self.midpoints.of(d, rv).is_some()
+            || matches!(rv, Rvalue::Cast(..))
+            || !self.is_unsigned(d)
+            || s.iter().any(|f| mentions_local(f, d));
+        if ordered {
+            let order = Order::new(s);
+            out.extend(self.midpoint_facts(&order, d, rv));
+            out.extend(self.signed_facts(&order, d, rv));
+            out.extend(self.carried_facts(&order, d, rv));
+        }
+        out
+    }
+
     /// `d = rv` computes a midpoint of `lo` and `hi` ([`Midpoints`]): `lo <= d <= hi` (for `(lo + hi) / 2` only where
     /// `lo <= hi` is known), and `d < hi` where `lo < hi` is known.
-    fn midpoint_facts(&self, s: &State, d: Local, rv: &Rvalue) -> Vec<Fact> {
+    fn midpoint_facts(&self, order: &Order, d: Local, rv: &Rvalue) -> Vec<Fact> {
         let Some(m) = self.midpoints.of(d, rv) else { return Vec::new() };
         let (lo, hi, mid) = (Val::L(m.lo), Val::L(m.hi), Val::L(d));
-        let order = Order::new(s);
         let mut out = Vec::new();
         if m.form == Form::Halved || order.holds(&lo, &hi, false) {
             out.extend([Fact::Le(lo.clone(), mid.clone()), Fact::Le(mid.clone(), hi.clone())]);
@@ -598,12 +569,22 @@ impl<'r> Bounds<'r> {
     /// The states at the starts of the blocks (`None` for unreachable blocks).
     fn block_states(&self) -> Vec<Option<State>> {
         let transfer = |b: usize, s: &State| self.edges(b, s);
-        forward(self.body, State::new(), &join, &transfer)
+        let unsigned = |l: Local| self.is_unsigned(l);
+        forward(self.body, State::new(), &|acc, new| join(acc, new, &unsigned), &transfer)
+    }
+
+    /// Whether the body assigns a value `wanted` (the analysis need not run for a body without one).
+    fn assigns(&self, wanted: impl Fn(&Rvalue) -> bool) -> bool {
+        let statements = self.body.blocks.iter().flat_map(|bb| &bb.statements);
+        statements.into_iter().any(|st| matches!(&st.kind, StatementKind::Assign(_, rv) if wanted(rv)))
     }
 
     /// The positions (block, statement) of the slices `p[lo..hi]` whose bounds are proven: `lo <= hi <= len`.
     fn proven_slices(&self) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
+        if !self.assigns(|rv| matches!(rv, Rvalue::SliceOf { .. })) {
+            return out;
+        }
         for (b, s) in self.block_states().into_iter().enumerate() {
             let Some(mut s) = s else { continue };
             for (i, st) in self.body.blocks[b].statements.iter().enumerate() {
@@ -622,6 +603,9 @@ impl<'r> Bounds<'r> {
     /// facts make unnecessary: `b <= a`, and `a < y` for some `y` of the same type.
     fn proven_arithmetic(&self) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
+        if !self.assigns(|rv| matches!(rv, Rvalue::Binary(BinOp::Add | BinOp::Sub, ..))) {
+            return out;
+        }
         for (b, s) in self.block_states().into_iter().enumerate() {
             let Some(mut s) = s else { continue };
             for (i, st) in self.body.blocks[b].statements.iter().enumerate() {
@@ -723,6 +707,7 @@ impl<'r> Bounds<'r> {
                 self.statement(&mut s, &st.kind);
             }
         }
+        let subsumed = rests_on_residual(subsumed, &out);
         (out, subsumed)
     }
 
@@ -744,6 +729,27 @@ impl<'r> Bounds<'r> {
         });
         alone.or(checks.first()).and_then(by)
     }
+}
+
+/// The subsumed checks that rest on a check that stays, each with that check: a check subsumed by a proven one is
+/// proven by the facts that prove that one (its values are the same), and a chain of subsumed checks ends at the
+/// first of them.
+fn rests_on_residual(
+    subsumed: HashMap<InstrId, InstrId>,
+    verdicts: &HashMap<InstrId, Verdict>,
+) -> HashMap<InstrId, InstrId> {
+    let first = |mut by: InstrId| {
+        // (a chain visits each check at most once: bounded by the number of subsumed checks)
+        for _ in 0..subsumed.len() {
+            match subsumed.get(&by) {
+                Some(earlier) => by = *earlier,
+                None => break,
+            }
+        }
+        by
+    };
+    let stays = |by: &InstrId| matches!(verdicts.get(by), Some(Verdict::Residual(_)));
+    subsumed.iter().map(|(id, by)| (*id, first(*by))).filter(|(_, by)| stays(by)).collect()
 }
 
 /// Removes the overflow checks of the unsigned `a - b` with `b <= a` and of the `a + 1` with `a < y` that the order

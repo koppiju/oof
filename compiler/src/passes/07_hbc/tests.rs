@@ -12,6 +12,7 @@ mod facts;
 mod full_mode;
 mod function_summaries;
 mod headers;
+mod invariants;
 mod lifetime;
 mod lock_order;
 mod ownership;

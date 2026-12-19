@@ -1,0 +1,171 @@
+//! The join of the bounds analysis, and with it the inference of loop invariants.
+//!
+//! A fact of the joined state must hold on both paths. The facts both states contain are kept as they are (and the
+//! implications that hold vacuously on the other path, see the module documentation of [`super`]). A fact of the
+//! state reached first that the other state lacks is not simply dropped: it is a *candidate*, and so are its
+//! weakenings,
+//!
+//! - an order fact `x < y` / `x <= y` (also of a passed check): itself, and `x <= y` for `x < y`,
+//! - an equality `x = y` or a constant `x = c`: the order facts between `x` (and `y`) and the values the first state
+//!   puts directly above or below it (`x <= y`, `y <= x`, `x < n` if `y < n`, `c <= x`, ...),
+//!
+//! and a candidate is kept if the facts of the other state entail it ([`Order::holds`]). For the locals of a lost
+//! equality or constant, the order facts of the *other* state about them are candidates too, kept if the first
+//! state entails them; there an unsigned value is known to be at least 0, so that `i <= n` (from `i = 0` at the
+//! entry of `while i < n { .. i += 1 }`, and `i + 1 <= n` on the back edge) is kept.
+//!
+//! *Loop invariants.* At a loop head the state reached first is the one of the loop entry, so the candidates are
+//! the facts that hold when the loop is entered, weakened to orders; every state arriving over a back edge removes
+//! the candidates it does not entail, and the body is analysed again with the remaining ones until none is removed.
+//! This is the Houdini scheme (guess a set of candidate invariants, drop those the body does not preserve, repeat):
+//! what remains holds at the entry and is re-established by the body from the remaining facts alone, so it is an
+//! inductive invariant of the loop. `j <= i` of `mut j := i; while .. { j -= 1 }` is found this way, and `i < len`
+//! of a heap's sift loop (`i = parent` with `parent <= i - 1`).
+//!
+//! *Soundness.* The analysis ends when no join changes a state. Then every fact at the start of a block is, on
+//! every edge into the block, in the state the transfer functions compute along that edge from the facts at the
+//! start of its source, or entailed by that state (later joins only remove facts or replace them by facts they
+//! entail). The states are thus an inductive annotation of the control-flow graph: by induction on the length of
+//! an execution, the facts at a block hold whenever it is reached, on every iteration of every loop, provided the
+//! transfer functions and the entailment are sound (mechanized: `annotation_sound` and `houdini_inductive` of the
+//! bounds model's `LoopInvariants`).
+//!
+//! *Termination.* A join removes facts or replaces an equality, a constant or a passed check by order facts; it
+//! never adds one of those three, so each state changes finitely often.
+
+use super::order::Order;
+use super::{Fact, State, Val};
+use crate::datastructures::ir::mir::Local;
+
+/// The largest number of locals with a lost equality or constant for which a join looks for the orders that
+/// remain. A loop changes a handful of locals that had a known value at its entry; where the two states disagree
+/// about more (the join of unrelated paths at a shared exit block, states of code that is not reached), searching
+/// the orders of all of them costs time quadratic in the size of the function and finds nothing a later check uses.
+const MAX_RENAMED: usize = 8;
+
+/// The largest number of candidates of the first state that a join tests against the other one. A loop head loses
+/// the few facts about the locals its body changes; a join of unrelated paths loses most of its facts, and none of
+/// them follows on the other path.
+const MAX_CANDIDATES: usize = 24;
+
+/// Joins the state `new` of another path into `acc` (see the module documentation); whether `acc` changed.
+/// `unsigned`: whether a local is an unsigned integer.
+pub(super) fn join(acc: &mut State, new: &State, unsigned: &dyn Fn(Local) -> bool) -> bool {
+    let lost: Vec<Fact> = acc.iter().filter(|f| !new.contains(f) && !vacuous(f, new)).cloned().collect();
+    let mut gained: Vec<Fact> = new.iter().filter(|f| !acc.contains(f) && vacuous(f, acc)).cloned().collect();
+    if lost.is_empty() && gained.is_empty() {
+        return false;
+    }
+    gained.extend(invariants(acc, new, &lost, unsigned));
+    // (a lost fact that the other state entails is among the gained ones: it stays)
+    let mut changed = false;
+    for f in lost.iter().filter(|f| !gained.contains(f)) {
+        changed |= acc.remove(f);
+    }
+    for f in gained {
+        changed |= acc.insert(f);
+    }
+    changed
+}
+
+/// Whether the implication `f` holds in the state `other` because its condition is known to be the other way.
+fn vacuous(f: &Fact, other: &State) -> bool {
+    match f {
+        Fact::When(c, _) => other.contains(&Fact::False(*c)),
+        Fact::Unless(c, _) => other.contains(&Fact::True(*c)),
+        _ => false,
+    }
+}
+
+/// The candidates for the facts `lost` of `acc` (those `new` lacks) that both states entail.
+fn invariants(acc: &State, new: &State, lost: &[Fact], unsigned: &dyn Fn(Local) -> bool) -> Vec<Fact> {
+    let weakened: Vec<Fact> = lost.iter().filter_map(weakened).filter(|f| !refuted(f, new)).collect();
+    let renamed: Vec<Local> = lost.iter().flat_map(renamed_locals).collect();
+    if weakened.is_empty() && renamed.is_empty() {
+        return Vec::new();
+    }
+    let other = Known::new(new, unsigned);
+    let mut out = Vec::new();
+    if weakened.len() <= MAX_CANDIDATES {
+        out.extend(weakened.into_iter().filter_map(|f| other.kept(f)));
+    }
+    let renamed: Vec<Local> = renamed.into_iter().filter(|l| other.order.names(*l)).collect();
+    if !renamed.is_empty() && renamed.len() <= MAX_RENAMED {
+        let first = Known::new(acc, unsigned);
+        out.extend(renamed.iter().flat_map(|l| first.orders_of(*l)).filter_map(|f| other.kept(f)));
+        out.extend(renamed.iter().flat_map(|l| other.orders_of(*l)).filter_map(|f| first.kept(f)));
+    }
+    out
+}
+
+/// The candidate of a lost order fact: the fact itself (a passed check as its order).
+fn weakened(f: &Fact) -> Option<Fact> {
+    match f {
+        Fact::Lt(..) | Fact::Le(..) => Some(f.clone()),
+        Fact::Checked { index, len, .. } => Some(Fact::Lt(index.clone(), len.clone())),
+        _ => None,
+    }
+}
+
+/// Whether the state says the opposite of the order fact `f` (the other branch of the comparison): no need to
+/// search for it there.
+fn refuted(f: &Fact, state: &State) -> bool {
+    match f {
+        Fact::Lt(x, y) => {
+            state.contains(&Fact::Le(y.clone(), x.clone())) || state.contains(&Fact::Lt(y.clone(), x.clone()))
+        }
+        Fact::Le(x, y) => state.contains(&Fact::Lt(y.clone(), x.clone())),
+        _ => false,
+    }
+}
+
+/// The locals that a lost equality or constant gave another name: their order to other values is what remains.
+fn renamed_locals(f: &Fact) -> Vec<Local> {
+    match f {
+        Fact::Eq(a, b) => vec![*a, *b],
+        Fact::Const(a, _) => vec![*a],
+        _ => Vec::new(),
+    }
+}
+
+/// `x < y` (`strict`) or `x <= y` as a fact.
+pub(super) fn ordered(x: Val, y: Val, strict: bool) -> Fact {
+    if strict { Fact::Lt(x, y) } else { Fact::Le(x, y) }
+}
+
+/// What a state entails about orders: its order facts, and that an unsigned value is at least 0.
+struct Known<'a> {
+    order: Order,
+    unsigned: &'a dyn Fn(Local) -> bool,
+}
+
+impl<'a> Known<'a> {
+    fn new(s: &State, unsigned: &'a dyn Fn(Local) -> bool) -> Known<'a> {
+        Known { order: Order::new(s), unsigned }
+    }
+
+    /// The order facts between the local `l` and the values the facts put above or below it.
+    fn orders_of(&self, l: Local) -> Vec<Fact> {
+        let (order, l) = (&self.order, Val::L(l));
+        let above = order.neighbours(&l, true).into_iter().map(|(y, strict)| ordered(l.clone(), y, strict));
+        let below = order.neighbours(&l, false).into_iter().map(|(x, strict)| ordered(x, l.clone(), strict));
+        above.chain(below).collect()
+    }
+
+    /// Whether `x < y` (`strict`) or `x <= y` follows in this state.
+    fn holds(&self, x: &Val, y: &Val, strict: bool) -> bool {
+        let zero_below_unsigned =
+            || !strict && self.order.constant_of(x) == Some(0) && matches!(y, Val::L(l) if (self.unsigned)(*l));
+        self.order.may_hold(x, y) && self.order.holds(x, y, strict) || zero_below_unsigned()
+    }
+
+    /// The candidate `f` of the other state as this state entails it: itself, or `<=` where only that follows for
+    /// a strict order.
+    fn kept(&self, f: Fact) -> Option<Fact> {
+        match f {
+            Fact::Lt(x, y) if self.holds(&x, &y, true) => Some(Fact::Lt(x, y)),
+            Fact::Lt(x, y) | Fact::Le(x, y) if self.holds(&x, &y, false) => Some(Fact::Le(x, y)),
+            _ => None,
+        }
+    }
+}
