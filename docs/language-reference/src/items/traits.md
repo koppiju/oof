@@ -233,6 +233,11 @@ A trait impl is usable in a module if the trait and the type can both be named t
 method syntax `e.m()` additionally requires the trait to be *in scope*: declared in the current module, bound by
 `use` (explicitly or by wildcard), or part of the prelude (`Copy`, `Clone`).
 
+When a call finds no method only because the trait is not in scope, the error names the trait and offers the `use`
+item that imports it. This includes the traits of library modules the program does not use yet, if that module
+implements the trait for the receiver's type: `f.read_to_end(&mut out)` on a `fs::File` suggests
+`use std.io::{ Read }`.
+
 ### Method resolution
 
 For `e.m(args)`, at each step of automatic dereferencing (see [Methods](#methods)) the compiler looks for `m`:

@@ -9,7 +9,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::ExtConversion;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::resolver::Binding;
+use crate::passes::resolver::{Binding, ImplTarget, UnloadedTrait};
 use crate::passes::type_checker::Checker;
 use crate::utils::diag::{Diag, Fix};
 
@@ -35,6 +35,8 @@ impl Checker<'_> {
             self.convert_text_hint(d, ext, &name.name, has_args, receiver)
         } else if let Some(tr) = self.unimported_trait_with_method(ty, &name.name) {
             self.import_trait_hint(d, tr, &name.name, &ts)
+        } else if let Some(tr) = self.unloaded_trait_with_method(ty, &name.name) {
+            self.import_unloaded_trait_hint(d, &tr, &ts)
         } else if is_builtin_receiver(&kind) {
             d.note(format!(
                 "the methods of `{ts}` are those the standard library declares for it (in `std.str`, `std.string`, \
@@ -57,12 +59,10 @@ impl Checker<'_> {
     }
 
     /// A trait that is not in scope here, has a method `name` and is implemented for `ty` (the first by declaration
-    /// order if several are). Only the traits of the loaded modules are considered.
+    /// order if several are). Only the traits of the loaded modules are considered here; those of the other library
+    /// modules by [`Checker::unloaded_trait_with_method`].
     fn unimported_trait_with_method(&mut self, ty: TyId, name: &str) -> Option<DefId> {
-        let ty = self.resolve(ty);
-        if matches!(self.kind_of(ty), TyKind::Param { .. } | TyKind::Link { .. } | TyKind::Error) {
-            return None;
-        }
+        let ty = self.trait_hint_receiver(ty)?;
         let mut traits: Vec<DefId> =
             self.traits.keys().copied().filter(|t| !self.program.trait_in_scope(self.module, *t)).collect();
         traits.sort();
@@ -70,6 +70,42 @@ impl Checker<'_> {
             let member = self.program.children(*tr).iter().copied().find(|m| self.program.def(*m).name == name);
             let is_method = member.is_some_and(|m| self.fns.get(&m).is_some_and(|s| s.receiver.is_some()));
             is_method && self.implements(ty, *tr)
+        })
+    }
+
+    /// A trait of a library module the program does not load that has a method `name` and is implemented for `ty`
+    /// in its module (see [`crate::passes::resolver::Program::unloaded_trait_with_method`]).
+    fn unloaded_trait_with_method(&mut self, ty: TyId, name: &str) -> Option<UnloadedTrait> {
+        let ty = self.trait_hint_receiver(ty)?;
+        let target = match self.kind_of(ty) {
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } | TyKind::Ext { def, .. } => {
+                let d = self.program.def(def);
+                ImplTarget::Named { module: self.program.module(d.module).name.clone(), name: d.name.clone() }
+            }
+            _ => ImplTarget::other(&self.ty_str_qualified(ty)),
+        };
+        self.program.unloaded_trait_with_method(name, &target)
+    }
+
+    /// The receiver type `ty` (resolved) if a trait to import may be named for it: not a type parameter (whose
+    /// methods come from its bounds), a link or the error type.
+    fn trait_hint_receiver(&mut self, ty: TyId) -> Option<TyId> {
+        let ty = self.resolve(ty);
+        let excluded = matches!(self.kind_of(ty), TyKind::Param { .. } | TyKind::Link { .. } | TyKind::Error);
+        (!excluded).then_some(ty)
+    }
+
+    /// The note and fix of a method of the trait `tr` of a module the program does not load, which the receiver
+    /// type (written `ts`) implements there: import the trait (which loads its module).
+    fn import_unloaded_trait_hint(&self, d: Diag, tr: &UnloadedTrait, ts: &str) -> Diag {
+        let (trait_name, module) = (&tr.name, &tr.module);
+        d.note(format!(
+            "`{ts}` implements the trait `{trait_name}` of the module `{module}`, but a trait's methods can be called \
+             only where the trait is in scope, and this program does not use `{module}`"
+        ))
+        .fix(Fix {
+            title: format!("import the trait: `{}`", tr.use_line()),
+            edits: vec![self.program.import_line_edit(self.module, tr.use_line())],
         })
     }
 
