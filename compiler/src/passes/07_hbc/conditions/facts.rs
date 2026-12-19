@@ -18,7 +18,7 @@
 //! array. A slice made from a link to a sequence, and a copy of a link to one, have its length; an unsigned remainder
 //! is below the divisor. A new growable array is empty and a `push` adds one to the length of its array; assigning a
 //! constant to a local restates the constant lengths relative to it, so that a loop pushing once per round of its
-//! counter keeps `len = counter`.
+//! counter keeps `len = counter`. A midpoint `lo + (hi - lo) / 2` of unsigned values lies between them.
 //!
 //! Integer constants (and `u1`, `char`) are [`Val::Int`]; facts between integers are normalized to non-strict
 //! constraints (`a < b` is `a <= b - 1`).
@@ -32,6 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::super::summaries::{destroyed_places, runs_destructors};
 use super::super::lengths::{Lengths, Resize, replaces};
+use super::super::midpoint::{Form, Midpoints};
 use super::super::types::TypeRel;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::hir::Intrinsic;
@@ -182,6 +183,8 @@ pub(crate) struct Facts<'r> {
     addressed: HashSet<Local>,
     /// what may change the lengths of the body's sequences (the rules of the bounds analysis)
     lengths: Lengths<'r>,
+    /// the midpoints of unsigned values the body computes
+    midpoints: Midpoints,
     /// the conditions of the variables (D148) the body can see, each with the variable's place: they hold wherever
     /// the variable can be read, since every write establishes them
     pub axioms: Vec<(Place, CondExpr<Place>)>,
@@ -194,6 +197,7 @@ impl<'r> Facts<'r> {
             body,
             addressed: body.addressed_locals(),
             lengths: Lengths::new(rel, body),
+            midpoints: Midpoints::new(rel, body),
             axioms: axioms(rel, body),
         }
     }
@@ -250,6 +254,18 @@ impl<'r> Facts<'r> {
         }
         let p = self.normalize(s, p);
         self.trackable(&p).then_some(Val::Len(p))
+    }
+
+    /// `dest = rv` computes the midpoint `lo + (hi - lo) / 2` of `lo` and `hi` ([`Midpoints`]): `lo <= dest <= hi`.
+    /// (`(lo + hi) / 2` is between them only where `lo <= hi`, which these facts cannot decide; it gets none.)
+    fn midpoint_facts(&self, s: &State, dest: &Place, rv: &Rvalue) -> Vec<Fact> {
+        let halved = dest.whole_local().and_then(|d| self.midpoints.of(d, rv)).filter(|m| m.form == Form::Halved);
+        let Some(m) = halved else { return Vec::new() };
+        let val = |l: Local| self.place_val(s, &Place::local(l));
+        let (Some(lo), Some(hi), Some(mid)) = (val(m.lo), val(m.hi), self.place_val(s, dest)) else {
+            return Vec::new();
+        };
+        vec![Fact::Le { a: lo, b: mid.clone(), k: 0, strict: false }, Fact::Le { a: mid, b: hi, k: 0, strict: false }]
     }
 
     /// The lengths known as constants (`len(P) = m`) as facts relative to `d`, which now holds the constant `c`:
@@ -381,7 +397,8 @@ impl<'r> Facts<'r> {
         }
         let reads = rv.operands().into_iter().filter_map(Operand::place).chain(rv.place());
         let reads_old = reads.map(|p| self.normalize(s, p)).any(|p| p.may_overlap(&target));
-        let generated = if reads_old { Vec::new() } else { self.generated(s, dest, rv) };
+        let mut generated = if reads_old { Vec::new() } else { self.generated(s, dest, rv) };
+        generated.extend(self.midpoint_facts(s, dest, rv));
         self.write(s, dest);
         s.extend(generated);
     }
@@ -506,8 +523,13 @@ impl<'r> Facts<'r> {
                 None => Vec::new(),
             },
 
+            // `a[..]`: the slice has the length of the sequence (of the growable array whose element storage `*a`
+            // it is taken of)
             Rvalue::SliceOf { place, lo: Operand::Const(Const::Int { value: 0, .. }), hi: None, .. } => {
-                let (Some(slice), Some(len)) = (self.len_val(s, dest), self.len_val(s, place)) else { return Vec::new() };
+                let seq = self.lengths.sequence_of_link(place).unwrap_or_else(|| place.clone());
+                let (Some(slice), Some(len)) = (self.len_val(s, dest), self.len_val(s, &seq)) else {
+                    return Vec::new();
+                };
                 vec![Fact::same(slice, len)]
             }
             _ => Vec::new(),

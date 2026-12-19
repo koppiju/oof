@@ -9,6 +9,8 @@
 //!   built a new growable array: `new` (or a literal) gives 0, a `push` adds one, `i = 0` makes a constant length
 //!   relative to `i`, and `i = i + 1` (exact) takes one off a relative one, so a loop that pushes once per round of
 //!   its counter keeps `len = i` (mechanized as the loop invariant `push_loop_len` of the bounds model),
+//! - for a midpoint `mid = lo + (hi - lo) / 2` (or `(lo + hi) / 2` where `lo <= hi` is known) of unsigned values
+//!   (`midpoint`): `lo <= mid <= hi`, and `mid < hi` where `lo < hi` is known,
 //! - `Cmp(c, op, x, y)`: the boolean `c` holds `x op y` for a comparison `op` (`<`, `<=`, `>`, `>=`), or its negation
 //!   (`c = !d` of such a `d`),
 //! - `Lt(x, y)`, `Le(x, y)`: `x < y` / `x <= y` holds: on the edges of a branch on a compared boolean (the `false`
@@ -57,6 +59,7 @@ use self::hints::Hints;
 use self::order::Order;
 use super::dataflow::forward;
 use super::lengths::{Lengths, Resize, replaces};
+use super::midpoint::{Form, Midpoints};
 use super::summaries::{destroyed_places, runs_destructors};
 use super::types::TypeRel;
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
@@ -214,11 +217,13 @@ pub(crate) struct Bounds<'r> {
     pub body: &'r Body,
     /// what may change the lengths of the body's sequences
     lengths: Lengths<'r>,
+    /// the midpoints of unsigned values the body computes
+    midpoints: Midpoints,
 }
 
 impl<'r> Bounds<'r> {
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body) -> Bounds<'r> {
-        Bounds { rel, body, lengths: Lengths::new(rel, body) }
+        Bounds { rel, body, lengths: Lengths::new(rel, body), midpoints: Midpoints::new(rel, body) }
     }
 
     fn val(op: &Operand) -> Option<Val> {
@@ -376,9 +381,11 @@ impl<'r> Bounds<'r> {
                     _ => vec![],
                 };
                 let counted = counted_up(s, d, rv);
+                let between = self.midpoint_facts(s, d, rv);
                 Self::kill_local(s, d);
                 s.extend(generated);
                 s.extend(counted);
+                s.extend(between);
             }
             StatementKind::SetNone(p) => self.write(s, p),
             // a dead local keeps the value it had (facts about it stay true); it gets a new value only after
@@ -414,6 +421,22 @@ impl<'r> Bounds<'r> {
         {
             s.insert(Fact::Checked { index, len, by: op.id });
         }
+    }
+
+    /// `d = rv` computes a midpoint of `lo` and `hi` ([`Midpoints`]): `lo <= d <= hi` (for `(lo + hi) / 2` only where
+    /// `lo <= hi` is known), and `d < hi` where `lo < hi` is known.
+    fn midpoint_facts(&self, s: &State, d: Local, rv: &Rvalue) -> Vec<Fact> {
+        let Some(m) = self.midpoints.of(d, rv) else { return Vec::new() };
+        let (lo, hi, mid) = (Val::L(m.lo), Val::L(m.hi), Val::L(d));
+        let order = Order::new(s);
+        let mut out = Vec::new();
+        if m.form == Form::Halved || order.holds(&lo, &hi, false) {
+            out.extend([Fact::Le(lo.clone(), mid.clone()), Fact::Le(mid.clone(), hi.clone())]);
+        }
+        if order.holds(&lo, &hi, true) {
+            out.push(Fact::Lt(mid, hi));
+        }
+        out
     }
 
     /// The facts of a boolean `d` that holds the comparison `cmp`: the comparison, and the facts that hold now, which

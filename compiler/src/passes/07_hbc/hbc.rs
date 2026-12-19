@@ -26,6 +26,7 @@
 //! | [`lifetime`] | `L`, `R` (links into locals, regions of owned heap storage, counted heap root types, refutation), `l` |
 //! | [`access`] | `A` (the views that may be held on the root of the access: private roots, root types), `a` (also of contexts) |
 //! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `A` conflicting with contexts |
+//! | [`midpoint`] | midpoints `lo + (hi - lo) / 2` and `(lo + hi) / 2` of unsigned values (for `bounds`, `conditions`) |
 //! | [`lengths`] | what may change the length of a sequence (shared by `bounds` and `conditions`) |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence, an earlier check of the same values) |
 //! | [`assumptions`] | `S` (the checks of `assume` statements: proven if the condition is known to be true) |
@@ -81,6 +82,7 @@ pub(crate) mod global_writes;
 pub(crate) mod lengths;
 pub(crate) mod lifetime;
 pub(crate) mod linear_globals;
+pub(crate) mod midpoint;
 pub(crate) mod ownership;
 pub(crate) mod promises;
 pub(crate) mod ranges;

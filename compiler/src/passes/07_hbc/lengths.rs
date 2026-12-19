@@ -9,8 +9,9 @@
 //!   reached through a dereference, is a global, or is a growable array in a local whose own storage is linked. The
 //!   handle of a growable array in a local that no link points into changes only by writes to the local, and the
 //!   length of a slice is part of its value ([`Lengths::volatile`]).
-//! - `push` and `pop` run no code of the program and change the length of their own array only; through a link, that
-//!   array may be any volatile one of the same type ([`Resize`]).
+//! - `push` and `pop` run no code of the program and change the length of their own array only; through a link (or in
+//!   a global), that array may be any volatile one of the same type ([`Resize`]). A push to a local array, even one
+//!   whose address is taken, names that array: no other place is it.
 
 use std::collections::HashSet;
 
@@ -74,19 +75,20 @@ impl<'r> Lengths<'r> {
             return None;
         }
         let Some(arg) = args.first().and_then(Operand::place) else {
-            return Some(Resize { buffer: None, ty: None, volatile: true });
+            return Some(Resize { buffer: None, ty: None, aliased: true });
         };
         let linked = self.place_kind(arg).is_some_and(|k| matches!(k, TyKind::Link { .. }));
         let buffer = if linked { arg.project(Projection::Deref) } else { arg.clone() };
-        let (ty, volatile) = (self.rel.place_ty(&self.body.locals, &buffer), self.volatile(&buffer));
-        Some(Resize { buffer: Some(buffer), ty, volatile })
+        let ty = self.rel.place_ty(&self.body.locals, &buffer);
+        let aliased = buffer.has_deref() || buffer.global.is_some();
+        Some(Resize { buffer: Some(buffer), ty, aliased })
     }
 
     /// Whether the resize `r` may change the length of the sequence at `q`: it is that array, or `r` goes through a
-    /// link and `q` is a volatile array of the same type.
+    /// link (or into a global) and `q` is a volatile array of the same type.
     pub fn resized(&self, r: &Resize, q: &Place) -> bool {
         let same_type = || r.ty.is_none() || self.rel.place_ty(&self.body.locals, q).is_none_or(|u| Some(u) == r.ty);
-        r.buffer.as_ref().is_none_or(|b| replaces(b, q)) || (r.volatile && self.volatile(q) && same_type())
+        r.buffer.as_ref().is_none_or(|b| replaces(b, q)) || (r.aliased && self.volatile(q) && same_type())
     }
 
     /// The length a link to `place` gives a slice: the growable array whose element storage `*v` it points to, or the
@@ -106,11 +108,12 @@ impl<'r> Lengths<'r> {
     }
 }
 
-/// A `push` or `pop`: the array it resizes (`None`: not known) with its type, and whether that array is volatile.
+/// A `push` or `pop`: the array it resizes (`None`: not known) with its type, and whether another place may name
+/// that array (it is reached through a link or is a global).
 pub(crate) struct Resize {
     buffer: Option<Place>,
     ty: Option<TyId>,
-    volatile: bool,
+    aliased: bool,
 }
 
 impl Resize {

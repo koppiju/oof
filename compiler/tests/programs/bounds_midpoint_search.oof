@@ -1,0 +1,19 @@
+//@ run
+// Binary search by halving: `mid = lo + (hi - lo) / 2` lies below `hi` where `lo < hi`, and the precondition keeps
+// `hi` at most the length, so the accesses need no bounds checks, and the recursive calls meet the precondition.
+use std.io
+
+?usize find([]i64 a, i64 x, usize lo, usize hi: hi <= a.len) {
+    if lo >= hi { return none }
+    mid := lo + (hi - lo) / 2
+    if a[mid] < x { return find(a, x, mid + 1, hi) }
+    if a[mid] > x { return find(a, x, lo, mid) }
+    some(mid)
+}
+
+u8 main() {
+    v := [1 as i64, 3, 5, 7, 9, 11]
+    s := v[..]
+    io::println(f"{find(s, 7, 0, s.len) ?? 99} {find(s, 4, 0, s.len) ?? 99}")
+    0
+}
