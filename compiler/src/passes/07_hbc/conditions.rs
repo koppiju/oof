@@ -27,6 +27,7 @@
 //! the obligation talked about (the argument places are not written between the obligation and the call), and a
 //! function pointer's type carries the conditions of every function it may point to (`type_checker::coerce`).
 
+mod computed;
 mod entail;
 mod facts;
 mod terms;
@@ -410,18 +411,9 @@ fn known(cx: &Facts, s: &State, query: &[&Val], exclude: Option<&Place>) -> Know
         }
     }
     let known = Known::new(facts.iter(), nums.clone());
-    // a value computed from values that are the same as constants is the constant result (`t = n * n` with `n = 3`)
-    let folded: Vec<facts::Fact> = facts
-        .iter()
-        .filter_map(|f| match f {
-            facts::Fact::Op { d, op, a, b } => {
-                let v = op.apply(known.constant(a)?, known.constant(b)?)?;
-                Some(facts::Fact::same(d.clone(), Val::Int(v)))
-            }
-            _ => None,
-        })
-        .collect();
-    if folded.is_empty() { known } else { Known::new(facts.iter().chain(&folded), nums) }
+    // the constants and bounds of the values of arithmetic (`t = n * n` with `n = 3` is 9)
+    let computed = computed::computed_facts(&facts, &known);
+    if computed.is_empty() { known } else { Known::new(facts.iter().chain(&computed), nums) }
 }
 
 /// The facts of the conditions of the variables the state or the query mention (a variable that is read is

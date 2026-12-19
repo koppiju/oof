@@ -1,0 +1,16 @@
+//@ panic: division by zero
+// The counter restarts from `lo`, which the loop sets to 0: `1 <= lo` holds before the loop only, and the second
+// round divides by 0.
+u32 f(u32 x, u32 n) {
+    mut u32 s = 0
+    mut lo := 1u32
+    mut i := lo
+    while i < n {
+        s +%= x / i
+        lo = 0
+        i = lo
+    }
+    s
+}
+
+u8 main() { f(7, 10) as u8 }

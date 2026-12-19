@@ -8,8 +8,8 @@
 //!
 //! *Floats.* A float may be NaN, which is not even equal to itself: two copies of a float are the same value, but
 //! `x <= x` does not hold. Order edges between floats only come from comparisons that held (no NaN involved),
-//! constants are never NaN, and the path from a float to itself is not assumed to be empty. `x != y` holds for NaN,
-//! so a difference fact needs no such care.
+//! constants are never NaN, and the path from a float that is not a constant to itself is not assumed to be empty.
+//! `x != y` holds for NaN, so a difference fact needs no such care.
 //!
 //! *Contradictions.* A negative cycle (`a < a`) means that no execution reaches the point: everything holds there.
 
@@ -135,7 +135,8 @@ impl Known {
         }
     }
 
-    fn rep(&self, v: &Val) -> Val {
+    /// The representative of the class of the values that are the same as `v`.
+    pub fn rep(&self, v: &Val) -> Val {
         self.same.get(v).cloned().unwrap_or_else(|| v.clone())
     }
 
@@ -200,6 +201,20 @@ impl Known {
     }
 }
 
+impl Known {
+    /// The constant bounds `lo <= v <= hi` that follow for each of `vals` (at least those of its type, if it has a
+    /// kind of number), or `None` if the point is unreachable (contradictory facts). A bound is the tightest of the
+    /// paths between the value and the constants: `v <= c + k` gives `v <= c + k`, `c <= v + k` gives `c - k <= v`.
+    pub fn bounds(&self, vals: &[&Val]) -> Option<Vec<(Option<i128>, Option<i128>)>> {
+        let reps: Vec<Val> = vals.iter().map(|v| self.rep(v)).collect();
+        let graph = Graph::new(self, &reps.iter().collect::<Vec<_>>());
+        if self.contradictory || graph.contradictory() {
+            return None;
+        }
+        Some(reps.iter().map(|v| graph.constant_bounds(v)).collect())
+    }
+}
+
 /// The representative of `v` among the values that are the same.
 fn find(parent: &FxHashMap<Val, Val>, v: &Val) -> Val {
     let mut r = v.clone();
@@ -217,12 +232,11 @@ struct Graph {
 
 impl Graph {
     fn new(known: &Known, query: &[&Val]) -> Graph {
-        let mut nodes: Vec<Val> = query.iter().map(|v| (*v).clone()).collect();
-        for (a, b, _) in &known.edges {
-            for v in [a, b] {
-                if !nodes.contains(v) {
-                    nodes.push(v.clone());
-                }
+        // (one node per value: a query may name a value twice)
+        let mut nodes: Vec<Val> = Vec::new();
+        for v in query.iter().copied().chain(known.edges.iter().flat_map(|(a, b, _)| [a, b])) {
+            if !nodes.contains(v) {
+                nodes.push(v.clone());
             }
         }
         // the bounds of the integer values, as constants
@@ -245,8 +259,13 @@ impl Graph {
                 d[i][j] = Some(w);
             }
         };
+        // every value but a float that may be NaN is at most itself (a float constant is a number: `0.0 != 0.0` fails)
         for (i, v) in nodes.iter().enumerate() {
-            if !matches!(v, Val::Float(_)) && known.nums.get(v) != Some(&Num::Float) {
+            let reflexive = match v {
+                Val::Float(bits) => !f64::from_bits(*bits).is_nan(),
+                _ => known.nums.get(v) != Some(&Num::Float),
+            };
+            if reflexive {
                 dist[i][i] = Some(Weight { k: 0, strict: false });
             }
         }
@@ -305,6 +324,28 @@ impl Graph {
         self.dist[i][j].is_some_and(|w| w.implies(Weight { k, strict: false }))
     }
 
+    /// The tightest constant bounds of the value `v` (a node of the graph): `(lo, hi)` with `lo <= v <= hi`.
+    fn constant_bounds(&self, v: &Val) -> (Option<i128>, Option<i128>) {
+        if let Val::Int(c) = v {
+            return (Some(*c), Some(*c));
+        }
+        let Some(i) = self.position(v) else { return (None, None) };
+        let (mut lo, mut hi) = (None::<i128>, None::<i128>);
+        for (j, node) in self.nodes.iter().enumerate() {
+            let Val::Int(c) = *node else { continue };
+            // (integer constraints are never strict)
+            if let Some(w) = self.dist[i][j].filter(|w| !w.strict) {
+                let bound = c.saturating_add(w.k);
+                hi = Some(hi.map_or(bound, |h| h.min(bound)));
+            }
+            if let Some(w) = self.dist[j][i].filter(|w| !w.strict) {
+                let bound = c.saturating_sub(w.k);
+                lo = Some(lo.map_or(bound, |l| l.max(bound)));
+            }
+        }
+        (lo, hi)
+    }
+
     fn position(&self, v: &Val) -> Option<usize> {
         self.nodes.iter().position(|x| x == v)
     }
@@ -336,6 +377,21 @@ mod tests {
         // unsigned values are not negative
         let k = known(&[], &[(at(1), U32)]);
         assert_eq!(k.compare(CmpOp::Ge, &at(1), &Val::Int(0), false), Truth::Holds);
+    }
+
+    #[test]
+    fn constant_bounds_follow_from_orders_and_type_bounds() {
+        // _1 < 7, _2 == _1 + 3 (two orders), _3 a copy of 4
+        let facts = [
+            Fact::Le { a: at(1), b: Val::Int(7), k: -1, strict: false },
+            Fact::Le { a: at(2), b: at(1), k: 3, strict: false },
+            Fact::Le { a: at(1), b: at(2), k: -3, strict: false },
+            Fact::Same(at(3), Val::Int(4)),
+        ];
+        let k = known(&facts, &[(at(1), U32), (at(2), U32), (at(4), U32)]);
+        let bounds = k.bounds(&[&at(1), &at(2), &at(3), &at(4), &at(5)]);
+        let all = (Some(0), Some(u32::MAX as i128));
+        assert_eq!(bounds, Some(vec![(Some(0), Some(6)), (Some(3), Some(9)), (Some(4), Some(4)), all, (None, None)]));
     }
 
     #[test]

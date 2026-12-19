@@ -1,0 +1,14 @@
+//@ panic: division by zero
+// The counter starts at 2 but is decreased in the loop: the lower bound of the start does not hold for the second
+// round, which divides by 0.
+u32 f(u32 x, u32 n) {
+    mut u32 s = 0
+    mut i := 2u32
+    while i < n {
+        s +%= x / i
+        i -= 2
+    }
+    s
+}
+
+u8 main() { f(7, 10) as u8 }

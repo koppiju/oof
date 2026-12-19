@@ -660,3 +660,57 @@ fn results_that_are_elements_of_a_parameter_are_in_the_range_of_the_argument() {
     // the argument is not a constant array
     rejected(&format!("{DAY}u32 slot([]u32 s, usize i) {{ s[i] }}\nu32 f([]u32 v) {{ day(slot(v, 0)) }}\nu8 main() {{ 0 }}"), unproven);
 }
+
+const UDIV: &str = "u32 udiv(u32 a, u32 b: b != 0) { a / b }\n";
+
+/// A counter that the loop only increments keeps its lower bound at the loop head (`facts::weakening`): the body of
+/// `for d in lo..hi` knows `lo <= d < hi`.
+#[test]
+fn loop_counters_keep_their_lower_bounds() {
+    let f = |body: &str| format!("{UDIV}u32 f(u32 x, u32 a, u32 n) {{ mut u32 s = 0\n {body}\n s }}\nu8 main() {{ 0 }}");
+    proven(&f("for d in 2..n { s = udiv(x, d) }"));
+    proven(&f("for d in 1..=n { s = udiv(x, d) }"));
+    proven(&f("if a < 1 { return 0 }\n for d in a..n { s = udiv(x, d) }"));
+    proven(&f("mut i := 1u32\n while i <= n { s = udiv(x, i)\n i += 2 }"));
+    // `continue` and `break`, and an inner counter starting at the outer one
+    proven(&f("for d in 2..n { if d == a { continue }\n if d > x { break }\n s = udiv(x, d) }"));
+    proven(&f("for i in 1..n { for j in i..n { s = udiv(x, j) } }"));
+    // signed counters, and the upper bound of the test of the head
+    let signed = |pre: &str, range: &str| {
+        format!(
+            "i32 sdiv(i32 a, i32 b: {pre}) {{ a / b }}\n\
+             i32 f(i32 x) {{ mut i32 s = 0\n for i in {range} {{ s = sdiv(x, i) }}\n s }}\nu8 main() {{ 0 }}"
+        )
+    };
+    proven(&signed("b > 0 && b < 10", "1..10"));
+    let unproven = "is not known to hold";
+    // the lower bound may be 0, or ends with a write to it
+    rejected(&f("for d in a..n { s = udiv(x, d) }"), unproven);
+    rejected(&f("mut lo := 1u32\n mut i := lo\n while i < n { s = udiv(x, i)\n lo = 0\n i = lo }"), unproven);
+    // the counter is decreased or reset in the loop, or the variable is changed in the body
+    rejected(&f("for mut d in 2..n { d -= 2\n s = udiv(x, d) }"), unproven);
+    rejected(&f("mut i := 3u32\n while i < n { s = udiv(x, i)\n i -= 3 }"), unproven);
+    rejected(&f("mut i := 2u32\n while i < n { s = udiv(x, i)\n i = 0 }"), unproven);
+    rejected(&f("mut i := 2u32\n while i < n { s = udiv(x, i)\n i = a }"), unproven);
+    // a wrapping increment, and a write through a link to the counter
+    rejected(&f("mut i := 1u32\n while i < n { s = udiv(x, i)\n i +%= 4294967295 }"), unproven);
+    rejected(&f("mut i := 2u32\n while i < n { q := &mut i\n *q = a\n s = udiv(x, i)\n i += 1 }"), unproven);
+    // a signed range that includes 0
+    rejected(&signed("b != 0", "-3..3"), unproven);
+}
+
+/// A sum, difference or product of operands with constant bounds is bounded by the corners (`conditions::computed`):
+/// `(i + 1) * 5000` for `i < 16` is at most 80000.
+#[test]
+fn products_of_bounded_values_are_bounded() {
+    let g = "u64 g(u64 x: x <= 100000) { x }\n";
+    let f = |body: &str| format!("{g}u64 f(u64 n) {{ mut u64 s = 0\n {body}\n s }}\nu8 main() {{ 0 }}");
+    proven(&f("for i in 0..16u64 { s = g((i + 1) * 5000) }"));
+    proven(&f("if n < 21 { s = g(n * 5000 - 5000) }"));
+    proven(&f("if n < 7 { m := n + 3\n s = g(m * m * 1000) }"));
+    let unproven = "is not known to hold";
+    rejected(&f("for i in 0..21u64 { s = g((i + 1) * 5000) }"), unproven);
+    rejected(&f("for i in 0..n { s = g((i + 1) * 5000) }"), unproven);
+    // the bound of the loop changes in the body
+    rejected(&f("mut m := 16u64\n mut i := 0u64\n while i < m { s = g((i + 1) * 5000)\n m = 100\n i += 1 }"), unproven);
+}

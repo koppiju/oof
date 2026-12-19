@@ -1,0 +1,9 @@
+//@ compile-fail: the precondition `((i + 1) * 5000) <= 100000` of `scaled` is not known to hold here
+// For `i < 21` the product reaches 105000, more than the precondition of `scaled` allows.
+u64 scaled(u64 x: x <= 100000) { x / 1000 }
+
+u8 main() {
+    mut u64 s = 0
+    for i in 0..21u64 { s += scaled((i + 1) * 5000) }
+    s as u8
+}

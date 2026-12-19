@@ -1,0 +1,9 @@
+//@ panic: division by zero
+// A signed counter from -3 passes 0: its lower bound does not exclude 0.
+i32 f(i32 x) {
+    mut i32 s = 0
+    for d in -3..3 { s +%= x / d }
+    s
+}
+
+u8 main() { f(7) as u8 }

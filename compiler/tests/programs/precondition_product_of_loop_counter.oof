@@ -1,0 +1,14 @@
+//@ run
+//@ report: 0 checks
+// `i < 16` bounds `i + 1` by 16 and the product by 80000: the precondition of `scaled` holds, and neither the
+// increment nor the product can overflow.
+use std.io::println
+
+u64 scaled(u64 x: x <= 100000) { x / 1000 }
+
+u8 main() {
+    mut u64 s = 0
+    for i in 0..16u64 { s +%= scaled((i + 1) * 5000) }
+    println(f"{s}")
+    0
+}

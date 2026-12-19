@@ -96,6 +96,13 @@ point of a function:
   (`ok := x != 0 && y != 0; if ok { .. }`, also negated: `bad := x == 0; if !bad { .. }`);
 - copies (`y := x`), lengths (of arrays: their constant length), whole slices (`xs[..].len` is `xs.len`) and
   checked arithmetic with constants (`n - 1` is exactly one less than `n`; it would panic otherwise);
+- the bounds of loop counters (since 0.0.9, in the preview): a counter that a loop only increments keeps its start
+  as a lower bound, so the body of `for d in lo..hi` knows `lo <= d < hi` (also with `..=`, and for a `while` loop
+  with `i += 1`); `for d in 2..n { x / d }` divides without a check. A counter that the loop decreases or assigns
+  anew, and a start that the loop changes, give no bound;
+- the bounds of sums, differences and products of values with known bounds (since 0.0.9, in the preview): in
+  `for i in 0..16u64 { g((i + 1) * 5000) }` the argument is at most 80000, so `g(u64 x: x <= 100000)` needs no
+  test. Only constant bounds carry over; products of two unknown values stay unrelated (see above);
 - the function's own preconditions and the conditions of the variables it reads;
 - the results of the standard functions `max`, `min`, `clamp` and `saturating_pow` on integers (since 0.0.9):
   `n.max(1)` is at least 1 and at least `n`, `a.min(b)` at most both, `x.clamp(2, 9)` between 2 and 9, and a power

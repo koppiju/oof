@@ -34,6 +34,8 @@
 //! states are ordered sets, so that every choice made while iterating over a state (the value a dead one is renamed
 //! to in [`kill`], the target of a link in [`Facts::normalize`]) is the same in every run.
 
+mod weakening;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::summaries::{destroyed_places, runs_destructors};
@@ -958,10 +960,13 @@ impl<'r> Facts<'r> {
     /// a `u1` local that the other side shows to have the other value, and the implied facts of one side that the
     /// other side entails (it has the fact, or shows the local to have the other value: so a block reached again in a
     /// loop keeps what the parts of `a && b` showed). `implied`: at a loop head only the intersection is kept, so that
-    /// the in-states there only shrink.
+    /// the in-states there only shrink. Both kinds of join also keep the integer orders of `acc` that `new` implies in
+    /// another form ([`weakening`]: `lo <= i` at the head of a loop counting `i` up from `lo`), which keeps in-states
+    /// shrinking.
     pub fn join(&self, acc: &mut State, new: &State, implied: bool) -> bool {
         let before: &State = acc;
         let mut out: State = before.intersection(new).cloned().collect();
+        out.extend(self.weakened(before, new));
         if implied {
             let known = [self.known_bools(before), self.known_bools(new)];
             for (i, (x, y)) in [(before, new), (new, before)].into_iter().enumerate() {

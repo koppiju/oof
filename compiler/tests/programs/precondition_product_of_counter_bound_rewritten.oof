@@ -1,0 +1,15 @@
+//@ compile-fail: the precondition `((i + 1) * 5000) <= 100000` of `scaled` is not known to hold here
+// The loop raises its own bound `m` from 16 to 100: `i < 16` holds in the first round only.
+u64 scaled(u64 x: x <= 100000) { x / 1000 }
+
+u8 main() {
+    mut u64 s = 0
+    mut m := 16u64
+    mut i := 0u64
+    while i < m {
+        s += scaled((i + 1) * 5000)
+        m = 100
+        i += 1
+    }
+    s as u8
+}
