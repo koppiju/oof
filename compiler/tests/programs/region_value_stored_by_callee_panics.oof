@@ -1,0 +1,22 @@
+//@ panic: runtime check L0003 in work failed
+//@ report: 3 checks (with 2 bookkeeping operations)
+// A value taken out of an array the caller still links into stays as closed as that array when a callee stores
+// it into another one: the overwrite of what it owns keeps its lifetime check, which fails (`first` points
+// into the title).
+use std.io
+struct Todo(u64 id, [char] title)
+u0 add(&mut [Todo] into, Todo t) { into.push(t) }
+u0 work([Todo] y) {
+    mut z := y
+    mut own := new [Todo]
+    while some(t) = z.pop() { add(&mut own, t) }
+    for i in 0..own.len { own[i].title = "x".copy() }
+}
+u8 main() {
+    mut y := new [Todo]
+    y.push(Todo(1, "first".copy()))
+    first := &y[0].title[0]
+    work(y)
+    io::println(f"{*first}")
+    0
+}
