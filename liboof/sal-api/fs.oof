@@ -235,9 +235,10 @@ pub u0 create_dir([]char path) !FsErr
 pub struct Dir
 
 /// An entry of a directory, from `Dir::next`: the length of its name, which `next` wrote into the caller's buffer, and
-/// its kind.
+/// its kind as the listing reports it (a symbolic link is not followed), or `none` where the file system does not
+/// report kinds in listings: `symlink_metadata` tells it then.
 @copy
-pub struct DirEntry(pub usize name_len, pub FileKind kind)
+pub struct DirEntry(pub usize name_len, pub ?FileKind kind)
 
 /// Opens the directory `path` for reading its entries. The caller owns the returned handle and must close it. Errors:
 /// `NOT_FOUND`, `DENIED`, `NOT_DIR`, `TOO_MANY`, `INVALID`, `OTHER`.

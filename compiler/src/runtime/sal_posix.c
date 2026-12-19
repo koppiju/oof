@@ -199,8 +199,9 @@ int64_t oofsal_close(int32_t fd) {
     return close(fd) < 0 ? oofsal_fail() : 0;
 }
 
-/* The kinds of `FileKind` in liboof/sal/posix/fs.oof. */
-enum { OOFSAL_KIND_OTHER = 0, OOFSAL_KIND_FILE = 1, OOFSAL_KIND_DIR = 2, OOFSAL_KIND_SYMLINK = 3 };
+/* The kinds of `FileKind` in liboof/sal/posix/fs.oof, and the kind of a directory entry that the file system does not
+ * report (`DT_UNKNOWN`). */
+enum { OOFSAL_KIND_OTHER = 0, OOFSAL_KIND_FILE = 1, OOFSAL_KIND_DIR = 2, OOFSAL_KIND_SYMLINK = 3, OOFSAL_KIND_UNKNOWN = 4 };
 
 static uint8_t oofsal_kind(mode_t mode) {
     if (S_ISREG(mode)) return OOFSAL_KIND_FILE;
@@ -366,7 +367,8 @@ int64_t oofsal_open_dir(const char *path, size_t len, void **dir) {
 }
 
 /* The next entry of `dir` other than `.` and `..`: copies its name into `name` (`cap` bytes) and returns its
- * length, 0 at the end, `-OOFSAL_EINVALID` if the name does not fit; stores its kind in `*kind`. */
+ * length, 0 at the end, `-OOFSAL_EINVALID` if the name does not fit; stores its kind in `*kind`, `OOFSAL_KIND_UNKNOWN`
+ * where the file system does not report it in the listing. */
 int64_t oofsal_read_dir(void *dir, uint8_t *name, size_t cap, uint8_t *kind) {
     for (;;) {
         errno = 0;
@@ -386,6 +388,7 @@ int64_t oofsal_read_dir(void *dir, uint8_t *name, size_t cap, uint8_t *kind) {
         case DT_REG: *kind = OOFSAL_KIND_FILE; break;
         case DT_DIR: *kind = OOFSAL_KIND_DIR; break;
         case DT_LNK: *kind = OOFSAL_KIND_SYMLINK; break;
+        case DT_UNKNOWN: *kind = OOFSAL_KIND_UNKNOWN; break;
         default: *kind = OOFSAL_KIND_OTHER; break;
         }
         return (int64_t)n;

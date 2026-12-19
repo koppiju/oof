@@ -3,7 +3,7 @@ second line
 23 bytes, first 102, exists true
 size 23, a file: true
 after rename: false true
-entry b.txt
+entry b.txt, kind File, at true
 remove a full directory: NOT_EMPTY
 remove a directory as a file: IS_DIR
 cleaned up: true
@@ -28,6 +28,7 @@ create_dir_all through a file: true
 canonical: absolute true, same name true
 remove_dir_all on a file: NOT_DIR
 tree removed: true, link inside not followed: true
+listed: 1 file, 1 directory, 1 link to a directory
 root link removed alone: true, tree intact true
 tree with links removed: true, outside kept: keep, 1 entry
 read missing: NOT_FOUND
