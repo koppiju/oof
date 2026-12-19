@@ -1,0 +1,13 @@
+//@ panic: runtime check B0001 in main failed
+// The length of a slice is part of its value: a callee given a link to the slice may replace it with a shorter one.
+// The length read before the call does not bound the index after it, which is checked, and fails.
+u0 cut(&mut []u64 s, []u64 by) { *s = by }
+
+u8 main() {
+    long := new [1 as u64, 2, 3]
+    short := new [7 as u64]
+    mut []u64 s = long[..]
+    n := s.len
+    cut(&mut s, short[..])
+    s[n - 1] as u8
+}

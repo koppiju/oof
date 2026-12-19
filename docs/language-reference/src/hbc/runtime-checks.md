@@ -160,10 +160,11 @@ u0 bump([]mut i64 a, usize i) {
 ```
 
 What the compiler knows about a length survives the operations that cannot change it (*preview*): a call does not
-change the length of a growable array in a variable that no link points into (`&mut v` was never taken), nor the
-length of a slice (it is part of the slice); `push` and `pop` change only the length of their own array (and, through
-a link, possibly of another array of the same type reached through a link). An unsigned remainder `x % n` is below
-`n`, so `v[i % v.len]` and `for i in 0..n { .. v[(i * 7 + 3) % n] .. }` with `n := v.len` need no check.
+change the length of a growable array or a slice in a variable that no link points into (`&mut v` was never taken;
+the length of a slice is part of the slice, so only a write of the slice changes it); `push` and `pop` change only
+the length of their own array (and, through a link, possibly of another array of the same type reached through a
+link). An unsigned remainder `x % n` is below `n`, so `v[i % v.len]` and `for i in 0..n { .. v[(i * 7 + 3) % n] .. }`
+with `n := v.len` need no check.
 
 An index that a loop moves keeps the bounds the loop preserves (*preview*). Where an order between two values
 (`j <= i`, `i < a.len`) holds when the loop is entered and every round of the body re-establishes it, the compiler
