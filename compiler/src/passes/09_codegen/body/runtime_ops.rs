@@ -132,6 +132,7 @@ impl Cx<'_> {
                     release => format!("{release} /* {site} */"),
                 }
             }
+            RtOpKind::Replace { new, old } => format!("{} /* {site} */", self.replace_link(f, new, old)),
             RtOpKind::Expose { link, .. } => self.expose(f, link, &site),
             RtOpKind::CheckUnlinked { place } => self.check_unlinked(f, place, &format!("&{site}"), 0),
             RtOpKind::CheckBufferUnlinked { buffer } => {
@@ -191,6 +192,24 @@ impl Cx<'_> {
                 format!("oofrt_check_bounds((uint64_t)({i}), (uint64_t)({l}), &{site});")
             }
         }
+    }
+
+    /// The C statement of a store of the counted link in `new` over the counted link in `old`
+    /// (`RtOpKind::Replace`): the new link is retained and the old one released, unless both lie in the same root
+    /// (with the metadata in a table: unless they are the same address, which is cheaper to see).
+    fn replace_link(&mut self, f: &FnCx, new: &Place, old: &Place) -> String {
+        let (new, old) = (self.place(f, new), self.place(f, old));
+        let (Some(new_ty), Some(old_ty)) = (self.place_ty(&new), self.place_ty(&old)) else { return String::new() };
+        let retain = self.count_link("oofrt_retain", new_ty, &new.expr);
+        let release = self.count_link("oofrt_release", old_ty, &old.expr);
+        if retain.is_empty() || release.is_empty() {
+            return format!("{retain} {release}");
+        }
+        let same = match self.headers.metadata() {
+            Metadata::Table => format!("(const void *)({}) == (const void *)({})", new.expr, old.expr),
+            Metadata::Header => format!("{} == {}", self.link_root(new_ty, &new.expr), self.link_root(old_ty, &old.expr)),
+        };
+        format!("if (!({same})) {{ {retain} {release} }}")
     }
 
     /// The C statement that records the target of the link or slice in `link` with its root among the exposed

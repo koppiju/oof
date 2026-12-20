@@ -251,6 +251,30 @@ Bookkeeping is reported separately from checks because it can remain even where 
 is statically known not to conflict with anything inside its own block must still be registered if an access
 elsewhere — one that is checked dynamically — may run while the view is held.
 
+### Count fusion
+
+A link count is read only by lifetime checks, relocation checks, tests of `unlinked` and the isolation check of a
+context start. Between two of these, only the net change of the count matters. The compiler therefore also removes
+link counting *per use*: a link that is counted and released again before any check of its root can run is not
+counted at all.
+
+```oof
+u0 adopt(&mut Node n) {
+    mut ?&mut Node c = n.left                 // not counted: `c` ends before a `Node` can be destroyed
+    if some(cc) = &mut c { cc.parent = some(n) }
+}
+```
+
+This covers links held in variables for a few statements, links passed to a function that releases its parameter
+before anything can be destroyed, links a function returns to a caller that drops them again, and links moved from
+one field to another. The two ends of such a pair may lie on different paths and in different functions; they are
+removed only if every path through one end reaches the other end (or finds the link to be `none`) before a check
+of the link's root. A store of a link over a link (`x.parent = p`) that keeps its counting compares the two links
+first and counts nothing if they are the same.
+
+Counting that is removed this way disappears from the instrumentation report. Links into storage that several
+threads can reach at the same time (shared-mutable storage and the variables contexts use) are always counted.
+
 ## Failure
 
 A failed check panics. The panic message names the check's identifier from the instrumentation report, its source

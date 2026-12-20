@@ -255,9 +255,9 @@ fn rt_locals(op: &RtOpKind, used: &mut Vec<Local>) {
         | RtOpKind::EnterView { place: p, .. }
         | RtOpKind::ExitView { place: p, .. }
         | RtOpKind::CheckAccess { place: p, .. } => place_locals(p, used),
-        RtOpKind::Expose { link, pointer } => {
-            place_locals(link, used);
-            place_locals(pointer, used);
+        RtOpKind::Expose { link: p, pointer: q } | RtOpKind::Replace { new: p, old: q } => {
+            place_locals(p, used);
+            place_locals(q, used);
         }
         RtOpKind::SetParent { owner, parent_place } => {
             place_locals(owner, used);

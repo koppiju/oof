@@ -1,0 +1,139 @@
+//! Count fusion (`l` updates that no check can observe).
+
+use super::*;
+use crate::datastructures::ir::mir::{Local, RtOpKind, StatementKind};
+
+/// A tree node with a parent link, and the helpers the tests fuse.
+const TREE: &str = "struct Node(i64 key, ?*mut Node left, ?&mut Node parent)\n\
+    u0 adopt(&mut Node n) { mut ?&mut Node c = n.left\n if some(cc) = &mut c { cc.parent = some(n) } }\n\
+    &Node leftmost(&Node start) { mut &Node n = start\n mut u1 more = true\n \
+    while more { more = false\n if some(l) = &n.left { n = l\n more = true } }\n n }\n\
+    i64 first_key(&?*mut Node root) { mut ?&Node cur = none\n if some(r) = &*root { cur = some(leftmost(r)) }\n \
+    if some(n) = cur { return n.key }\n 0 }\n\
+    i64 checked(&mut Node n) { mut ?&mut Node c = n.left\n n.left = none\n if some(cc) = &mut c { return cc.key }\n 0 }\n";
+
+/// A program that uses every helper of [`TREE`]; `checked` keeps the links to a `Node` counted.
+fn tree() -> String {
+    format!(
+        "{TREE}u8 main() {{ mut ?*mut Node a = some(new Node(1, some(new Node(2, none, none)), none))\n\
+         if some(x) = &mut a {{ adopt(x) }}\n k := first_key(&a)\n if some(x) = &mut a {{ discard checked(x) }}\n\
+         a = none\n 0 }}"
+    )
+}
+
+impl Out {
+    /// The runtime operations left in the body of a function.
+    fn ops(&self, f: &str) -> Vec<&RtOpKind> {
+        let statements = self.mir.bodies[&self.def(f)].blocks.iter().flat_map(|b| &b.statements);
+        statements.filter_map(|st| if let StatementKind::Rt(op) = &st.kind { Some(&op.kind) } else { None }).collect()
+    }
+}
+
+#[test]
+fn a_link_released_before_any_check_is_not_counted() {
+    // `c` is retained when it is read from `n.left` and released at the end of `adopt`; nothing in between reads a
+    // count. Its address is taken, so it is no uncounted holder.
+    let o = run(&tree());
+    let adopt = o.verdicts("adopt", RtKind::LinkCount);
+    assert_eq!(adopt.iter().filter(|v| **v != Verdict::Proven).count(), 1, "only the stored parent link counts");
+}
+
+#[test]
+fn a_check_between_retain_and_release_keeps_the_count() {
+    // `n.left = none` destroys a `Node` while `c` holds a link to it: the check must see the count
+    let o = run(&tree());
+    assert!(o.ops("checked").iter().any(|op| matches!(op, RtOpKind::Retain { .. })));
+    // so the argument of `checked` arrives with its count too
+    assert!(o.ops("main").iter().any(|op| matches!(op, RtOpKind::Retain { .. })));
+}
+
+#[test]
+fn a_returned_link_comes_without_its_count() {
+    // `leftmost` retains the link it returns and `first_key` releases it after reading the key
+    let o = run(&tree());
+    assert!(o.all_proven("leftmost", RtKind::LinkCount));
+    assert!(o.all_proven("first_key", RtKind::LinkCount));
+    assert!(o.ops("leftmost").is_empty() && o.ops("first_key").is_empty());
+}
+
+/// A cache whose entries link to each other: links to the cache variable are counted (links found through it
+/// are stored in it), and `evict` destroys an `Entry`.
+const CACHE: &str = r#"
+struct Entry(i64 key, ?&mut Entry newer)
+struct Cache([*mut Entry] items, ?&mut Entry newest)
+
+impl Cache {
+    ?&mut Entry mut.find(i64 key) {
+        for i in 0..this.items.len {
+            if this.items[i].key == key { return some(&mut *this.items[i]) }
+        }
+        none
+    }
+
+    i64 mut.get(i64 key) {
+        if some(e) = this.find(key) {
+            this.newest = some(e)
+            return e.key
+        }
+        0
+    }
+
+    u0 mut.evict() {
+        this.newest = none
+        discard this.items.pop()
+    }
+}
+
+u8 main() {
+    mut c := Cache(new [*mut Entry], none)
+    c.items.push(new Entry(1, none))
+    k := c.get(1)
+    mut ?&Entry cur = c.newest
+    while some(e) = cur { cur = e.newer }
+    c.evict()
+    0
+}
+"#;
+
+#[test]
+fn links_held_across_calls_are_fused() {
+    // `main` retains the links it holds in `cur` while it calls `get`; the checks of the program (in `evict`) read the
+    // count of an `Entry` only after the loop, so the retains and their releases go. (The receivers of `get` and
+    // `evict` are uncounted link holders: their links need no count to begin with.)
+    let retains = |o: &Out, f: &str| o.ops(f).iter().filter(|op| matches!(op, RtOpKind::Retain { .. })).count();
+    let unfused = run_with(CACHE, super::super::Settings { count_fusion: false, ..HbcMode::Optimized.into() });
+    assert!(retains(&unfused, "main") >= 2, "the links in `cur` are retained without fusion");
+    let o = run(CACHE);
+    assert_eq!(retains(&o, "main"), 0);
+    for f in ["get", "evict"] {
+        let body = &o.mir.bodies[&o.def(f)];
+        assert!(body.uncounted_links.contains(&Local(1)), "the receiver of `{f}` is an uncounted link holder");
+    }
+}
+
+#[test]
+fn a_link_stored_over_a_link_is_compared_first() {
+    // `cc.parent = some(n)` retains `n` and releases the old parent: one operation that skips both for the same link
+    let o = run(&tree());
+    assert!(matches!(o.ops("adopt").as_slice(), [RtOpKind::Replace { .. }]));
+}
+
+#[test]
+fn fusion_can_be_turned_off() {
+    let settings = super::super::Settings { count_fusion: false, ..HbcMode::Optimized.into() };
+    let o = run_with(&tree(), settings);
+    assert!(o.ops("leftmost").iter().any(|op| matches!(op, RtOpKind::Retain { .. })));
+    assert!(o.ops("adopt").iter().all(|op| matches!(op, RtOpKind::Retain { .. })));
+}
+
+#[test]
+fn a_link_that_is_stored_on_one_path_stays_counted_on_all() {
+    // the copy of `n` is released at the end on one path and stored into the tree on the other: its retain stays
+    let o = run(&format!(
+        "{TREE}u0 maybe(&mut Node n, &mut Node m, u1 keep) {{ mut ?&mut Node l = some(m)\n \
+         if keep {{ n.parent = l }} }}\n\
+         u8 main() {{ mut a := new Node(1, none, none)\n mut b := new Node(2, none, none)\n \
+         maybe(&mut *a, &mut *b, true)\n discard checked(&mut *a)\n a.parent = none\n 0 }}"
+    ));
+    assert!(o.verdicts("maybe", RtKind::LinkCount).iter().any(|v| *v != Verdict::Proven));
+}

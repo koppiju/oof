@@ -40,37 +40,50 @@ pub struct Runner {
 
 impl Config {
     pub fn options(self) -> Options {
-        Options { hbc: self.hbc, ownership_repr: self.repr, metadata: self.metadata, ..Options::default() }
+        Options {
+            hbc: self.hbc,
+            ownership_repr: self.repr,
+            metadata: self.metadata,
+            no_count_fusion: !self.fusion,
+            ..Options::default()
+        }
     }
 
-    fn args(self) -> [&'static str; 3] {
+    fn args(self) -> [&'static str; 4] {
         [
             if self.hbc == HbcMode::Full { "full" } else { "optimized" },
             if self.repr == OwnershipRepr::Parent { "parent" } else { "label" },
             if self.metadata == Metadata::Table { "table" } else { "header" },
+            if self.fusion { "fused" } else { "unfused" },
         ]
     }
 
-    fn from_args(hbc: &str, repr: &str, metadata: &str) -> Option<Config> {
+    fn from_args(hbc: &str, repr: &str, metadata: &str, fusion: &str) -> Option<Config> {
         let hbc = match hbc {
             "full" => HbcMode::Full,
             "optimized" => HbcMode::Optimized,
             _ => return None,
         };
-        Some(Config { hbc, repr: OwnershipRepr::from_name(repr)?, metadata: Metadata::from_name(metadata)? })
+        let fusion = match fusion {
+            "fused" => true,
+            "unfused" => false,
+            _ => return None,
+        };
+        Some(Config { hbc, repr: OwnershipRepr::from_name(repr)?, metadata: Metadata::from_name(metadata)?, fusion })
     }
 }
 
-/// Entry point of the `compile-worker` subcommand: `<file> <exe> <full|optimized> <parent|label> <table|header>`. Prints the
+/// Entry point of the `compile-worker` subcommand:
+/// `<file> <exe> <full|optimized> <parent|label> <table|header> <fused|unfused>`. Prints the
 /// diagnostics to stderr and exits with 0 (compiled), [`EXIT_REJECTED`] or [`EXIT_CC_FAILED`]; a compiler panic exits
 /// with Rust's panic status.
 pub fn compile_worker(args: &[String]) -> i32 {
-    let [file, exe, hbc, repr, metadata] = args else {
-        eprintln!("usage: compile-worker <file> <exe> <full|optimized> <parent|label> <table|header>");
+    let [file, exe, hbc, repr, metadata, fusion] = args else {
+        eprintln!("usage: compile-worker <file> <exe> <full|optimized> <parent|label> <table|header> <fused|unfused>");
         return 2;
     };
-    let Some(config) = Config::from_args(hbc, repr, metadata) else {
-        eprintln!("unknown configuration `{hbc} {repr} {metadata}`");
+    let Some(config) = Config::from_args(hbc, repr, metadata, fusion) else {
+        eprintln!("unknown configuration `{hbc} {repr} {metadata} {fusion}`");
         return 2;
     };
     match compile(Path::new(file), Some(Path::new(exe)), config.options()) {
@@ -86,12 +99,12 @@ impl Runner {
     /// Compiles `source` in `config` and runs the result. `tag` distinguishes concurrent programs of one job.
     pub fn outcome(&self, source: &Path, config: Config, tag: &str) -> Outcome {
         let source = &source.canonicalize().unwrap_or_else(|_| source.to_path_buf());
-        let [hbc, repr, metadata] = config.args();
-        let name = format!("{tag}-{hbc}-{repr}-{metadata}");
+        let [hbc, repr, metadata, fusion] = config.args();
+        let name = format!("{tag}-{hbc}-{repr}-{metadata}-{fusion}");
         let exe = self.work_dir.join(&name);
         let log = self.work_dir.join(format!("{name}.compile"));
         let mut cmd = Command::new(std::env::current_exe().expect("own executable"));
-        cmd.arg("compile-worker").arg(source).arg(&exe).args([hbc, repr, metadata]);
+        cmd.arg("compile-worker").arg(source).arg(&exe).args([hbc, repr, metadata, fusion]);
         cmd.env("OOFC_CFLAGS", SANITIZER_CFLAGS).env("RUST_BACKTRACE", "0").env("LC_ALL", "C");
         let Some((status, _, stderr)) = run_with_timeout(cmd, &log, self.compile_timeout) else {
             return Outcome::CompilerTimeout;

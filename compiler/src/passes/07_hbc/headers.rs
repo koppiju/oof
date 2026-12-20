@@ -206,7 +206,10 @@ impl<'a> HeaderUses<'a> {
         match op {
             // counts are only read by the lifetime and relocation checks, which are collected themselves; an
             // exposure records the root word of a link and reads no field
-            RtOpKind::Retain { .. } | RtOpKind::Release { .. } | RtOpKind::Expose { .. } => {}
+            RtOpKind::Retain { .. }
+            | RtOpKind::Release { .. }
+            | RtOpKind::Replace { .. }
+            | RtOpKind::Expose { .. } => {}
             RtOpKind::CheckUnlinked { place } => {
                 let inspected = unlinked_test_roots(self.rel, body, place, &|_| false);
                 self.count.extend(&inspected.intersection(self.counted));

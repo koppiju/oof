@@ -6,6 +6,5 @@ main (main.oof:6)
          How to remove it: establish the condition by a test that the compiler sees (`if`, `while`), and remove the `assume` once the compiler proves it.
          Needs: l0001 in `max` main.oof:3:19   counts the link returned by `max` so that the `assume` in line 13 can test `unlinked(a)`
          Needs: l0002 in `max` main.oof:4:11   counts the link returned by `max` so that the `assume` in line 13 can test `unlinked(a)`
-         Needs: l0001  main.oof:12:17  counts the link `&a` passed to `max` so that the `assume` in line 13 can test `unlinked(a)`
 
-1 check (1 assumed, with 3 bookkeeping operations), 0 unsafe in 2 functions
+1 check (1 assumed, with 2 bookkeeping operations), 0 unsafe in 2 functions

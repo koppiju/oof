@@ -77,9 +77,9 @@ fn assume_and_its_bookkeeping_are_reported_only_on_request() {
     let (advice, summary) = check_output("assume_max/main.oof", &["--report"]);
     assert_eq!(advice.matches("Advice:").count(), 0, "{advice}");
     assert!(summary.contains("0 checks (with 0 bookkeeping operations)"), "{summary}");
-    assert!(summary.contains("3 of 3 runtime operations eliminated statically"), "{summary}");
+    assert!(summary.contains("4 of 4 runtime operations eliminated statically"), "{summary}");
     let (_, all) = check_output("assume_max/main.oof", &["--report=all"]);
-    assert!(all.contains("3 of 8 runtime operations eliminated statically"), "{all}");
+    assert!(all.contains("4 of 8 runtime operations eliminated statically"), "{all}");
 }
 
 /// D133: the link counts a test in an `assume` reads belong to the assumption's check, also those in other
@@ -104,7 +104,7 @@ fn assume_report_lists_the_bookkeeping_its_test_reads() {
         .flat_map(|i| i["entries"].as_array().unwrap())
         .filter(|e| e["kind"] == "bookkeeping")
         .collect();
-    assert_eq!(bookkeeping.len(), 3, "{json:#}");
+    assert_eq!(bookkeeping.len(), 2, "{json:#}");
     assert!(bookkeeping.iter().all(|e| e["observed_by"] == assumption), "{json:#}");
 }
 

@@ -191,6 +191,7 @@ fn rt(op: &RtOp, ty: &dyn Fn(TyId) -> String) -> String {
     let k = match &op.kind {
         RtOpKind::Retain { link } => format!("retain({})", place(link)),
         RtOpKind::Release { link } => format!("release({})", place(link)),
+        RtOpKind::Replace { new, old } => format!("replace({}, {})", place(new), place(old)),
         RtOpKind::Expose { link, pointer } => format!("expose({}, {})", place(link), place(pointer)),
         RtOpKind::CheckUnlinked { place: p } => format!("check_unlinked({})", place(p)),
         RtOpKind::CheckBufferUnlinked { buffer } => format!("check_buffer_unlinked({})", place(buffer)),

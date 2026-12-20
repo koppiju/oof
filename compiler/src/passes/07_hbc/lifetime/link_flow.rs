@@ -394,6 +394,7 @@ pub(crate) struct Sealing {
 pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
     match op {
         RtOpKind::Retain { link } | RtOpKind::Release { link } => vec![link],
+        RtOpKind::Replace { new, old } => vec![new, old],
         // records where the link points, reads no metadata: the links created again from the pointer are retained
         // themselves, with the targets the pointer carries
         RtOpKind::Expose { .. } => vec![],
@@ -996,7 +997,7 @@ impl<'r> LinkFlow<'r> {
                         link.whole_local().filter(|h| self.holder(*h)).map(|h| s.get(&h).cloned().unwrap_or_default());
                     ev(Event::Retain(op.id, t));
                 }
-                RtOpKind::Release { .. } => {}
+                RtOpKind::Release { .. } | RtOpKind::Replace { .. } => {}
                 // a lifetime check on the frame storage of a local (before a move out of it), like a checked
                 // destruction of the local; the test of `unlinked` on a part of the local does not inspect the frame
                 // storage (D159)

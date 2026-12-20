@@ -641,7 +641,7 @@ fn discharged(s: &State, st: &StatementKind) -> Vec<InstrId> {
 /// does not fail establishes its fact, a test establishes it under the condition of its result.
 fn rt_op(s: &mut State, op: &RtOp) {
     match &op.kind {
-        RtOpKind::Retain { .. } => kill(s, is_unlinked),
+        RtOpKind::Retain { .. } | RtOpKind::Replace { .. } => kill(s, is_unlinked),
         RtOpKind::EnterView { .. } => kill(s, |f| matches!(f, Fact::Unviewed(_))),
         RtOpKind::AcquireLocks { .. } => s.clear(),
         _ => {}

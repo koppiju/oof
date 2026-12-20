@@ -1,6 +1,6 @@
 //! The oracle: compiles a program in every configuration (hybrid borrow checking `full`/`optimized` × ownership
-//! representation `parent`/`label`, and with ownership parents also with the metadata of roots in headers instead of
-//! the table) with sanitizers, runs the executables and decides whether the compiler's guarantee is violated.
+//! representation `parent`/`label`, with ownership parents also with the metadata of roots in headers instead of
+//! the table, and the optimized analysis once without count fusion) with sanitizers, runs the executables and decides whether the compiler's guarantee is violated.
 //!
 //! The guarantee checked: a program that compiles never performs an unsafe memory access or leaks (sanitizers stay
 //! silent); all configurations behave identically (stdout, exit status, failing check), except that the optimized
@@ -25,28 +25,37 @@ pub struct Config {
     pub hbc: HbcMode,
     pub repr: OwnershipRepr,
     pub metadata: Metadata,
+    /// whether the optimized analysis fuses link-count updates (the compiler's default)
+    pub fusion: bool,
 }
 
 impl Config {
     /// The configuration with the metadata of roots in the table (the default of the compiler).
     const fn table(hbc: HbcMode, repr: OwnershipRepr) -> Config {
-        Config { hbc, repr, metadata: Metadata::Table }
+        Config { hbc, repr, metadata: Metadata::Table, fusion: true }
     }
 
     /// The configuration with ownership parents and the metadata of roots in headers.
     const fn headers(hbc: HbcMode) -> Config {
-        Config { hbc, repr: OwnershipRepr::Parent, metadata: Metadata::Header }
+        Config { hbc, repr: OwnershipRepr::Parent, metadata: Metadata::Header, fusion: true }
+    }
+
+    /// The optimized configuration that keeps every link-count update the other analyses leave
+    /// (`--no-count-fusion`).
+    const fn unfused() -> Config {
+        Config { fusion: false, ..Config::table(HbcMode::Optimized, OwnershipRepr::Parent) }
     }
 }
 
 /// Every configuration, the full instrumentation first.
-pub const CONFIGS: [Config; 6] = [
+pub const CONFIGS: [Config; 7] = [
     Config::table(HbcMode::Full, OwnershipRepr::Parent),
     Config::table(HbcMode::Full, OwnershipRepr::Label),
     Config::headers(HbcMode::Full),
     Config::table(HbcMode::Optimized, OwnershipRepr::Parent),
     Config::table(HbcMode::Optimized, OwnershipRepr::Label),
     Config::headers(HbcMode::Optimized),
+    Config::unfused(),
 ];
 
 impl fmt::Display for Config {
@@ -54,7 +63,8 @@ impl fmt::Display for Config {
         let hbc = if self.hbc == HbcMode::Full { "full" } else { "optimized" };
         let repr = if self.repr == OwnershipRepr::Parent { "parent" } else { "label" };
         let metadata = if self.metadata == Metadata::Header { "/header" } else { "" };
-        write!(f, "{hbc}/{repr}{metadata}")
+        let fusion = if self.fusion { "" } else { "/unfused" };
+        write!(f, "{hbc}/{repr}{metadata}{fusion}")
     }
 }
 
@@ -288,7 +298,11 @@ pub fn judge(outcomes: &[(Config, Outcome)]) -> Verdict {
     for hbc in [HbcMode::Full, HbcMode::Optimized] {
         let parent = Config::table(hbc, OwnershipRepr::Parent);
         // the other lowerings of the same program, with what a difference to the first one is called
-        let others = [(Config::table(hbc, OwnershipRepr::Label), "repr-divergence"), (Config::headers(hbc), "metadata-divergence")];
+        let mut others =
+            vec![(Config::table(hbc, OwnershipRepr::Label), "repr-divergence"), (Config::headers(hbc), "metadata-divergence")];
+        if hbc == HbcMode::Optimized {
+            others.push((Config::unfused(), "fusion-divergence"));
+        }
         for (other, kind) in others {
             if let (Some(Outcome::Ran(p)), Some(Outcome::Ran(o))) = (outcome(parent), outcome(other))
                 && p.observable() != o.observable()

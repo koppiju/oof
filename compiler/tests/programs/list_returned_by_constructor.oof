@@ -1,5 +1,5 @@
 //@ run
-//@ report: 3 checks (with 6 bookkeeping operations), 0 unsafe in 2 functions
+//@ report: 3 checks (with 5 bookkeeping operations), 0 unsafe in 2 functions
 // A list made by a function that returns it: the returned owners arrive in `l`, so the links that `push` and
 // `pop` store and read inside the list stay in its region, and destroying `l` at the end of `main` needs no
 // check. The checks of the overwrites in `push` and `pop` remain: they depend on the list's invariant.
