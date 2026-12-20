@@ -1,6 +1,7 @@
 //! The oracle: compiles a program in every configuration (hybrid borrow checking `full`/`optimized` × ownership
 //! representation `parent`/`label`, with ownership parents also with the metadata of roots in headers instead of
-//! the table, and the optimized analysis once without count fusion) with sanitizers, runs the executables and decides whether the compiler's guarantee is violated.
+//! the table and without the ownership walk along mirrored back links, and the optimized analysis once without
+//! count fusion) with sanitizers, runs the executables and decides whether the compiler's guarantee is violated.
 //!
 //! The guarantee checked: a program that compiles never performs an unsafe memory access or leaks (sanitizers stay
 //! silent); all configurations behave identically (stdout, exit status, failing check), except that the optimized
@@ -17,7 +18,7 @@ use std::fmt;
 use std::path::Path;
 
 use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr};
-use oof::datastructures::layout::Metadata;
+use oof::datastructures::layout::{Metadata, MirrorTier};
 
 /// A compiler configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,17 +28,19 @@ pub struct Config {
     pub metadata: Metadata,
     /// whether the optimized analysis fuses link-count updates (the compiler's default)
     pub fusion: bool,
+    /// how much the lowering uses mirrors (`--mirror-tier`)
+    pub mirrors: MirrorTier,
 }
 
 impl Config {
     /// The configuration with the metadata of roots in the table (the default of the compiler).
     const fn table(hbc: HbcMode, repr: OwnershipRepr) -> Config {
-        Config { hbc, repr, metadata: Metadata::Table, fusion: true }
+        Config { hbc, repr, metadata: Metadata::Table, fusion: true, mirrors: MirrorTier::Walk }
     }
 
     /// The configuration with ownership parents and the metadata of roots in headers.
     const fn headers(hbc: HbcMode) -> Config {
-        Config { hbc, repr: OwnershipRepr::Parent, metadata: Metadata::Header, fusion: true }
+        Config { hbc, repr: OwnershipRepr::Parent, metadata: Metadata::Header, fusion: true, mirrors: MirrorTier::Walk }
     }
 
     /// The optimized configuration that keeps every link-count update the other analyses leave
@@ -45,17 +48,24 @@ impl Config {
     const fn unfused() -> Config {
         Config { fusion: false, ..Config::table(HbcMode::Optimized, OwnershipRepr::Parent) }
     }
+
+    /// The configuration with ownership parents, the table and the mirror tier `mirrors`.
+    const fn mirrors(hbc: HbcMode, mirrors: MirrorTier) -> Config {
+        Config { mirrors, ..Config::table(hbc, OwnershipRepr::Parent) }
+    }
 }
 
 /// Every configuration, the full instrumentation first.
-pub const CONFIGS: [Config; 7] = [
+pub const CONFIGS: [Config; 9] = [
     Config::table(HbcMode::Full, OwnershipRepr::Parent),
     Config::table(HbcMode::Full, OwnershipRepr::Label),
     Config::headers(HbcMode::Full),
+    Config::mirrors(HbcMode::Full, MirrorTier::Off),
     Config::table(HbcMode::Optimized, OwnershipRepr::Parent),
     Config::table(HbcMode::Optimized, OwnershipRepr::Label),
     Config::headers(HbcMode::Optimized),
     Config::unfused(),
+    Config::mirrors(HbcMode::Optimized, MirrorTier::Off),
 ];
 
 impl fmt::Display for Config {
@@ -64,7 +74,11 @@ impl fmt::Display for Config {
         let repr = if self.repr == OwnershipRepr::Parent { "parent" } else { "label" };
         let metadata = if self.metadata == Metadata::Header { "/header" } else { "" };
         let fusion = if self.fusion { "" } else { "/unfused" };
-        write!(f, "{hbc}/{repr}{metadata}{fusion}")
+        let mirrors = match self.mirrors {
+            MirrorTier::Off => "/no-mirrors",
+            MirrorTier::Walk => "",
+        };
+        write!(f, "{hbc}/{repr}{metadata}{fusion}{mirrors}")
     }
 }
 
@@ -298,8 +312,11 @@ pub fn judge(outcomes: &[(Config, Outcome)]) -> Verdict {
     for hbc in [HbcMode::Full, HbcMode::Optimized] {
         let parent = Config::table(hbc, OwnershipRepr::Parent);
         // the other lowerings of the same program, with what a difference to the first one is called
-        let mut others =
-            vec![(Config::table(hbc, OwnershipRepr::Label), "repr-divergence"), (Config::headers(hbc), "metadata-divergence")];
+        let mut others = vec![
+            (Config::table(hbc, OwnershipRepr::Label), "repr-divergence"),
+            (Config::headers(hbc), "metadata-divergence"),
+            (Config::mirrors(hbc, MirrorTier::Off), "mirror-divergence"),
+        ];
         if hbc == HbcMode::Optimized {
             others.push((Config::unfused(), "fusion-divergence"));
         }

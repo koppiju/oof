@@ -30,7 +30,8 @@ impl Gen {
         let graph_fns: Vec<Vec<String>> = (1..=scenarios).map(|n| self.graph_scenario(n)).collect();
         let inserts = super::inserts::scenarios(self.seed, self.limits.insert_percent);
         let lendings = super::lending::scenarios(self.seed, self.limits.lend_percent);
-        let main = self.main_body(scenarios, inserts.len(), lendings.len());
+        let mirrors = self.mirror_scenarios(self.limits.mirror_percent);
+        let main = self.main_body(scenarios, inserts.len(), lendings.len(), mirrors.len());
 
         let mut out = vec!["use std.io".to_string(), "errset Err ( BAD, WORSE )".to_string()];
         out.extend(super::indexing::INDEX_HELPERS.iter().map(|s| s.to_string()));
@@ -49,6 +50,10 @@ impl Gen {
         if !lendings.is_empty() {
             out.extend(super::lending::LENDING_HELPERS.iter().map(|s| s.to_string()));
             out.extend(lendings.into_iter().flatten());
+        }
+        if !mirrors.is_empty() {
+            out.extend(self.mirror_items());
+            out.extend(mirrors.into_iter().flatten());
         }
         for (i, s) in self.structs.iter().enumerate() {
             let fields: Vec<String> = s.fields.iter().map(|(n, t)| format!("{t} {n}")).collect();
@@ -281,8 +286,9 @@ impl Gen {
     }
 
     /// The body of `main`; it first runs the graph scenarios `fg_run1..=fg_run<scenarios>`, the insert scenarios
-    /// `fl_run1..=fl_run<inserts>` and the lending scenarios `ld_run1..=ld_run<lendings>`.
-    fn main_body(&mut self, scenarios: usize, inserts: usize, lendings: usize) -> Vec<String> {
+    /// `fl_run1..=fl_run<inserts>`, the lending scenarios `ld_run1..=ld_run<lendings>` and the mirror scenarios
+    /// `fm_run1..=fm_run<mirrors>`.
+    fn main_body(&mut self, scenarios: usize, inserts: usize, lendings: usize, mirrors: usize) -> Vec<String> {
         let callable = self.fns.len();
         self.begin_fn(FnCtx { callable, is_main: true, ..FnCtx::default() }, 0);
         self.line("mut i32 cs = 0");
@@ -295,6 +301,9 @@ impl Gen {
         }
         for n in 1..=lendings {
             self.line(format!("cs = (cs + ld_run{n}()) % 1000"));
+        }
+        for n in 1..=mirrors {
+            self.line(format!("cs = (cs + fm_run{n}()) % 1000"));
         }
         let n = self.limits.statements.saturating_sub(self.emitted).max(6);
         self.limits.statements = self.emitted + n;

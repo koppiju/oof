@@ -128,6 +128,12 @@ a heap allocation into a local variable or temporary makes it an ownership root.
 update: their allocations are ownership roots before and after. `push`, `replace` and `swap` into storage inside a heap
 allocation are subject to the ownership check like assignments.
 
+Where an allocation has a back link to its owner — a link field whose target has an owner field of the
+allocation's type, like `prev` and `next` — the walk needs no stored parent: if `x.prev` is `p` and `p.next` owns
+`x`, then `p` is the parent of `x`. The check follows such *mirrored* back links and reads the stored parent
+only where the mirror is missing (`runtime-checks.md`, "Mirrored links"). An owner field that mirrors a back link
+reads `none` as soon as its owner has been moved out.
+
 ## Representations
 
 At the moment X is installed it is an ownership root in almost all cases: its owner has just been moved out of its

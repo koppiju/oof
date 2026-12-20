@@ -49,6 +49,7 @@
 //! | [`versioning`] | overflow and bounds checks of index arithmetic in range loops (guarded unchecked loop copies) |
 //! | [`headers`] | the header fields the remaining operations use, per heap root type (not in the table) |
 //! | [`stack`] | stack use: recursion with a proven depth, and the stack checks (`P`) of the other cycles of the call graph (in every mode, not in the table) |
+//! | [`mirrors`] | the back links found through their mirrors, which ownership checks follow (not in the table) |
 //!
 //! **Phases** (see [`Hbc::optimize`]): checks other than `L`/`R` are classified and erased first; then the
 //! bookkeeping they alone observe (`o`, `a`) is erased (Observation 2 of the design notes: bookkeeping only
@@ -88,6 +89,7 @@ pub(crate) mod lengths;
 pub(crate) mod lifetime;
 pub(crate) mod linear_globals;
 pub(crate) mod midpoint;
+pub(crate) mod mirrors;
 pub(crate) mod ownership;
 pub(crate) mod promises;
 pub(crate) mod resizes;
@@ -109,7 +111,7 @@ use crate::datastructures::instrumentation::{
     Classified, HbcMode, InstrTable, OwnershipRepr, Reason, ReasonKind, Verdict, needed_by,
 };
 use crate::datastructures::ir::mir::{Body, InstrId, RtKind, RtOpKind, Statement, StatementKind};
-use crate::datastructures::layout::{Metadata, OwnershipPlan, RootHeaders};
+use crate::datastructures::layout::{Metadata, MirrorPlan, MirrorTier, OwnershipPlan, RootHeaders};
 use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
@@ -133,6 +135,8 @@ pub struct HbcOutput {
     pub ownership: OwnershipPlan,
     /// the stack checks that remain and the recursions proven bounded
     pub stack: StackPlan,
+    /// the back links that are found through their mirrors
+    pub mirrors: MirrorPlan,
 }
 
 /// How hybrid borrow checking runs.
@@ -152,6 +156,8 @@ pub struct Settings {
     /// whether the link-count updates that no check can observe are removed ([`fusion`]; `--no-count-fusion`
     /// turns it off)
     pub count_fusion: bool,
+    /// how much mirrors are used ([`mirrors`]; `--mirror-tier`)
+    pub mirror_tier: MirrorTier,
 }
 
 impl Default for Settings {
@@ -163,6 +169,7 @@ impl Default for Settings {
             atomic_locks: true,
             metadata: Metadata::default(),
             count_fusion: true,
+            mirror_tier: MirrorTier::default(),
         }
     }
 }
@@ -255,6 +262,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         .collect();
     // after every analysis: changes the order of count updates only, no verdict
     release_order::release_after_retains(&tcx, &mut mir.bodies);
+    let mirrors = mirrors::plan(&rel, &mir.bodies, settings.mirror_tier, settings.metadata, settings.ownership_repr);
     HbcOutput {
         table: InstrTable {
             mode: settings.mode,
@@ -268,6 +276,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         headers: root_headers.stored(settings.metadata),
         ownership: plan,
         stack: stack::plan(program, typed, &mir.bodies),
+        mirrors,
     }
 }
 

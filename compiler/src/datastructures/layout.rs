@@ -1,6 +1,6 @@
 //! Storage layout and lowering decisions made by hybrid borrow checking (`passes::hbc`) and applied by code
-//! generation: the metadata header of each heap root type ([`RootHeaders`]) and the lowering of each ownership
-//! check ([`OwnershipPlan`]).
+//! generation: the metadata header of each heap root type ([`RootHeaders`]), the lowering of each ownership
+//! check ([`OwnershipPlan`]) and the back links that are found through their mirrors ([`MirrorPlan`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -210,5 +210,85 @@ impl OwnershipPlan {
     /// the bookkeeping (`o`) of the roots it may read has to stay.
     pub fn reads_forest_words(&self, check: InstrId) -> bool {
         self.repr != OwnershipRepr::Descent || !self.descents.contains_key(&check)
+    }
+}
+
+/// How much the compiler uses *mirrors* (`--mirror-tier`, book: `hbc/runtime-checks.md`, "Mirrored links"). A
+/// link stored in a field (`child.parent = p`, `x.prev = n`) is mirrored while a field of its target leads back
+/// to its holder (`p.left` owns `child`, `n.next` owns `x`, `n.older == x`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MirrorTier {
+    /// mirrors are not used
+    Off,
+    /// ownership checks follow mirrored back links of owner fields instead of reading ownership parents
+    #[default]
+    Walk,
+}
+
+impl MirrorTier {
+    /// The choices with their names on the command line.
+    const NAMED: [(&'static str, MirrorTier); 2] = [("off", MirrorTier::Off), ("walk", MirrorTier::Walk)];
+
+    /// The names accepted on the command line (`--mirror-tier=<name>`).
+    pub fn names() -> impl Iterator<Item = &'static str> {
+        Self::NAMED.iter().map(|(name, _)| *name)
+    }
+
+    /// The choice named on the command line (one of [`Self::names`]).
+    pub fn from_name(name: &str) -> Option<MirrorTier> {
+        Self::NAMED.iter().find(|(n, _)| *n == name).map(|(_, tier)| *tier)
+    }
+}
+
+/// A link field whose links can be mirrored: the field `field` of the struct type `holder` holds a link (or an
+/// optional link) to a value of the struct type `target`, and the link `x.field = n` is *mirrored* while one of
+/// the fields `mirrors` of `n` holds `x`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackLink {
+    pub holder: TyId,
+    pub field: u32,
+    pub target: TyId,
+    /// fields of `target`: owners of a `holder` (`owned`), or links to one
+    pub mirrors: Vec<u32>,
+    /// whether the mirror fields are owners: a mirrored link then points to the ownership parent of its holder
+    pub owned: bool,
+}
+
+/// The back links found through their mirrors (decided by `passes::hbc::mirrors`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MirrorPlan {
+    /// by holder: the back links of owner fields that ownership checks follow
+    parents: BTreeMap<TyId, Vec<BackLink>>,
+}
+
+impl MirrorPlan {
+    /// The plan with the back links of owner fields `parents`, which ownership checks follow.
+    pub fn new(parents: Vec<BackLink>) -> MirrorPlan {
+        let mut plan = MirrorPlan::default();
+        for link in parents {
+            plan.parents.entry(link.holder).or_default().push(link);
+        }
+        plan
+    }
+
+    /// The back links of `holder` whose mirror names the ownership parent of the holder.
+    pub fn parents_of(&self, holder: TyId) -> &[BackLink] {
+        self.parents.get(&holder).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether the field `field` of `ty` is an owner that mirrors a back link: it reads `none` once its owner
+    /// has been moved out, so that a link is only mirrored by an owner that is there.
+    pub fn cleared_when_moved(&self, ty: TyId, field: u32) -> bool {
+        self.parents.values().flatten().any(|l| l.target == ty && l.mirrors.contains(&field))
+    }
+
+    /// Every back link of the plan, for dumps.
+    pub fn all(&self) -> impl Iterator<Item = &BackLink> {
+        self.parents.values().flatten()
+    }
+
+    /// Whether the plan uses no mirror.
+    pub fn is_empty(&self) -> bool {
+        self.parents.is_empty()
     }
 }
