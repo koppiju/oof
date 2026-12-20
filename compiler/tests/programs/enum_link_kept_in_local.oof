@@ -1,0 +1,12 @@
+// A link into a payload kept in a variable beyond its arm; the value is only read through another path meanwhile.
+use std.io
+struct E(i64 a, i64 b)
+
+u8 main() {
+    mut ?E o = some(E(1, 2))
+    mut ?&mut E keep = none
+    if some(e) = &mut o { keep = some(&mut e) }
+    if some(k) = keep { k.a = 3 }
+    if some(e) = &o { io::println(f"{e.a}") }
+    0
+}

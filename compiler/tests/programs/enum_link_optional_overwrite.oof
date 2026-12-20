@@ -1,0 +1,16 @@
+//@ compile-fail: overwriting `o` may change the variant of an enum while `v` links into its payload
+// The payload of an optional is inline: `o = none` while a link into it lives would destroy it.
+use std.io
+
+struct E(i64 a, i64 b)
+?&mut E inner(&mut ?E o) {
+    if some(e) = &mut *o { return some(&mut e) }
+    none
+}
+u8 main() {
+    mut ?E o = some(E(1, 2))
+    v := inner(&mut o)?!
+    o = none
+    io::println(f"{v.a}")
+    0
+}

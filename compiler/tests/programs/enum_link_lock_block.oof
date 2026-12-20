@@ -1,0 +1,16 @@
+//@ compile-fail: the `lock` block on `o` ends while `keep` links into the payload of an enum in it
+// After the `lock` block other threads may change the variant of the shared-mutable value: a link into its payload
+// must not outlive the block.
+use std.io
+struct E(i64 a, i64 b)
+?&mut E inner(&mut ?E o) {
+    if some(e) = &mut *o { return some(&mut e) }
+    none
+}
+u8 main() {
+    smu ?E o = some(E(1, 2))
+    mut ?&mut E keep = none
+    lock o as mut v { keep = inner(&mut v) }
+    if some(k) = keep { io::println(f"{k.a}") }
+    0
+}
