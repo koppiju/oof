@@ -336,6 +336,10 @@ pub(crate) struct ArgReach {
     /// the holder a link argument was copied from for the call, if it still contains that link: it points at the
     /// storage the parameter points at, not into what that storage owns
     pub copied_from: Option<Local>,
+    /// what the callee can reach through the links stored in what the argument gives access to
+    /// ([`LinkFlow::found_through`]): the frame storage of locals and the heap storage of regions that it gets
+    /// into without a link of its own, by reading a link the caller stored (`p.here.items` for a `&mut Player`)
+    pub found: Reach,
 }
 
 /// A call of a function with a body.
