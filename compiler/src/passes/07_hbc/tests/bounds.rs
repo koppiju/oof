@@ -484,6 +484,36 @@ fn lengths_behind_raw_pointers_end_at_writes_of_any_type() {
     }
 }
 
+/// A slice of a growable array in a local (`sl := v[..]`) points into the elements that the local names as its own
+/// parts (`v[i]`): a write through the slice, in the function or in a callee given the slice, ends what is known
+/// about the elements, and a write to an element ends what is known about the places read through the slice.
+/// Without the write, each index is proven.
+#[test]
+fn slices_of_growable_arrays_alias_the_elements_of_the_local() {
+    let zap = "u0 zap([]mut [u64] s) { s[0] = new [7u64] }\nu0 look([]mut [u64] s) { }\n";
+    let through_slice = "u64 f(usize i, usize j) { mut v := new [new [1u64, 2, 3], new [1u64]]\n \
+                         []mut [u64] sl = v[..]\n if i < v.len { if j < v[i].len { WRITE\n return v[i][j] } }\n 0 }";
+    let to_element = "u64 f(usize i, usize j) { mut v := new [new [1u64, 2, 3], new [1u64]]\n \
+                      []mut [u64] sl = v[..]\n if i < sl.len { if j < sl[i].len { WRITE\n return sl[i][j] } }\n 0 }";
+    let values = "u64 f(usize i) { mut v := new [3usize, 1]\n w := new [1u64, 2, 3, 4]\n []mut usize sl = v[..]\n \
+                  if i < v.len { if v[i] < w.len { WRITE\n return w[v[i]] } }\n 0 }";
+    let in_callee = "u64 f(usize i, usize j) { mut v := new [new [1u64, 2, 3], new [1u64]]\n \
+                     if i < v.len { if j < v[i].len { WRITE\n return v[i][j] } }\n 0 }";
+    let cases = [
+        (through_slice, "discard sl.len", "sl[0] = new [7u64]"),
+        (through_slice, "look(sl)", "zap(sl)"),
+        (to_element, "discard v.len", "v[0] = new [7u64]"),
+        (values, "discard sl.len", "sl[0] = 100"),
+        (in_callee, "look(v[..])", "zap(v[..])"),
+    ];
+    for (src, kept, write) in cases {
+        let src = format!("{zap}{src}\nu8 main() {{ 0 }}");
+        assert!(run(&src.replace("WRITE", kept)).all_proven("f", RtKind::BoundsCheck), "{src}\n{kept}");
+        let o = run(&src.replace("WRITE", write));
+        assert!(!o.all_proven("f", RtKind::BoundsCheck), "{src}\n{write}");
+    }
+}
+
 /// Replacing an array through a link replaces the arrays inside its elements too, and so does a `pop` (a later push
 /// puts another element where the last one was): the length summary names every array type the replaced value
 /// contains, so no length of a caller's nested array survives the call (`resizes`).

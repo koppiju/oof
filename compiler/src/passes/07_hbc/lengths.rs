@@ -228,25 +228,37 @@ pub(crate) fn replaces(p: &Place, q: &Place) -> bool {
 }
 
 /// The locals whose own storage a link, raw pointer or slice is taken to: they may change through it. A slice of an
-/// array stored in the local (`a[..]` of `[u64; 4] a`) points into the local's own storage like a link; a slice of a
-/// growable array, a slice or a link points into their target (`(*v)[..]`). A link through a dereference
-/// (`&(*p).f`) or to an element of a slice (`&s[i]`) points into a target, which leaves the local itself (the link,
-/// the slice and its length) unchanged.
+/// array stored in the local (`a[..]` of `[u64; 4] a`) points into the local's own storage like a link, and so does a
+/// slice of a growable array stored in it (`v[..]`, the place `(*v)[..]`): its elements are named as parts of the
+/// local (`v[i]`, without a dereference), so they change through the slice like the local itself, and a write to
+/// one changes what the slice reads. A slice of a slice or of a link's target points into that target. A link
+/// through a dereference (`&(*p).f`) or to an element of a slice (`&s[i]`) points into a target, which leaves the
+/// local itself (the link, the slice and its length) unchanged.
 fn locals_linked_in_place(rel: &TypeRel, body: &Body) -> HashSet<Local> {
     let is_slice = |l: Local| matches!(rel.kind(body.local(l).ty), TyKind::Slice { .. });
     let statements = body.blocks.iter().flat_map(|bb| &bb.statements);
     statements
-        .filter_map(|st| match &st.kind {
-            StatementKind::Assign(
-                _,
-                Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. },
-            ) if place.global.is_none()
-                    && !place.has_deref()
-                    && (place.projection.is_empty() || !is_slice(place.local)) =>
-            {
-                Some(place.local)
-            }
-            _ => None,
+        .filter_map(|st| {
+            let place = match &st.kind {
+                StatementKind::Assign(_, Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. }) => place.clone(),
+                StatementKind::Assign(_, Rvalue::SliceOf { place, .. }) => sliced_holder(rel, body, place),
+                _ => return None,
+            };
+            let own = place.global.is_none()
+                && !place.has_deref()
+                && (place.projection.is_empty() || !is_slice(place.local));
+            own.then_some(place.local)
         })
         .collect()
+}
+
+/// The place whose storage a slice of `place` points into, as the analysis names it: the growable array for a slice
+/// of its elements (`v` for `(*v)[..]`), else the place itself.
+fn sliced_holder(rel: &TypeRel, body: &Body, place: &Place) -> Place {
+    let Some((Projection::Deref, holder)) = place.projection.split_last() else { return place.clone() };
+    let holder = Place { projection: holder.to_vec(), ..place.clone() };
+    match rel.place_ty(&body.locals, &holder).map(|t| rel.kind(t)) {
+        Some(TyKind::Buffer(_)) => holder,
+        _ => place.clone(),
+    }
 }
