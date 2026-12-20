@@ -208,11 +208,15 @@ void oofrt_fail(const oofrt_site *site, const char *msg);
  * stack plus the reserve. It is set by the first stack check of a thread (nothing runs before `main` or when a
  * thread starts): until then it is `UINTPTR_MAX`, so that the first check takes the slow path; it is 0 where the
  * port does not know the stack (the checks then pass). The reserve is computed after code generation, from the
- * frame sizes and the call graph of the generated code, and linked into the program; the definition here (weak)
- * stands in where no bound was computed. */
+ * frame sizes and the call graph of the generated code; every build links a unit that defines it (the computed
+ * reserve, else `OOFRT_STACK_DEFAULT_RESERVE`). The runtime only declares it: a definition in this unit — even a
+ * weak one that the build overrides — would let GCC fold its initializer into the reads here, so that the runtime
+ * kept the default whatever reserve the build computed. */
 extern OOFPORT_TLS uintptr_t oofrt_stack_limit;
 /* bytes that must remain below the frame of a function whose stack check passes */
 extern const size_t oofrt_stack_reserve;
+/* the reserve where the build computed none: enough for the runtime's own failure path and deep call chains */
+#define OOFRT_STACK_DEFAULT_RESERVE ((size_t)64 * 1024)
 
 /* the slow path of the stack check of the site, in a function whose frame is at `frame`: sets the limit of the
  * thread at its first check, else (or if the check fails then as well) panics */
@@ -499,9 +503,12 @@ void *oofrt_env_alloc(size_t size);
 oofrt_task *oofrt_task_new(void (*run)(void *env), void *env, void *result);
 /* a: the task holds a view on `root` (exclusive: only its thread may access the root) until it is joined */
 void oofrt_task_view(oofrt_task *task, oofrt_header *root, bool exclusive, const oofrt_site *site);
-/* the thread of the task gets a stack for `bytes` of frames of the program (0: the default size of the system),
- * plus what the thread itself needs outside of them */
-void oofrt_task_stack(oofrt_task *task, size_t bytes);
+/* the thread of the task gets a stack for `*bytes` of frames of the program (0: the default size of the system),
+ * plus what the thread itself needs outside of them. A pointer: `bytes` is the bound of the context, a constant with
+ * a weak default in the generated code that the bound the build computed overrides at link time; read here, in
+ * another unit, the read sees the linked value (GCC folds the initializer of a weak constant into reads in its own
+ * unit). */
+void oofrt_task_stack(oofrt_task *task, const size_t *bytes);
 void oofrt_task_start(oofrt_task *task);
 /* the functions every context thread runs when it starts and before it ends: they initialize and destroy the
  * thread's `@tls` globals. Set by the generated `main` before the first context starts. */

@@ -386,6 +386,51 @@ fn stack_checks_need_no_setup_before_main() {
     assert_eq!(String::from_utf8_lossy(&run.stdout), "true true false\n");
 }
 
+/// The stack checks keep the reserve the build computed, not the default of the runtime: with a frame larger than the
+/// default reserve between two checks, the check stops the recursion before that frame leaves the stack (a panic,
+/// not a crash), at every optimization level of the C compiler (`-O1` is the default; GCC folded the initializer of
+/// a weak constant into the reads of its own unit, so that the runtime kept the default).
+#[test]
+fn stack_checks_keep_the_computed_reserve() {
+    if !stack_bounds_available() {
+        return;
+    }
+    oof::utils::core_dumps::disable_core_dumps();
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-stack-reserve");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("large_frame.oof");
+    // every level of the recursion calls `leaf`, whose frame (the array) is larger than the default reserve, 64 KiB
+    let program = "use std.io\n\
+        u64 leaf(u64 n) {\n    big := for i in 0..40000 { i as u64 * n }\n    big[(n % 40000) as usize]\n}\n\
+        u64 down(u64 n) {\n    x := leaf(n)\n    if n == 0 { return x }\n    d := down(n - 1)\n    if d % 2 == 0 { x + d } else { x }\n}\n\
+        u8 main() {\n    io::println(f\"{down(10)}\")\n    io::println(f\"{down(1000000000)}\")\n    0\n}\n";
+    std::fs::write(&src, program).unwrap();
+    for cflags in ["", "-O2"] {
+        let exe = dir.join(format!("large_frame{cflags}"));
+        let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
+            .env("OOFC_CFLAGS", cflags)
+            .arg("build")
+            .arg(&src)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .expect("failed to run the compiler");
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "{cflags}: {stderr}");
+        let reserve: u64 = stderr
+            .split_once("the stack checks keep ")
+            .and_then(|(_, rest)| rest.split_once(' '))
+            .and_then(|(bytes, _)| bytes.parse().ok())
+            .unwrap_or_else(|| panic!("{cflags}: no reserve in {stderr}"));
+        assert!(reserve > 64 * 1024, "{cflags}: the frame of `leaf` is smaller than the default reserve: {reserve}");
+        let run = Command::new(&exe).output().expect("the program runs");
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "100\n", "{cflags}");
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        let stopped = stderr.contains("check P0001 in down failed: the stack is exhausted");
+        assert!(stopped, "{cflags}: {:?} {stderr}", run.status);
+    }
+}
+
 /// `oofc test` runs every `@test` function in a process of its own and reports each one; `oofc build` leaves them
 /// out of the program.
 #[test]

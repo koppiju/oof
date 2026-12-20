@@ -32,7 +32,7 @@ impl Cx<'_> {
             "&e->result".to_string()
         };
         let _ = write!(out, " oofrt_task *t = oofrt_task_new({run}, e, {result});");
-        let _ = write!(out, " oofrt_task_stack(t, {});", stack_usage::context_symbol(s.func));
+        let _ = write!(out, " oofrt_task_stack(t, &{});", stack_usage::context_symbol(s.func));
         for ((i, ty), a) in params.iter().zip(&s.args) {
             if let Some(id) = a.isolation {
                 let site = self.site(id, f.module, origin.span.lo);

@@ -116,7 +116,8 @@ impl<'a> Cx<'a> {
             self.glue_bodies,
             "struct {env} {{\n    char unused;\n{fields}}};\nstatic void {run}(void *p) {{\n    struct {env} *e = p;\n    (void)e;\n    {store}\n}}\n"
         );
-        // the stack the context needs: 0 (unknown) unless the build links the bound it computed
+        // the stack the context needs: 0 (unknown) unless the build links the bound it computed. Only its address is
+        // taken here (`oofrt_task_stack`): GCC folds the initializer of a weak constant into reads in its own unit.
         let _ = writeln!(self.glue_bodies, "__attribute__((weak)) const size_t {} = 0;", stack_usage::context_symbol(func));
         (env, run)
     }

@@ -91,11 +91,7 @@ void oofrt_fail_bounds(uint64_t index, uint64_t len, const oofrt_site *site) {
 /* stack                                                                                         */
 /* --------------------------------------------------------------------------------------------- */
 
-/* the reserve where the build computed none: enough for the runtime's own failure path and deep call chains */
-#define OOFRT_STACK_DEFAULT_RESERVE ((size_t)64 * 1024)
-
 OOFPORT_TLS uintptr_t oofrt_stack_limit = UINTPTR_MAX;
-__attribute__((weak)) const size_t oofrt_stack_reserve = OOFRT_STACK_DEFAULT_RESERVE;
 
 _Noreturn static void oofrt_stack_fail(const oofrt_site *site) {
     oofrt_panic_out("panic: runtime check %s in %s failed: the stack is exhausted\n  at %s:%u:%u\n", site->id,
@@ -693,8 +689,8 @@ static void *oofrt_task_main(void *arg) {
     return NULL;
 }
 
-void oofrt_task_stack(oofrt_task *task, size_t bytes) {
-    task->stack = bytes;
+void oofrt_task_stack(oofrt_task *task, const size_t *bytes) {
+    task->stack = *bytes;
 }
 
 void oofrt_task_start(oofrt_task *task) {
