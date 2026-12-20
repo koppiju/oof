@@ -2,10 +2,11 @@
 //! environments and entry functions of contexts, and the isolation glue of the check `T`.
 //!
 //! **Atomic bookkeeping.** Link counts and view states are updated with atomic operations exactly for the roots of
-//! the *shared types* ([`shared_types`]): the types of the locals contexts use by link and of shared-mutable
-//! storage, closed under the types stored in them (fields, payloads, elements, owner and link targets). Every other
-//! root is only ever accessed by one thread at a time — it is reachable from another thread only through a moved
-//! (isolated) value, whose transfer is ordered by the start and join of the thread — so its bookkeeping stays plain.
+//! the *shared types* (`hbc::concurrency::shared_types`, decided with hybrid borrow checking): the types of the
+//! locals contexts use by link and of shared-mutable storage, closed under the types stored in them (fields,
+//! payloads, elements, owner and link targets). Every other root is only ever accessed by one thread at a time — it
+//! is reachable from another thread only through a moved (isolated) value, whose transfer is ordered by the start
+//! and join of the thread — so its bookkeeping stays plain.
 //! A root of a shared type is reached through places and links whose types are parts of its type, hence also
 //! shared: all threads use the same (atomic) operations on it.
 //!
@@ -18,49 +19,13 @@
 //! which then decides isolation (`oofrt_iso_finish`). Shared-mutable objects owned by the value are neither
 //! reported nor entered: their contents are reachable from other threads only under their lock.
 
-use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use super::work_list::StepOf;
 use super::{Cx, stack_usage};
-use crate::datastructures::ir::mir::{self, Callee, TerminatorKind};
+use crate::datastructures::ir::mir;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
-
-/// The shared types of the program (see the module documentation).
-pub(crate) fn shared_types(cx: &Cx) -> HashSet<TyId> {
-    let mut seeds: Vec<TyId> = Vec::new();
-    for body in cx.bodies.values() {
-        seeds.extend(body.locals.iter().filter(|l| l.smu).map(|l| l.ty));
-        for bb in &body.blocks {
-            if let TerminatorKind::Call { callee: Callee::Spawn(s), args, .. } = &bb.terminator.kind {
-                for (a, op) in s.args.iter().zip(args) {
-                    if a.mode.holds_view()
-                        && let Some(TyKind::Link { target, .. }) =
-                            op.place().and_then(|p| cx.tcx().place_kind(&body.locals, p))
-                    {
-                        seeds.push(*target);
-                    }
-                }
-            }
-        }
-    }
-    seeds.extend(cx.typed.smu_statics.iter().map(|d| cx.tcx().static_ty(*d)));
-    seeds.extend((0..cx.typed.types.len() as u32).map(TyId).filter(|t| matches!(cx.kind(*t), TyKind::Smu(_))));
-    let mut shared = HashSet::new();
-    while let Some(t) = seeds.pop() {
-        if !shared.insert(t) {
-            continue;
-        }
-        seeds.extend(cx.tcx().children(t, true));
-        match cx.kind(t) {
-            TyKind::Link { target, .. } => seeds.push(*target),
-            TyKind::Slice { elem, .. } => seeds.push(*elem),
-            _ => {}
-        }
-    }
-    shared
-}
 
 impl<'a> Cx<'a> {
     /// Whether roots containing a place of type `ty` (or the targets of links to it) need atomic bookkeeping.

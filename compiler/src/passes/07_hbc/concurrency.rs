@@ -24,8 +24,11 @@ mod alive;
 mod deadlocks;
 pub(crate) mod locks;
 pub(crate) mod order;
+mod shared;
 mod sites;
 mod waits;
+
+pub(crate) use self::shared::shared_types;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
