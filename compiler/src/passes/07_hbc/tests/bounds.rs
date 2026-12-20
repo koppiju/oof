@@ -417,6 +417,50 @@ fn length_summaries_of_callees() {
     }
 }
 
+/// A length read through a link with an unknown target (`r := id(&mut s.m)`), or through a slice of a local's array,
+/// ends at a direct write that replaces something on the way to it: the handle of a growable array it is an element
+/// of (`s = S(..)` for `(*r)[i]`: the inner arrays are not stored inline in the `[[u64]]` that `S` holds), a slice it
+/// is an element of (`s = H(b[..])` for `(*r).sl[i]`), or the element itself where the slice is the first step
+/// away from the local (`a[0] = ..` for `sl[i]`, and for the link `sl[i]` of `(*sl[i])`). A write of a value that
+/// holds none of them (`n = 7`, with a link to `n`) keeps the length.
+#[test]
+fn lengths_behind_links_end_at_writes_replacing_an_array_or_slice_on_the_way() {
+    let idn = "&mut u64 idn(&mut u64 n) { n }\n";
+    let in_struct = "struct S([[u64]] m)\n&mut [[u64]] id(&mut [[u64]] m) { m }\n\
+                     u64 f(usize i, usize j, mut u64 n) { mut s := S(new [new [1u64, 2, 3]])\n r := id(&mut s.m)\n \
+                     k := idn(&mut n)\n if i < r.len { if j < r[i].len { WRITE\n return r[i][j] + *k } }\n 0 }";
+    let in_elements = "struct W([u64] idx)\nstruct S([W] ws)\n&mut [W] id(&mut [W] w) { w }\n\
+                       u64 f(usize i, usize j, mut u64 n) { mut s := S(new [W(new [1u64, 2, 3])])\n \
+                       r := id(&mut s.ws)\n k := idn(&mut n)\n \
+                       if i < r.len { if j < r[i].idx.len { WRITE\n return r[i].idx[j] + *k } }\n 0 }";
+    let in_slice = "struct H([]mut [u64] sl)\n&mut H id(&mut H h) { h }\n\
+                    u64 f(usize i, usize j, mut u64 n) { mut a := [new [1u64, 2, 3]]\n mut b := [new [7u64]]\n \
+                    mut s := H(a[..])\n r := id(&mut s)\n k := idn(&mut n)\n \
+                    if i < r.sl.len { if j < r.sl[i].len { WRITE\n return r.sl[i][j] + *k } }\n 0 }";
+    let of_slice = "u64 f(usize i, usize j, mut u64 n) { mut a := [new [1u64, 2, 3], new [1u64]]\n \
+                    []mut [u64] sl = a[..]\n k := idn(&mut n)\n \
+                    if i < sl.len { if j < sl[i].len { WRITE\n return sl[i][j] + *k } }\n 0 }";
+    let links_of_slice = "u64 f(usize i, usize j, mut u64 n) { mut x := new [1u64, 2, 3]\n mut y := new [7u64]\n \
+                          mut a := [&mut x]\n []mut &mut [u64] sl = a[..]\n k := idn(&mut n)\n \
+                          if i < sl.len { if j < sl[i].len { WRITE\n return sl[i][j] + *k } }\n 0 }";
+    // (the checks that stay after the write: the index into the replaced sequence, and the one into the outer
+    // sequence where the write replaces that as well)
+    let cases = [
+        (in_struct, "s = S(new [new [7u64]])", 2),
+        (in_elements, "s = S(new [W(new [7u64])])", 2),
+        (in_slice, "s = H(b[..])", 2),
+        (of_slice, "a[0] = new [7u64]", 1),
+        (links_of_slice, "a[0] = &mut y", 1),
+    ];
+    for (src, write, checks) in cases {
+        let src = format!("{idn}{src}\nu8 main() {{ 0 }}");
+        assert!(run(&src.replace("WRITE", "n = 7")).all_proven("f", RtKind::BoundsCheck), "{src}");
+        let o = run(&src.replace("WRITE", write));
+        let residual = o.verdicts("f", RtKind::BoundsCheck).into_iter().filter(|v| *v != Verdict::Proven).count();
+        assert_eq!(residual, checks, "{src}");
+    }
+}
+
 /// Replacing an array through a link replaces the arrays inside its elements too, and so does a `pop` (a later push
 /// puts another element where the last one was): the length summary names every array type the replaced value
 /// contains, so no length of a caller's nested array survives the call (`resizes`).
