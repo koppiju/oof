@@ -808,11 +808,12 @@ impl<'r> Bounds<'r> {
         out
     }
 
-    /// The positions (block, statement) of the integer `a - b` (unsigned) and `a + 1` whose overflow checks the order
-    /// facts make unnecessary: `b <= a`, and `a < y` for some `y` of the same type.
+    /// The positions (block, statement) of the integer `a - b` (unsigned), `a + 1` and unsigned `a * b`, `a + b`
+    /// whose overflow checks the order facts make unnecessary: `b <= a`, `a < y` for some `y` of the same type, and a
+    /// result at most a product computed before ([`Self::bounded_by_product`]).
     fn proven_arithmetic(&self) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
-        if !self.assigns(|rv| matches!(rv, Rvalue::Binary(BinOp::Add | BinOp::Sub, ..))) {
+        if !self.assigns(|rv| matches!(rv, Rvalue::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul, ..))) {
             return out;
         }
         for (b, s) in self.block_states().into_iter().enumerate() {
@@ -826,6 +827,7 @@ impl<'r> Bounds<'r> {
                         BinOp::Sub => self.is_unsigned(d) && order.holds(&y, &x, false),
                         BinOp::Add if y == Val::C(1) => order.below_some_value(&x),
                         BinOp::Add if x == Val::C(1) => order.below_some_value(&y),
+                        BinOp::Add | BinOp::Mul => self.bounded_by_product(&s, &order, d, *op, &x, &y),
                         _ => false,
                     };
                     if safe {
@@ -963,8 +965,9 @@ fn rests_on_residual(
     subsumed.iter().map(|(id, by)| (*id, first(*by))).filter(|(_, by)| stays(by)).collect()
 }
 
-/// Removes the overflow checks of the unsigned `a - b` with `b <= a` and of the `a + 1` with `a < y` that the order
-/// facts prove (as `ranges::elide_overflow_checks` does for the ones its intervals prove).
+/// Removes the overflow checks of the unsigned `a - b` with `b <= a`, of the `a + 1` with `a < y` and of the unsigned
+/// products and row-major sums below a product computed before (`i * n + j` below `n * n`) that the order facts prove
+/// (as `ranges::elide_overflow_checks` does for the ones its intervals prove).
 pub(crate) fn elide_ordered_overflow_checks(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) {
     for body in bodies.values_mut() {
         for (block, statement) in Bounds::new(rel, body).proven_arithmetic() {
