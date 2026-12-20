@@ -85,6 +85,9 @@ cannot see them (checked at run time):
 | ``` the global `g` holds linear values and may not be empty when `main` ends ``` (or *when the context ends*, for a `@tls` global) | [linear globals](../../language-reference/book/items/globals.html#linear-globals) (*since 0.0.6*) |
 | ``` the global `g` holds linear values, but the destruction of the global `h` may refill it after `main` has ended ``` | linear globals |
 | ``` `max` returns a link to the local variable `p`, which is destroyed when `max` returns ``` | [returned links](../../language-reference/book/items/functions.html) (*since 0.0.7*, D151); labels the local, the link creation and the return |
+| ``` overwriting `o` may change the variant of an enum while `p` links into its payload ``` (also *taking the value out of*, *destroying*, *calling `reset` with `&mut o`*, *calling `swap` ..*) | [links into a payload beyond the arm](../../language-reference/book/expr/match.html#links-into-a-payload-beyond-the-arm) (*since 0.0.9*, Q95): the frozen-variant duty; labels the write, the creation of the link and the variables holding it |
+| ``` the `lock` block on `o` ends while `keep` links into the payload of an enum in it ``` | the same duty for shared-mutable values: the link must not outlive the `lock` block |
+| ``` a link into the payload bound in place by `p` is kept where its variant cannot be guarded: .. ``` (stored behind a parameter, in a heap object, given to a context or to a function that may keep it) | the same rule: a link into an inline payload lives only in variables of the function holding the duty, or is returned to its callers |
 
 Each names the value, labels its declaration, the operations that may have refilled it and the point where it must
 be empty, and proposes how to empty it.
