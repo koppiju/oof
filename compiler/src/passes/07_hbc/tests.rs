@@ -18,6 +18,7 @@ mod lock_order;
 mod ownership;
 mod ranges;
 mod regions;
+mod release_order;
 mod sealed;
 mod shared_writes;
 mod stack;

@@ -89,6 +89,7 @@ pub(crate) mod ownership;
 pub(crate) mod promises;
 pub(crate) mod resizes;
 pub(crate) mod ranges;
+pub(crate) mod release_order;
 pub(crate) mod returned_links;
 pub(crate) mod shared_writes;
 pub mod stack;
@@ -233,6 +234,8 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
             observers: observers.remove(&i.id).unwrap_or_default(),
         })
         .collect();
+    // after every analysis: changes the order of count updates only, no verdict
+    release_order::release_after_retains(&tcx, &mut mir.bodies);
     HbcOutput {
         table: InstrTable {
             mode: settings.mode,
