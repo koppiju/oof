@@ -46,11 +46,12 @@ impl Config {
             metadata: self.metadata,
             no_count_fusion: !self.fusion,
             mirror_tier: self.mirrors,
+            no_pins: !self.pins,
             ..Options::default()
         }
     }
 
-    fn args(self) -> [&'static str; 5] {
+    fn args(self) -> [&'static str; 6] {
         [
             if self.hbc == HbcMode::Full { "full" } else { "optimized" },
             if self.repr == OwnershipRepr::Parent { "parent" } else { "label" },
@@ -60,10 +61,11 @@ impl Config {
                 MirrorTier::Off => "off",
                 MirrorTier::Walk => "walk",
             },
+            if self.pins { "pinned" } else { "unpinned" },
         ]
     }
 
-    fn from_args(hbc: &str, repr: &str, metadata: &str, fusion: &str, mirrors: &str) -> Option<Config> {
+    fn from_args([hbc, repr, metadata, fusion, mirrors, pins]: [&str; 6]) -> Option<Config> {
         let hbc = match hbc {
             "full" => HbcMode::Full,
             "optimized" => HbcMode::Optimized,
@@ -74,25 +76,31 @@ impl Config {
             "unfused" => false,
             _ => return None,
         };
+        let pins = match pins {
+            "pinned" => true,
+            "unpinned" => false,
+            _ => return None,
+        };
         let (repr, metadata) = (OwnershipRepr::from_name(repr)?, Metadata::from_name(metadata)?);
-        Some(Config { hbc, repr, metadata, fusion, mirrors: MirrorTier::from_name(mirrors)? })
+        Some(Config { hbc, repr, metadata, fusion, mirrors: MirrorTier::from_name(mirrors)?, pins })
     }
 }
 
 /// Entry point of the `compile-worker` subcommand:
-/// `<file> <exe> <full|optimized> <parent|label> <table|header> <fused|unfused> <off|walk>`. Prints the
-/// diagnostics to stderr and exits with 0 (compiled), [`EXIT_REJECTED`] or [`EXIT_CC_FAILED`]; a compiler panic exits
-/// with Rust's panic status.
+/// `<file> <exe> <full|optimized> <parent|label> <table|header> <fused|unfused> <off|walk> <pinned|unpinned>`.
+/// Prints the diagnostics to stderr and exits with 0 (compiled), [`EXIT_REJECTED`] or [`EXIT_CC_FAILED`]; a compiler
+/// panic exits with Rust's panic status.
 pub fn compile_worker(args: &[String]) -> i32 {
-    let [file, exe, hbc, repr, metadata, fusion, mirrors] = args else {
+    let [file, exe, hbc, repr, metadata, fusion, mirrors, pins] = args else {
         eprintln!(
             "usage: compile-worker <file> <exe> <full|optimized> <parent|label> <table|header> <fused|unfused> \
-             <off|walk>"
+             <off|walk> <pinned|unpinned>"
         );
         return 2;
     };
-    let Some(config) = Config::from_args(hbc, repr, metadata, fusion, mirrors) else {
-        eprintln!("unknown configuration `{hbc} {repr} {metadata} {fusion} {mirrors}`");
+    let names = [hbc, repr, metadata, fusion, mirrors, pins].map(String::as_str);
+    let Some(config) = Config::from_args(names) else {
+        eprintln!("unknown configuration `{}`", names.join(" "));
         return 2;
     };
     match compile(Path::new(file), Some(Path::new(exe)), config.options()) {

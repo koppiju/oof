@@ -228,6 +228,7 @@ pub(crate) fn lower_body(
             lenders: Default::default(),
             lending_flags: Default::default(),
             locks: Default::default(),
+            pinned: Vec::new(),
     };
     let mut b = Builder {
         tcx,

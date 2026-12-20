@@ -1,7 +1,8 @@
 //! The oracle: compiles a program in every configuration (hybrid borrow checking `full`/`optimized` × ownership
 //! representation `parent`/`label`, with ownership parents also with the metadata of roots in headers instead of
-//! the table and without the ownership walk along mirrored back links, and the optimized analysis once without
-//! count fusion) with sanitizers, runs the executables and decides whether the compiler's guarantee is violated.
+//! the table, without the ownership walk along mirrored back links and without pinned windows, and the optimized
+//! analysis once without count fusion) with sanitizers, runs the executables and decides whether the compiler's
+//! guarantee is violated.
 //!
 //! The guarantee checked: a program that compiles never performs an unsafe memory access or leaks (sanitizers stay
 //! silent); all configurations behave identically (stdout, exit status, failing check), except that the optimized
@@ -30,23 +31,31 @@ pub struct Config {
     pub fusion: bool,
     /// how much the lowering uses mirrors (`--mirror-tier`)
     pub mirrors: MirrorTier,
+    /// whether count updates are netted across chains of calls (pinned windows, the compiler's default)
+    pub pins: bool,
 }
 
 impl Config {
     /// The configuration with the metadata of roots in the table (the default of the compiler).
     const fn table(hbc: HbcMode, repr: OwnershipRepr) -> Config {
-        Config { hbc, repr, metadata: Metadata::Table, fusion: true, mirrors: MirrorTier::Walk }
+        Config { hbc, repr, metadata: Metadata::Table, fusion: true, mirrors: MirrorTier::Walk, pins: true }
     }
 
     /// The configuration with ownership parents and the metadata of roots in headers.
     const fn headers(hbc: HbcMode) -> Config {
-        Config { hbc, repr: OwnershipRepr::Parent, metadata: Metadata::Header, fusion: true, mirrors: MirrorTier::Walk }
+        Config { metadata: Metadata::Header, ..Config::table(hbc, OwnershipRepr::Parent) }
     }
 
     /// The optimized configuration that keeps every link-count update the other analyses leave
     /// (`--no-count-fusion`).
     const fn unfused() -> Config {
         Config { fusion: false, ..Config::table(HbcMode::Optimized, OwnershipRepr::Parent) }
+    }
+
+    /// The configuration with ownership parents and the table that applies every count update where it happens
+    /// (`--no-pins`).
+    const fn unpinned(hbc: HbcMode) -> Config {
+        Config { pins: false, ..Config::table(hbc, OwnershipRepr::Parent) }
     }
 
     /// The configuration with ownership parents, the table and the mirror tier `mirrors`.
@@ -56,16 +65,18 @@ impl Config {
 }
 
 /// Every configuration, the full instrumentation first.
-pub const CONFIGS: [Config; 9] = [
+pub const CONFIGS: [Config; 11] = [
     Config::table(HbcMode::Full, OwnershipRepr::Parent),
     Config::table(HbcMode::Full, OwnershipRepr::Label),
     Config::headers(HbcMode::Full),
     Config::mirrors(HbcMode::Full, MirrorTier::Off),
+    Config::unpinned(HbcMode::Full),
     Config::table(HbcMode::Optimized, OwnershipRepr::Parent),
     Config::table(HbcMode::Optimized, OwnershipRepr::Label),
     Config::headers(HbcMode::Optimized),
     Config::unfused(),
     Config::mirrors(HbcMode::Optimized, MirrorTier::Off),
+    Config::unpinned(HbcMode::Optimized),
 ];
 
 impl fmt::Display for Config {
@@ -78,7 +89,8 @@ impl fmt::Display for Config {
             MirrorTier::Off => "/no-mirrors",
             MirrorTier::Walk => "",
         };
-        write!(f, "{hbc}/{repr}{metadata}{fusion}{mirrors}")
+        let pins = if self.pins { "" } else { "/unpinned" };
+        write!(f, "{hbc}/{repr}{metadata}{fusion}{mirrors}{pins}")
     }
 }
 
@@ -316,6 +328,7 @@ pub fn judge(outcomes: &[(Config, Outcome)]) -> Verdict {
             (Config::table(hbc, OwnershipRepr::Label), "repr-divergence"),
             (Config::headers(hbc), "metadata-divergence"),
             (Config::mirrors(hbc, MirrorTier::Off), "mirror-divergence"),
+            (Config::unpinned(hbc), "pin-divergence"),
         ];
         if hbc == HbcMode::Optimized {
             others.push((Config::unfused(), "fusion-divergence"));

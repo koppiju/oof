@@ -298,6 +298,33 @@ u0 append(&mut Node last, *mut Node chain) {
 }
 ```
 
+### Pinned windows
+
+Count fusion pairs the retains and releases of a link that it can
+follow. It cannot pair updates of links that are equal only because of an invariant of the program: moving an
+entry to the front of a recency list,
+
+```oof
+u0 mut.touch(&mut Entry e) {
+    this.unlink(e)        // releases the old values of `o.newer` and `n.older`: both are `e`
+    this.link_front(e)    // retains `e` twice: `m.newer = some(e)`, `this.newest = some(e)`
+}
+```
+
+changes the count of `e` four times by a net of zero, in two calls. A chain of calls that receive the same link,
+with no check between them or inside them that reads the count of a root the link may point into, and none that
+destroys or relocates such a root, is a *pinned window*. When it starts, the runtime pins the address the link
+holds; every count update of a link to exactly that address adds to the pin's delta instead of changing the
+count, also in the called functions, and the delta is applied when the last call returns. Nothing reads the count
+in between, so every check decides as without the window; whether an update is deferred depends only on the
+address of its link, so no count goes below the number of links that are counted. A window that starts while
+another is pinned (a called function with a window of its own) first applies the other's delta. Counts of roots
+shared between threads are never deferred.
+
+Windows are only used with the metadata in the table (the runtime finds a count from the address) and only for
+chains of at least two calls; they add no check and nothing to the instrumentation report. `--no-pins` turns them
+off.
+
 ## Failure
 
 A failed check panics. The panic message names the check's identifier from the instrumentation report, its source

@@ -240,6 +240,17 @@ static inline void oofrt_count_change_atomic(oofrt_header *h, int change) {
     oofrt_count_widen(h, change, true);
 }
 
+/* The pin of a pinned window (`hbc::pins`): while `addr` is set, the count updates of links to exactly that address
+ * add to `delta` instead of changing a count (`oofrt_retain_at`, `oofrt_release_at`); `oofrt_pin_end` applies the
+ * delta. Programs with windows define OOFRT_PINS before including the runtime, so that those updates look at the
+ * pin. */
+typedef struct {
+    const void *addr;
+    int delta;
+} oofrt_pin_state;
+
+extern OOFPORT_TLS oofrt_pin_state oofrt_pin;
+
 /* Adds `change` (1 or -1) to the link count of the root containing `addr`, if there is one: what a link to `addr`
  * coming or going does. A link to the start of a root, the common case, finds the count in the byte it looks at. */
 static inline void oofrt_count_at(const void *addr, int change, bool atomic) {
@@ -263,6 +274,47 @@ static inline void oofrt_count_at(const void *addr, int change, bool atomic) {
             oofrt_count_change(root, change);
         }
     }
+}
+
+/* Applies `delta` updates to the count of the root containing `addr` (raises or lowers, never both). */
+static inline void oofrt_pin_apply(const void *addr, int delta) {
+    for (; delta > 0; delta--) {
+        oofrt_count_at(addr, 1, false);
+    }
+    for (; delta < 0; delta++) {
+        oofrt_count_at(addr, -1, false);
+    }
+}
+
+/* Starts a pinned window on `addr`. A window that is still pinned ends here (its delta is applied); the returned
+ * state resumes it, with nothing pending, when this window ends. */
+static inline oofrt_pin_state oofrt_pin_begin(const void *addr) {
+    oofrt_pin_state outer = oofrt_pin;
+    oofrt_pin_apply(outer.addr, outer.delta);
+    oofrt_pin.addr = addr;
+    oofrt_pin.delta = 0;
+    outer.delta = 0;
+    return outer;
+}
+
+/* Ends the pinned window: its delta is applied, and the window `outer` it interrupted resumes. */
+static inline void oofrt_pin_end(oofrt_pin_state outer) {
+    oofrt_pin_apply(oofrt_pin.addr, oofrt_pin.delta);
+    oofrt_pin = outer;
+}
+
+/* Whether the update of a link to `addr` (not NULL) by `change` goes to the delta of the pinned window. */
+static inline __attribute__((always_inline)) bool oofrt_pinned(const void *addr, int change) {
+#ifdef OOFRT_PINS
+    if (__builtin_expect(addr == oofrt_pin.addr, 0)) {
+        oofrt_pin.delta += change;
+        return true;
+    }
+#else
+    (void)addr;
+    (void)change;
+#endif
+    return false;
 }
 
 static inline void oofrt_count_up(oofrt_header *h) { oofrt_count_change(h, 1); }

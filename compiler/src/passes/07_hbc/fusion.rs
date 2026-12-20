@@ -68,7 +68,7 @@ mod transfer;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use self::observers::Observers;
+pub(crate) use self::observers::Observers;
 use self::slots::Slots;
 use self::state::{Item, Loc, State};
 use self::transfer::{Event, Program, Walker};

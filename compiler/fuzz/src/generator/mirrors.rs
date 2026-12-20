@@ -2,10 +2,11 @@
 //! links, with link fields that a field of their target can mirror — a pair of links (`FmE.newer` / `older`), a
 //! symmetric partner (`FmP.mate`), back links of an owner field (`FmN.prev` and `peer` of `next`) and of two owner
 //! fields (`FmT.parent` of `left` and `right`). The helpers keep the mirrors (a doubly linked chain, adopted
-//! children) or break them on purpose: half-set pairs, copied and stale links, self links, owners moved without
-//! their back link. Kills happen while such links exist (they must fail identically whether mirrored links are
-//! counted or found through their mirror) and after they were cleared; chains are appended to other chains and
-//! to themselves (the ownership check walks back links where they are mirrored).
+//! children, relinks through chains of calls that receive one link: pinned windows) or break them on purpose:
+//! half-set pairs, copied and stale links, self links, owners moved without their back link. Kills happen while
+//! such links exist (they must fail identically with and without the ownership walk along mirrors) and after they
+//! were cleared; chains are appended to other chains and to themselves (the ownership check walks back links where
+//! they are mirrored).
 //!
 //! Each scenario is a function `i32 fm_runN()` of its own, called from `main`.
 
@@ -30,6 +31,22 @@ const MIRROR_HELPERS: &[&str] = &[
     "    if some(n) = e.newer { n.older = e.older }",
     "    e.newer = none",
     "    e.older = none",
+    "}",
+    // a relink of `e` behind `m` as two calls that receive the same link (a pinned window), and a window around
+    // calls with windows of their own
+    "u0 fm_link_after(&mut FmE e, &mut FmE m) {",
+    "    e.older = some(m)",
+    "    e.newer = m.newer",
+    "    if some(n) = m.newer { n.older = some(e) }",
+    "    m.newer = some(e)",
+    "}",
+    "u0 fm_move(&mut FmE e, &mut FmE m) {",
+    "    fm_unlink(e)",
+    "    fm_link_after(e, m)",
+    "}",
+    "u0 fm_move_twice(&mut FmE e, &mut FmE m) {",
+    "    fm_move(e, m)",
+    "    fm_move(e, m)",
     "}",
     "u0 fm_clear(&mut FmE e) {",
     "    e.newer = none",
@@ -248,7 +265,7 @@ impl Gen {
             format!("if {xs}.len > {i} && {xs}.len > {j} {{ {f}(&mut *{xs}[{i}], &mut *{xs}[{j}]) }}")
         };
         let one = |xs: &str, call: String, i: usize| format!("if {xs}.len > {i} {{ {call} }}");
-        match self.rng.below(30) {
+        match self.rng.below(32) {
             // pairs of links: kept, half set, copied, unlinked, cleared
             0..=2 => two("es", "fm_pair", i, j),
             3 => two("es", "fm_half", i, j),
@@ -278,6 +295,9 @@ impl Gen {
             // a tree with parent links: adopted or not, rotated, nodes removed with or without clearing
             26 | 27 => format!("root = some(fm_insert(root, {key}, {flag}))"),
             28 => format!("root = fm_remove(root, {key}, {flag})"),
+            // pinned windows over relinks of one entry
+            30 => two("es", "fm_move", i, j),
+            31 => two("es", "fm_move_twice", i, j),
             _ => "cs = (cs + fm_depth(&root)) % 1000".to_string(),
         }
     }

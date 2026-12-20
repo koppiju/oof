@@ -482,9 +482,18 @@ static inline void oofrt_release_atomic(oofrt_header *root) {
 
 #ifndef OOFRT_HEADERS
 /* l for a link given by the address of its target (NULL: no link): `oofrt_retain(oofrt_root_at(addr))` and so on,
- * with one walk through the table instead of two */
-static inline void oofrt_retain_at(const void *addr) { oofrt_count_at(addr, 1, false); }
-static inline void oofrt_release_at(const void *addr) { oofrt_count_at(addr, -1, false); }
+ * with one walk through the table instead of two. Always inlined: the tests of `none` and of the pin of a pinned
+ * window (`oofrt_pinned`) are compares at the update, only the update of the table may be a call. */
+static inline __attribute__((always_inline)) void oofrt_retain_at(const void *addr) {
+    if (addr && !oofrt_pinned(addr, 1)) {
+        oofrt_count_at(addr, 1, false);
+    }
+}
+static inline __attribute__((always_inline)) void oofrt_release_at(const void *addr) {
+    if (addr && !oofrt_pinned(addr, -1)) {
+        oofrt_count_at(addr, -1, false);
+    }
+}
 static inline void oofrt_retain_at_atomic(const void *addr) { oofrt_count_at(addr, 1, true); }
 static inline void oofrt_release_at_atomic(const void *addr) { oofrt_count_at(addr, -1, true); }
 #endif

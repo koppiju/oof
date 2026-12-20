@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use super::{FnCx, lent_expr, local_expr};
 use crate::datastructures::ir::mir::{
-    BasicBlock, Callee, Lent, Operand, Origin, Place, RETURN_PLACE, TerminatorKind,
+    BasicBlock, BlockId, Callee, Lent, Operand, Origin, Place, RETURN_PLACE, TerminatorKind,
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::codegen::{Cx, c_str};
@@ -42,9 +42,9 @@ impl Cx<'_> {
                 s
             }
             TerminatorKind::Call { callee, args, destination, target, lent } => {
-                let mut s = self.call(f, callee, args, lent, destination, origin);
-                let _ = write!(s, " goto bb{};", target.0);
-                s
+                let call = self.call(f, callee, args, lent, destination, origin);
+                let (begin, end) = self.pinned_window(f);
+                format!("{begin}{call}{end} goto bb{};", target.0)
             }
             TerminatorKind::Return => {
                 let mut s = self.end_frame(f);
@@ -66,6 +66,24 @@ impl Cx<'_> {
             TerminatorKind::Unreachable => "__builtin_unreachable();".to_string(),
         };
         let _ = writeln!(f.out, "    {code}");
+    }
+
+    /// The C code before and after the call that ends the current block if a pinned window (`hbc::pins`) starts
+    /// or ends with it: the start pins the address of the window's link, the end applies the updates netted
+    /// meanwhile.
+    fn pinned_window(&mut self, f: &FnCx) -> (String, String) {
+        let block = BlockId(f.at.0 as u32);
+        let (mut begin, mut end) = (String::new(), String::new());
+        for (k, w) in f.body.pinned.iter().enumerate() {
+            if w.first == block {
+                let pin = local_expr(f, w.pin);
+                begin = format!("oof_pin_{k} = oofrt_pin_begin((const void *){pin}); ");
+            }
+            if w.last == block {
+                end = format!(" oofrt_pin_end(oof_pin_{k});");
+            }
+        }
+        (begin, end)
     }
 
     /// `dest = callee(args);` (zero-sized arguments and results omitted), followed by the lending flags `lent` of the

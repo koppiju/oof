@@ -56,6 +56,11 @@ static void oofrt_mutex_unlock(oofrt_mutex *m) {
     }
 }
 
+#ifndef OOFRT_HEADERS
+/* the pin of the running thread's pinned window (oofrt_table.h) */
+OOFPORT_TLS oofrt_pin_state oofrt_pin;
+#endif
+
 _Noreturn void oofrt_panic(const char *msg, const char *file, uint32_t line, uint32_t column) {
     oofrt_panic_out("panic: %s\n  at %s:%u:%u\n", msg, file, line, column);
 }

@@ -57,6 +57,20 @@ pub struct Body {
     /// How the `lock` blocks of the body on shared-mutable storage are lowered where they do not acquire locks
     /// (decided by hybrid borrow checking, `passes::hbc::concurrency::locks`).
     pub locks: LockLowering,
+    /// The pinned windows of the body (decided by hybrid borrow checking, `passes::hbc::pins`): chains of calls during
+    /// which the count updates of the root a link points to are netted and applied once at the end.
+    pub pinned: Vec<PinWindow>,
+}
+
+/// A pinned window (`passes::hbc::pins`): from the call that ends the block `first` to the call that ends the block
+/// `last`, the runtime adds the count updates of links to the address held in `pin` (when the window starts) to a
+/// delta, and applies the delta when the call of `last` returns. Every block of the window after `first` has
+/// exactly one predecessor, so control that reaches the end has passed the start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PinWindow {
+    pub pin: Local,
+    pub first: BlockId,
+    pub last: BlockId,
 }
 
 /// The lowering of the `lock` blocks of a body whose targets hybrid borrow checking removed.
