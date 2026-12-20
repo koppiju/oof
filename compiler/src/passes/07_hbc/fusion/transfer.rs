@@ -201,9 +201,13 @@ impl<'a> Walker<'a> {
         }
         let open = self.program.open(&item) && self.fusible(slot);
         let carried = self.state.carried_by(slot);
+        // a carrier outside the class of its token holds another link on some paths (see `State::meet`)
+        let stray = carried.is_some_and(|c| !self.state.classes[c].members.contains(slot));
         let class = carried.or_else(|| self.state.class_of(slot));
         let token = class.and_then(|c| self.state.classes[c].token.take());
         match (token, class) {
+            // on the paths where the slot holds another link, this release has nothing to do with the token
+            (Some(token), _) if stray => self.invalid(token),
             // the release makes up for the retain left out before
             (Some(deficit), _) if deficit.deficit && open => self.settle(deficit, item),
             // a counted release of what may be the carrier: the token's link may have no count left
@@ -474,11 +478,12 @@ impl<'a> Walker<'a> {
     // terminators
     // ---------------------------------------------------------------------------------------------------------
 
-    /// The token of the link moved out of `slot` into a parameter, if exactly this slot carries it.
+    /// The token of the link moved out of `slot` into a parameter, if exactly this slot carries it and holds the
+    /// token's link on every path.
     fn take_carried(&mut self, slot: &Slot) -> Option<Token> {
         let class = self.state.carried_by(slot)?;
         let token = self.state.classes[class].token.take()?;
-        if token.deficit && token.carriers.len() == 1 {
+        if token.deficit && token.carriers.len() == 1 && self.state.classes[class].members.contains(slot) {
             return Some(token);
         }
         self.invalid(token);

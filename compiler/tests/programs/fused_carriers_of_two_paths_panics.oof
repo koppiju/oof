@@ -1,0 +1,32 @@
+//@ panic: L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// The copy of `a.parent` is held by `c1` on one path and by `c2` on the other. After the join either variable may
+// be the one whose count was left out, but neither holds the link on both paths: `c2` holds a counted link to
+// another node where `c1` holds the copy. Leaving out the release of `c2` for the count left out for `c1` would
+// lose a count of `p` (the release of `c1` stays) and keep one of `q`: `p` could then be destroyed while
+// `a.parent` still points to it.
+struct Node(i64 key, ?*mut Node left, ?&mut Node parent)
+
+i64 keys(&mut Node a, &mut Node b, u1 first) {
+    mut ?&mut Node c1 = none
+    mut ?&mut Node c2 = b.parent
+    if first { c1 = a.parent } else { c2 = a.parent }
+    mut i64 k = 0
+    if some(c) = &mut c1 { k += c.key }
+    if some(c) = &mut c2 { k += c.key }
+    k
+}
+
+u8 main() {
+    p := new Node(1, none, none)
+    q := new Node(2, none, none)
+    a := new Node(3, none, none)
+    b := new Node(4, none, none)
+    a.parent = some(&mut *p)
+    b.parent = some(&mut *q)
+    mut i64 k = keys(&mut *a, &mut *b, true)
+    k += keys(&mut *a, &mut *b, false)
+    mut ?*mut Node _pp = some(p)
+    _pp = none
+    if some(x) = a.parent { k += x.key }
+    (k % 2) as u8
+}
