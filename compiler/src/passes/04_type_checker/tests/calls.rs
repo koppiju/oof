@@ -365,10 +365,19 @@ fn sequences_of_formattable_elements_are_formattable() {
 }
 
 /// A function called through a module that has no such function but a type of the module with that member names the
-/// member: a method is called on a value (`fs::read_text(p)` is `p.read_text()`).
+/// member: an associated function is called through the type (the fix, `File::open` where `File` is imported,
+/// `fs::File::open` otherwise), a method on a value.
 #[test]
 fn module_functions_that_are_members_of_a_type_name_the_type() {
     let call = |imports: &str, call: &str| format!("{imports}u8 main() {{\n f := {call} catch {{ return 1 }}\n 0\n}}\n");
+    let src = call("use std.fs\n", "fs::open(\"a\")");
+    let d = error_with(&src, "cannot find function `fs::open`");
+    assert_eq!(d.hints(), vec!["call it through its type: `fs::File::open(..)`"]);
+    assert!(d.labels.iter().any(|l| l.msg == "`open` is declared here, as an associated function of `File`"));
+    let fixed = d.fixed(&src);
+    assert!(fixed.contains("f := fs::File::open(\"a\")"), "{fixed}");
+    let src = call("use std.fs\nuse std.fs::{ File }\n", "fs::append(\"a\")");
+    assert_eq!(error_with(&src, "fs::append").hints(), vec!["call it through its type: `File::append(..)`"]);
     let src = call("use std.fs\n", "fs::read_text(\"a\")");
     let hint = "call it on a `Path`: `x.read_text(..)` instead of `fs::read_text(x, ..)`";
     assert_eq!(error_with(&src, "fs::read_text").hints(), vec![hint]);

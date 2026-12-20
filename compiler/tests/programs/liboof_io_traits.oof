@@ -2,8 +2,7 @@
 // `std.io::Read` and `Write`: generic code over files, the console and sockets; the provided methods `read_exact`,
 // `read_to_end`, `read_text_to_end`, `write_all`, `write_text`, `write_line` and `flush`.
 use std.env
-use std.fs
-use std.fs::{ Path }
+use std.fs::{ File, Path }
 use std.io
 use std.io::{ Read, Write, IoErr, EndErr }
 use std.process
@@ -30,7 +29,7 @@ u0 greet[W: Write](&mut W to, []char name) !IoErr {
 u0 run(Path dir) !IoErr {
     a_name := dir.join("a.txt")
     Path a = a_name
-    mut f := fs::create(a)!
+    mut f := File::create(a)!
     greet(&mut f, "file") catch e {
         f->close() catch {}
         oof e
@@ -42,7 +41,7 @@ u0 run(Path dir) !IoErr {
     f->close()!
 
     // whole file as text, then as bytes
-    mut g := fs::open(a)!
+    mut g := File::open(a)!
     mut [char] text = new [char]
     g.read_text_to_end(&mut text) catch e {
         g->close() catch {}
@@ -51,7 +50,7 @@ u0 run(Path dir) !IoErr {
     g->close()!
     io::print(f"text: {text}\n")
 
-    mut h := fs::open(a)!
+    mut h := File::open(a)!
     mut [u8; 5] head = [0; 5]
     h.read_exact(&mut head) catch e {
         h->close() catch {}
@@ -69,7 +68,7 @@ u0 run(Path dir) !IoErr {
     h->close()!
 
     // copy the file to standard output through the generic pump
-    mut src := fs::open(a)!
+    mut src := File::open(a)!
     mut out := io::stdout()
     copied := pump(&mut src, &mut out) catch e {
         src->close() catch {}

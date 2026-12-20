@@ -137,7 +137,12 @@ overloaded. A struct or enum without `@copy` and without a written `drop` gets a
 ### Rules for inherent impls
 
 1. An inherent impl `impl T { ... }` must be in the module that declares `T`. A module may contain several inherent
-   impls of the same type. Their members form one scope.
+   impls of the same type. Their members form one scope. *Since 0.0.9*, a module of the standard library may also
+   declare inherent impls of a struct or enum of the platform layer `sal` that it re-exports with `pub use`:
+   `std.fs` re-exports `File` of `sal.fs` and declares `File::open(Path p)`, which builds on `std`'s `Path` and
+   `OpenOptions`. The functions of a type are thus all found through the type, while `sal` stays independent of the
+   layer above it. Such an impl adds functions only: the constructor `init` and the destructor `drop` stay in the
+   module of the type. Its members are public or private to the module of the impl.
 2. `T` must be a struct, an enum, or a type created by [`ext`](ext.md) in this module. Inherent impls of
    primitive types and built-in type constructors (`&T`, `?T`, `[T; N]`, ...) are not allowed. Use
    [`ext`](ext.md) to create a local type first. The standard library is the exception (D198, D202): its modules
@@ -423,7 +428,8 @@ own its components:
    *Since 0.0.8*, the modules of the library shipped with the compiler ([liboof](../stdlib/index.md)) may also
    implement its traits for such types (`std.collections` implements `Eq` for text, so that only the programs using
    collections compile that impl).
-3. An inherent impl is allowed only in the module declaring the type ([above](#rules-for-inherent-impls)). *Since
+3. An inherent impl is allowed only in the module declaring the type, or, for a struct or enum of `sal`, in a
+   module of `std` that re-exports it ([above](#rules-for-inherent-impls)). *Since
    0.0.8* (D198, D202), the built-in types (arrays, growable arrays and slices, the numbers, `char` and `u1`) are
    treated as declared by the standard library: only the modules of `std` may write an inherent impl for them (`impl
    []char { .. }` in `std.str` gives text its methods, `s.trim()`). Such an impl may be generic: the bounds of a

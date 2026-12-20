@@ -3,7 +3,7 @@
 // (`p.read_text()`, `p.create_dir_all()`). `std.fs` re-exports `Path`.
 
 use std.fs
-use sal.fs::{ Metadata, FsErr, FileKind }
+use sal.fs::{ File, Metadata, FsErr, FileKind }
 use sal.fs as sal_fs
 
 /// The separator of path components, `/`.
@@ -83,7 +83,7 @@ impl Path {
     pub [char] .read_link() !FsErr { read_link(*this)! }
 
     /// The whole contents of the file. Opens and closes the file itself, also when reading fails. Errors: those of
-    /// `fs::open` and of reading.
+    /// `File::open` and of reading.
     pub [u8] .read_bytes() !FsErr { read_bytes(*this)! }
 
     /// The whole contents of the file as text (not checked to be UTF-8). Opens and closes the file itself, also when
@@ -280,9 +280,9 @@ u1 empty_or_root([]char p) { p.len == 0 || p.len == 1 && is_absolute(p) }
 // -------------------------------------------------------------------------------------------------
 
 /// The whole contents of the file `p`. Opens and closes the file itself, also when reading fails. Errors: those of
-/// `open` and of reading.
+/// `File::open` and of reading.
 [u8] read_bytes(Path p) !FsErr {
-    mut f := fs::open(p)!
+    mut f := File::open(p)!
     mut out := new [u8]
     read_rest(&mut f, &mut out) catch e {
         f->close() catch {}
@@ -295,7 +295,7 @@ u1 empty_or_root([]char p) { p.len == 0 || p.len == 1 && is_absolute(p) }
 /// The whole contents of the file `p` as text (not checked to be UTF-8). Opens and closes the file itself, also when
 /// reading fails.
 [char] read_text(Path p) !FsErr {
-    mut f := fs::open(p)!
+    mut f := File::open(p)!
     mut out := new [char]
     read_rest(&mut f, &mut out) catch e {
         f->close() catch {}
@@ -308,7 +308,7 @@ u1 empty_or_root([]char p) { p.len == 0 || p.len == 1 && is_absolute(p) }
 /// Replaces the contents of the file `p` (created if missing) by `bytes`. Opens and closes the file itself, also when
 /// writing fails.
 u0 write_bytes(Path p, []u8 bytes) !FsErr {
-    mut f := fs::create(p)!
+    mut f := File::create(p)!
     write_every(&mut f, bytes) catch e {
         f->close() catch {}
         oof e
@@ -319,7 +319,7 @@ u0 write_bytes(Path p, []u8 bytes) !FsErr {
 /// Replaces the contents of the file `p` (created if missing) by `text`. Opens and closes the file itself, also when
 /// writing fails.
 u0 write_text(Path p, []char text) !FsErr {
-    mut f := fs::create(p)!
+    mut f := File::create(p)!
     write_every(&mut f, text) catch e {
         f->close() catch {}
         oof e
@@ -332,7 +332,7 @@ u0 write_text(Path p, []char text) !FsErr {
 
 // Reads `f` from its position to the end and appends the bytes to `out`. `f` stays open; on an error, `out` keeps what
 // was read before.
-u0 read_rest(&mut sal_fs::File f, &mut [u8] out) !FsErr {
+u0 read_rest(&mut File f, &mut [u8] out) !FsErr {
     mut [u8; 4096] buf = [0; 4096]
     loop {
         n := f.read(&mut buf)!
@@ -342,7 +342,7 @@ u0 read_rest(&mut sal_fs::File f, &mut [u8] out) !FsErr {
 }
 
 // Reads `f` from its position to the end and appends the text to `out` (not checked to be UTF-8). `f` stays open.
-u0 read_rest(&mut sal_fs::File f, &mut [char] out) !FsErr {
+u0 read_rest(&mut File f, &mut [char] out) !FsErr {
     mut [char; 4096] buf = ['\0'; 4096]
     loop {
         n := f.read(&mut buf)!
@@ -352,7 +352,7 @@ u0 read_rest(&mut sal_fs::File f, &mut [char] out) !FsErr {
 }
 
 // Writes all of `bytes` to `f`, repeating partial writes. `f` stays open. Errors: `NO_SPACE`, `INTERRUPTED`, `OTHER`.
-u0 write_every(&mut sal_fs::File f, []u8 bytes) !FsErr {
+u0 write_every(&mut File f, []u8 bytes) !FsErr {
     mut usize done = 0
     while done < bytes.len {
         // a write returns at most the bytes it was given, so `done` stays within the slice
@@ -361,7 +361,7 @@ u0 write_every(&mut sal_fs::File f, []u8 bytes) !FsErr {
 }
 
 // Writes all of `text` to `f`, repeating partial writes. `f` stays open.
-u0 write_every(&mut sal_fs::File f, []char text) !FsErr {
+u0 write_every(&mut File f, []char text) !FsErr {
     mut usize done = 0
     while done < text.len {
         done +|= f.write(text[done..])!
@@ -557,7 +557,7 @@ u0 remove_files(&mut sal_fs::DirHandle dir, &mut [[char]] subdirs) !FsErr {
 /// files are closed on every path; the destination is created with the source's permissions, so it is never more
 /// accessible than the source while being written.
 u64 copy(Path from, Path to) !FsErr {
-    mut src := fs::open(from)!
+    mut src := File::open(from)!
     m := src.metadata() catch e {
         src->close() catch {}
         oof e
@@ -579,7 +579,7 @@ u64 copy(Path from, Path to) !FsErr {
 /// Copies `from` from its position to the end into `to`, then gives `to` the permission bits `permissions` (an
 /// existing file keeps its own when it is opened). Returns the number of bytes copied. Both files stay open. The
 /// system copies inside itself where it can (`copy_offloaded`), the rest goes through a buffer (`copy_buffered`).
-u64 copy_rest(&mut sal_fs::File from, &mut sal_fs::File to, u32 permissions) !FsErr {
+u64 copy_rest(&mut File from, &mut File to, u32 permissions) !FsErr {
     mut total := copy_offloaded(from, to)!
     total +|= copy_buffered(from, to)!
     to.set_permissions(permissions)!
@@ -593,7 +593,7 @@ usize OFFLOAD_CHUNK = 1 << 30
 /// Copies `from` from its position into `to` inside the system (`File::copy_range_to`) until the end, or until the
 /// system cannot copy these files this way or reports no more bytes (which need not be the end, e.g. for the files of
 /// `/proc`); `copy_buffered` then copies the rest from where this stopped. Returns the number of bytes copied.
-u64 copy_offloaded(&mut sal_fs::File from, &mut sal_fs::File to) !FsErr {
+u64 copy_offloaded(&mut File from, &mut File to) !FsErr {
     mut u64 total = 0
     loop {
         n := from.copy_range_to(to, OFFLOAD_CHUNK) catch e {
@@ -606,7 +606,7 @@ u64 copy_offloaded(&mut sal_fs::File from, &mut sal_fs::File to) !FsErr {
 }
 
 /// Copies `from` from its position to the end into `to` through a buffer; returns the number of bytes copied.
-u64 copy_buffered(&mut sal_fs::File from, &mut sal_fs::File to) !FsErr {
+u64 copy_buffered(&mut File from, &mut File to) !FsErr {
     mut [u8; 16384] buf = [0; 16384]
     mut u64 total = 0
     loop {

@@ -53,10 +53,11 @@ A few names need no import at all: those of the [prelude](prelude.md) (`Copy`, `
 
 Wherever an operation has a natural subject, it is a method of the subject's type, so typing `.` after a value
 shows what can be done with it: `p.read_text()` for a path, `s.trim()` for text, `a.sort()` for an array,
-`x.checked_add(y)` for a number, `d.as_millis()` for a duration. The methods, functions and constants of the
-built-in types (`u32::MAX`, `u32::parse("42")`) are declared by modules of the standard library, which the prelude
-loads into every program, so they need no `use` ([Built-in types](builtin-types.md)). Module-level functions remain for entry points
-without a subject: `fs::open`, `env::args`, `process::exit`, `io::println`.
+`x.checked_add(y)` for a number, `d.as_millis()` for a duration. Functions that make a value of a type are its
+associated functions: `File::open(p)`, `u32::parse("42")`. The methods, functions and constants of the built-in
+types (`u32::MAX`) are declared by modules of the standard library, which the prelude loads into every program, so
+they need no `use` ([Built-in types](builtin-types.md)). Module-level functions remain for entry points without a
+subject: `env::args`, `process::exit`, `io::println`.
 
 Build and run a program with the compiler:
 

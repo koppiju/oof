@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use super::body::BodyCx;
 use super::consts::{ConstScan, InitDeps};
+use super::ctors::CTOR_NAME;
 use super::init_order::runtime_inits;
 use super::{Checker, FnInfo, ImplInfo};
 use super::expr::is_builtin_receiver;
@@ -14,7 +15,7 @@ use crate::datastructures::ir::{ast, hir};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::generics::Generics;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::resolver::Binding;
+use crate::passes::resolver::{Binding, DROP};
 
 impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
@@ -249,10 +250,11 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// An inherent impl must be in the module that declares its struct or enum. Its type may be any instance of a
-    /// generic one, also a concrete or partially concrete one (`impl Node[u32]`, `impl Pair[T, u8]`, D131). The
-    /// built-in types (sequences, numbers, `char`, `u1`) get methods from the standard library only (D198, D202):
-    /// `impl []char` in `std.str`, `impl[T: int] T` in `std.num`.
+    /// An inherent impl must be in the module that declares its struct or enum, or be one of `std` for a type of
+    /// `sal` that the impl's module re-exports. Its type may be any instance of a generic one, also a concrete or
+    /// partially concrete one (`impl Node[u32]`, `impl Pair[T, u8]`, D131). The built-in types (sequences, numbers,
+    /// `char`, `u1`) get methods from the standard library only (D198, D202): `impl []char` in `std.str`,
+    /// `impl[T: int] T` in `std.num`.
     fn check_inherent_impl(&mut self, module: ModuleId, imp: &ast::ImplItem, self_ty: TyId, self_def: Option<DefId>) -> bool {
         let Some(self_def) = self_def else {
             if is_builtin_receiver(&self.kind_of(self_ty)) {
@@ -268,7 +270,7 @@ impl<'p> Checker<'p> {
             }
             return false;
         };
-        if self.program.def(self_def).module != module {
+        if self.program.def(self_def).module != module && !self.extends_reexported_sal_type(module, imp, self_def) {
             let name = self.program.def(self_def).name.clone();
             let label = self.def_label(self_def, format!("`{name}` is declared here, in another module"));
             let d = self
@@ -277,6 +279,36 @@ impl<'p> Checker<'p> {
                 .note("the methods of a type are found in its module")
                 .hint("move the impl into the module of the type, or declare a trait for the methods");
             self.emit(d);
+        }
+        true
+    }
+
+    /// Whether the impl is one of the standard library for a type of the platform layer that its module re-exports
+    /// (`impl File` in `std.fs`, which re-exports `sal.fs::File`): `std` gives the types of `sal` the functions that
+    /// build on its own types (`File::open(Path p)`) where it presents them, so the layer below stays independent of
+    /// `std`. Such an impl declares neither a constructor nor a destructor; those stay with the type (reported here).
+    fn extends_reexported_sal_type(&mut self, module: ModuleId, imp: &ast::ImplItem, self_def: DefId) -> bool {
+        let layer = |m: ModuleId| Layer::of_module(&self.program.module(m).name);
+        let def = self.program.def(self_def);
+        let (type_module, name) = (def.module, def.name.clone());
+        let reexported = self.program.module(module).exports.contains(&name)
+            && self.program.module(module).names.get(&name) == Some(&Binding::Def(self_def));
+        if layer(module) != Some(Layer::Std) || layer(type_module) != Some(Layer::Sal) || !reexported {
+            return false;
+        }
+        for member in &imp.items {
+            let ast::ItemKind::Fn(f) = &member.kind else { continue };
+            let fn_name = &f.sig.name;
+            if fn_name.name == CTOR_NAME || fn_name.name == DROP {
+                let label = self.def_label(self_def, format!("`{name}` is declared here"));
+                let msg = format!("`{}` of `{name}` must be declared in the module of the type", fn_name.name);
+                let d = self
+                    .err(fn_name.span, msg)
+                    .with_label(label)
+                    .note("an impl of `std` for a type of `sal` adds functions, not constructors or destructors")
+                    .hint("declare the function in the type's module, or give it another name");
+                self.emit(d);
+            }
         }
         true
     }

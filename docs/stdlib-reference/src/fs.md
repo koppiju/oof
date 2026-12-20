@@ -1,16 +1,16 @@
 # std.fs and std.fs.path
 
-Files, directories and paths. `std.fs` opens files, built on [`sal.fs`](sal.md#salfs); its submodule
+Files, directories and paths. `std.fs` opens files, `File::open(p)`, built on [`sal.fs`](sal.md#salfs); its submodule
 `std.fs.path` declares the path type `Path`, whose methods do everything else with a path: `p.read_text()`,
 `p.exists()`, `p.copy(to)`, `p.create_dir_all()`, `p.parent()`, `p.join("x")`. `std.fs` re-exports `Path`:
 
 ```oof
-use std.fs                   // fs::open, fs::create, fs::append, fs::OpenOptions, ...
-use std.fs::{ Path }         // the path type and, with it, its methods
+use std.fs                   // fs::OpenOptions, fs::Kind, fs::FsErr, ...
+use std.fs::{ File, Path }   // File::open, File::create, File::append; the path type and its methods
 ```
 
 Paths are byte strings with `/` as separator (POSIX), passed to the system unchanged. String literals, slices
-`[]char` and growable arrays `[char]` convert to `Path` implicitly, without a copy: `fs::open("notes.txt")`,
+`[]char` and growable arrays `[char]` convert to `Path` implicitly, without a copy: `File::open("notes.txt")`,
 `Path p = name`. A method call does not convert its receiver, so the methods of `Path` are called on a `Path`
 value: declare one (`Path p = "notes.txt"`), then type `p.` to see everything a path can do, or convert in place
 with `as`: `("a/b" as Path).parent()`. The error for `"a/b".parent()` says so.
@@ -67,11 +67,16 @@ The methods of `File` (from [`sal.fs`](sal.md#salfs)); every one fails with `FsE
 
 ## Opening, reading and writing files
 
+The associated functions of `File` that `std.fs` declares (*since 0.0.9*; they replace the free functions
+`fs::open`, `fs::create` and `fs::append`, and the error for an old call names the new one). `File` is a type of
+`sal.fs`; these functions take a `Path` of `std`, so `std.fs`, which re-exports `File`, declares them
+([the rule](../../language-reference/book/items/traits.html#rules-for-inherent-impls)):
+
 | Function | Description |
 |---|---|
 | `pub File open(Path p) !FsErr` | Opens the existing file `p` for reading. The caller owns the file and must close it with `f->close()`. Errors: `NOT_FOUND`, `DENIED`, `IS_DIR`, `TOO_MANY`, `INVALID`, `OTHER`. |
 | `pub File create(Path p) !FsErr` | Opens the file `p` for writing: creates it if it does not exist and empties it if it does. The caller must close it with `f->close()`. Errors: `NOT_FOUND` (missing parent directory), `DENIED`, `IS_DIR`, `NO_SPACE`, `OTHER`. |
-| `pub File append(Path p) !FsErr` | Opens the file `p` for appending: creates it if it does not exist; every write goes to its end. The caller must close it with `f->close()`. |
+| `pub File append(Path p) !FsErr` | Opens the file `p` for appending: creates it if it does not exist; every write goes to its end. The caller must close it with `f->close()`. Errors: those of `create`. |
 
 Any other combination is built with `OpenOptions` (*since 0.0.8*): start from `OpenOptions()`, which asks for
 nothing, add what is needed and call `open`. The options are a copy; each method returns new options.
@@ -82,7 +87,7 @@ mut f := fs::OpenOptions().read().write().create_new().mode(0o600).open(p)!
 
 | Item | Description |
 |---|---|
-| `@copy pub struct OpenOptions` | How to open a file, for the combinations that `open`, `create` and `append` do not cover. |
+| `@copy pub struct OpenOptions` | How to open a file, for the combinations that `File::open`, `File::create` and `File::append` do not cover. |
 | `pub Self init()` | `OpenOptions()`: no access (`open` then opens for reading), no creation, new files with the permissions `0o666` minus the umask. |
 | `pub OpenOptions .read()` | With reading allowed. |
 | `pub OpenOptions .write()` | With writing allowed (at the position, which starts at 0). |
@@ -98,20 +103,19 @@ those of the traits `std.io::Read` and `Write` (*since 0.0.8*; they replace the 
 out)` and `fs::write_all(&mut f, bytes)` of earlier versions):
 
 ```oof
-use std.fs
-use std.fs::{ Path }
+use std.fs::{ File, Path }
 use std.io
 use std.io::{ Read, Write }
 
 // Writes a line into the file `p`, then reads the file back as text.
 [char] round_trip(Path p) !io::IoErr {
-    mut f := fs::create(p)!
+    mut f := File::create(p)!
     f.write_line("first") catch e {
         f->close() catch {}
         oof e
     }
     f->close()!
-    mut g := fs::open(p)!
+    mut g := File::open(p)!
     mut [char] text = new [char]
     g.read_text_to_end(&mut text) catch e {
         g->close() catch {}
@@ -168,7 +172,7 @@ part of a path (`parent`, `file_name`, `extension`) return a slice of it.
 | `pub u0 .symlink_to(Path target) !FsErr` | Creates a symbolic link at this path pointing to `target`, stored as given (a relative target is resolved from the link's directory). *Since 0.0.8.* |
 | `pub u0 .hard_link_to(Path target) !FsErr` | Creates a hard link at this path to the existing file `target`: a second name for the same file, whose contents stay until every name is removed. A symbolic link `target` is linked itself; a directory cannot be linked (`DENIED`); `OTHER` for another file system. *Since 0.0.8.* |
 | `pub [char] .read_link() !FsErr` | The target of the symbolic link as it was stored; `INVALID` if the path is no link. *Since 0.0.8.* |
-| `pub [u8] .read_bytes() !FsErr` | The whole contents of the file. Opens and closes the file itself, also when reading fails. Errors: those of `fs::open` and of reading. |
+| `pub [u8] .read_bytes() !FsErr` | The whole contents of the file. Opens and closes the file itself, also when reading fails. Errors: those of `File::open` and of reading. |
 | `pub [char] .read_text() !FsErr` | The whole contents of the file as text (not checked to be UTF-8). Opens and closes the file itself, also when reading fails. text := notes.read_text() catch e { .. } |
 | `pub u0 .write_bytes([]u8 bytes) !FsErr` | Replaces the contents of the file (created if missing) by `bytes`. Opens and closes the file itself, also when writing fails. |
 | `pub u0 .write_text([]char text) !FsErr` | Replaces the contents of the file (created if missing) by `text`. Opens and closes the file itself, also when writing fails. |
@@ -204,7 +208,7 @@ for e in dir.read_dir()! {
 
 ```oof
 use std.fs
-use std.fs::{ Path }
+use std.fs::{ File, Path }
 use std.io
 use std.io::{ Write }
 
@@ -217,7 +221,7 @@ u8 main() {
     name := dir.join("notes.txt")
     Path file = name
     file.write_text("first line\n")!!
-    mut f := fs::append(file)!!
+    mut f := File::append(file)!!
     f.write_text("second line\n") catch e {
         f->close() catch {}
         io::eprintln(f"cannot append: {e}")

@@ -1,6 +1,7 @@
 //! Traits, trait impls, method resolution through traits, the orphan rule, `Eq`/`Ord` operators and `Clone`.
 
 use super::*;
+use crate::passes::resolver::{Library, load_source_with};
 
 const SHAPE: &str = "trait Shape { f64 .area(); Self unit(); u1 .big() { this.area() > 10.0 } }\n\
                      @copy struct Sq(f64 s)\n";
@@ -243,7 +244,7 @@ fn methods_of_unimported_traits_are_named_with_the_import() {
 /// with the import too: `File` comes from `sal.fs` (through `std.fs`), its `Read` impl lives in `std.io`.
 #[test]
 fn methods_of_traits_of_unloaded_modules_are_named_with_the_import() {
-    let src = "use std.fs\n\nu8 main() {\n mut f := fs::open(\"a\")!!\n mut [u8] out = []\n f.read_to_end(&mut out)!!\n 0\n}\n";
+    let src = "use std.fs\n\nu8 main() {\n mut f := fs::File::open(\"a\")!!\n mut [u8] out = []\n f.read_to_end(&mut out)!!\n 0\n}\n";
     let d = error_with(src, "no method `read_to_end` on type `File`");
     assert!(d.notes.iter().any(|n| n.contains("the trait `Read` of the module `std.io`")), "{:#?}", d.notes);
     assert_eq!(d.hints(), vec!["import the trait: `use std.io::{ Read }`"]);
@@ -263,4 +264,31 @@ fn traits_of_unloaded_modules_need_an_impl_for_the_receiver() {
     let src = "@copy struct File(u32 fd)\nu8 main() {\n f := File(1)\n mut [u8] out = []\n f.read_to_end(&mut out)\n 0\n}\n";
     let d = error_with(src, "no method `read_to_end` on type `File`");
     assert!(d.fixes.is_empty() && !d.notes.iter().any(|n| n.contains("std.io")), "{d:#?}");
+}
+
+/// The errors of the program `src` with the library module `std.probe` whose source is `module`.
+fn errors_with_std_module(module: &str, src: &str) -> Vec<String> {
+    let mut diags = Diags::default();
+    let program = load_source_with(src, &Library::embedded().with_module("std.probe", module), &mut diags);
+    check_program(&program, &mut diags);
+    diags.errors().map(|d| d.msg.clone()).collect()
+}
+
+/// An inherent impl belongs to the module of its type. The exception: a module of `std` adds functions to a type of
+/// `sal` that it re-exports (`File::open` in `std.fs`), but neither a constructor nor a destructor.
+#[test]
+fn inherent_impls_of_other_modules_types() {
+    ok("use std.fs::{ File }\nu8 main() {\n f := File::create(\"a\")!!\n f->close()!!\n 0\n}\n");
+    ok("use std.fs\nu8 main() {\n f := fs::File::append(\"a\")!!\n f->close()!!\n 0\n}\n");
+    let foreign = "must be in the module that declares its type";
+    err("use std.fs::{ File }\nimpl File { pub u0 touch() {} }\nu8 main() { 0 }", foreign);
+    let program = "use std.probe::{ File }\nu8 main() { File::one() as u8 }\n";
+    let probe = "pub use sal.fs::{ File }\nimpl File {\n    pub u32 one() { 1 }\n}\n";
+    assert_eq!(errors_with_std_module(probe, program), Vec::<String>::new());
+    // not re-exported
+    let hidden = probe.replace("pub use", "use");
+    assert!(errors_with_std_module(&hidden, "use std.probe\nu8 main() { 0 }").iter().any(|e| e.contains(foreign)));
+    let ctor = probe.replace("pub u32 one() { 1 }", "pub Self init() { File::from_fd(0) }");
+    let errors = errors_with_std_module(&ctor, "use std.probe\nu8 main() { 0 }");
+    assert!(errors.contains(&"`init` of `File` must be declared in the module of the type".to_string()), "{errors:?}");
 }
