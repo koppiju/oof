@@ -29,8 +29,9 @@ use std::collections::BTreeSet;
 use super::link_flow::{LinkFlow, Location};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Callee, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind};
+use crate::datastructures::types::def::DefId;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
-use crate::passes::hbc::summaries::runs_destructors;
+use crate::passes::hbc::summaries::{Returned, runs_destructors};
 
 /// The pairs `(h, g)`: the link in `h` points into the root of the link in `g` or into one that owns it.
 type Pairs = BTreeSet<(Local, Local)>;
@@ -158,6 +159,12 @@ impl<'f, 'r> Derived<'f, 'r> {
     fn terminator(&self, s: &mut Pairs, b: usize) {
         let block = &self.flow.body.blocks[b];
         let TerminatorKind::Call { callee, args, destination, .. } = &block.terminator.kind else { return };
+        let survivor = (self.survivor)(b);
+        // whether the result points at or below the target of the survivor (decided on the facts before the call)
+        let descends = match callee {
+            Callee::Fn(f) => survivor.filter(|h| self.returns_only_below(s, *f, args, *h)),
+            _ => None,
+        };
         match callee {
             Callee::Intrinsic { kind, .. } => {
                 let passive = matches!(
@@ -168,10 +175,7 @@ impl<'f, 'r> Derived<'f, 'r> {
                     s.clear();
                 }
             }
-            Callee::Fn(_) => {
-                let survivor = (self.survivor)(b);
-                s.retain(|(_, g)| Some(*g) == survivor);
-            }
+            Callee::Fn(_) => s.retain(|(_, g)| Some(*g) == survivor),
             Callee::Indirect(_) | Callee::Spawn(_) => s.clear(),
         }
         for h in args.iter().filter_map(|a| match a {
@@ -182,6 +186,37 @@ impl<'f, 'r> Derived<'f, 'r> {
         }
         if let Some(d) = destination.whole_local() {
             Self::forget(s, d);
+            // the survivor itself is no argument (a copy of it is): its link and its pairs survive the call
+            if let Some(h) = descends.filter(|h| self.flow.holder(d) && *h != d) {
+                self.derive(s, h, d, false);
+            }
         }
+    }
+
+    /// Whether every link `f` may return is derived from the argument that copies the link in `h` by projections
+    /// (into the storage root that argument points into or into heap storage it owns), never read from storage
+    /// (`Returned::read`), from another argument, or from elsewhere: then the result points at or below the
+    /// target of `h` in the ownership forest. `h` is the call's sole access to that forest (the survivor), so the
+    /// callee cannot have moved the target of `h` or one of its owners either. `s`: the facts before the call.
+    fn returns_only_below(&self, s: &Pairs, f: DefId, args: &[Operand], h: Local) -> bool {
+        let sums = self.flow.summaries;
+        if sums.returns_foreign(f) != Some(false) || !sums.lodges(f).is_empty() {
+            return false;
+        }
+        let copies_h = |o: &Operand| {
+            let x = o.place().and_then(|p| self.flow.held_link(p));
+            x.is_some_and(|x| x == h || (s.contains(&(h, x)) && s.contains(&(x, h))))
+        };
+        let mut found_h = false;
+        let all = args.iter().enumerate().all(|(i, a)| {
+            let r = sums.returns(f, i);
+            if copies_h(a) {
+                found_h = true;
+                !r.read
+            } else {
+                r == Returned::default()
+            }
+        });
+        all && found_h
     }
 }

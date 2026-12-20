@@ -608,7 +608,8 @@ impl FnRegions {
             | Event::Departs { .. }
             | Event::StoredIn { .. }
             | Event::StoredBehind { .. }
-            | Event::OwnersOut(_) => {}
+            | Event::OwnersOut(_)
+            | Event::Result(_) => {}
         });
         let ins = states_at_entries(body, &steps);
         // derived links: which holders cannot point into the storage a check inspects or a callee is given
