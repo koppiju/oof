@@ -1,0 +1,27 @@
+//@ compile-fail: destroying `shelf`, `player`, `room1` at the end of the scope, but `keep` may still link into it and is used afterwards
+// As `region_parked_frame_link_returned_rejected`, with the link read back stored behind a third argument.
+use std.io
+
+struct Item(i64 w)
+struct Room([*Item] items)
+struct Player(&mut Room here)
+struct Shelf(?&mut Room spot)
+struct Keep(?&mut Room r)
+
+u0 grab(&mut Shelf s, &mut Shelf t, &mut Player p, &mut Keep k) {
+    s.spot = some(p.here)
+    k.r = t.spot
+    s.spot = none
+}
+u8 main() {
+    mut keep := Keep(none)
+    {
+        mut room1 := Room(new [*Item])
+        room1.items.push(new Item(7))
+        mut player := Player(&mut room1)
+        mut shelf := Shelf(none)
+        grab(&mut shelf, &mut shelf, &mut player, &mut keep)
+    }
+    io::println(f"{keep.r?!.items.len}")
+    0
+}

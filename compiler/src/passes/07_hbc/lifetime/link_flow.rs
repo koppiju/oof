@@ -69,7 +69,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::promises::{Promises, Step};
-use crate::passes::hbc::summaries::{Returned, Summaries, destroyed_places};
+use crate::passes::hbc::summaries::{Mix, Returned, Summaries, destroyed_places};
 use crate::passes::hbc::types::{Crossing, TypeRel};
 use crate::passes::mir_build::{effect_of, mentions_of_terminator};
 
@@ -342,7 +342,9 @@ pub(crate) struct ArgReach {
     pub copied_from: Option<Local>,
     /// what the callee can reach through the links stored in what the argument gives access to
     /// ([`LinkFlow::found_through`]): the frame storage of locals and the heap storage of regions that it gets
-    /// into without a link of its own, by reading a link the caller stored (`p.here.items` for a `&mut Player`)
+    /// into without a link of its own, by reading a link the caller stored (`p.here.items` for a `&mut Player`).
+    /// In a [`CallSite`], what it finds when it starts: without the links it parks itself (`parked`, "Parameter
+    /// facts")
     pub found: Reach,
 }
 
@@ -520,7 +522,7 @@ impl<'r> LinkFlow<'r> {
     /// it has a link to and, with a link into heap storage (which may lie in the region of any local by now), every
     /// carrier that keeps links in heap storage and holds a value (it has an entry in the state from its first
     /// assignment until it is moved out, destroyed or dead).
-    fn writable(&self, s: &Pts, reached: &BTreeSet<Tgt>) -> BTreeSet<Local> {
+    pub(super) fn writable(&self, s: &Pts, reached: &BTreeSet<Tgt>) -> BTreeSet<Local> {
         let linked = reached.iter().filter_map(|t| match t {
             Tgt::Local(x) if self.tracks(*x) => Some(*x),
             _ => None,
@@ -761,7 +763,8 @@ impl<'r> LinkFlow<'r> {
             ev(Event::Uses(self.reachable(s, t)));
         }
         if arg.link && f.is_some_and(|f| self.seals(f, i)) {
-            return self.sealed_stores(s, t);
+            self.sealed_stores(s, t);
+            return;
         }
         if f.and_then(|f| sums.stores_into(f, i)) != Some(false) {
             self.foreign_stores(s, t, ev);
@@ -770,20 +773,10 @@ impl<'r> LinkFlow<'r> {
             return self.escape(s, t, Escape::Callee(None), ev);
         };
         let kept = Escape::Callee(Some(f));
-        // the links stored in what the argument points to, or the argument's own links if it is a value
-        let found = if arg.link { self.contents(s, &Pos::At(t.clone())) } else { t.clone() };
-        let own = if arg.link { t.clone() } else { BTreeSet::new() };
+        let found = self.found_in(s, arg);
         for mix in sums.mixes(f, i) {
             let Some(other) = given.get(mix.behind) else { continue };
-            // what the callee may store behind the other argument: the argument's link or a link it finds in what
-            // the argument gives access to, or a link into what such a link's target owns
-            let stored: BTreeSet<Tgt> = if mix.found {
-                self.reachable(s, &found).into_iter().flat_map(|t| [t, t.owned()]).collect()
-            } else if mix.below {
-                own.iter().map(|t| t.owned()).collect()
-            } else {
-                own.clone()
-            };
+            let stored = arg.mixed(&mix, || self.reachable(s, &found));
             let into = Stored { whole: false, owning: false, outside: Outside::Escape(kept.clone()) };
             self.store(s, Pos::At(self.behind(s, other, mix.reached)), stored, &into, ev);
         }
@@ -797,14 +790,19 @@ impl<'r> LinkFlow<'r> {
     /// Where a callee stores what its summary says it stores behind the argument `arg`: in what the argument
     /// points to (or owns), or (`reached`) in what the links found there reach — for a value that carries links,
     /// those are the links it carries.
-    fn behind(&self, s: &Pts, arg: &Arg, reached: bool) -> BTreeSet<Tgt> {
+    pub(super) fn behind(&self, s: &Pts, arg: &Arg, reached: bool) -> BTreeSet<Tgt> {
         if !reached {
             return arg.targets.clone();
         }
-        let found = if arg.link { self.contents(s, &Pos::At(arg.targets.clone())) } else { arg.targets.clone() };
-        let mut dest = self.reachable(s, &found);
+        let mut dest = self.reachable(s, &self.found_in(s, arg));
         dest.retain(|t| self.may_store_links(*t));
         dest
+    }
+
+    /// The links stored in what the argument `arg` gives access to: in what a link points to, or the links a value
+    /// carries.
+    pub(super) fn found_in(&self, s: &Pts, arg: &Arg) -> BTreeSet<Tgt> {
+        if arg.link { self.contents(s, &Pos::At(arg.targets.clone())) } else { arg.targets.clone() }
     }
 
     /// The links the callee `f` lodges ([`Summaries::lodges`]): links into heap storage that was the callee's own
@@ -883,14 +881,12 @@ impl<'r> LinkFlow<'r> {
     /// A callee that seals the parameter it is given a link with the `targets` for keeps no link, and stores into
     /// the storage it reaches only links it found there, links into heap storage owned by the target, and links
     /// into objects it moved there: all of them point at what the argument reaches or into storage owned by it.
-    fn sealed_stores(&self, s: &mut Pts, targets: &BTreeSet<Tgt>) {
+    /// Returns whether a holder or carrier got a new target.
+    pub(super) fn sealed_stores(&self, s: &mut Pts, targets: &BTreeSet<Tgt>) -> bool {
         let reached = self.reachable(s, targets);
         let found = reached.difference(targets).copied();
         let labels: BTreeSet<Tgt> = reached.iter().map(|t| t.owned()).chain(found).collect();
-        let into: BTreeSet<Tgt> = reached.into_iter().filter(|t| self.may_store_links(*t)).collect();
-        for x in self.writable(s, &into) {
-            s.entry(x).or_default().extend(labels.iter().copied());
-        }
+        self.weak_store(s, &reached, &labels)
     }
 
     /// A call of `f` (`None`: an unknown function), given `args`, which may take owned storage out of the regions
@@ -1117,9 +1113,17 @@ impl<'r> LinkFlow<'r> {
         let TerminatorKind::Call { callee, args, destination, .. } = t else { return };
         let joined = self.promise_steps(s, self.promises.terminator(t), ev);
         let given: Vec<Arg> = args.iter().map(|a| self.arg(s, a)).collect();
-        // first of all: what the callee finds, returns or keeps afterwards may be a link it lodged
+        // first of all: what the callee finds, returns or keeps afterwards may be a link it lodged or parked
         let lodged = match callee {
-            Callee::Fn(f) => self.lodged_by(s, *f, &given, destination, ev),
+            Callee::Fn(f) => {
+                self.park(s, *f, &given);
+                let lodged = self.lodged_by(s, *f, &given, destination, ev);
+                // (the callee may store on what it finds behind the links it lodged)
+                if !self.summaries.lodges(*f).is_empty() {
+                    self.park(s, *f, &given);
+                }
+                lodged
+            }
             _ => BTreeSet::new(),
         };
         let unexposed = self.unexposed_moves(s, args, &given);
@@ -1217,8 +1221,7 @@ impl<'r> LinkFlow<'r> {
             out.extend(a.targets.iter().map(|t| t.owned()));
         }
         if how.found {
-            let found = if a.link { self.contents(s, &Pos::At(a.targets.clone())) } else { a.targets.clone() };
-            out.extend(self.reachable(s, &found).into_iter().flat_map(|t| [t, t.owned()]));
+            out.extend(self.reachable(s, &self.found_in(s, a)).into_iter().flat_map(|t| [t, t.owned()]));
         }
         out
     }
@@ -1317,6 +1320,23 @@ pub(super) struct Arg {
     pub targets: BTreeSet<Tgt>,
     /// the argument is a link (or slice); otherwise a value that carries links
     pub link: bool,
+}
+
+impl Arg {
+    /// The targets of the links a callee stores by `mix` out of what the argument gives it (`found`: what it reaches
+    /// through the links it finds there): the argument's link or a link it finds there, or a link into what such a
+    /// link's target owns.
+    pub(super) fn mixed(&self, mix: &Mix, found: impl FnOnce() -> BTreeSet<Tgt>) -> BTreeSet<Tgt> {
+        if mix.found {
+            found().into_iter().flat_map(|t| [t, t.owned()]).collect()
+        } else if !self.link {
+            BTreeSet::new()
+        } else if mix.below {
+            self.targets.iter().map(|t| t.owned()).collect()
+        } else {
+            self.targets.clone()
+        }
+    }
 }
 
 /// How link values are stored somewhere ([`LinkFlow::store`]).

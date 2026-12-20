@@ -90,7 +90,7 @@ impl LinkFlow<'_> {
 
     /// What a callee can reach through the links stored in what argument `arg` gives access to (the links a value
     /// carries, or the links stored in what a link points into), transitively.
-    fn found_through(&self, s: &Pts, arg: &Operand) -> BTreeSet<Tgt> {
+    pub(super) fn found_through(&self, s: &Pts, arg: &Operand) -> BTreeSet<Tgt> {
         let Some(targets) = self.operand_targets(s, arg) else { return BTreeSet::new() };
         let is_link = arg.place().is_some_and(|p| self.held_link(p).is_some());
         let found = if is_link { self.contents(s, &Pos::At(targets)) } else { targets };
@@ -315,6 +315,9 @@ impl LinkFlow<'_> {
     fn call_events(&self, s: &Pts, during: &Pts, point: &RegionPoint, f: DefId, dest: BTreeSet<Root>, ev: Sink) {
         let TerminatorKind::Call { args, .. } = &point.block.terminator.kind else { return };
         let Some(summary) = self.summaries.regions.get(&f) else { return self.unknown_call(s, args, dest, ev) };
+        // the callee's effects are resolved in the state with the links it may park (`parked`)
+        let with_parked = self.parked_state(s, f, args);
+        let (before, s) = (s, with_parked.as_ref().unwrap_or(s));
         let mut reaches: Vec<ArgReach> = args.iter().map(|a| self.arg_reach(s, a)).collect();
         for (reach, arg) in reaches.iter_mut().zip(args).filter(|(r, _)| r.link) {
             reach.copied_from = self.copied_from(point.block, arg);
@@ -371,6 +374,21 @@ impl LinkFlow<'_> {
             ev(Event::HeapLink(linked));
         }
         self.stray_events(s, &Call { args, reaches: &reaches, dest: &dest }, summary, ev);
+        // what the callee finds only through links it parked may be what it acts on, or not: no check on those
+        // regions is proven from here on (`parked`)
+        if with_parked.is_some() {
+            let parked = self.parked_regions(before, args, &reaches, |j| self.reads_found(f, j, summary));
+            if !parked.found.is_empty() {
+                ev(Event::Strays { from: BTreeSet::new(), opened: true, behind: parked.found });
+            }
+            if !parked.roots.is_empty() {
+                ev(Event::Opens(parked.roots));
+            }
+            // the parameter facts are judged by what the callee finds when it starts (`parked`, "Parameter facts")
+            for (reach, arg) in reaches.iter_mut().zip(args) {
+                reach.found = Reach::of_targets(&self.found_through(before, arg));
+            }
+        }
         ev(Event::CallSite(CallSite { callee: f, args: reaches, holders: self.heap_holders(during) }));
     }
 

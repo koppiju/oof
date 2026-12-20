@@ -1,0 +1,27 @@
+//@ run
+// `sub` returns the link it parked in the shelf: the result links into `room1`. The analysis does not know
+// that it does (the callee might read another link), so the region is opened, not tracked with `l` as a holder:
+// the destruction keeps a check that passes, and the program compiles (D124 would reject it).
+use std.io
+
+struct Item(i64 w)
+struct Room([*Item] items)
+struct Player(&mut Room here)
+struct Shelf(?&mut Room spot)
+
+&mut Room sub(&mut Shelf s, &mut Player p) {
+    s.spot = some(p.here)
+    s.spot?!
+}
+u8 main() {
+    room1 := new Room(new [*Item])
+    room1.items.push(new Item(7))
+    room1.items.push(new Item(9))
+    mut player := Player(&mut *room1)
+    mut shelf := Shelf(none)
+    r := sub(&mut shelf, &mut player)
+    l := &*r.items[0]
+    { _gone := room1.items.pop()?! }
+    io::println(f"{l.w}")
+    0
+}

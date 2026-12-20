@@ -1,0 +1,27 @@
+//@ panic: runtime check L0002 in main failed
+// `stash` parks a link to a global in the shelf (a store of a link the caller cannot follow) and moves the
+// item out of the bag through it: the item comes from the player's region, and storage nobody tracks receives it.
+use std.io
+
+struct Item(i64 w)
+struct Room([*Item] items)
+struct Player(&mut Room here, [*Item] bag)
+struct Shelf(?&mut Room spot)
+@tls mut Room vault = Room(new [*Item])
+
+// the item leaves the bag through a link to a global parked behind the shelf
+u0 stash(&mut Player p, &mut Shelf s) {
+    s.spot = some(&mut vault)
+    if some(r) = s.spot { r.items.push(p.bag.pop()?!) }
+}
+u8 main() {
+    room1 := new Room(new [*Item])
+    mut player := Player(&mut *room1, new [*Item])
+    player.bag.push(new Item(7))
+    l := &*player.bag[0]
+    mut shelf := Shelf(none)
+    stash(&mut player, &mut shelf)
+    { _gone := vault.items.pop()?! }
+    io::println(f"{l.w}")
+    0
+}

@@ -77,6 +77,11 @@
 //! arguments as one. User destructors are callees like any other: they are given the destroyed value, and what
 //! they move through the links stored in it opens the regions found there.
 //!
+//! What a function finds behind a parameter may be a link it stored there itself, behind that parameter or behind
+//! another one that reaches the same storage (a *parked* link, `parked`). The caller resolves the summaries in its
+//! state with everything the callee may store into its storage, and opens the regions it reaches only through such
+//! links where the callee acts on what it finds: whether the callee reads a parked link back is not known.
+//!
 //! # Soundness
 //!
 //! *Invariant.* For every activation and every region `r` of it that is tracked at the current point: each link
