@@ -24,6 +24,7 @@ exist; they are never chained.
 | `*mut T` that is not frozen | `&mut T` | |
 | `[T; N]`, `[T]` | `[]T` (and `[]mut T` from mutable places) | slice of all elements |
 | `&[T; N]`, `&[T]` | `[]T` | slice of all elements of the linked array or buffer |
+| `&[T; N]`, `&[T]`, string literals | `&[]T` | a link to the slice of all elements, stored in a temporary (*since 0.0.9*); `&e` with such an `e` links to the slice too |
 | `&mut [T; N]`, `&mut [T]` | `[]mut T` (or `[]T`) | |
 | string literal `&[char; N]` | `[]char` | the slice of the literal's static storage (*since 0.0.7*) |
 | `[T; N]` | `[T]` | a new growable array; the elements are moved in (copied if they are copy values of a place) (*since 0.0.8*, see [Growable arrays](#growable-arrays)) |
@@ -48,6 +49,10 @@ The conversions from an owner to a link and from an array or growable array to a
 value expressions. A value expression is first stored in a temporary, which lives until the end of the enclosing
 statement, or until the end of the variable's scope if the conversion initializes a declaration (as for `&e`, see
 [Places and values](../expr/index.md#places-and-values)).
+
+A link to a slice `&[]T` is expected where a generic parameter of a link becomes a slice, as in `m.get(&K key)` of
+a `Map[[]char, V]`: a string literal (or `&"text"`, or a link to an array) converts to a link to the slice of its
+elements, so `m.get("key")` needs no explicit slice.
 
 ```oof
 [u32; 3] a = [1, 2, 3]

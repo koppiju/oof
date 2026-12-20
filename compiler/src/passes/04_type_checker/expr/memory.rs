@@ -170,6 +170,11 @@ impl<'p> Checker<'p> {
             if matches!(self.kind_of(vt), TyKind::IntVar(_) | TyKind::FloatVar(_)) && self.is_numeric(target) {
                 v = self.coerce(v, target);
             }
+            // `&"text"` or `&a` where a link to a slice is expected links to the slice of the elements, not to a
+            // link or an array
+            if !mutable && matches!(self.kind_of(target), TyKind::Slice { .. }) {
+                v = self.try_coerce_in_place(v, target).unwrap_or(v);
+            }
         }
         let t = self.ety_default(v);
         if self.is_smu_place(v) {

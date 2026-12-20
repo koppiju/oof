@@ -1,0 +1,40 @@
+//@ run
+// A link to an array converts to a link to a slice where one is expected (book: `types/conversions.md`): string
+// literals look up the keys of a `Map[[]char, V]`, also through a type parameter (`get(&K)` with `K = []char`), and
+// `&"text"` links to the slice of the literal, not to a link.
+use std.collections::{ Map, Set }
+use std.io
+
+@tls
+mut Map[[]char, usize] data = Map()
+
+// a parameter that is a link to a slice
+usize length(&[]char s) { s.len }
+
+u8 main() {
+    // on a thread-local global
+    discard data.insert("xdjks", 42)
+    &usize r = data.get("xdjks")?!
+    &usize r2 = data.get(&"xdjks")?!
+    io::println(f"{*r} {*r2} {data.contains("xdjks")} {data.contains(&"nope")}")
+
+    // on a local, with removal
+    mut Map[[]char, u32] local = Map()
+    discard local.insert("a", 1)
+    discard local.insert("bc", 2)
+    old := local.remove("a") ?? 0
+    gone := local.remove(&"a") ?? 0
+    io::println(f"{old} {gone} {local.contains("bc")} {local.len()}")
+
+    // a set of slices
+    mut Set[[]char] seen = Set()
+    discard seen.insert("x")
+    io::println(f"{seen.contains("x")} {seen.contains(&"y")}")
+
+    // arrays and the links declared with them: the slice lives as long as the declared link
+    [char; 3] word = ['a', 'b', 'c']
+    &[]char view = &word
+    &[]char lit = "four"
+    io::println(f"{length("hello")} {length(&"hi")} {length(&word)} {view.len} {lit.len}")
+    0
+}
