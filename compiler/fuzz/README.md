@@ -17,7 +17,7 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 |---|---|
 | `--seed S` | seed of the first program; program `i` of the campaign uses seed `S + i` (default 1) |
 | `--count N` | number of programs (default 100) |
-| `--jobs J` | parallel jobs (default 4); each job runs one program at a time (11 compilations + 11 runs) |
+| `--jobs J` | parallel jobs (default 4); each job runs one program at a time (13 compilations + 13 runs) |
 | `--statements N` | approximate maximum number of statements per program (default 36) |
 | `--context-weight W` | weight of context blocks among the statements (default 5; e.g. 20 for a campaign on contexts) |
 | `--graph-percent P` | percentage of programs with graph and callback scenarios (default 30; e.g. 100 for a campaign on them) |
@@ -44,8 +44,8 @@ generator), every violation signature with the seeds that showed it, and the sav
 
 ## Oracle
 
-Every program is compiled in eleven configurations — `--hbc=full` and `--hbc=optimized`, each with
-`--ownership-repr=parent`, with `--ownership-repr=label`, with `--ownership-repr=parent --metadata=header` (the
+Every program is compiled in thirteen configurations — `--hbc=full` and `--hbc=optimized`, each with
+`--ownership-repr=parent`, with `--ownership-repr=label`, with `--ownership-repr=descent` (the default), with `--ownership-repr=parent --metadata=header` (the
 metadata of roots in headers instead of the table of the runtime), with `--ownership-repr=parent
 --mirror-tier=off` (no ownership walk along mirrored back links) and with `--no-pins` (no pinned windows), and
 `--hbc=optimized --no-count-fusion` — with
@@ -63,7 +63,7 @@ A program violates the guarantee if
 | `asan-*`, `leak`, `ubsan` | a sanitizer reports an unsafe access, a leak (programs exit normally only when everything was destroyed) or undefined behavior |
 | `missed-check` | the optimized program runs on where the fully instrumented one fails a check |
 | `mode-divergence` | full and optimized instrumentation differ in stdout, exit status or the failing check |
-| `repr-divergence` | the two ownership representations differ |
+| `repr-divergence` | the ownership representations differ |
 | `metadata-divergence` | the program behaves differently with the metadata of roots in the table and in headers |
 | `fusion-divergence` | the optimized program behaves differently with and without count fusion |
 | `mirror-divergence` | the program behaves differently with and without the ownership walk along mirrored back links |

@@ -74,10 +74,11 @@ The compiler proves the rule where it can. It always succeeds when
   beside the place its value was taken from.
 
 Otherwise the move is preceded by an **ownership check**. How it is carried out depends on the
-[lowering](#representations) of the check. With the default one, the chain of ownership parents is followed from Y
+[lowering](#representations) of the check. With ownership parents, the chain of ownership parents is followed from Y
 until an ownership root is reached; if X is encountered, the program panics. Allocations that may take part in such
 a check store their ownership parent, and moving an owner updates it. The check then costs time proportional to the
-depth of Y in its ownership tree.
+depth of Y in its ownership tree. With the default lowering, the descent, nothing is stored: the check visits what X
+owns and looks for Y's storage there.
 
 The check appears in the [instrumentation report](report.md) together with the reason why it could not be proven,
 typically that the destination was reached through a link and the moved owner did not come from below it.
@@ -145,9 +146,9 @@ check and a move of an owner cost:
 
 | `--ownership-repr` | Each object stores | Moving an owner | Ownership check |
 |---|---|---|---|
-| `parent` (default) | its ownership parent | O(1): set the parent | O(depth of Y): walk the parents up from Y |
+| `parent` | its ownership parent | O(1): set the parent | O(depth of Y): walk the parents up from Y |
 | `label` | the root of its ownership tree | O(size of the moved subtree): relabel it, unless its root stays the same | O(1): compare Y's root with X |
-| `descent` | nothing | nothing | O(size of the subtree of X): visit what X owns, compare with the destination |
+| `descent` (default) | nothing | nothing | O(size of the subtree of X): visit what X owns, compare with the destination |
 | `interleaved` | its ownership parent | O(1): set the parent | O(min(depth of Y, size of the subtree of X)): both walks in turn |
 
 ### Root labels
@@ -190,8 +191,10 @@ owner (`*T`, `?*T`); other values use the parent walk.
 
 ### Which one
 
-`parent` is the default: its worst case is bounded by the depth of the checked destination, while the label
-representation's worst case is in the bookkeeping of every move — including moves in code without any remaining
-check. `descent` removes the bookkeeping of every owner move and the ownership parent of every object; its worst case is the size of the
+*Preview (D191):* `descent` is the default. With the metadata in a table of the runtime (`runtime-checks.md`, "Where
+the metadata lives"), every ownership parent is a table entry that each owner move updates, so the bookkeeping of
+`parent` costs far more than in a header; the descent needs none. Up to 0.0.9 `parent` was the default: its worst
+case is bounded by the depth of the checked destination, while the label representation's worst case is in the
+bookkeeping of every move — including moves in code without any remaining check. `descent` removes the bookkeeping of every owner move and the ownership parent of every object; its worst case is the size of the
 moved value. The report does not change between `parent`, `label` and `interleaved`; with `descent` it lists no
 ownership bookkeeping except for checks below shared-mutable storage and for the test of `owns`.

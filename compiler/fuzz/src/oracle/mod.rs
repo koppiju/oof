@@ -1,8 +1,8 @@
 //! The oracle: compiles a program in every configuration (hybrid borrow checking `full`/`optimized` × ownership
-//! representation `parent`/`label`, with ownership parents also with the metadata of roots in headers instead of
-//! the table, without the ownership walk along mirrored back links and without pinned windows, and the optimized
-//! analysis once without count fusion) with sanitizers, runs the executables and decides whether the compiler's
-//! guarantee is violated.
+//! representation `parent`/`label`/`descent`, with ownership parents also with the metadata of roots in headers
+//! instead of the table, without the ownership walk along mirrored back links and without pinned windows, and the
+//! optimized analysis once without count fusion) with sanitizers, runs the executables and decides whether the
+//! compiler's guarantee is violated.
 //!
 //! The guarantee checked: a program that compiles never performs an unsafe memory access or leaks (sanitizers stay
 //! silent); all configurations behave identically (stdout, exit status, failing check), except that the optimized
@@ -65,14 +65,16 @@ impl Config {
 }
 
 /// Every configuration, the full instrumentation first.
-pub const CONFIGS: [Config; 11] = [
+pub const CONFIGS: [Config; 13] = [
     Config::table(HbcMode::Full, OwnershipRepr::Parent),
     Config::table(HbcMode::Full, OwnershipRepr::Label),
+    Config::table(HbcMode::Full, OwnershipRepr::Descent),
     Config::headers(HbcMode::Full),
     Config::mirrors(HbcMode::Full, MirrorTier::Off),
     Config::unpinned(HbcMode::Full),
     Config::table(HbcMode::Optimized, OwnershipRepr::Parent),
     Config::table(HbcMode::Optimized, OwnershipRepr::Label),
+    Config::table(HbcMode::Optimized, OwnershipRepr::Descent),
     Config::headers(HbcMode::Optimized),
     Config::unfused(),
     Config::mirrors(HbcMode::Optimized, MirrorTier::Off),
@@ -82,7 +84,7 @@ pub const CONFIGS: [Config; 11] = [
 impl fmt::Display for Config {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let hbc = if self.hbc == HbcMode::Full { "full" } else { "optimized" };
-        let repr = if self.repr == OwnershipRepr::Parent { "parent" } else { "label" };
+        let repr = self.repr.name();
         let metadata = if self.metadata == Metadata::Header { "/header" } else { "" };
         let fusion = if self.fusion { "" } else { "/unfused" };
         let mirrors = match self.mirrors {
@@ -303,7 +305,7 @@ pub fn judge(outcomes: &[(Config, Outcome)]) -> Verdict {
     let get = |hbc, repr| outcome(Config::table(hbc, repr));
     let mut panicked = false;
     let mut rejected = None;
-    for repr in [OwnershipRepr::Parent, OwnershipRepr::Label] {
+    for repr in [OwnershipRepr::Parent, OwnershipRepr::Label, OwnershipRepr::Descent] {
         let full = Config::table(HbcMode::Full, repr);
         let opt = Config::table(HbcMode::Optimized, repr);
         match (get(HbcMode::Full, repr), get(HbcMode::Optimized, repr)) {
@@ -326,6 +328,7 @@ pub fn judge(outcomes: &[(Config, Outcome)]) -> Verdict {
         // the other lowerings of the same program, with what a difference to the first one is called
         let mut others = vec![
             (Config::table(hbc, OwnershipRepr::Label), "repr-divergence"),
+            (Config::table(hbc, OwnershipRepr::Descent), "repr-divergence"),
             (Config::headers(hbc), "metadata-divergence"),
             (Config::mirrors(hbc, MirrorTier::Off), "mirror-divergence"),
             (Config::unpinned(hbc), "pin-divergence"),

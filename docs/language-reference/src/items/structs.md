@@ -213,7 +213,7 @@ of its alignment, which is the largest alignment of its fields (1 for a struct w
 of the equivalent C struct, for both kinds. Structs can be shared with C code through raw pointers. Passing them by
 value to [extern](extern.md) functions is not supported yet.
 
-*Research branch `research/header-free-rt`.* The equivalence covers every field type, because no value carries
+*Preview (D191).* The equivalence covers every field type, because no value carries
 metadata of the memory-safety checks ([Runtime checks](../hbc/runtime-checks.md#where-the-metadata-lives)):
 
 | Field type | In the C struct |

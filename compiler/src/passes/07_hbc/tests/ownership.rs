@@ -1,6 +1,7 @@
 //! Ownership checks (`O`) and parent updates (`o`).
 
 use super::*;
+use crate::datastructures::instrumentation::OwnershipRepr;
 
 #[test]
 fn ownership_type_level() {
@@ -42,9 +43,10 @@ fn ownership_disjoint_local_roots() {
 
 #[test]
 fn ownership_through_parameter_link_stays() {
-    let o = run(&format!("{NODE}u0 link(&mut Node from, *mut Node to) {{ from.next = some(to) }}\nu8 main() {{ 0 }}"));
+    let src = format!("{NODE}u0 link(&mut Node from, *mut Node to) {{ from.next = some(to) }}\nu8 main() {{ 0 }}");
+    let o = run_with(&src, super::super::Settings { ownership_repr: OwnershipRepr::Parent, ..HbcMode::Optimized.into() });
     assert!(o.reasons("link", RtKind::OwnershipCheck).contains(&ReasonKind::Parameter));
-    // the parent updates observed by the remaining check stay
+    // with ownership parents, the parent updates observed by the remaining check stay
     assert!(o.verdicts("link", RtKind::ParentUpdate).iter().any(|v| *v != Verdict::Proven));
 }
 
