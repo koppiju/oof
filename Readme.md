@@ -48,9 +48,12 @@ the memory predicates, turns several runtime checks into compile-time obligation
 rename and quick fixes to the language server, a Vim extension and the build tool `poof`. **0.0.7** prints
 with f-strings, makes structs and enums affine by default (`@copy`, `@linear`), adds tuples, type aliases,
 `ext` types and conditions on parameters and variables that the compiler proves, and groups the report by
-check. Concurrency is included as a preview.
+check. **0.0.8** ships the standard library `liboof` (`std` on the system abstraction layer `sal` with a POSIX
+port for Linux and macOS, and the core library `cix`) with files, processes, networking and collections, adds
+wrapping and saturating operators, capability attributes, warnings, `@test` functions and stack checks, and
+proves many more bounds checks. Concurrency is included as a preview.
 
-| Part | State in 0.0.7 |
+| Part | State in 0.0.8 |
 |---|---|
 | language reference | written; features of later versions are marked as planned |
 | lexer, parser, name resolution, type checking | done |
@@ -58,7 +61,8 @@ check. Concurrency is included as a preview.
 | hybrid borrow checking (runtime checks + static elimination), report, `--static` | done |
 | C backend and runtime (`oofrt`) | done |
 | language server (`oofc lsp`), VS Code and Vim extensions | diagnostics, runtime checks, hover, go to definition, references, outline, completion, signature help, rename, semantic tokens, quick fixes |
-| build tool `poof` | `poof.toml` with settings and modes; `new`, `init`, `build`, `run`, `check`, `report`, `clean` |
+| build tool `poof` | `poof.toml` with settings and modes; `new`, `init`, `build`, `run`, `check`, `test`, `report`, `clean` |
+| standard library `liboof` (`std`, `cix`, `sal`) | POSIX port for Linux and macOS; documented in the standard library reference |
 | concurrency (`context`, `smu`, `lock`) | preview |
 
 The repository grew out of `mini-oof`, a subset of oof built to demonstrate hybrid borrow checking; its compiler has

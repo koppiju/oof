@@ -3,6 +3,174 @@
 All notable changes to oof and its compiler. The project follows [semantic versioning](https://semver.org); while
 the version is 0.x, the language may change incompatibly between versions.
 
+## 0.0.8 — 2026-12-20
+
+The standard library. oof now ships `liboof`: the system abstraction layer `sal` with a POSIX port for Linux and
+macOS, the core library `cix` (numeric bounds, intrinsics, bit operations, atomics) and the hosted `std` with
+console, files and paths, processes, environment, time, randomness, collections, hashing, text and networking. The
+whole library is free of runtime checks and panics of its own, and a program contains and checks only the library
+code it reaches. Around it the compiler gains wrapping and saturating operators, the capability attributes
+`@nopanic`, `@noalloc` and `@nowait`, warnings, `@test` functions, stack checks, and a bounds analysis that proves
+far more indexing in loops.
+
+### Standard library (liboof)
+
+- **Layout.** `liboof/` at the repository root is embedded into `oofc` at build time. It has three roots: `sal`
+  (the system interface, implemented by a *port*; the port `posix` serves Linux and macOS and maps `errno` to
+  portable error sets), `cix` (the core library: `num`, `int`, `signed`, `unsigned` and `float` bounds, `bits`,
+  `arith`, `math`, `cmp`, `float`, `mem`, `atomic`, `volatile`, `hint`; `@intrinsic` declarations lowered to C
+  builtins) and `std`. Ports are checked against the reference interface modules of `sal-api`.
+- **`std` modules**: `io`, `fs` (with `std.fs.path`), `env`, `time`, `random`, `process`, `str`, `string`, `hash`,
+  `collections` (`Map`, `Set`, `Deque`, `Heap`), `num`, `bits`, `math`, `mem`, `slice`, `atomic` and `net`.
+  Examples are in `compiler/examples/liboof`, and the new standard library reference documents every module and
+  public item; a test runs each of its examples and checks that every public item is described.
+- **Methods of built-in types.** The library declares methods, associated functions and constants on numbers,
+  `char`, text, slices and growable arrays (`s.trim()`, `parts.join(", ")`, `a.sort()`, `u32::parse("42")`,
+  `u32::MAX`, `x.checked_add(y)`); the free functions they replace are gone. The modules that declare them are in the
+  prelude, so they need no `use`. Ordered copy types have `max`, `min` and `clamp`; growable arrays `clear()` and
+  `swap_remove(i)`; slices `get(i)` and `get_mut(i)` returning optional links instead of panicking.
+- **Files and paths.** `std.path` is now `std.fs.path` with the borrowed path type `Path` (an `@implicit ext []char`
+  that text converts to): `p.read_text()`, `p.exists()`, `p.join("x")`, `p.read_dir()` with `DirEntry` and its kind,
+  `p.create_dir_all()`, `p.remove_dir_all()` (by directory handles, safe against the symbolic-link race),
+  `p.copy(to)` (in the kernel where it can), `p.hard_link_to(t)`, symbolic links, permissions and `canonicalize`.
+  `File` has positional I/O (`read_at`, `write_at`), `position`, `set_len`, `sync_data`, `metadata`,
+  `set_permissions` and `try_clone`; `fs::OpenOptions()` opens files in any mode.
+- **Streams.** `std.io` has the traits `Read` and `Write` (implemented by files, the console, TCP and Unix
+  streams) and buffered `BufReader` and `BufWriter`; `io::eprint` and `io::eprintln` write to standard error.
+- **Processes.** A `Command` builder starts programs (`posix_spawn`), with pipes, exit status and `output()`, which
+  reads standard output and standard error without blocking; a `Child` is linear and must be waited for.
+  `@entry_hook` lets a module run code at program start (`sal.env` receives the arguments through it).
+- **Networking.** `std.net`: IPv4, IPv6 and socket addresses, TCP and UDP sockets, Unix domain sockets, name
+  resolution and a `PollSet`, on Linux and macOS; a write to a closed peer fails instead of raising `SIGPIPE`.
+- **Time.** Sleeping is a method of `Duration`: `Duration::from_millis(20).sleep()`.
+- The runtime `oofrt` runs on the SAL port: it allocates, prints panics, starts threads and waits (futex on Linux,
+  `os_sync_wait_on_address` or `__ulock_wait` on macOS) through it; thread-local storage is part of the port.
+
+### Language
+
+- **Wrapping and saturating operators** `+%`, `-%`, `*%`, `+|`, `-|`: they never panic and add no report entry.
+- **Capability attributes** `@nopanic`, `@noalloc` and `@nowait` on functions and function types, checked through
+  the call graph; `--report=panics`, `allocs` and `waits` list the sites. liboof's core modules declare them.
+- **`@test` functions**, run by `oofc test` and `poof test`, each in its own process; normal builds leave them out.
+- **Warnings** for unused variables, unneeded `mut`, unused imports and private items and unreachable code,
+  silenced with `_` or `@allow`; `--warnings=error` fails the build. Constant arithmetic that always fails
+  (overflow, division by zero, out-of-range shifts) is an error.
+- **Implicit conversions to growable arrays**: where `[T]` is expected, arrays `[T; N]`, links to arrays of copy
+  values (string literals included) and f-strings convert to a new growable array. The conversion allocates and is
+  reported by `--report=allocs`.
+- **Collection literals**: `Set[u8] s = [1, 2]`, `Map m = [(0, "a")]` through the collection's `from_elements`; a
+  local declaration may leave out the type arguments of a generic type when it has an initializer.
+- **Associated constants** `pub T NAME = value` in impls, folded at compile time (usable in array lengths).
+- Sequences compare element by element (`==`, `<` on arrays, slices and growable arrays), string literals are match
+  patterns, and arrays, slices and growable arrays of formattable elements implement `Fmt`.
+- The type `never` can be named (the return type of diverging functions such as `sal.rt::exit`), and `@noescape`
+  marks foreign functions that do not keep their pointer arguments.
+- A private `use` no longer exports the imported name from the module.
+
+### Memory safety
+
+- **Stack checks.** Recursion without a proven depth gets a reported stack check (`P`), destructors that destroy
+  what runs them again included; `--static-stack` makes them errors. With GCC the build proves a stack bound for
+  `main` and every context and sizes context stacks by it.
+- Recursive structures are destroyed, released and checked with a work list instead of recursion, so lists and
+  trees with millions of nodes no longer overflow the stack.
+- Values that carry links are counted by the types of the links they hold; ownership checks of moves within one
+  storage root are proven; links to objects that a function hands to its caller are lodged in it, so linking first
+  and moving the object in afterwards needs no end-of-scope check.
+- The bindings of a held view may be passed to callees; payload fields an arm copies are copied before it holds its
+  views, and `mut` bindings of copy payloads matched through a mutable link change the value in place.
+- **Check subsumption**: an access check or bounds check that an earlier passed check of the same storage, index and
+  length covers is erased, and the report names the covering check.
+- **Bounds analysis.** Lengths survive calls that cannot resize an array (a per-function resize summary), operations
+  that cannot change them, writes of links through links and the destruction of the array; the length of a
+  growable array is known from the pushes that built it; midpoints, remainders, casts, signed counters, both parts of
+  conjunctions and disjunctions, equalities, equal indices, recomputed values and constant globals are understood;
+  and loop heads keep the order facts a loop body preserves, so insertion sort, binary search, reverse iteration and
+  heap sift loops need no bounds check. Callers' preconditions use the same length rules.
+- Shifts by amounts proven in range are unchecked.
+- The report names what would prove a remaining bounds check (a precondition, a loop bound, binding an index once,
+  a test or `get`), with a quick fix in the editor, and words each access check after what holds the view.
+- Fields of new objects are known to be `none`, so storing into them destroys nothing.
+
+### Concurrency (preview)
+
+- Lock blocks that nothing can run at the same time take no lock; `smu` locks are fair; joins are cancellation
+  points. Nested lock blocks are allowed in a lock order inferred from the program (a cycle is a compile error);
+  single-access lock blocks are lowered atomically by default (`--no-atomic-locks` keeps real locks).
+- `smu` locals no longer get a blanket lifetime check, and a local whose links stay inside its own heap is proven
+  isolated when it moves into a context.
+
+### Tooling
+
+- The language server opens library sources for go to definition, references and hover (read-only copies in the
+  cache directory), renders signatures and doc comments on demand and colours names in f-string holes as code.
+- Only the library bodies a program reaches are checked and emitted; library modules are parsed once per process
+  and in parallel, so an empty program checks in a few milliseconds.
+- Diagnostics: index panics show index and length, a trait method that is not in scope names the trait to import
+  (with a fix), a call through a module that is not imported offers the `use`, a forgotten linear library value
+  names its public consumers, and a linear value lost on an error exit explains how to consume it first.
+
+### Fixed
+
+- A use-after-free in optimized builds when a function was given a link to storage and, in another argument or in
+  that storage itself, a link back into the same storage (`work(&mut room, &mut player)` with `player.here` linking
+  to `room`; a list node whose `prev` links back to the head it is reached from): the function could destroy an
+  object there through the second link while a link still pointed to it, and the lifetime check was removed.
+- A use-after-free in optimized builds when a function was given a link into an object and, in another argument, a
+  value holding a link to the storage around it (`rearrange(g, &mut player)`): the function could move the target
+  of another link below the target of `g`, and the lifetime check of a later destruction through `g` was removed.
+  A program where the first link is used afterwards is rejected now.
+- A use-after-free in optimized builds when a function moved an owned value between two places it reached only
+  through links stored behind a parameter (`h.to.next = replace(&mut h.from.next, none)`, also in a destructor or
+  with the holder passed by value): a link into the moved object was not seen where its new owner was destroyed,
+  and the lifetime check there was removed.
+- A use-after-free in optimized builds when a function stored a link behind one argument and read it back through
+  another one that reaches the same storage (`&mut shelf` passed twice, a desk that links to the shelf, or a link
+  to the shelf the function stored itself): the caller looked for what the function finds there in its storage as
+  it was before the call, so an item moved through such a link, or a link returned or stored from it, could
+  dangle without a lifetime check. The caller now resolves the call in its storage with every link the function
+  may store there, and keeps the checks on regions it reaches only through those links.
+- `if some(h) = f()` released a counted link of the payload twice.
+- A link to `p.n` kept its target after `p` was assigned, so an untrue precondition could be accepted.
+- A use-after-free in optimized builds when a callee moved an owner into storage reached only through a link its
+  callers stored.
+- Writes to the storage that holds a value matched in place were not checked.
+- `sizeof` of structs and other layout-dependent types was 0.
+- The conditions and bounds analyses depended on hash order; retains read by a remaining isolation check were
+  erased in optimized builds.
+- A write to a variable kept the facts read through a link that may point to it when the link's target was not known
+  to the compiler (`r := f(&x)`, then `x = 0`, `x -= 1` or `x = *r + 1`), and an in-place `x -= 1` also kept the facts
+  about overlapping places (`a[0]` after `a[i] -= 1`): the default build could remove a division or bounds check that
+  was needed (division by zero, a read past the end), and an untrue precondition could be accepted.
+- With a negation `b = !t` where `t` compared the old value of `b`, the analysis derived a contradiction, so an
+  untrue precondition could be accepted.
+- A write through a `[]mut` slice of a fixed array, or a call given such a slice, kept the facts about the array's
+  elements, so an untrue precondition could be accepted (a read out of bounds even with `--hbc=full`).
+- A write to a variable kept the facts that an optional reached through a link to it was `none`. A later store
+  through the link destroyed the old value without its lifetime check (a use-after-free in the default build).
+- A value that a call returned from the storage of its link argument, or that a callee stored somewhere else, counted
+  as storage nothing links into. Its destruction lost its lifetime check while a link still pointed into it (a
+  use-after-free in the default build).
+- A link was not counted across a call that moved its target into a task, and the links a task is started with stayed
+  uncounted until the task ran. The isolation and lifetime checks passed, and the task or the code that started it
+  used freed memory.
+- Accesses through a `lock` binding that crossed an owner or another link into a different root were not checked
+  against the views held on that root, in any mode.
+- A link copied at its last use was released before its copy was counted. A lifetime check on another thread could
+  then destroy an `smu` object that the copy still linked to.
+- A value read through a raw pointer cast to another type (`(&mut x as #mut A) as #mut B`) kept its facts across a
+  direct write to the variable it points to, so an untrue precondition could be accepted.
+- A link to a `smu` variable did not count against the variable: when the link outlived the variable, its lifetime
+  check passed and the link dangled (a use of freed stack memory in the default build), and a link released before
+  the variable ended made the check fail.
+
+### Migration from 0.0.7
+
+- `std.path` is `std.fs.path`; free functions of `std` such as `cmp::max`, `time::sleep`, `fs::read_to_end`,
+  `fs::write_all` and `io::read_line` are replaced by methods (`a.max(b)`, `d.sleep()`, the `Read`/`Write` trait
+  methods, `io::stdin().read_line(&mut line)`).
+- Unused code is now reported with warnings; prefix intentionally unused names with `_` or use `@allow`.
+
 ## 0.0.7 — 2026-12-13
 
 A larger language, fewer runtime checks and a report that explains itself. Values are printed with f-strings,
