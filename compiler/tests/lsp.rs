@@ -701,20 +701,22 @@ fn semantic_tokens_tell_types_from_values() {
 fn semantic_tokens_colour_as_own_and_unsafe_and_f_string_holes() {
     let main = uri(&workspace("semantic_tokens_0_0_7").join("main.oof"));
     let text = "use std.io\nu8 main() {\n    x := 5\n    #own u8 p = unsafe (&x as #u8) as #own u8\n    \
-                io::println(f\"{x as u8} {x}\")\n    ignore(p)\n    discard x\n    0\n}\n";
+                io::println(f\"{x as u8} {x}\")\n    ignore(p)\n    discard x\n    \
+                io::println(f\"{\"}\"} {u32::parse(\\\"7\\\")!! as i32 + x} {u32::parse(\"{\")!! as i32 + x}\")\n    0\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
     let tokens = semantic_tokens(&mut client, &main, text);
     let kinds =
         |word: &str| tokens.iter().filter(|(t, _, _)| t == word).map(|(_, ty, _)| ty.clone()).collect::<Vec<_>>();
-    // `as` and `own` like `mut`, `unsafe` like control flow (D126); the `as` in the f-string's hole too
-    assert_eq!(kinds("as"), vec!["modifierKeyword"; 3], "{tokens:?}");
+    // `as` and `own` like `mut`, `unsafe` like control flow (D126); the `as` in the f-string's holes too, also
+    // after string literals in the hole (with plain or escaped quotes)
+    assert_eq!(kinds("as"), vec!["modifierKeyword"; 5], "{tokens:?}");
     assert_eq!(kinds("own"), vec!["modifierKeyword"; 2], "{tokens:?}");
     assert_eq!(kinds("unsafe"), vec!["keyword"], "{tokens:?}");
     // `discard` has the colour of control flow too
     assert_eq!(kinds("discard"), vec!["keyword"], "{tokens:?}");
     // names in the holes are classified like everywhere else
-    assert_eq!(kinds("x").len(), 5, "{tokens:?}");
+    assert_eq!(kinds("x").len(), 7, "{tokens:?}");
     assert!(kinds("x").iter().all(|k| k == "variable"), "{tokens:?}");
     let text = "use std.io\nu8 main() {\n    for i in 0 .. 3usize {\n        io::println(f\"factorial({i})\")\n    }\n    0\n}\n";
     client.change(&main, 2, text);

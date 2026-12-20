@@ -142,10 +142,25 @@ const repository = {
                     1: { name: 'constant.other.placeholder.oof' },
                     2: { name: 'punctuation.section.embedded.end.oof' },
                 },
-                // names that no other rule of the grammar scopes are variables here
-                patterns: [{ include: '$self' }, { name: 'variable.other.readwrite.oof', match: '\\b[A-Za-z_][A-Za-z0-9_]*\\b' }],
+                // the hole is code: string literals in it are written as usual (`{f("s")}`) or with escaped quotes
+                // (`{f(\\"s\\")}`); names that no other rule of the grammar scopes are variables here
+                patterns: [
+                    { include: '#hole-escaped-strings' },
+                    { include: '$self' },
+                    { name: 'variable.other.readwrite.oof', match: '\\b[A-Za-z_][A-Za-z0-9_]*\\b' },
+                ],
             },
         ],
+    },
+    // `\"..\"` in a hole of an f-string: a string literal whose quotes are escaped like in the f-string's text; a
+    // plain `"` is the end of the f-string
+    'hole-escaped-strings': {
+        name: 'string.quoted.double.oof',
+        begin: '\\\\"',
+        beginCaptures: { 0: { name: 'punctuation.definition.string.begin.oof' } },
+        end: '\\\\"|(?=")|$',
+        endCaptures: { 0: { name: 'punctuation.definition.string.end.oof' } },
+        patterns: [{ include: '#escapes' }],
     },
     escapes: {
         patterns: [

@@ -93,13 +93,32 @@ different lengths.
 
 ```text
 f_string  = 'f"' { utf-8 character except '"', "\", "{", "}" and line feed | escape | "{{" | "}}" | hole } '"' ;
-hole      = "{" expression [ ":" format_spec ] "}" ;
+hole      = "{" expression [ ":" format_spec ] "}" ;     // on one line; inside, `\"` stands for `"`
 ```
 
 An f-string is text with *holes*: `f"x = {x}, {name:>8}"`. The text has the escapes of string literals, and `{{` /
-`}}` stand for a brace. A hole holds an expression (it may contain string literals and brackets, but no line
-break) and optionally a format specification after a `:`. f-strings are formatted where they are used; see
+`}}` stand for a brace. A hole holds an expression and optionally a format specification after a `:`; the hole and
+with it the f-string end on the line where they start. f-strings are formatted where they are used; see
 [Formatting](../expr/format.md).
+
+The expression in a hole is ordinary code: string and char literals are written as everywhere else, with their own
+quotes, and may contain braces and quotes of their own; a hole may also contain f-strings, blocks and brackets. A `:`
+inside brackets, in a literal or in `::` does not start the format specification.
+
+```oof
+n := u32::parse("17")!!
+io::println(f"{m.get("k")?!} {"{}"} {'"'} {f"<{n}>".to_str()} {if n > 9 { "big" } else { "small" }:>6}")
+```
+
+*Since 0.0.9*, a string literal in a hole may also be written with escaped quotes, as the text of the f-string would
+spell a quote: inside a hole, `\"` stands for `"`, so `f"{u32::parse(\"17\")!!}"` and `f"{u32::parse("17")!!}"`
+are the same. A string opened with `\"` ends at the next `\"`; its other escapes are those of string literals (a
+quote inside it is written in the plain form, `"a\"b"`). Outside of string literals a hole has no escapes: `{{` in
+a hole is two braces of code, and a string in a hole keeps its text (`f"{\"{{\"}"` writes `{{`).
+
+A malformed f-string — a hole without its `}`, a string in a hole without its closing quote, a single `}` in the
+text — is reported at the f-string, with the hole or brace and the start of the f-string marked; the rest of the
+line after the f-string is read as usual.
 
 ## The `none` literal
 

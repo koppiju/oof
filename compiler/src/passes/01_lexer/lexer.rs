@@ -316,6 +316,17 @@ pub struct LexError {
     pub loc: Span,
     /// how to fix it
     pub hint: &'static str,
+    /// secondary locations with their messages
+    pub labels: Vec<(Span, String)>,
+}
+
+/// How the lexing of a hole of an f-string ended.
+enum HoleEnd {
+    Hole(FHole),
+    /// a hole with an error that leaves the rest of the f-string intact (no expression)
+    Invalid,
+    /// a hole that is not closed: the f-string is abandoned, lexing resumes after its most likely end
+    Unclosed,
 }
 
 pub struct Lexer<'a> {
@@ -327,7 +338,6 @@ pub struct Lexer<'a> {
     newline: bool,
 }
 
-/// Splits `src` into tokens. The result always ends with an `Eof` token.
 /// The indices into [`PUNCTUATION`] of the tokens that start with the byte `c`, in table order.
 fn punctuation_starting_with(c: u8) -> &'static [usize] {
     static BY_FIRST_BYTE: OnceLock<Vec<Vec<usize>>> = OnceLock::new();
@@ -341,6 +351,7 @@ fn punctuation_starting_with(c: u8) -> &'static [usize] {
     &table[c as usize]
 }
 
+/// Splits `src` into tokens. The result always ends with an `Eof` token.
 pub fn lex(src: &str) -> (Vec<Token>, Vec<LexError>) {
     let mut lexer = Lexer {
         src: src.as_bytes(),
@@ -359,7 +370,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn error(&mut self, msg: impl Into<String>, lo: usize, hi: usize, hint: &'static str) {
-        self.errors.push(LexError { msg: msg.into(), loc: Span { lo, hi }, hint });
+        self.errors.push(LexError { msg: msg.into(), loc: Span { lo, hi }, hint, labels: Vec::new() });
     }
 
     fn push(&mut self, kind: TokenKind, lo: usize) {
@@ -430,6 +441,8 @@ impl<'a> Lexer<'a> {
     }
 
     /// `f"..."`: text with the escapes of strings, `{{` and `}}` for braces, and holes `{expr}` / `{expr:spec}`.
+    /// A malformed f-string becomes a single `Error` token that ends on its own line, so that the error is reported
+    /// at the f-string and the parser resumes with the rest of the line.
     fn fstring(&mut self) {
         let lo = self.pos;
         self.pos += 2;
@@ -439,7 +452,7 @@ impl<'a> Lexer<'a> {
         loop {
             match (self.peek(0), self.peek(1)) {
                 (None | Some(b'\n'), _) => {
-                    self.error("unterminated f-string", lo, self.pos, "close the f-string with `\"`");
+                    self.error("unterminated f-string", lo, self.pos, "close the f-string with `\"` on the same line");
                     valid = false;
                     break;
                 }
@@ -452,7 +465,9 @@ impl<'a> Lexer<'a> {
                     self.pos += 2;
                 }
                 (Some(b'}'), _) => {
-                    self.error("a single `}` in an f-string must be doubled", self.pos, self.pos + 1, "write `}}`");
+                    let msg = "a single `}` in an f-string must be doubled";
+                    let hint = "write `}}` for a brace, or `{` before the value to make it a hole";
+                    self.error_in_fstring(msg, Span::new(self.pos, self.pos + 1), lo, hint);
                     self.pos += 1;
                     valid = false;
                 }
@@ -460,9 +475,13 @@ impl<'a> Lexer<'a> {
                     if !text.is_empty() {
                         parts.push(FPart::Text(std::mem::take(&mut text)));
                     }
-                    match self.fstring_hole() {
-                        Some(hole) => parts.push(FPart::Hole(hole)),
-                        None => valid = false,
+                    match self.fstring_hole(lo) {
+                        HoleEnd::Hole(hole) => parts.push(FPart::Hole(hole)),
+                        HoleEnd::Invalid => valid = false,
+                        HoleEnd::Unclosed => {
+                            valid = false;
+                            break;
+                        }
                     }
                 }
                 _ => match self.literal_char(b'"') {
@@ -478,24 +497,35 @@ impl<'a> Lexer<'a> {
         self.push(if valid { TokenKind::FStr(parts) } else { TokenKind::Error }, lo);
     }
 
-    /// A hole of an f-string at its `{`: the tokens of the expression up to a `}` or `:` outside of brackets, then
-    /// the format specification. A hole ends at the end of the line; it may contain string literals and f-strings.
-    fn fstring_hole(&mut self) -> Option<FHole> {
+    /// A hole of the f-string starting at `fstr_lo`, at its `{`: the tokens of the expression up to a `}` or `:`
+    /// outside of brackets, then the format specification. The expression is ordinary code: it may contain string
+    /// and char literals, f-strings and braces. A hole ends at the end of its line, and a `"` without a partner on
+    /// the line is the end of the f-string. Inside a hole, `\"` stands for `"`: `\"..\"` is a string literal.
+    fn fstring_hole(&mut self, fstr_lo: usize) -> HoleEnd {
         let lo = self.pos;
         self.pos += 1;
         let outer = std::mem::take(&mut self.tokens);
         let outer_newline = std::mem::replace(&mut self.newline, false);
         let mut depth = 0u32;
+        let mut reported = false;
         let end = loop {
-            self.skip_trivia();
-            match self.peek(0) {
-                None | Some(b'\n') => break None,
+            if !self.skip_trivia_in_line() {
+                break None;
+            }
+            match (self.peek(0), self.peek(1)) {
+                (None | Some(b'\n'), _) => break None,
+                (Some(b'\\'), Some(b'"')) => {
+                    if !self.escaped_string(fstr_lo) {
+                        reported = true;
+                        break None;
+                    }
+                }
                 // a quote without a partner on the line ends the f-string: the hole was not closed
-                Some(b'"') if !self.quote_on_line(self.pos + 1) => break None,
-                Some(b'}') if depth == 0 => break Some(b'}'),
+                (Some(b'"'), _) if !self.quote_on_line(self.pos + 1) => break None,
+                (Some(b'}'), _) if depth == 0 => break Some(b'}'),
                 // `::` and `:=` belong to the expression
-                Some(b':') if depth == 0 && !matches!(self.peek(1), Some(b':' | b'=')) => break Some(b':'),
-                Some(c) => {
+                (Some(b':'), next) if depth == 0 && !matches!(next, Some(b':' | b'=')) => break Some(b':'),
+                (Some(c), _) => {
                     match c {
                         b'(' | b'[' | b'{' => depth += 1,
                         b')' | b']' | b'}' => depth = depth.saturating_sub(1),
@@ -509,9 +539,7 @@ impl<'a> Lexer<'a> {
         let mut tokens = std::mem::replace(&mut self.tokens, outer);
         self.newline = outer_newline;
         let Some(end) = end else {
-            let hint = "close the hole with `}`; a hole ends at the end of the line";
-            self.error("unterminated hole in an f-string", lo, self.pos, hint);
-            return None;
+            return self.unclosed_hole(fstr_lo, lo, reported);
         };
         let empty = tokens.len() == 1;
         if empty {
@@ -531,22 +559,88 @@ impl<'a> Lexer<'a> {
                 Ok(s) => spec = s,
                 Err(msg) => {
                     let hint = "write `[[fill]align][0][width][.precision][x|X|o|b]`, e.g. `{x:>8}`, `{x:.2}` or `{x:08x}`";
-                    let (msg, loc) = (format!("invalid format specification: {msg}"), Span::new(spec_lo, self.pos));
-                    self.errors.push(LexError { msg, loc, hint });
+                    let msg = format!("invalid format specification: {msg}");
+                    self.error(msg, spec_lo, self.pos, hint);
                 }
             }
             if self.peek(0) != Some(b'}') {
-                self.error("unterminated hole in an f-string", lo, self.pos, "close the hole with `}`");
-                return None;
+                return self.unclosed_hole(fstr_lo, lo, false);
             }
         }
         self.pos += 1;
-        (!empty).then(|| FHole { tokens, spec, span: Span::new(lo, self.pos) })
+        if empty {
+            HoleEnd::Invalid
+        } else {
+            HoleEnd::Hole(FHole { tokens, spec, span: Span::new(lo, self.pos) })
+        }
+    }
+
+    /// Reports the hole at `hole_lo` of the f-string at `fstr_lo` as not closed (unless an error inside it has been
+    /// `reported` already) and moves to the most likely end of the f-string: after the last `"` on the line, or to
+    /// the line break.
+    fn unclosed_hole(&mut self, fstr_lo: usize, hole_lo: usize, reported: bool) -> HoleEnd {
+        if !reported {
+            let msg = "unterminated hole in an f-string";
+            let hint = "close the hole with `}` on the same line, and close every string literal inside it with its \
+                        own quote; inside a hole, a string is written as usual (`{f(\"s\")}`) or as `{f(\\\"s\\\")}`";
+            self.error_in_fstring(msg, Span::new(hole_lo, hole_lo + 1), fstr_lo, hint);
+        }
+        let line = &self.src[hole_lo..];
+        let line = &line[..line.iter().position(|c| *c == b'\n').unwrap_or(line.len())];
+        self.pos = hole_lo + line.iter().rposition(|c| *c == b'"').map_or(line.len(), |i| i + 1);
+        HoleEnd::Unclosed
+    }
+
+    /// `\"..\"` inside a hole of the f-string at `fstr_lo`: a string literal with the quotes escaped as in the
+    /// f-string's text. Returns false (with an error recorded) if it is not closed by `\"` before a plain `"` or the
+    /// end of the line.
+    fn escaped_string(&mut self, fstr_lo: usize) -> bool {
+        let lo = self.pos;
+        self.pos += 2;
+        let mut bytes = Vec::new();
+        let mut valid = true;
+        while (self.peek(0), self.peek(1)) != (Some(b'\\'), Some(b'"')) {
+            match self.literal_char(b'"') {
+                Some(Ok(b)) => bytes.extend(b),
+                Some(Err(())) => valid = false,
+                None => {
+                    let msg = "unterminated string literal in a hole of an f-string";
+                    let hint = "a string opened with `\\\"` inside a hole ends with `\\\"`; or write it with plain \
+                                quotes: `{f(\"s\")}`";
+                    self.error_in_fstring(msg, Span::new(lo, lo + 2), fstr_lo, hint);
+                    self.push(TokenKind::Error, lo);
+                    return false;
+                }
+            }
+        }
+        self.pos += 2;
+        self.push(if valid { TokenKind::Str(bytes) } else { TokenKind::Error }, lo);
+        true
+    }
+
+    /// Records an error at `loc` inside the f-string starting at `fstr_lo`, with the f-string's start labelled.
+    fn error_in_fstring(&mut self, msg: &str, loc: Span, fstr_lo: usize, hint: &'static str) {
+        let labels = vec![(Span::new(fstr_lo, fstr_lo + 2), "in the f-string that starts here".to_string())];
+        self.errors.push(LexError { msg: msg.to_string(), loc, hint, labels });
     }
 
     /// Whether a `"` follows on the line from `at` on.
     fn quote_on_line(&self, at: usize) -> bool {
         self.src[at.min(self.src.len())..].iter().take_while(|c| **c != b'\n').any(|c| *c == b'"')
+    }
+
+    /// Skips whitespace and comments up to the end of the line. Returns false if the line ends there; the position
+    /// is then at the line break.
+    fn skip_trivia_in_line(&mut self) -> bool {
+        let lo = self.pos;
+        self.skip_trivia();
+        match self.src[lo..self.pos].iter().position(|c| *c == b'\n') {
+            Some(i) => {
+                self.pos = lo + i;
+                false
+            }
+            None => true,
+        }
     }
 
     /// Skips whitespace and comments (block comments nest).
@@ -1070,6 +1164,69 @@ mod tests {
         assert_eq!(kinds(r#""hi\t\"x\"""#), vec![TokenKind::Str(b"hi\t\"x\"".to_vec())]);
         assert_eq!(kinds("\"äö\""), vec![TokenKind::Str("äö".as_bytes().to_vec())]);
         assert_eq!(errors("\"open"), vec!["unterminated string literal".to_string()]);
+    }
+
+    /// The tokens of the holes of the single f-string in `src`, rendered as their kinds.
+    fn hole_tokens(src: &str) -> Vec<Vec<TokenKind>> {
+        let tokens = kinds(src);
+        let [TokenKind::FStr(parts)] = tokens.as_slice() else { panic!("not a single f-string: {src}") };
+        let holes = parts.iter().filter_map(|p| match p {
+            FPart::Hole(h) => Some(h.tokens.iter().map(|t| t.kind.clone()).filter(|k| *k != TokenKind::Eof).collect()),
+            FPart::Text(_) => None,
+        });
+        holes.collect()
+    }
+
+    #[test]
+    fn fstring_holes_contain_ordinary_literals() {
+        let call = |arg: &[u8]| {
+            let ident = |s: &str| TokenKind::Ident(s.to_string());
+            let punct = TokenKind::Punct;
+            vec![ident("f"), punct(Punct::LParen), TokenKind::Str(arg.to_vec()), punct(Punct::RParen)]
+        };
+        assert_eq!(hole_tokens(r#"f"{f("17")}""#), vec![call(b"17")]);
+        // `\"` inside a hole stands for `"`
+        assert_eq!(hole_tokens(r#"f"{f(\"17\")}""#), vec![call(b"17")]);
+        // braces and quotes inside literals, escapes resolved as in any string
+        assert_eq!(hole_tokens(r#"f"{f("}{\"")} {f(\"a\n\")}""#), vec![call(b"}{\""), call(b"a\n")]);
+        assert_eq!(hole_tokens(r#"f"{'"'}""#), vec![vec![TokenKind::Char(b'"')]]);
+        let [inner] = &hole_tokens(r#"f"{f"<{x}>"}""#)[..] else { panic!() };
+        assert!(matches!(inner[..], [TokenKind::FStr(_)]));
+        assert_eq!(hole_tokens("f\"{ {x} }\"")[0].len(), 3);
+    }
+
+    /// The errors of `src` with the source text they point at and the texts of their labels.
+    fn located_errors(src: &str) -> Vec<(String, &str, Vec<&str>)> {
+        let text = |s: Span| &src[s.lo..s.hi];
+        let errors = lex(src).1.into_iter();
+        errors.map(|e| (e.msg, text(e.loc), e.labels.iter().map(|(s, _)| text(*s)).collect())).collect()
+    }
+
+    #[test]
+    fn malformed_fstrings_are_reported_at_the_fstring() {
+        let expected = (String::from("unterminated hole in an f-string"), "{", vec!["f\""]);
+        let unclosed_hole = |src| expected == located_errors(src)[0];
+        // the hole would have to continue on the next line
+        assert!(unclosed_hole("p(f\"{x\")\nq()\n"));
+        assert!(unclosed_hole("p(f\"{x:>4\")\nq()\n"));
+        // the string inside the hole swallows the f-string's closing quote
+        assert!(unclosed_hole("p(f\"{g(\"a)}\")\nq()\n"));
+        for src in ["p(f\"{x\")\nq()\n", "p(f\"{g(\"a)}\")\nq()\n", "p(f\"{a(\\\"x)}\")\nq()\n"] {
+            assert_eq!(lex(src).1.len(), 1, "{src}");
+            // lexing resumes after the f-string on its line
+            let (tokens, _) = lex(src);
+            let kinds: Vec<_> = tokens.into_iter().map(|t| t.kind).collect();
+            let rest = &kinds[kinds.iter().position(|k| *k == TokenKind::Error).unwrap() + 1..];
+            assert_eq!(rest[0], TokenKind::Punct(Punct::RParen), "{src}");
+            assert_eq!(rest[1], TokenKind::Ident("q".to_string()), "{src}");
+        }
+        let escaped = located_errors("p(f\"{a(\\\"x)}\")\n");
+        assert_eq!(escaped[0].0, "unterminated string literal in a hole of an f-string");
+        assert_eq!(escaped[0].1, "\\\"");
+        let stray = located_errors("f\"a}b\"");
+        assert_eq!(stray, vec![("a single `}` in an f-string must be doubled".to_string(), "}", vec!["f\""])]);
+        assert_eq!(located_errors("f\"ab\n")[0].1, "f\"ab");
+        assert_eq!(kinds("f\"{{a}}\""), vec![TokenKind::FStr(vec![FPart::Text(b"{a}".to_vec())])]);
     }
 
     #[test]

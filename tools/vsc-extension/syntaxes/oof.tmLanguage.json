@@ -190,6 +190,9 @@
           },
           "patterns": [
             {
+              "include": "#hole-escaped-strings"
+            },
+            {
               "include": "$self"
             },
             {
@@ -197,6 +200,26 @@
               "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b"
             }
           ]
+        }
+      ]
+    },
+    "hole-escaped-strings": {
+      "name": "string.quoted.double.oof",
+      "begin": "\\\\\"",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.oof"
+        }
+      },
+      "end": "\\\\\"|(?=\")|$",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.oof"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#escapes"
         }
       ]
     },

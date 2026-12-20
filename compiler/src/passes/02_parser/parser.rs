@@ -233,9 +233,7 @@ impl Parser {
             pos: 0,
             errors: lex_errors
                 .into_iter()
-                .map(|e| {
-                    ParseError::with_hint(e.msg, e.loc, e.hint)
-                })
+                .map(|e| ParseError { labels: e.labels, ..ParseError::with_hint(e.msg, e.loc, e.hint) })
                 .collect(),
             line_starts: std::iter::once(0).chain(src.match_indices('\n').map(|(i, _)| i + 1)).collect(),
             item_columns: Vec::new(),
