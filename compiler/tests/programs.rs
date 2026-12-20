@@ -7,12 +7,14 @@
 //!
 //! Every program is tested with every lowering of the ownership checks (`--ownership-repr`): the test `programs`
 //! uses ownership parents, `programs_label_repr` root labels, `programs_descent_repr` the descent of the moved value
-//! and `programs_interleaved_repr` the interleaved walk.
+//! and `programs_interleaved_repr` the interleaved walk. These keep the metadata of roots in the table of the runtime;
+//! `programs_header_metadata` runs every program with the metadata in headers (`--metadata=header`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr};
+use oof::datastructures::layout::Metadata;
 use oof::driver::{compile, Options};
 use oof::passes::report;
 use oof::utils::core_dumps::disable_core_dumps;
@@ -25,6 +27,8 @@ struct Directives {
     compile_fail: Option<String>,
     /// substrings of the text report
     report: Vec<String>,
+    /// substrings of the text report if the metadata of roots is kept in headers (`--metadata=header`)
+    report_header: Vec<String>,
     /// substrings of the text report with the operations the program writes itself (`--report=all`)
     report_all: Vec<String>,
     /// compile with full instrumentation (`--hbc=full`)
@@ -53,6 +57,7 @@ fn directives(src: &str) -> Directives {
             "panic" => d.panic = Some(val),
             "compile-fail" => d.compile_fail = Some(val),
             "report" => d.report.push(val),
+            "report-header" => d.report_header.push(val),
             "report-all" => d.report_all.push(val),
             "warning" => d.warnings.push(val),
             "no-atomic-locks" => d.no_atomic_locks = true,
@@ -74,18 +79,19 @@ fn build_and_run(path: &Path, exe: &Path, options: Options) -> Result<std::proce
     Command::new(exe).output().map_err(|e| format!("cannot run {}: {e}", exe.display()))
 }
 
-fn run_program(path: &Path, repr: OwnershipRepr) -> Result<(), String> {
+fn run_program(path: &Path, repr: OwnershipRepr, metadata: Metadata) -> Result<(), String> {
     // expected panics abort: no core dumps for them
     disable_core_dumps();
     let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let d = directives(&src);
     let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-    let out_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("programs-{repr:?}"));
+    let out_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("programs-{repr:?}-{metadata:?}"));
     std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
     let exe = out_dir.join(&name);
     let mode = if d.hbc_full { HbcMode::Full } else { HbcMode::Optimized };
 
-    let options = Options { hbc: mode, ownership_repr: repr, no_atomic_locks: d.no_atomic_locks, ..Options::default() };
+    let base = Options { ownership_repr: repr, metadata, no_atomic_locks: d.no_atomic_locks, ..Options::default() };
+    let options = Options { hbc: mode, ..base };
     let result = compile(path, Some(&exe), options);
     if let Some(text) = &d.compile_fail {
         return match result {
@@ -97,7 +103,8 @@ fn run_program(path: &Path, repr: OwnershipRepr) -> Result<(), String> {
     let compiled = result.map_err(|errs| format!("compilation failed:\n{}", errs.join("\n")))?;
     check_warnings(&d.warnings, &compiled.warnings)?;
     let text = report::text::render(&compiled.report);
-    for r in &d.report {
+    let with_headers = d.report_header.iter().filter(|_| metadata == Metadata::Header);
+    for r in d.report.iter().chain(with_headers) {
         if !text.contains(r.as_str()) {
             return Err(format!("expected the report to contain `{r}`, report:\n{text}"));
         }
@@ -116,7 +123,7 @@ fn run_program(path: &Path, repr: OwnershipRepr) -> Result<(), String> {
     // differential: the fully instrumented program behaves identically
     if !d.hbc_full && !d.hbc_optimized {
         let full_exe = out_dir.join(format!("{name}.full"));
-        let full = build_and_run(path, &full_exe, Options { hbc: HbcMode::Full, ownership_repr: repr, ..Options::default() })?;
+        let full = build_and_run(path, &full_exe, Options { hbc: HbcMode::Full, ..base })?;
         if full.stdout != output.stdout || full.status.code() != output.status.code() {
             return Err(format!(
                 "optimized and full instrumentation differ\n--- optimized ({:?})\n{stdout}{stderr}--- full ({:?})\n{}{}",
@@ -168,8 +175,9 @@ fn check_warnings(expected: &[String], warnings: &[String]) -> Result<(), String
     }
 }
 
-/// Runs every program (or those whose name contains `$OOF_PROGRAM`) with the given ownership representation.
-fn run_all(repr: OwnershipRepr) {
+/// Runs every program (or those whose name contains `$OOF_PROGRAM`) with the given ownership representation and
+/// location of the metadata.
+fn run_all(repr: OwnershipRepr, metadata: Metadata) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
         .expect("tests/programs")
@@ -185,12 +193,12 @@ fn run_all(repr: OwnershipRepr) {
         if filter.as_ref().is_some_and(|flt| !name.contains(flt.as_str())) {
             continue;
         }
-        match run_program(f, repr) {
+        match run_program(f, repr, metadata) {
             Ok(()) => passed += 1,
             Err(e) => failures.push(format!("{name}: {e}")),
         }
     }
-    eprintln!("{passed} programs passed, {} failed ({repr:?} representation)", failures.len());
+    eprintln!("{passed} programs passed, {} failed ({repr:?} representation, {metadata:?} metadata)", failures.len());
     if !failures.is_empty() {
         panic!("{} program(s) failed:\n\n{}", failures.len(), failures.join("\n\n"));
     }
@@ -198,22 +206,27 @@ fn run_all(repr: OwnershipRepr) {
 
 #[test]
 fn programs() {
-    run_all(OwnershipRepr::Parent);
+    run_all(OwnershipRepr::Parent, Metadata::Table);
+}
+
+#[test]
+fn programs_header_metadata() {
+    run_all(OwnershipRepr::Parent, Metadata::Header);
 }
 
 #[test]
 fn programs_label_repr() {
-    run_all(OwnershipRepr::Label);
+    run_all(OwnershipRepr::Label, Metadata::Table);
 }
 
 #[test]
 fn programs_descent_repr() {
-    run_all(OwnershipRepr::Descent);
+    run_all(OwnershipRepr::Descent, Metadata::Table);
 }
 
 #[test]
 fn programs_interleaved_repr() {
-    run_all(OwnershipRepr::Interleaved);
+    run_all(OwnershipRepr::Interleaved, Metadata::Table);
 }
 
 /// The programs to run (`//@ run`) whose source satisfies `select`, sorted.

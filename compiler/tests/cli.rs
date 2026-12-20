@@ -334,7 +334,7 @@ fn build_prints_the_stack_bounds() {
     assert!(entries.iter().all(|e| e["bytes"].as_u64().is_some() && e["checked"] == false), "{entries:?}");
     assert_eq!(report["summary"]["stack_checks"], 0);
 
-    let (_, _, stderr) = build_program("stack_mutual_recursion", &[]);
+    let (_, _, stderr) = build_program("stack_mutual_recursion", &["--diagnostics=plain"]);
     assert!(stderr.contains("stack: not bounded statically, the stack checks keep "), "{stderr}");
 }
 

@@ -105,8 +105,8 @@ use std::collections::{HashMap, HashSet};
 use crate::datastructures::instrumentation::{
     Classified, HbcMode, InstrTable, OwnershipRepr, Reason, ReasonKind, Verdict, needed_by,
 };
-use crate::datastructures::ir::mir::{Body, InstrId, RtKind};
-use crate::datastructures::layout::{OwnershipPlan, RootHeaders};
+use crate::datastructures::ir::mir::{Body, InstrId, RtKind, RtOpKind, Statement, StatementKind};
+use crate::datastructures::layout::{Metadata, OwnershipPlan, RootHeaders};
 use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
@@ -144,6 +144,8 @@ pub struct Settings {
     /// whether contended `lock` blocks that are one access to a one-word global become atomic accesses
     /// (on by default, D186; `--no-atomic-locks` keeps their locks)
     pub atomic_locks: bool,
+    /// where the metadata of roots lives at run time
+    pub metadata: Metadata,
 }
 
 impl Default for Settings {
@@ -153,6 +155,7 @@ impl Default for Settings {
             cycle_checks: true,
             ownership_repr: OwnershipRepr::default(),
             atomic_locks: true,
+            metadata: Metadata::default(),
         }
     }
 }
@@ -223,6 +226,15 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     for id in &disabled {
         verdicts.insert(*id, Verdict::Proven);
     }
+    if settings.metadata == Metadata::Table {
+        // The table finds the root of every address, so converting a link to a raw pointer records nothing. The
+        // analyses above have still seen the conversions: the roots they may point into keep their metadata.
+        let exposures = exposures(mir);
+        for body in mir.bodies.values_mut() {
+            erase::remove(body, &exposures);
+        }
+        verdicts.extend(exposures.into_iter().map(|id| (id, Verdict::Proven)));
+    }
     let mut assumable = assumable::predicates(&rel, &mir.bodies);
     let entries = mir
         .instrs
@@ -246,7 +258,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
             lock_blocks: locks.blocks,
         },
         diags,
-        headers: root_headers,
+        headers: root_headers.stored(settings.metadata),
         ownership: plan,
         stack: stack::plan(program, typed, &mir.bodies),
     }
@@ -268,6 +280,16 @@ pub fn ownership_plan(
 /// refutes a check, so none of them is a compile error that would have to be kept.)
 fn cycle_checks(mir: &MirOutput) -> HashSet<InstrId> {
     mir.instrs.iter().map(|i| i.id).filter(|id| id.kind == RtKind::OwnershipCheck).collect()
+}
+
+/// The operations of `mir` that record the target of a link converted to a raw pointer (`RtOpKind::Expose`).
+fn exposures(mir: &MirOutput) -> HashSet<InstrId> {
+    let statements = mir.bodies.values().flat_map(|body| &body.blocks).flat_map(|block| &block.statements);
+    let exposure = |st: &Statement| match &st.kind {
+        StatementKind::Rt(op) if matches!(op.kind, RtOpKind::Expose { .. }) => Some(op.id),
+        _ => None,
+    };
+    statements.filter_map(exposure).collect()
 }
 
 /// The state of the optimized mode.

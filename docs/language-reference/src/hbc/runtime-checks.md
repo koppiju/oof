@@ -44,60 +44,96 @@ Since 0.0.6 its emptiness is a static obligation (D100): an array not proven emp
 
 | Code | Bookkeeping | Maintains | Needed by |
 |---|---|---|---|
-| `l` | increment / decrement of a link count; exposure of the target of a link converted to a raw pointer (*since 0.0.7*, see [Unsafe code](../unsafe.md#obligations-towards-hybrid-borrow-checking)) | link count of the target root | `L`, `R`, `T` |
+| `l` | increment / decrement of a link count; with `--metadata=header` also the exposure of the target of a link converted to a raw pointer (*since 0.0.7*, see [Unsafe code](../unsafe.md#obligations-towards-hybrid-borrow-checking)) | link count of the target root | `L`, `R`, `T` |
 | `a` | registration of a held view (of a `lock` block, of a match arm with in-place bindings, or of a context for as long as it runs) | access state of the root | `A` |
 | `o` | update of the ownership parent (or root, see [the ownership forest](ownership-forest.md#representations)) | ownership parent (root) of a heap object | `O` (not with `--ownership-repr=descent`, *since 0.0.6*) |
 
 ## Metadata
 
-The metadata is stored in a header in front of the storage root:
+Per storage root, the remaining runtime operations use up to three pieces of metadata:
 
-- a link count (one machine word),
-- an access state (one machine word; number of held shared views, or a marker for a held exclusive view),
-- the ownership parent or, with `--ownership-repr=label`, the ownership root (one pointer, heap objects only; since
-  0.0.6 not used by checks lowered as a [descent](ownership-forest.md#descent)).
+- a link count,
+- an access state (number of held shared views, or a marker for a held exclusive view; for shared-mutable storage
+  its lock),
+- the ownership parent or, with `--ownership-repr=label`, the ownership root (heap objects only; since 0.0.6 not
+  used by checks lowered as a [descent](ownership-forest.md#descent)).
 
-Until 0.0.5 the header had a fourth field, an availability mask of the fields moved out through links, maintained by
-the bookkeeping `i`. Since 0.0.6 no field can be moved out through a link unless it is optional, and the field and
-its bookkeeping are gone.
+Until 0.0.5 there was a fourth one, an availability mask of the fields moved out through links, maintained by the
+bookkeeping `i`. Since 0.0.6 no field can be moved out through a link unless it is optional, and the mask and its
+bookkeeping are gone.
 
-A header contains only the fields that some check may inspect (and the fields stored before them, see below). If
-no check can inspect any of them, the storage root has no header.
+A root has only the metadata that some check may inspect. If no check can inspect any of it, the root has none.
 
-### Header elision
+### Where the metadata lives
 
-The fields are stored in the order above, and a header consists of the leading fields up to the last one that is
-needed: nothing, the link count, the count and the access state, or all three. A field
-has the same position in every header, so an operation that reaches a storage root through a link finds it without
-knowing the type of the root.
+*Research branch `research/header-free-rt`; not in a released version.* The metadata is **not part of the object**.
+Every value has exactly the layout of its type, as a C compiler would lay out the corresponding struct:
 
-- A **local variable** has a (full) header only if a counted link may point into it or a remaining runtime operation
+- a heap object `*T` is an allocation of `sizeof(T)` bytes with nothing in front of it;
+- a link `&T` / `&mut T` is one machine pointer, the address of its target; an optional link is the same pointer,
+  null for `none`;
+- a slice `[]T` is a pointer and a length;
+- `struct Node(u32 value, ?*mut Node next, ?&mut Node prev)` is `struct Node { uint32_t value; Node *next, *prev; }`,
+  whether or not its links are counted.
+
+The runtime keeps the metadata in a table of its own, indexed by the address of the root:
+
+- Addresses are divided into granules of 16 bytes. A root with metadata starts at a multiple of 16 and no other
+  root shares its granules (heap storage is aligned that way by the allocator; a variable that needs metadata is
+  aligned to 16 bytes).
+- The table has two levels: a directory with one entry per megabyte of address space, and per megabyte in use a
+  leaf with, for every granule, one byte (the link count of the root that starts there) and two bits (a root
+  starts here; the granule belongs to a root). The access state and the ownership parent are words in columns that
+  are only mapped for megabytes in which a root uses them, and so is a link count that outgrows its byte (above
+  126; there is no upper limit).
+- An operation on a link finds the root that contains the link's target from the target's address: in the common
+  case — a link to the beginning of an object — the count byte of that address says so; otherwise the two bits lead
+  to the beginning of the root. An address that lies in no root with metadata (a root without metadata, static
+  data, memory of C) has no root, and operations on such a link do nothing.
+
+The table costs one byte per 16 bytes of the memory areas that hold roots with metadata, plus the columns that are
+used. It costs nothing for roots without metadata: they are not entered into it.
+
+A root is entered into the table when its storage begins and leaves it when its storage ends: a heap object when it
+is allocated and freed, the element storage of a growable array when it is allocated, moved and freed, a local
+variable for the time its function runs, a shared-mutable global for the whole run.
+
+Two consequences for programs:
+
+- An **empty slice** is not counted: it refers to no storage (its address may be the end of its root). So is a link
+  to a value without storage (`&u0`).
+- A link created from a raw pointer ([Unsafe code](../unsafe.md#obligations-towards-hybrid-borrow-checking)) is
+  counted against the root that contains the address, whatever the pointer was made from.
+
+With `--metadata=header` the compiler keeps the metadata in a header in front of every heap root and next to every
+variable that is a root, as all released versions do: a counted link is then two words (the address and a reference
+to its root), and a slice three. This exists for comparison; both choices run the same checks and bookkeeping
+operations and decide every check the same way.
+
+### Which roots have metadata
+
+- A **local variable** has metadata only if a counted link may point into it or a remaining runtime operation
   inspects it ([Lifetime](lifetime.md), "When no counting is needed").
-- The header of a **heap object** or of the **element storage of a growable array** is decided by its *type*: it is
-  found from the address of the root, so all roots of one type are treated alike. A type needs a field if, anywhere
-  in the program, a remaining operation may use that field of a root of the type:
+- For a **heap object** or the **element storage of a growable array** it is decided by its *type*, for the whole
+  program. A type needs a piece of metadata if, anywhere in the program, a remaining operation may use it on a root
+  of the type:
   - the **link count**: a lifetime or relocation check that inspects such a root, if a counted link may point into
     roots of the type (otherwise the count is known to be zero);
   - the **access state**: a view registration, access check or lock acquisition on a place in such a root;
   - the **ownership parent**: an ownership check (unless it is lowered as a [descent](ownership-forest.md#descent),
-    which reads no header) or parent update on an object that can be in the same ownership tree as such a root (the
-    ownership forest is walked across objects, so the types that can own one another keep or lose the field
+    which reads no metadata) or parent update on an object that can be in the same ownership tree as such a root
+    (the ownership forest is walked across objects, so the types that can own one another keep or lose it
     together).
 
-  Link counting alone does not keep a header: a count that no check reads is not maintained.
+  Link counting alone does not give a root metadata: a count that no check reads is not maintained.
 
-Links into a root without header carry no root reference; runtime operations on such a link do nothing.
+If no link of a target type `T` can point into a root with metadata — anywhere in the program — no operation is
+generated for links `&T` / `&mut T` at all, and destroying a value releases nothing for them, so values that store
+only such links have no destruction-time walk over them (*since 0.0.7*). Links of a type are always treated as
+counted if they cross into C (`extern` functions) or the program starts a context.
 
-*Since 0.0.7.* A link is in general two words, the address of its target and a reference to the root containing it.
-If no link of a target type `T` can point into a root with a header — anywhere in the program — every link `&T` /
-`&mut T` is a single machine pointer (a *thin link*): structs storing it have the plain C layout (`struct Node(u32
-value, ?*mut Node next, ?&mut Node prev)` is three words, like `struct Node { uint32_t value; Node *next, *prev; }`),
-and destroying a value releases nothing for its thin links, so values that store only thin links have no
-destruction-time walk over them. Thin links are not used if links of the type cross into C (`extern` functions) or
-the program starts a context.
-
-Shared-mutable objects always keep the full header (its access state is the lock). In a program that starts a context
-every heap root keeps the full header, and so does every root under `--hbc=full`.
+Shared-mutable objects always have metadata (their access state is the lock). In a program that starts a context
+every heap root has all of it, and so does every root under `--hbc=full`.
 
 ```oof
 struct Tree(?*Tree left, ?*Tree right)
@@ -109,7 +145,7 @@ struct Tree(?*Tree left, ?*Tree right)
 ```
 
 No link is ever stored into a `Tree` and every node is fresh when it is installed, so all checks on trees are proven,
-their bookkeeping is removed, and a `Tree` object occupies exactly its two pointers.
+their bookkeeping is removed, and trees are never entered into the table.
 
 ## Elimination
 

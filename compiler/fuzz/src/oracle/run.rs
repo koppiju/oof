@@ -9,6 +9,7 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr};
+use oof::datastructures::layout::Metadata;
 use oof::driver::{Options, compile};
 
 use super::{Config, Outcome, Run};
@@ -39,36 +40,37 @@ pub struct Runner {
 
 impl Config {
     pub fn options(self) -> Options {
-        Options { hbc: self.hbc, ownership_repr: self.repr, ..Options::default() }
+        Options { hbc: self.hbc, ownership_repr: self.repr, metadata: self.metadata, ..Options::default() }
     }
 
-    fn args(self) -> [&'static str; 2] {
+    fn args(self) -> [&'static str; 3] {
         [
             if self.hbc == HbcMode::Full { "full" } else { "optimized" },
             if self.repr == OwnershipRepr::Parent { "parent" } else { "label" },
+            if self.metadata == Metadata::Table { "table" } else { "header" },
         ]
     }
 
-    fn from_args(hbc: &str, repr: &str) -> Option<Config> {
+    fn from_args(hbc: &str, repr: &str, metadata: &str) -> Option<Config> {
         let hbc = match hbc {
             "full" => HbcMode::Full,
             "optimized" => HbcMode::Optimized,
             _ => return None,
         };
-        Some(Config { hbc, repr: OwnershipRepr::from_name(repr)? })
+        Some(Config { hbc, repr: OwnershipRepr::from_name(repr)?, metadata: Metadata::from_name(metadata)? })
     }
 }
 
-/// Entry point of the `compile-worker` subcommand: `<file> <exe> <full|optimized> <parent|label>`. Prints the
+/// Entry point of the `compile-worker` subcommand: `<file> <exe> <full|optimized> <parent|label> <table|header>`. Prints the
 /// diagnostics to stderr and exits with 0 (compiled), [`EXIT_REJECTED`] or [`EXIT_CC_FAILED`]; a compiler panic exits
 /// with Rust's panic status.
 pub fn compile_worker(args: &[String]) -> i32 {
-    let [file, exe, hbc, repr] = args else {
-        eprintln!("usage: compile-worker <file> <exe> <full|optimized> <parent|label>");
+    let [file, exe, hbc, repr, metadata] = args else {
+        eprintln!("usage: compile-worker <file> <exe> <full|optimized> <parent|label> <table|header>");
         return 2;
     };
-    let Some(config) = Config::from_args(hbc, repr) else {
-        eprintln!("unknown configuration `{hbc} {repr}`");
+    let Some(config) = Config::from_args(hbc, repr, metadata) else {
+        eprintln!("unknown configuration `{hbc} {repr} {metadata}`");
         return 2;
     };
     match compile(Path::new(file), Some(Path::new(exe)), config.options()) {
@@ -84,11 +86,12 @@ impl Runner {
     /// Compiles `source` in `config` and runs the result. `tag` distinguishes concurrent programs of one job.
     pub fn outcome(&self, source: &Path, config: Config, tag: &str) -> Outcome {
         let source = &source.canonicalize().unwrap_or_else(|_| source.to_path_buf());
-        let [hbc, repr] = config.args();
-        let exe = self.work_dir.join(format!("{tag}-{hbc}-{repr}"));
-        let log = self.work_dir.join(format!("{tag}-{hbc}-{repr}.compile"));
+        let [hbc, repr, metadata] = config.args();
+        let name = format!("{tag}-{hbc}-{repr}-{metadata}");
+        let exe = self.work_dir.join(&name);
+        let log = self.work_dir.join(format!("{name}.compile"));
         let mut cmd = Command::new(std::env::current_exe().expect("own executable"));
-        cmd.arg("compile-worker").arg(source).arg(&exe).arg(hbc).arg(repr);
+        cmd.arg("compile-worker").arg(source).arg(&exe).args([hbc, repr, metadata]);
         cmd.env("OOFC_CFLAGS", SANITIZER_CFLAGS).env("RUST_BACKTRACE", "0").env("LC_ALL", "C");
         let Some((status, _, stderr)) = run_with_timeout(cmd, &log, self.compile_timeout) else {
             return Outcome::CompilerTimeout;
@@ -104,13 +107,13 @@ impl Runner {
         oof::utils::core_dumps::disable_core_dumps();
         let mut cmd = Command::new(&exe);
         cmd.env("ASAN_OPTIONS", ASAN_OPTIONS).env("UBSAN_OPTIONS", "print_stacktrace=1");
-        let out = self.work_dir.join(format!("{tag}-{hbc}-{repr}.run"));
+        let out = self.work_dir.join(format!("{name}.run"));
         let run = match run_with_timeout(cmd, &out, self.run_timeout) {
             None => Run { timed_out: true, ..Run::default() },
             Some((status, stdout, stderr)) => Run::classify(status, stdout, &self.anonymize(&stderr, source)),
         };
         let _ = std::fs::remove_file(&exe);
-        let _ = std::fs::remove_dir_all(self.work_dir.join(format!("{tag}-{hbc}-{repr}.c.d")));
+        let _ = std::fs::remove_dir_all(self.work_dir.join(format!("{name}.c.d")));
         Outcome::Ran(run)
     }
 }

@@ -133,24 +133,29 @@ this tracking. Unsafe code must therefore maintain the following invariants:
    returned by a C library) is allowed, but the programmer must guarantee that this memory outlives the link and is
    not moved; no check can detect a violation.
 
-   *Since 0.0.7.* A raw pointer is a plain address and carries no metadata, so the compiler cannot see from the
-   pointer which object a link created from it points into. Converting a link (or slice) to a raw pointer therefore
-   *exposes* its target: the conversion records the target's address range together with its storage root, and a
-   link created from a raw pointer counts against the exposed object that contains its address, like a link created
-   from a place. The address may have been computed (through `usize`, pointer arithmetic or C code), as long as it
-   lies in the object the pointer was made from. An exposure ends with the storage of its root: when the object is
-   destroyed, when a growable array relocates its elements, at the end of the function for a local. The report lists
-   every exposure as link-count bookkeeping (`l`, "counts every link created from the raw pointer `p`"); it is
-   removed like any other link count when no remaining check can observe the links, and when the pointer is only
-   compared or only passed to [`@noescape`](items/extern.md#noescape) foreign functions. A link created from an
-   address that lies in no exposed object (memory of C, or an address that leaves the object the pointer was made
-   from) is not counted: the obligation above is then the programmer's alone.
+   A raw pointer is a plain address, and so is a link: the runtime finds the storage root that contains an address
+   in its table of metadata ([Runtime checks](hbc/runtime-checks.md#where-the-metadata-lives)). A link created from
+   a raw pointer therefore counts against the root that contains its address, like a link created from a place. The
+   address may have been computed (through `usize`, pointer arithmetic or C code). A link created from an address
+   that lies in no root with metadata (memory of C, static data, an object none of whose links are counted) is not
+   counted: the obligation above is then the programmer's alone. An address that pointer arithmetic moved into
+   *another* object counts against that object.
+
+   With `--metadata=header` (and in the released versions from 0.0.7 on) the root cannot be found from an address.
+   Converting a link (or slice) to a raw pointer then *exposes* its target: the conversion records the target's
+   address range together with its storage root, and a link created from a raw pointer counts against the exposed
+   object that contains its address. An exposure ends with the storage of its root: when the object is destroyed,
+   when a growable array relocates its elements, at the end of the function for a local. The report lists every
+   exposure as link-count bookkeeping (`l`, "counts every link created from the raw pointer `p`"); it is removed
+   like any other link count when no remaining check can observe the links, and when the pointer is only compared
+   or only passed to [`@noescape`](items/extern.md#noescape) foreign functions. A link created from an address
+   that lies in no exposed object is not counted.
 
    ```oof
    mut n := new Node(7)
    mut h := new Holder(none)
-   #Node p = &*n as #Node       // exposes `*n`
-   unsafe { h.link = some(&*p) }  // counts against the object `*n`
+   #Node p = &*n as #Node       // a plain address
+   unsafe { h.link = some(&*p) }  // counts against the object `*n`, which contains the address
    n = new Node(8)              // the lifetime check fails: `h.link` still points into the old node
    ```
 3. **Accesses.** A write through a raw pointer must not take place while another access to the same object is in

@@ -83,7 +83,7 @@ impl Cx<'_> {
                 match self.kind(*ty) {
                     TyKind::Slice { .. } => {
                         let cty = self.cty(*ty);
-                        format!("(({cty}){{{name}, NULL, {}}})", bytes.len())
+                        self.new_slice(&cty, &name, "NULL", &bytes.len().to_string())
                     }
                     // `&[char; N]`: the static storage has no header, so the link is uncounted
                     _ => self.new_link(*ty, &name, "NULL"),
@@ -171,15 +171,6 @@ impl Cx<'_> {
                 OptRepr::Tagged => format!("({e}).val"),
             },
             _ => e.to_string(),
-        }
-    }
-
-    /// `oofrt_link` value of a fat link-like value expression (fat link, slice, optional of those)
-    pub(super) fn as_link(&mut self, ty: TyId, e: &str) -> String {
-        match self.kind(ty) {
-            TyKind::Link { .. } => e.to_string(),
-            TyKind::Optional(inner) if matches!(self.kind(*inner), TyKind::Link { .. }) => e.to_string(),
-            _ => self.fat_link(&format!("({e}).ptr"), &format!("({e}).root")),
         }
     }
 }

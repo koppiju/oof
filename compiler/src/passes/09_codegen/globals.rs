@@ -108,6 +108,13 @@ impl<'a> Cx<'a> {
     fn init_fn(&mut self, tls: bool) -> String {
         let name = if tls { "oof_init_tls" } else { "oof_init_globals" };
         let mut out = format!("static void {name}(void) {{\n");
+        if !tls {
+            let mut smu: Vec<DefId> = self.typed.smu_statics.iter().copied().collect();
+            smu.sort();
+            for enter in smu.into_iter().filter_map(|def| self.smu_global_enter(def)) {
+                let _ = writeln!(out, "    {enter}");
+            }
+        }
         for def in self.group(tls) {
             if self.typed.static_consts.contains_key(&def) || !self.bodies.contains_key(&def) {
                 continue;
@@ -133,11 +140,7 @@ impl<'a> Cx<'a> {
                 continue;
             }
             let g = self.glue(ty);
-            let root = match self.typed.smu_statics.contains(&def) {
-                true => format!("oof_g_{}.h.words", def.0),
-                false => "NULL".into(),
-            };
-            let _ = writeln!(out, "    {g}(&{}, {root});", self.global_value(def));
+            let _ = writeln!(out, "    {g}(&{});", self.global_value(def));
         }
         out.push_str("}\n\n");
         out
@@ -159,11 +162,8 @@ impl<'a> Cx<'a> {
         }
         let cty = self.cty(ty);
         if self.typed.smu_statics.contains(&def) {
-            let _ = writeln!(
-                self.globals,
-                "static struct {{ oofrt_frame_header h; {cty} v; }} oof_g_{} = {{OOFRT_SMU_GLOBAL_HEADER}};",
-                def.0
-            );
+            let decl = self.smu_global_decl(def, &cty);
+            let _ = writeln!(self.globals, "{decl}");
         } else {
             let storage = if self.typed.tls_statics.contains(&def) { "static OOFPORT_TLS" } else { "static" };
             let _ = writeln!(self.globals, "{storage} {cty} oof_g_{};", def.0);

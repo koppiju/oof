@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 
 use super::{FnCx, PlaceC, PlaceTy, lent_expr, local_expr, uncounted_holder};
 use crate::datastructures::instrumentation::OwnershipRepr;
+use crate::datastructures::layout::Metadata;
 use crate::datastructures::ir::mir::{
     FieldAvailability, InstrId, Lent, Origin, PartialMember, Place, Projection, RtOp, RtOpKind,
 };
@@ -95,7 +96,7 @@ impl Cx<'_> {
                     Member::UncountedHolder if phase == Phase::Release => {}
                     _ => {
                         if let Some(g) = self.phase_glue(phase, *ty) {
-                            let _ = writeln!(out, "    {g}(&{}, {}, {site_arg});", pc.expr, pc.root);
+                            let _ = writeln!(out, "    {g}(&{}, {site_arg});", pc.expr);
                         }
                     }
                 }
@@ -126,12 +127,10 @@ impl Cx<'_> {
             RtOpKind::Release { link } => {
                 let pc = self.place(f, link);
                 let Some(ty) = self.place_ty(&pc) else { return String::new() };
-                if self.is_thin_link(ty) {
-                    return format!("/* {site}: thin link */");
+                match self.count_link("oofrt_release", ty, &pc.expr) {
+                    release if release.is_empty() => format!("/* {site}: uncounted link */"),
+                    release => format!("{release} /* {site} */"),
                 }
-                let l = self.as_link(ty, &pc.expr);
-                let sfx = self.atomic_suffix(self.link_target(ty));
-                format!("oofrt_release{sfx}({l}); /* {site} */")
             }
             RtOpKind::Expose { link, .. } => self.expose(f, link, &site),
             RtOpKind::CheckUnlinked { place } => self.check_unlinked(f, place, &format!("&{site}"), 0),
@@ -195,23 +194,27 @@ impl Cx<'_> {
     }
 
     /// The C statement that records the target of the link or slice in `link` with its root among the exposed
-    /// objects (`RtOpKind::Expose`); none for a thin link, which has no root.
+    /// objects (`RtOpKind::Expose`); none for a link without root, and none with the metadata in a table, which
+    /// knows the root of every address (hybrid borrow checking has removed the operation then).
     fn expose(&mut self, f: &FnCx, link: &Place, site: &str) -> String {
         let pc = self.place(f, link);
         let Some(ty) = self.place_ty(&pc) else { return String::new() };
         let e = &pc.expr;
+        let root = self.link_root(ty, e);
+        if root == "NULL" || self.headers.metadata() == Metadata::Table {
+            return format!("/* {site}: nothing to record */");
+        }
         let size =
             |cx: &mut Self, t: TyId| if cx.is_zst(t) { "0".to_string() } else { format!("sizeof({})", cx.cty_ref(t)) };
         match self.kind(ty).clone() {
-            TyKind::Link { target, .. } if !self.link_repr.is_thin(target) => {
-                let size = size(self, target);
-                format!("oofrt_expose(({e}).ptr, {size}, ({e}).root); /* {site} */")
-            }
             TyKind::Slice { elem, .. } => {
                 let size = size(self, elem);
-                format!("oofrt_expose(({e}).ptr, ({e}).len * {size}, ({e}).root); /* {site} */")
+                format!("oofrt_expose(({e}).ptr, ({e}).len * {size}, {root}); /* {site} */")
             }
-            _ => format!("/* {site}: thin link */"),
+            _ => {
+                let size = size(self, self.link_target(ty));
+                format!("oofrt_expose({}, {size}, {root}); /* {site} */", self.link_address(ty, e))
+            }
         }
     }
 
@@ -254,7 +257,7 @@ impl Cx<'_> {
         let Some(ty) = self.place_ty(&pc) else { return String::new() };
         let mut out = String::new();
         if let Some(g) = self.phase_glue(Phase::Check, ty) {
-            let _ = write!(out, "{g}(&{}, {}, {site}); ", pc.expr, pc.root);
+            let _ = write!(out, "{g}(&{}, {site}); ", pc.expr);
         }
         if pc.root != "NULL" && place.is_whole_root() {
             let sfx = self.atomic_suffix(ty);
@@ -272,8 +275,9 @@ impl Cx<'_> {
         let Some(k) = place.projection.iter().rposition(|p| *p == Projection::Deref) else { return false };
         let link = Place { projection: place.projection[..k].to_vec(), ..place.clone() };
         let lc = self.place(f, &link);
-        let is_link =
-            self.place_ty(&lc).is_some_and(|t| matches!(self.kind(t), TyKind::Link { .. }) && !self.is_thin_link(t));
+        let is_link = self
+            .place_ty(&lc)
+            .is_some_and(|t| matches!(self.kind(t), TyKind::Link { .. }) && self.link_root(t, &lc.expr) != "NULL");
         is_link && !uncounted_holder(f.body, &link)
     }
 

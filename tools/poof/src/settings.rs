@@ -5,6 +5,7 @@
 use std::ops::Range;
 
 use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr, StaticMode};
+use oof::datastructures::layout::Metadata;
 use oof::driver::{DiagStyle, Job};
 use oof::passes::report;
 use oof::utils::diag::pretty::ColorChoice;
@@ -34,6 +35,7 @@ pub struct Settings {
     pub hbc: Option<HbcMode>,
     pub static_mode: Option<StaticMode>,
     pub ownership_repr: Option<OwnershipRepr>,
+    pub metadata: Option<Metadata>,
     pub cycle_checks: Option<bool>,
     pub diagnostics: Option<DiagStyle>,
     pub color: Option<ColorChoice>,
@@ -52,11 +54,12 @@ struct Key {
 }
 
 /// The keys of a settings table.
-const KEYS: [Key; 10] = [
+const KEYS: [Key; 11] = [
     Key { name: "report", about: "which instrumentation report is printed (like `oofc --report`)" },
     Key { name: "hbc", about: "how much instrumentation hybrid borrow checking removes (like `oofc --hbc`)" },
     Key { name: "static", about: "which remaining runtime checks are errors (like `oofc --strict` / `--static`)" },
     Key { name: "ownership-repr", about: "the runtime representation of the ownership forest" },
+    Key { name: "metadata", about: "where the metadata of memory-safety checks lives (like `oofc --metadata`)" },
     Key { name: "cycle-checks", about: "whether ownership cycle checks are kept (`false`: like `--no-cycle-checks`)" },
     Key { name: "diagnostics", about: "how diagnostics are printed (like `oofc --diagnostics`)" },
     Key { name: "color", about: "whether output is coloured (like `oofc --color`)" },
@@ -104,6 +107,10 @@ impl Settings {
                     OwnershipRepr::names().filter_map(|n| Some((n, OwnershipRepr::from_name(n)?))).collect();
                 self.ownership_repr = Some(v.choice(&names)?);
             }
+            "metadata" => {
+                let names: Vec<_> = Metadata::names().filter_map(|n| Some((n, Metadata::from_name(n)?))).collect();
+                self.metadata = Some(v.choice(&names)?);
+            }
             "cycle-checks" => self.cycle_checks = Some(v.boolean()?),
             "diagnostics" => {
                 self.diagnostics = Some(v.choice(&[("pretty", DiagStyle::Pretty), ("plain", DiagStyle::Plain)])?);
@@ -132,6 +139,7 @@ impl Settings {
         pick(&mut self.hbc, &over.hbc);
         pick(&mut self.static_mode, &over.static_mode);
         pick(&mut self.ownership_repr, &over.ownership_repr);
+        pick(&mut self.metadata, &over.metadata);
         pick(&mut self.cycle_checks, &over.cycle_checks);
         pick(&mut self.diagnostics, &over.diagnostics);
         pick(&mut self.color, &over.color);
@@ -156,6 +164,7 @@ impl Settings {
         options.hbc = self.hbc.unwrap_or(options.hbc);
         options.static_mode = self.static_mode.unwrap_or(options.static_mode);
         options.ownership_repr = self.ownership_repr.unwrap_or(options.ownership_repr);
+        options.metadata = self.metadata.unwrap_or(options.metadata);
         if let Some(on) = self.cycle_checks {
             options.no_cycle_checks = !on;
         }
@@ -282,7 +291,7 @@ mod tests {
 
     #[test]
     fn parses_every_key() {
-        let src = "report = \"json\"\nhbc = \"full\"\nstatic = \"bounds\"\nownership-repr = \"label\"\n\
+        let src = "report = \"json\"\nhbc = \"full\"\nstatic = \"bounds\"\nownership-repr = \"label\"\nmetadata = \"header\"\n\
                    cycle-checks = false\ndiagnostics = \"plain\"\ncolor = \"never\"\nopt-level = 2\n\
                    debug-info = true\ncflags = [\"-march=native\"]\n";
         let s = parse(src).unwrap();
@@ -290,6 +299,7 @@ mod tests {
         assert_eq!(s.hbc, Some(HbcMode::Full));
         assert_eq!(s.static_mode, Some(StaticMode::ChecksAndBounds));
         assert_eq!(s.ownership_repr, Some(OwnershipRepr::Label));
+        assert_eq!(s.metadata, Some(Metadata::Header));
         assert_eq!(s.cycle_checks, Some(false));
         assert_eq!(s.diagnostics, Some(DiagStyle::Plain));
         assert_eq!(s.color, Some(ColorChoice::Never));

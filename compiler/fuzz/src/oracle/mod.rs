@@ -1,6 +1,6 @@
 //! The oracle: compiles a program in every configuration (hybrid borrow checking `full`/`optimized` × ownership
-//! representation `parent`/`label`) with sanitizers, runs the executables and decides whether the compiler's
-//! guarantee is violated.
+//! representation `parent`/`label`, and with ownership parents also with the metadata of roots in headers instead of
+//! the table) with sanitizers, runs the executables and decides whether the compiler's guarantee is violated.
 //!
 //! The guarantee checked: a program that compiles never performs an unsafe memory access or leaks (sanitizers stay
 //! silent); all configurations behave identically (stdout, exit status, failing check), except that the optimized
@@ -17,27 +17,44 @@ use std::fmt;
 use std::path::Path;
 
 use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr};
+use oof::datastructures::layout::Metadata;
 
 /// A compiler configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Config {
     pub hbc: HbcMode,
     pub repr: OwnershipRepr,
+    pub metadata: Metadata,
+}
+
+impl Config {
+    /// The configuration with the metadata of roots in the table (the default of the compiler).
+    const fn table(hbc: HbcMode, repr: OwnershipRepr) -> Config {
+        Config { hbc, repr, metadata: Metadata::Table }
+    }
+
+    /// The configuration with ownership parents and the metadata of roots in headers.
+    const fn headers(hbc: HbcMode) -> Config {
+        Config { hbc, repr: OwnershipRepr::Parent, metadata: Metadata::Header }
+    }
 }
 
 /// Every configuration, the full instrumentation first.
-pub const CONFIGS: [Config; 4] = [
-    Config { hbc: HbcMode::Full, repr: OwnershipRepr::Parent },
-    Config { hbc: HbcMode::Full, repr: OwnershipRepr::Label },
-    Config { hbc: HbcMode::Optimized, repr: OwnershipRepr::Parent },
-    Config { hbc: HbcMode::Optimized, repr: OwnershipRepr::Label },
+pub const CONFIGS: [Config; 6] = [
+    Config::table(HbcMode::Full, OwnershipRepr::Parent),
+    Config::table(HbcMode::Full, OwnershipRepr::Label),
+    Config::headers(HbcMode::Full),
+    Config::table(HbcMode::Optimized, OwnershipRepr::Parent),
+    Config::table(HbcMode::Optimized, OwnershipRepr::Label),
+    Config::headers(HbcMode::Optimized),
 ];
 
 impl fmt::Display for Config {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let hbc = if self.hbc == HbcMode::Full { "full" } else { "optimized" };
         let repr = if self.repr == OwnershipRepr::Parent { "parent" } else { "label" };
-        write!(f, "{hbc}/{repr}")
+        let metadata = if self.metadata == Metadata::Header { "/header" } else { "" };
+        write!(f, "{hbc}/{repr}{metadata}")
     }
 }
 
@@ -246,12 +263,13 @@ pub fn judge(outcomes: &[(Config, Outcome)]) -> Verdict {
             _ => {}
         }
     }
-    let get = |hbc, repr| outcomes.iter().find(|(c, _)| *c == Config { hbc, repr }).map(|(_, o)| o);
+    let outcome = |config: Config| outcomes.iter().find(|(c, _)| *c == config).map(|(_, o)| o);
+    let get = |hbc, repr| outcome(Config::table(hbc, repr));
     let mut panicked = false;
     let mut rejected = None;
     for repr in [OwnershipRepr::Parent, OwnershipRepr::Label] {
-        let full = Config { hbc: HbcMode::Full, repr };
-        let opt = Config { hbc: HbcMode::Optimized, repr };
+        let full = Config::table(HbcMode::Full, repr);
+        let opt = Config::table(HbcMode::Optimized, repr);
         match (get(HbcMode::Full, repr), get(HbcMode::Optimized, repr)) {
             (Some(Outcome::Rejected(d)), Some(o @ Outcome::Ran(_))) => {
                 let detail = format!("{full} rejects ({}) but {opt} compiles: {}", first_line(d), o.summary());
@@ -268,14 +286,17 @@ pub fn judge(outcomes: &[(Config, Outcome)]) -> Verdict {
         }
     }
     for hbc in [HbcMode::Full, HbcMode::Optimized] {
-        let parent = Config { hbc, repr: OwnershipRepr::Parent };
-        let label = Config { hbc, repr: OwnershipRepr::Label };
-        if let (Some(Outcome::Ran(p)), Some(Outcome::Ran(l))) = (get(hbc, parent.repr), get(hbc, label.repr))
-            && p.observable() != l.observable()
-        {
-            let detail =
-                format!("{parent}: {}\n{label}: {}{}", p.summary(), l.summary(), stdout_diff(&p.stdout, &l.stdout));
-            return violation("repr-divergence", detail, &[parent, label]);
+        let parent = Config::table(hbc, OwnershipRepr::Parent);
+        // the other lowerings of the same program, with what a difference to the first one is called
+        let others = [(Config::table(hbc, OwnershipRepr::Label), "repr-divergence"), (Config::headers(hbc), "metadata-divergence")];
+        for (other, kind) in others {
+            if let (Some(Outcome::Ran(p)), Some(Outcome::Ran(o))) = (outcome(parent), outcome(other))
+                && p.observable() != o.observable()
+            {
+                let diff = stdout_diff(&p.stdout, &o.stdout);
+                let detail = format!("{parent}: {}\n{other}: {}{diff}", p.summary(), o.summary());
+                return violation(kind, detail, &[parent, other]);
+            }
         }
     }
     match rejected {

@@ -98,7 +98,7 @@ fields moved out on some paths only (see [Initialization states](../ownership/in
 destructor itself performs on its receiver uses the bits: on entry, the owners in the receiver become
 [ownership roots](ownership-forest.md) (`o`), but only those in available fields — a moved-out field still holds the
 owner of an object that lives on elsewhere, or has been destroyed already. Passing the availability as an argument,
-rather than storing it with the object, keeps objects free of an extra header word, and it costs nothing for values
+rather than storing it with the object or in its metadata, costs nothing for values
 that are destroyed completely.
 
 The receiver of an `@implicit` destructor is a copy of the destroyed value, whose fields are destroyed after the
@@ -142,7 +142,7 @@ mut ?&i32 r = none
 ```
 
 The same holds for the storage of a local variable in its function's frame: when the variable's scope ends, its
-storage ends too, whatever remains of its value. If links into the variable may exist (it carries a header), its
+storage ends too, whatever remains of its value. If links into the variable may exist (it has metadata), its
 storage takes part in step 3 even if the variable was moved out completely or in part, or was never fully
 initialized, and even if the remaining parts need no destruction at all:
 

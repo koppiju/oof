@@ -7,6 +7,7 @@
 use std::fmt::Write as _;
 
 use super::Cx;
+use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{FloatTy, IntTy, TyId, TyKind};
 
@@ -182,7 +183,11 @@ impl<'a> Cx<'a> {
                 self.fwd_struct(&tag);
                 // only needs the element type behind a pointer
                 self.define(&tag, |cx| {
-                    format!("    {}* ptr;\n    oofrt_header* root;\n    uint64_t len;\n", cx.cty_ref(elem))
+                    let root = match cx.headers.metadata() {
+                        Metadata::Header => "    oofrt_header* root;\n",
+                        Metadata::Table => "",
+                    };
+                    format!("    {}* ptr;\n{root}    uint64_t len;\n", cx.cty_ref(elem))
                 });
                 format!("struct {tag}")
             }

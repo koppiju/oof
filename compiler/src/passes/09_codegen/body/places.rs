@@ -2,6 +2,7 @@
 
 use super::{FnCx, PlaceC, PlaceTy, local_expr};
 use crate::datastructures::ir::mir::{Place, Projection};
+use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::codegen::Cx;
 use crate::passes::codegen::types::OptRepr;
@@ -20,7 +21,7 @@ impl Cx<'_> {
             Some(g) if self.typed.smu_statics.contains(&g) => PlaceC {
                 expr: format!("oof_g_{}.v", g.0),
                 ty: PlaceTy::Ty(self.global(g)),
-                root: format!("(oof_g_{}.h.words)", g.0),
+                root: self.smu_global_root(g),
                 in_raw: false,
             },
             Some(g) => PlaceC {
@@ -33,7 +34,7 @@ impl Cx<'_> {
                 let local = place.local;
                 let root = match root_override {
                     Some(r) => r.to_string(),
-                    None if f.headered.contains(&local) => format!("(_{}_r.h.words)", local.0),
+                    None if f.headered.contains(&local) => self.frame_root(local.0),
                     None => "NULL".to_string(),
                 };
                 PlaceC { expr: local_expr(f, local), ty: PlaceTy::Ty(f.body.local(local).ty), root, in_raw: false }
@@ -88,7 +89,7 @@ impl Cx<'_> {
             (Projection::Index(_) | Projection::ConstIndex(_), PlaceTy::SliceTarget { elem, fat }) => PlaceC {
                 expr: format!("({fat}).ptr[{}]", index(proj)),
                 ty: PlaceTy::Ty(*elem),
-                root: format!("({fat}).root"),
+                root: self.slice_root(*elem, fat),
                 in_raw: false,
             },
             (Projection::Index(_) | Projection::ConstIndex(_), PlaceTy::BufferTarget { elem, buf }) => {
@@ -106,19 +107,16 @@ impl Cx<'_> {
                     let root = self.object_root(t, &e);
                     PlaceC { expr: format!("(*{e})"), ty: PlaceTy::Ty(t), root, in_raw: false }
                 }
-                // the root of a raw pointer's target is unknown; a thin link's is null
+                // the root of a raw pointer's target is unknown
                 TyKind::Raw { target, .. } => PlaceC::unrooted(format!("(*{})", pc.expr), target, true),
-                TyKind::Link { target, .. } if self.link_repr.is_thin(target) => {
-                    PlaceC::unrooted(format!("(*{})", pc.expr), target, false)
-                }
                 TyKind::Link { target, .. } => {
-                    let tcty = self.cty_ref(target);
-                    PlaceC {
-                        expr: format!("(*({tcty} *)({}).ptr)", pc.expr),
-                        ty: PlaceTy::Ty(target),
-                        root: format!("({}).root", pc.expr),
-                        in_raw: false,
-                    }
+                    let root = self.link_root(*ty, &pc.expr);
+                    let expr = if self.link_repr.is_thin(target) {
+                        format!("(*{})", pc.expr)
+                    } else {
+                        format!("(*({} *)({}).ptr)", self.cty_ref(target), pc.expr)
+                    };
+                    PlaceC { expr, ty: PlaceTy::Ty(target), root, in_raw: false }
                 }
                 TyKind::Slice { elem, .. } => {
                     PlaceC { expr: String::new(), ty: PlaceTy::SliceTarget { elem, fat: pc.expr }, ..pc }
@@ -174,10 +172,16 @@ impl Cx<'_> {
     }
 
     /// `pc` with the root a link created to it counts against: a place in the target of a raw pointer lies in the
-    /// exposed object containing its address, if any (book: `unsafe.md`, "Links created from raw pointers"). If the
-    /// program exposes nothing, no object is ever exposed and the root stays `NULL`.
+    /// root containing its address, if any (book: `unsafe.md`, "Links created from raw pointers"). The table of the
+    /// runtime knows the root of every address. With headers, only the exposed objects are known: if the program
+    /// exposes nothing, no object is ever exposed and the root stays `NULL`.
     pub(super) fn with_exposed_root(&self, pc: PlaceC) -> PlaceC {
-        if !pc.in_raw || !self.exposes {
+        let lookup = match self.headers.metadata() {
+            Metadata::Table => "oofrt_root_at",
+            Metadata::Header if self.exposes => "oofrt_exposed_root",
+            Metadata::Header => return pc,
+        };
+        if !pc.in_raw {
             return pc;
         }
         let addr = match &pc.ty {
@@ -185,8 +189,9 @@ impl Cx<'_> {
             PlaceTy::BufferTarget { buf, .. } => format!("&{buf}"),
             PlaceTy::SliceTarget { .. } => return pc,
         };
-        PlaceC { root: format!("oofrt_exposed_root({addr})"), in_raw: false, ..pc }
+        PlaceC { root: format!("{lookup}({addr})"), in_raw: false, ..pc }
     }
+
 
     /// The C expression of the header of the storage root containing a place.
     pub(super) fn root_of(&mut self, f: &FnCx, place: &Place) -> String {

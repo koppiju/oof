@@ -1,0 +1,283 @@
+/* oofrt_table — the metadata of storage roots, kept outside of the roots (included by oofrt.h unless the program is
+ * built with headers, `OOFRT_HEADERS`).
+ *
+ * A root (a heap object, the element storage of a growable array, a local or global variable) has exactly the layout
+ * of its type: nothing precedes it, and a link is the address of its target and nothing else. What hybrid borrow
+ * checking records per root — its link count, view state and ownership word — lives in a table indexed by the
+ * address of the root. An `oofrt_header *` is the *key* of a root: the address of its first byte, never
+ * dereferenced. The root that contains an address is found through the table too (`oofrt_root_at`).
+ *
+ * The table has two levels. Addresses are divided into granules of 16 bytes; the top level maps every megabyte of
+ * address space to a leaf, created when the first root in that megabyte is registered. A leaf holds, per granule,
+ *
+ * - two bits: whether a root starts in the granule, and whether the granule belongs to a root;
+ * - one byte: the link count of the root that starts there;
+ * - in columns mapped when they are first used, one word each for the view state, for the ownership word and for a
+ *   link count that outgrew its byte.
+ *
+ * Only the cells of the first granule of a root are used, and a granule belongs to at most one root: registered
+ * roots start at addresses that are multiples of 16 (the allocator guarantees it for heap storage, the generated
+ * code for variables). Storage that is not registered (roots without metadata, static data, memory of C) has no bits
+ * set, and every address in it has the root NULL.
+ *
+ * All cells and bits of a granule are zero while no root is registered there: `oofrt_root_leave` clears them. */
+#ifndef OOFRT_TABLE_H
+#define OOFRT_TABLE_H
+
+/* the key of a root */
+typedef struct oofrt_root oofrt_header;
+
+/* a root whose metadata uses every column (the roots of the runtime tests; generated code passes the number of
+ * leading fields its operations use, of which the table only needs to know whether it is zero) */
+#define OOFRT_HEADER_WORDS 3
+/* the smallest number of fields that includes the ownership word */
+#define OOFRT_PARENT_WORDS 3
+
+#define OOFRT_GRANULE 16
+#define OOFRT_LEAF_GRANULES ((size_t)1 << 16)
+/* the bytes of address space of one leaf */
+#define OOFRT_LEAF_SPAN (OOFRT_GRANULE * OOFRT_LEAF_GRANULES)
+/* user-space addresses have at most this many bits */
+#define OOFRT_ADDRESS_BITS 48
+
+typedef struct oofrt_leaf {
+    /* columns of one word per granule, NULL until first used (see oofrt_leaf_column) */
+    uint64_t *views;
+    uint64_t *owners;
+    uint64_t *wide;
+    /* the root that the first granule of the leaf belongs to if it starts in an earlier leaf, else NULL */
+    void *spill;
+    /* one bit per granule: a root starts in it / it belongs to a root */
+    uint64_t starts[OOFRT_LEAF_GRANULES / 64];
+    uint64_t covered[OOFRT_LEAF_GRANULES / 64];
+    /* OOFRT_ROOT_START if a root starts in the granule, plus its link count (see below) */
+    uint8_t counts[OOFRT_LEAF_GRANULES];
+} oofrt_leaf;
+
+/* the top level, indexed by the megabyte of an address; mapped before `main` runs */
+extern oofrt_leaf **oofrt_leaves;
+
+static inline size_t oofrt_granule_of(const void *addr) {
+    return ((uintptr_t)addr / OOFRT_GRANULE) % OOFRT_LEAF_GRANULES;
+}
+
+/* the leaf of the megabyte containing `addr` (below 2^OOFRT_ADDRESS_BITS), or NULL */
+static inline oofrt_leaf *oofrt_leaf_of(const void *addr) {
+    return __atomic_load_n(&oofrt_leaves[(uintptr_t)addr / OOFRT_LEAF_SPAN], __ATOMIC_ACQUIRE);
+}
+
+/* the column `*column` of a leaf, NULL if it is not mapped yet. Columns (and leaves) are published by one thread and
+ * then used by others, so they are read with acquire: what the publishing thread wrote before is visible. */
+static inline uint64_t *oofrt_column(uint64_t **column) {
+    return __atomic_load_n(column, __ATOMIC_ACQUIRE);
+}
+
+/* maps the column `*column` of a leaf if it is not mapped yet; returns it */
+uint64_t *oofrt_leaf_column(uint64_t **column);
+
+/* the cell of the root `h` in a column of its leaf */
+static inline uint64_t *oofrt_column_cell(oofrt_header *h, uint64_t **column) {
+    uint64_t *cells = oofrt_column(column);
+    return &(cells ? cells : oofrt_leaf_column(column))[oofrt_granule_of(h)];
+}
+
+#define OOFRT_ROOT_START 0x80
+
+/* Whether a context has been started. Until then one thread changes the bitmaps; from then on roots of several
+ * threads share their words, and the bits are changed atomically. */
+extern bool oofrt_concurrent;
+
+/* the bits `from` to `to` (inclusive) of a word */
+static inline uint64_t oofrt_bits(size_t from, size_t to) {
+    return (~(uint64_t)0 << from) & (~(uint64_t)0 >> (63 - to));
+}
+
+/* sets or clears `bits` in a word of a bitmap */
+static inline void oofrt_mark_word(uint64_t *word, uint64_t bits, bool set) {
+    if (!__atomic_load_n(&oofrt_concurrent, __ATOMIC_RELAXED)) {
+        *word = set ? *word | bits : *word & ~bits;
+    } else if (set) {
+        __atomic_or_fetch(word, bits, __ATOMIC_RELAXED);
+    } else {
+        __atomic_and_fetch(word, ~bits, __ATOMIC_RELAXED);
+    }
+}
+
+/* the general forms of oofrt_root_enter and oofrt_root_leave: roots of any size, leaves that do not exist yet */
+void oofrt_root_enter_far(void *start, size_t size);
+void oofrt_root_leave_far(void *start);
+
+/* Registers the root of `size` bytes starting at `start` (a multiple of 16): its metadata is zero. Registering a
+ * root again resets its link count. Inline for the common case, a root whose granules lie in one word of the
+ * bitmaps of an existing leaf. */
+static inline void oofrt_root_enter(void *start, size_t size) {
+    size_t first = oofrt_granule_of(start), last = first + (size ? size - 1 : 0) / OOFRT_GRANULE;
+    oofrt_leaf *leaf = (uintptr_t)start >> OOFRT_ADDRESS_BITS ? NULL : oofrt_leaf_of(start);
+    if (!leaf || last / 64 != first / 64) {
+        oofrt_root_enter_far(start, size);
+        return;
+    }
+    oofrt_mark_word(&leaf->covered[first / 64], oofrt_bits(first % 64, last % 64), true);
+    oofrt_mark_word(&leaf->starts[first / 64], oofrt_bits(first % 64, first % 64), true);
+    leaf->counts[first] = OOFRT_ROOT_START;
+}
+
+/* clears the cells of the root starting in the granule `g` of `leaf` */
+static inline void oofrt_root_clear(oofrt_leaf *leaf, size_t g) {
+    leaf->counts[g] = 0;
+    uint64_t *columns[] = {oofrt_column(&leaf->views), oofrt_column(&leaf->owners), oofrt_column(&leaf->wide)};
+    for (size_t i = 0; i < sizeof columns / sizeof *columns; i++) {
+        if (columns[i]) {
+            columns[i][g] = 0;
+        }
+    }
+}
+
+/* The storage of the root starting at `start` ends: clears its metadata. Inline if the word of the bitmaps with
+ * its first granule shows where the root ends: at the next granule that belongs to no root or starts another. */
+static inline void oofrt_root_leave(void *start) {
+    oofrt_leaf *leaf = oofrt_leaf_of(start);
+    size_t g = oofrt_granule_of(start), w = g / 64;
+    uint64_t covered = __atomic_load_n(&leaf->covered[w], __ATOMIC_RELAXED);
+    uint64_t starts = __atomic_load_n(&leaf->starts[w], __ATOMIC_RELAXED);
+    uint64_t ends = g % 64 == 63 ? 0 : (~covered | starts) & oofrt_bits(g % 64 + 1, 63);
+    if (!ends) {
+        oofrt_root_leave_far(start);
+        return;
+    }
+    oofrt_root_clear(leaf, g);
+    oofrt_mark_word(&leaf->starts[w], oofrt_bits(g % 64, g % 64), false);
+    oofrt_mark_word(&leaf->covered[w], oofrt_bits(g % 64, (size_t)__builtin_ctzll(ends) - 1), false);
+}
+
+/* the key of the heap root whose storage starts at `payload`; `header_words` > 0 */
+static inline oofrt_header *oofrt_header_at(void *payload, unsigned header_words) {
+    (void)header_words;
+    return (oofrt_header *)payload;
+}
+
+/* the root containing `addr`, an address inside a root that does not start in its granule */
+oofrt_header *oofrt_root_inside(const oofrt_leaf *leaf, const void *addr);
+
+/* The root containing the address `addr`: what a link to `addr` counts against. NULL if the address lies in no
+ * registered root. */
+static inline oofrt_header *oofrt_root_at(const void *addr) {
+    if ((uintptr_t)addr >> OOFRT_ADDRESS_BITS) {
+        return NULL;
+    }
+    const oofrt_leaf *leaf = oofrt_leaf_of(addr);
+    if (!leaf) {
+        return NULL;
+    }
+    if (__atomic_load_n(&leaf->counts[oofrt_granule_of(addr)], __ATOMIC_RELAXED) & OOFRT_ROOT_START) {
+        return (oofrt_header *)((uintptr_t)addr - (uintptr_t)addr % OOFRT_GRANULE);
+    }
+    return oofrt_root_inside(leaf, addr);
+}
+
+/* The root a slice of `len` elements at `ptr` counts against. An empty slice refers to no storage (its address may
+ * be the end of its root, where another root may start), so it has none. */
+static inline oofrt_header *oofrt_slice_root(const void *ptr, uint64_t len) {
+    return len ? oofrt_root_at(ptr) : NULL;
+}
+
+static inline int64_t *oofrt_views_of(oofrt_header *h) {
+    return (int64_t *)oofrt_column_cell(h, &oofrt_leaf_of(h)->views);
+}
+
+/* the ownership parent or root label (see OOFRT_OWNER in the header layout) */
+static inline oofrt_header *oofrt_owner_of(const oofrt_header *h) {
+    uint64_t *owners = oofrt_column(&oofrt_leaf_of(h)->owners);
+    return owners ? (oofrt_header *)(uintptr_t)owners[oofrt_granule_of(h)] : NULL;
+}
+
+static inline void oofrt_set_owner(oofrt_header *h, oofrt_header *owner) {
+    *oofrt_column_cell(h, &oofrt_leaf_of(h)->owners) = (uintptr_t)owner;
+}
+
+/* Link counts. The low seven bits of the root's byte are its count while that is below OOFRT_COUNT_WIDE. A count
+ * that leaves this range (upwards, or below zero: counts wrap around like the word of a header) moves into the
+ * `wide` column and stays there until the root's storage ends; the seven bits are then OOFRT_COUNT_WIDE. The atomic
+ * operations change the byte with compare-and-swap; the move into the column is made by one thread at a time
+ * (oofrt_count_widen). */
+#define OOFRT_COUNT_WIDE 0x7f
+
+static inline uint8_t *oofrt_count_cell(oofrt_header *h) {
+    return &oofrt_leaf_of(h)->counts[oofrt_granule_of(h)];
+}
+
+static inline uint64_t *oofrt_wide_count(oofrt_header *h) {
+    return oofrt_column_cell(h, &oofrt_leaf_of(h)->wide);
+}
+
+/* adds `change` (1 or -1) to a count that is in the column or leaves the range of the byte */
+void oofrt_count_widen(oofrt_header *h, int change, bool atomic);
+
+/* whether `change` keeps a count held in the byte `cell` inside the byte's range */
+static inline bool oofrt_count_stays(uint8_t cell, int change) {
+    uint8_t count = cell & OOFRT_COUNT_WIDE;
+    return change > 0 ? count < OOFRT_COUNT_WIDE - 1 : (uint8_t)(count - 1) < OOFRT_COUNT_WIDE - 1;
+}
+
+static inline void oofrt_count_change(oofrt_header *h, int change) {
+    uint8_t *cell = oofrt_count_cell(h);
+    if (oofrt_count_stays(*cell, change)) {
+        *cell = (uint8_t)(*cell + change);
+    } else {
+        oofrt_count_widen(h, change, false);
+    }
+}
+
+static inline void oofrt_count_change_atomic(oofrt_header *h, int change) {
+    uint8_t *cell = oofrt_count_cell(h);
+    uint8_t old = __atomic_load_n(cell, __ATOMIC_ACQUIRE);
+    while (oofrt_count_stays(old, change)) {
+        uint8_t next = (uint8_t)(old + change);
+        if (__atomic_compare_exchange_n(cell, &old, next, true, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            return;
+        }
+    }
+    oofrt_count_widen(h, change, true);
+}
+
+/* Adds `change` (1 or -1) to the link count of the root containing `addr`, if there is one: what a link to `addr`
+ * coming or going does. A link to the start of a root, the common case, finds the count in the byte it looks at. */
+static inline void oofrt_count_at(const void *addr, int change, bool atomic) {
+    oofrt_leaf *leaf = (uintptr_t)addr >> OOFRT_ADDRESS_BITS ? NULL : oofrt_leaf_of(addr);
+    if (!leaf) {
+        return;
+    }
+    uint8_t *cell = &leaf->counts[oofrt_granule_of(addr)];
+    uint8_t old = __atomic_load_n(cell, __ATOMIC_RELAXED);
+    if ((old & OOFRT_ROOT_START) && oofrt_count_stays(old, change) && !atomic) {
+        OOFRT_LINK_COUNT();
+        *cell = (uint8_t)(old + change);
+        return;
+    }
+    oofrt_header *root = oofrt_root_at(addr);
+    if (root) {
+        OOFRT_LINK_COUNT();
+        if (atomic) {
+            oofrt_count_change_atomic(root, change);
+        } else {
+            oofrt_count_change(root, change);
+        }
+    }
+}
+
+static inline void oofrt_count_up(oofrt_header *h) { oofrt_count_change(h, 1); }
+static inline void oofrt_count_down(oofrt_header *h) { oofrt_count_change(h, -1); }
+static inline void oofrt_count_up_atomic(oofrt_header *h) { oofrt_count_change_atomic(h, 1); }
+static inline void oofrt_count_down_atomic(oofrt_header *h) { oofrt_count_change_atomic(h, -1); }
+
+static inline uint64_t oofrt_count(oofrt_header *h) {
+    uint8_t count = *oofrt_count_cell(h) & OOFRT_COUNT_WIDE;
+    return count != OOFRT_COUNT_WIDE ? count : *oofrt_wide_count(h);
+}
+
+static inline uint64_t oofrt_count_atomic(oofrt_header *h) {
+    uint8_t count = __atomic_load_n(oofrt_count_cell(h), __ATOMIC_ACQUIRE) & OOFRT_COUNT_WIDE;
+    return count != OOFRT_COUNT_WIDE ? count : __atomic_load_n(oofrt_wide_count(h), __ATOMIC_RELAXED);
+}
+
+#endif

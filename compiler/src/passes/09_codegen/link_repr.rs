@@ -1,73 +1,88 @@
-//! Thin links (D135): the C representation of the link types none of whose links is ever counted.
+//! Links at run time: which links are counted, and how links are represented in C.
 //!
-//! A link is in general the pair `oofrt_link { ptr, root }`, where `root` is the header of the storage root that
-//! contains the target, or `NULL` for a root without header (an uncounted link). Hybrid borrow checking often
-//! proves for a whole program that no root a link of some target type `T` can point into carries a header: the
-//! heap roots of the types involved got no header (`hbc::headers`), the linked locals are uncounted roots. Then the
-//! root word of every `&T` / `&mut T` value is `NULL` at run time, so code generation drops it: such a link is
-//! a *thin link*, the plain C pointer `T*`, and values storing it have the declared C layout. Retains and releases
-//! of thin links are no-ops on a null root, so they are omitted, and so is the release glue of values that store
-//! only thin links (there is no destruction-time walk over them).
+//! # Counted links
 //!
-//! # Decision
+//! A link counts against the storage root that contains its target — if that root has metadata. Hybrid borrow
+//! checking often proves for a whole program that no root a link of some target type `T` can point into has any:
+//! the heap roots of the types involved got none (`hbc::headers`), the linked locals are uncounted roots. Then no
+//! link `&T` / `&mut T` has a root at run time, and retains and releases of such links are omitted, and so is the
+//! release glue of values that store only such links (there is no destruction-time walk over them).
 //!
-//! A link target type is *fat* if the program creates a link of that target type (`Rvalue::Link`) to a place whose
-//! root expression is not the null constant. The root expression of a place reached through a thin link is null,
-//! so the decision is a fixpoint: starting with every target type thin, [`decide`] marks target types fat until no
-//! creation of a thin link has a root. A link created to the target of a raw pointer has the root of the exposed
-//! object containing it (looked up at run time) if the program exposes any link (`Cx::with_exposed_root`). Target types are fat outright if links of them cross the boundary to C (an
-//! extern function's parameter or result stores one: the C code may expect the pair) or the program starts a
-//! context (context environments and isolation glue read the roots of links).
+//! A link target type is *counted* if the program creates a link of that target type (`Rvalue::Link`) to a place
+//! whose root expression is not the null constant. The root expression of a place reached through an uncounted
+//! link is null, so the decision is a fixpoint: starting with every target type uncounted, [`decide`] marks target
+//! types counted until no creation of an uncounted link has a root. A link created to the target of a raw pointer
+//! has the root that contains its address, looked up at run time ([`Cx::with_exposed_root`]). Target types are
+//! counted outright if links of them cross the boundary to C (an extern function's parameter or result stores
+//! one) or the program starts a context (context environments and isolation glue read the roots of links).
 //!
 //! *Soundness.* Every link value is made by a link creation and then copied, moved or projected. By induction over
-//! the execution of the fat-represented program, every value of a thin link type has a null root word: a creation
-//! of a thin type has a null root expression (by the fixpoint), and a link derived from a place behind a thin link
-//! copies its null root. Dropping a word that is always null changes nothing observable: the runtime treats a null
-//! root as "no metadata" (retains and releases do nothing, checks pass), which code generation now spells out.
+//! the execution of the program, every value of an uncounted link type has no root: a creation of an uncounted
+//! type has a null root expression (by the fixpoint), and a link derived from a place behind an uncounted link
+//! has the null root of that place. Omitting operations on a root that is always null changes nothing observable:
+//! the runtime treats a null root as "no metadata" (retains and releases do nothing, checks pass).
+//!
+//! # Representation
+//!
+//! With the metadata in a table ([`Metadata::Table`]) a link is the C pointer `T*` to its target and a slice the
+//! pair of a pointer and a length: values that store links have the declared C layout. The root of a counted link
+//! is found from its address when an operation needs it ([`Cx::link_root`], runtime: `oofrt_root_at`).
+//!
+//! With headers ([`Metadata::Header`]) a counted link is the pair `oofrt_link { ptr, root }`, where `root` is the
+//! header of the root containing the target (`NULL` if that root has no header), and a slice carries its root as
+//! well; only uncounted links are plain pointers (*thin links*, D135).
 
 use std::cell::RefCell;
 use std::collections::HashSet;
 
 use super::Cx;
 use crate::datastructures::ir::mir::{Callee, TerminatorKind};
+use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
-/// The link target types whose links are fat (`oofrt_link`); links of all other target types are thin (`T*`).
+/// The link target types whose links are counted, and the representation of links that follows from it.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LinkRepr {
-    /// every link is fat (no decision has been made, or the program starts contexts)
-    all_fat: bool,
-    fat: HashSet<TyId>,
+    /// every link is counted (no decision has been made, or the program starts contexts)
+    all_counted: bool,
+    counted: HashSet<TyId>,
+    metadata: Metadata,
 }
 
 impl LinkRepr {
-    /// The representation in which every link is fat.
-    pub(crate) fn all_fat() -> LinkRepr {
-        LinkRepr { all_fat: true, fat: HashSet::new() }
+    /// Every link is counted.
+    pub(crate) fn all_counted(metadata: Metadata) -> LinkRepr {
+        LinkRepr { all_counted: true, counted: HashSet::new(), metadata }
     }
 
-    /// Whether links with target type `target` are thin.
+    /// Whether links with target type `target` may have a root.
+    pub(crate) fn is_counted(&self, target: TyId) -> bool {
+        self.all_counted || self.counted.contains(&target)
+    }
+
+    /// Whether links with target type `target` are plain C pointers.
     pub(crate) fn is_thin(&self, target: TyId) -> bool {
-        !self.all_fat && !self.fat.contains(&target)
+        self.metadata == Metadata::Table || !self.is_counted(target)
     }
 }
 
-/// Decides the representation of the links of the program of `cx` (see the module documentation). `cx` is a
-/// scratch context: deciding translates places, which requests type definitions as a side effect.
+/// Decides which links of the program of `cx` are counted (see the module documentation). `cx` is a scratch
+/// context: deciding translates places, which requests type definitions as a side effect.
 pub(crate) fn decide(cx: &mut Cx) -> LinkRepr {
+    let metadata = cx.headers.metadata();
     let mut defs: Vec<_> = cx.bodies.keys().copied().collect();
     defs.sort();
     if defs.iter().any(|d| starts_context(cx, *d)) {
-        return LinkRepr::all_fat();
+        return LinkRepr::all_counted(metadata);
     }
-    cx.link_repr = LinkRepr { all_fat: false, fat: extern_link_targets(cx, &defs) };
+    cx.link_repr = LinkRepr { all_counted: false, counted: extern_link_targets(cx, &defs), metadata };
     loop {
         let mut grown = false;
         for d in &defs {
             let body = &cx.bodies[d];
             for target in cx.rooted_link_targets(body) {
-                grown |= cx.link_repr.fat.insert(target);
+                grown |= cx.link_repr.counted.insert(target);
             }
         }
         if !grown {
@@ -112,7 +127,7 @@ fn extern_link_targets(cx: &mut Cx, defs: &[DefId]) -> HashSet<TyId> {
 }
 
 impl Cx<'_> {
-    /// Whether values of the link type `ty` (or of an optional link type) are thin links.
+    /// Whether values of the link type `ty` (or of an optional link type) are plain C pointers.
     pub(crate) fn is_thin_link(&self, ty: TyId) -> bool {
         match self.kind(ty) {
             TyKind::Link { target, .. } => self.link_repr.is_thin(*target),
@@ -133,20 +148,50 @@ impl Cx<'_> {
             let target = self.link_target(ty);
             return format!("(({} *)({addr}))", self.cty_ref(target));
         }
-        self.fat_link(addr, root)
-    }
-
-    /// The `oofrt_link` value `{addr, root}` (also requests the helper `oof_mklink`).
-    pub(crate) fn fat_link(&mut self, addr: &str, root: &str) -> String {
         self.uses_mklink = true;
         format!("oof_mklink((void *)({addr}), {root})")
     }
 
-    /// Whether a value of the type stores links whose count is kept: fat links or slices, inline (and in the
+    /// The value of the slice type with the C type `scty` of `len` elements at the C address `ptr` (of the C type
+    /// of a pointer to an element) in the root `root`.
+    pub(crate) fn new_slice(&self, scty: &str, ptr: &str, root: &str, len: &str) -> String {
+        match self.headers.metadata() {
+            Metadata::Header => format!("(({scty}){{{ptr}, {root}, {len}}})"),
+            Metadata::Table => format!("(({scty}){{{ptr}, {len}}})"),
+        }
+    }
+
+    /// C expression of the root (`oofrt_header *`) that the link-like value `e` of type `ty` (a link, a slice, or
+    /// an optional of them, possibly `none`) counts against; `NULL` for a value that never has one.
+    pub(crate) fn link_root(&self, ty: TyId, e: &str) -> String {
+        let table = self.headers.metadata() == Metadata::Table;
+        match self.kind(ty) {
+            TyKind::Optional(inner) => self.link_root(*inner, e),
+            TyKind::Slice { elem, .. } => self.slice_root(*elem, e),
+            // a link to a value without storage refers to no root: its address may be the end of one
+            TyKind::Link { target, .. } if !self.link_repr.is_counted(*target) || (table && self.is_zst(*target)) => {
+                "NULL".to_string()
+            }
+            TyKind::Link { .. } if table => format!("oofrt_root_at({e})"),
+            TyKind::Link { .. } => format!("({e}).root"),
+            _ => "NULL".to_string(),
+        }
+    }
+
+    /// [`Self::link_root`] of the slice value `e` of `[]elem`.
+    pub(crate) fn slice_root(&self, elem: TyId, e: &str) -> String {
+        match self.headers.metadata() {
+            Metadata::Header => format!("({e}).root"),
+            Metadata::Table if self.is_zst(elem) => "NULL".to_string(),
+            Metadata::Table => format!("oofrt_slice_root(({e}).ptr, ({e}).len)"),
+        }
+    }
+
+    /// Whether a value of the type stores links whose count is kept: counted links or slices, inline (and in the
     /// objects it owns, with `through_owners`).
     pub(crate) fn stores_counted_links(&self, ty: TyId, through_owners: bool) -> bool {
         self.tcx().reaches(ty, through_owners, &|k| match k {
-            TyKind::Link { target, .. } => !self.link_repr.is_thin(*target),
+            TyKind::Link { target, .. } => self.link_repr.is_counted(*target),
             TyKind::Slice { .. } => true,
             _ => false,
         })

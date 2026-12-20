@@ -213,6 +213,25 @@ of its alignment, which is the largest alignment of its fields (1 for a struct w
 of the equivalent C struct, for both kinds. Structs can be shared with C code through raw pointers. Passing them by
 value to [extern](extern.md) functions is not supported yet.
 
+*Research branch `research/header-free-rt`.* The equivalence covers every field type, because no value carries
+metadata of the memory-safety checks ([Runtime checks](../hbc/runtime-checks.md#where-the-metadata-lives)):
+
+| Field type | In the C struct |
+|---|---|
+| integers, floats, `u1`, `char` | the C type of the same size |
+| owner `*T`, link `&T` / `&mut T`, raw pointer `#T` | `T *` |
+| `?*T`, `?&T` | `T *`, null for `none` |
+| slice `[]T`; `?[]T` | `struct { T *ptr; uint64_t len; }`; `ptr` is null for `none` |
+| growable array `[T]` | `struct { void *data; uint64_t len; uint64_t cap; }` |
+| array `[T; N]` | `struct { T a[N]; }` |
+| another struct | that struct, inline |
+| other optionals `?T` | `struct { bool some; T val; }` |
+| `smu T` | `T` |
+
+A heap object is an allocation of exactly the size of its type, and the address an owner or link holds is the
+address of the object's first field. (With `--metadata=header`, and in the released versions, a counted link is two
+words, a slice three, and heap objects that need metadata are preceded by a header.)
+
 ## Field access
 
 `e.f` denotes field `f` of the struct value `e`. If `e` is a link (`&T`, `&mut T`) or an owner (`*T`, `*mut T`) to a

@@ -47,10 +47,7 @@ impl Cx<'_> {
                 s
             }
             TerminatorKind::Return => {
-                let mut headered: Vec<_> = f.headered.iter().copied().collect();
-                headered.sort();
-                let forgets = headered.into_iter().filter_map(|l| self.forget_frame(f, l));
-                let mut s: String = forgets.map(|c| c + " ").collect();
+                let mut s = self.end_frame(f);
                 if self.is_zst(f.body.local(RETURN_PLACE).ty) {
                     s.push_str("return;");
                 } else {

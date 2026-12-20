@@ -10,6 +10,7 @@ Each `.oof` file is compiled and run by `tests/programs.rs`. Directives in comme
 | `//@ compile-fail: TEXT` | compilation must fail with a diagnostic containing TEXT |
 | `//@ warning: TEXT` | compilation must report a warning containing TEXT; every warning must be expected by such a directive (the programs are free of warnings otherwise) |
 | `//@ report: TEXT` | the text instrumentation report (`--report`) must contain TEXT |
+| `//@ report-header: TEXT` | the report must contain TEXT if the metadata of roots is kept in headers (`--metadata=header`) |
 | `//@ report-all: TEXT` | the text report with the operations the program writes itself (`--report=all`: `lock` blocks, `assume`) must contain TEXT |
 | `//@ hbc: full` | compile with full instrumentation (no static elimination); used for programs whose violation the optimizing analysis would reject at compile time |
 | `//@ no-atomic-locks` | compile with `--no-atomic-locks` (contended `lock` blocks that are one access to a one-word global keep their lock instead of becoming atomic accesses) |

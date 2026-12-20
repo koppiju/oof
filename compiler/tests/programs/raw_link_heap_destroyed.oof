@@ -1,8 +1,8 @@
 //@ panic: links to it still exist
-//@ report: counts every link created from the raw pointer `p`
-// A link created from a raw pointer (`&*p`) counts like any other link: converting `&*n` to `p` exposes the node, so
-// the link stored in `h.link` counts against it, and overwriting `n` fails its lifetime check instead of leaving
-// `h.link` dangling.
+//@ report-header: counts every link created from the raw pointer `p`
+// A link created from a raw pointer (`&*p`) counts like any other link: the link stored in `h.link` counts against the
+// node that contains the address in `p`, and overwriting `n` fails its lifetime check instead of leaving `h.link`
+// dangling. (With headers, converting `&*n` to `p` records the node for that: an operation of its own in the report.)
 use std.io
 struct Node(i32 v)
 struct Holder(?&Node link)

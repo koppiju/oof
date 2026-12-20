@@ -28,6 +28,7 @@ use super::{Cx, c_str};
 use crate::datastructures::ir::mir::{
     BasicBlock, Body, Lent, Local, Operand, Origin, Place, Projection, RETURN_PLACE, RtOpKind, Rvalue, StatementKind,
 };
+use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::items;
@@ -116,8 +117,7 @@ impl Cx<'_> {
             let cty = self.cty(decl.ty);
             let comment = decl.name.as_ref().map(|n| format!(" /* {n} */")).unwrap_or_default();
             if f.headered.contains(&Local(i as u32)) {
-                let init = frame_header(decl);
-                let _ = writeln!(out, "    struct {{ oofrt_frame_header h; {cty} v; }} _{i}_r = {{{init}}};{comment}");
+                let _ = writeln!(out, "    {}{comment}", self.frame_root_decl(i as u32, &cty, decl.smu));
             } else {
                 let _ = writeln!(out, "    {cty} _{i};{comment}");
             }
@@ -232,8 +232,7 @@ impl Cx<'_> {
                 }
                 StatementKind::StorageLive(l) => {
                     if f.headered.contains(l) {
-                        let init = frame_header(f.body.local(*l));
-                        let _ = writeln!(f.out, "    _{}_r.h = {init};", l.0);
+                        let _ = writeln!(f.out, "    {}", self.frame_root_reset(l.0, f.body.local(*l).smu));
                     }
                 }
                 StatementKind::StorageDead(l) => {
@@ -272,7 +271,7 @@ impl Cx<'_> {
                         && !uncounted_holder(f.body, place)
                     {
                         let g = self.glue(ty);
-                        let _ = writeln!(f.out, "    {g}(&{}, {});", pc.expr, pc.root);
+                        let _ = writeln!(f.out, "    {g}(&{});", pc.expr);
                     }
                 }
                 StatementKind::Rt(op) => {
@@ -287,7 +286,17 @@ impl Cx<'_> {
     /// The C statement that takes the frame storage of the local `l` out of the exposed objects when it ends (none
     /// if `l` has no header or the program exposes nothing): the stack memory is reused afterwards.
     fn forget_frame(&self, f: &FnCx, l: Local) -> Option<String> {
-        (self.exposes && f.headered.contains(&l)).then(|| format!("oofrt_forget(&_{0}_r.v, _{0}_r.h.words);", l.0))
+        let registry = self.exposes && self.headers.metadata() == Metadata::Header;
+        (registry && f.headered.contains(&l)).then(|| format!("oofrt_forget(&_{}_r.v, {});", l.0, self.frame_root(l.0)))
+    }
+
+    /// The C statements (each followed by a space) that end the storage of the locals stored as roots when the
+    /// function returns.
+    fn end_frame(&self, f: &FnCx) -> String {
+        let mut headered: Vec<_> = f.headered.iter().copied().collect();
+        headered.sort();
+        let ends = headered.into_iter().flat_map(|l| [self.forget_frame(f, l), self.frame_root_end(l.0)]);
+        ends.flatten().map(|c| c + " ").collect()
     }
 
     /// In an implicit destructor, the C statements after `rv` if it moves the receiver as a whole (which only the
@@ -315,11 +324,6 @@ impl Cx<'_> {
         let cty = self.cty(f.body.local(Local(1)).ty);
         Some(format!("(*({cty} *){ORIGINAL_PARAM}){suffix}"))
     }
-}
-
-/// The initial header of a local stored with a header: unlocked for a shared-mutable variable.
-fn frame_header(decl: &crate::datastructures::ir::mir::LocalDecl) -> &'static str {
-    if decl.smu { "OOFRT_SMU_FRAME_HEADER" } else { "OOFRT_FRAME_HEADER" }
 }
 
 /// Whether `place` is a whole link holder whose link is not counted (destroying it releases nothing).

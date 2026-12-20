@@ -96,6 +96,7 @@ The keys of `[settings]` and of every `[mode.<name>]` table:
 | `hbc` | `"optimized"`, `"full"` | `--hbc=...` | `"optimized"` |
 | `static` | `"off"` (or `false`), `"strict"`, `"on"` (or `true`), `"bounds"` | none, `--strict`, `--static`, `--static=bounds` | `"off"` |
 | `ownership-repr` | `"parent"`, `"label"`, `"descent"`, `"interleaved"` | `--ownership-repr=...` | `"parent"` |
+| `metadata` | `"table"`, `"header"` | `--metadata=...` (*research branch `research/header-free-rt`*) | `"table"` |
 | `cycle-checks` | `true`, `false` | `false`: `--no-cycle-checks` | `true` |
 | `diagnostics` | `"pretty"`, `"plain"` | `--diagnostics=...` | `"pretty"` |
 | `color` | `"auto"`, `"always"`, `"never"` | `--color=...` | `"auto"` |

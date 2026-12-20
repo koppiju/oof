@@ -12,6 +12,7 @@ use crate::datastructures::ir::ast::ItemKind;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::ModuleId;
 use crate::datastructures::instrumentation::{HbcMode, InstrTable, OwnershipRepr, Report, StaticMode};
+use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::codegen;
 use crate::passes::hbc::{self, HbcOutput};
@@ -32,6 +33,8 @@ pub struct Options {
     pub hbc: HbcMode,
     /// runtime lowering of the ownership checks and their bookkeeping
     pub ownership_repr: OwnershipRepr,
+    /// where the metadata of storage roots lives at run time
+    pub metadata: Metadata,
     /// static mode for the whole program (`--strict`, `--static`, `--static=bounds`), in addition to the `@static`
     /// and `@strict` declarations
     pub static_mode: StaticMode,
@@ -197,6 +200,7 @@ pub fn back_end(
         cycle_checks: !options.no_cycle_checks,
         ownership_repr: options.ownership_repr,
         atomic_locks: !options.no_atomic_locks,
+        metadata: options.metadata,
     };
     let mut hbc = hbc::run(program, &typed, &mut mir, settings);
     diags.list.append(&mut hbc.diags);
@@ -272,7 +276,9 @@ fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String], options: Optio
     if let Some(out) = out {
         let c = codegen::emit_c_with_stack_checks(program, typed, &mir.bodies, &hbc.ownership, &hbc.headers, &hbc.stack);
         let env_flags = std::env::var("OOFC_CFLAGS").unwrap_or_default();
-        let flags: Vec<&str> = cflags.iter().map(String::as_str).chain(env_flags.split_whitespace()).collect();
+        let layout_flags = hbc.headers.metadata().cflags().iter().copied();
+        let user_flags = cflags.iter().map(String::as_str).chain(env_flags.split_whitespace());
+        let flags: Vec<&str> = layout_flags.chain(user_flags).collect();
         let symbols = codegen::stack_usage::Symbols::of(&hbc.stack, &|context| item_path(program, context));
         report.stack = codegen::build_with_stack_bounds(&c, out, &flags, &symbols)?;
         if let Some(stack) = &mut report.stack {
@@ -314,11 +320,11 @@ fn dump_mir(checked: &Checked) {
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] \
                      [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] \
-                     [--ownership-repr=parent|label|descent|interleaved] [--diagnostics=pretty|plain] \
-                     [--color=auto|always|never] [--warnings=error|warn]\n       \
+                     [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
+                     [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn]\n       \
                      oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] \
-                     [--ownership-repr=parent|label|descent|interleaved] [--diagnostics=pretty|plain] \
-                     [--color=auto|always|never] [--warnings=error|warn]\n       \
+                     [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
+                     [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn]\n       \
                      oofc test <file.oof> [-o <output>] [build options]\n       \
                      oofc lsp";
 
@@ -415,6 +421,13 @@ impl Job {
                     let names: Vec<String> = OwnershipRepr::names().map(|n| format!("`{n}`")).collect();
                     let names = names.join(", ");
                     format!("error: unknown ownership representation in `{flag}` (expected one of {names})")
+                })?;
+            }
+            _ if let Some(name) = flag.strip_prefix("--metadata=") => {
+                self.options.metadata = Metadata::from_name(name).ok_or_else(|| {
+                    let names: Vec<String> = Metadata::names().map(|n| format!("`{n}`")).collect();
+                    let names = names.join(", ");
+                    format!("error: unknown metadata location in `{flag}` (expected one of {names})")
                 })?;
             }
             _ => return Ok(false),
