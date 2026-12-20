@@ -61,13 +61,13 @@ impl Checker<'_> {
     /// A trait that is not in scope here, has a method `name` and is implemented for `ty` (the first by declaration
     /// order if several are). Only the traits of the loaded modules are considered here; those of the other library
     /// modules by [`Checker::unloaded_trait_with_method`].
-    fn unimported_trait_with_method(&mut self, ty: TyId, name: &str) -> Option<DefId> {
+    pub(super) fn unimported_trait_with_method(&mut self, ty: TyId, name: &str) -> Option<DefId> {
         let ty = self.trait_hint_receiver(ty)?;
         let mut traits: Vec<DefId> =
             self.traits.keys().copied().filter(|t| !self.program.trait_in_scope(self.module, *t)).collect();
         traits.sort();
         traits.into_iter().find(|tr| {
-            let member = self.program.children(*tr).iter().copied().find(|m| self.program.def(*m).name == name);
+            let member = self.trait_member(*tr, name);
             let is_method = member.is_some_and(|m| self.fns.get(&m).is_some_and(|s| s.receiver.is_some()));
             is_method && self.implements(ty, *tr)
         })

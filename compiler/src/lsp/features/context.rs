@@ -5,7 +5,7 @@
 //! The parser recovers at statement and item boundaries, so the body being written is usually type-checked up to
 //! the statement at the position. Where the text at the position did not make it into the typed HIR (a statement
 //! the parser dropped), receivers are resolved from their text instead: a chain of names `a.b.c` starting with a
-//! visible local.
+//! visible local, or a literal (`"text".`, `'c'.`, `5u8.`).
 
 use std::collections::HashMap;
 
@@ -15,7 +15,9 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::lexer::{Keyword, TokenKind, lex};
 use crate::passes::mir_build::TyCx;
+use crate::passes::type_checker::QueryReceiver;
 
 use super::FileView;
 
@@ -103,6 +105,43 @@ pub(super) fn name_chain(source: &str, end: usize) -> Vec<&str> {
     }
     names.reverse();
     names
+}
+
+/// The literal that ends at `end`, read from the tokens of its line (`"text"`, `'c'`, `5u8`, `1.5`, `true`).
+pub(super) fn literal_before(source: &str, end: usize) -> Option<ast::Lit> {
+    let line_start = source[..end].rfind('\n').map_or(0, |i| i + 1);
+    let (tokens, _) = lex(&source[line_start..end]);
+    let last = tokens.iter().rev().find(|t| t.kind != TokenKind::Eof)?;
+    if line_start + last.loc.hi != end {
+        return None;
+    }
+    Some(match &last.kind {
+        TokenKind::Int { value, suffix } => ast::Lit::Int { value: *value, suffix: *suffix },
+        TokenKind::Float { value, suffix } => ast::Lit::Float { value: *value, suffix: *suffix },
+        TokenKind::Char(c) => ast::Lit::Char(*c),
+        TokenKind::Str(bytes) => ast::Lit::Str(bytes.clone()),
+        TokenKind::Keyword(Keyword::True) => ast::Lit::Bool(true),
+        TokenKind::Keyword(Keyword::False) => ast::Lit::Bool(false),
+        _ => return None,
+    })
+}
+
+/// The receiver before a `.`, whose members completion and signature help offer.
+pub(super) enum ReceiverAt {
+    /// an expression of the checked body, or a chain of names from a visible local, of this type
+    Typed(TyId),
+    /// a literal that did not make it into the checked body
+    Literal(ast::Lit),
+}
+
+impl ReceiverAt {
+    /// The receiver as the type checker's queries take it.
+    pub fn query(&self) -> QueryReceiver<'_> {
+        match self {
+            ReceiverAt::Typed(ty) => QueryReceiver::Typed(*ty),
+            ReceiverAt::Literal(lit) => QueryReceiver::Literal(lit),
+        }
+    }
 }
 
 /// A receiver that `x->f(..)` may pass by value (D101), see [`FileView::passed_receiver`].
@@ -282,6 +321,15 @@ impl<'a> FileView<'a> {
         Some(ty)
     }
 
+    /// The receiver that ends at `end` (before a `.`), in `body`: typed (see [`Self::receiver_type`]) or a literal.
+    pub(super) fn receiver_at(&self, body: &BodyAt, end: usize) -> Option<ReceiverAt> {
+        if let Some(ty) = self.receiver_type(body, end) {
+            return Some(ReceiverAt::Typed(ty));
+        }
+        let source = &self.analysis.program.module(self.module).source;
+        literal_before(source, end).map(ReceiverAt::Literal)
+    }
+
     /// The receiver that ends at `end` if `->` may pass it by value (D101), with how it is passed: a chain of names
     /// `a.b.c` from a visible local that reaches no value through a link, a raw address or shared-mutable storage
     /// (owners are followed: their targets are owned), or a temporary, the value of an expression that is no place
@@ -378,5 +426,18 @@ mod tests {
         // the receiver of `b` is not a name
         assert_eq!(name_chain("f(x).b", 6), Vec::<&str>::new());
         assert_eq!(name_chain("x + ", 4), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn literals_end_at_a_position() {
+        let lit = |text: &str| literal_before(text, text.len());
+        assert_eq!(lit("f(\"yo\""), Some(ast::Lit::Str(b"yo".to_vec())));
+        assert_eq!(lit("a\n    'c'"), Some(ast::Lit::Char(b'c')));
+        assert!(matches!(lit("x := 5u8"), Some(ast::Lit::Int { value: 5, suffix: Some(_) })));
+        assert!(matches!(lit("1.5"), Some(ast::Lit::Float { suffix: None, .. })));
+        assert_eq!(lit("g(true"), Some(ast::Lit::Bool(true)));
+        // names and calls are no literals
+        assert_eq!(lit("x"), None);
+        assert_eq!(lit("f(1)"), None);
     }
 }
