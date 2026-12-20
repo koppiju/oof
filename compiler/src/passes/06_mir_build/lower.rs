@@ -165,7 +165,8 @@ pub(crate) struct Builder<'a, 'b> {
     /// sites whose description names a place in a temporary, completed by [`Self::describe_temporaries`]: link
     /// counts (`None`) and other sites, with their description with `{}` for the place
     temp_sites: Vec<(InstrId, Place, Option<String>)>,
-    /// the bindings of `lock` blocks (accesses through them need no access check)
+    /// the bindings of `lock` blocks and arms binding in place (accesses through them that stay in the viewed root
+    /// need no access check)
     lock_bindings: HashSet<Local>,
     /// the by-value bindings of the pattern whose guard is being lowered, with the matched part each denotes in
     /// place (see `guards.rs`)

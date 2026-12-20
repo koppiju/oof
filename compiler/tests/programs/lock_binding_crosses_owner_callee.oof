@@ -1,0 +1,15 @@
+//@ panic: runtime check A0001 in g failed: access conflicts with a held view
+// the arm is held by the caller; the callee writes through its lock binding across an owner into the arm's root
+use std.io
+struct B(?i64 v)
+struct U(*mut B o)
+u0 g(&mut U u) { lock *u as mut x { x.o.v = none } }
+u8 main() {
+    mut u := U(new B(some(1)))
+    if some(mut c) = &mut u.o.v {
+        g(&mut u)
+        c += 1
+        io::println(f"{c}")
+    }
+    0
+}

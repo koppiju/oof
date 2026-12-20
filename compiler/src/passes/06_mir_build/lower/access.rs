@@ -71,10 +71,29 @@ impl Builder<'_, '_> {
         out
     }
 
+    /// Whether `p` is the binding of a `lock` block (or a context's parameter holding its view) or a place in the
+    /// root the binding views: it dereferences the binding at most once, first, and crosses no owner, link or raw
+    /// pointer after that (the elements of a growable array in the viewed storage count as part of it). An access to
+    /// such a place is made under the binding's own view; a place that crosses an owner or another link from there
+    /// lies in another root, which other views may hold.
+    fn in_bound_root(&self, p: &Place) -> bool {
+        if p.global.is_some() || !self.lock_bindings.contains(&p.local) {
+            return false;
+        }
+        let own_deref = matches!(self.kind(self.body.local(p.local).ty), TyKind::Link { .. }) as usize;
+        let p = self.tcx.explicit_derefs(&self.body.locals, p);
+        let crosses = |k: usize| {
+            let base = Place { projection: p.projection[..k].to_vec(), ..p.clone() };
+            !matches!(self.place_ty(&base), PTy::Ty(t) if matches!(self.kind(t), TyKind::Buffer(_)))
+        };
+        let derefs = p.projection.iter().enumerate().filter(|(_, q)| matches!(q, Projection::Deref));
+        !derefs.skip(own_deref).any(|(k, _)| crosses(k))
+    }
+
     /// Whether an access to `p` may conflict with a held view: it may reach a root of a type in the held-type set,
-    /// and not through the binding of a `lock` block (or a context's parameter holding its view).
+    /// and not in the root viewed by the binding of a `lock` block ([`Self::in_bound_root`]).
     fn needs_access_check(&self, p: &Place) -> bool {
-        if p.global.is_some() || self.lock_bindings.contains(&p.local) {
+        if p.global.is_some() || self.in_bound_root(p) {
             return false;
         }
         // a shared-mutable variable is only initialized directly; every other access goes through a lock binding

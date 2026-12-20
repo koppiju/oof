@@ -100,6 +100,11 @@ and has not joined) and those its callers hold at the call.
 - An access to any other root (through a link parameter, a stored link) is checked if the function itself or one of
   its (transitive) callers may hold a conflicting view on a root of a matching type at that point. Functions that
   are called through function pointers or run as contexts are assumed to run under every view of the program.
+- An access through the binding of a `lock` block (or of an arm binding in place) is made under the block's own view
+  and is not checked, as long as it stays in the viewed root (the elements of a growable array stored there count as
+  part of it). A place that crosses an owner or another link from the binding (`x.o.v` with an owner `o`) lies in
+  another root, on which other views may be held, and is checked like any other access (*since 0.0.8*; before, such
+  accesses were not checked).
 
 ```oof
 i64 scale(&mut Cell c, i64 by) {

@@ -1,0 +1,15 @@
+//@ run
+//@ report: 0 checks
+// a write through the binding of a `lock` block that crosses an owner into another root is checked against the
+// views on that root; with no arm on it at the time, the check is proven and erased
+use std.io
+struct B(?i64 v)
+struct U(*mut B o)
+u0 g(&mut U u) { lock *u as mut x { x.o.v = some(5) } }
+u8 main() {
+    mut u := U(new B(some(1)))
+    g(&mut u)
+    if some(mut c) = &mut u.o.v { c += 1 }
+    if some(c) = &u.o.v { io::println(f"{c}") }
+    0
+}
