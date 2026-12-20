@@ -499,7 +499,9 @@ fn finds(state: &State, finder: &ArgReach, a: &ArgReach) -> bool {
 }
 
 /// The holder whose link is the callee's only way into the storage around its target (`derived::Survivor`): a link
-/// argument copied from a holder for the call, while every other argument reaches other classes of regions only.
+/// argument copied from a holder for the call, while every other argument reaches other classes of regions only,
+/// and no argument (the link's own neither) gives the callee a link into those of the target that it finds in
+/// storage ([`finds`]): through such a link it gets at the owners of the target, and may move the target or them.
 fn sole_access(state: &State, call: &CallSite) -> Option<Local> {
     let apart = |a: &ArgReach, b: &ArgReach| {
         !b.reach.foreign && state.classes_of(&a.reach.roots).is_disjoint(&state.classes_of(&b.reach.roots))
@@ -507,7 +509,7 @@ fn sole_access(state: &State, call: &CallSite) -> Option<Local> {
     let sole = |(i, a): (usize, &ArgReach)| {
         let others = call.args.iter().enumerate().filter(|(j, _)| *j != i);
         let alone = a.link && !a.reach.foreign && others.into_iter().all(|(_, b)| apart(a, b));
-        a.copied_from.filter(|_| alone)
+        a.copied_from.filter(|_| alone && !call.args.iter().any(|b| finds(state, b, a)))
     };
     call.args.iter().enumerate().find_map(sole)
 }
