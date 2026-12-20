@@ -12,7 +12,8 @@
 //! - a write (assignment, `none`, move out of, destruction) through a dereference or into a global of a value that
 //!   contains arrays or slices replaces arrays and slices of those types (also those in the elements of a contained
 //!   array; the length of a slice is part of its value), and one of a value that contains links, owners or raw
-//!   pointers may *redirect* a place of the caller that is reached through them (`redirects`);
+//!   pointers may *redirect* a place of the caller that is reached through them (`redirects`); a write through a raw
+//!   pointer makes the summary unknown (the pointer may have been cast from one to a value of another type);
 //! - a call adds the summary of its callee (and of the destructors a destruction runs); a call through a function
 //!   pointer, a context start, a wait for a context, an `extern` function, an intrinsic that moves values behind
 //!   links (`swap`, `replace`, the `cix` intrinsics) or a function without a body makes the summary unknown.
@@ -50,6 +51,11 @@ pub(crate) struct Resizes {
 }
 
 impl Resizes {
+    /// Whether the function changes no length its callers reach: it resizes, replaces and redirects nothing.
+    pub fn is_empty(&self) -> bool {
+        *self == Resizes::default()
+    }
+
     /// Whether the length of a caller's sequence of type `ty` survives a call with this summary; `through_pointer`:
     /// the caller reaches the sequence through a pointer, which the call may redirect.
     pub fn keeps(&self, through_pointer: bool, ty: Option<TyId>) -> bool {
@@ -157,8 +163,13 @@ fn own_effects(rel: &TypeRel, body: &Body) -> Option<Resizes> {
 }
 
 /// The effect of writing (or moving out of, or destroying) the place `p`, which is reached through a link or in a
-/// global: its value is replaced ([`replaced`]).
+/// global: its value is replaced ([`replaced`]). A place reached through a raw pointer may lie in a value of any
+/// type (a cast may have changed the pointer's target type, [`TypeRel::through_raw_pointer`]): the effect of such a
+/// write is unknown.
 fn written_through_link(rel: &TypeRel, body: &Body, lengths: &Lengths, p: &Place, out: &mut Resizes) -> Option<()> {
+    if rel.through_raw_pointer(&body.locals, p) {
+        return None;
+    }
     if lengths.write_may_resize(p) {
         replaced(rel, rel.place_ty(&body.locals, p)?, out);
     }

@@ -355,6 +355,22 @@ fn shifts_end_the_facts_of_links_that_may_reach_the_shifted_value() {
     }
 }
 
+/// A value read through a raw pointer may lie in storage of any type (a cast may have changed the pointer's target
+/// type): a direct write to a variable whose address is taken ends the facts about it, and so does a call that
+/// writes through a link, whatever the types written.
+#[test]
+fn writes_of_any_type_end_the_facts_of_values_read_through_raw_pointers() {
+    let day = "u32 day(i32 d: d < 7) { d as u32 }\nu0 reset(&mut u32 a) { *a = 100 }\n";
+    let direct = "u32 f(mut u32 x) { rp := (&mut x as #mut u32) as #mut i32\n \
+                  unsafe { if *rp < 7 { WRITE\n return day(*rp) } }\n 0 }";
+    let call = "u32 f(#mut i32 rp, &mut u32 a) { unsafe { if *rp < 7 { WRITE\n return day(*rp) } }\n 0 }";
+    for (src, kept, write) in [(direct, "", "x = 100"), (call, "", "reset(a)")] {
+        let src = format!("{day}{src}\nu8 main() {{ 0 }}");
+        proven(&src.replace("WRITE", kept));
+        rejected(&src.replace("WRITE", write), "is not known to hold");
+    }
+}
+
 /// A `push` or `pop` of an array in a local that links point into changes the length read through a link with an
 /// unknown target (`r := idv(&v)`); it keeps knowing the array's own length.
 #[test]
