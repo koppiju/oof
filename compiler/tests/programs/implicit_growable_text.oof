@@ -1,0 +1,24 @@
+//@ run
+// A string literal converts to a growable array of characters `[char]` wherever one is expected (book:
+// `types/conversions.md#growable-arrays`), without `.to_str()`: declarations (also `mut` ones that grow later),
+// assignments, fields, arguments and return values.
+use std.io
+
+struct Named([char] name)
+
+usize count([char] s) { s.len }
+[char] greeting() { "yo" }
+
+u8 main() {
+    [char] s2 = "yo"
+    mut [char] s3 = "yo"
+    s3.push('!')
+    s3 = "again"
+    s3.push('?')
+    mut n := Named("ann")
+    n.name = "bob"
+    n.name.push('!')
+    [char] chosen = if s2.len > 1 { "long" } else { "short" }
+    io::println(f"{s2} {s3} {n.name} {count("abc")} {greeting()} {chosen}")
+    0
+}
