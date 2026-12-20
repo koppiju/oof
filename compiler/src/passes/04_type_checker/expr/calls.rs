@@ -191,11 +191,14 @@ impl<'p> Checker<'p> {
                 Ok(None) => {
                     let last = &path.segments[path.segments.len() - 1].name;
                     let d = self.err(callee.span, format!("cannot find function `{}` in this scope", name));
-                    let d = self.unknown_name_hint(
-                        d,
-                        last,
-                        "declare the function, or import its module with `use` and call it as `module::f(..)`",
-                    );
+                    let d = match self.type_member_of_module(path) {
+                        Some(member) => self.type_member_hint(d, path, callee.span, member),
+                        None => self.unknown_name_hint(
+                            d,
+                            last,
+                            "declare the function, or import its module with `use` and call it as `module::f(..)`",
+                        ),
+                    };
                     self.emit(d);
                     self.reject_call(args, span, origin)
                 }
