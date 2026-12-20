@@ -145,6 +145,64 @@ fn signed_divisions_need_more_than_a_nonzero_divisor() {
     assert!(!checked("g"));
 }
 
+const SUM: &str = "i64 sum([]i64 a: n * n <= a.len, usize n) {\n mut i64 s = 0\n \
+                   for i in 0..n {\n for j in 0..n { s += a[i * n + j] }\n }\n s }\n";
+
+/// The arithmetic of a precondition (Q101) is known where its value was computed before: by a test or an `assume`,
+/// or by the caller's own precondition.
+#[test]
+fn arithmetic_preconditions_are_proven_by_computations_before_the_call() {
+    proven(&format!("{SUM}i64 f([]i64 a, usize n) {{ if n * n <= a.len {{ sum(a, n) }} else {{ 0 }} }}\nu8 main() {{ 0 }}"));
+    proven(&format!("{SUM}i64 f([]i64 a, usize n) {{ assume n * n <= a.len\n sum(a, n) }}\nu8 main() {{ 0 }}"));
+    proven(&format!("{SUM}i64 f([]i64 a: n * n <= a.len, usize n) {{ m := n\n sum(a, m) }}\nu8 main() {{ 0 }}"));
+    // the products of two tests are the same value
+    proven(&format!(
+        "{SUM}i64 f([]i64 a, []i64 b, usize n) {{ if n * n <= a.len && n * n <= b.len {{ sum(a, n) + sum(b, n) }} else {{ 0 }} }}\n\
+         u8 main() {{ 0 }}"
+    ));
+    rejected(&format!("{SUM}i64 f([]i64 a, usize n) {{ sum(a, n) }}\nu8 main() {{ 0 }}"), "`n * n <= a.len` of `sum` is not known");
+    // the product of other values is another one (no monotonicity: that would need a solver)
+    rejected(
+        &format!("{SUM}i64 f([]i64 a: n * n <= a.len, usize n) {{ if n > 1 {{ sum(a, n - 1) }} else {{ 0 }} }}\nu8 main() {{ 0 }}"),
+        "is not known to hold",
+    );
+}
+
+#[test]
+fn arithmetic_of_constants_is_folded() {
+    proven(&format!("{SUM}i64 f() {{ xs := [1i64, 2, 3, 4]\n sum(&xs, 2) }}\nu8 main() {{ 0 }}"));
+    rejected(&format!("{SUM}i64 f() {{ xs := [1i64, 2, 3, 4]\n sum(&xs, 3) }}\nu8 main() {{ 0 }}"), "`3 * 3 <= xs.len` of `sum` never holds");
+    // a product computed from values known as constants is the constant
+    proven(&format!("{SUM}i64 f([]i64 a) {{ usize n = 3\n if n * n <= a.len {{ sum(a, n) }} else {{ 0 }} }}\nu8 main() {{ 0 }}"));
+}
+
+/// `x + c` and `x - c` are offsets of `x`: they are known wherever `x` is, if they fit into their type.
+#[test]
+fn offsets_are_known_where_they_are_defined() {
+    let next = "i64 next([]i64 xs, usize i: i + 1 < xs.len) { xs[i + 1] }\n";
+    proven(&format!("{next}i64 f([]i64 xs, usize i) {{ if i + 1 < xs.len {{ next(xs, i) }} else {{ 0 }} }}\nu8 main() {{ 0 }}"));
+    proven(&format!("{next}i64 f([]i64 xs, usize i) {{ if i < xs.len - 1 && xs.len > 0 {{ next(xs, i) }} else {{ 0 }} }}\nu8 main() {{ 0 }}"));
+    rejected(&format!("{next}i64 f([]i64 xs, usize i) {{ if i < xs.len {{ next(xs, i) }} else {{ 0 }} }}\nu8 main() {{ 0 }}"), "is not known");
+    // `n - 1` is undefined for `n == 0`: the precondition is not known to hold, although `0 - 1 < 10` would be true
+    let below = "u0 below(usize n: n - 1 < 10) { }\n";
+    rejected(&format!("{below}u0 f(usize n) {{ if n < 5 {{ below(n) }} }}\nu8 main() {{ 0 }}"), "is not known to hold");
+    proven(&format!("{below}u0 f(usize n) {{ if n < 5 && n > 0 {{ below(n) }} }}\nu8 main() {{ 0 }}"));
+}
+
+/// In the function, the arithmetic of its preconditions is computed without checks at its start: the bounds of
+/// `a[i * n + j]` follow from the product rule, and neither the index nor its parts can overflow.
+#[test]
+fn arithmetic_preconditions_remove_bounds_and_overflow_checks() {
+    let out = run(&format!("{SUM}u8 main() {{ 0 }}"));
+    assert!(out.all_proven("sum", RtKind::BoundsCheck));
+    let checked_index_arithmetic = out.mir.bodies[&out.def("sum")]
+        .blocks
+        .iter()
+        .flat_map(|bb| &bb.statements)
+        .any(|st| matches!(st.kind, StatementKind::Assign(_, Rvalue::Binary(BinOp::Mul, ..))));
+    assert!(!checked_index_arithmetic);
+}
+
 #[test]
 fn obligations_are_checked_in_full_mode_too() {
     let out = run_in_mode(&format!("{DIV}u8 main() {{ discard div(1, 0)\n 0 }}"), HbcMode::Full);

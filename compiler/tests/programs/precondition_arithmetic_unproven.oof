@@ -1,0 +1,16 @@
+//@ compile-fail: the precondition `n * n <= xs.len` of `total` is not known to hold here
+// The product of an arithmetic precondition is known only where the caller computed it before (a test or an
+// `assume`); here nothing relates `n * n` to the length.
+i64 total([]i64 xs: n * n <= xs.len, usize n) {
+    mut i64 s = 0
+    for i in 0..(n * n) { s += xs[i] }
+    s
+}
+
+u8 main() {
+    xs := [1i64, 2, 3, 4]
+    mut usize n = 1
+    n += 1
+    discard total(&xs, n)
+    0
+}

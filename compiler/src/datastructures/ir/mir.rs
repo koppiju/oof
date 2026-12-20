@@ -422,11 +422,7 @@ impl CondObligation {
 }
 
 fn collect_places<'c>(c: &'c CondExpr<Place>, out: &mut Vec<&'c Place>) {
-    let term = |t: &'c Term<Place>, out: &mut Vec<&'c Place>| {
-        if let Term::Place { base, .. } = t {
-            out.push(base);
-        }
-    };
+    let term = |t: &'c Term<Place>, out: &mut Vec<&'c Place>| out.extend(t.bases());
     match c {
         CondExpr::Lit(_) => {}
         CondExpr::Not(x) => collect_places(x, out),

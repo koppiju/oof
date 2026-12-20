@@ -128,6 +128,14 @@ impl Known {
         known
     }
 
+    /// The integer constant that `v` is the same as, if there is one.
+    pub fn constant(&self, v: &Val) -> Option<i128> {
+        match self.rep(v) {
+            Val::Int(c) => Some(c),
+            _ => None,
+        }
+    }
+
     fn rep(&self, v: &Val) -> Val {
         self.same.get(v).cloned().unwrap_or_else(|| v.clone())
     }
@@ -154,6 +162,36 @@ impl Known {
             CmpOp::Le => (le(&a, &b, false) || same, lt(&b, &a)),
             CmpOp::Gt => (lt(&b, &a), le(&a, &b, false) || same),
             CmpOp::Ge => (le(&b, &a, false) || same, lt(&a, &b)),
+        };
+        match (holds, fails) {
+            (true, _) => Truth::Holds,
+            (false, true) => Truth::Fails,
+            (false, false) => Truth::Unknown,
+        }
+    }
+}
+
+impl Known {
+    /// Whether `a op b + k` holds, fails or is unknown at the point. Offsets come from the arithmetic of preconditions
+    /// (`i + 1 < n`): `k` is 0 for floats, which go through [`Known::compare`].
+    pub fn compare_offset(&self, op: CmpOp, a: &Val, b: &Val, k: i128, float: bool) -> Truth {
+        if k == 0 {
+            return self.compare(op, a, b, float);
+        }
+        let (a, b) = (self.rep(a), self.rep(b));
+        let graph = Graph::new(self, &[&a, &b]);
+        if self.contradictory || graph.contradictory() {
+            return Truth::Holds;
+        }
+        // `x <= y + w`
+        let le = |x: &Val, y: &Val, w: i128| graph.at_most(x, y, w);
+        let (holds, fails) = match op {
+            CmpOp::Le => (le(&a, &b, k), le(&b, &a, -k - 1)),
+            CmpOp::Lt => (le(&a, &b, k - 1), le(&b, &a, -k)),
+            CmpOp::Ge => (le(&b, &a, -k), le(&a, &b, k - 1)),
+            CmpOp::Gt => (le(&b, &a, -k - 1), le(&a, &b, k)),
+            CmpOp::Eq => (le(&a, &b, k) && le(&b, &a, -k), le(&a, &b, k - 1) || le(&b, &a, -k - 1)),
+            CmpOp::Ne => (le(&a, &b, k - 1) || le(&b, &a, -k - 1), le(&a, &b, k) && le(&b, &a, -k)),
         };
         match (holds, fails) {
             (true, _) => Truth::Holds,
@@ -262,6 +300,12 @@ impl Graph {
         self.dist[i][j].is_some_and(|w| w.implies(wanted))
     }
 
+    /// Whether the integer constraint `a <= b + k` follows.
+    fn at_most(&self, a: &Val, b: &Val, k: i128) -> bool {
+        let (Some(i), Some(j)) = (self.position(a), self.position(b)) else { return false };
+        self.dist[i][j].is_some_and(|w| w.implies(Weight { k, strict: false }))
+    }
+
     fn position(&self, v: &Val) -> Option<usize> {
         self.nodes.iter().position(|x| x == v)
     }
@@ -307,6 +351,24 @@ mod tests {
         assert_eq!(k.compare(CmpOp::Lt, &at(2), &at(4), false), Truth::Holds);
         assert_eq!(k.compare(CmpOp::Ne, &at(4), &at(2), false), Truth::Holds);
         assert_eq!(k.compare(CmpOp::Ge, &at(2), &at(4), false), Truth::Fails);
+    }
+
+    #[test]
+    fn comparisons_with_offsets() {
+        // _1 < _2 (_1 <= _2 - 1), _2 <= 100
+        let facts = [Fact::Le { a: at(1), b: at(2), k: -1, strict: false }, Fact::Le { a: at(2), b: Val::Int(100), k: 0, strict: false }];
+        let k = known(&facts, &[(at(1), U32), (at(2), U32)]);
+        // _1 + 1 <= _2
+        assert_eq!(k.compare_offset(CmpOp::Le, &at(1), &at(2), -1, false), Truth::Holds);
+        // _1 + 2 <= _2 is unknown, _1 >= _2 + 0 fails, _1 == _2 + 5 fails
+        assert_eq!(k.compare_offset(CmpOp::Le, &at(1), &at(2), -2, false), Truth::Unknown);
+        assert_eq!(k.compare_offset(CmpOp::Eq, &at(1), &at(2), 5, false), Truth::Fails);
+        assert_eq!(k.compare_offset(CmpOp::Ne, &at(1), &at(2), 5, false), Truth::Holds);
+        // _1 <= 99 - 1 + 1: _1 < 100
+        assert_eq!(k.compare_offset(CmpOp::Lt, &at(1), &Val::Int(99), 1, false), Truth::Holds);
+        assert_eq!(k.compare_offset(CmpOp::Gt, &at(2), &at(1), 0, false), Truth::Holds);
+        assert_eq!(k.compare_offset(CmpOp::Ge, &at(2), &at(1), 1, false), Truth::Holds);
+        assert_eq!(k.compare_offset(CmpOp::Gt, &at(2), &at(1), 1, false), Truth::Unknown);
     }
 
     #[test]

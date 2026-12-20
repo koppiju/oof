@@ -1,0 +1,39 @@
+//@ run
+//@ report: 0 checks
+//@ report-all: (2 assumed
+// Preconditions may compute with integers (`+ - * / %`, Q101). `n * n <= a.len` lets `mul` index its flat n x n
+// matrices with `i * n + j` without bounds or overflow checks: the product rule bounds `i * n + j` by `n * n` for
+// `i, j < n`. The callers show the condition once per call: `square` by its own precondition, `main` by `assume`.
+use std.io
+
+u0 mul([]i64 a: n * n <= a.len, []i64 b: n * n <= b.len, []mut i64 c: n * n <= c.len, usize n) {
+    for i in 0..n {
+        for j in 0..n {
+            mut i64 s = 0
+            for k in 0..n { s += a[i * n + k] * b[k * n + j] }
+            c[i * n + j] = s
+        }
+    }
+}
+
+u0 square([]i64 a: n * n <= a.len, []mut i64 c: n * n <= c.len, usize n) { mul(a, a, c, n) }
+
+// an offset of a parameter: the caller's test `i + 1 < xs.len` is the precondition
+i64 next([]i64 xs, usize i: i + 1 < xs.len) { xs[i + 1] }
+
+u8 main() {
+    usize n = 3
+    mut a := new [i64]
+    mut c := new [i64]
+    for i in 0..(n * n) {
+        a.push(i as i64)
+        c.push(0)
+    }
+    assume n * n <= a.len && n * n <= c.len
+    square(&a, &mut c, n)
+    for x in c { io::print(f"{x} ") }
+    io::println("")
+    usize i = 2
+    if i + 1 < c.len { io::println(f"{next(&c, i)}") }
+    0
+}

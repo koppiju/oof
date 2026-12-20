@@ -1,0 +1,13 @@
+//@ compile-fail: the precondition `3 * 3 <= xs.len` of `total` never holds here
+// Arithmetic of constants is folded: 9 elements do not fit into an array of 4.
+i64 total([]i64 xs: n * n <= xs.len, usize n) {
+    mut i64 s = 0
+    for i in 0..(n * n) { s += xs[i] }
+    s
+}
+
+u8 main() {
+    xs := [1i64, 2, 3, 4]
+    discard total(&xs, 3)
+    0
+}
