@@ -227,8 +227,21 @@ impl<'a> TypeRel<'a> {
         self.contents(r).0
     }
 
+    /// The type of the storage that a link with target type `u` points to: `T` for `smu T`.
+    ///
+    /// A `smu` variable is a local of type `T`, while a link to it has the target type `smu T` (and so has an object
+    /// owned through `*smu T`, a root of type `smu T`). So a link to a `smu T` is taken as a link to the `T` in it,
+    /// which lies inline in all of these roots.
+    pub fn linked_storage(&self, u: TyId) -> TyId {
+        match self.kind(u) {
+            TyKind::Smu(inner) => self.linked_storage(*inner),
+            _ => u,
+        }
+    }
+
     /// Whether a value of type `u` can be stored inline in a root of type `r`.
     pub fn inline_in(&self, u: TyId, r: TyId) -> bool {
+        let u = self.linked_storage(u);
         let (set, g) = self.contents(r);
         g || set.contains(&u)
     }
@@ -282,8 +295,10 @@ impl<'a> TypeRel<'a> {
         })
     }
 
-    /// All root types a link to a value of type `u` may point into.
+    /// All root types a link to a value of type `u` may point into (for shared-mutable storage: those of the
+    /// value in it, [`Self::linked_storage`]).
     pub fn containers(&self, u: TyId) -> TySet {
+        let u = self.linked_storage(u);
         if let Some(s) = self.containers.borrow().get(&u) {
             return s.clone();
         }

@@ -24,6 +24,7 @@ mod shared_writes;
 mod stack;
 mod subsumption;
 mod targets;
+mod types;
 mod uncounted;
 mod versioning;
 
