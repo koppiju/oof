@@ -1,0 +1,15 @@
+//@ compile-fail: the loop invariant `left > 0` never holds when the loop starts
+// the invariant must hold before the first iteration: here `left` starts at 0
+u32 per(u32 total, u32 parts: parts > 0) { total / parts }
+
+u32 f(u32 n) {
+    mut left := 0u32
+    mut out := 0u32
+    while out < n ensure left > 0 {
+        out += per(n, left)
+        left += 1
+    }
+    out
+}
+
+u8 main() { f(3) as u8 }

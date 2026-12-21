@@ -1,0 +1,19 @@
+//@ compile-fail: the loop invariant `parts > 0` never holds at this `continue`, where the next iteration starts
+// every `continue` starts the next iteration, so it must restore the invariant as well
+u32 per(u32 total, u32 parts: parts > 0) { total / parts }
+
+u32 f(u32 n) {
+    mut parts := 1u32
+    mut out := 0u32
+    for i in 0..n ensure parts > 0 {
+        if i == 2 {
+            parts = 0
+            continue
+        }
+        out += per(i, parts)
+        parts = 1
+    }
+    out
+}
+
+u8 main() { f(4) as u8 }

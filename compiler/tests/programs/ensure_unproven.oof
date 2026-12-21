@@ -1,0 +1,8 @@
+//@ compile-fail: the condition `n > 0` of `ensure` is not known to hold here
+// `ensure` is proven at compile time and never checked at run time; `assume` would check it
+u32 f(u32 n) {
+    ensure n > 0
+    100 / n
+}
+
+u8 main() { f(4) as u8 }

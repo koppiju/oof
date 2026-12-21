@@ -1,0 +1,15 @@
+//@ compile-fail: the loop invariant `g.level > 0` is not known to hold at the end of an iteration
+// a call that may write through its `&mut` argument ends what was known about it
+struct Gauge(u32 level)
+
+u0 reset(&mut Gauge g) { g.level = 0 }
+
+u32 f(u32 n) {
+    mut g := Gauge(4)
+    for _ in 0..n ensure g.level > 0 {
+        reset(&mut g)
+    }
+    g.level
+}
+
+u8 main() { f(3) as u8 }

@@ -1,0 +1,18 @@
+//@ compile-fail: the loop invariant `g.level > 0` never holds at the end of an iteration
+// a write through a link to `g` breaks the invariant about `g`, which the analysis follows
+struct Gauge(u32 level)
+
+u32 per(u32 total, u32 parts: parts > 0) { total / parts }
+
+u32 f(u32 n) {
+    mut g := Gauge(4)
+    l := &mut g
+    mut out := 0u32
+    for i in 0..n ensure g.level > 0 {
+        out += per(i, g.level)
+        l.level = 0
+    }
+    out
+}
+
+u8 main() { f(3) as u8 }

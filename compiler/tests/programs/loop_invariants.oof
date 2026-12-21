@@ -1,0 +1,61 @@
+//@ run
+// Loop invariants and `ensure` (D215): an invariant is proven when the loop starts and on every path into the
+// next iteration (the end of the body and each `continue`); then it holds at the head of every iteration and after
+// the loop. `ensure c` is proven where it is written and is a fact afterwards. Neither is checked at run time.
+use std.io
+
+u32 per(u32 total, u32 parts: parts > 0) { total / parts }
+
+// `count` stays positive through every iteration, so the division after the loop needs no test
+u32 average_nonzero([]u32 xs) {
+    mut count := 1u32
+    mut sum := 0u32
+    for x in xs ensure count > 0 {
+        if x == 0 || count == 1000 { continue }
+        sum +%= x
+        count += 1
+    }
+    per(sum, count)
+}
+
+// the loop variable is the value of the iteration about to start: `seen` never overtakes it
+u32 count_even(u32 n) {
+    mut seen := 0u32
+    for i in 0..n ensure seen <= i {
+        if i % 2 == 1 { continue }
+        seen += 1
+    }
+    seen
+}
+
+// a `while` loop exits with its invariant and the negated test: `i == n` afterwards
+u32 steps(u32 n: n > 0) {
+    mut i := 0u32
+    while i < n ensure i <= n {
+        i += 1
+    }
+    ensure i == n && i > 0
+    per(100, i)
+}
+
+// the invariant reads through a link: nothing in the body writes the counter it reads
+struct Gauge(u32 level)
+
+u32 drain(&mut Gauge g, u32 rounds) {
+    if g.level == 0 { return 0 }
+    mut out := 0u32
+    loop ensure g.level > 0 {
+        if out >= rounds { break }
+        out += per(10, g.level)
+    }
+    out
+}
+
+u8 main() {
+    io::println(f"{average_nonzero([3, 0, 7, 2][..])}")
+    io::println(f"{count_even(9)}")
+    io::println(f"{steps(4)}")
+    mut g := Gauge(5)
+    io::println(f"{drain(&mut g, 6)}")
+    0
+}

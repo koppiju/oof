@@ -1,0 +1,11 @@
+//@ compile-fail: the loop invariant cannot read `x`, which each iteration binds anew
+// the element of an iteration has no value at the head of the loop, where the invariant holds
+u32 f([]u32 xs) {
+    mut sum := 0u32
+    for x in xs ensure x > 0 {
+        sum +%= x
+    }
+    sum
+}
+
+u8 main() { f([1, 2][..]) as u8 }
