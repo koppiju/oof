@@ -64,6 +64,10 @@ u32 depth(&Tree t, u32 fuel: fuel <= 64) {
 The precondition is proven at every call from outside (`depth(root, 64)`), like every precondition. A depth of more
 than 65536 does not count as bounded.
 
+A recursion with a proven depth also ends (*since 0.2.8, preview*): the
+[termination inference](../items/capabilities.md#termination-halts-and-diverges) counts every recursion of this
+section, the ones bounded by the input included, as proven.
+
 ### Measures over fields
 
 *Since 0.2.3, preview.* A recursive descent parser does not count down a parameter: its functions pass on a link to a

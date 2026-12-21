@@ -8,6 +8,19 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Termination, `@halts` and `@diverges` (D-2026-12-13b, *since 0.2.8, preview*): every function is expected to halt, and
+  the compiler tries to prove it without annotations, on the code after hybrid borrow checking: counting loops
+  (`for` over ranges and collections the loop does not resize, `while i < n`, steps the range analysis knows to be
+  at least 1, halving towards 0), draining loops (`while some(x) = work.pop()`), recursions whose depth the stack
+  analysis bounds (a decreasing parameter, a cursor measure over fields, also through several functions), unsigned
+  parameters that decrease in every recursive call, and descent along owners (recursion on what a parameter owns,
+  loops that move a cursor to what the current object owns) while the structure does not grow. What is not proven is
+  an advice: an information note in the editor and an entry of `--report=termination` with why and how to prove it.
+  `@halts` makes it an error with every site and the chain of calls to it, and requires the callees to be proven;
+  `@diverges` says that a function may run forever (unlike `never`, which never returns) and turns the advice off;
+  its callers get one advice at the call. `--halts=all|advice|off` (`halts` in `poof.toml`): `all` makes every
+  unproven function of the program an error and requires each foreign function to say `@halts` or `@diverges`.
+  Foreign functions are taken to return unless declared `@diverges`; waiting for a lock is taken to end.
 - Parameterized tests (0.2.7 preview): a `@test` function may take parameters of integer, `u1`, `char` and plain
   enum types; their preconditions are the input space, and the test runner runs the test once per case, each in a
   process of its own that starts with the initial values of the globals. `@test` runs every input up to 1024

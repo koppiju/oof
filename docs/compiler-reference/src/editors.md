@@ -42,6 +42,12 @@ before the operation (`if s <= 1000 && x <= 1000`, `if d != 0`, `if s < 32`), a 
 operators](../../language-reference/book/expr/operators.html#wrapping-and-saturating-arithmetic) (`+%`, `+|`). The
 instances of a generic function share one note per slice; the functions of liboof get none.
 
+*Since 0.2.8, preview.* The **termination advice** (D-2026-12-13b) is shown the same way: an information note at
+each loop and recursive call of the program's own functions that is not proven to end, and at each call of a
+function that may run forever (`@diverges`, or `never` and not proven to halt), with the places that make it so as
+related information; the hover explains why and how to prove it. A function declared `@diverges` gets none
+([termination](../../language-reference/book/items/capabilities.html#termination-halts-and-diverges)).
+
 *Preview.* An error of a [capability](../../language-reference/book/items/capabilities.html#what-breaks-a-capability)
 (`@nowait`, `@nopanic`, `@noalloc`) is shown at every location that breaks it, not once at the function: an error
 at each site of the function (`x + 3`, `y / z`, a contended `lock`, a `new`) and one at each call of a function

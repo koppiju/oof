@@ -1,4 +1,4 @@
-# Capabilities: `@nowait`, `@nopanic`, `@noalloc`, `@pure`
+# Capabilities: `@nowait`, `@nopanic`, `@noalloc`, `@pure`, `@halts`
 
 *Since 0.0.13 (preview), D170.*
 
@@ -308,6 +308,110 @@ The plain forms (`io::readln`, ...) still panic. The growth
 methods `try_push`, `try_reserve` and `try_append` are not `@nopanic` themselves, as their relocation check (no link
 into the elements) depends on the caller; a `@nopanic` caller whose checks are proven may call them. The compiler
 checks the declarations of the library like those of the program.
+
+## Termination: `@halts` and `@diverges`
+
+*Since 0.2.8, preview (D-2026-12-13b).*
+
+Every function is expected to **halt**: each call returns, raises its error, panics or exits the program after
+finitely many steps. The compiler tries to prove that for every function, without annotations, and says where it
+cannot.
+
+| Declaration | Meaning | Inside the function | Calling it from `@halts` code |
+|---|---|---|---|
+| (nothing) | expected to halt | what is not proven is an *advice*: an information note in the editor and an entry of `--report=termination` | an error unless it is proven |
+| `@halts` | must be proven to halt | every loop, recursion and call that is not proven is an **error** | allowed |
+| `@diverges` | *may* run forever (it may also return) | no advice | an error |
+| return type `never` | *never returns*: it ends the program, or runs forever | no advice if it is not proven to halt | allowed if it is proven to halt (it panics or exits), otherwise an error |
+
+`@diverges` and `never` say different things. `@diverges` means "may not halt": the call may take forever, but if
+it comes back it has an ordinary result (`@diverges u32 collatz_steps(u64 n)`). `never` means "never returns":
+control does not come back (`never serve(..)`, `never exit(u8 code)`), whether the function ends the program or
+runs forever. A function cannot be both `@halts` and `@diverges`.
+
+```oof
+@halts
+u32 count(&Tree t) {                        // proven: both calls get what `t` owns
+    mut n := 1 as u32
+    if some(l) = &t.left { n += count(l) }
+    if some(r) = &t.right { n += count(r) }
+    n
+}
+
+@diverges
+u32 collatz_steps(u64 start) { .. }         // nobody knows
+
+never serve(&mut Server s) { loop { s.accept_one() } }
+```
+
+`@halts` is a capability like the others: function types carry it (`@halts fn u0 (u8)`), a function converts to
+such a type only if it declares `@halts`, and a `@halts` function calls through pointers only of such types.
+Together with `@nopanic` it says that every call returns normally. Unlike the other capabilities, `@halts` is not
+broken by single operations: it needs a proof that every loop and every recursion ends.
+
+A function that calls a `@diverges` function, or a `never` function that runs forever, gets an advice at the call
+until it says `@diverges` (or has the type `never`) itself: running forever does not spread silently. A function
+that only calls a function that is not proven gets no advice of its own; the advice is where the proof fails. A
+`@diverges` on a function that is proven to halt gets an advice too ("remove `@diverges`"). The advice is given for
+the functions of the program itself, not for those of its dependencies and of the library.
+
+### What is proven
+
+A function is proven to halt if all of its loops and recursions are proven and everything it calls is proven
+(destructors it runs and tasks it starts included).
+
+| Rule | Proves |
+|---|---|
+| counting | a loop whose condition compares a counter with a bound: the counter moves towards the bound in every round, the bound does not change. `for` over ranges, arrays, slices and growable arrays that the loop does not resize, `while i < n` |
+| measures from the range analysis | counters whose step is not a constant but known to be at least 1 (`i += n.max(1)`), halving and shifting towards 0 (`while x != 0 { x /= 2 }`), doubling, `i != n` where `i <= n` is known, `i + 1 < n`; one counting comparison of an `&&` condition is enough |
+| draining | `while some(x) = work.pop() { .. }` and `while k < work.len { work.pop() }` without a `push` to `work` |
+| a proven depth | a recursion whose depth the [stack analysis](../hbc/stack.md#recursion-with-a-proven-depth) bounds: a parameter that decreases to a bound (`fuel - 1` with `fuel <= 50`), or a cursor measure over fields (`s.toks.len - s.at` in a recursive descent parser), also in a cycle of several functions and also when only the input bounds it |
+| decreasing parameter | `f(n - 1)` on an unsigned parameter, without a bound |
+| descent along owners | a recursion that calls itself only on what its parameter *owns* (`&t.left`, an element of an owned array, the variant of an enum), and a loop that moves a cursor to what the current object owns (`cur = n.next` over owners). Sound because the heap is an [ownership forest](../hbc/ownership-forest.md): no object owns itself. The structure must not grow before the recursive call: storing an owner into it is allowed only where no recursive call follows, in a function with one recursive call per activation (walk down, then insert) |
+
+Not proven (yet): loops that end when a call says so (reading input, iterators), walks along links (`parent`,
+`prev`, rings), counters and bounds kept in fields, saturating steps (`i +|= n`), calls through function pointers
+whose type does not say `@halts`. Two more calls are not proven: a call through a `@halts` pointer in a function
+that a function used as a value reaches (the pointer may hold that function, and the calls form a cycle), and a
+`join` of a future that the function received from outside (the task behind it was started elsewhere).
+
+What the proofs take for granted: foreign functions return unless they are declared `@diverges`; waiting for a
+`lock` ends (deadlocks are excluded, and the holders are functions of the same program). With `--no-cycle-checks`
+nothing is proven by descent along owners, since the ownership forest may then have cycles.
+
+### Errors
+
+A `@halts` function that is not proven is one error, which lists every place where the proof fails, with why and
+how to prove it, and the chain of calls down to each such place in the functions it calls:
+
+```text
+error: `checksum` is declared `@halts`, but it is not proven to halt
+  note: `@halts` is declared here
+  note: `checksum` calls `search` here, which is not proven to halt
+  note: in `search`: this loop is not proven to end: its condition compares values that do not count
+  note: hint: count with a local variable (`i += 1`) against a value that the loop does not change ..
+```
+
+### The setting and the report
+
+`halts` in `poof.toml` (`--halts=..`): `"advice"` (the default), `"all"` (what is not proven is an error in every
+function of the package that is not declared `@diverges` or endless by its type; each of its foreign functions
+must say `@halts` or `@diverges`), `"off"` (no advice). Functions declared `@halts` are checked in every mode.
+
+`--report=termination` prints the advice on the program, and with `--diagnostics=plain` one entry per place of the
+whole program (the library included) where a proof fails, then the counts:
+
+```text
+main.oof:4:5: in `steps`: this loop is not proven to end: its condition compares values that do not count
+  Why: a loop is proven if one side of its condition moves towards the other in every round ..
+  How to prove it: count with a local variable (`i += 1`) against a value that the loop does not change ..
+main.oof:8:11: in `main`: calls `steps`, which is not proven to halt
+termination: 0 of 2 functions proven to halt (foreign functions are taken to return unless declared `@diverges`)
+  program: 0 of 2 proven, 2 not proven, 0 of type `never`, 0 declared `@diverges`
+  loops: 0 of 1 proven
+  recursions: 0 of 0 proven (0 by a bounded measure, 0 by a cursor measure, 0 by a decreasing parameter, ..)
+  not proven: 1 x loop with a comparison that does not count
+```
 
 ## Interrupt handlers
 

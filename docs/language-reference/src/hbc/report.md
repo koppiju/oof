@@ -10,6 +10,12 @@ is required to prove (for example the ones listed under [Lifetime protection](li
 whether code that relies only on these cases is accepted in [static mode](static-mode.md) therefore does not depend
 on the compiler version.
 
+Besides the checks, the compiler reports what it cannot prove about the program's behaviour in reports of their
+own: the sites that break a [capability](../items/capabilities.md#reports) (`--report=waits`, `--report=panics`,
+`--report=allocs`) and, *since 0.2.8, preview*, the loops and recursions that are not proven to end
+(`--report=termination`, [termination](../items/capabilities.md#termination-halts-and-diverges)). These are no
+runtime checks and are not counted here.
+
 ## Entries
 
 Each entry consists of

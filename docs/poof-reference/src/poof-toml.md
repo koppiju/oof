@@ -98,6 +98,7 @@ The keys of `[settings]` and of every `[mode.<name>]` table ([Modes](modes.md)):
 | `hbc` | `"optimized"`, `"full"` | `--hbc=...` | `"optimized"` |
 | `static` | `"off"` (or `false`), `"strict"`, `"on"` (or `true`), or [categories](../../language-reference/book/hbc/static-mode.html#categories) of further checks: `"all"`, a comma-separated list such as `"bounds,arith"`, or an array such as `["bounds", "stack"]` (categories other than `"bounds"` *since 0.0.9-preview*) | none, `--strict`, `--static`, `--static=<categories>` | `"off"` |
 | `arith-report` | `true`, `false` (*since 0.0.9-preview*) | `--no-arith-report` for `false`: the report leaves out the arithmetic checks | `true` |
+| `halts` | `"all"`, `"advice"`, `"off"` (*since 0.2.8, preview*: what happens where a function is not proven to halt) | `--halts=...` | `"advice"` |
 | `ownership-repr` | `"parent"`, `"label"`, `"descent"`, `"interleaved"` | `--ownership-repr=...` | `"descent"` |
 | `metadata` | `"table"`, `"header"` | `--metadata=...` (*preview, D191*) | `"table"` |
 | `cycle-checks` | `true`, `false` | `false`: `--no-cycle-checks` | `true` |
