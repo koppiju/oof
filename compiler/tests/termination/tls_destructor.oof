@@ -1,0 +1,24 @@
+// A thread's end runs the destructors of its `@tls` globals: the task `run` waits for runs `Spin::drop`.
+use std.io
+use std.thread
+
+struct Spin(u32 v)
+
+impl Spin {
+    @implicit pub u0 drop(Self self) { io::println("drop"); mut i := self.v; loop { i +%= 1 } }
+}
+
+@tls mut ?Spin G = some(Spin(1))
+
+@halts u0 g() { }
+
+@halts u32 run() {
+    t := thread::spawn g()
+    t->join()
+    7
+}
+
+u8 main() {
+    io::println(run())
+    0
+}

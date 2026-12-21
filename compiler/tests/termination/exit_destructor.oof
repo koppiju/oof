@@ -1,0 +1,15 @@
+// After `main` returns, the destructors of the globals run: `main` does not halt if one of them may not.
+use std.io
+
+struct Spin(u32 v)
+
+impl Spin {
+    @implicit pub u0 drop(Self self) { mut i := self.v; loop { i +%= 1 } }
+}
+
+pub ?Spin G = some(Spin(1))
+
+@halts u8 main() {
+    io::println("done")
+    0
+}

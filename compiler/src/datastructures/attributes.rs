@@ -210,11 +210,12 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
     AttrSpec {
         name: "halts",
         targets: &[AttrTarget::Fn],
-        args: &[],
-        optional_args: false,
+        args: &["input"],
+        optional_args: true,
         doc: "every call of the function ends (it returns, raises its error or panics after finitely many steps), \
               and so does everything it calls: each loop and recursion must be proven to end (checked; promised by \
-              an `extern` function)",
+              an `extern` function); `@halts(input)`: every call ends once its inputs arrive (it may wait for input, \
+              such as a read of the console)",
     },
     AttrSpec {
         name: "diverges",

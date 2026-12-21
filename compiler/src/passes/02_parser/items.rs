@@ -74,8 +74,8 @@ impl Parser {
             _ => self.expect_ident()?,
         };
         let mut args = Vec::new();
-        // capabilities take no arguments: a `(` after one (and a blank) starts a parenthesized type (`@nowait (fn u0
-        // ()) f()`)
+        // capabilities take no arguments (but `@halts(input)`): a `(` after one (and a blank) starts a parenthesized
+        // type (`@nowait (fn u0 ()) f()`)
         let capability = Capability::from_name(&name.name).is_some();
         let adjacent = self.span().lo == name.span.hi;
         if (!capability || adjacent) && self.eat(Punct::LParen) {
@@ -88,7 +88,8 @@ impl Parser {
                 }
                 p.expect(Punct::RParen)
             })?;
-            if capability {
+            // `@halts(input)` is checked by the type checker (the only capability with an argument)
+            if capability && name.name != Capability::Halts.name() {
                 let msg = format!("`@{}` takes no arguments", name.name);
                 let hint = "remove the arguments; a parenthesized type after the attribute is separated by a blank";
                 self.error_hint(msg, self.span_from(name.span.hi), hint);

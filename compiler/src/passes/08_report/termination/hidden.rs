@@ -7,15 +7,20 @@
 //!   if one of them reaches the function of the call by calls by name. (A cycle through several pointer calls
 //!   ends with such a path too: its last pointer call enters a function whose address is taken.) The verdict does
 //!   not depend on which pointer calls the devirtualization resolved.
+//! - Foreign code may call back what it is handed: a function whose address may *escape* to foreign code — it is
+//!   taken in a body that passes a function or a raw pointer to a foreign function, or converts something to a raw
+//!   pointer — may be called from inside any call of a foreign function. A call of a foreign function is a
+//!   [`Kind::ForeignCallback`] site if such a function reaches the caller by calls by name.
 //! - A task counts for the function that starts it ([`super::callees`]). Whoever joins a future that comes from
 //!   its own calls waits for a task of its own call tree. A future that comes in from outside (a parameter, a
 //!   global) belongs to no callee: joining it is a [`Kind::ForeignJoin`] site.
 //!
 //! [`Kind::PointerCycle`]: super::Kind::PointerCycle
 //! [`Kind::ForeignJoin`]: super::Kind::ForeignJoin
+//! [`Kind::ForeignCallback`]: super::Kind::ForeignCallback
 
 use crate::datastructures::ir::hir::Intrinsic;
-use crate::datastructures::ir::mir::{Body, Callee, Const, Operand, StatementKind, TerminatorKind};
+use crate::datastructures::ir::mir::{Body, Callee, Const, Operand, Rvalue, StatementKind, TerminatorKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::shared_writes::used_globals;
@@ -30,8 +35,50 @@ pub(super) fn reached_from_pointers(
     succ: &[Vec<usize>],
 ) -> FxHashSet<DefId> {
     let taken: FxHashSet<DefId> = defs.iter().flat_map(|f| addresses_taken(&bodies[f])).collect();
+    reached_from(defs, succ, &taken)
+}
+
+/// The functions that a function whose address may escape to foreign code reaches by calls by name (see the
+/// module).
+pub(super) fn reached_from_foreign_code(
+    rel: &TypeRel,
+    defs: &[DefId],
+    bodies: &FxHashMap<DefId, Body>,
+    succ: &[Vec<usize>],
+) -> FxHashSet<DefId> {
+    let escaping = defs.iter().filter(|f| hands_to_foreign_code(rel, &bodies[f])).flat_map(|f| addresses_taken(&bodies[f]));
+    reached_from(defs, succ, &escaping.collect())
+}
+
+/// Whether a call of `g` is a call of a foreign function.
+pub(super) fn is_foreign(rel: &TypeRel, g: DefId) -> bool {
+    rel.tcx.typed.fns.get(&g).is_some_and(|s| s.is_extern)
+}
+
+/// Whether the body may hand something to foreign code that leads to a function: it passes a function or a raw
+/// pointer to a foreign function, or it converts something to a raw pointer (which may be passed on).
+fn hands_to_foreign_code(rel: &TypeRel, body: &Body) -> bool {
+    let raw = |t| matches!(rel.kind(t), TyKind::Raw { .. });
+    let pointer = |op: &Operand| match op {
+        Operand::Const(Const::Fn(_)) => true,
+        _ => op.place().and_then(|p| rel.place_ty(&body.locals, p)).is_some_and(|t| raw(t) || matches!(rel.kind(t), TyKind::Fn(_))),
+    };
+    body.blocks.iter().any(|bb| {
+        let converts = bb.statements.iter().any(|st| match &st.kind {
+            StatementKind::Assign(_, Rvalue::RawAddr { .. }) => true,
+            StatementKind::Assign(_, Rvalue::Cast(_, t)) => raw(*t),
+            _ => false,
+        });
+        let passes = matches!(&bb.terminator.kind,
+            TerminatorKind::Call { callee: Callee::Fn(g), args, .. } if is_foreign(rel, *g) && args.iter().any(pointer));
+        converts || passes
+    })
+}
+
+/// The functions that the functions `from` reach by calls by name (they included).
+fn reached_from(defs: &[DefId], succ: &[Vec<usize>], from: &FxHashSet<DefId>) -> FxHashSet<DefId> {
     let mut reached = vec![false; defs.len()];
-    let mut work: Vec<usize> = (0..defs.len()).filter(|k| taken.contains(&defs[*k])).collect();
+    let mut work: Vec<usize> = (0..defs.len()).filter(|k| from.contains(&defs[*k])).collect();
     while let Some(k) = work.pop() {
         if !std::mem::replace(&mut reached[k], true) {
             work.extend(succ[k].iter().copied());

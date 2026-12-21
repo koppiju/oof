@@ -255,3 +255,59 @@ fn steps_that_may_stall_are_not_measures() {
     }
     assert!(text.contains("loops: 0 of 10 proven"), "{text}");
 }
+
+/// A thread's end runs the destructors of its `@tls` globals, and the end of the program those of all globals: the
+/// task start and `main` wait for them.
+#[test]
+fn destructors_at_a_threads_end_are_calls() {
+    let text = errors("tls_destructor.oof", &[]);
+    assert!(text.contains("error: `run` is declared `@halts`, but it is not proven to halt"), "{text}");
+    assert!(text.contains("`run` calls `Spin::drop` here, which is not proven to halt"), "{text}");
+    let text = errors("exit_destructor.oof", &[]);
+    assert!(text.contains("error: `main` is declared `@halts`, but it is not proven to halt"), "{text}");
+    assert!(text.contains("`main` calls `Spin::drop` here"), "{text}");
+}
+
+/// A wait for a lock ends only once its holders leave their critical sections: every function that may hold the
+/// storage must be proven to halt.
+#[test]
+fn a_lock_whose_holder_may_not_halt_is_an_error_under_halts() {
+    let text = errors("lock_holder.oof", &[]);
+    assert!(text.contains("error: `get` is declared `@halts`, but it is not proven to halt"), "{text}");
+    assert!(text.contains("this waits for a lock that `hold` may hold, which is not proven to halt"), "{text}");
+    let out = check("lock_holder_halts.oof", &[]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// Without the ownership checks a structure may be a cycle: a walk along links is no longer proven.
+#[test]
+fn walks_are_not_proven_without_cycle_checks() {
+    assert!(report("walk_without_cycle_checks.oof").contains("loops: 1 of 1 proven"));
+    let out = check("walk_without_cycle_checks.oof", &["--report=termination", "--no-cycle-checks"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("in `length`: this loop is not proven to end: it follows a structure"), "{text}");
+    assert!(text.contains("loops: 0 of 1 proven"), "{text}");
+}
+
+/// A function that waits for input halts only once the input arrives: `@halts` rejects it and points to
+/// `@halts(input)`, which accepts it, as does `halts = "all"`; another argument is an error.
+#[test]
+fn waits_for_input_need_halts_input() {
+    let text = errors("halts_input.oof", &[]);
+    assert!(text.contains("error: `one_read` is declared `@halts`, but it is not proven to halt"), "{text}");
+    assert!(text.contains("this calls `sys::oofrt_console_read`, which waits for input"), "{text}");
+    assert!(text.contains("hint: if `one_read` may wait for input, declare it `@halts(input)`"), "{text}");
+    assert!(!text.contains("`two_reads` is declared"), "{text}");
+    assert!(!text.contains("`one_read_once_input_arrives` is declared"), "{text}");
+    let text = errors("halts_input_argument.oof", &[]);
+    assert!(text.contains("error: `@halts` takes no arguments other than `input`"), "{text}");
+}
+
+/// A function handed to foreign code may be called by any foreign call: a cycle through it is found even when the
+/// address travels as an integer.
+#[test]
+fn a_callback_from_foreign_code_closes_a_cycle() {
+    let text = errors("foreign_callback.oof", &[]);
+    assert!(text.contains("error: `sorter` is declared `@halts`, but it is not proven to halt"), "{text}");
+    assert!(text.contains("this calls the foreign function `qsort`, which may call back into this function"), "{text}");
+}

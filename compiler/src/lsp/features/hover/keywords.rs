@@ -777,7 +777,8 @@ pub const ATTRIBUTE_DOCS: &[AttrDoc] = &[
     ),
     attr(
         "halts",
-        "@halts\nu32 sum(u32 n) {\n    mut s := 0 as u32\n    for i in 0..n { s +%= i }\n    s\n}",
+        "@halts\nu32 sum(u32 n) {\n    mut s := 0 as u32\n    for i in 0..n { s +%= i }\n    s\n}\n\n\
+         @halts(input)  // halts once its inputs arrive\nusize read_header(&mut Reader r, []mut u8 buf) { r.read(buf[..8]) }",
         "language-reference/src/items/capabilities.md#termination-halts-and-diverges",
         "since 0.2.8 (preview)",
     ),

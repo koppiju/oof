@@ -78,8 +78,10 @@ impl FileView<'_> {
                 }
                 Target::FnType => {
                     let written = self.written_attributes(start);
+                    // a function type carries capabilities without arguments (no `@halts(input)`)
                     let caps = ATTRIBUTES.iter().filter(|a| Capability::from_name(a.name).is_some());
-                    caps.filter(|a| !written.contains(&a.name)).flat_map(attribute_items).collect()
+                    let items = caps.filter(|a| !written.contains(&a.name)).flat_map(attribute_items);
+                    items.filter(|item| !item.label.contains('(')).collect()
                 }
                 Target::None => Vec::new(),
                 Target::Unknown => ATTRIBUTES

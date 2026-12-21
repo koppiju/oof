@@ -322,15 +322,39 @@ impl<'p> Checker<'p> {
 
     /// The capabilities declared by the attributes `@nowait`, `@nopanic`, `@noalloc` (D170), `@pure` (D213) and
     /// `@halts` (D-2026-12-13b) among `attrs`.
-    fn declared_caps(&self, attrs: &[ast::Attribute]) -> CapDecl {
+    fn declared_caps(&mut self, attrs: &[ast::Attribute]) -> CapDecl {
         let mut decl = CapDecl::default();
         for a in attrs {
+            if a.name.name == Capability::Halts.name() && !a.args.is_empty() {
+                decl.halts_input = self.halts_input_attr(a);
+                continue;
+            }
             if let Some(c) = Capability::from_name(&a.name.name) {
                 decl.caps.insert(c);
                 decl.attrs.push((c, a.span));
             }
         }
         decl
+    }
+
+    /// The span of `@halts(input)` (the attribute `attr`, which has arguments); reports any other arguments.
+    fn halts_input_attr(&mut self, attr: &ast::Attribute) -> Option<Span> {
+        let input = |e: &ast::Expr| {
+            matches!(&e.kind, ast::ExprKind::Path { path, type_args }
+                if type_args.is_empty() && path.segments.len() == 1 && path.segments[0].name == "input")
+        };
+        if let [arg] = attr.args.as_slice()
+            && input(arg)
+        {
+            return Some(attr.span);
+        }
+        let d = self
+            .err(attr.args[0].span, "`@halts` takes no arguments other than `input`")
+            .local_label(attr.span, "`@halts` is declared here")
+            .note("`@halts` promises that every call ends; `@halts(input)` that every call ends once its inputs arrive")
+            .hint("write `@halts` or `@halts(input)`");
+        self.emit(d);
+        None
     }
 
     /// Where the function is declared `@diverges` (D-2026-12-13b); reports a function that is declared `@halts` as

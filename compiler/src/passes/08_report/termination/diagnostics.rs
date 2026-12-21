@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 
 use super::declared::Group;
-use super::{Assumptions, Inferred, Kind, Site, wording};
+use super::{Assumptions, Inferred, Kind, Site, Strictness, wording};
 use crate::datastructures::capabilities::{Capability, HaltsMode};
 use crate::datastructures::ir::mir::Body;
 use crate::datastructures::span::Span;
@@ -55,7 +55,7 @@ pub fn violations(
         let all = mode == HaltsMode::All;
         let mut diags = if all { undeclared_foreign(inferred, typed) } else { Vec::new() };
         for f in sorted_defs(inferred.bodies) {
-            if !inferred.result.proven(f) && inferred.must_halt(f, all) {
+            if inferred.must_halt(f, all) && !inferred.result.proven_at(f, inferred.strictness(f)) {
                 diags.extend(inferred.violation(f, all));
             }
         }
@@ -92,8 +92,8 @@ fn undeclared_foreign(inferred: &Inferred, typed: &Typed) -> Vec<Diag> {
             .note("the compiler does not see the body of a foreign function, so its declaration has to say whether \
                    every call of it returns")
             .note(format!("{ALL_NOTE}; a foreign function is otherwise taken to return"))
-            .hint("declare it `@halts` if every call returns, `@diverges` if a call may block forever or never \
-                   come back")
+            .hint("declare it `@halts` if every call returns, `@halts(input)` if a call waits for input (a read of \
+                   the console, a pipe or a socket), `@diverges` if a call may block forever or never come back")
     };
     foreign.into_iter().map(error).collect()
 }
@@ -103,7 +103,14 @@ impl Inferred<'_> {
     /// `f` is one that does not say or show that it runs forever.
     fn must_halt(&self, f: DefId, all: bool) -> bool {
         let unmarked = self.declared.diverges(f).is_none() && !self.endless(f);
-        self.declared.halts(f) || (all && unmarked && Group::of(self.program, f) == Group::Program)
+        let declared = self.declared.halts(f) || self.declared.halts_input(f).is_some();
+        declared || (all && unmarked && Group::of(self.program, f) == Group::Program)
+    }
+
+    /// How strictly `f`, which must halt, must halt: in any case if it promises `@halts`, otherwise once its inputs
+    /// arrive (`@halts(input)`, and `halts = "all"`, which leaves the waits for input alone like the advice).
+    fn strictness(&self, f: DefId) -> Strictness {
+        if self.declared.halts(f) { Strictness::Always } else { Strictness::GivenInput }
     }
 
     /// The notes on the functions of the program that declare nothing, and on those declared `@diverges` without
@@ -118,9 +125,11 @@ impl Inferred<'_> {
                  to make whatever is not proven an error",
                 self.name(f)
             );
-            let sites = self.result.own(f).iter().map(|s| self.site_diag(Severity::Note, f, s, None));
-            let endless = self.unproven_calls(f).into_iter().filter(|(_, g)| self.endless(*g));
-            let calls = endless.map(|(span, g)| self.call_diag(Severity::Note, f, (span, g), None));
+            let how = Strictness::GivenInput;
+            let own = self.result.own(f).iter().filter(|s| how.counts(s));
+            let sites = own.map(|s| self.site_diag(Severity::Note, f, s, None));
+            let endless = self.unproven_calls(f, how).into_iter().filter(|(_, g)| self.endless(*g));
+            let calls = endless.map(|(span, g)| self.call_diag(Severity::Note, f, (span, g), None, how));
             notes.extend(sites.chain(calls).map(|d| d.note(expectation.clone())));
         }
         notes.extend(self.needless_diverges(&defs));
@@ -150,6 +159,10 @@ impl Inferred<'_> {
     fn subject(&self, f: DefId) -> (String, Option<Label>) {
         let name = self.name(f);
         let module = def_module(self.program, f);
+        if let Some(span) = self.declared.halts_input(f) {
+            let label = Label { module, span, msg: "`@halts(input)` is declared here".into() };
+            return (format!("`{name}` is declared `@halts(input)`"), Some(label));
+        }
         match self.declared.halts_attr(f) {
             Some(span) => {
                 let label = Label { module, span, msg: "`@halts` is declared here".into() };
@@ -168,8 +181,9 @@ impl Inferred<'_> {
         let (subject, declared) = self.subject(f);
         let msg = format!("{subject}, but it is not proven to halt");
         let mut d = Diag::error(module, self.program.def(f).span, msg).with_label_opt(declared.clone());
-        let own = self.result.own(f);
-        let mut calls = self.unproven_calls(f);
+        let how = self.strictness(f);
+        let own: Vec<&Site> = self.result.own(f).iter().filter(|s| how.counts(s)).collect();
+        let mut calls = self.unproven_calls(f, how);
         calls.retain(|(_, g)| !self.must_halt(*g, all));
         if own.is_empty() && calls.is_empty() {
             return None;
@@ -184,7 +198,7 @@ impl Inferred<'_> {
             }
         }
         for (span, g) in calls.iter().take(MAX_LABELS) {
-            d = self.explain(*g, d.label(module, *span, self.call_text(f, *g)));
+            d = self.explain(*g, d.label(module, *span, self.call_text(f, *g)), how);
         }
         let hidden = own.len().saturating_sub(MAX_LABELS) + calls.len().saturating_sub(MAX_LABELS);
         if hidden > 0 {
@@ -197,9 +211,16 @@ impl Inferred<'_> {
         if !calls.is_empty() {
             d = d.hint("prove the functions it calls as well (declare them `@halts` to see what is missing there)");
         }
+        let waits_for_input = calls.iter().any(|(_, g)| self.result.proven_at(*g, Strictness::GivenInput));
+        if how == Strictness::Always && waits_for_input {
+            d = d.hint(format!(
+                "if `{}` may wait for input, declare it `@halts(input)`: it then has to halt once its inputs arrive",
+                self.name(f)
+            ));
+        }
         d = d.note(if declared.is_some() || self.declared.halts(f) { capabilities::note(Capability::Halts) } else { ALL_NOTE });
         let parts = own.iter().map(|s| self.site_diag(Severity::Error, f, s, Some(&subject)));
-        let calls = calls.iter().map(|c| self.call_diag(Severity::Error, f, *c, Some(&subject)));
+        let calls = calls.iter().map(|c| self.call_diag(Severity::Error, f, *c, Some(&subject), how));
         let parts: Vec<Diag> = parts.chain(calls).map(|p| p.with_label_opt(declared.clone())).collect();
         Some(d.with_parts(parts))
     }
@@ -243,14 +264,21 @@ impl Inferred<'_> {
     }
 
     /// The diagnostic of the call of `g` at `span` in `f`, with the chain of calls from `g` down to a site.
-    fn call_diag(&self, severity: Severity, f: DefId, (span, g): (Span, DefId), subject: Option<&str>) -> Diag {
+    fn call_diag(
+        &self,
+        severity: Severity,
+        f: DefId,
+        (span, g): (Span, DefId),
+        subject: Option<&str>,
+        how: Strictness,
+    ) -> Diag {
         let callee = self.name(g);
         let what = format!("this calls `{callee}`, which {}", self.shortcoming(g));
         let msg = match subject {
             Some(subject) => format!("{subject}: {what}"),
             None => what,
         };
-        let d = self.explain(g, Diag::new(severity, def_module(self.program, f), span, msg));
+        let d = self.explain(g, Diag::new(severity, def_module(self.program, f), span, msg), how);
         match self.endless(g) {
             true => d
                 .note(format!(
@@ -263,15 +291,15 @@ impl Inferred<'_> {
         }
     }
 
-    /// `d` with the chain of calls from `g` down to a site that is not proven, as labels.
-    fn explain(&self, g: DefId, d: Diag) -> Diag {
+    /// `d` with the chain of calls from `g` down to a site that is not proven at the strictness `how`, as labels.
+    fn explain(&self, g: DefId, d: Diag, how: Strictness) -> Diag {
         let here = |at: DefId, span: Span, name: &str| {
             let site = self.result.own(at).iter().find(|s| s.span == span);
             let what = site.map_or("this is not proven to end".to_string(), |s| self.words(s).0);
             format!("in `{name}`: {what}")
         };
         let w = Wording { here: &here, which: "is not proven to halt" };
-        call_summaries::explain(self.program, &self.result.unproven, (g, &()), &w, d)
+        call_summaries::explain(self.program, self.result.unproven_at(how), (g, &()), &w, d)
     }
 }
 

@@ -1,0 +1,20 @@
+// `cmp` is handed to foreign code (behind a raw pointer) and calls back into `sorter`, which calls `qsort`.
+extern "C" {
+    u0 qsort(#mut u8 base, usize n, usize size, usize compare)
+}
+
+struct Compare(fn i32 (#u8, #u8) f)
+
+i32 cmp(#u8 a, #u8 b) { sorter(); 0 }
+
+@halts u0 sorter() {
+    mut pair := [2, 1]
+    c := Compare(cmp)
+    compare := unsafe *((&c as #Compare) as #usize)
+    unsafe qsort(&mut pair as #mut [i32; 2] as #mut u8, 2, 4, compare)
+}
+
+u8 main() {
+    sorter()
+    0
+}

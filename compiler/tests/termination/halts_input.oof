@@ -1,0 +1,19 @@
+// A read of the console waits for input: `@halts` rejects it, `@halts(input)` accepts it.
+use std.io
+
+@halts usize one_read() {
+    mut buf := [0 as u8; 16]
+    io::stdin().read(buf[..])
+}
+
+@halts(input) pub usize two_reads() { one_read_once_input_arrives() + one_read_once_input_arrives() }
+
+@halts(input) usize one_read_once_input_arrives() {
+    mut buf := [0 as u8; 16]
+    io::stdin().read(buf[..])
+}
+
+u8 main() {
+    io::println(one_read() + two_reads())
+    0
+}

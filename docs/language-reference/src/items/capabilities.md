@@ -321,6 +321,7 @@ cannot.
 |---|---|---|---|
 | (nothing) | expected to halt | what is not proven is an *advice*: an information note in the editor and an entry of `--report=termination` | an error unless it is proven |
 | `@halts` | must be proven to halt | every loop, recursion and call that is not proven is an **error** | allowed |
+| `@halts(input)` | must be proven to halt *once its inputs arrive* | as `@halts`, but a wait for input (a read of the console, a pipe or a socket) is allowed | an error |
 | `@diverges` | *may* run forever (it may also return) | no advice | an error |
 | return type `never` | *never returns*: it ends the program, or runs forever | no advice if it is not proven to halt | allowed if it is proven to halt (it panics or exits), otherwise an error |
 
@@ -355,10 +356,28 @@ that only calls a function that is not proven gets no advice of its own; the adv
 `@diverges` on a function that is proven to halt gets an advice too ("remove `@diverges`"). The advice is given for
 the functions of the program itself, not for those of its dependencies and of the library.
 
+### Waiting for input
+
+A read of the console, a pipe or a socket returns once its input arrives, which no compiler can know. The library
+functions that wait for input are declared `@halts(input)`: "halts once its inputs arrive". A function that declares
+nothing may call them without an advice (a program that reads its input is not suspicious), and so may a
+`@halts(input)` function. A `@halts` function may not: the error points to `@halts(input)`.
+
+```oof
+@halts(input)
+usize read_header(&mut Reader r, []mut u8 buf) {   // proven: it only waits for `r`
+    r.read(buf[..8])
+}
+```
+
+`@halts(input)` is not a capability of function types: a `@halts fn` pointer never holds a function that waits for
+input. `halts = "all"` treats waits for input like `@halts(input)`.
+
 ### What is proven
 
 A function is proven to halt if all of its loops and recursions are proven and everything it calls is proven
-(destructors it runs and tasks it starts included).
+(destructors it runs and tasks it starts included; a task's end runs the destructors of its `@tls` globals, and the
+end of `main` those of all globals).
 
 | Rule | Proves |
 |---|---|
@@ -373,11 +392,18 @@ Not proven (yet): loops that end when a call says so (reading input, iterators),
 `prev`, rings), counters and bounds kept in fields, saturating steps (`i +|= n`), calls through function pointers
 whose type does not say `@halts`. Two more calls are not proven: a call through a `@halts` pointer in a function
 that a function used as a value reaches (the pointer may hold that function, and the calls form a cycle), and a
-`join` of a future that the function received from outside (the task behind it was started elsewhere).
+`join` of a future that the function received from outside (the task behind it was started elsewhere). A call of a
+foreign function is not proven either if the function may come back through it: the address of a function that
+reaches the caller is handed to foreign code (a function or a raw pointer passed to a foreign function, or a
+conversion to a raw pointer in the same function, such as a comparison handed to `qsort`).
 
-What the proofs take for granted: foreign functions return unless they are declared `@diverges`; waiting for a
-`lock` ends (deadlocks are excluded, and the holders are functions of the same program). With `--no-cycle-checks`
-nothing is proven by descent along owners, since the ownership forest may then have cycles.
+Waiting for a `lock` ends once the other holders of the storage leave their critical sections. Nothing blocks inside
+a critical section (deadlock freedom), so a wait is proven if every function that may hold the same storage is proven
+to halt; locks of global variables are told apart, every other `sync` storage counts as one.
+
+What the proofs take for granted: foreign functions return unless they are declared `@diverges` or wait for input
+(`@halts(input)`). With `--no-cycle-checks` nothing is proven by descent along owners, neither recursions nor loops
+that walk a structure, since the ownership forest may then have cycles.
 
 ### Errors
 

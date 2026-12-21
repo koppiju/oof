@@ -92,8 +92,9 @@ pub(crate) struct Loop {
     pub related: Vec<(Span, String)>,
 }
 
-/// The loops of `body`, outer loops before the loops nested in them.
-pub(super) fn loops(descent: &Descent) -> Vec<Loop> {
+/// The loops of `body`, outer loops before the loops nested in them. Walks along owners are proven only with
+/// `by_descent`: without the ownership cycle checks the ownership forest may have cycles.
+pub(super) fn loops(descent: &Descent, by_descent: bool) -> Vec<Loop> {
     let (rel, body) = (descent.rel, descent.body);
     let succ: Vec<Vec<usize>> =
         body.blocks.iter().map(|bb| successors(&bb.terminator.kind).map(|b| b.0 as usize).collect()).collect();
@@ -112,6 +113,7 @@ pub(super) fn loops(descent: &Descent) -> Vec<Loop> {
             .or_else(|| test(Measure::Counting, &|d| cx.conjunct_test(d, &blocks, &inside)))
             .or_else(|| test(Measure::Draining, &|e| cx.pop_test(e, &blocks, &inside)))
             .or_else(|| {
+                by_descent.then_some(())?;
                 let steps = descent.cursor_steps(&blocks, &inside, &cx.succ)?;
                 Some((Measure::Descending, cx.entry(&blocks, &inside), steps))
             });

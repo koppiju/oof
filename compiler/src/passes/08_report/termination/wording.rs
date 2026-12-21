@@ -29,6 +29,9 @@ pub(super) fn kind_name(kind: Kind) -> &'static str {
         Kind::PointerCycle => "pointer call that may close a cycle",
         Kind::ForeignJoin => "wait for a task started elsewhere",
         Kind::DivergingCall => "call of a function declared `@diverges`",
+        Kind::LockWait => "wait for a lock whose holders are not proven",
+        Kind::InputWait => "wait for input",
+        Kind::ForeignCallback => "foreign call that may call back",
     }
 }
 
@@ -127,6 +130,29 @@ pub(super) fn of(kind: Kind, callee: Option<&str>) -> (String, &'static str, &'s
             "the function is declared `@diverges`: a call of it may never come back",
             "if that is intended here too, declare this function `@diverges` as well; otherwise call a function \
              that halts",
+        ),
+        Kind::LockWait => (
+            format!("this waits for a lock that `{callee}` may hold, which is not proven to halt"),
+            "a `lock` block waits until the other holders of its storage leave their critical sections; that \
+             happens if every function that may hold the storage is proven to halt (nothing blocks inside a \
+             critical section)",
+            "prove the functions that lock the same storage, or declare this function `@diverges` if it may wait \
+             forever",
+        ),
+        Kind::InputWait => (
+            format!("this calls `{callee}`, which waits for input"),
+            "the function is declared `@halts(input)`: it ends once its inputs arrive (a read of the console, a \
+             file or a socket), and the compiler cannot know whether they do",
+            "declare this function `@halts(input)` instead of `@halts` if it may wait for input; otherwise do not \
+             read input here",
+        ),
+        Kind::ForeignCallback => (
+            format!("this calls the foreign function `{callee}`, which may call back into this function"),
+            "the address of a function that reaches this function is handed to foreign code (a function pointer or \
+             a raw pointer passed to a foreign function), so a foreign call may call it, and the calls may form a \
+             cycle that nothing bounds",
+            "keep functions handed to foreign code from calling back into code that calls foreign functions, or \
+             declare this function `@diverges`",
         ),
     }
 }

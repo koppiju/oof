@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::declared::Group;
-use super::{Assumptions, Inferred};
+use super::{Assumptions, Inferred, Strictness};
 use crate::datastructures::ir::mir::Body;
 use crate::datastructures::span::Span;
 use crate::datastructures::stack::StackPlan;
@@ -63,7 +63,7 @@ impl Inferred<'_> {
     /// The counts: the functions by group and by what is known of them, the loops and recursions by proof, the
     /// sites by kind.
     fn counts(&self) -> String {
-        let mut groups: BTreeMap<Group, [usize; 5]> = BTreeMap::new();
+        let mut groups: BTreeMap<Group, [usize; 6]> = BTreeMap::new();
         for f in sorted_defs(self.bodies) {
             let row = groups.entry(Group::of(self.program, f)).or_default();
             row[0] += 1;
@@ -74,15 +74,20 @@ impl Inferred<'_> {
                 _ => 2,
             };
             row[column] += 1;
+            row[5] += usize::from(column == 2 && self.result.proven_at(f, Strictness::GivenInput));
         }
         let total: usize = groups.values().map(|row| row[0]).sum();
         let proven: usize = groups.values().map(|row| row[1]).sum();
         let assumed = " (foreign functions are taken to return unless declared `@diverges`)";
         let mut out = format!("termination: {proven} of {total} functions proven to halt{assumed}\n");
-        for (group, [n, proven, open, endless, diverging]) in &groups {
+        for (group, [n, proven, open, endless, diverging, given_input]) in &groups {
+            let input = match given_input {
+                0 => String::new(),
+                k => format!(" ({k} of them halt once their inputs arrive)"),
+            };
             out += &format!(
-                "  {}: {proven} of {n} proven, {open} not proven, {endless} of type `never`, {diverging} declared \
-                 `@diverges`\n",
+                "  {}: {proven} of {n} proven, {open} not proven{input}, {endless} of type `never`, {diverging} \
+                 declared `@diverges`\n",
                 group.name()
             );
         }

@@ -1,0 +1,4 @@
+// `@halts` takes one argument, `input`.
+@halts(always) u32 one() { 1 }
+
+u8 main() { one() as u8 }

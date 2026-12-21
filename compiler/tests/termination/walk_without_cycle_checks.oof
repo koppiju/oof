@@ -1,0 +1,28 @@
+// Without the ownership checks (`--no-cycle-checks`) a structure may be a cycle: no walk along links ends.
+use std.io
+
+struct Node(u32 v, ?*mut Node next)
+
+u0 put(&mut Node m, *mut Node x) { m.next = some(x) }
+
+pub u64 length(&Node n) {
+    mut c := 0 as u64
+    mut ?&Node cur = some(n)
+    while some(x) = cur {
+        c += 1
+        cur = x.next
+    }
+    c
+}
+
+u0 tie(*mut Node b) {
+    if some(c) = &mut b.next {
+        put(c, b)
+        io::println(length(c))
+    }
+}
+
+u8 main() {
+    tie(new Node(1, some(new Node(2, none))))
+    0
+}

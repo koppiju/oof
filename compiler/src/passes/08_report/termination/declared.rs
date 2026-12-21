@@ -1,4 +1,4 @@
-//! What the functions of a program declare about halting (D-2026-12-13b): `@halts`, `@diverges`, the return type
+//! What the functions of a program declare about halting (D-2026-12-13b): `@halts`, `@halts(input)`, `@diverges`, the return type
 //! `never`; and which functions belong to the program itself.
 
 use crate::datastructures::capabilities::Capability;
@@ -42,9 +42,14 @@ impl<'d> Declared<'d> {
         self.sig(f).and_then(|s| s.diverges)
     }
 
-    /// Whether `f` says whether it halts: `@halts` or `@diverges`.
+    /// Where `f` is declared `@halts(input)`: it halts once its inputs arrive.
+    pub fn halts_input(&self, f: DefId) -> Option<Span> {
+        self.sig(f).and_then(|s| s.caps.halts_input)
+    }
+
+    /// Whether `f` says whether it halts: `@halts`, `@halts(input)` or `@diverges`.
     pub fn says(&self, f: DefId) -> bool {
-        self.halts(f) || self.diverges(f).is_some()
+        self.halts(f) || self.halts_input(f).is_some() || self.diverges(f).is_some()
     }
 
     /// Whether `f` has the return type `never`.

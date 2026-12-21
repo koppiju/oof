@@ -1,0 +1,25 @@
+// A wait for a lock ends only if every function that may hold the storage halts: `hold` keeps `S` forever.
+use std.io
+use std.thread
+
+sync u32 S = 0
+
+u0 hold() {
+    lock S as mut v {
+        mut i := 0 as u32
+        loop { i +%= 1; v = i }
+    }
+}
+
+@halts u32 get() {
+    lock S as v { return v }
+}
+
+u8 main() {
+    t := thread::spawn hold()
+    mut k := 0 as u32
+    while k < 100000000 { k += 1 }
+    io::println(get())
+    t->join()
+    0
+}

@@ -1909,14 +1909,14 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     assert_eq!(labels(&mut client, text, "@"), ["allow", "tls"]);
     let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    u0 drop(Self self) {}\n}\nu8 main() { 0 }\n";
     let destructor = [
-        "allow", "diverges", "halts", "implicit", "implicit(on_error)", "implicit_discardable", "noalloc", "nopanic",
+        "allow", "diverges", "halts", "halts(input)", "implicit", "implicit(on_error)", "implicit_discardable", "noalloc", "nopanic",
         "nowait", "pure", "static", "static(all)", "static(arith)", "static(bounds)", "static(stack)", "strict",
     ];
     assert_eq!(labels(&mut client, text, "    @"), destructor);
     // a constructor's result is never discarded
     let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    Self init(u8 a) { Self(1) }\n}\nu8 main() { 0 }\n";
     let constructor = [
-        "allow", "diverges", "halts", "implicit", "implicit(on_error)", "noalloc", "nopanic", "nowait", "pure",
+        "allow", "diverges", "halts", "halts(input)", "implicit", "implicit(on_error)", "noalloc", "nopanic", "nowait", "pure",
         "static", "static(all)", "static(arith)", "static(bounds)", "static(stack)", "strict",
     ];
     assert_eq!(labels(&mut client, text, "    @"), constructor);

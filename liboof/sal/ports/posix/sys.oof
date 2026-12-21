@@ -6,13 +6,16 @@
 //
 // The helpers return a negative error code on failure (`-code`, one of the constants of `sal.codes`) and a
 // non-negative result on success. Paths are passed as pointer and length.
+//
+// `@halts(input)` marks the helpers that wait for input (the console, a pipe, a socket): they return once it
+// arrives, which the termination inference cannot know (a `@halts` function must not call them).
 
 extern "C" {
     @nopanic @noalloc pub never exit(i32 status)
     @nowait @nopanic @noalloc pub i32 getpid()
 
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_open(#char path, usize len, u32 flags, u32 mode)
-    @nopanic @noalloc @noescape pub i64 oofsal_read(i32 fd, #mut u8 buf, usize len)
+    @halts(input) @nopanic @noalloc @noescape pub i64 oofsal_read(i32 fd, #mut u8 buf, usize len)
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_write(i32 fd, #u8 bytes, usize len)
     @nopanic @noalloc @noescape pub i64 oofsal_seek(i32 fd, i64 offset, i32 whence)
     @nopanic @noalloc @noescape pub i64 oofsal_read_at(i32 fd, #mut u8 buf, usize len, u64 offset)
@@ -23,7 +26,7 @@ extern "C" {
     @nopanic @noalloc @noescape pub i64 oofsal_duplicate(i32 fd)
     @nopanic @noalloc @noescape pub i64 oofsal_copy_range(i32 from, i32 to, usize len)
     @nopanic @noalloc @noescape pub i64 oofsal_close(i32 fd)
-    @nopanic @noalloc @noescape pub i64 oofsal_wait_readable(i32 a, i32 b)
+    @halts(input) @nopanic @noalloc @noescape pub i64 oofsal_wait_readable(i32 a, i32 b)
     @readonly @nopanic @noalloc @noescape
     pub i64 oofsal_stat(#char path, usize len, u8 nofollow, #mut u64 size, #mut u8 kind, #mut u32 permissions, #mut i64 mtime_s, #mut u32 mtime_ns)
     @nopanic @noalloc @noescape pub i64 oofsal_fstat(i32 fd, #mut u64 size, #mut u8 kind, #mut u32 permissions, #mut i64 mtime_s, #mut u32 mtime_ns)
@@ -50,12 +53,12 @@ extern "C" {
     @readonly @nopanic @noalloc @noescape pub i64 oofrt_console_write(i32 fd, #u8 bytes, usize len)
     @nopanic @noalloc @noescape pub i64 oofrt_console_flush()
     @nowait @nopanic @noalloc @noescape pub i64 oofrt_console_print_error()
-    @nopanic @noalloc @noescape pub i64 oofrt_console_read(#mut u8 buf, usize len)
+    @halts(input) @nopanic @noalloc @noescape pub i64 oofrt_console_read(#mut u8 buf, usize len)
     @nowait @nopanic @noalloc pub u8 oofrt_term_is_terminal()
     @nowait @nopanic @noalloc @noescape pub i64 oofrt_term_size(#mut u16 cols, #mut u16 rows)
     @readonly @nopanic @noalloc @noescape pub i64 oofrt_term_enter_raw(#u8 leave, usize len)
     @nopanic @noalloc pub i64 oofrt_term_leave_raw()
-    @nopanic @noalloc pub i64 oofrt_term_wait_input(i64 timeout_ns)
+    @halts(input) @nopanic @noalloc pub i64 oofrt_term_wait_input(i64 timeout_ns)
     @nowait @nopanic @noalloc pub u8 oofrt_term_take_resized()
 
     @nowait @nopanic @noalloc pub u0 oofsal_set_args(i32 argc, #mut #mut char argv)
@@ -74,12 +77,12 @@ extern "C" {
     @readonly @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_bind(i32 fd, #u64 addr)
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_net_bind_unix(i32 fd, #char path, usize len)
     @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_listen(i32 fd, u32 backlog)
-    @nopanic @noalloc @noescape pub i64 oofsal_net_accept(i32 fd, #mut u64 peer)
+    @halts(input) @nopanic @noalloc @noescape pub i64 oofsal_net_accept(i32 fd, #mut u64 peer)
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_net_connect(i32 fd, #u64 addr, i64 timeout_ns)
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_net_connect_unix(i32 fd, #char path, usize len)
-    @nopanic @noalloc @noescape pub i64 oofsal_net_recv(i32 fd, #mut u8 buf, usize len, u8 peek)
+    @halts(input) @nopanic @noalloc @noescape pub i64 oofsal_net_recv(i32 fd, #mut u8 buf, usize len, u8 peek)
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_net_send(i32 fd, #u8 bytes, usize len)
-    @nopanic @noalloc @noescape pub i64 oofsal_net_recv_from(i32 fd, #mut u8 buf, usize len, u8 peek, #mut u64 from)
+    @halts(input) @nopanic @noalloc @noescape pub i64 oofsal_net_recv_from(i32 fd, #mut u8 buf, usize len, u8 peek, #mut u64 from)
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_net_send_to(i32 fd, #u8 bytes, usize len, #u64 to)
     @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_close(i32 fd)
     @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_shutdown(i32 fd, u8 how)

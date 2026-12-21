@@ -1,0 +1,20 @@
+// Every holder of `S` halts, so the wait for its lock ends.
+use std.io
+use std.thread
+
+sync u32 S = 0
+
+@halts u0 add() {
+    lock S as mut v { v += 1 }
+}
+
+@halts u32 get() {
+    lock S as v { return v }
+}
+
+u8 main() {
+    t := thread::spawn add()
+    io::println(get())
+    t->join()
+    0
+}
