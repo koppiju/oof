@@ -17,10 +17,10 @@ u0 stream(&mut net::Socket l, &mut net::Socket c) !net::NetErr {
     mut s, peer := l.accept()!
     io::println(f"peer: family {peer.family}, address {peer.lo:#x}")
     served(&mut s, l, c) catch e {
-        s->close() catch {}
+        s->try_close() catch {}
         oof e
     }
-    s->close()!
+    s->try_close()!
 }
 
 u0 served(&mut net::Socket s, &net::Socket l, &mut net::Socket c) !net::NetErr {
@@ -52,16 +52,16 @@ u0 lookup() !net::NetErr {
 u8 main() {
     mut l := net::open(net::Domain::V4, net::Kind::Stream, false)!!
     mut c := net::open(net::Domain::V4, net::Kind::Stream, false) catch e {
-        l->close() catch {}
+        l->try_close() catch {}
         io::println(f"open: {e}")
         return 1
     }
     stream(&mut l, &mut c) catch e { io::println(f"stream: {e}") }
     options(&mut c) catch e { io::println(f"options: {e}") }
-    c->close()!!
+    c->try_close()!!
     fd := l->into_fd()
     l2 := unsafe net::Socket::from_fd(fd)
-    l2->close()!!
+    l2->try_close()!!
     lookup() catch e { io::println(f"lookup: {e}") }
     0
 }

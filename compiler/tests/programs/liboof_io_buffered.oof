@@ -15,7 +15,7 @@ u0 write_lines(Path path) !IoErr {
     for i in 0..3000 { w.write_line(f"line {i}")! }
     w.write_text("crlf\r\nlast")!
     f := w->finish()!
-    f->close()!
+    f->try_close()!
 }
 
 // Reads the lines back; returns the reader's file.
@@ -48,7 +48,7 @@ u64 read_bytes(File file, usize chunk) !IoErr {
         if got == 0 { break }
         total += got as u64
     }
-    r->into_inner()->close()!
+    r->into_inner()->try_close()!
     total
 }
 
@@ -56,7 +56,7 @@ u0 run(Path dir) !IoErr {
     name := dir.join("lines.txt")
     Path path = name
     write_lines(path)!
-    read_lines(File::open(path)!)->close()!
+    read_lines(File::open(path)!)->try_close()!
     io::println(f"bytes in chunks of 7: {read_bytes(File::open(path)!, 7)!}")
     io::println(f"bytes in chunks of 10000: {read_bytes(File::open(path)!, 10000)!}")
     path.remove_file()!

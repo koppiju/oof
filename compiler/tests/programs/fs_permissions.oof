@@ -8,7 +8,7 @@ u8 main() {
     Path p = "fs_permissions.txt"
     mut f := OpenOptions().write().create().truncate().mode(Permissions::from_mode(0o600)).open(p)!!
     f.set_permissions(Permissions::from_mode(0o640))!!
-    f->close()!!
+    f->close()
     mut perm := p.metadata()!!.permissions
     io::println(f"mode {perm.mode() == 0o640}, readonly {perm.readonly()}")
     io::println(f"owner reads {perm.readable(Who::Owner)}, writes {perm.writable(Who::Owner)}, runs {perm.executable(Who::Owner)}")

@@ -31,50 +31,50 @@ u0 run(Path dir) !IoErr {
     Path a = a_name
     mut f := File::create(a)!
     greet(&mut f, "file") catch e {
-        f->close() catch {}
+        f->drop()
         oof e
     }
     f.write_all([49u8, 50, 51][..]) catch e {
-        f->close() catch {}
+        f->drop()
         oof e
     }
-    f->close()!
+    f->try_close()!
 
     // whole file as text, then as bytes
     mut g := File::open(a)!
     mut [char] text = new [char]
     g.read_text_to_end(&mut text) catch e {
-        g->close() catch {}
+        g->drop()
         oof e
     }
-    g->close()!
+    g->try_close()!
     io::print(f"text: {text}\n")
 
     mut h := File::open(a)!
     mut [u8; 5] head = [0; 5]
     h.read_exact(&mut head) catch e {
-        h->close() catch {}
+        h->drop()
         oof e
     }
     mut [u8] rest = new [u8]
     h.read_to_end(&mut rest) catch e {
-        h->close() catch {}
+        h->drop()
         oof e
     }
     io::println(f"head {head[0]} {head[4]}, rest {rest.len} bytes")
     // at the end: read_exact reports the early end
     mut [u8; 1] one = [0]
     h.read_exact(&mut one) catch e { io::println(f"read_exact at the end: {e} {e == EndErr::UNEXPECTED_END}") }
-    h->close()!
+    h->try_close()!
 
     // copy the file to standard output through the generic pump
     mut src := File::open(a)!
     mut out := io::stdout()
     copied := pump(&mut src, &mut out) catch e {
-        src->close() catch {}
+        src->drop()
         oof e
     }
-    src->close()!
+    src->try_close()!
     io::println(f"\n{copied} bytes copied")
     greet(&mut out, "console")!
 

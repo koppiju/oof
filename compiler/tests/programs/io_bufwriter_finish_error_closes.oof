@@ -10,7 +10,7 @@ u0 write_buffered(Path p) !IoErr {
     mut w := BufWriter(File::open(p)!)
     w.write_text("never written")!
     f := w->finish()!          // fails: the writer and the file are given up
-    f->close()!
+    f->try_close()!
 }
 
 // Writes through a buffer into a file opened for writing: `finish` returns the file, which is closed.
@@ -18,7 +18,7 @@ u0 write_ok(Path p) !IoErr {
     mut w := BufWriter(File::create(p)!)
     w.write_line("written")!
     f := w->finish()!
-    f->close()!
+    f->try_close()!
 }
 
 usize open_descriptors() {
@@ -31,7 +31,7 @@ u8 main() {
     write_ok(p)!!
     mut f := File::open(p)!!
     io::print(f.read_text())
-    f->close()!!
+    f->close()
     before := open_descriptors()
     mut failures := 0
     for _ in 0..20 {

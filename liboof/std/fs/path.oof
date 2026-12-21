@@ -391,7 +391,7 @@ u0 empty_tree(sal_fs::DirHandle root, &mut [sal_fs::DirHandle] dirs) !FsErr {
             if some(child) = opened { descend(child, name, dirs, &mut frames)! }
         } else {
             // emptied: close it and remove it from its parent (the root is removed by the caller)
-            dir->close()!
+            dir->try_close()!
             mut up := dirs.pop() ?? return
             up.remove_dir(frame.name) catch e {
                 dirs.push(up)
@@ -436,7 +436,7 @@ u0 remove_files(&mut sal_fs::DirHandle dir, &mut [[char]] subdirs) !FsErr {
     mut stream := dir.entries()!
     mut names := new [[char]]
     read_names(&mut stream, &mut names)!
-    stream->close()!
+    stream->try_close()!
     for name in names {
         dir.remove_file(name) catch e {
             if e != FsErr::IS_DIR { oof e }
@@ -454,7 +454,7 @@ u64 copy(Path from, Path to) !FsErr {
     mut dst := fs::OpenOptions().write().create().truncate().mode(m.permissions).open(to)!
     n := copy_rest(&mut src, &mut dst, m.permissions)!
     src->drop()
-    dst->close()!
+    dst->try_close()!
     n
 }
 
@@ -505,7 +505,7 @@ u64 copy_buffered(&mut File from, &mut File to) !FsErr {
     mut d := sal_fs::open_dir(p)!
     mut entries := new [DirEntry]
     read_entries(p, &mut d, &mut entries)!
-    d->close()!
+    d->try_close()!
     entries
 }
 

@@ -109,6 +109,14 @@ impl<'p> Checker<'p> {
             }
             _ => (self.trait_members_named(ty, &name.name, true), Vec::new()),
         };
+        let try_name = format!("try_{}", name.name);
+        let try_form = match self.kind_of(ty) {
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
+                let fs = self.program.assoc_fns(def, &try_name);
+                fs.into_iter().find(|f| self.fns.get(f).is_some_and(|s| s.receiver.is_none() && s.errset.is_some()))
+            }
+            _ => None,
+        };
         let d = if let Some(m) = methods.first() {
             let label = self.def_label(*m, format!("`{}` is declared here as a method", name.name));
             let title = format!("replace `->` by `.`: the method `{}` links to its receiver", name.name);
@@ -117,6 +125,15 @@ impl<'p> Checker<'p> {
             let label =
                 self.def_label(*f, format!("`{}` is declared here; its first parameter is not `Self`", name.name));
             d.with_label(label).hint(format!("call it as `{}::{}(..)`", ts, name.name))
+        } else if let Some(f) = try_form {
+            // a handle of `sal` is closed with `try_close`; the panicking `close` is a convenience of `std` (D218)
+            let label = self.def_label(f, format!("`{try_name}` is declared here; it returns its error"));
+            d.with_label(label)
+                .note(format!(
+                    "`{ts}` has no `{}`, only `{try_name}`, which returns the error of its rare failure",
+                    name.name
+                ))
+                .fix(Fix::replace(format!("call `{try_name}` and handle its error"), name.span, try_name))
         } else if matches!(self.kind_of(ty), TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Slice { .. }) {
             d.note("`->` does not dereference: it moves the value before it, here a link or an owner")
                 .hint(format!("call a function of `{ts}` itself, or use `.` to call a method of its target"))

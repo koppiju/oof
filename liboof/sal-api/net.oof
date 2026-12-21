@@ -48,7 +48,7 @@ pub enum Opt(
     MulticastTtl, RecvBuffer, SendBuffer,
 )
 
-/// An open socket. Linear: it must be closed with `s->close()`.
+/// An open socket. Linear: it must be closed with `s->try_close()`.
 @linear
 pub struct Socket
 
@@ -155,9 +155,9 @@ impl Socket {
     @nowait @nopanic @noalloc
     pub u0 mut.membership(u1 join, SockAddr group, SockAddr iface) !NetErr
 
-    /// Closes the socket. The handle is released also when closing fails.
+    /// Closes the socket: `s->try_close()`. The handle is released also when closing fails.
     @nowait @nopanic @noalloc
-    pub u0 close(Self s) !NetErr
+    pub u0 try_close(Self s) !NetErr
 
     /// Gives the socket up: closes it and ignores a failure. Runs by itself where an error leaves a function that
     /// still holds the socket (`@implicit(on_error)`); call it as `s->drop()` to give one up on purpose.

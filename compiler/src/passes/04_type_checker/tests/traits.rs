@@ -253,7 +253,7 @@ fn methods_of_traits_of_unloaded_modules_are_named_with_the_import() {
 #[test]
 fn stream_traits_are_in_the_prelude() {
     let read = "use std.fs\nu8 main() {\n mut f := fs::File::open(\"a\")!!\n mut [u8] out = []\n f.read_to_end(&mut out)!!\n \
-                f->close()!!\n 0\n}\n";
+                f->close()\n 0\n}\n";
     ok(read);
     ok(&format!("use std.io::{{ Read }}\n{read}"));
     ok("use std.io\nu8 main() {\n mut out := io::stdout()\n out.write_text(\"hi\")!!\n 0\n}\n");
@@ -294,8 +294,8 @@ fn errors_with_std_module(module: &str, src: &str) -> Vec<String> {
 /// `sal` that it re-exports (`File::open` in `std.fs`), but neither a constructor nor a destructor.
 #[test]
 fn inherent_impls_of_other_modules_types() {
-    ok("use std.fs::{ File }\nu8 main() {\n f := File::create(\"a\")!!\n f->close()!!\n 0\n}\n");
-    ok("use std.fs\nu8 main() {\n f := fs::File::append(\"a\")!!\n f->close()!!\n 0\n}\n");
+    ok("use std.fs::{ File }\nu8 main() {\n f := File::create(\"a\")!!\n f->close()\n 0\n}\n");
+    ok("use std.fs\nu8 main() {\n f := fs::File::append(\"a\")!!\n f->close()\n 0\n}\n");
     let foreign = "must be in the module that declares its type";
     err("use std.fs::{ File }\nimpl File { pub u0 touch() {} }\nu8 main() { 0 }", foreign);
     let program = "use std.probe::{ File }\nu8 main() { File::one() as u8 }\n";

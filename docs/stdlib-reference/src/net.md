@@ -15,14 +15,15 @@ u0 fetch() !NetErr {
     mut [char; 4096] buf = ['\0'; 4096]
     n := s.read(&mut buf) catch { 0 }
     if n <= buf.len { io::println(buf[..n]) }
-    s->close()!
+    s->close()                                             // panics if closing fails
 }
 ```
 
 ## Conventions
 
-- **Sockets are linear.** `TcpStream`, `TcpListener`, `UdpSocket`, `UnixStream` and `UnixListener` must be closed
-  with `s->close()`, which can fail; the descriptor is released also then. Forgetting to close one is a compile
+- **Sockets are linear.** `TcpStream`, `TcpListener`, `UdpSocket`, `UnixStream` and `UnixListener` must be closed:
+  with `s->close()`, which panics if closing fails (rare, D218), or with `s->try_close()`, which returns `NetErr`
+  (*since 0.0.9*); the descriptor is released also then. Forgetting to close one is a compile
   error. An error that leaves a function closes its sockets (their `@implicit(on_error)` destructor `drop`, *since
   0.0.9*), and `s->drop()` gives a socket up on purpose, ignoring a failure.
 - **Errors** are the ids of `NetErr` (re-exported from `sal.net`), the same at every layer:
@@ -121,7 +122,7 @@ with the port, in the order the system prefers them, through `getaddrinfo`. It b
 | `.local_addr()` | the address, with the port the system picked for port 0 |
 | `.set_nonblocking(u1)` | `accept` fails with `WOULD_BLOCK` instead of waiting |
 | `.take_error()` | the pending error (`?NetErr`), cleared |
-| `->close()` | connections not accepted yet are refused |
+| `->close()`, `->try_close()` | connections not accepted yet are refused |
 
 ### `TcpStream`
 
@@ -144,7 +145,7 @@ with the port, in the order the system prefers them, through `getaddrinfo`. It b
 | `.set_nonblocking(u1)` | |
 | `.set_ttl(u32)`, `.ttl()` | IPv4 time to live / IPv6 hop limit |
 | `.take_error()` | the pending error, cleared |
-| `->close()` | |
+| `->close()`, `->try_close()` | |
 
 ## UDP: `UdpSocket`
 
@@ -160,7 +161,7 @@ with the port, in the order the system prefers them, through `getaddrinfo`. It b
 | `.join_multicast(Ipv6Addr group, u32 iface)`, `.leave_multicast(..)` | IPv6 groups on the interface with that index (0: the system's choice) |
 | `.set_multicast_loop(u1)`, `.multicast_loop()`, `.set_multicast_ttl(u32)`, `.multicast_ttl()` | |
 | `.set_ttl(u32)`, `.ttl()`, timeouts, `.set_nonblocking(u1)`, `.take_error()` | as for `TcpStream` |
-| `->close()` | |
+| `->close()`, `->try_close()` | |
 
 ## Unix domain sockets
 
@@ -173,7 +174,7 @@ with the port, in the order the system prefers them, through `getaddrinfo`. It b
 | `listener.accept()` | the connection's `UnixStream` |
 | `UnixStream::connect([]char path)` | `NOT_FOUND` without a socket there, `REFUSED` if nobody listens |
 | `.read`, `.write`, `.write_all`, `Read` and `Write`, `.shutdown`, timeouts, `.set_nonblocking` | as for `TcpStream` |
-| `->close()` | closing a listener does not remove its file |
+| `->close()`, `->try_close()` | closing a listener does not remove its file |
 
 ## Event loops: `PollSet`
 

@@ -5,6 +5,6 @@ use std.fs::{ OpenOptions, Path, Permissions }
 u8 main() {
     Path p = "never-created.txt"
     f := OpenOptions().write().create().mode(0o644).open(p)!!
-    f->close()!!
+    f->close()
     0
 }

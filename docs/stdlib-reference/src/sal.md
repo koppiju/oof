@@ -99,10 +99,10 @@ that is too small); `UNSUPPORTED`: the file system does not support the operatio
 | `@copy pub enum Seek(Start(u64 offset), Current(i64 offset), End(i64 offset))` | A position for `File::seek`: an offset from the start, from the current position or from the end. |
 | `@copy @impl(Fmt, Eq) pub enum FileKind(File, Dir, Symlink, Other)` | What a path names: a regular file, a directory, a symbolic link (only where links are not followed), anything else (a device, a pipe, a socket). |
 | `@copy @impl(Fmt) pub struct Metadata(pub u64 size, pub FileKind kind, pub Permissions permissions, pub i64 modified_s, pub u32 modified_ns)` | The size in bytes, the kind, the permissions (*since 0.0.9*; `permissions.mode()` gives the POSIX bits, e.g. `0o644`) and the time of the last modification (seconds and nanoseconds since 1970-01-01 UTC). |
-| `@linear pub struct File` | An open file or pipe end. Linear: it must be closed with `f->close()`. |
-| `@linear pub struct Dir` | An open directory, read entry by entry with `next`. Linear: it must be closed with `d->close()`. |
+| `@linear pub struct File` | An open file or pipe end. Linear: it must be closed with `f->try_close()` (or `f->close()` of `std.fs`). |
+| `@linear pub struct Dir` | An open directory, read entry by entry with `next`. Linear: it must be closed with `d->try_close()`. |
 | `@copy pub struct DirEntry(pub usize name_len, pub ?FileKind kind)` | An entry of a directory: the length of its name, which `next` wrote into the caller's buffer, and its kind as the listing reports it (`d_type`; a link is not followed), or `none` where the file system does not report kinds in listings (`DT_UNKNOWN`): `symlink_metadata` tells it then (*optional since 0.0.8*). |
-| `@linear pub struct DirHandle` | An open directory by which its entries are listed, opened and removed relative to it, never through a symbolic link (`openat`, `unlinkat`). Names given to it are single entries (not empty, not `.` or `..`, without `/`; `INVALID` otherwise), so it never reaches outside its directory, whatever another process does to the paths meanwhile. Linear: it must be closed with `h->close()`. *Since 0.0.8.* |
+| `@linear pub struct DirHandle` | An open directory by which its entries are listed, opened and removed relative to it, never through a symbolic link (`openat`, `unlinkat`). Names given to it are single entries (not empty, not `.` or `..`, without `/`; `INVALID` otherwise), so it never reaches outside its directory, whatever another process does to the paths meanwhile. Linear: it must be closed with `h->try_close()`. *Since 0.0.9.* |
 
 ### Functions
 
@@ -130,7 +130,7 @@ Every function can fail with `FsErr`. Paths are byte strings passed to the syste
 | `pub u0 mut.set_permissions(Permissions p) !FsErr` | Sets the permissions of the open file (`fchmod`). *Since 0.0.9.* |
 | `pub usize mut.copy_range_to(&mut File to, usize max) !FsErr` | Copies at most `max` bytes from the position of this file to that of `to` inside the system and moves both positions (`copy_file_range` on Linux); returns the bytes copied, 0 at the end (and for files of `/proc`, whose size the system reports as 0: finish through a buffer after a 0). `UNSUPPORTED` where the system cannot copy these files this way: every system but Linux, special files, a destination in append mode, different file systems before Linux 5.19; copy through a buffer then. *Since 0.0.8.* |
 | `pub File .try_clone() !FsErr` | A second handle to the same open file (`fcntl` with `F_DUPFD_CLOEXEC`), which the caller must close as well: both share the position and the open flags. *Since 0.0.8.* |
-| `pub u0 close(Self f) !FsErr` | `f->close()`: closes the file. The handle is released also when closing fails; an error then means that written data may be lost. |
+| `pub u0 try_close(Self f) !FsErr` | `f->try_close()`: closes the file (named `close` before 0.0.9; `std.fs` adds a `close` that panics on a failure). The handle is released also when closing fails; an error then means that written data may be lost. |
 | `pub u8 wait_readable(&File a, &File b) !FsErr` | Waits until `a` or `b` can be read without blocking (data, the end of the file, or an error to report): bit 0 of the result for `a`, bit 1 for `b`. For reading two pipes without one of them filling up while the reader waits on the other. |
 | `pub Metadata metadata([]char path) !FsErr` | The metadata of `path`, following symbolic links. |
 | `pub Metadata symlink_metadata([]char path) !FsErr` | The metadata of `path` itself, also if it is a symbolic link. |
@@ -145,13 +145,13 @@ Every function can fail with `FsErr`. Paths are byte strings passed to the syste
 | `pub u0 create_dir([]char path) !FsErr` | Creates the directory `path`; its parent must exist. |
 | `pub Dir open_dir([]char path) !FsErr` | Opens the directory `path` for reading its entries. |
 | `pub ?DirEntry mut.next([]mut char name) !FsErr` | The next entry other than `.` and `..`, or `none` after the last one. Its name is written to the start of `name` (`INVALID` if it does not fit; 256 bytes always suffice). |
-| `pub u0 close(Self d) !FsErr` | `d->close()`: closes the directory; the handle is released also when closing fails. |
+| `pub u0 try_close(Self d) !FsErr` | `d->try_close()`: closes the directory; the handle is released also when closing fails. |
 | `pub DirHandle open_dir_handle([]char path) !FsErr` | Opens the directory `path` as a handle, not through a symbolic link at its last component (`O_DIRECTORY \| O_NOFOLLOW`): `NOT_DIR` for a link or a non-directory. *Since 0.0.8.* |
 | `pub DirHandle .open_subdir([]char name) !FsErr` | Opens the subdirectory `name` as a handle, not following a link (`openat`): `NOT_DIR` if it is no directory, also for a link to one. *Since 0.0.8.* |
 | `pub Dir .entries() !FsErr` | A stream over the entries from the first one (`fdopendir` on a duplicate of the descriptor, so the handle stays usable). *Since 0.0.8.* |
 | `pub u0 mut.remove_file([]char name) !FsErr` | Removes the entry `name` that is no directory: a file, or a link itself, never its target (`unlinkat`); `IS_DIR` for a directory. *Since 0.0.8.* |
 | `pub u0 mut.remove_dir([]char name) !FsErr` | Removes the empty subdirectory `name` (`unlinkat` with `AT_REMOVEDIR`); `NOT_DIR` for a link. *Since 0.0.8.* |
-| `pub u0 close(Self h) !FsErr` | `h->close()`: closes the handle; it is released also when closing fails. *Since 0.0.8.* |
+| `pub u0 try_close(Self h) !FsErr` | `h->try_close()`: closes the handle; it is released also when closing fails. *Since 0.0.9.* |
 
 ## sal.env
 
@@ -282,13 +282,13 @@ errset NetErr ( REFUSED, RESET, ABORTED, TIMED_OUT, ADDR_IN_USE, ADDR_NOT_AVAILA
 | `?NetErr s.take_error()` | the pending error (`SO_ERROR`), cleared |
 | `s.membership(u1 join, SockAddr group, SockAddr iface)` | multicast groups (IPv6: the interface index in `iface.scope_id`) |
 | `i32 s.fd()`, `i32 s->into_fd()`, `unsafe Socket from_fd(i32)` | raw descriptors |
-| `s->close()` | consumes the handle (released also on failure) |
+| `s->try_close()` | consumes the handle (released also on failure) |
 | `usize poll([]i32 fds, []u8 interest, []mut u8 ready, i64 timeout_ns)` | readiness of several descriptors (`READABLE`, `WRITABLE`; `HANGUP`, `ERROR` in `ready`) |
 | `Lookup resolve([]char host, u16 port, Kind)`, `?SockAddr l.next()`, `l->close()` | name resolution (`getaddrinfo`), read address by address |
 
 `SockAddr` is the port-independent form of an address: `family` 4 or 6 (0: none, as for the peer of a Unix socket),
 the IP address in `hi` and `lo` (IPv4 in the low 32 bits of `lo`). The functions that cannot wait (`open`, `bind`,
-`listen`, `shutdown`, the addresses and options, `close`) are `@nowait @nopanic @noalloc`; `accept`, `connect`, the
+`listen`, `shutdown`, the addresses and options, `try_close`) are `@nowait @nopanic @noalloc`; `accept`, `connect`, the
 transfers, `poll` and `resolve` may wait.
 
 The port maps the differences between Linux and macOS in a C helper (`sal_posix_net.c`, compiled only into programs

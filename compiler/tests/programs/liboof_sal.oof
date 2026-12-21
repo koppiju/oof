@@ -48,10 +48,10 @@ u0 write_and_read(&mut fs::File f) !fs::FsErr {
 u0 shared_position(&mut fs::File f) !fs::FsErr {
     mut g := f.try_clone()!
     discard g.seek(fs::Seek::Start(1)) catch e {
-        g->close() catch {}
+        g->try_close() catch {}
         oof e
     }
-    g->close()!
+    g->try_close()!
     io::println(f"clone moved the position to {f.position()!}")
 }
 
@@ -69,22 +69,22 @@ u0 copies_inside([]char from) !fs::FsErr {
 ?usize copy_inside([]char from, []char to, fs::OpenFlags flags) !fs::FsErr {
     mut src := fs::open(from, fs::OpenFlags(true, false, false, false, false, false, fs::Permissions::from_mode(0)))!
     mut dst := fs::open(to, flags) catch e {
-        src->close() catch {}
+        src->try_close() catch {}
         oof e
     }
     mut u1 unsupported = false
     copied := src.copy_range_to(&mut dst, 100) catch e {
         if e != fs::FsErr::UNSUPPORTED {
-            src->close() catch {}
-            dst->close() catch {}
+            src->try_close() catch {}
+            dst->try_close() catch {}
             oof e
         }
         unsupported = true
         0
     }
     // the source is only read: closing it loses nothing
-    src->close() catch {}
-    dst->close()!
+    src->try_close() catch {}
+    dst->try_close()!
     fs::remove_file(to)!
     if unsupported { return none }
     copied
@@ -94,10 +94,10 @@ u0 files() !fs::FsErr {
     path := temp_path("data.txt")
     mut f := fs::open(path, fs::OpenFlags(true, true, true, true, false, false, fs::Permissions::from_mode(0o600)))!
     write_and_read(&mut f) catch e {
-        f->close() catch {}
+        f->try_close() catch {}
         oof e
     }
-    f->close()!
+    f->try_close()!
     m := fs::metadata(path)!
     io::println(f"size {m.size}, kind {m.kind}")
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))!
@@ -115,7 +115,7 @@ u0 files() !fs::FsErr {
         io::println(f"create_new on an existing file: {e}")
         fs::remove_file(path)!
         return
-    }->close()!
+    }->try_close()!
 }
 
 u0 directories() !fs::FsErr {
@@ -125,10 +125,10 @@ u0 directories() !fs::FsErr {
     mut d := fs::open_dir(dir)!
     mut [char; 256] name = ['\0'; 256]
     n := d.next(&mut name) catch e {
-        d->close() catch {}
+        d->try_close() catch {}
         oof e
     }
-    d->close()!
+    d->try_close()!
     io::println(f"empty directory has an entry: {n != none}")
     fs::remove_dir(dir)!
     fs::remove_dir(dir) catch e { io::println(f"remove twice: {e}") }
@@ -141,13 +141,13 @@ usize count_entries(fs::Dir d) !fs::FsErr {
     mut usize n = 0
     loop {
         e := stream.next(&mut name) catch e {
-            stream->close() catch {}
+            stream->try_close() catch {}
             oof e
         }
         if e == none { break }
         n += 1
     }
-    stream->close()!
+    stream->try_close()!
     n
 }
 
@@ -158,14 +158,14 @@ u0 refused_subdir(&fs::DirHandle h, []char name) {
         return
     }
     io::println("unexpected: opened")
-    sub->close() catch {}
+    sub->try_close() catch {}
 }
 
 // The operations of the directory handle `h` on `dir`, which holds the directory `sub` and the file `file`.
 // `outside` is a directory with the file `kept` that no operation may reach.
 u0 handle_operations(&mut fs::DirHandle h, []char dir, []char outside) !fs::FsErr {
     io::println(f"entries {count_entries(h.entries()!)!}, listed again {count_entries(h.entries()!)!}")
-    h.open_subdir("sub")!->close()!
+    h.open_subdir("sub")!->try_close()!
     refused_subdir(h, "file")
     refused_subdir(h, "..")
     refused_subdir(h, "sub/x")
@@ -188,20 +188,20 @@ u0 directory_handles() !fs::FsErr {
     outside := temp_path("outside")
     fs::create_dir(dir)!
     fs::create_dir(outside)!
-    fs::open(f"{outside}/kept", fs::OpenFlags(false, true, true, false, false, false, fs::Permissions::from_mode(0o666)))!->close()!
+    fs::open(f"{outside}/kept", fs::OpenFlags(false, true, true, false, false, false, fs::Permissions::from_mode(0o666)))!->try_close()!
     fs::create_dir(f"{dir}/sub")!
-    fs::open(f"{dir}/file", fs::OpenFlags(false, true, true, false, false, false, fs::Permissions::from_mode(0o666)))!->close()!
+    fs::open(f"{dir}/file", fs::OpenFlags(false, true, true, false, false, false, fs::Permissions::from_mode(0o666)))!->try_close()!
     fs::symlink(dir, f"{outside}/link")!
     discard fs::open_dir_handle(f"{outside}/link") catch e {
         io::println(f"open_dir_handle of a link: {e}")
         fs::open_dir_handle(dir)!
-    }->close()!
+    }->try_close()!
     mut h := fs::open_dir_handle(dir)!
     handle_operations(&mut h, dir, outside) catch e {
-        h->close() catch {}
+        h->try_close() catch {}
         oof e
     }
-    h->close()!
+    h->try_close()!
     fs::remove_dir(dir)!
     fs::remove_file(f"{outside}/link")!
     fs::remove_file(f"{outside}/kept")!
@@ -224,7 +224,7 @@ u0 open_missing([]char path) {
         return
     }
     io::println("unexpected: opened")
-    f->close() catch {}
+    f->try_close() catch {}
 }
 
 u8 main() {

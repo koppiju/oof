@@ -13,8 +13,9 @@ use crate::datastructures::ir::hir::{self, ExprId, ExprKind, Handler, LocalKind}
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::resolver::Binding;
 use crate::passes::type_checker::{Checker, path_str};
-use crate::utils::diag::Fix;
+use crate::utils::diag::{Diag, Fix};
 
 /// A checked call of a fallible function.
 struct FallibleCall {
@@ -91,6 +92,13 @@ impl<'p> Checker<'p> {
                     what, ts, hint
                 );
                 let d = self.err(e.span, msg).note("only a call of a function with an error set clause (`!E`) can fail");
+                let d = match self.try_form_hint(d, call, e) {
+                    Ok(explained) => {
+                        self.emit(explained);
+                        return None;
+                    }
+                    Err(d) => d,
+                };
                 let remove = format!("remove {what}: the value cannot fail");
                 let d = match operator {
                     Some(span) if unwrap => d.fix(Fix::replace("replace `!!` by `?!`", span, "?!")),
@@ -100,6 +108,55 @@ impl<'p> Checker<'p> {
                 self.emit(d);
                 None
             }
+        }
+    }
+
+    /// `d`, the error that the handled expression `e` (checked as `call`) cannot fail, explained for a call of a
+    /// function `f` that panics on a rare failure while its sibling `try_f` returns the error (D218: `f->close()`
+    /// and `f->try_close()`): the note says so, and the fix calls `try_f`, keeping the handler. `d` unchanged as
+    /// the error for other expressions.
+    fn try_form_hint(&mut self, d: Diag, call: ExprId, e: &ast::Expr) -> Result<Diag, Diag> {
+        let Some(f) = hir::called_fn(&self.b.exprs, call) else { return Err(d) };
+        let name = self.program.def(f).name.clone();
+        let try_name = format!("try_{name}");
+        let Some(sibling) = self.try_sibling(f, &try_name) else { return Err(d) };
+        let name_span = match &unparen(e).kind {
+            ast::ExprKind::MethodCall { name, .. } => Some(name.span),
+            ast::ExprKind::Call { callee, .. } => match &callee.kind {
+                ast::ExprKind::Path { path, .. } => path.segments.last().map(|s| s.span),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(name_span) = name_span else { return Err(d) };
+        let label = format!("`{try_name}` is declared here: it returns the error instead");
+        Ok(
+            d.with_label(self.def_label(sibling, label))
+                .note(format!(
+                    "`{name}` has no error set: its failure is rare, so it panics with the error instead of returning \
+                     it, and `{try_name}` returns it"
+                ))
+                .fix(Fix::replace(format!("call `{try_name}` to handle the error"), name_span, try_name)),
+        )
+    }
+
+    /// The fallible function `try_name` next to `f`: a member of the same type for an associated function or
+    /// method, else a function of the same module.
+    fn try_sibling(&mut self, f: DefId, try_name: &str) -> Option<DefId> {
+        let fallible = |c: &Self, d: DefId| c.fns.get(&d).is_some_and(|sig| sig.errset.is_some());
+        let self_ty = self.fns.get(&f).and_then(|sig| sig.self_ty);
+        if let Some(ty) = self_ty {
+            let owner = match self.kind_of(ty) {
+                TyKind::Struct { def, .. } | TyKind::Enum { def, .. } | TyKind::Ext { def, .. } => def,
+                _ => return None,
+            };
+            return self.program.assoc_fns(owner, try_name).into_iter().find(|d| fallible(self, *d));
+        }
+        let module = self.program.def(f).module;
+        match self.program.module(module).names.get(try_name) {
+            Some(Binding::Def(d)) if fallible(self, *d) => Some(*d),
+            Some(Binding::Fns(fs)) => fs.iter().copied().find(|d| fallible(self, *d)),
+            _ => None,
         }
     }
 

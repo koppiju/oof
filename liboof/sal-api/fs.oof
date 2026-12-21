@@ -137,7 +137,8 @@ pub enum FileKind(
 @impl(Fmt)
 pub struct Metadata(pub u64 size, pub FileKind kind, pub Permissions permissions, pub i64 modified_s, pub u32 modified_ns)
 
-/// An open file, or one end of a pipe. Linear: every `File` must be closed with `f->close()`; a program that loses one
+/// An open file, or one end of a pipe. Linear: every `File` must be closed with `f->try_close()` (or `f->close()` of
+/// `std.fs`, which panics on a failure); a program that loses one
 /// does not compile. Only one handle owns the descriptor, so a `File` cannot be copied.
 @linear
 pub struct File
@@ -225,13 +226,13 @@ impl File {
     /// both are closed. The new descriptor is not inherited by started programs. Errors: `TOO_MANY`, `OTHER`.
     pub File .try_clone() !FsErr
 
-    /// Closes the file: `f->close()`. Consumes the handle, which is released also when closing fails; an error then
-    /// means that written data may be lost.
-    pub u0 close(Self f) !FsErr
+    /// Closes the file: `f->try_close()`. Consumes the handle, which is released also when closing fails; an error
+    /// then means that written data may be lost. `std.fs` adds `f->close()`, which panics on that rare failure.
+    pub u0 try_close(Self f) !FsErr
 
     /// Gives the file up: closes it and ignores a failure. Runs by itself where an error leaves a function that
     /// still holds the file (`@implicit(on_error)`); call it as `f->drop()` to give a file up on purpose. Use
-    /// `close` where the result matters: a failed close of a written file means that data may be lost.
+    /// `try_close` where the result matters: a failed close of a written file means that data may be lost.
     @implicit(on_error) pub u0 drop(Self self)
 }
 
@@ -285,7 +286,7 @@ pub u0 rename([]char from, []char to) !FsErr
 /// Creates the directory `path`; its parent must exist (`NOT_FOUND` otherwise). `EXISTS` if `path` exists already.
 pub u0 create_dir([]char path) !FsErr
 
-/// An open directory, read entry by entry with `next`. Linear: it must be closed with `d->close()`.
+/// An open directory, read entry by entry with `next`. Linear: it must be closed with `d->try_close()`.
 @linear
 pub struct Dir
 
@@ -304,8 +305,8 @@ impl Dir {
     /// (the entry says how long it is); `INVALID` if it does not fit. 256 bytes always suffice.
     pub ?DirEntry mut.next([]mut char name) !FsErr
 
-    /// Closes the directory: `d->close()`. Consumes the handle, which is released also when closing fails.
-    pub u0 close(Self d) !FsErr
+    /// Closes the directory: `d->try_close()`. Consumes the handle, which is released also when closing fails.
+    pub u0 try_close(Self d) !FsErr
 
     /// Gives the directory up: closes it and ignores a failure. Runs by itself where an error leaves a function that
     /// still holds the directory (`@implicit(on_error)`); call it as `d->drop()` to give one up on purpose.
@@ -316,7 +317,7 @@ impl Dir {
 /// this directory, whatever happens to the path it was opened by. A name is a single entry: not empty, not `.` or `..`,
 /// without `/` (`INVALID` otherwise), so a handle never reaches outside its directory, and symbolic links are never
 /// followed. For walking a tree that another process may change at the same time (`Path::remove_dir_all`). Linear: it
-/// must be closed with `h->close()`.
+/// must be closed with `h->try_close()`.
 @linear
 pub struct DirHandle
 
@@ -345,8 +346,8 @@ impl DirHandle {
     /// link), `NOT_FOUND`, `DENIED`, `BUSY`, `INVALID` (no single entry name), `OTHER`.
     pub u0 mut.remove_dir([]char name) !FsErr
 
-    /// Closes the handle: `h->close()`. Consumes it, which is released also when closing fails.
-    pub u0 close(Self h) !FsErr
+    /// Closes the handle: `h->try_close()`. Consumes it, which is released also when closing fails.
+    pub u0 try_close(Self h) !FsErr
 
     /// Gives the handle up: closes it and ignores a failure. Runs by itself where an error leaves a function that
     /// still holds the handle (`@implicit(on_error)`); call it as `h->drop()` to give one up on purpose.
