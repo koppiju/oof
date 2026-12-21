@@ -142,6 +142,8 @@ pub struct LangItems {
     pub ordering: Option<DefId>,
     /// `std.range::Range[T]`, the value of a range expression `lo..hi` outside of a `for` loop head, an index and `in`
     pub range: Option<DefId>,
+    /// `std.test::any`, which makes a mutable global an input of a test (if the program uses `std.test`)
+    pub test_any: Option<DefId>,
     /// `std.cmp::slice_contains`, the membership test `x in s` of arrays and slices (D129)
     pub slice_contains: Option<DefId>,
     /// `std.hash::Hash` and its member `hash`, and `std.hash::Hasher::write_u64` (for the variant of an enum), if

@@ -31,6 +31,7 @@ use crate::passes::type_checker::{check_program_with, collect_symbols, lint_prog
 use crate::utils::diag::pretty::{ColorChoice, Renderer};
 use crate::utils::diag::{Diag, Diags, Severity, plain, unique};
 use crate::utils::items::item_path;
+use crate::testing;
 use crate::utils::timing;
 
 /// The code generator that builds the executable (`--backend`).
@@ -816,12 +817,12 @@ fn test_runs(checked: &Checked, cap: Capability) -> Vec<report::probe::Finding> 
 /// `oofc test <file> [-o <out>] ...`: builds the program for testing into `out` (default: the file with the
 /// extension `.test`) and runs its tests ([`run_tests`]); returns the process exit code.
 pub fn main_test(args: &[String]) -> i32 {
-    match parse_build_args(args, false) {
-        Ok(mut job) => {
+    match parse_test_args(args) {
+        Ok((mut job, selection)) => {
             if !args.iter().any(|a| a == "-o") {
                 job.out = Some(job.file.with_extension("test"));
             }
-            run_tests(&job)
+            run_tests(&job, &selection)
         }
         Err(msg) => {
             eprintln!("{msg}");
@@ -830,10 +831,41 @@ pub fn main_test(args: &[String]) -> i32 {
     }
 }
 
+/// The arguments of `oofc test <file> [<test>] [--case <case>] [--budget=<time>] ...`: the build job and the
+/// selection of tests; the other options are those of `oofc build`.
+fn parse_test_args(args: &[String]) -> Result<(Job, testing::Selection), String> {
+    let mut selection = testing::Selection::default();
+    let mut rest = Vec::new();
+    let mut it = args.iter();
+    let mut positional = 0;
+    while let Some(a) = it.next() {
+        if selection.take_option(a, &mut it)? {
+            continue;
+        }
+        if !a.starts_with('-') && rest.last().is_none_or(|p: &String| !takes_value(p)) {
+            positional += 1;
+            if positional == 2 {
+                selection.test = Some(a.clone());
+                continue;
+            }
+        }
+        rest.push(a.clone());
+    }
+    let job = parse_build_args(&rest, false)?;
+    selection.command = format!("oofc test {}", job.file.display());
+    Ok((job, selection))
+}
+
+/// Whether the build option `option` takes the next argument as its value (`-o out`).
+fn takes_value(option: &str) -> bool {
+    matches!(option, "-o" | "--dep" | "--link-lib" | "--link-search")
+}
+
 /// Builds the program of `job` for testing (with its `@test` functions, [`Options::tests`]) into `job.out` and runs
-/// every test in a process of its own: prints a line per test, the output of the failed ones and a summary to
-/// stdout. Returns 0 if every test passed, 1 if one failed or the program has errors.
-pub fn run_tests(job: &Job) -> i32 {
+/// the tests `selection` selects (`testing::run_tests`): prints a line per test, the output of the failed ones and
+/// a summary to stdout. Returns 0 if every test passed, 1 if one failed or the program has errors, 2 if the
+/// selection names no test.
+pub fn run_tests(job: &Job, selection: &testing::Selection) -> i32 {
     let options = Options { tests: true, ..job.options };
     let checked = match check(&job.file, &job.deps, &DiskSources, options) {
         Ok(checked) => checked,
@@ -845,45 +877,15 @@ pub fn run_tests(job: &Job) -> i32 {
     print_diags(&checked.program, &checked.warnings, job);
     let exe = job.out.clone().unwrap_or_else(|| job.file.with_extension("test"));
     // without tests there is nothing to build (a library without `main` would not even link)
-    if checked.typed.tests.is_empty() {
-        return run_test_executable(&exe, &[]);
-    }
-    if let Err(e) = emit(&checked, Some(&exe), &job.cflags, &job.native, options) {
+    if !checked.typed.tests.is_empty()
+        && let Err(e) = emit(&checked, Some(&exe), &job.cflags, &job.native, options)
+    {
         eprintln!("{e}");
         return 1;
     }
-    let names: Vec<String> = checked.typed.tests.iter().map(|t| item_path(&checked.program, *t)).collect();
     // a bare file name would be looked up in `PATH`
     let exe = std::path::absolute(&exe).unwrap_or(exe);
-    run_test_executable(&exe, &names)
-}
-
-/// Runs the tests `names` of the test executable `exe` (the test `i` with `OOF_TEST=i`), each in a process of its
-/// own, so that a panicking test does not stop the others. A test passes if its process exits with status 0.
-fn run_test_executable(exe: &Path, names: &[String]) -> i32 {
-    println!("running {} test{}", names.len(), if names.len() == 1 { "" } else { "s" });
-    let mut failures = Vec::new();
-    for (i, name) in names.iter().enumerate() {
-        let output = std::process::Command::new(exe).env("OOF_TEST", i.to_string()).output();
-        match output {
-            Ok(o) if o.status.success() => println!("test {name} ... ok"),
-            Ok(o) => {
-                println!("test {name} ... FAILED");
-                let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-                failures.push((name, text));
-            }
-            Err(e) => {
-                println!("test {name} ... FAILED");
-                failures.push((name, format!("cannot run `{}`: {e}\n", exe.display())));
-            }
-        }
-    }
-    for (name, text) in &failures {
-        print!("\n---- {name} ----\n{text}");
-    }
-    let verdict = if failures.is_empty() { "ok" } else { "FAILED" };
-    println!("\ntest result: {verdict}. {} passed; {} failed", names.len() - failures.len(), failures.len());
-    i32::from(!failures.is_empty())
+    testing::run_tests(&exe, &checked.program, &checked.typed, selection)
 }
 
 /// Prints `diags` (each once) to stderr in the style of `job`.

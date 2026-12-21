@@ -210,9 +210,10 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
     AttrSpec {
         name: "test",
         targets: &[AttrTarget::Fn],
-        args: &[],
-        optional_args: false,
-        doc: "a test: a function `u0 name()` that the test runner (`oofc test`) calls; it fails if it panics",
+        args: &["exhaustive", "sample = 1000", "sample = 1000, seed = 1"],
+        optional_args: true,
+        doc: "a test: a function `u0 name(..)` that the test runner (`oofc test`) calls, once per case of inputs it \
+              chooses for the parameters; it fails if it panics",
     },
     AttrSpec {
         name: "allow",

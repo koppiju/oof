@@ -76,6 +76,8 @@ impl World {
             bodies: HashMap::new(),
             moved_out: HashMap::new(),
             tests: Vec::new(),
+            test_plans: HashMap::new(),
+            test_any: None,
             main: None,
             generic: Default::default(),
         };

@@ -175,6 +175,14 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// Whether `value` is a call of `test::any()`, the value of an input of a test (`g = test::any()`): the test
+    /// runner chooses only values that the global's condition admits, so writing it is no obligation.
+    pub(super) fn is_test_input(&self, value: ExprId) -> bool {
+        let typed = self.tcx.typed;
+        let hir::ExprKind::Call { callee, .. } = &self.hir.expr(value).kind else { return false };
+        typed.test_any.is_some() && typed.generic_of.get(callee).copied() == typed.test_any
+    }
+
     /// The obligation of the condition of the global whose initializer this body is (into `value`).
     pub(super) fn initialized_global(&mut self, value: &Place) {
         let Some(c) = self.tcx.typed.static_conds.get(&self.owner) else { return };

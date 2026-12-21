@@ -10,6 +10,7 @@ use super::aliases::TypeAliases;
 use super::conditions::{Condition, ParamNames};
 use super::def::{DefId, ModuleId};
 use super::generics::GenericItems;
+use super::test_plans::TestPlan;
 use super::ty::{Common, FnTy, TyId, TyKind, Types};
 use crate::datastructures::cix::CixOp;
 use crate::datastructures::capabilities::CapDecl;
@@ -289,6 +290,11 @@ pub struct Typed {
     /// the test functions (`@test`), in declaration order; the program is built with them only for testing
     /// (`Options::tests`), otherwise they are removed before monomorphization
     pub tests: Vec<DefId>,
+    /// the plans of the tests that take inputs (parameters, or globals through `test::any()`): how the runner chooses
+    /// them; a test without inputs has none
+    pub test_plans: HashMap<DefId, TestPlan>,
+    /// `std.test::any`, the generic function whose calls make globals inputs of a test (if the program uses `std.test`)
+    pub test_any: Option<DefId>,
     /// the `main` function, if the program has one
     pub main: Option<DefId>,
     /// generic items, traits and implementations; emptied by monomorphization, after which `structs`, `enums`,

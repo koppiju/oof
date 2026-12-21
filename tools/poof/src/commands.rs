@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use oof::datastructures::dependencies::Dependencies;
 use oof::driver::{self, Job};
 use oof::passes::report;
+use oof::testing::Selection;
 use oof::utils::debug_support;
 use oof::utils::suggest::closest;
 
@@ -221,10 +222,10 @@ pub fn check(inv: &Invocation) -> i32 {
     }
 }
 
-/// `poof test`: builds the project with its tests into `target/<mode>/<name>-test` and runs each test (see
-/// `oof::driver::run_tests`); a library also runs its integration tests ([`library_tests`]). Returns 1 if a test
-/// failed.
-pub fn test(inv: &Invocation) -> i32 {
+/// `poof test`: builds the project with its tests into `target/<mode>/<name>-test` and runs the tests `selection`
+/// selects (see `oof::driver::run_tests`); a library also runs its integration tests ([`library_tests`]) unless one
+/// test is selected. Returns 1 if a test failed.
+pub fn test(inv: &Invocation, selection: &Selection) -> i32 {
     let Some(cx) = Context::load(inv) else { return 1 };
     let mut job = cx.job(inv, true);
     let exe = cx.project.executable(&cx.mode);
@@ -233,9 +234,9 @@ pub fn test(inv: &Invocation) -> i32 {
     if !Context::create_dir(&cx.project.mode_dir(&cx.mode)) {
         return 1;
     }
-    let code = driver::run_tests(&job);
+    let code = driver::run_tests(&job, selection);
     match cx.project.manifest.kind {
-        Kind::Lib if code == 0 => library_tests(&cx, inv),
+        Kind::Lib if code == 0 && selection.test.is_none() => library_tests(&cx, inv),
         _ => code,
     }
 }

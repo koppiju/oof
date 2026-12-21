@@ -777,9 +777,9 @@ pub const ATTRIBUTE_DOCS: &[AttrDoc] = &[
     ),
     attr(
         "test",
-        "@test\nu0 parses_numbers() { .. }",
+        "@test\nu0 parses_numbers() { .. }\n@test(sample = 1000, seed = 1)\nu0 fib_grows(usize n: n <= 92) { .. }",
         "language-reference/src/items/functions.md#test-functions",
-        "since 0.0.12 (preview)",
+        "since 0.0.12 (preview); parameters and modes since 0.2.7 (preview)",
     ),
     attr(
         "allow",

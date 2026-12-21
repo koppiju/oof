@@ -129,6 +129,7 @@ impl<'p> Checker<'p> {
             ordering: find("std.cmp", "Ordering"),
             range: find("std.range", "Range"),
             slice_contains: find("std.cmp", "slice_contains"),
+            test_any: find("std.test", "any"),
             hash,
             hash_fn: member(hash, "hash"),
             hasher_write_u64: hasher.and_then(|h| program.assoc_fns(h, "write_u64").first().copied()),

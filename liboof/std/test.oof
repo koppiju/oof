@@ -1,0 +1,12 @@
+// Helpers for tests (`@test`, book: items/functions.md, "Parameterized tests"). `test::any()` makes a mutable global
+// an input of a parameterized test: `limit = test::any()` at the start of the test.
+
+extern "C" {
+    #u8 oofrt_test_any()
+}
+
+/// An input of a parameterized test for the mutable global it is assigned to: `limit = test::any()`, a statement of
+/// the test's body itself. The test runner chooses its values like those of the parameters, restricted by the
+/// global's type and condition, and each case starts with the initial values of the other globals. Allowed only
+/// there; outside of a case of a test it panics.
+pub T any[T]() { unsafe *(oofrt_test_any() as #T) }

@@ -584,6 +584,95 @@ fn test_runs_each_test_function() {
     assert!(dir.join("tests.test").exists());
 }
 
+/// The tests of `PARAMETERIZED`: unit tests, parameterized tests in every mode, a global made an input with
+/// `test::any()` (0.2.7).
+const PARAMETERIZED: &str = "use std.test
+
+@tls mut u32 limit: limit <= 100 = 10
+
+u32 square(u32 x: x <= 65535) { x * x }
+
+@test
+u0 plain() {}
+
+@test
+u0 squares_grow(u32 x: x < 65535) {
+    assume square(x) < square(x + 1)
+}
+
+@test(exhaustive)
+u0 bytes(u8 a, u1 b) {
+    assume a as u32 + b as u32 <= 256
+}
+
+@test(sample = 200, seed = 7)
+u0 below_limit(u32 n, u1 flag) {
+    if flag { assume n < 1000 }
+}
+
+@test
+u0 limited(u1 k) {
+    limit = test::any()
+    assume limit + k as u32 <= 101
+}
+";
+
+/// Runs `oofc test` on the program `PARAMETERIZED` (written into `dir`) with the arguments `args` after the file;
+/// returns the exit code and stdout.
+fn test_parameterized(dir: &str, args: &[&str]) -> (Option<i32>, String) {
+    let dir = common::target_tmp().join(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("tests.oof");
+    std::fs::write(&src, PARAMETERIZED).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_oofc")).arg("test").arg(&src).args(args).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("error"), "{stderr}");
+    (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Parameterized tests run their cases: every input of a small space, a seeded sample of a large one; a failing
+/// case is shrunk to the boundary and reported with the command that reruns it; a test without inputs runs once,
+/// as before.
+#[test]
+fn parameterized_tests_run_their_cases() {
+    let (code, text) = test_parameterized("cli-param-tests", &[]);
+    assert_eq!(code, Some(1), "{text}");
+    for line in [
+        "test plain ... ok\n",
+        "test squares_grow ... ok (1024 cases)\n",
+        "test bytes ... ok (512 cases, every input)\n",
+        "test below_limit ... FAILED\n",
+        // the condition of `limit` restricts its values: 101 values of `limit`, two of `k`
+        "test limited ... ok (202 cases, every input)\n",
+        "---- below_limit ----\ncounterexample: n = 1000, flag = true (shrunk from n = ",
+        "rerun it: oofc test ",
+        "tests.oof below_limit --case n=1000,flag=true\npanic: runtime check S",
+        "the assumed condition `n < 1000` does not hold",
+        "test result: FAILED. 4 passed; 1 failed\n",
+    ] {
+        assert!(text.contains(line), "{line:?} in\n{text}");
+    }
+}
+
+/// `--case` reruns exactly one case of one test, which the counterexample names; the cases and their shrinking
+/// are the same on every run.
+#[test]
+fn a_case_reruns_alone_and_runs_are_deterministic() {
+    let (code, text) = test_parameterized("cli-param-case", &["below_limit", "--case", "n=1000,flag=true"]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.starts_with("running 1 test\ntest below_limit ... FAILED\n"), "{text}");
+    assert!(text.contains("case: n = 1000, flag = true\npanic: runtime check"), "{text}");
+    let (code, text) = test_parameterized("cli-param-case", &["below_limit", "--case=n=999,flag=true"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("test below_limit ... ok (the case n = 999, flag = true)"), "{text}");
+    let (code, text) = test_parameterized("cli-param-case", &["below_limit", "--case", "n=1000"]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("the case gives no value for `flag`"), "{text}");
+    let first = test_parameterized("cli-param-case", &["below_limit"]);
+    assert_eq!(first, test_parameterized("cli-param-case", &["below_limit"]));
+    assert!(first.1.contains("(shrunk from n = "), "{}", first.1);
+}
+
 /// Warnings do not fail a build, unless `--warnings=error` makes them errors (for CI).
 #[test]
 fn warnings_fail_the_build_only_with_warnings_error() {

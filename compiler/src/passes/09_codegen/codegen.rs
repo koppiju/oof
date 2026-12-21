@@ -81,6 +81,7 @@ mod ownership;
 mod probe_main;
 pub mod stack_usage;
 mod symbols;
+mod test_main;
 mod traces;
 mod types;
 mod units;

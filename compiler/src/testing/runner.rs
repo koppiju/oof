@@ -1,7 +1,8 @@
 //! Running inputs in a runner executable: a probe executable (the program's C code with the `main` of the probe
-//! runner, `codegen::emit_probe_c`, `runtime/oofrt_probe_posix.c`), built in a temporary directory that is removed
-//! again. The runner writes one record per input that ran; it starts no input once its budget is spent, and is killed
-//! if it overruns the budget by more than [`GRACE`].
+//! runner, `codegen::emit_probe_c`, built in a temporary directory that is removed again) or a program built for
+//! testing, whose `main` hands the cases of its parameterized tests to the same runner (`runtime/oofrt_probe_posix.c`).
+//! The runner writes one record per input that ran; it starts no input once its budget is spent, and is killed if it
+//! overruns the budget by more than [`GRACE`].
 
 use std::io::Read as _;
 use std::path::PathBuf;
@@ -13,7 +14,11 @@ use crate::passes::codegen;
 /// How long the runner may overrun its budget before it is killed (the last run is stopped by its own timer).
 const GRACE: Duration = Duration::from_millis(500);
 
-/// How one run of a probed function ended.
+/// The environment variable that makes a program built for testing run the cases of a test given on its command
+/// line, in the runner's protocol, instead of one test.
+pub(crate) const CASES_VAR: &str = "OOF_TEST_CASES";
+
+/// How one run of a function ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Outcome {
     /// the call returned
@@ -26,10 +31,13 @@ pub(crate) enum Outcome {
     Crash,
 }
 
-/// A built probe executable in a temporary directory of its own (removed when dropped).
+/// A runner executable.
 pub(crate) struct Executable {
-    dir: PathBuf,
     exe: PathBuf,
+    /// the temporary directory of a probe executable (removed when dropped)
+    temp_dir: Option<PathBuf>,
+    /// whether it is a program built for testing (run with [`CASES_VAR`])
+    tests: bool,
 }
 
 impl Executable {
@@ -39,16 +47,25 @@ impl Executable {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
         let dir = std::env::temp_dir().join(format!("oofc-probe-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-        let executable = Executable { exe: dir.join("probe"), dir };
+        let executable = Executable { exe: dir.join("probe"), temp_dir: Some(dir), tests: false };
         codegen::build_executable_with(c_source, &executable.exe, flags)?;
         Ok(executable)
     }
 
-    /// Runs the probe numbered `probe` for each of `inputs` (all of the same arity) in order, each for at most
-    /// `timeout`, starting none after `budget`; returns the outcomes of the inputs that ran, in order.
+    /// The program built for testing at `exe`, whose runner numbers the tests (`Typed::tests`).
+    pub fn tests(exe: PathBuf) -> Executable {
+        Executable { exe, temp_dir: None, tests: true }
+    }
+
+    /// Runs the function numbered `probe` (a probe, or a test) for each of `inputs` (all of the same arity) in order,
+    /// each for at most `timeout`, starting none after `budget`; returns the outcomes of the inputs that ran, in
+    /// order.
     pub fn run(&self, probe: usize, inputs: &[Vec<i128>], timeout: Duration, budget: Duration) -> Vec<Outcome> {
         let Some(arity) = inputs.first().map(Vec::len) else { return Vec::new() };
         let mut cmd = Command::new(&self.exe);
+        if self.tests {
+            cmd.env(CASES_VAR, "1");
+        }
         cmd.arg(probe.to_string()).arg(arity.to_string());
         cmd.arg(timeout.as_millis().max(1).to_string()).arg(budget.as_millis().max(1).to_string());
         // the bit pattern of each value as a 64-bit word: the generated call converts it to the parameter type
@@ -76,7 +93,9 @@ impl Executable {
 
 impl Drop for Executable {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        if let Some(dir) = &self.temp_dir {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }
 

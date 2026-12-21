@@ -97,7 +97,9 @@ impl Builder<'_, '_> {
         match joint {
             Joint::No => {
                 let p = self.assign_value(op, place, value);
-                self.written(&p);
+                if !self.is_test_input(value) {
+                    self.written(&p);
+                }
             }
             Joint::Member => self.joint_writes.push((place, value)),
             Joint::Last => {

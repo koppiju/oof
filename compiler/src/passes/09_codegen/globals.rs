@@ -56,8 +56,8 @@ impl<'a> Cx<'a> {
     /// result is the exit status) and destroys the globals.
     ///
     /// A program built for testing (with `@test` functions, `Typed::tests`) runs the test numbered by the
-    /// environment variable `OOF_TEST` instead of `main` if it is set ([`Self::test_dispatch`]); `name` is `None` for
-    /// a program without `main`.
+    /// environment variable `OOF_TEST` instead of `main` if it is set ([`Self::test_dispatch`]), or the cases of a
+    /// parameterized test ([`Self::test_cases`]); `name` is `None` for a program without `main`.
     fn c_main(&mut self, name: Option<&str>, returns_value: bool, hooks: &[DefId]) -> String {
         let call = match (name, returns_value) {
             (Some(name), true) => format!("status = (int){name}();"),
@@ -68,10 +68,12 @@ impl<'a> Cx<'a> {
             true => call,
             false => self.test_dispatch(&call),
         };
+        // a program with parameterized tests hands their cases to the runner before setting itself up
+        let (cases, start) = self.test_cases(hooks).unwrap_or_default();
         let (setup, uses_args) = self.hook_calls(hooks);
-        let params = if uses_args { "int argc, char **argv" } else { "void" };
+        let params = if uses_args || !cases.is_empty() { "int argc, char **argv" } else { "void" };
         format!(
-            "int main({params}) {{{setup}\n    {GLOBALS_SETUP}\n    int status = 0;\n    {call}\n    \
+            "{cases}int main({params}) {{{start}{setup}\n    {GLOBALS_SETUP}\n    int status = 0;\n    {call}\n    \
              oof_drop_tls();\n    oof_drop_globals();\n    return status;\n}}\n"
         )
     }
@@ -91,19 +93,6 @@ impl<'a> Cx<'a> {
             }
         }
         (setup, uses_args)
-    }
-
-    /// The statements of the C `main` of a program built for testing: the test `OOF_TEST` names (by its index in
-    /// `Typed::tests`) if the variable is set, `call` (of the program's `main`) otherwise.
-    fn test_dispatch(&mut self, call: &str) -> String {
-        let mut cases = String::new();
-        for (i, t) in self.typed.tests.clone().into_iter().enumerate() {
-            let _ = write!(cases, "\n        case {i}: {}(); break;", self.fn_name(t));
-        }
-        format!(
-            "const char *test = getenv(\"OOF_TEST\");\n    if (test) {{\n        switch (atoi(test)) {{{cases}\n        \
-             default: status = 2;\n        }}\n    }} else {{\n        {call}\n    }}"
-        )
     }
 
     /// The entry hooks to run before `main` (`@entry_hook`, design of liboof §5.5): those of the modules of which

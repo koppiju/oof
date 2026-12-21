@@ -1146,6 +1146,13 @@ size_t oofrt_text_len(void *text);
 const char *oofrt_text_data(void *text);
 void oofrt_text_free(void *text);
 
+/* the inputs of a case of a parameterized test for its globals (`test::any()` of `std.test`): the test runner stores
+ * the value of the `k`-th in its type at `oofrt_test_slot(k)` before the case runs; each `test::any()` takes the next
+ * one (and panics if there is none: outside of a case) */
+#define OOFRT_TEST_SLOTS 16
+void *oofrt_test_slot(uint32_t k);
+const void *oofrt_test_any(void);
+
 /* the nearest double or float to a validated decimal number (`f64::parse`, `f32::parse` of `std.num`) */
 double oofrt_parse_f64(const char *text, size_t len);
 float oofrt_parse_f32(const char *text, size_t len);

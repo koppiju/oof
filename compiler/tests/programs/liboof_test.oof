@@ -1,0 +1,19 @@
+//@ run
+// `std.test`: `test::any()` makes a mutable global an input of a parameterized test (run by `oofc test`); built as
+// a program, the tests are left out and the global keeps its initial value.
+
+use std.io
+use std.test
+
+@tls mut u32 limit: limit <= 100 = 10
+
+@test
+u0 limited(u1 k) {
+    limit = test::any()
+    assume limit + k as u32 <= 101
+}
+
+u8 main() {
+    io::println(f"{limit}")
+    0
+}

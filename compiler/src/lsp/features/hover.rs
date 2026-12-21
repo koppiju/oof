@@ -1,6 +1,6 @@
-//! Hover: the declaration of the symbol at the position, or what the keyword, attribute or sigil there means
-//! ([`syntax`], from the table in [`keywords`]), with the runtime operations that remain there and what an error exit
-//! there gives up.
+//! Hover: the declaration of the symbol at the position (with the input space of a parameterized test), or what the
+//! keyword, attribute or sigil there means ([`syntax`], from the table in [`keywords`]), with the runtime operations
+//! that remain there and what an error exit there gives up.
 
 mod keywords;
 mod syntax;
@@ -10,6 +10,7 @@ use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind, Position};
 use crate::datastructures::ir::hir::ExprKind;
 use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind};
+use crate::testing::space::Space;
 use crate::utils::diag::Diag;
 
 use super::FileView;
@@ -99,6 +100,11 @@ impl FileView<'_> {
                 text
             }
         };
+        if let (Entity::Def(def), Some(typed)) = (self.table().entity(id), &self.analysis.typed)
+            && let Some(space) = Space::of(&self.analysis.program, typed, def)
+        {
+            text.push_str(&format!("\n\n*test inputs*: {}", space.summary()));
+        }
         if let Some(docs) = self.docs(id) {
             text.push_str("\n\n");
             text.push_str(&docs);

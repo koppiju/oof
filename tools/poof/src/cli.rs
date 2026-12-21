@@ -1,6 +1,7 @@
 //! The command line of `poof`: `poof <command> [--mode <mode>] [compiler options] [-- <args>]` ([`parse`], [`USAGE`]).
 
 use oof::driver::Job;
+use oof::testing::Selection;
 
 use crate::deps::source::Pin;
 
@@ -16,8 +17,9 @@ pub enum Command {
     /// `poof debug [--gdb]`: build the project with debug information and run it in lldb (or gdb)
     Debug(Debugger),
     Check,
-    /// `poof test`: build the project with its `@test` functions and run them
-    Test,
+    /// `poof test [<test>] [--case <case>] [--budget=<time>]`: build the project with its `@test` functions and run
+    /// them (or the one named)
+    Test(Selection),
     Report,
     Clean,
     /// `poof add <source> [--as <name>] [--tag|--branch|--rev <x>]`: add a dependency
@@ -92,7 +94,9 @@ commands:
                    build the project with debug information and run it with <args> in lldb (gdb with --gdb),
                    stopping where it panics or a runtime check fails
   check            check the project without producing an executable
-  test             build the project with its tests into target/<mode>/<name>-test and run each test
+  test [<test>] [--case <case>] [--budget=<time>]
+                   build the project with its tests into target/<mode>/<name>-test and run each test (or <test>;
+                   --case reruns one case of a parameterized test, --budget limits the time of its cases)
   report           check the project and print its instrumentation report
   clean            remove target/ (with --mode: only target/<mode>/)
   add <source>     add a dependency: <git url>//<dir> (a directory of a git repository), <git url>, or a local
@@ -124,7 +128,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
         "run" => Command::Run,
         "debug" => Command::Debug(Debugger::Lldb),
         "check" => Command::Check,
-        "test" => Command::Test,
+        "test" => Command::Test(Selection { command: "poof test".to_string(), ..Selection::default() }),
         "report" => Command::Report,
         "clean" => Command::Clean,
         "help" | "--help" | "-h" => Command::Help(None),
@@ -148,12 +152,23 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
                 inv.mode = Some(mode.clone());
             }
             "--release" => inv.mode = Some("release".to_string()),
+            _ if let Command::Test(selection) = &mut inv.command
+                && (selection.take_option(arg, &mut it)? || test_name(selection, arg)) => {}
             _ if let Some(mode) = arg.strip_prefix("--mode=") => inv.mode = Some(mode.to_string()),
             _ if inv.command != Command::Clean && probe.apply_flag(arg)? => inv.compiler_flags.push(arg.clone()),
             _ => return Err(format!("error: unexpected argument `{arg}` of `poof {name}`\n\n{USAGE}")),
         }
     }
     Ok(inv)
+}
+
+/// Takes `arg` as the name of the test `poof test` runs if it is the first argument that is no option.
+fn test_name(selection: &mut Selection, arg: &str) -> bool {
+    let name = selection.test.is_none() && !arg.starts_with('-');
+    if name {
+        selection.test = Some(arg.to_string());
+    }
+    name
 }
 
 /// Whether the arguments of a command ask for its help: `--help` or `-h` before the program arguments (`--`).
@@ -283,7 +298,12 @@ mod tests {
         assert_eq!(parse_args(&["check", "--mode=fast"]).unwrap().mode.as_deref(), Some("fast"));
         assert_eq!(parse_args(&["new", "dir/hello"]).unwrap().command, Command::New("dir/hello".into()));
         assert_eq!(parse_args(&["init"]).unwrap().command, Command::Init(None));
-        assert_eq!(parse_args(&["test", "--release"]).unwrap().command, Command::Test);
+        let test = parse_args(&["test", "--release"]).unwrap().command;
+        assert_eq!(test, Command::Test(Selection { command: "poof test".to_string(), ..Selection::default() }));
+        let Command::Test(selection) = parse_args(&["test", "fib_grows", "--case", "n=94"]).unwrap().command else {
+            panic!("not `poof test`")
+        };
+        assert_eq!((selection.test.as_deref(), selection.case.as_deref()), (Some("fib_grows"), Some("n=94")));
         let debug = parse_args(&["debug", "--gdb", "--", "x"]).unwrap();
         assert_eq!((debug.command, debug.run_args), (Command::Debug(Debugger::Gdb), vec!["x".to_string()]));
         assert_eq!(parse_args(&["debug"]).unwrap().command, Command::Debug(Debugger::Lldb));

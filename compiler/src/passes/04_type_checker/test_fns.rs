@@ -1,6 +1,7 @@
 //! Test functions (`@test`, `docs/language-reference/src/items/functions.md#test-functions`): functions of a module
-//! that take no parameters, return `u0`, cannot fail and are not `pub`. Only the test runner calls them (`oofc
-//! test`, `poof test`); programs are built without them otherwise, so no code may call one or take its address.
+//! that return `u0`, cannot fail and are not `pub`. Only the test runner calls them (`oofc test`, `poof test`);
+//! programs are built without them otherwise, so no code may call one or take its address. A test may take
+//! parameters, which the runner chooses (`test_inputs`).
 
 use super::Checker;
 use crate::datastructures::ir::hir::ExprKind;
@@ -16,22 +17,26 @@ impl<'p> Checker<'p> {
             .map(|(d, _)| *d)
             .collect();
         for &t in &tests {
-            self.check_test_signature(t);
+            if self.check_test_signature(t) {
+                self.check_test_inputs(t);
+            }
         }
         self.check_test_uses(&tests);
         self.tests = tests;
+        self.check_test_any_uses();
     }
 
-    fn check_test_signature(&mut self, t: DefId) {
+    /// Reports a signature that no test may have; returns whether it is a valid one.
+    fn check_test_signature(&mut self, t: DefId) -> bool {
         let info = &self.fn_items[&t];
         let (module, item, f) = (info.module, info.item, info.f);
         let member =
             info.self_def.is_some() || info.trait_decl.is_some() || info.trait_impl.is_some() || info.is_extern;
-        let Some(sig) = self.fns.get(&t) else { return };
+        let Some(sig) = self.fns.get(&t) else { return false };
         let problem = if member {
             Some("a test is a function of a module, not of an `impl` block, a trait or an `extern` block")
-        } else if !sig.params.is_empty() || sig.ret != self.common.unit || !f.sig.generics.is_empty() {
-            Some("a test takes no parameters and returns `u0`: the test runner calls it without arguments")
+        } else if sig.ret != self.common.unit || !f.sig.generics.is_empty() {
+            Some("a test returns `u0` and has no type parameters: the test runner calls it and ignores no result")
         } else if sig.error_ty.is_some() {
             Some("a test cannot fail with an error: it fails by panicking (handle the errors with `catch` or `!!`)")
         } else if item.is_pub || f.sig.is_unsafe {
@@ -39,15 +44,15 @@ impl<'p> Checker<'p> {
         } else {
             None
         };
-        if let Some(why) = problem {
-            self.enter_module(module);
-            let name = &f.sig.name.name;
-            let d = self
-                .err(f.sig.span, format!("invalid signature of the test `{name}`"))
-                .note(why)
-                .hint(format!("declare it as `u0 {name}()`"));
-            self.emit(d);
-        }
+        let Some(why) = problem else { return true };
+        self.enter_module(module);
+        let name = &f.sig.name.name;
+        let d = self
+            .err(f.sig.span, format!("invalid signature of the test `{name}`"))
+            .note(why)
+            .hint(format!("declare it as `u0 {name}()`, or with the parameters the runner should choose"));
+        self.emit(d);
+        false
     }
 
     /// Reports every call of a test and every use of one as a value.

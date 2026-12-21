@@ -1,7 +1,9 @@
 /* The runner of the test runs of preconditions (`oofc --report=panics`, book: items/capabilities.md, "Test runs of
- * preconditions"). The compiler builds a probe executable whose C `main` calls `oofrt_probe_main` with two
- * generated functions: one that sets the program up like its `main` would (entry hooks, globals), and one that calls
- * a probed oof function (by its number) for one input. This file is compiled only into such executables.
+ * preconditions") and of the cases of parameterized tests (`oofc test`, book: items/functions.md, "Parameterized
+ * tests"). The compiler builds a probe executable (or a program for testing) whose C `main` calls `oofrt_probe_main`
+ * with two generated functions: one that sets the program up like its `main` would (entry hooks, globals), and one
+ * that calls a probed oof function (or a test, by its number) for one input. This file is compiled only into such
+ * executables.
  *
  * Command line: `<exe> <probe> <arity> <timeout-ms> <budget-ms> <values...>`: the values are the inputs, `arity`
  * values each, as the decimal bit patterns of 64-bit words (the generated call converts each to its parameter type).
@@ -11,6 +13,10 @@
  * one after another and reports each call that returned through a pipe. When a call panics (or is stopped after
  * `timeout-ms`), the child ends; this process records the input and starts a new child at the next one. A process
  * is forked per failing input, not per input. No input is started once `budget-ms` have passed since the start.
+ *
+ * The cases of a test (`fresh`) run differently: a test may change globals and do I/O, so every case runs in a child
+ * of its own, which sets the program up itself (each case starts with the initial values of the globals) and whose
+ * standard output is discarded.
  *
  * For each input that ran, one record is written to standard output, in the order of the inputs:
  *
@@ -24,6 +30,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdint.h>
@@ -48,7 +55,12 @@ typedef void (*oofrt_probe_call)(uint32_t probe, const uint64_t *args);
 
 /* the inputs of one probe and how long they may run */
 typedef struct {
+    oofrt_probe_setup setup;
     oofrt_probe_call call;
+    int argc;
+    char **argv;
+    /* one child per input, which sets the program up itself (the cases of a test) */
+    int fresh;
     uint32_t probe;
     int arity;
     char **values;
@@ -85,7 +97,17 @@ _Noreturn static void oofrt_probe_child(const oofrt_probe_job *job, size_t first
     signal(SIGALRM, SIG_DFL);
     dup2(err_fd, 2);
     close(err_fd);
-    for (size_t i = first; i < job->count; i++) {
+    size_t end = job->count;
+    if (job->fresh) {
+        int null_fd = open("/dev/null", O_WRONLY);
+        if (null_fd >= 0) {
+            dup2(null_fd, 1);
+            close(null_fd);
+        }
+        job->setup(job->argc, job->argv);
+        end = first + 1;
+    }
+    for (size_t i = first; i < end; i++) {
         uint64_t now = oofrt_probe_now_ms();
         if (now >= job->deadline_ms) {
             break;
@@ -138,6 +160,21 @@ static size_t oofrt_probe_drain(int pass_fd, int err_fd, char *text, size_t cap,
     return passes;
 }
 
+/* the panic message among what a failing run wrote to standard error (a test may have written more before it): from
+ * the last line that starts with `panic` on; `NULL` if there is none */
+static const char *oofrt_probe_panic(const char *text, size_t len, size_t *rest) {
+    const char *found = NULL;
+    for (size_t i = 0; i + 5 <= len; i++) {
+        if ((i == 0 || text[i - 1] == '\n') && memcmp(text + i, "panic", 5) == 0) {
+            found = text + i;
+        }
+    }
+    if (found) {
+        *rest = len - (size_t)(found - text);
+    }
+    return found;
+}
+
 /* writes the record of one run */
 static void oofrt_probe_record(const char *status, const char *text, size_t len) {
     printf("%s %zu\n", status, len);
@@ -182,21 +219,48 @@ static size_t oofrt_probe_batch(const oofrt_probe_job *job, size_t first) {
         oofrt_probe_record("pass", "", 0);
     }
     size_t failed = first + passes;
-    if ((WIFEXITED(status) && WEXITSTATUS(status) == 0) || failed >= job->count) {
-        /* every input ran, or the budget is used up */
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+        /* every input ran or the budget is used up; a fresh child ran its one input */
+        return job->fresh && passes > 0 ? failed : job->count;
+    }
+    if (failed >= job->count) {
         return job->count;
     }
-    const char *verdict = "crash";
-    if (len >= 5 && memcmp(text, "panic", 5) == 0) {
-        verdict = "panic";
+    size_t panic_len = 0;
+    const char *panic = oofrt_probe_panic(text, len, &panic_len);
+    if (panic) {
+        oofrt_probe_record("panic", panic, panic_len);
     } else if (WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM) {
-        verdict = "timeout";
+        oofrt_probe_record("timeout", text, len);
+    } else {
+        oofrt_probe_record("crash", text, len);
     }
-    oofrt_probe_record(verdict, text, len);
     return failed + 1;
 }
 
-int oofrt_probe_main(int argc, char **argv, oofrt_probe_setup setup, oofrt_probe_call call) {
+/* the input of the one case a program built for testing runs (`OOF_TEST_ARGS`: `count` decimal words separated by
+ * blanks) into `out`; 0 if the variable is missing or malformed */
+int oofrt_test_args(uint64_t *out, int count) {
+    const char *text = getenv("OOF_TEST_ARGS");
+    if (!text) {
+        return 0;
+    }
+    for (int k = 0; k < count; k++) {
+        char *end = NULL;
+        out[k] = strtoull(text, &end, 10);
+        if (end == text) {
+            return 0;
+        }
+        text = end;
+    }
+    while (*text == ' ') {
+        text++;
+    }
+    return *text == '\0';
+}
+
+/* `fresh`: the inputs are the cases of a test, each run in a child of its own that sets the program up */
+int oofrt_probe_main(int argc, char **argv, oofrt_probe_setup setup, oofrt_probe_call call, int fresh) {
     if (argc < 5) {
         return 2;
     }
@@ -206,7 +270,11 @@ int oofrt_probe_main(int argc, char **argv, oofrt_probe_setup setup, oofrt_probe
     }
     uint64_t start = oofrt_probe_now_ms();
     oofrt_probe_job job = {
+        .setup = setup,
         .call = call,
+        .argc = argc,
+        .argv = argv,
+        .fresh = fresh,
         .probe = (uint32_t)strtoul(argv[1], NULL, 10),
         .arity = arity,
         .values = argv + 5,
@@ -214,8 +282,10 @@ int oofrt_probe_main(int argc, char **argv, oofrt_probe_setup setup, oofrt_probe
         .timeout_ms = strtoull(argv[3], NULL, 10),
         .deadline_ms = start + strtoull(argv[4], NULL, 10),
     };
-    /* once for all children: the probed functions change no global */
-    setup(argc, argv);
+    if (!fresh) {
+        /* once for all children: the probed functions change no global */
+        setup(argc, argv);
+    }
     size_t next = 0;
     while (next < job.count && oofrt_probe_now_ms() < job.deadline_ms) {
         next = oofrt_probe_batch(&job, next);

@@ -1962,6 +1962,31 @@ void oofrt_buffer_free(oofrt_buffer *buf, unsigned header_words) {
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* inputs of test cases (`test::any()`)                                                          */
+/* --------------------------------------------------------------------------------------------- */
+
+/* the values of the globals a case starts with, each in its type (8 bytes are enough for every input type) */
+static uint64_t oofrt_test_slots[OOFRT_TEST_SLOTS];
+static uint32_t oofrt_test_slots_set, oofrt_test_slots_taken;
+
+void *oofrt_test_slot(uint32_t k) {
+    if (k >= OOFRT_TEST_SLOTS) {
+        oofrt_panic("a test has more global inputs than the runtime holds", "<runtime>", 0, 0);
+    }
+    if (k + 1 > oofrt_test_slots_set) {
+        oofrt_test_slots_set = k + 1;
+    }
+    return &oofrt_test_slots[k];
+}
+
+const void *oofrt_test_any(void) {
+    if (oofrt_test_slots_taken >= oofrt_test_slots_set) {
+        oofrt_panic("`test::any()` has a value only for a global of a parameterized test", "<runtime>", 0, 0);
+    }
+    return &oofrt_test_slots[oofrt_test_slots_taken++];
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* formatting                                                                                    */
 /* --------------------------------------------------------------------------------------------- */
 

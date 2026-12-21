@@ -1,6 +1,7 @@
 //! Structs and features that are not supported yet (enums: `enums.rs`).
 
 use super::*;
+use crate::datastructures::types::test_plans::TestMode;
 
 // ------------------------------------------------------------------------------------------------
 // structs, fields, constructors
@@ -283,8 +284,8 @@ fn test_functions() {
     let t = ok("@test\nu0 adds() { }\n@test\nu0 more() { }\nu8 main() { 0 }");
     assert_eq!(t.tests.len(), 2);
     for (decl, why) in [
-        ("@test\nu32 f() { 1 }", "takes no parameters and returns `u0`"),
-        ("@test\nu0 f(u32 a) { }", "takes no parameters and returns `u0`"),
+        ("@test\nu32 f() { 1 }", "returns `u0` and has no type parameters"),
+        ("@test\nu0 f[T](T a) { }", "returns `u0` and has no type parameters"),
         ("@test\npub u0 f() { }", "neither `pub` nor `unsafe`"),
         ("@copy enum E(A)\n@test\nu0 f() !E { }", "cannot fail with an error"),
         ("struct S(u32 a)\nimpl S { @test\n u0 f() { } }", "a function of a module"),
@@ -297,4 +298,35 @@ fn test_functions() {
         &["`t` is declared `@test` here"],
     );
     err("@test\nu0 t() { }\nu8 main() { f := t\n f()\n 0 }", "the test `t` cannot be called or used as a value");
+}
+
+/// Parameterized tests: inputs of enumerable types with evaluable conditions, the modes of `@test(..)` and the
+/// globals made inputs by `test::any()` (0.2.7).
+#[test]
+fn parameterized_tests() {
+    let src = "use std.test\nenum Color(Red, Green)\n@tls mut u32 limit = 5\n\
+               @test\nu0 a(u64 n: n <= 92, u1 flag, char c, Color k) { }\n\
+               @test(exhaustive)\nu0 b(u8 x) { }\n@test(sample = 50, seed = 3)\nu0 sampled(i32 x: x > -4 && x * 2 < 9) { }\n\
+               @test\nu0 d(u8 k) {\n    limit = test::any()\n}\n@test\nu0 plain() { }\nu8 main() { 0 }";
+    let t = ok(src);
+    let modes: Vec<TestMode> = t.tests.iter().filter_map(|d| t.test_plans.get(d)).map(|p| p.mode).collect();
+    assert_eq!(modes, vec![TestMode::Auto, TestMode::Exhaustive, TestMode::Sample { count: 50, seed: Some(3) }, TestMode::Auto]);
+    assert_eq!(t.test_plans.values().map(|p| p.globals.len()).sum::<usize>(), 1);
+    assert_eq!(t.test_plans.len(), 4, "a test without inputs has no plan");
+    for (decl, why) in [
+        ("@test\nu0 f(f64 x) { }", "whose values the test runner cannot choose"),
+        ("@test\nu0 f([]u8 s) { }", "whose values the test runner cannot choose"),
+        ("u1 even(u32 x) { x % 2 == 0 }\n@test\nu0 f(u32 x: even(x)) { }", "cannot evaluate this precondition"),
+        ("@test(exhaustive)\nu0 f() { }", "chooses inputs, but the test `f` has none"),
+        ("@test(sample = 0)\nu0 f(u8 x) { }", "a sample of no inputs"),
+        ("@test(seed = 1)\nu0 f(u8 x) { }", "give its size with `sample = <count>`"),
+        ("@test(sample = 5, sample = 6)\nu0 f(u8 x) { }", "`sample` is given twice"),
+        ("@test(rounds = 5)\nu0 f(u8 x) { }", "`rounds` is no argument of `@test`"),
+        ("use std.test\nu32 LIMIT = 5\n@test\nu0 f() {\n LIMIT = test::any()\n}", "is not mutable"),
+        ("use std.test\n@tls mut u32 g = 5\n@test\nu0 f() {\n g = test::any()\n g = test::any()\n}", "an input of the test already"),
+        ("use std.test\n@tls mut u32 g = 5\nu0 f() {\n g = test::any()\n}", "only allowed as the value of a test's global input"),
+        ("use std.test\n@tls mut u32 g = 5\n@test\nu0 f(u1 b) {\n if b { g = test::any() }\n}", "only allowed as the value"),
+    ] {
+        err(&format!("{decl}\nu8 main() {{ 0 }}"), why);
+    }
 }

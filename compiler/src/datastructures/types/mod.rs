@@ -8,4 +8,5 @@ pub mod generics;
 pub mod layout;
 pub mod numeric;
 pub mod sigs;
+pub mod test_plans;
 pub mod ty;

@@ -93,6 +93,7 @@ mod signatures;
 mod structs;
 mod symbols;
 mod test_fns;
+mod test_inputs;
 mod traits;
 mod types;
 mod union_enums;
@@ -125,6 +126,7 @@ use crate::datastructures::types::conditions::Condition;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::generics::{GenericItems, Generics, LangItems, TraitImpl, TraitSig};
 use crate::datastructures::types::sigs::{EnumSig, VariantIds, ExtSig, FnSig, PureUse, StructSig, Typed};
+use crate::datastructures::types::test_plans::TestPlan;
 use crate::datastructures::types::ty::{Common, TyId, Types};
 use crate::passes::resolver::{Binding, Program};
 use crate::utils::diag::{Diag, Diags, Edit, Fix};
@@ -248,6 +250,8 @@ pub(super) struct Checker<'p> {
     moved_out: HashMap<DefId, Vec<(hir::LocalId, Span)>>,
     /// see [`Typed::tests`]
     tests: Vec<DefId>,
+    /// see [`Typed::test_plans`]
+    test_plans: HashMap<DefId, TestPlan>,
 
     struct_items: BTreeMap<DefId, ItemOf<'p, ast::StructItem>>,
     enum_items: BTreeMap<DefId, ItemOf<'p, ast::EnumItem>>,
@@ -347,6 +351,7 @@ impl<'p> Checker<'p> {
             bodies: HashMap::new(),
             moved_out: HashMap::new(),
             tests: Vec::new(),
+            test_plans: HashMap::new(),
             struct_items: BTreeMap::new(),
             enum_items: BTreeMap::new(),
             fn_items: BTreeMap::new(),
@@ -462,6 +467,8 @@ impl<'p> Checker<'p> {
             bodies: self.bodies,
             moved_out: self.moved_out,
             tests: self.tests,
+            test_plans: self.test_plans,
+            test_any: self.lang.test_any,
             main,
             generic,
         }
