@@ -180,7 +180,8 @@ type, the wrapping or saturating operator). *Since 0.2.2, preview*, `--report=pa
 for the inputs their preconditions admit and shows an input that panics although it meets them, as a test result
 under the site ([test runs of preconditions](../items/capabilities.md#test-runs-of-preconditions)). Operations that cannot panic have no entry: `+%`, `-%`, `*%`, `+|`, `-|`,
 the methods `try_add` and friends (which return `none` instead), and every operation whose operands the compiler
-bounds by constants, conversions, masks, tests or preconditions. The integer operations of the library (`std`) are not
+bounds by constants, conversions, masks, tests, preconditions or the conditions of variables and
+[struct fields](../conditions.md#facts-in-other-checks). The integer operations of the library (`std`) are not
 listed; those of [dependencies](../items/modules.md#dependencies) are, like their other checks.
 
 ```text

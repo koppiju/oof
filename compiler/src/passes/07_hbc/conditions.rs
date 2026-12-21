@@ -44,11 +44,15 @@
 //! *Tests.* An `ensure` in a test that is not proven is no compile error: the test fails instead
 //! ([`Checked::unproven_claims`]), so the other tests still run.
 //!
+//! *Checks* ([`checks`]). In the optimized program the same facts remove the checks of divisions, and the overflow and
+//! bounds checks that the range and bounds analyses left in functions with facts of conditions.
+//!
 //! *The solver* (D216). An obligation that the facts neither prove nor refute, even with the result ranges, goes to
 //! z3 with the facts at its point ([`solver`]): nonlinear arithmetic, disjunctions and the exact widths of the
 //! types are its domain. It runs only on the obligations that are not proven otherwise, and the report lists the
 //! ones it proves.
 
+mod checks;
 mod computed;
 mod entail;
 mod facts;
@@ -56,19 +60,20 @@ mod fields;
 mod solver;
 mod terms;
 
+pub(crate) use self::checks::{ProvenChecks, elide_checks, proves_division};
+
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 
 use self::entail::{Known, Num, Truth};
 use self::facts::{Facts, State, Val, negated, relation};
 use super::dataflow::{forward_at, loop_heads, on_all_edges};
-use super::ranges::{self, ResultRanges};
+use super::ranges;
 use super::summaries::runs_destructors;
 use super::types::TypeRel;
 use crate::datastructures::instrumentation::{SolverProof, SolverSettings, StaticMode, UnprovenClaim};
-use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{
-    Body, Callee, CondObligation, Const, InvariantSite, Local, ObligationReason, Operand, Place, Rvalue, Statement,
+    Body, Callee, CondObligation, InvariantSite, Local, ObligationReason, Operand, Place, Statement,
     StatementKind, TerminatorKind,
 };
 use crate::datastructures::span::Span;
@@ -234,125 +239,6 @@ fn cond_leaves(cx: &Facts, s: &State, c: &CondExpr<Place>) -> Vec<Val> {
 /// Whether the body destroys a value whose destruction runs a user destructor.
 fn runs_any_destructor(rel: &TypeRel, body: &Body) -> bool {
     body.blocks.iter().flat_map(|bb| &bb.statements).any(|st| runs_destructors(rel, body, &st.kind))
-}
-
-/// Turns every integer division and remainder whose divisor is known not to be zero (and, for signed integers, not
-/// `-1` or the dividend not the smallest value) into [`Rvalue::UncheckedBinary`]: the facts that prove
-/// preconditions also remove the checks of divisions (`b: b != 0` → `a / b` unchecked), with the result range
-/// summaries `results` (`n / count()` of a `count` that returns at least 1).
-pub(crate) fn elide_division_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>, results: &ResultRanges) {
-    let entries = OnceCell::new();
-    let proven: Vec<(DefId, Vec<(usize, usize)>)> = bodies
-        .iter()
-        .map(|(d, body)| (*d, proven_divisions(rel, body, Some(results), || entry_of(&entries, rel, bodies, *d))))
-        .collect();
-    for (d, proven) in proven {
-        let body = bodies.get_mut(&d).expect("a body of the program");
-        for (b, i) in proven {
-            let StatementKind::Assign(_, rv) = &mut body.blocks[b].statements[i].kind else { continue };
-            if let Rvalue::Binary(op, x, y) = rv {
-                *rv = Rvalue::UncheckedBinary(*op, x.clone(), y.clone());
-            }
-        }
-    }
-}
-
-/// Whether the division (or remainder) of the statement `statement` of the block `block` of `body` cannot fail, by
-/// the facts of the body alone (for the search of missing preconditions, D242).
-pub(crate) fn proves_division(rel: &TypeRel, body: &Body, block: usize, statement: usize) -> bool {
-    proven_divisions(rel, body, None, State::default).contains(&(block, statement))
-}
-
-/// The divisions and remainders of the body (block, statement) that cannot fail, with the result range summaries
-/// `results` if given; `entry`: the facts the body starts with, asked for only if the body is analysed.
-fn proven_divisions(
-    rel: &TypeRel,
-    body: &Body,
-    results: Option<&ResultRanges>,
-    entry: impl FnOnce() -> State,
-) -> Vec<(usize, usize)> {
-    let is_division = |st: &Statement| matches!(st.kind, StatementKind::Assign(_, Rvalue::Binary(BinOp::Div | BinOp::Rem, ..)));
-    // the divisions with their positions (block, statement) and operands
-    let divisions = || {
-        body.blocks.iter().enumerate().flat_map(|(b, bb)| {
-            bb.statements.iter().enumerate().filter_map(move |(i, st)| match &st.kind {
-                StatementKind::Assign(_, Rvalue::Binary(BinOp::Div | BinOp::Rem, x, y)) => Some(((b, i), x, y)),
-                _ => None,
-            })
-        })
-    };
-    if divisions().next().is_none() {
-        return Vec::new();
-    }
-    let cx = Facts::new(rel, body);
-    let cx = &match results {
-        Some(results) => cx.with_result_ranges(results),
-        None => cx,
-    };
-    // (a body whose divisions cannot fail in any state is not analysed: the analysis would prove all of them)
-    if divisions().all(|(_, x, y)| division_cannot_fail_anywhere(cx, x, y)) {
-        return divisions().map(|(at, ..)| at).collect();
-    }
-    let mut ins = solve(cx, entry());
-    let mut proven = Vec::new();
-    for (b, bb) in body.blocks.iter().enumerate() {
-        // (only up to the last division of the block)
-        let Some(last) = bb.statements.iter().rposition(is_division) else { continue };
-        // a block that is not reached (the facts show the branch to it not to be taken, as the other arm of
-        // `if num::is_signed[T]()` in an instance) runs no division
-        let Some(mut s) = ins[b].take() else {
-            let divisions = bb.statements.iter().enumerate().filter(|(_, st)| is_division(st));
-            proven.extend(divisions.map(|(i, _)| (b, i)));
-            continue;
-        };
-        for (i, st) in bb.statements[..=last].iter().enumerate() {
-            if let StatementKind::Assign(_, Rvalue::Binary(BinOp::Div | BinOp::Rem, x, y)) = &st.kind
-                && division_cannot_fail(cx, &s, x, y)
-            {
-                proven.push((b, i));
-            }
-            statement(cx, &mut s, &st.kind);
-        }
-    }
-    proven
-}
-
-/// Whether `x / y` (or `x % y`) of integers cannot fail: `y != 0`, and for signed integers `y != -1` or `x` is not
-/// the smallest value.
-fn division_cannot_fail(cx: &Facts, s: &State, x: &Operand, y: &Operand) -> bool {
-    let Some(it) = division_int(cx, x, y) else { return false };
-    let val = |o: &Operand| cx.val(s, o).or_else(|| o.place().and_then(|p| fields::query_val(cx, &cx.normalize(s, p))));
-    let (Some(vx), Some(vy)) = (val(x), val(y)) else { return false };
-    let k = known(cx, s, &[&vx, &vy], &[]);
-    let holds = |op, a: &Val, b: &Val| k.compare(op, a, b, false) == Truth::Holds;
-    let nonzero = holds(CmpOp::Ne, &vy, &Val::Int(0));
-    let no_overflow = !it.is_signed() || holds(CmpOp::Ne, &vy, &Val::Int(-1)) || holds(CmpOp::Ne, &vx, &Val::Int(it.range().0));
-    nonzero && no_overflow
-}
-
-/// Whether [`division_cannot_fail`] holds in every state: `x / y` (or `x % y`) of integers whose divisor is a
-/// constant other than 0 (and -1 for signed integers), with a dividend the analysis names in every state. The facts
-/// entail `c != 0` for every constant `c` other than 0: unless they contradict each other (where everything holds),
-/// constants are the representatives of their classes of the same values, and the distance between two constants
-/// is their difference ([`entail`]). The same holds for `c != -1`.
-fn division_cannot_fail_anywhere(cx: &Facts, x: &Operand, y: &Operand) -> bool {
-    let Some(it) = division_int(cx, x, y) else { return false };
-    let Operand::Const(c) = y else { return false };
-    let Some(Val::Int(c)) = facts::const_val(c) else { return false };
-    c != 0 && (!it.is_signed() || c != -1) && cx.named_in_every_state(x)
-}
-
-/// The integer type of the division `x / y` (or `x % y`), if it divides integers.
-fn division_int(cx: &Facts, x: &Operand, y: &Operand) -> Option<IntTy> {
-    let int = |o: &Operand| match o {
-        Operand::Const(Const::Int { ty, .. }) => Some(*ty),
-        Operand::Copy(p) | Operand::Move(p) => cx.rel.place_ty(&cx.body.locals, p),
-        _ => None,
-    };
-    match cx.rel.kind(int(x).or_else(|| int(y))?) {
-        TyKind::Int(it) => Some(*it),
-        _ => None,
-    }
 }
 
 /// Removes the obligations of all bodies (after [`check`]).

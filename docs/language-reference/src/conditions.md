@@ -235,6 +235,27 @@ bounds analysis recognizes later computations of the same value and bounds row-m
 `n * n <= m.len`, an unsigned `i * n + j` with `i < n` and `j < n` is below `n * n`, so `m[i * n + j]` needs no
 bounds check and neither `i * n` nor the sum can overflow.
 
+### Facts in other checks
+
+The facts that prove conditions also remove runtime checks of the function. The check of a division or remainder goes
+in every function where the facts show the divisor not to be 0 (and for signed integers not -1, or the dividend not
+the smallest value). *Since 0.2.0, preview*, so do the overflow and bounds checks that the range and bounds analyses
+leave ([arithmetic checks](hbc/report.md#arithmetic-checks)): a sum, difference or product cannot overflow where the
+bounds of its operands keep the result in the range of its type, a difference also where the order of its operands
+does (`a - b` of unsigned values with `b <= a` known), and an index is in bounds where `i < len` follows. These are
+decided only in functions with facts that the other analyses do not have: a precondition, a variable with a condition,
+a read of a field or a global with a condition, a call of a `@pure` function or of one with a postcondition. The other
+functions keep what the range and bounds analyses decide, which know the same tests and arithmetic.
+
+```oof
+@copy struct Span(usize lo, usize hi: lo < hi)
+
+usize width(&Span s) { s.hi - s.lo }             // no overflow check: `lo < hi` holds for every span
+u32 last([]u32 xs, Span s: s.hi <= xs.len) {
+    xs[s.hi - 1]                                 // no checks: `0 <= lo < hi <= xs.len`
+}
+```
+
 ### Preconditions that bound recursion
 
 A precondition that bounds a parameter also bounds the depth of a recursion that counts it down
@@ -407,6 +428,9 @@ struct Buf([u8] data, usize n: n <= data.len)     // a move type: conditions may
   there, so a test `if p.x + 1 < p.z && p.x < 98` before suffices.
 - **Reads** use the conditions as facts: `1000 / p.y` needs no check for division by zero, and `p.x` may be passed to
   a parameter declared `u32 k: k > 0`. A copy of a field keeps them (`h := ps[i].y` is known to be greater than 10).
+  The overflow and bounds checks use them too ([facts in other checks](#facts-in-other-checks)): `p.z - p.x` cannot
+  overflow, and with `struct B(usize n: n > 0 && n <= 64)` the index `a[b.n - 1]` of an array of 64 elements needs
+  neither its overflow nor its bounds check.
 
 Fields whose conditions relate them often change together. They are written together, as a whole value
 (`p = Point(50, 55, 60)`, checked as a construction), or with a [joint assignment](expr/operators.md#joint-assignment):
@@ -515,7 +539,5 @@ has; a program whose conditions are all proven by the facts pays nothing for it.
   saturating arithmetic, floats).
 - Facts about values reached through index projections (`xs[i] > 0`) are not tracked. The conditions of fields
   in elements (`ps[i].x`) are known where the field is read, and about its copies, but tests of such fields are not.
-- The conditions of fields are facts of the conditions analysis (conditions, division checks), not yet of the
-  analyses of overflow and bounds checks: `q.z - q.x` is still checked for overflow (since 0.2.0, preview).
 - In generic code, obligations are checked per instance (see above), and the trait's own conditions are not
   checked against calls in generic bodies separately.

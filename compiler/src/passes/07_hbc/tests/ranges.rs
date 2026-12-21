@@ -8,31 +8,6 @@ use crate::passes::hbc::dataflow::loop_heads;
 /// Functions whose results are not known.
 const ANY: &str = "u1 any() { true }\nusize pick(usize x) { x }\n";
 
-impl Out {
-    /// The integer `Add`, `Sub` and `Mul` operations of a function that keep their overflow check, in MIR order.
-    fn checked(&self, f: &str) -> Vec<BinOp> {
-        self.arithmetic(f).into_iter().filter_map(|(op, checked)| checked.then_some(op)).collect()
-    }
-
-    /// Whether the function has arithmetic and none of it keeps an overflow check.
-    fn all_unchecked(&self, f: &str) -> bool {
-        let ops = self.arithmetic(f);
-        !ops.is_empty() && ops.iter().all(|(_, checked)| !checked)
-    }
-
-    /// The `Add`, `Sub` and `Mul` operations of a function, each with whether it is checked.
-    fn arithmetic(&self, f: &str) -> Vec<(BinOp, bool)> {
-        let statements = self.mir.bodies[&self.def(f)].blocks.iter().flat_map(|bb| &bb.statements);
-        statements
-            .filter_map(|st| match &st.kind {
-                StatementKind::Assign(_, Rvalue::Binary(op @ (Add | Sub | Mul), ..)) => Some((*op, true)),
-                StatementKind::Assign(_, Rvalue::UncheckedBinary(op, ..)) => Some((*op, false)),
-                _ => None,
-            })
-            .collect()
-    }
-}
-
 /// The operations of `f` in `src` (followed by an empty `main`) that keep their overflow check.
 fn checked(src: &str) -> Vec<BinOp> {
     run(&format!("{ANY}{src}\nu8 main() {{ 0 }}")).checked("f")
@@ -475,8 +450,8 @@ fn ranges_results_of_known_functions_keep_what_they_cannot_prove() {
     assert_eq!(checked("u8 f(u8 x) { x.max(1) + 1 }"), vec![Add]);
     // `k <= m` ends where the copy of `m` is rewritten
     assert_eq!(checked("usize f(usize m, usize w) { k := w.min(m)\n mut n := m\n n = pick(0)\n n - k }"), vec![Sub]);
-    // `n = n.max(1)` is at least 1, not at least the old `n`
-    assert_eq!(checked("usize f(usize n0, usize w) { mut n := n0\n mut v := n\n n = n.max(1)\n n - v }"), vec![Sub]);
+    // `n = n.min(5)` is at most 5 and at most the old `n`, not at least it
+    assert_eq!(checked("usize f(usize n0, usize w) { mut n := n0\n mut v := n\n n = n.min(5)\n n - v }"), vec![Sub]);
     // a function of the program is no known function
     assert_eq!(checked("usize min(usize a, usize b) { b }\nusize f(usize m, usize w) { m - min(w, m) }"), vec![Sub]);
 }

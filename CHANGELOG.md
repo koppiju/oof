@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Conditions in overflow and bounds checks (0.2.0 preview): the facts that prove conditions now also remove the
+  overflow and bounds checks the range and bounds analyses leave, in functions that have facts only conditions give
+  (preconditions, conditions of variables, fields and globals, `@pure` calls, postconditions). With `struct Q(u32 x,
+  u32 z: z > x)`, `q.z - q.x` needs no overflow check; with `struct B(usize n: n > 0 && n <= 64)`, `a[b.n - 1]` on
+  an array of 64 elements needs neither check. The element of `ps[i].z - ps[j].x` is one element where `i` and `j`
+  hold the same value.
 - Refilling a moved-out value field by field (D-2026-12-21f, *since 0.2.8, preview*): after `old := *b`, the fields
   of `*b` may be assigned one by one, and `*b` holds a new value (constructed like one assigned as a whole, its
   destructor included) once every field is assigned on every path. Using the place before that — reading it or a

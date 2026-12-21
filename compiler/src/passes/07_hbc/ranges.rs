@@ -176,7 +176,7 @@ pub(crate) fn result_ranges(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> R
 
 /// Turns every integer `Add`, `Sub` and `Mul` of the bodies that is proven not to overflow, and every shift whose
 /// amount is proven in range, into [`Rvalue::UncheckedBinary`]. Returns the result range summaries it used (for
-/// the division checks, [`super::conditions::elide_division_checks`]) and the prover with all of its summaries (for
+/// the division checks, [`super::conditions::elide_checks`]) and the prover with all of its summaries (for
 /// the advice on the checks that remain).
 pub(crate) fn elide_overflow_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) -> (ResultRanges, OverflowProver) {
     let (summaries, mut results) = summaries_with_results(rel, bodies);

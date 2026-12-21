@@ -5,6 +5,7 @@ mod access;
 mod bounds;
 mod carriers;
 mod claims;
+mod condition_checks;
 mod conditions;
 mod concurrency;
 mod descent;
@@ -50,7 +51,8 @@ mod versioning;
 use super::summaries;
 use super::types::TypeRel;
 use crate::datastructures::instrumentation::{HbcMode, ReasonKind, Verdict};
-use crate::datastructures::ir::mir::RtKind;
+use crate::datastructures::ir::ast::BinOp;
+use crate::datastructures::ir::mir::{RtKind, Rvalue, StatementKind};
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::mir_build::{self, MirOutput, TyCx};
@@ -159,7 +161,33 @@ impl Out {
         let stmts = body.blocks.iter().flat_map(|b| b.statements.iter());
         stmts
             .filter_map(|st| match &st.kind {
-                crate::datastructures::ir::mir::StatementKind::Rt(op) => Some(op.id.kind),
+                StatementKind::Rt(op) => Some(op.id.kind),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The integer `Add`, `Sub` and `Mul` operations of a function that keep their overflow check, in MIR order.
+    fn checked(&self, f: &str) -> Vec<BinOp> {
+        self.arithmetic(f).into_iter().filter_map(|(op, checked)| checked.then_some(op)).collect()
+    }
+
+    /// Whether the function has arithmetic and none of it keeps an overflow check.
+    fn all_unchecked(&self, f: &str) -> bool {
+        let ops = self.arithmetic(f);
+        !ops.is_empty() && ops.iter().all(|(_, checked)| !checked)
+    }
+
+    /// The `Add`, `Sub` and `Mul` operations of a function, each with whether it is checked (and the other
+    /// operations proven unchecked).
+    fn arithmetic(&self, f: &str) -> Vec<(BinOp, bool)> {
+        let statements = self.mir.bodies[&self.def(f)].blocks.iter().flat_map(|bb| &bb.statements);
+        statements
+            .filter_map(|st| match &st.kind {
+                StatementKind::Assign(_, Rvalue::Binary(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), ..)) => {
+                    Some((*op, true))
+                }
+                StatementKind::Assign(_, Rvalue::UncheckedBinary(op, ..)) => Some((*op, false)),
                 _ => None,
             })
             .collect()

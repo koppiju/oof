@@ -90,7 +90,7 @@ fn tightest(given: Bounds, computed: Option<(i128, i128)>) -> Bounds {
 
 /// The smallest and largest result of `a op b` (`+`, `-` or `*`) for operands in the bounds `a` and `b`, if both are
 /// bounded on both sides and every corner result fits `i128`.
-fn corner_hull(op: ArithOp, a: (Option<i128>, Option<i128>), b: (Option<i128>, Option<i128>)) -> Option<(i128, i128)> {
+pub(super) fn corner_hull(op: ArithOp, a: (Option<i128>, Option<i128>), b: (Option<i128>, Option<i128>)) -> Option<(i128, i128)> {
     let (a, b) = ([a.0?, a.1?], [b.0?, b.1?]);
     let mut corners = Vec::with_capacity(4);
     for x in a {

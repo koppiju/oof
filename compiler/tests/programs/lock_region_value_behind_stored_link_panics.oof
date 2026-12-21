@@ -1,5 +1,5 @@
 //@ panic: runtime check T0001 in work failed
-//@ report: 5 checks (2 bounds, 1 isolation, 2 lifetime; 1 invariant)
+//@ report: 4 checks (1 bounds, 1 isolation, 2 lifetime; 1 invariant)
 // Values that reach `sync` storage through a link stored in another argument take their links along as well:
 // `put` finds the locked array behind `h`, so every element it stores is checked where `work` lends the holder.
 // Without that check the writes of `grow` would be proven inside its lock region and `first` would dangle.

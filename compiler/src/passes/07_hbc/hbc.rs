@@ -39,7 +39,7 @@
 //! | [`in_place`] | static obligation of in-place payload bindings: no link into them outlives their arm (D121) |
 //! | [`lock_links`] | static obligation of `lock` blocks on shared-mutable storage: no link derived from their bindings outlives them |
 //! | [`returned_links`] | static obligation: no link into the function's own frame reaches its result or an out-parameter (D151) |
-//! | [`conditions`] | static obligations of preconditions at calls and of conditions of variables at writes (D86, D148; in every mode) |
+//! | [`conditions`] | static obligations of preconditions at calls and of conditions of variables at writes (D86, D148; in every mode); the division, overflow and bounds checks its facts prove |
 //! | [`emptiness`] | static emptiness obligations of arrays of linear elements (D100; in every mode, not in the table) |
 //! | [`linear_globals`] | static obligations of linear globals: empty when their thread ends (in every mode); [`global_writes`]: the globals functions may write |
 //! | [`futures`] | how futures move from the start of their context to its join (for the views and links of contexts) |
@@ -64,7 +64,8 @@
 //! which does not depend on `L`/`R` verdicts), then link counts (`l`) are erased where no remaining
 //! lifetime, relocation or isolation check can observe them, the count updates that are undone before a check can
 //! run are fused away, and the checks of `assume` statements are classified. Finally
-//! the arithmetic proven not to overflow loses its overflow check, and loops whose index arithmetic grows with the
+//! the arithmetic proven not to overflow loses its overflow check (also the bounds checks that only the facts of the
+//! conditions prove are erased there), and loops whose index arithmetic grows with the
 //! loop counter are versioned. Header elision looks at the final bodies.
 //!
 //! **Invariant:** instrumentation ids are those of the full instrumentation, so the identifiers in reports and
@@ -494,6 +495,18 @@ impl Hbc<'_, '_> {
         }
     }
 
+    /// Marks the bounds checks that the facts of the conditions prove as proven (they are residual: the bounds
+    /// analysis left them). A check that the bounds analysis found subsumed by one of them is now proven by the facts
+    /// too (its subsuming check never fails), so the report no longer names an erased check as its reason.
+    fn prove_by_conditions(&mut self, proven: &conditions::ProvenChecks) {
+        for id in &proven.bounds {
+            if matches!(self.verdicts.get(id), Some(Verdict::Residual(_))) {
+                self.verdicts.insert(*id, Verdict::Proven);
+            }
+        }
+        self.subsumed.retain(|_, by| !proven.bounds.contains(by));
+    }
+
     /// Marks the checks that an earlier check subsumes (`subsumption`) as proven, unless another analysis decided
     /// them already: the report names the subsuming check only where subsumption is what proves the check.
     fn prove_subsumed(&mut self, subsumed: &subsumption::Subsumed) {
@@ -759,11 +772,15 @@ impl Hbc<'_, '_> {
         self.erase(mir);
 
         // 6. overflow, division and slice bounds checks (not instrumentation sites: they have no verdicts; the report
-        //    lists the arithmetic ones that remain from the final bodies)
+        //    lists the arithmetic ones that remain from the final bodies), and the bounds checks that only the facts of
+        //    the conditions prove
         let (results, overflow) =
             timing::time("6. overflow ranges", || ranges::elide_overflow_checks(rel, &mut mir.bodies));
         let phase = timing::phase("6. division, ordered overflow and slice checks");
-        timing::time("divisions", || conditions::elide_division_checks(rel, &mut mir.bodies, &results));
+        // what the facts of the conditions prove: divisions, and the overflow and bounds checks left so far
+        let proven = timing::time("checks by conditions", || conditions::elide_checks(rel, &mut mir.bodies, &results));
+        self.prove_by_conditions(&proven);
+        self.erase(mir);
         timing::time("ordered overflow and slices", || {
             bounds::elide_ordered_overflow_and_slice_checks(rel, &mut mir.bodies)
         });
