@@ -8,9 +8,50 @@
 //!
 //! One module is generated: `sal.codes` of the port `posix`, the error codes of the port's C helpers as oof
 //! constants, read from their single definition, the `OOFSAL_E…` enum of `src/runtime/oofrt.h`.
+//!
+//! The script also builds the index of the modules the prelude imports (`$OUT_DIR/prelude_index.txt`), so that the
+//! compiler need not lex the library to decide which of them a program loads. It includes the compiler's code for
+//! this (the lexer and the index), which depends on nothing else of the compiler.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+
+#[allow(dead_code)]
+#[path = "src/datastructures/span.rs"]
+mod span;
+#[allow(dead_code)]
+#[path = "src/utils/format_spec.rs"]
+mod format_spec;
+#[allow(dead_code)]
+#[path = "src/passes/01_lexer/lexer.rs"]
+mod lexer;
+#[allow(dead_code)]
+#[path = "src/passes/03_resolver/layers.rs"]
+mod layers;
+#[allow(dead_code)]
+#[path = "src/passes/03_resolver/prelude_index.rs"]
+mod prelude_index;
+
+/// The paths under which the included modules name each other in the compiler.
+mod datastructures {
+    pub(crate) use crate::span;
+}
+mod utils {
+    pub(crate) use crate::format_spec;
+}
+mod passes {
+    pub(crate) use crate::lexer;
+}
+
+/// The files of the compiler that the script includes.
+const INCLUDED: [&str; 5] = [
+    "src/datastructures/span.rs",
+    "src/utils/format_spec.rs",
+    "src/passes/01_lexer/lexer.rs",
+    "src/passes/03_resolver/layers.rs",
+    "src/passes/03_resolver/prelude_index.rs",
+];
 
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../liboof");
@@ -30,6 +71,26 @@ fn main() {
     }
     table.push_str("];\n");
     std::fs::write(out_dir.join("liboof.rs"), table).expect("cannot write the liboof table");
+    write_prelude_index(&root, &out_dir, &files);
+}
+
+/// Writes `$OUT_DIR/prelude_index.txt`, the index of the prelude of the library made of `files` with the SAL port
+/// the compiler uses (`passes::resolver::prelude_index`).
+fn write_prelude_index(root: &Path, out_dir: &Path, files: &[PathBuf]) {
+    for file in INCLUDED {
+        println!("cargo:rerun-if-changed={file}");
+    }
+    let mut sources = BTreeMap::new();
+    for file in files {
+        let relative = file.strip_prefix(root).or_else(|_| file.strip_prefix(out_dir)).expect("a library file");
+        let relative: Vec<&str> = relative.iter().map(|c| c.to_str().expect("UTF-8 file name")).collect();
+        if let Some(name) = layers::module_name(&relative.join("/"), layers::DEFAULT_PORT) {
+            sources.insert(name, std::fs::read_to_string(file).expect("cannot read a library file"));
+        }
+    }
+    let source = |name: &str| sources.get(name).map(String::as_str);
+    let index = prelude_index::PreludeIndex::build("std.prelude", &source, sources.keys().map(String::as_str));
+    std::fs::write(out_dir.join("prelude_index.txt"), index.to_text()).expect("cannot write the prelude index");
 }
 
 /// Writes `$OUT_DIR/sal/posix/codes.oof`, the module `sal.codes`: one constant per `OOFSAL_E<NAME> = <n>` line of

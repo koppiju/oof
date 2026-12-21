@@ -11,6 +11,9 @@
 //!
 //! The layers may depend on each other only downwards: [`Layer::may_use`] and [`Layer::extern_rule`] are the rules,
 //! checked by the loader on every `use` and `extern` item of a library module.
+//!
+//! The module depends on nothing else of the compiler: the build script includes it to name the library's modules
+//! (`build.rs`).
 
 /// The SAL port of hosted targets, and so far the only one.
 pub const DEFAULT_PORT: &str = "posix";

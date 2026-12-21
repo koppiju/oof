@@ -497,7 +497,7 @@ impl<'a> Loader<'a> {
     /// resolves the imports once all modules are known.
     fn finish(mut self) -> Program {
         let mut next = self.collect_from(0);
-        let index = (self.prelude_modules == PreludeModules::Used).then(|| PreludeIndex::of(self.library));
+        let index = (self.prelude_modules == PreludeModules::Used).then(|| self.library.prelude_index());
         if let Some(index) = &index {
             self.deferred = index.deferrable().filter(|m| !self.by_name.contains_key(*m)).map(String::from).collect();
         }
@@ -563,7 +563,7 @@ impl<'a> Loader<'a> {
             let modules = &self.program.modules[scanned..];
             let needed: BTreeSet<String> = modules
                 .iter()
-                .flat_map(|m| index.needed_by(m).to_vec())
+                .flat_map(|m| index.needed_by(&m.name, &m.source))
                 .filter(|m| self.deferred.contains(m))
                 .collect();
             scanned = self.program.modules.len();
