@@ -210,7 +210,8 @@ impl BackEndInput {
         let BackEndInput { index, mut program, typed, diags } = self;
         match driver::back_end(&mut program, typed, diags, Options::default()) {
             Ok(BackEnd { typed, mir, hbc, warnings }) => {
-                let residual = report::residual_diags(&report::build(&program, &typed, &hbc.table, &hbc.stack, false));
+                let report = report::build(&program, &typed, &hbc.table, &hbc.stack, &mir.bodies, false);
+                let residual = report::residual_diags(&report);
                 BackEndResult { index, diags: warnings, residual, error_releases: mir.error_releases }
             }
             Err(diags) => BackEndResult { index, diags, residual: Vec::new(), error_releases: Vec::new() },

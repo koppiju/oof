@@ -1,5 +1,5 @@
 /// A byte range `lo..hi` in the source text of a module.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct Span {
     pub lo: usize,
     pub hi: usize,

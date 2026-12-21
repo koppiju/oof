@@ -1,0 +1,29 @@
+Advice: runtime check R0001 in `collections::Map[usize, usize]::insert` (called from `fib`): `push` onto `this.entries` may relocate its buffer, and the compiler cannot prove that no link or slice points into its elements
+    ╭─[ tests/programs/report_library_check_at_call.oof:17:50 ]
+    │
+ 17 │     else { r := fib(n - 1) + fib(n - 2); discard m.insert(n, r); r }
+    │                                                  ───────┬──────  
+    │                                                         ╰──────── relocation check inside `collections::Map[usize, usize]::insert`
+    │
+    ├─[ tests/programs/report_library_check_at_call.oof:16:23 ]
+    │
+ 16 │     else if some(r) = m.get(&n) { *r }
+    │                       ────┬────  
+    │                           ╰────── returns a link that may point into the elements (R0001)
+    │
+    ├─[ <std.collections>:83:9 ]
+    │
+ 83 │         this.entries.push(Entry(key, value))
+    │         ──────────────────┬─────────────────  
+    │                           ╰─────────────────── the relocation check: `push` onto `this.entries` may relocate its buffer
+    │ 
+    │ Note 1: What is checked: before the elements of the growable array may move, the program checks at run time that no link or slice points into them; if one does, it stops with a panic instead of leaving a dangling link.
+    │ 
+    │ Note 2: Why it can't be proven: the link from `m.get(&n)` (report_library_check_at_call.oof:16:23) may point into these elements. Links into the elements of a growable array are counted at run time, and this check tests that count: the compiler does not follow a link after the call that returns it, so it cannot see whether the link is still in use here.
+    │ 
+    │ Note 3: When it fails: only if a link from `m.get(&n)` is still in use when `m.insert(n, r)` makes the array grow. Otherwise it passes, at the cost of testing a counter: code that does not keep such a link across the call is fine as written.
+    │ 
+    │ Note 4: How to remove it: call `m.get_copy(&n)` instead of `m.get(&n)`: it returns a copy of the value instead of a link into the elements. The check disappears once your code takes no links into them.
+────╯
+
+1 check (1 relocation), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 45 of 46 runtime operations eliminated statically

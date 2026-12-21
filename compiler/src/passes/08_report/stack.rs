@@ -132,6 +132,9 @@ pub(super) fn entries(program: &Program, plan: &StackPlan) -> Vec<(DefId, usize,
                 .map(|(_, span, what)| (span, what))
                 .collect(),
             fixes: Vec::new(),
+            inside: None,
+            called_at: Vec::new(),
+            links_from: Vec::new(),
         };
         (check.func, check.span.lo, entry)
     };

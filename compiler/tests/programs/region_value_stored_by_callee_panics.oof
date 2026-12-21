@@ -1,5 +1,5 @@
 //@ panic: runtime check L0003 in work failed
-//@ report: 3 checks (with 2 bookkeeping operations)
+//@ report: 3 checks (1 bounds, 2 lifetime)
 // A value taken out of an array the caller still links into stays as closed as that array when a callee stores
 // it into another one: the overwrite of what it owns keeps its lifetime check, which fails (`first` points
 // into the title).

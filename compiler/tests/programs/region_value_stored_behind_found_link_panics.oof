@@ -1,5 +1,5 @@
 //@ panic: runtime check L0004 in work failed
-//@ report: 3 checks (with 2 bookkeeping operations)
+//@ report: 3 checks (1 bounds, 2 lifetime)
 // As `region_value_stored_by_callee_panics`, with a callee that reaches the destination only through a link
 // stored behind its parameter.
 use std.io

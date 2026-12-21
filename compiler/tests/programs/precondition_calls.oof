@@ -1,5 +1,5 @@
 //@ run
-//@ report-all: (1 assumed
+//@ report-all: ; 1 assumed)
 // Preconditions (D86): every call proves the condition of the parameters from the tests before it, the
 // caller's own preconditions, constants and copies, or `assume` (one check, listed with `--report=all`). Inside the function the
 // condition is a fact: `get` and `pick` index without bounds checks.

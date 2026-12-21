@@ -1,7 +1,7 @@
 //@ run
 //@ warning: this `assume` always holds: `true`
 //@ report-all: S0001  check (assumed) condition
-//@ report-all: (3 assumed, with
+//@ report-all: 3 checks (3 condition; 3 assumed), 0 bookkeeping operations
 // `assume` checks its condition at run time and lets the program continue if it holds (D104); `--report=all` lists
 // the check as `check (assumed)`, one per conjunct of `&&` (the plain report omits it: the program wrote it, D157).
 // An `assume` the compiler proves generates no check (and a warning).

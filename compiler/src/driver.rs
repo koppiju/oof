@@ -321,7 +321,7 @@ fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String], options: Optio
         dump_mir(checked);
     }
     let Checked { program, typed, mir, hbc, .. } = checked;
-    let mut report = report::build(program, typed, &hbc.table, &hbc.stack, options.report_explicit);
+    let mut report = report::build(program, typed, &hbc.table, &hbc.stack, &mir.bodies, options.report_explicit);
     report.error_releases = report::error_releases(program, &mir.error_releases);
     if let Some(out) = out {
         let (ownership, headers, mirrors) = (&hbc.ownership, &hbc.headers, &hbc.mirrors);
@@ -642,7 +642,8 @@ fn print_diags(program: &Program, diags: &[Diag], job: &Job) {
     }
 }
 
-/// Prints the report requested by `job` (if any) to stdout and its summary line to stderr.
+/// Prints the report requested by `job` (if any) to stdout, and its summary line to stderr unless the text report
+/// (which ends with the summary) was printed.
 fn print_report(program: &Program, instr_report: &Report, job: &Job) {
     match (job.report, job.style) {
         (Some(report::Format::Text), DiagStyle::Pretty) => {
@@ -654,7 +655,9 @@ fn print_report(program: &Program, instr_report: &Report, job: &Job) {
         // printed by `run`, from the bodies
         (Some(report::Format::Sites(_)) | None, _) => {}
     }
-    eprintln!("{}", report::summary_line(instr_report));
+    if job.report != Some(report::Format::Text) {
+        eprintln!("{}", report::summary_line(instr_report));
+    }
     if let Some(stack) = &instr_report.stack {
         eprintln!("{}", report::stack::summary_line(stack));
     }

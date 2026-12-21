@@ -27,7 +27,7 @@
 //! 1 check (with 1 bookkeeping operation), 0 unsafe in 1 function
 //! ```
 
-use super::{group_note, groups, text, what_entry};
+use super::{group_note, groups, site_label, text};
 use crate::datastructures::instrumentation::Report;
 use crate::utils::diag::pretty::Renderer;
 
@@ -38,7 +38,7 @@ pub fn render(report: &Report, renderer: &mut Renderer) -> String {
     for g in groups::groups(report) {
         let (module, span) = g.head.site;
         // the short label under the excerpt; the message names the operation in full
-        let note = group_note(&g).label(module, span, what_entry(g.head));
+        let note = group_note(&g).label(module, span, site_label(g.head));
         s.push_str(&renderer.render(&note));
         s.push('\n');
     }

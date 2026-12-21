@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::datastructures::instrumentation::{Reason, ReasonKind};
+use crate::datastructures::instrumentation::{LinkOrigin, Reason, ReasonKind};
 use crate::datastructures::ir::mir::{Body, StatementKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -22,22 +22,47 @@ pub(crate) fn link_target(rel: &TypeRel, ty: TyId) -> Option<TyId> {
     }
 }
 
-/// Root types of heap objects (and element buffers) into which some link of the program may point.
-pub(crate) fn linkable_roots<'b>(rel: &TypeRel, bodies: impl Iterator<Item = &'b Body>) -> TySet {
-    let mut out = TySet::default();
-    for body in bodies {
-        for bb in &body.blocks {
-            for st in &bb.statements {
+/// The link creations of the program (`&place`, slices): each with its function, its span and the root types of
+/// the storage the link may point into, by the last crossing of the linked place.
+pub(crate) struct LinkCreations(Vec<(LinkOrigin, TySet)>);
+
+impl LinkCreations {
+    pub(crate) fn of<'b>(rel: &TypeRel, bodies: impl Iterator<Item = &'b Body>) -> LinkCreations {
+        let mut out = Vec::new();
+        for body in bodies {
+            for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
                 if let StatementKind::Assign(_, rv) = &st.kind
                     && let Some(place) = rv.linked_place()
                     && let Some(r) = rel.crossing_roots(&rel.last_crossing(&body.locals, place))
                 {
-                    out.extend(&r);
+                    out.push((LinkOrigin { owner: body.owner, span: st.origin.span }, r));
                 }
             }
         }
+        LinkCreations(out)
     }
-    out
+
+    /// Root types of heap objects (and element buffers) into which some link of the program may point.
+    pub(crate) fn roots(&self) -> TySet {
+        let mut out = TySet::default();
+        for (_, r) in &self.0 {
+            out.extend(r);
+        }
+        out
+    }
+
+    /// The link creations that may point into a root of one of the types in `roots`, in program order.
+    fn into(&self, roots: &TySet) -> Vec<LinkOrigin> {
+        let mut out: Vec<LinkOrigin> = self.0.iter().filter(|(_, r)| r.intersects(roots)).map(|(o, _)| o.clone()).collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+}
+
+/// Root types of heap objects (and element buffers) into which some link of the program may point.
+pub(crate) fn linkable_roots<'b>(rel: &TypeRel, bodies: impl Iterator<Item = &'b Body>) -> TySet {
+    LinkCreations::of(rel, bodies).roots()
 }
 
 /// Struct fields storing links that may point into a root of one of the types in `roots` (e.g. `Node.prev`), with
@@ -72,8 +97,9 @@ pub(crate) fn owned_link_fields(rel: &TypeRel, ty: TyId) -> Vec<(DefId, String)>
     out
 }
 
-/// Reasons why a heap root of one of the types `roots` may be linked (`counted`: the counted heap root types).
-pub(crate) fn heap_reasons(rel: &TypeRel, roots: &TySet, counted: &TySet) -> Vec<Reason> {
+/// Reasons why a heap root of one of the types `roots` may be linked (`counted`: the counted heap root types), with
+/// the link creations that may point into it if `creations` are given.
+pub(crate) fn heap_reasons(rel: &TypeRel, roots: &TySet, counted: &TySet, creations: Option<&LinkCreations>) -> Vec<Reason> {
     let mut hit = TySet { all: false, set: BTreeSet::new() };
     if roots.all || counted.all {
         hit = roots.clone();
@@ -83,8 +109,9 @@ pub(crate) fn heap_reasons(rel: &TypeRel, roots: &TySet, counted: &TySet) -> Vec
     let names: Vec<String> = hit.set.iter().take(3).map(|t| format!("`{}`", rel.name(*t))).collect();
     let what = if names.is_empty() { "the destroyed objects".to_string() } else { format!("a {}", names.join(" or a ")) };
     let fields = stored_link_fields(rel, &hit);
+    let origins = creations.map(|c| c.into(&hit)).unwrap_or_default();
     if fields.is_empty() {
-        vec![Reason::new(ReasonKind::HeapTarget, format!("links may point into {what}"))]
+        vec![Reason::new(ReasonKind::HeapTarget, format!("links may point into {what}")).origins(origins)]
     } else {
         let (defs, names): (Vec<DefId>, Vec<String>) = fields.into_iter().unzip();
         let detail = match names.split_last() {
@@ -92,6 +119,6 @@ pub(crate) fn heap_reasons(rel: &TypeRel, roots: &TySet, counted: &TySet) -> Vec
             Some((last, rest)) => format!("the fields {} and {last} can hold links into {what}", rest.join(", ")),
             None => unreachable!("`fields` is not empty"),
         };
-        vec![Reason::new(ReasonKind::StoredLink, detail).about(defs)]
+        vec![Reason::new(ReasonKind::StoredLink, detail).about(defs).origins(origins)]
     }
 }

@@ -9,4 +9,4 @@ Node::append (append_stops_early.oof:21)
          Needs: l0004  append_stops_early.oof:25:20 counts the link stored in `curr` so that the check in line 27 can see it
          Needs: l0005  append_stops_early.oof:27:43 counts the link stored in the new `Node` in `curr.next` so that the check in line 27 can see it
 
-1 check (with 3 bookkeeping operations), 0 unsafe in 1 function
+1 check (1 lifetime), 3 bookkeeping operations, 0 unsafe contexts, in 1 function; 14 of 18 runtime operations eliminated statically

@@ -1,5 +1,5 @@
 //@ run
-//@ report: (with 0 bookkeeping operations)
+//@ report: , 0 bookkeeping operations,
 // A priority queue of owners: sifting swaps two elements of the queue's array. Both values stay in the element
 // storage they were in, which its elements never own, so the swaps need no ownership check (and `mirror`, which
 // swaps two fields of one object, needs none either). Indices are below the length by construction here.

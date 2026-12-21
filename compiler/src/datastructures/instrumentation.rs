@@ -6,7 +6,7 @@
 //! - The report pass (`passes::report`) turns the classified table plus the `unsafe` contexts of the program into a
 //!   [`Report`] (book: `hbc/report.md`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Serialize;
 
@@ -230,6 +230,18 @@ pub struct Reason {
     /// for access checks: the views the access may conflict with, by what holds them, with the registration of each
     /// view of the running function (`None`: a view of a caller), whose locations the report labels
     pub views: Vec<(ViewHolder, Option<InstrId>)>,
+    /// for checks on heap storage: the link creations of the program that may point into the checked storage (for
+    /// a relocation check: into the elements of the growable array), which the report shows in the user's code
+    pub origins: Vec<LinkOrigin>,
+}
+
+/// A link creation (`&place`, a slice) of the program that may point into the storage a check inspects.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LinkOrigin {
+    /// the function that creates the link
+    pub owner: DefId,
+    /// the link creation, in the module of `owner`
+    pub span: Span,
 }
 
 /// What holds a view that an access may conflict with (book: `hbc/links-views.md`, "Held views"). The report words
@@ -249,7 +261,7 @@ pub enum ViewHolder {
 
 impl Reason {
     pub fn new(kind: ReasonKind, detail: impl Into<String>) -> Reason {
-        Reason { kind, detail: detail.into(), remedy: None, about: Vec::new(), views: Vec::new() }
+        Reason { kind, detail: detail.into(), remedy: None, about: Vec::new(), views: Vec::new(), origins: Vec::new() }
     }
 
     /// The reason with a change that removes the check (see [`Reason::remedy`]).
@@ -267,6 +279,12 @@ impl Reason {
     /// The reason with the declarations it is about.
     pub fn about(mut self, defs: Vec<DefId>) -> Reason {
         self.about = defs;
+        self
+    }
+
+    /// The reason with the link creations that may point into the checked storage (see [`Reason::origins`]).
+    pub fn origins(mut self, origins: Vec<LinkOrigin>) -> Reason {
+        self.origins = origins;
         self
     }
 }
@@ -513,6 +531,55 @@ pub struct ReportEntry {
     /// the insertions that apply the hints, in the module of the site (quick fixes; not part of the JSON form)
     #[serde(skip)]
     pub fixes: Vec<Insertion>,
+    /// for an entry of a library function that the program's own code reaches: where the operation is in the
+    /// library. The entry is then listed in the program's function with the first call that reaches it, at that
+    /// call (`location`, `site`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inside: Option<LibrarySite>,
+    /// with `inside`: the calls in the program's own code that reach the operation (the outermost calls into the
+    /// library), the first one being the entry's location
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub called_at: Vec<SourceSite>,
+    /// for relocation checks: where the links that may point into the elements come from in the program's own code
+    /// (a link creation, or a call of a library function that returns such a link)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub links_from: Vec<SourceSite>,
+}
+
+impl ReportEntry {
+    /// The key that identifies the entry's operation in the report: the item that contains it (the library
+    /// function for an entry listed at a call into the library) and its id. `item` is the item listing the entry.
+    pub fn key<'e>(&'e self, item: &'e str) -> (&'e str, &'e str) {
+        (self.inside.as_ref().map_or(item, |l| l.item.as_str()), self.id.as_str())
+    }
+}
+
+/// Where the operation of an entry listed at a call into the library is in the library.
+#[derive(Debug, Clone, Serialize)]
+pub struct LibrarySite {
+    /// the library function, e.g. `collections::Map[usize, usize]::insert`
+    pub item: String,
+    /// `file:line:col`
+    pub location: String,
+    /// the module and span of the operation (not part of the JSON form)
+    #[serde(skip)]
+    pub site: (ModuleId, Span),
+}
+
+/// A place in the program's own code that an entry refers to: a call that reaches it, or where a link comes from.
+#[derive(Debug, Clone, Serialize)]
+pub struct SourceSite {
+    /// the function that contains it
+    pub item: String,
+    /// `file:line:col`
+    pub location: String,
+    /// its source text, e.g. `m.get(&n)`
+    pub code: String,
+    /// what happens there, as the label of the location: "returns a link that may point into the elements"
+    pub what: String,
+    /// the module and span (not part of the JSON form)
+    #[serde(skip)]
+    pub site: (ModuleId, Span),
 }
 
 /// The entries of one item.
@@ -543,9 +610,9 @@ pub struct ReportSummary {
     /// tests of memory predicates (outside of `assume` statements)
     pub tests: usize,
     pub functions: usize,
-    /// runtime operations of the full instrumentation
+    /// runtime operations of the full instrumentation, including one stack check per function of a recursion
     pub instrumented: usize,
-    /// runtime operations erased by the static analysis
+    /// runtime operations erased by the static analysis (stack checks: recursions proven bounded)
     pub eliminated: usize,
     /// checks among `eliminated` that an earlier check subsumes ([`Report::subsumed`])
     pub subsumed: usize,
@@ -553,6 +620,8 @@ pub struct ReportSummary {
     pub disabled_cycle_checks: usize,
     /// stack checks (`P`), counted among the checks
     pub stack_checks: usize,
+    /// the checks by category (`lifetime`, `relocation`, `bounds`, `stack`, ...), adding up to `checks`
+    pub by_category: BTreeMap<String, usize>,
     /// the lowering of the `lock` blocks on shared-mutable storage (only with the operations the program writes
     /// itself, `--report=all`, and if there are such blocks)
     #[serde(skip_serializing_if = "Option::is_none")]

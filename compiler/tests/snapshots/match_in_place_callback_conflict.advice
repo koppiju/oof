@@ -12,4 +12,4 @@ Advice: runtime check A0001 in `clear`: write to `*o` while a view may be held, 
    │ Note 3: How to remove it: copy what you need out of the in-place bindings of the arm before this access, or make the access after the arm ends: the arm keeps its view of the matched value while they point into it.
 ───╯
 
-1 check (with 0 bookkeeping operations), 0 unsafe in 1 function
+1 check (1 access), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 8 of 9 runtime operations eliminated statically

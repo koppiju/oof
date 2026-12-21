@@ -28,4 +28,4 @@ main (dlist.oof:53)
          Needs: l0002 in `List::push_back` dlist.oof:22:30 counts the link stored in `new_tail` so that the check in line 58 can see it
          Needs: l0003 in `List::push_back` dlist.oof:23:22 counts the link stored in `t` so that the check in line 58 can see it
 
-3 checks (with 3 bookkeeping operations), 0 unsafe in 2 functions
+3 checks (3 lifetime), 3 bookkeeping operations, 0 unsafe contexts, in 2 functions; 15 of 21 runtime operations eliminated statically

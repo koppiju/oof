@@ -77,8 +77,8 @@ has an empty report; with `--report=all` it is reported as one message at the `a
 of the returned links in `max` as its labels ("counts the link `&a` passed to `max` so that ..."). With optimized
 instrumentation, a bookkeeping operation that no reported operation reads does not exist: the analysis erases it.
 Only `--hbc=full`, which keeps every operation without analysing which check reads it, shows bookkeeping on its own.
-The counts are unchanged: the summary still counts every check and every bookkeeping operation once, written
-`3 checks (with 4 bookkeeping operations)`.
+The counts are unchanged: the summary still counts every check and every bookkeeping operation once (see
+[Summary](#summary)).
 
 Identifiers are numbered from 1 in source order *within the item* that contains the operation, separately for each
 category code: `L0001` is the first lifetime-check site of the item, `l0001` its first link-count bookkeeping site. Together with the item's
@@ -105,6 +105,47 @@ source location, would have to report a check as remaining as soon as any instan
 type arguments cause it. Since an instance's identifiers depend only on the generic code and its type arguments,
 they are as stable as those of non-generic items: adding a new instantiation elsewhere adds entries but changes
 none.
+
+## Checks inside the library
+
+*Since 0.0.9.* A runtime operation inside a function of the library (`std`, `sal`, `cix`) is there because the
+program calls that function, so the report lists it where the program's own code causes it: at the outermost calls
+from the program's code into the library that reach it (a call, or a destruction whose destructor reaches it). The
+entry keeps its identifier and the library function it belongs to (runtime failures name them), and it is listed
+under the program's function with the first such call, at that call. The headline names both, the library location
+is a secondary location, and every further call that reaches it is labelled:
+
+```text
+Advice: runtime check R0001 in `collections::Map[usize, usize]::insert` (called from `fib`): `push` onto
+        `this.entries` may relocate its buffer, and the compiler cannot prove that no link or slice points into its
+        elements
+    ╭─[ main.oof:8:50 ]
+  8 │     else { r := fib(n - 1) + fib(n - 2); discard m.insert(n, r); r }
+    │                                                  ───────┬──────
+    │                                                         ╰──────── relocation check inside `collections::Map[usize, usize]::insert`
+    ├─[ main.oof:7:23 ]
+  7 │     else if some(r) = m.get(&n) { *r }
+    │                       ────┬────
+    │                           ╰────── returns a link that may point into the elements (R0001)
+    ├─[ <std.collections>:83:9 ]
+ 83 │         this.entries.push(Entry(key, value))
+    │         ──────────────────┬─────────────────
+    │                           ╰─────────────────── the relocation check: `push` onto `this.entries` may relocate its buffer
+```
+
+A relocation check (`R`) also shows where the links that may point into the elements come from in the program's
+code: its own link creations into such elements, and its calls of library functions that return such a link (here
+`m.get(&n)`). A link that a library function creates and does not return ends inside the library and is not shown.
+Its explanation says why the compiler cannot see that these links are dead at the check (the elements of a growable
+array are linked through counted links, and the check is the run-time test of that count), when it fails (only if
+such a link is still in use when the array grows: code that does not keep one across the call is fine as written,
+at the cost of testing a counter), and how to remove it in the program's terms: if the called library function has a
+counterpart that returns a copy (`get_copy` for `get`), the hint names the call to write instead.
+
+The text form lists the library location, the calls and the link sources as lines of the entry, the JSON form as
+the fields `inside` (`item`, `location`), `called_at` and `links_from` (each with `item`, `location`, the source
+text `code` and the label `what`). Library operations that no call of the program reaches (and bookkeeping, which
+is shown with the checks that need it) stay listed in their library function.
 
 ## Unsafe contexts
 
@@ -278,7 +319,8 @@ Node::append (append.oof:21)
          Needs: l0005  append.oof:27:43 counts the link stored in the new `Node` in `curr.next` so that the check in
            line 27 can see it
 
-1 check (with 3 bookkeeping operations), 0 unsafe in 1 function
+1 check (1 lifetime), 3 bookkeeping operations, 0 unsafe contexts, in 1 function; 14 of 18 runtime operations
+  eliminated statically
 ```
 
 (Long lines are wrapped here.) A bookkeeping operation is listed under each check that needs it, with its own
@@ -349,6 +391,27 @@ another `Particle` is held.
 So every site of the full instrumentation is accounted for: listed with its reasons, listed as subsumed, or proven
 and counted among the eliminated operations.
 
+## Summary
+
+The report ends with a summary of what remains, counted by kind, and of what the analysis eliminated:
+
+```text
+2 checks (1 relocation, 1 stack), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 44 of 46 runtime
+  operations eliminated statically
+```
+
+The checks are counted by category (`lifetime`, `relocation`, `access`, `ownership`, `bounds`, `stack`, ...), and
+how many of them are checks of `assume` statements or [invariants](#invariants-and-gaps) follows after a semicolon
+(`3 checks (2 lifetime, 1 condition; 1 assumed, 1 invariant)`); blocking operations and tests are added when there
+are any. "N of M runtime operations" covers every kind of runtime operation the report lists, stack checks included
+(one per function of a recursion; a recursion whose depth is proven bounded eliminates it), so M − N is exactly
+the number of remaining checks, bookkeeping operations, tests and blocking operations. `--hbc=full` appends
+`[full instrumentation]`.
+
+The compiler prints the same line, prefixed with `hbc:`, after every build or check on standard error, except when
+it prints the text report, which already ends with it (`--report=json` keeps the line: the JSON object has the
+numbers in `summary`, with the checks by category in `by_category`).
+
 ## Output on the terminal
 
 *(since 0.0.4)* `oofc build` and `oofc check` print errors and warnings, and the report requested with `--report`,
@@ -399,7 +462,8 @@ Advice: runtime check L0001 in `Node::append`: overwriting `curr.next` destroys 
     │         linked objects in one destruction group.
 ────╯
 
-1 check (with 3 bookkeeping operations), 0 unsafe in 1 function
+1 check (1 lifetime), 3 bookkeeping operations, 0 unsafe contexts, in 1 function; 14 of 18 runtime operations
+  eliminated statically
 ```
 
 Two options control the form:

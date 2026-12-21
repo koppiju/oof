@@ -1,5 +1,5 @@
 //@ panic: runtime check R0001 in work failed
-//@ report: 4 checks (1 invariant,
+//@ report: 4 checks (2 lifetime, 1 ownership, 1 relocation; 1 invariant)
 // A whole array stored through a link found behind a parameter: the caller's link into its elements is seen
 // by the pushes that follow, whose relocation check fails.
 use std.io

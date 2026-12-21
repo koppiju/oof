@@ -1,5 +1,5 @@
 //@ panic: runtime check L0004 in work failed
-//@ report: 3 checks (with 2 bookkeeping operations)
+//@ report: 3 checks (1 bounds, 2 lifetime)
 // As `region_value_stored_behind_found_link_panics`, with a function in between that passes the holder on.
 use std.io
 struct Todo(u64 id, [char] title)

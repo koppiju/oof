@@ -176,7 +176,9 @@ fn check_report_shows_the_sites_of_the_remaining_checks() {
     assert!(stdout.contains("╰────── bounds check"), "{stdout}");
     assert!(stdout.contains("How to remove it: add the precondition `i < values.len` to the parameter `i` of `at`"), "{stdout}");
     assert!(stdout.contains("Help: add the precondition `i < values.len`"), "{stdout}");
-    assert!(stdout.ends_with("2 checks (with 0 bookkeeping operations), 0 unsafe in 2 functions\n"), "{stdout}");
+    let summary = "2 checks (2 bounds), 0 bookkeeping operations, 0 unsafe contexts, in 2 functions; 16 of 18 runtime \
+                   operations eliminated statically\n";
+    assert!(stdout.ends_with(summary), "{stdout}");
 
     let (_, stdout, _) = check_with(file, &["--report", "--diagnostics=plain"]);
     assert!(stdout.contains("  B0001  check           bounds          static_mode.oof:18:33\n"), "{stdout}");

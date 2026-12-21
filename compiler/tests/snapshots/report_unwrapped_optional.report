@@ -8,4 +8,4 @@ cut (report_unwrapped_optional.oof:6)
          Needs: l0001 in `main` report_unwrapped_optional.oof:12:33 counts the link stored in the new `Node` in `b` so that the check in line 7 can see it
          Needs: l0002 in `main` report_unwrapped_optional.oof:13:9 counts the link `&mut *b` passed to `cut` so that the check in line 7 can see it
 
-1 check (with 2 bookkeeping operations), 0 unsafe in 2 functions
+1 check (1 lifetime), 2 bookkeeping operations, 0 unsafe contexts, in 2 functions; 5 of 8 runtime operations eliminated statically

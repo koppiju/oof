@@ -8,13 +8,13 @@ use super::header_free::LocalLinks;
 use super::link_counts::{
     Retains, buffer_roots, destruction_roots, erase_link_counts, group_inspected, isolation_roots, unlinked_test_roots,
 };
-use super::linkable::{heap_reasons, owned_link_fields};
+use super::linkable::{LinkCreations, heap_reasons, owned_link_fields};
 use super::refutation::{Holder, Refutation};
 use super::regions::{Regions, Tracking};
 use crate::datastructures::instrumentation::{InstrInfo, Reason, ReasonKind, Verdict, category};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Local, Operand, PartialMember, Place, Projection, RtOpKind, Rvalue, StatementKind,
+    Body, Callee, InstrId, Local, Operand, PartialMember, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind,
     TerminatorKind,
 };
 use crate::datastructures::types::ty::TyKind;
@@ -151,6 +151,8 @@ struct Checks<'c, 'r> {
     links: &'c LocalLinks,
     counted: &'c TySet,
     regions: &'c Regions,
+    /// the link creations of the program, which the reasons of relocation checks name
+    creations: &'c LinkCreations,
     /// the blocks in a loop
     cyclic: Vec<bool>,
 }
@@ -190,7 +192,12 @@ impl Checks<'_, '_> {
                 let linking = Linking { check: id, holders, in_loop: self.cyclic[b] };
                 found.held(self.rel, self.body, &linking, INTO_CHECKED_STORAGE);
             }
-            Tracking::Untracked => found.reasons.extend(heap_reasons(self.rel, roots, self.counted)),
+            Tracking::Untracked => {
+                // the links into the elements of a growable array come from a few link creations, which the report
+                // shows; links into objects are created all over a program
+                let creations = (id.kind == RtKind::RelocationCheck).then_some(self.creations);
+                found.reasons.extend(heap_reasons(self.rel, roots, self.counted, creations))
+            }
         }
     }
 
@@ -296,8 +303,9 @@ impl Hbc<'_, '_> {
         links: &LocalLinks,
         counted: &TySet,
         regions: &Regions,
+        creations: &LinkCreations,
     ) -> Vec<LiveLinks> {
-        let cx = Checks { rel: self.rel, body, links, counted, regions, cyclic: in_cycle(body) };
+        let cx = Checks { rel: self.rel, body, links, counted, regions, creations, cyclic: in_cycle(body) };
         let mut obligations = Vec::new();
         for (id, b, site) in check_sites(body) {
             let mut found = Found::default();
