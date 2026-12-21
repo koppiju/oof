@@ -7,8 +7,9 @@ use std::time::Instant;
 
 use super::RUN_TIMEOUT;
 use super::candidates::Candidate;
-use super::runner::{Executable, Outcome};
 use super::verdict::witness;
+use crate::testing::runner::{Executable, Outcome};
+use crate::testing::shrink::bisect;
 
 /// A passing input next to (or, if the bisection was stopped, below) a failing one, with how the failing one ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,18 +37,20 @@ pub(super) fn refine(
     let failing = c.inputs.values[w][0];
     let ran = c.inputs.values.iter().map(|v| v[0]).zip(outcomes);
     let passing = ran.filter(|(v, o)| **o == Outcome::Pass && *v < failing).map(|(v, _)| v).max()?;
-    let mut b = Boundary { passing, failing, outcome: outcomes[w].clone() };
-    while b.failing - b.passing > 1 {
-        let mid = b.passing + (b.failing - b.passing) / 2;
+    let mut outcome = outcomes[w].clone();
+    let (passing, failing) = bisect(passing, failing, &mut |mid| {
         let left = end.saturating_duration_since(Instant::now());
         if left.is_zero() || !c.admits(&[mid]) {
-            break;
+            return None;
         }
-        match exe.run(probe, &[vec![mid]], RUN_TIMEOUT.min(left), left).pop() {
-            Some(Outcome::Pass) => b.passing = mid,
-            Some(o @ Outcome::Panic { .. }) => (b.failing, b.outcome) = (mid, o),
-            _ => break,
+        match exe.run(probe, &[vec![mid]], RUN_TIMEOUT.min(left), left).pop()? {
+            Outcome::Pass => Some(false),
+            o @ Outcome::Panic { .. } => {
+                outcome = o;
+                Some(true)
+            }
+            Outcome::Timeout | Outcome::Crash => None,
         }
-    }
-    Some(b)
+    });
+    Some(Boundary { passing, failing, outcome })
 }

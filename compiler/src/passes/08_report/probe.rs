@@ -6,10 +6,11 @@
 //! The report lines are a test result, never an error or a warning, and absent when nothing panicked: not finding
 //! a witness proves nothing. Only pure functions run ([`candidates`]), so a run affects nothing outside the probe
 //! process and depends on its input alone; one process runs the inputs one after another, and a new one starts after
-//! each failing input ([`runner`], `runtime/oofrt_probe_posix.c`). The inputs ([`domain`]) are every input the
-//! preconditions admit if there are at most [`domain::EXHAUSTIVE_LIMIT`] of them, otherwise the boundary values and
-//! then a seeded sequence, always filtered by the preconditions themselves; for a sampled function of one parameter,
-//! the smallest failing input is narrowed by bisection ([`bisect`]). What the runs show and its wording: [`verdict`].
+//! each failing input ([`crate::testing::runner`], `runtime/oofrt_probe_posix.c`). The inputs
+//! ([`crate::testing::domain`], chosen by [`PLAN`]) are every input the preconditions admit if there are at most 1024,
+//! otherwise the boundary values and then a seeded sequence, always filtered by the preconditions themselves; for a
+//! sampled function of one parameter, the smallest failing input is narrowed by bisection ([`bisect`]). What the runs
+//! show and its wording: [`verdict`].
 //!
 //! All runs of a build share a time budget ([`DEFAULT_BUDGET`], or [`BUDGET_VAR`] milliseconds; 0 turns the runs
 //! off), split evenly among the functions; one run is stopped after [`RUN_TIMEOUT`]. A run that is stopped counts
@@ -18,17 +19,16 @@
 
 mod bisect;
 mod candidates;
-mod domain;
-mod runner;
 mod verdict;
 
 use std::time::{Duration, Instant};
 
-use self::runner::Executable;
+use crate::testing::runner::Executable;
 use crate::datastructures::ir::mir::Body;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::codegen;
+use crate::testing::domain::Plan;
 use crate::passes::hbc::HbcOutput;
 use crate::passes::resolver::Program;
 use crate::utils::fx_hash::FxHashMap;
@@ -40,6 +40,8 @@ pub const BUDGET_VAR: &str = "OOFC_PROBE_MS";
 pub const DEFAULT_BUDGET: Duration = Duration::from_millis(500);
 /// The longest one run may take.
 pub const RUN_TIMEOUT: Duration = Duration::from_millis(100);
+/// Which inputs run.
+const PLAN: Plan = Plan { exhaustive_limit: 1024, sample: 256, seed: Plan::DEFAULT_SEED };
 
 /// An input that panicked although it meets the preconditions of the function.
 #[derive(Debug, Clone, PartialEq, Eq)]

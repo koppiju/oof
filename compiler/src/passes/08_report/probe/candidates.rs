@@ -8,10 +8,11 @@
 //! one process do not see each other. Since the probe process initializes the globals before the first run, nothing
 //! is run if the initializer of a global is not pure.
 
-use super::domain;
+use super::PLAN;
+use crate::testing::domain;
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::ir::mir::Body;
-use crate::datastructures::types::conditions::{CondExpr, Condition};
+use crate::datastructures::types::conditions::{CondExpr, Condition, TermBase};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::{FnSig, Typed};
 use crate::datastructures::types::ty::{IntTy, TyKind};
@@ -48,7 +49,7 @@ impl Candidate<'_> {
 
 /// Whether the preconditions `conds` admit `input`.
 fn admits(conds: &[&Condition], input: &[i128]) -> bool {
-    conds.iter().all(|c| domain::eval(&c.expr, input) == Some(true))
+    conds.iter().all(|c| c.expr.eval(&|b| input.get(b.arg()?).copied()) == Some(true))
 }
 
 /// The functions to run, in the order of their definitions. `bodies` are the bodies after hybrid borrow checking,
@@ -106,13 +107,13 @@ fn candidate<'t>(program: &Program, typed: &'t Typed, rel: &TypeRel, body: &Body
         params.push((p.name.clone(), *int));
     }
     let conds: Vec<&Condition> = sig.params.iter().filter_map(|p| p.cond.as_ref()).collect();
-    if conds.is_empty() || !conds.iter().all(|c| domain::evaluable(&c.expr)) {
+    if conds.is_empty() || !conds.iter().all(|c| c.expr.evaluable(&|b| b.arg().is_some())) {
         return None;
     }
     let exprs: Vec<&CondExpr> = conds.iter().map(|c| &c.expr).collect();
     let intervals: Vec<(i128, i128)> =
-        params.iter().enumerate().map(|(i, (_, ty))| domain::interval(&exprs, i as u32, *ty)).collect();
-    let inputs = domain::inputs(&intervals, &|input| admits(&conds, input));
+        params.iter().enumerate().map(|(i, (_, ty))| domain::interval(&exprs, TermBase::Arg(i as u32), ty.range())).collect();
+    let inputs = domain::inputs(&intervals, &|input| admits(&conds, input), PLAN);
     (!inputs.values.is_empty()).then_some(Candidate { def: f, params, conds, inputs })
 }
 

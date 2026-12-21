@@ -1,7 +1,7 @@
-//! Building and running the probe executable: the program's C code with the `main` of the probe runner
-//! (`codegen::emit_probe_c`, `runtime/oofrt_probe_posix.c`), built in a temporary directory that is removed again.
-//! The runner writes one record per input that ran; it starts no input once its budget is spent, and is killed if
-//! it overruns the budget by more than [`GRACE`].
+//! Running inputs in a runner executable: a probe executable (the program's C code with the `main` of the probe
+//! runner, `codegen::emit_probe_c`, `runtime/oofrt_probe_posix.c`), built in a temporary directory that is removed
+//! again. The runner writes one record per input that ran; it starts no input once its budget is spent, and is killed
+//! if it overruns the budget by more than [`GRACE`].
 
 use std::io::Read as _;
 use std::path::PathBuf;
@@ -15,7 +15,7 @@ const GRACE: Duration = Duration::from_millis(500);
 
 /// How one run of a probed function ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Outcome {
+pub(crate) enum Outcome {
     /// the call returned
     Pass,
     /// the run panicked with the message at the location (`file:line:col`) the runtime printed
@@ -27,7 +27,7 @@ pub(super) enum Outcome {
 }
 
 /// A built probe executable in a temporary directory of its own (removed when dropped).
-pub(super) struct Executable {
+pub(crate) struct Executable {
     dir: PathBuf,
     exe: PathBuf,
 }

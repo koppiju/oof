@@ -15,12 +15,16 @@
 //! hybrid borrow checking proves it there (`hbc::conditions`). Inside the function (and wherever the variable is
 //! read) the condition is a fact.
 
+mod eval;
+
 use std::hash::{Hash, Hasher};
 
 use super::def::DefId;
 use super::ty::TyId;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::span::Span;
+
+pub use self::eval::Values;
 
 /// A condition as the compiler reasons about it. The places of its terms start at a `B`: a [`TermBase`] in
 /// signatures and types, a MIR place once it is instantiated at a call or write.

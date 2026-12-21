@@ -5,7 +5,7 @@
 use super::Finding;
 use super::bisect::Boundary;
 use super::candidates::Candidate;
-use super::runner::Outcome;
+use crate::testing::runner::Outcome;
 use crate::passes::resolver::Program;
 use crate::utils::items::{def_module, item_path, short_location};
 
