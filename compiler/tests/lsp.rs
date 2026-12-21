@@ -891,6 +891,26 @@ fn hover_shows_types_signatures_docs_and_remaining_checks() {
     client.shutdown();
 }
 
+/// Hover over a function names the tests whose system under test covers it (`@test(sut = ..)`, D-2026-12-21i): the
+/// function itself, its type or its module.
+#[test]
+fn hover_names_the_tests_of_a_function() {
+    let main = uri(&workspace("hover_sut").join("main.oof"));
+    let text = "struct Stack(u32 n)\nimpl Stack { u0 mut.push() { this.n += 1 } }\nu32 twice(u32 x) { x * 2 }\n\
+                u32 untested() { 1 }\n@test(sut = twice)\nu0 doubles() { }\n@test(sut = Stack)\nu0 pushes() { }\n\
+                @test(sut = [twice, Stack::push])\nu0 both() { }\nu8 main() { 0 }\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    client.diagnostics(&main);
+    let twice = client.hover(&main, text, "twice", 0).unwrap();
+    assert!(twice.contains("*tests*: 2 (`doubles`, `both`)"), "{twice}");
+    let push = client.hover(&main, text, "push", 0).unwrap();
+    assert!(push.contains("*tests*: 2 (`pushes`, `both`)"), "{push}");
+    let untested = client.hover(&main, text, "untested", 0).unwrap();
+    assert!(!untested.contains("*tests*"), "{untested}");
+    client.shutdown();
+}
+
 /// Hover over a keyword, an attribute or a sigil explains it, with an example and the section of the reference;
 /// names keep their own hover (over `impl`, the keyword and the impl block are both shown).
 #[test]

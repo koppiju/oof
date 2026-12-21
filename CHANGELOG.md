@@ -8,6 +8,13 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Systems under test (D-2026-12-21i, *since 0.2.7, preview*): `@test(sut = stack::push)` names what a test tests,
+  a function, method, type or module, or a list of them (`sut = [stack::Stack, stack::twice]`), next to
+  `exhaustive`, `sample` and `seed`. The test sees the private items of the modules of its systems under test as if
+  they were public: functions, types, fields and constructors; their conditions and invariants still hold, and only
+  builds for testing contain tests. `oofc test --sut <path>` and `poof test --sut <path>` run the tests whose systems
+  under test cover the item (a type covers its methods, a module its items); the language server shows the tests of
+  a function on hover (`tests: 2 (pushes, both)`).
 - `assume` wherever `ensure` can stand (D-2026-12-21j, *since 0.2.5, preview*): a postcondition `R f(..) assume c
   { .. }` is checked at run time at every normal return, a loop invariant `while c assume inv { .. }` (also after
   `loop` and `for` heads) at the head of the loop, when it starts and before every further iteration. Both are

@@ -327,3 +327,40 @@ The cases of one test share a time budget (10 s; `--budget` of
 [`oofc test`](../../../compiler-reference/book/commands.html#oofc-test)): a sample that runs out of time passes with
 the cases that ran (the result says so), while `@test(exhaustive)` fails unless every input ran. A test without
 parameters and without `test::any()` runs once, exactly as before.
+
+### Systems under test
+
+*Since 0.2.7 (preview).* `sut = <path>` in `@test(..)` names the *system under test* of a test: a function, a
+method, a type or a module, or a list of them. It goes with the other arguments: `@test(sut = stack::push)`,
+`@test(sut = [stack::Stack, stack::twice], exhaustive)`, `@test(sample = 100, sut = stack)`.
+
+```oof
+// stack.oof
+pub struct Stack(pub [u32] items, u32 pushes)
+
+impl Stack {
+    pub u0 mut.push(u32 x) { .. }    // counts the pushes in the private field
+}
+
+// main.oof
+use .stack
+
+@test(sut = stack::Stack)
+u0 counts_pushes() {
+    mut s := stack::Stack(new [u32], 0)  // the field-wise constructor is private: `pushes` is not `pub`
+    s.push(4)
+    assume s.pushes == 1             // a private field
+}
+```
+
+- **Private items.** Inside the test, the private items of the modules of its systems under test are usable as if
+  they were public: functions, types, fields and constructors. Nothing else changes: conditions of fields and
+  parameters and the invariants of types still hold, and the compiler proves or checks them as everywhere. Tests
+  exist only in builds for testing, so the program itself never gains access. Other tests (and a test whose system
+  under test lies in another module) see only what is public.
+- **Paths.** A path is written as in the code of the test's module, but it may name a private item. A path that
+  names no function, type or module is an error that says what it names instead; `sut` may be given once, as a list
+  if there are several.
+- **Selection.** `oofc test main.oof --sut stack::push` (and `poof test --sut stack::push`) runs only the tests
+  whose systems under test cover the item: the item itself, its type for a method, or its module. In the editor,
+  hover on a function lists its tests (`tests: 2 (counts_pushes, pushes_twice)`).

@@ -6,6 +6,7 @@
 //! ([`TestMode`]).
 
 use super::Checker;
+use super::test_suts::sut_value;
 use crate::datastructures::ir::{ast, hir};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{CondExpr, TermBase};
@@ -64,16 +65,19 @@ impl Checker<'_> {
     /// one. Reports malformed arguments (and uses [`TestMode::Auto`] then).
     fn test_mode(&mut self, item: &ast::Item, f: &ast::FnItem) -> (TestMode, Option<(Span, String)>) {
         let Some(attr) = item.attrs.iter().find(|a| a.name.name == "test") else { return (TestMode::Auto, None) };
-        let Some(first) = attr.args.first() else { return (TestMode::Auto, None) };
-        let span = Span::new(first.span.lo, attr.args.last().map_or(first.span.hi, |a| a.span.hi));
-        let text = attr.args.iter().map(|a| self.source_text(a.span)).collect::<Vec<_>>().join(", ");
-        let mode = match self.mode_of_args(&attr.args) {
+        // `sut` names the systems under test (`test_suts`), not how inputs are chosen
+        let args: Vec<&ast::Expr> = attr.args.iter().filter(|a| sut_value(a).is_none()).collect();
+        let (Some(first), Some(last)) = (args.first(), args.last()) else { return (TestMode::Auto, None) };
+        let span = Span::new(first.span.lo, last.span.hi);
+        let text = args.iter().map(|a| self.source_text(a.span)).collect::<Vec<_>>().join(", ");
+        let mode = match self.mode_of_args(&args) {
             Ok(mode) => mode,
             Err((at, why)) => {
                 let d = self
                     .err(at, format!("invalid argument of `@test` on `{}`", f.sig.name.name))
                     .note(why)
-                    .hint("write `@test`, `@test(exhaustive)` or `@test(sample = 10000, seed = 1)`");
+                    .hint("write `@test`, `@test(exhaustive)` or `@test(sample = 10000, seed = 1)`, each with \
+                           `sut = <path>` if the test names its system under test");
                 self.emit(d);
                 TestMode::Auto
             }
@@ -82,7 +86,7 @@ impl Checker<'_> {
     }
 
     /// The mode the arguments of `@test` name, or where and why they are malformed.
-    fn mode_of_args(&self, args: &[ast::Expr]) -> Result<TestMode, (Span, String)> {
+    fn mode_of_args(&self, args: &[&ast::Expr]) -> Result<TestMode, (Span, String)> {
         if let [arg] = args
             && word(arg) == Some("exhaustive")
         {
@@ -91,12 +95,15 @@ impl Checker<'_> {
         let (mut count, mut seed) = (None, None);
         for arg in args {
             let (name, value) = named_number(arg).ok_or_else(|| {
-                (arg.span, "the arguments are `exhaustive` alone, or `sample = <count>` and `seed = <number>`".to_string())
+                (arg.span, "the arguments are `exhaustive`, or `sample = <count>` and `seed = <number>`, each with `sut = <path>`".to_string())
             })?;
             let slot = match name {
                 "sample" => &mut count,
                 "seed" => &mut seed,
-                _ => return Err((arg.span, format!("`{name}` is no argument of `@test`: `sample` and `seed` are"))),
+                _ => {
+                    let why = format!("`{name}` is no argument of `@test`: `sample`, `seed` and `sut` are");
+                    return Err((arg.span, why));
+                }
             };
             if slot.replace(value).is_some() {
                 return Err((arg.span, format!("`{name}` is given twice")));

@@ -8,7 +8,7 @@ poof run [-- <args>]  build the project and run it with <args>
 poof debug [--gdb] [-- <args>]
                       build the project with debug information and run it with <args> in lldb (gdb with --gdb)
 poof check            check the project without producing an executable
-poof test [<test>] [--case <case>] [--budget=<time>]
+poof test [<test>] [--sut <path>] [--case <case>] [--budget=<time>]
                       build the project with its tests into target/<mode>/<name>-test and run each test (or <test>)
 poof report           check the project and print its instrumentation report
 poof clean            remove target/ (with --mode: only target/<mode>/)
@@ -51,6 +51,7 @@ directory or a parent directory. They take these options:
   (preview)*, `poof test <test>` runs only that test (a library then skips its integration tests), and
   `--case <case>` and `--budget=<time>` select a case of a parameterized test and its time budget, as for
   `oofc test`; a failing case is shown with the `poof test <test> --case ..` command that reruns it.
+  `--sut <path>` runs the tests of an item, those whose systems under test cover it, as for `oofc test`.
 - `poof report` prints the report as text unless the settings or the command line ask for JSON
   (`report = "json"`, `--report=json`).
 - `build`, `run`, `check`, `test` and `report` first resolve the project's [dependencies](dependencies.md): from

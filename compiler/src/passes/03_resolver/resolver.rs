@@ -109,6 +109,19 @@ pub enum TypeTarget {
     Entry { module: String, name: String },
 }
 
+/// Whose private items a path sees: those of the module it is written in, and those of the modules `privileged`.
+#[derive(Clone, Copy)]
+struct Sees<'a> {
+    module: ModuleId,
+    privileged: &'a [ModuleId],
+}
+
+impl Sees<'_> {
+    fn privates_of(&self, m: ModuleId) -> bool {
+        m == self.module || self.privileged.contains(&m)
+    }
+}
+
 /// The resolved program: its modules and all definitions, with the relations the resolver found between them.
 #[derive(Debug, Clone, Default)]
 pub struct Program {
@@ -316,7 +329,15 @@ impl Program {
     /// Resolves a path `a::b::c` relative to a module. Every segment but the last must name a module
     /// or an item with children (enum → variant, struct/impl → associated function).
     pub fn resolve_path(&self, module: ModuleId, path: &ast::Path) -> Option<Binding> {
-        let mut bindings = self.resolve_path_prefixes(module, path);
+        self.resolve_path_seeing(module, &[], path)
+    }
+
+    /// Resolves a path like [`Program::resolve_path`], seeing the private items of the modules `privileged` too
+    /// (the modules of the systems under test of a test, `@test(sut = ..)`).
+    pub fn resolve_path_seeing(&self, module: ModuleId, privileged: &[ModuleId], path: &ast::Path) -> Option<Binding> {
+        let first = self.lookup(module, &path.segments[0].name)?;
+        let sees = Sees { module, privileged };
+        let mut bindings = self.members_seen(sees, first, &path.segments[1..]);
         if bindings.len() == path.segments.len() { bindings.pop() } else { None }
     }
 
@@ -332,27 +353,32 @@ impl Program {
     /// `first` followed by what each of the `members` (`::a::b`) resolves to in turn, seen from `module`, up to the
     /// first member that does not resolve.
     pub fn resolve_members(&self, module: ModuleId, first: Binding, members: &[ast::Ident]) -> Vec<Binding> {
+        self.members_seen(Sees { module, privileged: &[] }, first, members)
+    }
+
+    /// [`Program::resolve_members`], seen as `sees` says.
+    fn members_seen(&self, sees: Sees, first: Binding, members: &[ast::Ident]) -> Vec<Binding> {
         let mut bindings = Vec::new();
         let mut current = first;
         for seg in members {
-            let Some(next) = self.member(module, &current, &seg.name) else { break };
+            let Some(next) = self.member(sees, &current, &seg.name) else { break };
             bindings.push(std::mem::replace(&mut current, next));
         }
         bindings.push(current);
         bindings
     }
 
-    /// The member `name` of what `of` resolves to, seen from `module`: an item of a module (public unless `module`
-    /// itself), a child of an item, or the associated functions of a struct or enum.
-    fn member(&self, module: ModuleId, of: &Binding, name: &str) -> Option<Binding> {
+    /// The member `name` of what `of` resolves to, seen as `sees` says: an item of a module (public unless the
+    /// module sees its private items), a child of an item, or the associated functions of a struct or enum.
+    fn member(&self, sees: Sees, of: &Binding, name: &str) -> Option<Binding> {
         match of {
             Binding::Module(m) => {
                 let b = self.module(*m).names.get(name)?.clone();
-                (*m == module || self.is_exported(*m, name, &b)).then_some(b)
+                (sees.privates_of(*m) || self.is_exported(*m, name, &b)).then_some(b)
             }
             Binding::Def(d) if self.def(*d).kind == DefKind::TypeAlias => {
                 let target = self.named_target(*d)?;
-                self.member(module, &target, name)
+                self.member(sees, &target, name)
             }
             // the associated functions of an `ext` type, then the members of the type it extends
             Binding::Def(d) if self.def(*d).kind == DefKind::Extension => {
@@ -361,7 +387,7 @@ impl Program {
                     return Some(Binding::Fns(fns));
                 }
                 let target = self.named_target(*d)?;
-                self.member(module, &target, name)
+                self.member(sees, &target, name)
             }
             Binding::Def(d) => {
                 if let Some(child) = self.children(*d).iter().copied().find(|c| self.def(*c).name == name) {

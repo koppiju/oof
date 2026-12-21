@@ -565,7 +565,7 @@ impl<'p> Checker<'p> {
             .copied()
             .filter(|f| {
                 let d = self.program.def(*f);
-                d.is_pub || d.module == self.module
+                d.is_pub || self.sees_privates_of(d.module)
             })
             .collect();
         if visible.is_empty() && !fs.is_empty() {
@@ -939,13 +939,13 @@ impl<'p> Checker<'p> {
         let mut hidden = Vec::new();
         for f in self.ctors_of(def) {
             let d = self.program.def(f);
-            let cands = if d.is_pub || d.module == self.module { &mut accessible } else { &mut hidden };
+            let cands = if d.is_pub || self.sees_privates_of(d.module) { &mut accessible } else { &mut hidden };
             cands.push(self.cand_of(f, false, known, ex));
         }
         // an `init` with the field types replaces the field-wise constructor (D140); an enum has none
         if self.structs.contains_key(&def) && self.replacing_ctor(def).is_none() {
             let field_wise = self.field_wise_cand(def, known, ex);
-            if self.program.def(def).module == self.module || self.ctor_is_public(def) {
+            if self.sees_privates_of(self.program.def(def).module) || self.ctor_is_public(def) {
                 accessible.push(field_wise);
             } else {
                 hidden.push(field_wise);

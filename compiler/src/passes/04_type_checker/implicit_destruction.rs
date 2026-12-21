@@ -120,7 +120,7 @@ impl<'p> Checker<'p> {
             Need::Free if matches!(self.kind_of(ty), TyKind::Raw { .. }) => self.raw_free_call(x, ty),
             Need::LinearType(l) => {
                 let dtor = self.program.def(self.destructor_of(l)?.def);
-                let callable = dtor.is_pub || dtor.module == self.module;
+                let callable = dtor.is_pub || self.sees_privates_of(dtor.module);
                 callable.then(|| format!("{}::drop({x})", self.program.def(l).name))
             }
             _ => None,
@@ -138,7 +138,7 @@ impl<'p> Checker<'p> {
             let d = self.program.def(*f);
             let [param] = sig.params.as_slice() else { continue };
             let plain = sig.self_ty.is_none() && sig.receiver.is_none() && sig.error_ty.is_none();
-            if !plain || !(d.is_pub || d.module == self.module) {
+            if !plain || !(d.is_pub || self.sees_privates_of(d.module)) {
                 continue;
             }
             let short = d.name.rsplit("::").next().unwrap_or(&d.name);

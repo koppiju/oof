@@ -701,6 +701,84 @@ fn a_case_reruns_alone_and_runs_are_deterministic() {
     assert!(first.1.contains("(shrunk from n = "), "{}", first.1);
 }
 
+/// The module under test of `test_suts_*`: a stack with a private field, a private constructor and a private
+/// function.
+const SUT_STACK: &str = "pub struct Stack(pub [u32] items, u32 pushes)
+
+Stack empty() { Stack(new [u32], 0) }
+
+impl Stack {
+    pub u0 mut.push(u32 x) {
+        this.items.push(x)
+        this.pushes += 1
+    }
+}
+
+u32 twice(u32 x) { x * 2 }
+";
+
+/// Writes `main` as `main.oof` next to the module `stack` ([`SUT_STACK`]) into `dir` and runs `oofc` with `args`
+/// (`{main}` stands for the file); returns the exit code, stdout and stderr.
+fn sut_program(dir: &str, main: &str, args: &[&str]) -> (Option<i32>, String, String) {
+    let dir = common::target_tmp().join(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("stack.oof"), SUT_STACK).unwrap();
+    let src = dir.join("main.oof");
+    std::fs::write(&src, main).unwrap();
+    let args: Vec<String> = args.iter().map(|a| a.replace("{main}", &src.to_string_lossy())).collect();
+    let out = Command::new(env!("CARGO_BIN_EXE_oofc")).args(&args).output().unwrap();
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    (out.status.code(), text(&out.stdout), text(&out.stderr))
+}
+
+/// Tests of `SUT_STACK`: two name their system under test (D-2026-12-21i), one does not.
+const SUT_TESTS: &str = "use .stack
+
+@test(sut = stack::Stack)
+u0 counts_pushes() {
+    mut s := stack::empty()
+    s.push(4)
+    assume s.pushes == 1 && s.items.len == 1
+}
+
+@test(sut = [stack::twice, stack::Stack::push])
+u0 doubles() {
+    assume stack::twice(3) == 6
+}
+
+@test
+u0 public_only() {
+    mut s := stack::Stack(new [u32], 0)
+    s.push(1)
+}
+
+u8 main() { 0 }
+";
+
+/// `@test(sut = ..)` lets a test use the private items of the module of its system under test (a function, a type
+/// or a module, or a list of them): functions, constructors and fields. Other tests and the program cannot.
+/// `--sut <path>` runs only the tests whose system under test covers the item.
+#[test]
+fn tests_see_the_private_items_of_their_system_under_test() {
+    let main = SUT_TESTS.replace("    mut s := stack::Stack(new [u32], 0)\n    s.push(1)\n", "");
+    let (code, text, stderr) = sut_program("cli-sut", &main, &["test", "{main}"]);
+    assert_eq!(code, Some(0), "{text}{stderr}");
+    assert!(text.contains("running 3 tests\n"), "{text}");
+    let (code, text, _) = sut_program("cli-sut", &main, &["test", "{main}", "--sut", "stack::twice"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.starts_with("running 1 test\ntest doubles ... ok\n"), "{text}");
+    // a method is covered by its type
+    let (_, text, _) = sut_program("cli-sut", &main, &["test", "{main}", "--sut=stack::Stack::push"]);
+    assert!(text.starts_with("running 2 tests\ntest counts_pushes ... ok\ntest doubles ... ok\n"), "{text}");
+    let (code, _, stderr) = sut_program("cli-sut", &main, &["test", "{main}", "--sut", "stack::nothing"]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("error: no test has `stack::nothing` as its system under test"), "{stderr}");
+    // without `sut`, the private items stay private
+    let (code, _, stderr) = sut_program("cli-sut-private", SUT_TESTS, &["check", "{main}", "--diagnostics=plain"]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("the field-wise constructor of `Stack` is private to its module"), "{stderr}");
+}
+
 /// Warnings do not fail a build, unless `--warnings=error` makes them errors (for CI).
 #[test]
 fn warnings_fail_the_build_only_with_warnings_error() {

@@ -1,7 +1,7 @@
 //! Structs and features that are not supported yet (enums: `enums.rs`).
 
 use super::*;
-use crate::datastructures::types::test_plans::TestMode;
+use crate::datastructures::types::test_plans::{SutTarget, TestMode};
 
 // ------------------------------------------------------------------------------------------------
 // structs, fields, constructors
@@ -326,6 +326,29 @@ fn parameterized_tests() {
         ("use std.test\n@tls mut u32 g = 5\n@test\nu0 f() {\n g = test::any()\n g = test::any()\n}", "an input of the test already"),
         ("use std.test\n@tls mut u32 g = 5\nu0 f() {\n g = test::any()\n}", "only allowed as the value of a test's global input"),
         ("use std.test\n@tls mut u32 g = 5\n@test\nu0 f(u1 b) {\n if b { g = test::any() }\n}", "only allowed as the value"),
+    ] {
+        err(&format!("{decl}\nu8 main() {{ 0 }}"), why);
+    }
+}
+
+/// `@test(sut = ..)` (D-2026-12-21i): the systems under test of a test — functions, methods, types or modules, alone
+/// or in a list — next to the arguments that choose the inputs. A path that names nothing is an error that says so.
+#[test]
+fn systems_under_test() {
+    let src = "struct Stack(u32 n)\nimpl Stack { u0 mut.push() { this.n += 1 } }\nu32 twice(u32 x) { x * 2 }\n\
+               @test(sut = twice)\nu0 a() { }\n@test(sut = [Stack, Stack::push], exhaustive)\nu0 b(u1 x) { }\n\
+               @test(sample = 5, sut = twice)\nu0 c(u8 x) { }\n@test\nu0 d() { }\nu8 main() { 0 }";
+    let t = ok(src);
+    let suts: Vec<usize> = t.tests.iter().map(|d| t.test_suts.get(d).map_or(0, Vec::len)).collect();
+    assert_eq!(suts, vec![1, 2, 1, 0]);
+    assert!(t.test_suts.values().flatten().all(|s| matches!(s, SutTarget::Item(_))));
+    let modes: Vec<TestMode> = t.tests.iter().filter_map(|d| t.test_plans.get(d)).map(|p| p.mode).collect();
+    assert_eq!(modes, vec![TestMode::Exhaustive, TestMode::Sample { count: 5, seed: None }]);
+    for (decl, why) in [
+        ("@test(sut = nothing)\nu0 f() { }", "`sut` names `nothing`, which is not a function, type or module"),
+        ("@test(sut = 3)\nu0 f() { }", "`sut` takes the path of a function, type or module"),
+        ("u0 g() { }\n@test(sut = g, sut = g)\nu0 f() { }", "`sut` is given twice"),
+        ("u0 g() { }\n@test(sut = [])\nu0 f() { }", "`sut` lists no system under test"),
     ] {
         err(&format!("{decl}\nu8 main() {{ 0 }}"), why);
     }

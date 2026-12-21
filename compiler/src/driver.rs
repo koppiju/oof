@@ -555,7 +555,7 @@ pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=t
                      oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs|termination]] [--hbc=full|optimized] [--strict|--static[=all|bounds,arith,stack]] [--no-arith-report] [--halts=all|advice|off] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] [--solver=z3|none] [--solver-rlimit=<n>] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
-                     oofc test <file.oof> [-o <output>] [build options]\n       \
+                     oofc test <file.oof> [<test>] [--sut <path>] [--case <case>] [--budget=<time>] [-o <output>] [build options]\n       \
                      (build, check and test take --dep <name>=<dir> once per dependency; build and test link native libraries\n       \
                      with --link-lib <name> and search them in --link-search <dir>, each repeatable)\n       \
                      oofc debug-support --print-path|--lldb-commands|--gdb-commands\n       \
@@ -852,7 +852,7 @@ pub fn main_test(args: &[String]) -> i32 {
     }
 }
 
-/// The arguments of `oofc test <file> [<test>] [--case <case>] [--budget=<time>] ...`: the build job and the
+/// The arguments of `oofc test <file> [<test>] [--sut <path>] [--case <case>] [--budget=<time>] ...`: the build job and the
 /// selection of tests; the other options are those of `oofc build`.
 fn parse_test_args(args: &[String]) -> Result<(Job, testing::Selection), String> {
     let mut selection = testing::Selection::default();

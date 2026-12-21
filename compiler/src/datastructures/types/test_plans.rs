@@ -3,7 +3,7 @@
 //! The type checker fills it in; the inputs themselves are the parameters (with their preconditions) and these
 //! globals (with their conditions).
 
-use super::def::DefId;
+use super::def::{DefId, ModuleId};
 
 /// How the runner chooses the inputs of a test: the argument of `@test`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -31,4 +31,14 @@ pub struct TestPlan {
     /// the mutable globals that are inputs (`g = test::any()`), in the order of the assignments, which is the order
     /// the test takes their values in
     pub globals: Vec<DefId>,
+}
+
+/// A system under test of a test (`@test(sut = ..)`, D-2026-12-21i): the test sees the private items of its module
+/// as if they were public, and it tests the item and, for a type or module, what it contains.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SutTarget {
+    /// a function, method or type
+    Item(DefId),
+    /// a module, with every item in it
+    Module(ModuleId),
 }

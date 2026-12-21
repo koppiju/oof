@@ -1,6 +1,6 @@
-//! Hover: the declaration of the symbol at the position (with the input space of a parameterized test), or what the
-//! keyword, attribute or sigil there means ([`syntax`], from the table in [`keywords`]), with the runtime operations
-//! that remain there and what an error exit there gives up.
+//! Hover: the declaration of the symbol at the position (with the input space of a parameterized test and the tests
+//! of a function, `@test(sut = ..)`), or what the keyword, attribute or sigil there means ([`syntax`], from the table
+//! in [`keywords`]), with the runtime operations that remain there and what an error exit there gives up.
 
 mod keywords;
 mod syntax;
@@ -11,6 +11,7 @@ use crate::datastructures::ir::hir::ExprKind;
 use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind};
 use crate::testing::space::Space;
+use crate::testing::sut;
 use crate::utils::diag::Diag;
 
 use super::FileView;
@@ -104,6 +105,14 @@ impl FileView<'_> {
             && let Some(space) = Space::of(&self.analysis.program, typed, def)
         {
             text.push_str(&format!("\n\n*test inputs*: {}", space.summary()));
+        }
+        if let (Entity::Def(def), Some(typed)) = (self.table().entity(id), &self.analysis.typed)
+            && matches!(symbol.kind, SymbolKind::Function | SymbolKind::Method | SymbolKind::AssocFn)
+            && let tests = sut::tests_of(&self.analysis.program, typed, def)
+            && !tests.is_empty()
+        {
+            let names: Vec<String> = tests.iter().map(|t| format!("`{}`", self.analysis.program.def(*t).name)).collect();
+            text.push_str(&format!("\n\n*tests*: {} ({})", tests.len(), names.join(", ")));
         }
         if let Some(docs) = self.docs(id) {
             text.push_str("\n\n");

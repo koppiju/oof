@@ -200,7 +200,7 @@ impl<'p> Checker<'p> {
                 return self.types.intern(TyKind::Future(inner));
             }
         }
-        let binding = self.program.resolve_path(self.module, path);
+        let binding = self.program.resolve_path_seeing(self.module, &self.privileged, path);
         if let Some(Binding::Def(d)) = binding
             && Some(d) == self.lang.result
             && let [ok, err] = args

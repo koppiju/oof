@@ -426,7 +426,7 @@ impl<'p> Checker<'p> {
     /// Reports a private field of struct `def` accessed outside of its module
     /// (`docs/language-reference/src/items/visibility.md`).
     pub(super) fn check_field_visible(&mut self, def: DefId, field: &str, is_pub: bool, span: Span) {
-        if !is_pub && self.program.def(def).module != self.module {
+        if !is_pub && !self.sees_privates_of(self.program.def(def).module) {
             let name = self.program.def(def).name.clone();
             let decl = self.program.children(def).iter().copied().find(|f| self.program.def(*f).name == field);
             let label = decl.map(|f| self.def_label(f, format!("`{name}.{field}` is declared here without `pub`")));

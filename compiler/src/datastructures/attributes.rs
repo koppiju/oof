@@ -231,7 +231,8 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
         args: &["exhaustive", "sample = 1000", "sample = 1000, seed = 1"],
         optional_args: true,
         doc: "a test: a function `u0 name(..)` that the test runner (`oofc test`) calls, once per case of inputs it \
-              chooses for the parameters; it fails if it panics",
+              chooses for the parameters; it fails if it panics. `sut = path` names what it tests (a function, type \
+              or module, or a list of them), whose private items the test then sees",
     },
     AttrSpec {
         name: "allow",

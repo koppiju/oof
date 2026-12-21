@@ -163,7 +163,7 @@ impl<'p> Checker<'p> {
                 // the module declaring the struct (an `ext` of it in another module does not count)
                 let private = sig.fields.iter().find(|f| !f.is_pub);
                 if let Some(f) = private
-                    && self.program.def(def).module != self.module
+                    && !self.sees_privates_of(self.program.def(def).module)
                 {
                     let (n, decl) = (&self.program.def(def).name, self.program.def(f.def));
                     let msg = format!("`{n}` cannot be unpacked here: its field `{}` is private", f.name);

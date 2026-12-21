@@ -14,6 +14,7 @@ use super::case::{case_arg, parse_case, shown};
 use super::runner::{Executable, Outcome};
 use super::shrink::shrink;
 use super::space::Space;
+use super::sut;
 use crate::datastructures::instrumentation::UnprovenClaim;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
@@ -32,6 +33,9 @@ const BATCH: usize = 1024;
 pub struct Selection {
     /// only the test with this name (or path, as the results name it)
     pub test: Option<String>,
+    /// only the tests whose system under test covers the item or module at this path (`--sut stack::push`,
+    /// D-2026-12-21i)
+    pub sut: Option<String>,
     /// only this case of it (`--case n=94`)
     pub case: Option<String>,
     /// the time the cases of each test may take ([`DEFAULT_BUDGET`] if not given)
@@ -42,10 +46,16 @@ pub struct Selection {
 }
 
 impl Selection {
-    /// Takes the option `arg` if it is one of the selection (`--case <case>`, `--case=<case>`, `--budget=<time>`;
-    /// the value of `--case` may be the next argument, from `rest`); returns whether it was one.
+    /// Takes the option `arg` if it is one of the selection (`--case <case>`, `--case=<case>`, `--sut <path>`,
+    /// `--sut=<path>`, `--budget=<time>`; the value of `--case` and `--sut` may be the next argument, from `rest`);
+    /// returns whether it was one.
     pub fn take_option(&mut self, arg: &str, rest: &mut dyn Iterator<Item = &String>) -> Result<bool, String> {
-        if arg == "--case" {
+        if arg == "--sut" {
+            let path = rest.next().ok_or("error: `--sut` needs the path of an item: `--sut stack::push`")?;
+            self.sut = Some(path.clone());
+        } else if let Some(path) = arg.strip_prefix("--sut=") {
+            self.sut = Some(path.to_string());
+        } else if arg == "--case" {
             let case = rest.next().ok_or("error: `--case` needs a case: `--case n=94`")?;
             self.case = Some(case.clone());
         } else if let Some(case) = arg.strip_prefix("--case=") {
@@ -60,9 +70,10 @@ impl Selection {
         Ok(true)
     }
 
-    /// Whether the test `t` runs.
-    fn selects(&self, program: &Program, t: DefId) -> bool {
-        self.test.as_ref().is_none_or(|name| *name == item_path(program, t) || *name == program.def(t).name)
+    /// Whether the test `t` (of `typed`) runs.
+    fn selects(&self, program: &Program, typed: &Typed, t: DefId) -> bool {
+        let named = self.test.as_ref().is_none_or(|name| *name == item_path(program, t) || *name == program.def(t).name);
+        named && self.sut.as_ref().is_none_or(|path| sut::tests_path(program, typed, t, path))
     }
 }
 
@@ -97,7 +108,13 @@ impl TestResult {
 /// test (or `--case` no single one).
 pub fn run_tests(exe: &Path, program: &Program, typed: &Typed, claims: &[UnprovenClaim], selection: &Selection) -> i32 {
     let tests: Vec<(usize, DefId)> =
-        typed.tests.iter().copied().enumerate().filter(|(_, t)| selection.selects(program, *t)).collect();
+        typed.tests.iter().copied().enumerate().filter(|(_, t)| selection.selects(program, typed, *t)).collect();
+    if tests.is_empty()
+        && let Some(path) = &selection.sut
+    {
+        eprintln!("error: no test has `{path}` as its system under test (`@test(sut = ..)` names it, its type or its module)");
+        return 2;
+    }
     if let Some(name) = &selection.test
         && tests.is_empty()
     {

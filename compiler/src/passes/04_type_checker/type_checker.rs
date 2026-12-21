@@ -94,6 +94,7 @@ mod structs;
 mod symbols;
 mod test_fns;
 mod test_inputs;
+mod test_suts;
 mod traits;
 mod types;
 mod union_enums;
@@ -126,7 +127,7 @@ use crate::datastructures::types::conditions::Condition;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::generics::{GenericItems, Generics, LangItems, TraitImpl, TraitSig};
 use crate::datastructures::types::sigs::{EnumSig, VariantIds, ExtSig, FnSig, PureUse, StructSig, Typed};
-use crate::datastructures::types::test_plans::TestPlan;
+use crate::datastructures::types::test_plans::{SutTarget, TestPlan};
 use crate::datastructures::types::ty::{Common, TyId, Types};
 use crate::passes::resolver::{Binding, Program};
 use crate::utils::diag::{Diag, Diags, Edit, Fix};
@@ -164,6 +165,7 @@ pub fn check_program_with(program: &Program, diags: &mut Diags, library: Library
     cx.struct_rules();
     cx.check_deferred_obligations();
     cx.check_statics();
+    cx.resolve_test_suts();
     drop(signatures);
     timing::time("bodies", || cx.check_fn_bodies(library));
     cx.check_test_fns();
@@ -179,6 +181,7 @@ pub(super) struct SavedContext {
     self_ty: Option<TyId>,
     self_def: Option<DefId>,
     generics: Generics,
+    privileged: Vec<ModuleId>,
 }
 
 /// A collected function item with the context it is declared in.
@@ -252,6 +255,11 @@ pub(super) struct Checker<'p> {
     tests: Vec<DefId>,
     /// see [`Typed::test_plans`]
     test_plans: HashMap<DefId, TestPlan>,
+    /// see [`Typed::test_suts`]
+    test_suts: HashMap<DefId, Vec<SutTarget>>,
+    /// the modules whose private items the code being checked sees besides those of [`Checker::module`]: the
+    /// modules of the systems under test of the test being checked (empty elsewhere)
+    privileged: Vec<ModuleId>,
 
     struct_items: BTreeMap<DefId, ItemOf<'p, ast::StructItem>>,
     enum_items: BTreeMap<DefId, ItemOf<'p, ast::EnumItem>>,
@@ -352,6 +360,8 @@ impl<'p> Checker<'p> {
             moved_out: HashMap::new(),
             tests: Vec::new(),
             test_plans: HashMap::new(),
+            test_suts: HashMap::new(),
+            privileged: Vec::new(),
             struct_items: BTreeMap::new(),
             enum_items: BTreeMap::new(),
             fn_items: BTreeMap::new(),
@@ -468,6 +478,7 @@ impl<'p> Checker<'p> {
             moved_out: self.moved_out,
             tests: self.tests,
             test_plans: self.test_plans,
+            test_suts: self.test_suts,
             test_any: self.lang.test_any,
             main,
             generic,
@@ -537,6 +548,7 @@ impl<'p> Checker<'p> {
         self.self_ty = None;
         self.self_def = None;
         self.generics = Generics::default();
+        self.privileged.clear();
     }
 
     /// Starts checking the signature or body of the function `def` (its module, `Self` and type parameters).
@@ -547,17 +559,30 @@ impl<'p> Checker<'p> {
         self.self_ty = self_ty;
         self.self_def = self_def;
         self.generics = self.generics_of(def);
+        self.privileged = self.test_suts.get(&def).map_or_else(Vec::new, |suts| self.sut_modules(suts));
+    }
+
+    /// Whether the code being checked sees the private items of `module`: those of its own module, and in a test
+    /// those of the modules of its systems under test (`@test(sut = ..)`).
+    pub(super) fn sees_privates_of(&self, module: ModuleId) -> bool {
+        module == self.module || self.privileged.contains(&module)
     }
 
     /// The context of the code being checked, to return to after evaluating a declaration elsewhere.
     pub(super) fn save_context(&self) -> SavedContext {
-        SavedContext { module: self.module, self_ty: self.self_ty, self_def: self.self_def, generics: self.generics.clone() }
+        SavedContext {
+            module: self.module,
+            self_ty: self.self_ty,
+            self_def: self.self_def,
+            generics: self.generics.clone(),
+            privileged: self.privileged.clone(),
+        }
     }
 
     /// Returns to a context saved by [`Self::save_context`].
     pub(super) fn restore_context(&mut self, saved: SavedContext) {
-        (self.module, self.self_ty, self.self_def, self.generics) =
-            (saved.module, saved.self_ty, saved.self_def, saved.generics);
+        (self.module, self.self_ty, self.self_def, self.generics, self.privileged) =
+            (saved.module, saved.self_ty, saved.self_def, saved.generics, saved.privileged);
     }
 
     /// Starts checking the declaration of the struct, enum or impl `def` of `module` (its type parameters).
@@ -644,7 +669,7 @@ impl<'p> Checker<'p> {
             let fns = self.program.assoc_fns(sd, name);
             return if fns.is_empty() { None } else { Some(Binding::Fns(fns)) };
         }
-        self.program.resolve_path(self.module, path)
+        self.program.resolve_path_seeing(self.module, &self.privileged, path)
     }
 }
 

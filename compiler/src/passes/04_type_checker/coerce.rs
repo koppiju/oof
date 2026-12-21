@@ -762,7 +762,7 @@ impl<'p> Checker<'p> {
                     && sig.params.len() == 1
                     && sig.ret == to
                     && decl.name.starts_with("from_")
-                    && (decl.is_pub || decl.module == self.module)
+                    && (decl.is_pub || self.sees_privates_of(decl.module))
             })
             .map(|(f, _)| (self.program.def(*f).name.clone(), *f))
             .collect();

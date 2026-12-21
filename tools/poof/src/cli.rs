@@ -17,8 +17,8 @@ pub enum Command {
     /// `poof debug [--gdb]`: build the project with debug information and run it in lldb (or gdb)
     Debug(Debugger),
     Check,
-    /// `poof test [<test>] [--case <case>] [--budget=<time>]`: build the project with its `@test` functions and run
-    /// them (or the one named)
+    /// `poof test [<test>] [--sut <path>] [--case <case>] [--budget=<time>]`: build the project with its `@test`
+    /// functions and run them (or the one named, or those testing the item `--sut` names)
     Test(Selection),
     Report,
     Clean,
@@ -94,9 +94,10 @@ commands:
                    build the project with debug information and run it with <args> in lldb (gdb with --gdb),
                    stopping where it panics or a runtime check fails
   check            check the project without producing an executable
-  test [<test>] [--case <case>] [--budget=<time>]
+  test [<test>] [--sut <path>] [--case <case>] [--budget=<time>]
                    build the project with its tests into target/<mode>/<name>-test and run each test (or <test>;
-                   --case reruns one case of a parameterized test, --budget limits the time of its cases)
+                   --sut runs the tests of an item, --case reruns one case of a parameterized test, --budget limits
+                   the time of its cases)
   report           check the project and print its instrumentation report
   clean            remove target/ (with --mode: only target/<mode>/)
   add <source>     add a dependency: <git url>//<dir> (a directory of a git repository), <git url>, or a local
@@ -304,6 +305,10 @@ mod tests {
             panic!("not `poof test`")
         };
         assert_eq!((selection.test.as_deref(), selection.case.as_deref()), (Some("fib_grows"), Some("n=94")));
+        let Command::Test(selection) = parse_args(&["test", "--sut", "stack::push"]).unwrap().command else {
+            panic!("not `poof test`")
+        };
+        assert_eq!((selection.test, selection.sut.as_deref()), (None, Some("stack::push")));
         let debug = parse_args(&["debug", "--gdb", "--", "x"]).unwrap();
         assert_eq!((debug.command, debug.run_args), (Command::Debug(Debugger::Gdb), vec!["x".to_string()]));
         assert_eq!(parse_args(&["debug"]).unwrap().command, Command::Debug(Debugger::Lldb));

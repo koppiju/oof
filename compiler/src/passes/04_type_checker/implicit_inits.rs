@@ -84,7 +84,7 @@ impl<'p> Checker<'p> {
     /// Whether the implicit constructor `f` converts in the module being checked: it is public or declared there.
     pub(super) fn implicit_init_visible(&self, f: DefId) -> bool {
         let decl = self.program.def(f);
-        decl.is_pub || decl.module == self.module
+        decl.is_pub || self.sees_privates_of(decl.module)
     }
 
     /// The `@implicit` constructor `func` instantiated for the type arguments of its struct or enum type `to`.

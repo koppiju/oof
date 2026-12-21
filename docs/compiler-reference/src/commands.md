@@ -3,7 +3,7 @@
 ```text
 oofc build <file.oof> [options]     compile the program into an executable
 oofc check <file.oof> [options]     check the program without producing an executable
-oofc test <file.oof> [<test>] [--case <case>] [--budget=<time>] [options]
+oofc test <file.oof> [<test>] [--sut <path>] [--case <case>] [--budget=<time>] [options]
                                     build the program with its tests and run them (or the one named)
 oofc lsp                            run the language server on standard input and output
 ```
@@ -56,6 +56,10 @@ no code may call them).
 [options]`:
 
 - `<test>` runs only the test of that name (as the results name it).
+- `--sut <path>` (also `--sut=<path>`) runs only the tests whose
+  [systems under test](../../language-reference/book/items/functions.html#systems-under-test) cover the item or module
+  at the path (written as in the root module, private items included): `oofc test src/main.oof --sut stack::push`
+  runs the tests of `push`, of its type `Stack` and of the module `stack`.
 - [Parameterized tests](../../language-reference/book/items/functions.html#parameterized-tests) run once per case;
   their line says how many (`test fib_grows ... ok (92 cases, every input)`). A failing case is shrunk and shown
   with the command that reruns it.
@@ -66,7 +70,8 @@ no code may call them).
 - `--budget=<time>` is the time the cases of each test may take together (`10s`, `500ms`; default `10s`).
 - A test whose `ensure` the compiler does not prove fails, with a line that names the condition.
 
-Exit code 2 also means that `<test>` names no test, or `--case` comes without a test.
+Exit code 2 also means that `<test>` names no test, that no test has the item of `--sut` as its system under test,
+or that `--case` comes without a test.
 
 ## `oofc lsp`
 
