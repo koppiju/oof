@@ -124,8 +124,13 @@ fn c_name(name: &str) -> String {
     }
 }
 
+/// The bytes a call takes besides the callee's frame: clang's stack usage report leaves out the return address that
+/// the call pushes (on x86-64; on targets with a link register the function saves it in its frame, and the extra
+/// word only overestimates), while GCC's report counts it.
+const RETURN_ADDRESS: u64 = 8;
+
 /// The frames of the module from clang's stack usage report (`file:function<TAB>bytes<TAB>kind` per function) and
-/// the calls in its optimized IR.
+/// the calls in its optimized IR; each frame includes the return address (see [`RETURN_ADDRESS`]).
 fn module_frames(usage: &str, ir: &str) -> Frames {
     let calls = call_graph(ir);
     let mut frames = Frames::default();
@@ -135,7 +140,8 @@ fn module_frames(usage: &str, ir: &str) -> Frames {
         let name = node.rsplit(':').next().unwrap_or(node);
         let dynamic = kind.contains("dynamic") && !kind.contains("bounded");
         let callees = calls.iter().filter(|(caller, _)| caller == name).flat_map(|(_, c)| c.iter().map(|c| c_name(c)));
-        frames.add(&c_name(name), bytes.trim().parse().ok(), dynamic, callees.collect::<Vec<_>>());
+        let bytes = bytes.trim().parse::<u64>().ok().map(|b| b + RETURN_ADDRESS);
+        frames.add(&c_name(name), bytes, dynamic, callees.collect::<Vec<_>>());
     }
     frames
 }
@@ -218,6 +224,7 @@ fn large_copy(call: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::passes::codegen::stack_usage::StackNeeds;
 
     const IR: &str = "\
 define hidden i64 @oof_f_1(i64 %a0) #0 {
@@ -248,5 +255,12 @@ define hidden void @oofll_f_3(ptr %x) {
         let frames = module_frames("oof_program.opt.ll:oof_f_1\t32\tstatic\noof_program.opt.ll:oofll_f_3\t16\tstatic\n", IR);
         assert!(!frames.is_empty());
         assert_eq!(c_name("oofll_f_3"), "oof_f_3");
+    }
+
+    #[test]
+    fn frames_include_the_return_address() {
+        let frames = module_frames("oof_program.opt.ll:oofll_f_3\t16\tstatic\n", IR);
+        let symbols = Symbols::default();
+        assert_eq!(StackNeeds::new(&frames, &symbols).of("oof_f_3"), Ok(16 + RETURN_ADDRESS));
     }
 }
