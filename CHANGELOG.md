@@ -8,6 +8,14 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Test runs of preconditions (D212, 0.2.2 preview): `--report=panics` runs the pure functions whose preconditions
+  bound their integer parameters for inputs the preconditions admit (every input up to 1024 combinations, otherwise
+  the boundary values and then a sequence of a fixed seed, at most 256; one parameter's sampled witness is narrowed by
+  bisection) and shows the smallest input that panics under the site where it panics, with the bound that excludes
+  exactly the failing inputs when they are the largest or the smallest (`fib(94)` overflows although it meets
+  `n <= 100`: `n <= 93` would exclude it). Only pure functions run (D213), in a child process of a second build;
+  the runs share a budget of 500 ms (`OOFC_PROBE_MS`). The lines are test results, never errors or warnings, and
+  absent when nothing panicked.
 - Loop invariants and the `ensure` statement (D215, 0.2.5 preview): `for i in 0 .. n ensure s <= i { .. }`,
   `while c ensure inv { .. }`, `loop ensure inv { .. }`. The compiler proves the invariant when the loop starts and
   on every path into the next iteration (the end of the body and each `continue`); it is then a fact at the head of

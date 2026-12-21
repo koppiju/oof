@@ -220,6 +220,12 @@ whose precondition the compiler cannot show is an error that names the missing f
 call with `if cond { .. }`, or insert `assume cond` before it. In [static mode](hbc/static-mode.md) only the test is
 offered, since `assume` is a runtime check.
 
+A precondition that admits inputs for which the function panics is too weak. *Since 0.2.2, preview* (D212),
+`--report=panics` runs pure functions with integer parameters for inputs their preconditions admit and shows such an
+input under the site where it panics, with the tighter bound when the failing inputs are exactly the largest or the
+smallest ones (`fib(94)` overflows although it meets `n <= 100`: `n <= 93` would exclude it). It is a test, not a
+proof: see [test runs of preconditions](items/capabilities.md#test-runs-of-preconditions).
+
 Inside the function each precondition is a fact from its start. The analyses use it to remove checks: a bounds check
 of `xs[i]` with `i: i < xs.len`, the check of a division by `b` with `b: b != 0` (for signed integers also `-1` must
 be excluded, `b: b > 0`). The arithmetic of a precondition is computed once at the start, without checks; the

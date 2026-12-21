@@ -220,6 +220,65 @@ main.oof:1:23: in `f`: a division by zero (or an overflow) is not excluded
 instrumentation report, as [arithmetic checks](../hbc/report.md#arithmetic-checks) (`V`, `Z`) with the same advice,
 so `--report=panics` is needed only for the other kinds of panics and for the sites inside the library.
 
+### Test runs of preconditions
+
+*Since 0.2.2, preview* (D212). A panic site the compiler cannot exclude is not always reachable: a precondition may
+rule out the inputs that reach it, or it may be too weak. Where preconditions bound the integer parameters of a pure
+function, `--report=panics` also *runs* the function for inputs the preconditions admit, and shows an input that
+panics although it meets them, under the site where it panics:
+
+```oof
+u64 fib(u64 n: n <= 100) {
+    if n < 2 { return n }
+    mut u64 a = 0
+    mut u64 b = 1
+    for _ in 1..n {
+        next := a + b
+        a = b
+        b = next
+    }
+    b
+}
+```
+
+```text
+main.oof:6:17: in `fib`: an integer overflow is not excluded
+  test run: `fib(94)` panics here (integer overflow), although it meets the precondition `n <= 100` (main.oof:1:16); the inputs 0..=93 pass
+  hint: `n <= 93` would exclude it: of the 101 inputs the precondition admits, exactly those above 93 panic (a test run, not a proof)
+```
+
+The input is a *witness*: the precondition is too weak, and every caller the compiler checked against it may still
+reach the panic. The lines are the result of a test, not of a proof: they are never an error or a warning and never
+fail a build, and when no input panics the report adds nothing, since not finding a witness proves nothing.
+
+- **Which functions.** The program's own functions (not liboof's, not instances of generic functions) whose
+  parameters are all integers (at most four), with at least one precondition that compares parameters, sums,
+  differences, products and quotients of them and constants, that may panic themselves or through what they call,
+  and that are [pure](#pure-functions-pure), declared or inferred: neither they nor anything they call does I/O,
+  waits, locks, starts a task or reads a global whose value may change. So a run affects nothing outside the
+  process it runs in, and its result depends on its input alone. The globals are initialized before the runs; if
+  the initializer of a global is not pure, nothing runs.
+- **Which inputs.** The interval of each parameter is its type's range, narrowed by the comparisons with constants
+  in the preconditions. With at most 1024 combinations every one runs, in ascending order. Otherwise at most 256
+  run: first the boundary values (both bounds, the values next to them, and -1, 0 and 1 where they lie inside),
+  then a sequence drawn from a fixed seed, in which small and large distances from the bounds are equally likely.
+  Only inputs that meet the preconditions run. The inputs and their order are the same on every build.
+- **The witness.** The smallest input that panicked. For a function of one parameter whose inputs were sampled,
+  the compiler then bisects between the witness and the largest smaller input that passed, one run per step, until
+  an input that passes lies next to one that panics: that one is the witness, the smallest failing input *found*
+  (`big(294967296)` for `u32 big(u32 n: n >= 7) { n + 4000000000 }`), not proven the smallest, since not every
+  input ran.
+- **The hint.** For a function of one parameter, if every input the precondition admits ran and the inputs that
+  panic are exactly the largest ones (or the smallest), the hint names the bound that excludes exactly them
+  (`n <= 93`, `n >= 3`). Otherwise it names the witness only.
+- **How.** The compiler builds the program once more, with a `main` that sets it up (globals) and runs the inputs
+  one after another in a child process; when one panics, a new child continues with the next input. That costs a
+  second C compilation, only when the report is requested and a function qualifies.
+- **Time.** All runs of a build share a budget of 500 ms, split evenly among the functions (the environment
+  variable `OOFC_PROBE_MS` sets it in milliseconds; `0` turns the runs off); one run is stopped after 100 ms. A run
+  that is stopped is neither a pass nor a witness, and the inputs that did not run within the budget are not
+  reported. A slow machine may therefore find less than a fast one, never something else.
+
 ## The library
 
 liboof declares the capabilities its functions keep, so that code with capabilities can call them: the integer
