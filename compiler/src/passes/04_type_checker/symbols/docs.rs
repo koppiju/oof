@@ -5,8 +5,7 @@ use crate::datastructures::ir::ast::{self, ItemKind};
 use crate::datastructures::ir::hir;
 use crate::datastructures::symbols::{Entity, ItemPath, SymbolId, SymbolTable};
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::sigs::Typed;
-use crate::datastructures::types::ty::TyId;
+use crate::datastructures::types::sigs::{FieldSig, Typed};
 use crate::passes::resolver::{ModuleData, Program};
 
 use super::signatures::{self, Signatures, doc_comment};
@@ -78,10 +77,10 @@ impl Item<'_> {
             (ItemKind::Ext(_), _) => source_from_keyword(self.module, item, "ext"),
             (ItemKind::UnionEnum(_), _) => source_from_keyword(self.module, item, "enum"),
             (ItemKind::Struct(st), None) => s.struct_(def, st),
-            (ItemKind::Struct(st), Some(i)) => {
-                let f = &st.fields[i];
-                s.field_decl(f.is_pub, self.field_ty(self.item_def(item), def), &f.name.name)
-            }
+            (ItemKind::Struct(st), Some(i)) => match self.field_sig(self.item_def(item), def) {
+                Some(f) => s.field_decl(f),
+                None => st.fields[i].name.name.clone(),
+            },
             (ItemKind::Enum(e), None) => s.enum_(def, e),
             (ItemKind::Enum(e), Some(_)) => self.variant(&e.name.name, self.item_def(item)),
             (ItemKind::Fn(f), _) if f.constant => s.constant(def, &f.sig.name.name, &self.constant_value(f)),
@@ -121,12 +120,10 @@ impl Item<'_> {
         text.unwrap_or("..").trim().to_string()
     }
 
-    /// The type of the field `field` of the struct `def`, or the error type if the struct is unknown.
-    fn field_ty(&self, def: Option<DefId>, field: DefId) -> TyId {
-        let typed = self.signatures.typed;
-        let sig = def.and_then(|d| typed.structs.get(&d));
-        let found = sig.and_then(|s| s.fields.iter().find(|f| f.def == field)).map(|f| f.ty);
-        found.unwrap_or(typed.common.error)
+    /// The signature of the field `field` of the struct `def`.
+    fn field_sig(&self, def: Option<DefId>, field: DefId) -> Option<&FieldSig> {
+        let sig = def.and_then(|d| self.signatures.typed.structs.get(&d))?;
+        sig.fields.iter().find(|f| f.def == field)
     }
 
     /// The declaration of the variant `self.def` of the enum `enum_def` named `enum_name`.

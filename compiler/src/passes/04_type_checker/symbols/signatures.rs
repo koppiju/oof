@@ -5,7 +5,7 @@ use crate::datastructures::ir::{ast, hir};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::display::{render_ty, render_ty_aliased};
-use crate::datastructures::types::sigs::{Destructor, Typed, VariantSig};
+use crate::datastructures::types::sigs::{Destructor, FieldSig, Typed, VariantSig};
 use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::Program;
 use crate::passes::type_checker::path_str;
@@ -38,7 +38,7 @@ impl<'a> Signatures<'a> {
     /// `@copy struct Point(i32 x, i32 y)`, `@linear struct File(i32 fd)`.
     pub fn struct_(&self, def: DefId, s: &ast::StructItem) -> String {
         let Some(sig) = self.typed.structs.get(&def) else { return format!("struct {}", s.name.name) };
-        let fields: Vec<String> = sig.fields.iter().map(|f| self.field_decl(f.is_pub, f.ty, &f.name)).collect();
+        let fields: Vec<String> = sig.fields.iter().map(|f| self.field_decl(f)).collect();
         let (kind, note) = self.affinity(sig.is_copy, sig.destructor);
         format!("{kind}struct {}{}({}){note}", s.name.name, generics(&s.generics), fields.join(", "))
     }
@@ -78,9 +78,9 @@ impl<'a> Signatures<'a> {
         format!("{name}({})", fields.join(", "))
     }
 
-    /// `pub u32 x`.
-    pub fn field_decl(&self, is_pub: bool, ty: TyId, name: &str) -> String {
-        format!("{}{} {name}", if is_pub { "pub " } else { "" }, self.ty(ty))
+    /// `pub u32 x`, `u32 hi: lo < hi`.
+    pub fn field_decl(&self, f: &FieldSig) -> String {
+        format!("{}{} {}{}", if f.is_pub { "pub " } else { "" }, self.ty(f.ty), f.name, cond(f.cond.as_ref()))
     }
 
     /// `unsafe u32 mut.get[T: Ord](T a, mut u32 n) !IoErr`.
@@ -121,7 +121,7 @@ impl<'a> Signatures<'a> {
     }
 }
 
-/// `: cond` for a parameter or variable with a condition (D86, D148), as written.
+/// `: cond` for a parameter, variable or field with a condition (D86, D148, D240), as written.
 fn cond(c: Option<&Condition>) -> String {
     c.map(|c| format!(": {}", c.text)).unwrap_or_default()
 }
