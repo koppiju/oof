@@ -50,6 +50,9 @@ struct Cli {
     /// percentage of programs with mirror scenarios (doubly linked structures, parent links)
     #[arg(long, default_value_t = Limits::default().mirror_percent)]
     mirror_percent: usize,
+    /// percentage of programs with scenarios of links into enum payloads that leave their match arm
+    #[arg(long, default_value_t = Limits::default().payload_percent)]
+    payload_percent: usize,
     /// reduce and save at most this many violations per signature (0: only report them)
     #[arg(long, default_value_t = 2)]
     max_per_signature: usize,
@@ -89,6 +92,7 @@ fn main() -> ExitCode {
         insert_percent: cli.insert_percent,
         lend_percent: cli.lend_percent,
         mirror_percent: cli.mirror_percent,
+        payload_percent: cli.payload_percent,
         ..Limits::default()
     };
     let work_dir = cli.work_dir.clone().unwrap_or_else(campaign::default_work_dir);

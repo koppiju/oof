@@ -24,6 +24,7 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 | `--insert-percent P` | percentage of programs with scenarios of insert functions and constructors (default 30; e.g. 100 for a campaign on them) |
 | `--lend-percent P` | percentage of programs with lending scenarios: links lent by match arms and `lock` blocks to helpers (default 20) |
 | `--mirror-percent P` | percentage of programs with mirror scenarios: doubly linked lists, parent links, pairs of links (default 30) |
+| `--payload-percent P` | percentage of programs with scenarios of links into enum payloads that leave their match arm (default 20) |
 | `--max-per-signature K` | minimize and save at most `K` violations per signature (default 2; `0`: only report) |
 | `--reduce-budget N` | candidates tried per minimization (default 600) |
 | `--timeout-ms T` | timeout of one run of a compiled program (default 10000) |
@@ -142,6 +143,14 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   values (`fl_make`, `fl_make_opt`, `fl_make_boxed`); optional-returning functions with link payloads (`fl_pick`,
   `fl_last`, `fl_newest`), whose results are used across kills and inserts; kills (`pop`, overwrites, a replaced
   ring), with and without a sweep of the links first, and exchanges of owners between the rings.
+- `payloads.rs`: links into enum payloads that leave their match arm (each scenario a function `pl_runN()` called by
+  `main`, with a random stream of its own): accessors returning links into the inline payload of an enum
+  (`pl_val`, `pl_many`, through a wrapper `pl_val2`) or of an optional (`pl_opt`), and into the element storage a
+  payload owns (`pl_child`); the links are used inside `if some(..)` or kept in variables, across nothing, writes
+  through the link, or breakers (overwrites and clears of the enum, a callee that changes the variant directly,
+  through a struct argument or through the element array, `swap`, a move out, a push onto the children). The
+  compiler must reject a breaker while a link into the inline payload may still be used; one it accepts must be
+  harmless or caught at run time.
 - global variables: an immutable `i32 FZ_K` (links to it never dangle), a shared-mutable `smu i64 fz_shared`, and a
   thread-local `@tls mut ?*S fz_slot`, which owns heap storage that no local owns.
 - `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves
