@@ -1,0 +1,75 @@
+//@ run
+// A value moved out of a place may be refilled field by field: once every field is assigned again (on every path),
+// the place holds a new value, which is used and destroyed like any other — its destructor runs once, at the end of
+// the scope, and the moved-out value keeps its own (D-2026-12-21f; book: ownership/copy-move.md, "Refilling a
+// moved-out value"). A nested struct counts as assigned if it is assigned as a whole or field by field.
+use std.io
+
+struct Leaf(i32 id)
+
+impl Leaf {
+    @implicit pub u0 drop(Self self) { io::println(f"drop leaf {self.id}") }
+}
+
+struct Node(i32 id, ?*Node tail, Leaf leaf)
+
+impl Node {
+    @implicit pub u0 drop(Self self) { io::println(f"drop node {self.id}") }
+}
+
+@copy struct Point(i32 x, i32 y)
+
+struct Shape(Point pos, Leaf tag)
+
+u0 in_a_box() {
+    b := new Node(1, none, Leaf(10))
+    moved := *b
+    b.tail = none
+    b.id = 2
+    b.leaf = Leaf(20)
+    io::println(f"moved {moved.id}, refilled {b.id}")
+}
+
+u0 on_both_branches(u1 left) {
+    mut n := Node(3, none, Leaf(30))
+    old := n
+    if left {
+        n.id = 4
+        n.tail = none
+        n.leaf = Leaf(40)
+    } else {
+        n.leaf = Leaf(41)
+        n.tail = none
+        n.id = 5
+    }
+    io::println(f"old {old.id}, new {n.id}")
+}
+
+u0 in_a_loop() {
+    mut n := Node(6, none, Leaf(60))
+    for i in 0..2 {
+        kept := n
+        n.id = 7 + i
+        n.leaf = Leaf(70 + i)
+        n.tail = none
+        io::println(f"replaced {kept.id} by {n.id}")
+    }
+}
+
+u0 nested() {
+    mut s := Shape(Point(1, 2), Leaf(80))
+    old := s
+    s.pos.x = 3
+    s.pos.y = 4
+    s.tag = Leaf(81)
+    io::println(f"old ({old.pos.x}, {old.pos.y}), new ({s.pos.x}, {s.pos.y})")
+}
+
+u8 main() {
+    in_a_box()
+    on_both_branches(true)
+    on_both_branches(false)
+    in_a_loop()
+    nested()
+    0
+}

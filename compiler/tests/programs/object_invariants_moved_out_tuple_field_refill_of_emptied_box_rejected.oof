@@ -1,7 +1,9 @@
-//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
-// NEGATIVE (a call between the move and the nested store):
-// the emptied box stays known over a call; the nested field stored there afterwards makes it hold a value again.
+//@ compile-fail: `*hb` is used before all of its fields are assigned again after the move
+// NEGATIVE (component of a tuple field stored in an emptied box):
+// as the nested field, with a store the check does not model (`hb.t.1 = 5`): the box holds a value again.
 // Freeing it while `kp.r` links into it must keep its check and fail.
+// Since the refill rule (D-2026-12-21f) the partial refill is a compile error: the value is used before all of
+// its fields are assigned again (it used to run, and the check failed at run time).
 use std.io
 
 struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
@@ -24,28 +26,23 @@ impl List {
     }
 }
 struct P(i64 a, i64 b)
-struct H(P p, ?*mut Node n)
+struct H((P, i64) t, ?*mut Node n)
 struct Keep(?&mut i64 r, i64 k)
-u0 nop(i64 v) {
-    if v < 0 { io::println(f"{v}") }
-}
-
 u8 main() {
     kp := new Keep(none, 0)
     mut i64 x = 0
-    mut moved := H(P(1, 2), none)
+    mut moved := H((P(1, 2), 3), none)
     {
-        hb := new H(P(3, 4), none)
+        hb := new H((P(3, 4), 5), none)
         moved = *hb
-        nop(1)
-        hb.p.a = 5
+        hb.t.1 = 5
         mut ?&mut i64 q = none
-        if x == 0 { q = some(&mut hb.p.a) }
+        if x == 0 { q = some(&mut hb.t.1) }
         kp.r = q
     }
-    filler := new P(77, 88)
+    filler := new H((P(7, 7), 7), none)
     if some(r) = kp.r { x = *r }
     kp.r = none
-    io::println(f"{x} {moved.p.a} {filler.a}")
+    io::println(f"{x} {moved.t.1} {filler.t.1}")
     0
 }

@@ -1,8 +1,10 @@
-//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+//@ compile-fail: `*hb` is used before all of its fields are assigned again after the move
 // NEGATIVE (field of an inline struct stored in an emptied box):
 // after `moved = *hb` a field of the inline struct is stored in the emptied box again (`hb.p.a = 5`) and a link
 // to it kept in `kp`. The box holds a value again, so freeing it while `kp.r` links into it must keep its check
 // and fail.
+// Since the refill rule (D-2026-12-21f) the partial refill is a compile error: the value is used before all of
+// its fields are assigned again (it used to run, and the check failed at run time).
 use std.io
 
 struct Node(i64 value, ?*mut Node next, ?&mut Node prev)

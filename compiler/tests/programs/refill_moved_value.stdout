@@ -1,0 +1,26 @@
+moved 1, refilled 2
+drop node 1
+drop leaf 10
+drop node 2
+drop leaf 20
+old 3, new 4
+drop node 3
+drop leaf 30
+drop node 4
+drop leaf 40
+old 3, new 5
+drop node 3
+drop leaf 30
+drop node 5
+drop leaf 41
+replaced 6 by 7
+drop node 6
+drop leaf 60
+replaced 7 by 8
+drop node 7
+drop leaf 70
+drop node 8
+drop leaf 71
+old (1, 2), new (3, 4)
+drop leaf 80
+drop leaf 81

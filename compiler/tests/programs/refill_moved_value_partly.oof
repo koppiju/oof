@@ -1,0 +1,15 @@
+//@ compile-fail: `*b` is used before all of its fields are assigned again after the move
+// Only some fields of the moved-out value are assigned again: the box would be destroyed at the end of the scope
+// with a value that is half old storage, half new fields (D-2026-12-21f; book: ownership/copy-move.md, "Refilling a
+// moved-out value").
+use std.io
+
+struct Node(i32 id, ?*Node tail)
+
+u8 main() {
+    b := new Node(1, none)
+    moved := *b
+    b.tail = none
+    io::println(f"{moved.id}")
+    0
+}

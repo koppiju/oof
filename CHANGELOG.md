@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Refilling a moved-out value field by field (D-2026-12-21f, *since 0.2.8, preview*): after `old := *b`, the fields
+  of `*b` may be assigned one by one, and `*b` holds a new value (constructed like one assigned as a whole, its
+  destructor included) once every field is assigned on every path. Using the place before that — reading it or a
+  field of it, linking to it, moving it, or the end of its scope — is a compile error that names the missing
+  fields, the move and the assignments so far. Before, such a place was accepted and destroyed as an empty shell
+  plus the assigned fields.
 - Termination, `@halts` and `@diverges` (D-2026-12-13b, *since 0.2.8, preview*): every function is expected to halt, and
   the compiler tries to prove it without annotations, on the code after hybrid borrow checking: counting loops
   (`for` over ranges and collections the loop does not resize, `while i < n`, steps the range analysis knows to be

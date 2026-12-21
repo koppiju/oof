@@ -1,7 +1,9 @@
-//@ panic: runtime check L0001 in take[P] failed: the object is destroyed or relocated while links to it still exist
+//@ compile-fail: `*hb` is used before all of its fields are assigned again after the move
 // NEGATIVE (the same in a generic callee):
 // the box is a parameter of a generic function that moves its value out, stores a nested field there again and
 // keeps a link to it. Freeing the box at the end of the callee must keep its check and fail.
+// Since the refill rule (D-2026-12-21f) the partial refill is a compile error: the value is used before all of
+// its fields are assigned again (it used to run, and the check failed at run time).
 use std.io
 
 struct Node(i64 value, ?*mut Node next, ?&mut Node prev)

@@ -42,6 +42,33 @@ owner, or a place reached through a mutable link, where taking an optional is al
 plain owner: the rest of the target is destroyed and the allocation freed when the moved-out owner ends, at the end of
 the statement.
 
+### Refilling a moved-out value
+
+*Since 0.2.8, preview (D-2026-12-21f).* A place whose value was moved out as a whole may be given a new value field
+by field instead of as a whole. It holds a value again only once **every** field is assigned — a field that is a
+struct itself counts if it is assigned as a whole or if all of its own fields are. The new value is then constructed
+exactly like one assigned as a whole: it is used, moved and destroyed like any other, and its destructor runs. Links
+taken into it count as links into a new value: destroying it keeps its lifetime check.
+
+Until then the place must not be used: reading it or one of its fields, linking to it, moving it, or reaching the
+end of its scope (where it would be destroyed) is a compile error. So is assigning a whole value to it: the fields
+assigned so far would be lost. The error names the fields still missing, the move and the assignments made so far,
+and suggests assigning the whole value before any field, or the missing fields. Assigning further fields is
+allowed, also the same field twice. Where paths merge, the place holds a value only if every field is assigned on
+every incoming path.
+
+```oof
+b := new Node(1, none)
+old := *b
+b.tail = none
+b.id = 2                // every field assigned: `*b` holds a new `Node`
+io::println(f"{b.id}")
+
+n := new Node(1, none)
+taken := *n
+n.tail = none           // error at the end of the scope: `n.id` is never assigned again
+```
+
 ### Moves out of linked places
 
 The compiler tracks the moved-out state of a place, but not of the links that may point to it. A link to a moved-out

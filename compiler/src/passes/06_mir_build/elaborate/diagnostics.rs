@@ -5,9 +5,15 @@
 //! at assignments of the place), so the report shows where the value was moved as well as where it is used. The
 //! operands of one operation are checked in order, each after the moves of the ones before it: `[x, x]` moves `x`
 //! twice.
+//!
+//! A use of a value that is refilled field by field after a move, before every field is assigned, is reported by
+//! [`refill`].
+
+mod refill;
 
 use std::collections::HashSet;
 
+use self::refill::Use;
 use super::dataflow::{Analysis, Effect, State};
 use crate::datastructures::ir::mir::{
     Body, Callee, Local, ObligationReason, Operand, Place, Projection, RETURN_PLACE, RtOpKind, StatementKind,
@@ -53,6 +59,16 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
                 }
                 self.write(s, dest, span, at);
             }
+            StatementKind::Drop(p) => {
+                let how = if self.overwritten(p, at) { Use::Overwritten } else { Use::Destroyed };
+                self.refill_use(s, p, span, at, how);
+            }
+            // the destruction at the end of a scope happens at its closing brace
+            StatementKind::DestroyGroup { places, .. } => {
+                for p in places {
+                    self.refill_use(s, p, span.last_byte(), at, Use::Destroyed);
+                }
+            }
             StatementKind::Rt(op) => {
                 if let RtOpKind::CheckBounds { index, len } = &op.kind {
                     for p in [index, len].into_iter().filter_map(|o| o.place()) {
@@ -66,8 +82,9 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
             // the obligation of a field's condition reads the other fields of the struct value (D240): a field of
             // a partially initialized value is written only once the fields its conditions relate it to hold values
             StatementKind::CondObligation(o) if matches!(o.reason, ObligationReason::Field { .. }) => {
+                // (they may be read while the struct is refilled field by field)
                 for p in o.places() {
-                    self.read(s, p, span, at);
+                    self.read_initialized(s, p, span, at);
                 }
             }
             _ => {}
@@ -103,6 +120,7 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
         let mut moved_here: Option<State> = None;
         for (k, op) in ops.iter().enumerate() {
             let Some(place) = op.place() else { continue };
+            self.refill_use(s, place, span, at, Use::Read);
             let Some((i, _)) = self.cx.paths.lookup(self.cx.tcx, &self.body.locals, place) else { continue };
             if !self.cx.fully(i, s) {
                 self.report(s, i, span, at, false);
@@ -120,7 +138,14 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
         }
     }
 
+    /// Checks a read of `place`: it must be initialized, and no value it belongs to may be half refilled.
     fn read(&mut self, s: &State, place: &Place, span: Span, at: Location) {
+        self.refill_use(s, place, span, at, Use::Read);
+        self.read_initialized(s, place, span, at);
+    }
+
+    /// Checks that `place` is initialized where it is read.
+    fn read_initialized(&mut self, s: &State, place: &Place, span: Span, at: Location) {
         let Some((i, _)) = self.cx.paths.lookup(self.cx.tcx, &self.body.locals, place) else { return };
         if !self.cx.fully(i, s) {
             self.report(s, i, span, at, false);
@@ -132,6 +157,7 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
         let Some((i, exact)) = cx.paths.lookup(cx.tcx, &self.body.locals, dest) else { return };
         if !exact {
             // writing through a link / into an element reads the prefix
+            self.refill_use(s, &cx.paths.place(i), span, at, Use::Read);
             if !cx.fully(i, s) {
                 self.report(s, i, span, at, false);
             }

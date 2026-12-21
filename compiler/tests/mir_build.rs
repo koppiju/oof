@@ -632,6 +632,85 @@ fn immutable_variable_assigned_twice_is_an_error() {
     assert_eq!(b.errors(), vec!["cannot assign twice to immutable variable `x`"]);
 }
 
+/// The structs of the tests of refilling a moved-out value field by field (D-2026-12-21f).
+const REFILL: &str = "struct Leaf(i32 id)\nstruct Node(i32 id, ?*Node tail, Leaf leaf)\n\
+                      @copy struct Point(i32 x, i32 y)\nstruct Shape(Point pos, Leaf tag)\n";
+
+/// The diagnostics of `body` as the body of `u0 f(u1 c)` after the structs of [`REFILL`]: the message of each.
+fn refill_errors(body: &str) -> Vec<String> {
+    build(&format!("{REFILL}u0 f(u1 c) {{\n{body}\n}}\nu8 main() {{ 0 }}")).errors()
+}
+
+#[test]
+fn a_value_refilled_field_by_field_is_whole_again() {
+    for body in [
+        // every field, in any order; a nested struct field by field or as a whole
+        " mut n := Node(1, none, Leaf(1))\n m := n\n n.leaf = Leaf(2)\n n.tail = none\n n.id = 2\n k := n",
+        " b := new Node(1, none, Leaf(1))\n m := *b\n b.id = 2\n b.tail = none\n b.leaf = Leaf(2)",
+        " mut s := Shape(Point(1, 2), Leaf(1))\n t := s\n s.pos.y = 1\n s.tag = Leaf(2)\n s.pos.x = 3\n u := s",
+        " mut s := Shape(Point(1, 2), Leaf(1))\n t := s\n s.pos = Point(3, 4)\n s.tag = Leaf(2)\n u := s",
+        // on every path
+        " mut n := Node(1, none, Leaf(1))\n m := n\n n.tail = none\n if c { n.id = 2\n n.leaf = Leaf(2) } else { n.leaf = Leaf(3)\n n.id = 3 }\n k := n",
+        // a field written twice
+        " mut n := Node(1, none, Leaf(1))\n m := n\n n.leaf = Leaf(2)\n n.leaf = Leaf(3)\n n.tail = none\n n.id = 2",
+    ] {
+        assert_eq!(refill_errors(body), Vec::<String>::new(), "{body}");
+    }
+}
+
+#[test]
+fn a_value_used_before_it_is_refilled_is_an_error() {
+    let error = |name: &str| format!("`{name}` is used before all of its fields are assigned again after the move");
+    for (body, name) in [
+        // destroyed at the end of the scope
+        (" b := new Node(1, none, Leaf(1))\n m := *b\n b.tail = none", "*b"),
+        // read, moved, linked, or a field of it read
+        (" mut n := Node(1, none, Leaf(1))\n m := n\n n.id = 2\n k := n", "n"),
+        (" mut n := Node(1, none, Leaf(1))\n m := n\n n.leaf = Leaf(2)\n l := &n", "n"),
+        (" mut n := Node(1, none, Leaf(1))\n m := n\n n.id = 2\n i32 i = n.id", "n"),
+        // a field missing on one path
+        (" mut n := Node(1, none, Leaf(1))\n m := n\n n.tail = none\n n.leaf = Leaf(2)\n if c { n.id = 2 }\n k := n", "n"),
+        // a nested field missing
+        (" mut s := Shape(Point(1, 2), Leaf(1))\n t := s\n s.pos.x = 3\n s.tag = Leaf(2)\n u := s", "s"),
+        // moved again in the next round of a loop
+        (" mut n := Node(1, none, Leaf(1))\n for i in 0..2 { m := n\n n.id = 2\n n.tail = none }", "n"),
+    ] {
+        assert_eq!(refill_errors(body), vec![error(name)], "{body}");
+    }
+}
+
+#[test]
+fn a_value_used_before_it_is_refilled_names_the_missing_fields() {
+    let src = format!(
+        "{REFILL}u0 f(u1 c) {{\n mut s := Shape(Point(1, 2), Leaf(1))\n t := s\n s.pos.x = 3\n u := s\n}}\nu8 main() {{ 0 }}"
+    );
+    let b = build(&src);
+    assert_eq!(b.mir.diags.len(), 1, "{:?}", b.errors());
+    let (labels, hints) = labels_of(&src, &b.mir.diags[0]);
+    assert_eq!(labels, vec!["9: `s` is used here", "7: `s` is moved out here", "8: `s.pos.x` is assigned here"]);
+    let hint = "assign `s` a whole new value (`s = Shape(..)`) before assigning its fields, or assign `pos.y`, `tag` too \
+                before this use";
+    assert_eq!(hints, vec![hint]);
+    assert!(b.mir.diags[0].notes.iter().any(|n| n.ends_with("still missing (on some path): `pos.y`, `tag`")));
+}
+
+/// Assigning a whole value over a partly refilled one would lose the fields assigned so far: the error says so and
+/// does not suggest the assignment it rejects.
+#[test]
+fn a_whole_value_over_a_partly_refilled_one_is_an_error() {
+    let src = format!(
+        "{REFILL}u0 f(u1 c) {{\n mut n := Node(1, none, Leaf(1))\n m := n\n n.leaf = Leaf(2)\n n = Node(2, none, Leaf(3))\n}}\n\
+         u8 main() {{ 0 }}"
+    );
+    let b = build(&src);
+    assert_eq!(b.errors(), vec!["`n` is overwritten before all of its fields are assigned again after the move"]);
+    let (labels, hints) = labels_of(&src, &b.mir.diags[0]);
+    assert_eq!(labels, vec!["9: `n` is overwritten here", "7: `n` is moved out here", "8: `n.leaf` is assigned here"]);
+    let hint = "assign the whole value before writing its fields (remove the assignments above), or assign `id`, `tail` \
+                instead of the whole value";
+    assert_eq!(hints, vec![hint]);
+}
+
 #[test]
 fn moving_a_field_partially_moves_the_struct() {
     let src = "@copy struct Point(i32 x, i32 y)\nstruct Pair(*Point a, *Point b)\nu0 consume(*Point p) { }\n";

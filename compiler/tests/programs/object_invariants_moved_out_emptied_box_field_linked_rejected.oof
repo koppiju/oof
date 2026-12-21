@@ -1,7 +1,9 @@
-//@ panic: runtime check L0005 in main failed: the object is destroyed or relocated while links to it still exist
-// NEGATIVE (field written through a box whose value was moved out):
-// after `moved = *b2`, `b2.tail = none` writes a field of the emptied box, not of the moved list, whose
-// tail still links to the head node. Destroying that node must keep its check and fail.
+//@ compile-fail: `*bl` is used before all of its fields are assigned again after the move
+// NEGATIVE (link stored in a field of an emptied box):
+// after `moved := *bl`, the tail link is parked in the emptied box (`bl.tail = moved.tail`), which holds a
+// link again. Destroying the head node of the moved list while `bl.tail` links to it must keep its check and fail.
+// Since the refill rule (D-2026-12-21f) the partial refill is a compile error: the value is used before all of
+// its fields are assigned again (it used to run, and the check failed at run time).
 use std.io
 
 struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
@@ -54,19 +56,15 @@ u8 main() {
     bl := new List::empty()
     bl.push_back(7)
     mut i64 x = 0
-    mut moved := List::empty()
-    {
-        b2 := bl
-        moved = *b2
-        b2.tail = none
-    }
+    mut moved := *bl
+    bl.tail = moved.tail
+    moved.tail = none
     {
         ?*mut Node _h = moved.head
         moved.head = none
     }
-    if some(t) = moved.tail { x = t.value }
-    moved.tail = none
-    moved.len = 0
-    io::println(f"{x} {moved.backward()}")
+    if some(t) = bl.tail { x = t.value }
+    bl.tail = none
+    io::println(f"{x} {moved.len}")
     0
 }

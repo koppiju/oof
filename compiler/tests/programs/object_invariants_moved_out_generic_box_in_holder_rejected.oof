@@ -1,8 +1,10 @@
-//@ panic: runtime check L0006 in main failed: the object is destroyed or relocated while links to it still exist
+//@ compile-fail: `*hb.inner` is used before all of its fields are assigned again after the move
 // NEGATIVE (generic list moved out of a holder's box, field written through the emptied box):
 // the same for a generic `List[T]`: the list is moved out of the box a holder owns, a field is written
 // through the emptied box, the holder is destroyed. Destroying the head node of the moved list while its tail
 // still links to it must keep its check and fail.
+// Since the refill rule (D-2026-12-21f) the partial refill is a compile error: the value is used before all of
+// its fields are assigned again (it used to run, and the check failed at run time).
 use std.io
 
 struct Node[T](T value, ?*mut Node[T] next, ?&mut Node[T] prev)

@@ -21,6 +21,12 @@
 //! fields are tracked separately, e.g. because one is read in a condition, must be reported if it may still be intact
 //! at a drop site, see `plan`).
 //!
+//! A sixth bit per path, maybe-refilling, records that the path may be *partially re-initialized*: its value was moved
+//! out as a whole, and some of its fields have been assigned since, but not yet all of them (D-2026-12-21f). Once the
+//! last field is assigned the path is constructed again ([`Analysis::complete`]) and the bit is cleared; until then,
+//! any use of the path (or of a part of it) is an error (`super::diagnostics`), so a value is never used, destroyed
+//! or returned with only some of its fields refilled.
+//!
 //! Destroying an optional that is definitely `none` does nothing, so drop planning skips it; in particular an optional
 //! of a linear type whose payload has been taken out by a pattern is not destroyed implicitly (book:
 //! `ownership/lifecycle.md`, "Destructors"), unless a mutable link may reach it (see above).
@@ -78,6 +84,9 @@ pub(super) struct State {
     some: BitSet,
     /// maybe-whole: the path may be intact (see the module documentation)
     whole: BitSet,
+    /// maybe-refilling: the path may be moved out with some of its fields assigned again (see the module
+    /// documentation)
+    refilling: BitSet,
 }
 
 impl State {
@@ -87,7 +96,8 @@ impl State {
         let c = self.moved.union(&o.moved);
         let d = self.some.union(&o.some);
         let e = self.whole.union(&o.whole);
-        a || b || c || d || e
+        let f = self.refilling.union(&o.refilling);
+        a || b || c || d || e || f
     }
 
     /// Whether path `p` (itself, not its descendants) may be uninitialized.
@@ -114,6 +124,11 @@ impl State {
     /// last initialized as a whole.
     pub fn maybe_whole(&self, p: usize) -> bool {
         self.whole.get(p)
+    }
+
+    /// Whether path `p` may have been moved out and then had only some of its fields assigned again.
+    pub fn maybe_refilling(&self, p: usize) -> bool {
+        self.refilling.get(p)
     }
 }
 
@@ -158,7 +173,8 @@ impl Analysis<'_, '_> {
     fn entry_state(&self) -> State {
         let n = self.n();
         let bits = || BitSet::new(n);
-        let mut s = State { init: bits(), uninit: bits(), moved: bits(), some: bits(), whole: bits() };
+        let mut s =
+            State { init: bits(), uninit: bits(), moved: bits(), some: bits(), whole: bits(), refilling: bits() };
         for (i, p) in self.paths.paths.iter().enumerate() {
             if self.is_arg(p.local) {
                 s.init.set(i, true);
@@ -266,9 +282,11 @@ impl Analysis<'_, '_> {
                 s.moved.set(q, moved);
                 s.some.set(q, init);
                 s.whole.set(q, init);
+                s.refilling.set(q, false);
             }
             match e {
                 Effect::Init => {
+                    self.refill(*p, s);
                     self.complete(*p, s, &mut completed);
                     self.rejoin(*p, s);
                 }
@@ -299,6 +317,18 @@ impl Analysis<'_, '_> {
         }
     }
 
+    /// Marks every ancestor of the just initialized path `p` that may have been moved out as a whole as being
+    /// refilled: one of its fields has a value again (see the module documentation).
+    fn refill(&self, p: usize, s: &mut State) {
+        let mut ancestor = self.paths.paths[p].parent;
+        while let Some(a) = ancestor {
+            if s.moved.get(a) {
+                s.refilling.set(a, true);
+            }
+            ancestor = self.paths.paths[a].parent;
+        }
+    }
+
     /// Sets the own state of every ancestor of the just initialized path `p` that is now definitely fully
     /// initialized although its own bit is not: a struct whose fields have all been assigned one by one. It is
     /// constructed like a struct assigned as a whole, so moving a field out of it later leaves a partially moved
@@ -314,6 +344,7 @@ impl Analysis<'_, '_> {
             s.uninit.set(q, false);
             s.moved.set(q, false);
             s.some.set(q, true);
+            s.refilling.set(q, false);
             out.push(q);
             ancestor = self.paths.paths[q].parent;
         }
