@@ -17,6 +17,7 @@ use crate::datastructures::types::def::{Def, DefId, DefKind, Defs, ModuleId};
 use crate::utils::diag::{Diag, Diags};
 use crate::utils::suggest::closest;
 use crate::datastructures::ir::hir::Intrinsic;
+use crate::datastructures::library::PreludeModules;
 use crate::datastructures::ir::ast::{self, ItemKind, NodeId, UseTree};
 use crate::passes::parser::with_parser_stack;
 use crate::datastructures::span::Span;
@@ -25,6 +26,7 @@ mod conformance;
 mod destructors;
 mod library;
 mod parsed;
+mod prelude_index;
 mod scope;
 mod sources;
 mod unloaded_traits;
@@ -32,6 +34,7 @@ mod unloaded_traits;
 pub use destructors::DROP;
 pub use library::{DEFAULT_PORT, Layer, Library, embedded_files, is_runtime_function, is_stderr_print, module_file};
 use library::{DEPENDENCY_ROOT, ExternRule};
+use prelude_index::PreludeIndex;
 
 pub use sources::{DiskSources, Overlay, SourceProvider};
 pub use unloaded_traits::{ImplTarget, UnloadedTrait};
@@ -117,6 +120,9 @@ pub struct Program {
     pub root: ModuleId,
     /// the prelude module ([`PRELUDE`]), loaded with every program
     pub prelude: Option<ModuleId>,
+    /// the modules imported by the prelude that the program does not need and that were therefore not loaded
+    /// ([`PreludeModules::Used`]), sorted
+    pub deferred_prelude: Vec<String>,
 }
 
 /// The first component of the dotted names of the program's own modules: the source root, the directory of the root
@@ -413,19 +419,28 @@ pub fn load_program(root_file: &FsPath, diags: &mut Diags) -> Program {
 
 /// Like [`load_program`], reading the module files through `sources`.
 pub fn load_program_from(root_file: &FsPath, sources: &dyn SourceProvider, diags: &mut Diags) -> Program {
-    with_parser_stack(|| load_program_here(root_file, sources, diags))
+    load_program_with(root_file, sources, PreludeModules::Used, diags)
 }
 
-/// [`load_program_from`] on the current thread.
-fn load_program_here(root_file: &FsPath, sources: &dyn SourceProvider, diags: &mut Diags) -> Program {
-    let mut loader = Loader {
-        program: Program::default(),
-        by_name: HashMap::new(),
-        src_dir: root_file.parent().map(|p| p.to_path_buf()).unwrap_or_default(),
-        sources,
-        library: Library::embedded(),
-        diags,
-    };
+/// Like [`load_program_from`], loading the modules of the prelude selected by `prelude`.
+pub fn load_program_with(
+    root_file: &FsPath,
+    sources: &dyn SourceProvider,
+    prelude: PreludeModules,
+    diags: &mut Diags,
+) -> Program {
+    with_parser_stack(|| load_program_here(root_file, sources, prelude, diags))
+}
+
+/// [`load_program_with`] on the current thread.
+fn load_program_here(
+    root_file: &FsPath,
+    sources: &dyn SourceProvider,
+    prelude: PreludeModules,
+    diags: &mut Diags,
+) -> Program {
+    let src_dir = root_file.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let mut loader = Loader::new(src_dir, sources, Library::embedded(), prelude, diags);
     let root = loader.load_file(root_module_name(root_file), root_file.to_path_buf(), None);
     loader.program.root = root.unwrap_or(ModuleId(0));
     loader.finish()
@@ -443,14 +458,7 @@ pub(crate) fn load_source_with(source: &str, library: &Library, diags: &mut Diag
 
 /// [`load_source_with`] on the current thread.
 fn load_source_here(source: &str, library: &Library, diags: &mut Diags) -> Program {
-    let mut loader = Loader {
-        program: Program::default(),
-        by_name: HashMap::new(),
-        src_dir: PathBuf::new(),
-        sources: &DiskSources,
-        library,
-        diags,
-    };
+    let mut loader = Loader::new(PathBuf::new(), &DiskSources, library, PreludeModules::Used, diags);
     let id = loader.add_module(root_module_name(FsPath::new("main.oof")), PathBuf::from("<input>"), source.to_string());
     loader.program.root = id;
     loader.finish()
@@ -462,17 +470,41 @@ struct Loader<'a> {
     src_dir: PathBuf,
     sources: &'a dyn SourceProvider,
     library: &'a Library,
+    /// which modules imported by the prelude are loaded
+    prelude_modules: PreludeModules,
+    /// the modules imported by the prelude that are not loaded (yet), because no loaded module needs them
+    deferred: BTreeSet<String>,
     diags: &'a mut Diags,
 }
 
-impl Loader<'_> {
+impl<'a> Loader<'a> {
+    fn new(
+        src_dir: PathBuf,
+        sources: &'a dyn SourceProvider,
+        library: &'a Library,
+        prelude_modules: PreludeModules,
+        diags: &'a mut Diags,
+    ) -> Self {
+        let (program, by_name, deferred) = (Program::default(), HashMap::new(), BTreeSet::new());
+        Loader { program, by_name, src_dir, sources, library, prelude_modules, deferred, diags }
+    }
+
     /// Collects the root module and, transitively, every module it uses, then the prelude (after the program's own
-    /// modules, so that their definitions keep their ids); resolves the imports once all modules are known.
+    /// modules, so that their definitions keep their ids) and the modules it imports that the program needs;
+    /// resolves the imports once all modules are known.
     fn finish(mut self) -> Program {
         let mut next = self.collect_from(0);
+        let index = (self.prelude_modules == PreludeModules::Used).then(|| PreludeIndex::of(self.library));
+        if let Some(index) = &index {
+            self.deferred = index.deferrable().filter(|m| !self.by_name.contains_key(*m)).map(String::from).collect();
+        }
         let prelude = self.load_file(PRELUDE.to_string(), PathBuf::from(PRELUDE), None);
         self.program.prelude = prelude;
         next = self.collect_from(next);
+        if let Some(index) = index {
+            next = self.load_needed_prelude_modules(&index, next);
+        }
+        self.program.deferred_prelude = std::mem::take(&mut self.deferred).into_iter().collect();
         debug_assert_eq!(next, self.program.modules.len());
         for m in self.import_order() {
             self.resolve_imports(m);
@@ -515,6 +547,40 @@ impl Loader<'_> {
             }
         }
         order
+    }
+
+    /// Loads the deferred modules of the prelude that the loaded modules need, and collects them with the modules they
+    /// use, until no loaded module needs another one ([`prelude_index`]); `next` is the number of modules collected so
+    /// far, and the number of modules is returned.
+    fn load_needed_prelude_modules(&mut self, index: &PreludeIndex, mut next: usize) -> usize {
+        let mut scanned = 0;
+        loop {
+            // a `use` may have loaded a deferred module meanwhile
+            self.deferred.retain(|m| !self.by_name.contains_key(m));
+            let modules = &self.program.modules[scanned..];
+            let needed: BTreeSet<String> = modules
+                .iter()
+                .flat_map(|m| index.needed_by(m).to_vec())
+                .filter(|m| self.deferred.contains(m))
+                .collect();
+            scanned = self.program.modules.len();
+            if needed.is_empty() {
+                return next;
+            }
+            let sources: Vec<&str> = needed.iter().filter_map(|m| self.library.source(m)).collect();
+            parsed::prefetch_library_modules(&sources);
+            for name in needed {
+                self.deferred.remove(&name);
+                self.load_file(name.clone(), PathBuf::from(name), None);
+            }
+            next = self.collect_from(next);
+        }
+    }
+
+    /// Whether the `use` item of `module` that names the module `target` is not to load it: `target` is a module of
+    /// the prelude that no loaded module needs (yet).
+    fn defers(&self, module: ModuleId, target: &str) -> bool {
+        Some(module) == self.program.prelude && self.deferred.contains(target)
     }
 
     /// Collects the modules from index `next` on, including the ones loaded meanwhile; returns the number of
@@ -703,7 +769,10 @@ impl Loader<'_> {
             ItemKind::Use(u) => self.module_target(module, u.relative, &u.module),
             _ => None,
         });
-        let names: BTreeSet<String> = targets.map(|(name, _)| name).filter(|n| !self.by_name.contains_key(n)).collect();
+        let names: BTreeSet<String> = targets
+            .map(|(name, _)| name)
+            .filter(|n| !self.by_name.contains_key(n) && !self.defers(module, n))
+            .collect();
         let sources: Vec<&str> = names.iter().filter_map(|name| self.library.source(name)).collect();
         parsed::prefetch_library_modules(&sources);
     }
@@ -717,7 +786,9 @@ impl Loader<'_> {
                 }
                 if let Some((name, file)) = self.module_target(module, u.relative, &u.module) {
                     self.check_layer_use(module, &name, span);
-                    self.load_file(name, file, Some((module, span)));
+                    if !self.defers(module, &name) {
+                        self.load_file(name, file, Some((module, span)));
+                    }
                 } else {
                     self.diags.push(
                         Diag::error(module, span, "module paths must start with '.', 'src', 'std', 'sal' or 'cix'")
@@ -1243,5 +1314,33 @@ mod tests {
         assert!(p.has_root());
         let missing = load_program_from(FsPath::new("/p/missing.oof"), &files, &mut diags);
         assert!(!missing.has_root());
+    }
+
+    /// The modules of the prelude a program loads: only those it uses a name or member of (with the modules they
+    /// build on), all of them on request.
+    #[test]
+    fn prelude_modules_are_loaded_when_used() {
+        let loaded = |src: &str| {
+            let (p, d) = load(src);
+            assert!(!d.has_errors(), "{:?}", d.list);
+            p.modules.iter().map(|m| m.name.clone()).collect::<Vec<_>>()
+        };
+        let io = ["std.io", "sal.console", "sal.fs", "sal.net"];
+        let plain = loaded("u8 main() {\n x := 1\n 0\n}\n");
+        assert!(!plain.iter().any(|m| io.contains(&m.as_str()) || m == "std.str"), "{plain:?}");
+        // a call of a method of `Read` (resolved by the type checker later) loads it, a function of that name does not
+        let call = |callee: &str| format!("u0 f(u32 x) {{\n mut [u8] out = []\n {callee}(&mut out)\n}}\nu8 main() {{ 0 }}\n");
+        assert!(loaded(&call("x.read_to_end")).iter().any(|m| m == "std.io"));
+        assert!(!loaded(&call("read_to_end")).iter().any(|m| m == "std.io"));
+        let sink = "struct Sink(u32 n)\nimpl Write for Sink {\n usize mut.write([]u8 b) { b.len }\n}\n";
+        assert!(loaded(&format!("{sink}u8 main() {{ 0 }}\n")).iter().any(|m| m == "std.io"), "the trait's name");
+        assert!(loaded("u8 main() {\n t := \"a \".trim()\n 0\n}\n").iter().any(|m| m == "std.str"));
+        let (p, _) = load("u8 main() { 0 }\n");
+        assert!(p.deferred_prelude.iter().any(|m| m == "std.io"), "{:?}", p.deferred_prelude);
+        let mut diags = Diags::default();
+        let mut files = Overlay::default();
+        files.set(PathBuf::from("/p/main.oof"), "u8 main() { 0 }\n".into());
+        let all = load_program_with(FsPath::new("/p/main.oof"), &files, PreludeModules::All, &mut diags);
+        assert!(all.deferred_prelude.is_empty() && io.iter().all(|m| all.module_named(m).is_some()));
     }
 }

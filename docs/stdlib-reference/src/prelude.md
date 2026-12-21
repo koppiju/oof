@@ -12,7 +12,8 @@ loads the modules that declare the methods of the built-in types ([`std.str`](st
 [`std.slice`](slice.md), [`std.mem`](mem.md), [`std.num`](num.md), [`std.bits`](bits.md), [`std.math`](math.md)),
 so that every value offers its methods without a `use`: type `.` after a value to see what it can do. Their
 module names are not imported: an item named through the module (`math::PI`) still needs the `use`. The
-compiler builds only the library functions a program reaches.
+compiler builds only the library functions a program reaches, and it loads these modules only into programs that
+use one of their names or methods, so a program without input and output is checked without `std.io`.
 
 ## Traits
 

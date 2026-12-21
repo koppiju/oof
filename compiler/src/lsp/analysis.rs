@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use lsp_types::{Diagnostic, Url};
 
 use crate::datastructures::ir::mir::ErrorRelease;
-use crate::datastructures::library::LibraryFns;
+use crate::datastructures::library::{LibraryFns, PreludeModules};
 use crate::datastructures::symbols::SymbolTable;
 use crate::datastructures::types::def::ModuleId;
 use crate::datastructures::types::sigs::Typed;
@@ -220,7 +220,8 @@ impl BackEndInput {
 
 /// Runs the front end on the programs rooted at the open documents `roots` (contents taken from `sources`). Open
 /// library files are not roots: they are answered by the programs that use their modules, which then check all
-/// library function bodies (otherwise only those the program reaches, as the compiler does).
+/// library function bodies (otherwise only those the program reaches, as the compiler does). Unlike the compiler,
+/// the language server loads every module of the prelude: completion offers all of their names and methods.
 pub fn analyse<'a>(roots: impl IntoIterator<Item = &'a Path>, sources: &Overlay) -> Analysis {
     let roots: Vec<&Path> = roots.into_iter().collect();
     let library = match roots.iter().any(|r| is_library_file(r)) {
@@ -230,7 +231,7 @@ pub fn analyse<'a>(roots: impl IntoIterator<Item = &'a Path>, sources: &Overlay)
     let mut out = Analysis::default();
     for root in roots {
         if !is_library_file(root) && !out.in_complete_program(root) {
-            out.add(ProgramAnalysis::new(driver::front_end(root, sources, library)));
+            out.add(ProgramAnalysis::new(driver::front_end(root, sources, library, PreludeModules::All)));
         }
     }
     out

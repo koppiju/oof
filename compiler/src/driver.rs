@@ -17,10 +17,10 @@ use crate::datastructures::types::sigs::Typed;
 use crate::passes::codegen;
 use crate::passes::hbc::{self, HbcOutput};
 use crate::passes::mir_build::{self, MirOutput};
-use crate::datastructures::library::LibraryFns;
+use crate::datastructures::library::{LibraryFns, PreludeModules};
 use crate::passes::monomorphization;
 use crate::passes::report;
-use crate::passes::resolver::{DiskSources, Program, SourceProvider, load_program_from};
+use crate::passes::resolver::{DiskSources, Program, SourceProvider, load_program_with};
 use crate::datastructures::symbols::SymbolTable;
 use crate::passes::type_checker::{check_program_with, collect_symbols, lint_program};
 use crate::utils::diag::pretty::{ColorChoice, Renderer};
@@ -64,6 +64,8 @@ pub struct Options {
     /// the concrete library functions that are compiled: those the program reaches (the default), or all of the
     /// loaded library modules (the tests of the library, which prove all of it static)
     pub library: LibraryFns,
+    /// the modules imported by the prelude that are loaded: those the program uses (the default), or all
+    pub prelude: PreludeModules,
 }
 
 /// Result of a successful compilation.
@@ -141,7 +143,7 @@ pub struct BackEnd {
 /// Runs the pipeline on the program rooted at `path` (module files read through `sources`) from loading through
 /// hybrid borrow checking and static mode, stopping after the first pass that reports errors.
 pub fn check(path: &Path, sources: &dyn SourceProvider, options: Options) -> Result<Checked, Box<Rejected>> {
-    let front = front_end(path, sources, options.library);
+    let front = front_end(path, sources, options.library, options.prelude);
     let rejected = front.has_errors();
     let FrontEnd { mut program, typed, symbols, diags } = front;
     let Some(typed) = typed.filter(|_| !rejected) else {
@@ -155,10 +157,23 @@ pub fn check(path: &Path, sources: &dyn SourceProvider, options: Options) -> Res
 
 /// Loads the program rooted at `path` (module files read through `sources`), type-checks it and builds its symbol
 /// table. A program with syntax errors is type-checked as far as it was loaded (see [`reject_damaged`]). `library`
-/// selects the library function bodies that are checked.
-pub fn front_end(path: &Path, sources: &dyn SourceProvider, library: LibraryFns) -> FrontEnd {
+/// selects the library function bodies that are checked, `prelude` the modules of the prelude that are loaded.
+///
+/// A program that is rejected while modules of the prelude were left out is checked again with all of them, so that
+/// its diagnostics are those of the complete prelude: a suggestion may name an item of a module the program did not
+/// need, and if leaving out a module ever hid something the program needs, the second check finds it.
+pub fn front_end(path: &Path, sources: &dyn SourceProvider, library: LibraryFns, prelude: PreludeModules) -> FrontEnd {
+    let front = front_end_once(path, sources, library, prelude);
+    if front.has_errors() && !front.program.deferred_prelude.is_empty() {
+        return front_end_once(path, sources, library, PreludeModules::All);
+    }
+    front
+}
+
+/// [`front_end`] without the second check.
+fn front_end_once(path: &Path, sources: &dyn SourceProvider, library: LibraryFns, prelude: PreludeModules) -> FrontEnd {
     let mut diags = Diags::default();
-    let program = load_program_from(path, sources, &mut diags);
+    let program = load_program_with(path, sources, prelude, &mut diags);
     if diags.has_errors() {
         return reject_damaged(program, diags, library);
     }
@@ -666,6 +681,21 @@ mod tests {
         assert!(job.deny_warnings);
         assert_eq!(job.apply_flag("main.oof"), Ok(false));
         assert!(job.apply_flag("--diagnostics=fancy").unwrap_err().contains("`pretty` or `plain`"));
+    }
+
+    /// A program the front end rejects is checked again with every module of the prelude; an accepted one keeps
+    /// those it does not need left out.
+    #[test]
+    fn rejected_programs_are_checked_with_the_whole_prelude() {
+        let mut sources = Overlay::default();
+        let path = PathBuf::from("/virtual/main.oof");
+        let front = |sources: &Overlay| front_end(&path, sources, LibraryFns::Reached, PreludeModules::Used);
+        sources.set(path.clone(), "u8 main() { 0 }\n".to_string());
+        assert!(front(&sources).program.deferred_prelude.iter().any(|m| m == "std.io"));
+        sources.set(path.clone(), "u8 main() { missing() }\n".to_string());
+        let rejected = front(&sources);
+        assert!(rejected.has_errors() && rejected.program.deferred_prelude.is_empty());
+        assert!(rejected.program.module_named("std.io").is_some());
     }
 
     #[test]
