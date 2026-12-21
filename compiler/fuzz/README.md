@@ -25,6 +25,7 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 | `--lend-percent P` | percentage of programs with lending scenarios: links lent by match arms and `lock` blocks to helpers (default 20) |
 | `--mirror-percent P` | percentage of programs with mirror scenarios: doubly linked lists, parent links, pairs of links (default 30) |
 | `--payload-percent P` | percentage of programs with scenarios of links into enum payloads that leave their match arm (default 20) |
+| `--destructor-percent P` | percentage of programs with destructor scenarios: explicit and error-path destructors, generic wrappers (default 20) |
 | `--max-per-signature K` | minimize and save at most `K` violations per signature (default 2; `0`: only report) |
 | `--reduce-budget N` | candidates tried per minimization (default 600) |
 | `--timeout-ms T` | timeout of one run of a compiled program (default 10000) |
@@ -151,6 +152,17 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   through a struct argument or through the element array, `swap`, a move out, a push onto the children). The
   compiler must reject a breaker while a link into the inline payload may still be used; one it accepts must be
   harmless or caught at run time.
+- `destructors.rs`: destructor scenarios (each a chain of fallible workers `dt_wN_J(&mut DtKeep k, i32 x) !DtE` and a
+  function `dt_runN()`, run first by `main`, that calls the last worker for `x` in `0..8` and reads the link left in
+  `k`): linear handles `DtRes` with an error-path destructor (`@implicit(on_error)`) that stores a link into its
+  object in the thread-local `dt_seen`, plain handles `DtPlain` with only an explicit destructor, link holders
+  (`DtLnk`, linear; `DtA`, affine with an `@implicit` destructor that reads through the link), the generic wrappers
+  `DtWrap[T]` (like `BufWriter`: an empty error-path destructor and a `finish` that may fail) and `DtRd[R]`
+  (`@linear(R)`, like `BufReader`) over linear and affine values, optionals, tuples and `DtPair`. Workers store links
+  into the handles' objects in `k`, fail at random points (`dt_fail(..)!`, `oof`, rethrows from `catch`, a failing
+  `finish` or callee), and consume the handles on the success path by `close`, by naming the destructor
+  (`r->drop()`, `DtRes::drop(r)`), through function pointers (`dt_pick`) or by unpacking — so destructors are
+  reached by named calls, by the calls inserted at error exits and through pointers.
 - global variables: an immutable `i32 FZ_K` (links to it never dangle), a shared-mutable `smu i64 fz_shared`, and a
   thread-local `@tls mut ?*S fz_slot`, which owns heap storage that no local owns.
 - `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves
