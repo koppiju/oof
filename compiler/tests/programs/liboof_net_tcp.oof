@@ -3,7 +3,6 @@
 // listener), stream options, a read timeout, a connection refused by a closed port and a write after the peer
 // closed, which fails instead of killing the process with SIGPIPE. The client reads the echo through `std.io::Read`.
 use std.io
-use std.io::{ Read }
 use std.net::{ Ipv4Addr, NetErr, Shutdown, SocketAddr, TcpListener, TcpStream }
 use std.time::{ Duration }
 

@@ -5,8 +5,7 @@ f-strings, writers for standard output and standard error, and reading standard 
 [`sal.console`](sal.md#salconsole).
 
 ```oof
-use std.io
-use std.io::{ Read, Write }     // for the trait methods (`f.read_to_end(..)`, `s.write_text(..)`)
+use std.io                      // `Read` and `Write` are in the prelude: their methods need no `use`
 ```
 
 ## Buffering
@@ -22,10 +21,14 @@ flushing, so output printed shortly before a panic may be lost.
 implemented by files ([`fs::File`](fs.md)), the console's `Reader` and `Writer` below, the buffered `BufReader` and
 `BufWriter`, and the stream sockets
 `TcpStream` and `UnixStream` of [std.net](net.md); generic code takes any of them (`[R: Read]`). An implementation
-defines `read` or `write` (and `flush` if it buffers); the other methods are provided, built on them. Calling a
-trait method with `.` needs the trait in scope: `use std.io::{ Read, Write }`. A call of a trait method whose trait
-is not imported is an error that names the trait and offers the `use` item as a fix; completion after `.` offers such
-methods and adds the import when one is accepted.
+defines `read` or `write` (and `flush` if it buffers); the other methods are provided, built on them. Both traits
+are in the [prelude](prelude.md) (*since 0.0.9*, Q97), so `f.read_to_end(&mut out)` works without a `use`; an
+explicit `use std.io::{ Read, Write }` stays valid. Loading `std.io` into every program costs check time only: a
+program gets code only for the library functions it reaches.
+
+Where a type has a method of its own with the name of a trait method, the type's method wins, also for the
+methods of the prelude's traits: `s.write_all(bytes)` on a `TcpStream` is `TcpStream::write_all`, which fails with
+`NetErr`, not `Write::write_all`, which fails with `IoErr`. The choice never depends on what is imported.
 
 | Item | Description |
 |---|---|
@@ -107,8 +110,8 @@ The `%` form of 0.0.1 to 0.0.6 (`io::println("x = %", x)`) is an error whose fix
 
 *Since 0.0.8.* `BufReader` reads its source in chunks of `BUFFER_SIZE` bytes into a buffer and hands the bytes out from
 there; `BufWriter` collects small writes in a buffer and passes them on in chunks. Many small reads or writes then
-cost few system calls. Both implement `Read` or `Write` themselves, so `use std.io::{ Read, Write }` gives them the
-stream methods, and generic code takes them like any stream.
+cost few system calls. Both implement `Read` or `Write` themselves, so they have the stream methods, and generic
+code takes them like any stream.
 
 Both are linear, like the files and sockets they are made for: a buffered stream must be consumed, so a program
 that forgets one does not compile. For `BufWriter` this is what keeps data safe: bytes still in its buffer are never

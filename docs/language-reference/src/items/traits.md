@@ -236,12 +236,12 @@ impl Shape for Square {
 
 A trait impl is usable in a module if the trait and the type can both be named there. Calling a trait method with
 method syntax `e.m()` additionally requires the trait to be *in scope*: declared in the current module, bound by
-`use` (explicitly or by wildcard), or part of the prelude (`Copy`, `Clone`).
+`use` (explicitly or by wildcard), or part of the prelude (`Copy`, `Clone`, `Eq`, `Ord`, `Fmt`, and *since 0.0.9*
+the stream traits `Read` and `Write` of `std.io`).
 
 When a call finds no method only because the trait is not in scope, the error names the trait and offers the `use`
 item that imports it. This includes the traits of library modules the program does not use yet, if that module
-implements the trait for the receiver's type: `f.read_to_end(&mut out)` on a `fs::File` suggests
-`use std.io::{ Read }`.
+implements the trait for the receiver's type: `x.hash_code()` on a `u8` suggests `use std.hash::{ Hash }`.
 
 ### Method resolution
 

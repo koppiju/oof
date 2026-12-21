@@ -3,12 +3,17 @@
 // compiler, and so are the memory predicates `unlinked`, `owns`, `unviewed` and `unlocked`
 // (`docs/language-reference/src/hbc/assume.md`).
 //
-// The `pub use` items re-export the traits the compiler knows (`Eq`, `Ord`, `Fmt`, ..) and load their modules into
-// every program; nothing in the prelude names them.
+// The `pub use` items re-export the traits the compiler knows (`Eq`, `Ord`, `Fmt`, ..) and the byte stream traits
+// `Read` and `Write` (so that `f.read_to_end(&mut out)` needs no `use`, Q97), and load their modules into every
+// program; nothing in the prelude names them. Loading a module costs check time only: monomorphization keeps only
+// the library functions a program reaches, so a program that does not use files or sockets gets no code for them.
+// A type's own methods win over trait methods of the same name (`TcpStream::write_all` fails with `NetErr`, the
+// trait's `write_all` with `IoErr`).
 @!allow(unused_import)
 
 pub use std.cmp::{Eq, Ord, Ordering}
 pub use std.fmt::{Fmt, Formatter}
+pub use std.io::{Read, Write}
 
 // The modules that declare the methods, associated functions and constants of the built-in types (`s.trim()`,
 // `x.checked_add(1)`, `u32::MAX`, `x.sqrt()`): loaded into every program, so that a value offers its methods without

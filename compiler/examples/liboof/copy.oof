@@ -4,7 +4,6 @@
 use std.env
 use std.fs::{ File }
 use std.io
-use std.io::{ Write }
 
 // Copies the rest of `from` to `to`; returns the number of bytes copied.
 u64 pump(&mut File from, &mut File to) !io::IoErr {

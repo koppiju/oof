@@ -114,7 +114,6 @@ out)` and `fs::write_all(&mut f, bytes)` of earlier versions):
 ```oof
 use std.fs::{ File, Path }
 use std.io
-use std.io::{ Read, Write }
 
 // Writes a line into the file `p`, then reads the file back as text.
 [char] round_trip(Path p) !io::IoErr {
@@ -251,7 +250,6 @@ for e in dir.read_dir()! {
 use std.fs
 use std.fs::{ File, Path }
 use std.io
-use std.io::{ Write }
 
 u8 main() {
     Path dir = "example-dir/notes"

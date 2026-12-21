@@ -203,10 +203,10 @@ fn globals_must_be_destroyable() {
 /// globals, other types and values that overflow their type are initialized at run time.
 #[test]
 fn constant_statics_are_folded() {
-    let t = ok("i64 A = B * 2 + 1\ni64 B = 20\nchar C = 'a'\nu8 D = 300 as u8\n\
+    let (t, own) = ok_own("i64 A = B * 2 + 1\ni64 B = 20\nchar C = 'a'\nu8 D = 300 as u8\n\
                 i32 OVER = 2147483647 + 1\n?i32 O = some(1)\n@tls\nmut i32 M = 1\nu8 main() { 0 }");
     // A, B, C, D; not OVER, O, M
-    let mut values: Vec<i128> = t.static_consts.values().copied().collect();
+    let mut values: Vec<i128> = t.static_consts.iter().filter(|(d, _)| own.contains(d)).map(|(_, v)| *v).collect();
     values.sort();
     assert_eq!(values, vec![20, 41, 44, 97]);
 }
@@ -216,10 +216,10 @@ fn constant_statics_are_folded() {
 /// and in the initializers of constant globals.
 #[test]
 fn associated_constants_are_folded() {
-    let t = ok("struct Buf([u8; u16::BITS] bytes)\nimpl Buf {\n pub usize SIZE = Self::HALF * 2\n pub usize HALF = 4\n}\n\
+    let (t, own) = ok_own("struct Buf([u8; u16::BITS] bytes)\nimpl Buf {\n pub usize SIZE = Self::HALF * 2\n pub usize HALF = 4\n}\n\
                 u32 LIMIT = u32::MAX - 1\ni8 LOW = i8::MIN\n[u8; Buf::SIZE] PAD = [0; 8]\n\
                 u8 main() { [u8; u64::BITS] a = [0; 64]; x := u32::MAX; 0 }");
-    let mut values: Vec<i128> = t.static_consts.values().copied().collect();
+    let mut values: Vec<i128> = t.static_consts.iter().filter(|(d, _)| own.contains(d)).map(|(_, v)| *v).collect();
     values.sort();
     assert_eq!(values, vec![-128, 4294967294]);
     let calls = main_body(&t).exprs.iter().filter(|e| matches!(e.kind, ExprKind::Call { .. })).count();

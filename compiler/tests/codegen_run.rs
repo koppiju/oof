@@ -1022,8 +1022,9 @@ fn constant_globals_are_c_constants() {
     assert!(!diags.has_errors());
     let mir = mir_build::build(&program, &typed);
     let c = emit_c(&program, &typed, &mir.bodies, &OwnershipPlan::default(), &RootHeaders::default(), &MirrorPlan::default());
-    let n = typed.statics.keys().copied().find(|d| typed.static_consts.contains_key(d)).expect("folded global");
-    let o = typed.statics.keys().copied().find(|d| *d != n).expect("other global");
+    let own = |d: &DefId| program.def(*d).module == program.root;
+    let n = typed.statics.keys().copied().filter(own).find(|d| typed.static_consts.contains_key(d)).expect("folded global");
+    let o = typed.statics.keys().copied().filter(own).find(|d| *d != n).expect("other global");
     assert!(c.contains(&format!("const int64_t oof_g_{} = ((int64_t)UINT64_C(3000));", n.0)), "{c}");
     assert!(!c.contains(&format!("oof_g_{} = oof_f_", n.0)), "{c}");
     assert!(c.contains(&format!("oof_g_{} = oof_f_", o.0)), "{c}");
