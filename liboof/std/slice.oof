@@ -10,6 +10,7 @@ use cix.arith
 /// program and costs no runtime check.
 impl []T {
     /// A link to the element at index `i`, or `none` if `i` is not below the length: `if some(x) = s.get(i) { .. }`.
+    @pure
     pub ?&T .get(usize i) { if i < this.len { some(&this[i]) } else { none } }
 }
 
@@ -28,40 +29,50 @@ impl [T] {
 /// Searching and comparing: the elements are compared with `==`.
 impl []T: Eq {
     /// The index of the first element equal to `x`, or `none`.
+    @pure
     pub ?usize .index_of(&T x) { index_of(*this, x) }
 
     /// The index of the last element equal to `x`, or `none`.
+    @pure
     pub ?usize .last_index_of(&T x) { last_index_of(*this, x) }
 
     /// Whether an element equals `x` (the same as `*x in s`).
+    @pure
     pub u1 .contains(&T x) { contains(*this, x) }
 
     /// Whether the slice begins with the elements of `prefix`; true for an empty `prefix`.
+    @pure
     pub u1 .starts_with([]T prefix) { starts_with(*this, prefix) }
 
     /// Whether the slice ends with the elements of `suffix`; true for an empty `suffix`.
+    @pure
     pub u1 .ends_with([]T suffix) { ends_with(*this, suffix) }
 
     /// The number of elements equal to `x`.
+    @pure
     pub usize .count(&T x) { count(*this, x) }
 }
 
 /// Order: the elements are compared with `<`.
 impl []T: Ord {
     /// Whether the elements are in ascending order.
+    @pure
     pub u1 .is_sorted() { is_sorted(*this) }
 
     /// The index of an element equal to `x` in the ascending slice, or `none`; of several equal elements, any. On an
     /// unsorted slice the result is unspecified.
+    @pure
     pub ?usize .binary_search(&T x) { binary_search(*this, x) }
 }
 
 /// The extremes, as copies.
 impl []T: Ord + Copy {
     /// A copy of the smallest element, `none` for an empty slice.
+    @pure
     pub ?T .min() { min(*this) }
 
     /// A copy of the largest element, `none` for an empty slice.
+    @pure
     pub ?T .max() { max(*this) }
 }
 
@@ -79,6 +90,7 @@ impl []mut T: Ord + Copy {
 }
 
 /// The index of the first element equal to `x`, or `none`.
+@pure
 ?usize index_of[T: Eq]([]T s, &T x) {
     for i in 0..s.len {
         if s[i] == *x { return i }
@@ -87,6 +99,7 @@ impl []mut T: Ord + Copy {
 }
 
 /// The index of the last element equal to `x`, or `none`.
+@pure
 ?usize last_index_of[T: Eq]([]T s, &T x) {
     mut ?usize found = none
     for i in 0..s.len {
@@ -96,9 +109,11 @@ impl []mut T: Ord + Copy {
 }
 
 /// Whether an element equals `x`.
+@pure
 u1 contains[T: Eq]([]T s, &T x) { *x in s }
 
 /// Whether `s` begins with the elements of `prefix`.
+@pure
 u1 starts_with[T: Eq]([]T s, []T prefix) {
     for i in 0..prefix.len {
         if i < s.len {
@@ -111,6 +126,7 @@ u1 starts_with[T: Eq]([]T s, []T prefix) {
 }
 
 /// Whether `s` ends with the elements of `suffix`.
+@pure
 u1 ends_with[T: Eq]([]T s, []T suffix) {
     if suffix.len > s.len { return false }
     start := s.len - suffix.len
@@ -126,6 +142,7 @@ u1 ends_with[T: Eq]([]T s, []T suffix) {
 }
 
 /// The number of elements equal to `x`.
+@pure
 usize count[T: Eq]([]T s, &T x) {
     mut usize n = 0
     for i in 0..s.len {
@@ -143,6 +160,7 @@ u0 reverse[T: Copy]([]mut T s) {
 }
 
 /// Whether the elements are in ascending order.
+@pure
 u1 is_sorted[T: Ord]([]T s) {
     for i in 1..s.len {
         k := arith::sub_wrap(i, 1)
@@ -168,6 +186,7 @@ u0 sort[T: Ord + Copy]([]mut T s) {
 
 /// The index of an element equal to `x` in the ascending slice `s`, or `none`. If several elements are equal, any of
 /// their indices. An unsorted `s` gives an unspecified result.
+@pure
 ?usize binary_search[T: Ord]([]T s, &T x) {
     mut usize lo = 0
     mut usize hi = s.len
@@ -190,6 +209,7 @@ u0 sort[T: Ord + Copy]([]mut T s) {
 }
 
 /// The minimum element, or `none` for an empty slice.
+@pure
 ?T min[T: Ord + Copy]([]T s) {
     mut ?T m = none
     for x in s {
@@ -202,6 +222,7 @@ u0 sort[T: Ord + Copy]([]mut T s) {
 }
 
 /// The maximum element, or `none` for an empty slice.
+@pure
 ?T max[T: Ord + Copy]([]T s) {
     mut ?T m = none
     for x in s {
@@ -225,6 +246,7 @@ u0 swap_at[T: Copy]([]mut T s, usize a, usize b) {
 }
 
 /// Whether `s[a] < s[b]` (`false` if either is out of range).
+@pure
 u1 less_at[T: Ord]([]T s, usize a, usize b) {
     if a < s.len {
         if b < s.len { return s[a] < s[b] }

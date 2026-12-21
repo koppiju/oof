@@ -12,6 +12,7 @@ use std.slice
 /// `line.trim()`.
 impl []char {
     /// The first index at which `needle` occurs, or `none`; an empty `needle` occurs at 0.
+    @pure
     pub ?usize .find([]char needle) {
         s := *this
         for i in 0..s.len {
@@ -23,6 +24,7 @@ impl []char {
     }
 
     /// The first index of the byte `c`, or `none`.
+    @pure
     pub ?usize .find_char(char c) {
         s := *this
         for i in 0..s.len {
@@ -32,6 +34,7 @@ impl []char {
     }
 
     /// The last index of the byte `c`, or `none`.
+    @pure
     pub ?usize .rfind_char(char c) {
         s := *this
         mut usize i = s.len
@@ -43,9 +46,11 @@ impl []char {
     }
 
     /// Whether `needle` occurs in the text.
+    @pure
     pub u1 .contains([]char needle) { this.find(needle) != none }
 
     /// The text without leading white space (see `is_space`). A slice of the text: it lives as long as the text.
+    @pure
     pub []char .trim_start() {
         s := *this
         for lo in 0..s.len {
@@ -55,6 +60,7 @@ impl []char {
     }
 
     /// The text without trailing white space. A slice of the text.
+    @pure
     pub []char .trim_end() {
         s := *this
         mut usize hi = s.len
@@ -68,10 +74,12 @@ impl []char {
 
     /// The text without leading and trailing white space. A slice of the text, nothing is copied: `"  a b ".trim()` is
     /// `"a b"`.
+    @pure
     pub []char .trim() { this.trim_start().trim_end() }
 
     /// The parts between the occurrences of the byte `sep`, as new strings: `"a,,b"` gives `"a"`, `""`, `"b"`; `""`
     /// gives one empty part.
+    @pure
     pub [[char]] .split(char sep) {
         mut [[char]] parts = new [[char]]
         mut [char] part = new [char]
@@ -89,6 +97,7 @@ impl []char {
 
     /// The lines without their line breaks (`\n` or `\r\n`), as new strings. A line break at the end starts no further
     /// line; `""` has no lines.
+    @pure
     pub [[char]] .lines() {
         mut [[char]] out = new [[char]]
         for line in this.split('\n') {
@@ -102,12 +111,15 @@ impl []char {
 }
 
 /// Whether `c` is a space, tab, line feed, carriage return, vertical tab or form feed.
+@pure
 u1 is_space(char c) { c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0b' || c == '\x0c' }
 
 /// Whether `c` is an ASCII digit `0`-`9`.
+@pure
 u1 is_digit(char c) { c >= '0' && c <= '9' }
 
 /// `line` without a carriage return at its end.
+@pure
 [char] without_cr([char] line) {
     mut l := line
     last := l.len -% 1
@@ -118,8 +130,10 @@ u1 is_digit(char c) { c >= '0' && c <= '9' }
 /// The classes of characters.
 impl char {
     /// Whether the character is a space, tab, line feed, carriage return, vertical tab or form feed.
+    @pure
     pub u1 .is_space() { is_space(*this) }
 
     /// Whether the character is an ASCII digit `0`-`9`.
+    @pure
     pub u1 .is_digit() { is_digit(*this) }
 }

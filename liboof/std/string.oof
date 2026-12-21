@@ -19,6 +19,7 @@ impl []char {
     }
 
     /// A copy with the ASCII letters in upper case; other bytes are unchanged.
+    @pure
     pub [char] .to_upper() {
         mut [char] out = new [char]
         s := *this
@@ -29,6 +30,7 @@ impl []char {
     }
 
     /// A copy with the ASCII letters in lower case; other bytes are unchanged.
+    @pure
     pub [char] .to_lower() {
         mut [char] out = new [char]
         s := *this
