@@ -29,7 +29,7 @@ exist; they are never chained.
 | string literal `&[char; N]` | `[]char` | the slice of the literal's static storage (*since 0.0.7*) |
 | `[T; N]` | `[T]` | a new growable array; the elements are moved in (copied if they are copy values of a place) (*since 0.0.8*, see [Growable arrays](#growable-arrays)) |
 | `&[T; N]`, `&mut [T; N]` with copy `T`, string literals | `[T]` | a new growable array with copies of the elements (*since 0.0.8*) |
-| f-string | `[char]`, `[]char` | the formatted text in a new `[char]`, as with `.to_str()` (*since 0.0.8*, see [f-strings](../expr/format.md)) |
+| f-string | `[char]`, `[]char`, `&[char]`, `&[]char` | the formatted text in a new `[char]`, as with `.to_str()`; a slice or link borrows it from a temporary (*since 0.0.9*, see [f-strings](../expr/format.md)) |
 | `?*T`, `?*mut T` | `?&T` (`?&mut T` from a `?*mut T` that is not frozen) | optional link to the owner's target |
 | `T` | `?T` | wraps in `some`; a `*mut T` may freeze on the way (`?*T x = new T(..)`) |
 | `none` | `?T` | |
@@ -73,6 +73,10 @@ discard names.insert(0, "hansi")      // the literal is copied into a new [char]
 [u8] bytes() { [u8; 3] a = [1, 2, 3]; a }
 ```
 
+- An f-string converts to every text type: `[char]` takes the new text itself, while `[]char`, `&[char]` and
+  `&[]char` (also as a type argument, `m.get(f"k{i}")` of a `Map[[]char, V]`) borrow it from a temporary that
+  lives until the end of the statement, or of the scope of the variable it initializes. An f-string is also the
+  receiver of text methods (`f"x{i}".len`); see [f-strings](../expr/format.md).
 - The conversion applies only where the target type is given: a declaration with a type, an assignment, an argument,
   a return value, a field of a constructor, an element of a list literal, the right operand of `??`, `as`. It never
   applies where expressions meet in a common type (the operands of `==`, the branches of an `if` without expected

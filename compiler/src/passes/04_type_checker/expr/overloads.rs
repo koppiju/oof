@@ -2,12 +2,14 @@
 //! (`generics.rs`), ranking the implicit conversions of the arguments, and evaluating reordered named arguments in
 //! source order (`docs/language-reference/src/expr/calls.md#overload-resolution`).
 
+use super::format::TextConversion;
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{self, ExprId, ExprKind, LocalKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::type_checker::coerce::RANK_LINK;
 use crate::passes::type_checker::{Checker, plural};
 use crate::utils::diag::{Diag, Label};
 
@@ -117,6 +119,11 @@ pub(super) fn accepts_args(c: &Cand, args: &[ast::Arg]) -> bool {
     match_args(&c.params, args).is_ok()
 }
 
+/// Whether the argument `e` is an f-string.
+fn is_fstring(e: &ast::Expr) -> bool {
+    matches!(unparen(e).kind, ast::ExprKind::FStr(_))
+}
+
 /// Whether the conversion ranks `a` are better than `b`: nowhere worse and somewhere better.
 fn better(a: &[u8], b: &[u8]) -> bool {
     a.iter().zip(b).all(|(x, y)| x <= y) && a.iter().zip(b).any(|(x, y)| x < y)
@@ -213,12 +220,13 @@ impl<'p> Checker<'p> {
         }
         // several candidates: check the arguments without expectations, instantiate the generic candidates from
         // the argument types, and rank the conversions
+        let fstrings: Vec<bool> = args.iter().map(|a| is_fstring(&a.value)).collect();
         let mut ids = self.check_args_of_overloads(cands, &matching, args);
         let mut viable: Vec<Viable> = Vec::new();
         for (cand, map) in matching {
-            let Some((params, ty_args)) = self.instantiate_cand(&cands[cand], &ids, &map) else { continue };
+            let Some((params, ty_args)) = self.instantiate_cand(&cands[cand], &ids, &fstrings, &map) else { continue };
             let ranks: Option<Vec<u8>> =
-                ids.iter().enumerate().map(|(i, id)| self.coerce_rank(*id, params[map[i]])).collect();
+                ids.iter().enumerate().map(|(i, id)| self.arg_rank(*id, params[map[i]], fstrings[i])).collect();
             if let Some(ranks) = ranks {
                 viable.push(Viable { cand, map, ranks, params, ty_args });
             }
@@ -230,15 +238,23 @@ impl<'p> Checker<'p> {
             let v = viable.swap_remove(*best);
             for (i, id) in ids.iter_mut().enumerate() {
                 let because = self.param_label(&cands[v.cand], v.map[i]);
-                *id = self.coerce_because(*id, v.params[v.map[i]], because);
+                let param = v.params[v.map[i]];
+                *id = match fstrings[i] {
+                    true => {
+                        let at = self.ex(*id).span;
+                        self.with_source(at, because, |c| c.convert_text(*id, param))
+                    }
+                    false => self.coerce_because(*id, param, because),
+                };
             }
             return Some(self.reorder_args(v.cand, ids, &v.map, v.ty_args));
         }
         let arg_tys: Vec<String> = ids
             .iter()
-            .map(|i| {
+            .zip(&fstrings)
+            .map(|(i, &fstring)| {
                 let t = self.ety(*i);
-                self.ty_str(t)
+                if fstring { "f-string".to_string() } else { self.ty_str(t) }
             })
             .collect();
         if viable.is_empty() {
@@ -253,7 +269,8 @@ impl<'p> Checker<'p> {
 
     /// Checks the arguments of a call with several matching candidates without expectations, except that a slice
     /// `a[lo..hi]` is mutable where every candidate takes a mutable slice: `s.read(buf[n..])` selects among
-    /// `read([]mut u8)` and `read([]mut char)` by the element type.
+    /// `read([]mut u8)` and `read([]mut char)` by the element type. An f-string becomes its text `[char]`, which
+    /// [`Checker::arg_rank`] matches against the text types only.
     fn check_args_of_overloads(
         &mut self,
         cands: &[Cand],
@@ -267,9 +284,25 @@ impl<'p> Checker<'p> {
             let params: Vec<TyId> = matching.iter().map(|(c, map)| cands[*c].params[map[i]].1).collect();
             let all_mutable = params.iter().all(|t| matches!(self.kind_of(*t), TyKind::Slice { mutable: true, .. }));
             let expect = if is_slice && all_mutable { Expect::Hint(params[0]) } else { Expect::None };
-            ids.push(self.check_expr(&a.value, expect));
+            ids.push(match &unparen(&a.value).kind {
+                ast::ExprKind::FStr(parts) => self.fstring_to_str(parts, a.value.span, a.value.id),
+                _ => self.check_expr(&a.value, expect),
+            });
         }
         ids
+    }
+
+    /// The rank of the conversion of the checked argument `id` to the parameter type `param`; an argument that is
+    /// an f-string (`fstring`, checked as its text) converts only to the text types (`format.rs`), a link to its
+    /// temporary text ranking like any other link.
+    fn arg_rank(&mut self, id: ExprId, param: TyId, fstring: bool) -> Option<u8> {
+        if !fstring {
+            return self.coerce_rank(id, param);
+        }
+        match self.text_conversion(param)? {
+            TextConversion::Link => Some(RANK_LINK),
+            TextConversion::Owned | TextConversion::Slice => self.coerce_rank(id, param),
+        }
     }
 
     /// Reports a failed overload resolution, listing the candidates.
@@ -333,7 +366,15 @@ impl<'p> Checker<'p> {
                     ids.push(self.check_coerce_because(&a.value, t, because))
                 }
                 None => {
-                    let id = self.check_expr(&a.value, Expect::None);
+                    // an f-string has no type of its own to infer from: it is checked against the parameter type,
+                    // which reports that it may not be text
+                    let id = match is_fstring(&a.value) {
+                        true => {
+                            let because = self.param_label(cand, map[i]);
+                            self.with_source(a.value.span, because, |c| c.check_expr(&a.value, Expect::Hint(pty)))
+                        }
+                        false => self.check_expr(&a.value, Expect::None),
+                    };
                     let at = self.ety(id);
                     self.match_ty(pty, at, &mut subst);
                     ids.push(id);
@@ -376,12 +417,19 @@ impl<'p> Checker<'p> {
 
     /// The parameter types and type arguments of a candidate for already checked arguments `ids` (matched to the
     /// parameters by `map`): the candidate's own for a non-generic one; `None` if a type argument of a generic one
-    /// cannot be inferred.
-    fn instantiate_cand(&mut self, cand: &Cand, ids: &[ExprId], map: &[usize]) -> Option<(Vec<TyId>, Vec<TyId>)> {
+    /// cannot be inferred. The arguments that are f-strings (`fstrings`) infer no type arguments: their text type is
+    /// the one the parameter asks for.
+    fn instantiate_cand(
+        &mut self,
+        cand: &Cand,
+        ids: &[ExprId],
+        fstrings: &[bool],
+        map: &[usize],
+    ) -> Option<(Vec<TyId>, Vec<TyId>)> {
         let params: Vec<TyId> = cand.params.iter().map(|p| p.1).collect();
         let Some(g) = &cand.generic else { return Some((params, vec![])) };
         let mut subst = g.known.clone();
-        for (i, id) in ids.iter().enumerate() {
+        for (i, id) in ids.iter().enumerate().filter(|(i, _)| !fstrings[*i]) {
             let at = self.ety(*id);
             self.match_ty(params[map[i]], at, &mut subst);
         }

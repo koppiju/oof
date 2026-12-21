@@ -1,0 +1,5 @@
+//@ compile-fail: the text of this f-string cannot be returned as `[]char`
+// The text of an f-string is a temporary of the function: a slice of it cannot be returned (return `[char]`).
+[]char name(u32 n) { f"n{n}" }
+
+u8 main() { name(1).len as u8 }

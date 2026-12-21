@@ -421,7 +421,7 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
-        let b = self.check_expr(base, Expect::None);
+        let b = self.check_receiver(base);
         let b = self.autoderef(b, |k| !matches!(k, TyKind::Owner { .. } | TyKind::Link { .. } | TyKind::Ext { .. }));
         let bt = self.ety(b);
         match self.kind_of(bt) {

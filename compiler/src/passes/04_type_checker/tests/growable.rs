@@ -48,3 +48,42 @@ fn fstrings_become_text_where_text_is_expected() {
     // an `@implicit` ext type of text takes the text the f-string becomes
     ok("@implicit ext []char as Name\nu0 show(Name n) { }\nu8 main() { show(f\"x{1}\"); 0 }");
 }
+
+#[test]
+fn fstrings_become_temporary_text_behind_slices_and_links() {
+    ok("u0 a(&[]char s) { }\nu0 b(&[char] s) { }\nu8 main() { a(f\"x{1}\"); b(f\"y{2}\"); 0 }");
+    // a slice local borrows the temporary text, which lives as long as the local
+    let t = ok_main("[]char s = f\"x{1}\"");
+    assert_eq!(local_ty(&t, "s"), "[]char");
+    // text methods and fields of the temporary text
+    let t = ok_main("n := f\"abc{1}\".len");
+    assert_eq!(local_ty(&t, "n"), "usize");
+}
+
+#[test]
+fn fstrings_convert_to_text_type_arguments_and_overloads() {
+    // a generic link parameter whose type argument is known from the receiver (`Map[[]char, V].get(&K)`)
+    ok("struct Keys[K](K k)\nimpl Keys[K] { u1 .has(&K key) { true } }\n\
+        u8 main() { ks := Keys[[]char](\"k\"); discard ks.has(f\"k{1}\"); 0 }");
+    // an overload taking text is selected among others
+    ok("u0 put([]u8 b) { }\nu0 put([]char s) { }\nu8 main() { put(f\"x{1}\"); 0 }");
+    // an explicit type argument makes a type parameter text
+    ok("u0 show[T](T x) { }\nu8 main() { show[[char]](f\"x{1}\"); 0 }");
+}
+
+#[test]
+fn fstrings_without_a_text_type_are_errors_with_the_reason() {
+    err_labeled("u8 main() { u32 x = f\"a{1}\"; 0 }", "an f-string does not convert to `u32`", &["`x` is declared"]);
+    err_labeled(
+        "u0 show[T](T x) { }\nu8 main() { show(f\"x{1}\"); 0 }",
+        "the type parameter `T` may be any type",
+        &["parameter `x`"],
+    );
+    err("u0 put([]u8 b) { }\nu0 put(u32 n) { }\nu8 main() { put(f\"x{1}\"); 0 }", "argument types (f-string)");
+    err_labeled(
+        "[]char name(u32 n) { f\"n{n}\" }\nu8 main() { 0 }",
+        "cannot be returned as `[]char`",
+        &["the function returns `[]char`"],
+    );
+    err("&[char] name(u32 n) { return f\"n{n}\" }\nu8 main() { 0 }", "declare the return type as `[char]`");
+}

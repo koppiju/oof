@@ -357,6 +357,19 @@ fn concurrent_programs_are_race_free() {
     }
 }
 
+/// The temporary text of f-strings converted to slices and links (`implicit_fstring_*` programs) is destroyed:
+/// built with AddressSanitizer in both modes of hybrid borrow checking (full instrumentation included), they run
+/// without leak reports. Skipped if the C compiler cannot build with AddressSanitizer.
+#[test]
+fn fstring_temporaries_are_leak_free() {
+    let files = run_programs_where(|p, _| p.file_stem().is_some_and(|s| s.to_string_lossy().starts_with("implicit_fstring")));
+    assert!(!files.is_empty(), "no `implicit_fstring_*` program to run");
+    let env = [("ASAN_OPTIONS", if cfg!(target_os = "macos") { "" } else { "detect_leaks=1" })];
+    if let Some(failures) = sanitized_failures(&files, "-fsanitize=address -g", "Sanitizer", &env) {
+        assert!(failures.is_empty(), "leaks or failures:\n{}", failures.join("\n"));
+    }
+}
+
 /// The programs that manage raw memory themselves (`//@ run` programs calling `malloc`) stay inside their
 /// allocations: built with AddressSanitizer (`OOFC_CFLAGS=-fsanitize=address`) in both modes, they run without
 /// reports. This checks that `sizeof` covers the C type the backend emits (`sizeof_layouts.oof`). Skipped if the C

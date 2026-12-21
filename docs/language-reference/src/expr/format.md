@@ -10,12 +10,29 @@ text. It is not a value of its own: it is formatted where it is used, without al
   (standard error, *since 0.0.8*), see [`std.io`](../../../stdlib-reference/book/io.html),
 - the argument of `out.write(..)` in an implementation of `Fmt` (written to the formatter `out`),
 - the receiver of `.to_str()`, which collects the text in a new growable array `[char]`, or
-- where text `[char]` or `[]char` is expected (*since 0.0.8*): an argument, a declaration with a type, a return
-  value, a field of a constructor, ...; the f-string is converted as with `.to_str()` (see
-  [Conversions](../types/conversions.md#growable-arrays)).
+- where text is expected (*since 0.0.9*): an argument, a declaration with a type, an assignment, a return value, a
+  field of a constructor, an element of a list literal, ...; the f-string is converted as with `.to_str()` (see
+  [Conversions](../types/conversions.md#growable-arrays)). Text types are `[char]`, `[]char`, the read-only links
+  `&[char]` and `&[]char`, and the `@implicit` `ext` types of text (`Path`), also where a generic parameter becomes
+  one of them: `m.get(f"key{i}")` of a `Map[[]char, V]` (whose `get` takes `&K`). For `[char]` the new text is the
+  value itself (moved into the parameter, variable or field); for a slice or a link the text is stored in a
+  *temporary* that is destroyed at the end of the enclosing statement, or at the end of the variable's scope if
+  the f-string initializes a declaration (`[]char s = f"x{i}"` borrows the text for the scope of `s`), like any
+  value expression that is linked,
+- the receiver of a method call or field access (*since 0.0.9*): `f"x{i}".len`, `f"{a}-{b}".find('-')`; the
+  method is looked up on the temporary text `[char]`.
 
-Anywhere else (where no text type is expected, e.g. `s := f".."`) an f-string is an error with a fix that appends
-`.to_str()`. These sinks also take a single value
+Printing and writing to a formatter take the direct path above and allocate no text; the other uses allocate it
+once (`--report=allocs` lists them). Everything works without `.to_str()`, which stays for the places where no
+text type is known.
+
+Anywhere else an f-string is an error that says why: where no type is expected (`s := f".."`, the operands of `==`,
+which meet in a common type), where the expected type is not text (`u32 n = f".."`), and where it is a type
+parameter that the call does not fix (`show[T](T x)` called as `show(f"..")`: write `show[[char]](f"..")` or
+`.to_str()`); the fix appends `.to_str()`. A function returning a slice or link (`[]char name() { f"..." }`) cannot
+return the text of an f-string, which would be a temporary of the function: the error asks for the return type
+`[char]`. In an overloaded call an f-string only matches the candidates that take text, so
+`console::write_out(f"..")` selects `write_out([]char)` over `write_out([]u8)`. These sinks also take a single value
 instead of an f-string: `io::println(x)` is `io::println(f"{x}")`.
 
 ```oof
@@ -25,6 +42,7 @@ io::println(f"{name}: {n} = 0x{n:x} = 0b{n:b}")    // oof: 42 = 0x2a = 0b101010
 io::println(f"[{n:>6}] [{n:<6}] [{n:^6}] [{n:06}]") // [    42] [42    ] [  42  ] [000042]
 io::println(f"{3.14159:.2} {{braces}}")             // 3.14 {braces}
 [char] label = f"item {n}"                         // a new [char], like f"item {n}".to_str()
+view(f"item {n}")                                  // view([]char s): a slice of the temporary text
 ```
 
 ## Holes

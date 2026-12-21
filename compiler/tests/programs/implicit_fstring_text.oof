@@ -1,0 +1,35 @@
+//@ run
+// An f-string becomes text wherever text is expected, without `.to_str()` (book: `expr/format.md`): its text is a
+// temporary `[char]` behind a slice or a link, destroyed at the end of the statement (or with the slice local it
+// initializes).
+use sal.console
+use std.collections::{ Map }
+use std.io
+
+struct Labelled([]char label, u32 n)
+
+u0 view([]char s) { io::println(s) }
+u0 view_link(&[]char s) { io::println(*s) }
+usize length(&[char] s) { s.len }
+
+u8 main() {
+    u32 i = 3
+    discard unsafe console::write_out(f"vec[{i}] = {i * 2}\n")!!
+    view(f"slice {i}")
+    view_link(f"link {i}")
+    io::println(length(f"abc{i}"))
+    // a slice local borrows the temporary text for its whole scope
+    []char s = f"local {i}"
+    io::println(s)
+    // the keys of a `Map[[]char, V]` are looked up with an f-string (`get(&K)` with `K = []char`)
+    mut m := Map[[]char, u32]()
+    discard m.insert("k3", 7)
+    &u32 r = m.get(f"k{i}")?!
+    io::println(f"{*r} {m.contains(f"k{i + 1}")}")
+    // text fields and methods of the temporary text
+    io::println(f"x{i}y".len)
+    io::println(Labelled(f"field {i}", i).n)
+    // in a loop: one temporary per iteration
+    for k in 0..3 { view(f"loop {k}") }
+    0
+}
