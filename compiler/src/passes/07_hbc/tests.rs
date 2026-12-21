@@ -35,6 +35,7 @@ mod regions;
 mod release_order;
 mod sealed;
 mod shared_writes;
+mod solver;
 mod stack;
 mod subsumption;
 mod sync_moves;

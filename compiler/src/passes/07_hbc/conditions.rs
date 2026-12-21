@@ -40,11 +40,17 @@
 //! *Calls of `@pure` functions* (D213) are values of their arguments ([`facts`] says when a fact about one ends). A
 //! precondition that calls one is not evaluated at the start of the function: its facts are added to the entry state
 //! directly ([`precondition_call_facts`]), as every call established them.
+//!
+//! *The solver* (D216). An obligation that the facts neither prove nor refute, even with the result ranges, goes to
+//! z3 with the facts at its point ([`solver`]): nonlinear arithmetic, disjunctions and the exact widths of the
+//! types are its domain. It runs only on the obligations that are not proven otherwise, and the ones it proves are
+//! recorded.
 
 mod computed;
 mod entail;
 mod facts;
 mod fields;
+mod solver;
 mod terms;
 
 use std::cell::{OnceCell, RefCell};
@@ -56,7 +62,7 @@ use super::dataflow::{forward_at, loop_heads, on_all_edges};
 use super::ranges::{self, ResultRanges};
 use super::summaries::runs_destructors;
 use super::types::TypeRel;
-use crate::datastructures::instrumentation::StaticMode;
+use crate::datastructures::instrumentation::{SolverProof, SolverSettings, StaticMode};
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{
     Body, Callee, CondObligation, Const, InvariantSite, Local, ObligationReason, Operand, Place, Rvalue, Statement,
@@ -64,21 +70,35 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermBase, TermStep};
-use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Edit, Fix};
 use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::def_module;
 
+/// The outcome of [`check`]: the errors of the unproven and refuted obligations, and the obligations that only the
+/// solver proved.
+#[derive(Default)]
+pub(crate) struct Checked {
+    pub diags: Vec<Diag>,
+    pub solver_proofs: Vec<SolverProof>,
+}
+
 /// The diagnostics of the unproven and refuted condition obligations of all bodies.
 ///
 /// A body whose obligations the facts of the body alone do not all prove is analysed again with the result range
 /// summaries of the program ([`ranges::result_ranges`], computed on the first such body): `day_name(two())` with a
 /// `two` that returns 2. They cost an analysis of the whole program, which a program whose obligations hold by the
-/// facts of their bodies never pays.
-pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, Body>) -> Vec<Diag> {
-    let mut diags = Vec::new();
+/// facts of their bodies never pays. The obligations that this second analysis does not decide go to the solver
+/// (`solver`), so a program pays for it only where the facts do not suffice.
+pub(crate) fn check(
+    rel: &TypeRel,
+    program: &Program,
+    bodies: &FxHashMap<DefId, Body>,
+    solver: SolverSettings,
+) -> Checked {
+    let mut checked = Checked::default();
     let entries = OnceCell::new();
     let results = OnceCell::new();
     for d in super::sorted_defs(bodies) {
@@ -87,20 +107,31 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, 
             continue;
         }
         let entry = || entry_of(&entries, rel, bodies, d);
-        let mut failed = failed_obligations(&Facts::new(rel, body), entry());
-        if !failed.is_empty() {
+        let mut decided = decide_body(&Facts::new(rel, body), entry(), None);
+        if !decided.failed.is_empty() {
             let results = results.get_or_init(|| ranges::result_ranges(rel, bodies));
-            failed = failed_obligations(&Facts::new(rel, body).with_result_ranges(results), entry());
+            decided = decide_body(&Facts::new(rel, body).with_result_ranges(results), entry(), Some(solver));
         }
-        let destructors = !failed.is_empty() && runs_any_destructor(rel, body);
-        diags.extend(failed.into_iter().map(|(span, o, truth)| diagnostic(rel, program, d, span, o, truth, destructors)));
+        let destructors = !decided.failed.is_empty() && runs_any_destructor(rel, body);
+        let diag = |(span, o, truth)| diagnostic(rel, program, d, span, o, truth, destructors);
+        checked.diags.extend(decided.failed.into_iter().map(diag));
+        let proof = |(span, o): (Span, &CondObligation)| SolverProof { item: d, span, subject: subject(o).0 };
+        checked.solver_proofs.extend(decided.by_solver.into_iter().map(proof));
     }
-    diags
+    checked
 }
 
-/// The obligations of the body of `cx` that are not proven, with their spans and whether they are refuted.
-fn failed_obligations<'b>(cx: &Facts<'b>, entry: State) -> Vec<(Span, &'b CondObligation, Truth)> {
-    let mut failed = Vec::new();
+/// The obligations of a body that are not proven, with their spans and whether they are refuted, and those that
+/// the solver proved.
+struct Decided<'b> {
+    failed: Vec<(Span, &'b CondObligation, Truth)>,
+    by_solver: Vec<(Span, &'b CondObligation)>,
+}
+
+/// Decides the obligations of the body of `cx`; those that the facts leave unknown go to the solver if `solver`
+/// is given.
+fn decide_body<'b>(cx: &Facts<'b>, entry: State, solver: Option<SolverSettings>) -> Decided<'b> {
+    let mut decided = Decided { failed: Vec::new(), by_solver: Vec::new() };
     let mut ins = solve(cx, entry);
     let destructors = runs_any_destructor(cx.rel, cx.body);
     let is_obligation = |st: &Statement| matches!(st.kind, StatementKind::CondObligation(_));
@@ -112,15 +143,16 @@ fn failed_obligations<'b>(cx: &Facts<'b>, entry: State) -> Vec<(Span, &'b CondOb
             if let StatementKind::CondObligation(o) = &st.kind
                 && !is_assumed(o)
             {
-                let truth = decide_obligation(cx, &s, o, destructors);
-                if truth != Truth::Holds {
-                    failed.push((st.origin.span, &**o, truth));
+                match decide_obligation(cx, &s, o, destructors, solver) {
+                    (Truth::Holds, false) => {}
+                    (Truth::Holds, true) => decided.by_solver.push((st.origin.span, &**o)),
+                    (truth, _) => decided.failed.push((st.origin.span, &**o, truth)),
                 }
             }
             statement(cx, &mut s, &st.kind);
         }
     }
-    failed
+    decided
 }
 
 /// Whether the obligation `o` is an assumption: a loop invariant at the loop's head, which holds by the obligations
@@ -129,15 +161,54 @@ fn is_assumed(o: &CondObligation) -> bool {
     matches!(o.reason, ObligationReason::Invariant { site: InvariantSite::Head, .. })
 }
 
-/// Whether the obligation `o` holds in the state `s`. A postcondition must also hold after the destructors the
-/// function runs at its end, if it runs any (`destructors`): they may change what is reached through links.
-fn decide_obligation(cx: &Facts, s: &State, o: &CondObligation, destructors: bool) -> Truth {
-    if destructors && matches!(o.reason, ObligationReason::Return { .. }) {
-        let mut at_exit = s.clone();
-        cx.kill_volatile(&mut at_exit);
-        return decide(cx, &at_exit, &o.cond, &o.written);
+/// Whether the obligation `o` holds in the state `s`, and whether the solver decided it (the facts did not). A
+/// postcondition must also hold after the destructors the function runs at its end, if it runs any
+/// (`destructors`): they may change what is reached through links.
+fn decide_obligation(
+    cx: &Facts,
+    s: &State,
+    o: &CondObligation,
+    destructors: bool,
+    solver: Option<SolverSettings>,
+) -> (Truth, bool) {
+    let at_exit;
+    let s = match destructors && matches!(o.reason, ObligationReason::Return { .. }) {
+        true => {
+            let mut exit = s.clone();
+            cx.kill_volatile(&mut exit);
+            at_exit = exit;
+            &at_exit
+        }
+        false => s,
+    };
+    let truth = decide(cx, s, &o.cond, &o.written);
+    match solver {
+        Some(settings) if truth == Truth::Unknown => {
+            let leaves = cond_leaves(cx, s, &o.cond);
+            let mut facts = query_facts(cx, s, &leaves.iter().collect::<Vec<_>>(), &o.written);
+            // (in order and once each: the query's text is the key of the solver's cache)
+            facts.sort();
+            facts.dedup();
+            let truth = solver::decide(cx, s, &facts, &o.cond, settings);
+            (truth, truth != Truth::Unknown)
+        }
+        _ => (truth, false),
     }
-    decide(cx, s, &o.cond, &o.written)
+}
+
+/// The values the leaves of the terms of the condition read.
+fn cond_leaves(cx: &Facts, s: &State, c: &CondExpr<Place>) -> Vec<Val> {
+    match c {
+        CondExpr::Lit(_) => Vec::new(),
+        CondExpr::Not(x) => cond_leaves(cx, s, x),
+        CondExpr::And(a, b) | CondExpr::Or(a, b) => {
+            let mut v = cond_leaves(cx, s, a);
+            v.extend(cond_leaves(cx, s, b));
+            v
+        }
+        CondExpr::Cmp(_, a, b) => terms::leaves(cx, s, a).into_iter().chain(terms::leaves(cx, s, b)).collect(),
+        CondExpr::Test(t) => terms::leaves(cx, s, t),
+    }
 }
 
 /// Whether the body destroys a value whose destruction runs a user destructor.
@@ -537,8 +608,7 @@ fn decide(cx: &Facts, s: &State, c: &CondExpr<Place>, exclude: &[Place]) -> Trut
 
 /// The facts of the state prepared for queries about `query`.
 fn known(cx: &Facts, s: &State, query: &[&Val], exclude: &[Place]) -> Known {
-    let elements = query.iter().filter_map(|v| cx.element_facts(v)).flatten();
-    let facts: Vec<facts::Fact> = s.iter().cloned().chain(axiom_facts(cx, s, query, exclude)).chain(elements).collect();
+    let facts = query_facts(cx, s, query, exclude);
     let mut nums = FxHashMap::default();
     let vals = facts.iter().flat_map(|f| match f {
         facts::Fact::Same(a, b) | facts::Fact::Le { a, b, .. } | facts::Fact::Ne(a, b) => vec![a, b],
@@ -554,6 +624,14 @@ fn known(cx: &Facts, s: &State, query: &[&Val], exclude: &[Place]) -> Known {
     // the constants and bounds of the values of arithmetic (`t = n * n` with `n = 3` is 9)
     let computed = computed::computed_facts(&facts, &known);
     if computed.is_empty() { known } else { Known::new(facts.iter().chain(&computed), nums) }
+}
+
+/// The facts known for a query about `query` (except the conditions of the variables containing places of
+/// `exclude`): those of the state, the conditions of the variables and fields they mention, and the ranges of the
+/// elements the query reads.
+fn query_facts(cx: &Facts, s: &State, query: &[&Val], exclude: &[Place]) -> Vec<facts::Fact> {
+    let elements = query.iter().filter_map(|v| cx.element_facts(v)).flatten();
+    s.iter().cloned().chain(axiom_facts(cx, s, query, exclude)).chain(elements).collect()
 }
 
 /// The facts of the conditions of the variables the state or the query mention (a variable that is read is
@@ -660,34 +738,7 @@ fn diagnostic(
 ) -> Diag {
     let module = def_module(program, owner);
     let text = &o.text;
-    let (subject, declared, label) = match &o.reason {
-        ObligationReason::Call { callee, param, declared } => (
-            format!("the precondition `{text}` of `{callee}`"),
-            *declared,
-            format!("the precondition of `{param}` is declared here"),
-        ),
-        ObligationReason::Write { var, declared, .. } => (
-            format!("the condition `{text}` of `{var}`"),
-            Some(*declared),
-            format!("the condition of `{var}` is declared here"),
-        ),
-        ObligationReason::Field { field, declared, .. } => (
-            format!("the condition `{text}` of the field `{field}`"),
-            Some(*declared),
-            format!("the condition of `{field}` is declared here"),
-        ),
-        ObligationReason::Return { func, declared } => (
-            format!("the postcondition `{text}` of `{func}`"),
-            Some(*declared),
-            "the postcondition is declared here".to_string(),
-        ),
-        ObligationReason::Ensure => (format!("the condition `{text}` of `ensure`"), None, String::new()),
-        ObligationReason::Invariant { declared, .. } => (
-            format!("the loop invariant `{text}`"),
-            Some(*declared),
-            "the invariant is declared here".to_string(),
-        ),
-    };
+    let (subject, declared, label) = subject(o);
     let (at, fix) = match o.reason {
         ObligationReason::Call { .. } => ("here", "pass values that satisfy the condition"),
         ObligationReason::Field { construction: true, .. } => ("here", "construct it from values that satisfy the condition"),
@@ -706,8 +757,8 @@ fn diagnostic(
             "the compiler proves a condition from the tests before it (`if`, `while`, `assume`) on every path, from \
              the conditions of the function's parameters and variables, from copies and arithmetic with constants, from \
              the ranges of the values functions return, from the postconditions of the functions it calls and from the \
-             elements of constant arrays; none of them shows `{text}` here, and conditions are never checked implicitly \
-             at run time"
+             elements of constant arrays, and lets the solver combine these facts; none of them shows `{text}` here, \
+             and conditions are never checked implicitly at run time"
         )),
     };
     let d = match o.cond.has_arithmetic() && truth != Truth::Fails {
@@ -828,6 +879,40 @@ fn invariant_hints(d: Diag, site: InvariantSite, static_mode: bool) -> Diag {
         false => "a test `if ..`, or `assume ..`, a runtime check the report lists",
     };
     d.hint(format!("{}: e.g. with {establish}", invariant_site(site).1))
+}
+
+/// What the obligation `o` is about (`the precondition `x != 0` of `div``), where its condition is declared (`None`:
+/// in the type of a function pointer) and the label of that declaration.
+fn subject(o: &CondObligation) -> (String, Option<(ModuleId, Span)>, String) {
+    let text = &o.text;
+    match &o.reason {
+        ObligationReason::Call { callee, param, declared } => (
+            format!("the precondition `{text}` of `{callee}`"),
+            *declared,
+            format!("the precondition of `{param}` is declared here"),
+        ),
+        ObligationReason::Write { var, declared, .. } => (
+            format!("the condition `{text}` of `{var}`"),
+            Some(*declared),
+            format!("the condition of `{var}` is declared here"),
+        ),
+        ObligationReason::Field { field, declared, .. } => (
+            format!("the condition `{text}` of the field `{field}`"),
+            Some(*declared),
+            format!("the condition of `{field}` is declared here"),
+        ),
+        ObligationReason::Return { func, declared } => (
+            format!("the postcondition `{text}` of `{func}`"),
+            Some(*declared),
+            "the postcondition is declared here".to_string(),
+        ),
+        ObligationReason::Ensure => (format!("the condition `{text}` of `ensure`"), None, String::new()),
+        ObligationReason::Invariant { declared, .. } => (
+            format!("the loop invariant `{text}`"),
+            Some(*declared),
+            "the invariant is declared here".to_string(),
+        ),
+    }
 }
 
 /// The hint of an unproven obligation of the condition of the field `field` (`Point.x`) at a construction or after

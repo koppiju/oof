@@ -12,6 +12,10 @@
 //! The script also builds the index of the modules the prelude imports (`$OUT_DIR/prelude_index.txt`), so that the
 //! compiler need not lex the library to decide which of them a program loads. It includes the compiler's code for
 //! this (the lexer and the index), which depends on nothing else of the compiler.
+//!
+//! Finally it makes sure that the solver of the conditions (z3, D216) can be linked: without the feature
+//! `bundled-z3` the compiler links the system's libz3, and a missing one is an error with an install hint here
+//! rather than an obscure linker error later.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -72,6 +76,43 @@ fn main() {
     table.push_str("];\n");
     std::fs::write(out_dir.join("liboof.rs"), table).expect("cannot write the liboof table");
     write_prelude_index(&root, &out_dir, &files);
+    require_libz3();
+}
+
+/// Fails the build with an install hint if the system's libz3 is missing (unless the feature `bundled-z3` builds z3
+/// from source). Looks for it through pkg-config, then in `Z3_LIBRARY_PATH_OVERRIDE`, `LIBRARY_PATH` and the usual
+/// library directories.
+fn require_libz3() {
+    println!("cargo:rerun-if-env-changed=Z3_LIBRARY_PATH_OVERRIDE");
+    println!("cargo:rerun-if-env-changed=LIBRARY_PATH");
+    if std::env::var_os("CARGO_FEATURE_BUNDLED_Z3").is_some()
+        || pkg_config::Config::new().cargo_metadata(false).env_metadata(false).probe("z3").is_ok()
+    {
+        return;
+    }
+    let listed = ["Z3_LIBRARY_PATH_OVERRIDE", "LIBRARY_PATH"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>());
+    let usual = [
+        "/usr/lib",
+        "/usr/lib64",
+        "/usr/local/lib",
+        "/opt/homebrew/lib",
+        "/usr/lib/x86_64-linux-gnu",
+        "/usr/lib/aarch64-linux-gnu",
+    ];
+    let mut dirs = listed.chain(usual.into_iter().map(PathBuf::from));
+    let names = ["libz3.so", "libz3.dylib", "libz3.a", "libz3.lib"];
+    if dirs.any(|d| names.iter().any(|n| d.join(n).exists())) {
+        return;
+    }
+    panic!(
+        "libz3 was not found: the compiler proves conditions with the z3 solver and links the system's libz3.\n\
+         Install it (Arch: `pacman -S z3`, Debian/Ubuntu: `apt install libz3-dev`, Fedora: `dnf install z3-devel`, \
+         macOS: `brew install z3`), set Z3_LIBRARY_PATH_OVERRIDE to the directory that holds it, or build z3 from \
+         source with `cargo build --features bundled-z3`."
+    );
 }
 
 /// Writes `$OUT_DIR/prelude_index.txt`, the index of the prelude of the library made of `files` with the SAL port

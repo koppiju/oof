@@ -136,9 +136,11 @@ At a call, the compiler knows the value of an arithmetic term
   `assume n * n <= m.len` or the caller's own precondition computed `n * n` with operands that are the same values
   (also through copies). Checked arithmetic panics instead of giving a wrong result, so that value is exact and fits.
 
-There is no solver: products of *other* values are not related (`(n - 1) * n <= m.len` does not follow from
-`n * n <= m.len`). A call whose arithmetic precondition is not known gets the usual error with the fixes `if` and
-`assume`; the `assume` is one runtime check per call, and the function's loops are then free of checks.
+Up to 0.2.5 these were the only ways: products of *other* values were not related (`(n - 1) * n <= m.len` did not
+follow from `n * n <= m.len`). *Since 0.2.6 (preview)* an obligation that these rules leave open goes to
+[the solver](#the-solver), which multiplies, divides and compares bounded values exactly. A call whose arithmetic
+precondition is still not known gets the usual error with the fixes `if` and `assume`; the `assume` is one runtime
+check per call, and the function's loops are then free of checks.
 
 Which names a condition may use depends on where it is written:
 
@@ -422,6 +424,62 @@ The conditions hold for every value of the struct, so code that is generic over 
 value through a raw pointer must keep its conditions: a value that breaks them is not a valid value of its type
 (see [Unsafe code](unsafe.md)).
 
+## The solver
+
+*Since 0.2.6, preview* (D216). The compiler proves conditions in two tiers. The first is the fast fact engine
+described above: copies, orders and differences with constants, values computed before. An obligation it can
+neither prove nor refute goes to the second tier, the SMT solver [z3](https://github.com/Z3Prover/z3), together with
+everything the first tier knows at that point. The solver relates products, quotients and remainders of bounded
+values, and conditions joined with `||` or `!`:
+
+```oof
+u32 area(u32 w, u32 h: w * h <= 10000) { w * h }
+
+u32 tile(u32 w, u32 h) {
+    if w <= 100 && h <= 100 { return area(w, h) }    // proven by the solver: 100 * 100 <= 10000
+    0
+}
+```
+
+**Exact machine integers.** The solver reasons about the integers as the program computes them: every value lies
+in the range of its type (its width and signedness), and the arithmetic of a condition is defined only where the
+checked operation would not panic, with division truncating toward zero (see
+[Arithmetic in preconditions](#arithmetic-in-preconditions)). Checked arithmetic never wraps, so these are exactly
+the values of the machine; the solver handles them as integers with ranges rather than as bit-vectors, which lets
+it relate products and quotients far more cheaply. A condition that holds for unbounded integers but not for the
+type is not proven:
+
+```oof
+u8 twice(u8 x: x * 2 >= x) { x }
+
+u8 f(u8 y) {
+    twice(y)                                  // error: not known to hold (200 * 2 does not fit into u8)
+}
+u8 g(u8 y) {
+    if y < 128 { return twice(y) }            // proven: y * 2 fits
+    0
+}
+```
+
+**Pure calls.** A call of a `@pure` function is an unknown function of its arguments: the solver knows nothing
+about its result except what the facts say, and that calls with the same arguments give the same result.
+
+**Verdicts.** An obligation is proven if the facts and the negated condition cannot hold together, and refuted
+(an error: the condition never holds there) if the facts and the condition cannot. Everything else is *not known to
+hold*: the solver found a counterexample, or it ran out of its resource limit. Floats are never sent to the solver;
+a comparison of floats is an unknown proposition there.
+
+**Determinism.** The limit is z3's resource limit (`rlimit`), counted in the solver's own steps, not a time limit:
+whether a program compiles never depends on how busy the machine is. The default is 1 000 000 steps (a fraction of a
+second for the hardest queries); `--solver-rlimit=<n>` changes it and `--solver=none` turns the tier off (compiler
+reference: options). Each query runs on its own, and its verdict is cached.
+
+**Trust.** A proof by the solver relies on z3 (and on the translation of the facts into its language), not only
+on the compiler's own reasoning.
+
+**Cost.** The solver only runs for obligations the first tier does not decide, which a compiling program rarely
+has; a program whose conditions are all proven by the facts pays nothing for it.
+
 ## Limits (0.0.9)
 
 - Postconditions (0.2.4, preview) give callers facts only for comparisons without arithmetic, only for functions
@@ -439,8 +497,10 @@ value through a raw pointer must keep its conditions: a value that breaks them i
 
 - Arithmetic is allowed in preconditions only, on integers, and is known at calls only as constants, offsets with
   constants and values computed before (see above); conditions of variables compare values.
-- The facts know differences with constants only: `a - b > 0` cannot be shown from `a > b`, and `(n - 1) * n` is not
-  related to `n * n`.
+- The fact engine knows differences with constants only: `a - b > 0` cannot be shown from `a > b`, and
+  `(n - 1) * n` is not related to `n * n` there. *Since 0.2.6* the [solver](#the-solver) decides such obligations
+  from the same facts; it learns nothing about values the facts do not track (bitwise operations, wrapping and
+  saturating arithmetic, floats).
 - Facts about values reached through index projections (`xs[i] > 0`) are not tracked. The conditions of fields
   in elements (`ps[i].x`) are known where the field is read, and about its copies, but tests of such fields are not.
 - The conditions of fields are facts of the conditions analysis (conditions, division checks), not yet of the

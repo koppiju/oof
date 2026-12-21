@@ -31,6 +31,16 @@ if ! command -v cc >/dev/null 2>&1; then
 fi
 echo "C compiler: $(cc --version 2>/dev/null | head -1)"
 
+# the compiler proves conditions with z3 and links the system's libz3 (D216)
+if ! pkg-config --exists z3 2>/dev/null && ! ls /usr/lib/libz3.* /usr/lib64/libz3.* /usr/local/lib/libz3.* \
+        /opt/homebrew/lib/libz3.* /usr/lib/*-linux-gnu/libz3.* >/dev/null 2>&1; then
+    if [ "$OS" = "Darwin" ]; then
+        fail "the z3 solver library was not found. Install it: brew install z3"
+    else
+        fail "the z3 solver library was not found. Install it with your package manager (pacman -S z3, apt install libz3-dev, dnf install z3-devel)."
+    fi
+fi
+
 if ! command -v cargo >/dev/null 2>&1; then
     [ -x "$HOME/.cargo/bin/cargo" ] && export PATH="$HOME/.cargo/bin:$PATH"
 fi

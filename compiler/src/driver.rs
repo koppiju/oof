@@ -13,7 +13,7 @@ use crate::datastructures::ir::ast::ItemKind;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::instrumentation::{
-    HbcMode, InstrTable, OwnershipRepr, Report, StaticCategories, StaticCategory, StaticMode,
+    HbcMode, InstrTable, OwnershipRepr, Report, SolverSettings, StaticCategories, StaticCategory, StaticMode,
 };
 use crate::datastructures::layout::{Metadata, MirrorTier};
 use crate::datastructures::native::{NativeLibs, Origin};
@@ -113,6 +113,8 @@ pub struct Options {
     /// that the compiler emits without a lookup (`hbc::start_roots`, typed count updates) checks that its address is
     /// the first byte of a live start root; for testing and fuzzing
     pub runtime_asserts: bool,
+    /// `--solver=z3|none`, `--solver-rlimit=N`: the solver tier of the conditions (D216)
+    pub solver: SolverSettings,
     /// `--no-empty-slots`: end what is known about `none` slots at every write through a link and every call, as
     /// before the type-based rule and the field-write summaries (`hbc::facts`); for measurements and fuzzing
     pub no_empty_slots: bool,
@@ -339,6 +341,7 @@ pub fn back_end(
         start_roots: !options.no_start_roots,
         empty_slots: !options.no_empty_slots,
         unread_counts: !options.no_unread_counts,
+        solver: options.solver,
     };
     let mut hbc = timing::time("hbc", || hbc::run(program, &typed, &mut mir, settings));
     diags.list.append(&mut hbc.diags);
@@ -531,10 +534,10 @@ fn dump_mir(checked: &Checked) {
 
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] \
-                     [--strict|--static[=all|bounds,arith,stack]] [--no-arith-report] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
+                     [--strict|--static[=all|bounds,arith,stack]] [--no-arith-report] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] [--solver=z3|none] [--solver-rlimit=<n>] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--backend=c|llvm] [-g|--debug-info] [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
-                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=all|bounds,arith,stack]] [--no-arith-report] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
+                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=all|bounds,arith,stack]] [--no-arith-report] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] [--solver=z3|none] [--solver-rlimit=<n>] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
                      oofc test <file.oof> [-o <output>] [build options]\n       \
@@ -651,6 +654,17 @@ impl Job {
             "--no-start-roots" => self.options.no_start_roots = true,
             "--runtime-asserts" => self.options.runtime_asserts = true,
             "--no-empty-slots" => self.options.no_empty_slots = true,
+            "--solver=z3" => self.options.solver.enabled = true,
+            "--solver=none" => self.options.solver.enabled = false,
+            _ if let Some(n) = flag.strip_prefix("--solver-rlimit=") => {
+                let default = SolverSettings::DEFAULT_RLIMIT;
+                self.options.solver.rlimit = n.parse().ok().filter(|n| *n > 0).ok_or_else(|| {
+                    format!("error: the resource limit in `{flag}` is not a positive number (the default is {default})")
+                })?;
+            }
+            _ if let Some(name) = flag.strip_prefix("--solver=") => {
+                return Err(format!("error: unknown solver `{name}` (expected `z3` or `none`)"));
+            }
             _ if let Some(name) = flag.strip_prefix("--link-lib=") => {
                 self.native.add_lib(name, Origin::CommandLine).map_err(|e| format!("error: {e}"))?;
             }
@@ -967,6 +981,20 @@ mod tests {
         assert_eq!(job.apply_flag("--no-arith-report"), Ok(true));
         assert!(job.options.no_arith_report);
         assert!(job.apply_flag("--static=overflow").unwrap_err().contains("`all` or a comma-separated list"));
+    }
+
+    /// D216: the solver tier is on with the default resource limit; `--solver=none` turns it off.
+    #[test]
+    fn solver_flags_set_the_solver_tier() {
+        let mut job = Job::new(PathBuf::from("main.oof"), None);
+        assert_eq!(job.options.solver, SolverSettings::default());
+        assert_eq!(job.apply_flag("--solver-rlimit=5000"), Ok(true));
+        assert_eq!(job.apply_flag("--solver=none"), Ok(true));
+        assert_eq!(job.options.solver, SolverSettings { enabled: false, rlimit: 5000 });
+        assert_eq!(job.apply_flag("--solver=z3"), Ok(true));
+        assert!(job.options.solver.enabled);
+        assert!(job.apply_flag("--solver=cvc5").unwrap_err().contains("`z3` or `none`"));
+        assert!(job.apply_flag("--solver-rlimit=0").unwrap_err().contains("not a positive number"));
     }
 
     /// D-2026-12-17e: `--static=` adds categories of checks to static mode, `all` adds every one, and the flags add

@@ -127,7 +127,8 @@ pub(crate) mod versioning;
 use std::collections::{HashMap, HashSet};
 
 use crate::datastructures::instrumentation::{
-    Classified, HbcMode, InstrTable, OwnershipRepr, Reason, ReasonKind, Verdict, needed_by,
+    Classified, HbcMode, InstrTable, OwnershipRepr, Reason, ReasonKind, SolverProof, SolverSettings, Verdict,
+    needed_by,
 };
 use crate::datastructures::ir::mir::{Body, Callee, InstrId, RtKind, RtOpKind, Statement, StatementKind, TerminatorKind};
 use crate::datastructures::layout::{Metadata, MirrorPlan, MirrorTier, OwnershipPlan, RootHeaders};
@@ -161,6 +162,8 @@ pub struct HbcOutput {
     pub stack: StackPlan,
     /// the back links that are found through their mirrors
     pub mirrors: MirrorPlan,
+    /// the conditions only the solver proved (D216): their proofs rely on z3
+    pub solver_proofs: Vec<SolverProof>,
     /// the range summaries the overflow checks were proven with (optimized mode only), for the search of missing
     /// preconditions of the arithmetic checks that remain (D242), which would otherwise compute them again
     pub(crate) overflow: Option<ranges::OverflowProver>,
@@ -205,6 +208,8 @@ pub struct Settings {
     /// whether the releases of links whose counts no check observes are left out (`lifetime`, "Unread counts";
     /// `--no-unread-counts` turns it off)
     pub unread_counts: bool,
+    /// the solver tier of the conditions (D216; `--solver`, `--solver-rlimit`)
+    pub solver: SolverSettings,
 }
 
 impl Default for Settings {
@@ -224,6 +229,7 @@ impl Default for Settings {
             start_roots: true,
             empty_slots: true,
             unread_counts: true,
+            solver: SolverSettings::default(),
         }
     }
 }
@@ -269,7 +275,8 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     // the isolation checks of the values that move into `sync` storage are sites of every mode
     diags.append(&mut sync_moves.diags);
     sync_moves.insert(mir);
-    diags.extend(timing::time("conditions", || conditions::check(&rel, program, &mir.bodies)));
+    let conditions = timing::time("conditions", || conditions::check(&rel, program, &mir.bodies, settings.solver));
+    diags.extend(conditions.diags);
     emptiness::remove_obligations(&mut mir.bodies);
     conditions::remove_obligations(&mut mir.bodies);
     drop(obligations);
@@ -378,6 +385,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
             lock_blocks: locks.blocks,
         },
         diags,
+        solver_proofs: conditions.solver_proofs,
         headers: root_headers.stored(settings.metadata),
         ownership: plan,
         stack,

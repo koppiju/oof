@@ -158,6 +158,45 @@ impl StaticMode {
     }
 }
 
+/// The solver tier of the conditions (D216, `passes::hbc::conditions::solver`): whether the obligations that the
+/// fact engine cannot decide go to z3, and with which deterministic resource limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SolverSettings {
+    /// `--solver=z3` (the default) or `--solver=none`
+    pub enabled: bool,
+    /// z3's resource limit (`rlimit`) of each check of a query (`--solver-rlimit=N`): counted in z3's own steps, so
+    /// that a verdict never depends on the load of the machine; an exhausted limit means "not known to hold"
+    pub rlimit: u32,
+}
+
+impl SolverSettings {
+    /// The default resource limit: a fraction of a second for the hardest queries on current machines, far more
+    /// than the queries of conditions that z3 decides at all usually need.
+    pub const DEFAULT_RLIMIT: u32 = 1_000_000;
+
+    /// The solver tier turned off (`--solver=none`).
+    pub fn off() -> SolverSettings {
+        SolverSettings { enabled: false, ..SolverSettings::default() }
+    }
+}
+
+impl Default for SolverSettings {
+    fn default() -> SolverSettings {
+        SolverSettings { enabled: true, rlimit: SolverSettings::DEFAULT_RLIMIT }
+    }
+}
+
+/// A condition that the solver tier proved (D216): the obligation's subject and where it is. The proof relies on the
+/// solver.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SolverProof {
+    /// the function whose body holds the obligation
+    pub item: DefId,
+    pub span: Span,
+    /// what was proven: `the precondition `x * y <= 100` of `f``
+    pub subject: String,
+}
+
 /// A category of runtime checks besides memory safety that static mode forbids only where it is requested, as an
 /// argument of `@static` or `--static=` (D-2026-12-17e). `all` requests every category, also those added later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
