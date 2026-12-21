@@ -25,12 +25,13 @@ use crate::datastructures::dependencies::Dependencies;
 use crate::datastructures::ir::mir::ErrorRelease;
 use crate::datastructures::library::{LibraryFns, PreludeModules};
 use crate::datastructures::symbols::SymbolTable;
-use crate::datastructures::types::def::ModuleId;
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::driver::{self, BackEnd, FrontEnd, Options};
 use crate::passes::report;
 use crate::passes::resolver::{Binding, Overlay, Program};
 use crate::utils::diag::Diag;
+use crate::utils::fx_hash::FxHashMap;
 
 use super::convert::{DiagSource, ProgramFiles};
 use super::library::{document_path, is_library_file};
@@ -55,6 +56,8 @@ pub struct ProgramAnalysis {
     pub residual: Vec<Diag>,
     /// the values given up by error-path destructors at error exits (none until the back end ran)
     pub error_releases: Vec<ErrorRelease>,
+    /// why each function that halts only once its inputs arrive waits for input (none until the back end ran)
+    pub given_input: FxHashMap<DefId, String>,
     /// the front end accepted the program and its back end has not been started yet
     back_end_pending: bool,
 }
@@ -63,8 +66,8 @@ impl ProgramAnalysis {
     fn new(front: FrontEnd) -> Self {
         let back_end_pending = !front.has_errors() && front.typed.is_some();
         let FrontEnd { program, typed, symbols, diags } = front;
-        let (residual, error_releases) = (Vec::new(), Vec::new());
-        ProgramAnalysis { program, typed, symbols, diags, residual, error_releases, back_end_pending }
+        let (residual, error_releases, given_input) = (Vec::new(), Vec::new(), FxHashMap::default());
+        ProgramAnalysis { program, typed, symbols, diags, residual, error_releases, given_input, back_end_pending }
     }
 
     /// The module of the program whose file is `path` (for a library module: its copy, see [`document_path`]).
@@ -159,6 +162,7 @@ impl Analysis {
             program.diags = result.diags;
             program.residual = result.residual;
             program.error_releases = result.error_releases;
+            program.given_input = result.given_input;
         }
     }
 
@@ -222,6 +226,8 @@ struct BackEndResult {
     residual: Vec<Diag>,
     /// the values given up by error-path destructors at error exits
     error_releases: Vec<ErrorRelease>,
+    /// see [`ProgramAnalysis::given_input`]
+    given_input: FxHashMap<DefId, String>,
 }
 
 /// The results of a [`BackEndJob`], for [`Analysis::apply`].
@@ -249,10 +255,14 @@ impl BackEndInput {
                 residual.extend(report::checked_operations::slice_notes(&program, &typed, &mir.bodies, &hbc));
                 // the advice on what is not proven to halt (D-2026-12-13b)
                 let assumptions = Options::default().termination_assumptions();
-                residual.extend(report::termination::advice(&program, &typed, (&mir.bodies, &hbc.stack), assumptions));
-                BackEndResult { index, diags: warnings, residual, error_releases: mir.error_releases }
+                let termination = report::termination::editor(&program, &typed, (&mir.bodies, &hbc.stack), assumptions);
+                residual.extend(termination.advice);
+                let (error_releases, given_input) = (mir.error_releases, termination.given_input);
+                BackEndResult { index, diags: warnings, residual, error_releases, given_input }
             }
-            Err(diags) => BackEndResult { index, diags, residual: Vec::new(), error_releases: Vec::new() },
+            Err(diags) => {
+                BackEndResult { index, diags, residual: Vec::new(), error_releases: Vec::new(), given_input: FxHashMap::default() }
+            }
         }
     }
 }

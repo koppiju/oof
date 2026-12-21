@@ -350,6 +350,24 @@ such a type only if it declares `@halts`, and a `@halts` function calls through 
 Together with `@nopanic` it says that every call returns normally. Unlike the other capabilities, `@halts` is not
 broken by single operations: it needs a proof that every loop and every recursion ends.
 
+**Trait members.** A trait member declared `@halts` promises it for every implementation: each implementation is
+`@halts` without an attribute of its own and must be proven like a function declared `@halts` (the error names the
+member), and declaring one `@diverges` or `@halts(input)` is an error: the member promises that every call ends in
+any case. A call through a bound, `x.size()` on `T: Size`, relies on
+the promise: in a generic `@halts` function it is proven, and an implementation that is not proven is an error at
+the implementation, not at every generic caller. Without `@halts` on the member, each instance of the generic function
+(`total[A]`) is checked through the body of the implementation it calls, as a call by name. `@halts(input)` on a
+trait member is not passed on to the implementations (yet).
+
+```oof
+trait Size {
+    @halts u32 .size()                      // every implementation must halt
+}
+
+@halts
+u32 total[T: Size](&T x) { x.size() }      // proven: the call relies on `Size::size`
+```
+
 A function that calls a `@diverges` function, or a `never` function that runs forever, gets an advice at the call
 until it says `@diverges` (or has the type `never`) itself: running forever does not spread silently. A function
 that only calls a function that is not proven gets no advice of its own; the advice is where the proof fails. A
@@ -374,7 +392,9 @@ usize read_header(&mut Reader r, []mut u8 buf) {   // proven: it only waits for 
 ```
 
 `@halts(input)` is not a capability of function types: a `@halts fn` pointer never holds a function that waits for
-input. `halts = "all"` treats waits for input like `@halts(input)`.
+input. `halts = "all"` treats waits for input like `@halts(input)`. In the editor, hover over a function that halts
+only once its inputs arrive says why: the call of a `@halts(input)` function it makes, or the call of a function
+that waits for input.
 
 ### What is proven
 
@@ -442,6 +462,12 @@ termination: 0 of 2 functions proven to halt (foreign functions are taken to ret
   recursions: 0 of 0 proven (0 by a bounded measure, 0 by a cursor measure, 0 by a decreasing parameter, ..)
   not proven: 1 x loop with a comparison that does not count
 ```
+
+`--report=termination-json` prints the same as JSON, like `--report=json`: `functions` (each with its `item` path,
+`location`, `group`, `status` — `proven`, `not_proven`, `never` or `diverges` — whether it halts once its inputs
+arrive, its declaration and the `@halts` trait member it implements), `sites` (each with a stable snake-case `kind`
+such as `loop_no_counter` or `mutual_recursion`, the callee, and `what`, `why` and `how` as in the text), `calls`
+(the functions that are not proven only because of a call) and the counts as `summary`.
 
 ## Interrupt handlers
 

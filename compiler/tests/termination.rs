@@ -341,3 +341,59 @@ fn waits_for_other_processes_need_halts_input() {
     assert!(text.contains("error: `flood` is declared `@halts`, but it is not proven to halt"), "{text}");
     assert!(text.contains("this calls `sys::oofsal_net_connect_unix`, which waits for input"), "{text}");
 }
+
+/// `@halts` on a trait member: every implementation must be proven (the error names the member), a generic `@halts`
+/// function relies on the member at its calls through the bound, and without `@halts` on the member each instance is
+/// checked through the body it calls.
+#[test]
+fn halts_trait_members_bind_their_implementations() {
+    let text = errors("trait_halts.oof", &[]);
+    assert!(text.contains("error: `A::size` implements `Size::size`, which is declared `@halts`, but it is not proven to halt"), "{text}");
+    assert!(text.contains("note: `Size::size` is declared `@halts` here"), "{text}");
+    assert!(!text.contains("`total[A]` is declared `@halts`"), "{text}");
+    assert!(!text.contains("`B::size`"), "{text}");
+    assert!(text.contains("error: `W[u8]::size` implements `Size::size`, which is declared `@halts`"), "{text}");
+    assert!(text.contains("error: `plain_total[A]` is declared `@halts`, but it is not proven to halt"), "{text}");
+    assert!(text.contains("note: `plain_total[A]` calls `A::plain` here, which is not proven to halt"), "{text}");
+    let text = errors("trait_halts_diverges.oof", &[]);
+    assert!(text.contains("error: `S::step` cannot be declared `@diverges`: it implements `Step::step`, which is declared `@halts`"), "{text}");
+    let text = errors("trait_halts_input.oof", &[]);
+    assert!(text.contains("error: `A::rd` cannot be declared `@halts(input)`: it implements `Rd::rd`, which is declared `@halts`"), "{text}");
+    assert!(text.contains("note: `Rd::rd` is declared `@halts` here"), "{text}");
+    assert!(!text.contains("but it is not proven to halt"), "{text}");
+    let text = report("trait_halts_proven.oof");
+    assert!(text.contains("program: 5 of 5 proven"), "{text}");
+}
+
+/// `--report=termination-json`: the functions with their status and declaration, every site with a stable `kind`,
+/// the calls that pass a missing proof on, and the counts, as in the text report.
+#[test]
+fn the_termination_report_as_json() {
+    let out = check("unproven.oof", &["--report=termination-json"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("the report is JSON");
+    let functions = report["functions"].as_array().unwrap();
+    let wrapping = functions.iter().find(|f| f["item"] == "a11_wrapping").expect("a11_wrapping is listed");
+    assert_eq!((&wrapping["group"], &wrapping["status"]), (&"program".into(), &"not_proven".into()), "{wrapping}");
+    let sites = report["sites"].as_array().unwrap();
+    for function in ADVERSARIAL {
+        assert!(sites.iter().any(|s| s["item"] == function), "`{function}` has no site: {report:#}");
+    }
+    let site = sites.iter().find(|s| s["item"] == "a1_push_while_iterating").unwrap();
+    for key in ["location", "kind", "what", "why", "how"] {
+        assert!(site[key].is_string(), "`{key}` of {site}");
+    }
+    assert!(sites.iter().all(|s| s["kind"].as_str().is_some_and(|k| k.chars().all(|c| c.is_ascii_lowercase() || c == '_'))));
+    let calls = report["calls"].as_array().unwrap();
+    assert!(calls.iter().any(|c| c["item"] == "main" && c["callee"] == "a1_push_while_iterating" && c["callee_status"] == "not_proven"), "{report:#}");
+    let summary = &report["summary"];
+    assert_eq!(summary["loops"], 9, "{summary}");
+    assert_eq!(summary["loops_proven"], serde_json::json!({}), "{summary}");
+    assert_eq!(summary["recursions"]["total"], 2, "{summary}");
+    assert_eq!(summary["groups"]["program"]["proven"], 0, "{summary}");
+    // a declaration, also one by a trait member
+    let out = check("trait_halts_proven.oof", &["--report=termination-json"]);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("the report is JSON");
+    let size = report["functions"].as_array().unwrap().iter().find(|f| f["item"] == "A::size").unwrap().clone();
+    assert_eq!((&size["declared"], &size["trait_member"], &size["status"]), (&"halts".into(), &"Size::size".into(), &"proven".into()), "{size}");
+}

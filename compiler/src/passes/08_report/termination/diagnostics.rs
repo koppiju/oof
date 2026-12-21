@@ -115,7 +115,7 @@ impl Inferred<'_> {
 
     /// The notes on the functions of the program that declare nothing, and on those declared `@diverges` without
     /// need.
-    fn advice(&self) -> Vec<Diag> {
+    pub(super) fn advice(&self) -> Vec<Diag> {
         let own = |f: &DefId| Group::of(self.program, *f) == Group::Program;
         let defs: Vec<DefId> = sorted_defs(self.bodies).into_iter().filter(own).collect();
         let mut notes = Vec::new();
@@ -154,8 +154,8 @@ impl Inferred<'_> {
         proven.into_iter().filter(|(_, (_, proven))| *proven).map(note).collect()
     }
 
-    /// What declares that `f` halts, for messages, and the label of the declaration: the attribute, the function
-    /// type of a lambda, or the setting.
+    /// What declares that `f` halts, for messages, and the label of the declaration: the attribute, the trait member
+    /// it implements, the function type of a lambda, or the setting.
     fn subject(&self, f: DefId) -> (String, Option<Label>) {
         let name = self.name(f);
         let module = def_module(self.program, f);
@@ -167,6 +167,12 @@ impl Inferred<'_> {
             Some(span) => {
                 let label = Label { module, span, msg: "`@halts` is declared here".into() };
                 (format!("`{name}` is declared `@halts`"), Some(label))
+            }
+            None if let Some((member, span)) = self.declared.halts_member(f) => {
+                let member_name = self.name(member);
+                let msg = format!("`{member_name}` is declared `@halts` here");
+                let label = Label { module: def_module(self.program, member), span, msg };
+                (format!("`{name}` implements `{member_name}`, which is declared `@halts`"), Some(label))
             }
             None if self.declared.halts(f) => ("this lambda is converted to a `@halts` function type".into(), None),
             None => (format!("`{name}` must halt (`halts = \"all\"`)"), None),

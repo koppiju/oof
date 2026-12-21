@@ -1,0 +1,58 @@
+// `@halts` on a trait member (D-2026-12-13b): every implementation must be proven to halt, and a call through a
+// bound `T: Size` relies on the member's promise. `A::size` is not proven: the error is there, not in `total`.
+trait Size {
+    @halts u32 .size()
+}
+
+struct A(u32 n)
+
+impl Size for A {
+    u32 .size() {
+        mut i := this.n
+        while i != 7 { i += 2 }
+        i
+    }
+}
+
+struct B(u32 n)
+
+impl Size for B {
+    u32 .size() { this.n }
+}
+
+// a generic implementation: each of its instances is checked
+struct W[T](T v, u32 n)
+
+impl Size for W[T] {
+    u32 .size() {
+        mut i := this.n
+        while i != 5 { i += 2 }
+        i
+    }
+}
+
+trait Plain {
+    u32 .plain()
+}
+
+impl Plain for A {
+    u32 .plain() {
+        mut i := this.n
+        while i != 9 { i += 2 }
+        i
+    }
+}
+
+@halts
+u32 total[T: Size](&T x) { x.size() }
+
+// without `@halts` on the member, the instance `plain_total[A]` is checked through the body of `A::plain`
+@halts
+u32 plain_total[T: Plain](&T x) { x.plain() }
+
+u8 main() {
+    a := A(1)
+    b := B(2)
+    w := W(1u8, 3)
+    (total(&a) + total(&b) + total(&w) + plain_total(&a)) as u8
+}

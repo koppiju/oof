@@ -37,6 +37,12 @@ impl<'d> Declared<'d> {
         self.sig(f).and_then(|s| s.caps.attr(Capability::Halts))
     }
 
+    /// The `@halts` trait member that `f` implements, which makes it `@halts` without an attribute of its own, with
+    /// where the member is declared `@halts`.
+    pub fn halts_member(&self, f: DefId) -> Option<(DefId, Span)> {
+        self.sig(f).and_then(|s| s.caps.halts_member)
+    }
+
     /// Where `f` is declared `@diverges`.
     pub fn diverges(&self, f: DefId) -> Option<Span> {
         self.sig(f).and_then(|s| s.diverges)

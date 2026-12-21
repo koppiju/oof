@@ -90,6 +90,27 @@ fn pure_functions_read_only_constant_globals() {
     ok("struct Pt(u32 x, u32 y)\nPt ORIGIN = Pt(0, 0)\n@pure\nu32 f() { ORIGIN.x }\nu8 main() { 0 }\n");
 }
 
+/// An implementation of a `@halts` trait member is `@halts` itself, without an attribute (D-2026-12-13b); one declared
+/// `@diverges` or `@halts(input)` is an error.
+#[test]
+fn implementations_of_halts_trait_members_halt() {
+    let src = "trait Size { @halts u32 .size() }\nstruct P(u32 a)\nimpl Size for P {\n u32 .size() { this.a }\n}\nu8 main() { 0 }\n";
+    let (t, own) = ok_own(src);
+    let inherited: Vec<_> = t.fns.iter().filter(|(d, s)| own.contains(d) && s.caps.halts_member.is_some()).collect();
+    assert_eq!(inherited.len(), 1);
+    assert!(inherited[0].1.caps.caps.contains(Capability::Halts));
+    err_labeled(
+        "trait Size { @halts u32 .size() }\nstruct P(u32 a)\nimpl Size for P {\n @diverges u32 .size() { this.a }\n}\nu8 main() { 0 }\n",
+        "`P::size` cannot be declared `@diverges`: it implements `Size::size`, which is declared `@halts`",
+        &["`Size::size` is declared `@halts` here"],
+    );
+    err_labeled(
+        "trait Size { @halts u32 .size() }\nstruct P(u32 a)\nimpl Size for P {\n @halts(input) u32 .size() { this.a }\n}\nu8 main() { 0 }\n",
+        "`P::size` cannot be declared `@halts(input)`: it implements `Size::size`, which is declared `@halts`",
+        &["`Size::size` is declared `@halts` here"],
+    );
+}
+
 /// An implementation of a `@pure` trait member (`Eq::eq`) is `@pure` itself, without an attribute.
 #[test]
 fn implementations_of_pure_trait_members_are_pure() {

@@ -911,6 +911,25 @@ fn hover_names_the_tests_of_a_function() {
     client.shutdown();
 }
 
+/// Hover over a function that halts only once its inputs arrive says why: the wait for input it makes, or the call
+/// that leads to one (D-2026-12-13b).
+#[test]
+fn hover_tells_why_a_function_halts_only_given_input() {
+    let main = uri(&workspace("hover_halts_input").join("main.oof"));
+    let text = "@halts(input)\nu32 next_byte() { 1 }\n\nu32 header() { next_byte() + 1 }\n\nu32 frame() { header() }\n\n\
+                u8 main() { frame() as u8 }\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    client.diagnostics(&main);
+    let header = client.hover(&main, text, "header", 0).unwrap();
+    assert!(header.contains("*halts*: once its inputs arrive: it calls `next_byte` here (main.oof:4:16), which is declared `@halts(input)`"), "{header}");
+    let frame = client.hover(&main, text, "frame", 0).unwrap();
+    assert!(frame.contains("*halts*: once its inputs arrive: it calls `header` here (main.oof:6:15), which waits for input"), "{frame}");
+    let next = client.hover(&main, text, "next_byte", 0).unwrap();
+    assert!(!next.contains("*halts*"), "{next}");
+    client.shutdown();
+}
+
 /// Hover over a keyword, an attribute or a sigil explains it, with an example and the section of the reference;
 /// names keep their own hover (over `impl`, the keyword and the impl block are both shown).
 #[test]

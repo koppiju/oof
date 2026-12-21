@@ -1,0 +1,13 @@
+// An implementation of a `@halts` trait member cannot be declared `@diverges`.
+trait Step {
+    @halts u32 .step()
+}
+
+struct S(u32 n)
+
+impl Step for S {
+    @diverges
+    u32 .step() { this.n }
+}
+
+u8 main() { S(1).step() as u8 }

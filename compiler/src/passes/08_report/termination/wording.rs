@@ -35,6 +35,28 @@ pub(super) fn kind_name(kind: Kind) -> &'static str {
     }
 }
 
+/// The name of a kind of site in the JSON report: snake case, stable across versions of the wording.
+pub(super) fn kind_id(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Loop(loops::Unproven::NoExit) => "loop_no_exit",
+        Kind::Loop(loops::Unproven::CallDecides) => "loop_call_decides",
+        Kind::Loop(loops::Unproven::Walk) => "loop_walk",
+        Kind::Loop(loops::Unproven::NoCounter) => "loop_no_counter",
+        Kind::Loop(loops::Unproven::Other) => "loop_other",
+        Kind::Recursion(NoDescent::NoStructure) => "recursion_no_structure",
+        Kind::Recursion(NoDescent::NotBelow) => "recursion_not_below",
+        Kind::Recursion(NoDescent::MayGrow) => "recursion_may_grow",
+        Kind::MutualRecursion => "mutual_recursion",
+        Kind::PointerCall => "pointer_call",
+        Kind::PointerCycle => "pointer_cycle",
+        Kind::ForeignJoin => "foreign_join",
+        Kind::DivergingCall => "diverging_call",
+        Kind::LockWait => "lock_wait",
+        Kind::InputWait => "input_wait",
+        Kind::ForeignCallback => "foreign_callback",
+    }
+}
+
 /// What a site is, why it is not proven, and how to prove it (D87). `callee` is the function a call site calls.
 pub(super) fn of(kind: Kind, callee: Option<&str>) -> (String, &'static str, &'static str) {
     let callee = callee.unwrap_or("the function");

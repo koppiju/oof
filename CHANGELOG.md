@@ -8,6 +8,13 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Termination follow-ups (D-2026-12-13b, *since 0.2.8, preview*): `@halts` on a trait member makes every
+  implementation `@halts` (an implementation that is not proven is an error that names the member; one declared
+  `@diverges` or `@halts(input)` is an error), and calls through a bound `T: Trait` rely on it, so a generic `@halts` function that
+  calls `x.size()` on `T: Size` is proven. Without it, each instance is checked through the implementation it calls,
+  as before. `--report=termination-json` prints the termination report as JSON (functions with status and
+  declaration, sites with a stable `kind`, calls, counts), and hover over a function that halts only once its inputs
+  arrive says which call waits for input.
 - Systems under test (D-2026-12-21i, *since 0.2.7, preview*): `@test(sut = stack::push)` names what a test tests,
   a function, method, type or module, or a list of them (`sut = [stack::Stack, stack::twice]`), next to
   `exhaustive`, `sample` and `seed`. The test sees the private items of the modules of its systems under test as if

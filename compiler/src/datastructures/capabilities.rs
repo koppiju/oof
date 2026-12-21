@@ -154,6 +154,10 @@ pub struct CapDecl {
     /// the `@pure` trait member the function implements: an implementation of a `@pure` member is `@pure` without
     /// an attribute of its own (D213)
     pub pure_member: Option<DefId>,
+    /// the `@halts` trait member the function implements, with where it is declared `@halts` (in the trait's
+    /// module): an implementation of a `@halts` member is `@halts` without an attribute of its own, and calls through
+    /// a bound rely on it
+    pub halts_member: Option<(DefId, Span)>,
     /// where the function is declared `@halts(input)`: it halts once its inputs arrive (it may wait for input, such
     /// as a read of the console or a socket, but does nothing else that may not end). Not [`Capability::Halts`]: a
     /// `@halts` function pointer type does not admit it

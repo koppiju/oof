@@ -548,11 +548,11 @@ fn dump_mir(checked: &Checked) {
 }
 
 /// The command line synopsis, printed on usage errors.
-pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs|termination]] [--hbc=full|optimized] \
+pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs|termination|termination-json]] [--hbc=full|optimized] \
                      [--strict|--static[=all|bounds,arith,stack]] [--no-arith-report] [--halts=all|advice|off] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] [--solver=z3|none] [--solver-rlimit=<n>] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--backend=c|llvm] [-g|--debug-info] [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
-                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs|termination]] [--hbc=full|optimized] [--strict|--static[=all|bounds,arith,stack]] [--no-arith-report] [--halts=all|advice|off] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] [--solver=z3|none] [--solver-rlimit=<n>] \
+                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs|termination|termination-json]] [--hbc=full|optimized] [--strict|--static[=all|bounds,arith,stack]] [--no-arith-report] [--halts=all|advice|off] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] [--solver=z3|none] [--solver-rlimit=<n>] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
                      oofc test <file.oof> [<test>] [--sut <path>] [--case <case>] [--budget=<time>] [-o <output>] [build options]\n       \
@@ -639,7 +639,8 @@ impl Job {
             "--report=waits" => self.report = Some(report::Format::Sites(Capability::NoWait)),
             "--report=panics" => self.report = Some(report::Format::Sites(Capability::NoPanic)),
             "--report=allocs" => self.report = Some(report::Format::Sites(Capability::NoAlloc)),
-            "--report=termination" => self.report = Some(report::Format::Termination),
+            "--report=termination" => self.report = Some(report::Format::Termination { json: false }),
+            "--report=termination-json" => self.report = Some(report::Format::Termination { json: true }),
             "-g" | "--debug-info" => self.options.debug_info = true,
             "--hbc=full" => self.options.hbc = HbcMode::Full,
             "--hbc=optimized" | "--hbc=opt" => self.options.hbc = HbcMode::Optimized,
@@ -811,8 +812,8 @@ fn run_timed(job: &Job) -> i32 {
                 let Checked { program, typed, mir, hbc, .. } = &checked;
                 print!("{}", report::capabilities::sites_text(program, typed, &mir.bodies, hbc, cap, &findings));
             }
-            if job.report == Some(report::Format::Termination) {
-                timing::time("termination report", || print_termination(&checked, job));
+            if let Some(report::Format::Termination { json }) = job.report {
+                timing::time("termination report", || print_termination(&checked, job, json));
             }
             print_report(&checked.program, &report, job);
             0
@@ -923,11 +924,15 @@ fn print_diags(program: &Program, diags: &[Diag], job: &Job) {
 
 /// Prints the termination report to stdout (`--report=termination`): in the plain style, every site of the whole
 /// program with its explanation, one entry each; otherwise the advice on the program itself, as the editor shows
-/// it. Then the counts.
-fn print_termination(checked: &Checked, job: &Job) {
+/// it. Then the counts. With `json`, the report as JSON instead.
+fn print_termination(checked: &Checked, job: &Job, json: bool) {
     let Checked { program, typed, mir, hbc, .. } = checked;
     let code = (&mir.bodies, &hbc.stack);
     let assumptions = job.options.termination_assumptions();
+    if json {
+        println!("{}", report::termination::json(program, typed, code, assumptions));
+        return;
+    }
     let plain = job.style == DiagStyle::Plain;
     if !plain && job.options.halts == HaltsMode::Advice {
         let mut renderer = Renderer::new(program, job.color.colors(&std::io::stdout()));
@@ -949,7 +954,7 @@ fn print_report(program: &Program, instr_report: &Report, job: &Job) {
         (Some(report::Format::Text), DiagStyle::Plain) => print!("{}", report::text::render(instr_report)),
         (Some(report::Format::Json), _) => println!("{}", report::json::render(instr_report)),
         // printed by `run`, from the bodies
-        (Some(report::Format::Sites(_) | report::Format::Termination) | None, _) => {}
+        (Some(report::Format::Sites(_) | report::Format::Termination { .. }) | None, _) => {}
     }
     if job.report != Some(report::Format::Text) {
         eprintln!("{}", report::summary_line(instr_report));

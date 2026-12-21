@@ -1,0 +1,29 @@
+// Every implementation of the `@halts` trait member is proven, so are the generic `@halts` callers.
+trait Size {
+    @halts u32 .size()
+}
+
+struct A(u32 n)
+
+impl Size for A {
+    u32 .size() {
+        mut s := 0u32
+        for i in 0u32..this.n { s += i % 3 }
+        s
+    }
+}
+
+struct B(u32 n)
+
+impl Size for B {
+    u32 .size() { this.n }
+}
+
+@halts
+u32 total[T: Size](&T x) { x.size() }
+
+u8 main() {
+    a := A(4)
+    b := B(2)
+    (total(&a) + total(&b)) as u8
+}

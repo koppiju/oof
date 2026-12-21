@@ -33,7 +33,7 @@ pub fn text(
 
 impl Inferred<'_> {
     /// `file:line:col` of `span` in the module of `f`.
-    fn place(&self, f: DefId, span: Span) -> String {
+    pub(super) fn place(&self, f: DefId, span: Span) -> String {
         let (file, line, col) = short_location(self.program, def_module(self.program, f), span.lo);
         format!("{file}:{line}:{col}")
     }

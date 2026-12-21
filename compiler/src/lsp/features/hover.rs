@@ -106,6 +106,11 @@ impl FileView<'_> {
         {
             text.push_str(&format!("\n\n*test inputs*: {}", space.summary()));
         }
+        if let Entity::Def(def) = self.table().entity(id)
+            && let Some(why) = self.analysis.given_input.get(&def)
+        {
+            text.push_str(&format!("\n\n*halts*: {why}"));
+        }
         if let (Entity::Def(def), Some(typed)) = (self.table().entity(id), &self.analysis.typed)
             && matches!(symbol.kind, SymbolKind::Function | SymbolKind::Method | SymbolKind::AssocFn)
             && let tests = sut::tests_of(&self.analysis.program, typed, def)

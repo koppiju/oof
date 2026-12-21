@@ -50,8 +50,8 @@ pub enum Format {
     Json,
     /// the sites that break a capability (`--report=waits`, `--report=panics`, `--report=allocs`; D170), as text
     Sites(Capability),
-    /// what is not proven to halt (`--report=termination`), as text
-    Termination,
+    /// what is not proven to halt (`--report=termination`), as text, or as JSON (`--report=termination-json`)
+    Termination { json: bool },
 }
 
 /// The hint of the test of a memory predicate.

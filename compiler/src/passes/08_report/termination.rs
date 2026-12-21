@@ -28,6 +28,8 @@
 //!   an entry of `--report=termination`), unless the setting says otherwise ([`HaltsMode`]);
 //! - `@halts`: the function must be proven; otherwise it is an error with every site and every call that leads to
 //!   one ([`diagnostics::violations`]). Its callers rely on the declaration;
+//! - a trait member declared `@halts`: its implementations are `@halts` (the type checker gives them the capability),
+//!   so a call through a bound, which monomorphization resolves to an implementation, relies on it;
 //! - `@halts(input)`: like `@halts`, but the function may wait for input; a call of it is a site of the caller
 //!   that only `@halts` rejects;
 //! - `@diverges`: the function may run forever. No advice inside; a call of it is a site of the caller;
@@ -41,14 +43,29 @@ mod calls;
 mod declared;
 mod descent;
 mod diagnostics;
+mod editor;
 mod hidden;
+mod json;
 mod locks;
 mod loops;
 mod text;
 mod wording;
 
 pub use self::diagnostics::{advice, violations};
+pub use self::editor::{EditorView, editor};
 pub use self::text::text;
+
+/// The report as JSON (`--report=termination-json`; [`json`]).
+pub fn json(
+    program: &Program,
+    typed: &Typed,
+    code: (&FxHashMap<DefId, Body>, &StackPlan),
+    assumptions: Assumptions,
+) -> String {
+    Inferred::with(program, typed, code, assumptions, |inferred| {
+        serde_json::to_string_pretty(&inferred.json_report()).unwrap_or_else(|e| format!("{{\"error\": \"{e}\"}}"))
+    })
+}
 
 use std::collections::BTreeMap;
 

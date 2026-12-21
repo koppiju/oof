@@ -1,0 +1,18 @@
+// An implementation of a `@halts` trait member cannot be declared `@halts(input)`: the member promises that every
+// call ends in any case, and a call through the bound relies on it.
+use std.io
+trait Rd {
+    @halts usize .rd()
+}
+struct A(u32 n)
+impl Rd for A {
+    @halts(input)
+    usize .rd() {
+        mut buf := [0 as u8; 16]
+        io::stdin().read(buf[..])
+    }
+}
+@halts
+usize total[T: Rd](&T x) { x.rd() }
+u8 main() { a := A(1)
+ total(&a) as u8 }

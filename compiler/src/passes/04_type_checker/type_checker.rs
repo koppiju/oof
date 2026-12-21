@@ -92,6 +92,7 @@ mod reached_bodies;
 mod signatures;
 mod structs;
 mod symbols;
+mod termination;
 mod test_fns;
 mod test_inputs;
 mod test_suts;
@@ -158,6 +159,7 @@ pub fn check_program_with(program: &Program, diags: &mut Diags, library: Library
     cx.check_overlapping_impl_fns();
     cx.trait_impl_rules();
     cx.inherit_purity();
+    cx.inherit_halts();
     cx.static_types();
     cx.condition_sigs();
     cx.field_condition_sigs();
