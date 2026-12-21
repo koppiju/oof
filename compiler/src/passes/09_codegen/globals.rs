@@ -20,6 +20,11 @@ use super::units::DataDef;
 use crate::datastructures::ir::mir;
 use crate::datastructures::types::def::DefId;
 
+/// The statements of a C `main` that initialize the globals of the program and of its main thread, and make every
+/// thread of a context initialize its own.
+pub(super) const GLOBALS_SETUP: &str =
+    "oof_init_globals();\n    oofrt_thread_hooks(oof_init_tls, oof_drop_tls);\n    oof_init_tls();";
+
 impl<'a> Cx<'a> {
     /// Emits the definitions of all globals and returns the C functions initializing and destroying them.
     pub(super) fn globals_and_lifecycle(&mut self) -> String {
@@ -36,6 +41,16 @@ impl<'a> Cx<'a> {
         out
     }
 
+    /// The C `main` of the program: [`Self::c_main`] with its `main` function, if it has one.
+    pub(super) fn program_main(&mut self, hooks: &[DefId]) -> String {
+        let returns_value = self.typed.main.is_some_and(|m| match self.bodies.get(&m) {
+            Some(b) => !self.is_zst(b.local(mir::RETURN_PLACE).ty),
+            None => self.typed.fns.get(&m).map(|s| !self.is_zst(s.result)).unwrap_or(false),
+        });
+        let name = self.typed.main.map(|m| self.fn_name(m));
+        self.c_main(name.as_deref(), returns_value, hooks)
+    }
+
     /// The C `main`: runs the entry `hooks` (with `argc`/`argv` for those that take them; only then does the C
     /// `main` declare them), initializes the globals, runs the program's `main` (`name`; `returns_value` if its
     /// result is the exit status) and destroys the globals.
@@ -43,7 +58,7 @@ impl<'a> Cx<'a> {
     /// A program built for testing (with `@test` functions, `Typed::tests`) runs the test numbered by the
     /// environment variable `OOF_TEST` instead of `main` if it is set ([`Self::test_dispatch`]); `name` is `None` for
     /// a program without `main`.
-    pub(super) fn c_main(&mut self, name: Option<&str>, returns_value: bool, hooks: &[DefId]) -> String {
+    fn c_main(&mut self, name: Option<&str>, returns_value: bool, hooks: &[DefId]) -> String {
         let call = match (name, returns_value) {
             (Some(name), true) => format!("status = (int){name}();"),
             (Some(name), false) => format!("{name}();"),
@@ -53,23 +68,29 @@ impl<'a> Cx<'a> {
             true => call,
             false => self.test_dispatch(&call),
         };
-        let mut params = "void";
+        let (setup, uses_args) = self.hook_calls(hooks);
+        let params = if uses_args { "int argc, char **argv" } else { "void" };
+        format!(
+            "int main({params}) {{{setup}\n    {GLOBALS_SETUP}\n    int status = 0;\n    {call}\n    \
+             oof_drop_tls();\n    oof_drop_globals();\n    return status;\n}}\n"
+        )
+    }
+
+    /// The calls of the entry `hooks`, each on a line of its own, and whether one of them takes `argc` and `argv`.
+    pub(super) fn hook_calls(&mut self, hooks: &[DefId]) -> (String, bool) {
+        let mut uses_args = false;
         let mut setup = String::new();
         for h in hooks {
             let hook = self.fn_name(*h);
             match self.typed.fns[h].params.is_empty() {
                 true => { let _ = write!(setup, "\n    {hook}();"); }
                 false => {
-                    params = "int argc, char **argv";
+                    uses_args = true;
                     let _ = write!(setup, "\n    {hook}(argc, (void *)argv);");
                 }
             }
         }
-        format!(
-            "int main({params}) {{{setup}\n    oof_init_globals();\n    \
-             oofrt_thread_hooks(oof_init_tls, oof_drop_tls);\n    oof_init_tls();\n    int status = 0;\n    {call}\n    \
-             oof_drop_tls();\n    oof_drop_globals();\n    return status;\n}}\n"
-        )
+        (setup, uses_args)
     }
 
     /// The statements of the C `main` of a program built for testing: the test `OOF_TEST` names (by its index in

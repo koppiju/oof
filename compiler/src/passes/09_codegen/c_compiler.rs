@@ -28,12 +28,17 @@ pub const OOFRT_PORT_H: &str = include_str!("../../runtime/oofrt_port_posix.h");
 pub const SAL_POSIX_C: &str = include_str!("../../runtime/sal_posix.c");
 /// Source of the network helpers of the SAL port `posix` (`sal.net`).
 pub const SAL_POSIX_NET_C: &str = include_str!("../../runtime/sal_posix_net.c");
+/// Source of the runner of the test runs of preconditions (`passes::report::probe`), compiled only into probe
+/// executables.
+pub const OOFRT_PROBE_C: &str = include_str!("../../runtime/oofrt_probe_posix.c");
 
 /// The prefix of the C helpers of the SAL port: [`SAL_POSIX_C`] is compiled only into programs that call one.
 const SAL_HELPER_PREFIX: &str = "oofsal_";
 /// The prefix of the network helpers: [`SAL_POSIX_NET_C`] is compiled only into programs that call one (they call
 /// helpers of [`SAL_POSIX_C`] as well).
 const SAL_NET_HELPER_PREFIX: &str = "oofsal_net_";
+/// The entry of the probe runner: [`OOFRT_PROBE_C`] is compiled only into the programs whose `main` calls it.
+pub(super) const PROBE_MAIN: &str = "oofrt_probe_main";
 
 /// Writes the C source (one unit) and the runtime into a directory next to `out_path` (`<out>.c.d`) and compiles
 /// them into the executable `out_path` with `$CC` (default `cc`).
@@ -192,7 +197,7 @@ const RUNTIME_HEADERS: [(&str, &str); 4] = [
 ];
 
 /// The runtime's translation units a program with the C code `sources` needs (file name and text): `oofrt.c`,
-/// and the C helpers of the SAL port it calls.
+/// the C helpers of the SAL port it calls, and the probe runner if it is a probe executable.
 fn runtime_units(sources: &CSources) -> Vec<(&'static str, &'static str)> {
     let mut units = vec![("oofrt.c", OOFRT_C)];
     if sources.contains(SAL_HELPER_PREFIX) {
@@ -201,14 +206,18 @@ fn runtime_units(sources: &CSources) -> Vec<(&'static str, &'static str)> {
     if sources.contains(SAL_NET_HELPER_PREFIX) {
         units.push(("sal_posix_net.c", SAL_POSIX_NET_C));
     }
+    if sources.contains(PROBE_MAIN) {
+        units.push(("oofrt_probe_posix.c", OOFRT_PROBE_C));
+    }
     units
 }
 
 /// All sources of the runtime: what its compiled units depend on (the key of the cache entry).
-const RUNTIME_SOURCES: [(&str, &str); 7] = [
+const RUNTIME_SOURCES: [(&str, &str); 8] = [
     ("oofrt.c", OOFRT_C),
     ("sal_posix.c", SAL_POSIX_C),
     ("sal_posix_net.c", SAL_POSIX_NET_C),
+    ("oofrt_probe_posix.c", OOFRT_PROBE_C),
     RUNTIME_HEADERS[0],
     RUNTIME_HEADERS[1],
     RUNTIME_HEADERS[2],

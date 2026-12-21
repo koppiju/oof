@@ -57,6 +57,7 @@
 //! - `mirrors.rs`: mirrored back links: the ownership walk along them,
 //! - `concurrency.rs`: atomic bookkeeping (shared types), context environments, isolation glue,
 //! - `globals.rs`: global variables, their initialization and destruction, the C `main`,
+//! - `probe_main.rs`: the C `main` of a probe executable (the test runs of preconditions, `passes::report::probe`),
 //! - `glue.rs`: the traversal of the parts of a value shared by the glue functions,
 //! - `symbols.rs`: function names and prototypes, string literals, instrumentation sites, source locations,
 //! - `traces.rs`: the sites of error traces and their table,
@@ -77,6 +78,7 @@ mod link_glue;
 mod link_repr;
 mod mirrors;
 mod ownership;
+mod probe_main;
 pub mod stack_usage;
 mod symbols;
 mod traces;
@@ -165,14 +167,28 @@ pub(crate) fn emit_program_with<'a, R>(
     diagnostics: Diagnostics,
     backend: impl FnOnce(&mut Cx<'a>, &[CFunction]) -> R,
 ) -> (CProgram, R) {
-    let link_repr = link_repr::decide(&mut Cx::new(program, typed, bodies, ownership, headers, mirrors));
-    let mut cx = Cx::new(program, typed, bodies, ownership, headers, mirrors);
-    cx.link_repr = link_repr;
-    cx.stack_checks = diagnostics.stack.checks.iter().map(|c| (c.func, c.span)).collect();
-    cx.traces.enabled = diagnostics.error_traces;
+    let mut cx = Cx::prepared(program, typed, bodies, (ownership, headers, mirrors), diagnostics);
     let generated = cx.generate();
     let result = backend(&mut cx, &generated.functions);
     (cx.assemble(generated), result)
+}
+
+/// The C code (one unit) of a probe executable: the program with the C `main` of the test runs of preconditions
+/// instead of its own, which runs the functions `probes` (by their index) for the inputs on its command line
+/// (`probe_main.rs`). Every probe is a function of the program with a body and integer parameters only.
+pub fn emit_probe_c(
+    program: &Program,
+    typed: &Typed,
+    bodies: &FxHashMap<DefId, mir::Body>,
+    plans: (&OwnershipPlan, &RootHeaders, &MirrorPlan),
+    stack: &StackPlan,
+    probes: &[DefId],
+) -> String {
+    let diagnostics = Diagnostics { stack, error_traces: false };
+    let mut cx = Cx::prepared(program, typed, bodies, plans, diagnostics);
+    cx.probes = probes.to_vec();
+    let generated = cx.generate();
+    cx.assemble(generated).single_unit()
 }
 
 /// Whether `body` converts a link to a raw pointer whose target it records (`RtOpKind::Expose`).
@@ -219,6 +235,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) traces: traces::TraceSites,
     /// the mutable globals a view may be held on, rooted (`globals.rs`, [`viewed_globals`])
     pub(crate) viewed_globals: BTreeSet<DefId>,
+    /// the functions a probe executable runs (`probe_main.rs`); empty when generating the program itself
+    probes: Vec<DefId>,
 
     /// forward declarations of struct tags
     fwd: String,
@@ -288,6 +306,23 @@ pub(crate) struct Cx<'a> {
 }
 
 impl<'a> Cx<'a> {
+    /// A context ready to generate the program: the representation of links decided, the stack checks and error
+    /// traces set up as `diagnostics` asks.
+    fn prepared(
+        program: &'a Program,
+        typed: &'a Typed,
+        bodies: &'a FxHashMap<DefId, mir::Body>,
+        (ownership, headers, mirrors): (&'a OwnershipPlan, &'a RootHeaders, &'a MirrorPlan),
+        diagnostics: Diagnostics,
+    ) -> Cx<'a> {
+        let link_repr = link_repr::decide(&mut Cx::new(program, typed, bodies, ownership, headers, mirrors));
+        let mut cx = Cx::new(program, typed, bodies, ownership, headers, mirrors);
+        cx.link_repr = link_repr;
+        cx.stack_checks = diagnostics.stack.checks.iter().map(|c| (c.func, c.span)).collect();
+        cx.traces.enabled = diagnostics.error_traces;
+        cx
+    }
+
     fn new(
         program: &'a Program,
         typed: &'a Typed,
@@ -310,6 +345,7 @@ impl<'a> Cx<'a> {
             stack_checks: HashMap::new(),
             traces: traces::TraceSites::default(),
             viewed_globals: viewed_globals(typed, bodies.values()),
+            probes: Vec::new(),
             fwd: String::new(),
             fwd_done: HashSet::new(),
             defs: String::new(),
@@ -375,14 +411,14 @@ impl<'a> Cx<'a> {
         self.emit_pending(&mut functions);
 
         // a program built for testing may have no `main`
-        if self.typed.main.is_some() || !self.typed.tests.is_empty() {
-            let returns_value = self.typed.main.is_some_and(|m| match self.bodies.get(&m) {
-                Some(b) => !self.is_zst(b.local(mir::RETURN_PLACE).ty),
-                None => self.typed.fns.get(&m).map(|s| !self.is_zst(s.result)).unwrap_or(false),
-            });
-            let name = self.typed.main.map(|m| self.fn_name(m));
+        let has_main = self.typed.main.is_some() || !self.typed.tests.is_empty();
+        if has_main || !self.probes.is_empty() {
             let hooks = self.entry_hooks_in_use();
-            entry.push_str(&self.c_main(name.as_deref(), returns_value, &hooks));
+            let main = match self.probes.is_empty() {
+                true => self.program_main(&hooks),
+                false => self.probe_main(&hooks),
+            };
+            entry.push_str(&main);
             // the hooks and what they call
             self.emit_pending(&mut functions);
         }
