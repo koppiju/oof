@@ -3,15 +3,16 @@
 //!
 //! Each query rebuilds a checker from the signatures, impls and types of the output; no body is checked again.
 
-use crate::datastructures::ir::ast;
+use crate::datastructures::instrumentation::StaticDecl;
+use crate::datastructures::ir::{ast, hir};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
-use crate::datastructures::types::ty::TyId;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diags;
 
-use super::Checker;
+use super::{Checker, FnInfo};
 use super::types::primitive;
 
 /// Where a query is asked: the module (whose traits are in scope) and the function or global whose body the
@@ -59,7 +60,81 @@ pub fn primitive_assoc_fns(program: &Program, typed: &Typed, scope: QueryScope, 
     cx.builtin_assoc_fns(ty)
 }
 
+/// An associated constant as named through a type (`u8::MAX`, `Point::LIMIT`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConstantInstance {
+    /// the type of the constant for the type it is named through (`u8` for `u8::MAX`, declared `T MAX`)
+    pub ty: TyId,
+    /// its value, if it is folded at compile time (a number, `char` or `u1`, see `assoc_consts`)
+    pub value: Option<hir::Lit>,
+}
+
+/// The associated constant `f` named through the primitive type `through` (`u8` in `u8::MAX`), or through the type
+/// of its impl if `through` is `None`; `None` if `f` is no associated constant or its impl does not cover `through`.
+pub fn assoc_constant_instance(
+    program: &Program,
+    typed: &Typed,
+    scope: QueryScope,
+    f: DefId,
+    through: Option<&str>,
+) -> Option<ConstantInstance> {
+    let mut diags = Diags::default();
+    let mut cx = Checker::for_queries(program, typed, &mut diags, scope);
+    cx.cix = typed.cix.clone();
+    cx.collect_inherent_fns();
+    if !cx.is_assoc_constant(f) {
+        return None;
+    }
+    let args = match through {
+        Some(name) => {
+            let ty = cx.types.intern(primitive(name)?);
+            cx.constant_impl_args(f, ty)?
+        }
+        None => Vec::new(),
+    };
+    let ret = cx.fns.get(&f)?.ret;
+    let ty = cx.types.subst(ret, &args);
+    let value = cx.assoc_constant_folded(f, &args).map(|v| v.literal(&cx.kind_of(ty)));
+    Some(ConstantInstance { ty, value })
+}
+
 impl<'p> Checker<'p> {
+    /// Collects the functions of the inherent impls with the self types of their signatures, which is all that
+    /// folding associated constants reads of them (they may name each other, `Self::LIMIT * 2`).
+    fn collect_inherent_fns(&mut self) {
+        let program = self.program;
+        for m in &program.modules {
+            let impls = m.ast.items.iter().filter_map(|item| match &item.kind {
+                ast::ItemKind::Impl(imp) if imp.trait_.is_none() => Some(imp),
+                _ => None,
+            });
+            for imp in impls {
+                for member in &imp.items {
+                    let ast::ItemKind::Fn(f) = &member.kind else { continue };
+                    let Some(d) = self.def_of(m.id, member.id) else { continue };
+                    let Some(self_ty) = self.fns.get(&d).and_then(|s| s.self_ty) else { continue };
+                    let self_def = match self.kind_of(self_ty) {
+                        TyKind::Struct { def, .. } | TyKind::Enum { def, .. } | TyKind::Ext { def, .. } => Some(def),
+                        _ => None,
+                    };
+                    let info = FnInfo {
+                        module: m.id,
+                        item: member,
+                        f,
+                        self_def,
+                        self_ty: Some(self_ty),
+                        is_extern: false,
+                        impl_static: StaticDecl::default(),
+                        trait_decl: None,
+                        trait_impl: None,
+                        provided: imp.provided,
+                    };
+                    self.fn_items.insert(d, info);
+                }
+            }
+        }
+    }
+
     /// A checker with the signatures, impls and types of the checked program `typed`, in `scope`.
     fn for_queries(program: &'p Program, typed: &Typed, diags: &'p mut Diags, scope: QueryScope) -> Checker<'p> {
         let mut cx = Checker::new(program, diags);

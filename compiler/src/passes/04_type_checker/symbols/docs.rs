@@ -84,6 +84,7 @@ impl Item<'_> {
             (ItemKind::Enum(e), Some(_)) => self.variant(&e.name.name, self.item_def(item)),
             (ItemKind::Errset(e), None) => signatures::errset(e),
             (ItemKind::Errset(e), Some(_)) => format!("{}::{}", e.name.name, self.name()),
+            (ItemKind::Fn(f), _) if f.constant => s.constant(def, &f.sig.name.name, &self.constant_value(f)),
             (ItemKind::Fn(f), _) => s.function(def, &f.sig),
             (ItemKind::Static(st), _) => s.global(def, st),
             (ItemKind::Trait(t), _) => signatures::trait_(t),
@@ -111,6 +112,13 @@ impl Item<'_> {
             Some(e) if !written.contains(&format!(" {e} as ")) => format!("{written} // = {e}"),
             _ => written,
         }
+    }
+
+    /// The value of the associated constant `f` as written (`max_value[T]()`).
+    fn constant_value(&self, f: &ast::FnItem) -> String {
+        let value = f.body.as_ref().and_then(|b| b.tail.as_deref());
+        let text = value.and_then(|e| self.module.source.get(e.span.lo..e.span.hi));
+        text.unwrap_or("..").trim().to_string()
     }
 
     /// The type of the field `field` of the struct `def`, or the error type if the struct is unknown.

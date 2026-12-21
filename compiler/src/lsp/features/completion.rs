@@ -408,7 +408,8 @@ impl FileView<'_> {
             let scope = QueryScope { module: self.module, owner: None };
             let fns = primitive_assoc_fns(&self.analysis.program, typed, scope, name);
             if !fns.is_empty() {
-                return self.def_items(fns.into_iter().filter(|f| self.accessible(*f)), Rank::Member);
+                let accessible = fns.into_iter().filter(|f| self.accessible(*f));
+                return accessible.filter_map(|f| self.primitive_member_item(f, name)).collect();
             }
         }
         let program = &self.analysis.program;
@@ -451,6 +452,33 @@ impl FileView<'_> {
         }
     }
 
+    /// The item for the associated function or constant `def` of the primitive type `through` (`u8` in `u8::`).
+    fn primitive_member_item(&self, def: DefId, through: &str) -> Option<CompletionItem> {
+        match self.table().of(Entity::Def(def)) {
+            Some(id) if self.table().symbol(id).kind == SymbolKind::AssocConst => {
+                Some(self.constant_item(id, def, Some(through), Rank::Member))
+            }
+            _ => self.def_items(std::iter::once(def), Rank::Member).pop(),
+        }
+    }
+
+    /// The item for the associated constant `def` (symbol `id`, see [`FileView::constant_view`]): a constant, with
+    /// its declaration for the type it is named through as detail (`u8 MAX = 255`); accepting it inserts the name
+    /// only.
+    fn constant_item(&self, id: SymbolId, def: DefId, through: Option<&str>, rank: Rank) -> CompletionItem {
+        let view = self.constant_view(id, def, through);
+        let mut value = view.kind_text();
+        if let Some(docs) = self.docs(id) {
+            value = format!("{value}\n\n{docs}");
+        }
+        let documentation = Documentation::MarkupContent(MarkupContent { kind: MarkupKind::Markdown, value });
+        let name = &self.table().symbol(id).name;
+        CompletionItem {
+            documentation: Some(documentation),
+            ..plain_item(name, CompletionItemKind::CONSTANT, &view.declaration, rank)
+        }
+    }
+
     /// The items for the definitions `defs`: from their symbols, or from the definitions for those without one
     /// (the functions the compiler implements, primitive types).
     fn def_items(&self, defs: impl Iterator<Item = DefId>, rank: Rank) -> Vec<CompletionItem> {
@@ -469,6 +497,9 @@ impl FileView<'_> {
     /// The item for the symbol `id`: its name, its declaration as detail, its doc comment.
     fn symbol_item(&self, id: SymbolId, rank: Rank) -> CompletionItem {
         let s = self.table().symbol(id);
+        if let (SymbolKind::AssocConst, Entity::Def(def)) = (s.kind, self.table().entity(id)) {
+            return self.constant_item(id, def, None, rank);
+        }
         let documentation =
             self.docs(id).map(|value| Documentation::MarkupContent(MarkupContent { kind: MarkupKind::Markdown, value }));
         CompletionItem { documentation, ..plain_item(&s.name, completion_kind(s.kind), &self.signature(id), rank) }
@@ -524,6 +555,7 @@ fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
         SymbolKind::Field => CompletionItemKind::FIELD,
         SymbolKind::Function | SymbolKind::AssocFn => CompletionItemKind::FUNCTION,
         SymbolKind::Method => CompletionItemKind::METHOD,
+        SymbolKind::AssocConst => CompletionItemKind::CONSTANT,
         SymbolKind::Trait => CompletionItemKind::INTERFACE,
         SymbolKind::Impl => CompletionItemKind::MODULE,
         SymbolKind::Global | SymbolKind::Param | SymbolKind::Local => CompletionItemKind::VARIABLE,

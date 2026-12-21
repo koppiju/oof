@@ -81,6 +81,7 @@ fn lsp_kind(kind: SymbolKind) -> LspKind {
         SymbolKind::Function | SymbolKind::AssocFn => LspKind::FUNCTION,
         SymbolKind::Method => LspKind::METHOD,
         SymbolKind::Global => LspKind::VARIABLE,
+        SymbolKind::AssocConst => LspKind::CONSTANT,
         SymbolKind::Trait => LspKind::INTERFACE,
         SymbolKind::Impl => LspKind::NAMESPACE,
         SymbolKind::Param | SymbolKind::Local => LspKind::VARIABLE,

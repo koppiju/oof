@@ -197,7 +197,7 @@ fn token_type(kind: SymbolKind) -> Option<TokenType> {
         SymbolKind::Method => TokenType::Method,
         SymbolKind::Field => TokenType::Property,
         SymbolKind::Param => TokenType::Parameter,
-        SymbolKind::Global | SymbolKind::Local => TokenType::Variable,
+        SymbolKind::Global | SymbolKind::Local | SymbolKind::AssocConst => TokenType::Variable,
         SymbolKind::Impl => return None,
     })
 }

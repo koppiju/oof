@@ -1679,3 +1679,74 @@ fn methods_of_unimported_traits_come_with_their_import() {
     assert!(item("count_ones")["additionalTextEdits"].is_null());
     client.shutdown();
 }
+
+/// D201: associated constants are constants, not functions: completion offers them as constants with their
+/// declaration for the type named before `::` (the type substituted, the value folded), hover shows them for the
+/// type they are named through, signature help ignores them and go to definition finds their declarations.
+#[test]
+fn associated_constants_are_shown_for_the_type_they_are_named_through() {
+    let main = uri(&workspace("assoc_constants").join("main.oof"));
+    let mut client = Client::start();
+    let program = "use std.num\n@copy struct Point(i32 x, i32 y)\nimpl Point {\n    /// The largest coordinate.\n    \
+                   pub i32 LIMIT = 100\n    pub i32 TWICE = Self::LIMIT * 2\n    pub Point ORIGIN = Point(0, 0)\n    \
+                   pub Point origin() { Point(0, 0) }\n}\n\
+                   u8 main() {\n    _a := u8::MAX\n    _b := Point::TWICE\n    _c := Point::ORIGIN\n";
+    let complete = format!("{program}    0\n}}\n");
+    client.open(&main, &complete);
+    assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    // hover: the type and value of the use
+    let max = client.hover(&main, &complete, "MAX", 0).unwrap();
+    assert!(max.contains("u8 MAX = 255") && max.contains("*associated constant* of `u8`"), "{max}");
+    assert!(max.contains("The largest value of the type") && !max.contains("MAX()"), "{max}");
+    let twice = client.hover(&main, &complete, "TWICE", 1).unwrap();
+    assert!(twice.contains("i32 TWICE = 200") && twice.contains("of `Point`"), "{twice}");
+    let origin = client.hover(&main, &complete, "ORIGIN", 1).unwrap();
+    assert!(origin.contains("Point ORIGIN = Point(0, 0)"), "{origin}");
+    let limit = client.hover(&main, &complete, "LIMIT", 0).unwrap();
+    assert!(limit.contains("i32 LIMIT = 100") && limit.contains("The largest coordinate."), "{limit}");
+    // go to definition
+    let (path, contents, start) = client.definition_in_file(&main, &complete, "MAX", 0);
+    assert!(path.ends_with("std/num.oof"), "{}", path.display());
+    assert_eq!(start, position(&contents, "MAX =", 0));
+    let twice_def = client.request("textDocument/definition", at(&main, &complete, "TWICE", 1));
+    assert_eq!(twice_def["range"]["start"], position(&complete, "TWICE", 0));
+
+    // completion after `::`
+    let items_after = |client: &mut Client, version: i32, line: &str| -> Vec<Value> {
+        let text = format!("{program}{line}\n    0\n}}\n");
+        client.change(&main, version, &text);
+        let offset = text.find(line).unwrap() + line.len();
+        let params = json!({ "textDocument": { "uri": main }, "position": {
+            "line": text[..offset].matches('\n').count(), "character": text[..offset].rsplit('\n').next().unwrap().len() } });
+        client.request("textDocument/completion", params).as_array().unwrap().clone()
+    };
+    let item = |items: &[Value], label: &str| -> Value {
+        items.iter().find(|i| i["label"] == label).unwrap_or_else(|| panic!("no `{label}`: {items:?}")).clone()
+    };
+    let constant = json!(21);
+    let items = items_after(&mut client, 2, "    q := u8::");
+    for (label, detail) in [("MAX", "u8 MAX = 255"), ("MIN", "u8 MIN = 0"), ("BITS", "u32 BITS = 8")] {
+        let i = item(&items, label);
+        assert_eq!((&i["kind"], i["detail"].as_str().unwrap()), (&constant, detail), "{i}");
+        assert!(i["insertText"].is_null() && i["insertTextFormat"].is_null(), "the name only: {i}");
+        assert!(i["documentation"]["value"].as_str().unwrap().starts_with("*associated constant* of `u8`"), "{i}");
+    }
+    let parse = item(&items, "parse");
+    assert_eq!(parse["kind"], json!(3), "{parse}");
+    let items = items_after(&mut client, 3, "    q := i8::");
+    assert_eq!(item(&items, "MIN")["detail"], json!("i8 MIN = -128"));
+    let items = items_after(&mut client, 4, "    q := f32::");
+    assert_eq!(item(&items, "MAX")["detail"], json!("f32 MAX = 3.4028235e38"));
+    let items = items_after(&mut client, 5, "    q := Point::");
+    for (label, detail) in [("LIMIT", "i32 LIMIT = 100"), ("TWICE", "i32 TWICE = 200"), ("ORIGIN", "Point ORIGIN = Point(0, 0)")] {
+        let i = item(&items, label);
+        assert_eq!((&i["kind"], i["detail"].as_str().unwrap()), (&constant, detail), "{i}");
+        assert!(i["documentation"]["value"].as_str().unwrap().starts_with("*associated constant* of `Point`"), "{i}");
+    }
+    assert_eq!(item(&items, "origin")["kind"], json!(3));
+
+    // no signature help for a constant written with parentheses
+    assert_eq!(client.signature_at_end(&main, 6, &format!("{program}    q := Point::LIMIT(")), None);
+    assert_eq!(client.signature_at_end(&main, 7, &format!("{program}    q := u8::MAX(")), None);
+    client.shutdown();
+}
