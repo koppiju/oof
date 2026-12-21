@@ -3,7 +3,7 @@
 use super::Builder;
 use super::scopes::{LoopCx, ScopeKind};
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::hir::{self, Cond, ExprId, PatId};
+use crate::datastructures::ir::hir::{self, Claim, Cond, ExprId, PatId};
 use crate::datastructures::ir::mir::{BlockId, Const, Operand, Place, Projection, Rvalue, TerminatorKind};
 use crate::datastructures::types::ty::TyKind;
 
@@ -84,38 +84,41 @@ impl Builder<'_, '_> {
         self.cur = join;
     }
 
-    pub(super) fn loop_into(&mut self, dest: &Place, body: ExprId) {
+    pub(super) fn loop_into(&mut self, dest: &Place, body: ExprId, invariant: Option<&Claim>) {
         let header = self.new_block();
         let exit = self.new_block();
-        self.goto(header);
-        self.cur = header;
-        let lp = LoopCx { break_bb: exit, continue_bb: header, dest: Some(dest.clone()), depth: self.scopes.len() };
+        let inv = self.loop_invariant(invariant, None);
+        self.enter_loop(inv.as_deref(), header);
+        let depth = self.scopes.len();
+        let lp = LoopCx { break_bb: exit, continue_bb: header, dest: Some(dest.clone()), depth, invariant: inv.clone() };
         self.in_loop(lp, |this| this.loop_body(body));
-        self.goto(header);
+        self.next_iteration(inv.as_deref(), self.end_of_body(body), false, header);
         self.cur = exit;
     }
 
-    pub(super) fn while_into(&mut self, cond: &Cond, body: ExprId) {
+    pub(super) fn while_into(&mut self, cond: &Cond, body: ExprId, invariant: Option<&Claim>) {
         let header = self.new_block();
         let exit = self.new_block();
-        self.goto(header);
-        self.cur = header;
+        let inv = self.loop_invariant(invariant, None);
+        self.enter_loop(inv.as_deref(), header);
+        let end = self.end_of_body(body);
         match cond {
             Cond::Expr(c) => {
                 let op = self.cond_value(*c);
                 let body_bb = self.new_block();
                 self.branch(op, body_bb, exit);
                 self.cur = body_bb;
-                let lp = LoopCx { break_bb: exit, continue_bb: header, dest: None, depth: self.scopes.len() };
+                let depth = self.scopes.len();
+                let lp = LoopCx { break_bb: exit, continue_bb: header, dest: None, depth, invariant: inv.clone() };
                 self.in_loop(lp, |this| this.loop_body(body));
-                self.goto(header);
+                self.next_iteration(inv.as_deref(), end, false, header);
             }
             Cond::Pattern { pat, expr } => {
                 let (depth, fail) = self.enter_pattern(*pat, *expr);
-                let lp = LoopCx { break_bb: exit, continue_bb: header, dest: None, depth };
+                let lp = LoopCx { break_bb: exit, continue_bb: header, dest: None, depth, invariant: inv.clone() };
                 self.in_loop(lp, |this| this.loop_body(body));
                 self.cleanup(depth);
-                self.goto(header);
+                self.next_iteration(inv.as_deref(), end, false, header);
                 self.leave_failed_pattern(depth, fail);
                 self.goto(exit);
             }
@@ -223,9 +226,11 @@ impl Builder<'_, '_> {
         self.goto(lp.break_bb);
     }
 
+    /// `continue`: the scopes inside the loop are exited and the next iteration starts (where the loop's invariant
+    /// must hold again).
     pub(super) fn continue_in(&mut self) {
         let lp = self.innermost_loop();
         self.cleanup(lp.depth);
-        self.goto(lp.continue_bb);
+        self.next_iteration(lp.invariant.as_deref(), self.origin.span, true, lp.continue_bb);
     }
 }

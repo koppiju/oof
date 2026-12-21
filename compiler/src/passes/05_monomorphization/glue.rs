@@ -331,7 +331,7 @@ impl Mono<'_> {
         let push = b.expr(ExprKind::Intrinsic { kind: Intrinsic::Push, args: vec![out_link, value] }, unit);
         let body = b.block(vec![Stmt::Expr(push)], None, unit);
         let iter = ForIter::Elements { seq: recv, access: ElemAccess::Link { mutable: false } };
-        let lp = b.expr(ExprKind::For { binding: e, iter, body, collect: None }, unit);
+        let lp = b.expr(ExprKind::For { binding: e, iter, body, collect: None, invariant: None }, unit);
         let result = b.expr(ExprKind::Local(out), ret);
         b.block(vec![Stmt::Local { local: out, init: Some(empty) }, Stmt::Expr(lp)], Some(result), ret)
     }

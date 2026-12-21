@@ -5,6 +5,7 @@ mod assume;
 mod bare_variants;
 mod blocks;
 mod calls;
+mod claims;
 mod collect;
 mod collections;
 mod concurrency;
@@ -169,6 +170,7 @@ impl<'p> Checker<'p> {
                 self.add_expr(ExprKind::Discard(v), unit, span, origin)
             }
             K::Assume(cond) => self.check_assume(cond, span, origin),
+            K::Ensure(cond) => self.check_ensure(cond, span, origin),
             K::Binary { op, lhs, rhs } => self.check_binary(*op, lhs, rhs, ex, span, origin),
             K::In { negated, elem, seq } => self.check_in(*negated, elem, seq, span, origin),
             K::FStr(parts) => self.check_fstring_value(parts, ex, span, origin),
@@ -199,10 +201,11 @@ impl<'p> Checker<'p> {
             K::OptBind(_) => self.chain_payload(e.id, span, origin),
             K::Oof { error, abort } => self.check_oof(error, *abort, span, origin),
             K::If { cond, then, else_ } => self.check_if(cond, then, else_.as_deref(), ex, span, origin),
-            K::While { cond, body } => self.check_while(cond, body, span, origin),
-            K::Loop { body } => self.check_loop(body, ex, span, origin),
-            K::For { binder, ty, binding, iter, body } => {
-                let parts = for_loops::ForParts { binder: *binder, ty: ty.as_ref(), binding, iter, body };
+            K::While { cond, body, invariant } => self.check_while(cond, body, invariant.as_deref(), span, origin),
+            K::Loop { body, invariant } => self.check_loop(body, invariant.as_deref(), ex, span, origin),
+            K::For { binder, ty, binding, iter, body, invariant } => {
+                let invariant = invariant.as_deref();
+                let parts = for_loops::ForParts { binder: *binder, ty: ty.as_ref(), binding, iter, body, invariant };
                 if let Expect::Coerce(t) = ex
                     && let t = self.resolve(t)
                     && let Some(id) = self.check_for_implicit_init(parts, t, span, origin)

@@ -62,6 +62,11 @@ fn opt_sx(e: &Option<Box<Expr>>) -> String {
     e.as_ref().map(|e| sx(e)).unwrap_or_else(|| "_".into())
 }
 
+/// The invariant of a loop, ` (ensure inv)`, or nothing.
+fn invariant_sx(e: &Option<Box<Expr>>) -> String {
+    e.as_ref().map(|e| format!(" (ensure {})", sx(e))).unwrap_or_default()
+}
+
 fn args_sx(args: &[Arg]) -> String {
     args.iter()
         .map(|a| match &a.name {
@@ -166,6 +171,7 @@ fn sx(e: &Expr) -> String {
             format!("(f {})", parts.join(" "))
         }
         ExprKind::Assume(e) => format!("(assume {})", sx(e)),
+        ExprKind::Ensure(e) => format!("(ensure {})", sx(e)),
         ExprKind::Binary { op, lhs, rhs } => format!("({} {} {})", binop_str(*op), sx(lhs), sx(rhs)),
         ExprKind::In { negated, elem, seq } => format!("({} {} {})", if *negated { "!in" } else { "in" }, sx(elem), sx(seq)),
         ExprKind::Assign { op, place, value } => {
@@ -202,12 +208,12 @@ fn sx(e: &Expr) -> String {
         ExprKind::If { cond, then, else_ } => {
             format!("(if {} {} {})", cond_sx(cond), block_sx(then), opt_sx(else_))
         }
-        ExprKind::While { cond, body } => {
-            format!("(while {} {})", cond_sx(cond), block_sx(body))
+        ExprKind::While { cond, body, invariant } => {
+            format!("(while {}{} {})", cond_sx(cond), invariant_sx(invariant), block_sx(body))
         }
-        ExprKind::Loop { body } => format!("(loop {})", block_sx(body)),
-        ExprKind::For { binder, ty, binding, iter, body } => format!(
-            "(for{}{} {} {} {})",
+        ExprKind::Loop { body, invariant } => format!("(loop{} {})", invariant_sx(invariant), block_sx(body)),
+        ExprKind::For { binder, ty, binding, iter, body, invariant } => format!(
+            "(for{}{} {} {}{} {})",
             match binder {
                 ForBinder::Value { mutable: false } => "",
                 ForBinder::Value { mutable: true } => " mut",
@@ -220,6 +226,7 @@ fn sx(e: &Expr) -> String {
                 ForTarget::Unpack { targets, .. } => format!("({})", targets_str(targets)),
             },
             sx(iter),
+            invariant_sx(invariant),
             block_sx(body)
         ),
         ExprKind::Match { scrutinee, arms } => {
@@ -2437,6 +2444,16 @@ fn postconditions_follow_the_signature() {
         })
         .collect();
     assert_eq!(posts, vec!["(&& (>= max a) (>= max b))", "(> f 0)"]);
-    let errors = module_errors("u0 f() { ensure 1 > 0 }");
-    assert!(errors.iter().any(|(e, at)| e.contains("`ensure` is not a statement") && at == "ensure"), "{errors:?}");
+}
+
+/// `ensure c` is also a statement, and `ensure inv` after the head of a loop its invariant (D215).
+#[test]
+fn ensure_statements_and_loop_invariants() {
+    assert_eq!(body("ensure x > 0\n x"), "{(ensure (> x 0)) nosemi; tail x}");
+    assert_eq!(body("while i < n ensure i <= n { i += 1 }"), "{tail (while (< i n) (ensure (<= i n)) {tail (+= i 1)})}");
+    assert_eq!(body("loop ensure a && b { }"), "{tail (loop (ensure (&& a b)) {})}");
+    assert_eq!(body("for i in 0..n ensure s <= i { }"), "{tail (for i (.. 0 n) (ensure (<= s i)) {})}");
+    assert_eq!(body("for (a, b) in ps ensure k > 0 { }"), "{tail (for (a, b) ps (ensure (> k 0)) {})}");
+    // without `ensure`, a loop has no invariant
+    assert_eq!(body("while c { }"), "{tail (while c {})}");
 }

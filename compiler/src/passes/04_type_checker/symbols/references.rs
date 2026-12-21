@@ -444,6 +444,7 @@ impl<'a> Walker<'a, '_> {
             | K::New(x)
             | K::Discard(x)
             | K::Assume(x)
+            | K::Ensure(x)
             | K::Unwrap(x)
             | K::Abort(x)
             | K::Forward(x)
@@ -452,7 +453,11 @@ impl<'a> Walker<'a, '_> {
             | K::Typeof(x) => self.expr(x),
             K::List(xs) | K::Tuple(xs) => self.exprs(xs),
             K::Repeat { elem, count } => self.exprs([&**elem, &**count]),
-            K::Block(b) | K::Loop { body: b } => self.block(b),
+            K::Block(b) | K::Loop { body: b, invariant: None } => self.block(b),
+            K::Loop { body, invariant: Some(inv) } => {
+                self.expr(inv);
+                self.block(body);
+            }
             K::Spawn { executor, body, .. } => {
                 match executor {
                     Some(e) => self.expr(e),
@@ -488,13 +493,15 @@ impl<'a> Walker<'a, '_> {
                 self.block(then);
                 else_.iter().for_each(|x| self.expr(x));
             }
-            K::While { cond, body } => {
+            K::While { cond, body, invariant } => {
                 self.cond(cond);
+                invariant.iter().for_each(|x| self.expr(x));
                 self.block(body);
             }
-            K::For { ty, iter, body, .. } => {
+            K::For { ty, iter, body, invariant, .. } => {
                 ty.iter().for_each(|t| self.ty(t));
                 self.expr(iter);
+                invariant.iter().for_each(|x| self.expr(x));
                 self.block(body);
             }
             K::Match { scrutinee, arms } => {

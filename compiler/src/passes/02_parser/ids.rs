@@ -239,6 +239,7 @@ impl Renumber {
             | ExprKind::New(e)
             | ExprKind::Discard(e)
             | ExprKind::Assume(e)
+            | ExprKind::Ensure(e)
             | ExprKind::Unwrap(e)
             | ExprKind::Abort(e)
             | ExprKind::Forward(e)
@@ -298,16 +299,21 @@ impl Renumber {
                 self.block(then);
                 self.opt_expr(else_);
             }
-            ExprKind::While { cond, body, .. } => {
+            ExprKind::While { cond, body, invariant } => {
                 self.cond(cond);
+                self.opt_expr(invariant);
                 self.block(body);
             }
-            ExprKind::Loop { body, .. } => self.block(body),
-            ExprKind::For { ty, iter, body, .. } => {
+            ExprKind::Loop { body, invariant } => {
+                self.opt_expr(invariant);
+                self.block(body);
+            }
+            ExprKind::For { ty, iter, body, invariant, .. } => {
                 if let Some(ty) = ty {
                     self.ty(ty);
                 }
                 self.expr(iter);
+                self.opt_expr(invariant);
                 self.block(body);
             }
             ExprKind::Match { scrutinee, arms } => {

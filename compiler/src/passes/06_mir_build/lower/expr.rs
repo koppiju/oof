@@ -32,13 +32,16 @@ impl Builder<'_, '_> {
             }
             ExprKind::Spawn { func, captures, executor } => self.spawn_into(dest, *func, captures, *executor),
             ExprKind::If { cond, then, else_ } => self.if_into(dest, cond, *then, *else_),
-            ExprKind::Loop { body, .. } => self.loop_into(dest, *body),
-            ExprKind::While { cond, body, .. } => self.while_into(cond, *body),
-            ExprKind::For { binding, iter, body, collect } => self.for_into(dest, *binding, iter, *body, *collect),
+            ExprKind::Loop { body, invariant } => self.loop_into(dest, *body, invariant.as_deref()),
+            ExprKind::While { cond, body, invariant } => self.while_into(cond, *body, invariant.as_deref()),
+            ExprKind::For { binding, iter, body, collect, invariant } => {
+                self.for_into(dest, (*binding, iter), *body, *collect, invariant.as_deref())
+            }
             ExprKind::Match { scrutinee, arms } => self.match_into(dest, *scrutinee, arms),
             ExprKind::Lock { targets, body } => self.lock_into(dest, targets, *body),
             ExprKind::Return(v) => self.return_from(*v),
             ExprKind::Assume(c) => self.assume(*c),
+            ExprKind::Ensure(claim) => self.ensure(claim),
             ExprKind::Break { value } => self.break_from(*value),
             ExprKind::Continue => self.continue_in(),
             ExprKind::Handle { call, ok, handler } => self.handle_into(dest, *call, *ok, handler),

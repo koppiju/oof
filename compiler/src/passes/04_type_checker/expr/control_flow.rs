@@ -1,6 +1,7 @@
 //! Conditions, `if`, loops, `break`, `continue` and `return` (`docs/language-reference/src/expr/control-flow.md`).
 
 use super::Expect;
+use super::claims::LoopLocals;
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{Cond, ExprId, ExprKind};
 use crate::datastructures::span::Span;
@@ -147,23 +148,27 @@ impl<'p> Checker<'p> {
         &mut self,
         cond: &ast::Cond,
         body: &ast::Block,
+        invariant: Option<&ast::Expr>,
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
         self.b.loops.push(LoopCx::new(false, None));
         self.b.push_scope();
+        let first = self.b.locals.len();
         let c = self.check_cond(cond);
+        let invariant = self.loop_invariant(invariant, LoopLocals { first, counter: None });
         let body = self.check_loop_body(body);
         self.b.pop_scope();
         self.b.loops.pop();
         let unit = self.common.unit;
-        self.add_expr(ExprKind::While { cond: c, body }, unit, span, origin)
+        self.add_expr(ExprKind::While { cond: c, body, invariant }, unit, span, origin)
     }
 
     /// `loop { .. }`: its value is given by `break e`; without `break` it diverges.
     pub(super) fn check_loop(
         &mut self,
         body: &ast::Block,
+        invariant: Option<&ast::Expr>,
         ex: Expect,
         span: Span,
         origin: ast::NodeId,
@@ -173,13 +178,15 @@ impl<'p> Checker<'p> {
             _ => None,
         };
         self.b.loops.push(LoopCx::new(true, coerce_to));
+        let own = LoopLocals { first: self.b.locals.len(), counter: None };
+        let invariant = self.loop_invariant(invariant, own);
         let body = self.check_loop_body(body);
         let cx = self.b.loops.pop().unwrap();
         let ty = match cx.has_break {
             false => self.common.never,
             true => cx.coerce_to.or(cx.break_ty.map(|b| b.0)).unwrap_or(self.common.unit),
         };
-        self.add_expr(ExprKind::Loop { body }, ty, span, origin)
+        self.add_expr(ExprKind::Loop { body, invariant }, ty, span, origin)
     }
 
     // --------------------------------------------------------------------------------------------

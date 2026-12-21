@@ -59,8 +59,8 @@ use super::types::TypeRel;
 use crate::datastructures::instrumentation::StaticMode;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{
-    Body, Callee, CondObligation, Const, Local, ObligationReason, Operand, Place, Rvalue, Statement, StatementKind,
-    TerminatorKind,
+    Body, Callee, CondObligation, Const, InvariantSite, Local, ObligationReason, Operand, Place, Rvalue, Statement,
+    StatementKind, TerminatorKind,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermBase, TermStep};
@@ -109,7 +109,9 @@ fn failed_obligations<'b>(cx: &Facts<'b>, entry: State) -> Vec<(Span, &'b CondOb
         let Some(last) = bb.statements.iter().rposition(is_obligation) else { continue };
         let Some(mut s) = ins[b].take() else { continue };
         for st in &bb.statements[..=last] {
-            if let StatementKind::CondObligation(o) = &st.kind {
+            if let StatementKind::CondObligation(o) = &st.kind
+                && !is_assumed(o)
+            {
                 let truth = decide_obligation(cx, &s, o, destructors);
                 if truth != Truth::Holds {
                     failed.push((st.origin.span, &**o, truth));
@@ -119,6 +121,12 @@ fn failed_obligations<'b>(cx: &Facts<'b>, entry: State) -> Vec<(Span, &'b CondOb
         }
     }
     failed
+}
+
+/// Whether the obligation `o` is an assumption: a loop invariant at the loop's head, which holds by the obligations
+/// on every edge into the head (D215, `mir_build::lower::claims`).
+fn is_assumed(o: &CondObligation) -> bool {
+    matches!(o.reason, ObligationReason::Invariant { site: InvariantSite::Head, .. })
 }
 
 /// Whether the obligation `o` holds in the state `s`. A postcondition must also hold after the destructors the
@@ -673,6 +681,12 @@ fn diagnostic(
             Some(*declared),
             "the postcondition is declared here".to_string(),
         ),
+        ObligationReason::Ensure => (format!("the condition `{text}` of `ensure`"), None, String::new()),
+        ObligationReason::Invariant { declared, .. } => (
+            format!("the loop invariant `{text}`"),
+            Some(*declared),
+            "the invariant is declared here".to_string(),
+        ),
     };
     let (at, fix) = match o.reason {
         ObligationReason::Call { .. } => ("here", "pass values that satisfy the condition"),
@@ -681,6 +695,8 @@ fn diagnostic(
             ("after this assignment", "assign a value that satisfies the condition")
         }
         ObligationReason::Return { .. } => ("at this return", "return a value that satisfies the condition"),
+        ObligationReason::Ensure => ("here", "correct the code before it, or the condition"),
+        ObligationReason::Invariant { site, .. } => invariant_site(site),
     };
     let d = match truth {
         Truth::Fails => Diag::error(module, span, format!("{subject} never holds {at}"))
@@ -702,15 +718,21 @@ fn diagnostic(
         ),
         false => d,
     };
-    let d = match declared {
-        Some((m, s)) => d.label(m, s, label),
-        None => d.note("the condition is part of the type of the function pointer"),
+    let d = match (declared, &o.reason) {
+        (Some((m, s)), _) => d.label(m, s, label),
+        (None, ObligationReason::Call { .. }) => d.note("the condition is part of the type of the function pointer"),
+        (None, _) => d,
     };
     if truth == Truth::Fails {
         return d;
     }
     let source = &program.module(module).source;
     let static_mode = rel.tcx.typed.fns.get(&owner).is_some_and(|s| s.static_mode.mode >= StaticMode::Checks);
+    match &o.reason {
+        ObligationReason::Ensure => return ensure_hints(d, source, span, text, static_mode),
+        ObligationReason::Invariant { site, .. } => return invariant_hints(d, *site, static_mode),
+        _ => {}
+    }
     if let ObligationReason::Field { field, construction, .. } = &o.reason {
         let mut places = o.places();
         places.dedup();
@@ -751,6 +773,61 @@ fn diagnostic(
         Some(f) => d.fix(f),
         None => d,
     }
+}
+
+/// Where a loop invariant must hold (the end of the message, D215), and how to make it hold where it does not.
+fn invariant_site(site: InvariantSite) -> (&'static str, &'static str) {
+    match site {
+        InvariantSite::Entry => ("when the loop starts", "establish the invariant before the loop, or weaken it"),
+        InvariantSite::Iteration { by_continue: true } => (
+            "at this `continue`, where the next iteration starts",
+            "restore the invariant before the `continue`, or weaken it",
+        ),
+        InvariantSite::Iteration { by_continue: false } => (
+            "at the end of an iteration",
+            "restore the invariant before the end of the body, or weaken it",
+        ),
+        InvariantSite::Head => unreachable!("the invariant at the loop's head is assumed, never decided"),
+    }
+}
+
+/// The notes and hints of an unproven `ensure` at `span` with the condition `text` (D215).
+fn ensure_hints(d: Diag, source: &str, span: Span, text: &str, static_mode: bool) -> Diag {
+    let d = d.note("`ensure` is never checked at run time: the compiler must prove its condition where it is written");
+    if static_mode {
+        return d.hint(format!("test the condition first: `if {text} {{ .. }}` (static mode forbids `assume`)"));
+    }
+    let d = d.hint(format!(
+        "test the condition first (`if {text} {{ .. }}`), or check it at run time with `assume {text}`, which the \
+         report lists"
+    ));
+    let keyword = Span::new(span.lo, span.lo + "ensure".len());
+    if source.get(keyword.lo..keyword.hi) != Some("ensure") {
+        return d;
+    }
+    let edit = Edit { span: keyword, text: "assume".into() };
+    d.fix(Fix { title: "check it at run time: replace `ensure` by `assume`".into(), edits: vec![edit] })
+}
+
+/// The notes and hints of an unproven loop invariant at `site` (D215).
+fn invariant_hints(d: Diag, site: InvariantSite, static_mode: bool) -> Diag {
+    let d = match site {
+        InvariantSite::Entry => d.note(
+            "an invariant must hold before the first iteration and be kept by every iteration; then it holds at the \
+             head of the loop and after it",
+        ),
+        _ => d.note(
+            "the compiler assumes the invariant at the head of the loop and proves it again where an iteration ends, \
+             from what it knows on that path; a write through a link, a call that may write and a move end what it \
+             knew about the values they may change. In a `for` loop over a range, the loop's variable means the value \
+             of the next iteration there",
+        ),
+    };
+    let establish = match static_mode {
+        true => "a test `if ..`; static mode forbids `assume`",
+        false => "a test `if ..`, or `assume ..`, a runtime check the report lists",
+    };
+    d.hint(format!("{}: e.g. with {establish}", invariant_site(site).1))
 }
 
 /// The hint of an unproven obligation of the condition of the field `field` (`Point.x`) at a construction or after

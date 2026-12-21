@@ -132,6 +132,7 @@ impl<'a> Walk<'a> {
             | ExprKind::New(e)
             | ExprKind::Discard(e)
             | ExprKind::Assume(e)
+            | ExprKind::Ensure(e)
             | ExprKind::Unwrap(e)
             | ExprKind::Abort(e)
             | ExprKind::Forward(e)
@@ -146,7 +147,11 @@ impl<'a> Walk<'a> {
             | ExprKind::In { elem: a, seq: b, .. }
             | ExprKind::Assign { place: a, value: b, .. }
             | ExprKind::Index { base: a, index: b } => self.exprs([&**a, &**b]),
-            ExprKind::Block(b) | ExprKind::Loop { body: b } => self.block(b),
+            ExprKind::Block(b) | ExprKind::Loop { body: b, invariant: None } => self.block(b),
+            ExprKind::Loop { body, invariant: Some(inv) } => {
+                self.expr(inv);
+                self.block(body);
+            }
             ExprKind::Spawn { executor, body, .. } => {
                 if let Some(e) = executor {
                     self.expr(e);
@@ -174,11 +179,12 @@ impl<'a> Walk<'a> {
                 self.block(then);
                 self.exprs(else_.as_deref());
             }
-            ExprKind::While { cond, body } => {
+            ExprKind::While { cond, body, invariant } => {
                 self.cond(cond);
+                self.exprs(invariant.as_deref());
                 self.block(body);
             }
-            ExprKind::For { binder, ty, binding, iter, body } => {
+            ExprKind::For { binder, ty, binding, iter, body, invariant } => {
                 match binding {
                     ForTarget::Name(name) => {
                         let kind = match binder {
@@ -190,6 +196,7 @@ impl<'a> Walk<'a> {
                     ForTarget::Unpack { targets, .. } => self.unpacked(targets),
                 }
                 self.expr(iter);
+                self.exprs(invariant.as_deref());
                 self.block(body);
             }
             ExprKind::Match { scrutinee, arms } => {

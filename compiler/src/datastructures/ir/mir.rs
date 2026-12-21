@@ -577,6 +577,22 @@ pub enum ObligationReason {
     Field { field: String, declared: (ModuleId, Span), construction: bool },
     /// the postcondition of the function `func` (D214), declared at `declared`, at a normal return
     Return { func: String, declared: (ModuleId, Span) },
+    /// the condition of the statement `ensure` (D215) where it is written
+    Ensure,
+    /// the invariant of a loop (D215), declared at `declared`, at the site `site` of the loop
+    Invariant { declared: (ModuleId, Span), site: InvariantSite },
+}
+
+/// Where a loop invariant is an obligation (D215). Together the sites `Entry` and `Iteration` cover every edge into the
+/// loop's head, so the invariant holds at the head whenever they are proven.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvariantSite {
+    /// before the loop: the invariant must hold when the loop starts
+    Entry,
+    /// where an iteration ends and the next one starts: the end of the body, or a `continue` (`by_continue`)
+    Iteration { by_continue: bool },
+    /// the head of the loop: not checked, it holds by the obligations of the other sites; a fact from here on
+    Head,
 }
 
 /// How a member of a destruction group whose value has been partially moved out takes part in the protocol

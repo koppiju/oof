@@ -116,8 +116,9 @@ impl<'p> Checker<'p> {
             (ast::ExprKind::List(xs), Some(literal_init)) => {
                 return self.infer_list_literal_args(def, literal_init, xs, t, init);
             }
-            (ast::ExprKind::For { binder, ty, binding, iter, body }, Some(literal_init)) => {
-                let parts = ForParts { binder: *binder, ty: ty.as_ref(), binding, iter, body };
+            (ast::ExprKind::For { binder, ty, binding, iter, body, invariant }, Some(literal_init)) => {
+                let invariant = invariant.as_deref();
+                let parts = ForParts { binder: *binder, ty: ty.as_ref(), binding, iter, body, invariant };
                 return self.infer_for_args(def, literal_init, parts, t, init);
             }
             _ => {}

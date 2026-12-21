@@ -59,6 +59,7 @@ impl Checker<'_> {
             globals: GlobalUse::Immutable,
             what: "the condition of a field",
             arithmetic: false,
+            locals: None,
         }
     }
 

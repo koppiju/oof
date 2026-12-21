@@ -12,6 +12,8 @@
 
 mod calls;
 
+use std::cell::RefCell;
+
 use super::Checker;
 use super::types::int_suffix_ty;
 use crate::datastructures::ir::ast::{self, BinOp, DeclModifier, UnOp};
@@ -39,6 +41,19 @@ pub(super) struct CondScope {
     /// whether the condition may compute with `+`, `-`, `*`, `/`, `%` (preconditions: they are established at each
     /// call, where the arithmetic is shown to be defined)
     pub arithmetic: bool,
+    /// for a condition proven where it is written in a body (`ensure`, a loop invariant; D215): the visible locals it
+    /// names, collected as they are found, each one an argument of the condition ([`TermBase::Arg`]); `None` for the
+    /// other conditions
+    pub locals: Option<RefCell<Vec<ClaimRead>>>,
+}
+
+/// A local that a condition in a body reads ([`CondScope::locals`]): the local, the expression reading it and its
+/// type (a lock binding reads its target).
+#[derive(Clone, Copy)]
+pub(super) struct ClaimRead {
+    pub local: LocalId,
+    pub expr: ExprId,
+    pub ty: TyId,
 }
 
 /// Which globals a condition may read.
@@ -62,7 +77,12 @@ const POSTCONDITION: &str = "a postcondition";
 
 /// What a condition may contain (a note of the errors about the parts outside of it).
 fn fragment(scope: &CondScope) -> &'static str {
-    if scope.what == POSTCONDITION {
+    if scope.locals.is_some() {
+        "a condition proven where it is written can compare the variables visible there (also their fields and \
+         `.len`), literals, globals, results of `@pure` functions and integer values computed from them with `+`, `-`, \
+         `*`, `/`, `%`, using `==`, `!=`, `<`, `<=`, `>`, `>=`, and combine comparisons with `&&`, `||` and `!`; the \
+         compiler proves it without running it, so it must stay in this fragment"
+    } else if scope.what == POSTCONDITION {
         "a postcondition can compare the result (the function's name), the parameters (also their fields and \
          `.len`), literals, globals, results of `@pure` functions and integer values computed from them with `+`, \
          `-`, `*`, `/`, `%`, using `==`, `!=`, `<`, `<=`, `>`, `>=`, and combine comparisons with `&&`, `||` and `!`; \
@@ -120,6 +140,7 @@ impl Checker<'_> {
             globals: GlobalUse::Immutable,
             what: "the condition of a variable",
             arithmetic: false,
+            locals: None,
         };
         self.lower_condition(cond, &scope)
     }
@@ -137,7 +158,14 @@ impl Checker<'_> {
         for (i, p) in fsig.iter().flat_map(|s| &s.params).enumerate() {
             names.push((p.name.clone(), TermBase::Arg(i as u32 + offset), p.ty));
         }
-        CondScope { names, fields: Vec::new(), globals: GlobalUse::Any, what: "a precondition", arithmetic: true }
+        CondScope {
+            names,
+            fields: Vec::new(),
+            globals: GlobalUse::Any,
+            what: "a precondition",
+            arithmetic: true,
+            locals: None,
+        }
     }
 
     /// The postcondition `ensure e` of the function `def` (D214): it may use what the preconditions may (`scope`) and
@@ -250,6 +278,7 @@ impl Checker<'_> {
             globals: GlobalUse::None,
             what: "a function type",
             arithmetic: true,
+            locals: None,
         };
         let conds = params.iter().map(|p| p.cond.as_ref().and_then(|c| self.lower_condition(c, &scope)).map(|c| c.expr));
         let conds = conds.collect();
@@ -515,9 +544,9 @@ impl Checker<'_> {
         use ast::ExprKind as K;
         match &e.kind {
             K::Paren(x) => self.cond_place(x, scope),
-            K::This => self.cond_name("this", e.span, scope),
+            K::This => self.cond_name("this", e, scope),
             K::Path { path, type_args } if path.segments.len() == 1 && type_args.is_empty() => {
-                self.cond_name(&path.segments[0].name, e.span, scope)
+                self.cond_name(&path.segments[0].name, e, scope)
             }
             K::Unary { op: UnOp::Deref, operand } => {
                 let (base, mut path, ty) = self.cond_place(operand, scope)?;
@@ -576,10 +605,17 @@ impl Checker<'_> {
         }
     }
 
-    /// The name `name` in a condition: one of the scope's names or a global.
-    fn cond_name(&mut self, name: &str, span: Span, scope: &CondScope) -> Lowered<(TermBase, Vec<TermStep>, TyId)> {
+    /// The name `name` (written as `e`) in a condition: one of the scope's names, a visible local (for a condition in
+    /// a body) or a global.
+    fn cond_name(&mut self, name: &str, e: &ast::Expr, scope: &CondScope) -> Lowered<(TermBase, Vec<TermStep>, TyId)> {
+        let span = e.span;
         if let Some((_, base, ty)) = scope.names.iter().find(|(n, ..)| n == name) {
             return Ok((*base, Vec::new(), *ty));
+        }
+        if let Some(reads) = &scope.locals
+            && let Some(found) = self.claim_read(name, e, reads)
+        {
+            return found;
         }
         if let Some((_, index, ty)) = scope.fields.iter().find(|(n, ..)| n == name) {
             return Ok((TermBase::Var, vec![TermStep::Field { index: *index, name: name.to_string() }], *ty));
@@ -591,9 +627,10 @@ impl Checker<'_> {
         let fields = scope.fields.iter().map(|(n, ..)| n);
         let names: Vec<String> = scope.names.iter().map(|(n, ..)| n).chain(fields).map(|n| format!("`{n}`")).collect();
         let Some(d) = global else {
-            let note = match names.is_empty() {
-                true => format!("{} can use literals only", scope.what),
-                false => format!("{} can use {}", scope.what, names.join(", ")),
+            let note = match (scope.locals.is_some(), names.is_empty()) {
+                (true, _) => format!("{} can use the variables visible where it is written and globals", scope.what),
+                (false, true) => format!("{} can use literals only", scope.what),
+                (false, false) => format!("{} can use {}", scope.what, names.join(", ")),
             };
             let d = self
                 .err(span, format!("cannot find `{name}` in this condition"))
@@ -629,6 +666,30 @@ impl Checker<'_> {
         }
         let ty = self.static_tys.get(&d).copied().unwrap_or(self.common.error);
         Ok((TermBase::Global(d), Vec::new(), ty))
+    }
+
+    /// The local `name` (written as `e`) that a condition in a body reads, as an argument of the condition: the
+    /// reading expression is checked like a use of the name (a lambda cannot capture it) and added to `reads` once.
+    /// `None` if no local of that name is visible.
+    fn claim_read(
+        &mut self,
+        name: &str,
+        e: &ast::Expr,
+        reads: &RefCell<Vec<ClaimRead>>,
+    ) -> Option<Lowered<(TermBase, Vec<TermStep>, TyId)>> {
+        let l = if name == "this" { self.b.this_local } else { self.b.lookup(name) }?;
+        if self.b.is_capture(l) {
+            self.capture_error(name, e.span, e.id);
+            return Some(Err(Reported));
+        }
+        if let Some(i) = reads.borrow().iter().position(|r| r.local == l) {
+            return Some(Ok((TermBase::Arg(i as u32), Vec::new(), reads.borrow()[i].ty)));
+        }
+        let expr = self.local_expr(l, e.span, e.id);
+        let ty = self.ety(expr);
+        let mut reads = reads.borrow_mut();
+        reads.push(ClaimRead { local: l, expr, ty });
+        Some(Ok((TermBase::Arg(reads.len() as u32 - 1), Vec::new(), ty)))
     }
 
     /// Reports that the condition of a variable reads through a link at `e`.

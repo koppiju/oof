@@ -11,7 +11,7 @@
 //!   is harmless because its elements need no destruction if the loop is left early (`return`, a thrown error).
 
 use super::Builder;
-use crate::datastructures::ir::hir::{Collect, ExprId};
+use crate::datastructures::ir::hir::{Claim, Collect, ExprId};
 use crate::datastructures::ir::mir::{Local, Operand, Place, Projection, Rvalue, StatementKind};
 use crate::datastructures::types::ty::TyKind;
 
@@ -26,9 +26,11 @@ pub(super) enum Collector {
 
 /// The body of a `for` loop and the collection its values go to (`None`: the values are discarded).
 #[derive(Debug, Clone)]
-pub(super) struct ForBody {
+pub(super) struct ForBody<'h> {
     pub expr: ExprId,
     pub collector: Option<Collector>,
+    /// the loop's invariant (D215)
+    pub invariant: Option<&'h Claim>,
 }
 
 impl Builder<'_, '_> {

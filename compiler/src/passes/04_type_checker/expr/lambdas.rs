@@ -229,7 +229,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Reports the use of `name`, a local of the code around a lambda, inside the lambda.
-    pub(super) fn capture_error(&mut self, name: &str, span: Span, origin: ast::NodeId) -> ExprId {
+    pub(crate) fn capture_error(&mut self, name: &str, span: Span, origin: ast::NodeId) -> ExprId {
         let d = self
             .err(span, format!("a lambda cannot capture `{}` from the enclosing code", name))
             .note("lambdas capture nothing: they are plain functions without an environment")

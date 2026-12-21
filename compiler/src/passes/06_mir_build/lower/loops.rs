@@ -5,7 +5,7 @@ use super::Builder;
 use super::collect::ForBody;
 use super::scopes::{ConsumedSeq, LoopCx, ScopeKind};
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::hir::{Collect, ElemAccess, ExprId, ForIter, Intrinsic, LocalId, PatId};
+use crate::datastructures::ir::hir::{Claim, Collect, ElemAccess, ExprId, ForIter, Intrinsic, LocalId, PatId};
 use crate::datastructures::ir::mir::{
     BlockId, Callee, Const, Local, Operand, Place, Projection, Rvalue, StatementKind,
 };
@@ -25,7 +25,7 @@ enum ElemMode {
 }
 
 /// Whether a counting loop includes its last value `hi`.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum RangeEnd {
     /// `lo..hi`
     Excluded,
@@ -33,6 +33,18 @@ enum RangeEnd {
     Included,
     /// a `Range` value: included if the operand (its field `inclusive`) is true
     Flag(Operand),
+}
+
+/// The latch of a counting loop: at the end of an iteration it leaves the loop after the last value of an end that
+/// may be included (to `exit`), and counts `counter` up by `one`; the next iteration starts at `header`.
+#[derive(Debug, Clone)]
+pub(super) struct CountLatch {
+    pub counter: Local,
+    last: Local,
+    end: RangeEnd,
+    one: Const,
+    pub header: BlockId,
+    exit: BlockId,
 }
 
 /// The blocks of a `for` loop: the condition (`header`), the increment (`latch`, target of `continue`) and the
@@ -58,17 +70,17 @@ impl Builder<'_, '_> {
         self.push(StatementKind::Assign(c.clone(), Rvalue::Binary(BinOp::Add, Operand::Copy(c), one)));
     }
 
-    /// `for x in iter { body }`; a collecting loop (`collect`) writes its collection into `dest`.
+    /// `for x in iter [ensure invariant] { body }`; a collecting loop (`collect`) writes its collection into `dest`.
     pub(super) fn for_into(
         &mut self,
         dest: &Place,
-        binding: LocalId,
-        iter: &ForIter,
+        (binding, iter): (LocalId, &ForIter),
         body: ExprId,
         collect: Option<Collect>,
+        invariant: Option<&Claim>,
     ) {
         self.push_scope(ScopeKind::Block);
-        let body = ForBody { expr: body, collector: self.start_collection(dest, collect) };
+        let body = ForBody { expr: body, collector: self.start_collection(dest, collect), invariant };
         let body = &body;
         let blocks = LoopBlocks { header: self.new_block(), latch: self.new_block(), exit: self.new_block() };
         match iter {
@@ -150,13 +162,20 @@ impl Builder<'_, '_> {
         body: &ForBody,
         blocks: LoopBlocks,
     ) {
-        self.goto(blocks.header);
-        self.cur = blocks.header;
+        let bty = self.hir.local(binding).ty;
+        let one = match self.kind(bty) {
+            TyKind::Char => Const::Char(1),
+            _ => Const::Int { value: 1, ty: bty },
+        };
+        let latch = CountLatch { counter: i, last: h, end, one, header: blocks.header, exit: blocks.exit };
+        let inv = self.loop_invariant(body.invariant, Some((binding, latch.clone())));
+        self.enter_loop(inv.as_deref(), blocks.header);
         let (cur, last) = (Operand::Copy(Place::local(i)), Operand::Copy(Place::local(h)));
         let body_bb = self.new_block();
-        self.test_counter(&cur, &last, &end, body_bb, blocks.exit);
+        self.test_counter(&cur, &last, &latch.end, body_bb, blocks.exit);
         self.cur = body_bb;
-        let lp = LoopCx { break_bb: blocks.exit, continue_bb: blocks.latch, dest: None, depth: self.scopes.len() };
+        let depth = self.scopes.len();
+        let lp = LoopCx { break_bb: blocks.exit, continue_bb: blocks.latch, dest: None, depth, invariant: inv.clone() };
         self.in_loop(lp, |this| {
             this.push_scope(ScopeKind::Block);
             let l = this.declare(binding);
@@ -164,21 +183,25 @@ impl Builder<'_, '_> {
             this.for_body(body);
             this.pop_scope();
         });
-        self.goto(blocks.latch);
-        self.cur = blocks.latch;
-        if !matches!(end, RangeEnd::Excluded) {
-            let at_last = self.compare(BinOp::Eq, cur, last);
+        self.next_iteration(inv.as_deref(), self.end_of_body(body.expr), false, blocks.latch);
+        // (an invariant that reads the counter runs the latch on every path into the next iteration itself)
+        if inv.is_none_or(|inv| !inv.runs_latch()) {
+            self.cur = blocks.latch;
+            self.count_latch(&latch);
+            self.goto(blocks.header);
+        }
+    }
+
+    /// The latch `l` of a counting loop, from the current block: the exit after the last value of an included end,
+    /// then the increment.
+    pub(super) fn count_latch(&mut self, l: &CountLatch) {
+        if !matches!(l.end, RangeEnd::Excluded) {
+            let at_last = self.compare(BinOp::Eq, Operand::Copy(Place::local(l.counter)), Operand::Copy(Place::local(l.last)));
             let inc = self.new_block();
-            self.branch(at_last, blocks.exit, inc);
+            self.branch(at_last, l.exit, inc);
             self.cur = inc;
         }
-        let bty = self.hir.local(binding).ty;
-        let one = match self.kind(bty) {
-            TyKind::Char => Const::Char(1),
-            _ => Const::Int { value: 1, ty: bty },
-        };
-        self.increment(i, Operand::Const(one));
-        self.goto(blocks.header);
+        self.increment(l.counter, Operand::Const(l.one.clone()));
     }
 
     /// The test of a counting loop's header: `cur < last` (`cur <= last` for an included end), and for an end that a
@@ -208,13 +231,13 @@ impl Builder<'_, '_> {
     ) {
         let s = self.declare(state);
         self.temp_scope(|this| this.expr_into(&Place::local(s), init));
-        self.goto(blocks.header);
-        self.cur = blocks.header;
+        let inv = self.loop_invariant(body.invariant, None);
+        self.enter_loop(inv.as_deref(), blocks.header);
         let (depth, fail) = self.enter_pattern(pat, next);
-        let lp = LoopCx { break_bb: blocks.exit, continue_bb: blocks.latch, dest: None, depth };
+        let lp = LoopCx { break_bb: blocks.exit, continue_bb: blocks.latch, dest: None, depth, invariant: inv.clone() };
         self.in_loop(lp, |this| this.for_body(body));
         self.cleanup(depth);
-        self.goto(blocks.latch);
+        self.next_iteration(inv.as_deref(), self.end_of_body(body.expr), false, blocks.latch);
         self.leave_failed_pattern(depth, fail);
         self.goto(blocks.exit);
         self.cur = blocks.latch;
@@ -228,8 +251,8 @@ impl Builder<'_, '_> {
         self.push(StatementKind::Assign(Place::local(idx), Rvalue::Use(self.usize_const(0))));
         // a copying loop reads the length once: no link keeps the body from changing the container
         let fixed_len = (mode == ElemMode::Copy).then(|| self.len_of(&base));
-        self.goto(blocks.header);
-        self.cur = blocks.header;
+        let inv = self.loop_invariant(body.invariant, None);
+        self.enter_loop(inv.as_deref(), blocks.header);
         let len = fixed_len.unwrap_or_else(|| self.len_of(&base));
         if mode == ElemMode::Move {
             let seq = ConsumedSeq { base: base.clone(), idx, len };
@@ -245,7 +268,8 @@ impl Builder<'_, '_> {
         self.branch(c, body_bb, done);
         self.cur = body_bb;
         let elem = base.project(Projection::Index(idx));
-        let lp = LoopCx { break_bb: brk, continue_bb: blocks.latch, dest: None, depth: self.scopes.len() };
+        let depth = self.scopes.len();
+        let lp = LoopCx { break_bb: brk, continue_bb: blocks.latch, dest: None, depth, invariant: inv.clone() };
         self.in_loop(lp, |this| {
             this.push_scope(ScopeKind::Block);
             let l = this.declare(binding);
@@ -269,7 +293,7 @@ impl Builder<'_, '_> {
             this.for_body(body);
             this.pop_scope();
         });
-        self.goto(blocks.latch);
+        self.next_iteration(inv.as_deref(), self.end_of_body(body.expr), false, blocks.latch);
         self.cur = blocks.latch;
         self.increment(idx, self.usize_const(1));
         self.goto(blocks.header);

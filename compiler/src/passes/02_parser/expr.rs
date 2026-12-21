@@ -272,6 +272,7 @@ impl Parser {
                     | Break
                     | Continue
                     | Discard
+                    | Ensure
                     | False
                     | Fn
                     | For
@@ -853,7 +854,11 @@ impl Parser {
                 Ok(mk(ExprKind::Sizeof(ty), self.span_from(lo)))
             }
             TokenKind::Keyword(Keyword::Fn) => Err(self.reject_fn_lambda()),
-            TokenKind::Keyword(Keyword::Ensure) => Err(self.reject_ensure_statement()),
+            TokenKind::Keyword(Keyword::Ensure) => {
+                self.bump();
+                let cond = self.expr()?;
+                Ok(mk(ExprKind::Ensure(Box::new(cond)), self.span_from(lo)))
+            }
             TokenKind::Keyword(Keyword::Assume) => {
                 self.bump();
                 let cond = self.expr()?;
@@ -1072,18 +1077,6 @@ impl Parser {
         Fatal
     }
 
-    /// `ensure` where an expression or statement starts: only the postcondition after a signature exists (D214).
-    fn reject_ensure_statement(&mut self) -> Fatal {
-        let span = self.span();
-        self.error_hint(
-            "`ensure` is not a statement: it follows the signature of a function as its postcondition \
-             (`u32 f(u32 a) ensure f > a { .. }`)",
-            span,
-            "test the condition with `if`, or check it at run time with `assume`",
-        );
-        Fatal
-    }
-
     /// `oof::E [!!]` or `oof e [!!]`. The operand of `oof e` extends as far to the right as possible; a `!!` directly
     /// after it belongs to the `oof` expression.
     fn oof(&mut self) -> PResult<Expr> {
@@ -1138,13 +1131,15 @@ impl Parser {
             TokenKind::Keyword(Keyword::If) => return self.if_expr(),
             TokenKind::Keyword(Keyword::Loop) => {
                 self.bump();
-                ExprKind::Loop { body: self.block()? }
+                let invariant = self.ensure_clause()?;
+                ExprKind::Loop { body: self.block()?, invariant }
             }
             TokenKind::Keyword(Keyword::While) => {
                 self.bump();
                 let cond = self.cond()?;
+                let invariant = self.ensure_clause()?;
                 let body = self.block()?;
-                ExprKind::While { cond: Box::new(cond), body }
+                ExprKind::While { cond: Box::new(cond), body, invariant }
             }
             TokenKind::Keyword(Keyword::For) => self.for_expr()?,
             TokenKind::Keyword(Keyword::Match) => self.match_expr()?,
@@ -1222,7 +1217,7 @@ impl Parser {
         Ok(Cond::Expr(self.expr()?))
     }
 
-    /// `for [mut | & | &mut] [T] x in e { }`. A `&` starts the binder `&x` / `&mut x` only if the name and `in`
+    /// `for [mut | & | &mut] [T] x in e [ensure invariant] { }`. A `&` starts the binder `&x` / `&mut x` only if the name and `in`
     /// follow; otherwise it starts the type of the loop variable (`for &mut Node n in ..`).
     fn for_expr(&mut self) -> PResult<ExprKind> {
         self.expect_kw(Keyword::For)?;
@@ -1237,8 +1232,9 @@ impl Parser {
             let binding = self.for_unpack_targets()?;
             self.expect_kw(Keyword::In)?;
             let iter = self.expr()?;
+            let invariant = self.ensure_clause()?;
             let body = self.block()?;
-            return Ok(ExprKind::For { binder, ty: None, binding, iter: Box::new(iter), body });
+            return Ok(ExprKind::For { binder, ty: None, binding, iter: Box::new(iter), body, invariant });
         }
         let ty = if self.at_ident() && self.nth_is_kw(1, Keyword::In) { None } else { Some(self.ty()?) };
         let binding = ForTarget::Name(self.expect_ident()?);
@@ -1247,8 +1243,9 @@ impl Parser {
         if let ExprKind::In { .. } = iter.kind {
             self.report_membership_as_sequence(iter.span);
         }
+        let invariant = self.ensure_clause()?;
         let body = self.block()?;
-        Ok(ExprKind::For { binder, ty, binding, iter: Box::new(iter), body })
+        Ok(ExprKind::For { binder, ty, binding, iter: Box::new(iter), body, invariant })
     }
 
     /// At `&` of `&x in`, `&mut x in` or `&(a, b) in`.

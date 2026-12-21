@@ -20,6 +20,19 @@ use crate::datastructures::span::Span;
 
 use std::collections::{BTreeSet, HashMap};
 
+/// A condition the compiler proves statically where it is written (D215): the condition of `ensure c` or a loop
+/// invariant. Its terms read the places of the expressions `reads` as its arguments: [`TermBase::Arg`]`(i)` is the
+/// place of `reads[i]`, a local (possibly dereferenced, for a lock binding or a captured variable). The reads are
+/// ordinary sub-expressions, so every pass that renames, captures or lifts locals sees them; they are never
+/// evaluated.
+///
+/// [`TermBase::Arg`]: crate::datastructures::types::conditions::TermBase::Arg
+#[derive(Debug, Clone)]
+pub struct Claim {
+    pub cond: Condition,
+    pub reads: Vec<ExprId>,
+}
+
 /// A local variable (parameter, binding or temporary) of a body: an index into [`Body::locals`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LocalId(pub u32);
@@ -375,6 +388,8 @@ pub enum ExprKind {
     /// `assume cond` (type `u0`): `cond` is a `u1` expression without side effects, checked at run time and a fact
     /// for the static analyses afterwards (D104)
     Assume(ExprId),
+    /// `ensure cond` (type `u0`, D215): the condition must be proven statically; it is a fact afterwards
+    Ensure(Box<Claim>),
     Binary { op: BinOp, lhs: ExprId, rhs: ExprId },
     /// `place = value`, `place op= value`; `joint`: the write is part of a joint assignment (D240)
     Assign { op: Option<BinOp>, place: ExprId, value: ExprId, joint: Joint },
@@ -409,11 +424,13 @@ pub enum ExprKind {
     Unwrap(ExprId),
 
     If { cond: Cond, then: ExprId, else_: Option<ExprId> },
-    Loop { body: ExprId },
-    While { cond: Cond, body: ExprId },
+    /// `invariant`: the loop invariant (D215), proven on entry and kept by every iteration
+    Loop { body: ExprId, invariant: Option<Box<Claim>> },
+    While { cond: Cond, body: ExprId, invariant: Option<Box<Claim>> },
     /// `collect`: how a `for` whose body has a value collects the values (D65); the expression then has the type of
-    /// the collection, otherwise `u0`
-    For { binding: LocalId, iter: ForIter, body: ExprId, collect: Option<Collect> },
+    /// the collection, otherwise `u0`. In a loop over a range the invariant may read `binding`: at the loop's head it
+    /// is the value of the next iteration
+    For { binding: LocalId, iter: ForIter, body: ExprId, collect: Option<Collect>, invariant: Option<Box<Claim>> },
     Match { scrutinee: ExprId, arms: Vec<Arm> },
     /// `lock p as [mut] v, .. { body }`: all targets are locked together; each binding is a link (`&T` / `&mut T`)
     /// to its place
@@ -508,7 +525,6 @@ impl ExprKind {
             | ExprKind::Coerce { expr: x, .. }
             | ExprKind::Field { base: x, .. }
             | ExprKind::Unwrap(x)
-            | ExprKind::Loop { body: x, .. }
             | ExprKind::Lambda { body: x, .. }
             | ExprKind::Spawn { executor: Some(Executor { handle: x, .. }), .. }
             | ExprKind::Throw(x)
@@ -543,11 +559,17 @@ impl ExprKind {
                 e(then);
                 else_.iter_mut().for_each(e)
             }
-            ExprKind::While { cond: c, body, .. } => {
-                cond(c, e, p);
+            ExprKind::Ensure(claim) => claim.reads.iter_mut().for_each(e),
+            ExprKind::Loop { body, invariant } => {
+                invariant.iter_mut().flat_map(|c| &mut c.reads).for_each(&mut *e);
                 e(body)
             }
-            ExprKind::For { iter, body, .. } => {
+            ExprKind::While { cond: c, body, invariant } => {
+                cond(c, e, p);
+                invariant.iter_mut().flat_map(|c| &mut c.reads).for_each(&mut *e);
+                e(body)
+            }
+            ExprKind::For { iter, body, invariant, .. } => {
                 match iter {
                     ForIter::Range { lo, hi, .. } => {
                         e(lo);
@@ -560,6 +582,7 @@ impl ExprKind {
                         p(pat)
                     }
                 }
+                invariant.iter_mut().flat_map(|c| &mut c.reads).for_each(&mut *e);
                 e(body)
             }
             ExprKind::Match { scrutinee, arms } => {
@@ -651,6 +674,7 @@ impl ExprKind {
             | ExprKind::Discard(_)
             | ExprKind::Leak(_)
             | ExprKind::Assume(_)
+            | ExprKind::Ensure(_)
             | ExprKind::Binary { .. }
             | ExprKind::Assign { .. }
             | ExprKind::Cast(_)
@@ -679,6 +703,17 @@ impl ExprKind {
             | ExprKind::PanicNamed(_)
             | ExprKind::Unreachable(_)
             | ExprKind::Error => {}
+        }
+    }
+
+    /// The condition the expression proves statically (D215): that of `ensure`, or a loop's invariant.
+    pub fn claim_mut(&mut self) -> Option<&mut Claim> {
+        match self {
+            ExprKind::Ensure(c) => Some(c),
+            ExprKind::Loop { invariant, .. } | ExprKind::While { invariant, .. } | ExprKind::For { invariant, .. } => {
+                invariant.as_deref_mut()
+            }
+            _ => None,
         }
     }
 

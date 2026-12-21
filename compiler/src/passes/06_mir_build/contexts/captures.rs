@@ -26,7 +26,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crate::datastructures::ir::hir::{
-    BindingMode, Body, CaptureMode, Coercion, Cond, ElemAccess, ExprId, ExprKind, ForIter, Intrinsic, LocalId, PatId,
+    BindingMode, Body, CaptureMode, Claim, Coercion, Cond, ElemAccess, ExprId, ExprKind, ForIter, Intrinsic, LocalId, PatId,
     PatKind,
 };
 use crate::datastructures::span::Span;
@@ -234,6 +234,13 @@ impl Classifier<'_, '_> {
         }
     }
 
+    /// The places a loop invariant reads (it is never evaluated).
+    fn walk_claim(&mut self, claim: Option<&Claim>) {
+        if let Some(c) = claim {
+            self.walk_all(&c.reads, Use::Read);
+        }
+    }
+
     fn walk_cond(&mut self, c: &Cond) {
         match c {
             Cond::Expr(e) => self.walk(*e, Use::Value),
@@ -334,11 +341,18 @@ impl Classifier<'_, '_> {
                     self.walk(*x, u);
                 }
             }
-            ExprKind::While { cond, body, .. } => {
-                self.walk_cond(cond);
+            // a condition proven statically reads its places, it is never evaluated
+            ExprKind::Ensure(claim) => self.walk_all(&claim.reads, Use::Read),
+            ExprKind::Loop { body, invariant } => {
+                self.walk_claim(invariant.as_deref());
                 self.walk(*body, Use::Value)
             }
-            ExprKind::For { iter, body, .. } => {
+            ExprKind::While { cond, body, invariant } => {
+                self.walk_cond(cond);
+                self.walk_claim(invariant.as_deref());
+                self.walk(*body, Use::Value)
+            }
+            ExprKind::For { iter, body, invariant, .. } => {
                 match iter {
                     ForIter::Range { lo, hi, .. } => self.walk_all(&[*lo, *hi], Use::Value),
                     ForIter::Elements { seq, access } => {
@@ -352,6 +366,7 @@ impl Classifier<'_, '_> {
                     ForIter::Consume { seq } | ForIter::RangeValue { range: seq } => self.walk(*seq, Use::Value),
                     ForIter::Next { init, next, .. } => self.walk_all(&[*init, *next], Use::Value),
                 }
+                self.walk_claim(invariant.as_deref());
                 self.walk(*body, Use::Value)
             }
             ExprKind::Lock { targets, body } => {

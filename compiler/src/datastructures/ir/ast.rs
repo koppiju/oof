@@ -628,6 +628,9 @@ pub enum ExprKind {
     /// `assume cond`: the condition is checked at run time (a panic if it is false) and is a fact for the static
     /// analyses afterwards (D104)
     Assume(Box<Expr>),
+    /// `ensure cond` (D215): the condition must be proven statically, it is never checked at run time; it is a fact
+    /// afterwards
+    Ensure(Box<Expr>),
     /// `unreachable` or `unreachable("reason")` (type `never`): a site the program claims is never reached. The
     /// compiler tries to prove it; otherwise it is a runtime check (`N`) that panics with the reason
     Unreachable { reason: Option<String> },
@@ -663,10 +666,20 @@ pub enum ExprKind {
     Catch { expr: Box<Expr>, handler: CatchHandler },
 
     If { cond: Box<Cond>, then: Block, else_: Option<Box<Expr>> },
-    While { cond: Box<Cond>, body: Block },
-    Loop { body: Block },
-    /// `for [mut | & | &mut] [T] x in iter { body }`, `for [& | &mut] (a, b) in iter { body }`
-    For { binder: ForBinder, ty: Option<Type>, binding: ForTarget, iter: Box<Expr>, body: Block },
+    /// `while cond [ensure invariant] { body }`; the loop invariant (D215) is proven on entry and kept by every
+    /// iteration
+    While { cond: Box<Cond>, body: Block, invariant: Option<Box<Expr>> },
+    /// `loop [ensure invariant] { body }`
+    Loop { body: Block, invariant: Option<Box<Expr>> },
+    /// `for [mut | & | &mut] [T] x in iter [ensure invariant] { body }`, `for [& | &mut] (a, b) in iter { body }`
+    For {
+        binder: ForBinder,
+        ty: Option<Type>,
+        binding: ForTarget,
+        iter: Box<Expr>,
+        body: Block,
+        invariant: Option<Box<Expr>>,
+    },
     Match { scrutinee: Box<Expr>, arms: Vec<MatchArm> },
     /// `lock place as [mut] name {, place as [mut] name} { .. }`
     Lock { targets: Vec<LockTarget>, body: Block },

@@ -42,6 +42,7 @@ mod access;
 mod assume;
 mod buffers;
 mod calls;
+mod claims;
 mod collect;
 mod conditions;
 mod concurrency;

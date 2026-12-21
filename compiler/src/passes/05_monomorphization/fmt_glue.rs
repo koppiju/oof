@@ -213,7 +213,7 @@ impl Mono<'_> {
         self.flush(b, &mut item);
         let body = b.block(item.stmts, None, unit);
         let iter = ForIter::Elements { seq: place, access: ElemAccess::Link { mutable: false } };
-        let lp = b.expr(ExprKind::For { binding: e, iter, body, collect: None }, unit);
+        let lp = b.expr(ExprKind::For { binding: e, iter, body, collect: None, invariant: None }, unit);
         w.stmts.push(Stmt::Expr(lp));
         w.pieces.push(Piece::Text(b"]".to_vec()));
     }

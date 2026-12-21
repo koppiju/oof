@@ -216,9 +216,9 @@ impl Parser {
     // Functions
     // --------------------------------------------------------------------------------------------
 
-    /// An optional clause `ensure cond`: a condition the compiler proves statically (D214). After a function's
-    /// signature it is the postcondition.
-    fn ensure_clause(&mut self) -> PResult<Option<Box<Expr>>> {
+    /// An optional clause `ensure cond`: a condition the compiler proves statically (D214, D215). After a function's
+    /// signature it is the postcondition, after the head of a loop its invariant.
+    pub(super) fn ensure_clause(&mut self) -> PResult<Option<Box<Expr>>> {
         if !self.eat_kw(Keyword::Ensure) {
             return Ok(None);
         }

@@ -7,6 +7,7 @@ mod assume;
 mod blocks;
 mod calls;
 mod capabilities;
+mod claims;
 mod collect;
 mod collections;
 mod conditions;

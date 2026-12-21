@@ -33,6 +33,9 @@ impl Mono<'_> {
         for i in 0..body.exprs.len() {
             let ty = body.exprs[i].ty;
             let mut kind = std::mem::replace(&mut body.exprs[i].kind, ExprKind::Error);
+            if let Some(claim) = kind.claim_mut() {
+                self.concrete_cond(&mut claim.cond.expr, args);
+            }
             match &mut kind {
                 ExprKind::Call { callee, ty_args, args: call_args } if self.typed.cix.contains_key(callee) => {
                     let op = self.typed.cix[callee];

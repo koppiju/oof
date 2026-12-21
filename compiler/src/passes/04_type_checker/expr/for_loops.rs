@@ -16,6 +16,7 @@
 //! `for (a, b) in ..` unpacks each element, a tuple, as `a, b := elem` would (D153); `for &(a, b) in ..` binds links
 //! to the elements of each element (D145).
 
+use super::claims::LoopLocals;
 use super::collect::CollectInto;
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
@@ -34,6 +35,7 @@ pub(super) struct ForParts<'a> {
     pub(super) binding: &'a ast::ForTarget,
     pub(super) iter: &'a ast::Expr,
     pub(super) body: &'a ast::Block,
+    pub(super) invariant: Option<&'a ast::Expr>,
 }
 
 /// The element type of an owning container type: an array or a growable array.
@@ -79,6 +81,7 @@ impl<'p> Checker<'p> {
         }
         self.b.loops.push(LoopCx::new(false, None));
         self.b.push_scope();
+        let first = self.b.locals.len();
         let mutable = matches!(f.binder, ast::ForBinder::Value { mutable: true });
         let (l, unpacking) = match f.binding {
             ast::ForTarget::Name(name) => {
@@ -101,6 +104,8 @@ impl<'p> Checker<'p> {
             }
         };
         self.bind_next_pattern(&it, l);
+        let counts = matches!(it, ForIter::Range { .. } | ForIter::RangeValue { .. }) && unpacking.is_empty();
+        let invariant = self.loop_invariant(f.invariant, LoopLocals { first, counter: counts.then_some(l) });
         let body_ex = self.for_body_expect(into);
         let body_id = self.check_block(f.body, body_ex);
         self.prepend_stmts(body_id, unpacking);
@@ -111,7 +116,7 @@ impl<'p> Checker<'p> {
         }
         let count = if lp.has_break || lp.has_continue { None } else { self.iteration_count(f.iter, &it) };
         let (body_id, collect, ty) = self.collect_for(body_id, f.body.span, into, count);
-        self.add_expr(ExprKind::For { binding: l, iter: it, body: body_id, collect }, ty, span, origin)
+        self.add_expr(ExprKind::For { binding: l, iter: it, body: body_id, collect, invariant }, ty, span, origin)
     }
 
     /// Adds `stmts` before the statements of the block expression `block`.

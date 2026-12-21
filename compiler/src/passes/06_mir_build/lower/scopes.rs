@@ -5,7 +5,10 @@
 //! their exit: the release of held views and locks, one unelaborated destruction group of all their locals (book:
 //! `hbc/destruction.md`, "Destruction groups") and the `StorageDead`s.
 
+use std::rc::Rc;
+
 use super::Builder;
+use super::claims::LoopInvariant;
 use crate::datastructures::ir::hir::LocalId;
 use crate::datastructures::ir::mir::{BlockId, InstrId, Local, LocalDecl, LockMode, Place, RtKind, RtOpKind, StatementKind};
 use crate::datastructures::span::Span;
@@ -65,6 +68,8 @@ pub(super) struct LoopCx {
     pub dest: Option<Place>,
     /// number of scopes outside the loop: leaving the loop exits `scopes[depth..]`
     pub depth: usize,
+    /// the loop's invariant (D215): an obligation on every path into the next iteration
+    pub invariant: Option<Rc<LoopInvariant>>,
 }
 
 impl Builder<'_, '_> {

@@ -96,7 +96,7 @@ impl<'p> Checker<'p> {
         let binding = self.b.add_local("<element>", elem, false, LocalKind::Binding, span);
         let body = self.add_derived_expr(ExprKind::Local(binding), elem, e);
         let collect = Some(Collect::Buffer { filter: false });
-        self.add_derived_expr(ExprKind::For { binding, iter, body, collect }, to, e)
+        self.add_derived_expr(ExprKind::For { binding, iter, body, collect, invariant: None }, to, e)
     }
 
     /// Whether the conversion of the array `e` copies its elements: they are copy values and `e` is a place, which
