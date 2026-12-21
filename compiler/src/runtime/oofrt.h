@@ -359,7 +359,7 @@ static inline void oofrt_free(void *payload, unsigned header_words) {
  * registered in the table and so must not share a granule with another root: malloc aligns blocks of at least 16
  * bytes to 16. */
 static inline size_t oofrt_block_size(size_t size, size_t align, unsigned header_words) {
-    _Static_assert(_Alignof(max_align_t) >= OOFRT_GRANULE, "malloc must align roots to granules");
+    _Static_assert(OOFPORT_MALLOC_ALIGN >= OOFRT_GRANULE, "malloc must align roots to granules");
     if (align > OOFRT_GRANULE) {
         oofrt_panic("over-aligned allocations are not supported", "<runtime>", 0, 0);
     }
