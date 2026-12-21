@@ -3,7 +3,8 @@
 ```text
 oofc build <file.oof> [options]     compile the program into an executable
 oofc check <file.oof> [options]     check the program without producing an executable
-oofc test <file.oof> [options]      build the program with its tests and run them
+oofc test <file.oof> [<test>] [--case <case>] [--budget=<time>] [options]
+                                    build the program with its tests and run them (or the one named)
 oofc lsp                            run the language server on standard input and output
 ```
 
@@ -51,6 +52,22 @@ The results go to standard output; the exit code is 0 if every test passed and 1
 errors. `oofc build` and `oofc check` leave the test functions out of the program (they are type-checked, and
 no code may call them).
 
+*Since 0.2.7 (preview)*, the command line is `oofc test <file.oof> [<test>] [--case <case>] [--budget=<time>]
+[options]`:
+
+- `<test>` runs only the test of that name (as the results name it).
+- [Parameterized tests](../../language-reference/book/items/functions.html#parameterized-tests) run once per case;
+  their line says how many (`test fib_grows ... ok (92 cases, every input)`). A failing case is shrunk and shown
+  with the command that reruns it.
+- `--case <case>` (with `<test>`) runs exactly one case of a parameterized test, with its output:
+  `oofc test src/main.oof fib_grows --case n=93`. The case gives every input as `name=value`, separated by commas:
+  integers in decimal, `true`/`false`, a `char` as its code, an enum value by its variant's name; for a global made
+  an input with `test::any()`, its name.
+- `--budget=<time>` is the time the cases of each test may take together (`10s`, `500ms`; default `10s`).
+- A test whose `ensure` the compiler does not prove fails, with a line that names the condition.
+
+Exit code 2 also means that `<test>` names no test, or `--case` comes without a test.
+
 ## `oofc lsp`
 
 Runs the language server; see [Editor support](editors.md). It takes no options.
@@ -61,7 +78,7 @@ Runs the language server; see [Editor support](editors.md). It takes no options.
 |---|---|
 | 0 | success (the report, if requested, was printed) |
 | 1 | the program has errors (or warnings with `--warnings=error`), the C compiler failed, or a test failed (`oofc test`) |
-| 2 | wrong usage: unknown command or option, missing file |
+| 2 | wrong usage: unknown command or option, missing file; `oofc test` with a test name that names no test |
 
 ## Output streams
 

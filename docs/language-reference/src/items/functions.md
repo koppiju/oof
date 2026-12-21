@@ -250,8 +250,9 @@ u8 main() {
 ## Test functions
 
 *Since 0.0.12 (preview).* A function marked `@test` is a test. It is a function of a module (not of an `impl`
-block, a trait or an `extern` block), takes no parameters, returns `u0`, has no error clause, and is neither
-`pub` nor `unsafe`. A test passes if it returns and fails if it panics.
+block, a trait or an `extern` block), returns `u0`, has no type parameters and no error clause, and is neither
+`pub` nor `unsafe`. A test passes if it returns and fails if it panics. A test may take parameters (*since 0.2.7,
+preview*): see [parameterized tests](#parameterized-tests).
 
 ```oof
 u32 div(u32 a, u32 b) !MathErr { .. }
@@ -267,3 +268,62 @@ Test functions are type-checked with the program, but they belong to it only whe
 [`oofc test`](../../../compiler-reference/book/commands.html#oofc-test) (and [`poof test`](../../../poof-reference/book/commands.html)) builds the program with them
 and runs each test in a process of its own, so that a panicking test does not stop the others, and reports every
 result. No code may call a test or take its address. A module built for testing needs no `main`.
+
+### Parameterized tests
+
+*Since 0.2.7 (preview).* A test with parameters is a property: the test runner chooses its inputs and runs it once
+per *case*. The preconditions of the parameters ([conditions](../conditions.md)) are its input space: the runner
+tries only inputs they admit.
+
+```oof
+u64 fib(u32 n) { .. }               // the n-th Fibonacci number
+
+@test
+u0 fib_grows(u32 n: n <= 100000) {
+    assume fib(n) <= fib(n + 1)
+}
+```
+
+- **Inputs.** A parameter is an integer, `u1`, `char` or an enum without payloads. Its precondition may compare it
+  with literals and the other parameters, with `+ - * / %`, `&&`, `||` and `!` (the runner evaluates it on the
+  inputs alone); anything else is an error at the parameter. A test has at most 16 inputs.
+- **Which cases run** is the argument of `@test`:
+
+  | Attribute | Cases |
+  |---|---|
+  | `@test` | every input if the parameters have at most 1024 combinations; otherwise the boundary values (the bounds, the values next to them, -1, 0 and 1) and then a seeded sample, 1024 in all |
+  | `@test(exhaustive)` | every input the preconditions admit (at most 2^20 combinations) |
+  | `@test(sample = N, seed = S)` | the boundary values and a sample of the seed `S`, `N` in all (every input if there are at most `N`); without `seed`, the seed of `@test` |
+
+  The cases depend on nothing but the inputs' types, the preconditions and the attribute: every run tries the same
+  ones, in the same order.
+- **Each case starts afresh.** It runs in a process of its own that initializes the globals, so a case never sees
+  what another one changed; its standard output is discarded (the rerun of a failing case shows it).
+- **Globals as inputs.** `limit = test::any()` ([`std.test`](../../../stdlib-reference/book/test.html)) makes the
+  mutable global `limit` an input like a parameter: the runner chooses its value for every case, restricted by the
+  global's type and [condition](../conditions.md). It is written as a statement of the test's body itself, once per
+  global; other globals keep their initial values, and a test gives a global a fixed value with a plain assignment.
+  `test::any()` anywhere else is an error.
+- **`assume` and `ensure`.** `assume c` is checked at run time in every case: a false one fails the case. `ensure c`
+  is never checked at run time: the compiler must prove it for every input the preconditions admit (under
+  `oofc test` its conditions analysis, including the solver tier, tries). In a test an unproven `ensure` is not a
+  compile error but a failure of the test ("not proven"), never a pass.
+
+A failing case is *shrunk*: each input in turn moves towards the lower bound of its range, by bisection between a
+passing and a failing value, so that the counterexample sits at the boundary where the property starts to fail. The
+runner shows it with the command that reruns exactly that case:
+
+```text
+test fib_grows ... FAILED
+
+---- fib_grows ----
+counterexample: n = 93 (shrunk from n = 4711)
+rerun it: oofc test src/main.oof fib_grows --case n=93
+panic: integer overflow
+  at src/main.oof:4:15
+```
+
+The cases of one test share a time budget (10 s; `--budget` of
+[`oofc test`](../../../compiler-reference/book/commands.html#oofc-test)): a sample that runs out of time passes with
+the cases that ran (the result says so), while `@test(exhaustive)` fails unless every input ran. A test without
+parameters and without `test::any()` runs once, exactly as before.

@@ -8,6 +8,17 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Parameterized tests (0.2.7 preview): a `@test` function may take parameters of integer, `u1`, `char` and plain
+  enum types; their preconditions are the input space, and the test runner runs the test once per case, each in a
+  process of its own that starts with the initial values of the globals. `@test` runs every input up to 1024
+  combinations, otherwise the boundary values and a seeded sample (1024 in all); `@test(exhaustive)` every input;
+  `@test(sample = N, seed = S)` a sample of its own. A failing case (a false `assume`, any panic) is shrunk towards
+  the lower bounds by bisection and shown with the command that reruns exactly it: `oofc test main.oof fib_grows
+  --case n=93`. `limit = test::any()` (new module `std.test`) makes a mutable global an input, restricted by its
+  condition. An `ensure` in a test must be proven for every admitted input (the solver tier may prove it); unproven,
+  it fails the test instead of the build. `oofc test` and `poof test` take a test name, `--case` and `--budget`
+  (10 s per test by default); the language server shows a test's input space on hover. Tests without parameters
+  run as before.
 - Recursion measures over fields (0.2.3 preview): the stack plan bounds the depth of a recursion — also a mutual
   one — by a cursor that its functions pass on by link, `seq.len - pos` for a position and a sequence in the struct
   behind a link parameter (`s.toks.len - s.at` in a recursive descent parser). The measure is inferred: every call
