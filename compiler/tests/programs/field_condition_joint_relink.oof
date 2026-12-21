@@ -1,0 +1,13 @@
+//@ compile-fail: this place of a joint assignment lies in no field with a condition, but another does
+// The link written first changes which struct value `l.d` is: the conditions would be established for `p`.
+use std.io
+@copy struct P(u32 x: x > 10, u32 d: d != 0)
+
+u8 main() {
+    mut p := P(20, 5)
+    mut q := P(30, 7)
+    mut &mut P l = &mut p
+    l, l.d = &mut q, 1
+    io::println(f"{1000 / q.d}")
+    0
+}

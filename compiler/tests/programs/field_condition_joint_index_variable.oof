@@ -1,0 +1,10 @@
+//@ compile-fail: this place of a joint assignment lies in no field with a condition, but another does
+// The index written first changes which element `ps[i].d` is.
+@copy struct P(u32 x: x > 10, u32 d: d != 0)
+
+u8 main() {
+    mut ps := [P(20, 5), P(30, 7)]
+    mut i := 0usize
+    i, ps[i].d = 1, 3
+    0
+}

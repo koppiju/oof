@@ -237,8 +237,9 @@ u0 swap_xy(&mut Point p) {
 }
 ```
 
-A joint assignment writes fields of one struct value, named the same way (`p.x, p.y`, not `p.x, q.y`), each once,
-and at most one value of a move type; nothing runs between its writes.
+A joint assignment that writes a field with a condition writes only such fields, of one struct value, named the same
+way (`p.x, p.y`, not `p.x, q.y`), each once, and at most one value of a move type; nothing runs between its writes.
+It writes neither the struct value itself nor what it is reached by (`p, p.x`, `l, l.x` for a link `l`, `i, ps[i].x`).
 
 As for variables, **every write must be visible**: a mutable link to a field that a condition reads is an error
 (`&mut p.x`, a `mut.` method on it such as `b.data.push(1)`, a mutable slice of it, a `lock .. as mut` of it). Link the

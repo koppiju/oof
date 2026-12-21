@@ -520,9 +520,9 @@ one value per place.
 
 The writes count as one for [conditions](../conditions.md): the conditions of struct fields are established for all
 written fields together, those of variables after the last write. That is how fields whose conditions relate them
-change together (`p.lo, p.hi = 5, 6` where `lo < hi`). The places in fields with conditions lie in one struct value,
-named the same way in all places, and do not overlap; at most one of the values is of a move type (its old value is
-destroyed first, while the struct value is whole).
+change together (`p.lo, p.hi = 5, 6` where `lo < hi`). If one place lies in a field with a condition, every place
+does; they lie in one struct value, named the same way in all places, and do not overlap; at most one of the values is
+of a move type (its old value is destroyed first, while the struct value is whole).
 
 ## `typeof` and `sizeof`
 

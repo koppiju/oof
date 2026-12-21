@@ -58,6 +58,11 @@ fn joint_assignments_write_one_struct_value() {
         "lies in another struct value than an earlier place",
     );
     err(&format!("{SPAN}u8 main() {{ mut a := Span(1, 5)\n a.lo, a.lo = 2, 3\n 0 }}"), "may overlap an earlier place");
+    // no other place may write the struct value or what it is reached by
+    let outside = "lies in no field with a condition, but another does";
+    err(&format!("{SPAN}u8 main() {{ mut a := Span(1, 5)\n a, a.hi = Span(1, 2), 6\n 0 }}"), outside);
+    err(&format!("{SPAN}u0 f(&mut Span a, &mut Span b) {{ *a, b.hi = Span(1, 2), 6 }}\nu8 main() {{ 0 }}"), outside);
+    err(&format!("{SPAN}u8 main() {{ mut ss := [Span(1, 5)]\n mut i := 0usize\n i, ss[i].hi = 0, 6\n 0 }}"), outside);
     let buf = "struct B([u8] a, [u8] b, usize n: n <= a.len && n <= b.len)\n";
     err(
         &format!("{buf}u8 main() {{ mut x := B(new [u8], new [u8], 0)\n x.a, x.b = new [u8], new [u8]\n 0 }}"),

@@ -125,14 +125,17 @@ impl Builder<'_, '_> {
 }
 
 /// The field condition `c` over the struct value at `base` after `writes`: a term that reads a place one of them
-/// writes reads the written operand instead.
+/// writes reads the written operand instead. The places of `writes` are disjoint fields of `base` (the type checker
+/// made sure for joint assignments), so at most one of them contains a place.
 fn instantiate_at(c: &CondExpr, base: &Place, writes: &[Written]) -> CondExpr<Place> {
     c.map_terms(&mut |b, path, ty| {
         let place = match b {
             TermBase::Global(g) => Place::global(*g),
             _ => base.with_steps(path),
         };
-        let written = writes.iter().find(|w| place.starts_with(&w.place));
+        let mut written = writes.iter().filter(|w| place.starts_with(&w.place));
+        let (written, other) = (written.next(), written.next());
+        assert!(other.is_none(), "the places of a joint assignment with field conditions are disjoint (type checker)");
         let place = match written {
             Some(w) => {
                 let src = w.value.place().expect("the written values are places (`expr::write_field_checked`)");

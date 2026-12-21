@@ -7,8 +7,10 @@
 //!
 //! Between the writes a condition may not hold, so nothing may run there that could leave or observe the half-written
 //! value: the places are *simple* (names, fields, dereferences and elements at variables or literals, which compute
-//! nothing); the places in fields with conditions lie in one struct value, named the same way in all of them
-//! (`p.x, p.y`, not `p.x, l.y` with a link `l` that may lead to `p`), and do not overlap; and at most one of the
+//! nothing); if one place lies in a field with a condition, every place does, all lie in one struct value, named the
+//! same way in all of them (`p.x, p.y`, not `p.x, l.y` with a link `l` that may lead to `p`), and do not overlap (no
+//! other place may write the struct value, a link or an index it is reached by: `p, p.x`, `l, l.x`, `i, ps[i].x`,
+//! `*a, b.x` with links `a` and `b` that may be the same); and at most one of the
 //! written values is of a move type, whose old value a destructor may destroy: it is written first, while the struct
 //! value is whole.
 
@@ -109,12 +111,20 @@ impl Checker<'_> {
         }
     }
 
-    /// The places in fields with conditions lie in one struct value, named the same way, and do not overlap.
+    /// If a place lies in a field with a condition, every place does; they lie in one struct value, named the same
+    /// way, and do not overlap.
     fn check_joint_fields(&mut self, targets: &[(ExprId, TyId)], places: &[ast::Expr]) {
         let mut constrained: Vec<(usize, ExprId, Vec<Step>)> = Vec::new();
+        let mut others = Vec::new();
         for (i, (id, _)) in targets.iter().enumerate() {
-            if let Some((root, path)) = self.joint_root(*id) {
-                constrained.push((i, root, path));
+            match self.joint_root(*id) {
+                Some((root, path)) => constrained.push((i, root, path)),
+                None => others.push(i),
+            }
+        }
+        if let Some((first, ..)) = constrained.first() {
+            for i in others {
+                self.joint_place_outside_fields(places, i, *first);
             }
         }
         for (k, (i, root, path)) in constrained.iter().enumerate() {
@@ -151,6 +161,19 @@ impl Checker<'_> {
                 .hint("write at most one value of a move type in a joint assignment of fields with conditions");
             self.emit(d);
         }
+    }
+
+    /// The place `i` of a joint assignment lies in no field with a condition, but the place `field` does.
+    fn joint_place_outside_fields(&mut self, places: &[ast::Expr], i: usize, field: usize) {
+        let d = self
+            .err(places[i].span, "this place of a joint assignment lies in no field with a condition, but another does")
+            .local_label(places[field].span, "this place lies in a field with a condition")
+            .note("the conditions of the fields are established for the written values before the writes; a place \
+                   outside the fields (the struct value itself, a link or an index it is reached by) could change \
+                   which struct value the fields are, or overwrite them after the conditions were established")
+            .hint("write only fields of one struct value jointly; assign a whole struct value with a constructor \
+                   (`p = Point(..)`), and other places in a separate assignment");
+        self.emit(d);
     }
 
     /// The outermost struct value whose conditions read a field the place `e` lies in, and the steps from it to `e`.
