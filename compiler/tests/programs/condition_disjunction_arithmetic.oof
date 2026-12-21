@@ -1,0 +1,16 @@
+//@ run
+// A condition `a || b` holds when `a` does, also where the arithmetic of `b` is not defined: such a condition is
+// never evaluated as a fact, so `f(5, 0)` divides nothing by zero.
+use std.io
+
+u32 f(u32 x, u32 y) {
+    ensure true || x / y > 0
+    7
+}
+
+u32 g(u32 x, u32 y: y == 0 || x / y > 0) { 8 }
+
+u8 main() {
+    io::println(f"{f(5, 0)} {g(5, 0)}")
+    0
+}

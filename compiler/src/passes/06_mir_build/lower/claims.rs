@@ -16,8 +16,8 @@
 //!
 //! Facts: a conjunct that reads no link target and no global and calls no function is evaluated and branched on, with
 //! an unreachable `false` edge, as the conditions of variables after writes: every analysis learns it (bounds,
-//! overflow and division checks). The C compiler drops the evaluation. Its arithmetic is evaluated without checks:
-//! a proven condition is defined (`hbc::conditions::terms`), so the unchecked results are the exact ones. The other
+//! overflow and division checks). The C compiler drops the evaluation. Its arithmetic is evaluated without checks,
+//! which [`Builder::fact`] allows only where a proof shows it defined (`hbc::conditions::terms`). The other
 //! conjuncts are facts of the conditions analysis only (the obligation is one there).
 
 use std::rc::Rc;

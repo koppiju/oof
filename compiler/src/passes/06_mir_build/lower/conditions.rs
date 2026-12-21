@@ -101,7 +101,15 @@ impl Builder<'_, '_> {
     }
 
     /// Continues only where `c` holds: the other edge of a branch on it is unreachable.
+    ///
+    /// The evaluation computes its arithmetic without checks, which is exact only where that arithmetic is defined.
+    /// A proven condition shows that of the comparisons it needs, not of every operand of `||` and `!` (`y == 0 ||
+    /// x / y > 0` holds for `y == 0`): a condition with arithmetic below them is no fact here (the conditions
+    /// analysis still knows it), so no division by zero or overflow is evaluated.
     pub(super) fn fact(&mut self, c: &CondExpr<Place>) {
+        if arithmetic_under_choice(c) {
+            return;
+        }
         let v = self.cond_operand(c);
         let (holds, never) = (self.new_block(), self.new_block());
         self.branch(v, holds, never);
@@ -284,6 +292,15 @@ impl Builder<'_, '_> {
                 unreachable!("a conjunct that calls a function is a fact of the conditions analysis only")
             }
         }
+    }
+}
+
+/// Whether arithmetic of `c` lies below `||` or `!`, where a proof of `c` need not show it defined.
+fn arithmetic_under_choice(c: &CondExpr<Place>) -> bool {
+    match c {
+        CondExpr::And(a, b) => arithmetic_under_choice(a) || arithmetic_under_choice(b),
+        CondExpr::Or(..) | CondExpr::Not(_) => c.has_arithmetic(),
+        CondExpr::Lit(_) | CondExpr::Cmp(..) | CondExpr::Test(_) => false,
     }
 }
 

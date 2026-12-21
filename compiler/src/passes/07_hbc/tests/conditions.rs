@@ -113,7 +113,7 @@ fn lengths_of_arrays_and_slices() {
 }
 
 /// The divisions of the function `f`, each with whether it keeps its check.
-fn divisions(out: &Out, f: &str) -> Vec<bool> {
+pub(super) fn divisions(out: &Out, f: &str) -> Vec<bool> {
     let statements = out.mir.bodies[&out.def(f)].blocks.iter().flat_map(|bb| &bb.statements);
     statements
         .filter_map(|st| match &st.kind {

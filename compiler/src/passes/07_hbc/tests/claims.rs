@@ -139,3 +139,20 @@ fn invariants_remove_bounds_checks() {
                u8 main() { 0 }";
     assert!(run(src).all_proven("sum", RtKind::BoundsCheck));
 }
+
+/// A fact is evaluated without checks only where its arithmetic is defined: a proof of `a || b` (or of a negation)
+/// need not show the arithmetic of both sides defined, so such a condition is no evaluated fact, and nothing divides
+/// by zero (`f(5, 0)` below). The arithmetic of a conjunct that was proven is defined and stays a fact.
+#[test]
+fn facts_never_evaluate_arithmetic_a_disjunction_skips() {
+    let out = run("u32 f(u32 x, u32 y) { ensure true || x / y > 0\n 7 }\n\
+                   u32 g(u32 x, u32 y) { if y != 0 { return 1 }\n ensure y == 0 || x / y > 0\n 7 }\n\
+                   u32 h(u32 x, u32 y: y == 0 || x / y > 0) { 7 }\n\
+                   u32 k(u32 x, u32 y: !(y != 0 && x / y > 0)) { 7 }\n\
+                   u32 per(u32 x, u32 y: y > 0 && x / y < 10) { 7 }\n\
+                   u8 main() { discard f(5, 0)\n discard g(5, 0)\n discard h(5, 0)\n discard k(5, 0)\n 0 }");
+    for f in ["f", "g", "h", "k"] {
+        assert_eq!(super::conditions::divisions(&out, f), Vec::<bool>::new(), "{f}");
+    }
+    assert_eq!(super::conditions::divisions(&out, "per"), vec![false]);
+}
