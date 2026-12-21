@@ -1,0 +1,46 @@
+// Postconditions (D214): proven at every normal return, known to the callers after the call.
+use std.io
+
+u32 max(u32 a, u32 b) ensure max >= a && max >= b {
+    if a > b { a } else { b }
+}
+
+u32 percent(u32 part, u32 whole: whole > 0) { part * 100 / whole }
+
+// the result of `max(whole, 1)` is at least 1: the division needs no test
+u32 ratio(u32 part, u32 whole) { percent(part, max(whole, 1)) }
+
+enum Parse(Empty)
+
+// only the successful returns establish it
+u32 digits(u32 n) !Parse ensure digits >= 1 {
+    if n == 0 { oof::Empty }
+    mut count := 1u32
+    mut rest := n / 10
+    while rest > 0 {
+        count += 1
+        rest /= 10
+    }
+    count
+}
+
+struct Counter(u32 hits)
+
+impl Counter {
+    // what the receiver links to is read at the return
+    u0 mut.hit() ensure this.hits > 0 {
+        this.hits = this.hits.min(999) + 1
+    }
+}
+
+u32 per_hit(u32 total, &Counter c: c.hits > 0) { total / c.hits }
+
+u8 main() {
+    io::println(f"{ratio(3, 4)}")
+    io::println(f"{ratio(3, 0)}")
+    io::println(f"{digits(4711)!!}")
+    mut c := Counter(0)
+    c.hit()
+    io::println(f"{per_hit(10, &c)}")
+    0
+}

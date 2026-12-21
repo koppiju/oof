@@ -201,7 +201,7 @@ impl Scenario {
             22 | 23 => self.line(format!("if {l}.remove_value({v}) {{ cs = (cs + 1) % 1000 }}")),
             24 => self.observe(format!("{l}.bump()")),
             25 | 26 => self.observe(format!("{l}.first_or({v})")),
-            _ => self.line(format!("{l}.ensure({v})")),
+            _ => self.line(format!("{l}.ensure_head({v})")),
         }
     }
 
@@ -439,7 +439,7 @@ mod tests {
             ".remove_value(",
             ".bump()",
             ".first_or(",
-            ".ensure(",
+            ".ensure_head(",
             "t.rot_root(",
             "t.rot_child(",
             "t.rot_detached(",

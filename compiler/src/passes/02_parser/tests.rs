@@ -2424,3 +2424,19 @@ fn joint_assignments() {
     // an unpacking declares with `:=`
     assert_eq!(body("a, b := t"), "{(unpack [a, b] t)}");
 }
+
+#[test]
+fn postconditions_follow_the_signature() {
+    let module = m("u32 max(u32 a, u32 b) ensure max >= a && max >= b { a }\nu32 f() !E ensure f > 0\n");
+    let posts: Vec<String> = module
+        .items
+        .iter()
+        .filter_map(|i| match &i.kind {
+            ItemKind::Fn(f) => f.sig.ensure.as_deref().map(sx),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(posts, vec!["(&& (>= max a) (>= max b))", "(> f 0)"]);
+    let errors = module_errors("u0 f() { ensure 1 > 0 }");
+    assert!(errors.iter().any(|(e, at)| e.contains("`ensure` is not a statement") && at == "ensure"), "{errors:?}");
+}

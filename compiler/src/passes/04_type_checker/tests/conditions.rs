@@ -199,3 +199,37 @@ fn function_types_and_variables_restrict_calls() {
         "the condition of a variable passes a value holding `[]u32` to `sorted`",
     );
 }
+
+/// Postconditions (D214): the function's name denotes the result; the fragment is that of preconditions.
+#[test]
+fn postconditions_name_the_result() {
+    let t = ok("u32 max(u32 a, u32 b) ensure max >= a && max >= b { if a > b { a } else { b } }\nu8 main() { 0 }");
+    let post = t.fns.values().find_map(|s| s.postcondition.clone()).expect("a postcondition");
+    let CondExpr::And(first, _) = post.expr else { panic!("{:?}", post.expr) };
+    assert!(matches!(*first, CondExpr::Cmp(CmpOp::Ge, Term::Place { base: TermBase::Result, .. }, Term::Place { base: TermBase::Arg(0), .. })));
+    assert_eq!(post.text, "max >= a && max >= b");
+    ok("struct S(u32 n)\nimpl S {\n u32 .count() ensure count <= this.n { this.n }\n}\nu8 main() { 0 }");
+    ok("u32 f(u32 a: a < 9) ensure f == a * 2 + 1 { a * 2 + 1 }\nu8 main() { 0 }");
+    err("u32 f(u32 a) ensure g > a { a }\nu8 main() { 0 }", "cannot find `g` in this condition");
+    err("u32 f(u32 a) ensure f { a }\nu8 main() { 0 }", "this condition is a value of type `u32`, not a `u1`");
+}
+
+#[test]
+fn postconditions_need_a_body_and_values_from_the_start() {
+    err_labeled(
+        "trait T {\n u32 .size() ensure size > 0\n}\nu8 main() { 0 }",
+        "`size` has no body, so nothing proves its postcondition",
+        &["declared without a body here"],
+    );
+    err_labeled(
+        "u32 f(u32 f) ensure f > 0 { f }\nu8 main() { 0 }",
+        "the parameter `f` has the name of its function",
+        &["the postcondition uses the name for the result"],
+    );
+    err_labeled(
+        "usize f(mut [u32] v) ensure f == v.len { v.len }\nu8 main() { 0 }",
+        "the postcondition reads the `mut` parameter `v` of type `[u32]`",
+        &["declared `mut` here"],
+    );
+    ok("u32 f(mut u32 a) ensure f >= a { a }\nu8 main() { 0 }");
+}

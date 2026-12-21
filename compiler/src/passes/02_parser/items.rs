@@ -216,7 +216,17 @@ impl Parser {
     // Functions
     // --------------------------------------------------------------------------------------------
 
-    /// The part of a function `[override] [unsafe] R [mut] [.] name [generics] ( params ) [!E {| E}] ( block | ; )`
+    /// An optional clause `ensure cond`: a condition the compiler proves statically (D214). After a function's
+    /// signature it is the postcondition.
+    fn ensure_clause(&mut self) -> PResult<Option<Box<Expr>>> {
+        if !self.eat_kw(Keyword::Ensure) {
+            return Ok(None);
+        }
+        Ok(Some(Box::new(self.expr()?)))
+    }
+
+    /// The part of a function `[override] [unsafe] R [mut] [.] name [generics] ( params ) [!E {| E}] [ensure cond]
+    /// ( block | ; )`
     /// after its return type (see [`Self::fn_or_global_item`]).
     ///
     /// A leading `unsafe` is always the function modifier; `unsafe fn R (..) f()` declares an unsafe function
@@ -235,7 +245,8 @@ impl Parser {
         let params = self.params()?;
         let error_ty = if self.eat(Punct::Bang) { Some(self.error_type()?) } else { None };
         let span = self.span_from(lo);
-        let sig = FnSig { is_override, is_unsafe, ret, receiver, name, generics, params, error_ty, span };
+        let ensure = self.ensure_clause()?;
+        let sig = FnSig { is_override, is_unsafe, ret, receiver, name, generics, params, error_ty, ensure, span };
         // a function without body ends with `;` or at the end of the line
         let body = if self.at(Punct::LBrace) { Some(self.block()?) } else {
             self.end_stmt()?;
@@ -741,6 +752,7 @@ impl Parser {
             generics: vec![],
             params: vec![],
             error_ty: None,
+            ensure: None,
             span,
         };
         let body = Block { id: DUMMY_ID, stmts: vec![], span: s.value.span, tail: Some(Box::new(s.value)) };

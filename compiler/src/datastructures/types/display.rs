@@ -62,7 +62,7 @@ pub fn render_ty_aliased(
                 let name = |b: &TermBase| match *b {
                     TermBase::Arg(i) => f.names.0.get(i as usize).cloned().flatten().unwrap_or_else(|| format!("_{i}")),
                     TermBase::Global(d) => name_of(d),
-                    TermBase::Var => "_".into(),
+                    TermBase::Var | TermBase::Result => "_".into(),
                 };
                 for (i, p) in params.iter_mut().enumerate() {
                     if let Some(n) = f.names.0.get(i).cloned().flatten() {

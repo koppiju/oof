@@ -69,6 +69,9 @@ impl Renumber {
             ItemKind::Fn(f) => {
                 self.ty(&mut f.sig.ret);
                 self.params(&mut f.sig.params);
+                if let Some(c) = &mut f.sig.ensure {
+                    self.expr(c);
+                }
                 if let Some(body) = &mut f.body {
                     self.block(body);
                 }

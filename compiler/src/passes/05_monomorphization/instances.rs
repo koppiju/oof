@@ -122,6 +122,9 @@ impl Mono<'_> {
                 self.concrete_cond(&mut c.expr, args);
             }
         }
+        if let Some(c) = &mut out.postcondition {
+            self.concrete_cond(&mut c.expr, args);
+        }
         out.ret = self.concrete(sig.ret, args);
         out.error_ty = sig.error_ty.map(|e| self.concrete(e, args));
         out.result = self.concrete(sig.result, args);

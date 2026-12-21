@@ -206,7 +206,7 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   `structures.oof`, so that one function an analysis cannot follow does not cost every program its invariants):
   an in-place `reverse` that takes the list apart in a loop and rebuilds it (the done part in a variable, `prev`
   links fixed on the way; `reverse_lazy` leaves the `prev` of the rest behind until its node is moved over), `remove_value` with a trailing cursor (`before` / `cur`), `bump` (a walk with a
-  mutable cursor), `first_or` and `ensure` (a link to the target of the optional `head`, with a branch on
+  mutable cursor), `first_or` and `ensure_head` (a link to the target of the optional `head`, with a branch on
   `none`), rotations through a link to the root (`rot_root`), to a field of a node (`rot_child`) and to a variable
   that owns the detached subtree (`rot_detached`), and values of `StS` that hold a link to themselves, to their
   own field or inside an object they own and are moved out of the storage the link points to after the link was

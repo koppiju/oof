@@ -196,6 +196,10 @@ pub struct FnSig {
     pub params: Vec<Param>,
     /// the error type after `!` (`!E`, `!E1 | E2`)
     pub error_ty: Option<Type>,
+    /// `ensure cond` after the signature: the postcondition every normal return must establish (D214); the function's
+    /// name denotes its result
+    pub ensure: Option<Box<Expr>>,
+    /// the signature up to the error type (without the postcondition)
     pub span: Span,
 }
 

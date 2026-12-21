@@ -31,6 +31,12 @@
 //! the obligation talked about (the argument places are not written between the obligation and the call), and a
 //! function pointer's type carries the conditions of every function it may point to (`type_checker::coerce`).
 //!
+//! *Postconditions* (D214). The obligation of a postcondition at a return is proven like any other; if the function
+//! runs destructors (at its end or anywhere), the facts about values that code reaching storage through links may
+//! change are left out for it, as the destructors at the end run after it ([`decide_obligation`]). After a call of a
+//! function with a postcondition that cannot fail, the postcondition holds over the destination and the arguments
+//! ([`postcondition_facts`]): what the arguments reach is read after the call, as the callee read it at its return.
+//!
 //! *Calls of `@pure` functions* (D213) are values of their arguments ([`facts`] says when a fact about one ends). A
 //! precondition that calls one is not evaluated at the start of the function: its facts are added to the entry state
 //! directly ([`precondition_call_facts`]), as every call established them.
@@ -48,6 +54,7 @@ use self::entail::{Known, Num, Truth};
 use self::facts::{Facts, State, Val, negated, relation};
 use super::dataflow::{forward_at, loop_heads, on_all_edges};
 use super::ranges::{self, ResultRanges};
+use super::summaries::runs_destructors;
 use super::types::TypeRel;
 use crate::datastructures::instrumentation::StaticMode;
 use crate::datastructures::ir::ast::BinOp;
@@ -58,7 +65,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermBase, TermStep};
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::{IntTy, TyKind};
+use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Edit, Fix};
 use crate::utils::fx_hash::FxHashMap;
@@ -85,7 +92,8 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, 
             let results = results.get_or_init(|| ranges::result_ranges(rel, bodies));
             failed = failed_obligations(&Facts::new(rel, body).with_result_ranges(results), entry());
         }
-        diags.extend(failed.into_iter().map(|(span, o, truth)| diagnostic(rel, program, d, span, o, truth)));
+        let destructors = !failed.is_empty() && runs_any_destructor(rel, body);
+        diags.extend(failed.into_iter().map(|(span, o, truth)| diagnostic(rel, program, d, span, o, truth, destructors)));
     }
     diags
 }
@@ -94,6 +102,7 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, 
 fn failed_obligations<'b>(cx: &Facts<'b>, entry: State) -> Vec<(Span, &'b CondObligation, Truth)> {
     let mut failed = Vec::new();
     let mut ins = solve(cx, entry);
+    let destructors = runs_any_destructor(cx.rel, cx.body);
     let is_obligation = |st: &Statement| matches!(st.kind, StatementKind::CondObligation(_));
     for (b, bb) in cx.body.blocks.iter().enumerate() {
         // (only up to the last obligation of the block)
@@ -101,7 +110,7 @@ fn failed_obligations<'b>(cx: &Facts<'b>, entry: State) -> Vec<(Span, &'b CondOb
         let Some(mut s) = ins[b].take() else { continue };
         for st in &bb.statements[..=last] {
             if let StatementKind::CondObligation(o) = &st.kind {
-                let truth = decide(cx, &s, &o.cond, &o.written);
+                let truth = decide_obligation(cx, &s, o, destructors);
                 if truth != Truth::Holds {
                     failed.push((st.origin.span, &**o, truth));
                 }
@@ -110,6 +119,22 @@ fn failed_obligations<'b>(cx: &Facts<'b>, entry: State) -> Vec<(Span, &'b CondOb
         }
     }
     failed
+}
+
+/// Whether the obligation `o` holds in the state `s`. A postcondition must also hold after the destructors the
+/// function runs at its end, if it runs any (`destructors`): they may change what is reached through links.
+fn decide_obligation(cx: &Facts, s: &State, o: &CondObligation, destructors: bool) -> Truth {
+    if destructors && matches!(o.reason, ObligationReason::Return { .. }) {
+        let mut at_exit = s.clone();
+        cx.kill_volatile(&mut at_exit);
+        return decide(cx, &at_exit, &o.cond, &o.written);
+    }
+    decide(cx, s, &o.cond, &o.written)
+}
+
+/// Whether the body destroys a value whose destruction runs a user destructor.
+fn runs_any_destructor(rel: &TypeRel, body: &Body) -> bool {
+    body.blocks.iter().flat_map(|bb| &bb.statements).any(|st| runs_destructors(rel, body, &st.kind))
 }
 
 /// Turns every integer division and remainder whose divisor is known not to be zero (and, for signed integers, not
@@ -303,6 +328,10 @@ fn solve(cx: &Facts, mut entry: State) -> Vec<Option<State>> {
             statement(cx, &mut s, &st.kind);
         }
         cx.terminator(&mut s, &bb.terminator.kind);
+        if let TerminatorKind::Call { callee: Callee::Fn(g), args, destination, .. } = &bb.terminator.kind {
+            let post = postcondition_facts(cx, &s, *g, args, destination);
+            s.extend(post);
+        }
         match &bb.terminator.kind {
             TerminatorKind::If { cond, then, else_ } => match cond.place().and_then(Place::whole_local) {
                 Some(c) => vec![(*then, cx.branch(&s, c, true)), (*else_, cx.branch(&s, c, false))],
@@ -319,6 +348,55 @@ fn solve(cx: &Facts, mut entry: State) -> Vec<Option<State>> {
     forward_at(cx.body, entry, &join, &transfer)
 }
 
+/// The facts of the postcondition of the function `g` after a call of it with `args` into `destination` (D214), for
+/// a function that cannot fail (an error return establishes nothing, and the result is not split by outcome here).
+/// A conjunct is left out if it reads an argument that is no place or constant, a value that owns memory moved into
+/// the callee (the callee may have changed or freed it), or an argument the destination overlaps (`x = f(x)`: the
+/// argument's value is gone).
+fn postcondition_facts(cx: &Facts, s: &State, g: DefId, args: &[Operand], destination: &Place) -> Vec<facts::Fact> {
+    let Some(sig) = cx.rel.tcx.typed.fns.get(&g) else { return Vec::new() };
+    let Some(post) = sig.postcondition.as_ref().filter(|_| sig.error_ty.is_none()) else { return Vec::new() };
+    let written = cx.normalize(s, destination);
+    let overwritten = |t: &Term<Place>| matches!(t, Term::Place { base, path, .. } if cx.normalize(s, &base.with_steps(path)).may_overlap(&written));
+    let mut out = Vec::new();
+    for conjunct in post.expr.conjuncts() {
+        let mut named = true;
+        let c = conjunct.map_terms(&mut |base, path, ty| {
+            let term = match base {
+                TermBase::Result => Some(Term::Place { base: destination.clone(), path: path.to_vec(), ty }),
+                TermBase::Global(d) => Some(Term::Place { base: Place::global(*d), path: path.to_vec(), ty }),
+                TermBase::Arg(i) => {
+                    args.get(*i as usize).and_then(|a| argument_term(cx, a, path, ty)).filter(|t| !overwritten(t))
+                }
+                TermBase::Var => None,
+            };
+            term.unwrap_or_else(|| {
+                named = false;
+                Term::Bool(false)
+            })
+        });
+        if named {
+            out.extend(conjunct_facts(cx, s, &c));
+        }
+    }
+    out
+}
+
+/// The term `path` (of type `ty`) of the argument `a` after the call: a place that the call did not take over, or a
+/// constant.
+fn argument_term(cx: &Facts, a: &Operand, path: &[TermStep], ty: TyId) -> Option<Term<Place>> {
+    match a {
+        Operand::Move(p) if cx.may_own(p) => None,
+        Operand::Copy(p) | Operand::Move(p) => Some(Term::Place { base: p.clone(), path: path.to_vec(), ty }),
+        Operand::Const(c) if path.is_empty() => match facts::const_val(c)? {
+            Val::Int(value) => Some(Term::Int { value, ty }),
+            Val::Float(bits) => Some(Term::Float { bits, ty }),
+            _ => None,
+        },
+        Operand::Const(_) => None,
+    }
+}
+
 /// The facts of the conjuncts of the body's own preconditions that call `@pure` functions (D213): MIR construction
 /// does not evaluate them (`mir_build::lower::conditions`), and every call established them.
 fn precondition_call_facts(cx: &Facts) -> Vec<facts::Fact> {
@@ -330,7 +408,7 @@ fn precondition_call_facts(cx: &Facts) -> Vec<facts::Fact> {
             let base = match base {
                 TermBase::Arg(i) => Place::local(Local(i + 1)),
                 TermBase::Global(g) => Place::global(*g),
-                TermBase::Var => unreachable!("a precondition names no variable"),
+                TermBase::Var | TermBase::Result => unreachable!("a precondition names no variable and no result"),
             };
             Term::Place { base, path: path.to_vec(), ty }
         });
@@ -558,8 +636,17 @@ fn is_float(cx: &Facts, t: &Term<Place>) -> bool {
     }
 }
 
-/// The error of an obligation at `span` of the body of `owner` that is refuted (`Fails`) or unproven.
-fn diagnostic(rel: &TypeRel, program: &Program, owner: DefId, span: Span, o: &CondObligation, truth: Truth) -> Diag {
+/// The error of an obligation at `span` of the body of `owner` that is refuted (`Fails`) or unproven; `destructors`:
+/// the body runs user destructors.
+fn diagnostic(
+    rel: &TypeRel,
+    program: &Program,
+    owner: DefId,
+    span: Span,
+    o: &CondObligation,
+    truth: Truth,
+    destructors: bool,
+) -> Diag {
     let module = def_module(program, owner);
     let text = &o.text;
     let (subject, declared, label) = match &o.reason {
@@ -578,6 +665,11 @@ fn diagnostic(rel: &TypeRel, program: &Program, owner: DefId, span: Span, o: &Co
             Some(*declared),
             format!("the condition of `{field}` is declared here"),
         ),
+        ObligationReason::Return { func, declared } => (
+            format!("the postcondition `{text}` of `{func}`"),
+            Some(*declared),
+            "the postcondition is declared here".to_string(),
+        ),
     };
     let (at, fix) = match o.reason {
         ObligationReason::Call { .. } => ("here", "pass values that satisfy the condition"),
@@ -585,6 +677,7 @@ fn diagnostic(rel: &TypeRel, program: &Program, owner: DefId, span: Span, o: &Co
         ObligationReason::Write { .. } | ObligationReason::Field { .. } => {
             ("after this assignment", "assign a value that satisfies the condition")
         }
+        ObligationReason::Return { .. } => ("at this return", "return a value that satisfies the condition"),
     };
     let d = match truth {
         Truth::Fails => Diag::error(module, span, format!("{subject} never holds {at}"))
@@ -593,7 +686,9 @@ fn diagnostic(rel: &TypeRel, program: &Program, owner: DefId, span: Span, o: &Co
         _ => Diag::error(module, span, format!("{subject} is not known to hold {at}")).note(format!(
             "the compiler proves a condition from the tests before it (`if`, `while`, `assume`) on every path, from \
              the conditions of the function's parameters and variables, from copies and arithmetic with constants, from \
-             the ranges of the values functions return and from the elements of constant arrays; none of them shows `{text}` here, and conditions are never checked implicitly at run time"
+             the ranges of the values functions return, from the postconditions of the functions it calls and from the \
+             elements of constant arrays; none of them shows `{text}` here, and conditions are never checked implicitly \
+             at run time"
         )),
     };
     let d = match o.cond.has_arithmetic() && truth != Truth::Fails {
@@ -617,6 +712,20 @@ fn diagnostic(rel: &TypeRel, program: &Program, owner: DefId, span: Span, o: &Co
         let mut places = o.places();
         places.dedup();
         return d.hint(field_hint(field, *construction, places.len() > 1, static_mode));
+    }
+    if let ObligationReason::Return { func, .. } = &o.reason {
+        let assume = if static_mode { "" } else { " or `assume`" };
+        let d = match destructors {
+            true => d.note(
+                "the function runs destructors, which may change what links reach after this return: the \
+                 postcondition is proven without the facts about such values",
+            ),
+            false => d,
+        };
+        return d.hint(format!(
+            "compute the result into a variable first, establish the condition on it (a test `if ..`{assume}, with \
+             the variable in place of `{func}`) and then return it"
+        ));
     }
     if let ObligationReason::Write { var, .. } = &o.reason {
         let assume = if static_mode { "" } else { " or `assume`" };

@@ -73,8 +73,8 @@ use super::{PTy, Sites, TyCx};
 use super::ty_cx::{TEMPORARY_VALUE, Temporaries};
 use crate::datastructures::ir::hir::{self, ExprId, ExprKind, LocalId, PatId};
 use crate::datastructures::ir::mir::{
-    BasicBlock, BlockId, Body, InstrId, Local, LocalDecl, LockMode, Origin, VarCond, Place, Projection, RETURN_PLACE,
-    RtKind, RtOp, RtOpKind, Statement, StatementKind, Terminator, TerminatorKind,
+    BasicBlock, BlockId, Body, CondObligation, InstrId, Local, LocalDecl, LockMode, Origin, VarCond, Place, Projection,
+    RETURN_PLACE, RtKind, RtOp, RtOpKind, Statement, StatementKind, Terminator, TerminatorKind,
 };
 use crate::datastructures::instrumentation::SiteRole;
 use crate::datastructures::span::Span;
@@ -299,6 +299,12 @@ pub(crate) struct Builder<'a, 'b> {
     /// while the condition of an `assume` is lowered: the tests of the memory predicates in it, which become part of
     /// the assumption's check once its site exists
     assumed_tests: Option<Vec<InstrId>>,
+    /// the obligation of the function's postcondition (D214) at a normal return, over the return place and the
+    /// parameters' values at the start ([`Builder::prepare_postcondition`])
+    postcondition: Option<CondObligation>,
+    /// the expressions whose values the function returns at its end ([`Builder::collect_tail_leaves`]): the
+    /// postcondition is an obligation after each
+    tail_leaves: HashSet<ExprId>,
     /// errors: moves the language forbids (`moves.rs`) and constructs that cannot be lowered (yet)
     errors: Vec<Diag>,
     /// the writes of the joint assignment being lowered, before its last one: the places with the temporaries
@@ -354,6 +360,8 @@ pub(crate) fn lower_body(
         ret_value: Place::local(RETURN_PLACE),
         call_results: Vec::new(),
         assumed_tests: None,
+        postcondition: None,
+        tail_leaves: HashSet::new(),
         errors: Vec::new(),
         joint_writes: Vec::new(),
     };
@@ -381,6 +389,7 @@ pub(crate) fn lower_body(
         b.ret_value = Place::local(RETURN_PLACE).project(Projection::Payload);
     }
     b.entry_facts();
+    b.prepare_postcondition();
     let dest = b.ret_value.clone();
     b.expr_into(&dest, hir.value);
     b.initialized_global(&dest);

@@ -159,6 +159,16 @@ pub const SYNTAX: &[SyntaxDoc] = &[
         "since 0.0.9",
     ),
     doc(
+        "ensure",
+        "R f(params) ensure condition { .. }",
+        "The postcondition of a function: a condition on its result (named like the function) and its parameters \
+         (their values at the start of the call) that the compiler proves at every normal return, and that callers \
+         know after the call. Never checked at run time.",
+        "u32 max(u32 a, u32 b) ensure max >= a && max >= b { if a > b { a } else { b } }",
+        "language-reference/src/conditions.md#postconditions",
+        "since 0.2.4 (preview)",
+    ),
+    doc(
         "enum",
         "enum Name(A, B(T), C(T x, U y))",
         "Declares an enum: a C-like enumeration or a sum type whose variants carry tuple or record payloads. \

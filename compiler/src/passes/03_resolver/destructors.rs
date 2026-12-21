@@ -92,6 +92,7 @@ fn provided_destructor(name: &ast::Ident, generics: &[ast::GenericParam]) -> Ite
         generics: vec![],
         params: vec![param],
         error_ty: None,
+        ensure: None,
         span,
     };
     let body = Block { id: UNNUMBERED, stmts: vec![], tail: None, span };

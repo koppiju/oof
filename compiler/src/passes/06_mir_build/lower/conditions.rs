@@ -9,6 +9,11 @@
 //!   precondition (`n * n <= a.len`) is computed without checks: every call showed it to be defined (Q101). A
 //!   conjunct that calls a `@pure` function (D213) is not evaluated: only the conditions analysis reasons about calls,
 //!   and it starts with such conjuncts as facts (`hbc::conditions`).
+//! - At every normal return (the end of the body, `return`; not an error return) of a function with a postcondition
+//!   (D214), the postcondition is an obligation over the return place and the parameters, before the scopes are
+//!   exited (their places are still there). At the end of the body it follows every expression in tail position
+//!   (`Builder::collect_tail_leaves`). A `mut` parameter it reads is copied at the start: the postcondition
+//!   means the value it had then.
 //! - After every write to a variable with a condition (D148) — an initialization, an assignment to it or to a part
 //!   of it, a write through the binding of a `lock` of it — the condition is an obligation; for a local it is then a
 //!   fact as well. The type checker makes sure there are no other writes (no mutable links to such a variable).
@@ -33,6 +38,64 @@ impl Builder<'_, '_> {
             let c = instantiate(&c, &|i| Some(Place::local(Local(i + 1))));
             for conjunct in c.conjuncts().into_iter().filter(|c| !c.has_calls()) {
                 self.fact(conjunct);
+            }
+        }
+    }
+
+    /// Prepares the obligation of the function's postcondition: copies the `mut` parameters it reads at the start
+    /// (the type checker allows only those of copy types there).
+    pub(super) fn prepare_postcondition(&mut self) {
+        let Some(sig) = self.tcx.typed.fns.get(&self.owner) else { return };
+        let Some(post) = sig.postcondition.clone() else { return };
+        let offset = usize::from(sig.receiver.is_some());
+        let params: Vec<(bool, TyId)> = sig.params.iter().map(|p| (p.mutable, p.ty)).collect();
+        let mut at_start: Vec<(u32, Local)> = Vec::new();
+        for i in referenced_args(&post.expr) {
+            if let Some(&(true, ty)) = i.checked_sub(offset).and_then(|k| params.get(k)) {
+                let copy = self.temp(ty);
+                self.assign(Place::local(copy), Rvalue::Use(Operand::Copy(Place::local(Local(i as u32 + 1)))));
+                at_start.push((i as u32, copy));
+            }
+        }
+        let ret = self.ret_value.clone();
+        let cond = post.expr.map_terms(&mut |base, path, ty| {
+            let place = match base {
+                TermBase::Arg(i) => Place::local(at_start.iter().find(|(j, _)| j == i).map_or(Local(i + 1), |(_, c)| *c)),
+                TermBase::Result => ret.clone(),
+                TermBase::Global(d) => Place::global(*d),
+                TermBase::Var => unreachable!("a postcondition names no variable"),
+            };
+            Term::Place { base: place, path: path.to_vec(), ty }
+        });
+        let func = self.tcx.program.def(self.owner).name.clone();
+        let reason = ObligationReason::Return { func, declared: (self.tcx.def_module(self.owner), post.span) };
+        self.postcondition = Some(CondObligation { cond, text: post.text, reason, written: Vec::new() });
+        self.collect_tail_leaves(self.hir.value);
+    }
+
+    /// The obligation of the postcondition at a normal return, if the function has one.
+    pub(super) fn postcondition_obligation(&mut self) {
+        if let Some(o) = self.postcondition.clone() {
+            self.push(StatementKind::CondObligation(Box::new(o)));
+        }
+    }
+
+    /// The expressions in tail position of the body `e` that end a path to the end of the function: through the
+    /// tails of blocks, both branches of an `if` with `else` and the arms of a `match`, down to an expression of
+    /// another kind (or a block without tail, an `if` without `else`). Every path that reaches the end of the
+    /// function passes the end of exactly one of them, where the result is written; an obligation there sees the
+    /// facts of its own path (a join after the branches would lose `max >= a` of `if a > b { a } else { b }`).
+    fn collect_tail_leaves(&mut self, e: ExprId) {
+        let hir = self.hir;
+        match &hir.expr(e).kind {
+            hir::ExprKind::Block(hir::Block { tail: Some(t), .. }) | hir::ExprKind::Unsafe(t) => self.collect_tail_leaves(*t),
+            hir::ExprKind::If { then, else_: Some(else_), .. } => {
+                self.collect_tail_leaves(*then);
+                self.collect_tail_leaves(*else_);
+            }
+            hir::ExprKind::Match { arms, .. } => arms.iter().for_each(|a| self.collect_tail_leaves(a.body)),
+            _ => {
+                self.tail_leaves.insert(e);
             }
         }
     }
@@ -166,7 +229,7 @@ impl Builder<'_, '_> {
         let text = c.render(&|b| match b {
             TermBase::Arg(j) => texts.get(*j as usize).cloned().unwrap_or_default(),
             TermBase::Global(d) => self.tcx.program.def(*d).name.clone(),
-            TermBase::Var => String::new(),
+            TermBase::Var | TermBase::Result => String::new(),
         });
         let text = texts.iter().fold(text, |text, arg| through_link_as_written(&text, arg));
         self.push(StatementKind::CondObligation(Box::new(CondObligation { cond, text, reason, written: Vec::new() })));
@@ -231,7 +294,7 @@ fn instantiate(c: &CondExpr, arg: &dyn Fn(u32) -> Option<Place>) -> CondExpr<Pla
         let place = match base {
             TermBase::Arg(i) => arg(*i).expect("the arguments a condition reads are places"),
             TermBase::Global(d) => Place::global(*d),
-            TermBase::Var => unreachable!("a precondition names no variable"),
+            TermBase::Var | TermBase::Result => unreachable!("a precondition names no variable and no result"),
         };
         Term::Place { base: place, path: path.to_vec(), ty }
     })
@@ -243,7 +306,7 @@ fn instantiate_var(c: &CondExpr, var: &Place) -> CondExpr<Place> {
         let place = match base {
             TermBase::Var => var.clone(),
             TermBase::Global(d) => Place::global(*d),
-            TermBase::Arg(_) => unreachable!("the condition of a variable names no parameter"),
+            TermBase::Arg(_) | TermBase::Result => unreachable!("the condition of a variable names no parameter"),
         };
         Term::Place { base: place, path: path.to_vec(), ty }
     })
@@ -251,13 +314,7 @@ fn instantiate_var(c: &CondExpr, var: &Place) -> CondExpr<Place> {
 
 /// The arguments a condition reads.
 fn referenced_args(c: &CondExpr) -> Vec<usize> {
-    let mut out = Vec::new();
-    c.map_terms(&mut |base, path, ty| {
-        if let TermBase::Arg(i) = base {
-            out.push(*i as usize);
-        }
-        Term::<()>::Place { base: (), path: path.to_vec(), ty }
-    });
+    let mut out: Vec<usize> = c.bases().into_iter().filter_map(TermBase::arg).collect();
     out.sort_unstable();
     out.dedup();
     out

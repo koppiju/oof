@@ -57,29 +57,39 @@ pub(super) struct Reported;
 
 pub(super) type Lowered<T> = Result<T, Reported>;
 
+/// The `what` of the scope of a postcondition (D214).
+const POSTCONDITION: &str = "a postcondition";
+
 /// What a condition may contain (a note of the errors about the parts outside of it).
 fn fragment(scope: &CondScope) -> &'static str {
-    if scope.arithmetic {
-        "a precondition can compare parameters (also their fields and `.len`), literals and globals, and integer \
-         values computed from them with `+`, `-`, `*`, `/`, `%`, using `==`, `!=`, `<`, `<=`, `>`, `>=`, and combine \
-         comparisons with `&&`, `||` and `!`; the compiler proves it at every call, so it must stay in this fragment"
+    if scope.what == POSTCONDITION {
+        "a postcondition can compare the result (the function's name), the parameters (also their fields and \
+         `.len`), literals, globals, results of `@pure` functions and integer values computed from them with `+`, \
+         `-`, `*`, `/`, `%`, using `==`, `!=`, `<`, `<=`, `>`, `>=`, and combine comparisons with `&&`, `||` and `!`; \
+         the compiler proves it at every return, so it must stay in this fragment"
+    } else if scope.arithmetic {
+        "a precondition can compare parameters (also their fields and `.len`), literals, globals, results of `@pure` \
+         functions and integer values computed from them with `+`, `-`, `*`, `/`, `%`, using `==`, `!=`, `<`, `<=`, \
+         `>`, `>=`, and combine comparisons with `&&`, `||` and `!`; the compiler proves it at every call, so it must \
+         stay in this fragment"
     } else {
-        "a condition can compare variables (also their fields and `.len`), literals and globals with `==`, `!=`, `<`, \
-         `<=`, `>`, `>=`, and combine comparisons with `&&`, `||` and `!` (arithmetic is allowed in preconditions \
-         only); the compiler proves it at every write, so it must stay in this fragment"
+        "a condition can compare variables (also their fields and `.len`), literals, globals and results of `@pure` \
+         functions with `==`, `!=`, `<`, `<=`, `>`, `>=`, and combine comparisons with `&&`, `||` and `!` \
+         (arithmetic is allowed in preconditions only); the compiler proves it at every write, so it must stay in \
+         this fragment"
     }
 }
 
 impl Checker<'_> {
-    /// Checks the preconditions of all functions (once the types of the globals are known) and that the functions
-    /// implementing trait members require no more than the members (D86).
+    /// Checks the preconditions and postconditions of all functions (once the types of the globals are known) and
+    /// that the functions implementing trait members require no more than the members (D86, D214).
     pub(super) fn condition_sigs(&mut self) {
         let mut defs: Vec<DefId> = self.fn_items.keys().copied().collect();
         // in the order of the definitions: the types are interned in a fixed order
         defs.sort();
         for def in defs {
             let f = self.fn_items[&def].f;
-            if f.sig.params.iter().all(|p| p.cond.is_none()) {
+            if f.sig.params.iter().all(|p| p.cond.is_none()) && f.sig.ensure.is_none() {
                 continue;
             }
             self.enter_fn(def);
@@ -88,6 +98,12 @@ impl Checker<'_> {
                 let cond = p.cond.as_ref().and_then(|c| self.lower_condition(c, &scope));
                 if let Some(param) = self.fns.get_mut(&def).and_then(|s| s.params.get_mut(i)) {
                     param.cond = cond;
+                }
+            }
+            if let Some(e) = &f.sig.ensure {
+                let post = self.postcondition(def, f, e, scope);
+                if let Some(sig) = self.fns.get_mut(&def) {
+                    sig.postcondition = post;
                 }
             }
         }
@@ -122,6 +138,64 @@ impl Checker<'_> {
             names.push((p.name.clone(), TermBase::Arg(i as u32 + offset), p.ty));
         }
         CondScope { names, fields: Vec::new(), globals: GlobalUse::Any, what: "a precondition", arithmetic: true }
+    }
+
+    /// The postcondition `ensure e` of the function `def` (D214): it may use what the preconditions may (`scope`) and
+    /// the function's name for its result. A function without a body has nothing that proves it, and a `mut`
+    /// parameter of a type that is moved has no value from the start of the call at the return.
+    fn postcondition(&mut self, def: DefId, f: &ast::FnItem, e: &ast::Expr, mut scope: CondScope) -> Option<Condition> {
+        let name = &f.sig.name;
+        if f.body.is_none() {
+            let d = self
+                .err(e.span, format!("`{}` has no body, so nothing proves its postcondition", name.name))
+                .with_label(Label { module: self.module, span: f.sig.span, msg: "declared without a body here".into() })
+                .note("a postcondition is proven at every return of the function's body, and callers rely on it")
+                .hint("give the function a body, or remove the `ensure` clause");
+            self.emit(d);
+            return None;
+        }
+        if let Some(p) = f.sig.params.iter().find(|p| p.name.name == name.name) {
+            let d = self
+                .err(p.name.span, format!("the parameter `{}` has the name of its function", name.name))
+                .with_label(Label { module: self.module, span: e.span, msg: "the postcondition uses the name for the result".into() })
+                .note("in the postcondition, the name of the function denotes its result")
+                .hint("rename the parameter");
+            self.emit(d);
+            return None;
+        }
+        let ret = self.fns.get(&def).map_or(self.common.error, |s| s.ret);
+        scope.names.insert(0, (name.name.clone(), TermBase::Result, ret));
+        scope.what = POSTCONDITION;
+        let post = self.lower_condition(e, &scope)?;
+        self.moved_params_in_postcondition(def, f, &post).then_some(post)
+    }
+
+    /// Whether the postcondition `post` of `def` reads no `mut` parameter of a type that is moved: the value such a
+    /// parameter had at the start of the call may be gone at the return (copies of the others are kept). Reports
+    /// each one.
+    fn moved_params_in_postcondition(&mut self, def: DefId, f: &ast::FnItem, post: &Condition) -> bool {
+        let offset = usize::from(f.sig.receiver.is_some());
+        let mut args: Vec<usize> = post.expr.bases().into_iter().filter_map(|b| b.arg()).collect();
+        args.sort_unstable();
+        args.dedup();
+        let mut ok = true;
+        for k in args.into_iter().filter_map(|i| i.checked_sub(offset)) {
+            let Some(p) = f.sig.params.get(k) else { continue };
+            let ty = self.fns.get(&def).map_or(self.common.error, |s| s.params[k].ty);
+            if !p.is_mut || self.is_copy(ty) {
+                continue;
+            }
+            let ts = self.ty_str(ty);
+            let d = self
+                .err(post.span, format!("the postcondition reads the `mut` parameter `{}` of type `{ts}`", p.name.name))
+                .with_label(Label { module: self.module, span: p.span, msg: "declared `mut` here".into() })
+                .note("a parameter in a postcondition means its value at the start of the call; a `mut` parameter is \
+                       copied for that, but a value of this type is moved, not copied")
+                .hint(format!("declare `{}` without `mut` (move it into a local variable to change it)", p.name.name));
+            self.emit(d);
+            ok = false;
+        }
+        ok
     }
 
     /// An implementation of a trait member may weaken its precondition (require fewer conjuncts), but not strengthen

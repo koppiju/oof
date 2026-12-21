@@ -993,7 +993,7 @@ impl<'r> Facts<'r> {
 
     /// Whether the value at `p` may own memory (an owner, a growable array or an owning raw pointer, also inside it):
     /// destroying it frees that memory, moving it into a callee gives the callee the memory.
-    fn may_own(&self, p: &Place) -> bool {
+    pub fn may_own(&self, p: &Place) -> bool {
         let owning = |k: &TyKind| matches!(k, TyKind::Owner { .. } | TyKind::Buffer(_) | TyKind::Raw { own: true, .. });
         self.rel.place_ty(&self.body.locals, p).is_none_or(|t| self.rel.tcx.reaches(t, false, &owning))
     }

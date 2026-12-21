@@ -200,13 +200,14 @@ impl Builder<'_, '_> {
         self.loops.last().expect("the type checker rejects `break`/`continue` outside of loops").clone()
     }
 
-    /// `return value`: the value goes to the return place (its payload in a fallible function), then all scopes
-    /// are exited.
+    /// `return value`: the value goes to the return place (its payload in a fallible function), the postcondition
+    /// must hold, then all scopes are exited.
     pub(super) fn return_from(&mut self, value: Option<ExprId>) {
         if let Some(v) = value {
             let dest = self.ret_value.clone();
             self.expr_into(&dest, v);
         }
+        self.postcondition_obligation();
         self.cleanup(0);
         self.terminate(TerminatorKind::Return);
     }

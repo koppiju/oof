@@ -853,6 +853,7 @@ impl Parser {
                 Ok(mk(ExprKind::Sizeof(ty), self.span_from(lo)))
             }
             TokenKind::Keyword(Keyword::Fn) => Err(self.reject_fn_lambda()),
+            TokenKind::Keyword(Keyword::Ensure) => Err(self.reject_ensure_statement()),
             TokenKind::Keyword(Keyword::Assume) => {
                 self.bump();
                 let cond = self.expr()?;
@@ -1067,6 +1068,18 @@ impl Parser {
             "expected expression, found `fn`; lambdas are written `(params) => body`",
             span,
             "write the lambda as `(T x) => body`",
+        );
+        Fatal
+    }
+
+    /// `ensure` where an expression or statement starts: only the postcondition after a signature exists (D214).
+    fn reject_ensure_statement(&mut self) -> Fatal {
+        let span = self.span();
+        self.error_hint(
+            "`ensure` is not a statement: it follows the signature of a function as its postcondition \
+             (`u32 f(u32 a) ensure f > a { .. }`)",
+            span,
+            "test the condition with `if`, or check it at run time with `assume`",
         );
         Fatal
     }

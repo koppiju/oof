@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Postconditions (D214, 0.2.4 preview): `u32 max(u32 a, u32 b) ensure max >= a && max >= b { .. }`. The condition
+  after `ensure` may use the result (named like the function), the parameters (their values at the start of the call)
+  and what the preconditions may; the compiler proves it at every normal return (not at error returns) and callers
+  know it after the call. An unproven return is an error that names the postcondition and the return.
+  **Breaking:** `ensure` is a keyword.
 - Calls of `@pure` functions in conditions and `assume` (D213, 0.2.1 preview): `u32 smallest([]u32 xs:
   is_sorted(xs))`, `p.ordered()`, `has(xs, &k)`. The compiler names a call by the function and its argument values
   and knows it from a call before it (a test, an `assume`, a precondition), also with copied arguments; the fact ends

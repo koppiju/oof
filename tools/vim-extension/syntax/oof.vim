@@ -20,7 +20,7 @@ syn match oofOperator display '?->\|?\.\|?!\|!!\|:=\|::\|\.\.=\|\.\.'
 " Keywords
 syn keyword oofConditional if else match
 syn keyword oofRepeat      while for loop
-syn keyword oofStatement   return break continue discard assume unsafe
+syn keyword oofStatement   return break continue discard assume ensure unsafe
 syn keyword oofKeyword     lock in new use fn typeof sizeof
 " `catch` and `oof` handle and raise errors (as in the VS Code extension); `catch e {` binds the error to `e`, while
 " `catch x` without a block is a value (D241)
@@ -66,7 +66,7 @@ syn match oofFunction display '\<[[:lower:]_]\w*\ze\s*\%(\[[^]]*\]\)\=\s*('
 let s:type = '\%([?*&#]\s*\%(\%(mut\|sync\)\>\s*\)\=\|\[\s*\]\s*\%(mut\>\s*\)\=\|sync\s\+\)*'
       \ . '\%(\[[^]]*\]\|\%(unsafe\s\+\)\=fn\>[^(]*([^)]*)\%(\s*!\s*\h\w*\%(\s*|\s*\h\w*\)*\)\='
       \ . '\|\h\w*\%(::\h\w*\)*\%(\[[^]]*\]\)\=\|(\%([^()]\|([^()]*)\)*,\%([^()]\|([^()]*)\)*)\)'
-let s:not_type = '\%(\<\%(return\|break\|continue\|discard\|assume\|oof\|new\|unsafe\|if\|else\|while\|for\|loop'
+let s:not_type = '\%(\<\%(return\|break\|continue\|discard\|assume\|ensure\|oof\|new\|unsafe\|if\|else\|while\|for\|loop'
       \ . '\|match\|lock\|context\|use\|ext\|struct\|enum\|trait\|impl\|extern\|mut\|sync\|pub\|as\|in'
       \ . '\|catch\|some\|none\|true\|false\|this\|typeof\|sizeof\)\>\)\@!'
 let s:prefix = '\%(@!\=\h\w*\%(([^)]*)\)\=\s\+\|\%(pub\|override\|unsafe\)\s\+\)*'

@@ -10,7 +10,12 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 impl Builder<'_, '_> {
     /// Writes the value of `e` into the fresh place `dest`.
     pub(super) fn expr_into(&mut self, dest: &Place, e: ExprId) {
-        self.with_origin(e, |this| this.expr_kind_into(dest, e));
+        self.with_origin(e, |this| {
+            this.expr_kind_into(dest, e);
+            if this.tail_leaves.contains(&e) {
+                this.postcondition_obligation();
+            }
+        });
     }
 
     fn expr_kind_into(&mut self, dest: &Place, e: ExprId) {

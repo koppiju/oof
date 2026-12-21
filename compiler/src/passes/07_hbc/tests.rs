@@ -26,6 +26,7 @@ mod object_invariants;
 mod own_views;
 mod ownership;
 mod pins;
+mod postconditions;
 mod preconditions;
 mod pure_calls;
 mod ranges;

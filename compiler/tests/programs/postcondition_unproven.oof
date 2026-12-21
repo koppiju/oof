@@ -1,0 +1,5 @@
+//@ compile-fail: the postcondition `half < x` of `half` is not known to hold at this return
+// `x / 2 < x` fails for 0: nothing shows that `x` is positive
+u32 half(u32 x) ensure half < x { x / 2 }
+
+u8 main() { half(8) as u8 }

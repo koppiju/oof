@@ -315,6 +315,7 @@ impl<'p> Checker<'p> {
             entry_hook,
             static_mode,
             caps,
+            postcondition: None,
         }
     }
 

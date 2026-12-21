@@ -160,8 +160,20 @@ pub enum TermBase {
     Arg(u32),
     /// the constrained variable itself
     Var,
+    /// the result of the function (in its postcondition, D214: written as the function's name)
+    Result,
     /// a global variable
     Global(DefId),
+}
+
+impl TermBase {
+    /// The position of the parameter among the arguments, for a parameter.
+    pub fn arg(&self) -> Option<usize> {
+        match self {
+            TermBase::Arg(i) => Some(*i as usize),
+            _ => None,
+        }
+    }
 }
 
 /// A step from a place to a part of it.
@@ -226,6 +238,25 @@ impl<B: Clone + PartialEq> CondExpr<B> {
             CondExpr::And(a, b) | CondExpr::Or(a, b) => a.has_arithmetic() || b.has_arithmetic(),
             CondExpr::Cmp(_, a, b) => arith(a) || arith(b),
             CondExpr::Test(t) => arith(t),
+        }
+    }
+
+    /// The bases of the places the terms of the condition read, in order (with repetitions).
+    pub fn bases(&self) -> Vec<&B> {
+        match self {
+            CondExpr::Lit(_) => Vec::new(),
+            CondExpr::Not(c) => c.bases(),
+            CondExpr::And(a, b) | CondExpr::Or(a, b) => {
+                let mut v = a.bases();
+                v.extend(b.bases());
+                v
+            }
+            CondExpr::Cmp(_, a, b) => {
+                let mut v = a.bases();
+                v.extend(b.bases());
+                v
+            }
+            CondExpr::Test(t) => t.bases(),
         }
     }
 

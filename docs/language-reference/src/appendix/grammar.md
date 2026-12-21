@@ -108,7 +108,8 @@ union_enum_decl = "enum" identifier "=" path { "|" path } terminator ;   // sinc
 
 // functions                                                  (Functions, Traits, extern)
 function_decl   = [ "unsafe" ] type identifier [ generic_params ]
-                  "(" [ params ] ")" [ error_clause ] block ;
+                  "(" [ params ] ")" [ error_clause ] [ ensure_clause ] block ;
+ensure_clause   = "ensure" expression ;                           // postcondition; since 0.2.4 (preview), D214
 params          = param { "," param } [ "," ] ;
 param           = [ "mut" ] type identifier [ condition ] ;
 condition       = ":" expression ;                                // no assignment; since 0.0.8, see Conditions

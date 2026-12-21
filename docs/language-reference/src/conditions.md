@@ -245,6 +245,48 @@ conjuncts, or none), but not strengthen them: a call through the trait establish
 In generic code, obligations are checked for each instance with the conditions of the function that is called
 there, which are never stronger than the trait's.
 
+## Postconditions
+
+*Since 0.2.4 (preview), D214.* A function may promise a condition about its result after its signature:
+
+```oof
+u32 max(u32 a, u32 b) ensure max >= a && max >= b {
+    if a > b { a } else { b }
+}
+
+u32 percent(u32 part, u32 whole: whole > 0) { part * 100 / whole }
+
+u32 ratio(u32 part, u32 whole) {
+    percent(part, max(whole, 1))      // known after the call: the result is at least 1
+}
+```
+
+The condition after `ensure` is a condition like a precondition (the same fragment, also with arithmetic and calls
+of `@pure` functions) that may also use the **result**, written as the name of the function (`max`, and for a
+method its name without the receiver). The parameters mean their values at the start of the call: a `mut` parameter
+of a copy type is copied for the postcondition when the call starts, and a `mut` parameter of a type that is moved
+cannot be used. What a parameter links to is read at the return (`ensure this.len > 0` speaks of the object after
+the call).
+
+**At every normal return** — the end of the body and every `return`, but not a return with an error (`oof`, `!!`,
+`?!`) — the postcondition must hold; the compiler proves it from the same facts as a precondition, and a return where
+it does not is an error:
+
+```text
+error: the postcondition `max >= a && max >= b` of `max` is not known to hold at this return
+  --> the return, and the postcondition's declaration
+hint: compute the result into a variable first, establish the condition on it (a test `if ..` or `assume ..`, with
+      the variable in place of `max`) and then return it
+```
+
+A function that runs destructors (of its own variables or parameters) runs them after the return was checked; they
+may change what links reach, so its postcondition is proven without the facts about such values.
+
+**After a call** of a function with a postcondition that cannot fail, the postcondition is a fact about the result
+and the arguments: after `m := max(x, 100)`, `m >= 100` is known. A fallible function's postcondition describes its
+successful results, but its callers learn nothing from it yet; neither do calls through function pointers (a
+function type has no postcondition). A function without a body (in a trait or `extern` block) cannot have one.
+
 ## Conditions on variables
 
 A variable declared `T x: cond = init` (also `mut x: cond = init`, `sync T x: cond = init` and globals) has an
@@ -316,6 +358,9 @@ value through a raw pointer must keep its conditions: a value that breaks them i
 (see [Unsafe code](unsafe.md)).
 
 ## Limits (0.0.9)
+
+- Postconditions (0.2.4, preview) give callers facts only for comparisons without arithmetic, only for functions
+  that cannot fail, and only for direct calls.
 
 - Calls of `@pure` functions (0.2.1, preview) are never evaluated by the compiler, also not for constant arguments;
   a call is known only from a call of the same function with the same argument values before it. Their arguments

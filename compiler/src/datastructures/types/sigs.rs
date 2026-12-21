@@ -169,6 +169,9 @@ pub struct FnSig {
     /// body and everything it calls (`passes::report::capabilities`), promised without verification by an `extern`
     /// function
     pub caps: CapDecl,
+    /// the postcondition (`ensure cond`, D214) over the parameters and `TermBase::Result`: every normal return
+    /// establishes it, and callers know it after the call. Filled in by the type checker with the preconditions
+    pub postcondition: Option<Condition>,
 }
 
 impl FnSig {

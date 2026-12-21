@@ -176,8 +176,8 @@ impl StL {
         if some(n) = c { return n.v }
         d
     }
-    //? ensure
-    u0 mut.ensure(i32 v) {
+    //? ensure_head
+    u0 mut.ensure_head(i32 v) {
         ?&mut StN c = this.head
         if c == none { this.push_back(v) }
     }

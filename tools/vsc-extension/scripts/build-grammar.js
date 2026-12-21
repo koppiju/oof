@@ -24,7 +24,7 @@ const alt = (words) => words.join('|');
 
 /** All reserved words of the lexer. */
 const KEYWORDS = [
-    'as', 'assume', 'break', 'catch', 'class', 'context', 'continue', 'discard', 'else', 'enum', 'ext', 'extern',
+    'as', 'assume', 'break', 'catch', 'class', 'context', 'continue', 'discard', 'else', 'ensure', 'enum', 'ext', 'extern',
     'false', 'fn', 'for', 'if', 'impl', 'in', 'lock', 'loop', 'match', 'mut', 'new', 'none', 'oof',
     'override', 'pub', 'return', 'Self', 'sizeof', 'some', 'static', 'struct', 'this', 'trait', 'true', 'typeof',
     'unsafe', 'use', 'while',
@@ -347,6 +347,8 @@ const repository = {
             { name: 'keyword.control.flow.oof', match: '\\b(?:return|break|continue)\\b' },
             { name: 'keyword.control.exception.oof', match: '\\b(?:oof|catch)\\b' },
             { name: 'keyword.control.assume.oof', match: '\\bassume\\b' },
+            // the postcondition after a signature (D214)
+            { name: 'keyword.control.assume.oof', match: '\\bensure\\b' },
             { name: 'keyword.control.concurrency.oof', match: '\\block\\b' },
             // contextual: `spawn` after `thread::` or `.`, before a block or a call (D232)
             { name: 'keyword.control.concurrency.oof', match: '(?:(?<=::)|(?<=\\.))spawn\\b(?=[ \\t]*[{A-Za-z_])' },

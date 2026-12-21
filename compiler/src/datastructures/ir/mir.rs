@@ -10,7 +10,7 @@
 
 use crate::datastructures::instrumentation::ViewHolder;
 use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
-use crate::datastructures::types::conditions::{CondExpr, Condition, Term, TermStep};
+use crate::datastructures::types::conditions::{CondExpr, Condition, TermStep};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::TyId;
 use crate::datastructures::ir::ast::{BinOp, NodeId, UnOp};
@@ -560,26 +560,7 @@ pub struct CondObligation {
 impl CondObligation {
     /// The places the condition reads.
     pub fn places(&self) -> Vec<&Place> {
-        let mut out = Vec::new();
-        collect_places(&self.cond, &mut out);
-        out
-    }
-}
-
-fn collect_places<'c>(c: &'c CondExpr<Place>, out: &mut Vec<&'c Place>) {
-    let term = |t: &'c Term<Place>, out: &mut Vec<&'c Place>| out.extend(t.bases());
-    match c {
-        CondExpr::Lit(_) => {}
-        CondExpr::Not(x) => collect_places(x, out),
-        CondExpr::And(a, b) | CondExpr::Or(a, b) => {
-            collect_places(a, out);
-            collect_places(b, out);
-        }
-        CondExpr::Cmp(_, a, b) => {
-            term(a, out);
-            term(b, out);
-        }
-        CondExpr::Test(t) => term(t, out),
+        self.cond.bases()
     }
 }
 
@@ -594,6 +575,8 @@ pub enum ObligationReason {
     /// the condition of a field of a struct (D240, declared at `declared`) that reads the field `field` (`Point.x`):
     /// after a write of the field, or at a construction of the struct if `construction`
     Field { field: String, declared: (ModuleId, Span), construction: bool },
+    /// the postcondition of the function `func` (D214), declared at `declared`, at a normal return
+    Return { func: String, declared: (ModuleId, Span) },
 }
 
 /// How a member of a destruction group whose value has been partially moved out takes part in the protocol
