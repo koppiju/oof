@@ -128,7 +128,8 @@ selected — that is, after its guard has succeeded:
 - If the scrutinee is a place of type `E` (or `?T`), a binding receives the matched part by transfer: copy types are
   copied; move types are moved out. Moving out of an optional place leaves it `none`; moving out of an enum place
   leaves it moved-out (as a whole), and the payload fields of the matched variant that are not moved out are
-  destroyed when the bindings are established. If no binding moves, the scrutinee is unchanged. A payload can be
+  destroyed when the bindings are established. If no binding moves, the scrutinee is unchanged (except for the
+  unpacking of a variant without payload and of a linear enum, see below). A payload can be
   moved only out of an enum held by a variable, a field of one, or an object owned by one, not out of an enum
   nested in another payload. An arm whose pattern binds payload fields by value *unpacks* the enum as a whole (like an
   [unpacking](blocks.md#unpacking) of a struct): the enum is consumed and its destructor, implicit or explicit, does
@@ -140,7 +141,14 @@ selected — that is, after its guard has succeeded:
   (*since 0.0.6*): its empty payload is taken apart entirely, so a [linear](../items/structs.md#linear-structs)
   enum matched by value is consumed on that path as well and needs no `drop` call. This applies to enums whose
   destructor the compiler provides (it does nothing for an empty payload), and for a linear enum only in its
-  module.
+  module. Likewise, an arm whose pattern names a variant of a linear enum matched by value unpacks it whatever the
+  types of the payload fields (*since 0.0.9*): `A(id, _) =>` consumes the enum even if `id` is copied and the other
+  fields are ignored, and the fields not moved out (copied links among them) are destroyed right away. This also
+  holds for the elements of a matched tuple (`(A(x, _), C) =>`), again only for a linear enum whose destructor the
+  compiler provides and in its module. An affine enum whose payload is only copied stays unchanged (it is destroyed
+  later, which makes no difference), and so does any enum matched through a link (`match &e`) or in a pattern
+  condition (`if A(id, _) = e`). An arm with alternatives (`A(_, _) | C =>`) does not unpack: write one arm per
+  variant to consume a linear enum.
 - This holds for an optional place reached through a link as well (`*l`, `l.f`): moving out of it leaves `none`,
   which requires the place to be mutable (a `&mut` link); through an immutable link only copy types can be bound.
 - If the scrutinee is a *link to an optional* (`&?T` or `&mut ?T`), the optional it links to is matched without

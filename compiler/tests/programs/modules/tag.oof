@@ -1,0 +1,14 @@
+// A linear enum for `match_linear_enum_other_module_forgotten.oof`: its provided destructor is private to this
+// module, so outside of it a `Tag` is consumed only by `Tag::close`.
+
+@linear
+pub enum Tag(Num(i32 id), Empty)
+
+impl Tag {
+    pub i32 close(Self self) {
+        match self {
+            Tag::Num(id) => id,
+            Tag::Empty => 0,
+        }
+    }
+}
