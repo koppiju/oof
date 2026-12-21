@@ -115,12 +115,36 @@ destroyed value consumed, so nothing is destroyed twice and the destructor does 
 Unpacking takes the value out of the destruction group while the other destructors of the group still run and may
 follow links into the group. Two rules keep that safe, both without a new runtime check:
 
-- **The value's storage is unreachable.** A destructor may unpack `self` only if no link of the program can point
-  into the storage of a value of its type: no link is created whose target lies in a storage root that can hold
-  such a value and overlaps it (a link to the value, to a part of it, or to something containing it). Otherwise the
-  unpacking is a compile error (``the destructor of `Holder` cannot unpack `self`: values of `Holder` may be
-  linked``), labelling a link that could reach it; the hint proposes taking optional fields instead, or an explicit
-  destructor. So the emptied value is never observed.
+- **The value's storage is unreachable.** A destructor may unpack `self` only if no link that the other
+  destructors could follow can point into the storage of a value of its type. A link creation counts if its target
+  lies in a storage root that can hold such a value and overlaps it (a link to the value, to a part of it, or to
+  something containing it), and if the link may be *stored* — in a field or element reached through a dereference
+  (a heap object, the target of a link), in a global, in a local whose type has a destructor, or in an argument of a
+  function that may keep it — or if it is created in code that may run during a destruction (destructors, `context`
+  blocks, and the functions they call). Links that ordinary code keeps in link variables or temporaries, passes to
+  functions that do not keep them, or uses as method receivers do not count (*since 0.0.9*; until then every link
+  creation counted): no destructor can read them, and one still alive when the value is destroyed fails its
+  lifetime check as usual. Otherwise the unpacking is a compile error (``the destructor of `Holder` cannot unpack
+  `self`: values of `Holder` may be linked``), labelling a link that could reach it and why it counts; the hint
+  proposes keeping such links out of those places, taking optional fields instead, or an explicit destructor. So the
+  emptied value is never observed.
+
+  ```oof
+  struct Vector[T](#mut T buf, usize len, usize cap)
+  impl Vector[T] {
+      // ..
+      @implicit pub u0 drop(Self self) {
+          buf, .. := self
+          unsafe heap::free(buf as #mut u8)
+      }
+  }
+
+  mut v := Vector[u32]::empty()
+  v.push(1)                     // fine: the receiver link `&mut v` is not stored
+  r := &v                       // fine: a link variable
+  h := new Watcher(some(&v))    // error: stored in a heap object (`Watcher` has a destructor that reads the link)
+  ```
+
 - **The objects it owns keep their checks.** The objects the value owns (through owners) live on in the
   destructor's bindings, which destroy them, each with its lifetime check, when they end. A link into such an object
   from another member of the group makes that check fail (a reported runtime check, or a compile error where the

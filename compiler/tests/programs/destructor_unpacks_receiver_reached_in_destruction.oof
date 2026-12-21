@@ -1,0 +1,25 @@
+//@ compile-fail: a link into a `Res` is created here, in code that may run during a destruction
+// The stored link points to the owner of the `Res`, not into it; the destructor of `Watcher` follows it and
+// then links into the `Res` (the receiver of `show`), which the destructor of `Res` would have emptied.
+use std.io
+struct Leaf(i32 id)
+struct Res(*Leaf l, i32 k)
+impl Res {
+    pub u0 .show() { io::println(f"res {this.k} with leaf {this.l.id}") }
+    @implicit pub u0 drop(Self self) {
+        l, k := self
+        io::println(f"res {k} taken apart, leaf {l.id}")
+    }
+}
+struct Watcher(?&Owner up)
+impl Watcher {
+    @implicit pub u0 drop(Self self) {
+        match self.up { some(o) => o.res.show(), none => io::println("no owner") }
+    }
+}
+struct Owner(*Res res, *mut Watcher w)
+u8 main() {
+    o := new Owner(new Res(new Leaf(1), 2), new Watcher(none))
+    o.w.up = some(&*o)
+    0
+}

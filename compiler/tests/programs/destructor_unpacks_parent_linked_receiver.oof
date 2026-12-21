@@ -1,0 +1,25 @@
+//@ compile-fail: a link into a `Tree` is created here, and it may be stored where a destructor can read it
+// A child stored inline in the value links back to it (`parent`): the child's destructor runs in the same
+// destruction and follows the link, so the destructor of `Tree` must not take the tree apart.
+use std.io
+struct Child(i32 id, ?&Tree parent)
+impl Child {
+    @implicit pub u0 drop(Self self) {
+        match self.parent {
+            some(t) => io::println(f"child {self.id} sees tree {t.k}"),
+            none => io::println(f"child {self.id}: no parent"),
+        }
+    }
+}
+struct Tree(Child c, i32 k)
+impl Tree {
+    @implicit pub u0 drop(Self self) {
+        c, k := self
+        io::println(f"tree {k} taken apart, child {c.id}")
+    }
+}
+u8 main() {
+    mut t := Tree(Child(1, none), 7)
+    t.c.parent = some(&t)
+    0
+}

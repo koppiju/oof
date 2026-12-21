@@ -1,6 +1,7 @@
 //! Destructor scenarios: linear handles with explicit destructors, error-path destructors (`@implicit(on_error)`)
 //! that error exits run, generic wrappers over linear and affine values (`DtWrap[T]`, like `BufWriter`; `DtRd[R]`,
-//! declared `@linear(R)` like `BufReader`), and destructors that read through links or store links.
+//! declared `@linear(R)` like `BufReader`), destructors that read through links or store links, and an implicit
+//! destructor that unpacks its receiver (`DtU`), whose values are used through method receivers and local links.
 //!
 //! Each scenario is a chain of fallible workers `u0 dt_wN_J(&mut DtKeep k, i32 x) !DtE` and a function
 //! `i32 dt_runN()`, called from `main`, that runs the last worker for several values of `x` and reads the link the
@@ -47,6 +48,14 @@ pub(super) const DESTRUCTOR_HELPERS: &[&str] = &[
     "impl DtLnk {",
     "    @implicit(on_error) pub u0 drop(Self self) {",
     "        if some(l) = self.l { io::println(f\"dt lnk {self.id} {l.v}\") }",
+    "    }",
+    "}",
+    "struct DtU(i32 id, *mut DtN p)",
+    "impl DtU {",
+    "    i32 .peek() { (this.id + this.p.v) % 1000 }",
+    "    @implicit pub u0 drop(Self self) {",
+    "        id, p := self",
+    "        io::println(f\"dt u {id} {p.v}\")",
     "    }",
     "}",
     "struct DtA(i32 id, ?&DtN l)",
@@ -104,6 +113,8 @@ enum Kind {
     Lnk,
     /// `DtA`: an affine value holding a link, destroyed implicitly
     A,
+    /// `DtU`: an affine value whose implicit destructor unpacks it, used through receiver and local links
+    Unp,
 }
 
 impl Kind {
@@ -115,6 +126,7 @@ impl Kind {
             Kind::Wrap => Some(format!("{v}.inner.p")),
             Kind::Rd => Some(format!("{v}.src.p")),
             Kind::Pair => Some(format!("{v}.a.p")),
+            Kind::Unp => Some(format!("{v}.p")),
             Kind::Opt | Kind::WrapA | Kind::RdA | Kind::Lnk | Kind::A => None,
         }
     }
@@ -192,6 +204,7 @@ impl Scenario {
             Kind::Pair,
             Kind::Lnk,
             Kind::A,
+            Kind::Unp,
         ];
         let kind = kinds[self.rng.below(kinds.len())];
         let var = self.fresh("v");
@@ -202,6 +215,11 @@ impl Scenario {
             Kind::Wrap => (format!("DtWrap({}, new [0], x)", self.res()), None),
             Kind::Rd => (format!("DtRd({}, 1)", self.res()), None),
             Kind::Pair => (format!("DtPair({}, 2)", self.res()), None),
+            Kind::Unp => {
+                let id = self.id();
+                let v = self.rng.below(50);
+                (format!("DtU({id}, new DtN({v}))"), None)
+            }
             Kind::WrapA | Kind::RdA | Kind::Lnk | Kind::A => {
                 let id = self.id();
                 let (link, into) = self.link();
@@ -220,6 +238,9 @@ impl Scenario {
             Kind::Opt => self.line(format!("?DtRes {var} = {expr}")),
             Kind::Wrap | Kind::WrapA => self.line(format!("mut {var} := {expr}")),
             _ => self.line(format!("{var} := {expr}")),
+        }
+        if kind == Kind::Unp && self.rng.chance(50) {
+            self.line(format!("cs = (cs + {var}.peek()) % 1000"));
         }
         self.live.push(Live { var, kind, links_into });
     }
@@ -342,6 +363,23 @@ impl Scenario {
             },
             Kind::A if self.rng.chance(40) => self.unpack_link_holder(&var, &h),
             Kind::RdA | Kind::A => self.line(format!("discard {var}")),
+            Kind::Unp => self.use_unpacking(&var, &h),
+        }
+    }
+
+    /// Uses the `DtU` in `var` through links that are not stored (a method receiver, a local link `h`) and leaves it
+    /// to its implicit destructor, which unpacks it: at once (`discard`) or at the end of the worker.
+    fn use_unpacking(&mut self, var: &str, h: &str) {
+        match self.rng.below(3) {
+            0 => self.line(format!("cs = (cs + {var}.peek()) % 1000")),
+            1 => {
+                self.line(format!("{h} := &{var}"));
+                self.line(format!("cs = (cs + {h}.p.v + {h}.peek()) % 1000"));
+            }
+            _ => {}
+        }
+        if self.rng.chance(50) {
+            self.line(format!("discard {var}"));
         }
     }
 

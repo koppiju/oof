@@ -1,0 +1,23 @@
+//@ compile-fail: a link into a `Res` is created here, and it may be stored where a destructor can read it
+// The link is returned by `pick` and then stored into a value with a destructor.
+use std.io
+struct Leaf(i32 id)
+struct Res(*Leaf l, i32 k)
+impl Res {
+    @implicit pub u0 drop(Self self) {
+        l, k := self
+        io::println(f"res {k} taken apart, leaf {l.id}")
+    }
+}
+struct Watcher(?&Res seen)
+impl Watcher {
+    @implicit pub u0 drop(Self self) {
+        match self.seen { some(r) => io::println(f"watcher sees {r.k}"), none => io::println("none") }
+    }
+}
+&Res pick(&Res a) { a }
+u8 main() {
+    r := Res(new Leaf(1), 2)
+    _w := Watcher(some(pick(&r)))
+    0
+}

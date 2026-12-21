@@ -61,6 +61,7 @@ mod receiver_unpacking;
 mod rvalues;
 mod scopes;
 mod statements;
+mod stored_links;
 
 use std::collections::{HashMap, HashSet};
 
