@@ -1,0 +1,12 @@
+//@ compile-fail: the destructor of `Vector[T]` must consume field `data`, which has the linear type `#own T`
+// The rules for linear values that do not depend on the type arguments are checked on the generic item itself:
+// nothing instantiates `Vector`, and its destructor still has to consume the owning raw pointer.
+use sal.heap
+pub struct Vector[T](#own T data, usize cap, usize len)
+impl Vector[T] {
+    pub Vector[T] empty() { unsafe Vector(0usize as #own T, 0, 0) }
+    @implicit
+    pub u0 drop(Self self) { }
+}
+
+u8 main() { 0 }

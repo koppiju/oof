@@ -210,5 +210,12 @@ some type arguments, a move for others), or moving a `T` out of a place frozen b
 stores mutable owners, see [Frozen values](indirection.md#frozen-values)), are reported for the first instantiation that
 exhibits them, at the location in the generic code.
 
+*Preview.* Linear values whose linearity does not depend on the type arguments are checked on the generic item
+itself, whether or not anything instantiates it (a library, code being written): a variable of type `#own u8` or
+`Promise[T]` that a generic function does not consume, or a field `#own T` that the `@implicit` destructor of a
+generic struct leaves behind, is an error of the generic item ("the destructor of `Vector[T]` must consume field
+`data`"), reported once and not again per instantiation. Whether a value of type `T` itself must be consumed depends
+on the type argument (it may be linear or affine) and is checked per instantiation.
+
 Instantiation must terminate. A generic function that, directly or indirectly, calls itself with type arguments
 that grow without bound (`f[T]` calling `f[*T]`) is an error.

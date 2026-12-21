@@ -26,6 +26,7 @@
 //! Instantiation must terminate: a generic function that calls itself with ever larger type arguments
 //! (`f[T]` calling `f[*T]`) is reported once the nesting of type arguments exceeds [`MAX_TYPE_DEPTH`].
 
+mod check_instances;
 mod derive_glue;
 mod fmt_glue;
 mod glue;
@@ -36,7 +37,7 @@ mod rewrite;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::datastructures::ir::hir;
 use crate::datastructures::library::LibraryFns;
@@ -47,6 +48,7 @@ use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 
+pub use self::check_instances::check_instances;
 
 /// The maximal nesting depth of the type arguments of an instance.
 pub const MAX_TYPE_DEPTH: usize = 40;
@@ -93,6 +95,9 @@ struct Mono<'a> {
     deferred: HashMap<DefId, hir::Body>,
     /// the library globals not reached yet, with their types and initializers (not rewritten yet)
     deferred_statics: HashMap<DefId, (TyId, hir::Body)>,
+    /// for check instances ([`check_instances`]): the instances whose bodies are built; the other instances get
+    /// signatures only, and trait members called on type parameters stay abstract
+    check_only: Option<HashSet<DefId>>,
     diags: Vec<Diag>,
 }
 
@@ -116,6 +121,7 @@ impl<'a> Mono<'a> {
             queue: VecDeque::new(),
             deferred: HashMap::new(),
             deferred_statics: HashMap::new(),
+            check_only: None,
             diags: Vec::new(),
         }
     }
@@ -172,6 +178,9 @@ impl<'a> Mono<'a> {
     /// Creates and rewrites the bodies of the instances, including those requested meanwhile.
     fn drain(&mut self) {
         while let Some(job) = self.queue.pop_front() {
+            if self.check_only.as_ref().is_some_and(|only| !only.contains(&job.def)) {
+                continue;
+            }
             let Some(generic_body) = self.generic.bodies.get(&job.generic) else { continue };
             let mut body = generic_body.clone();
             body.owner = job.def;

@@ -210,12 +210,14 @@ pub fn back_end(
             typed.fns.remove(&t);
         }
     }
+    let generic_linearity = check_generic_linearity(program, &typed, options.library);
     let (mut typed, mono_diags) = monomorphization::run(program, typed, options.library);
     diags.list.extend(mono_diags);
     return_on_errors!(diags);
     diags.list.extend(mir_build::lift(program, &mut typed));
     return_on_errors!(diags);
     let mut mir = mir_build::build(program, &typed);
+    merge_generic_diags(&mut mir.diags, generic_linearity);
     diags.list.append(&mut mir.diags);
     return_on_errors!(diags);
     let settings = hbc::Settings {
@@ -242,6 +244,27 @@ pub fn back_end(
     }
     return_on_errors!(diags);
     Ok(BackEnd { typed, mir, hbc, warnings: diags.list })
+}
+
+/// The linearity errors of the generic items of `program` that do not depend on their type arguments, found on
+/// their check instances ([`monomorphization::check_instances`]), so that generic items no code instantiates are
+/// checked too.
+fn check_generic_linearity(program: &Program, typed: &Typed, library: LibraryFns) -> Vec<Diag> {
+    match monomorphization::check_instances(program, typed, library) {
+        Some((mut program, mut typed)) => mir_build::check_linearity(&mut program, &mut typed),
+        None => Vec::new(),
+    }
+}
+
+/// Adds the errors found on generic items (`generic`) to the diagnostics of MIR construction (`diags`), replacing
+/// the same errors reported for their instances: an error is reported once, for the generic item. The diagnostics
+/// of an instance are at the same locations as those of its generic item, since its body is a copy.
+fn merge_generic_diags(diags: &mut Vec<Diag>, generic: Vec<Diag>) {
+    type Key = (ModuleId, Span, Option<(ModuleId, Span)>);
+    let key = |d: &Diag| -> Key { (d.module, d.span, d.labels.first().map(|l| (l.module, l.span))) };
+    let reported: std::collections::HashSet<Key> = generic.iter().map(key).collect();
+    diags.retain(|d| !reported.contains(&key(d)));
+    diags.extend(generic);
 }
 
 /// The front end of a program whose loading reported errors (`load_errors`: syntax errors, unreadable modules,
