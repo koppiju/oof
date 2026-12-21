@@ -99,7 +99,7 @@ ext_entry       = { attribute } identifier [ "as" identifier ] ;
 
 // type declarations                                          (Structs, Enums)
 struct_decl     = "struct" identifier [ generic_params ] "(" [ field { "," field } [ "," ] ] ")" ;
-field           = [ "pub" ] type identifier ;
+field           = [ "pub" ] type identifier [ condition ] ;        // condition: since 0.2.0, preview
 enum_decl       = "enum" identifier [ generic_params ] "(" variant { "," variant } [ "," ] ")" ;
 variant         = identifier [ "=" const_expr ]                       // unit variant
                 | identifier "(" type { "," type } [ "," ] ")"         // tuple variant
@@ -146,6 +146,7 @@ See [Blocks and declarations](../expr/blocks.md) and [Statements](../expr/index.
 block           = "{" { statement terminator } [ statement ] "}" ;   // a block-like statement needs no terminator
 statement       = declaration
                 | unpacking
+                | joint_assign
                 | expression ;
 declaration     = [ modifier ] type identifier [ condition ] [ "=" expression ]    // explicit type
                 | [ modifier ] type identifier ":=" expression        // explicit type, = `T x = e` (since 0.0.9)
@@ -154,6 +155,8 @@ declaration     = [ modifier ] type identifier [ condition ] [ "=" expression ] 
 modifier        = "mut" | "sync" ;                // "sync": D244, formerly "smu"
 unpacking       = unpack_target "," unpack_target { "," unpack_target } ":=" expression ;
 unpack_target   = [ modifier ] identifier | "_" | ".." ;
+joint_assign    = range_expr "," range_expr { "," range_expr } "="       // since 0.2.0, preview: places, then
+                  range_expr "," range_expr { "," range_expr } ;         // one value per place
 ```
 
 ## Expressions

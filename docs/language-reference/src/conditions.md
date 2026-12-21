@@ -1,7 +1,7 @@
 # Conditions
 
 *Since 0.0.8* (D86, D148). A **condition** is a `u1` expression the compiler proves statically. Parameters carry
-conditions as *preconditions*, variables as *invariants*:
+conditions as *preconditions*, variables and struct fields as *invariants*:
 
 ```oof
 f32 div(f32 a, f32 b: b != 0) { a / b }      // every call must establish `b != 0`
@@ -206,12 +206,62 @@ For the condition to be checked on every write, **every write must be visible**:
 The condition of a variable never reads through a link: the target of a link can change through other links,
 without a write to the variable.
 
+## Conditions on struct fields
+
+*Since 0.2.0, preview* (D240). A field of a struct may carry a condition, written after its name like the condition
+of a variable. The condition may read the field itself and the other fields of the struct value (and constants); it
+is an **invariant of every value of the struct**:
+
+```oof
+@copy struct Point(u32 x: x > 10 && x < 100, u32 y: y > 10 && y < 100, u32 z: z > x && z > y && z < 100)
+
+struct Buf([u8] data, usize n: n <= data.len)     // a move type: conditions may read lengths
+```
+
+- **Constructions** establish every condition of the struct: `Point(20, 30, 40)` is proven, `Point(20, 30, 25)` is
+  an error (*the condition `z > x && z > y && z < 100` of the field `Point.z` never holds here*).
+- **Writes** of a field (also of a part of it, through a link to the struct value, of an element `ps[i].x`, and in a
+  `lock` block of a `sync` value) establish every condition that reads the field — for a nested struct value those
+  of every struct value the field lies in (`o.inner.v = 1` establishes the conditions of `o.inner` and those of `o`
+  that read `inner`). `p.x += 1` must show `p.x + 1 < 100` and `p.z > p.x + 1`; the conditions of `p` are facts
+  there, so a test `if p.x + 1 < p.z && p.x < 98` before suffices.
+- **Reads** use the conditions as facts: `1000 / p.y` needs no check for division by zero, and `p.x` may be passed to
+  a parameter declared `u32 k: k > 0`. A copy of a field keeps them (`h := ps[i].y` is known to be greater than 10).
+
+Fields whose conditions relate them often change together. They are written together, as a whole value
+(`p = Point(50, 55, 60)`, checked as a construction), or with a [joint assignment](expr/operators.md#joint-assignment):
+
+```oof
+u0 swap_xy(&mut Point p) {
+    p.x, p.y = p.y, p.x             // the conditions are established for both writes together
+}
+```
+
+A joint assignment writes fields of one struct value, named the same way (`p.x, p.y`, not `p.x, q.y`), each once,
+and at most one value of a move type; nothing runs between its writes.
+
+As for variables, **every write must be visible**: a mutable link to a field that a condition reads is an error
+(`&mut p.x`, a `mut.` method on it such as `b.data.push(1)`, a mutable slice of it, a `lock .. as mut` of it). Link the
+whole struct value instead and write the field through the link (`l.x = ..`), or assign the field a new value
+(`b.data, b.n = more, k`). A field condition never reads through a link or an owner, since the target can change
+without a write of the field. The obligation of a field write reads the fields its conditions relate it to, so a
+struct value is initialized field by field only where those are initialized already (`mut Span s` then `s.lo = 0` is
+an error while `s.hi` holds no value); assign it as a whole instead.
+
+The conditions hold for every value of the struct, so code that is generic over the struct, derived implementations
+(`@impl(Clone)`: a clone keeps numbers and lengths) and copies need no checks. Unsafe code that writes a struct
+value through a raw pointer must keep its conditions: a value that breaks them is not a valid value of its type
+(see [Unsafe code](unsafe.md)).
+
 ## Limits (0.0.9)
 
 - Arithmetic is allowed in preconditions only, on integers, and is known at calls only as constants, offsets with
   constants and values computed before (see above); conditions of variables compare values.
 - The facts know differences with constants only: `a - b > 0` cannot be shown from `a > b`, and `(n - 1) * n` is not
   related to `n * n`.
-- Facts about values reached through index projections (`xs[i] > 0`) are not tracked.
+- Facts about values reached through index projections (`xs[i] > 0`) are not tracked. The conditions of fields
+  in elements (`ps[i].x`) are known where the field is read, and about its copies, but tests of such fields are not.
+- The conditions of fields are facts of the conditions analysis (conditions, division checks), not yet of the
+  analyses of overflow and bounds checks: `q.z - q.x` is still checked for overflow (since 0.2.0, preview).
 - In generic code, obligations are checked per instance (see above), and the trait's own conditions are not
   checked against calls in generic bodies separately.

@@ -287,6 +287,15 @@ metadata of the memory-safety checks ([Runtime checks](../hbc/runtime-checks.md#
 | other optionals `?T` | `struct { bool some; T val; }` |
 | `sync T` | `T` |
 
+A field may carry a condition after its name (*since 0.2.0, preview*, D240): an invariant of every value of the struct
+that every construction and every write of the field must establish, and that every read may use as a fact (see
+[Conditions on struct fields](../conditions.md#conditions-on-struct-fields)):
+
+```oof
+@copy
+struct Range(u32 lo, u32 hi: lo < hi)    // `Range(5, 3)` is an error; `r.hi - r.lo` is known to be positive
+```
+
 A heap object is an allocation of exactly the size of its type, and the address an owner or link holds is the
 address of the object's first field. (With `--metadata=header`, and in the released versions, a counted link is two
 words, a slice three, and heap objects that need metadata are preceded by a header.)
@@ -299,7 +308,8 @@ struct, it is dereferenced automatically, repeatedly if necessary. `e.f` is a *p
 - it can be read (copying a copy-type field, or moving a move-type field out of a tracked place, see
   [Copy, move and clone](../ownership/copy-move.md#transfers)),
 - it can be assigned if `e` is a mutable place,
-- it can be linked to (`&e.f`, `&mut e.f`).
+- it can be linked to (`&e.f`, `&mut e.f`; not mutably if a [field condition](../conditions.md#conditions-on-struct-fields)
+  reads `f`).
 
 A place is *mutable* if it is a variable declared `mut`, a field or element of a mutable place, the target of a
 `&mut` link, or the target of an owner `*mut T` that is not frozen (see

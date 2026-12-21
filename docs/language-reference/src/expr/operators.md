@@ -505,6 +505,25 @@ p.value += change(&mut p)     // change runs first: p.value = 10 + 2 = 12
 v[i] = make(&mut v)           // make runs before v[i] is located; it may resize v
 ```
 
+### Joint assignment
+
+*Since 0.2.0, preview* (D240).
+
+```oof
+place, place {, place} = value, value {, value}
+```
+
+A joint assignment writes several places as one assignment: first all values are evaluated, from left to right, then
+the places are written. So `a, b = b, a` swaps two variables (also of move types). The places compute nothing: they
+are names, fields, dereferences and elements at variables or literals (`a, xs[i]`, not `xs[i + 1]`), and there is
+one value per place.
+
+The writes count as one for [conditions](../conditions.md): the conditions of struct fields are established for all
+written fields together, those of variables after the last write. That is how fields whose conditions relate them
+change together (`p.lo, p.hi = 5, 6` where `lo < hi`). The places in fields with conditions lie in one struct value,
+named the same way in all places, and do not overlap; at most one of the values is of a move type (its old value is
+destroyed first, while the struct value is whole).
+
 ## `typeof` and `sizeof`
 
 - `sizeof(T)` has type `usize`: the size of a value of type `T` in bytes, including padding. It is exactly the size

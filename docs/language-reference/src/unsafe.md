@@ -136,7 +136,8 @@ about what it does, before or after that point. Undefined behavior can be caused
   pointer is exposed, see [Raw pointers](#raw-pointers)),
 - reading a value that is not valid for its type: uninitialized memory; a `u1` other than 0 or 1; an enum
   discriminant that names no variant; a link, owner or function pointer that is null or does not point to a valid
-  object of its type,
+  object of its type; a struct value that breaks the [conditions of its fields](conditions.md#conditions-on-struct-fields)
+  (*since 0.2.0, preview*),
 - violating one of the obligations below,
 - a data race (see [Concurrency](concurrency.md)),
 - calling a foreign function with a declaration that does not match its definition, or violating its documented
