@@ -1,0 +1,140 @@
+//! The layers of liboof and the files of their modules (`docs/language-reference/src/stdlib/index.md#layers`):
+//!
+//! | Directory | Path root | Layer |
+//! |---|---|---|
+//! | `liboof/std/a/b.oof` | `std.a.b` | the standard library: portable code, no `extern "C"` |
+//! | `liboof/sal/<port>/a.oof` | `sal.a` | the system abstraction layer as implemented by the port `<port>` |
+//! | `liboof/cix/a.oof` | `cix.a` | compiler intrinsics: declarations the compiler implements |
+//!
+//! Only one port exists so far, `posix` (Linux, macOS and other Unix systems through libc), and it is the port of
+//! every hosted target: `use sal.fs` names `liboof/sal/posix/fs.oof`.
+//!
+//! The layers may depend on each other only downwards: [`Layer::may_use`] and [`Layer::extern_rule`] are the rules,
+//! checked by the loader on every `use` and `extern` item of a library module.
+
+/// The SAL port of hosted targets, and so far the only one.
+pub const DEFAULT_PORT: &str = "posix";
+
+/// The layer of a library module, given by the first component of its dotted name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Layer {
+    /// `cix`: compiler intrinsics, the lowest layer
+    Cix,
+    /// `sal`: the system abstraction layer, one implementation (port) per target
+    Sal,
+    /// `std`: the standard library
+    Std,
+}
+
+/// What a layer may declare in `extern` blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExternRule {
+    /// any foreign function (the SAL ports reach the operating system this way)
+    Any,
+    /// only functions of the language runtime oofrt (named `oofrt_…`), which belongs to the compiler
+    RuntimeOnly,
+    /// no `extern` blocks at all
+    None,
+}
+
+impl Layer {
+    /// All layers, from the lowest to the highest.
+    pub const ALL: [Layer; 3] = [Layer::Cix, Layer::Sal, Layer::Std];
+
+    /// The layer of the module with the dotted name `module` (`std.io` → `Std`); `None` for the program's own
+    /// modules.
+    pub fn of_module(module: &str) -> Option<Layer> {
+        let root = module.split('.').next()?;
+        Layer::ALL.into_iter().find(|l| l.root() == root)
+    }
+
+    /// The path root naming the modules of the layer.
+    pub fn root(self) -> &'static str {
+        match self {
+            Layer::Cix => "cix",
+            Layer::Sal => "sal",
+            Layer::Std => "std",
+        }
+    }
+
+    /// A short description of the layer, for messages.
+    pub fn description(self) -> &'static str {
+        match self {
+            Layer::Cix => "the compiler intrinsics",
+            Layer::Sal => "the system abstraction layer",
+            Layer::Std => "the standard library",
+        }
+    }
+
+    /// Whether a module of this layer may use a module of `target` (`None`: a module of the program). Each layer
+    /// builds only on the layers below it and on itself; no library module depends on the program.
+    pub fn may_use(self, target: Option<Layer>) -> bool {
+        target.is_some_and(|t| t <= self)
+    }
+
+    /// What modules of this layer may declare in `extern` blocks: `std` reaches the operating system only through
+    /// `sal`, and `cix` consists of declarations the compiler implements.
+    pub fn extern_rule(self) -> ExternRule {
+        match self {
+            Layer::Cix => ExternRule::None,
+            Layer::Sal => ExternRule::Any,
+            Layer::Std => ExternRule::RuntimeOnly,
+        }
+    }
+}
+
+/// Whether the function `name` belongs to the language runtime oofrt, which the compiler links into every program.
+pub fn is_runtime_function(name: &str) -> bool {
+    name.starts_with("oofrt_")
+}
+
+/// The file of the library module `name` (`std.a.b` → `std/a/b.oof`, `sal.fs` → `sal/<port>/fs.oof`), relative to
+/// `liboof/`, when the SAL port is `port`: the inverse of [`module_name`]. `None` if `name` is not in a layer.
+pub fn module_file(name: &str, port: &str) -> Option<String> {
+    let (root, rest) = name.split_once('.')?;
+    let rest = rest.replace('.', "/");
+    match Layer::of_module(name)? {
+        Layer::Sal => Some(format!("{root}/{port}/{rest}.oof")),
+        Layer::Cix | Layer::Std => Some(format!("{root}/{rest}.oof")),
+    }
+}
+
+/// The dotted module name of the library file `path` (relative to `liboof/`, `/`-separated) when the SAL port is
+/// `port`: `std/a/b.oof` → `std.a.b`, `sal/<port>/fs.oof` → `sal.fs`; `None` for the files of other ports and for
+/// files outside the layer directories.
+pub fn module_name(path: &str, port: &str) -> Option<String> {
+    let path = path.strip_suffix(".oof")?;
+    let (root, rest) = path.split_once('/')?;
+    let layer = Layer::ALL.into_iter().find(|l| l.root() == root)?;
+    let rest = match layer {
+        Layer::Sal => rest.strip_prefix(port)?.strip_prefix('/')?,
+        _ => rest,
+    };
+    Some(format!("{root}.{}", rest.replace('/', ".")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn module_names_follow_the_directories() {
+        assert_eq!(module_name("std/io.oof", "posix").as_deref(), Some("std.io"));
+        assert_eq!(module_name("std/collections/fixed.oof", "posix").as_deref(), Some("std.collections.fixed"));
+        assert_eq!(module_name("sal/posix/fs.oof", "posix").as_deref(), Some("sal.fs"));
+        assert_eq!(module_name("sal/none/fs.oof", "posix"), None);
+        assert_eq!(module_name("cix/bits.oof", "posix").as_deref(), Some("cix.bits"));
+        assert_eq!(module_name("notes/x.oof", "posix"), None);
+    }
+
+    #[test]
+    fn layers_depend_only_downwards() {
+        use Layer::*;
+        assert!(Std.may_use(Some(Sal)) && Std.may_use(Some(Cix)) && Std.may_use(Some(Std)));
+        assert!(Sal.may_use(Some(Cix)) && !Sal.may_use(Some(Std)));
+        assert!(Cix.may_use(Some(Cix)) && !Cix.may_use(Some(Sal)) && !Cix.may_use(Some(Std)));
+        assert!(!Std.may_use(None), "library modules cannot use the program's modules");
+        assert_eq!(Layer::of_module("sal.fs"), Some(Sal));
+        assert_eq!(Layer::of_module("src.main"), None);
+    }
+}

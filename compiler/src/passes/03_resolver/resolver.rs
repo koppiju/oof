@@ -24,6 +24,7 @@ use crate::datastructures::span::Span;
 
 mod conformance;
 mod destructors;
+mod layers;
 mod library;
 mod parsed;
 mod prelude_index;
@@ -32,8 +33,10 @@ mod sources;
 mod unloaded_traits;
 
 pub use destructors::DROP;
-pub use library::{DEFAULT_PORT, Layer, Library, embedded_files, is_runtime_function, is_stderr_print, module_file};
-use library::{DEPENDENCY_ROOT, ExternRule};
+pub use layers::{DEFAULT_PORT, Layer, is_runtime_function, module_file};
+use layers::ExternRule;
+pub use library::{Library, embedded_files, is_stderr_print};
+use library::DEPENDENCY_ROOT;
 use prelude_index::PreludeIndex;
 
 pub use sources::{DiskSources, Overlay, SourceProvider};
