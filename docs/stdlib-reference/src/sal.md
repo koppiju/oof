@@ -202,16 +202,36 @@ pub errset RandomErr ( UNSUPPORTED, OTHER )
 
 ## sal.heap
 
-The heap of the port; on POSIX the C library's `malloc`. All functions are unsafe: the caller owns every block it
-gets, must not use it after freeing it and must free it exactly once (see
-[Unsafe code and FFI](../../language-reference/book/unsafe.html)).
+The heap of the port; on POSIX the C library's `malloc`. All functions are unsafe: the caller must not use a block
+after freeing it (see [Unsafe code and FFI](../../language-reference/book/unsafe.html)). Blocks are owning raw
+pointers `#own u8` (*since 0.0.9*), which are linear: the compiler makes sure every block is freed exactly once,
+handed on or deliberately leaked with `ignore(p)`, and a forgotten block is an error whose hint names `heap::free`
+(see [Owning raw pointers](../../language-reference/book/types/indirection.html#owning-raw-pointers)).
 
 | Item | Description |
 |---|---|
 | `pub usize MAX_ALIGN = 16` | The largest alignment `alloc` and `realloc` guarantee. |
-| `pub unsafe ?#mut u8 alloc(usize size, usize align)` | A new uninitialized block of `size` bytes aligned to `align` (at most `MAX_ALIGN`), or `none` if no memory is left or the alignment is too large. |
-| `pub unsafe ?#mut u8 realloc(#mut u8 p, usize size)` | The block `p` resized to `size` bytes, keeping its contents up to the smaller size; `none` if no memory is left (then `p` is unchanged). |
-| `pub unsafe u0 free(#mut u8 p)` | Releases the block `p` (from `alloc` or `realloc`). |
+| `pub unsafe ?#own u8 alloc(usize size, usize align)` | A new uninitialized block of `size` bytes aligned to `align` (at most `MAX_ALIGN`), or `none` if no memory is left or the alignment is too large. |
+| `pub unsafe (#own u8, u1) realloc(#own u8 p, usize size)` | The block `p` resized to `size` bytes, keeping its contents up to the smaller size, and `true`; if no memory is left, `p` itself, unchanged, and `false`. Either way the caller owns exactly the returned block. |
+| `pub unsafe u0 free(#own u8 p)` | Releases the block `p` (from `alloc` or `realloc`) and consumes it. |
+
+```oof
+use std.io
+use sal.heap
+
+u8 main() {
+    p := unsafe heap::alloc(64, 8) ?? return 1
+    unsafe { *p = 7u8 }
+    q, grown := unsafe heap::realloc(p, 4096)    // `q` is `p` itself if `grown` is false
+    io::println(f"{unsafe *q} {grown}")
+    unsafe heap::free(q)
+    0
+}
+```
+
+```text
+7 true
+```
 
 ## sal.process
 
