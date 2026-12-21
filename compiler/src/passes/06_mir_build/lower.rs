@@ -48,6 +48,7 @@ mod concurrency;
 mod control_flow;
 mod errors;
 mod expr;
+mod field_conds;
 mod guards;
 mod inner_locks;
 mod instrumentation;
@@ -300,6 +301,9 @@ pub(crate) struct Builder<'a, 'b> {
     assumed_tests: Option<Vec<InstrId>>,
     /// errors: moves the language forbids (`moves.rs`) and constructs that cannot be lowered (yet)
     errors: Vec<Diag>,
+    /// the writes of the joint assignment being lowered, before its last one: the places with the temporaries
+    /// holding their values (`expr::joint_assign`)
+    joint_writes: Vec<(ExprId, ExprId)>,
 }
 
 /// Lowers one body (function body or global initializer returning `ret`). Returns the body with unelaborated
@@ -351,6 +355,7 @@ pub(crate) fn lower_body(
         call_results: Vec::new(),
         assumed_tests: None,
         errors: Vec::new(),
+        joint_writes: Vec::new(),
     };
     b.unit_sink = b.new_local(tcx.typed.common.unit, None, true, span);
     let params: Vec<Local> = (1..=arg_count as u32).map(Local).collect();

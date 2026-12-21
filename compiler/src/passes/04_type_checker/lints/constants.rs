@@ -131,7 +131,7 @@ fn failures(lints: &Lints<'_>, body: &hir::Body) -> Vec<Failure> {
     for (i, e) in body.exprs.iter().enumerate() {
         let (op, lhs, rhs) = match e.kind {
             ExprKind::Binary { op, lhs, rhs } => (op, lhs, rhs),
-            ExprKind::Assign { op: Some(op), place, value } => (op, place, value),
+            ExprKind::Assign { op: Some(op), place, value, .. } => (op, place, value),
             _ => continue,
         };
         let Some(ty) = values.int_ty(lhs) else { continue };

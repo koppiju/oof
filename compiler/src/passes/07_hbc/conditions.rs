@@ -1,5 +1,6 @@
-//! Conditions (D86, D148; book: `conditions.md`): the static obligations of preconditions at calls and of the
-//! conditions of variables after writes ([`StatementKind::CondObligation`]), checked in every mode.
+//! Conditions (D86, D148, D240; book: `conditions.md`): the static obligations of preconditions at calls, of the
+//! conditions of variables after writes and of the conditions of struct fields at constructions and writes
+//! ([`StatementKind::CondObligation`]), checked in every mode.
 //!
 //! A forward *must* analysis per body ([`facts`]) knows, at every point, facts about values: which are the same,
 //! order constraints between them and differences, from copies, checked arithmetic with constants, lengths, the
@@ -14,6 +15,9 @@
 //! After the obligation of a write the variable's condition is a fact (when it is not proven, an error has been
 //! reported; a refuted condition is no fact, it would make everything after it hold). Every call establishes its
 //! preconditions anew. Obligations are removed after the check; they never generate code.
+//!
+//! The conditions of struct fields (D240) are obligations at every construction and before every write of a field
+//! (over the written value), and facts wherever such a field is read ([`fields`]).
 //!
 //! The arithmetic of a precondition (`n * n <= a.len`, Q101) is known where its value was computed before or is an
 //! offset of a known value ([`terms`]); a precondition holds only if its arithmetic is defined, and a term is only
@@ -30,6 +34,7 @@
 mod computed;
 mod entail;
 mod facts;
+mod fields;
 mod terms;
 
 use std::cell::{OnceCell, RefCell};
@@ -92,7 +97,7 @@ fn failed_obligations<'b>(cx: &Facts<'b>, entry: State) -> Vec<(Span, &'b CondOb
         let Some(mut s) = ins[b].take() else { continue };
         for st in &bb.statements[..=last] {
             if let StatementKind::CondObligation(o) = &st.kind {
-                let truth = decide(cx, &s, &o.cond, written(o).as_ref());
+                let truth = decide(cx, &s, &o.cond, &o.written);
                 if truth != Truth::Holds {
                     failed.push((st.origin.span, &**o, truth));
                 }
@@ -188,8 +193,9 @@ fn proven_divisions(
 /// the smallest value.
 fn division_cannot_fail(cx: &Facts, s: &State, x: &Operand, y: &Operand) -> bool {
     let Some(it) = division_int(cx, x, y) else { return false };
-    let (Some(vx), Some(vy)) = (cx.val(s, x), cx.val(s, y)) else { return false };
-    let k = known(cx, s, &[&vx, &vy], None);
+    let val = |o: &Operand| cx.val(s, o).or_else(|| o.place().and_then(|p| fields::query_val(cx, &cx.normalize(s, p))));
+    let (Some(vx), Some(vy)) = (val(x), val(y)) else { return false };
+    let k = known(cx, s, &[&vx, &vy], &[]);
     let holds = |op, a: &Val, b: &Val| k.compare(op, a, b, false) == Truth::Holds;
     let nonzero = holds(CmpOp::Ne, &vy, &Val::Int(0));
     let no_overflow = !it.is_signed() || holds(CmpOp::Ne, &vy, &Val::Int(-1)) || holds(CmpOp::Ne, &vx, &Val::Int(it.range().0));
@@ -314,8 +320,9 @@ fn solve(cx: &Facts, entry: State) -> Vec<Option<State>> {
 /// the parts of `a && b` is visited again in every round of the solver, and would otherwise lose the facts of `a`.
 const IMPLIED_JOINS: u32 = 8;
 
-/// The effect of a statement: that of [`Facts::statement`], and after the obligation of a write the variable's
-/// condition is a fact (unless it is refuted).
+/// The effect of a statement: that of [`Facts::statement`], and after the obligation of a write (or a construction)
+/// the condition is a fact (unless it is refuted); the conditions of the struct fields the statement reads are facts
+/// ([`fields`]).
 fn statement(cx: &Facts, s: &mut State, st: &StatementKind) {
     // the condition of a variable holds until it is written: facts about the old value keep it through its copies
     if let StatementKind::Assign(dest, _) = st {
@@ -329,42 +336,59 @@ fn statement(cx: &Facts, s: &mut State, st: &StatementKind) {
         s.extend(old);
     }
     if let StatementKind::CondObligation(o) = st
-        && matches!(o.reason, ObligationReason::Write { .. })
-        && decide(cx, s, &o.cond, written(o).as_ref()) != Truth::Fails
+        && !matches!(o.reason, ObligationReason::Call { .. })
+        && decide(cx, s, &o.cond, &o.written) != Truth::Fails
     {
         for c in o.cond.conjuncts() {
             let facts = conjunct_facts(cx, s, c);
             s.extend(facts);
         }
     }
+    let read = fields::read_facts(cx, s, st);
+    s.extend(read);
+    let copied = fields::copied(cx, s, st);
     cx.statement(s, st);
+    if let Some(copied) = copied {
+        s.extend(fields::copied_facts(cx, s, &copied));
+    }
 }
 
 /// The facts that hold when the conjunct `c` (a comparison, a `u1` term or its negation) holds.
 fn conjunct_facts(cx: &Facts, s: &State, c: &CondExpr<Place>) -> Vec<facts::Fact> {
+    let mut facts = facts_of_conjunct(cx, c, &|t| term_val(cx, s, t));
+    // (a fact about `a[i]` would outlive a change of `i`: states never mention places with index projections)
+    facts.retain(|f| f.vals().all(|v| cx.is_tracked(v)));
+    facts
+}
+
+/// The facts of [`conjunct_facts`] for one query, which may name the places that only queries name
+/// ([`query_val`]).
+fn query_conjunct_facts(cx: &Facts, s: &State, c: &CondExpr<Place>) -> Vec<facts::Fact> {
+    facts_of_conjunct(cx, c, &|t| query_val(cx, s, t))
+}
+
+/// The facts that hold when the conjunct `c` holds, with the values of its terms by `val`.
+fn facts_of_conjunct(cx: &Facts, c: &CondExpr<Place>, val: &dyn Fn(&Term<Place>) -> Option<Val>) -> Vec<facts::Fact> {
     let (op, a, b, positive) = match c {
         CondExpr::Cmp(op, a, b) => (*op, a, b, true),
         CondExpr::Not(x) => match &**x {
             CondExpr::Cmp(op, a, b) => (*op, a, b, false),
             _ => return Vec::new(),
         },
-        CondExpr::Test(t) => return term_val(cx, s, t).map(|v| vec![facts::Fact::same(v, Val::Int(1))]).unwrap_or_default(),
+        CondExpr::Test(t) => return val(t).map(|v| vec![facts::Fact::same(v, Val::Int(1))]).unwrap_or_default(),
         _ => return Vec::new(),
     };
     let float = is_float(cx, a);
     let op = if positive { Some(op) } else { negated(op, float) };
-    let mut facts = match (op, term_val(cx, s, a), term_val(cx, s, b)) {
+    match (op, val(a), val(b)) {
         (Some(op), Some(va), Some(vb)) => relation(op, va, vb, float),
         _ => Vec::new(),
-    };
-    // (a fact about `a[i]` would outlive a change of `i`: states never mention places with index projections)
-    facts.retain(|f| f.vals().all(|v| cx.is_tracked(v)));
-    facts
+    }
 }
 
-/// Whether the condition holds, fails or is unknown in the state; the condition of the variable `exclude` (just
-/// written) is no fact.
-fn decide(cx: &Facts, s: &State, c: &CondExpr<Place>, exclude: Option<&Place>) -> Truth {
+/// Whether the condition holds, fails or is unknown in the state; the conditions of the variables containing places
+/// of `exclude` (just written) are no facts.
+fn decide(cx: &Facts, s: &State, c: &CondExpr<Place>, exclude: &[Place]) -> Truth {
     match c {
         CondExpr::Lit(true) => Truth::Holds,
         CondExpr::Lit(false) => Truth::Fails,
@@ -396,7 +420,7 @@ fn decide(cx: &Facts, s: &State, c: &CondExpr<Place>, exclude: Option<&Place>) -
 }
 
 /// The facts of the state prepared for queries about `query`.
-fn known(cx: &Facts, s: &State, query: &[&Val], exclude: Option<&Place>) -> Known {
+fn known(cx: &Facts, s: &State, query: &[&Val], exclude: &[Place]) -> Known {
     let elements = query.iter().filter_map(|v| cx.element_facts(v)).flatten();
     let facts: Vec<facts::Fact> = s.iter().cloned().chain(axiom_facts(cx, s, query, exclude)).chain(elements).collect();
     let mut nums = FxHashMap::default();
@@ -417,13 +441,16 @@ fn known(cx: &Facts, s: &State, query: &[&Val], exclude: Option<&Place>) -> Know
 }
 
 /// The facts of the conditions of the variables the state or the query mention (a variable that is read is
-/// initialized, so its condition holds; D148), except that of `exclude`.
-fn axiom_facts(cx: &Facts, s: &State, query: &[&Val], exclude: Option<&Place>) -> Vec<facts::Fact> {
-    let exclude = exclude.map(|p| cx.normalize(s, p));
+/// initialized, so its condition holds; D148), except those of the variables containing a place of `written` (the
+/// places of the assignment whose obligation is decided), and of the struct values whose fields with conditions they
+/// mention ([`fields`]).
+fn axiom_facts(cx: &Facts, s: &State, query: &[&Val], written: &[Place]) -> Vec<facts::Fact> {
+    let written: Vec<Place> = written.iter().map(|p| cx.normalize(s, p)).collect();
     let mentioned: Vec<&Val> = s.iter().flat_map(facts::Fact::vals).chain(query.iter().copied()).collect();
     let mut out = Vec::new();
     for (var, cond) in &cx.axioms {
-        if Some(cx.normalize(s, var)) == exclude {
+        let var = cx.normalize(s, var);
+        if written.iter().any(|w| w.starts_with(&var)) {
             continue;
         }
         let facts: Vec<facts::Fact> = cond.conjuncts().into_iter().flat_map(|c| conjunct_facts(cx, s, c)).collect();
@@ -431,15 +458,8 @@ fn axiom_facts(cx: &Facts, s: &State, query: &[&Val], exclude: Option<&Place>) -
             out.extend(facts);
         }
     }
+    out.extend(fields::axiom_facts(cx, s, &mentioned));
     out
-}
-
-/// The variable a write obligation is about.
-fn written(o: &CondObligation) -> Option<Place> {
-    match &o.reason {
-        ObligationReason::Write { place, .. } => Some(place.clone()),
-        ObligationReason::Call { .. } => None,
-    }
 }
 
 /// The kind of number of a value read from a place, by its type.
@@ -457,12 +477,16 @@ fn num(cx: &Facts, v: &Val) -> Option<Num> {
     }
 }
 
-/// The value of a term without arithmetic in a query of the state: that of [`term_val`], or an element of a local
-/// with an element range ([`Facts::element_val`]), which only queries may name (see [`terms::resolve`] for
+/// The value of a term without arithmetic in a query of the state: that of [`term_val`], an element of a local
+/// with an element range ([`Facts::element_val`]) or a field with a condition in an element (`ps[i].x`, whose
+/// conditions are facts of the query, [`axiom_facts`]), which only queries may name (see [`terms::resolve`] for
 /// arithmetic).
 fn query_val(cx: &Facts, s: &State, t: &Term<Place>) -> Option<Val> {
     term_val(cx, s, t).or_else(|| match t {
-        Term::Place { base, path, .. } if path.last() != Some(&TermStep::Len) => cx.element_val(&base.with_steps(path)),
+        Term::Place { base, path, .. } if path.last() != Some(&TermStep::Len) => {
+            let p = base.with_steps(path);
+            cx.element_val(&p).or_else(|| fields::query_val(cx, &cx.normalize(s, &p)))
+        }
         _ => None,
     })
 }
@@ -509,10 +533,18 @@ fn diagnostic(rel: &TypeRel, program: &Program, owner: DefId, span: Span, o: &Co
             Some(*declared),
             format!("the condition of `{var}` is declared here"),
         ),
+        ObligationReason::Field { field, declared, .. } => (
+            format!("the condition `{text}` of the field `{field}`"),
+            Some(*declared),
+            format!("the condition of `{field}` is declared here"),
+        ),
     };
     let (at, fix) = match o.reason {
         ObligationReason::Call { .. } => ("here", "pass values that satisfy the condition"),
-        ObligationReason::Write { .. } => ("after this assignment", "assign a value that satisfies the condition"),
+        ObligationReason::Field { construction: true, .. } => ("here", "construct it from values that satisfy the condition"),
+        ObligationReason::Write { .. } | ObligationReason::Field { .. } => {
+            ("after this assignment", "assign a value that satisfies the condition")
+        }
     };
     let d = match truth {
         Truth::Fails => Diag::error(module, span, format!("{subject} never holds {at}"))
@@ -541,6 +573,11 @@ fn diagnostic(rel: &TypeRel, program: &Program, owner: DefId, span: Span, o: &Co
     }
     let source = &program.module(module).source;
     let static_mode = rel.tcx.typed.fns.get(&owner).is_some_and(|s| s.static_mode.mode >= StaticMode::Checks);
+    if let ObligationReason::Field { field, construction, .. } = &o.reason {
+        let mut places = o.places();
+        places.dedup();
+        return d.hint(field_hint(field, *construction, places.len() > 1, static_mode));
+    }
     if let ObligationReason::Write { var, .. } = &o.reason {
         let assume = if static_mode { "" } else { " or `assume`" };
         return d.hint(format!(
@@ -561,6 +598,24 @@ fn diagnostic(rel: &TypeRel, program: &Program, owner: DefId, span: Span, o: &Co
     match guard {
         Some(f) => d.fix(f),
         None => d,
+    }
+}
+
+/// The hint of an unproven obligation of the condition of the field `field` (`Point.x`) at a construction or after
+/// a write; `several`: the condition reads several fields.
+fn field_hint(field: &str, construction: bool, several: bool, static_mode: bool) -> String {
+    let establish = match static_mode {
+        true => "test it first (`if ..`; static mode forbids `assume`)",
+        false => "test it first (`if ..`) or `assume` it: a runtime check that the report lists",
+    };
+    let strukt = field.split('.').next().unwrap_or(field);
+    match (construction, several) {
+        (true, _) => format!("pass values that satisfy the condition: {establish}"),
+        (false, false) => format!("assign a value that satisfies the condition: {establish}"),
+        (false, true) => format!(
+            "the condition relates several fields: write them together, as a whole (`p = {strukt}(..)`) or jointly \
+             (`p.a, p.b = ..`), with values that satisfy it; or {establish}"
+        ),
     }
 }
 

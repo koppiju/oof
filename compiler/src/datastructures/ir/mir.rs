@@ -551,6 +551,10 @@ pub struct CondObligation {
     /// for the parameters)
     pub text: String,
     pub reason: ObligationReason,
+    /// the places written by the assignment whose obligation this is (all of them for a joint assignment `a, b =
+    /// ..`; none for a call or a construction): the conditions of the variables and structs that contain them are no
+    /// facts for the obligation, they are what the obligations of the assignment establish
+    pub written: Vec<Place>,
 }
 
 impl CondObligation {
@@ -585,9 +589,11 @@ pub enum ObligationReason {
     /// the precondition of the parameter `param` of the called function `callee`, declared at `declared` (`None`
     /// for a call through a function pointer, whose type carries the condition)
     Call { callee: String, param: String, declared: Option<(ModuleId, Span)> },
-    /// the condition of the variable `var` (at `place`), declared at `declared`, after a write to it: the condition
-    /// of the variable itself is no fact for its own obligation
-    Write { var: String, place: Place, declared: (ModuleId, Span) },
+    /// the condition of the variable `var`, declared at `declared`, after a write to it
+    Write { var: String, declared: (ModuleId, Span) },
+    /// the condition of a field of a struct (D240, declared at `declared`) that reads the field `field` (`Point.x`):
+    /// after a write of the field, or at a construction of the struct if `construction`
+    Field { field: String, declared: (ModuleId, Span), construction: bool },
 }
 
 /// How a member of a destruction group whose value has been partially moved out takes part in the protocol

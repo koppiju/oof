@@ -1,0 +1,24 @@
+//@ run
+// Joint assignments (D240): all values are computed before the first write, so `a, b = b, a` swaps. The conditions
+// of the written variables hold after the last write; the values may be moved (`s, t = t, s`).
+use std.io
+
+u8 main() {
+    mut a := 1
+    mut b := 2
+    a, b = b, a
+    mut s := new [u8]
+    s.push(1)
+    mut t := new [u8]
+    s, t = t, s
+    mut u32 hi = 2
+    mut u32 lo: lo > 0 = 1
+    if hi < 100 {
+        lo, hi = hi, hi + 1
+    }
+    mut xs := [10, 20, 30]
+    i := 0usize
+    xs[i], xs[2] = xs[2], xs[i]
+    io::println(f"{a} {b} {s.len} {t.len} {lo} {hi} {xs[0]} {xs[2]}")
+    0
+}

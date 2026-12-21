@@ -444,7 +444,7 @@ impl<'p> Checker<'p> {
     ) -> ExprId {
         let ty = self.types.intern(TyKind::Struct { def: formatter, args: vec![] });
         let alt = self.add_expr(ExprKind::Lit(Lit::Bool(alternate)), self.common.bool, span, origin);
-        self.add_expr(ExprKind::StructInit { def: formatter, fields: vec![sink, alt] }, ty, span, origin)
+        self.add_expr(ExprKind::StructInit { def: formatter, fields: vec![sink, alt], clone: false }, ty, span, origin)
     }
 
     /// The sink of the formatter `place`, its first field.

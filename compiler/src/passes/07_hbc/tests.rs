@@ -10,6 +10,7 @@ mod descent;
 mod distinct_locks;
 mod emptiness;
 mod facts;
+mod field_conds;
 mod full_mode;
 mod fusion;
 mod function_summaries;

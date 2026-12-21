@@ -1,0 +1,8 @@
+//@ compile-fail: this assignment writes 2 places with 3 values
+// A joint assignment writes one value per place.
+u8 main() {
+    mut a := 1
+    mut b := 2
+    a, b = 3, 4, 5
+    0
+}

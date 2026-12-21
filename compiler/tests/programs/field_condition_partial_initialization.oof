@@ -1,0 +1,12 @@
+//@ compile-fail: use of possibly uninitialized variable `s`
+// The obligation of a write of `s.lo` reads `s.hi`, which a condition relates to it: a struct value is initialized
+// field by field only where its conditions read one field each (`s.n`); the others are assigned as a whole.
+@copy struct Span(u32 lo, u32 hi: lo < hi, u32 n: n > 0)
+
+u8 main() {
+    mut Span s
+    s.n = 3
+    s.lo = 0
+    s.hi = 5
+    0
+}

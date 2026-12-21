@@ -1,0 +1,9 @@
+//@ compile-fail: this place may overlap an earlier place in a field with a condition
+// A joint assignment writes each field once.
+@copy struct Span(u32 lo, u32 hi: lo < hi)
+
+u8 main() {
+    mut s := Span(1, 5)
+    s.lo, s.lo = 3, 7
+    0
+}

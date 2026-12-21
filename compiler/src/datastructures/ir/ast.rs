@@ -137,6 +137,9 @@ pub struct FieldDef {
     pub is_pub: bool,
     pub ty: Type,
     pub name: Ident,
+    /// `T name: cond` (a struct field, D240): the invariant every value of the struct satisfies; it may read the
+    /// struct's fields (`docs/language-reference/src/conditions.md#conditions-on-struct-fields`)
+    pub cond: Option<Box<Expr>>,
     pub span: Span,
 }
 
@@ -380,6 +383,9 @@ pub enum StmtKind {
     },
     /// `a, mut b, _, .. := e;`
     Unpack { targets: Vec<UnpackTarget>, value: Expr },
+    /// `p.x, p.y = a, b;` (D240): the values are computed first, then the places are written, as one write of all of
+    /// them (`docs/language-reference/src/expr/operators.md#joint-assignment`)
+    JointAssign { places: Vec<Expr>, values: Vec<Expr> },
     /// an expression statement; `semi` records whether it was terminated by `;` (statements end at `;`, before `}`
     /// or at a line break, see `parser`). The last expression of a block without `;` is `Block::tail` instead.
     Expr { expr: Expr, semi: bool },

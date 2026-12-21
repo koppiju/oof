@@ -1,0 +1,10 @@
+//@ compile-fail: this place lies in another struct value than an earlier place in a field with a condition
+// A joint assignment writes fields with conditions of one struct value.
+@copy struct Span(u32 lo, u32 hi: lo < hi)
+
+u8 main() {
+    mut a := Span(1, 5)
+    mut b := Span(1, 5)
+    a.lo, b.hi = 2, 6
+    0
+}

@@ -52,7 +52,10 @@ impl Builder<'_, '_> {
             return self.intrinsic_into(dest, *k, args);
         }
         if let Some(kind) = self.constructor(callee) {
-            let ops = args.iter().map(|a| self.operand(*a)).collect();
+            let mut ops: Vec<Operand> = args.iter().map(|a| self.operand(*a)).collect();
+            if let AggregateKind::Struct(def) = kind {
+                self.constructed(def, &mut ops);
+            }
             self.assign(dest.clone(), Rvalue::Aggregate(kind, ops));
             return;
         }

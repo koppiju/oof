@@ -292,7 +292,7 @@ impl Mono<'_> {
                         self.clone_call(b, f.ty, link)
                     })
                     .collect();
-                b.expr(ExprKind::StructInit { def, fields: values }, ret)
+                b.expr(ExprKind::StructInit { def, fields: values, clone: true }, ret)
             }
             TyKind::Enum { .. } => self.clone_enum(b, recv, self_ty),
             // the type checker admits no other types

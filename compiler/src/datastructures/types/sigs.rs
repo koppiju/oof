@@ -25,6 +25,11 @@ pub struct FieldSig {
     pub name: String,
     pub ty: TyId,
     pub is_pub: bool,
+    /// `T name: cond` (D240): an invariant of every value of the struct, over its fields ([`TermBase::Var`] is the
+    /// struct value, its places start with a field)
+    ///
+    /// [`TermBase::Var`]: super::conditions::TermBase::Var
+    pub cond: Option<Condition>,
 }
 
 /// The destructor `u0 drop(Self self)` of a struct or enum (`docs/language-reference/src/ownership/lifecycle.md#destructors`):
@@ -56,6 +61,18 @@ pub struct StructSig {
     /// the struct monomorphization made for a tuple type (D153): its fields are named `0`, `1`, ..; its values are
     /// shown and written like tuples, `(1, a)`
     pub is_tuple: bool,
+}
+
+impl StructSig {
+    /// The conditions of the fields (D240), each with the field it is written on.
+    pub fn conditions(&self) -> impl Iterator<Item = (&FieldSig, &Condition)> {
+        self.fields.iter().filter_map(|f| Some((f, f.cond.as_ref()?)))
+    }
+
+    /// The conditions of the fields that read the field `index`: a write of the field must establish them.
+    pub fn conditions_reading(&self, index: u32) -> impl Iterator<Item = (&FieldSig, &Condition)> {
+        self.conditions().filter(move |(_, c)| c.expr.fields_read().contains(&index))
+    }
 }
 
 /// A variant of an enum as the type checker resolved it.

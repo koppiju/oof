@@ -96,6 +96,7 @@ impl<'p> Checker<'p> {
                 vec![self.check_local_decl(decl, s.span, diverges)]
             }
             ast::StmtKind::Unpack { targets, value } => self.check_unpack(targets, value, s.span),
+            ast::StmtKind::JointAssign { places, values } => self.check_joint_assign(places, values, s.span),
             ast::StmtKind::Expr { expr, semi } => {
                 let id = self.check_expr(expr, Expect::None);
                 let t = self.ety_default(id);

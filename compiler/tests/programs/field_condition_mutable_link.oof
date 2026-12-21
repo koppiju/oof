@@ -1,0 +1,11 @@
+//@ compile-fail: this takes a mutable link to the field `Span.lo`, which a condition reads
+// A write through a link to the field itself could not be checked against the other fields.
+@copy struct Span(u32 lo, u32 hi: lo < hi)
+
+u0 clear(&mut u32 v) { *v = 0 }
+
+u8 main() {
+    mut s := Span(1, 5)
+    clear(&mut s.lo)
+    0
+}

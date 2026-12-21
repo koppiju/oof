@@ -1,0 +1,7 @@
+//@ compile-fail: cannot find `w` in this condition
+// A field condition names fields of its struct (and constants).
+@copy struct Span(u32 lo, u32 hi: lo < w)
+
+u8 main() {
+    0
+}

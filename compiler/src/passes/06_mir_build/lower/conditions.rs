@@ -82,12 +82,19 @@ impl Builder<'_, '_> {
 
     /// The obligation of the condition of the variable that contains `place`, which was just written.
     pub(super) fn written(&mut self, place: &Place) {
+        self.written_jointly(place, std::slice::from_ref(place));
+    }
+
+    /// The obligation of the condition of the variable that contains `place`, which was just written together with
+    /// the places `joint` (`place` among them).
+    pub(super) fn written_jointly(&mut self, place: &Place, joint: &[Place]) {
         let Some((var, vc)) = self.constrained(place) else { return };
         let name = vc.name.clone();
         let cond = instantiate_var(&vc.cond.expr, &var);
         let text = vc.cond.text.clone();
-        let reason = ObligationReason::Write { var: name, place: var.clone(), declared: (vc.module, vc.cond.span) };
-        self.push(StatementKind::CondObligation(Box::new(CondObligation { cond: cond.clone(), text, reason })));
+        let reason = ObligationReason::Write { var: name, declared: (vc.module, vc.cond.span) };
+        let o = CondObligation { cond: cond.clone(), text, reason, written: joint.to_vec() };
+        self.push(StatementKind::CondObligation(Box::new(o)));
         if var.global.is_none() && !vc.through_link {
             for conjunct in cond.conjuncts() {
                 self.fact(conjunct);
@@ -100,9 +107,10 @@ impl Builder<'_, '_> {
         let Some(c) = self.tcx.typed.static_conds.get(&self.owner) else { return };
         let name = self.tcx.program.def(self.owner).name.clone();
         let declared = (self.tcx.def_module(self.owner), c.span);
-        let reason = ObligationReason::Write { var: name, place: value.clone(), declared };
+        let reason = ObligationReason::Write { var: name, declared };
         let cond = instantiate_var(&c.expr, value);
-        self.push(StatementKind::CondObligation(Box::new(CondObligation { cond, text: c.text.clone(), reason })));
+        let o = CondObligation { cond, text: c.text.clone(), reason, written: vec![value.clone()] };
+        self.push(StatementKind::CondObligation(Box::new(o)));
     }
 
     /// The obligations of the preconditions of `callee` (called with `ops`, evaluated from `args`).
@@ -159,7 +167,7 @@ impl Builder<'_, '_> {
             TermBase::Var => String::new(),
         });
         let text = texts.iter().fold(text, |text, arg| through_link_as_written(&text, arg));
-        self.push(StatementKind::CondObligation(Box::new(CondObligation { cond, text, reason })));
+        self.push(StatementKind::CondObligation(Box::new(CondObligation { cond, text, reason, written: Vec::new() })));
     }
 
     /// The source text of an argument, parenthesized unless it is a name or a path of fields.

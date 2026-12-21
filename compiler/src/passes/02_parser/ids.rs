@@ -107,6 +107,9 @@ impl Renumber {
         for f in fields {
             f.id = self.id();
             self.ty(&mut f.ty);
+            if let Some(c) = &mut f.cond {
+                self.expr(c);
+            }
         }
     }
 
@@ -186,6 +189,7 @@ impl Renumber {
                 }
             }
             StmtKind::Unpack { value, .. } => self.expr(value),
+            StmtKind::JointAssign { places, values } => places.iter_mut().chain(values).for_each(|e| self.expr(e)),
             StmtKind::Expr { expr, .. } => self.expr(expr),
         }
     }

@@ -1,0 +1,13 @@
+//@ compile-fail: the condition `lo < hi` of the field `Span.hi` is not known to hold after this assignment
+// A write of one field must keep the conditions that read it: nothing relates the new `lo` to `hi`.
+@copy struct Span(u32 lo, u32 hi: lo < hi)
+
+u0 set_lo(&mut Span s, u32 lo) {
+    s.lo = lo
+}
+
+u8 main() {
+    mut s := Span(1, 5)
+    set_lo(&mut s, 3)
+    0
+}

@@ -1025,7 +1025,7 @@ impl<'p> Checker<'p> {
         let g = self.generics_of(def);
         self.require_bounds(def, &g, &resolved.ty_args, span);
         let ty = self.types.intern(TyKind::Struct { def, args: resolved.ty_args });
-        let init = self.add_expr(ExprKind::StructInit { def, fields: resolved.args }, ty, span, origin);
+        let init = self.add_expr(ExprKind::StructInit { def, fields: resolved.args, clone: false }, ty, span, origin);
         self.wrap_prelude(resolved.prelude, init)
     }
 

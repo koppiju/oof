@@ -1,0 +1,7 @@
+//@ compile-fail: the condition of a field cannot read through a link or an owner
+// A field condition is about the struct value alone: what a link leads to may change without a write of the field.
+struct Node(&u32 limit, u32 v: v < *limit)
+
+u8 main() {
+    0
+}

@@ -13,7 +13,7 @@
 use super::Mono;
 use super::glue::Builder;
 use crate::datastructures::ir::hir::{
-    Arm, BindingMode, Cond, ElemAccess, ExprId, ExprKind, ForIter, Intrinsic, Lit, LocalKind, PatKind, Stmt,
+    Arm, BindingMode, Cond, ElemAccess, ExprId, ExprKind, ForIter, Intrinsic, Joint, Lit, LocalKind, PatKind, Stmt,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::display::render_ty;
@@ -201,7 +201,7 @@ impl Mono<'_> {
         let write_sep = b.expr(ExprKind::If { cond: Cond::Expr(sep_now), then: comma, else_: None }, unit);
         let sep_place = b.expr(ExprKind::Local(sep), bool_ty);
         let yes = b.expr(ExprKind::Lit(Lit::Bool(true)), bool_ty);
-        let set_sep = b.expr(ExprKind::Assign { op: None, place: sep_place, value: yes }, unit);
+        let set_sep = b.expr(ExprKind::Assign { op: None, place: sep_place, value: yes, joint: Joint::No }, unit);
         // the element, through a link to it
         let elem_link = self.typed.types.link(false, elem);
         let e = b.local("e", elem_link, false, LocalKind::Binding);

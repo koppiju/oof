@@ -384,6 +384,7 @@ impl<'a> Walker<'a, '_> {
                     init.iter().for_each(|e| self.expr(e));
                 }
                 ast::StmtKind::Unpack { value, .. } => self.expr(value),
+                ast::StmtKind::JointAssign { places, values } => places.iter().chain(values).for_each(|e| self.expr(e)),
                 ast::StmtKind::Expr { expr, .. } => self.expr(expr),
             }
         }

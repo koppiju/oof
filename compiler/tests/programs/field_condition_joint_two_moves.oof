@@ -1,0 +1,9 @@
+//@ compile-fail: this joint assignment of fields with conditions writes two values of move types
+// A destructor of an old value could run while the struct value is half written.
+struct Buf([u8] data, [u8] spare, usize n: n <= data.len && n <= spare.len)
+
+u8 main() {
+    mut b := Buf(new [u8], new [u8], 0)
+    b.data, b.spare = new [u8], new [u8]
+    0
+}

@@ -36,7 +36,7 @@ enum Infix {
 /// parentheses. A range after `in` is its right operand (`x in 0..10`), although ranges bind more loosely.
 const BP_IN: u8 = 7;
 
-const BP_ASSIGN: u8 = 1;
+pub(super) const BP_ASSIGN: u8 = 1;
 const BP_RANGE: u8 = 2;
 const BP_COALESCE: u8 = 3;
 
@@ -126,7 +126,7 @@ impl Parser {
     }
 
     /// Parses an expression whose operators all bind at least as tightly as `min`.
-    fn expr_bp(&mut self, min: u8) -> PResult<Expr> {
+    pub(super) fn expr_bp(&mut self, min: u8) -> PResult<Expr> {
         self.nested(|p| p.expr_bp_inner(min))
     }
 

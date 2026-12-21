@@ -255,6 +255,23 @@ impl<B: Clone + PartialEq> CondExpr<B> {
     }
 }
 
+impl CondExpr {
+    /// The fields of the struct value ([`TermBase::Var`]) the condition reads, by index, in order and without
+    /// duplicates: the first steps of its places (a field condition reads the fields of its struct, D240).
+    pub fn fields_read(&self) -> Vec<u32> {
+        let mut out = Vec::new();
+        self.map_terms(&mut |base, path, ty| {
+            if let (TermBase::Var, Some(TermStep::Field { index, .. })) = (base, path.first()) {
+                out.push(*index);
+            }
+            Term::<()>::Place { base: (), path: Vec::new(), ty }
+        });
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+}
+
 impl<B: Clone> Term<B> {
     /// The term with every `Place { base, path, .. }` in it replaced by `f(base, path, ty)`.
     pub fn map_places<C>(&self, f: &mut TermMap<B, C>) -> Term<C> {

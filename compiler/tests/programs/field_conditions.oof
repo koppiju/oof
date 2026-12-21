@@ -1,0 +1,46 @@
+//@ run
+// Conditions on struct fields (D240): every construction and every write of a field establishes the conditions
+// that read it, and every read may use them as facts — here to divide by `p.y` and to call `per`, whose divisor
+// must not be zero, without a check.
+use std.io
+
+@copy struct Point(u32 x: x > 10 && x < 100, u32 y: y > 10 && y < 100, u32 z: z > x && z > y && z < 100)
+
+u32 per(u32 t, u32 k: k > 0) { t / k }
+
+/// Writes through a mutable link to the struct value: the callee establishes the conditions too.
+u0 shift(&mut Point p) {
+    if p.z < 99 {
+        p.z += 1
+    }
+    p.x = 11
+}
+
+/// Joint writes: the conditions hold after both writes, not in between.
+u0 swap_xy(&mut Point p) {
+    p.x, p.y = p.y, p.x
+}
+
+u8 main() {
+    mut p := Point(20, 30, 40)
+    io::println(f"{1000 / p.y} {per(100, p.x)}")
+    shift(&mut p)
+    swap_xy(&mut p)
+    p.x, p.y, p.z = 50, 55, 60
+    io::println(f"{p.x} {p.y} {p.z}")
+    mut ps := [Point(12, 13, 14), Point(20, 21, 22)]
+    for i in 0..ps.len {
+        io::println(f"{1000 / ps[i].x}")
+        ps[i].z = 99
+    }
+    q := ps[1]
+    io::println(f"{q.z - q.x} {per(q.z, q.y)}")
+    if p.y + 1 < p.z {
+        p.y += 1
+    }
+    assume 15 < p.x
+    p.y = 15
+    p = Point(11, 12, 13)
+    io::println(f"{p.x} {p.y} {p.z}")
+    0
+}

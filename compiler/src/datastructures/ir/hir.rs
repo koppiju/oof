@@ -217,6 +217,19 @@ pub enum LocalKind {
     Binding,
 }
 
+/// Whether an assignment is part of a joint assignment `p.x, p.y = a, b` (D240), which the type checker lowers to
+/// temporaries holding the values and one assignment per place: the obligations of the conditions of the written
+/// variables and fields follow the last of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Joint {
+    /// an assignment of its own
+    No,
+    /// a write of a joint assignment before its last one
+    Member,
+    /// the last write of a joint assignment
+    Last,
+}
+
 /// The declaration of a local of a body.
 #[derive(Debug, Clone)]
 pub struct LocalDecl {
@@ -363,7 +376,8 @@ pub enum ExprKind {
     /// for the static analyses afterwards (D104)
     Assume(ExprId),
     Binary { op: BinOp, lhs: ExprId, rhs: ExprId },
-    Assign { op: Option<BinOp>, place: ExprId, value: ExprId },
+    /// `place = value`, `place op= value`; `joint`: the write is part of a joint assignment (D240)
+    Assign { op: Option<BinOp>, place: ExprId, value: ExprId, joint: Joint },
     Cast(ExprId),
     Coerce { kind: Coercion, expr: ExprId },
 
@@ -374,8 +388,10 @@ pub enum ExprKind {
     Call { callee: DefId, ty_args: Vec<TyId>, args: Vec<ExprId> },
     /// call through a function pointer
     CallIndirect { callee: ExprId, args: Vec<ExprId> },
-    /// field-wise construction of a struct
-    StructInit { def: DefId, fields: Vec<ExprId> },
+    /// field-wise construction of a struct; `clone`: the field-wise clone of a value of the struct (`@impl(Clone)`),
+    /// which satisfies the conditions of its fields already (D240: they compare copies of numbers and lengths, which a
+    /// clone keeps)
+    StructInit { def: DefId, fields: Vec<ExprId>, clone: bool },
     /// `(a, b, ..)`: a tuple value (D153); monomorphization replaces it by the [`ExprKind::StructInit`] of the struct
     /// it makes for the tuple type
     Tuple(Vec<ExprId>),

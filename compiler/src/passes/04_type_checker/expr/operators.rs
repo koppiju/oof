@@ -3,7 +3,7 @@
 use super::memory::is_sequence;
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast::{self, BinOp, UnOp};
-use crate::datastructures::ir::hir::{Arm, ExprId, ExprKind, Lit, PatKind};
+use crate::datastructures::ir::hir::{Arm, ExprId, ExprKind, Joint, Lit, PatKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::numeric::NumClass;
@@ -526,13 +526,13 @@ impl<'p> Checker<'p> {
             Some(o) => self.check_compound_value(o, value, pt, span),
         };
         let unit = self.common.unit;
-        self.add_expr(ExprKind::Assign { op, place: p, value: v }, unit, span, origin)
+        self.add_expr(ExprKind::Assign { op, place: p, value: v, joint: Joint::No }, unit, span, origin)
     }
 
     /// The target of an assignment must be a mutable place; an immutable variable declared without initializer
     /// may be assigned (once, which the later passes check) by a plain assignment. `span` is the place,
     /// `assignment` the whole assignment.
-    fn check_assign_target(&mut self, p: ExprId, pt: TyId, span: Span, assignment: Span, plain: bool) {
+    pub(super) fn check_assign_target(&mut self, p: ExprId, pt: TyId, span: Span, assignment: Span, plain: bool) {
         match self.place_mut(p) {
             None if matches!(self.kind_of(pt), TyKind::Raw { .. }) => {
                 let ts = self.ty_str(pt);

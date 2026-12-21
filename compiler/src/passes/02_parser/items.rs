@@ -445,7 +445,7 @@ impl Parser {
         Ok(StructItem { copy: modifiers.copy, linear: modifiers.linear, name, generics, fields, opaque })
     }
 
-    /// `( [ [pub] T name {, ...} [,] ] )`
+    /// `( [ [pub] T name [: cond] {, ...} [,] ] )`
     fn field_defs(&mut self) -> PResult<Vec<FieldDef>> {
         if self.at(Punct::LBrace) {
             let span = self.span();
@@ -468,7 +468,8 @@ impl Parser {
             let is_pub = self.eat_kw(Keyword::Pub);
             let ty = self.ty()?;
             let name = self.expect_ident()?;
-            fields.push(FieldDef { id: DUMMY_ID, is_pub, ty, name, span: self.span_from(lo) });
+            let cond = self.condition()?;
+            fields.push(FieldDef { id: DUMMY_ID, is_pub, ty, name, cond, span: self.span_from(lo) });
             if !self.eat(Punct::Comma) {
                 break;
             }
@@ -567,7 +568,7 @@ impl Parser {
             let ty = self.ty()?;
             if is_pub || self.at_ident() {
                 let name = self.expect_ident()?;
-                fields.push(FieldDef { id: DUMMY_ID, is_pub, ty, name, span: self.span_from(field_lo) });
+                fields.push(FieldDef { id: DUMMY_ID, is_pub, ty, name, cond: None, span: self.span_from(field_lo) });
             } else {
                 types.push(ty);
             }

@@ -445,6 +445,7 @@ impl<'p> Checker<'p> {
         self.b.pop_scope();
         let body = self.finish_body(value);
         self.check_condition_writes(&body);
+        self.check_field_condition_links(&body);
         self.check_intrinsic_uses(&body);
         if f.constant {
             self.check_constant_value(&body, f.sig.span);

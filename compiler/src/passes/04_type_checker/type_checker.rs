@@ -58,6 +58,7 @@ mod entry_hooks;
 mod moved_out;
 mod coerce;
 mod conditions;
+mod field_conds;
 mod numeric;
 mod numeric_notes;
 mod on_error;
@@ -154,6 +155,7 @@ pub fn check_program_with(program: &Program, diags: &mut Diags, library: Library
     cx.trait_impl_rules();
     cx.static_types();
     cx.condition_sigs();
+    cx.field_condition_sigs();
     cx.enum_rules();
     cx.struct_rules();
     cx.check_deferred_obligations();

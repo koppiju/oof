@@ -111,6 +111,10 @@ fn stmt_sx(s: &Stmt) -> String {
             init.as_ref().map(sx).unwrap_or_else(|| "_".into())
         ),
         StmtKind::Unpack { targets, value } => format!("(unpack [{}] {})", targets_str(targets), sx(value)),
+        StmtKind::JointAssign { places, values } => {
+            let list = |es: &[Expr]| es.iter().map(sx).collect::<Vec<_>>().join(" ");
+            format!("(joint [{}] [{}])", list(places), list(values))
+        }
         StmtKind::Expr { expr, semi: true } => sx(expr),
         StmtKind::Expr { expr, semi: false } => format!("{} nosemi", sx(expr)),
     }
@@ -1301,8 +1305,8 @@ fn walrus_unpacking() {
 fn declarations_need_walrus_or_type() {
     // `var` and `unpack` are ordinary identifiers: `:=` covers both
     assert_eq!(body("var := 1; unpack := var;"), "{(local None := var 1); (local None := unpack var)}");
-    let errs = module_errors("u0 f() { a, b = p; }");
-    assert_eq!(errs, vec![("expected `:=`, found `=`".into(), "=".into())]);
+    // with `=`, names separated by commas are the places of a joint assignment
+    assert_eq!(body("a, b = p;"), "{(joint [a b] [p])}");
 }
 
 #[test]
@@ -2409,4 +2413,14 @@ fn brackets_after_a_type() {
     let ItemKind::Fn(f) = &module.items[0].kind else { panic!() };
     assert_eq!(block_sx(f.body.as_ref().unwrap()), "{(local None []char inputs [\"a\"])}");
     assert_eq!(module_errors("u32[] x = 1").len(), 1);
+}
+
+#[test]
+fn joint_assignments() {
+    assert_eq!(body("a, b = b, a"), "{(joint [a b] [b a])}");
+    assert_eq!(body("p.x, p.y = 1, 2"), "{(joint [(. p x) (. p y)] [1 2])}");
+    assert_eq!(body("a, xs[i] = 1, 2"), "{(joint [a (idx xs i)] [1 2])}");
+    assert_eq!(body("a, *l = 1, 2"), "{(joint [a (deref l)] [1 2])}");
+    // an unpacking declares with `:=`
+    assert_eq!(body("a, b := t"), "{(unpack [a, b] t)}");
 }

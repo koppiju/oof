@@ -1,0 +1,15 @@
+//@ compile-fail: the condition `w < i.v` of the field `Outer.w` is not known to hold after this assignment
+// A write into a field of a nested struct value establishes the conditions of every struct value it lies in: here
+// `Inner`'s `v > 0` holds, but `Outer`'s `w < i.v` may not.
+@copy struct Inner(u32 v: v > 0)
+@copy struct Outer(Inner i, u32 w: w < i.v)
+
+u0 lower(&mut Outer o) {
+    o.i.v = 1
+}
+
+u8 main() {
+    mut o := Outer(Inner(5), 3)
+    lower(&mut o)
+    0
+}

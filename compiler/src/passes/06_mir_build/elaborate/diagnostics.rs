@@ -10,8 +10,8 @@ use std::collections::HashSet;
 
 use super::dataflow::{Analysis, Effect, State};
 use crate::datastructures::ir::mir::{
-    Body, Callee, Local, Operand, Place, Projection, RETURN_PLACE, RtOpKind, StatementKind, Terminator,
-    TerminatorKind,
+    Body, Callee, Local, ObligationReason, Operand, Place, Projection, RETURN_PLACE, RtOpKind, StatementKind,
+    Terminator, TerminatorKind,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::ModuleId;
@@ -61,6 +61,13 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
                 }
                 if let Some(result) = &op.test {
                     self.write(s, result, span, at);
+                }
+            }
+            // the obligation of a field's condition reads the other fields of the struct value (D240): a field of
+            // a partially initialized value is written only once the fields its conditions relate it to hold values
+            StatementKind::CondObligation(o) if matches!(o.reason, ObligationReason::Field { .. }) => {
+                for p in o.places() {
+                    self.read(s, p, span, at);
                 }
             }
             _ => {}

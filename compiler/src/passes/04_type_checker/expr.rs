@@ -17,6 +17,7 @@ mod format;
 pub(super) mod inner_locks;
 mod read_locks;
 mod iterators;
+mod joint_assign;
 mod lambdas;
 mod membership;
 mod memory;

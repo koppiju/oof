@@ -104,7 +104,7 @@ impl Mono<'_> {
             let name = i.to_string();
             let field = Def { kind: DefKind::Field, name: name.clone(), parent: Some(inst), ..self.program.def(inst).clone() };
             let def = self.program.defs.add(field);
-            fields.push(FieldSig { def, name, ty, is_pub: true });
+            fields.push(FieldSig { def, name, ty, is_pub: true, cond: None });
         }
         self.program.children.insert(inst, fields.iter().map(|f| f.def).collect());
         let is_copy = elems.iter().all(|e| self.typed.is_copy(*e));
@@ -216,7 +216,7 @@ impl Mono<'_> {
         for f in &sig.fields {
             let def = self.new_def_like(f.def, DefKind::Field, f.name.clone(), Some(inst));
             let ty = self.concrete(f.ty, args);
-            fields.push(FieldSig { def, name: f.name.clone(), ty, is_pub: f.is_pub });
+            fields.push(FieldSig { def, name: f.name.clone(), ty, is_pub: f.is_pub, cond: f.cond.clone() });
         }
         self.program.children.insert(inst, fields.iter().map(|f| f.def).collect());
         let destructor = sig.destructor.map(|d| self.destructor_instance(d, args));

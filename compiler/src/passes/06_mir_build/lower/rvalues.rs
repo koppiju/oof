@@ -54,8 +54,11 @@ impl Builder<'_, '_> {
                 {
                     this.coerce_rvalue(*kind, *expr, ty)
                 }
-                ExprKind::StructInit { def, fields } => {
-                    let ops = fields.iter().map(|f| this.operand(*f)).collect();
+                ExprKind::StructInit { def, fields, clone } => {
+                    let mut ops: Vec<Operand> = fields.iter().map(|f| this.operand(*f)).collect();
+                    if !clone {
+                        this.constructed(*def, &mut ops);
+                    }
                     Rvalue::Aggregate(AggregateKind::Struct(*def), ops)
                 }
                 ExprKind::VariantInit { variant, fields } => {

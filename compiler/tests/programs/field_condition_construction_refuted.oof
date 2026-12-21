@@ -1,0 +1,8 @@
+//@ compile-fail: the condition `lo < hi` of the field `Span.hi` never holds here
+// A construction establishes every condition of the struct: `Span(9, 5)` breaks `lo < hi`.
+@copy struct Span(u32 lo, u32 hi: lo < hi)
+
+u8 main() {
+    s := Span(9, 5)
+    0
+}

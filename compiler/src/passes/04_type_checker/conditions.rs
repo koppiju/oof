@@ -27,6 +27,9 @@ use crate::passes::resolver::Binding;
 pub(super) struct CondScope {
     /// the names besides globals: parameters, `this` or the constrained variable, each with its base and type
     pub names: Vec<(String, TermBase, TyId)>,
+    /// the fields of the struct whose field condition this is (D240), each with its index and type: a field name
+    /// stands for the field of the struct value ([`TermBase::Var`]); empty for other conditions
+    pub fields: Vec<(String, u32, TyId)>,
     /// which globals the condition may read
     pub globals: GlobalUse,
     /// what the condition belongs to, for messages ("a precondition")
@@ -95,6 +98,7 @@ impl Checker<'_> {
     pub(super) fn variable_condition(&mut self, cond: &ast::Expr, name: &ast::Ident, ty: TyId) -> Option<Condition> {
         let scope = CondScope {
             names: vec![(name.name.clone(), TermBase::Var, ty)],
+            fields: Vec::new(),
             globals: GlobalUse::Immutable,
             what: "the condition of a variable",
             arithmetic: false,
@@ -115,7 +119,7 @@ impl Checker<'_> {
         for (i, p) in fsig.iter().flat_map(|s| &s.params).enumerate() {
             names.push((p.name.clone(), TermBase::Arg(i as u32 + offset), p.ty));
         }
-        CondScope { names, globals: GlobalUse::Any, what: "a precondition", arithmetic: true }
+        CondScope { names, fields: Vec::new(), globals: GlobalUse::Any, what: "a precondition", arithmetic: true }
     }
 
     /// An implementation of a trait member may weaken its precondition (require fewer conjuncts), but not strengthen
@@ -164,7 +168,13 @@ impl Checker<'_> {
         let names = params.iter().zip(tys).enumerate().filter_map(|(i, (p, t))| {
             p.name.as_ref().map(|n| (n.name.clone(), TermBase::Arg(i as u32), *t))
         });
-        let scope = CondScope { names: names.collect(), globals: GlobalUse::None, what: "a function type", arithmetic: true };
+        let scope = CondScope {
+            names: names.collect(),
+            fields: Vec::new(),
+            globals: GlobalUse::None,
+            what: "a function type",
+            arithmetic: true,
+        };
         let conds = params.iter().map(|p| p.cond.as_ref().and_then(|c| self.lower_condition(c, &scope)).map(|c| c.expr));
         let conds = conds.collect();
         (conds, ParamNames(params.iter().map(|p| p.name.as_ref().map(|n| n.name.clone())).collect()))
@@ -436,6 +446,7 @@ impl Checker<'_> {
             K::Unary { op: UnOp::Deref, operand } => {
                 let (base, mut path, ty) = self.cond_place(operand, scope)?;
                 match self.kind_of(ty) {
+                    TyKind::Link { .. } | TyKind::Owner { .. } if !scope.fields.is_empty() => self.field_reads_through(e),
                     TyKind::Link { .. } if base == TermBase::Var => self.reads_through_link(e),
                     TyKind::Link { target, .. } | TyKind::Owner { target, .. } => {
                         path.push(TermStep::Deref);
@@ -447,6 +458,9 @@ impl Checker<'_> {
             K::Field { base, name } => {
                 let (b, mut path, mut ty) = self.cond_place(base, scope)?;
                 while let kind @ (TyKind::Link { target, .. } | TyKind::Owner { target, .. }) = self.kind_of(ty) {
+                    if !scope.fields.is_empty() {
+                        return self.field_reads_through(e);
+                    }
                     if matches!(kind, TyKind::Link { .. }) && b == TermBase::Var {
                         return self.reads_through_link(e);
                     }
@@ -491,11 +505,15 @@ impl Checker<'_> {
         if let Some((_, base, ty)) = scope.names.iter().find(|(n, ..)| n == name) {
             return Ok((*base, Vec::new(), *ty));
         }
+        if let Some((_, index, ty)) = scope.fields.iter().find(|(n, ..)| n == name) {
+            return Ok((TermBase::Var, vec![TermStep::Field { index: *index, name: name.to_string() }], *ty));
+        }
         let global = match self.program.lookup(self.module, name) {
             Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Static => Some(d),
             _ => None,
         };
-        let names: Vec<String> = scope.names.iter().map(|(n, ..)| format!("`{n}`")).collect();
+        let fields = scope.fields.iter().map(|(n, ..)| n);
+        let names: Vec<String> = scope.names.iter().map(|(n, ..)| n).chain(fields).map(|n| format!("`{n}`")).collect();
         let Some(d) = global else {
             let note = match names.is_empty() {
                 true => format!("{} can use literals only", scope.what),
@@ -504,7 +522,11 @@ impl Checker<'_> {
             let d = self
                 .err(span, format!("cannot find `{name}` in this condition"))
                 .note(note)
-                .hint("use one of these names, or a global variable");
+                .hint(if scope.fields.is_empty() {
+                "use one of these names, or a global variable"
+            } else {
+                "use one of the struct's fields, or a global variable"
+            });
             self.emit(d);
             return Err(Reported);
         };
@@ -540,6 +562,17 @@ impl Checker<'_> {
             .note("the target of a link can change through other links without a write to the variable, so the \
                    condition could stop holding unnoticed")
             .hint("put the condition on the variable the link points to");
+        self.emit(d);
+        Err(Reported)
+    }
+
+    /// Reports that the field condition reads through a link or an owner at `e`.
+    fn field_reads_through<T>(&mut self, e: &ast::Expr) -> Lowered<T> {
+        let d = self
+            .err(e.span, "the condition of a field cannot read through a link or an owner")
+            .note("the target of a link or owner can change by writes that are not writes of the struct's fields, so \
+                   the condition could stop holding unnoticed")
+            .hint("put the condition on a field of the target's type");
         self.emit(d);
         Err(Reported)
     }
@@ -625,7 +658,7 @@ impl Checker<'_> {
     }
 
     /// Whether `ty` is a mutable link or slice (or an optional one).
-    fn mutable_link_ty(&mut self, ty: TyId) -> bool {
+    pub(super) fn mutable_link_ty(&mut self, ty: TyId) -> bool {
         match self.kind_of(ty) {
             TyKind::Link { mutable, .. } | TyKind::Slice { mutable, .. } => mutable,
             TyKind::Optional(inner) => self.mutable_link_ty(inner),

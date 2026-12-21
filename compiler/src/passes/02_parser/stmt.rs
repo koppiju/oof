@@ -60,6 +60,10 @@ impl Parser {
         let lo = self.span().lo;
         let stmt = |p: &Parser, kind| Stmt { id: DUMMY_ID, kind, span: p.span_from(lo) };
 
+        if self.at_joint_assign_of_names() {
+            let kind = self.joint_assign(Vec::new())?;
+            return Ok(Element::Stmt(stmt(self, kind)));
+        }
         if self.at_unpack() {
             let kind = self.unpack()?;
             return Ok(Element::Stmt(stmt(self, kind)));
@@ -90,6 +94,10 @@ impl Parser {
         } else {
             self.expr()?
         };
+        if self.at(Punct::Comma) {
+            let kind = self.joint_assign(vec![e])?;
+            return Ok(Element::Stmt(stmt(self, kind)));
+        }
         if self.at(Punct::RBrace) {
             return Ok(Element::Tail(e));
         }
@@ -200,6 +208,42 @@ impl Parser {
             _ => return false,
         };
         (len == 1 || matches!(self.peek_at(1), TokenKind::Ident(_))) && self.nth_is(len, Punct::Comma)
+    }
+
+    /// True at a joint assignment that starts with names, `a, b = ..` or `a, p.x = ..`: names separated by `,`, and
+    /// then a name followed by `=`, `.` or `[`, or a dereference `*` (no unpacking has those: it declares names with
+    /// `:=`).
+    fn at_joint_assign_of_names(&self) -> bool {
+        let mut i = 0;
+        while matches!(self.peek_at(i), TokenKind::Ident(name) if name != "_") && self.nth_is(i + 1, Punct::Comma) {
+            i += 2;
+        }
+        let place = |p| self.nth_is(i + 1, p);
+        i > 0
+            && (matches!(self.peek_at(i), TokenKind::Ident(_)) && [Punct::Eq, Punct::Dot, Punct::LBracket].into_iter().any(place)
+                || self.nth_is(i, Punct::Star))
+    }
+
+    /// `place {, place} = value {, value} ;` (D240), after the places `first` (the first one, if it is parsed)
+    fn joint_assign(&mut self, mut places: Vec<Expr>) -> PResult<StmtKind> {
+        if places.is_empty() || self.eat(Punct::Comma) {
+            loop {
+                places.push(self.expr_bp(super::expr::BP_ASSIGN + 1)?);
+                if !self.eat(Punct::Comma) {
+                    break;
+                }
+            }
+        }
+        self.expect(Punct::Eq)?;
+        let mut values = Vec::new();
+        loop {
+            values.push(self.expr_bp(super::expr::BP_ASSIGN + 1)?);
+            if !self.eat(Punct::Comma) {
+                break;
+            }
+        }
+        self.end_stmt()?;
+        Ok(StmtKind::JointAssign { places, values })
     }
 
     /// `target {, target} := e ;` with `target = [mut|sync] name | _ | ..`

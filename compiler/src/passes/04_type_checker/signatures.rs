@@ -68,7 +68,7 @@ impl<'p> Checker<'p> {
                 let ty = self.lower_ty(&f.ty);
                 self.check_value_ty(ty, f.ty.span, "a field");
                 let Some(fd) = self.def_of(module, f.id) else { continue };
-                fields.push(FieldSig { def: fd, name: f.name.name.clone(), ty, is_pub: f.is_pub });
+                fields.push(FieldSig { def: fd, name: f.name.name.clone(), ty, is_pub: f.is_pub, cond: None });
             }
             self.structs.insert(def, StructSig { fields, is_copy: s.copy.is_some(), destructor: None, is_tuple: false });
             self.implicit_destructors = OnceCell::new();

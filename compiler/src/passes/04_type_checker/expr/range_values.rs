@@ -51,7 +51,7 @@ impl<'p> Checker<'p> {
         }
         let flag = self.add_expr(ExprKind::Lit(Lit::Bool(inclusive)), self.common.bool, span, origin);
         let ty = self.types.intern(TyKind::Struct { def: range, args: vec![t] });
-        self.add_expr(ExprKind::StructInit { def: range, fields: vec![l, h, flag] }, ty, span, origin)
+        self.add_expr(ExprKind::StructInit { def: range, fields: vec![l, h, flag], clone: false }, ty, span, origin)
     }
 
     /// The bounds of `lo..hi` converted to a common type: `annot` if given, else the type both bounds convert to.

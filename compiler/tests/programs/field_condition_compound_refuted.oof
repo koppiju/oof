@@ -1,0 +1,9 @@
+//@ compile-fail: the condition `lo < hi` of the field `Span.hi` never holds after this assignment
+// `s.lo += 4` makes `lo` equal to `hi`.
+@copy struct Span(u32 lo, u32 hi: lo < hi)
+
+u8 main() {
+    mut s := Span(1, 5)
+    s.lo += 4
+    0
+}

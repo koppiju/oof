@@ -45,7 +45,7 @@ impl Mono<'_> {
                     let TyKind::Struct { def, .. } = *self.typed.types.kind(ty) else {
                         unreachable!("the type of a tuple value is the struct of its tuple type")
                     };
-                    kind = ExprKind::StructInit { def, fields: std::mem::take(elems) };
+                    kind = ExprKind::StructInit { def, fields: std::mem::take(elems), clone: false };
                 }
                 ExprKind::StructInit { def, .. } => {
                     if let TyKind::Struct { def: inst, .. } = self.typed.types.kind(ty) {

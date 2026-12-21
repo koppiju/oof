@@ -107,7 +107,7 @@ impl World {
     fn define_fields(&mut self, def: DefId, fields: &[(&str, TyId)]) {
         let fields = fields
             .iter()
-            .map(|(n, t)| FieldSig { def: self.def(DefKind::Field, n, Some(def)), name: n.to_string(), ty: *t, is_pub: true })
+            .map(|(n, t)| FieldSig { def: self.def(DefKind::Field, n, Some(def)), name: n.to_string(), ty: *t, is_pub: true, cond: None })
             .collect();
         self.typed.structs.insert(def, StructSig { fields, is_copy: false, destructor: None, is_tuple: false });
     }
@@ -907,8 +907,8 @@ fn destroy_group_with_mutual_links() {
             node_def,
             StructSig {
                 fields: vec![
-                    FieldSig { def: f0, name: "val".into(), ty: c.i32, is_pub: true },
-                    FieldSig { def: f1, name: "other".into(), ty: opt_link, is_pub: true },
+                    FieldSig { def: f0, name: "val".into(), ty: c.i32, is_pub: true, cond: None },
+                    FieldSig { def: f1, name: "other".into(), ty: opt_link, is_pub: true, cond: None },
                 ],
                 is_copy: false,
                 destructor: Some(Destructor { def: dtor, implicit: true, on_error: None, provided: false }),

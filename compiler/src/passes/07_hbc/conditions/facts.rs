@@ -45,6 +45,7 @@ use super::super::elements::Elements;
 use super::super::ranges::ResultRanges;
 use super::super::midpoint::{Form, Midpoints};
 use super::super::types::TypeRel;
+use super::fields::FieldConds;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
@@ -251,6 +252,8 @@ pub(crate) struct Facts<'r> {
     /// the conditions of the variables (D148) the body can see, each with the variable's place: they hold wherever
     /// the variable can be read, since every write establishes them
     pub axioms: Vec<(Place, CondExpr<Place>)>,
+    /// the conditions of struct fields (D240), which hold for every value of their structs
+    pub fields: FieldConds,
     /// the ranges of the values functions return, if the facts use them ([`Facts::with_result_ranges`])
     results: Option<&'r ResultRanges>,
     /// the element ranges of the body's constant arrays and of the views of them
@@ -267,6 +270,7 @@ impl<'r> Facts<'r> {
             lengths: Lengths::new(rel, body),
             midpoints: Midpoints::new(rel, body),
             axioms: axioms(rel, body),
+            fields: FieldConds::of(rel),
             results: None,
             elements: Elements::of(rel, body),
         }
@@ -391,6 +395,11 @@ impl<'r> Facts<'r> {
     /// Whether the place holds a slice.
     fn is_slice(&self, p: &Place) -> bool {
         self.rel.place_ty(&self.body.locals, p).is_some_and(|t| matches!(self.rel.kind(t), TyKind::Slice { .. }))
+    }
+
+    /// Whether the place holds a growable array.
+    fn is_buffer(&self, p: &Place) -> bool {
+        self.rel.place_ty(&self.body.locals, p).is_some_and(|t| matches!(self.rel.kind(t), TyKind::Buffer(_)))
     }
 
     /// Whether the place holds a link to a growable array, an array or a slice.
@@ -678,8 +687,8 @@ impl<'r> Facts<'r> {
                 if let (Operand::Const(Const::Int { value, .. }), Some(_)) = (o, whole) {
                     out.extend(self.lengths_relative_to(s, &d, *value as i128));
                 }
-                // a copy of a slice has its length
-                if let (true, Some(p)) = (self.is_slice(dest), o.place())
+                // a copy of a slice (or a move of a growable array) has its length
+                if let (true, Some(p)) = (self.is_slice(dest) || self.is_buffer(dest), o.place())
                     && let (Some(a), Some(b)) = (self.len_val(s, dest), self.len_val(s, p))
                 {
                     out.push(Fact::same(a, b));

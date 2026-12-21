@@ -1,10 +1,11 @@
 //! The expression dispatcher and assignments.
 
 use super::Builder;
+use super::field_conds::Written;
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind};
+use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind, Joint};
 use crate::datastructures::ir::mir::{Callee, Operand, Place, Rvalue, StatementKind, TerminatorKind};
-use crate::datastructures::types::ty::TyKind;
+use crate::datastructures::types::ty::{TyId, TyKind};
 
 impl Builder<'_, '_> {
     /// Writes the value of `e` into the fresh place `dest`.
@@ -41,7 +42,7 @@ impl Builder<'_, '_> {
             ExprKind::Unreachable(reason) => self.unreachable(reason.clone()),
             ExprKind::PanicNamed(name) => self.terminate(TerminatorKind::Panic(format!("error {name}"))),
             ExprKind::Error => self.terminate(TerminatorKind::Panic("compile error".into())),
-            ExprKind::Assign { op, place, value } => self.assign_expr(*op, *place, *value),
+            ExprKind::Assign { op, place, value, joint } => self.assign_expr(*op, *place, *value, *joint),
             ExprKind::Binary { op: op @ (BinOp::And | BinOp::Or), lhs, rhs } => {
                 self.short_circuit_into(dest, *op, *lhs, *rhs)
             }
@@ -81,23 +82,33 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// `place = value` and `place op= value`. Values that need destruction or hold owners are evaluated into a
-    /// temporary first; then the old value is destroyed (`Drop` marker), the ownership check of the install runs,
-    /// and the new value is moved in. The check comes after the destruction because a destructor of the old value
-    /// may move owners (through stored links) so that the install would close an ownership cycle. A place behind
-    /// a raw pointer is written without destroying its old value (D139).
-    fn assign_expr(&mut self, op: Option<BinOp>, place: ExprId, value: ExprId) {
-        let p = self.assign_value(op, place, value);
-        self.written(&p);
+    /// `place = value` and `place op= value`, followed by the obligation of the condition of the variable written
+    /// (D148). The writes of a joint assignment are collected until its last one, which writes them all
+    /// ([`Self::joint_assign`]).
+    fn assign_expr(&mut self, op: Option<BinOp>, place: ExprId, value: ExprId, joint: Joint) {
+        match joint {
+            Joint::No => {
+                let p = self.assign_value(op, place, value);
+                self.written(&p);
+            }
+            Joint::Member => self.joint_writes.push((place, value)),
+            Joint::Last => {
+                let mut writes = std::mem::take(&mut self.joint_writes);
+                writes.push((place, value));
+                self.joint_assign(&writes);
+            }
+        }
     }
 
-    /// `place = value` / `place op= value` without the obligation of a condition; returns the place written.
+    /// `place = value` / `place op= value` without the obligation of a variable's condition; returns the place
+    /// written. Values that need destruction or hold owners are evaluated into a temporary first, then installed
+    /// ([`Self::install`]).
     fn assign_value(&mut self, op: Option<BinOp>, place: ExprId, value: ExprId) -> Place {
         let ty = self.ty(place);
         if let Some(op) = op {
             let v = self.operand(value);
             let p = self.place(place);
-            self.assign(p.clone(), Rvalue::Binary(op, Operand::Copy(p.clone()), v));
+            self.write_field_checked(&p, Rvalue::Binary(op, Operand::Copy(p.clone()), v), ty);
             return p;
         }
         if !self.tcx.needs_destroy(ty) && !self.tcx.holds_owners(ty) {
@@ -106,18 +117,83 @@ impl Builder<'_, '_> {
             if matches!(rv, Rvalue::Binary(..) | Rvalue::Unary(..)) {
                 self.body.operation_spans.insert(self.origin.span, self.hir.expr(value).span);
             }
-            self.assign(p.clone(), rv);
+            self.write_field_checked(&p, rv, ty);
             return p;
         }
         // right-hand side first, into a temporary
         let src = Place::local(self.temp(ty));
         self.expr_into(&src, value);
         let p = self.place(place);
+        self.install(place, &p, src, ty);
+        p
+    }
+
+    /// Writes `rv` to `p` (of type `ty`), after the obligations of the conditions of the fields it lies in (D240,
+    /// [`Self::field_obligations`]), which read the new value: a value that is not a place is computed into a
+    /// temporary first.
+    fn write_field_checked(&mut self, p: &Place, rv: Rvalue, ty: TyId) {
+        if !self.in_field_with_condition(p) {
+            return self.assign(p.clone(), rv);
+        }
+        let value = match rv {
+            Rvalue::Use(op) if op.place().is_some() => op,
+            rv => {
+                let t = Place::local(self.temp(ty));
+                self.assign(t.clone(), rv);
+                Operand::Copy(t)
+            }
+        };
+        self.field_obligations(&[Written { place: p.clone(), value: value.clone() }]);
+        self.assign(p.clone(), Rvalue::Use(value));
+    }
+
+    /// Moves the value at `src` (of type `ty`) to the place `p` (of the place expression `place`), after
+    /// [`Self::release`] and the obligations of the conditions of the fields `p` lies in (D240).
+    fn install(&mut self, place: ExprId, p: &Place, src: Place, ty: TyId) {
+        self.release(place, p, &src, ty);
+        self.write_field_checked(p, Rvalue::Use(Operand::Move(src)), ty);
+    }
+
+    /// Prepares moving the value at `src` (of type `ty`) to the place `p` (of the place expression `place`): the old
+    /// value is destroyed (`Drop` marker), then the ownership check of the install runs. The check comes after the
+    /// destruction because a destructor of the old value may move owners (through stored links) so that the install
+    /// would close an ownership cycle. A place behind a raw pointer is written without destroying its old value (D139).
+    fn release(&mut self, place: ExprId, p: &Place, src: &Place, ty: TyId) {
         if !self.behind_raw_pointer(place) {
             self.push(StatementKind::Drop(p.clone()));
         }
-        self.ownership_check(&src, ty, &p);
-        self.assign(p.clone(), Rvalue::Use(Operand::Move(src)));
-        p
+        self.ownership_check(src, ty, p);
+    }
+
+    /// The writes of a joint assignment (D240): each place with the temporary holding its value (the values have been
+    /// computed). The places compute nothing (the type checker made sure); the obligations of the conditions of the
+    /// fields they lie in, over the new values, come before the first write, those of the variables written after
+    /// the last. The writes that destroy an old value come first, each released ([`Self::release`]) right before it;
+    /// if a place lies in a field with a condition, there is at most one (the type checker made sure), released before
+    /// the obligations, so no destructor runs while the struct value is half written.
+    fn joint_assign(&mut self, writes: &[(ExprId, ExprId)]) {
+        let mut writes: Vec<(ExprId, Written, TyId, bool)> = writes
+            .iter()
+            .map(|(place, value)| {
+                let ty = self.ty(*place);
+                let destroying = self.tcx.needs_destroy(ty) || self.tcx.holds_owners(ty);
+                (*place, Written { place: self.place(*place), value: self.operand(*value) }, ty, destroying)
+            })
+            .collect();
+        writes.sort_by_key(|w| !w.3);
+        let all: Vec<Written> = writes.iter().map(|w| w.1.clone()).collect();
+        for (k, (place, w, ty, destroying)) in writes.into_iter().enumerate() {
+            if let (true, Operand::Move(src)) = (destroying, &w.value) {
+                self.release(place, &w.place, src, ty);
+            }
+            if k == 0 {
+                self.field_obligations(&all);
+            }
+            self.assign(w.place, Rvalue::Use(w.value));
+        }
+        let joint: Vec<Place> = all.into_iter().map(|w| w.place).collect();
+        for p in &joint {
+            self.written_jointly(p, &joint);
+        }
     }
 }

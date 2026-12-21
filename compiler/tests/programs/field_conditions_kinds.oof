@@ -1,0 +1,48 @@
+//@ run
+// Field conditions (D240) on every kind of struct: move types (a condition may read the length of a vector), generic
+// structs, structs with compiler-implemented traits, and values shared between threads, written in `lock` blocks.
+// A field that a condition reads is written by assignments only (`b.data.push(..)` would take a mutable link to it).
+use std.io
+
+/// A buffer whose first `n` bytes are in use.
+@impl(Clone)
+struct Buf([u8] data, usize n: n <= data.len)
+
+@impl(Eq, Fmt)
+@copy struct Span(u32 lo, u32 hi: lo < hi)
+
+/// A value with a positive weight.
+@copy struct Weighted[T](T value, u32 weight: weight > 0)
+
+sync Span window = Span(0, 10)
+
+u8 used(&Buf b) {
+    if b.n > 0 { b.data[b.n - 1] } else { 0 }
+}
+
+u8 main() {
+    mut bytes := new [u8]
+    bytes.push(7)
+    bytes.push(9)
+    mut b := Buf(bytes, 0)
+    if b.n < b.data.len {
+        b.n += 1
+    }
+    c := b.clone()
+    io::println(f"{used(&c)} {c.n}")
+    mut more := new [u8]
+    more.push(1)
+    k := more.len
+    b.data, b.n = more, k
+    io::println(f"{used(&b)}")
+    s := Span(1, 4)
+    t := s
+    io::println(f"{s} {s == t} {100 / (t.hi - t.lo)}")
+    w := Weighted[i64](-2, 3)
+    io::println(f"{w.value} {60 / w.weight}")
+    lock window as mut v {
+        v.lo, v.hi = 5, 6
+    }
+    lock window as v { io::println(f"{v.hi - v.lo}") }
+    0
+}

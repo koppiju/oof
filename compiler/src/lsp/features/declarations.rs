@@ -85,6 +85,7 @@ impl<'a> Walk<'a> {
                     self.unpacked(targets);
                     self.expr(value);
                 }
+                StmtKind::JointAssign { places, values } => self.exprs(places.iter().chain(values)),
                 StmtKind::Expr { expr, .. } => self.expr(expr),
             }
         }
