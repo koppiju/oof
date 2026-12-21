@@ -21,10 +21,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   its callers get one advice at the call. `--halts=all|advice|off` (`halts` in `poof.toml`): `all` makes every
   unproven function of the program an error and requires each foreign function to say `@halts` or `@diverges`.
   `@halts(input)` says that a function halts once its inputs arrive: the library's reads of the console, pipes and
-  sockets are declared so, and a `@halts` function may not call them. Foreign functions are taken to return unless
-  declared `@diverges`; a wait for a lock ends if every function that may hold the storage is proven to halt. A
-  task's end runs the destructors of its `@tls` globals and the end of `main` those of all globals; a foreign call
-  through which a function handed to foreign code may come back is not proven.
+  sockets and its waits for other processes are declared so, and a `@halts` function may not call them. Foreign
+  functions are taken to return unless declared `@diverges`; a wait for a lock ends if every function that may hold
+  the storage is proven to halt. A task runs the initializers and destructors of its `@tls` globals and `main` those
+  of all globals; in a program that hands raw pointers or functions to foreign code, a foreign call that a function
+  used as a value may come back through is not proven.
 - Parameterized tests (0.2.7 preview): a `@test` function may take parameters of integer, `u1`, `char` and plain
   enum types; their preconditions are the input space, and the test runner runs the test once per case, each in a
   process of its own that starts with the initial values of the globals. `@test` runs every input up to 1024

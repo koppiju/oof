@@ -53,7 +53,7 @@ pub use self::text::text;
 use std::collections::BTreeMap;
 
 use self::calls::CallGraph;
-use self::declared::Declared;
+use self::declared::{Declared, Group};
 use self::descent::{Descent, NoDescent};
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::ir::mir::{Body, Callee, Operand, TerminatorKind};
@@ -211,13 +211,14 @@ impl Termination {
 /// Finds the sites of every body and the functions that are not proven to halt. The waits for locks are judged on a
 /// first round in which they are taken to end ([`locks`]).
 pub(crate) fn analyse(
+    program: &Program,
     rel: &TypeRel,
     bodies: &FxHashMap<DefId, Body>,
     stack: &StackPlan,
     assumptions: Assumptions,
 ) -> Termination {
     let graph = CallGraph::new(rel, bodies);
-    let (mut sites, mut stats) = sites(rel, bodies, stack, assumptions, &graph);
+    let (mut sites, mut stats) = sites(program, rel, bodies, stack, assumptions, &graph);
     let optimistic = may_not_halt(rel, &graph, &sites, Strictness::Always);
     for (f, waits) in locks::waits(&graph.defs, bodies, &optimistic) {
         *stats.sites.entry(wording::kind_name(Kind::LockWait).to_string()).or_default() += waits.len();
@@ -230,6 +231,7 @@ pub(crate) fn analyse(
 
 /// The sites of every body, with their counts.
 fn sites(
+    program: &Program,
     rel: &TypeRel,
     bodies: &FxHashMap<DefId, Body>,
     stack: &StackPlan,
@@ -240,7 +242,8 @@ fn sites(
     let (defs, calls, succ) = (&graph.defs, &graph.calls, &graph.succ);
     let installers = descent::installers(rel, bodies);
     let behind_pointers = hidden::reached_from_pointers(defs, bodies, succ);
-    let behind_foreign_code = hidden::reached_from_foreign_code(rel, defs, bodies, succ);
+    let own = |f: DefId| Group::of(program, f) != Group::Std;
+    let behind_foreign_code = hidden::reached_from_foreign_code(rel, defs, bodies, succ, own);
     let mut out = Found { sites: BTreeMap::new(), stats: Stats::default() };
     // recursion: the cycles of the call graph
     for mut cycle in graph::components(succ).into_iter().filter(|c| graph::is_cycle(succ, c)) {
@@ -427,7 +430,7 @@ impl Inferred<'_> {
         let tcx = TyCx::new(program, typed);
         let rel = TypeRel::new(&tcx);
         rel.set_writes(writes::summaries(&rel, bodies));
-        let result = analyse(&rel, bodies, stack, assumptions);
+        let result = analyse(program, &rel, bodies, stack, assumptions);
         read(&Inferred { program, bodies, declared: Declared::new(&tcx), result })
     }
 

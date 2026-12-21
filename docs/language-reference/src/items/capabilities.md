@@ -358,8 +358,11 @@ the functions of the program itself, not for those of its dependencies and of th
 
 ### Waiting for input
 
-A read of the console, a pipe or a socket returns once its input arrives, which no compiler can know. The library
-functions that wait for input are declared `@halts(input)`: "halts once its inputs arrive". A function that declares
+A read of the console, a pipe or a socket returns once its input arrives, which no compiler can know; so does a wait
+for another process or thread (the end of a child process, `poll`, opening a FIFO, which waits for a writer,
+connecting to a Unix socket whose listener's queue is full). The
+library functions that wait like this are declared `@halts(input)`: "halts once its inputs arrive". Writes are taken
+to return, although a write to a full pipe waits for the process that reads it. A function that declares
 nothing may call them without an advice (a program that reads its input is not suspicious), and so may a
 `@halts(input)` function. A `@halts` function may not: the error points to `@halts(input)`.
 
@@ -376,8 +379,8 @@ input. `halts = "all"` treats waits for input like `@halts(input)`.
 ### What is proven
 
 A function is proven to halt if all of its loops and recursions are proven and everything it calls is proven
-(destructors it runs and tasks it starts included; a task's end runs the destructors of its `@tls` globals, and the
-end of `main` those of all globals).
+(destructors it runs and tasks it starts included; a task runs the initializers and destructors of its `@tls`
+globals, and `main` those of all globals).
 
 | Rule | Proves |
 |---|---|
@@ -393,9 +396,10 @@ Not proven (yet): loops that end when a call says so (reading input, iterators),
 whose type does not say `@halts`. Two more calls are not proven: a call through a `@halts` pointer in a function
 that a function used as a value reaches (the pointer may hold that function, and the calls form a cycle), and a
 `join` of a future that the function received from outside (the task behind it was started elsewhere). A call of a
-foreign function is not proven either if the function may come back through it: the address of a function that
-reaches the caller is handed to foreign code (a function or a raw pointer passed to a foreign function, or a
-conversion to a raw pointer in the same function, such as a comparison handed to `qsort`).
+foreign function is not proven either if a function may come back through it: if the program converts anything to a
+raw pointer or passes a function or a raw pointer to a foreign function (such as a comparison handed to `qsort`),
+every function used as a value may be called by foreign code, and a foreign call is not proven if such a function
+reaches the caller. Programs without such `unsafe` code are not affected.
 
 Waiting for a `lock` ends once the other holders of the storage leave their critical sections. Nothing blocks inside
 a critical section (deadlock freedom), so a wait is proven if every function that may hold the same storage is proven

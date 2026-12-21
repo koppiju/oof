@@ -1,0 +1,20 @@
+// Connecting to a Unix socket waits while the listener's queue is full: `@halts` rejects it.
+use std.io
+use std.net::{ UnixListener, UnixStream }
+
+// connects until the listener's queue is full; nobody accepts
+@halts u8 flood() {
+    _l := UnixListener::bind("flood.sock") catch { return 1 }
+    mut [UnixStream] held = new [UnixStream]
+    for i in 0..100000 {
+        s := UnixStream::connect("flood.sock") catch { return 2 }
+        held.push(s)
+        if i % 100 == 0 { io::println(i) }
+    }
+    0
+}
+
+u8 main() {
+    io::println(flood())
+    0
+}

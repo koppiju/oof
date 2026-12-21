@@ -7,14 +7,18 @@
 // The helpers return a negative error code on failure (`-code`, one of the constants of `sal.codes`) and a
 // non-negative result on success. Paths are passed as pointer and length.
 //
-// `@halts(input)` marks the helpers that wait for input (the console, a pipe, a socket): they return once it
-// arrives, which the termination inference cannot know (a `@halts` function must not call them).
+// `@halts(input)` marks the helpers that wait for input or for another process or thread: a read of the console, a
+// pipe or a socket, `poll`, the end of a child process, a futex, `open`, which waits for a writer when it opens a
+// FIFO, and connecting to a Unix socket, which waits while the listener's queue is full. They return once the input
+// arrives or the other side acts, which the termination inference cannot know (a `@halts` function must not call
+// them). Writes are taken to return although a write to a full pipe waits for its reader: marking them would put
+// every `print` out of reach of `@halts`.
 
 extern "C" {
     @nopanic @noalloc pub never exit(i32 status)
     @nowait @nopanic @noalloc pub i32 getpid()
 
-    @readonly @nopanic @noalloc @noescape pub i64 oofsal_open(#char path, usize len, u32 flags, u32 mode)
+    @halts(input) @readonly @nopanic @noalloc @noescape pub i64 oofsal_open(#char path, usize len, u32 flags, u32 mode)
     @halts(input) @nopanic @noalloc @noescape pub i64 oofsal_read(i32 fd, #mut u8 buf, usize len)
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_write(i32 fd, #u8 bytes, usize len)
     @nopanic @noalloc @noescape pub i64 oofsal_seek(i32 fd, i64 offset, i32 whence)
@@ -79,7 +83,7 @@ extern "C" {
     @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_listen(i32 fd, u32 backlog)
     @halts(input) @nopanic @noalloc @noescape pub i64 oofsal_net_accept(i32 fd, #mut u64 peer)
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_net_connect(i32 fd, #u64 addr, i64 timeout_ns)
-    @readonly @nopanic @noalloc @noescape pub i64 oofsal_net_connect_unix(i32 fd, #char path, usize len)
+    @halts(input) @readonly @nopanic @noalloc @noescape pub i64 oofsal_net_connect_unix(i32 fd, #char path, usize len)
     @halts(input) @nopanic @noalloc @noescape pub i64 oofsal_net_recv(i32 fd, #mut u8 buf, usize len, u8 peek)
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_net_send(i32 fd, #u8 bytes, usize len)
     @halts(input) @nopanic @noalloc @noescape pub i64 oofsal_net_recv_from(i32 fd, #mut u8 buf, usize len, u8 peek, #mut u64 from)
@@ -91,13 +95,13 @@ extern "C" {
     @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_option(i32 fd, u8 opt)
     @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_take_error(i32 fd)
     @readonly @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_membership(i32 fd, u8 join, #u64 group, #u64 iface)
-    @readonly @nopanic @noescape pub i64 oofsal_net_poll(#i32 fds, #u8 interest, #mut u8 ready, usize n, i64 timeout_ns)
+    @halts(input) @readonly @nopanic @noescape pub i64 oofsal_net_poll(#i32 fds, #u8 interest, #mut u8 ready, usize n, i64 timeout_ns)
     @readonly @nopanic @noescape pub i64 oofsal_net_resolve(#char host, usize len, u8 kind, #mut #mut u8 list)
     @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_resolve_next(#mut #mut u8 cursor, u16 port, #mut u64 addr)
     @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_resolve_free(#mut u8 list)
 
     @readonly @nopanic @noescape pub i64 oofsal_spawn(#char argv, usize len, usize argc, u8 pipes, #mut i32 fds)
-    @nopanic @noalloc @noescape pub i64 oofsal_wait(i32 pid, #mut u8 kind, #mut i32 code)
+    @halts(input) @nopanic @noalloc @noescape pub i64 oofsal_wait(i32 pid, #mut u8 kind, #mut i32 code)
 
     /// the part of the port the runtime stands on (`compiler/src/runtime/oofrt_port_posix.c`)
     @nowait @nopanic pub #mut u8 oofport_alloc(usize size)
@@ -106,6 +110,6 @@ extern "C" {
     @readonly @nopanic @noalloc @noescape pub u0 oofport_panic_write(#u8 bytes, usize len)
     @nowait @noalloc pub never oofport_abort()
     @nopanic @noalloc pub u0 oofport_thread_yield()
-    @nopanic @noalloc @noescape pub u0 oofport_wait(#mut u32 addr, u32 expected, u64 timeout_ns)
+    @halts(input) @nopanic @noalloc @noescape pub u0 oofport_wait(#mut u32 addr, u32 expected, u64 timeout_ns)
     @nowait @nopanic @noalloc @noescape pub u0 oofport_wake(#mut u32 addr, u1 all)
 }

@@ -1,0 +1,19 @@
+// Every thread initializes its `@tls` globals: the task `run` waits for runs the initializer of `T`.
+use std.io
+use std.thread
+u32 forever() { mut i := 0 as u32; loop { i +%= 1 } }
+
+@tls pub mut u32 T = forever()
+
+@halts u0 g() { }
+
+@halts u32 run() {
+    f := thread::spawn g()
+    f->join()
+    7
+}
+
+u8 main() {
+    io::println(run())
+    0
+}

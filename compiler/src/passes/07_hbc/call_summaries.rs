@@ -13,7 +13,7 @@ use super::summaries::destroyed_places;
 use super::types::TypeRel;
 use crate::datastructures::ir::mir::{Body, Callee, TerminatorKind};
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::def::{DefId, DefKind};
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
@@ -97,6 +97,12 @@ pub(crate) fn calls_and_destructions(rel: &TypeRel, body: &Body) -> Vec<(Span, D
     out
 }
 
+/// How a function runs `g` in the chain of [`explain`]: it calls a function, it initializes a global (the
+/// initializer of a global is a body keyed by the global).
+pub(crate) fn runs(program: &Program, g: DefId) -> &'static str {
+    if program.def(g).kind == DefKind::Static { "initializes" } else { "calls" }
+}
+
 /// How [`explain`] words the chain: the site itself (from its function, its span and the function's name), and the
 /// end of "`f` calls `g` here, which ...".
 pub(crate) struct Wording<'w> {
@@ -123,7 +129,8 @@ pub(crate) fn explain<K: Ord>(
             Some(Cause::Here(span)) => return d.label(module, *span, (w.here)(at, *span, &name)),
             Some(Cause::Calls(span, g)) => {
                 let callee = item_path(program, *g);
-                d = d.label(module, *span, format!("`{name}` calls `{callee}` here, which {}", w.which));
+                let runs = runs(program, *g);
+                d = d.label(module, *span, format!("`{name}` {runs} `{callee}` here, which {}", w.which));
                 at = *g;
             }
             None => break,

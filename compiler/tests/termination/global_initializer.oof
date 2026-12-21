@@ -1,0 +1,8 @@
+// The globals are initialized before `main`: an initializer that runs forever keeps `main` from halting.
+u32 forever() { mut i := 0 as u32; loop { i +%= 1 } }
+
+pub sync u32 G = forever()
+
+@halts u8 main() {
+    0
+}

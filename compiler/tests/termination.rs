@@ -303,11 +303,41 @@ fn waits_for_input_need_halts_input() {
     assert!(text.contains("error: `@halts` takes no arguments other than `input`"), "{text}");
 }
 
-/// A function handed to foreign code may be called by any foreign call: a cycle through it is found even when the
-/// address travels as an integer.
+/// A function used as a value may be called by any foreign call once the program hands raw pointers to foreign code:
+/// a cycle through it is found even when the address travels as an integer, from another function.
 #[test]
 fn a_callback_from_foreign_code_closes_a_cycle() {
     let text = errors("foreign_callback.oof", &[]);
     assert!(text.contains("error: `sorter` is declared `@halts`, but it is not proven to halt"), "{text}");
     assert!(text.contains("this calls the foreign function `qsort`, which may call back into this function"), "{text}");
+    // the address is taken in another function than the one that hands it over
+    let text = errors("foreign_callback_elsewhere.oof", &[]);
+    assert!(text.contains("this calls the foreign function `qsort`, which may call back into this function"), "{text}");
+}
+
+/// The globals are initialized around the threads: the shared ones before `main`, the `@tls` ones in every thread.
+#[test]
+fn initializers_of_globals_are_calls() {
+    let text = errors("global_initializer.oof", &[]);
+    assert!(text.contains("error: `main` is declared `@halts`, but it is not proven to halt"), "{text}");
+    assert!(text.contains("`main` initializes `G` here, which is not proven to halt"), "{text}");
+    let text = errors("tls_initializer.oof", &[]);
+    assert!(text.contains("`run` initializes `T` here, which is not proven to halt"), "{text}");
+    // also further down a chain of calls
+    let text = errors("initializer_chain.oof", &[]);
+    assert!(text.contains("`main` initializes `G` here, which is not proven to halt"), "{text}");
+    assert!(text.contains("`h` initializes `T` here, which is not proven to halt"), "{text}");
+}
+
+/// Waiting for a child process or polling without a timeout waits for another process.
+#[test]
+fn waits_for_other_processes_need_halts_input() {
+    let text = errors("waits_for_processes.oof", &[]);
+    assert!(text.contains("error: `run_child` is declared `@halts`, but it is not proven to halt"), "{text}");
+    assert!(text.contains("this calls `sys::oofsal_wait`, which waits for input or for another process"), "{text}");
+    assert!(text.contains("error: `poll_forever` is declared `@halts`, but it is not proven to halt"), "{text}");
+    assert!(text.contains("this calls `sys::oofsal_net_poll`, which waits for input or for another process"), "{text}");
+    let text = errors("unix_connect.oof", &[]);
+    assert!(text.contains("error: `flood` is declared `@halts`, but it is not proven to halt"), "{text}");
+    assert!(text.contains("this calls `sys::oofsal_net_connect_unix`, which waits for input"), "{text}");
 }

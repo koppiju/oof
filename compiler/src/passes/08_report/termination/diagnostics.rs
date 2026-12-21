@@ -255,7 +255,8 @@ impl Inferred<'_> {
 
     /// What the call of `g` in `f` is: "`f` calls `g` here, which is not proven to halt".
     fn call_text(&self, f: DefId, g: DefId) -> String {
-        format!("`{}` calls `{}` here, which {}", self.name(f), self.name(g), self.shortcoming(g))
+        let runs = call_summaries::runs(self.program, g);
+        format!("`{}` {runs} `{}` here, which {}", self.name(f), self.name(g), self.shortcoming(g))
     }
 
     /// What is wrong with calling `g` where halting matters.
@@ -273,7 +274,8 @@ impl Inferred<'_> {
         how: Strictness,
     ) -> Diag {
         let callee = self.name(g);
-        let what = format!("this calls `{callee}`, which {}", self.shortcoming(g));
+        let runs = call_summaries::runs(self.program, g);
+        let what = format!("this {runs} `{callee}`, which {}", self.shortcoming(g));
         let msg = match subject {
             Some(subject) => format!("{subject}: {what}"),
             None => what,

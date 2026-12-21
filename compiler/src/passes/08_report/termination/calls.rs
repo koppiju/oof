@@ -1,9 +1,9 @@
 //! The call graph of the termination inference: what a function runs and waits for.
 //!
 //! Besides its calls by name, a function runs the destructors of the values it destroys and waits for the tasks it
-//! starts (it, or the scope it runs in, joins them). When a thread ends, the destructors of the globals run: those of
-//! the `@tls` globals at the end of every thread — of a task, which its starter waits for, and of `main` — and those
-//! of the shared globals after `main` returns. They are callees of the task start and of `main`.
+//! starts (it, or the scope it runs in, joins them). The globals are initialized and destroyed around the threads:
+//! the `@tls` globals in every thread — a task, which its starter waits for, and `main` — and the shared globals
+//! before and after `main`. Their initializers and destructors are callees of the task start and of `main`.
 
 use std::collections::BTreeSet;
 
@@ -40,8 +40,8 @@ impl CallGraph {
     pub fn new(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> CallGraph {
         let defs = sorted_defs(bodies);
         let index: FxHashMap<DefId, usize> = defs.iter().enumerate().map(|(k, f)| (*f, k)).collect();
-        let exits = ExitDestructors::new(rel);
-        let calls: Vec<Vec<Call>> = defs.iter().map(|f| callees(rel, &bodies[f], &exits)).collect();
+        let threads = ThreadEdges::new(rel);
+        let calls: Vec<Vec<Call>> = defs.iter().map(|f| callees(rel, &bodies[f], &threads)).collect();
         let succ = calls.iter().map(|cs| cs.iter().filter_map(|c| index.get(&c.callee).copied()).collect()).collect();
         CallGraph { defs, index, calls, succ }
     }
@@ -52,47 +52,50 @@ impl CallGraph {
     }
 }
 
-/// The destructors of the globals, which run when a thread ends.
-struct ExitDestructors {
-    /// those of the `@tls` globals, at the end of every thread
+/// What runs of the globals around a thread: the initializers of the `@tls` globals when a thread starts and their
+/// destructors when it ends; for the shared globals, the initializers before `main` and the destructors after it.
+/// (An initializer is a body of its own, keyed by the global.)
+struct ThreadEdges {
+    /// the initializers and destructors of the `@tls` globals, for every thread
     tls: BTreeSet<DefId>,
-    /// those of the shared globals, after `main` returns
+    /// those of the shared globals, for `main`
     shared: BTreeSet<DefId>,
     main: Option<DefId>,
 }
 
-impl ExitDestructors {
-    fn new(rel: &TypeRel) -> ExitDestructors {
+impl ThreadEdges {
+    fn new(rel: &TypeRel) -> ThreadEdges {
         let typed = rel.tcx.typed;
         let (mut tls, mut shared) = (BTreeSet::new(), BTreeSet::new());
         for g in typed.statics.keys() {
-            let destructors = rel.destructors(rel.tcx.static_ty(*g));
-            if typed.tls_statics.contains(g) { tls.extend(destructors) } else { shared.extend(destructors) }
+            let runs = rel.destructors(rel.tcx.static_ty(*g)).into_iter().chain([*g]);
+            if typed.tls_statics.contains(g) { tls.extend(runs) } else { shared.extend(runs) }
         }
-        ExitDestructors { tls, shared, main: typed.main }
+        ThreadEdges { tls, shared, main: typed.main }
     }
 }
 
 /// The callees of `body`: its calls by name, the destructors of its destructions, the tasks it starts with the
-/// destructors of the `@tls` globals that run when they end, and for `main` the destructors of all globals.
-fn callees(rel: &TypeRel, body: &Body, exits: &ExitDestructors) -> Vec<Call> {
+/// initializers and destructors of the `@tls` globals that run in them, and for `main` the initializers and
+/// destructors of all globals.
+fn callees(rel: &TypeRel, body: &Body, threads: &ThreadEdges) -> Vec<Call> {
     let mut out: Vec<Call> = calls_and_destructions(rel, body)
         .into_iter()
         .map(|(span, callee, destructor)| Call { span, callee, by_name: !destructor })
         .collect();
-    let at_exit = |span: Span, destructors: &BTreeSet<DefId>| {
-        destructors.iter().map(move |d| Call { span, callee: *d, by_name: false }).collect::<Vec<_>>()
+    let around = |span: Span, runs: &BTreeSet<DefId>| {
+        runs.iter().map(move |d| Call { span, callee: *d, by_name: false }).collect::<Vec<_>>()
     };
     for bb in &body.blocks {
         if let TerminatorKind::Call { callee: Callee::Spawn(s), .. } = &bb.terminator.kind {
             let span = bb.terminator.origin.span;
             out.push(Call { span, callee: s.func, by_name: false });
-            out.extend(at_exit(span, &exits.tls));
+            out.extend(around(span, &threads.tls));
         }
     }
-    if exits.main == Some(body.owner) {
-        out.extend(at_exit(body.span, &exits.tls));
-        out.extend(at_exit(body.span, &exits.shared));
+    if threads.main == Some(body.owner) {
+        out.extend(around(body.span, &threads.tls));
+        out.extend(around(body.span, &threads.shared));
     }
     out
 }

@@ -30,7 +30,7 @@ pub(super) fn kind_name(kind: Kind) -> &'static str {
         Kind::ForeignJoin => "wait for a task started elsewhere",
         Kind::DivergingCall => "call of a function declared `@diverges`",
         Kind::LockWait => "wait for a lock whose holders are not proven",
-        Kind::InputWait => "wait for input",
+        Kind::InputWait => "wait for input or another process",
         Kind::ForeignCallback => "foreign call that may call back",
     }
 }
@@ -140,9 +140,10 @@ pub(super) fn of(kind: Kind, callee: Option<&str>) -> (String, &'static str, &'s
              forever",
         ),
         Kind::InputWait => (
-            format!("this calls `{callee}`, which waits for input"),
-            "the function is declared `@halts(input)`: it ends once its inputs arrive (a read of the console, a \
-             file or a socket), and the compiler cannot know whether they do",
+            format!("this calls `{callee}`, which waits for input or for another process"),
+            "the function is declared `@halts(input)`: it ends once its inputs arrive or another process or thread \
+             acts (a read of the console, a pipe or a socket, the end of a child process), and the compiler cannot \
+             know whether they do",
             "declare this function `@halts(input)` instead of `@halts` if it may wait for input; otherwise do not \
              read input here",
         ),

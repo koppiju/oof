@@ -1,0 +1,23 @@
+// `cmp` is made a value in `make` and reaches foreign code elsewhere: any foreign call may call it back.
+use std.io
+extern "C" {
+    u0 qsort(#mut u8 base, usize n, usize size, usize compare)
+}
+
+struct Compare(fn i32 (#u8, #u8) f)
+
+i32 cmp(#u8 a, #u8 b) { io::println("cb"); sorter(); 0 }
+
+Compare make() { Compare(cmp) }
+
+@halts u0 sorter() {
+    mut pair := [2, 1]
+    c := make()
+    compare := unsafe *((&c as #Compare) as #usize)
+    unsafe qsort(&mut pair as #mut [i32; 2] as #mut u8, 2, 4, compare)
+}
+
+u8 main() {
+    sorter()
+    0
+}

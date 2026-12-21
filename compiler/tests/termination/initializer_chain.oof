@@ -1,0 +1,12 @@
+// An initializer reached through a chain of calls: `G` initializes by calling `h`, whose task initializes `T`.
+use std.thread
+u32 forever() { mut i := 0 as u32; loop { i +%= 1 } }
+@tls pub mut u32 T = forever()
+u0 g() { }
+u32 h() {
+    f := thread::spawn g()
+    f->join()
+    7
+}
+pub sync u32 G = h()
+@halts u8 main() { 0 }

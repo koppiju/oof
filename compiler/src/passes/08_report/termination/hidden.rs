@@ -7,10 +7,12 @@
 //!   if one of them reaches the function of the call by calls by name. (A cycle through several pointer calls
 //!   ends with such a path too: its last pointer call enters a function whose address is taken.) The verdict does
 //!   not depend on which pointer calls the devirtualization resolved.
-//! - Foreign code may call back what it is handed: a function whose address may *escape* to foreign code — it is
-//!   taken in a body that passes a function or a raw pointer to a foreign function, or converts something to a raw
-//!   pointer — may be called from inside any call of a foreign function. A call of a foreign function is a
-//!   [`Kind::ForeignCallback`] site if such a function reaches the caller by calls by name.
+//! - Foreign code may call back what it is handed. Where a function value goes is not tracked: if the program's
+//!   own code (or a dependency's; the library hands no function to foreign code) converts anything to a raw pointer
+//!   or passes a function or a raw pointer to a foreign function, every function whose address is taken anywhere
+//!   may be called from inside any call of a foreign function. Such a call is then a [`Kind::ForeignCallback`] site
+//!   if a function whose address is taken reaches the caller by calls by name. Programs without such code (they
+//!   need `unsafe`) lose nothing.
 //! - A task counts for the function that starts it ([`super::callees`]). Whoever joins a future that comes from
 //!   its own calls waits for a task of its own call tree. A future that comes in from outside (a parameter, a
 //!   global) belongs to no callee: joining it is a [`Kind::ForeignJoin`] site.
@@ -39,15 +41,18 @@ pub(super) fn reached_from_pointers(
 }
 
 /// The functions that a function whose address may escape to foreign code reaches by calls by name (see the
-/// module).
+/// module); `own` says whether a function belongs to the program or a dependency (not to the library).
 pub(super) fn reached_from_foreign_code(
     rel: &TypeRel,
     defs: &[DefId],
     bodies: &FxHashMap<DefId, Body>,
     succ: &[Vec<usize>],
+    own: impl Fn(DefId) -> bool,
 ) -> FxHashSet<DefId> {
-    let escaping = defs.iter().filter(|f| hands_to_foreign_code(rel, &bodies[f])).flat_map(|f| addresses_taken(&bodies[f]));
-    reached_from(defs, succ, &escaping.collect())
+    if !defs.iter().any(|f| own(*f) && hands_to_foreign_code(rel, &bodies[f])) {
+        return FxHashSet::default();
+    }
+    reached_from_pointers(defs, bodies, succ)
 }
 
 /// Whether a call of `g` is a call of a foreign function.
