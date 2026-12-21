@@ -81,6 +81,13 @@ fn pure_functions_read_only_constant_globals() {
         &["`count` is declared here", "`@pure` is declared here"],
     );
     err("sync u32 total = 0\n@pure\nu32 f() { lock total as t { *t } }\nu8 main() { 0 }\n", "reads the `sync` global `total`");
+    // an immutable global whose value reaches memory that may change
+    err_labeled(
+        "struct B(u32 v)\n*mut B P = new B(1)\n@pure\nu32 f() { P.v }\nu8 main() { 0 }\n",
+        "this `@pure` function reads the global `P`, which holds `*mut B`",
+        &["`P` is declared here with type `*mut B`"],
+    );
+    ok("struct Pt(u32 x, u32 y)\nPt ORIGIN = Pt(0, 0)\n@pure\nu32 f() { ORIGIN.x }\nu8 main() { 0 }\n");
 }
 
 /// An implementation of a `@pure` trait member (`Eq::eq`) is `@pure` itself, without an attribute.

@@ -1,0 +1,18 @@
+//@ compile-fail: the precondition `c.v > 0` of `div` is not known to hold here
+// as `postcondition_argument_written_by_callee`, with a field of the object the callee writes
+struct C(u32 v)
+
+u32 f(u32 a, &mut C p) ensure f == a {
+    p.v = 0
+    a
+}
+
+u32 div(u32 a, u32 b: b > 0) { a / b }
+
+u32 g() {
+    mut c := C(5)
+    r := f(c.v, &mut c)
+    if r > 0 { div(100, c.v) } else { 1 }
+}
+
+u8 main() { g() as u8 }

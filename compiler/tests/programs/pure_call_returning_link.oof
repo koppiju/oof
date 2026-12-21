@@ -1,0 +1,26 @@
+//@ compile-fail: the precondition `(*d) > 0` of `div` is not known to hold here
+// a `@pure` function that returns a link: `pick(&a)` and `pick(&b)` link to different places even when `a == b`,
+// so a fact about one is none about the other
+use std.io
+
+@copy
+struct S(u32 v)
+
+@pure
+&u32 pick(&S s) { &s.v }
+
+u32 div(u32 a, u32 b: b > 0) { a / b }
+
+u32 g(u32 n) {
+    mut S a = S(n)
+    S b = a
+    d := pick(&a)
+    a = S(0)
+    e := pick(&b)
+    if *e > 0 { div(100, *d) } else { 2 }
+}
+
+u8 main() {
+    io::println(f"{g(5)}")
+    0
+}

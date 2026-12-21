@@ -127,3 +127,10 @@ fn field_conditions_with_calls() {
     assert!(errors("u32 f(mut E e) { e.v = 3\n e.v }").iter().any(|m| m.contains(field)));
     assert!(errors("u32 f(u32 n) { if even(n) { e := E(n)\n e.v } else { 0 } }").is_empty());
 }
+
+/// A call that returns a link is never a fact: links to places with equal values may still be different links.
+#[test]
+fn calls_returning_links_are_no_facts() {
+    let pick = "@copy\nstruct S(u32 v)\n@pure\n&u32 pick(&S s) { &s.v }\nu32 need(u1 c: c) { 1 }\n";
+    rejected(&program(pick, "u32 f(u32 n) { S a = S(n)\n S b = a\n d := pick(&a)\n e := pick(&b)\n need(d == e) }"), UNPROVEN);
+}

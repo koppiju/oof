@@ -283,7 +283,9 @@ A function that runs destructors (of its own variables or parameters) runs them 
 may change what links reach, so its postcondition is proven without the facts about such values.
 
 **After a call** of a function with a postcondition that cannot fail, the postcondition is a fact about the result
-and the arguments: after `m := max(x, 100)`, `m >= 100` is known. A fallible function's postcondition describes its
+and the arguments: after `m := max(x, 100)`, `m >= 100` is known. An argument the callee may change — a variable
+it also gets a mutable link to (`f(x, &mut x)`), a field of such a variable, a global — is left out: the
+postcondition speaks of its value at the call. A fallible function's postcondition describes its
 successful results, but its callers learn nothing from it yet; neither do calls through function pointers (a
 function type has no postcondition). A function without a body (in a trait or `extern` block) cannot have one.
 
@@ -364,7 +366,8 @@ value through a raw pointer must keep its conditions: a value that breaks them i
 
 - Calls of `@pure` functions (0.2.1, preview) are never evaluated by the compiler, also not for constant arguments;
   a call is known only from a call of the same function with the same argument values before it. Their arguments
-  have no arithmetic, and a call through a function pointer is no term.
+  have no arithmetic, and a call through a function pointer is no term. A call whose result is a link (or holds
+  one) is never known: links to equal values may still lead to different places.
 
 - Arithmetic is allowed in preconditions only, on integers, and is known at calls only as constants, offsets with
   constants and values computed before (see above); conditions of variables compare values.

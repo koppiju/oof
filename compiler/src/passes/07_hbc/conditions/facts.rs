@@ -477,6 +477,12 @@ impl<'r> Facts<'r> {
     /// Whether links may point to (a part of) the storage of `p`, which is not reached through a dereference: a
     /// global, a local that a link (shared or `mut`), a slice of its array or a raw address is taken of, or
     /// shared-mutable storage.
+    /// Whether no code but the body's own can change the value at `p`: a place in a local that no link, slice or raw
+    /// address is taken of, not reached through a pointer (a callee gets copies of such values only).
+    pub fn private(&self, p: &Place) -> bool {
+        !p.has_deref() && !self.linkable(p)
+    }
+
     fn linkable(&self, p: &Place) -> bool {
         p.global.is_some() || self.linked.contains(&p.local) || self.sync(p)
     }
@@ -1033,10 +1039,13 @@ impl<'r> Facts<'r> {
     }
 
     /// `dest` (just written) holds the result of the `@pure` call `r`, unless `dest` overlaps an argument of it
-    /// (`n = f(n)` relates the new `n` to its old value).
+    /// (`n = f(n)` relates the new `n` to its old value) or the result reaches memory outside itself: a link the
+    /// call returns depends on the identity of its argument, not only on its value (`pick(&a)`, `pick(&b)` with
+    /// `a == b` are links to different places), which the congruence of `entail` does not tell apart.
     fn record_call(&self, s: &mut State, r: Val, dest: &Place) {
         let target = self.normalize(s, dest);
-        if r.places().into_iter().any(|p| p.may_overlap(&target)) {
+        let indirect = self.rel.place_ty(&self.body.locals, dest).is_none_or(|t| self.has_indirection(t));
+        if indirect || r.places().into_iter().any(|p| p.may_overlap(&target)) {
             return;
         }
         if let Some(d) = self.place_val(s, dest) {

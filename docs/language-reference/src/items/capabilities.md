@@ -123,7 +123,8 @@ A `@pure` function
 
 - takes **no mutable link**: no `&mut T` or `[]mut T` parameter, no value that holds one (a struct with a `&mut`
   field), no `mut` receiver. It takes values, shared links and slices, and returns what it computes;
-- reads **only constant globals**: no `mut`, `@tls` or `sync` global;
+- reads **only constant globals**: no `mut`, `@tls` or `sync` global, and no global whose value holds an owner, a
+  link, a raw pointer or a growable array (the memory it reaches may change: `*mut B P = new B(1)` cannot be read);
 - does **no I/O**, never **waits** (no join, no task start), takes **no lock**, and does not ask whether its task is
   cancelled or ask the memory predicates (their answers can change while the arguments stay the same);
 - calls **only `@pure` functions**, also the destructors that destructions run. A foreign function counts as pure

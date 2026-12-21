@@ -156,7 +156,7 @@ impl Checker<'_> {
             Some(DeclModifier::Mut) => "mutable",
             Some(DeclModifier::Sync) => "`sync`",
             _ if self.is_tls_static(g) => "thread-local",
-            _ => return,
+            _ => return self.check_pure_constant(g, name, span, why),
         };
         let label = self.def_label(g, format!("`{name}` is declared here"));
         let d = self
@@ -164,6 +164,38 @@ impl Checker<'_> {
             .with_label(label)
             .note(format!("{PURE_NOTE}; the value of a {kind} global may differ between two calls with the same arguments"))
             .hint(format!("pass the value of `{name}` as a parameter, or remove `@pure`"));
+        self.emit(d);
+    }
+
+    /// Reports a read of the immutable global `g` whose value reaches memory outside itself (an owner, a link, a raw
+    /// pointer, a growable array): that memory may change, so only globals whose whole value is constant may be read
+    /// by pure code.
+    fn check_pure_constant(&mut self, g: DefId, name: &str, span: Span, why: PureDecl) {
+        let ty = self.static_tys.get(&g).copied().unwrap_or(self.common.error);
+        let indirect = |k: &TyKind| {
+            matches!(
+                k,
+                TyKind::Owner { .. }
+                    | TyKind::Link { .. }
+                    | TyKind::Slice { .. }
+                    | TyKind::Raw { .. }
+                    | TyKind::Buffer(_)
+                    | TyKind::Sync { .. }
+                    | TyKind::Fn(_)
+                    | TyKind::Param { .. }
+            )
+        };
+        let Some(part) = self.first_stored(ty, &indirect) else { return };
+        let (ts, ps) = (self.ty_str(ty), self.ty_str(part));
+        let label = self.def_label(g, format!("`{name}` is declared here with type `{ts}`"));
+        let d = self
+            .pure_error(span, why, &format!("reads the global `{name}`, which holds `{ps}`"))
+            .with_label(label)
+            .note(format!(
+                "{PURE_NOTE}; `{name}` itself never changes, but the memory its `{ps}` reaches may be written between two \
+                 calls with the same arguments"
+            ))
+            .hint(format!("pass `{name}` (or the value read from it) as a parameter, or remove `@pure`"));
         self.emit(d);
     }
 

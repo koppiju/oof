@@ -15,8 +15,11 @@
 //!
 //! *Calls* (D213). Two calls of the same `@pure` function whose arguments are the same values are the same value
 //! (congruence): classes are merged until no two calls with arguments in the same classes are apart. A link argument
-//! `Ref(p)` counts as the value at `p`: a `@pure` function reads through a link but never takes an address
-//! (`report::capabilities::purity`), so links to places with the same value give the same result.
+//! `Ref(p)` counts as the value at `p`: a `@pure` function reads through a link but never takes an address or makes a
+//! raw pointer (`report::capabilities::purity`), so links to places with the same value give the same *value* as
+//! result. A result that is itself a link (or reaches memory through one) could still differ by identity
+//! (`pick(&a)` and `pick(&b)` link to different places): the facts name only calls whose results are plain values
+//! (`Facts::record_call`; conditions compare primitive values only).
 
 use super::facts::{Fact, Val};
 use crate::datastructures::types::conditions::CmpOp;

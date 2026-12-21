@@ -1,0 +1,17 @@
+//@ compile-fail: the precondition `x > 0` of `div` is not known to hold here
+// the postcondition `f == a` speaks of the value of `a` at the call; the callee wrote `x` through the link, so the
+// result says nothing about the new `x`
+u32 f(u32 a, &mut u32 p) ensure f == a {
+    *p = 0
+    a
+}
+
+u32 div(u32 a, u32 b: b > 0) { a / b }
+
+u32 g() {
+    mut u32 x = 5
+    r := f(x, &mut x)
+    if r > 0 { div(100, x) } else { 1 }
+}
+
+u8 main() { g() as u8 }

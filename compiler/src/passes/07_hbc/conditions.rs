@@ -382,11 +382,14 @@ fn postcondition_facts(cx: &Facts, s: &State, g: DefId, args: &[Operand], destin
     out
 }
 
-/// The term `path` (of type `ty`) of the argument `a` after the call: a place that the call did not take over, or a
-/// constant.
+/// The term `path` (of type `ty`) of the argument `a` after the call: a constant, or a place that the call can
+/// neither take over nor change ([`Facts::private`]: the place still holds the value passed; what it links to is
+/// read after the call, as the callee read it at its return). An argument at a place the callee may write (`f(x,
+/// &mut x)`, a global) is left out: the postcondition speaks of the value at the call.
 fn argument_term(cx: &Facts, a: &Operand, path: &[TermStep], ty: TyId) -> Option<Term<Place>> {
     match a {
         Operand::Move(p) if cx.may_own(p) => None,
+        Operand::Copy(p) | Operand::Move(p) if !cx.private(p) => None,
         Operand::Copy(p) | Operand::Move(p) => Some(Term::Place { base: p.clone(), path: path.to_vec(), ty }),
         Operand::Const(c) if path.is_empty() => match facts::const_val(c)? {
             Val::Int(value) => Some(Term::Int { value, ty }),
