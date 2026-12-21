@@ -168,7 +168,8 @@ assign_expr     = range_expr [ assign_op assign_expr ] ;              // non-ass
 assign_op       = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
                 | "+%=" | "-%=" | "*%=" | "+|=" | "-|=" ;
 range_expr      = [ coalesce ] ( ".." | "..=" ) [ coalesce ] | coalesce ;
-coalesce        = or_expr [ "??" coalesce ] ;
+coalesce        = or_expr [ "??" coalesce ] { "as" type } ;      // an `as` that ends the right operand of `??`
+                                                                 // converts the whole `??` expression (since 0.0.9)
 or_expr         = and_expr { "||" and_expr } ;
 and_expr        = eq_expr { "&&" eq_expr } ;
 eq_expr         = ord_expr [ ( "==" | "!=" ) ord_expr ] ;
