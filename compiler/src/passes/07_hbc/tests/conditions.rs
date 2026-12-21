@@ -5,19 +5,19 @@ use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{Rvalue, StatementKind};
 
 /// Compiles `src` and returns the messages of the condition errors.
-fn condition_errors(src: &str) -> Vec<String> {
+pub(super) fn condition_errors(src: &str) -> Vec<String> {
     let out = run(src);
     out.hbc.diags.iter().map(|d| d.msg.clone()).filter(|m| m.contains("precondition")).collect()
 }
 
 #[track_caller]
-fn proven(src: &str) {
+pub(super) fn proven(src: &str) {
     let errors = condition_errors(src);
     assert!(errors.is_empty(), "unexpected: {errors:#?}\nin:\n{src}");
 }
 
 #[track_caller]
-fn rejected(src: &str, needle: &str) {
+pub(super) fn rejected(src: &str, needle: &str) {
     let errors = condition_errors(src);
     assert!(errors.iter().any(|e| e.contains(needle)), "expected {needle:?}, got {errors:#?}\nin:\n{src}");
 }

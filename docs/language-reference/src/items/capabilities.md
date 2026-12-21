@@ -106,7 +106,8 @@ program; with `--hbc=full` (every check and every lock kept on purpose) it is no
 
 *Since 0.2.1 (preview), D213.* `@pure` promises that a function has **no side effects**: calling it changes nothing
 the caller can see, and its result depends only on its arguments (and on constant globals). Conditions and `assume`
-may call pure functions, and the compiler reasons about such a call as a value of its arguments.
+may call pure functions, and the compiler reasons about such a call as a value of its arguments (see
+[Calls of pure functions](../conditions.md#calls-of-pure-functions)).
 
 ```oof
 @pure

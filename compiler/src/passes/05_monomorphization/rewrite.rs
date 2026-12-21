@@ -14,6 +14,9 @@ impl Mono<'_> {
     pub(super) fn rewrite_body(&mut self, body: &mut Body, args: &[TyId]) {
         for i in 0..body.locals.len() {
             body.locals[i].ty = self.concrete(body.locals[i].ty, args);
+            if let Some(c) = &mut body.locals[i].cond {
+                self.concrete_cond(&mut c.expr, args);
+            }
         }
         for i in 0..body.exprs.len() {
             body.exprs[i].ty = self.concrete(body.exprs[i].ty, args);

@@ -87,11 +87,11 @@ pub(super) fn copied_facts(cx: &Facts, s: &State, (src, dest): &(Place, Place)) 
     conds.iter().flat_map(|c| c.conjuncts()).flat_map(|c| conjunct_facts(cx, s, c)).collect()
 }
 
-/// The facts of the conditions of the struct values whose fields with conditions the values `mentioned` lie in, for
-/// one query.
+/// The facts of the conditions of the struct values whose fields with conditions the values `mentioned` (or the
+/// arguments of the calls among them) lie in, for one query.
 pub(super) fn axiom_facts(cx: &Facts, s: &State, mentioned: &[&Val]) -> Vec<Fact> {
     let mut bases: Vec<(Place, Vec<CondExpr<Place>>)> = Vec::new();
-    for p in mentioned.iter().filter_map(|v| v.place()) {
+    for p in mentioned.iter().flat_map(|v| v.places()) {
         for (base, conds) in cx.fields.bases(cx.rel, cx.body, p) {
             if !bases.iter().any(|(b, _)| *b == base) {
                 bases.push((base, conds));

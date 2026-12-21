@@ -30,6 +30,10 @@
 //! So a function may rely on its preconditions: every call established them, the call happens with the values
 //! the obligation talked about (the argument places are not written between the obligation and the call), and a
 //! function pointer's type carries the conditions of every function it may point to (`type_checker::coerce`).
+//!
+//! *Calls of `@pure` functions* (D213) are values of their arguments ([`facts`] says when a fact about one ends). A
+//! precondition that calls one is not evaluated at the start of the function: its facts are added to the entry state
+//! directly ([`precondition_call_facts`]), as every call established them.
 
 mod computed;
 mod entail;
@@ -52,7 +56,7 @@ use crate::datastructures::ir::mir::{
     TerminatorKind,
 };
 use crate::datastructures::span::Span;
-use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermStep};
+use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermBase, TermStep};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{IntTy, TyKind};
 use crate::passes::resolver::Program;
@@ -280,7 +284,8 @@ fn context_entries(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> HashMap<De
     entries
 }
 
-fn solve(cx: &Facts, entry: State) -> Vec<Option<State>> {
+fn solve(cx: &Facts, mut entry: State) -> Vec<Option<State>> {
+    entry.extend(precondition_call_facts(cx));
     let heads = loop_heads(cx.body);
     let joins = RefCell::new(vec![0u32; cx.body.blocks.len()]);
     let join = |b: usize, acc: &mut State, new: &State| {
@@ -312,6 +317,28 @@ fn solve(cx: &Facts, entry: State) -> Vec<Option<State>> {
         }
     };
     forward_at(cx.body, entry, &join, &transfer)
+}
+
+/// The facts of the conjuncts of the body's own preconditions that call `@pure` functions (D213): MIR construction
+/// does not evaluate them (`mir_build::lower::conditions`), and every call established them.
+fn precondition_call_facts(cx: &Facts) -> Vec<facts::Fact> {
+    let Some(sig) = cx.rel.tcx.typed.fns.get(&cx.body.owner) else { return Vec::new() };
+    let empty = State::new();
+    let mut out = Vec::new();
+    for c in sig.params.iter().filter_map(|p| p.cond.as_ref()).filter(|c| c.expr.has_calls()) {
+        let c = c.expr.map_terms(&mut |base, path, ty| {
+            let base = match base {
+                TermBase::Arg(i) => Place::local(Local(i + 1)),
+                TermBase::Global(g) => Place::global(*g),
+                TermBase::Var => unreachable!("a precondition names no variable"),
+            };
+            Term::Place { base, path: path.to_vec(), ty }
+        });
+        for conjunct in c.conjuncts().into_iter().filter(|c| c.has_calls()) {
+            out.extend(conjunct_facts(cx, &empty, conjunct));
+        }
+    }
+    out
 }
 
 /// How often the in-state of a block may change by a join with implied facts; after that only the intersection is
@@ -462,18 +489,20 @@ fn axiom_facts(cx: &Facts, s: &State, query: &[&Val], written: &[Place]) -> Vec<
     out
 }
 
-/// The kind of number of a value read from a place, by its type.
+/// The kind of number of a value read from a place or returned by a call, by its type.
 fn num(cx: &Facts, v: &Val) -> Option<Num> {
-    match v {
-        Val::Len(_) => Some(Num::Int(0, IntTy::Usize.range().1)),
-        Val::At(p) => match cx.rel.kind(cx.rel.place_ty(&cx.body.locals, p)?) {
-            TyKind::Int(it) => Some(Num::Int(it.range().0, it.range().1)),
-            TyKind::Bool => Some(Num::Int(0, 1)),
-            TyKind::Char => Some(Num::Int(0, 255)),
-            TyKind::Float(_) => Some(Num::Float),
-            _ => None,
-        },
-        Val::Int(_) | Val::Float(_) => None,
+    let ty = match v {
+        Val::Len(_) => return Some(Num::Int(0, IntTy::Usize.range().1)),
+        Val::At(p) => cx.rel.place_ty(&cx.body.locals, p)?,
+        Val::Call(f, _) => cx.rel.tcx.typed.fns.get(f)?.ret,
+        Val::Int(_) | Val::Float(_) | Val::Ref(_) => return None,
+    };
+    match cx.rel.kind(ty) {
+        TyKind::Int(it) => Some(Num::Int(it.range().0, it.range().1)),
+        TyKind::Bool => Some(Num::Int(0, 1)),
+        TyKind::Char => Some(Num::Int(0, 255)),
+        TyKind::Float(_) => Some(Num::Float),
+        _ => None,
     }
 }
 
@@ -507,13 +536,24 @@ fn term_val(cx: &Facts, s: &State, t: &Term<Place>) -> Option<Val> {
         Term::Float { bits, .. } => Some(Val::Float(*bits)),
         Term::Bool(b) => Some(Val::Int(*b as i128)),
         Term::Char(c) => Some(Val::Int(*c as i128)),
+        Term::Ref { base, path, .. } => cx.ref_val(s, &base.with_steps(path)),
+        Term::Call { func, args, .. } => {
+            let arg = |a: &Term<Place>| match a {
+                Term::Place { base, path, .. } if path.last() != Some(&TermStep::Len) => {
+                    cx.argument(s, &base.with_steps(path))
+                }
+                a => term_val(cx, s, a),
+            };
+            let args = args.iter().map(arg).collect::<Option<Vec<Val>>>()?;
+            Some(Val::Call(*func, args))
+        }
     }
 }
 
 fn is_float(cx: &Facts, t: &Term<Place>) -> bool {
     match t {
         Term::Float { .. } => true,
-        Term::Place { ty, .. } => matches!(cx.rel.kind(*ty), TyKind::Float(_)),
+        Term::Place { ty, .. } | Term::Call { ty, .. } => matches!(cx.rel.kind(*ty), TyKind::Float(_)),
         _ => false,
     }
 }

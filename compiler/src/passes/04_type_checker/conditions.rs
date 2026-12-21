@@ -10,6 +10,8 @@
 //! Preconditions may also compute with integer terms of one type: `+`, `-`, `*`, `/`, `%` (Q101; `n * n <= a.len`).
 //! Arithmetic of literals only is folded here, and must be defined (fit into its type, no division by zero).
 
+mod calls;
+
 use super::Checker;
 use super::types::int_suffix_ty;
 use crate::datastructures::ir::ast::{self, BinOp, DeclModifier, UnOp};
@@ -51,9 +53,9 @@ pub(super) enum GlobalUse {
 }
 
 /// A failed part of a condition (already reported).
-struct Reported;
+pub(super) struct Reported;
 
-type Lowered<T> = Result<T, Reported>;
+pub(super) type Lowered<T> = Result<T, Reported>;
 
 /// What a condition may contain (a note of the errors about the parts outside of it).
 fn fragment(scope: &CondScope) -> &'static str {
@@ -277,7 +279,7 @@ impl Checker<'_> {
             K::Binary { op, lhs, rhs } if scope.arithmetic && let Some(op) = ArithOp::of(*op) => {
                 self.arithmetic(op, lhs, rhs, e, expected, scope)
             }
-            _ => self.place_term(e, scope),
+            _ => self.value_term(e, scope),
         }
     }
 
@@ -492,7 +494,7 @@ impl Checker<'_> {
                     _ => self.no_field(name, ty),
                 }
             }
-            K::Call { .. } | K::MethodCall { .. } => self.not_in_fragment(e, scope, "calls a function"),
+            K::Call { .. } | K::MethodCall { .. } => self.not_in_fragment(e, scope, "reads a part of a call's result"),
             K::Index { .. } => self.not_in_fragment(e, scope, "indexes a sequence"),
             K::Binary { op, .. } => self.not_in_fragment(e, scope, &format!("computes with `{}`", op.symbol())),
             K::Assign { .. } => self.not_in_fragment(e, scope, "assigns a value"),
@@ -703,9 +705,14 @@ impl Checker<'_> {
 }
 
 /// The type of a term.
-fn term_ty(t: &Term, cx: &Checker) -> TyId {
+pub(super) fn term_ty(t: &Term, cx: &Checker) -> TyId {
     match t {
-        Term::Place { ty, .. } | Term::Arith { ty, .. } | Term::Int { ty, .. } | Term::Float { ty, .. } => *ty,
+        Term::Place { ty, .. }
+        | Term::Arith { ty, .. }
+        | Term::Int { ty, .. }
+        | Term::Float { ty, .. }
+        | Term::Call { ty, .. }
+        | Term::Ref { ty, .. } => *ty,
         Term::Bool(_) => cx.common.bool,
         Term::Char(_) => cx.common.char,
     }
@@ -727,7 +734,7 @@ pub(super) fn is_constant(e: &ast::Expr) -> bool {
 }
 
 /// Whether `e` is a literal (possibly negated or parenthesized).
-fn is_literal(e: &ast::Expr) -> bool {
+pub(super) fn is_literal(e: &ast::Expr) -> bool {
     use ast::ExprKind as K;
     match &e.kind {
         K::Lit(_) => true,

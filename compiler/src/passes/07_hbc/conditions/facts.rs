@@ -29,6 +29,27 @@
 //! Integer constants (and `u1`, `char`) are [`Val::Int`]; facts between integers are normalized to non-strict
 //! constraints (`a < b` is `a <= b - 1`).
 //!
+//! *Calls of `@pure` functions* (D213). A call `d = f(a, ..)` of a `@pure` function gives `Same(d, f(a, ..))`
+//! ([`Val::Call`], with the values of the arguments; a shared link whose target is known is [`Val::Ref`] of the
+//! target). A condition that calls `f` names the same value, and calls of the same function with arguments that are
+//! the same values are the same value (`entail`, congruence). A `@pure` call changes nothing its caller can see, so
+//! it ends no fact (unless it is given an owning value: what the callee does with that is not followed). A fact about
+//! a call ends when what the call reads may change ([`Facts::call_changed`]):
+//!
+//! - when the value of an argument ends, as any value does (an assignment to an overlapping place, a move out of it,
+//!   a write the argument's place may be changed by) — unless it is the same as a value that stays, to which the
+//!   argument is renamed;
+//! - for a *deep* call, whose arguments reach memory through links, slices, owners, growable arrays or raw pointers
+//!   ([`Facts::deep`]): also at every event that may write memory outside the body's private locals — a write that
+//!   is not to a private local ([`Facts::private_write`]: a local that no link, slice or raw address is taken of,
+//!   not through a pointer), a call that is not `@pure`, `push`, `pop`, a destruction, a lock operation.
+//!
+//! *Soundness of the call facts.* A `@pure` function's result is a function of the values its arguments have and of
+//! the memory they reach (`report::capabilities::purity`: it reads no mutable global, takes no raw address and makes
+//! no raw pointer, so equal argument values give equal results). The values are followed like all others; the memory
+//! reached through the arguments can only change by an event of the second list: a write to a private local cannot
+//! reach it, since a link into the local would have made it linked.
+//!
 //! *Determinism.* The join is the intersection of fact sets, so the same knowledge must have one representation on
 //! every path: the symmetric facts `Same` and `Ne` keep their values in order ([`Fact::same`], [`Fact::ne`]), and
 //! states are ordered sets, so that every choice made while iterating over a state (the value a dead one is renamed
@@ -52,7 +73,9 @@ use crate::datastructures::ir::mir::{
     AggregateKind, Body, Callee, Const, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::conditions::{ArithOp, CmpOp, CondExpr, Term, TermBase};
-use crate::datastructures::types::ty::TyKind;
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::report::capabilities::purity::is_pure;
 use crate::utils::fx_hash::FxHashSet;
 
 /// A value the analysis reasons about.
@@ -66,6 +89,10 @@ pub(crate) enum Val {
     Int(i128),
     /// a float constant (the bits of the `f64`)
     Float(u64),
+    /// the result of a call of the `@pure` function with the argument values (D213)
+    Call(DefId, Vec<Val>),
+    /// a shared link to the place: only an argument of a [`Val::Call`]
+    Ref(Place),
 }
 
 impl Val {
@@ -73,11 +100,20 @@ impl Val {
         matches!(self, Val::Int(_) | Val::Float(_))
     }
 
-    /// The place the value is read from.
+    /// The place the value is read from (none for a call: see [`Val::places`]).
     pub fn place(&self) -> Option<&Place> {
         match self {
             Val::At(p) | Val::Len(p) => Some(p),
             _ => None,
+        }
+    }
+
+    /// Every place the value reads: its own, or those of the arguments of a call (also the targets of links).
+    pub fn places(&self) -> Vec<&Place> {
+        match self {
+            Val::At(p) | Val::Len(p) | Val::Ref(p) => vec![p],
+            Val::Call(_, args) => args.iter().flat_map(Val::places).collect(),
+            Val::Int(_) | Val::Float(_) => Vec::new(),
         }
     }
 }
@@ -198,7 +234,7 @@ impl Fact {
     /// Whether the fact mentions the place `p`: a value read from a place that overlaps it, or a `u1` local that
     /// is (a part of) it among its [`Fact::conditions`].
     fn mentions(&self, p: &Place) -> bool {
-        self.vals().any(|v| v.place().is_some_and(|q| q.may_overlap(p)))
+        self.vals().any(|v| v.places().into_iter().any(|q| q.may_overlap(p)))
             || self.conditions().any(|c| Place::local(c).may_overlap(p))
     }
 }
@@ -339,7 +375,7 @@ impl<'r> Facts<'r> {
     /// Whether facts of a state may mention the value: it is not read from a place with an index projection
     /// ([`Facts::place_val`] names no other place; [`Facts::element_val`] names such places for queries only).
     pub fn is_tracked(&self, v: &Val) -> bool {
-        v.place().is_none_or(|p| self.trackable(p))
+        v.places().into_iter().all(|p| self.trackable(p))
     }
 
     /// The value of a term that reads an element of a local with an element range (`slots[0]`, [`Elements`]).
@@ -468,11 +504,83 @@ impl<'r> Facts<'r> {
         // (a write through a link leaves the links on the way, and the conditions, untouched)
         let local = (p.global.is_none() && !p.has_deref()).then_some(p.local);
         let overwritten = self.overwritten_by(p);
-        kill(s, &|v| !kept(v) && overwritten(v), &|l| Some(l) == local);
+        let memory = !self.private_write(p);
+        kill(s, &self.ending(&overwritten, kept, memory), &|l| Some(l) == local);
         if self.lengths.through_pointer(p) {
-            let aliased = self.aliased_dead(self.lengths.write_may_resize(p));
-            kill(s, &|v| !kept(v) && aliased(v), &|l| self.addressed.contains(&l));
+            let lengths = self.lengths.write_may_resize(p);
+            let aliased = |v: &Val| self.aliased_value(v, lengths);
+            kill(s, &self.ending(&aliased, kept, true), &|l| self.addressed.contains(&l));
         }
+    }
+
+    /// The values an event ends: those `changed` selects except the `kept` ones (values that are no calls), and the
+    /// `@pure` calls it may change ([`Facts::call_changed`]; `memory`: the event may write memory reached through
+    /// links).
+    fn ending<'a>(
+        &'a self,
+        changed: &'a dyn Fn(&Val) -> bool,
+        kept: &'a dyn Fn(&Val) -> bool,
+        memory: bool,
+    ) -> impl Fn(&Val) -> bool + 'a {
+        move |v: &Val| match v {
+            Val::Call(..) => self.call_changed(v, changed, memory),
+            v => !kept(v) && changed(v),
+        }
+    }
+
+    /// Whether the `@pure` call `v` may return another value after an event that changes the values `changed`
+    /// selects and, if `memory`, may write memory reached through links: an argument changes (also the value a link
+    /// argument points to), or the call is deep ([`Facts::deep`]) and the event writes memory.
+    fn call_changed(&self, v: &Val, changed: &dyn Fn(&Val) -> bool, memory: bool) -> bool {
+        let Val::Call(_, args) = v else { return changed(v) };
+        let arg_changed = |a: &Val| match a {
+            Val::Call(..) => self.call_changed(a, changed, memory),
+            Val::Ref(p) => changed(&Val::At(p.clone())),
+            a => changed(a),
+        };
+        (memory && self.deep(v)) || args.iter().any(arg_changed)
+    }
+
+    /// Whether the value is a *deep* `@pure` call: an argument reaches memory outside its own value (through a link,
+    /// slice, owner, growable array or raw pointer), so writes that do not name the arguments may change the result.
+    fn deep(&self, v: &Val) -> bool {
+        let Val::Call(_, args) = v else { return false };
+        args.iter().any(|a| match a {
+            Val::Ref(p) | Val::At(p) => self.rel.place_ty(&self.body.locals, p).is_none_or(|t| self.has_indirection(t)),
+            Val::Call(..) => self.deep(a),
+            Val::Len(_) | Val::Int(_) | Val::Float(_) => false,
+        })
+    }
+
+    /// Whether a value of type `t` reaches memory outside itself.
+    fn has_indirection(&self, t: TyId) -> bool {
+        let indirect = |k: &TyKind| {
+            matches!(
+                k,
+                TyKind::Link { .. }
+                    | TyKind::Slice { .. }
+                    | TyKind::Owner { .. }
+                    | TyKind::Buffer(_)
+                    | TyKind::Raw { .. }
+                    | TyKind::Fn(_)
+                    | TyKind::Sync { .. }
+                    | TyKind::Future(_)
+                    | TyKind::Param { .. }
+            )
+        };
+        self.rel.tcx.reaches(t, true, &indirect)
+    }
+
+    /// Whether a write to the (normalized) place `p` can only change the storage of a local that nothing links to,
+    /// and so no memory a link reaches: `p` lies in a local, is not reached through a pointer, and no link, slice or
+    /// raw address is taken of the local (which is not shared-mutable either).
+    fn private_write(&self, p: &Place) -> bool {
+        !self.lengths.through_pointer(p) && !self.linkable(p)
+    }
+
+    /// Kills the deep `@pure` calls ([`Facts::deep`]): an event that may write any memory reached through links.
+    fn kill_deep_calls(&self, s: &mut State) {
+        kill(s, &|v| matches!(v, Val::Call(..)) && self.deep(v), &|_| false);
     }
 
     /// Whether a write to the (normalized) place `p` may change the value `v`, which is not read through `p`'s own
@@ -481,7 +589,11 @@ impl<'r> Facts<'r> {
     fn changed_by_write(&self, p: &Place) -> impl Fn(&Val) -> bool + '_ {
         let overwritten = self.overwritten_by(p);
         let aliased = self.lengths.through_pointer(p).then(|| self.aliased_dead(self.lengths.write_may_resize(p)));
-        move |v| overwritten(v) || aliased.as_ref().is_some_and(|dead| dead(v))
+        let memory = !self.private_write(p);
+        move |v| {
+            let changed = |v: &Val| overwritten(v) || aliased.as_ref().is_some_and(|dead| dead(v));
+            self.call_changed(v, &changed, memory)
+        }
     }
 
     /// The values a write to the (normalized) place `p` may overwrite directly: those at places that overlap it
@@ -554,7 +666,13 @@ impl<'r> Facts<'r> {
     /// The values that code reaching the body's storage through links may change: the volatile values and, if
     /// `lengths`, the volatile lengths.
     fn aliased_dead(&self, lengths: bool) -> impl Fn(&Val) -> bool + '_ {
-        move |v: &Val| match v {
+        move |v: &Val| self.call_changed(v, &|a| self.aliased_value(a, lengths), true)
+    }
+
+    /// Whether code reaching the body's storage through links may change the value `v` (not a call): a volatile
+    /// value or, if `lengths`, a volatile length.
+    fn aliased_value(&self, v: &Val, lengths: bool) -> bool {
+        match v {
             Val::Len(q) => lengths && self.volatile_length(q),
             v => v.place().is_some_and(|q| self.volatile(q)),
         }
@@ -576,7 +694,12 @@ impl<'r> Facts<'r> {
                 if runs_destructors(self.rel, self.body, st) {
                     self.kill_volatile(s);
                 }
-                for p in destroyed_places(st).map(|(ps, _)| ps).unwrap_or_default() {
+                let destroyed = destroyed_places(st).map(|(ps, _)| ps).unwrap_or_default();
+                // (memory that a link argument of a call reaches may be freed)
+                if destroyed.iter().any(|p| self.may_own(p)) {
+                    self.kill_deep_calls(s);
+                }
+                for p in destroyed {
                     self.write(s, p);
                 }
             }
@@ -660,7 +783,9 @@ impl<'r> Facts<'r> {
     /// it), so that no shifted fact relates the new length to a length that changed with it (`len(*r) == len(v)`
     /// where `r` may point to `v`).
     fn resize(&self, s: &mut State, resize: &Resize, push: bool) {
-        let resized = |v: &Val| matches!(v, Val::Len(q) if self.lengths.resized(resize, q));
+        let resized_len = |v: &Val| matches!(v, Val::Len(q) if self.lengths.resized(resize, q));
+        // (the elements of a growable array move when it grows: a call reading them is deep and ends)
+        let resized = self.ending(&resized_len, &|_| false, true);
         match resize.buffer().and_then(|b| self.len_val(s, b)) {
             Some(len) if push => {
                 kill(s, &|v| *v != len && resized(v), &|_| false);
@@ -839,8 +964,10 @@ impl<'r> Facts<'r> {
     pub fn terminator(&self, s: &mut State, t: &TerminatorKind) {
         if let TerminatorKind::Call { callee, args, destination, .. } = t {
             let known = known_result(self.rel, callee);
+            let pure_call = self.pure_call(callee, args);
             // (the compiler-known functions only read their arguments)
-            let pure = callee.keeps_facts() || known.is_some();
+            let pure = callee.keeps_facts() || known.is_some() || pure_call.is_some();
+            let result = pure_call.and_then(|g| self.call_val(s, g, args));
             let arguments: Vec<Option<Val>> = match known {
                 Some(_) => args.iter().map(|a| self.argument_val(s, a)).collect(),
                 None => Vec::new(),
@@ -858,6 +985,62 @@ impl<'r> Facts<'r> {
             }
             let range = self.result_range_facts(s, callee, args, destination);
             s.extend(range);
+            if let Some(r) = result {
+                self.record_call(s, r, destination);
+            }
+        }
+    }
+
+    /// Whether the value at `p` may own memory (an owner, a growable array or an owning raw pointer, also inside it):
+    /// destroying it frees that memory, moving it into a callee gives the callee the memory.
+    fn may_own(&self, p: &Place) -> bool {
+        let owning = |k: &TyKind| matches!(k, TyKind::Owner { .. } | TyKind::Buffer(_) | TyKind::Raw { own: true, .. });
+        self.rel.place_ty(&self.body.locals, p).is_none_or(|t| self.rel.tcx.reaches(t, false, &owning))
+    }
+
+    /// The `@pure` function `callee` calls (D213), if the call changes nothing the caller can see: it moves no value
+    /// that owns memory into the callee (what the callee does with that memory is not followed).
+    fn pure_call(&self, callee: &Callee, args: &[Operand]) -> Option<DefId> {
+        let Callee::Fn(g) = callee else { return None };
+        let moves_owner = |o: &Operand| matches!(o, Operand::Move(p) if self.may_own(p));
+        (is_pure(self.rel.tcx.typed, *g) && !args.iter().any(moves_owner)).then_some(*g)
+    }
+
+    /// The value of the call of the `@pure` function `g` with the arguments `args` in the state before the call, if
+    /// every argument can be named ([`Facts::argument`]).
+    fn call_val(&self, s: &State, g: DefId, args: &[Operand]) -> Option<Val> {
+        let arg = |o: &Operand| match o.place() {
+            Some(p) => self.argument(s, p),
+            None => self.val(s, o),
+        };
+        Some(Val::Call(g, args.iter().map(arg).collect::<Option<Vec<Val>>>()?))
+    }
+
+    /// The value of the place `p` as an argument of a `@pure` call: a shared link is the link to its (normalized)
+    /// target ([`Val::Ref`]), so that links to the same place are the same argument and a write to the link ends the
+    /// argument; any other value is the value at `p`.
+    pub fn argument(&self, s: &State, p: &Place) -> Option<Val> {
+        match self.rel.place_ty(&self.body.locals, p).map(|t| self.rel.kind(t)) {
+            Some(TyKind::Link { mutable: false, .. }) => self.ref_val(s, &p.project(Projection::Deref)),
+            _ => self.place_val(s, p),
+        }
+    }
+
+    /// The value of a shared link to `p` as an argument of a call.
+    pub fn ref_val(&self, s: &State, p: &Place) -> Option<Val> {
+        let p = self.normalize(s, p);
+        self.trackable(&p).then_some(Val::Ref(p))
+    }
+
+    /// `dest` (just written) holds the result of the `@pure` call `r`, unless `dest` overlaps an argument of it
+    /// (`n = f(n)` relates the new `n` to its old value).
+    fn record_call(&self, s: &mut State, r: Val, dest: &Place) {
+        let target = self.normalize(s, dest);
+        if r.places().into_iter().any(|p| p.may_overlap(&target)) {
+            return;
+        }
+        if let Some(d) = self.place_val(s, dest) {
+            s.insert(Fact::same(d, r));
         }
     }
 
@@ -923,11 +1106,11 @@ impl<'r> Facts<'r> {
     /// The facts a call of `callee` may invalidate: those of [`Self::kill_volatile`], except the lengths and values
     /// the callee's write summary keeps ([`Lengths::survives_call`], [`Lengths::value_survives_call`]).
     fn kill_at_call(&self, s: &mut State, callee: &Callee) {
-        let dead = |v: &Val| match v {
+        let changed = |v: &Val| match v {
             Val::Len(q) => self.volatile_length(q) && !self.lengths.survives_call(callee, q),
             v => v.place().is_some_and(|q| self.volatile(q) && !self.lengths.value_survives_call(callee, q)),
         };
-        kill(s, &dead, &|l| self.addressed.contains(&l));
+        kill(s, &self.ending(&changed, &|_| false, true), &|l| self.addressed.contains(&l));
     }
 
     /// The state on the edge of a branch on the `u1` local `c` that is taken if `c` is `value`; `None` if the facts
@@ -1029,6 +1212,8 @@ pub(crate) fn translate(s: &State, map: &[(Place, Place)]) -> State {
     let val = |v: &Val| match v {
         Val::At(p) => place(p).map(Val::At),
         Val::Len(p) => place(p).map(Val::Len),
+        // (the arguments of a call would have to be translated too: the facts about calls are left out)
+        Val::Call(..) | Val::Ref(_) => None,
         c => Some(c.clone()),
     };
     s.iter()
@@ -1087,7 +1272,7 @@ fn kill(s: &mut State, dead: &dyn Fn(&Val) -> bool, dead_local: &dyn Fn(Local) -
             }
         }
     }
-    let renamed = |v: &Val| subst.get(v).cloned().unwrap_or_else(|| v.clone());
+    let renamed = |v: &Val| rename(&subst, v);
     // a link's target is known as a place: it is another place once a link or owner on the way to it changes
     let moved = |target: &Place| {
         let derefs = (0..target.projection.len()).filter(|k| target.projection[*k] == Projection::Deref);
@@ -1112,17 +1297,43 @@ fn kill(s: &mut State, dead: &dyn Fn(&Val) -> bool, dead_local: &dyn Fn(Local) -
     s.extend(changed.iter().map(|f| f.map_vals(&renamed)).filter(kept));
 }
 
+/// The value `v` renamed by `subst`: itself, or for a call the call with its arguments renamed (see [`rename_arg`]).
+fn rename(subst: &BTreeMap<Val, Val>, v: &Val) -> Val {
+    let v = match v {
+        Val::Call(g, args) => Val::Call(*g, args.iter().map(|a| rename_arg(subst, a)).collect()),
+        v => v.clone(),
+    };
+    subst.get(&v).cloned().unwrap_or(v)
+}
+
+/// An argument of a call renamed by `subst`. A link argument `Ref(p)` is renamed by its longest prefix `r` that is
+/// renamed to a place `q` (`At(r)` becomes `At(q)`): `r` and `q` hold the same value, so the rest of `p` names the
+/// same value (or, behind a link, the same place) below `q`.
+fn rename_arg(subst: &BTreeMap<Val, Val>, a: &Val) -> Val {
+    let Val::Ref(p) = a else { return rename(subst, a) };
+    for n in (0..=p.projection.len()).rev() {
+        let prefix = Place { projection: p.projection[..n].to_vec(), ..p.clone() };
+        if let Some(Val::At(q)) = subst.get(&Val::At(prefix)) {
+            let mut q = q.clone();
+            q.projection.extend_from_slice(&p.projection[n..]);
+            return Val::Ref(q);
+        }
+    }
+    a.clone()
+}
+
 /// At the end of the local `l`: removes the facts about it if they only give values of `l` (its value, a field,
 /// its length) constants, or say where the link in `l` points. They relate no other value to anything, and the
 /// values they speak about are gone (a temporary slice passed to a call keeps `len = 2` forever otherwise, and
 /// every later statement pays for it).
 fn forget_dead(s: &mut State, l: Local) {
     let in_l = |v: &Val| v.place().is_some_and(|p| p.global.is_none() && p.local == l);
+    let uses = |v: &Val| v.places().into_iter().any(|p| p.uses_local(l));
     let mentions = |f: &Fact| match f {
         Fact::Points(m, p) => *m == l || p.uses_local(l),
-        Fact::Implied { c, fact, .. } => *c == l || fact.vals().any(|v| v.place().is_some_and(|p| p.uses_local(l))),
+        Fact::Implied { c, fact, .. } => *c == l || fact.vals().any(uses),
         Fact::Cmp { c, .. } if *c == l => true,
-        f => f.vals().any(|v| v.place().is_some_and(|p| p.uses_local(l))),
+        f => f.vals().any(uses),
     };
     let alone = |f: &Fact| match f {
         Fact::Points(m, _) => *m == l,

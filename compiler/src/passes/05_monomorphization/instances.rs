@@ -3,6 +3,7 @@
 
 use super::{Job, MAX_TYPE_DEPTH, Mono};
 use crate::datastructures::span::Span;
+use crate::datastructures::types::conditions::{CondExpr, Term};
 use crate::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
 use crate::datastructures::types::display::render_ty;
 use crate::datastructures::types::sigs::{Destructor, EnumSig, FieldSig, FnSig, StructSig, VariantSig};
@@ -117,12 +118,35 @@ impl Mono<'_> {
         let mut out = sig.clone();
         for p in &mut out.params {
             p.ty = self.concrete(p.ty, args);
+            if let Some(c) = &mut p.cond {
+                self.concrete_cond(&mut c.expr, args);
+            }
         }
         out.ret = self.concrete(sig.ret, args);
         out.error_ty = sig.error_ty.map(|e| self.concrete(e, args));
         out.result = self.concrete(sig.result, args);
         out.self_ty = sig.self_ty.map(|t| self.concrete(t, args));
         out
+    }
+
+    /// Rewrites the condition `c` for the type arguments `args`: the types of its terms become concrete, and every
+    /// call of a `@pure` function (D213) calls the concrete function (the instance, or the implementation of a trait
+    /// member), as the calls of bodies do.
+    pub(super) fn concrete_cond(&mut self, c: &mut CondExpr, args: &[TyId]) {
+        c.visit_terms_mut(&mut |t| match t {
+            Term::Call { func, type_args, ty, .. } => {
+                let concrete: Vec<TyId> = type_args.iter().map(|a| self.concrete_keeping_exts(*a, args)).collect();
+                *func = self.resolve_callee(*func, &concrete);
+                type_args.clear();
+                *ty = self.concrete(*ty, args);
+            }
+            Term::Place { ty, .. }
+            | Term::Ref { ty, .. }
+            | Term::Arith { ty, .. }
+            | Term::Int { ty, .. }
+            | Term::Float { ty, .. } => *ty = self.concrete(*ty, args),
+            Term::Bool(_) | Term::Char(_) => {}
+        });
     }
 
     /// The display form of a concrete type (instances show their type arguments in their names).

@@ -112,6 +112,7 @@ function_decl   = [ "unsafe" ] type identifier [ generic_params ]
 params          = param { "," param } [ "," ] ;
 param           = [ "mut" ] type identifier [ condition ] ;
 condition       = ":" expression ;                                // no assignment; since 0.0.8, see Conditions
+                                                                  // (calls of @pure functions since 0.2.1)
 error_clause    = "!" type ;                                          // error type (D228)
 generic_params  = "[" generic_param { "," generic_param } [ "," ] "]" ;
 generic_param   = identifier [ ":" path { "+" path } ] ;

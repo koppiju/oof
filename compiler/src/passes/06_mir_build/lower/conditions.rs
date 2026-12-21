@@ -6,7 +6,9 @@
 //! - At the start of a function with preconditions, each conjunct is a *fact*: it is evaluated and branched on, with
 //!   an unreachable `false` edge, so that every analysis learns it as from a test (bounds checks of `xs[i]` with
 //!   `i: i < xs.len`). The C compiler is told the edge is unreachable and drops the evaluation. The arithmetic of a
-//!   precondition (`n * n <= a.len`) is computed without checks: every call showed it to be defined (Q101).
+//!   precondition (`n * n <= a.len`) is computed without checks: every call showed it to be defined (Q101). A
+//!   conjunct that calls a `@pure` function (D213) is not evaluated: only the conditions analysis reasons about calls,
+//!   and it starts with such conjuncts as facts (`hbc::conditions`).
 //! - After every write to a variable with a condition (D148) — an initialization, an assignment to it or to a part
 //!   of it, a write through the binding of a `lock` of it — the condition is an obligation; for a local it is then a
 //!   fact as well. The type checker makes sure there are no other writes (no mutable links to such a variable).
@@ -29,7 +31,7 @@ impl Builder<'_, '_> {
         let conds: Vec<CondExpr> = sig.params.iter().filter_map(|p| p.cond.as_ref()).map(|c| c.expr.clone()).collect();
         for c in conds {
             let c = instantiate(&c, &|i| Some(Place::local(Local(i + 1))));
-            for conjunct in c.conjuncts() {
+            for conjunct in c.conjuncts().into_iter().filter(|c| !c.has_calls()) {
                 self.fact(conjunct);
             }
         }
@@ -96,7 +98,7 @@ impl Builder<'_, '_> {
         let o = CondObligation { cond: cond.clone(), text, reason, written: joint.to_vec() };
         self.push(StatementKind::CondObligation(Box::new(o)));
         if var.global.is_none() && !vc.through_link {
-            for conjunct in cond.conjuncts() {
+            for conjunct in cond.conjuncts().into_iter().filter(|c| !c.has_calls()) {
                 self.fact(conjunct);
             }
         }
@@ -215,6 +217,9 @@ impl Builder<'_, '_> {
             Term::Float { bits, ty } => Operand::Const(Const::Float { value: f64::from_bits(*bits), ty: *ty }),
             Term::Bool(b) => Operand::Const(Const::Bool(*b)),
             Term::Char(c) => Operand::Const(Const::Char(*c)),
+            Term::Call { .. } | Term::Ref { .. } => {
+                unreachable!("a conjunct that calls a function is a fact of the conditions analysis only")
+            }
         }
     }
 }

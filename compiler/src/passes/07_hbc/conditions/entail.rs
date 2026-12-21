@@ -12,9 +12,15 @@
 //! `x != y` holds for NaN, so a difference fact needs no such care.
 //!
 //! *Contradictions.* A negative cycle (`a < a`) means that no execution reaches the point: everything holds there.
+//!
+//! *Calls* (D213). Two calls of the same `@pure` function whose arguments are the same values are the same value
+//! (congruence): classes are merged until no two calls with arguments in the same classes are apart. A link argument
+//! `Ref(p)` counts as the value at `p`: a `@pure` function reads through a link but never takes an address
+//! (`report::capabilities::purity`), so links to places with the same value give the same result.
 
 use super::facts::{Fact, Val};
 use crate::datastructures::types::conditions::CmpOp;
+use crate::datastructures::types::def::DefId;
 use crate::utils::fx_hash::FxHashMap;
 
 /// The answer to a query.
@@ -96,15 +102,16 @@ impl Known {
         let mut contradictory = false;
         for f in &facts {
             if let Fact::Same(a, b) = f {
-                let (ra, rb) = (find(&parent, a), find(&parent, b));
-                contradictory |= ra != rb && ra.is_const() && rb.is_const();
-                if ra != rb {
-                    // constants are the representatives of their classes
-                    let (keep, other) = if rb.is_const() { (rb, ra) } else { (ra, rb) };
-                    parent.insert(other, keep);
-                }
+                contradictory |= union(&mut parent, a, b);
             }
         }
+        let mut calls = Vec::new();
+        for v in facts.iter().flat_map(|f| f.vals()).chain(nums.keys()) {
+            collect_calls(v, &mut calls);
+        }
+        // (in order: the classes do not depend on the order of the hash map)
+        calls.sort();
+        contradictory |= congruence(&mut parent, &calls);
         let same: FxHashMap<Val, Val> = parent.keys().map(|v| (v.clone(), find(&parent, v))).collect();
         let rep = |v: &Val| same.get(v).cloned().unwrap_or_else(|| v.clone());
         let mut known =
@@ -212,6 +219,62 @@ impl Known {
             return None;
         }
         Some(reps.iter().map(|v| graph.constant_bounds(v)).collect())
+    }
+}
+
+/// Merges the classes of `a` and `b`; whether that makes two different constants the same (a contradiction).
+fn union(parent: &mut FxHashMap<Val, Val>, a: &Val, b: &Val) -> bool {
+    let (ra, rb) = (find(parent, a), find(parent, b));
+    if ra == rb {
+        return false;
+    }
+    // constants are the representatives of their classes
+    let (keep, other) = if rb.is_const() { (rb, ra) } else { (ra, rb) };
+    let contradiction = keep.is_const() && other.is_const();
+    parent.insert(other, keep);
+    contradiction
+}
+
+/// The calls among `v` and its arguments, appended to `out` (each once).
+fn collect_calls(v: &Val, out: &mut Vec<Val>) {
+    if let Val::Call(_, args) = v {
+        for a in args {
+            collect_calls(a, out);
+        }
+        if !out.contains(v) {
+            out.push(v.clone());
+        }
+    }
+}
+
+/// Merges the classes of the calls of the same function with arguments in the same classes, until none are apart;
+/// whether that makes two different constants the same.
+fn congruence(parent: &mut FxHashMap<Val, Val>, calls: &[Val]) -> bool {
+    let mut contradiction = false;
+    loop {
+        let mut changed = false;
+        let mut seen: FxHashMap<(DefId, Vec<Val>), Val> = FxHashMap::default();
+        for c in calls {
+            let Val::Call(f, args) = c else { continue };
+            let arg = |a: &Val| match a {
+                Val::Ref(p) => find(parent, &Val::At(p.clone())),
+                a => find(parent, a),
+            };
+            let key = (*f, args.iter().map(arg).collect::<Vec<_>>());
+            match seen.get(&key) {
+                Some(other) if find(parent, other) != find(parent, c) => {
+                    contradiction |= union(parent, other, c);
+                    changed = true;
+                }
+                Some(_) => {}
+                None => {
+                    seen.insert(key, c.clone());
+                }
+            }
+        }
+        if !changed {
+            return contradiction;
+        }
     }
 }
 

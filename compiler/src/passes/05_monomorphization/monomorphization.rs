@@ -171,6 +171,11 @@ impl<'a> Mono<'a> {
             self.rewrite_body(&mut body, &[]);
             self.typed.bodies.insert(d, body);
         }
+        let mut conds = std::mem::take(&mut self.typed.static_conds);
+        for c in conds.values_mut() {
+            self.concrete_cond(&mut c.expr, &[]);
+        }
+        self.typed.static_conds = conds;
         let mut statics: Vec<DefId> = self.typed.statics.keys().copied().collect();
         statics.sort();
         for d in statics {

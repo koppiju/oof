@@ -22,7 +22,7 @@ mod lambdas;
 mod membership;
 mod memory;
 mod method_list;
-mod methods;
+pub(super) mod methods;
 mod move_calls;
 mod no_method;
 mod operators;

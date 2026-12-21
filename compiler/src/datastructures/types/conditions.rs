@@ -3,7 +3,9 @@
 //! A condition is a side-effect-free `u1` expression of a small fragment the compiler can reason about: comparisons
 //! (`==`, `!=`, `<`, `<=`, `>`, `>=`) of *terms*, combined with `&&`, `||` and `!`. A term is a literal or the value
 //! of a place: a parameter, the constrained variable or a global, followed by fields, dereferences of links and owners,
-//! and at the end optionally `.len`. Every term has a primitive type (an integer, a float, `u1` or `char`). In
+//! and at the end optionally `.len`, or the result of a call of a `@pure` function (D213) whose arguments are terms
+//! or shared links to places ([`Term::Ref`]). Every compared term has a primitive type (an integer, a float, `u1` or
+//! `char`). In
 //! preconditions, integer terms can also be combined with `+`, `-`, `*`, `/` and `%` (Q101): such a precondition holds
 //! only if its arithmetic is *defined* — every result fits into its type and no divisor is zero — and the comparison
 //! holds, so the callee can compute the arithmetic without checks.
@@ -143,6 +145,12 @@ pub enum Term<B = TermBase> {
     Float { bits: u64, ty: TyId },
     Bool(bool),
     Char(u8),
+    /// the result (of type `ty`) of a call of the `@pure` function `func` (D213) with the arguments `args`. Before
+    /// monomorphization `func` may be generic, instantiated with `type_args`; afterwards it is the concrete function
+    /// and `type_args` is empty. `name` is only shown; `method`: written as a method call (`args[0]` is the receiver)
+    Call { func: DefId, name: String, method: bool, type_args: Vec<TyId>, args: Vec<Term<B>>, ty: TyId },
+    /// a shared link (of type `ty`) to a place: only an argument of a [`Term::Call`] (`&k`, a method's receiver)
+    Ref { base: B, path: Vec<TermStep>, ty: TyId },
 }
 
 /// Where the place of a term starts.
@@ -221,7 +229,36 @@ impl<B: Clone + PartialEq> CondExpr<B> {
         }
     }
 
-    /// The condition with every term `Place { base, path, .. }` replaced by `f(base, path, ty)`.
+    /// Whether a term of the condition calls a function.
+    pub fn has_calls(&self) -> bool {
+        match self {
+            CondExpr::Lit(_) => false,
+            CondExpr::Not(c) => c.has_calls(),
+            CondExpr::And(a, b) | CondExpr::Or(a, b) => a.has_calls() || b.has_calls(),
+            CondExpr::Cmp(_, a, b) => a.has_calls() || b.has_calls(),
+            CondExpr::Test(t) => t.has_calls(),
+        }
+    }
+
+    /// Calls `f` on every term of the condition, the parts of a term before the term.
+    pub fn visit_terms_mut(&mut self, f: &mut dyn FnMut(&mut Term<B>)) {
+        match self {
+            CondExpr::Lit(_) => {}
+            CondExpr::Not(c) => c.visit_terms_mut(f),
+            CondExpr::And(a, b) | CondExpr::Or(a, b) => {
+                a.visit_terms_mut(f);
+                b.visit_terms_mut(f);
+            }
+            CondExpr::Cmp(_, a, b) => {
+                a.visit_mut(f);
+                b.visit_mut(f);
+            }
+            CondExpr::Test(t) => t.visit_mut(f),
+        }
+    }
+
+    /// The condition with every term `Place { base, path, .. }` replaced by `f(base, path, ty)` (also the arguments
+    /// of calls; a [`Term::Ref`] to a place becomes a link to the place `f` gives).
     pub fn map_terms<C>(&self, f: &mut TermMap<B, C>) -> CondExpr<C> {
         let term = |t: &Term<B>, f: &mut TermMap<B, C>| t.map_places(f);
         match self {
@@ -281,6 +318,18 @@ impl<B: Clone> Term<B> {
                 let lhs = Box::new(lhs.map_places(f));
                 Term::Arith { op: *op, lhs, rhs: Box::new(rhs.map_places(f)), ty: *ty }
             }
+            Term::Ref { base, path, ty } => match f(base, path, *ty) {
+                Term::Place { base, path, .. } => Term::Ref { base, path, ty: *ty },
+                other => other,
+            },
+            Term::Call { func, name, method, type_args, args, ty } => Term::Call {
+                func: *func,
+                name: name.clone(),
+                method: *method,
+                type_args: type_args.clone(),
+                args: args.iter().map(|a| a.map_places(f)).collect(),
+                ty: *ty,
+            },
             Term::Int { value, ty } => Term::Int { value: *value, ty: *ty },
             Term::Float { bits, ty } => Term::Float { bits: *bits, ty: *ty },
             Term::Bool(b) => Term::Bool(*b),
@@ -288,21 +337,44 @@ impl<B: Clone> Term<B> {
         }
     }
 
-    /// The bases of the places the term reads, in order.
+    /// The bases of the places the term reads (also through the arguments of calls), in order.
     pub fn bases(&self) -> Vec<&B> {
         match self {
-            Term::Place { base, .. } => vec![base],
+            Term::Place { base, .. } | Term::Ref { base, .. } => vec![base],
             Term::Arith { lhs, rhs, .. } => {
                 let mut v = lhs.bases();
                 v.extend(rhs.bases());
                 v
             }
-            _ => Vec::new(),
+            Term::Call { args, .. } => args.iter().flat_map(Term::bases).collect(),
+            Term::Int { .. } | Term::Float { .. } | Term::Bool(_) | Term::Char(_) => Vec::new(),
         }
     }
 }
 
 impl<B> Term<B> {
+    /// Whether the term calls a function (also in an argument or an operand).
+    pub fn has_calls(&self) -> bool {
+        match self {
+            Term::Call { .. } => true,
+            Term::Arith { lhs, rhs, .. } => lhs.has_calls() || rhs.has_calls(),
+            _ => false,
+        }
+    }
+
+    /// Calls `f` on the parts of the term (operands, arguments), then on the term.
+    pub fn visit_mut(&mut self, f: &mut dyn FnMut(&mut Term<B>)) {
+        match self {
+            Term::Call { args, .. } => args.iter_mut().for_each(|a| a.visit_mut(f)),
+            Term::Arith { lhs, rhs, .. } => {
+                lhs.visit_mut(f);
+                rhs.visit_mut(f);
+            }
+            _ => {}
+        }
+        f(self);
+    }
+
     /// The term in source syntax, with the bases named by `name`.
     pub fn render(&self, name: &dyn Fn(&B) -> String) -> String {
         self.render_prec(name, 0)
@@ -317,23 +389,41 @@ impl<B> Term<B> {
                 let s = format!("{} {symbol} {}", lhs.render_prec(name, own), rhs.render_prec(name, own + 1));
                 if own < prec { format!("({s})") } else { s }
             }
-            Term::Place { base, path, .. } => {
-                let mut s = name(base);
-                for step in path {
-                    match step {
-                        TermStep::Field { name, .. } => s = format!("{s}.{name}"),
-                        TermStep::Deref => {}
-                        TermStep::Len => s += ".len",
-                    }
-                }
-                s
+            Term::Place { base, path, .. } => render_place(&name(base), path),
+            Term::Ref { base, path, .. } => format!("&{}", render_place(&name(base), path)),
+            // the receiver is passed as a link: `xs.contains(&k)`, not `(&xs).contains(&k)`
+            Term::Call { name: f, method: true, args, .. } if let Some((recv, rest)) = args.split_first() => {
+                let recv = match recv {
+                    Term::Ref { base, path, .. } => render_place(&name(base), path),
+                    r => r.render(name),
+                };
+                format!("{recv}.{f}({})", render_args(rest, name))
             }
+            Term::Call { name: f, args, .. } => format!("{f}({})", render_args(args, name)),
             Term::Int { value, .. } => value.to_string(),
             Term::Float { bits, .. } => format!("{:?}", f64::from_bits(*bits)),
             Term::Bool(b) => b.to_string(),
             Term::Char(c) => format!("'{}'", (*c as char).escape_default()),
         }
     }
+}
+
+/// The place `base` followed by the steps of `path`, in source syntax.
+fn render_place(base: &str, path: &[TermStep]) -> String {
+    let mut s = base.to_string();
+    for step in path {
+        match step {
+            TermStep::Field { name, .. } => s = format!("{s}.{name}"),
+            TermStep::Deref => {}
+            TermStep::Len => s += ".len",
+        }
+    }
+    s
+}
+
+/// The arguments of a call, in source syntax.
+fn render_args<B>(args: &[Term<B>], name: &dyn Fn(&B) -> String) -> String {
+    args.iter().map(|a| a.render(name)).collect::<Vec<_>>().join(", ")
 }
 
 #[cfg(test)]
@@ -381,6 +471,22 @@ mod tests {
         assert_eq!(ArithOp::Rem.apply(-7, 2), Some(-1));
         assert_eq!(ArithOp::Div.apply(1, 0), None);
         assert_eq!(ArithOp::Mul.apply(i128::MAX, 2), None);
+    }
+
+    #[test]
+    fn calls_render_as_written() {
+        let name = |b: &TermBase| match b {
+            TermBase::Arg(i) => ["xs", "k"][*i as usize].to_string(),
+            _ => "x".into(),
+        };
+        let link = |i| Term::Ref { base: TermBase::Arg(i), path: vec![], ty: TyId(0) };
+        let call = |name: &str, method, args| Term::Call { func: DefId(0), name: name.into(), method, type_args: vec![], args, ty: TyId(0) };
+        let contains = call("contains", true, vec![link(0), link(1)]);
+        assert_eq!(contains.render(&name), "xs.contains(&k)");
+        assert_eq!(call("is_sorted", false, vec![arg(0)]).render(&name), "is_sorted(xs)");
+        let c = CondExpr::And(Box::new(CondExpr::Test(contains)), Box::new(CondExpr::Lit(true)));
+        assert!(c.has_calls() && !CondExpr::<TermBase>::Lit(true).has_calls());
+        assert_eq!(c.conjuncts()[0].render(&name), "xs.contains(&k)");
     }
 
     #[test]

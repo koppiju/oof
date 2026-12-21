@@ -32,7 +32,7 @@ fn preconditions_can_use_this_fields_and_globals() {
 #[test]
 fn conditions_are_side_effect_free_comparisons() {
     let call = "u1 f() { true }\nu0 g(u32 a: f()) { }\nu8 main() { 0 }";
-    err(call, "this part of a precondition calls a function");
+    err_labeled(call, "`f` is not `@pure`, so a condition cannot call it", &["`f` is declared here"]);
     err("u0 g(u32 a: a << 1 > 2) { }\nu8 main() { 0 }", "this part of a precondition computes with `<<`");
     err("u0 g(u32 a: a +% 1 > 2) { }\nu8 main() { 0 }", "this part of a precondition computes with `+%`");
     err("u0 g([]u32 xs, u32 a: xs[0] > a) { }\nu8 main() { 0 }", "indexes a sequence");
@@ -142,4 +142,60 @@ fn variables_with_conditions_cannot_be_linked_mutably() {
     // locking the whole variable is allowed: every write through the binding is checked
     ok_main("sync u32 n: n > 1 = 2\nlock n as mut m { m = 5 }");
     err("u0 bump(&mut u32 v) { *v = 0 }\nu8 main() {\n sync u32 n: n > 1 = 2\n lock n as mut m { bump(&mut m) }\n 0 }", msg.replace('y', "n").as_str());
+}
+
+/// Calls of `@pure` functions are terms (D213): the arguments are terms or shared links to places, passed without
+/// conversions; generic callees are instantiated with the types of the arguments.
+#[test]
+fn conditions_call_pure_functions() {
+    let even = "@pure\nu1 even(u32 n) { n % 2 == 0 }\n";
+    let t = ok(&format!("{even}u32 half(u32 n: even(n)) {{ n / 2 }}\nu8 main() {{ 0 }}"));
+    let Some(CondExpr::Test(Term::Call { name, args, method: false, .. })) = param_cond(&t, 0) else {
+        panic!("{:?}", param_cond(&t, 0))
+    };
+    assert_eq!((name.as_str(), args.len()), ("even", 1));
+    ok(&format!("{even}u0 g(u32 n: !even(n) && even(4)) {{ }}\nu8 main() {{ 0 }}"));
+    let pair = "struct Pair(u32 a, u32 b)\nimpl Pair {\n @pure\n u1 .ordered() { this.a <= this.b }\n @pure\n u32 .lo() { this.a }\n}\n";
+    let t = ok(&format!("{pair}u0 g(&Pair p: p.ordered() && p.lo() < 5) {{ }}\nu8 main() {{ 0 }}"));
+    let Some(CondExpr::And(ordered, _)) = param_cond(&t, 0) else { panic!() };
+    let CondExpr::Test(Term::Call { method: true, args, .. }) = *ordered else { panic!() };
+    assert!(matches!(&args[0], Term::Ref { base: TermBase::Arg(0), path, .. } if path == &vec![TermStep::Deref]));
+    let contains = "@pure\nu1 has([]u32 xs, &u32 k) { for x in xs { if x == *k { return true } }\n false }\n";
+    ok(&format!("{contains}u0 g([]u32 xs, u32 k: has(xs, &k)) {{ }}\nu8 main() {{ 0 }}"));
+    let less = "@pure\nu1 less[T: Ord + Copy](T a, T b) { a < b }\n";
+    ok(&format!("{less}u0 g(u32 a, u32 b: less(a, b)) {{ }}\nu8 main() {{ 0 }}"));
+    ok(&format!("{less}u0 g(i64 a: less(a, 3)) {{ }}\nu8 main() {{ 0 }}"));
+}
+
+#[test]
+fn conditions_call_only_pure_infallible_functions_without_preconditions() {
+    let cond = "@pure\nu1 small(u32 n: n < 9) { n < 3 }\nu0 g(u32 a: small(a)) { }\nu8 main() { 0 }";
+    err_labeled(cond, "`small` has preconditions, so a condition cannot call it", &["`small` is declared here"]);
+    let fallible = "@pure\nu1 ok(u32 n) !Parse { n < 3 }\nenum Parse { Bad }\nu0 g(u32 a: ok(a)) { }\nu8 main() { 0 }";
+    err(fallible, "`ok` may fail, so a condition cannot call it");
+    err("u0 g(u32 a: nope(a)) { }\nu8 main() { 0 }", "cannot find the function `nope` called in this condition");
+}
+
+#[test]
+fn arguments_of_calls_in_conditions_are_terms() {
+    let even = "@pure\nu1 even(u32 n) { n % 2 == 0 }\n";
+    err(&format!("{even}u0 g(u64 a: even(a)) {{ }}\nu8 main() {{ 0 }}"), "the arguments do not match the parameters of `even`");
+    err(&format!("{even}u0 g(u32 a: even(n: a)) {{ }}\nu8 main() {{ 0 }}"), "a call in a condition takes its arguments by position");
+    let has = "@pure\nu1 has(&u32 k) { *k > 0 }\n";
+    err(&format!("{has}u0 g(u32 a: has(&mut a)) {{ }}\nu8 main() {{ 0 }}"), "passes a mutable link");
+}
+
+#[test]
+fn function_types_and_variables_restrict_calls() {
+    let even = "@pure\nu1 even(u32 n) { n % 2 == 0 }\n";
+    err(
+        &format!("{even}u0 g(fn u0 (u32 n: even(n)) f) {{ }}\nu8 main() {{ 0 }}"),
+        "the condition of a function type cannot call functions",
+    );
+    ok(&format!("{even}u8 main() {{ u32 x: even(x) = 4\n 0 }}"));
+    let sorted = "@pure\nu1 sorted([]u32 xs) { xs.len < 2 }\n";
+    err(
+        &format!("{sorted}u0 g([]u32 a) {{ []u32 s: sorted(s) = a }}\nu8 main() {{ 0 }}"),
+        "the condition of a variable passes a value holding `[]u32` to `sorted`",
+    );
 }

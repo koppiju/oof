@@ -53,16 +53,19 @@ impl Facts<'_> {
     }
 
     /// Whether the value is an integer: a constant (also of `u1` and `char`), a length, or read from a place of an
-    /// integer or `char` type. (`u1` places are left out: an order between booleans says nothing their type does
-    /// not, and the join keeps what their values imply separately.)
+    /// integer or `char` type or returned by a call of such a type. (`u1` values are left out: an order between
+    /// booleans says nothing their type does not, and the join keeps what their values imply separately.)
     fn is_integer(&self, v: &Val) -> bool {
         match v {
             Val::Int(_) | Val::Len(_) => true,
-            Val::Float(_) => false,
+            Val::Float(_) | Val::Ref(_) => false,
             Val::At(p) => self
                 .rel
                 .place_ty(&self.body.locals, p)
                 .is_some_and(|t| matches!(self.rel.kind(t), TyKind::Int(_) | TyKind::Char)),
+            Val::Call(f, _) => {
+                self.rel.tcx.typed.fns.get(f).is_some_and(|s| matches!(self.rel.kind(s.ret), TyKind::Int(_) | TyKind::Char))
+            }
         }
     }
 }

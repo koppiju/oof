@@ -1,0 +1,23 @@
+//@ compile-fail: the precondition `p.ordered()` of `gap` is not known to hold here
+// a write through the link to the receiver ends the fact about the call: `p.a = 10` may break `p.ordered()`
+struct Pair(u32 a, u32 b)
+
+impl Pair {
+    @pure
+    u1 .ordered() { this.a <= this.b }
+}
+
+u32 gap(&Pair p: p.ordered()) { p.b - p.a }
+
+u32 f(&mut Pair p) {
+    if p.ordered() {
+        p.a = 10
+        return gap(p)
+    }
+    0
+}
+
+u8 main() {
+    mut p := Pair(1, 2)
+    f(&mut p) as u8
+}

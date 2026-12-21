@@ -26,7 +26,9 @@ often known to hold (the caller tested the value already), and to name the remai
 condition  = comparison | term | "!" condition | condition "&&" condition | condition "||" condition | "(" condition ")" ;
 comparison = term ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) term ;
 term       = literal | name { "." field } [ ".len" ] | "*" term
-           | term ( "+" | "-" | "*" | "/" | "%" ) term | "(" term ")" ;   // arithmetic: preconditions only, since 0.0.9
+           | term ( "+" | "-" | "*" | "/" | "%" ) term | "(" term ")"     // arithmetic: preconditions only, since 0.0.9
+           | path "(" [ arg { "," arg } ] ")" | place "." name "(" [ arg { "," arg } ] ")" ;  // @pure calls, since 0.2.1
+arg        = term | "&" place ;                                           // no arithmetic in arguments
 ```
 
 A condition compares *terms*: literals and the values of places — a name, followed by fields, dereferences (links
@@ -35,10 +37,69 @@ of a comparison have the same primitive type (an integer type, a float type, `u1
 type of the other operand (an integer literal also converts to a float type if it is exact there). `u1` terms are
 conditions themselves. Ordering comparisons of `u1` values are errors.
 
-Everything else — calls, indexing, memory predicates, bit operations, wrapping and saturating arithmetic, and any
-arithmetic in the condition of a variable — is outside the fragment and an error with a hint: such a value can be
-computed before the call and passed as a parameter, or tested inside the function. A condition is therefore free of
-side effects by construction.
+A term may also call a [`@pure` function](items/capabilities.md#pure-functions-pure) (see
+[below](#calls-of-pure-functions)). Everything else — calls of other functions, indexing, memory predicates, bit
+operations, wrapping and saturating arithmetic, and any arithmetic in the condition of a variable — is outside the
+fragment and an error with a hint: such a value can be computed before the call and passed as a parameter, or tested
+inside the function. A condition is therefore free of side effects by construction.
+
+### Calls of pure functions
+
+*Since 0.2.1 (preview), D213.* A condition may call a function declared `@pure`, which has no side effects and
+whose result depends only on its arguments and on what they reach:
+
+```oof
+@pure
+u1 is_sorted([]u32 xs) {
+    for i in 1..xs.len {
+        if xs[i - 1] > xs[i] { return false }
+    }
+    true
+}
+
+u32 smallest([]u32 xs: is_sorted(xs) && xs.len > 0) { xs[0] }
+
+u32 first([]u32 xs) {
+    if xs.len > 0 && is_sorted(xs) { smallest(xs) } else { 0 }   // shown by the test
+}
+```
+
+The arguments are terms without arithmetic (places, literals, calls) or shared links to places (`has(xs, &k)`);
+a method's receiver is passed as a link (`p.ordered()`, `a.eq(b)`). They are passed as they are: their types must be
+the parameter types, without conversions; a generic function is instantiated with the types of the arguments. The
+callee may not have preconditions of its own and may not fail. The condition of a function type cannot call
+functions; the condition of a variable may, but passes no value holding links (a write through another link could
+change the result without a write to the variable).
+
+The compiler never runs the function to prove a condition. A call is a value that it names by the function and the
+values of the arguments, and it knows such a value from
+
+- a call of the same function in the code before, also in a test (`if is_sorted(xs)`, `ok := is_sorted(xs)`) or an
+  `assume`, or a precondition of the caller;
+- calls with arguments that are the same values (after `ys := xs`, `is_sorted(ys)` is `is_sorted(xs)`; two links to
+  the same place are the same argument).
+
+A call with constant arguments is not evaluated: `x = 4` does not show `even(x)`.
+
+A fact about a call ends when what the call reads may change:
+
+- a change of an argument, as for every value (`n += 1` ends `even(n)`; a write to `p.a` ends `p.ordered()`);
+- for a call whose arguments reach memory through links, slices, owners or growable arrays, also every write that
+  may reach that memory: a write through a link, a call of a function that is not `@pure`, a `push` or `pop`, the
+  destruction of a value that owns memory and lock operations. A write to a local variable that no link reaches, and
+  calls of `@pure` functions, keep it.
+
+```oof
+u32 gap(&Pair p: p.ordered()) { p.b - p.a }
+
+u32 f(&mut Pair p) {
+    if p.ordered() {
+        p.a = 10
+        return gap(p)     // error: the precondition `p.ordered()` of `gap` is not known to hold here
+    }
+    0
+}
+```
 
 ### Arithmetic in preconditions
 
@@ -255,6 +316,10 @@ value through a raw pointer must keep its conditions: a value that breaks them i
 (see [Unsafe code](unsafe.md)).
 
 ## Limits (0.0.9)
+
+- Calls of `@pure` functions (0.2.1, preview) are never evaluated by the compiler, also not for constant arguments;
+  a call is known only from a call of the same function with the same argument values before it. Their arguments
+  have no arithmetic, and a call through a function pointer is no term.
 
 - Arithmetic is allowed in preconditions only, on integers, and is known at calls only as constants, offsets with
   constants and values computed before (see above); conditions of variables compare values.

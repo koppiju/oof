@@ -1,0 +1,15 @@
+//@ compile-fail: the precondition `even(n)` of `half` is not known to hold here
+// a fact about a call ends when an argument changes: `n += 1` makes `even(n)` unknown
+@pure
+u1 even(u32 n) { n % 2 == 0 }
+
+u32 half(u32 n: even(n)) { n / 2 }
+
+u8 main() {
+    mut u32 n = 10
+    if even(n) {
+        n += 1
+        return half(n) as u8
+    }
+    0
+}

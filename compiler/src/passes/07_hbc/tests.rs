@@ -27,6 +27,7 @@ mod own_views;
 mod ownership;
 mod pins;
 mod preconditions;
+mod pure_calls;
 mod ranges;
 mod regions;
 mod release_order;

@@ -1,0 +1,11 @@
+//@ compile-fail: `count` is not `@pure`, so a condition cannot call it
+@tls mut u32 calls = 0
+
+u32 count(u32 n) {
+    calls += 1
+    n
+}
+
+u32 f(u32 n: count(n) > 0) { n }
+
+u8 main() { f(1) as u8 }

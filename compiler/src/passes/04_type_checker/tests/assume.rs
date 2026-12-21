@@ -16,8 +16,12 @@ fn assume_condition_must_be_bool() {
 #[test]
 fn assume_condition_must_not_call_functions() {
     let src = "u1 f() { true }\nu8 main() { assume f()\n 0 }";
-    err(src, "the condition of `assume` must be free of side effects, but it calls a function");
-    err_labeled(src, "hint: call the function before the `assume`", &["the assumed condition"]);
+    err(src, "the condition of `assume` must be free of side effects, but it calls `f`, which is not `@pure`");
+    err_labeled(src, "hint: mark the function `@pure` if it has no side effects", &["the assumed condition"]);
+    // a `@pure` function has no side effects; shared links to places may be passed to it
+    ok("@pure\nu1 f(u32 n) { n > 1 }\nu8 main() { u32 n = 3\n assume f(n)\n 0 }");
+    ok("@pure\nu1 f(&u32 n) { *n > 1 }\nu8 main() { u32 n = 3\n assume f(&n)\n 0 }");
+    err("@pure\nu1 f(&u32 n) { *n > 1 }\nu8 main() { mut u32 n = 3\n assume f(&mut n)\n 0 }", "must be free of side effects");
     err("u8 main() { mut a := new [i32]\n assume a.pop()?! > 0\n 0 }", "but it calls `pop`");
 }
 

@@ -4,9 +4,11 @@
 //! compare and combine values with operators, and ask the memory predicates, but not call functions, assign, create
 //! links, allocate or contain control flow other than `&&` and `||`. It must not move values either: a variable of a
 //! move type can only be used as a place (`x.len`, `x.f`, `unlinked(x)`). The memory predicates are tests without
-//! side effects (`predicates`).
+//! side effects (`predicates`). A call of a `@pure` function (D213) is allowed: it has no side effects; its arguments
+//! follow the same rules, except that shared links to places may be passed (`is_sorted(xs)`, `xs.contains(&k)`).
 
 use super::Checker;
+use crate::datastructures::capabilities::Capability;
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{Arm, Coercion, ExprId, ExprKind, Intrinsic, Lit, PatKind};
 use crate::datastructures::span::Span;
@@ -18,8 +20,8 @@ struct Impure {
     hint: &'static str,
 }
 
-const HINT_CALL: &str = "call the function before the `assume`, store its result in a variable and assume a condition \
-                         on the variable";
+const HINT_CALL: &str = "mark the function `@pure` if it has no side effects; otherwise call it before the `assume`, \
+                         store its result in a variable and assume a condition on the variable";
 const HINT_CONTROL: &str = "combine conditions with `&&`, `||` and `!`";
 const HINT_MOVE: &str = "assume a condition on a part of the value (`x.len`, `x.field`), or ask a memory predicate \
                          (`unlinked(x)`)";
@@ -67,7 +69,14 @@ impl Checker<'_> {
                 args.iter().find_map(|a| self.impurity(*a, true))
             }
             ExprKind::Intrinsic { kind, .. } => impure(&format!("calls `{}`", kind.name()), HINT_CALL),
-            ExprKind::Call { .. } | ExprKind::CallIndirect { .. } | ExprKind::Handle { .. } => {
+            ExprKind::Call { callee, args, .. } if self.is_pure_fn(*callee) => {
+                args.iter().find_map(|a| self.pure_call_arg(*a))
+            }
+            ExprKind::Call { callee, .. } => {
+                let name = self.program.def(*callee).name.clone();
+                impure(&format!("calls `{name}`, which is not `@pure` and may have side effects"), HINT_CALL)
+            }
+            ExprKind::CallIndirect { .. } | ExprKind::Handle { .. } => {
                 impure("calls a function, which may have side effects", HINT_CALL)
             }
             // `e == none` / `e != none` is checked as a `match` of `e` in place (`operators`)
@@ -87,6 +96,20 @@ impl Checker<'_> {
             | ExprKind::Unreachable(_) => impure("contains control flow", HINT_CONTROL),
             ExprKind::Error => None,
             _ => impure("may have side effects", HINT_OTHER),
+        }
+    }
+
+    /// Whether `f` is declared `@pure` (or implements a `@pure` trait member).
+    fn is_pure_fn(&self, f: crate::datastructures::types::def::DefId) -> bool {
+        self.fns.get(&f).is_some_and(|s| s.caps.caps.contains(Capability::Pure))
+    }
+
+    /// The first part of the argument `a` of a `@pure` call that is not allowed: as elsewhere in the condition,
+    /// except that a shared link to a place may be passed.
+    fn pure_call_arg(&mut self, a: ExprId) -> Option<Impure> {
+        match self.ex(a).kind {
+            ExprKind::Link { mutable: false, place } => self.impurity(place, true),
+            _ => self.impurity(a, false),
         }
     }
 

@@ -101,8 +101,23 @@ impl Checker<'_> {
     }
 
     /// The first mutable link, mutable slice, mutable raw pointer or writable `sync` link stored in a value of type
-    /// `ty` (through fields, elements, optionals and owners; a shared link's target cannot be written through it).
+    /// `ty` (a shared link's target cannot be written through it).
     fn mutable_link_in(&mut self, ty: TyId) -> Option<TyId> {
+        let mutable = |k: &TyKind| {
+            matches!(
+                k,
+                TyKind::Link { mutable: true, .. }
+                    | TyKind::Slice { mutable: true, .. }
+                    | TyKind::Raw { mutable: true, .. }
+                    | TyKind::Sync { writable: true, .. }
+            )
+        };
+        self.first_stored(ty, &mutable)
+    }
+
+    /// The first type `found` selects that is stored in a value of type `ty`: the type itself, or one inside it
+    /// through fields, payloads, elements, optionals, owners, results and futures (not through links).
+    pub(super) fn first_stored(&mut self, ty: TyId, found: &dyn Fn(&TyKind) -> bool) -> Option<TyId> {
         let mut seen = Vec::new();
         let mut pending = vec![ty];
         while let Some(t) = pending.pop() {
@@ -110,11 +125,11 @@ impl Checker<'_> {
                 continue;
             }
             seen.push(t);
-            match self.kind_of(t) {
-                TyKind::Link { mutable: true, .. }
-                | TyKind::Slice { mutable: true, .. }
-                | TyKind::Raw { mutable: true, .. }
-                | TyKind::Sync { writable: true, .. } => return Some(t),
+            let kind = self.kind_of(t);
+            if found(&kind) {
+                return Some(t);
+            }
+            match kind {
                 TyKind::Owner { target: x, .. }
                 | TyKind::Buffer(x)
                 | TyKind::Optional(x)

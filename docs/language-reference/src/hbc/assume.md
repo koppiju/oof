@@ -40,17 +40,21 @@ The condition may read variables, fields, elements (`a[i]`) and lengths (`a.len`
 the operators (`&&`, `||`, `!`, comparisons, arithmetic) and use the [memory predicates](#memory-predicates). It
 must not
 
-- call a function (the compiler cannot know that it has no side effects; call it before the `assume` and assume a
-  condition on its result),
+- call a function that is not [`@pure`](../items/capabilities.md#pure-functions-pure) (the compiler cannot know that
+  it has no side effects; call it before the `assume` and assume a condition on its result). A `@pure` function may
+  be called (*since 0.2.1, preview*); its arguments follow the rules of the condition, and may also be shared links
+  to places (`assume has(xs, &k)`),
 - assign, create a link, allocate,
 - contain control flow other than `&&` and `||` (`if`, `match`, blocks, loops),
 - move a value: a variable of a move type can only be used as a place (`x.len`, `x.field`).
 
 ```text
-error: the condition of `assume` must be free of side effects, but it calls a function, which may have side effects
+error: the condition of `assume` must be free of side effects, but it calls `f`, which is not `@pure` and may have
+       side effects
 note: `assume` checks its condition at run time and the compiler relies on it afterwards; evaluating it must not
       change the program
-hint: call the function before the `assume`, store its result in a variable and assume a condition on the variable
+hint: mark the function `@pure` if it has no side effects; otherwise call it before the `assume`, store its result
+      in a variable and assume a condition on the variable
 ```
 
 ## Establishing conditions

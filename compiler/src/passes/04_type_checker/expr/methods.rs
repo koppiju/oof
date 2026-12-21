@@ -38,7 +38,7 @@ struct MethodName<'a> {
 }
 
 /// What a method name denotes for a receiver type (one step of the automatic dereferencing).
-pub(super) enum MethodLookup {
+pub(in crate::passes::type_checker) enum MethodLookup {
     /// methods of the inherent impls (overloads of one name)
     Inherent(Vec<DefId>),
     /// the method `member` of a trait that is in scope and implemented for the type, or of a bound of a type
@@ -487,7 +487,7 @@ impl<'p> Checker<'p> {
     /// What `name` denotes as a method of a receiver of type `ty` (one step of the automatic dereferencing): the
     /// inherent methods first, then the methods of the traits
     /// (`docs/language-reference/src/items/traits.md#method-resolution`).
-    pub(super) fn lookup_method(&mut self, ty: TyId, name: &str) -> MethodLookup {
+    pub(in crate::passes::type_checker) fn lookup_method(&mut self, ty: TyId, name: &str) -> MethodLookup {
         let builtin = self.builtin_methods_named(ty, name);
         if !builtin.is_empty() {
             return MethodLookup::Inherent(builtin);

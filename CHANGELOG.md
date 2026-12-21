@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Calls of `@pure` functions in conditions and `assume` (D213, 0.2.1 preview): `u32 smallest([]u32 xs:
+  is_sorted(xs))`, `p.ordered()`, `has(xs, &k)`. The compiler names a call by the function and its argument values
+  and knows it from a call before it (a test, an `assume`, a precondition), also with copied arguments; the fact ends
+  when an argument changes or, for a call reading through links, at any write that may reach its memory.
 - `@pure` functions (D213, 0.2.1 preview): a function declared `@pure` has no side effects. It takes no mutable
   link, reads no `mut`, `@tls` or `sync` global, does no I/O, never waits or locks, uses no raw pointers and calls
   only `@pure` functions (also through `@pure fn` types; a foreign function only if its declaration says `@pure`).
