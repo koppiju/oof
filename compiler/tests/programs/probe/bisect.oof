@@ -1,0 +1,10 @@
+// Too many inputs to run them all: the sampled inputs enclose the overflow, and bisecting between the largest
+// passing and the smallest failing one finds the boundary, `big(294967296)` (4294967296 is `u32::MAX + 1`).
+u32 big(u32 n: n >= 7) {
+    n + 4000000000
+}
+
+u8 main() {
+    discard big(8)
+    0
+}

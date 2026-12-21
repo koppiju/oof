@@ -1,0 +1,23 @@
+// The precondition `n <= 100` admits `fib(94)`, whose sum overflows `u64`: the inputs above 93 panic.
+u64 fib(u64 n: n <= 100) {
+    if n < 2 { return n }
+    mut u64 a = 0
+    mut u64 b = 1
+    for _ in 1..n {
+        next := a + b
+        a = b
+        b = next
+    }
+    b
+}
+
+// fails at the start of its interval: `n - 3` underflows for 0, 1 and 2
+u8 above_three(u8 n: n <= 20) {
+    n - 3
+}
+
+u8 main() {
+    discard fib(10)
+    discard above_three(5)
+    0
+}

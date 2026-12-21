@@ -1,0 +1,12 @@
+// `spin` never returns for odd `n`: each such run is stopped after its timeout, and the budget of all runs ends the
+// search long before an even input large enough to overflow (46) is reached. Runs that time out are no witnesses:
+// nothing is reported.
+u32 spin(u32 n: n <= 1000) {
+    if n % 2 == 1 { loop {} }
+    n * n * n * n * 1000
+}
+
+u8 main() {
+    discard spin(2)
+    0
+}

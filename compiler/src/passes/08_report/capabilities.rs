@@ -27,6 +27,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use self::sites::{Site, Sites};
 use super::checked_operations;
+use super::probe;
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::ir::mir::Body;
 use crate::datastructures::span::Span;
@@ -41,7 +42,7 @@ use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Fix, Label};
 use super::wording::how_to_remove;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
-use crate::utils::items::{def_module, item_path, short_location};
+use crate::utils::items::{def_module, item_path, location, short_location};
 
 /// At most this many sites of the function itself and this many calls are labelled in one error.
 const MAX_LABELS: usize = 6;
@@ -78,18 +79,22 @@ pub fn violations(
 
 /// The sites of the program that break `cap`, one line each, by function: `file:line:col: in `f`: what`
 /// (`--report=waits`, `--report=panics`, `--report=allocs`). Calls are not listed: every site is listed in the
-/// function that contains it.
+/// function that contains it. Each of the `findings` of test runs (`--report=panics`, [`probe`]) follows the first
+/// site where it panicked, indented; one that panicked elsewhere follows the sites on a line of its own.
 pub fn sites_text(
     program: &Program,
     typed: &Typed,
     bodies: &FxHashMap<DefId, Body>,
     hbc: &HbcOutput,
     cap: Capability,
+    findings: &[probe::Finding],
 ) -> String {
     let tcx = TyCx::new(program, typed);
     let rel = TypeRel::new(&tcx);
     let finder = Sites::new(&rel, hbc, bodies);
     let mut lines = Vec::new();
+    let mut sites = 0;
+    let mut placed = vec![false; findings.len()];
     for f in sorted_defs(bodies) {
         let module = def_module(program, f);
         let name = item_path(program, f);
@@ -99,10 +104,27 @@ pub fn sites_text(
             if let Some(a) = finder.advice(&bodies[&f], &s) {
                 text += &format!("  Why: {}.\n  {}\n", a.why, how_to_remove(&a.remedy.hint));
             }
+            let (file, line, col) = location(program, module, s.span.lo);
+            let at = format!("{file}:{line}:{col}");
+            for (finding, placed) in findings.iter().zip(&mut placed).filter(|(f, p)| !**p && f.location == at) {
+                *placed = true;
+                text.extend(finding_lines(finding));
+            }
             lines.push(text);
+            sites += 1;
         }
     }
-    format!("{}{} {}\n", lines.concat(), plural_sites(lines.len()), cap.violation())
+    for (finding, _) in findings.iter().zip(&placed).filter(|(_, placed)| !**placed) {
+        let (at, message, function) = (finding.short_location(program), &finding.message, &finding.function);
+        lines.push(format!("{at}: panics: {message} (in a test run of `{function}`)\n"));
+        lines.extend(finding_lines(finding));
+    }
+    format!("{}{} {}\n", lines.concat(), plural_sites(sites), cap.violation())
+}
+
+/// The lines of a finding of the test runs, indented under the site.
+fn finding_lines(finding: &probe::Finding) -> impl Iterator<Item = String> + '_ {
+    finding.lines.iter().map(|l| format!("  {l}\n"))
 }
 
 /// `1 site`, `2 sites`.

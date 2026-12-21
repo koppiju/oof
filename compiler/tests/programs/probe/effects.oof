@@ -1,0 +1,25 @@
+// Neither function is pure, so neither runs: `shout` writes to the console, and `cached` reads and writes a mutable
+// global. Both would panic for inputs their preconditions admit.
+use std.io
+use std.collections::Map
+
+@tls
+mut Map[u64, u64] cache = Map[u64, u64]()
+
+u64 shout(u64 n: n <= 100) {
+    io::println(f"{n}")
+    n * 1000000000000000000
+}
+
+u64 cached(u64 n: n <= 100) {
+    if cache.contains(&n) { return *cache.get(&n)?! }
+    result := n * 1000000000000000000
+    discard cache.insert(n, result)
+    result
+}
+
+u8 main() {
+    discard shout(1)
+    discard cached(1)
+    0
+}

@@ -14,6 +14,7 @@ pub mod groups;
 mod held_views;
 pub mod json;
 pub mod pretty;
+pub mod probe;
 pub mod stack;
 pub mod static_mode;
 pub mod text;

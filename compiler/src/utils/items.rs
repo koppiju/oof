@@ -70,7 +70,13 @@ pub fn location(program: &Program, module: ModuleId, offset: usize) -> (String, 
 /// Like [`location`], with the file shown relative to the directory of the root module (for reports).
 pub fn short_location(program: &Program, module: ModuleId, offset: usize) -> (String, usize, usize) {
     let (_, line, col) = location(program, module, offset);
-    let file = match program.modules.get(module.0 as usize) {
+    (short_file_name(program, module), line, col)
+}
+
+/// The file of a module relative to the directory of the root module (for reports); as in [`file_name`] if it is
+/// not below that directory.
+pub fn short_file_name(program: &Program, module: ModuleId) -> String {
+    match program.modules.get(module.0 as usize) {
         Some(m) => {
             let root_dir =
                 program.modules.get(program.root.0 as usize).and_then(|r| r.file.parent().map(|p| p.to_path_buf()));
@@ -80,8 +86,7 @@ pub fn short_location(program: &Program, module: ModuleId, offset: usize) -> (St
             }
         }
         None => "<unknown>".into(),
-    };
-    (file, line, col)
+    }
 }
 
 /// The module of threads and executors (D232).

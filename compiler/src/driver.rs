@@ -771,8 +771,9 @@ fn run_timed(job: &Job) -> i32 {
     match emit(&checked, job.out.as_deref(), &job.cflags, &job.native, job.options) {
         Ok(report) => {
             if let Some(report::Format::Sites(cap)) = job.report {
+                let findings = test_runs(&checked, cap);
                 let Checked { program, typed, mir, hbc, .. } = &checked;
-                print!("{}", report::capabilities::sites_text(program, typed, &mir.bodies, hbc, cap));
+                print!("{}", report::capabilities::sites_text(program, typed, &mir.bodies, hbc, cap, &findings));
             }
             print_report(&checked.program, &report, job);
             0
@@ -782,6 +783,17 @@ fn run_timed(job: &Job) -> i32 {
             1
         }
     }
+}
+
+/// The findings of the test runs of preconditions (D212, [`report::probe`]) for the site report of `cap`: only
+/// `--report=panics` runs them.
+fn test_runs(checked: &Checked, cap: Capability) -> Vec<report::probe::Finding> {
+    if cap != Capability::NoPanic {
+        return Vec::new();
+    }
+    let Checked { program, typed, mir, hbc, .. } = checked;
+    let flags = hbc.headers.metadata().cflags();
+    timing::time("test runs", || report::probe::findings(program, typed, &mir.bodies, hbc, flags))
 }
 
 /// `oofc test <file> [-o <out>] ...`: builds the program for testing into `out` (default: the file with the

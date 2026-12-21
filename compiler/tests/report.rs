@@ -69,10 +69,16 @@ fn append_report_groups_the_bookkeeping_by_check() {
 /// Runs `oofc check --color=never` on the test program `program` with the further arguments `args`; returns its
 /// stdout (the report) and stderr (the summary line).
 fn check_output(program: &str, args: &[&str]) -> (String, String) {
+    check_output_with(program, args, &[])
+}
+
+/// [`check_output`] with the environment variables `env` set.
+fn check_output_with(program: &str, args: &[&str], env: &[(&str, &str)]) -> (String, String) {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_oofc"))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args(["check", &format!("tests/programs/{program}"), "--color=never", "--no-object-invariants"])
         .args(args)
+        .envs(env.iter().copied())
         .output()
         .expect("failed to run the compiler");
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
@@ -585,4 +591,66 @@ fn static_arith_attribute_labels_the_attribute() {
     assert!(errors.contains("static_mode_arith.oof:4:1: note: static mode for arithmetic checks (`arith`) is declared here"), "{errors}");
     assert!(errors.contains("hint: add the precondition `b != 0`"), "{errors}");
     assert!(errors.contains("hint: to allow the arithmetic checks here again, remove `arith` (or `all`) from the arguments"), "{errors}");
+}
+
+/// The budget of the test runs of preconditions in the tests that expect a finding: generous, so that a busy
+/// machine does not end the runs early.
+const GENEROUS_BUDGET: (&str, &str) = ("OOFC_PROBE_MS", "20000");
+
+/// D212: `--report=panics` runs pure functions whose preconditions bound their integer parameters for every input
+/// the preconditions admit, and names the smallest input that panics under the site where it panics, with the bound
+/// that excludes exactly the failing inputs when they are the largest (`fib`) or the smallest (`above_three`).
+#[test]
+fn test_runs_find_inputs_that_meet_the_precondition_and_panic() {
+    let (panics, _) = check_output_with("probe/fib.oof", &["--report=panics"], &[GENEROUS_BUDGET]);
+    let site = "fib.oof:7:17: in `fib`: an integer overflow is not excluded\n  test run: `fib(94)` panics here \
+                (integer overflow), although it meets the precondition `n <= 100` (fib.oof:2:16); the inputs \
+                0..=93 pass\n  hint: `n <= 93` would exclude it: of the 101 inputs the precondition admits, exactly \
+                those above 93 panic (a test run, not a proof)\n";
+    assert!(panics.contains(site), "{panics}");
+    assert!(panics.contains("  test run: `above_three(0)` panics here (integer overflow)"), "{panics}");
+    assert!(panics.contains("  hint: `n >= 3` would exclude it"), "{panics}");
+    // the lines of the test runs are no sites
+    assert!(panics.ends_with("\n2 sites may panic\n"), "{panics}");
+    // with a budget of 0 nothing runs
+    let (off, _) = check_output_with("probe/fib.oof", &["--report=panics"], &[("OOFC_PROBE_MS", "0")]);
+    assert!(!off.contains("test run"), "{off}");
+}
+
+/// Functions that are not pure never run, though they would panic: `shout` writes to the console, `cached` reads a
+/// mutable global.
+#[test]
+fn test_runs_skip_functions_with_effects() {
+    let (panics, _) = check_output_with("probe/effects.oof", &["--report=panics"], &[GENEROUS_BUDGET]);
+    assert!(panics.contains("in `shout`: an integer overflow is not excluded"), "{panics}");
+    assert!(panics.contains("in `cached`: an integer overflow is not excluded"), "{panics}");
+    assert!(!panics.contains("test run"), "{panics}");
+}
+
+/// Runs that do not end are stopped, and all runs together stay within the budget: without it, the 500 odd inputs
+/// of `spin` would run for almost a minute. Runs that were stopped are no witnesses.
+#[test]
+fn test_runs_respect_their_time_budget() {
+    let start = std::time::Instant::now();
+    let (panics, _) = check_output_with("probe/spin.oof", &["--report=panics"], &[("OOFC_PROBE_MS", "300")]);
+    assert!(start.elapsed() < std::time::Duration::from_secs(20), "took {:?}", start.elapsed());
+    assert!(panics.contains("in `spin`: an integer overflow is not excluded"), "{panics}");
+    assert!(!panics.contains("test run"), "{panics}");
+}
+
+/// With too many inputs to run them all, the sampled inputs (boundary values, then a seeded sequence) are the same
+/// on every build, and the smallest failing one is narrowed by bisection to an input next to one that passes. It is
+/// only the smallest failing input *found*, so there is no tightened bound.
+#[test]
+fn test_runs_bisect_sampled_inputs_deterministically() {
+    let (panics, _) = check_output_with("probe/bisect.oof", &["--report=panics"], &[GENEROUS_BUDGET]);
+    let witness = "test run: `big(294967296)` panics here (integer overflow), although it meets the precondition \
+                   `n >= 7` (bisect.oof:3:16); the smallest failing input found among 256 sampled inputs, narrowed \
+                   by bisection: `big(294967295)` passes";
+    assert!(panics.contains(witness), "{panics}");
+    let hint = "hint: strengthen the precondition so that it excludes `big(294967296)`, or handle that input (a test \
+                run, not a proof: not every input ran)";
+    assert!(panics.contains(hint), "{panics}");
+    let (again, _) = check_output_with("probe/bisect.oof", &["--report=panics"], &[GENEROUS_BUDGET]);
+    assert_eq!(panics, again);
 }
