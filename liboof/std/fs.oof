@@ -1,6 +1,8 @@
 // Files and directories, built on `sal.fs`: opening files (`File::open`, `File::create`, `File::append` and
-// `OpenOptions` for any other combination). Paths are values of the type `Path` of `std.fs.path`, re-exported here,
-// whose methods do everything else with a path (`p.read_text()`, `p.exists()`, `p.copy(to)`, `p.parent()`, ...).
+// `OpenOptions` for any other combination) and reading or writing their whole contents (`f.read_text()`,
+// `f.write_text(..)`). Paths are values of the type `Path` of `std.fs.path`, re-exported here, whose methods do
+// everything else with a path (`p.exists()`, `p.copy(to)`, `p.parent()`, `p.read_dir()`, ...); a path never reads or
+// writes contents itself (D219): a file must be opened for that.
 //
 // A `File` is linear: every file must be closed with `f->close()`, which can fail. It implements `std.io`'s `Read`
 // and `Write` (`f.read_to_end(&mut out)`, `f.write_all(bytes)`).
@@ -44,6 +46,72 @@ impl File {
     ///
     /// Errors: those of `create`.
     pub File append(Path p) !FsErr { OpenOptions().append().create().open(p)! }
+}
+
+/// The whole contents of an open file, read and written as plain values. Reading or writing a file that is open
+/// rarely fails, so the plain forms panic with the error (`read_text`), and the `try_` forms return it
+/// (`try_read_text`, D218):
+///
+///     mut f := File::open(p)!
+///     text := f.read_text()
+///     f->close()!
+impl File {
+    /// The rest of the file, from its position to its end, as text (not checked to be UTF-8); the position is at
+    /// the end afterwards. Panics if reading fails (`try_read_text` returns the error instead).
+    pub [char] mut.read_text() { this.try_read_text()!! }
+
+    /// The rest of the file, from its position to its end; the position is at the end afterwards. Panics if
+    /// reading fails (`try_read_bytes` returns the error instead).
+    pub [u8] mut.read_bytes() { this.try_read_bytes()!! }
+
+    /// Writes all of `text` at the position (at the end in append mode), repeating partial writes. Panics if
+    /// writing fails (`try_write_text` returns the error instead).
+    pub u0 mut.write_text([]char text) { this.try_write_text(text)!! }
+
+    /// Writes all of `bytes` at the position (at the end in append mode), repeating partial writes. Panics if
+    /// writing fails (`try_write_bytes` returns the error instead).
+    pub u0 mut.write_bytes([]u8 bytes) { this.try_write_bytes(bytes)!! }
+
+    /// Like `read_text`: the rest of the file as text. Errors: `FsErr` (`IS_DIR` for a directory, `INVALID` for a
+    /// file not open for reading, `OTHER`); the text read before the error is lost.
+    pub [char] mut.try_read_text() !FsErr {
+        mut out := new [char]
+        mut [char; 4096] buf = ['\0'; 4096]
+        loop {
+            n := this.read(&mut buf)!
+            if n == 0 || n > buf.len { return out }
+            if n <= buf.len { out.append(buf[..n]) }
+        }
+    }
+
+    /// Like `read_bytes`: the rest of the file. Errors: those of `try_read_text`.
+    pub [u8] mut.try_read_bytes() !FsErr {
+        mut out := new [u8]
+        mut [u8; 4096] buf = [0; 4096]
+        loop {
+            n := this.read(&mut buf)!
+            if n == 0 || n > buf.len { return out }
+            if n <= buf.len { out.append(buf[..n]) }
+        }
+    }
+
+    /// Like `write_text`: writes all of `text`. Errors: `FsErr` (`NO_SPACE`, `INVALID` for a file not open for
+    /// writing, `OTHER`); an unknown part has been written then.
+    pub u0 mut.try_write_text([]char text) !FsErr {
+        mut usize done = 0
+        while done < text.len {
+            // a write returns at most the bytes it was given, so `done` stays within the text
+            done +|= this.write(text[done..])!
+        }
+    }
+
+    /// Like `write_bytes`: writes all of `bytes`. Errors: those of `try_write_text`.
+    pub u0 mut.try_write_bytes([]u8 bytes) !FsErr {
+        mut usize done = 0
+        while done < bytes.len {
+            done +|= this.write(bytes[done..])!
+        }
+    }
 }
 
 /// How to open a file, for the combinations that `File::open`, `File::create` and `File::append` do not cover. Start from

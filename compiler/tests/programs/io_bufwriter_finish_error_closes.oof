@@ -29,7 +29,9 @@ usize open_descriptors() {
 u8 main() {
     Path p = "io_bufwriter_finish_error_closes.txt"
     write_ok(p)!!
-    io::print(p.read_text()!!)
+    mut f := File::open(p)!!
+    io::print(f.read_text())
+    f->close()!!
     before := open_descriptors()
     mut failures := 0
     for _ in 0..20 {

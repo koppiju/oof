@@ -2,7 +2,7 @@
 //
 //     oofc build wc.oof -o wc && ./wc a.txt b.txt
 use std.env
-use std.fs::{ Path }
+use std.fs::{ File, Path }
 use std.io
 use std.str
 
@@ -15,11 +15,13 @@ u8 main() {
     for i in 1..env::arg_count() {
         name := env::arg(i) ?? continue
         Path path = name
-        text := path.read_text() catch e {
+        mut file := File::open(path) catch e {
             io::eprintln(f"wc: {path}: {e}")
             status = 1
             continue
         }
+        text := file.read_text()
+        file->close()!!
         mut usize lines = 0
         mut usize words = 0
         mut u1 in_word = false

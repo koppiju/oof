@@ -18,7 +18,9 @@ usize open_descriptors() {
 
 u8 main() {
     Path p = "error_destructor_closes_files.txt"
-    p.write_text("data")!!
+    mut f := File::create(p)!!
+    f.write_text("data")
+    f->close()!!
     before := open_descriptors()
     mut failures := 0
     for _ in 0..100 {

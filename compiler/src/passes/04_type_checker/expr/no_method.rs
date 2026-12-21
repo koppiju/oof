@@ -39,6 +39,8 @@ impl Checker<'_> {
             self.import_unloaded_trait_hint(d, &tr, &ts)
         } else if let Some(wrapper) = self.wrapper_with_method(ty, &name.name) {
             self.wrap_hint(d, wrapper, &name.name, &ts)
+        } else if let Some((owner, makers)) = self.made_type_with_method(ty, &name.name) {
+            self.make_first_hint(d, owner, &makers, &name.name, &ts)
         } else if is_builtin_receiver(&kind) {
             d.note(format!(
                 "the methods of `{ts}` are those the standard library declares for it (in `std.str`, `std.string`, \
@@ -181,6 +183,86 @@ impl Checker<'_> {
         d.with_label(self.def_label(wrapper, format!("`{w}` is declared here")))
             .note(format!("`{name}` is a method of `{w}` of the module `{module}`, which can wrap a `{ts}`"))
             .hint(format!("wrap the value first: `mut r := {w}(x)`, then call `r.{name}(..)`{back}"))
+    }
+
+    /// A struct of a loaded module that has the public method `name` and public associated functions that make one
+    /// from a value of type `ty` (`File` has `read_text` and is made from a `Path` by `File::open`, `File::create`
+    /// and `File::append`, D219): the struct and those functions, by declaration order. This finds the methods that
+    /// belong to a type made from the receiver rather than to the receiver itself.
+    fn made_type_with_method(&mut self, ty: TyId, name: &str) -> Option<(DefId, Vec<DefId>)> {
+        let ty = self.trait_hint_receiver(ty)?;
+        let mut structs: Vec<DefId> = self.structs.keys().copied().collect();
+        structs.sort();
+        structs.into_iter().find_map(|s| {
+            let methods = self.program.assoc_fns(s, name);
+            let has_method = methods.iter().any(|f| self.is_pub_fn(*f, true));
+            let makers: Vec<DefId> = (self.program.inherent_fns(s).into_iter())
+                .filter(|f| self.is_pub_fn(*f, false) && self.makes_from(*f, s, ty))
+                .collect();
+            (has_method && !makers.is_empty()).then_some((s, makers))
+        })
+    }
+
+    /// Whether `f` is a public function with a receiver (`method`) or without one.
+    fn is_pub_fn(&self, f: DefId, method: bool) -> bool {
+        self.program.def(f).is_pub && self.fns.get(&f).is_some_and(|sig| sig.receiver.is_some() == method)
+    }
+
+    /// Whether the associated function `f` takes exactly one value of type `from` (or of an `@implicit` `ext` type
+    /// that `from` converts to: `Path` for text) and returns a value of the struct `s` (possibly failing).
+    fn makes_from(&mut self, f: DefId, s: DefId, from: TyId) -> bool {
+        let Some(sig) = self.fns.get(&f) else { return false };
+        let (params, ret) = (sig.params.iter().map(|p| p.ty).collect::<Vec<_>>(), sig.ret);
+        let returns_s = matches!(self.kind_of(ret), TyKind::Struct { def, .. } if def == s);
+        returns_s && matches!(params.as_slice(), [p] if self.converts_implicitly(from, *p))
+    }
+
+    /// Whether a value of type `from` is accepted where `to` is expected without a written conversion: the same
+    /// type, or an `@implicit` `ext` type of it.
+    fn converts_implicitly(&mut self, from: TyId, to: TyId) -> bool {
+        let to = self.resolve(to);
+        if to == from {
+            return true;
+        }
+        let implicit = match self.kind_of(to) {
+            TyKind::Ext { def, .. } => self.exts.get(&def).is_some_and(|e| e.conversion == ExtConversion::Implicit),
+            _ => false,
+        };
+        implicit && self.ext_repr(to) == Some(from)
+    }
+
+    /// The label, note and hint of the method `name` of the struct `owner`, which the receiver (of type `ts`) lacks
+    /// but which `makers` make from it: make an `owner` first, and close it afterwards if it has a `close`.
+    fn make_first_hint(&mut self, d: Diag, owner: DefId, makers: &[DefId], name: &str, ts: &str) -> Diag {
+        let o = self.program.def(owner).name.clone();
+        let method = self.program.assoc_fns(owner, name).into_iter().find(|f| self.is_pub_fn(*f, true));
+        // the module that declares the method, which may extend a type of another module (D217)
+        let module = self.program.def(method.unwrap_or(owner)).module;
+        let module = self.program.module(module).display_name().to_string();
+        let names: Vec<String> = makers.iter().map(|f| self.program.def(*f).name.clone()).collect();
+        let fallible = self.fns.get(&makers[0]).is_some_and(|sig| sig.errset.is_some());
+        let first = format!("`mut f := {o}::{}(x){}`", names[0], if fallible { "!" } else { "" });
+        let others = match &names[1..] {
+            [] => String::new(),
+            rest => {
+                let quoted: Vec<String> = rest.iter().map(|n| format!("`{o}::{n}`")).collect();
+                format!(" (or {})", quoted.join(", "))
+            }
+        };
+        let close = match self.program.assoc_fns(owner, "close").is_empty() {
+            true => String::new(),
+            false => ", and close it afterwards: `f->close()`".to_string(),
+        };
+        let d = match method {
+            Some(m) => d.with_label(self.def_label(m, format!("`{name}` is declared here, as a method of `{o}`"))),
+            None => d,
+        };
+        let from = (self.fns.get(&makers[0]).and_then(|sig| sig.params.first().map(|p| p.ty)))
+            .map_or_else(|| ts.to_string(), |ty| self.ty_str(ty));
+        d.note(format!(
+            "`{name}` is a method of `{o}` (declared in `{module}`), not of `{ts}`; a `{o}` is made from a `{from}`"
+        ))
+        .hint(format!("make a `{o}` first, with {first}{others}, then call `f.{name}(..)`{close}"))
     }
 
     /// Whether `ty` is text: an array, slice or growable array of `char`.

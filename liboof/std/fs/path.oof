@@ -1,6 +1,7 @@
 // Paths as byte strings with `/` as separator (POSIX), the module `std.fs.path`: the borrowed path type `Path` and
 // its methods, which take paths apart (`p.parent()`, pure) and work on the files and directories they name
-// (`p.read_text()`, `p.create_dir_all()`). `std.fs` re-exports `Path`.
+// (`p.metadata()`, `p.create_dir_all()`, `p.read_dir()`). A path never reads or writes the contents of a file
+// (D219): that goes through an open `File` (`File::open(p)!`, then `f.read_text()`). `std.fs` re-exports `Path`.
 
 use std.fs
 use sal.fs::{ File, Metadata, FsErr, FileKind, Permissions }
@@ -82,24 +83,6 @@ impl Path {
     /// The target of the symbolic link, as it was stored, as a new string. `INVALID` if the path is no symbolic link.
     /// Errors: `NOT_FOUND`, `DENIED`, `NOT_DIR`, `INVALID`, `OTHER`.
     pub [char] .read_link() !FsErr { read_link(*this)! }
-
-    /// The whole contents of the file. Opens and closes the file itself, also when reading fails. Errors: those of
-    /// `File::open` and of reading.
-    pub [u8] .read_bytes() !FsErr { read_bytes(*this)! }
-
-    /// The whole contents of the file as text (not checked to be UTF-8). Opens and closes the file itself, also when
-    /// reading fails.
-    ///
-    ///     text := notes.read_text() catch e { .. }
-    pub [char] .read_text() !FsErr { read_text(*this)! }
-
-    /// Replaces the contents of the file (created if missing) by `bytes`. Opens and closes the file itself, also when
-    /// writing fails.
-    pub u0 .write_bytes([]u8 bytes) !FsErr { write_bytes(*this, bytes)! }
-
-    /// Replaces the contents of the file (created if missing) by `text`. Opens and closes the file itself, also when
-    /// writing fails.
-    pub u0 .write_text([]char text) !FsErr { write_text(*this, text)! }
 
     /// Removes the file. A directory is an error (`IS_DIR`, `DENIED` on macOS): use `remove_dir`.
     pub u0 .remove_file() !FsErr { remove_file(*this)! }
@@ -279,83 +262,6 @@ u1 empty_or_root([]char p) { p.len == 0 || p.len == 1 && is_absolute(p) }
 // -------------------------------------------------------------------------------------------------
 // the file system operations on paths
 // -------------------------------------------------------------------------------------------------
-
-/// The whole contents of the file `p`. Opens and closes the file itself, also when reading fails (then through its
-/// error-path destructor). Errors: those of `File::open` and of reading.
-[u8] read_bytes(Path p) !FsErr {
-    mut f := File::open(p)!
-    mut out := new [u8]
-    read_rest(&mut f, &mut out)!
-    f->close()!
-    out
-}
-
-/// The whole contents of the file `p` as text (not checked to be UTF-8). Opens and closes the file itself, also when
-/// reading fails.
-[char] read_text(Path p) !FsErr {
-    mut f := File::open(p)!
-    mut out := new [char]
-    read_rest(&mut f, &mut out)!
-    f->close()!
-    out
-}
-
-/// Replaces the contents of the file `p` (created if missing) by `bytes`. Opens and closes the file itself, also when
-/// writing fails.
-u0 write_bytes(Path p, []u8 bytes) !FsErr {
-    mut f := File::create(p)!
-    write_every(&mut f, bytes)!
-    f->close()!
-}
-
-/// Replaces the contents of the file `p` (created if missing) by `text`. Opens and closes the file itself, also when
-/// writing fails.
-u0 write_text(Path p, []char text) !FsErr {
-    mut f := File::create(p)!
-    write_every(&mut f, text)!
-    f->close()!
-}
-
-// The loops of the whole-file operations, on the file's own reads and writes so that the errors stay `FsErr` (the
-// provided methods of `std.io::Read` and `Write` fail with `IoErr`).
-
-// Reads `f` from its position to the end and appends the bytes to `out`. `f` stays open; on an error, `out` keeps what
-// was read before.
-u0 read_rest(&mut File f, &mut [u8] out) !FsErr {
-    mut [u8; 4096] buf = [0; 4096]
-    loop {
-        n := f.read(&mut buf)!
-        if n == 0 || n > buf.len { return }
-        if n <= buf.len { out.append(buf[..n]) }
-    }
-}
-
-// Reads `f` from its position to the end and appends the text to `out` (not checked to be UTF-8). `f` stays open.
-u0 read_rest(&mut File f, &mut [char] out) !FsErr {
-    mut [char; 4096] buf = ['\0'; 4096]
-    loop {
-        n := f.read(&mut buf)!
-        if n == 0 || n > buf.len { return }
-        if n <= buf.len { out.append(buf[..n]) }
-    }
-}
-
-// Writes all of `bytes` to `f`, repeating partial writes. `f` stays open. Errors: `NO_SPACE`, `INTERRUPTED`, `OTHER`.
-u0 write_every(&mut File f, []u8 bytes) !FsErr {
-    mut usize done = 0
-    while done < bytes.len {
-        // a write returns at most the bytes it was given, so `done` stays within the slice
-        done +|= f.write(bytes[done..])!
-    }
-}
-
-// Writes all of `text` to `f`, repeating partial writes. `f` stays open.
-u0 write_every(&mut File f, []char text) !FsErr {
-    mut usize done = 0
-    while done < text.len {
-        done +|= f.write(text[done..])!
-    }
-}
 
 /// Whether `p` names an existing file, directory or other entry, following symbolic links: `false` for a dangling link
 /// and also when the path cannot be examined.
@@ -588,7 +494,7 @@ u64 copy_buffered(&mut File from, &mut File to) !FsErr {
     loop {
         n := from.read(&mut buf)!
         if n == 0 || n > buf.len { return total }
-        if n <= buf.len { write_every(to, buf[..n])! }
+        if n <= buf.len { to.try_write_bytes(buf[..n])! }
         total +|= n as u64
     }
 }

@@ -1,5 +1,5 @@
 //@ run
-// `std.fs`: paths and their methods, whole-file reads and writes, appending, metadata, directories, renaming and removing,
+// `std.fs`: paths and their methods, whole-file reads and writes through files, appending, metadata, directories, renaming and removing,
 // open options, copying, permissions, directory trees, and the errors of missing files and directories.
 use std.env
 use std.fs
@@ -18,17 +18,19 @@ u0 run(Path dir) !fs::FsErr {
     dir.create_dir()!
     a_name := dir.join("a.txt")
     Path a = a_name
-    a.write_text("first line\n")!
+    put(a, "first line\n")!
     mut f := File::append(a)!
-    f.write_text("second line\n") catch e {
+    f.try_write_text("second line\n") catch e {
         f->close() catch {}
         io::println(f"append failed: {e}")
         oof fs::FsErr::OTHER
     }
     f->close()!
-    text := a.read_text()!
+    text := contents(a)!
     io::print(f"{text}")
-    bytes := a.read_bytes()!
+    mut r := File::open(a)!
+    bytes := r.read_bytes()
+    r->close()!
     io::println(f"{bytes.len} bytes, first {bytes[0]}, exists {a.exists()}")
     m := a.metadata()!
     io::println(f"size {m.size}, a file: {m.kind == fs::Kind::File}")
@@ -42,6 +44,21 @@ u0 run(Path dir) !fs::FsErr {
     b.remove_file()!
     dir.remove_dir()!
     io::println(f"cleaned up: {!dir.exists()}")
+}
+
+// Replaces the contents of the file `p` (created if missing) by `text`.
+u0 put(Path p, []char text) !fs::FsErr {
+    mut f := File::create(p)!
+    f.try_write_text(text)!
+    f->close()!
+}
+
+// The whole contents of the file `p`.
+[char] contents(Path p) !fs::FsErr {
+    mut f := File::open(p)!
+    text := f.try_read_text()!
+    f->close()!
+    text
 }
 
 // Writes `text` to the new file `p` through the open options: only the owner may read and write it.
@@ -60,11 +77,11 @@ u0 copies(Path dir) !fs::FsErr {
     Path big = big_name
     mut [char] text = new [char]
     for i in 0..20000 { text.append(f"{i}\n") }
-    big.write_text(text)!
+    put(big, text)!
     copy_name := dir.join("x/big.copy")
     Path big_copy = copy_name
     n := big.copy(big_copy)!
-    io::println(f"copied {n} bytes, same contents {big_copy.read_text()! == text}")
+    io::println(f"copied {n} bytes, same contents {contents(big_copy)! == text}")
     big.remove_file()!
     big_copy.remove_file()!
     Path status = "/proc/self/status"
@@ -96,7 +113,7 @@ u0 trees(Path dir) !fs::FsErr {
     io::println(f"private: {m.permissions.mode() == 0o600}, {m.size} bytes")
     c_name := dir.join("x/y/copy.txt")
     Path copied = c_name
-    io::println(f"copied {secret.copy(copied)!} bytes: {copied.read_text()!}, private {copied.metadata()!.permissions.mode() == 0o600}")
+    io::println(f"copied {secret.copy(copied)!} bytes: {contents(copied)!}, private {copied.metadata()!.permissions.mode() == 0o600}")
     copies(dir)!
     copied.set_permissions(Permissions::from_mode(0o644))!
     io::println(f"permissions changed: {copied.metadata()!.permissions.mode() == 0o644}")
@@ -106,12 +123,12 @@ u0 trees(Path dir) !fs::FsErr {
         oof e
     }
     rw->close()!
-    io::println(f"overwritten in place: {copied.read_text()!}")
+    io::println(f"overwritten in place: {contents(copied)!}")
     h_name := dir.join("x/hard.txt")
     Path hard = h_name
     hard.hard_link_to(copied)!
     copied.remove_file()!
-    io::println(f"hard link keeps the contents: {hard.read_text()!}")
+    io::println(f"hard link keeps the contents: {contents(hard)!}")
     hard.rename(copied)!
     (dir.join("x/dir_link") as Path).hard_link_to(deep) catch e { io::println(f"hard link to a directory: {e}") }
     show_kinds("directory", deep)
@@ -132,7 +149,7 @@ u0 trees(Path dir) !fs::FsErr {
     top.remove_dir_all()!
     io::println(f"link removed alone: {!top.is_symlink()} {deep.is_dir()}")
     f_name := deep.join("f")
-    (f_name as Path).write_text("x")!
+    put(f_name, "x")!
     file_in_way := dir.join("x/secret.txt/sub")
     (file_in_way as Path).create_dir_all() catch e { io::println(f"create_dir_all through a file: {e == fs::FsErr::NOT_DIR || e == fs::FsErr::EXISTS}") }
     real := dir.canonicalize()!
@@ -156,16 +173,16 @@ u0 tree_with_links(Path dir) !fs::FsErr {
     outside.create_dir()!
     keep_name := outside.join("keep.txt")
     Path keep = keep_name
-    keep.write_text("keep")!
+    put(keep, "keep")!
     t_name := dir.join("t")
     Path t = t_name
     mut [char] deep_name = t.join("sub")
     for _ in 0..200 { deep_name.append("/d") }
     Path deep = deep_name
     deep.create_dir_all()!
-    (t.join("a.txt") as Path).write_text("a")!
-    for i in 0..300 { (t.join(f"file{i}") as Path).write_text("x")! }
-    (deep.join("bottom.txt") as Path).write_text("b")!
+    put(t.join("a.txt"), "a")!
+    for i in 0..300 { put(t.join(f"file{i}"), "x")! }
+    put(deep.join("bottom.txt"), "b")!
     (t.join("to_dir") as Path).symlink_to(outside)!
     (t.join("to_file") as Path).symlink_to(keep)!
     (t.join("sub/up") as Path).symlink_to("..")!
@@ -176,7 +193,7 @@ u0 tree_with_links(Path dir) !fs::FsErr {
     root_link.remove_dir_all()!
     io::println(f"root link removed alone: {!root_link.is_symlink()}, tree intact {(deep.join("bottom.txt") as Path).is_file()}")
     t.remove_dir_all()!
-    io::println(f"tree with links removed: {!t.exists()}, outside kept: {keep.read_text()!}, {outside.read_dir()!.len} entry")
+    io::println(f"tree with links removed: {!t.exists()}, outside kept: {contents(keep)!}, {outside.read_dir()!.len} entry")
     outside.remove_dir_all()!
 }
 
@@ -185,7 +202,7 @@ u0 listing(Path dir) !fs::FsErr {
     l_name := dir.join("listed")
     Path l = l_name
     (l.join("sub") as Path).create_dir_all()!
-    (l.join("file") as Path).write_text("x")!
+    put(l.join("file"), "x")!
     (l.join("link") as Path).symlink_to("sub")!
     mut usize files = 0
     mut usize dirs = 0
@@ -234,11 +251,11 @@ u8 main() {
     Path missing_file = "/no/such/file"
     Path missing_dir_file = "/no/such/dir/file"
     Path missing_dir = "/no/such/dir"
-    discard missing_file.read_bytes() catch e {
+    discard contents(missing_file) catch e {
         io::println(f"read missing: {e}")
-        new [u8]
+        new [char]
     }
-    missing_dir_file.write_text("x") catch e { io::println(f"write into a missing directory: {e}") }
+    put(missing_dir_file, "x") catch e { io::println(f"write into a missing directory: {e}") }
     discard missing_dir.read_dir() catch e {
         io::println(f"list missing: {e}")
         new [fs::DirEntry]
