@@ -292,6 +292,60 @@ postcondition speaks of its value at the call. A fallible function's postconditi
 successful results, but its callers learn nothing from it yet; neither do calls through function pointers (a
 function type has no postcondition). A function without a body (in a trait or `extern` block) cannot have one.
 
+## Loop invariants and `ensure`
+
+*Since 0.2.5, preview* (D215). Conditions can also be stated inside a body, where the compiler proves them from what
+it knows at that point. The statement **`ensure c`** proves `c` where it stands and makes it a fact for the code
+after it; it is the static partner of [`assume`](hbc/assume.md): it is never checked at run time, and a program in
+which the compiler cannot show it is rejected.
+
+```oof
+u32 steps(u32 n: n > 0) {
+    mut i := 0u32
+    while i < n ensure i <= n {        // a loop invariant
+        i += 1
+    }
+    ensure i == n                      // the invariant and the failed test of `while`
+    100 / i                            // no check for division by zero: `i == n` and `n > 0`
+}
+```
+
+A **loop invariant** follows the head of a `loop`, `while` or `for` loop: `loop ensure inv { .. }`,
+`while c ensure inv { .. }`, `for x in e ensure inv { .. }`. The compiler proves it
+
+- **when the loop starts**, from what is known before the loop, and
+- **on every path into the next iteration**: at the end of the body and at every `continue` of the loop (also in
+  nested blocks and inner loops, which belong to the iteration).
+
+It is then a fact at the head of every iteration — at the start of the body, after the test of `while` — and after
+the loop when the loop ends there (a `while` test that fails, a `for` loop without further elements). After a
+`break`, the code after the loop knows only what holds at that `break`, which need not include the invariant. Paths
+that leave the function (`return`, errors, panics) need not establish it.
+
+The condition is in the fragment of [preconditions](#preconditions) (comparisons, fields, lengths, arithmetic,
+calls of `@pure` functions) and reads the variables visible before the loop, including fields reached through links:
+`loop ensure g.level > 0` for a parameter `&mut Gauge g`. Whatever the body changes — directly, through a link, by a
+call that takes `&mut`, by a move — must be shown to keep the invariant; a write the compiler cannot relate to it
+ends what it knew, so the next iteration's obligation fails. In a `for` loop over a **range**, the invariant may
+name the loop variable, which means the value of the iteration about to start: at the end of an iteration, the next
+value. `for i in 0..n ensure seen <= i` thus holds when `seen` grows by at most one per iteration. The variables
+that each iteration binds anew — the element of a `for` loop over a collection, the bindings of a pattern in
+`while some(x) = ..` and the body's own variables — have no value at the head and cannot be named.
+
+A failed obligation is an error that names the invariant, says which path fails and points to the declaration:
+
+```text
+error: the loop invariant `parts > 0` never holds at this `continue`, where the next iteration starts
+  --> the `continue`, and the invariant's declaration
+note: the compiler assumes the invariant at the head of the loop and proves it again where an iteration ends ..
+hint: restore the invariant before the `continue`, or weaken it
+```
+
+The other analyses (bounds and overflow checks) learn the invariant at the head of the loop where it compares
+variables directly (no fields through links, no calls): `for i in 0..m ensure k < xs.len { .. xs[k] .. }` needs no
+bounds check. The invariants the compiler infers by itself for these analyses keep working without annotations; an
+invariant is needed only where the inferred ones are not enough.
+
 ## Conditions on variables
 
 A variable declared `T x: cond = init` (also `mut x: cond = init`, `sync T x: cond = init` and globals) has an
@@ -366,6 +420,11 @@ value through a raw pointer must keep its conditions: a value that breaks them i
 
 - Postconditions (0.2.4, preview) give callers facts only for comparisons without arithmetic, only for functions
   that cannot fail, and only for direct calls.
+- A loop invariant (0.2.5, preview) that names the variable of a `for` loop over an inclusive range (`0..=n`) is not
+  known after the loop; the invariants of loops over collections and iterators cannot name the element. The
+  conditions analysis relates a value written in the body to the invariant only through the facts it keeps (no
+  transitivity through an overwritten variable: after `if x > best { best = x }`, `best > 0` is not known from
+  `x > best` and an earlier `best > 0`).
 
 - Calls of `@pure` functions (0.2.1, preview) are never evaluated by the compiler, also not for constant arguments;
   a call is known only from a call of the same function with the same argument values before it. Their arguments

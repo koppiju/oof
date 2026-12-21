@@ -160,12 +160,15 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     ),
     doc(
         "ensure",
-        "R f(params) ensure condition { .. }",
-        "The postcondition of a function: a condition on its result (named like the function) and its parameters \
-         (their values at the start of the call) that the compiler proves at every normal return, and that callers \
-         know after the call. Never checked at run time.",
-        "u32 max(u32 a, u32 b) ensure max >= a && max >= b { if a > b { a } else { b } }",
-        "language-reference/src/conditions.md#postconditions",
+        "R f(params) ensure c { .. }  ·  for x in e ensure c { .. }  ·  ensure c",
+        "A condition the compiler proves, never checked at run time. After a signature, the postcondition: proven \
+         at every normal return, known to callers after the call (the result is named like the function). After \
+         the head of a loop, a loop invariant (since 0.2.5): proven when the loop starts and on every path into the \
+         next iteration, known at the head of each iteration and after the loop. As a statement (since 0.2.5), \
+         proven where it stands and a fact afterwards: the static partner of `assume`.",
+        "u32 max(u32 a, u32 b) ensure max >= a && max >= b { if a > b { a } else { b } }\n\
+         for i in 0..n ensure seen <= i { .. }",
+        "language-reference/src/conditions.md#loop-invariants-and-ensure",
         "since 0.2.4 (preview)",
     ),
     doc(

@@ -8,6 +8,13 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Loop invariants and the `ensure` statement (D215, 0.2.5 preview): `for i in 0 .. n ensure s <= i { .. }`,
+  `while c ensure inv { .. }`, `loop ensure inv { .. }`. The compiler proves the invariant when the loop starts and
+  on every path into the next iteration (the end of the body and each `continue`); it is then a fact at the head of
+  every iteration and after the loop (after a `break`, only what holds there). The invariant of a `for` loop over a
+  range may name the loop variable, meaning the value of the iteration about to start. The statement `ensure c`
+  proves `c` where it stands and makes it a fact afterwards: the static partner of `assume`, never checked at run
+  time. A failed proof is an error that says whether entry or which iteration path fails.
 - Postconditions (D214, 0.2.4 preview): `u32 max(u32 a, u32 b) ensure max >= a && max >= b { .. }`. The condition
   after `ensure` may use the result (named like the function), the parameters (their values at the start of the call)
   and what the preconditions may; the compiler proves it at every normal return (not at error returns) and callers

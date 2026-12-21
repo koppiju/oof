@@ -24,7 +24,8 @@ unsafe    use       while
 
 `assume` is a keyword since 0.0.6 (see [Assumptions](../hbc/assume.md)), `unreachable` since 0.0.12 (preview; see
 [`unreachable`](../expr/control-flow.md#unreachable)), `ensure` since 0.2.4 (preview; see
-[Postconditions](../conditions.md#postconditions)); the optimizer hint `cix.hint::unreachable` keeps its name, as
+[Postconditions](../conditions.md#postconditions), and since 0.2.5 [loop invariants and the `ensure`
+statement](../conditions.md#loop-invariants-and-ensure)); the optimizer hint `cix.hint::unreachable` keeps its name, as
 a keyword may name a function that is called through its module. `ignore` was a keyword in the first drafts of
 0.0.7; it is a function of the prelude (see [Owning raw pointers](../types/indirection.md#owning-raw-pointers)).
 

@@ -12,6 +12,10 @@ drain(&mut workers)
 assume workers.len == 0     // checked at run time; afterwards a fact for the compiler
 ```
 
+Its static partner is `ensure c` (*since 0.2.5, preview*, see [Loop invariants and
+`ensure`](../conditions.md#loop-invariants-and-ensure)): the compiler must prove `c` there, and no check is ever
+inserted. Replacing an `assume` by `ensure` shows whether its check is still needed.
+
 ## Semantics
 
 ```text

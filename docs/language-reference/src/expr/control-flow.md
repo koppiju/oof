@@ -77,12 +77,24 @@ u32 y   = if c { 1 }           // error: mismatched types: expected `u32`, found
 ## Loops
 
 ```text
-loop_expr  = "loop" block ;
-while_expr = "while" condition block ;
-for_expr   = "for" [ "mut" | "&" [ "mut" ] ] [ type ] identifier "in" expression block ;
+loop_expr  = "loop" [ ensure_clause ] block ;
+while_expr = "while" condition [ ensure_clause ] block ;
+for_expr   = "for" [ "mut" | "&" [ "mut" ] ] [ type ] identifier "in" expression [ ensure_clause ] block ;
 ```
 
 Loops have no labels (see [Keywords](../lexical/keywords.md#no-labels)).
+
+*Since 0.2.5, preview* (D215): `ensure inv` between the head of a loop and its body declares a **loop invariant**,
+a [condition](../conditions.md#loop-invariants-and-ensure) the compiler proves when the loop starts and on every path
+into the next iteration, and then knows at the start of every iteration and after the loop:
+
+```oof
+mut seen := 0u32
+for i in 0..n ensure seen <= i {           // `i`: the value of the iteration about to start
+    if i % 2 == 1 { continue }
+    seen += 1
+}
+```
 
 The body of each loop is a block; each iteration executes it in a fresh scope, whose variables are destroyed at
 the end of the iteration.
@@ -334,6 +346,8 @@ continue = "continue" ;
   `while`: by evaluating the condition again). In a collecting `for` loop, the iteration contributes no element.
 - Both are diverging expressions. Using them outside a loop or across a lambda boundary is a compile error.
 - Leaving scopes by `break` or `continue` destroys the live variables of all scopes that are left, innermost first.
+- A `continue` starts the next iteration, so it must establish the loop's invariant, if the loop has one; after a
+  `break`, only what holds at the `break` is known, not the invariant.
 
 `break` and `continue` always apply to the innermost loop; to leave nested loops at once, put them into a function
 and use `return`:
