@@ -124,11 +124,11 @@ use crate::datastructures::types::aliases::TypeAliases;
 use crate::datastructures::types::conditions::Condition;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::generics::{GenericItems, Generics, LangItems, TraitImpl, TraitSig};
-use crate::datastructures::types::sigs::{EnumSig, VariantIds, ExtSig, FnSig, StructSig, Typed};
+use crate::datastructures::types::sigs::{EnumSig, VariantIds, ExtSig, FnSig, PureUse, StructSig, Typed};
 use crate::datastructures::types::ty::{Common, TyId, Types};
 use crate::passes::resolver::{Binding, Program};
 use crate::utils::diag::{Diag, Diags, Edit, Fix};
-use crate::utils::fx_hash::FxHashMap;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::suggest::closest;
 use crate::utils::timing;
 
@@ -231,6 +231,8 @@ pub(super) struct Checker<'p> {
     variant_ids: VariantIds,
     static_tys: HashMap<DefId, TyId>,
     statics: HashMap<DefId, (TyId, hir::Body)>,
+    /// the calls in conditions and `assume` of functions that do not declare `@pure` ([`Typed::pure_uses`])
+    pure_uses: Vec<PureUse>,
     /// see [`Typed::static_conds`]
     static_conds: HashMap<DefId, Condition>,
     /// folded values of constant globals (see [`Typed::static_consts`])
@@ -337,6 +339,7 @@ impl<'p> Checker<'p> {
             variant_ids: VariantIds::default(),
             static_tys: HashMap::new(),
             statics: HashMap::new(),
+            pure_uses: Vec::new(),
             static_consts: HashMap::new(),
             linear_globals: HashSet::new(),
             init_order: Vec::new(),
@@ -442,6 +445,8 @@ impl<'p> Checker<'p> {
                 .filter(|(_, (_, _, s))| s.modifier == ast::DeclModifier::Mut)
                 .map(|(d, _)| *d)
                 .collect(),
+            pure_uses: self.pure_uses,
+            pure_fns: FxHashSet::default(),
             statics: self.statics,
             static_conds: self.static_conds,
             contexts: HashMap::new(),

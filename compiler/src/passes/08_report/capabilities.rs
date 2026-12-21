@@ -1,6 +1,6 @@
 //! The capability check (D170; book: `items/capabilities.md`): a function declared `@nowait`,
 //! `@nopanic` or `@noalloc` must not wait, panic or allocate, neither itself nor through anything it may call.
-//! `@pure` (D213) is checked per function by [`purity`].
+//! `@pure` (D213) is checked by [`purity`], before hybrid borrow checking.
 //!
 //! **Sites** ([`sites`]) are what a function does itself: a contended `lock` block, a join, a runtime check that
 //! remains after hybrid borrow checking, an integer operation whose overflow is not excluded, `new`, `push`, a call
@@ -285,7 +285,7 @@ fn report_name(cap: Capability) -> &'static str {
         Capability::NoWait => "waits",
         Capability::NoPanic => "panics",
         Capability::NoAlloc => "allocs",
-        Capability::Pure => unreachable!("`@pure` is checked per function (`purity`), not along calls"),
+        Capability::Pure => unreachable!("`@pure` is checked by `purity`, before hybrid borrow checking"),
     }
 }
 
@@ -305,7 +305,7 @@ fn note(cap: Capability) -> &'static str {
         Capability::NoAlloc => {
             "`@noalloc` promises that the function never allocates heap memory, nor does anything it calls"
         }
-        Capability::Pure => unreachable!("`@pure` is checked per function (`purity`), not along calls"),
+        Capability::Pure => unreachable!("`@pure` is checked by `purity`, before hybrid borrow checking"),
     }
 }
 

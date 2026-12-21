@@ -45,8 +45,11 @@ inside the function. A condition is therefore free of side effects by constructi
 
 ### Calls of pure functions
 
-*Since 0.2.1 (preview), D213.* A condition may call a function declared `@pure`, which has no side effects and
-whose result depends only on its arguments and on what they reach:
+*Since 0.2.1 (preview), D213.* A condition may call a function without side effects, whose result depends only on
+its arguments and on what they reach: one declared `@pure`, or one without the attribute that has a body, is not
+generic, takes no mutable link and has no side effects itself or through what it calls (the compiler shows that
+after type checking and reports a call of a function that has side effects, with the chain of calls down to the
+side effect; see [`@pure`](items/capabilities.md#pure-functions-pure)):
 
 ```oof
 @pure
@@ -85,9 +88,9 @@ A fact about a call ends when what the call reads may change:
 
 - a change of an argument, as for every value (`n += 1` ends `even(n)`; a write to `p.a` ends `p.ordered()`);
 - for a call whose arguments reach memory through links, slices, owners or growable arrays, also every write that
-  may reach that memory: a write through a link, a call of a function that is not `@pure`, a `push` or `pop`, the
-  destruction of a value that owns memory and lock operations. A write to a local variable that no link reaches, and
-  calls of `@pure` functions, keep it.
+  may reach that memory: a write through a link, a call of a function that may have side effects, a `push` or
+  `pop`, the destruction of a value that owns memory and lock operations. A write to a local variable that no link
+  reaches, and calls of pure functions that take no mutable link (declared `@pure` or not), keep it.
 
 ```oof
 u32 gap(&Pair p: p.ordered()) { p.b - p.a }

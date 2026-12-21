@@ -1,21 +1,22 @@
 //! The rules of `@pure` (D213; book: `items/capabilities.md#pure-functions-pure`) that the source shows: the
 //! signature of a `@pure` function takes no mutable link, its body reads no mutable, `@tls` or `sync` global, and an
 //! implementation of a `@pure` trait member is `@pure` itself. What a body calls is checked on the MIR of the
-//! monomorphized program, which shows every call (`report::capabilities::purity`).
+//! monomorphized program, which shows every call (`report::capabilities::purity`): purity is followed along calls,
+//! so a condition may also call a function without the attribute ([`Checker::pure_callee`]).
 
 use super::Checker;
 use crate::datastructures::capabilities::{CapDecl, Capability, Caps};
 use crate::datastructures::ir::ast::{self, DeclModifier};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::sigs::ParamSig;
+use crate::datastructures::types::sigs::{ParamSig, PureUse};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::Diag;
 
 /// What a `@pure` function promises, for the notes of the errors.
 pub(super) const PURE_NOTE: &str = "a `@pure` function has no side effects: it writes nothing its caller can see, \
-                                    reads no mutable global, does no I/O, never waits or locks, and calls only `@pure` \
-                                    functions, so that conditions and `assume` may call it";
+                                    reads no mutable global, does no I/O, never waits or locks, nor does anything it \
+                                    calls, so that conditions and `assume` may call it";
 
 /// Why the code being checked must be pure.
 #[derive(Clone, Copy)]
@@ -98,6 +99,26 @@ impl Checker<'_> {
                        changed value, or remove `@pure`");
             self.emit(d);
         }
+    }
+
+    /// Whether a condition or an `assume` may call `f` at `span` (D213): `f` is declared `@pure`, or it may be shown
+    /// pure after MIR construction — it has a body, is not generic and takes no mutable link. Such a call is recorded
+    /// ([`Typed::pure_uses`](crate::datastructures::types::sigs::Typed::pure_uses)); the purity check reports it if
+    /// `f` or anything it calls has side effects.
+    pub(super) fn pure_callee(&mut self, f: DefId, span: Span) -> bool {
+        let Some(sig) = self.fns.get(&f).cloned() else { return false };
+        if sig.caps.caps.contains(Capability::Pure) {
+            return true;
+        }
+        let mut tys = sig.params.iter().map(|p| p.ty).chain([sig.ret]).chain(sig.self_ty);
+        let inferable = !sig.is_extern
+            && sig.receiver != Some(true)
+            && !tys.any(|t| self.types.has_params(t))
+            && !sig.params.iter().any(|p| self.mutable_link_in(p.ty).is_some());
+        if inferable {
+            self.pure_uses.push(PureUse { callee: f, module: self.module, span });
+        }
+        inferable
     }
 
     /// The first mutable link, mutable slice, mutable raw pointer or writable `sync` link stored in a value of type

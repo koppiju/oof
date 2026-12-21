@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::aliases::TypeAliases;
 use super::conditions::{Condition, ParamNames};
-use super::def::DefId;
+use super::def::{DefId, ModuleId};
 use super::generics::GenericItems;
 use super::ty::{Common, FnTy, TyId, TyKind, Types};
 use crate::datastructures::cix::CixOp;
@@ -16,7 +16,7 @@ use crate::datastructures::capabilities::CapDecl;
 use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::hir;
 use crate::datastructures::span::Span;
-use crate::utils::fx_hash::FxHashMap;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// A field of a struct as the type checker resolved it.
 #[derive(Debug, Clone)]
@@ -219,6 +219,15 @@ impl VariantIds {
 /// Per function: whether each of its parameters is a future that it joins ([`Typed::joined_params`]).
 pub type JoinedParams = HashMap<DefId, Vec<bool>>;
 
+/// A call in a condition or an `assume` of a function that does not declare `@pure` (D213): the purity check
+/// (`report::capabilities::purity`) shows that it has no side effects, or reports the call.
+#[derive(Debug, Clone)]
+pub struct PureUse {
+    pub callee: DefId,
+    pub module: ModuleId,
+    pub span: Span,
+}
+
 /// Output of the front end.
 #[derive(Debug, Clone)]
 pub struct Typed {
@@ -244,6 +253,12 @@ pub struct Typed {
     /// the global variables declared `mut`: the only globals besides the `sync` ones that are written after their
     /// initialization (thread-local, since a mutable global is `@tls` or `sync`)
     pub mut_statics: HashSet<DefId>,
+    /// the calls in conditions and `assume` of functions that do not declare `@pure` (checked after MIR construction)
+    pub pure_uses: Vec<PureUse>,
+    /// the functions known to have no side effects (D213), declared `@pure` or inferred, that take no mutable link:
+    /// the conditions analysis treats their calls as values of their arguments. Filled by the purity check
+    /// (`report::capabilities::purity::check`); empty before it.
+    pub pure_fns: FxHashSet<DefId>,
     /// the functions lifted from `context` blocks (by `mir_build::contexts`, before MIR construction), with the mode
     /// of each parameter (one per captured local, in order)
     pub contexts: HashMap<DefId, Vec<hir::CaptureMode>>,

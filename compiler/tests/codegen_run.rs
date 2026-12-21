@@ -61,6 +61,8 @@ impl World {
             sync_statics: Default::default(),
             tls_statics: Default::default(),
             mut_statics: Default::default(),
+            pure_uses: Vec::new(),
+            pure_fns: Default::default(),
             contexts: HashMap::new(),
             joined_params: Default::default(),
             static_consts: HashMap::new(),

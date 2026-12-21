@@ -18,10 +18,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   and knows it from a call before it (a test, an `assume`, a precondition), also with copied arguments; the fact ends
   when an argument changes or, for a call reading through links, at any write that may reach its memory.
 - `@pure` functions (D213, 0.2.1 preview): a function declared `@pure` has no side effects. It takes no mutable
-  link, reads no `mut`, `@tls` or `sync` global, does no I/O, never waits or locks, uses no raw pointers and calls
-  only `@pure` functions (also through `@pure fn` types; a foreign function only if its declaration says `@pure`).
-  It may allocate and panic. The compiler checks it in every mode, per instance of a generic function, with one error
-  per function that labels every side effect and the callees that are not `@pure`. Implementations of `@pure` trait
+  link, reads no global whose value may change, does no I/O, never waits or locks and uses no raw pointers, nor does
+  anything it calls: like the other capabilities, `@pure` is transitive, so helpers need no attribute (a foreign
+  function counts only if its declaration says `@pure`, a function pointer only if its type does). It may allocate
+  and panic. The compiler checks it in every mode, per instance of a generic function, with one error per function
+  that labels every side effect and the chain of calls down to it. Conditions may also call functions without the
+  attribute that are shown pure. Implementations of `@pure` trait
   members are `@pure`; the members of `Eq` and `Ord` are. The read-only functions of `std` on integers, bits, floats, slices
   and text (`abs`, `count_ones`, `sqrt`, `contains`, `starts_with`, ..) are `@pure`. **Breaking:** an implementation of `Eq` or `Ord` must be
   free of side effects.

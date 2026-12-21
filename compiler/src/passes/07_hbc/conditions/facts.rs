@@ -75,7 +75,6 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::conditions::{ArithOp, CmpOp, CondExpr, Term, TermBase};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::report::capabilities::purity::is_pure;
 use crate::utils::fx_hash::FxHashSet;
 
 /// A value the analysis reasons about.
@@ -1004,12 +1003,13 @@ impl<'r> Facts<'r> {
         self.rel.place_ty(&self.body.locals, p).is_none_or(|t| self.rel.tcx.reaches(t, false, &owning))
     }
 
-    /// The `@pure` function `callee` calls (D213), if the call changes nothing the caller can see: it moves no value
-    /// that owns memory into the callee (what the callee does with that memory is not followed).
+    /// The pure function `callee` calls (D213, [`Typed::pure_fns`](crate::datastructures::types::sigs::Typed)), if
+    /// the call changes nothing the caller can see: it moves no value that owns memory into the callee (what the
+    /// callee does with that memory is not followed).
     fn pure_call(&self, callee: &Callee, args: &[Operand]) -> Option<DefId> {
         let Callee::Fn(g) = callee else { return None };
         let moves_owner = |o: &Operand| matches!(o, Operand::Move(p) if self.may_own(p));
-        (is_pure(self.rel.tcx.typed, *g) && !args.iter().any(moves_owner)).then_some(*g)
+        (self.rel.tcx.typed.pure_fns.contains(g) && !args.iter().any(moves_owner)).then_some(*g)
     }
 
     /// The value of the call of the `@pure` function `g` with the arguments `args` in the state before the call, if

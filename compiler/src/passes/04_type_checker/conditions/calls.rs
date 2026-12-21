@@ -11,7 +11,6 @@
 //! reads without a write to the variable, which would not check the condition.
 
 use super::{CondScope, GlobalUse, Lowered, Reported, is_literal, term_ty};
-use crate::datastructures::capabilities::Capability;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{Term, TermStep};
@@ -249,14 +248,18 @@ impl Checker<'_> {
         receiver.into_iter().chain(sig.params.iter().map(|p| p.ty)).collect()
     }
 
-    /// Reports a callee that a condition cannot call: one that is not `@pure`, has preconditions or may fail.
+    /// Reports a callee that a condition cannot call: one that cannot be pure ([`Checker::pure_callee`]), has
+    /// preconditions or may fail.
     fn check_cond_callee(&mut self, f: DefId, name: &str, span: Span) -> Lowered<()> {
+        let pure = self.pure_callee(f, span);
         let sig = &self.fns[&f];
-        let refusal = if !sig.caps.caps.contains(Capability::Pure) {
+        let refusal = if !pure {
             Some((
                 format!("`{name}` is not `@pure`, so a condition cannot call it"),
                 "the compiler reasons about a condition without running it (and `assume` runs it as a check): only a \
-                 function without side effects, whose result depends only on its arguments, can be part of it",
+                 function without side effects, whose result depends only on its arguments, can be part of it; a \
+                 function without `@pure` counts if it has a body, is not generic and takes no mutable link, and \
+                 nothing it does or calls has side effects",
                 format!("mark `{name}` `@pure` if it has no side effects"),
             ))
         } else if sig.params.iter().any(|p| p.cond.is_some()) {

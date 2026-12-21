@@ -15,9 +15,12 @@ fn assume_condition_must_be_bool() {
 
 #[test]
 fn assume_condition_must_not_call_functions() {
-    let src = "u1 f() { true }\nu8 main() { assume f()\n 0 }";
+    // a function that takes a mutable link must declare `@pure` (it cannot); one without may be shown pure later
+    // (`report::capabilities::purity`)
+    let src = "u1 f(&mut u32 x) { true }\nu8 main() { mut u32 n = 1\n assume f(&mut n)\n 0 }";
     err(src, "the condition of `assume` must be free of side effects, but it calls `f`, which is not `@pure`");
-    err_labeled(src, "hint: mark the function `@pure` if it has no side effects", &["the assumed condition"]);
+    err_labeled(src, "hint: a function that is generic, foreign or takes a mutable link must be declared `@pure`", &["the assumed condition"]);
+    ok("u1 f() { true }\nu8 main() { assume f()\n 0 }");
     // a `@pure` function has no side effects; shared links to places may be passed to it
     ok("@pure\nu1 f(u32 n) { n > 1 }\nu8 main() { u32 n = 3\n assume f(n)\n 0 }");
     ok("@pure\nu1 f(&u32 n) { *n > 1 }\nu8 main() { u32 n = 3\n assume f(&n)\n 0 }");

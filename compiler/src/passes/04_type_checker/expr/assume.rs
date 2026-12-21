@@ -4,11 +4,11 @@
 //! compare and combine values with operators, and ask the memory predicates, but not call functions, assign, create
 //! links, allocate or contain control flow other than `&&` and `||`. It must not move values either: a variable of a
 //! move type can only be used as a place (`x.len`, `x.f`, `unlinked(x)`). The memory predicates are tests without
-//! side effects (`predicates`). A call of a `@pure` function (D213) is allowed: it has no side effects; its arguments
-//! follow the same rules, except that shared links to places may be passed (`is_sorted(xs)`, `xs.contains(&k)`).
+//! side effects (`predicates`). A call of a function without side effects (D213: declared `@pure`, or shown pure
+//! after MIR construction, [`Checker::pure_callee`]) is allowed; its arguments follow the same rules, except that
+//! shared links to places may be passed (`is_sorted(xs)`, `xs.contains(&k)`).
 
 use super::Checker;
-use crate::datastructures::capabilities::Capability;
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{Arm, Coercion, ExprId, ExprKind, Intrinsic, Lit, PatKind};
 use crate::datastructures::span::Span;
@@ -20,7 +20,7 @@ struct Impure {
     hint: &'static str,
 }
 
-const HINT_CALL: &str = "mark the function `@pure` if it has no side effects; otherwise call it before the `assume`, \
+const HINT_CALL: &str = "a function that is generic, foreign or takes a mutable link must be declared `@pure`; otherwise call it before the `assume`, \
                          store its result in a variable and assume a condition on the variable";
 const HINT_CONTROL: &str = "combine conditions with `&&`, `||` and `!`";
 const HINT_MOVE: &str = "assume a condition on a part of the value (`x.len`, `x.field`), or ask a memory predicate \
@@ -69,7 +69,7 @@ impl Checker<'_> {
                 args.iter().find_map(|a| self.impurity(*a, true))
             }
             ExprKind::Intrinsic { kind, .. } => impure(&format!("calls `{}`", kind.name()), HINT_CALL),
-            ExprKind::Call { callee, args, .. } if self.is_pure_fn(*callee) => {
+            ExprKind::Call { callee, args, .. } if self.pure_callee(*callee, ex.span) => {
                 args.iter().find_map(|a| self.pure_call_arg(*a))
             }
             ExprKind::Call { callee, .. } => {
@@ -97,11 +97,6 @@ impl Checker<'_> {
             ExprKind::Error => None,
             _ => impure("may have side effects", HINT_OTHER),
         }
-    }
-
-    /// Whether `f` is declared `@pure` (or implements a `@pure` trait member).
-    fn is_pure_fn(&self, f: crate::datastructures::types::def::DefId) -> bool {
-        self.fns.get(&f).is_some_and(|s| s.caps.caps.contains(Capability::Pure))
     }
 
     /// The first part of the argument `a` of a `@pure` call that is not allowed: as elsewhere in the condition,

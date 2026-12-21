@@ -40,10 +40,11 @@ The condition may read variables, fields, elements (`a[i]`) and lengths (`a.len`
 the operators (`&&`, `||`, `!`, comparisons, arithmetic) and use the [memory predicates](#memory-predicates). It
 must not
 
-- call a function that is not [`@pure`](../items/capabilities.md#pure-functions-pure) (the compiler cannot know that
-  it has no side effects; call it before the `assume` and assume a condition on its result). A `@pure` function may
-  be called (*since 0.2.1, preview*); its arguments follow the rules of the condition, and may also be shared links
-  to places (`assume has(xs, &k)`),
+- call a function that may have side effects (call it before the `assume` and assume a condition on its result). A
+  function without side effects may be called (*since 0.2.1, preview*): one declared
+  [`@pure`](../items/capabilities.md#pure-functions-pure), or one that has a body, is not generic, takes no mutable
+  link and does nothing with a side effect, also in what it calls (the compiler shows that after type checking). Its
+  arguments follow the rules of the condition, and may also be shared links to places (`assume has(xs, &k)`),
 - assign, create a link, allocate,
 - contain control flow other than `&&` and `||` (`if`, `match`, blocks, loops),
 - move a value: a variable of a move type can only be used as a place (`x.len`, `x.field`).
@@ -53,8 +54,8 @@ error: the condition of `assume` must be free of side effects, but it calls `f`,
        side effects
 note: `assume` checks its condition at run time and the compiler relies on it afterwards; evaluating it must not
       change the program
-hint: mark the function `@pure` if it has no side effects; otherwise call it before the `assume`, store its result
-      in a variable and assume a condition on the variable
+hint: a function that is generic, foreign or takes a mutable link must be declared `@pure`; otherwise call it
+      before the `assume`, store its result in a variable and assume a condition on the variable
 ```
 
 ## Establishing conditions

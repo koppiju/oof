@@ -440,7 +440,7 @@ fn facts_behind_links_end_at_calls_that_may_write_them() {
         ("u0 c(&mut Ts t) { t.pointer += 1 }", "c(ts)"),
         ("u0 c(&mut usize p) { *p = 0 }", "mut k := 0usize\n c(&mut k)"),
         ("u0 c() { if some(t) = G { t.pointer = 9 } }", "c()"),
-        ("u0 c() { mut k := 0usize\n { b := Bumper(&mut k) } }", "c()"),
+        ("u0 c() { if some(t) = G { b := Bumper(&mut t.pointer) } }", "c()"),
         (
             "u0 c(&mut Ts t, u32 k) { if k > 0 { d(t, k - 1) } }\nu0 d(&mut Ts t, u32 k) { t.pointer = 0\n c(t, k) }",
             "c(ts, 3)",

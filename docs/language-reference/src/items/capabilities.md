@@ -127,30 +127,39 @@ A `@pure` function
   link, a raw pointer or a growable array (the memory it reaches may change: `*mut B P = new B(1)` cannot be read);
 - does **no I/O**, never **waits** (no join, no task start), takes **no lock**, and does not ask whether its task is
   cancelled or ask the memory predicates (their answers can change while the arguments stay the same);
-- calls **only `@pure` functions**, also the destructors that destructions run. A foreign function counts as pure
-  only if its declaration in the `extern` block says `@pure` (a promise the compiler cannot check). A call through a
-  function pointer needs a `@pure` function type (`@pure fn u1 (u32)`); a lambda converted to such a type is checked
-  like a `@pure` function;
+- calls **only functions without side effects**: what a callee does counts for the caller (see below), also the
+  destructors that destructions run. A foreign function counts as pure only if its declaration in the `extern` block
+  says `@pure` (a promise the compiler cannot check). A call through a function pointer needs a `@pure` function type
+  (`@pure fn u1 (u32)`); a lambda converted to such a type is checked like a `@pure` function;
 - uses **no raw pointers**: it does not dereference one, take a raw address or turn a value into a raw pointer.
   `unsafe` blocks are allowed otherwise (to call unsafe `@pure` functions).
 
 It **may allocate and panic**; add `@noalloc` or `@nopanic` to exclude those. It may change its own variables and the
 values moved into it (`v.push(x)` on its own growable array).
 
-Unlike the other capabilities, `@pure` is not inferred along calls: every callee declares it, so a pure function is
-checked on its own body. The check runs in every mode (conditions rely on it) and on every instance of a generic
-function. A broken promise is one error at the function that labels the attribute, each side effect and the
-declarations of the callees that are not `@pure`:
+Like the other capabilities, `@pure` is **transitive** (*since 0.2.1, preview*): the compiler follows every call of
+a function with a body, also the destructors that destructions run, and the side effects of the callee count for
+the caller. The helpers in between need no attribute: a `@pure` function may call `u1 is_digit(char c)` if nothing
+`is_digit` does or calls has a side effect. A callee that declares `@pure` is checked at its own declaration and
+not followed. Functions that call each other (a recursion) are pure if none of them has a side effect.
+
+A helper without the attribute may also take a mutable link: it then changes only what its caller passes, and a
+pure caller can only pass links to its own variables and to the values moved into it (`bump(&mut count)` on a local
+`count`). Only the functions that *declare* `@pure` must take no mutable link.
+
+The check runs in every mode (conditions rely on it) and on every instance of a generic function. A broken promise
+is one error at the function that labels the attribute, its own side effects and, for each call that leads to one,
+the chain of calls down to it:
 
 ```text
 error: `total` is declared `@pure`, but it has side effects
-  2 │ u0 log(usize n) { io::println(f"{n}") }
-    │    ─── `log` is declared here without `@pure`
-  3 │ @pure                   ── `@pure` is declared here
-  4 │ u32 total([]u32 xs) {
-  5 │     log(xs.len)
-    │     ─────────── calls `log`, not declared `@pure`
-hint: mark `log` `@pure` if it has no side effects, move the effect out of `total`, or remove `@pure`
+  3 │ u0 log(usize n) { io::println(f"{n}") }
+    │                   ─────────────────── in `log`: writes text (I/O)
+  4 │ @pure                   ── `@pure` is declared here
+  5 │ u32 total([]u32 xs) {
+  6 │     log(xs.len)
+    │     ─────────── `total` calls `log` here, which has side effects
+hint: move the side effect out of `log` (the labels lead to it) or out of `total`, or remove `@pure`
 ```
 
 **Trait members.** A trait member may be declared `@pure`; then every implementation is `@pure` without an attribute

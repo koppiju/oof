@@ -31,8 +31,9 @@ fn preconditions_can_use_this_fields_and_globals() {
 
 #[test]
 fn conditions_are_side_effect_free_comparisons() {
-    let call = "u1 f() { true }\nu0 g(u32 a: f()) { }\nu8 main() { 0 }";
+    let call = "u1 f[T](T x) { true }\nu0 g(u32 a: f(a)) { }\nu8 main() { 0 }";
     err_labeled(call, "`f` is not `@pure`, so a condition cannot call it", &["`f` is declared here"]);
+    ok("u1 f() { true }\nu0 g(u32 a: f()) { }\nu8 main() { 0 }");
     err("u0 g(u32 a: a << 1 > 2) { }\nu8 main() { 0 }", "this part of a precondition computes with `<<`");
     err("u0 g(u32 a: a +% 1 > 2) { }\nu8 main() { 0 }", "this part of a precondition computes with `+%`");
     err("u0 g([]u32 xs, u32 a: xs[0] > a) { }\nu8 main() { 0 }", "indexes a sequence");

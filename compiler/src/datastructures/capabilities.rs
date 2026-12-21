@@ -1,9 +1,9 @@
 //! Capability attributes (D170; book: `items/capabilities.md`): `@nowait`, `@nopanic` and `@noalloc`
 //! promise that a function, and everything it may call, never blocks, never panics or never allocates heap memory.
 //! `@pure` (D213) promises that a function has no side effects: it writes nothing its caller can see, reads no
-//! mutable global, does no I/O, never waits and calls only `@pure` functions. Unlike the three *effect* capabilities
-//! ([`Capability::EFFECTS`]), purity is not inferred along calls: every callee must declare it
-//! (`passes::report::capabilities::purity`).
+//! mutable global, does no I/O and never waits, nor does anything it calls. Like the three *effect* capabilities
+//! ([`Capability::EFFECTS`]) it is followed along calls, but on the MIR before hybrid borrow checking, since the
+//! conditions analysis relies on it (`passes::report::capabilities::purity`).
 //!
 //! A function declares its capabilities with attributes; a function pointer type carries them as qualifiers
 //! (`@nowait fn u0 (u8)`). The type checker checks the conversions between function types and the calls through
@@ -35,8 +35,8 @@ impl Capability {
     pub const ALL: [Capability; 4] = [Capability::NoWait, Capability::NoPanic, Capability::NoAlloc, Capability::Pure];
 
     /// The capabilities checked transitively along calls (`passes::report::capabilities`): a call of a function with
-    /// a body passes the callee's sites on to the caller. `@pure` is checked per function instead: a `@pure`
-    /// function calls only functions declared `@pure`.
+    /// a body passes the callee's sites on to the caller, on the final bodies. `@pure` is followed along calls too,
+    /// but before hybrid borrow checking (`passes::report::capabilities::purity`).
     pub const EFFECTS: [Capability; 3] = [Capability::NoWait, Capability::NoPanic, Capability::NoAlloc];
 
     /// The name of its attribute (`nowait`).
