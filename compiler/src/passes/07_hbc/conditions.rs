@@ -71,7 +71,7 @@ use super::dataflow::{forward_at, loop_heads, on_all_edges};
 use super::ranges;
 use super::summaries::runs_destructors;
 use super::types::TypeRel;
-use crate::datastructures::instrumentation::{SolverProof, SolverSettings, StaticMode, UnprovenClaim};
+use crate::datastructures::instrumentation::{SolverProof, SolverProofKind, SolverSettings, StaticMode, UnprovenClaim};
 use crate::datastructures::ir::mir::{
     Body, Callee, CondObligation, InvariantSite, Local, ObligationReason, Operand, Place, Statement,
     StatementKind, TerminatorKind,
@@ -127,7 +127,7 @@ pub(crate) fn check(
         let destructors = !decided.failed.is_empty() && runs_any_destructor(rel, body);
         let diag = |(span, o, truth)| diagnostic(rel, program, d, span, o, truth, destructors);
         checked.diags.extend(decided.failed.into_iter().map(diag));
-        let proof = |(span, o): (Span, &CondObligation)| SolverProof { item: d, span, subject: subject(o).0 };
+        let proof = |(span, o): (Span, &CondObligation)| SolverProof { item: d, span, subject: subject(o).0, kind: SolverProofKind::Condition };
         checked.solver_proofs.extend(decided.by_solver.into_iter().map(proof));
     }
     checked

@@ -278,7 +278,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     // the isolation checks of the values that move into `sync` storage are sites of every mode
     diags.append(&mut sync_moves.diags);
     sync_moves.insert(mir);
-    let conditions = timing::time("conditions", || conditions::check(&rel, program, &mir.bodies, settings.solver));
+    let mut conditions = timing::time("conditions", || conditions::check(&rel, program, &mir.bodies, settings.solver));
     diags.extend(conditions.diags);
     emptiness::remove_obligations(&mut mir.bodies);
     conditions::remove_obligations(&mut mir.bodies);
@@ -324,6 +324,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
             observers: &mut observers,
             subsumed: &mut subsumed,
             diags: &mut diags,
+            solver_proofs: &mut conditions.solver_proofs,
         };
         let (counted, prover);
         (counted, locks, prover) =
@@ -438,6 +439,8 @@ struct Hbc<'h, 'r> {
     /// the checks erased by subsumption, with the check that subsumes each
     subsumed: &'h mut subsumption::Subsumed,
     diags: &'h mut Vec<Diag>,
+    /// what only the solver proved: the conditions, and the checks of phase 6 after them (D216)
+    solver_proofs: &'h mut Vec<SolverProof>,
 }
 
 /// The items of the bodies, sorted (the analyses visit bodies in a deterministic order).
@@ -498,7 +501,8 @@ impl Hbc<'_, '_> {
     /// Marks the bounds checks that the facts of the conditions prove as proven (they are residual: the bounds
     /// analysis left them). A check that the bounds analysis found subsumed by one of them is now proven by the facts
     /// too (its subsuming check never fails), so the report no longer names an erased check as its reason.
-    fn prove_by_conditions(&mut self, proven: &conditions::ProvenChecks) {
+    fn prove_by_conditions(&mut self, proven: conditions::ProvenChecks) {
+        self.solver_proofs.extend(proven.by_solver);
         for id in &proven.bounds {
             if matches!(self.verdicts.get(id), Some(Verdict::Residual(_))) {
                 self.verdicts.insert(*id, Verdict::Proven);
@@ -778,8 +782,10 @@ impl Hbc<'_, '_> {
             timing::time("6. overflow ranges", || ranges::elide_overflow_checks(rel, &mut mir.bodies));
         let phase = timing::phase("6. division, ordered overflow and slice checks");
         // what the facts of the conditions prove: divisions, and the overflow and bounds checks left so far
-        let proven = timing::time("checks by conditions", || conditions::elide_checks(rel, &mut mir.bodies, &results));
-        self.prove_by_conditions(&proven);
+        let proven = timing::time("checks by conditions", || {
+            conditions::elide_checks(rel, &mut mir.bodies, &results, settings.solver)
+        });
+        self.prove_by_conditions(proven);
         self.erase(mir);
         timing::time("ordered overflow and slices", || {
             bounds::elide_ordered_overflow_and_slice_checks(rel, &mut mir.bodies)

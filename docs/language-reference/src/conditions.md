@@ -245,7 +245,8 @@ bounds of its operands keep the result in the range of its type, a difference al
 does (`a - b` of unsigned values with `b <= a` known), and an index is in bounds where `i < len` follows. These are
 decided only in functions with facts that the other analyses do not have: a precondition, a variable with a condition,
 a read of a field or a global with a condition, a call of a `@pure` function or of one with a postcondition. The other
-functions keep what the range and bounds analyses decide, which know the same tests and arithmetic.
+functions keep what the range and bounds analyses decide, which know the same tests and arithmetic. A check that
+these facts leave open goes to the [solver](#the-solver) (*since 0.2.6, preview*).
 
 ```oof
 @copy struct Span(usize lo, usize hi: lo < hi)
@@ -499,6 +500,22 @@ u8 g(u8 y) {
 **Pure calls.** A call of a `@pure` function is an unknown function of its arguments: the solver knows nothing
 about its result except what the facts say, and that calls with the same arguments give the same result.
 
+**Checks.** The overflow, division and bounds checks that the facts leave open in a function with facts of
+conditions (see [Facts in other checks](#facts-in-other-checks)) go to the solver as well: an operation's check is
+removed where its arithmetic is defined for all values the facts allow, a bounds check where the index is below the
+length. Only checks whose operands some fact mentions are sent, and only in the program's own modules:
+
+```oof
+@copy struct W(usize lo, usize hi: lo < hi && hi <= 8)
+
+u8 mid([u8; 8] a, W w) {
+    a[w.lo + (w.hi - w.lo) / 2]               // proven by the solver: no overflow, index at most 6
+}
+u8 top([u8; 8] a, W w) {
+    a[w.hi - w.lo]                            // bounds check stays: 8 for lo = 0, hi = 8
+}
+```
+
 **Verdicts.** An obligation is proven if the facts and the negated condition cannot hold together, and refuted
 (an error: the condition never holds there) if the facts and the condition cannot. Everything else is *not known to
 hold*: the solver found a counterexample, or it ran out of its resource limit. Floats are never sent to the solver;
@@ -511,10 +528,12 @@ reference: options). Each query runs on its own, and its verdict is cached.
 
 **Trust.** A proof by the solver relies on z3 (and on the translation of the facts into its language), not only
 on the compiler's own reasoning. The [instrumentation report](hbc/report.md#proven-by-the-solver) therefore lists
-every condition the solver proved, as a class of its own; what the first tier proves is not listed.
+every condition and every runtime check the solver proved, as a class of its own; what the first tier proves is not
+listed.
 
 **Cost.** The solver only runs for obligations the first tier does not decide, which a compiling program rarely
-has; a program whose conditions are all proven by the facts pays nothing for it.
+has; a program whose conditions are all proven by the facts pays nothing for it. Of the runtime checks, only those
+left open in functions with facts of conditions are sent, each query once (the verdicts are cached).
 
 ## Limits (0.0.9)
 

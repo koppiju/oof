@@ -233,6 +233,7 @@ fn json_lists_the_conditions_proven_by_the_solver() {
             "item": "tile",
             "location": "solver_bounded_product.oof:10:38",
             "condition": "the precondition `w * h <= 10000` of `area`",
+            "kind": "condition",
         }])
     );
     let (_, stderr) = check_output("solver_bounded_product.oof", &["--solver=none", "--diagnostics=plain"]);

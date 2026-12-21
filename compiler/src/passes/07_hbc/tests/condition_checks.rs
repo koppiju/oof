@@ -2,7 +2,9 @@
 //! bounds analyses do not know, such as the conditions of struct fields.
 
 use super::*;
-use crate::datastructures::ir::ast::BinOp::{Mul, Sub};
+use crate::datastructures::instrumentation::{HbcMode, SolverProofKind, SolverSettings};
+use crate::passes::hbc::Settings;
+use crate::datastructures::ir::ast::BinOp::{Add, Mul, Sub};
 
 /// Structs with field conditions: an order between two fields, and bounds of one field.
 const STRUCTS: &str = "@copy struct Q(u32 x, u32 z: z > x)\n@copy struct B(usize n: n > 0 && n <= 64)\n";
@@ -65,3 +67,48 @@ fn disjunctions_give_no_facts() {
     assert_eq!(compile("usize f(B b, usize k) { b.n * k }").checked("f"), vec![Mul]);
 }
 
+
+/// The checks that the facts leave open go to the solver: an overflow, division or bounds check whose operands some
+/// fact relates. The report lists them with the conditions the solver proved.
+#[test]
+fn the_solver_proves_what_the_facts_leave_open() {
+    // `z - x - 1`: the facts bound the difference `z - x` below by 1, but not the subtraction of 1 from it
+    let out = compile("u32 f(Q q) { q.z - q.x - 1 }");
+    assert!(out.all_unchecked("f"));
+    assert_eq!(solver_proofs(&out), [("the overflow check of `q.z - q.x - 1`", SolverProofKind::Check)]);
+    // a division by that difference
+    let out = compile("u32 f(Q q, u32 t) { t / (q.z - q.x) }");
+    assert_eq!(solver_proofs(&out), [("the division check of `t / (q.z - q.x)`", SolverProofKind::Check)]);
+    // the midpoint of two ordered bounds as an index
+    let o = compile(&format!("{W}u8 f([u8; 8] a, W w) {{ a[w.lo + (w.hi - w.lo) / 2] }}"));
+    assert!(o.all_proven("f", RtKind::BoundsCheck));
+    assert!(o.all_unchecked("f"));
+    let subjects: Vec<&str> = solver_proofs(&o).into_iter().map(|(s, _)| s).collect();
+    assert!(subjects.contains(&"the bounds check of `a[w.lo + (w.hi - w.lo) / 2]`"), "{subjects:?}");
+}
+
+/// What the solver cannot show stays checked, and without the solver the checks it proved stay too.
+#[test]
+fn the_solver_keeps_what_may_fail() {
+    // a checked `i * 5` is a multiple of 5 below the maximum: `+ 1` fits for `i64` (whose maximum is no multiple of
+    // 5), but not for `u32` (4294967295 = 5 * 858993459)
+    let src = |t: &str| format!("{t} f({t} i, u32 k: k > 0) {{ i * 5 + 1 }}");
+    assert_eq!(solver_proofs(&compile(&src("i64"))), [("the overflow check of `i * 5 + 1`", SolverProofKind::Check)]);
+    assert_eq!(compile(&src("u32")).checked("f"), vec![Mul, Add]);
+    assert_eq!(compile("u32 f(Q q) { q.z - q.x - 2 }").checked("f"), vec![Sub]);
+    // `hi - lo` is 8 for `lo = 0, hi = 8`
+    let o = compile(&format!("{W}u8 f([u8; 8] a, W w) {{ a[w.hi - w.lo] }}"));
+    assert!(!o.all_proven("f", RtKind::BoundsCheck));
+    let none = Settings { solver: SolverSettings { enabled: false, ..SolverSettings::default() }, ..HbcMode::Optimized.into() };
+    let out = run_with(&format!("{STRUCTS}u32 f(Q q) {{ q.z - q.x - 1 }}\nu8 main() {{ 0 }}"), none);
+    assert_eq!(out.checked("f"), vec![Sub]);
+    assert!(out.hbc.solver_proofs.is_empty());
+}
+
+/// Two ordered bounds of at most 8.
+const W: &str = "@copy struct W(usize lo, usize hi: lo < hi && hi <= 8)\n";
+
+/// What the solver proved, with the kind of each proof.
+fn solver_proofs(out: &Out) -> Vec<(&str, SolverProofKind)> {
+    out.hbc.solver_proofs.iter().map(|p| (p.subject.as_str(), p.kind)).collect()
+}

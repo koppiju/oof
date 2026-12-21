@@ -28,26 +28,29 @@
 
 use std::cell::OnceCell;
 
+use super::super::preconditions::arithmetic::quoted_operation;
 use super::super::ranges::ResultRanges;
 use super::super::types::TypeRel;
 use super::computed::corner_hull;
 use super::entail::Truth;
 use super::facts::{self, Fact, Facts, State, Val};
-use super::{entry_of, fields, known, solve, statement};
+use super::solver::{self, CheckGoal};
+use super::{entry_of, fields, known, query_facts, solve, statement};
+use crate::datastructures::instrumentation::{SolverProof, SolverProofKind, SolverSettings};
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{
     Body, Callee, Const, InstrId, Local, Operand, Place, Projection, RtOp, RtOpKind, Rvalue, Statement, StatementKind, TerminatorKind,
 };
-use crate::datastructures::types::conditions::{ArithOp, CmpOp};
+use crate::datastructures::types::conditions::{ArithOp, CmpOp, CondExpr, Term};
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::{IntTy, TyKind};
+use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::utils::fx_hash::FxHashMap;
 
 /// A check of a statement that the facts may prove.
 #[derive(Clone, Copy)]
 enum Check<'b> {
     /// `x / y` or `x % y` of integers: the divisor is not zero, and the quotient of signed integers fits
-    Division(&'b Operand, &'b Operand),
+    Division(ArithOp, &'b Operand, &'b Operand),
     /// `x op y` of integers (`+`, `-`, `*`, checked): the exact result fits the type
     Overflow(ArithOp, &'b Operand, &'b Operand),
     /// the bounds check `index < len` with its id
@@ -58,7 +61,9 @@ impl<'b> Check<'b> {
     /// The check of the statement, if it has one this pass decides.
     fn of(st: &'b Statement) -> Option<Check<'b>> {
         match &st.kind {
-            StatementKind::Assign(_, Rvalue::Binary(BinOp::Div | BinOp::Rem, x, y)) => Some(Check::Division(x, y)),
+            StatementKind::Assign(_, Rvalue::Binary(op @ (BinOp::Div | BinOp::Rem), x, y)) => {
+                Some(Check::Division(ArithOp::of(*op)?, x, y))
+            }
             StatementKind::Assign(_, Rvalue::Binary(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), x, y)) => {
                 Some(Check::Overflow(ArithOp::of(*op)?, x, y))
             }
@@ -73,10 +78,53 @@ impl<'b> Check<'b> {
         matches!(self, Check::Division(..))
     }
 
+    /// Whether the check passes in the state `s`: `Some(false)` if the facts show it, `Some(true)` if only the solver
+    /// does (with `solver`, for the checks the facts leave open), `None` if neither does.
+    fn decide(self, cx: &Facts, s: &State, solver: Option<SolverSettings>) -> Option<bool> {
+        if self.passes(cx, s) {
+            return Some(false);
+        }
+        self.passes_by_solver(cx, s, solver?).then_some(true)
+    }
+
+    /// Whether the solver shows that the check passes in the state `s`, from the facts about its operands: the
+    /// arithmetic of a division or an overflow check is defined ([`solver::CheckGoal::Defined`], the exact semantics of
+    /// the checked operation), the index of a bounds check is below the length. Only checks whose operands some fact
+    /// relates are sent ([`solver::proves_check`]).
+    fn passes_by_solver(self, cx: &Facts, s: &State, settings: SolverSettings) -> bool {
+        let (Check::Division(_, x, y) | Check::Overflow(_, x, y) | Check::Bounds(_, x, y)) = self;
+        let (Some(vx), Some(vy)) = (operand_val(cx, s, x), operand_val(cx, s, y)) else { return false };
+        let (Some(tx), Some(ty)) = (operand_term(cx, s, x), operand_term(cx, s, y)) else { return false };
+        let mut facts = query_facts(cx, s, &[&vx, &vy], &[]);
+        // (in order and once each: the query's text is the key of the solver's cache)
+        facts.sort();
+        facts.dedup();
+        match self {
+            Check::Division(op, ..) | Check::Overflow(op, ..) => {
+                let Some(int) = operation_ty(cx, x, y) else { return false };
+                let term = Term::Arith { op, lhs: Box::new(tx), rhs: Box::new(ty), ty: int };
+                solver::proves_check(cx, s, &facts, CheckGoal::Defined(&term), settings)
+            }
+            Check::Bounds(..) => {
+                let below = CondExpr::Cmp(CmpOp::Lt, tx, ty);
+                solver::proves_check(cx, s, &facts, CheckGoal::Holds(&below), settings)
+            }
+        }
+    }
+
+    /// What the report calls the check of the operation `text` (`` `a * b` ``).
+    fn subject(self, text: &str) -> String {
+        match self {
+            Check::Division(..) => format!("the division check of {text}"),
+            Check::Overflow(..) => format!("the overflow check of {text}"),
+            Check::Bounds(..) => format!("the bounds check of {text}"),
+        }
+    }
+
     /// Whether the check passes in the state `s`.
     fn passes(self, cx: &Facts, s: &State) -> bool {
         match self {
-            Check::Division(x, y) => division_cannot_fail(cx, s, x, y),
+            Check::Division(_, x, y) => division_cannot_fail(cx, s, x, y),
             Check::Overflow(op, x, y) => cannot_overflow(cx, s, op, x, y),
             Check::Bounds(_, index, len) => below(cx, s, index, len),
         }
@@ -88,29 +136,53 @@ impl<'b> Check<'b> {
 pub(crate) struct ProvenChecks {
     /// the bounds checks (instrumentation sites: the caller marks them proven and erases them)
     pub bounds: Vec<InstrId>,
+    /// the checks that only the solver proved (D216), for the report
+    pub by_solver: Vec<SolverProof>,
+}
+
+/// A check that the facts prove: its position (block, statement), and whether only the solver proved it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Proven {
+    at: (usize, usize),
+    by_solver: bool,
 }
 
 /// Turns the integer divisions, remainders, sums, differences and products whose checks the facts prove into
 /// [`Rvalue::UncheckedBinary`], with the result range summaries `results` (`n / count()` of a `count` that returns
-/// at least 1), and returns the bounds checks they prove.
-pub(crate) fn elide_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>, results: &ResultRanges) -> ProvenChecks {
+/// at least 1), and returns the bounds checks they prove. The checks the facts leave open go to the solver (`solver`),
+/// in the program's own functions (the library's checks are left to the facts: they are not reported).
+pub(crate) fn elide_checks(
+    rel: &TypeRel,
+    bodies: &mut FxHashMap<DefId, Body>,
+    results: &ResultRanges,
+    solver: SolverSettings,
+) -> ProvenChecks {
     let entries = OnceCell::new();
     let mut found = ProvenChecks::default();
-    let mut proven: Vec<(DefId, Vec<(usize, usize)>)> = Vec::new();
+    let mut proven: Vec<(DefId, Vec<Proven>)> = Vec::new();
     for d in super::super::sorted_defs(bodies) {
         let body = &bodies[&d];
+        let module = rel.tcx.def_module(d);
+        let program = rel.tcx.program;
+        let solver = (!program.module(module).is_library()).then_some(solver);
         let entry = || entry_of(&entries, rel, bodies, d);
-        let sites = proven_checks(rel, body, Some(results), true, entry);
-        for &(b, i) in &sites {
-            if let Some(Check::Bounds(id, ..)) = Check::of(&body.blocks[b].statements[i]) {
+        let sites = proven_checks(rel, body, Some(results), Scope::All { solver }, entry);
+        for p in &sites {
+            let st = &body.blocks[p.at.0].statements[p.at.1];
+            let Some(check) = Check::of(st) else { continue };
+            if let Check::Bounds(id, ..) = check {
                 found.bounds.push(id);
+            }
+            if p.by_solver {
+                let subject = check.subject(&quoted_operation(&program.module(module).source, st.origin.span));
+                found.by_solver.push(SolverProof { item: d, span: st.origin.span, subject, kind: SolverProofKind::Check });
             }
         }
         proven.push((d, sites));
     }
     for (d, sites) in proven {
         let body = bodies.get_mut(&d).expect("a body of the program");
-        for (b, i) in sites {
+        for Proven { at: (b, i), .. } in sites {
             let StatementKind::Assign(_, rv) = &mut body.blocks[b].statements[i].kind else { continue };
             if let Rvalue::Binary(op, x, y) = rv {
                 *rv = Rvalue::UncheckedBinary(*op, x.clone(), y.clone());
@@ -123,43 +195,56 @@ pub(crate) fn elide_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>, r
 /// Whether the division (or remainder) of the statement `statement` of the block `block` of `body` cannot fail, by
 /// the facts of the body alone (for the search of missing preconditions, D242).
 pub(crate) fn proves_division(rel: &TypeRel, body: &Body, block: usize, statement: usize) -> bool {
-    proven_checks(rel, body, None, false, State::default).contains(&(block, statement))
+    let proven = proven_checks(rel, body, None, Scope::Divisions, State::default);
+    proven.iter().any(|p| p.at == (block, statement))
 }
 
-/// The positions (block, statement) of the checks of the body that the facts prove: its divisions, and with
-/// `others` its overflow and bounds checks if the body has facts of conditions ([`condition_facts`]). With the
-/// result range summaries `results` if given; `entry`: the facts the body starts with, asked for only if the body is
-/// analysed.
+/// Which checks [`proven_checks`] decides.
+#[derive(Clone, Copy)]
+enum Scope {
+    /// the divisions, by the facts alone (for the search of missing preconditions)
+    Divisions,
+    /// the divisions, and the overflow and bounds checks of a body with facts of conditions ([`condition_facts`]);
+    /// with `solver`, the solver decides what the facts leave open
+    All { solver: Option<SolverSettings> },
+}
+
+/// The checks of the body in `scope` that the facts prove, with the result range summaries `results` if given;
+/// `entry`: the facts the body starts with, asked for only if the body is analysed.
 fn proven_checks(
     rel: &TypeRel,
     body: &Body,
     results: Option<&ResultRanges>,
-    others: bool,
+    scope: Scope,
     entry: impl FnOnce() -> State,
-) -> Vec<(usize, usize)> {
+) -> Vec<Proven> {
     let cx = Facts::new(rel, body);
     let cx = &match results {
         Some(results) => cx.with_result_ranges(results),
         None => cx,
     };
-    let others = others && condition_facts(cx);
+    let (others, solver) = match scope {
+        Scope::Divisions => (false, None),
+        Scope::All { solver } => (condition_facts(cx), solver),
+    };
     let wanted = move |st: &Statement| Check::of(st).is_some_and(|c| others || c.is_division());
     let checks = || {
         body.blocks.iter().enumerate().flat_map(move |(b, bb)| {
             bb.statements.iter().enumerate().filter(move |(_, st)| wanted(st)).map(move |(i, st)| ((b, i), st))
         })
     };
+    let by_facts = |at| Proven { at, by_solver: false };
     if checks().next().is_none() {
         return Vec::new();
     }
     // (a body whose checks are all divisions that cannot fail in any state is not analysed: the analysis would prove
     // all of them)
     let anywhere = |st: &Statement| match Check::of(st) {
-        Some(Check::Division(x, y)) => division_cannot_fail_anywhere(cx, x, y),
+        Some(Check::Division(_, x, y)) => division_cannot_fail_anywhere(cx, x, y),
         _ => false,
     };
     if checks().all(|(_, st)| anywhere(st)) {
-        return checks().map(|(at, _)| at).collect();
+        return checks().map(|(at, _)| by_facts(at)).collect();
     }
     let mut ins = solve(cx, entry());
     let mut proven = Vec::new();
@@ -169,12 +254,13 @@ fn proven_checks(
         // a block that is not reached (the facts show the branch to it not to be taken, as the other arm of
         // `if num::is_signed[T]()` in an instance) runs no check
         let Some(mut s) = ins[b].take() else {
-            proven.extend(bb.statements.iter().enumerate().filter(|(_, st)| wanted(st)).map(|(i, _)| (b, i)));
+            proven.extend(bb.statements.iter().enumerate().filter(|(_, st)| wanted(st)).map(|(i, _)| by_facts((b, i))));
             continue;
         };
         for (i, st) in bb.statements[..=last].iter().enumerate() {
-            if wanted(st) && Check::of(st).is_some_and(|c| c.passes(cx, &s)) {
-                proven.push((b, i));
+            let decided = Check::of(st).filter(|_| wanted(st)).and_then(|c| c.decide(cx, &s, solver));
+            if let Some(by_solver) = decided {
+                proven.push(Proven { at: (b, i), by_solver });
             }
             statement(cx, &mut s, &st.kind);
         }
@@ -290,13 +376,37 @@ fn below(cx: &Facts, s: &State, index: &Operand, len: &Operand) -> bool {
 
 /// The integer type of the operation `x op y`, if it computes with integers.
 fn operation_int(cx: &Facts, x: &Operand, y: &Operand) -> Option<IntTy> {
-    let int = |o: &Operand| match o {
+    match cx.rel.kind(operation_ty(cx, x, y)?) {
+        TyKind::Int(it) => Some(*it),
+        _ => None,
+    }
+}
+
+/// The type of the operation `x op y` (that of its operands).
+fn operation_ty(cx: &Facts, x: &Operand, y: &Operand) -> Option<TyId> {
+    operand_ty(cx, x).or_else(|| operand_ty(cx, y))
+}
+
+/// The type of an integer constant or of a place.
+fn operand_ty(cx: &Facts, o: &Operand) -> Option<TyId> {
+    match o {
         Operand::Const(Const::Int { ty, .. }) => Some(*ty),
         Operand::Copy(p) | Operand::Move(p) => cx.rel.place_ty(&cx.body.locals, p),
         _ => None,
-    };
-    match cx.rel.kind(int(x).or_else(|| int(y))?) {
-        TyKind::Int(it) => Some(*it),
-        _ => None,
+    }
+}
+
+/// The operand as a term for the solver: an integer constant, or the place it reads (named as for
+/// [`operand_val`]).
+fn operand_term(cx: &Facts, s: &State, o: &Operand) -> Option<Term<Place>> {
+    let ty = operand_ty(cx, o)?;
+    match o {
+        Operand::Const(c) => match facts::const_val(c)? {
+            Val::Int(value) => Some(Term::Int { value, ty }),
+            _ => None,
+        },
+        Operand::Copy(p) | Operand::Move(p) => {
+            Some(Term::Place { base: same_indices(s, &cx.normalize(s, p)), path: Vec::new(), ty })
+        }
     }
 }

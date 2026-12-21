@@ -38,21 +38,22 @@ pub(super) const GOAL: &str = "goal";
 /// (with the ranges of the integers), the assertions of the facts and the definition of the proposition [`GOAL`].
 /// `None` if the solver could not decide more than the fact engine: no comparison of the obligation is translated,
 /// or nothing is known about its values (no fact and no arithmetic, whose definedness alone may need the types'
-/// ranges).
-pub(super) fn query(cx: &Facts, s: &State, facts: &[Fact], cond: &CondExpr<Place>) -> Option<String> {
+/// ranges). With `needs_facts` also if no fact relates to its values (the fact engine knows the types' ranges).
+pub(super) fn query(cx: &Facts, s: &State, facts: &[Fact], cond: &CondExpr<Place>, needs_facts: bool) -> Option<String> {
     let mut t = Translation::new(cx, s);
     let goal = t.cond(cond);
     if t.translated == 0 {
         return None;
     }
-    let defined = std::mem::take(&mut t.defined);
-    let goal = if defined.is_empty() { goal } else { format!("(and {} {goal})", defined.join(" ")) };
-    let relevant = relevant_facts(facts, &t.mentioned);
-    if relevant.is_empty() && !t.arithmetic {
-        return None;
-    }
-    let assertions: Vec<String> = relevant.into_iter().filter_map(|f| t.fact(f)).collect();
-    Some(t.finish(&assertions, &goal))
+    t.assemble(facts, goal, needs_facts)
+}
+
+/// The query whether the arithmetic of the term `term` is defined (none of its checked operations panics) under the
+/// facts `facts` at the point with the state `s`; `None` if it cannot be translated or no fact relates to its values.
+pub(super) fn definedness_query(cx: &Facts, s: &State, facts: &[Fact], term: &Term<Place>) -> Option<String> {
+    let mut t = Translation::new(cx, s);
+    t.term(term)?;
+    t.assemble(facts, "true".to_string(), true)
 }
 
 /// The facts that share a value with the obligation (whose values are `mentioned`), directly or through other such
@@ -179,6 +180,20 @@ impl<'a, 'r> Translation<'a, 'r> {
             defined: Vec::new(),
             mentioned: FxHashSet::default(),
         }
+    }
+
+    /// The query of the goal `goal` (with the definedness of the arithmetic translated so far) under the facts among
+    /// `facts` that relate to the values translated; `None` if there are none and the goal has no arithmetic, or
+    /// `needs_facts`.
+    fn assemble(mut self, facts: &[Fact], goal: String, needs_facts: bool) -> Option<String> {
+        let defined = std::mem::take(&mut self.defined);
+        let goal = if defined.is_empty() { goal } else { format!("(and {} {goal})", defined.join(" ")) };
+        let relevant = relevant_facts(facts, &self.mentioned);
+        if relevant.is_empty() && (needs_facts || !self.arithmetic) {
+            return None;
+        }
+        let assertions: Vec<String> = relevant.into_iter().filter_map(|f| self.fact(f)).collect();
+        Some(self.finish(&assertions, &goal))
     }
 
     /// The text of the query: declarations, facts and the definition of the goal.

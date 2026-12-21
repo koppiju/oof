@@ -7,13 +7,17 @@
 //! negation are unsatisfiable, and *fails* if the facts and the obligation are; anything else, also a resource limit
 //! that runs out, leaves it unknown.
 //!
+//! The runtime checks that the facts leave open in functions with facts of conditions ([`super::checks`]) are sent
+//! as well ([`proves_check`]): an overflow or division check is removed if the arithmetic of its operation is defined
+//! under the facts, a bounds check if its index is below the length.
+//!
 //! *Determinism.* Each query runs in a fresh z3 context with z3's resource limit (`rlimit`, counted in z3's steps,
 //! [`SolverSettings::rlimit`]), never with a time limit: the verdict depends on the query and the limit only, never
 //! on the load of the machine. Verdicts are cached by the query's text (within the process: the language server
 //! checks the same bodies again and again).
 //!
-//! *Trust.* A proof by the solver relies on z3 and on this translation; the report lists every obligation proven
-//! this way as its own class ([`crate::datastructures::instrumentation::SolverProof`]).
+//! *Trust.* A proof by the solver relies on z3 and on this translation; the report lists every obligation and every
+//! check proven this way as its own class ([`crate::datastructures::instrumentation::SolverProof`]).
 
 mod backend;
 mod smt;
@@ -25,7 +29,7 @@ use super::entail::Truth;
 use super::facts::{Fact, Facts, State};
 use crate::datastructures::instrumentation::SolverSettings;
 use crate::datastructures::ir::mir::Place;
-use crate::datastructures::types::conditions::CondExpr;
+use crate::datastructures::types::conditions::{CondExpr, Term};
 use crate::utils::fx_hash::FxHashMap;
 
 /// The verdicts of the queries decided so far, by resource limit and query text.
@@ -40,7 +44,33 @@ pub(super) fn decide(cx: &Facts, s: &State, facts: &[Fact], cond: &CondExpr<Plac
     if !settings.enabled {
         return Truth::Unknown;
     }
-    let Some(query) = translate::query(cx, s, facts, cond) else { return Truth::Unknown };
+    run(translate::query(cx, s, facts, cond, false), settings)
+}
+
+/// What a runtime check needs ([`proves_check`]).
+pub(super) enum CheckGoal<'a> {
+    /// the condition holds (`index < len`)
+    Holds(&'a CondExpr<Place>),
+    /// the arithmetic of the term is defined: its checked operations do not panic
+    Defined(&'a Term<Place>),
+}
+
+/// Whether the goal of a runtime check holds under `facts` (as for [`decide`]). Only a check whose values some fact
+/// relates is sent: without facts the solver would only know the ranges of the types, which the fact engine knows.
+pub(super) fn proves_check(cx: &Facts, s: &State, facts: &[Fact], goal: CheckGoal, settings: SolverSettings) -> bool {
+    if !settings.enabled {
+        return false;
+    }
+    let query = match goal {
+        CheckGoal::Holds(cond) => translate::query(cx, s, facts, cond, true),
+        CheckGoal::Defined(term) => translate::definedness_query(cx, s, facts, term),
+    };
+    run(query, settings) == Truth::Holds
+}
+
+/// The verdict of the query (unknown without one), from the cache or from z3.
+fn run(query: Option<String>, settings: SolverSettings) -> Truth {
+    let Some(query) = query else { return Truth::Unknown };
     let key = (settings.rlimit, query);
     if let Some(truth) = CACHE.lock().ok().and_then(|c| c.get(&key).copied()) {
         return truth;

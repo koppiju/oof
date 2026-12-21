@@ -556,17 +556,21 @@ and counted among the eliminated operations.
 
 *Since 0.2.6, preview* (D216). A [condition](../conditions.md) that only the [solver](../conditions.md#the-solver)
 proved costs nothing at run time either, but its proof relies on z3 rather than on the compiler's own facts. The
-report therefore lists every such condition as a class of its own, after the entries, one line each with the
-function that must satisfy it, where, and what was proven:
+same holds for an overflow, division or bounds check the solver removed
+([Checks](../conditions.md#the-solver)). The report therefore lists every such condition and check as a class of
+its own, after the entries, one line each with the function, where, and what was proven:
 
 ```text
 proven by the solver (z3)
   tile            area.oof:4:31: the precondition `w * h <= 10000` of `area`
+  mid             area.oof:9:5: the bounds check of `a[w.lo + (w.hi - w.lo) / 2]`
 ```
 
-The summary ends with their number (`; 1 condition proven by the solver`), the JSON report lists them in
-`solver_proven` (`item`, `location`, `condition`) and counts them in `summary.solver_proven`. They are no runtime
-operations, so they are not among the instrumented or eliminated ones. With `--solver=none` the list is empty and
+The summary ends with their numbers (`; 1 condition and 1 check proven by the solver`), the JSON report lists them
+in `solver_proven` (`item`, `location`, `condition`, and `kind`: `condition` or `check`) and counts them in
+`summary.solver_proven`, the checks among them in `summary.solver_proven_checks`. Conditions are no runtime
+operations, so they are not among the instrumented or eliminated ones; a bounds check the solver proved is also
+counted among the eliminated operations, like every proven check. With `--solver=none` the list is empty and
 the obligations are errors instead.
 
 ## Summary

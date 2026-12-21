@@ -29,7 +29,7 @@ use crate::datastructures::capabilities::Capability;
 use crate::datastructures::instrumentation::{
     CheckRef, Classified, EntryFix, EntryKind, HbcMode, InstrTable, Insertion, ItemReport, LibrarySite, LockBlock, Reason,
     ReasonKind, Report, ReportEntry, ReportErrorRelease, ReportLock, ReportLockTarget, ReportSolverProof, ReportSummary,
-    SiteRole, SolverProof, SubsumedCheck, Verdict, needed_by,
+    SiteRole, SolverProof, SolverProofKind, SubsumedCheck, Verdict, needed_by,
 };
 use crate::datastructures::ir::hir::{self, ExprKind};
 use crate::datastructures::ir::mir::{Body, ErrorRelease, InstrId, RtKind};
@@ -179,6 +179,7 @@ pub fn build(
     summary.subsumed = subsumed.len();
     let solver_proven = solver_proofs(program, &hbc.solver_proofs);
     summary.solver_proven = solver_proven.len();
+    summary.solver_proven_checks = solver_proven.iter().filter(|p| p.kind == SolverProofKind::Check).count();
     let locks = lock_blocks(program, table);
     // the full list of the arithmetic checks comes with the full report
     let group_arithmetic = !explicit;
@@ -355,7 +356,7 @@ fn subsumed_checks(program: &Program, table: &InstrTable) -> Vec<SubsumedCheck> 
         .collect()
 }
 
-/// The conditions proven by the solver, in the order of their functions and positions.
+/// The conditions and checks proven by the solver, in the order of their functions and positions.
 fn solver_proofs(program: &Program, proofs: &[SolverProof]) -> Vec<ReportSolverProof> {
     let mut proofs: Vec<&SolverProof> = proofs.iter().collect();
     proofs.sort_by_key(|p| (p.item, p.span.lo));
@@ -365,6 +366,7 @@ fn solver_proofs(program: &Program, proofs: &[SolverProof]) -> Vec<ReportSolverP
             item: item_path(program, p.item),
             location: format!("{file}:{line}:{col}"),
             condition: p.subject.clone(),
+            kind: p.kind,
         }
     };
     proofs.into_iter().map(entry).collect()

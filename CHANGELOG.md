@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The solver for runtime checks (D216, 0.2.6 preview): the overflow, division and bounds checks that the facts of
+  the conditions leave open go to z3 too, in the functions that have such facts, with the facts about their operands:
+  `q.z - q.x - 1` with `z > x`, `t / (q.z - q.x)` and the midpoint `a[w.lo + (w.hi - w.lo) / 2]` of two ordered
+  bounds need no checks. The report lists them as `the overflow check of ..` among what the solver proved, and the
+  summary counts conditions and checks apart (`summary.solver_proven_checks` in JSON).
 - Conditions in overflow and bounds checks (0.2.0 preview): the facts that prove conditions now also remove the
   overflow and bounds checks the range and bounds analyses leave, in functions that have facts only conditions give
   (preconditions, conditions of variables, fields and globals, `@pure` calls, postconditions). With `struct Q(u32 x,

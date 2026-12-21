@@ -163,12 +163,17 @@ pub fn summary(sum: &ReportSummary) -> String {
     )
 }
 
-/// `; 2 conditions proven by the solver` if the solver proved any, else empty.
+/// `; 2 conditions and 1 check proven by the solver` if the solver proved any, else empty.
 fn solver_note(sum: &ReportSummary) -> String {
-    match sum.solver_proven {
-        0 => String::new(),
-        n => format!("; {} proven by the solver", plural(n, "condition", "conditions")),
-    }
+    let conditions = sum.solver_proven - sum.solver_proven_checks;
+    let checks = sum.solver_proven_checks;
+    let proven = match (conditions, checks) {
+        (0, 0) => return String::new(),
+        (n, 0) => plural(n, "condition", "conditions"),
+        (0, k) => plural(k, "check", "checks"),
+        (n, k) => format!("{} and {}", plural(n, "condition", "conditions"), plural(k, "check", "checks")),
+    };
+    format!("; {proven} proven by the solver")
 }
 
 /// ` (+5 for explicit operations, see --report=all)`: the bookkeeping of the operations the program writes itself
