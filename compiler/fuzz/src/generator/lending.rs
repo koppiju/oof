@@ -11,6 +11,7 @@
 //!
 //! The scenarios draw from a random stream of their own, so that the rest of a program does not depend on them.
 
+use super::script::{Script, Writes};
 use crate::rng::Rng;
 
 /// The items every program with lending scenarios declares.
@@ -50,31 +51,16 @@ pub(super) const LENDING_HELPERS: &[&str] = &[
 /// One scenario being generated.
 struct Scenario {
     rng: Rng,
-    lines: Vec<String>,
-    indent: usize,
-    fresh: usize,
+    script: Script,
+}
+
+impl Writes for Scenario {
+    fn script(&mut self) -> &mut Script {
+        &mut self.script
+    }
 }
 
 impl Scenario {
-    fn line(&mut self, text: impl AsRef<str>) {
-        self.lines.push(format!("{}{}", "    ".repeat(self.indent), text.as_ref()));
-    }
-
-    fn open(&mut self, header: impl AsRef<str>) {
-        self.line(format!("{} {{", header.as_ref()));
-        self.indent += 1;
-    }
-
-    fn close(&mut self) {
-        self.indent -= 1;
-        self.line("}");
-    }
-
-    fn fresh(&mut self, prefix: &str) -> String {
-        self.fresh += 1;
-        format!("{prefix}{}", self.fresh)
-    }
-
     fn value(&mut self) -> usize {
         self.rng.range(1, 99)
     }
@@ -198,7 +184,7 @@ pub(super) fn scenarios(seed: u64, percent: usize) -> Vec<Vec<String>> {
 
 /// The function `i32 ld_run<n>()` of one scenario.
 fn scenario(rng: Rng, n: usize) -> Vec<String> {
-    let mut s = Scenario { rng, lines: Vec::new(), indent: 1, fresh: 0 };
+    let mut s = Scenario { rng, script: Script::body() };
     s.line("mut i32 cs = 0");
     s.line("mut st := LdS(LdT::Br(new [LdT::Lf(1), LdT::Bx(LdP(none, 2))]), 0)");
     s.line("h := &mut st");
@@ -208,8 +194,5 @@ fn scenario(rng: Rng, n: usize) -> Vec<String> {
     }
     s.add("ld_look(h)");
     s.line("cs");
-    let mut out = vec![format!("i32 ld_run{n}() {{")];
-    out.append(&mut s.lines);
-    out.push("}".to_string());
-    out
+    s.script.function(&format!("i32 ld_run{n}()"))
 }

@@ -26,6 +26,7 @@ mod items;
 mod lending;
 mod mirrors;
 mod scope;
+mod script;
 mod stmt;
 mod tuples;
 pub mod types;
