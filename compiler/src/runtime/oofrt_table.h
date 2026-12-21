@@ -81,6 +81,47 @@ static inline uint64_t *oofrt_column_cell(oofrt_header *h, uint64_t **column) {
     return &(cells ? cells : oofrt_leaf_column(column))[oofrt_granule_of(h)];
 }
 
+/* Handing the cells of a granule over between threads. The storage of a root that ends on one thread may become a
+ * root of another thread: the allocator gives a freed block to another thread, a granule of a stack belongs to a new
+ * thread. The thread that leaves the root writes its cells last before the storage goes back (`oofrt_root_leave` runs
+ * before `free`), the thread that enters the next root writes them first after it got the storage (`oofrt_root_enter`
+ * runs after `malloc`), and what hands the storage over orders the two: C11 makes every deallocation synchronize with
+ * the next allocation of the same memory (7.22.3), and a thread's stack is reused only after it was joined. These
+ * plain writes are therefore no data race. ThreadSanitizer sees the synchronization of `pthread_join` but not that of
+ * the allocator, whose locks it does not instrument: it would report the writes of the cells of a reused block as a
+ * race. So in programs built with it the leave releases the granule's cell and the enter acquires it, which makes
+ * exactly this order visible; everywhere else the two are nothing. */
+#if defined(__SANITIZE_THREAD__)
+#define OOFRT_TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define OOFRT_TSAN 1
+#endif
+#endif
+
+#ifdef OOFRT_TSAN
+void __tsan_acquire(void *addr);
+void __tsan_release(void *addr);
+#endif
+
+/* the cell `cell` is given up: the last write of this thread to it before its storage goes back */
+static inline void oofrt_cell_handed_over(void *cell) {
+#ifdef OOFRT_TSAN
+    __tsan_release(cell);
+#else
+    (void)cell;
+#endif
+}
+
+/* the cell `cell` is taken over: what the thread that handed it over wrote happens before what follows */
+static inline void oofrt_cell_taken_over(void *cell) {
+#ifdef OOFRT_TSAN
+    __tsan_acquire(cell);
+#else
+    (void)cell;
+#endif
+}
+
 #define OOFRT_ROOT_START 0x80
 
 /* Whether a context has been started. Until then one thread changes the bitmaps; from then on roots of several
@@ -119,10 +160,11 @@ static inline void oofrt_root_enter(void *start, size_t size) {
     }
     oofrt_mark_word(&leaf->covered[first / 64], oofrt_bits(first % 64, last % 64), true);
     oofrt_mark_word(&leaf->starts[first / 64], oofrt_bits(first % 64, first % 64), true);
+    oofrt_cell_taken_over(&leaf->counts[first]);
     leaf->counts[first] = OOFRT_ROOT_START;
 }
 
-/* clears the cells of the root starting in the granule `g` of `leaf` */
+/* clears the cells of the root starting in the granule `g` of `leaf` and hands them over */
 static inline void oofrt_root_clear(oofrt_leaf *leaf, size_t g) {
     leaf->counts[g] = 0;
     uint64_t *columns[] = {oofrt_column(&leaf->views), oofrt_column(&leaf->owners), oofrt_column(&leaf->wide)};
@@ -131,6 +173,7 @@ static inline void oofrt_root_clear(oofrt_leaf *leaf, size_t g) {
             columns[i][g] = 0;
         }
     }
+    oofrt_cell_handed_over(&leaf->counts[g]);
 }
 
 /* The storage of the root starting at `start` ends: clears its metadata. Inline if the word of the bitmaps with

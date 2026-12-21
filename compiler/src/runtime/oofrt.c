@@ -190,8 +190,10 @@ void oofrt_root_enter_far(void *start, size_t size) {
         oofrt_mark(leaf->covered, from, to, true);
         if (starts_here) {
             oofrt_mark(leaf->starts, from, from, true);
+            oofrt_cell_taken_over(&leaf->counts[from]);
             leaf->counts[from] = OOFRT_ROOT_START;
         } else {
+            oofrt_cell_taken_over(&leaf->spill);
             leaf->spill = start;
         }
     }
@@ -232,6 +234,7 @@ void oofrt_root_leave_far(void *start) {
             return;
         }
         leaf->spill = NULL;
+        oofrt_cell_handed_over(&leaf->spill);
         g = 0;
     }
 }
