@@ -11,6 +11,7 @@
 //! Arithmetic of literals only is folded here, and must be defined (fit into its type, no division by zero).
 
 mod calls;
+mod measures;
 
 use std::cell::RefCell;
 
@@ -76,9 +77,16 @@ pub(super) type Lowered<T> = Result<T, Reported>;
 /// The `what` of the scope of a postcondition (D214).
 const POSTCONDITION: &str = "a postcondition";
 
+/// The `what` of the scope of a measure (`decreases e`).
+pub(super) const MEASURE: &str = "a measure";
+
 /// What a condition may contain (a note of the errors about the parts outside of it).
 fn fragment(scope: &CondScope) -> &'static str {
-    if scope.locals.is_some() {
+    if scope.what == MEASURE {
+        "a measure is an unsigned integer computed from the variables visible where it is written (a function's: its \
+         parameters), also their fields and `.len`, and literals, with `+`, `-`, `*`, `/` and `%`; the program \
+         computes it where the compiler cannot prove that it decreases, so it must stay in this fragment"
+    } else if scope.locals.is_some() {
         "a condition proven where it is written can compare the variables visible there (also their fields and \
          `.len`), literals, globals, results of `@pure` functions and integer values computed from them with `+`, `-`, \
          `*`, `/`, `%`, using `==`, `!=`, `<`, `<=`, `>`, `>=`, and combine comparisons with `&&`, `||` and `!`; the \
@@ -110,7 +118,7 @@ impl Checker<'_> {
         defs.sort();
         for def in defs {
             let f = self.fn_items[&def].f;
-            if f.sig.params.iter().all(|p| p.cond.is_none()) && f.sig.ensure.is_none() {
+            if f.sig.params.iter().all(|p| p.cond.is_none()) && f.sig.ensure.is_none() && f.sig.decreases.is_none() {
                 continue;
             }
             self.enter_fn(def);
@@ -120,6 +128,10 @@ impl Checker<'_> {
                 if let Some(param) = self.fns.get_mut(&def).and_then(|s| s.params.get_mut(i)) {
                     param.cond = cond;
                 }
+            }
+            if let Some(e) = &f.sig.decreases {
+                let measure_scope = self.param_scope(def, &f.sig);
+                self.function_measure(def, e, measure_scope);
             }
             if let Some(e) = &f.sig.ensure {
                 let post = self.postcondition(def, f, e, scope);
@@ -263,9 +275,13 @@ impl Checker<'_> {
     /// reporting why it is not a valid condition.
     pub(super) fn lower_condition(&mut self, e: &ast::Expr, scope: &CondScope) -> Option<Condition> {
         let expr = self.cond_expr(e, scope).ok()?;
+        Some(Condition { expr, span: e.span, text: self.written_text(e.span) })
+    }
+
+    /// The source text at `span` (of the current module) on one line, as a condition or measure is shown.
+    pub(super) fn written_text(&self, span: Span) -> String {
         let source = &self.program.module(self.module).source;
-        let text = source.get(e.span.lo..e.span.hi).unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
-        Some(Condition { expr, span: e.span, text })
+        source.get(span.lo..span.hi).unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
     /// The conditions of the parameters of a function type `fn R (A a: cond, ..)` (empty if there are none), and the

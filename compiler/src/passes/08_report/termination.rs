@@ -37,7 +37,12 @@
 //!   advice inside either; a call of it is a site of the caller. (A `never` function that is proven to halt, such
 //!   as one that only panics or exits, is like every other function.)
 //!
-//! Not covered yet: loops that walk links, `decreases`, cycles of several functions without a stack measure.
+//! **Measures** (`decreases e`, *since 0.2.8*): a loop or a function that calls itself with a measure is proven.
+//! Every iteration (every recursive call) checks that the measure decreased, statically where hybrid borrow checking
+//! proves it, at run time otherwise (the check `M`, reported like the checks of hybrid borrow checking): either way the
+//! measure, an unsigned integer, decreases strictly, so the loop (the chain of calls) is finite or panics.
+//!
+//! Not covered yet: loops that walk links, cycles of several functions without a stack measure.
 
 mod calls;
 mod declared;
@@ -150,6 +155,8 @@ enum RecursionProof {
     Decreasing,
     /// by descent in the ownership forest
     Structural,
+    /// by the measure the function declares (`decreases e`), checked before every recursive call
+    Declared,
 }
 
 /// The counts of the report.
@@ -168,6 +175,8 @@ pub struct Stats {
     /// by a decreasing unsigned parameter without a known bound
     pub recursions_decreasing: usize,
     pub recursions_structural: usize,
+    /// by a declared measure (`decreases e`)
+    pub recursions_declared: usize,
     /// the sites by kind
     pub sites: BTreeMap<String, usize>,
 }
@@ -275,6 +284,7 @@ fn sites(
             Ok(RecursionProof::Measured) => out.stats.recursions_measured += 1,
             Ok(RecursionProof::Decreasing) => out.stats.recursions_decreasing += 1,
             Ok(RecursionProof::Structural) => out.stats.recursions_structural += 1,
+            Ok(RecursionProof::Declared) => out.stats.recursions_declared += 1,
             Err(why) => {
                 for k in &cycle {
                     let f = defs[*k];
@@ -348,8 +358,10 @@ struct Found {
 /// A depth that the stack analysis proves (`hbc::stack`: a parameter decreasing to a known bound, or a cursor
 /// measure over fields that the input bounds) ends it, as every activation runs its loops and other calls to their
 /// end. That holds only for the calls the stack analysis sees: calls by name, not destructions or tasks among the
-/// functions of the cycle (`hidden`: there are such). Without such a bound, one function that calls itself is proven by a decreasing unsigned
-/// parameter or by descent along owners ([`descent`]).
+/// functions of the cycle (`hidden`: there are such). Without such a bound, one function that calls itself is proven
+/// by the measure it declares (if every call of itself checks it: calls by name do, calls through a function
+/// pointer do not), a decreasing unsigned parameter or by descent
+/// along owners ([`descent`]).
 fn recursion_proof(
     rel: &TypeRel,
     bodies: &FxHashMap<DefId, Body>,
@@ -372,6 +384,22 @@ fn recursion_proof(
     }
     let [f] = funcs else { return Err(unproven) };
     let body = &bodies[f];
+    let declared = rel.tcx.typed.fns.get(f).is_some_and(|s| s.decreases.is_some());
+    if declared && self_calls_checked(body, *f) {
+        return Ok(RecursionProof::Declared);
+    }
+    let bypassed = |why| if declared { Kind::Recursion(NoDescent::MeasureBypassed) } else { why };
+    other_recursion_proof(rel, body, assumptions, installers).map_err(bypassed)
+}
+
+/// The proof of the recursion of the one function of `body` other than by a declared measure: a decreasing
+/// unsigned parameter or a descent along owners.
+fn other_recursion_proof(
+    rel: &TypeRel,
+    body: &Body,
+    assumptions: Assumptions,
+    installers: &FxHashSet<DefId>,
+) -> Result<RecursionProof, Kind> {
     if !decreasing_parameters(rel, body).is_empty() {
         Ok(RecursionProof::Decreasing)
     } else if !assumptions.cycle_checks {
@@ -379,6 +407,17 @@ fn recursion_proof(
     } else {
         Descent { rel, body, installers }.parameter().map(|_| RecursionProof::Structural).map_err(Kind::Recursion)
     }
+}
+
+/// Whether every call of `f` itself in its body checks its measure (`Body::measured_calls`): a call through a
+/// function pointer that hybrid borrow checking resolved to `f` (`p := f; p(n + 1)`) checks nothing.
+fn self_calls_checked(body: &Body, f: DefId) -> bool {
+    body.blocks.iter().all(|bb| match &bb.terminator.kind {
+        TerminatorKind::Call { callee: Callee::Fn(g), .. } if *g == f => {
+            body.measured_calls.contains(&bb.terminator.origin.span)
+        }
+        _ => true,
+    })
 }
 
 /// Whether the type of the function pointer `op` says `@halts`.

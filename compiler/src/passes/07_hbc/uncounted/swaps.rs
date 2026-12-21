@@ -87,7 +87,9 @@ fn only_named_for_the_swap(body: &Body, h: Local) -> bool {
         StatementKind::Rt(op) => match &op.kind {
             RtOpKind::Retain { link } | RtOpKind::Release { link } => !names(link) || whole(link),
             RtOpKind::Expose { link, pointer } => !names(link) && !names(pointer),
-            RtOpKind::CheckBounds { index, len } => !reads(index) && !reads(len),
+            RtOpKind::CheckBounds { index: a, len: b } | RtOpKind::CheckMeasure { new: a, old: b } => {
+                !reads(a) && !reads(b)
+            }
             RtOpKind::FailAssumption { cond, .. } => *cond != h,
             kind => !rt_places(kind).into_iter().any(names) && op.test.as_ref().is_none_or(|t| !names(t)),
         },

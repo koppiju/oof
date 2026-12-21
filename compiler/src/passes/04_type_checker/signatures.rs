@@ -317,6 +317,7 @@ impl<'p> Checker<'p> {
             caps,
             postcondition: None,
             postcondition_checked: false,
+            decreases: None,
             diverges: self.diverges_attr(&item.attrs),
         }
     }

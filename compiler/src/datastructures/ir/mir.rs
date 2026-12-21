@@ -105,6 +105,26 @@ pub struct Body {
     /// statement, mapped to the span of the operation (`s + x`), which the notes of its check mark. The statement
     /// keeps the span of the assignment, since the checks of the write to its place belong there.
     pub operation_spans: std::collections::BTreeMap<Span, Span>,
+    /// The evaluations of the measures (`decreases e`) of the body: where all their checks are proven, hybrid
+    /// borrow checking removes the temporaries that compute them (`passes::hbc::measures`).
+    pub measures: Vec<MeasureEval>,
+    /// The spans of the measures of the body's loops: the jump from each loop's latch, where its measure is checked,
+    /// back to the loop's head carries the span of its measure, which marks the loop as measured for the
+    /// termination inference (also after the check is erased, and in copies of the loop).
+    pub measured_loops: Vec<Span>,
+    /// The spans of the calls of the function itself by name that check its measure (`decreases e`) before the
+    /// call: the termination inference counts the recursion as proven by the measure only if every call of the
+    /// function itself in the final body is one of them (a call through a function pointer that hybrid borrow
+    /// checking resolves to the function itself checks nothing).
+    pub measured_calls: Vec<Span>,
+}
+
+/// The evaluation of a measure (`decreases e`; book: `items/capabilities.md`, "Measures"): the temporaries computing
+/// what the checks `checks` compare. The temporaries are read by nothing else.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeasureEval {
+    pub checks: Vec<InstrId>,
+    pub temps: Vec<Local>,
 }
 
 /// A pinned window (`passes::hbc::pins`): from the call that ends the block `first` to the call that ends the block
@@ -218,6 +238,9 @@ impl Body {
             locks: Default::default(),
             pinned: Vec::new(),
             operation_spans: Default::default(),
+            measures: Vec::new(),
+            measured_loops: Vec::new(),
+            measured_calls: Vec::new(),
         }
     }
 
@@ -934,6 +957,8 @@ pub enum RtKind {
     Assumption,
     /// check `N`: an `unreachable` expression is never reached (the claim the analysis could not prove)
     Unreachable,
+    /// check `M`: the measure of a loop or a recursive function (`decreases e`) decreased
+    MeasureCheck,
 }
 
 impl RtKind {
@@ -953,6 +978,7 @@ impl RtKind {
             RtKind::DeadlockCheck => 'D',
             RtKind::Assumption => 'S',
             RtKind::Unreachable => 'N',
+            RtKind::MeasureCheck => 'M',
         }
     }
 
@@ -1063,6 +1089,9 @@ pub enum RtOpKind {
     /// `N`: an `unreachable` expression is reached: the program panics with the `reason` it gives. The operation is
     /// the last statement of its block, which ends with `TerminatorKind::Unreachable`, so a proven site leaves no code
     FailUnreachable { reason: Option<String> },
+    /// `M`: the measure of a loop or a recursive function (`decreases e`) decreased: `new < old`, unsigned integers
+    /// of one type (book: `items/capabilities.md`, "Measures")
+    CheckMeasure { new: Operand, old: Operand },
 }
 
 impl RtOpKind {

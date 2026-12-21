@@ -108,8 +108,9 @@ union_enum_decl = "enum" identifier "=" path { "|" path } terminator ;   // sinc
 
 // functions                                                  (Functions, Traits, extern)
 function_decl   = [ "unsafe" ] type identifier [ generic_params ]
-                  "(" [ params ] ")" [ error_clause ] [ ensure_clause ] block ;
+                  "(" [ params ] ")" [ error_clause ] [ ensure_clause ] [ decreases_clause ] block ;
 ensure_clause   = "ensure" expression ;     // postcondition (0.2.4, D214) or loop invariant (0.2.5, D215); preview
+decreases_clause = "decreases" expression ; // measure (0.2.8, preview); `decreases` is not a keyword
 params          = param { "," param } [ "," ] ;
 param           = [ "mut" ] type identifier [ condition ] ;
 condition       = ":" expression ;                                // no assignment; since 0.0.8, see Conditions
@@ -249,8 +250,8 @@ unsafe_block    = "unsafe" block ;
 if_expr         = "if" condition block { "else" "if" condition block } [ "else" ( block | expression ) ] ;
 condition       = expression
                 | pattern "=" expression ;
-loop_expr       = "loop" [ ensure_clause ] block ;                  // invariants since 0.2.5 (preview), D215
-while_expr      = "while" condition [ ensure_clause ] block ;
+loop_expr       = "loop" [ ensure_clause ] [ decreases_clause ] block ;   // invariants since 0.2.5, measures 0.2.8
+while_expr      = "while" condition [ ensure_clause ] [ decreases_clause ] block ;
 for_expr        = "for" [ "mut" | "&" [ "mut" ] ] [ type ] identifier "in" expression [ ensure_clause ] block
                                                                      // "&" binders since 0.0.6
                 | "for" [ "&" [ "mut" ] ] "(" unpack_target { "," unpack_target } ")" "in" expression

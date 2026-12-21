@@ -95,6 +95,7 @@ pub(crate) mod headers;
 pub(crate) mod in_place;
 pub(crate) mod known_results;
 pub(crate) mod length_bound;
+pub(crate) mod measures;
 pub(crate) mod global_writes;
 pub(crate) mod lengths;
 pub(crate) mod lifetime;
@@ -502,17 +503,18 @@ impl Hbc<'_, '_> {
         }
     }
 
-    /// Marks the bounds checks that the facts of the conditions prove as proven (they are residual: the bounds
-    /// analysis left them). A check that the bounds analysis found subsumed by one of them is now proven by the facts
-    /// too (its subsuming check never fails), so the report no longer names an erased check as its reason.
+    /// Marks the bounds and measure checks that the facts of the conditions prove as proven (they are residual: the
+    /// bounds analysis left them, measure checks start so). A check that the bounds analysis found subsumed by one of
+    /// them is now proven by the facts too (its subsuming check never fails), so the report no longer names an
+    /// erased check as its reason.
     fn prove_by_conditions(&mut self, proven: conditions::ProvenChecks) {
         self.solver_proofs.extend(proven.by_solver);
-        for id in &proven.bounds {
+        for id in &proven.sites {
             if matches!(self.verdicts.get(id), Some(Verdict::Residual(_))) {
                 self.verdicts.insert(*id, Verdict::Proven);
             }
         }
-        self.subsumed.retain(|_, by| !proven.bounds.contains(by));
+        self.subsumed.retain(|_, by| !proven.sites.contains(by));
     }
 
     /// Marks the checks that an earlier check subsumes (`subsumption`) as proven, unless another analysis decided
@@ -780,12 +782,13 @@ impl Hbc<'_, '_> {
         self.erase(mir);
 
         // 6. overflow, division and slice bounds checks (not instrumentation sites: they have no verdicts; the report
-        //    lists the arithmetic ones that remain from the final bodies), and the bounds checks that only the facts of
-        //    the conditions prove
+        //    lists the arithmetic ones that remain from the final bodies), and the bounds and measure checks that only
+        //    the facts of the conditions prove (the code computing a proven measure goes with its checks)
+        self.verdicts.extend(measures::residual(mir.instrs.iter().map(|i| i.id)));
         let (results, overflow) =
             timing::time("6. overflow ranges", || ranges::elide_overflow_checks(rel, &mut mir.bodies));
         let phase = timing::phase("6. division, ordered overflow and slice checks");
-        // what the facts of the conditions prove: divisions, and the overflow and bounds checks left so far
+        // what the facts of the conditions prove: divisions, measures, and the overflow and bounds checks left so far
         let proven = timing::time("checks by conditions", || {
             conditions::elide_checks(rel, &mut mir.bodies, &results, settings.solver)
         });
@@ -794,6 +797,10 @@ impl Hbc<'_, '_> {
         timing::time("ordered overflow and slices", || {
             bounds::elide_ordered_overflow_and_slice_checks(rel, &mut mir.bodies)
         });
+        let proven = self.proven();
+        for body in mir.bodies.values_mut() {
+            measures::remove_proven(body, &proven);
+        }
         drop(phase);
 
         // 7. loop versioning (the versioned bounds checks keep their verdicts: they remain in the original loops)

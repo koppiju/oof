@@ -17,9 +17,9 @@
 
 use std::cell::RefCell;
 
-use super::super::conditions::{ClaimRead, CondScope, GlobalUse};
+use super::super::conditions::{ClaimRead, CondScope, GlobalUse, MEASURE};
 use crate::datastructures::ir::ast;
-use crate::datastructures::ir::hir::{self, Claim, ExprId, ExprKind, LocalId};
+use crate::datastructures::ir::hir::{self, Claim, ExprId, ExprKind, LocalId, LoopMeasure};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::Condition;
 use crate::datastructures::types::def::DefId;
@@ -69,14 +69,7 @@ impl Checker<'_> {
     pub(super) fn loop_invariant(&mut self, inv: Option<&ast::Expr>, own: LoopLocals) -> Option<Box<Claim>> {
         let (inv, assumed) = clause_condition(inv?);
         let (cond, reads) = self.claim(inv, "a loop invariant")?;
-        let mut ok = true;
-        for r in &reads {
-            if (r.local.0 as usize) >= own.first && Some(r.local) != own.counter {
-                self.iteration_local_in_invariant(r.local, self.ex(r.expr).span);
-                ok = false;
-            }
-        }
-        if !ok {
+        if !self.reads_before_iteration(&reads, own, "loop invariant") {
             return None;
         }
         let check = assumed.then(|| self.assumed_condition(inv));
@@ -105,33 +98,79 @@ impl Checker<'_> {
         Some((result, check))
     }
 
-    /// Reports that a loop invariant reads `l`, a variable bound by each iteration (at `span`).
-    fn iteration_local_in_invariant(&mut self, l: LocalId, span: Span) {
+    /// The measure `m` of a loop (`decreases m`, if written): an unsigned integer over the variables visible before
+    /// the loop, like an invariant (it is taken at the start of every iteration and compared at its end).
+    pub(super) fn loop_measure(&mut self, m: Option<&ast::Expr>, own: LoopLocals) -> Option<Box<LoopMeasure>> {
+        let scope = claim_scope(MEASURE);
+        let measure = self.lower_measure(m?, &scope)?;
+        let reads = scope.locals.map(RefCell::into_inner).unwrap_or_default();
+        let ok = self.reads_before_iteration(&reads, LoopLocals { counter: None, ..own }, "measure");
+        (ok && self.reads_variables(&reads))
+            .then(|| Box::new(LoopMeasure { measure, reads: reads.iter().map(|r| r.expr).collect() }))
+    }
+
+    /// Whether a loop's measure reads its variables directly, not through a link (the binding of a `lock`, a variable
+    /// a task uses by link): it is evaluated at run time where it is not proven. Reports the first read that does not.
+    fn reads_variables(&mut self, reads: &[ClaimRead]) -> bool {
+        let Some(r) = reads.iter().find(|r| !matches!(self.ex(r.expr).kind, ExprKind::Local(_))) else { return true };
+        let name = self.b.local(r.local).name.clone();
+        let d = self
+            .err(self.ex(r.expr).span, format!("this measure reads `{name}` through a link"))
+            .note("a measure is evaluated at run time where the compiler cannot prove that it decreases, so it reads \
+                   only the function's own variables")
+            .hint(format!("copy the value of `{name}` into a variable of this function and measure that"));
+        self.emit(d);
+        false
+    }
+
+    /// Whether the `reads` of the invariant or measure (`what`) of a loop read only locals declared before the loop
+    /// (and the counter of a range); reports each other one.
+    fn reads_before_iteration(&mut self, reads: &[ClaimRead], own: LoopLocals, what: &str) -> bool {
+        let mut ok = true;
+        for r in reads {
+            if (r.local.0 as usize) >= own.first && Some(r.local) != own.counter {
+                self.iteration_local_in_claim(r.local, self.ex(r.expr).span, what);
+                ok = false;
+            }
+        }
+        ok
+    }
+
+    /// Reports that the invariant or measure (`what`) of a loop reads `l`, a variable bound by each iteration (at
+    /// `span`).
+    fn iteration_local_in_claim(&mut self, l: LocalId, span: Span, what: &str) {
         let decl = self.b.local(l);
         let (name, declared) = (decl.name.clone(), decl.span);
         let d = self
-            .err(span, format!("the loop invariant cannot read `{name}`, which each iteration binds anew"))
+            .err(span, format!("the {what} cannot read `{name}`, which each iteration binds anew"))
             .local_label(declared, format!("`{name}` is bound here"))
-            .note(
-                "the invariant holds at the head of the loop, before an iteration binds its variables; only the \
-                 variable of a `for` loop over a range has a value there (that of the iteration about to start)",
-            )
+            .note(format!(
+                "{} at the head of the loop, before an iteration binds its variables; only the variable of a `for` \
+                 loop over a range has a value there (that of the iteration about to start)",
+                if what == "measure" { "the measure is taken" } else { "the invariant holds" }
+            ))
             .hint("count the iterations in a variable declared before the loop, or loop over a range of indices");
         self.emit(d);
     }
 
     /// The condition `e` (`what` it is, for messages) and the visible locals it reads.
     fn claim(&mut self, e: &ast::Expr, what: &'static str) -> Option<(Condition, Vec<ClaimRead>)> {
-        let scope = CondScope {
-            names: Vec::new(),
-            fields: Vec::new(),
-            globals: GlobalUse::Any,
-            what,
-            arithmetic: true,
-            locals: Some(RefCell::new(Vec::new())),
-        };
+        let scope = claim_scope(what);
         let cond = self.lower_condition(e, &scope)?;
         Some((cond, scope.locals.map(RefCell::into_inner).unwrap_or_default()))
+    }
+}
+
+/// The scope of a condition or measure (`what` it is, for messages) in a body: the visible locals, collected as
+/// they are read, globals, and arithmetic.
+fn claim_scope(what: &'static str) -> CondScope {
+    CondScope {
+        names: Vec::new(),
+        fields: Vec::new(),
+        globals: GlobalUse::Any,
+        what,
+        arithmetic: true,
+        locals: Some(RefCell::new(Vec::new())),
     }
 }
 

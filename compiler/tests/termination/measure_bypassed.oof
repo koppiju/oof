@@ -1,0 +1,11 @@
+// A recursion with a declared measure that calls itself through a function pointer: the call by pointer checks
+// no measure, so the measure proves nothing (`f(1)` would run forever without the `n == 0` test being reached).
+@halts
+pub u64 f(u64 n) decreases n {
+    if n == 0 { return 0 }
+    p := f
+    q := p
+    1 + q(n + 1)
+}
+
+u8 main() { 0 }

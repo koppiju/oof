@@ -1132,14 +1132,16 @@ impl Parser {
             TokenKind::Keyword(Keyword::Loop) => {
                 self.bump();
                 let invariant = self.ensure_clause()?;
-                ExprKind::Loop { body: self.block()?, invariant }
+                let measure = self.decreases_clause()?;
+                ExprKind::Loop { body: self.block()?, invariant, measure }
             }
             TokenKind::Keyword(Keyword::While) => {
                 self.bump();
                 let cond = self.cond()?;
                 let invariant = self.ensure_clause()?;
+                let measure = self.decreases_clause()?;
                 let body = self.block()?;
-                ExprKind::While { cond: Box::new(cond), body, invariant }
+                ExprKind::While { cond: Box::new(cond), body, invariant, measure }
             }
             TokenKind::Keyword(Keyword::For) => self.for_expr()?,
             TokenKind::Keyword(Keyword::Match) => self.match_expr()?,

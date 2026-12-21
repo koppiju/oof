@@ -248,13 +248,7 @@ impl Builder<'_, '_> {
         args: &[ExprId],
         ty_of: &dyn Fn(usize) -> Option<TyId>,
     ) {
-        for j in referenced_args(c) {
-            if let (Some(Operand::Const(k)), Some(ty)) = (ops.get(j).cloned(), ty_of(j)) {
-                let t = self.temp(ty);
-                self.assign(Place::local(t), Rvalue::Use(Operand::Const(k)));
-                ops[j] = Operand::Copy(Place::local(t));
-            }
-        }
+        self.args_as_places(&referenced_args(c), ops, ty_of);
         let place_of = |j: u32| ops.get(j as usize).and_then(Operand::place).cloned();
         let cond = instantiate(c, &place_of);
         let texts: Vec<String> = args.iter().map(|a| self.arg_text(*a)).collect();
@@ -265,6 +259,18 @@ impl Builder<'_, '_> {
         });
         let text = texts.iter().fold(text, |text, arg| through_link_as_written(&text, arg));
         self.push(StatementKind::CondObligation(Box::new(CondObligation { cond, text, reason, written: Vec::new() })));
+    }
+
+    /// Stores the arguments `ops[j]` for `j` in `used` that are constants into temporaries (of type `ty_of(j)`), so
+    /// that a condition or measure over the arguments can name them as places.
+    pub(super) fn args_as_places(&mut self, used: &[usize], ops: &mut [Operand], ty_of: &dyn Fn(usize) -> Option<TyId>) {
+        for &j in used {
+            if let (Some(Operand::Const(k)), Some(ty)) = (ops.get(j).cloned(), ty_of(j)) {
+                let t = self.temp(ty);
+                self.assign(Place::local(t), Rvalue::Use(Operand::Const(k)));
+                ops[j] = Operand::Copy(Place::local(t));
+            }
+        }
     }
 
     /// The source text of an argument, parenthesized unless it is a name or a path of fields.
@@ -290,7 +296,7 @@ impl Builder<'_, '_> {
         Operand::Copy(Place::local(t))
     }
 
-    fn term_operand(&mut self, t: &Term<Place>) -> Operand {
+    pub(super) fn term_operand(&mut self, t: &Term<Place>) -> Operand {
         match t {
             Term::Place { base, path, .. } => {
                 let place = base.with_steps(path);

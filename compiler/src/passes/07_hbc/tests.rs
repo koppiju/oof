@@ -24,6 +24,7 @@ mod lock_links;
 mod lock_regions;
 mod locked_facts;
 mod lock_order;
+mod measures;
 mod mirrors;
 mod object_invariants;
 mod own_views;

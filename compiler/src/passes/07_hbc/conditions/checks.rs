@@ -10,13 +10,17 @@
 //!   `y <= x`, which intervals cannot express: `q.z - q.x` with a field condition `z > x`).
 //! - A *bounds check* `index < len` passes if the facts entail it (`a[b.n - 1]` with a field condition `n > 0 && n
 //!   <= 64` on an array of 64 elements).
+//! - A *measure check* `new < old` (`decreases e`) passes if the facts entail it: the measure computed now from the
+//!   variables (or the arguments of a recursive call) is smaller than the one computed from their values at the head
+//!   of the loop (the start of the function), which the facts relate (`lo = mid + 1` after `mid := lo + ..`).
 //!
 //! The facts of a body are those of the conditions analysis ([`super::facts`]): the conditions of parameters,
 //! variables and fields, the results of `@pure` calls and postconditions, differences with constants, tests. The
 //! range and bounds analyses have already removed what their own facts prove; this pass adds what only the conditions
 //! know. To keep its cost low, a body is analysed for its overflow and bounds checks only where it has facts that the
-//! other analyses lack ([`condition_facts`]); divisions are decided here alone, so every body with a division whose
-//! divisor is not a constant is analysed.
+//! other analyses lack ([`condition_facts`]); divisions and measure checks are decided here alone, so every body with
+//! a division whose divisor is not a constant is analysed, and every body with a measure check is analysed for all
+//! of its checks (the arithmetic of its measure among them: removing the measure's code needs it exact).
 //!
 //! *Soundness.* Every fact holds at its point on every path of the original program, in which every check is still
 //! there (the analysis is the one that proves conditions, see [`super`]). A check proven at its point never fails
@@ -55,6 +59,8 @@ enum Check<'b> {
     Overflow(ArithOp, &'b Operand, &'b Operand),
     /// the bounds check `index < len` with its id
     Bounds(InstrId, &'b Operand, &'b Operand),
+    /// the measure check `new < old` with its id
+    Measure(InstrId, &'b Operand, &'b Operand),
 }
 
 impl<'b> Check<'b> {
@@ -70,12 +76,23 @@ impl<'b> Check<'b> {
             StatementKind::Rt(RtOp { id, kind: RtOpKind::CheckBounds { index, len }, test: None }) => {
                 Some(Check::Bounds(*id, index, len))
             }
+            StatementKind::Rt(RtOp { id, kind: RtOpKind::CheckMeasure { new, old }, test: None }) => {
+                Some(Check::Measure(*id, new, old))
+            }
             _ => None,
         }
     }
 
     fn is_division(self) -> bool {
         matches!(self, Check::Division(..))
+    }
+
+    /// The site of an instrumented check (bounds, measure), which the caller marks proven.
+    fn site(self) -> Option<InstrId> {
+        match self {
+            Check::Bounds(id, ..) | Check::Measure(id, ..) => Some(id),
+            Check::Division(..) | Check::Overflow(..) => None,
+        }
     }
 
     /// Whether the check passes in the state `s`: `Some(false)` if the facts show it, `Some(true)` if only the solver
@@ -92,7 +109,8 @@ impl<'b> Check<'b> {
     /// the checked operation), the index of a bounds check is below the length. Only checks whose operands some fact
     /// relates are sent ([`solver::proves_check`]).
     fn passes_by_solver(self, cx: &Facts, s: &State, settings: SolverSettings) -> bool {
-        let (Check::Division(_, x, y) | Check::Overflow(_, x, y) | Check::Bounds(_, x, y)) = self;
+        let (Check::Division(_, x, y) | Check::Overflow(_, x, y) | Check::Bounds(_, x, y) | Check::Measure(_, x, y)) =
+            self;
         let (Some(vx), Some(vy)) = (operand_val(cx, s, x), operand_val(cx, s, y)) else { return false };
         let (Some(tx), Some(ty)) = (operand_term(cx, s, x), operand_term(cx, s, y)) else { return false };
         let mut facts = query_facts(cx, s, &[&vx, &vy], &[]);
@@ -105,7 +123,7 @@ impl<'b> Check<'b> {
                 let term = Term::Arith { op, lhs: Box::new(tx), rhs: Box::new(ty), ty: int };
                 solver::proves_check(cx, s, &facts, CheckGoal::Defined(&term), settings)
             }
-            Check::Bounds(..) => {
+            Check::Bounds(..) | Check::Measure(..) => {
                 let below = CondExpr::Cmp(CmpOp::Lt, tx, ty);
                 solver::proves_check(cx, s, &facts, CheckGoal::Holds(&below), settings)
             }
@@ -118,6 +136,7 @@ impl<'b> Check<'b> {
             Check::Division(..) => format!("the division check of {text}"),
             Check::Overflow(..) => format!("the overflow check of {text}"),
             Check::Bounds(..) => format!("the bounds check of {text}"),
+            Check::Measure(..) => format!("the measure check of {text}"),
         }
     }
 
@@ -126,7 +145,7 @@ impl<'b> Check<'b> {
         match self {
             Check::Division(_, x, y) => division_cannot_fail(cx, s, x, y),
             Check::Overflow(op, x, y) => cannot_overflow(cx, s, op, x, y),
-            Check::Bounds(_, index, len) => below(cx, s, index, len),
+            Check::Bounds(_, a, b) | Check::Measure(_, a, b) => below(cx, s, a, b),
         }
     }
 }
@@ -134,8 +153,8 @@ impl<'b> Check<'b> {
 /// The checks of the bodies that the facts prove, as [`elide_checks`] found them.
 #[derive(Debug, Default)]
 pub(crate) struct ProvenChecks {
-    /// the bounds checks (instrumentation sites: the caller marks them proven and erases them)
-    pub bounds: Vec<InstrId>,
+    /// the bounds and measure checks (instrumentation sites: the caller marks them proven and erases them)
+    pub sites: Vec<InstrId>,
     /// the checks that only the solver proved (D216), for the report
     pub by_solver: Vec<SolverProof>,
 }
@@ -170,9 +189,7 @@ pub(crate) fn elide_checks(
         for p in &sites {
             let st = &body.blocks[p.at.0].statements[p.at.1];
             let Some(check) = Check::of(st) else { continue };
-            if let Check::Bounds(id, ..) = check {
-                found.bounds.push(id);
-            }
+            found.sites.extend(check.site());
             if p.by_solver {
                 let subject = check.subject(&quoted_operation(&program.module(module).source, st.origin.span));
                 found.by_solver.push(SolverProof { item: d, span: st.origin.span, subject, kind: SolverProofKind::Check });
@@ -204,8 +221,8 @@ pub(crate) fn proves_division(rel: &TypeRel, body: &Body, block: usize, statemen
 enum Scope {
     /// the divisions, by the facts alone (for the search of missing preconditions)
     Divisions,
-    /// the divisions, and the overflow and bounds checks of a body with facts of conditions ([`condition_facts`]);
-    /// with `solver`, the solver decides what the facts leave open
+    /// the divisions, and the overflow, bounds and measure checks of a body with facts of conditions
+    /// ([`condition_facts`]) or a measure check; with `solver`, the solver decides what the facts leave open
     All { solver: Option<SolverSettings> },
 }
 
@@ -225,7 +242,7 @@ fn proven_checks(
     };
     let (others, solver) = match scope {
         Scope::Divisions => (false, None),
-        Scope::All { solver } => (condition_facts(cx), solver),
+        Scope::All { solver } => (condition_facts(cx) || has_measures(cx.body), solver),
     };
     let wanted = move |st: &Statement| Check::of(st).is_some_and(|c| others || c.is_division());
     let checks = || {
@@ -289,6 +306,14 @@ fn condition_facts(cx: &Facts) -> bool {
         _ => false,
     });
     preconditions || variables || reads || calls
+}
+
+/// Whether the body has a measure check (`decreases e`).
+fn has_measures(body: &Body) -> bool {
+    let statements = body.blocks.iter().flat_map(|bb| &bb.statements);
+    statements.into_iter().any(|st| {
+        matches!(&st.kind, StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckMeasure { .. }))
+    })
 }
 
 /// The value of an operand for a query in the state `s`: the value the facts name, or a field with a condition in

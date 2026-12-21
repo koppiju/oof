@@ -408,6 +408,9 @@ pub enum ReasonKind {
     /// an `unreachable` expression: the analysis of integer ranges and conditions finds a path to it on which nothing
     /// it knows rules the path out; the detail says which values it could not exclude
     MaybeReached,
+    /// the facts the analysis knows where a measure (`decreases e`) is checked do not show that it is smaller than
+    /// where it was taken; the detail says what the compiler compared
+    MaybeNotDecreasing,
 }
 
 /// Why a runtime operation could not be removed, with what would let the analysis remove it.
@@ -731,6 +734,9 @@ pub fn is_distinct_locks(operation: &str) -> bool {
 
 const DISTINCT_LOCKS: &str = "locking ";
 
+/// The end of the operation of a measure check (`M`) before a recursive call, which tells it from that of a loop.
+pub const RECURSIVE_CALL: &str = "in every recursive call";
+
 /// Category of a report entry: the property that is checked (or assumed).
 pub fn category(kind: RtKind) -> &'static str {
     match kind {
@@ -744,6 +750,7 @@ pub fn category(kind: RtKind) -> &'static str {
         RtKind::DeadlockCheck => "deadlock",
         RtKind::Assumption => "condition",
         RtKind::Unreachable => "reachability",
+        RtKind::MeasureCheck => "termination",
     }
 }
 

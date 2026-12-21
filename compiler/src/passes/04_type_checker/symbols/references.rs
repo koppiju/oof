@@ -453,9 +453,9 @@ impl<'a> Walker<'a, '_> {
             | K::Typeof(x) => self.expr(x),
             K::List(xs) | K::Tuple(xs) => self.exprs(xs),
             K::Repeat { elem, count } => self.exprs([&**elem, &**count]),
-            K::Block(b) | K::Loop { body: b, invariant: None } => self.block(b),
-            K::Loop { body, invariant: Some(inv) } => {
-                self.expr(inv);
+            K::Block(b) => self.block(b),
+            K::Loop { body, invariant, measure } => {
+                invariant.iter().chain(measure).for_each(|x| self.expr(x));
                 self.block(body);
             }
             K::Spawn { executor, body, .. } => {
@@ -493,9 +493,9 @@ impl<'a> Walker<'a, '_> {
                 self.block(then);
                 else_.iter().for_each(|x| self.expr(x));
             }
-            K::While { cond, body, invariant } => {
+            K::While { cond, body, invariant, measure } => {
                 self.cond(cond);
-                invariant.iter().for_each(|x| self.expr(x));
+                invariant.iter().chain(measure).for_each(|x| self.expr(x));
                 self.block(body);
             }
             K::For { ty, iter, body, invariant, .. } => {

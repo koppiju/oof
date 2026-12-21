@@ -12,7 +12,7 @@
 //! identifies the source construct for diagnostics and stable instrumentation ids.
 
 use crate::datastructures::cix::CixCall;
-use crate::datastructures::types::conditions::Condition;
+use crate::datastructures::types::conditions::{Condition, Measure};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyId;
 use crate::datastructures::ir::ast::{BinOp, NodeId, UnOp};
@@ -49,6 +49,14 @@ impl Claim {
     pub fn exprs_mut(&mut self) -> impl Iterator<Item = &mut ExprId> {
         self.reads.iter_mut().chain(&mut self.check)
     }
+}
+
+/// The measure of a loop (`decreases e`): its term reads the places of the expressions `reads` as its arguments, as
+/// the condition of a [`Claim`] does.
+#[derive(Debug, Clone)]
+pub struct LoopMeasure {
+    pub measure: Measure,
+    pub reads: Vec<ExprId>,
 }
 
 /// A local variable (parameter, binding or temporary) of a body: an index into [`Body::locals`].
@@ -450,8 +458,9 @@ pub enum ExprKind {
 
     If { cond: Cond, then: ExprId, else_: Option<ExprId> },
     /// `invariant`: the loop invariant (D215), proven on entry and kept by every iteration
-    Loop { body: ExprId, invariant: Option<Box<Claim>> },
-    While { cond: Cond, body: ExprId, invariant: Option<Box<Claim>> },
+    /// `measure`: the measure (`decreases e`) that every iteration decreases
+    Loop { body: ExprId, invariant: Option<Box<Claim>>, measure: Option<Box<LoopMeasure>> },
+    While { cond: Cond, body: ExprId, invariant: Option<Box<Claim>>, measure: Option<Box<LoopMeasure>> },
     /// `collect`: how a `for` whose body has a value collects the values (D65); the expression then has the type of
     /// the collection, otherwise `u0`. In a loop over a range the invariant may read `binding`: at the loop's head it
     /// is the value of the next iteration
@@ -588,13 +597,15 @@ impl ExprKind {
                 e(x);
                 claim.iter_mut().flat_map(|c| c.exprs_mut()).for_each(e)
             }
-            ExprKind::Loop { body, invariant } => {
+            ExprKind::Loop { body, invariant, measure } => {
                 invariant.iter_mut().flat_map(|c| c.exprs_mut()).for_each(&mut *e);
+                measure.iter_mut().flat_map(|m| &mut m.reads).for_each(&mut *e);
                 e(body)
             }
-            ExprKind::While { cond: c, body, invariant } => {
+            ExprKind::While { cond: c, body, invariant, measure } => {
                 cond(c, e, p);
                 invariant.iter_mut().flat_map(|c| c.exprs_mut()).for_each(&mut *e);
+                measure.iter_mut().flat_map(|m| &mut m.reads).for_each(&mut *e);
                 e(body)
             }
             ExprKind::For { iter, body, invariant, .. } => {
@@ -743,6 +754,14 @@ impl ExprKind {
             ExprKind::Loop { invariant, .. } | ExprKind::While { invariant, .. } | ExprKind::For { invariant, .. } => {
                 invariant.as_deref_mut()
             }
+            _ => None,
+        }
+    }
+
+    /// The measure of a loop (`decreases e`), if it has one.
+    pub fn measure_mut(&mut self) -> Option<&mut LoopMeasure> {
+        match self {
+            ExprKind::Loop { measure, .. } | ExprKind::While { measure, .. } => measure.as_deref_mut(),
             _ => None,
         }
     }

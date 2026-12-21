@@ -1,0 +1,16 @@
+//@ panic: runtime check M0001 in stalls failed: the measure did not decrease (from 7 to 7)
+//@ report: `x` decreases in every iteration of the loop
+// A loop whose declared measure does not decrease stops at the end of the first iteration that does not decrease
+// it, instead of running forever.
+u64 stalls(u64 x) {
+    mut k := 0u64
+    loop decreases x {
+        k += 1
+        if k > 5 { break }
+    }
+    x
+}
+
+u8 main() {
+    stalls(7) as u8
+}

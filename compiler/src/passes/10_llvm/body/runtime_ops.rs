@@ -6,7 +6,7 @@
 use super::{FnLl, PlaceLl, PlaceTy};
 use crate::datastructures::instrumentation::OwnershipRepr;
 use crate::datastructures::ir::mir::{
-    FieldAvailability, InstrId, Lent, Origin, PartialMember, Place, Projection, RtOp, RtOpKind,
+    FieldAvailability, InstrId, Lent, Operand, Origin, PartialMember, Place, Projection, RtOp, RtOpKind,
 };
 use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -92,13 +92,8 @@ impl Ll<'_, '_> {
             }
             RtOpKind::SetParent { owner, parent_place } => self.set_parent(f, owner, parent_place.as_ref())?,
             RtOpKind::CheckNotAncestor { owner, destination } => self.ownership_check(f, op.id, owner, destination, &site)?,
-            RtOpKind::CheckBounds { index, len } => {
-                let (i, ity) = self.operand_typed(f, index, None)?;
-                let (l, lty) = self.operand_typed(f, len, None)?;
-                let i = super::arith::convert(&mut f.b, &i.scalar()?, ity.is_some_and(|t| self.is_signed(t)), Scalar::I64);
-                let l = super::arith::convert(&mut f.b, &l.scalar()?, lty.is_some_and(|t| self.is_signed(t)), Scalar::I64);
-                self.rt(&mut f.b, "oofrt_check_bounds", &[i, l, site]);
-            }
+            RtOpKind::CheckBounds { index, len } => self.compare_check(f, "oofrt_check_bounds", index, len, &site)?,
+            RtOpKind::CheckMeasure { new, old } => self.compare_check(f, "oofrt_check_measure", new, old, &site)?,
             RtOpKind::AcquireLocks { targets } => self.lock(f, op.id, targets, &site)?,
             RtOpKind::InnerMark { root, place, depth, write, .. } => self.inner_mark(f, root, place, *depth, *write)?,
             RtOpKind::InnerLock { root, targets, .. } => self.inner_lock(f, root, targets, &site)?,
@@ -340,6 +335,17 @@ impl Ll<'_, '_> {
         let cty = self.cx.cty(ty);
         let params = [(format!("{cty} *"), "p"), ("oofrt_header *".to_string(), "h"), ("const oofrt_site *".to_string(), "site")];
         self.call_helper(&mut f.b, &params, &code, &[addr.clone(), h.clone(), site.clone()]);
+    }
+
+    /// The call of the runtime check `name` of two integers (`B`: `index < len`, `M`: `new < old`), both widened to
+    /// 64 bits.
+    fn compare_check(&mut self, f: &mut FnLl, name: &str, a: &Operand, b: &Operand, site: &Value) -> Gen<()> {
+        let (a, aty) = self.operand_typed(f, a, None)?;
+        let (b, bty) = self.operand_typed(f, b, None)?;
+        let a = super::arith::convert(&mut f.b, &a.scalar()?, aty.is_some_and(|t| self.is_signed(t)), Scalar::I64);
+        let b = super::arith::convert(&mut f.b, &b.scalar()?, bty.is_some_and(|t| self.is_signed(t)), Scalar::I64);
+        self.rt(&mut f.b, name, &[a, b, site.clone()]);
+        Ok(())
     }
 
     /// The ownership check `O` of the owners in `owner` about to be installed into `destination`, in the lowering

@@ -219,6 +219,10 @@ impl Cx<'_> {
                 let l = self.operand(f, len, None);
                 format!("oofrt_check_bounds((uint64_t)({i}), (uint64_t)({l}), &{site});")
             }
+            RtOpKind::CheckMeasure { new, old } => {
+                let (n, o) = (self.operand(f, new, None), self.operand(f, old, None));
+                format!("oofrt_check_measure((uint64_t)({n}), (uint64_t)({o}), &{site});")
+            }
         }
     }
 

@@ -36,6 +36,9 @@ impl Mono<'_> {
             if let Some(claim) = kind.claim_mut() {
                 self.concrete_cond(&mut claim.cond.expr, args);
             }
+            if let Some(m) = kind.measure_mut() {
+                m.measure.term.visit_mut(&mut |t| self.concrete_term(t, args));
+            }
             match &mut kind {
                 ExprKind::Call { callee, ty_args, args: call_args } if self.typed.cix.contains_key(callee) => {
                     let op = self.typed.cix[callee];

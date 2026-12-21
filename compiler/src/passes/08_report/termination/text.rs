@@ -96,11 +96,18 @@ impl Inferred<'_> {
         let by: Vec<String> = s.loops_proven.iter().map(|(m, n)| format!("{n} {m}")).collect();
         let by = if by.is_empty() { String::new() } else { format!(" ({})", by.join(", ")) };
         out += &format!("  loops: {proven_loops} of {} proven{by}\n", s.loops);
-        let proven_recursions =
-            s.recursions_bounded + s.recursions_measured + s.recursions_decreasing + s.recursions_structural;
+        let proven_recursions = s.recursions_bounded
+            + s.recursions_measured
+            + s.recursions_decreasing
+            + s.recursions_structural
+            + s.recursions_declared;
+        let declared = match s.recursions_declared {
+            0 => String::new(),
+            k => format!(", {k} by a declared measure"),
+        };
         out += &format!(
             "  recursions: {proven_recursions} of {} proven ({} by a bounded measure, {} by a cursor measure, {} by a \
-             decreasing parameter, {} by descent along owners); {} of them through several functions\n",
+             decreasing parameter, {} by descent along owners{declared}); {} of them through several functions\n",
             s.recursions,
             s.recursions_bounded,
             s.recursions_measured,

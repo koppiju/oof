@@ -10,6 +10,7 @@ pub(super) fn measure_name(measure: loops::Measure) -> &'static str {
         loops::Measure::Counting => "counting",
         loops::Measure::Draining => "draining",
         loops::Measure::Descending => "descending",
+        loops::Measure::Declared => "declared",
     }
 }
 
@@ -24,6 +25,7 @@ pub(super) fn kind_name(kind: Kind) -> &'static str {
         Kind::Recursion(NoDescent::NoStructure) => "recursion without a structure",
         Kind::Recursion(NoDescent::NotBelow) => "recursion that does not descend",
         Kind::Recursion(NoDescent::MayGrow) => "recursion whose structure may grow",
+        Kind::Recursion(NoDescent::MeasureBypassed) => "recursion that bypasses its measure",
         Kind::MutualRecursion => "call in a cycle of several functions",
         Kind::PointerCall => "call through a function pointer",
         Kind::PointerCycle => "pointer call that may close a cycle",
@@ -46,6 +48,7 @@ pub(super) fn kind_id(kind: Kind) -> &'static str {
         Kind::Recursion(NoDescent::NoStructure) => "recursion_no_structure",
         Kind::Recursion(NoDescent::NotBelow) => "recursion_not_below",
         Kind::Recursion(NoDescent::MayGrow) => "recursion_may_grow",
+        Kind::Recursion(NoDescent::MeasureBypassed) => "recursion_measure_bypassed",
         Kind::MutualRecursion => "mutual_recursion",
         Kind::PointerCall => "pointer_call",
         Kind::PointerCycle => "pointer_cycle",
@@ -117,6 +120,16 @@ pub(super) fn of(kind: Kind, callee: Option<&str>) -> (String, &'static str, &'s
              descends could grow as fast as it descends",
             "make the recursive call first and change the structure afterwards, or build the new part in a local \
              variable and attach it after the last recursive call",
+        ),
+        Kind::Recursion(NoDescent::MeasureBypassed) => (
+            format!(
+                "this recursive call of `{callee}` is not proven to end: a call through a function pointer bypasses \
+                 its measure"
+            ),
+            "the measure the function declares (`decreases e`) is checked before every call of the function by its \
+             name; a call of it through a function pointer checks nothing, so a chain of such calls could go on \
+             forever",
+            "call the function by its name in the recursive call, so that its measure is checked there",
         ),
         Kind::MutualRecursion => (
             format!("this call of `{callee}` is part of a cycle of several functions that is not proven to end"),

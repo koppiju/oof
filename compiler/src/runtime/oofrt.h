@@ -1066,6 +1066,14 @@ static inline void oofrt_check_bounds(uint64_t index, uint64_t len, const oofrt_
     }
 }
 
+/* M: fails with `the measure did not decrease (from o to n)` unless the measure decreased */
+void oofrt_fail_measure(uint64_t now, uint64_t before, const oofrt_site *site);
+static inline void oofrt_check_measure(uint64_t now, uint64_t before, const oofrt_site *site) {
+    if (now >= before) {
+        oofrt_fail_measure(now, before, site);
+    }
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* growable arrays                                                                               */
 /* --------------------------------------------------------------------------------------------- */

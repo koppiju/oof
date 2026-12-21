@@ -54,6 +54,7 @@ mod guards;
 mod inner_locks;
 mod instrumentation;
 mod loops;
+mod measures;
 mod moves;
 mod operands;
 mod patterns;
@@ -314,6 +315,8 @@ pub(crate) struct Builder<'a, 'b> {
     /// the writes of the joint assignment being lowered, before its last one: the places with the temporaries
     /// holding their values (`expr::joint_assign`)
     joint_writes: Vec<(ExprId, ExprId)>,
+    /// the measure of the function (`decreases e`), checked before every call of itself
+    fn_measure: Option<measures::FnMeasure>,
 }
 
 /// Lowers one body (function body or global initializer returning `ret`). Returns the body with unelaborated
@@ -369,6 +372,7 @@ pub(crate) fn lower_body(
         tail_leaves: HashSet::new(),
         errors: Vec::new(),
         joint_writes: Vec::new(),
+        fn_measure: None,
     };
     b.unit_sink = b.new_local(tcx.typed.common.unit, None, true, span);
     let params: Vec<Local> = (1..=arg_count as u32).map(Local).collect();
@@ -395,6 +399,7 @@ pub(crate) fn lower_body(
     }
     b.entry_facts();
     b.prepare_postcondition();
+    b.start_fn_measure();
     let dest = b.ret_value.clone();
     b.expr_into(&dest, hir.value);
     b.initialized_global(&dest);

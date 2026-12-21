@@ -199,6 +199,9 @@ pub struct FnSig {
     /// `ensure cond` after the signature: the postcondition every normal return must establish (D214); the function's
     /// name denotes its result
     pub ensure: Option<Box<Expr>>,
+    /// `decreases measure` after the signature (and the postcondition): an unsigned integer over the parameters
+    /// that every recursive call decreases
+    pub decreases: Option<Box<Expr>>,
     /// the signature up to the error type (without the postcondition)
     pub span: Span,
 }
@@ -666,11 +669,11 @@ pub enum ExprKind {
     Catch { expr: Box<Expr>, handler: CatchHandler },
 
     If { cond: Box<Cond>, then: Block, else_: Option<Box<Expr>> },
-    /// `while cond [ensure invariant] { body }`; the loop invariant (D215) is proven on entry and kept by every
-    /// iteration
-    While { cond: Box<Cond>, body: Block, invariant: Option<Box<Expr>> },
-    /// `loop [ensure invariant] { body }`
-    Loop { body: Block, invariant: Option<Box<Expr>> },
+    /// `while cond [ensure invariant] [decreases measure] { body }`; the loop invariant (D215) is proven on entry and
+    /// kept by every iteration; the measure (an unsigned integer) decreases in every iteration
+    While { cond: Box<Cond>, body: Block, invariant: Option<Box<Expr>>, measure: Option<Box<Expr>> },
+    /// `loop [ensure invariant] [decreases measure] { body }`
+    Loop { body: Block, invariant: Option<Box<Expr>>, measure: Option<Box<Expr>> },
     /// `for [mut | & | &mut] [T] x in iter [ensure invariant] { body }`, `for [& | &mut] (a, b) in iter { body }`
     For {
         binder: ForBinder,

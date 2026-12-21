@@ -213,6 +213,13 @@ void oofrt_fail_bounds(uint64_t index, uint64_t len, const oofrt_site *site) {
     oofrt_fail(site, msg);
 }
 
+void oofrt_fail_measure(uint64_t now, uint64_t before, const oofrt_site *site) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "the measure did not decrease (from %llu to %llu)", (unsigned long long)before,
+             (unsigned long long)now);
+    oofrt_fail(site, msg);
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* stack                                                                                         */
 /* --------------------------------------------------------------------------------------------- */

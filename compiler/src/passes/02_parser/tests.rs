@@ -71,6 +71,10 @@ fn invariant_sx(e: &Option<Box<Expr>>) -> String {
     }
 }
 
+fn measure_sx(e: &Option<Box<Expr>>) -> String {
+    e.as_ref().map(|e| format!(" (decreases {})", sx(e))).unwrap_or_default()
+}
+
 fn args_sx(args: &[Arg]) -> String {
     args.iter()
         .map(|a| match &a.name {
@@ -212,10 +216,12 @@ fn sx(e: &Expr) -> String {
         ExprKind::If { cond, then, else_ } => {
             format!("(if {} {} {})", cond_sx(cond), block_sx(then), opt_sx(else_))
         }
-        ExprKind::While { cond, body, invariant } => {
-            format!("(while {}{} {})", cond_sx(cond), invariant_sx(invariant), block_sx(body))
+        ExprKind::While { cond, body, invariant, measure } => {
+            format!("(while {}{}{} {})", cond_sx(cond), invariant_sx(invariant), measure_sx(measure), block_sx(body))
         }
-        ExprKind::Loop { body, invariant } => format!("(loop{} {})", invariant_sx(invariant), block_sx(body)),
+        ExprKind::Loop { body, invariant, measure } => {
+            format!("(loop{}{} {})", invariant_sx(invariant), measure_sx(measure), block_sx(body))
+        }
         ExprKind::For { binder, ty, binding, iter, body, invariant } => format!(
             "(for{}{} {} {}{} {})",
             match binder {
@@ -2472,4 +2478,18 @@ fn assume_clauses_follow_signatures_and_loop_heads() {
     assert_eq!(body("while i < n assume i <= n { i += 1 }"), "{tail (while (< i n) (assume (<= i n)) {tail (+= i 1)})}");
     assert_eq!(body("loop assume a { }"), "{tail (loop (assume a) {})}");
     assert_eq!(body("for i in 0..n assume s <= i { }"), "{tail (for i (.. 0 n) (assume (<= s i)) {})}");
+}
+
+/// `decreases e` after the head of a loop (and its invariant) or after a function's signature is a measure; elsewhere
+/// `decreases` is an ordinary name.
+#[test]
+fn measures_follow_loop_heads_and_signatures() {
+    assert_eq!(body("while lo < hi decreases hi - lo { }"), "{tail (while (< lo hi) (decreases (- hi lo)) {})}");
+    let both = "{tail (while (< i n) (ensure (<= i n)) (decreases (- n i)) {})}";
+    assert_eq!(body("while i < n ensure i <= n decreases n - i { }"), both);
+    assert_eq!(body("loop decreases k { }"), "{tail (loop (decreases k) {})}");
+    assert_eq!(body("decreases := 1\n decreases"), "{(local None := decreases 1); tail decreases}");
+    let module = m("u64 f(u64 n) ensure f <= n decreases n { n }\n");
+    let ItemKind::Fn(f) = &module.items[0].kind else { panic!("a function") };
+    assert_eq!(f.sig.decreases.as_deref().map(sx).as_deref(), Some("n"));
 }

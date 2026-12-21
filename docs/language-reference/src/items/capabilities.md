@@ -411,6 +411,8 @@ globals, and `main` those of all globals).
 | decreasing parameter | `f(n - 1)` on an unsigned parameter, without a bound |
 | descent along owners | a recursion that calls itself only on what its parameter *owns* (`&t.left`, an element of an owned array, the variant of an enum), and a loop that moves a cursor to what the current object owns (`cur = n.next` over owners). Sound because the heap is an [ownership forest](../hbc/ownership-forest.md): no object owns itself. The structure must not grow before the recursive call: storing an owner into it is allowed only where no recursive call follows, in a function with one recursive call per activation (walk down, then insert) |
 
+| a declared measure | a `while` or `loop` with `decreases e`, a function that calls itself with `decreases e` (see [Measures](#measures-decreases)), *since 0.2.8* |
+
 Not proven (yet): loops that end when a call says so (reading input, iterators), walks along links (`parent`,
 `prev`, rings), counters and bounds kept in fields, saturating steps under an inclusive bound (`while i <= n { i +|= 1 }` stalls at the maximum), calls through function pointers
 whose type does not say `@halts`. Two more calls are not proven: a call through a `@halts` pointer in a function
@@ -428,6 +430,53 @@ to halt; locks of global variables are told apart, every other `sync` storage co
 What the proofs take for granted: foreign functions return unless they are declared `@diverges` or wait for input
 (`@halts(input)`). With `--no-cycle-checks` nothing is proven by descent along owners, neither recursions nor loops
 that walk a structure, since the ownership forest may then have cycles.
+
+### Measures: `decreases`
+
+*Since 0.2.8, preview.*
+
+Where the compiler does not find a measure itself, the program can write one: an unsigned integer that every
+iteration of a loop, or every recursive call of a function, makes smaller. It cannot fall below 0, so the loop (the
+chain of recursive calls) ends. The measure follows the head of a `while` or `loop` (after its invariant) or the
+signature of a function (after its postcondition):
+
+```oof
+u32 search([]u32 xs, u32 key) {
+    mut lo := 0usize
+    mut hi := xs.len
+    while lo < hi decreases hi - lo {
+        mid := lo + (hi - lo) / 2
+        if xs[mid] < key { lo = mid + 1 } else { hi = mid }
+    }
+    lo as u32
+}
+
+u64 digits(u64 n) decreases n {
+    if n < 10 { return 1 }
+    digits(n / 10) + 1
+}
+```
+
+- A loop's measure reads the variables visible before the loop (also their fields and `.len`), a function's its
+  parameters, with literals and `+`, `-`, `*`, `/`, `%`. It must be an unsigned integer; it cannot call functions,
+  read globals or read through links (the program computes it, see below). `decreases` is not a keyword: it is a
+  measure only in these two places.
+- **The check.** The values a loop's measure reads are taken at the head of the loop, before its condition; every
+  iteration that goes on (the end of the body, `continue`) compares the measure now with the measure then. Before
+  every call of itself (by name), a function compares the measure of the arguments with that of its parameters.
+- The compiler proves the check where the facts it knows show it (`i += 1` under `i < n` for `n - i`, `n / 2`
+  under `n >= 2` for `n`); then nothing of the measure remains in the program. Otherwise the check `M` stays and
+  runs: it is reported like the checks of hybrid borrow checking (`--report`, an advice in the editor), and if the
+  measure did not decrease the program panics ("the measure did not decrease (from 7 to 7)"). Either way the loop
+  or the recursion ends, so it counts as proven, also for `@halts`. `--strict` and `--static` reject an unproven
+  measure.
+- The measure is computed with ordinary checked arithmetic, so it must be defined where it is computed: `n - i` in
+  `while i < n decreases n - i { i += 2 }` overflows at the end of the iteration that steps past `n`, and the
+  program panics there. Keep the measure defined at the end of every iteration (`i += 2` with `while i + 1 < n`).
+- A measure is not checked on a `for` loop (these are proven by counting), across a cycle of several functions, or
+  for calls through function pointers. So a function that also calls itself through a pointer (`p := f; p(n + 1)`)
+  is not proven by its measure, even where the compiler knows that the pointer holds the function itself: the
+  error names that call.
 
 ### Errors
 

@@ -29,6 +29,10 @@
 //! (`Termination.Loops.ne_with_order`), and the low side may be the counter plus a constant computed for the
 //! comparison (`i + 1 < n`; `monotone_bound`).
 //!
+//! **Declared measures** (`while c decreases e`, `loop decreases e`). The latch of such a loop checks that its
+//! measure, an unsigned integer, decreased since the head (`mir_build::lower::measures`), statically or at run time,
+//! and every iteration that goes on passes it: the latch is the test, and its measure the measure.
+//!
 //! **One conjunct is enough.** A comparison need not be the whole condition of the loop: if the loop is left
 //! whenever a comparison of one of its blocks fails (directly, or because the block that tests the value of the
 //! condition leaves on it), every cycle through that block passes it with the comparison holding, and that block
@@ -81,6 +85,8 @@ pub(crate) enum Measure {
     Draining,
     /// a cursor moves down owned storage ([`super::descent`])
     Descending,
+    /// the measure the loop declares (`decreases e`) is checked at its latch (`Body::measured_loops`)
+    Declared,
 }
 
 /// A loop of a body: where it is, how it is proven (or why it is not), and for a loop that is not proven the
@@ -109,7 +115,8 @@ pub(super) fn loops(descent: &Descent, by_descent: bool) -> Vec<Loop> {
             blocks.iter().copied().find(|e| is_test(*e)).map(|e| (measure, e, one(e)))
         };
         // the proof with the blocks that cut every cycle it covers, and the block that stands for the loop
-        let proof = test(Measure::Counting, &|e| cx.counting_test(e, &blocks, &inside))
+        let proof = test(Measure::Declared, &|e| cx.measured_latch(e))
+            .or_else(|| test(Measure::Counting, &|e| cx.counting_test(e, &blocks, &inside)))
             .or_else(|| test(Measure::Counting, &|d| cx.conjunct_test(d, &blocks, &inside)))
             .or_else(|| test(Measure::Draining, &|e| cx.pop_test(e, &blocks, &inside)))
             .or_else(|| {
@@ -180,6 +187,13 @@ impl Cx<'_> {
         let mut inside = vec![false; self.body.blocks.len()];
         blocks.iter().for_each(|b| inside[*b] = true);
         inside
+    }
+
+    /// Whether the block `e` is the latch of a loop with a measure: it checks the measure and jumps back to the head,
+    /// so every cycle through it decreases the measure (`mir_build::lower::measures`).
+    fn measured_latch(&self, e: usize) -> bool {
+        let term = &self.body.blocks[e].terminator;
+        matches!(term.kind, TerminatorKind::Goto(_)) && self.body.measured_loops.contains(&term.origin.span)
     }
 
     /// The block a loop is entered through: its first block with a predecessor outside (the first block of the body

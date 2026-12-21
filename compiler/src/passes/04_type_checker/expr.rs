@@ -201,8 +201,12 @@ impl<'p> Checker<'p> {
             K::OptBind(_) => self.chain_payload(e.id, span, origin),
             K::Oof { error, abort } => self.check_oof(error, *abort, span, origin),
             K::If { cond, then, else_ } => self.check_if(cond, then, else_.as_deref(), ex, span, origin),
-            K::While { cond, body, invariant } => self.check_while(cond, body, invariant.as_deref(), span, origin),
-            K::Loop { body, invariant } => self.check_loop(body, invariant.as_deref(), ex, span, origin),
+            K::While { cond, body, invariant, measure } => {
+                self.check_while(cond, body, (invariant.as_deref(), measure.as_deref()), span, origin)
+            }
+            K::Loop { body, invariant, measure } => {
+                self.check_loop(body, (invariant.as_deref(), measure.as_deref()), ex, span, origin)
+            }
             K::For { binder, ty, binding, iter, body, invariant } => {
                 let invariant = invariant.as_deref();
                 let parts = for_loops::ForParts { binder: *binder, ty: ty.as_ref(), binding, iter, body, invariant };

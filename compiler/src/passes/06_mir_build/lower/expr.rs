@@ -32,8 +32,12 @@ impl Builder<'_, '_> {
             }
             ExprKind::Spawn { func, captures, executor } => self.spawn_into(dest, *func, captures, *executor),
             ExprKind::If { cond, then, else_ } => self.if_into(dest, cond, *then, *else_),
-            ExprKind::Loop { body, invariant } => self.loop_into(dest, *body, invariant.as_deref()),
-            ExprKind::While { cond, body, invariant } => self.while_into(cond, *body, invariant.as_deref()),
+            ExprKind::Loop { body, invariant, measure } => {
+                self.loop_into(dest, *body, (invariant.as_deref(), measure.as_deref()))
+            }
+            ExprKind::While { cond, body, invariant, measure } => {
+                self.while_into(cond, *body, (invariant.as_deref(), measure.as_deref()))
+            }
             ExprKind::For { binding, iter, body, collect, invariant } => {
                 self.for_into(dest, (*binding, iter), *body, *collect, invariant.as_deref())
             }

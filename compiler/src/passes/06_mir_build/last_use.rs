@@ -425,9 +425,9 @@ fn rt_locals(op: &RtOpKind, used: &mut Vec<Local>) {
             place_locals(owner, used);
             place_locals(destination, used);
         }
-        RtOpKind::CheckBounds { index, len } => {
-            operand_locals(index, used);
-            operand_locals(len, used);
+        RtOpKind::CheckBounds { index: a, len: b } | RtOpKind::CheckMeasure { new: a, old: b } => {
+            operand_locals(a, used);
+            operand_locals(b, used);
         }
         RtOpKind::AcquireLocks { targets } => targets.iter().for_each(|(p, _)| place_locals(p, used)),
         RtOpKind::InnerMark { root, place, .. } => [root, place].into_iter().for_each(|p| place_locals(p, used)),

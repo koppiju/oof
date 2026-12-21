@@ -191,6 +191,17 @@ pub enum TermStep {
     Len,
 }
 
+/// A measure as written (`decreases e`): an unsigned integer term that every iteration of a loop, or every recursive
+/// call of a function, makes smaller. Its terms are those of conditions without calls and without reads through links
+/// or of globals: it is evaluated at run time where the compiler cannot prove that it decreases.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Measure {
+    pub term: Term,
+    pub span: Span,
+    /// the source text (on one line)
+    pub text: String,
+}
+
 /// A condition as written: what the compiler reasons about, and where and how it is written.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Condition {

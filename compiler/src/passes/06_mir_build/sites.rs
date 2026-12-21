@@ -102,6 +102,10 @@ pub(super) fn renumber(body: &mut mir::Body, sites: &Sites, instrs: &mut Vec<Ins
     for id in body.lenders.values_mut() {
         id.ordinal = map[&id.ordinal];
     }
+    // the checks of the measures' evaluations (a check of unreachable code is gone, and no longer keeps them)
+    for m in &mut body.measures {
+        m.checks.retain_mut(|id| map.get(&id.ordinal).map(|o| id.ordinal = *o).is_some());
+    }
     let mut entries: Vec<InstrInfo> = map
         .iter()
         .map(|(prov, new)| {

@@ -628,6 +628,7 @@ pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
         // the isolation check reads the counts of what the value owns, not the metadata of the root containing it
         RtOpKind::CheckIsolated { .. }
         | RtOpKind::CheckBounds { .. }
+        | RtOpKind::CheckMeasure { .. }
         | RtOpKind::CheckNoLocksHeld
         | RtOpKind::FailAssumption { .. }
         | RtOpKind::FailUnreachable { .. } => {

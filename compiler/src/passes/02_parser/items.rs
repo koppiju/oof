@@ -232,6 +232,16 @@ impl Parser {
         Ok(Some(Box::new(self.expr()?)))
     }
 
+    /// An optional clause `decreases measure` (after `ensure`, if both are written): the measure of a loop or of a
+    /// recursive function. `decreases` is no keyword: only here, followed by an expression, it starts the clause.
+    pub(super) fn decreases_clause(&mut self) -> PResult<Option<Box<Expr>>> {
+        if !matches!(self.peek(), TokenKind::Ident(name) if name == "decreases") {
+            return Ok(None);
+        }
+        self.bump();
+        Ok(Some(Box::new(self.expr()?)))
+    }
+
     /// The part of a function `[override] [unsafe] R [mut] [.] name [generics] ( params ) [!E {| E}] [ensure cond]
     /// ( block | ; )`
     /// after its return type (see [`Self::fn_or_global_item`]).
@@ -253,7 +263,8 @@ impl Parser {
         let error_ty = if self.eat(Punct::Bang) { Some(self.error_type()?) } else { None };
         let span = self.span_from(lo);
         let ensure = self.ensure_clause()?;
-        let sig = FnSig { is_override, is_unsafe, ret, receiver, name, generics, params, error_ty, ensure, span };
+        let decreases = self.decreases_clause()?;
+        let sig = FnSig { is_override, is_unsafe, ret, receiver, name, generics, params, error_ty, ensure, decreases, span };
         // a function without body ends with `;` or at the end of the line
         let body = if self.at(Punct::LBrace) { Some(self.block()?) } else {
             self.end_stmt()?;
@@ -760,6 +771,7 @@ impl Parser {
             params: vec![],
             error_ty: None,
             ensure: None,
+            decreases: None,
             span,
         };
         let body = Block { id: DUMMY_ID, stmts: vec![], span: s.value.span, tail: Some(Box::new(s.value)) };

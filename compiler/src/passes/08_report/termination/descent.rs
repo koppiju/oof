@@ -61,6 +61,9 @@ pub(crate) enum NoDescent {
     NotBelow,
     /// the arguments descend, but the structure may grow before a recursive call
     MayGrow,
+    /// the function declares a measure (`decreases e`), but a call of itself through a function pointer bypasses
+    /// its check (and no other proof applies)
+    MeasureBypassed,
 }
 
 /// The functions that may install an owner into storage reached through a pointer or into a global, themselves or

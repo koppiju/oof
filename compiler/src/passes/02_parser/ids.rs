@@ -69,7 +69,7 @@ impl Renumber {
             ItemKind::Fn(f) => {
                 self.ty(&mut f.sig.ret);
                 self.params(&mut f.sig.params);
-                if let Some(c) = &mut f.sig.ensure {
+                for c in f.sig.ensure.iter_mut().chain(&mut f.sig.decreases) {
                     self.expr(c);
                 }
                 if let Some(body) = &mut f.body {
@@ -299,13 +299,15 @@ impl Renumber {
                 self.block(then);
                 self.opt_expr(else_);
             }
-            ExprKind::While { cond, body, invariant } => {
+            ExprKind::While { cond, body, invariant, measure } => {
                 self.cond(cond);
                 self.opt_expr(invariant);
+                self.opt_expr(measure);
                 self.block(body);
             }
-            ExprKind::Loop { body, invariant } => {
+            ExprKind::Loop { body, invariant, measure } => {
                 self.opt_expr(invariant);
+                self.opt_expr(measure);
                 self.block(body);
             }
             ExprKind::For { ty, iter, body, invariant, .. } => {

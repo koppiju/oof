@@ -32,6 +32,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `ensure` (with the fix that replaces the keyword) or its removal; before, only constant conditions counted as
   proven and the warning suggested the removal only. The errors of an unproven `ensure` — statement, postcondition
   or loop invariant — offer replacing it by `assume`.
+- Measures for termination (0.2.8 preview): `while c decreases e { }`, `loop decreases e { }` and a function header
+  `R f(..) decreases e` declare an unsigned measure that every iteration (every recursive call) makes smaller. The
+  compiler proves the decrease from the facts it knows, and the measure then costs nothing; otherwise the check `M`
+  stays, is reported like the checks of hybrid borrow checking and panics if the measure did not decrease. Either
+  way the loop or recursion counts as proven to halt (also for `@halts`); `--strict` and `--static` reject an
+  unproven measure. A recursion that also calls itself through a function pointer is not proven by its measure
+  (only calls by name check it).
 - Ranges of saturating arithmetic (0.2.8 preview): the range analysis gives the result of `+|` and `-|` the range
   of the exact operation clamped to the type, so `x +| 5` of a `u32 x < 10` is in `5..=14` and the checks that
   depend on it go. Termination proves doubling by a saturating addition from a positive start

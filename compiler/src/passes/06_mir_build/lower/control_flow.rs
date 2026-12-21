@@ -3,9 +3,12 @@
 use super::Builder;
 use super::scopes::{LoopCx, ScopeKind};
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::hir::{self, Claim, Cond, ExprId, PatId};
+use crate::datastructures::ir::hir::{self, Claim, Cond, ExprId, LoopMeasure, PatId};
 use crate::datastructures::ir::mir::{BlockId, Const, Operand, Place, Projection, Rvalue, TerminatorKind};
 use crate::datastructures::types::ty::TyKind;
+
+/// The invariant and the measure of a loop, as written.
+type LoopClaims<'h> = (Option<&'h Claim>, Option<&'h LoopMeasure>);
 
 impl Builder<'_, '_> {
     /// Ends the current block with a branch on a `u1` operand.
@@ -84,23 +87,32 @@ impl Builder<'_, '_> {
         self.cur = join;
     }
 
-    pub(super) fn loop_into(&mut self, dest: &Place, body: ExprId, invariant: Option<&Claim>) {
+    /// `loop` with its invariant and measure; every iteration that goes on passes the measure's latch.
+    pub(super) fn loop_into(&mut self, dest: &Place, body: ExprId, (invariant, measure): LoopClaims) {
         let header = self.new_block();
         let exit = self.new_block();
         let inv = self.loop_invariant(invariant, None);
         self.enter_loop(inv.as_deref(), header);
+        let measure = self.start_loop_measure(measure);
+        let next = measure.as_ref().map_or(header, |m| m.latch);
         let depth = self.scopes.len();
-        let lp = LoopCx { break_bb: exit, continue_bb: header, dest: Some(dest.clone()), depth, invariant: inv.clone() };
+        let lp = LoopCx { break_bb: exit, continue_bb: next, dest: Some(dest.clone()), depth, invariant: inv.clone() };
         self.in_loop(lp, |this| this.loop_body(body));
-        self.next_iteration(inv.as_deref(), self.end_of_body(body), false, header);
+        self.next_iteration(inv.as_deref(), self.end_of_body(body), false, next);
+        if let Some(m) = measure {
+            self.finish_loop_measure(m, header);
+        }
         self.cur = exit;
     }
 
-    pub(super) fn while_into(&mut self, cond: &Cond, body: ExprId, invariant: Option<&Claim>) {
+    /// `while` with its invariant and measure; every iteration that goes on passes the measure's latch.
+    pub(super) fn while_into(&mut self, cond: &Cond, body: ExprId, (invariant, measure): LoopClaims) {
         let header = self.new_block();
         let exit = self.new_block();
         let inv = self.loop_invariant(invariant, None);
         self.enter_loop(inv.as_deref(), header);
+        let measure = self.start_loop_measure(measure);
+        let next = measure.as_ref().map_or(header, |m| m.latch);
         let end = self.end_of_body(body);
         match cond {
             Cond::Expr(c) => {
@@ -109,19 +121,22 @@ impl Builder<'_, '_> {
                 self.branch(op, body_bb, exit);
                 self.cur = body_bb;
                 let depth = self.scopes.len();
-                let lp = LoopCx { break_bb: exit, continue_bb: header, dest: None, depth, invariant: inv.clone() };
+                let lp = LoopCx { break_bb: exit, continue_bb: next, dest: None, depth, invariant: inv.clone() };
                 self.in_loop(lp, |this| this.loop_body(body));
-                self.next_iteration(inv.as_deref(), end, false, header);
+                self.next_iteration(inv.as_deref(), end, false, next);
             }
             Cond::Pattern { pat, expr } => {
                 let (depth, fail) = self.enter_pattern(*pat, *expr);
-                let lp = LoopCx { break_bb: exit, continue_bb: header, dest: None, depth, invariant: inv.clone() };
+                let lp = LoopCx { break_bb: exit, continue_bb: next, dest: None, depth, invariant: inv.clone() };
                 self.in_loop(lp, |this| this.loop_body(body));
                 self.cleanup(depth);
-                self.next_iteration(inv.as_deref(), end, false, header);
+                self.next_iteration(inv.as_deref(), end, false, next);
                 self.leave_failed_pattern(depth, fail);
                 self.goto(exit);
             }
+        }
+        if let Some(m) = measure {
+            self.finish_loop_measure(m, header);
         }
         self.cur = exit;
     }

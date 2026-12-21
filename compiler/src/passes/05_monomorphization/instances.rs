@@ -125,6 +125,9 @@ impl Mono<'_> {
         if let Some(c) = &mut out.postcondition {
             self.concrete_cond(&mut c.expr, args);
         }
+        if let Some(m) = &mut out.decreases {
+            m.term.visit_mut(&mut |t| self.concrete_term(t, args));
+        }
         out.ret = self.concrete(sig.ret, args);
         out.error_ty = sig.error_ty.map(|e| self.concrete(e, args));
         out.result = self.concrete(sig.result, args);
@@ -136,7 +139,12 @@ impl Mono<'_> {
     /// call of a `@pure` function (D213) calls the concrete function (the instance, or the implementation of a trait
     /// member), as the calls of bodies do.
     pub(super) fn concrete_cond(&mut self, c: &mut CondExpr, args: &[TyId]) {
-        c.visit_terms_mut(&mut |t| match t {
+        c.visit_terms_mut(&mut |t| self.concrete_term(t, args));
+    }
+
+    /// Rewrites the term `t` (not its subterms) for the type arguments `args`, as [`Self::concrete_cond`] does.
+    pub(super) fn concrete_term(&mut self, t: &mut Term, args: &[TyId]) {
+        match t {
             Term::Call { func, type_args, ty, .. } => {
                 let concrete: Vec<TyId> = type_args.iter().map(|a| self.concrete_keeping_exts(*a, args)).collect();
                 *func = self.resolve_callee(*func, &concrete);
@@ -149,7 +157,7 @@ impl Mono<'_> {
             | Term::Int { ty, .. }
             | Term::Float { ty, .. } => *ty = self.concrete(*ty, args),
             Term::Bool(_) | Term::Char(_) => {}
-        });
+        }
     }
 
     /// The display form of a concrete type (instances show their type arguments in their names).

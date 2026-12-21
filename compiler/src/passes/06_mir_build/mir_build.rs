@@ -152,6 +152,7 @@ fn add_lifted_fn(
         caps: CapDecl::default(),
         postcondition: None,
         postcondition_checked: false,
+        decreases: None,
         diverges: None,
     };
     typed.fns.insert(lifted, sig);

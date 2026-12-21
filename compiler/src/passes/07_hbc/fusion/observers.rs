@@ -154,6 +154,7 @@ impl Observers {
             | RtOpKind::SetParent { .. }
             | RtOpKind::CheckNotAncestor { .. }
             | RtOpKind::CheckBounds { .. }
+            | RtOpKind::CheckMeasure { .. }
             | RtOpKind::CheckNoLocksHeld
             | RtOpKind::CheckLockOrder { .. }
             | RtOpKind::CheckDistinctLocks { .. }

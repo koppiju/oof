@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use crate::datastructures::instrumentation::{
-    EntryKind, Reason, ReasonKind, ReportEntry, SourceSite, ViewHolder, is_distinct_locks, is_sync_move,
+    EntryKind, RECURSIVE_CALL, Reason, ReasonKind, ReportEntry, SourceSite, ViewHolder, is_distinct_locks, is_sync_move,
 };
 use crate::datastructures::ir::mir::RtKind;
 
@@ -41,6 +41,7 @@ pub fn checks(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<Strin
              locks that come earlier in the lock order)",
         RtKind::Assumption => "the condition of the `assume` statement",
         RtKind::Unreachable => "that the `unreachable` is never reached",
+        RtKind::MeasureCheck => "that the measure (`decreases`) decreased",
         RtKind::LinkCount | RtKind::ViewRegistration | RtKind::ParentUpdate | RtKind::LockAcquire => return None,
     }
     .to_string())
@@ -184,6 +185,7 @@ fn missing_fact(kind: ReasonKind) -> Option<&'static str> {
         | ReasonKind::HeldView
         | ReasonKind::Removal
         | ReasonKind::MaybeReached
+        | ReasonKind::MaybeNotDecreasing
         | ReasonKind::HeldLink => return None,
     })
 }
@@ -203,6 +205,7 @@ fn goal(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<String> {
         RtKind::DeadlockCheck if is_order_check(reasons) => "that it comes after every lock the thread holds",
         RtKind::DeadlockCheck => "that the thread holds no lock there",
         RtKind::Unreachable => "that this point is never reached",
+        RtKind::MeasureCheck => "that the measure decreases",
         RtKind::Assumption
         | RtKind::LinkCount
         | RtKind::ViewRegistration
@@ -263,6 +266,16 @@ fn checked(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<String> 
         RtKind::Unreachable => {
             "the `unreachable` stays in the program as a runtime check: if it is ever reached, the program stops \
              with a panic that names its reason and location."
+        }
+        RtKind::MeasureCheck if operation.ends_with(RECURSIVE_CALL) => {
+            "before the recursive call, the program checks at run time that the measure of the arguments is smaller \
+             than that of the parameters; if it is not, it stops with a panic instead of recursing forever. So the \
+             recursion ends in either case."
+        }
+        RtKind::MeasureCheck => {
+            "at the end of every iteration of the loop, the program checks at run time that the measure is smaller \
+             than at the start of the iteration; if it is not, it stops with a panic instead of running forever. So \
+             the loop ends in either case."
         }
         RtKind::LinkCount | RtKind::ViewRegistration | RtKind::ParentUpdate | RtKind::LockAcquire => return None,
     }
@@ -536,6 +549,12 @@ pub fn hints(kind: RtKind, operation: &str, reasons: &[Reason], bindings: &[Stri
         RtKind::Assumption => out.push(
             "establish the condition by a test that the compiler sees (`if`, `while`), and \
              remove the `assume` once the compiler proves it.",
+        ),
+        RtKind::MeasureCheck => out.push(
+            "let the compiler see why the measure decreases: change its variables by plain arithmetic in the loop (or \
+             pass the arguments computed from the parameters), and keep the measure defined at the end of every \
+             iteration (`hi - lo` with `lo <= hi`); a test before the change (`if lo < mid`) tells the compiler \
+             the order of the values.",
         ),
         RtKind::Unreachable => out.push(
             "let the compiler see why the point cannot be reached: test the variable earlier with an `if` or a \

@@ -1,0 +1,10 @@
+//@ panic: runtime check M0001 in climb failed: the measure did not decrease (from 3 to 4)
+// A recursive call whose argument does not decrease the function's measure stops before the call.
+u64 climb(u64 n) decreases n {
+    if n > 10 { return n }
+    climb(n + 1)
+}
+
+u8 main() {
+    climb(3) as u8
+}

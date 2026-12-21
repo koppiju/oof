@@ -78,6 +78,36 @@ fn recursions_with_a_proven_depth_are_proven() {
     assert!(text.contains(recursions), "{text}");
 }
 
+/// Loops and recursions with a declared measure (`decreases`) are proven, also `@halts`: the measure is checked in
+/// every iteration (recursive call), at run time where the compiler cannot prove it, and static mode rejects that.
+#[test]
+fn declared_measures_prove_loops_and_recursions() {
+    let text = report("declared_measures.oof");
+    assert!(text.contains("program: 5 of 5 proven"), "{text}");
+    assert!(text.contains("loops: 2 of 2 proven (2 declared)"), "{text}");
+    assert!(text.contains("0 by descent along owners, 2 by a declared measure)"), "{text}");
+    let text = errors("declared_measures.oof", &["--static"]);
+    for function in ["search", "gcd"] {
+        let error = format!("error: static mode forbids the unproven measure M0001 in `{function}`");
+        assert!(text.contains(&error), "{text}");
+    }
+    assert_eq!(text.matches("error: ").count(), 2, "{text}");
+}
+
+/// A call of the function itself through a function pointer checks no measure (only calls by name do): the
+/// declared measure proves nothing then, also where the optimizations resolve the pointer to the function itself.
+#[test]
+fn a_call_through_a_pointer_bypasses_the_measure() {
+    for flags in [&[][..], &["--static"]] {
+        let text = errors("measure_bypassed.oof", flags);
+        assert!(text.contains("`f` is declared `@halts`, but it is not proven to halt"), "{text}");
+        assert!(text.contains("a call through a function pointer bypasses its measure"), "{text}");
+    }
+    // (without the optimizations the call stays a call through a pointer, which may close a cycle)
+    let text = errors("measure_bypassed.oof", &["--hbc=full"]);
+    assert!(text.contains("this call through a function pointer may come back to this function"), "{text}");
+}
+
 /// Cycles of several functions without a measure (the cursor does not advance before the call that closes the
 /// cycle, or moves back; an integer is passed around unchanged) run forever: each call of the cycle is reported.
 #[test]

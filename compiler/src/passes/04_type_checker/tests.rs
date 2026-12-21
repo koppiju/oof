@@ -27,6 +27,7 @@ mod intrinsics;
 mod items;
 mod lambdas;
 mod lints;
+mod measures;
 mod literals_operators;
 mod memory;
 mod numeric;

@@ -77,8 +77,8 @@ u32 y   = if c { 1 }           // error: mismatched types: expected `u32`, found
 ## Loops
 
 ```text
-loop_expr  = "loop" [ ensure_clause ] block ;
-while_expr = "while" condition [ ensure_clause ] block ;
+loop_expr  = "loop" [ ensure_clause ] [ decreases_clause ] block ;
+while_expr = "while" condition [ ensure_clause ] [ decreases_clause ] block ;
 for_expr   = "for" [ "mut" | "&" [ "mut" ] ] [ type ] identifier "in" expression [ ensure_clause ] block ;
 ```
 
@@ -95,6 +95,10 @@ for i in 0..n ensure seen <= i {           // `i`: the value of the iteration ab
     seen += 1
 }
 ```
+
+*Since 0.2.8, preview*: `decreases e` after the head of a `while` or `loop` (and its invariant) declares a
+[measure](../items/capabilities.md#measures-decreases): an unsigned integer that every iteration makes smaller, which
+proves that the loop ends (`while lo < hi decreases hi - lo { .. }`).
 
 The body of each loop is a block; each iteration executes it in a fresh scope, whose variables are destroyed at
 the end of the iteration.

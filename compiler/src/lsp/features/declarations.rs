@@ -147,9 +147,9 @@ impl<'a> Walk<'a> {
             | ExprKind::In { elem: a, seq: b, .. }
             | ExprKind::Assign { place: a, value: b, .. }
             | ExprKind::Index { base: a, index: b } => self.exprs([&**a, &**b]),
-            ExprKind::Block(b) | ExprKind::Loop { body: b, invariant: None } => self.block(b),
-            ExprKind::Loop { body, invariant: Some(inv) } => {
-                self.expr(inv);
+            ExprKind::Block(b) => self.block(b),
+            ExprKind::Loop { body, invariant, measure } => {
+                self.exprs(invariant.iter().chain(measure).map(|x| &**x));
                 self.block(body);
             }
             ExprKind::Spawn { executor, body, .. } => {
@@ -179,9 +179,9 @@ impl<'a> Walk<'a> {
                 self.block(then);
                 self.exprs(else_.as_deref());
             }
-            ExprKind::While { cond, body, invariant } => {
+            ExprKind::While { cond, body, invariant, measure } => {
                 self.cond(cond);
-                self.exprs(invariant.as_deref());
+                self.exprs(invariant.iter().chain(measure).map(|x| &**x));
                 self.block(body);
             }
             ExprKind::For { binder, ty, binding, iter, body, invariant } => {

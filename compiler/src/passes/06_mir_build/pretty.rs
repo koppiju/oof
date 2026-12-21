@@ -218,6 +218,7 @@ fn rt(op: &RtOp, ty: &dyn Fn(TyId) -> String) -> String {
             format!("check_not_ancestor({}, {})", place(owner), place(destination))
         }
         RtOpKind::CheckBounds { index, len } => format!("check_bounds({}, {})", operand(index, ty), operand(len, ty)),
+        RtOpKind::CheckMeasure { new, old } => format!("check_measure({} < {})", operand(new, ty), operand(old, ty)),
         RtOpKind::AcquireLocks { targets } => format!("acquire_locks({})", lock_targets(targets)),
         RtOpKind::InnerMark { root, place: p, depth, write, .. } => {
             format!("inner_mark({}: {} @{depth}, write={write})", place(root), place(p))

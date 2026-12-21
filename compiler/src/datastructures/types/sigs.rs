@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::aliases::TypeAliases;
-use super::conditions::{Condition, ParamNames};
+use super::conditions::{Condition, Measure, ParamNames};
 use super::def::{DefId, ModuleId};
 use super::generics::GenericItems;
 use super::test_plans::{SutTarget, TestPlan};
@@ -176,6 +176,9 @@ pub struct FnSig {
     /// whether the postcondition is written with `assume` (D-2026-12-21j): checked at every normal return instead of
     /// proven; callers learn only its conjuncts that no destructor run at the return can change
     pub postcondition_checked: bool,
+    /// the measure (`decreases e`) over the parameters that every recursive call decreases; filled in by the type
+    /// checker with the preconditions
+    pub decreases: Option<Measure>,
     /// where the function is declared `@diverges`: it may run forever (D-2026-12-13b;
     /// `passes::report::termination`)
     pub diverges: Option<Span>,

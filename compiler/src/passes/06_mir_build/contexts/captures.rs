@@ -26,7 +26,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crate::datastructures::ir::hir::{
-    BindingMode, Body, CaptureMode, Claim, Coercion, Cond, ElemAccess, ExprId, ExprKind, ForIter, Intrinsic, LocalId, PatId,
+    BindingMode, Body, CaptureMode, Claim, Coercion, Cond, ElemAccess, ExprId, ExprKind, ForIter, Intrinsic, LocalId, LoopMeasure, PatId,
     PatKind,
 };
 use crate::datastructures::span::Span;
@@ -242,6 +242,13 @@ impl Classifier<'_, '_> {
         }
     }
 
+    /// The measure of a loop reads its places (it is evaluated where it is not proven to decrease).
+    fn walk_measure(&mut self, measure: Option<&LoopMeasure>) {
+        if let Some(m) = measure {
+            self.walk_all(&m.reads, Use::Read);
+        }
+    }
+
     fn walk_cond(&mut self, c: &Cond) {
         match c {
             Cond::Expr(e) => self.walk(*e, Use::Value),
@@ -344,13 +351,15 @@ impl Classifier<'_, '_> {
             }
             // a condition proven statically reads its places, it is never evaluated
             ExprKind::Ensure(claim) => self.walk_all(&claim.reads, Use::Read),
-            ExprKind::Loop { body, invariant } => {
+            ExprKind::Loop { body, invariant, measure } => {
                 self.walk_claim(invariant.as_deref());
+                self.walk_measure(measure.as_deref());
                 self.walk(*body, Use::Value)
             }
-            ExprKind::While { cond, body, invariant } => {
+            ExprKind::While { cond, body, invariant, measure } => {
                 self.walk_cond(cond);
                 self.walk_claim(invariant.as_deref());
+                self.walk_measure(measure.as_deref());
                 self.walk(*body, Use::Value)
             }
             ExprKind::For { iter, body, invariant, .. } => {

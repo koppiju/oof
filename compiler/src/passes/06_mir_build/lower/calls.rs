@@ -61,6 +61,7 @@ impl Builder<'_, '_> {
         }
         let mut ops: Vec<Operand> = args.iter().map(|a| self.call_arg(*a)).collect();
         self.call_obligations(callee, &mut ops, args);
+        self.recursive_call_measure(callee, &mut ops);
         self.emit_call(dest, Callee::Fn(callee), ops);
     }
 

@@ -209,6 +209,7 @@ fn violation(
     let what = match id.kind {
         RtKind::Assumption => format!("the assumption {id}"),
         RtKind::Unreachable => format!("the unproven `unreachable` {id}"),
+        RtKind::MeasureCheck => format!("the unproven measure {id}"),
         _ => format!("the runtime {} check {id}", e.info.category),
     };
     let mode = match request {
@@ -234,6 +235,14 @@ fn violation(
             ))
             .hint("let the compiler see why the point cannot be reached (see the notes above), or panic explicitly \
                    with `oof \"...\"!!` if reaching it is possible"),
+        (_, RtKind::MeasureCheck) => d
+            .note(format!(
+                "{} requires every measure (`decreases`) to be proven at compile time: an unproven one is a runtime \
+                 check that may panic",
+                mode.name()
+            ))
+            .hint("let the compiler see why the measure decreases (see the notes above), or remove `decreases` where \
+                   the compiler proves the loop or recursion to end by itself (`--report=termination`)"),
         (StaticMode::Strict, _) => assume_instead(
             program,
             e,

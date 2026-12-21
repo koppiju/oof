@@ -38,6 +38,9 @@ impl Rewrite<'_> {
             locks,
             pinned,
             operation_spans: _,
+            measures,
+            measured_loops: _,
+            measured_calls: _,
         } = body;
         for set in [uncounted_roots, uncounted_links, unpacked, in_place] {
             *set = std::mem::take(set).into_iter().map(|l| self.mapped(l)).collect();
@@ -54,6 +57,7 @@ impl Rewrite<'_> {
         locks.atomic = std::mem::take(&mut locks.atomic).into_iter().map(|(l, a)| (self.mapped(l), a)).collect();
         locks.erased.values_mut().flatten().for_each(|p| (self.place)(p));
         pinned.iter_mut().for_each(|w| (self.local)(&mut w.pin));
+        measures.iter_mut().flat_map(|m| &mut m.temps).for_each(|l| (self.local)(l));
     }
 
     fn mapped(&mut self, mut l: Local) -> Local {
@@ -181,9 +185,9 @@ impl Rewrite<'_> {
                 (self.place)(owner);
                 (self.place)(destination);
             }
-            RtOpKind::CheckBounds { index, len } => {
-                self.operand(index);
-                self.operand(len);
+            RtOpKind::CheckBounds { index: a, len: b } | RtOpKind::CheckMeasure { new: a, old: b } => {
+                self.operand(a);
+                self.operand(b);
             }
             RtOpKind::AcquireLocks { targets } => targets.iter_mut().for_each(|(p, _)| (self.place)(p)),
             RtOpKind::InnerMark { root, place, .. } => {
