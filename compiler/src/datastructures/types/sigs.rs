@@ -165,8 +165,9 @@ pub struct FnSig {
     /// the static mode declared by `@static` on the function, its impl or its module (book: `hbc/static-mode.md`);
     /// the `--static` flag of the driver raises it for the whole program
     pub static_mode: StaticDecl,
-    /// the capabilities declared by `@nowait`, `@nopanic` and `@noalloc` (D170): verified against the body and
-    /// everything it calls (`passes::report::capabilities`), promised without verification by an `extern` function
+    /// the capabilities declared by `@nowait`, `@nopanic`, `@noalloc` (D170) and `@pure` (D213): verified against the
+    /// body and everything it calls (`passes::report::capabilities`), promised without verification by an `extern`
+    /// function
     pub caps: CapDecl,
 }
 

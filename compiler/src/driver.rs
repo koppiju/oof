@@ -319,6 +319,9 @@ pub fn back_end(
     merge_generic_diags(&mut mir.diags, generic_errors);
     diags.list.append(&mut mir.diags);
     return_on_errors!(diags);
+    // conditions rely on `@pure` (D213), so it is checked in every mode, before hybrid borrow checking
+    diags.list.extend(report::capabilities::purity::violations(program, &typed, &mir.bodies));
+    return_on_errors!(diags);
     let settings = hbc::Settings {
         mode: options.hbc,
         cycle_checks: !options.no_cycle_checks,

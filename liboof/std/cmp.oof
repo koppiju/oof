@@ -21,8 +21,10 @@ pub enum Ordering(
 pub trait Eq {
     /// Whether `this` and `other` are equal. Must be an equivalence (reflexive, symmetric, transitive) for collections
     /// and searching to work.
+    @pure
     u1 .eq(&Self other)
     /// Whether `this` and `other` differ; by default `!this.eq(other)`.
+    @pure
     u1 .ne(&Self other) { !this.eq(other) }
 }
 
@@ -31,14 +33,19 @@ pub trait Eq {
 /// ordered lexicographically (a prefix before the longer sequence), so `"ant" < "bee"` and `"be" < "bee"`.
 pub trait Ord {
     /// Whether `this` comes before, equals or comes after `other`. Must be a total order consistent with `Eq`.
+    @pure
     Ordering .cmp(&Self other)
     /// Whether `this < other`.
+    @pure
     u1 .lt(&Self other) { this.cmp(other) == Ordering::Less }
     /// Whether `this <= other`.
+    @pure
     u1 .le(&Self other) { this.cmp(other) != Ordering::Greater }
     /// Whether `this > other`.
+    @pure
     u1 .gt(&Self other) { this.cmp(other) == Ordering::Greater }
     /// Whether `this >= other`.
+    @pure
     u1 .ge(&Self other) { this.cmp(other) != Ordering::Less }
 }
 
@@ -47,17 +54,21 @@ pub trait Ord {
 /// point types do (`std.math`, NaN-aware).
 impl T: Ord + Copy {
     /// The larger of `this` and `other`, `other` if they are equal: `3.max(7)` is 7.
+    @pure
     pub T .max(T other) { if other < *this { *this } else { other } }
 
     /// The smaller of `this` and `other`, `this` if they are equal: `3.min(7)` is 3.
+    @pure
     pub T .min(T other) { if other < *this { other } else { *this } }
 
     /// `this` limited to `lo..=hi`: `lo` if it is below, `hi` if it is above. Expects `lo <= hi`.
+    @pure
     pub T .clamp(T lo, T hi) { if *this < lo { lo } else if hi < *this { hi } else { *this } }
 }
 
 /// `x in s` of an array, a growable array or a slice (`docs/language-reference/src/expr/operators.md#membership`): a
 /// linear scan. Called by the compiler.
+@pure
 u1 slice_contains[T: Eq]([]T s, &T x) {
     for i in 0..s.len {
         // the bounds analysis of generic code does not see `i < s.len` from the loop's range
@@ -67,6 +78,7 @@ u1 slice_contains[T: Eq]([]T s, &T x) {
 }
 
 /// `a == b` of arrays, growable arrays and slices (D167): equal lengths and equal elements. Called by the compiler.
+@pure
 u1 slice_eq[T: Eq]([]T a, []T b) {
     if a.len != b.len { return false }
     for i in 0..a.len {
@@ -82,6 +94,7 @@ u1 slice_eq[T: Eq]([]T a, []T b) {
 /// The lexicographic order of two arrays, growable arrays or slices for `<`, `<=`, `>`, `>=` (D167): -1 if `a`
 /// comes first, 0 if they are equal, 1 if `b` comes first; a prefix comes before the longer sequence. Called by the
 /// compiler.
+@pure
 i8 slice_order[T: Ord]([]T a, []T b) {
     for i in 0..a.len {
         if i >= b.len { return 1 }
@@ -113,6 +126,7 @@ impl Eq for ?T: Eq {
 /// `a == b` of two optionals of a copy type whose payload implements `Eq` without a built-in `==` (a struct or enum
 /// declared `@impl(Eq)`, say): both empty, or both holding equal payloads. The payloads are copied, not bound in
 /// place, so the comparison needs no view of the optionals. Called by the compiler.
+@pure
 u1 optional_eq[T: Eq + Copy](?T a, ?T b) {
     if some(x) = a {
         if some(y) = b { return x == y }

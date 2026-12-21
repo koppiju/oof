@@ -1880,14 +1880,14 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     assert_eq!(labels(&mut client, text, "@"), ["allow", "tls"]);
     let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    u0 drop(Self self) {}\n}\nu8 main() { 0 }\n";
     let destructor = [
-        "allow", "implicit", "implicit(on_error)", "implicit_discardable", "noalloc", "nopanic", "nowait", "static",
-        "static(all)", "static(arith)", "static(bounds)", "static(stack)", "strict",
+        "allow", "implicit", "implicit(on_error)", "implicit_discardable", "noalloc", "nopanic", "nowait", "pure",
+        "static", "static(all)", "static(arith)", "static(bounds)", "static(stack)", "strict",
     ];
     assert_eq!(labels(&mut client, text, "    @"), destructor);
     // a constructor's result is never discarded
     let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    Self init(u8 a) { Self(1) }\n}\nu8 main() { 0 }\n";
     let constructor = [
-        "allow", "implicit", "implicit(on_error)", "noalloc", "nopanic", "nowait", "static", "static(all)",
+        "allow", "implicit", "implicit(on_error)", "noalloc", "nopanic", "nowait", "pure", "static", "static(all)",
         "static(arith)", "static(bounds)", "static(stack)", "strict",
     ];
     assert_eq!(labels(&mut client, text, "    @"), constructor);
@@ -1896,9 +1896,9 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     let on_fn = labels(&mut client, text, "@nowait\n@");
     assert!(on_fn.contains(&"noalloc".to_string()) && !on_fn.contains(&"nowait".to_string()), "{on_fn:?}");
     let text = "u0 run(@ fn u0 (u8) f) {}\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "run(@"), ["noalloc", "nopanic", "nowait"]);
+    assert_eq!(labels(&mut client, text, "run(@"), ["noalloc", "nopanic", "nowait", "pure"]);
     let text = "u0 run(@nowait @ fn u0 (u8) f) {}\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@nowait @"), ["noalloc", "nopanic"]);
+    assert_eq!(labels(&mut client, text, "@nowait @"), ["noalloc", "nopanic", "pure"]);
     // `@test` only on functions of a module
     let text = "@\nu0 check() {}\nu8 main() { 0 }\n";
     assert!(labels(&mut client, text, "@").contains(&"test".to_string()));

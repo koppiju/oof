@@ -199,6 +199,15 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
               `extern` function)",
     },
     AttrSpec {
+        name: "pure",
+        targets: &[AttrTarget::Fn],
+        args: &[],
+        optional_args: false,
+        doc: "the function has no side effects: no writes the caller can see, no reads of mutable globals, no I/O, \
+              no waiting, only calls of `@pure` functions; conditions and `assume` may call it (checked; promised \
+              by an `extern` function)",
+    },
+    AttrSpec {
         name: "test",
         targets: &[AttrTarget::Fn],
         args: &[],

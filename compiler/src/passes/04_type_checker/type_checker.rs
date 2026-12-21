@@ -86,6 +86,7 @@ mod items;
 pub(crate) mod lints;
 mod named_types;
 mod place;
+mod purity;
 mod queries;
 mod reached_bodies;
 mod signatures;
@@ -153,6 +154,7 @@ pub fn check_program_with(program: &Program, diags: &mut Diags, library: Library
     cx.fn_sigs();
     cx.check_overlapping_impl_fns();
     cx.trait_impl_rules();
+    cx.inherit_purity();
     cx.static_types();
     cx.condition_sigs();
     cx.field_condition_sigs();

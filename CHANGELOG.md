@@ -8,6 +8,13 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- `@pure` functions (D213, 0.2.1 preview): a function declared `@pure` has no side effects. It takes no mutable
+  link, reads no `mut`, `@tls` or `sync` global, does no I/O, never waits or locks, uses no raw pointers and calls
+  only `@pure` functions (also through `@pure fn` types; a foreign function only if its declaration says `@pure`).
+  It may allocate and panic. The compiler checks it in every mode, per instance of a generic function, with one error
+  per function that labels every side effect and the callees that are not `@pure`. Implementations of `@pure` trait
+  members are `@pure`; the members of `Eq` and `Ord` are. **Breaking:** an implementation of `Eq` or `Ord` must be
+  free of side effects.
 - **Breaking:** the integer methods that return `none` instead of panicking are named after the `try_` convention
   of the standard library: `x.try_add(y)`, `try_sub`, `try_mul`, `try_neg`, `try_div`, `try_rem`, `try_shl`,
   `try_shr`, `try_abs` and `try_pow` (before: `checked_add` and so on). `try_div` is `none` for a division by zero

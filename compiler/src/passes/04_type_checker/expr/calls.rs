@@ -473,16 +473,7 @@ impl<'p> Checker<'p> {
     /// pointers only if their types promise `@nowait` too. A `context` block runs on its own thread and declares
     /// nothing.
     fn check_pointer_caps(&mut self, callee: ExprId, f: &FnTy, span: Span) {
-        if self.b.context_depth > 0 {
-            return;
-        }
-        let (required, decl) = match self.b.lambda {
-            Some(cx) => (cx.caps, None),
-            None => {
-                let sig = self.b.owner.and_then(|o| self.fns.get(&o));
-                (sig.map(|s| s.caps.caps).unwrap_or_default(), sig.map(|s| s.caps.clone()))
-            }
-        };
+        let (required, decl) = self.required_caps();
         let missing = f.caps.missing(required);
         let Some(first) = missing.iter().next() else { return };
         let ts = self.ty_str(self.ety(callee));

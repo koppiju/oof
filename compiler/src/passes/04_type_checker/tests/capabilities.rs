@@ -49,3 +49,63 @@ fn calls_through_pointers_need_the_capabilities_of_the_caller() {
     // a `context` block runs on a thread of its own
     ok("@nowait\nu0 run(fn u0 () f) { p := thread::spawn { f() }\np->cancel() }\nu8 main() { 0 }\n");
 }
+
+/// `@pure` (D213): the signature of a `@pure` function takes no mutable link, neither directly nor inside a value,
+/// and a method has no `mut` receiver.
+#[test]
+fn pure_functions_take_no_mutable_links() {
+    let (t, own) = ok_own("@pure\nu32 twice(u32 x, []u32 xs, &u32 r) { x * 2 }\nu8 main() { 0 }\n");
+    assert!(t.fns.iter().any(|(d, s)| own.contains(d) && s.caps.caps.contains(Capability::Pure)));
+    err_labeled(
+        "@pure\nu0 f(&mut u32 x) { }\nu8 main() { 0 }\n",
+        "the parameter `x` of a `@pure` function is the mutable link `&mut u32`",
+        &["`@pure` is declared here"],
+    );
+    let d = error_with("@pure\nu0 f([]mut u32 xs) { }\nu8 main() { 0 }\n", "is the mutable link `[]mut u32`");
+    assert!(d.notes.iter().any(|n| n.contains("instead of a mutable link")), "{:?}", d.notes);
+    err("struct W(&mut u32 p)\n@pure\nu0 f(W w) { }\nu8 main() { 0 }\n", "holds the mutable link `&mut u32`");
+    err(
+        "struct C(u32 n)\nimpl C {\n @pure\n u0 mut.bump() { }\n}\nu8 main() { 0 }\n",
+        "the `@pure` method `bump` has a `mut` receiver",
+    );
+}
+
+/// A `@pure` function reads only constant globals: the value of a mutable, thread-local or `sync` one may differ
+/// between two calls with the same arguments.
+#[test]
+fn pure_functions_read_only_constant_globals() {
+    ok("u32 LIMIT = 10\n@pure\nu1 small(u32 x) { x < LIMIT }\nu8 main() { 0 }\n");
+    err_labeled(
+        "@tls mut u32 count = 0\n@pure\nu32 f() { count }\nu8 main() { 0 }\n",
+        "this `@pure` function reads the mutable global `count`",
+        &["`count` is declared here", "`@pure` is declared here"],
+    );
+    err("sync u32 total = 0\n@pure\nu32 f() { lock total as t { *t } }\nu8 main() { 0 }\n", "reads the `sync` global `total`");
+}
+
+/// An implementation of a `@pure` trait member (`Eq::eq`) is `@pure` itself, without an attribute.
+#[test]
+fn implementations_of_pure_trait_members_are_pure() {
+    let (t, own) = ok_own("struct P(u32 a)\nimpl Eq for P {\n u1 .eq(&P o) { this.a == o.a }\n}\nu8 main() { 0 }\n");
+    let inherited = t.fns.iter().filter(|(d, s)| own.contains(d) && s.caps.pure_member.is_some());
+    assert!(inherited.map(|(_, s)| s).any(|s| s.caps.caps.contains(Capability::Pure)));
+    err_labeled(
+        "@tls mut u32 seen = 0\nstruct P(u32 a)\nimpl Eq for P {\n u1 .eq(&P o) { seen == 0 }\n}\nu8 main() { 0 }\n",
+        "this implementation of a `@pure` trait member reads the mutable global `seen`",
+        &["the trait member is declared `@pure` here"],
+    );
+}
+
+/// `@pure` qualifies function types like the other capabilities; a `@pure` function calls only through pointers of
+/// `@pure` function types.
+#[test]
+fn pure_function_types() {
+    ok("@pure\nu32 inc(u32 x) { x + 1 }\nu8 main() {\n@pure fn u32 (u32) f = inc\n0\n}\n");
+    err("u32 inc(u32 x) { x + 1 }\nu8 main() {\n@pure fn u32 (u32) f = inc\n0\n}\n", "only if it declares them");
+    ok("@pure\nu32 run(@pure fn u32 (u32) f) { f(1) }\nu8 main() { 0 }\n");
+    err_labeled(
+        "@pure\nu32 run(fn u32 (u32) f) { f(1) }\nu8 main() { 0 }\n",
+        "this function is declared `@pure`, but the function pointer it calls is not",
+        &["`@pure` is declared here"],
+    );
+}

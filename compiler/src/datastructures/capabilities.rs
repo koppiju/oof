@@ -1,5 +1,9 @@
 //! Capability attributes (D170; book: `items/capabilities.md`): `@nowait`, `@nopanic` and `@noalloc`
 //! promise that a function, and everything it may call, never blocks, never panics or never allocates heap memory.
+//! `@pure` (D213) promises that a function has no side effects: it writes nothing its caller can see, reads no
+//! mutable global, does no I/O, never waits and calls only `@pure` functions. Unlike the three *effect* capabilities
+//! ([`Capability::EFFECTS`]), purity is not inferred along calls: every callee must declare it
+//! (`passes::report::capabilities::purity`).
 //!
 //! A function declares its capabilities with attributes; a function pointer type carries them as qualifiers
 //! (`@nowait fn u0 (u8)`). The type checker checks the conversions between function types and the calls through
@@ -10,6 +14,7 @@
 use std::fmt;
 
 use crate::datastructures::span::Span;
+use crate::datastructures::types::def::DefId;
 
 /// One capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -21,11 +26,18 @@ pub enum Capability {
     NoPanic,
     /// never allocates heap memory
     NoAlloc,
+    /// has no side effects (D213): conditions and `assume` may call it
+    Pure,
 }
 
 impl Capability {
     /// Every capability, in the order of the attribute table.
-    pub const ALL: [Capability; 3] = [Capability::NoWait, Capability::NoPanic, Capability::NoAlloc];
+    pub const ALL: [Capability; 4] = [Capability::NoWait, Capability::NoPanic, Capability::NoAlloc, Capability::Pure];
+
+    /// The capabilities checked transitively along calls (`passes::report::capabilities`): a call of a function with
+    /// a body passes the callee's sites on to the caller. `@pure` is checked per function instead: a `@pure`
+    /// function calls only functions declared `@pure`.
+    pub const EFFECTS: [Capability; 3] = [Capability::NoWait, Capability::NoPanic, Capability::NoAlloc];
 
     /// The name of its attribute (`nowait`).
     pub fn name(self) -> &'static str {
@@ -33,6 +45,7 @@ impl Capability {
             Capability::NoWait => "nowait",
             Capability::NoPanic => "nopanic",
             Capability::NoAlloc => "noalloc",
+            Capability::Pure => "pure",
         }
     }
 
@@ -47,6 +60,7 @@ impl Capability {
             Capability::NoWait => "may wait",
             Capability::NoPanic => "may panic",
             Capability::NoAlloc => "may allocate",
+            Capability::Pure => "may have side effects",
         }
     }
 
@@ -128,6 +142,9 @@ impl fmt::Display for Caps {
 pub struct CapDecl {
     pub caps: Caps,
     pub attrs: Vec<(Capability, Span)>,
+    /// the `@pure` trait member the function implements: an implementation of a `@pure` member is `@pure` without
+    /// an attribute of its own (D213)
+    pub pure_member: Option<DefId>,
 }
 
 impl CapDecl {
@@ -151,5 +168,7 @@ mod tests {
         assert_eq!(nowait.missing(caps).iter().collect::<Vec<_>>(), [Capability::NoAlloc]);
         assert_eq!(Capability::from_name("nopanic"), Some(Capability::NoPanic));
         assert_eq!(Capability::from_name("static"), None);
+        assert_eq!(Capability::from_name("pure"), Some(Capability::Pure));
+        assert!(!Capability::EFFECTS.contains(&Capability::Pure));
     }
 }

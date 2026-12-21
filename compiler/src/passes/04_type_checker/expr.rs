@@ -412,6 +412,7 @@ impl<'p> Checker<'p> {
                         let d = self.sync_outside_lock(span, &what, Some(label), &name);
                         self.emit(d);
                     }
+                    self.check_pure_global(d, &name, span);
                     let ty = self.static_tys.get(&d).copied().unwrap_or(self.common.error);
                     self.add_expr(ExprKind::Static(d), ty, span, origin)
                 }

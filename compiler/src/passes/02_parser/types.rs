@@ -294,7 +294,7 @@ impl Parser {
                 caps.push(name);
             } else {
                 let msg = format!("`@{}` is not a capability of function types", name.name);
-                self.error_hint(&msg, name.span, "a function type takes `@nowait`, `@nopanic` and `@noalloc`");
+                self.error_hint(&msg, name.span, "a function type takes `@nowait`, `@nopanic`, `@noalloc` and `@pure`");
             }
         }
         let is_unsafe = self.eat_kw(Keyword::Unsafe);

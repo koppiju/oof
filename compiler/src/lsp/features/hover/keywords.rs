@@ -757,6 +757,12 @@ pub const ATTRIBUTE_DOCS: &[AttrDoc] = &[
         "since 0.0.13 (preview)",
     ),
     attr(
+        "pure",
+        "@pure\nu1 is_sorted([]u32 xs) { .. }\nu32 smallest([]u32 xs: is_sorted(xs) && xs.len > 0) { xs[0] }",
+        "language-reference/src/items/capabilities.md#pure-functions-pure",
+        "since 0.2.1 (preview)",
+    ),
+    attr(
         "test",
         "@test\nu0 parses_numbers() { .. }",
         "language-reference/src/items/functions.md#test-functions",

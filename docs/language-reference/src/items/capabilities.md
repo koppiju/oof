@@ -1,4 +1,4 @@
-# Capabilities: `@nowait`, `@nopanic`, `@noalloc`
+# Capabilities: `@nowait`, `@nopanic`, `@noalloc`, `@pure`
 
 *Since 0.0.13 (preview), D170.*
 
@@ -28,6 +28,9 @@ follows every call (also the destructors that destructions run, and the targets 
 that it resolved), so no annotation is needed on the functions in between.
 
 ## What breaks a capability
+
+(This section is about `@nowait`, `@nopanic` and `@noalloc`; `@pure` has rules of its own, see
+[Pure functions](#pure-functions-pure).)
 
 A *site* is something a function does itself that a capability forbids. The compiler reads the sites from the
 program after [hybrid borrow checking](../hbc/index.md), so only what remains counts:
@@ -98,6 +101,62 @@ calls carry their own remedy. The function name itself is not marked again in th
 
 A generic function is checked for each instance the program uses, like static mode. The check runs on the optimized
 program; with `--hbc=full` (every check and every lock kept on purpose) it is not enforced.
+
+## Pure functions: `@pure`
+
+*Since 0.2.1 (preview), D213.* `@pure` promises that a function has **no side effects**: calling it changes nothing
+the caller can see, and its result depends only on its arguments (and on constant globals). Conditions and `assume`
+may call pure functions, and the compiler reasons about such a call as a value of its arguments.
+
+```oof
+@pure
+u1 is_sorted([]u32 xs) {
+    for i in 1..xs.len {
+        if xs[i - 1] > xs[i] { return false }
+    }
+    true
+}
+```
+
+A `@pure` function
+
+- takes **no mutable link**: no `&mut T` or `[]mut T` parameter, no value that holds one (a struct with a `&mut`
+  field), no `mut` receiver. It takes values, shared links and slices, and returns what it computes;
+- reads **only constant globals**: no `mut`, `@tls` or `sync` global;
+- does **no I/O**, never **waits** (no join, no task start), takes **no lock**, and does not ask whether its task is
+  cancelled or ask the memory predicates (their answers can change while the arguments stay the same);
+- calls **only `@pure` functions**, also the destructors that destructions run. A foreign function counts as pure
+  only if its declaration in the `extern` block says `@pure` (a promise the compiler cannot check). A call through a
+  function pointer needs a `@pure` function type (`@pure fn u1 (u32)`); a lambda converted to such a type is checked
+  like a `@pure` function;
+- uses **no raw pointers**: it does not dereference one, take a raw address or turn a value into a raw pointer.
+  `unsafe` blocks are allowed otherwise (to call unsafe `@pure` functions).
+
+It **may allocate and panic**; add `@noalloc` or `@nopanic` to exclude those. It may change its own variables and the
+values moved into it (`v.push(x)` on its own growable array).
+
+Unlike the other capabilities, `@pure` is not inferred along calls: every callee declares it, so a pure function is
+checked on its own body. The check runs in every mode (conditions rely on it) and on every instance of a generic
+function. A broken promise is one error at the function that labels the attribute, each side effect and the
+declarations of the callees that are not `@pure`:
+
+```text
+error: `total` is declared `@pure`, but it has side effects
+  2 │ u0 log(usize n) { io::println(f"{n}") }
+    │    ─── `log` is declared here without `@pure`
+  3 │ @pure                   ── `@pure` is declared here
+  4 │ u32 total([]u32 xs) {
+  5 │     log(xs.len)
+    │     ─────────── calls `log`, not declared `@pure`
+hint: mark `log` `@pure` if it has no side effects, move the effect out of `total`, or remove `@pure`
+```
+
+**Trait members.** A trait member may be declared `@pure`; then every implementation is `@pure` without an attribute
+of its own and is checked like one (the error names the trait member). The members of `Eq` and `Ord` are `@pure`,
+so `==`, `<` and the searches of the library stay pure for every element type. *Breaking:* an implementation of
+`Eq` or `Ord` must not have side effects.
+
+**Function types** carry `@pure` like the other capabilities (see below).
 
 ## Function types
 

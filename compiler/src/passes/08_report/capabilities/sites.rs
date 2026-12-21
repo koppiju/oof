@@ -388,7 +388,7 @@ impl<'a> Sites<'a> {
             Callee::Fn(g) => {
                 let Some(sig) = self.rel.tcx.typed.fns.get(g).filter(|s| s.is_extern) else { return };
                 let name = item_path(self.rel.tcx.program, *g);
-                for cap in Capability::ALL.into_iter().filter(|c| !sig.caps.caps.contains(*c)) {
+                for cap in Capability::EFFECTS.into_iter().filter(|c| !sig.caps.caps.contains(*c)) {
                     let what = format!("calls `{name}`, a foreign function not declared `{cap}`");
                     add(cap, span, SiteKind::Foreign(name.clone()), what);
                 }
@@ -400,7 +400,7 @@ impl<'a> Sites<'a> {
                     _ => Default::default(),
                 };
                 let name = ty.map(|t| self.rel.name(t)).unwrap_or_else(|| "fn".into());
-                for cap in Capability::ALL.into_iter().filter(|c| !caps.contains(*c)) {
+                for cap in Capability::EFFECTS.into_iter().filter(|c| !caps.contains(*c)) {
                     let what = format!("calls through a pointer of type `{name}`, which does not promise `{cap}`");
                     add(cap, span, SiteKind::Indirect, what);
                 }

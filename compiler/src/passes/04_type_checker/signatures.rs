@@ -299,6 +299,8 @@ impl<'p> Checker<'p> {
         let readonly = self.readonly_attr(module, &item.attrs, is_extern);
         let method_or_generic = self_ty.is_some() || !f.sig.generics.is_empty();
         let entry_hook = self.check_entry_hook(def, (module, &item.attrs), (&params, ret, error_ty), method_or_generic);
+        let caps = self.declared_caps(&item.attrs);
+        self.check_pure_sig(&caps, sig, &params);
         FnSig {
             params,
             ret,
@@ -312,11 +314,12 @@ impl<'p> Checker<'p> {
             readonly,
             entry_hook,
             static_mode,
-            caps: self.declared_caps(&item.attrs),
+            caps,
         }
     }
 
-    /// The capabilities declared by the attributes `@nowait`, `@nopanic` and `@noalloc` among `attrs` (D170).
+    /// The capabilities declared by the attributes `@nowait`, `@nopanic`, `@noalloc` (D170) and `@pure` (D213) among
+    /// `attrs`.
     fn declared_caps(&self, attrs: &[ast::Attribute]) -> CapDecl {
         let mut decl = CapDecl::default();
         for a in attrs {

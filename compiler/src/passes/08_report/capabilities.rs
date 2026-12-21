@@ -1,5 +1,6 @@
 //! The capability check (D170; book: `items/capabilities.md`): a function declared `@nowait`,
 //! `@nopanic` or `@noalloc` must not wait, panic or allocate, neither itself nor through anything it may call.
+//! `@pure` (D213) is checked per function by [`purity`].
 //!
 //! **Sites** ([`sites`]) are what a function does itself: a contended `lock` block, a join, a runtime check that
 //! remains after hybrid borrow checking, an integer operation whose overflow is not excluded, `new`, `push`, a call
@@ -17,6 +18,7 @@
 //! its sites; editors show its parts instead ([`Diag::parts`]): one error at every site and at every call that
 //! breaks the capability, so that each of them is marked where it is.
 
+pub mod purity;
 mod remedies;
 pub(crate) mod sites;
 mod spare;
@@ -53,7 +55,7 @@ pub fn violations(
     hbc: &HbcOutput,
 ) -> Vec<Diag> {
     let declares = |f: DefId, c: Capability| typed.fns.get(&f).is_some_and(|s| s.caps.caps.contains(c));
-    if !bodies.keys().any(|f| Capability::ALL.into_iter().any(|c| declares(*f, c))) {
+    if !bodies.keys().any(|f| Capability::EFFECTS.into_iter().any(|c| declares(*f, c))) {
         return Vec::new();
     }
     let tcx = TyCx::new(program, typed);
@@ -61,7 +63,7 @@ pub fn violations(
     let finder = Sites::new(&rel, hbc, bodies);
     let sites: HashMap<DefId, Vec<Site>> = bodies.iter().map(|(f, b)| (*f, finder.of(b))).collect();
     let mut diags = Vec::new();
-    for cap in Capability::ALL {
+    for cap in Capability::EFFECTS {
         let summary = Summary::default();
         let check = Check { program, typed, rel: &rel, bodies, finder: &finder, sites: &sites, cap, summary };
         let own = |b: &Body| check.own(b.owner).map(|s| ((), s.span)).collect();
@@ -283,6 +285,7 @@ fn report_name(cap: Capability) -> &'static str {
         Capability::NoWait => "waits",
         Capability::NoPanic => "panics",
         Capability::NoAlloc => "allocs",
+        Capability::Pure => unreachable!("`@pure` is checked per function (`purity`), not along calls"),
     }
 }
 
@@ -302,6 +305,7 @@ fn note(cap: Capability) -> &'static str {
         Capability::NoAlloc => {
             "`@noalloc` promises that the function never allocates heap memory, nor does anything it calls"
         }
+        Capability::Pure => unreachable!("`@pure` is checked per function (`purity`), not along calls"),
     }
 }
 
