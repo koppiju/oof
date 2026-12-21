@@ -8,7 +8,7 @@ u8 main() {
     mut line := new [char]
     loop {
         io::print("name? ")
-        if !(io::stdin().read_line(&mut line) catch { return 1 }) { break }
+        if !io::stdin().read_line(&mut line) { break }
         if line.len == 0 { continue }
         io::println(f"hello, {line}!")
         count += 1

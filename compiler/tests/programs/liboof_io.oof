@@ -1,26 +1,28 @@
 //@ run
-// `std.io`: writers for standard output and error, which keep their order with `print`, and line input (standard
+// `std.io`: writers for standard output and error (plain forms that panic and `try_` forms that return the error), which keep their order with `print`, and line input (standard
 // input is closed when the tests run it, so `read_line` reports the end at once).
 use std.io
 
 u8 main() {
     io::println("from println")
     out := io::stdout()
-    out.write("from a writer, ") catch { return 1 }
-    out.write_line("then a line") catch { return 1 }
-    out.write([104u8, 105, 10][..]) catch { return 1 }
+    out.write("from a writer, ")
+    out.try_write_line("then a line") catch { return 1 }
+    out.try_write([104u8, 105, 10][..]) catch { return 1 }
     io::print(f"{1 + 1} ")
-    out.flush() catch { return 1 }
+    out.try_flush() catch { return 1 }
+    out.flush()
     io::eprintln(f"to standard error: {40 + 2}")
     io::eprint(7)
-    io::stderr().write_line("also to standard error") catch { return 1 }
+    io::stderr().write_line("also to standard error")
     mut line := new [char]
-    got := io::stdin().read_line(&mut line) catch e {
+    got := io::stdin().try_read_line(&mut line) catch e {
         io::println(f"read failed: {e}")
         return 1
     }
     io::println(f"end of input: {!got}")
     mut [u8; 8] buf = [0; 8]
-    io::println(f"bytes read: {io::stdin().read(&mut buf) catch { 99 }}")
+    io::println(f"bytes read: {io::stdin().read(&mut buf)}, again {io::stdin().try_read(&mut buf) catch { 99 }}")
+    io::println(f"end of input again: {!io::stdin().read_line(&mut line)}")
     0
 }

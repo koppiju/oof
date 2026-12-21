@@ -19,7 +19,8 @@ A program that never uses the arguments gets no code for them: only a program th
 | `pub ?[char] arg(usize i)` | A copy of the command-line argument `i` (0: the program name as it was started), or `none` if there are fewer arguments. |
 | `pub usize arg_count()` | The number of command-line arguments, including the program name. |
 | `pub ?[char] var([]char name)` | A copy of the value of the environment variable `name`, or `none` if it is not set (or `name` is not a valid name). |
-| `pub [char] current_dir() !EnvErr` | The absolute path of the current working directory. Fails with `NOT_FOUND` if the directory was removed, `DENIED` if a directory on its path cannot be read, `OTHER` otherwise. |
+| `pub [char] current_dir()` | The absolute path of the current working directory. Panics if it cannot be determined, which is rare (*since 0.0.9*, D218). |
+| `pub [char] try_current_dir() !EnvErr` | The same, returning the error: `NOT_FOUND` if the directory was removed, `DENIED` if a directory on its path cannot be read, `OTHER` otherwise. *Since 0.0.9*; `current_dir` returned it before. |
 
 ## Example
 
@@ -33,7 +34,7 @@ u8 main() {
         some(v) => io::println(f"set to {v}"),
         none => io::println("not set"),
     }
-    cwd := env::current_dir() catch e {
+    cwd := env::try_current_dir() catch e {
         io::eprintln(f"no current directory: {e}")
         return 1
     }
