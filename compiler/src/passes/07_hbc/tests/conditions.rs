@@ -1,8 +1,10 @@
 //! Conditions (D86): obligations of preconditions at calls, facts in callees.
 
 use super::*;
+use crate::datastructures::instrumentation::{HbcMode, SolverSettings};
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{Rvalue, StatementKind};
+use crate::passes::hbc::Settings;
 
 /// Compiles `src` and returns the messages of the condition errors.
 pub(super) fn condition_errors(src: &str) -> Vec<String> {
@@ -129,6 +131,26 @@ fn preconditions_remove_bounds_and_division_checks() {
     let out = run("u32 get([]u32 xs, usize i: i < xs.len) { xs[i] }\nu32 per(u32 t, u32 n: n > 0) { t / n }\nu8 main() { 0 }");
     assert!(out.all_proven("get", RtKind::BoundsCheck));
     assert_eq!(divisions(&out, "per"), vec![false]);
+}
+
+/// A value that differs from an end of its type's range lies inside it: `i != 0` of an unsigned `i` is `i >= 1`, which
+/// the result of `d.max(i)` keeps. The fact engine knows it (without the solver, which would find it too).
+#[test]
+fn differences_from_the_ends_of_a_range_are_orders() {
+    let facts_only = |src: String| {
+        let solver = SolverSettings { enabled: false, ..SolverSettings::default() };
+        run_with(&format!("{src}\nu8 main() {{ 0 }}"), Settings { solver, ..HbcMode::Optimized.into() })
+    };
+    let div = |c: &str| format!("u32 f(u32 t, u32 d, u32 i) {{ if i == {c} {{ return 0 }}\n t / d.max(i) }}");
+    assert_eq!(divisions(&facts_only(div("0")), "f"), vec![false]);
+    assert_eq!(divisions(&facts_only(div("1")), "f"), vec![true]);
+    // as a precondition, and at the upper end of a signed type
+    let per = "u32 per(u32 t, u32 k: k > 0) { t / k }\n";
+    let call = facts_only(format!("{per}u32 f(u32 t, u32 d, u32 i) {{ if i == 0 {{ return 0 }}\n per(t, d.max(i)) }}"));
+    assert!(call.hbc.diags.iter().all(|d| !d.msg.contains("precondition")), "{:?}", call.hbc.diags);
+    let add = |c: &str| format!("i8 f(i8 x, u32 k: k > 0) {{ if x == {c} {{ return 0 }}\n x.max(-5) + 1 }}");
+    assert!(facts_only(add("127")).all_unchecked("f"));
+    assert!(!facts_only(add("126")).all_unchecked("f"));
 }
 
 /// A branch that the facts show not to be taken leads to no state (the joins after it would lose what the other

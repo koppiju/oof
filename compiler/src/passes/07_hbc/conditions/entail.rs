@@ -4,7 +4,8 @@
 //! (`a < b + k` for floats) and *differences* `a != b`. A query is decided over the graph whose nodes are the
 //! values (one node per class of the same values) and whose edges are the order constraints, completed by the
 //! constraints between constants and the bounds of the integer types: `a <= b + k` follows if the shortest path from
-//! `a` to `b` is at most `k` (difference constraints; Floyd–Warshall over the few values of a query).
+//! `a` to `b` is at most `k` (difference constraints; Floyd–Warshall over the few values of a query). A difference
+//! from an end of an integer type's range is an order too: `n != 0` of an unsigned `n` is `1 <= n`.
 //!
 //! *Floats.* A float may be NaN, which is not even equal to itself: two copies of a float are the same value, but
 //! `x <= x` does not hold. Order edges between floats only come from comparisons that held (no NaN involved),
@@ -134,7 +135,27 @@ impl Known {
             }
         }
         known.contradictory |= known.differ.iter().any(|(a, b)| a == b && known.nums.get(a) != Some(&Num::Float));
+        let ends: Vec<(Val, Val, Weight)> = known.differ.iter().flat_map(|(a, b)| known.past_end(a, b)).collect();
+        known.edges.extend(ends);
         known
+    }
+
+    /// The order that `x != y` gives where `y` is a constant at an end of the range of `x`'s type (or the other way
+    /// round): `x` lies inside the range then (`n != 0` of an unsigned `n` gives `1 <= n`, which `d.max(n)` passes on
+    /// to its result).
+    fn past_end(&self, x: &Val, y: &Val) -> Option<(Val, Val, Weight)> {
+        let exact = |k| Weight { k, strict: false };
+        let (x, c) = match (x, y) {
+            (x, Val::Int(c)) | (Val::Int(c), x) => (x, *c),
+            _ => return None,
+        };
+        let Some(Num::Int(lo, hi)) = self.nums.get(x).copied() else { return None };
+        match c {
+            _ if lo == hi => None,
+            c if c == lo => Some((Val::Int(lo + 1), x.clone(), exact(0))),
+            c if c == hi => Some((x.clone(), Val::Int(hi - 1), exact(0))),
+            _ => None,
+        }
     }
 
     /// The integer constant that `v` is the same as, if there is one.

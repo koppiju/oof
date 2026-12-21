@@ -8,6 +8,9 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Differences from the ends of a range (0.2.1 preview): the fact engine reads `i != 0` of an unsigned `i` as
+  `i >= 1` (and a difference from the maximum of a type as a bound below it), so `t / d.max(i)` after
+  `if i == 0 { return 0 }` needs no division check and `d.max(i)` passes a precondition `k > 0`, without the solver.
 - Negated tests of `@pure` calls (0.2.1 preview): an early exit on a negated call establishes the call after it:
   after `if !p.ordered() { return 0 }`, the precondition `p.ordered()` of `gap(p)` is proven, and `half(n)` after
   `if even(n) { return 0 }` is refuted (an error: `even(n)` never holds there) instead of not known.
