@@ -113,6 +113,11 @@ enum Family {
 }
 
 impl Family {
+    /// Whether the compiler accepts `-pipe` (GCC and clang do).
+    fn pipes_stages(self) -> bool {
+        matches!(self, Family::Gcc(_) | Family::Clang)
+    }
+
     /// The family of the C compiler `program`, from the macros it predefines (`-dM -E`), detected once per
     /// compiler and process.
     fn of(program: &str) -> Family {
@@ -159,6 +164,10 @@ impl CCompiler<'_> {
     fn command(&self) -> Command {
         let mut cmd = Command::new(&self.program);
         cmd.arg("-std=c11").arg("-O1").arg("-w").arg("-pthread").args(self.flags).arg("-I").arg(self.include);
+        if self.family.pipes_stages() {
+            // the stages hand their output over through pipes, so no assembly file lands in the temporary directory
+            cmd.arg("-pipe");
+        }
         cmd
     }
 
@@ -226,5 +235,12 @@ mod tests {
         assert!(!Family::Gcc(9).reports_frames());
         assert!(!Family::Clang.reports_frames());
         assert!(!Family::Other.reports_frames());
+    }
+
+    #[test]
+    fn gcc_and_clang_pass_their_stages_through_pipes() {
+        assert!(Family::Gcc(9).pipes_stages());
+        assert!(Family::Clang.pipes_stages());
+        assert!(!Family::Other.pipes_stages());
     }
 }
