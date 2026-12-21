@@ -49,8 +49,8 @@
 //! - **Parameters.** What a parameter gives access to was built by the callers: the region of an owner parameter and
 //!   the region a link parameter points into are closed on entry only if *every* call site passes a closed region
 //!   that no holder of the caller links into and that no other argument of the call reaches ([`ParamFacts`], a
-//!   greatest fixpoint over the call graph; functions whose address is taken, context functions and destructors
-//!   never have such facts).
+//!   greatest fixpoint over the call graph; functions whose address is taken, context functions and `@implicit`
+//!   destructors never have such facts).
 //!
 //! A region is **tracked** at a point if its class is not open there and contains no parameter region without
 //! such a fact.
@@ -806,10 +806,11 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &
 }
 
 /// The functions whose callers are not all known calls: their address is taken, they run as a context, or they are
-/// destructors (run by destruction glue).
+/// `@implicit` destructors (run by destruction glue). An explicit destructor, also an error-path one, runs only
+/// where a call names it (drop elaboration emits the calls of error-path destructors before this analysis).
 fn unknown_callers(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashSet<DefId> {
     let mut out = rel.called_indirectly(bodies);
-    out.extend(rel.tcx.typed.destructors().map(|(_, d)| d.def));
+    out.extend(rel.tcx.typed.destructors().filter(|(_, d)| d.implicit).map(|(_, d)| d.def));
     for body in bodies.values() {
         for bb in &body.blocks {
             if let TerminatorKind::Call { callee: Callee::Spawn(s), .. } = &bb.terminator.kind {

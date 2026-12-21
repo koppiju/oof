@@ -170,6 +170,11 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
                     actions.extend(parts);
                     continue;
                 }
+                if !failing && self.reported.insert(action.place.local) {
+                    self.diags.push(self.unreleasable_fields(body, ty, linear, origin));
+                    actions.push(action);
+                    continue;
+                }
             }
             if self.reported.insert(action.place.local) {
                 let exit = Exit { site: &plan.kind, maybe: action.flag.is_some(), failing, origin };
@@ -238,6 +243,31 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             }
             _ => false,
         }
+    }
+
+    /// The error for the end of the body of the error-path destructor of `ty` (at `origin`), whose fields left there
+    /// include a value of the linear type `linear` without a visible error-path destructor: an instance of a generic
+    /// type (`BufWriter[W]`) whose type argument cannot be given up on error exits.
+    fn unreleasable_fields(&self, body: &Body, ty: TyId, linear: TyId, origin: Origin) -> Diag {
+        let tcx = self.tcx;
+        let (ts, ls) = (tcx.ty_str(ty), tcx.ty_str(linear));
+        let dtor = tcx.program.def(body.owner);
+        let msg = format!("the error-path destructor of `{ts}` cannot give up its `{ls}`: `{ls}` has no error-path destructor");
+        let mut d = Diag::error(dtor.module, dtor.span, msg)
+            .label(self.module, origin.span, format!("the fields of `{ts}` are given up here, in error mode"))
+            .note("an error-path destructor gives up the fields left at its end by their own error-path destructors");
+        if let TyKind::Struct { def, .. } | TyKind::Enum { def, .. } = tcx.kind(linear) {
+            let decl = tcx.program.def(*def);
+            d = d.label(decl.module, decl.span, format!("`{}` is declared here", self.decl_name(*def)));
+        }
+        let outer = match tcx.kind(ty) {
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.decl_name(*def).to_string(),
+            _ => ts.clone(),
+        };
+        d.note(format!(
+            "hint: give `{ls}` an error-path destructor (`@implicit(on_error) u0 drop(Self self) {{ .. }}`), or use \
+             `{outer}` only with types that have one"
+        ))
     }
 
     /// Records the values that the error-drop actions among `parts` give up at the error exit at `origin`.
@@ -415,6 +445,8 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
                 let unpacking = tcx.unpacking(*def, named.unwrap_or("value"));
                 format!("hint: unpack the tuple (`{unpacking}`) and consume its linear elements")
             }
+            // a struct or enum without a destructor of its own (`BufReader[File]`, `@linear(R)`): consume the whole
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } if linear != ty => self.outer_hint(*def, linear, named),
             _ => self.hint(&rule, named),
         };
         let d = self.with_declarations(d, &rule).note(self.why(&rule)).note(hint);
@@ -425,6 +457,21 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         match self.error_destructor_hint(&rule).filter(|_| failing) {
             Some(h) => d.hint(h),
             None => d,
+        }
+    }
+
+    /// How to consume a value of the struct or enum `outer` (named `named`) that stores a value of the linear type
+    /// `linear` and has no destructor of its own: by a function that takes the value and gives the linear part back.
+    fn outer_hint(&self, outer: DefId, linear: TyId, named: Option<&str>) -> String {
+        let (n, l) = (self.decl_name(outer), self.tcx.ty_str(linear));
+        let x = named.map_or("the value".to_string(), |x| format!("`{x}`"));
+        match (self.consumers(outer).first(), named) {
+            (Some(c), Some(v)) if c.method => format!("hint: consume {x} with `{}`, then the `{l}` it gives back", c.call(v)),
+            (Some(c), _) => format!("hint: consume {x} by passing it to `{}`, then the `{l}` it gives back", c.name),
+            (None, _) => format!(
+                "hint: consume {x} with a function of `{n}` that takes it by value (like `into_inner`) and gives the \
+                 `{l}` back, then consume that"
+            ),
         }
     }
 

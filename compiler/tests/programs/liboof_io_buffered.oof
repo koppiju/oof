@@ -1,7 +1,8 @@
 //@ run
 // `std.io::BufReader` and `BufWriter`: many small writes and reads through the buffer, lines across refills,
 // `\r\n` line breaks and a last line without one, reads larger than the buffer, `finish` returning the file for
-// closing, and `into_inner` of a buffered console writer.
+// closing (the error-path destructors give the writer and the file up when a write fails), `finish` of a buffered
+// console writer, and a reader of standard input, which is affine like its source.
 use std.env
 use std.fs::{ File, Path }
 use std.io
@@ -11,17 +12,10 @@ use std.process
 // Writes 3000 numbered lines (more than the buffer holds), the last ones with `\r\n` and without a line break.
 u0 write_lines(Path path) !IoErr {
     mut w := BufWriter(File::create(path)!)
-    mut i := 0
-    mut ?IoErr failed = none
-    while i < 3000 && failed == none {
-        w.write_line(f"line {i}") catch e { failed = some(e) }
-        i += 1
-    }
-    if failed == none { w.write_text("crlf\r\nlast") catch e { failed = some(e) } }
-    f, flushed := w->finish()
+    for i in 0..3000 { w.write_line(f"line {i}")! }
+    w.write_text("crlf\r\nlast")!
+    f := w->finish()!
     f->close()!
-    if some(e) = failed { oof e }
-    if some(e) = flushed { oof e }
 }
 
 // Reads the lines back; returns the reader's file.
@@ -50,10 +44,7 @@ u64 read_bytes(File file, usize chunk) !IoErr {
     n := chunk.min(buf.len)
     mut u64 total = 0
     loop {
-        got := r.read(buf[..n]) catch e {
-            r->into_inner()->close() catch {}
-            oof e
-        }
+        got := r.read(buf[..n])!
         if got == 0 { break }
         total += got as u64
     }
@@ -89,11 +80,10 @@ u8 main() {
     mut out := BufWriter(io::stdout())
     out.write_text("buffered ") catch {}
     out.write_line("console") catch {}
-    discard out->into_inner() catch { return 1 }
+    discard out->finish() catch { return 1 }
     // standard input is closed when the tests run: no line
     mut input := BufReader(io::stdin())
     mut line := new [char]
     io::println(f"stdin line: {input.read_line(&mut line) catch { true }}")
-    discard input->into_inner()
     0
 }

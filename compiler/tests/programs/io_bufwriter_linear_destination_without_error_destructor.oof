@@ -1,0 +1,22 @@
+//@ compile-fail: the error-path destructor of `BufWriter[Sink]` cannot give up its `Sink`: `Sink` has no error-path destructor
+// A `BufWriter` gives its destination up on error exits by the destination's own error-path destructor: a linear
+// destination without one cannot be buffered.
+use std.io::{ BufWriter, IoErr }
+
+@linear
+struct Sink(i32 n)
+
+impl Sink {
+    u0 close(Self s) { _, .. := s }
+}
+
+impl Write for Sink {
+    usize mut.write([]u8 bytes) !IoErr { bytes.len }
+}
+
+u8 main() {
+    w := BufWriter(Sink(1))
+    s := w->finish()!!
+    s->close()
+    0
+}

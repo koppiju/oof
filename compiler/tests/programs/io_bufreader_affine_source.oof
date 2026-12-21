@@ -1,0 +1,14 @@
+//@ run
+// A `BufReader` is linear exactly when its source is (`@linear(R)`, Q98b): over standard input it is affine and may
+// simply go out of scope.
+use std.io
+use std.io::{ BufReader }
+
+u8 main() {
+    mut r := BufReader(io::stdin())
+    mut line := new [char]
+    mut count := 0
+    while r.read_line(&mut line)!! { count += 1 }
+    io::println(f"{count} lines")
+    0
+}

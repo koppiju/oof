@@ -141,3 +141,21 @@ fn the_affine_marker() {
     err("u0 f[T: Affine](T x) {}\nu8 main() { f(context { 1 }); 0 }", "the trait bound `Promise[i32]: Affine`");
     err("@linear struct L(i32 v)\nimpl Affine for L {}\nu8 main() { 0 }", "`Affine` cannot be implemented explicitly");
 }
+
+/// `@linear(R)` (Q98b): the type is linear exactly for the instances whose argument for `R` is linear; `R` gets no
+/// implicit `Affine` bound, and the type has no destructor.
+#[test]
+fn types_can_be_linear_through_their_type_parameters() {
+    let wrap = "@linear struct H(i32 fd)\n@linear(T)\nstruct Wrap[T](T inner, u32 n)\n";
+    // an affine argument: the instance is affine (it may be dropped, and it satisfies `Affine`)
+    ok(&format!("{wrap}u0 keep[X: Affine](X x) {{}}\nu8 main() {{ keep(Wrap(1u8, 2)); 0 }}"));
+    // a linear argument is allowed, and the instance is linear: it does not satisfy `Affine`
+    ok(&format!("{wrap}u8 main() {{ w := Wrap(H(1), 2); h, _ := w; H::drop(h); 0 }}"));
+    err(&format!("{wrap}u0 keep[X: Affine](X x) {{}}\nu8 main() {{ keep(Wrap(H(1), 2)); 0 }}"), "Affine");
+    // the arguments must name type parameters
+    let bad = "@linear(U)\nstruct Wrap[T](T inner)\nu8 main() { 0 }";
+    err(bad, "`@linear(..)` names type parameters of `Wrap` [the type parameters of `Wrap` are `T`");
+    // no destructor
+    let dtor = "@linear(T)\nstruct Wrap[T](T inner)\nimpl Wrap[T] { @implicit pub u0 drop(Self self) {} }\nu8 main() { 0 }";
+    err(dtor, "`Wrap` is linear through its type parameters and cannot have a destructor");
+}

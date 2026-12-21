@@ -24,7 +24,7 @@ the error is reported, because a failed close may mean that written data is lost
 close their files and directories themselves, on every path, also when reading or writing fails.
 
 An error that leaves a function closes its files (*since 0.0.9*): `File`, the directory handles and the sockets of
-`std.net` have an [error-path destructor](../../language-reference/src/errors.md#error-path-destructors),
+`std.net` have an [error-path destructor](../../language-reference/book/errors.html#error-path-destructors),
 `@implicit(on_error) pub u0 drop(Self self)`, which closes the handle and ignores a failure. So `f.write_all(b)!`
 needs no `catch` that closes `f` before passing the error on, while a function that succeeds must still close its
 files itself. `f->drop()` gives a file up on purpose (closing it without reporting a failure), e.g. in a `catch`

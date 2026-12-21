@@ -88,8 +88,12 @@ impl<'p> Checker<'p> {
                 Some(r) => self.affinity(r),
                 None => Affinity::Everywhere,
             },
-            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => match self.destructor_of(def) {
-                None => Affinity::Everywhere,
+            TyKind::Struct { def, args } | TyKind::Enum { def, args } => match self.destructor_of(def) {
+                // `@linear(R)`: as affine as the arguments for `R`
+                None => (self.linearity_params(def).into_iter())
+                    .filter_map(|i| args.get(i).copied())
+                    .map(|t| self.affinity(t))
+                    .fold(Affinity::Everywhere, Affinity::meet),
                 Some(d) if !d.implicit => Affinity::Nowhere,
                 Some(d) if self.program.def(d.def).is_pub => Affinity::Everywhere,
                 Some(_) => Affinity::Module(self.program.def(def).module),
@@ -150,12 +154,72 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// The type parameters (by index) that the declaration `@linear(R, ..)` of the struct or enum `def` names: the
+    /// type is linear exactly for the instances whose arguments for them are linear (Q98b). Empty for other types.
+    pub(super) fn linearity_params(&self, def: DefId) -> Vec<usize> {
+        let (attrs, generics) = match (self.struct_items.get(&def), self.enum_items.get(&def)) {
+            (Some((_, item, s)), _) => (&item.attrs, &s.generics),
+            (None, Some((_, item, e))) => (&item.attrs, &e.generics),
+            (None, None) => return Vec::new(),
+        };
+        let Some(a) = attrs.iter().find(|a| a.name.name == "linear" && !a.args.is_empty()) else { return Vec::new() };
+        let names = a.args.iter().filter_map(attr_word);
+        names.filter_map(|n| generics.iter().position(|g| g.name.name == n)).collect()
+    }
+
+    /// The arguments of `@linear(..)` on the struct or enum `def` (an affine declaration): each must name a type
+    /// parameter, and the type cannot have a destructor, since its values are destroyed field by field.
+    fn check_linearity_params(&mut self, def: DefId) {
+        let (attrs, generics) = match (self.struct_items.get(&def), self.enum_items.get(&def)) {
+            (Some((_, item, s)), _) => (&item.attrs, &s.generics),
+            (None, Some((_, item, e))) => (&item.attrs, &e.generics),
+            (None, None) => return,
+        };
+        let Some(a) = attrs.iter().find(|a| a.name.name == "linear" && !a.args.is_empty()) else { return };
+        let n = self.program.def(def).name.clone();
+        let params: Vec<String> = generics.iter().map(|g| format!("`{}`", g.name.name)).collect();
+        let mut diags = Vec::new();
+        for arg in &a.args {
+            if attr_word(arg).is_some_and(|w| generics.iter().any(|g| g.name.name == w)) {
+                continue;
+            }
+            let known = match params.is_empty() {
+                true => format!("`{n}` has no type parameters"),
+                false => format!("the type parameters of `{n}` are {}", params.join(", ")),
+            };
+            diags.push(
+                Diag::error(self.module, arg.span, format!("`@linear(..)` names type parameters of `{n}`"))
+                    .local_label(a.span, "the type is declared linear through its type parameters here")
+                    .note(known)
+                    .note(format!(
+                        "hint: name a type parameter (`@linear({})`), or write `@linear` to make every `{n}` linear",
+                        generics.first().map_or("T", |g| g.name.name.as_str())
+                    )),
+            );
+        }
+        if let Some(dtor) = self.destructor_of(def) {
+            let d = self.program.def(dtor.def);
+            diags.push(
+                Diag::error(d.module, d.span, format!("`{n}` is linear through its type parameters and cannot have a destructor"))
+                    .label(self.module, a.span, "declared here".to_string())
+                    .note("its values are destroyed field by field where their fields may be destroyed: affine instances implicitly, linear ones by consuming them")
+                    .note("hint: remove the destructor, or declare the type `@linear` and consume its values explicitly"),
+            );
+        }
+        self.diags.list.extend(diags);
+    }
+
     /// An affine type (declared without `@copy` and `@linear`, D137): without a written destructor, every member must
-    /// be affine; a written destructor must be `@implicit pub`.
+    /// be affine; a written destructor must be `@implicit pub`. A type declared `@linear(R)` is affine with the
+    /// members that depend on its type parameters checked for each instance.
     fn check_affine_type(&mut self, def: DefId, members: &[Member]) {
+        self.check_linearity_params(def);
         let (n, name_span) = (self.program.def(def).name.clone(), self.program.def(def).span);
+        let conditional = !self.linearity_params(def).is_empty();
         let Some(dtor) = self.destructor_of(def) else {
-            let linear = self.members_not_affine(members, None);
+            let linear: Vec<&Member> = (self.members_not_affine(members, None).into_iter())
+                .filter(|m| !(conditional && self.types.has_params(m.ty)))
+                .collect();
             if !linear.is_empty() {
                 let names = list(&linear);
                 let msg = format!("the values of `{n}` cannot be destroyed implicitly: {names} cannot");
@@ -306,6 +370,16 @@ impl<'p> Checker<'p> {
             d = d.label(self.module, m.span, format!("{} has type `{}`, {why}", m.desc, self.ty_str(m.ty)));
         }
         d
+    }
+}
+
+/// The single word an attribute argument is (`R` in `@linear(R)`).
+fn attr_word(arg: &ast::Expr) -> Option<&str> {
+    match &arg.kind {
+        ast::ExprKind::Path { path, type_args } if type_args.is_empty() && path.segments.len() == 1 => {
+            Some(path.segments[0].name.as_str())
+        }
+        _ => None,
     }
 }
 

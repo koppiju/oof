@@ -113,31 +113,39 @@ there; `BufWriter` collects small writes in a buffer and passes them on in chunk
 cost few system calls. Both implement `Read` or `Write` themselves, so they have the stream methods, and generic
 code takes them like any stream.
 
-Both are linear, like the files and sockets they are made for: a buffered stream must be consumed, so a program
-that forgets one does not compile. For `BufWriter` this is what keeps data safe: bytes still in its buffer are never
-dropped unnoticed. `w->finish()` passes them on, flushes the destination and returns it *together with the error*
-(`none` if all went well). The destination comes back even when writing failed, so a file can still be closed.
-For an affine destination such as the console's `Writer`, `w->into_inner()!` is shorter: it fails with the error and
-drops the destination then. There is no implicit flush when a writer goes out of scope: a destructor could not report
-a failed write.
+A `BufReader` is linear exactly when its source is (`@linear(R)`, *since 0.0.9*, Q98b): a reader of a file or a
+socket must be consumed with `r->into_inner()`, which gives the source back, while a reader of standard input may
+simply go out of scope.
+
+A `BufWriter` is linear: it must be consumed, so a program that forgets one does not compile, and bytes still in its
+buffer are never dropped unnoticed. `w->finish()!` passes them on, flushes the destination and returns it (Q98a). If
+that fails, the error leaves the function and the writer is given up by its
+[error-path destructor](../../language-reference/book/errors.html#error-path-destructors): the bytes are dropped and the
+destination is given up by its own error-path destructor, so a file is closed. Destinations without one (a linear
+type of the program) cannot be buffered; affine ones (the console's `Writer`) need nothing. There is no implicit
+flush when a writer goes out of scope: a destructor could not report a failed write.
+
+Reading line by line belongs to `BufReader` (Q98c): a plain stream (a `File`, a socket) has no `read_line`, since
+reading a line from it unbuffered would cost one system call per byte. Calling it is an error whose hint wraps the
+stream: `mut r := BufReader(f)`, then `r.read_line(&mut line)`.
 
 | Item | Description |
 |---|---|
 | `pub usize BUFFER_SIZE = 8192` | The size of the buffer of a `BufReader` or `BufWriter`, in bytes. |
-| `@linear pub struct BufReader[R: Read]` | A buffered reader of the source `R`. Implements `Read`. |
+| `@linear(R) pub struct BufReader[R: Read]` | A buffered reader of the source `R`, linear exactly when `R` is. Implements `Read`. |
 | `pub Self init(R inner)` | A buffered reader of `inner`: `BufReader(file)`. |
 | `pub u1 mut.read_line(&mut [char] line) !IoErr` | Reads the next line into `line`, replacing its contents, without the line break (`\n` or `\r\n`); a last line without a line break is read too. Returns `false` at the end of the source. The bytes are taken as text (not checked to be UTF-8). |
 | `pub R into_inner(Self self)` | Returns the source. Bytes read ahead into the buffer and not handed out yet are lost. |
 | `@linear pub struct BufWriter[W: Write]` | A buffered writer to the destination `W`. Implements `Write`; `flush` passes the buffered bytes on and flushes the destination. |
 | `pub Self init(W inner)` | A buffered writer to `inner`: `BufWriter(file)`. |
-| `pub (W, ?IoErr) finish(Self self)` | Passes the buffered bytes on, flushes the destination and returns it with the error, if any. |
-| `pub W into_inner(Self self) !IoErr` | For an affine `W` only: passes the buffered bytes on, flushes and returns the destination. |
+| `pub W finish(Self self) !IoErr` | Passes the buffered bytes on, flushes the destination and returns it. On an error the writer and the destination are given up by their error-path destructors. |
+| `@implicit(on_error) pub u0 drop(Self self)` | Gives the writer up where an error leaves a function that holds it: drops the buffered bytes and gives the destination up by its own error-path destructor. `w->drop()` does it on purpose. |
 
 If writing fails, the bytes not written stay in the buffer, so a later `flush` tries them again.
 
 ```oof
 use std.io
-use std.io::{ BufReader, BufWriter, Write }
+use std.io::{ BufReader, BufWriter }
 
 // Numbers the lines of standard input.
 u8 main() {
@@ -149,8 +157,7 @@ u8 main() {
         n += 1
         out.write_line(f"{n}: {line}")!!
     }
-    discard input->into_inner()
-    discard out->into_inner()!!
+    discard out->finish()!!
     0
 }
 ```

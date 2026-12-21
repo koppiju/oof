@@ -225,9 +225,10 @@ pub usize BUFFER_SIZE = 8192
 /// A reader that reads its source in large chunks into a buffer and hands the bytes out from there, so that many
 /// small reads (`read_line`, a few bytes at a time) cost few reads of the source. Implements `Read`.
 ///
-/// Linear like the sources it is made for (files, sockets): it must be consumed with `r->into_inner()`, which
-/// returns the source; bytes read ahead into the buffer and not handed out yet are lost then.
-@linear
+/// Linear exactly when its source is (`@linear(R)`): a reader of a file or a socket must be consumed with
+/// `r->into_inner()`, which returns the source (bytes read ahead into the buffer and not handed out yet are lost
+/// then), while a reader of standard input may simply go out of scope.
+@linear(R)
 pub struct BufReader[R: Read](R inner, [u8] buf, usize pos, usize filled)
 
 impl BufReader[R: Read] {
@@ -306,9 +307,10 @@ impl Read for BufReader[R: Read] {
 /// A writer that collects small writes in a buffer and passes them on to its destination in large chunks, so that
 /// many small writes cost few writes of the destination. Implements `Write`: `flush` passes the buffered bytes on.
 ///
-/// Linear, so that buffered bytes cannot be lost unnoticed: it must be consumed with `w->finish()`, which passes the
-/// buffered bytes on and returns the destination together with the error, if any; for an affine destination (the
-/// console's `Writer`) also with `w->into_inner()!`.
+/// Linear, so that buffered bytes cannot be lost unnoticed: it must be consumed with `w->finish()!`, which passes the
+/// buffered bytes on and returns the destination. Where an error leaves a function that holds the writer, its
+/// error-path destructor gives it up: the buffered bytes are dropped and the destination is given up by its own
+/// error-path destructor (a file is closed).
 @linear
 pub struct BufWriter[W: Write](W inner, [u8] buf, usize len)
 
@@ -316,20 +318,23 @@ impl BufWriter[W: Write] {
     /// A buffered writer to `inner`, with a buffer of `BUFFER_SIZE` bytes.
     pub Self init(W inner) { Self(inner, [0u8; BUFFER_SIZE], 0) }
 
-    /// Passes the buffered bytes on, flushes the destination and returns it, with the error if that failed (`none`
-    /// if not). The destination is returned in either case, so that a linear one (a file, a socket) can still be
-    /// closed.
+    /// Passes the buffered bytes on, flushes the destination and returns it. Errors: `IoErr` (those of the
+    /// destination); the writer is then given up by its error-path destructor, which gives up the destination too
+    /// (a file is closed, ignoring a failure).
     ///
-    ///     f, failed := w->finish()
+    ///     f := w->finish()!
     ///     f->close()!
-    ///     if some(e) = failed { oof e }
-    pub (W, ?IoErr) finish(Self self) {
+    pub W finish(Self self) !IoErr {
         mut w := self
-        mut ?IoErr failed = none
-        w.flush() catch e { failed = some(e) }
+        w.flush()!
         inner, _, _ := w
-        (inner, failed)
+        inner
     }
+
+    /// Gives the writer up where an error leaves a function that holds it (`@implicit(on_error)`): the buffered bytes
+    /// are dropped, and the destination is given up by its own error-path destructor. `w->drop()` does the same on
+    /// purpose.
+    @implicit(on_error) pub u0 drop(Self self) {}
 
     /// Passes the buffered bytes on to the destination. On an error, the bytes not written stay buffered.
     u0 mut.write_buffer() !IoErr {
@@ -359,20 +364,6 @@ impl BufWriter[W: Write] {
             i += 1
         }
         this.len = kept
-    }
-}
-
-impl BufWriter[W: Write + Affine] {
-    /// Passes the buffered bytes on, flushes the destination and returns it. On an error, the writer and the
-    /// destination are dropped. Errors: `IoErr` (those of the destination).
-    pub W into_inner(Self self) !IoErr {
-        mut w := self
-        w.flush() catch e {
-            _, _, _ := w
-            oof e
-        }
-        inner, _, _ := w
-        inner
     }
 }
 

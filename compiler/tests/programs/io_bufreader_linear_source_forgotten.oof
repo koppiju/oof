@@ -1,0 +1,12 @@
+//@ compile-fail: hint: consume `r` with a function of `BufReader` that takes it by value (like `into_inner`)
+// A `BufReader` of a file is linear like the file: it must be consumed, and `into_inner` gives the file back.
+use std.fs::{ File, Path }
+use std.io::{ BufReader }
+
+u8 main() {
+    Path p = "never-read.txt"
+    mut r := BufReader(File::open(p)!!)
+    mut line := new [char]
+    discard r.read_line(&mut line)!!
+    0
+}

@@ -172,6 +172,39 @@ an `@implicit pub` destructor would make it affine everywhere and is a compile e
 so a generic linear struct may hold linear values; its provided destructor is then rejected for the instances whose
 fields it cannot destroy.
 
+### Linear through a type parameter
+
+*Since 0.0.9* (Q98b). A generic wrapper is often exactly as linear as what it wraps: a buffered reader of a file
+must be consumed (it owns the file), a buffered reader of standard input need not. `@linear(R)` declares that: the
+struct is linear for the instances whose argument for `R` is linear, and affine for the others.
+
+```oof
+@linear(R)
+pub struct BufReader[R: Read](R inner, [u8] buf, usize pos, usize filled)
+
+u0 lines() {
+    mut r := BufReader(io::stdin())     // `Reader` is affine, so is `BufReader[Reader]`: it may go out of scope
+    ..
+}
+
+File first(Path p) !IoErr {
+    mut r := BufReader(File::open(p)!)  // linear like the `File`: must be consumed, here by `into_inner`
+    ..
+    r->into_inner()
+}
+```
+
+1. The arguments name type parameters of the struct (several are allowed: linear if any of them is). The other
+   type parameters keep the implicit `Affine` bound of an affine struct.
+2. The struct is declared affine otherwise: it has no destructor (one is a compile error), and its values are
+   destroyed field by field where they may be destroyed. An instance with a linear argument is linear because a
+   field of it is: dropping it is the usual error, which names the linear value it stores and hints at a function
+   that takes the wrapper by value and gives the value back.
+3. The fields that depend on the named parameters are checked for each instance; the others must be affine.
+4. At an error exit an instance is given up field by field, so a `BufReader[File]` gives up its `File` by the
+   file's [error-path destructor](../errors.md#error-path-destructors).
+5. `@linear(R)` works for enums too.
+
 ## Affine structs
 
 *Since 0.0.5* (*since 0.0.7* without an attribute; before, declared `@affine`). The values of a struct declared without

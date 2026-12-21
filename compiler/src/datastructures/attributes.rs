@@ -76,9 +76,10 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
         name: "linear",
         targets: &[AttrTarget::Struct, AttrTarget::Enum],
         args: &[],
-        optional_args: false,
+        optional_args: true,
         doc: "a linear type: values are never destroyed implicitly but must be consumed explicitly (`T::drop(x)`, a \
-              consuming function, a move)",
+              consuming function, a move); with type parameters as arguments (`@linear(R)`): linear exactly for the \
+              instances whose arguments for them are linear, affine for the others",
     },
     AttrSpec {
         name: "impl",

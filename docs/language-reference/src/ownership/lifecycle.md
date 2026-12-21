@@ -46,6 +46,7 @@ depends on it:
 | `u0 drop(Self self) { .. }` | written, explicit | never (*linear*) |
 | `@implicit u0 drop(Self self) { .. }` | written, implicit, private | inside the declaring module only |
 | `@implicit pub u0 drop(Self self) { .. }` | written, implicit, public | everywhere |
+| `@linear(R) struct T[R](..)` | none, field-wise | as the instance's fields allow: linear exactly when the argument for `R` is (*since 0.0.9*, see [Structs](../items/structs.md#linear-through-a-type-parameter)) |
 | `@implicit(on_error) pub u0 drop(Self self) { .. }` | written, explicit, also run at error exits | only where an error exit gives a value up (*linear* otherwise, *since 0.0.9*, see [Error-path destructors](../errors.md#error-path-destructors)) |
 
 ```oof
