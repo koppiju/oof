@@ -8,6 +8,7 @@ const SORTED: &str = "@pure\nu1 sorted([]u32 xs) { xs.len < 2 || xs[0] <= xs[1] 
 const PAIR: &str = "struct Pair(u32 a, u32 b)\nimpl Pair {\n @pure\n u1 .ordered() { this.a <= this.b }\n}\n\
                     u32 gap(&Pair p: p.ordered()) { p.b - p.a }\n";
 const UNPROVEN: &str = "is not known to hold";
+const NEVER: &str = "never holds here";
 
 fn program(decls: &str, f: &str) -> String {
     format!("{decls}{f}\nu8 main() {{ 0 }}")
@@ -21,8 +22,20 @@ fn tests_assumptions_and_preconditions_prove_calls() {
     proven(&program(SORTED, "u32 f([]u32 xs: sorted(xs) && xs.len > 0) { low(xs) }"));
     proven(&program(SORTED, "u32 f([]u32 xs) { if xs.len > 0 && sorted(xs) { low(xs) } else { 0 } }"));
     proven(&program(PAIR, "u32 f(&mut Pair p) { if p.ordered() { gap(p) } else { 0 } }"));
-    rejected(&program(EVEN, "u32 f(u32 n) { if !even(n) { half(n) } else { 0 } }"), UNPROVEN);
+    rejected(&program(EVEN, "u32 f(u32 n) { if !even(n) { half(n) } else { 0 } }"), NEVER);
     rejected(&program(EVEN, "u32 f(u32 n, u32 m) { if even(m) { half(n) } else { 0 } }"), UNPROVEN);
+}
+
+/// An early exit on the negated call establishes the call after it.
+#[test]
+fn negated_exits_establish_calls() {
+    proven(&program(EVEN, "u32 f(u32 n) { if !even(n) { return 0 }\n half(n) }"));
+    proven(&program(PAIR, "u32 f(&Pair p) { if !p.ordered() { return 0 }\n gap(p) }"));
+    proven(&program(EVEN, "u32 f(u32 n) { odd := !even(n)\n if odd { return 0 }\n half(n) }"));
+    // the exit on the other branch refutes the call, a negation of another value gives nothing
+    rejected(&program(EVEN, "u32 f(u32 n) { if even(n) { return 0 }\n half(n) }"), NEVER);
+    rejected(&program(EVEN, "u32 f(u32 n, u32 m) { if !even(m) { return 0 }\n half(n) }"), UNPROVEN);
+    rejected(&program(EVEN, "u32 f(u32 n) { mut m := n\n if !even(m) { return 0 }\n m += 1\n half(m) }"), UNPROVEN);
 }
 
 /// Calls with arguments of the same values are the same value; a call fact relates to the constants it is compared

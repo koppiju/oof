@@ -78,7 +78,8 @@ The compiler never runs the function to prove a condition. A call is a value tha
 values of the arguments, and it knows such a value from
 
 - a call of the same function in the code before, also in a test (`if is_sorted(xs)`, `ok := is_sorted(xs)`) or an
-  `assume`, or a precondition of the caller;
+  `assume`, or a precondition of the caller; a test of the negated call counts too (*since 0.2.1*: after
+  `if !is_sorted(xs) { return 0 }`, `is_sorted(xs)` holds);
 - calls with arguments that are the same values (after `ys := xs`, `is_sorted(ys)` is `is_sorted(xs)`; two links to
   the same place are the same argument).
 

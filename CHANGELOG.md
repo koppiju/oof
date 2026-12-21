@@ -8,6 +8,9 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Negated tests of `@pure` calls (0.2.1 preview): an early exit on a negated call establishes the call after it:
+  after `if !p.ordered() { return 0 }`, the precondition `p.ordered()` of `gap(p)` is proven, and `half(n)` after
+  `if even(n) { return 0 }` is refuted (an error: `even(n)` never holds there) instead of not known.
 - The solver for runtime checks (D216, 0.2.6 preview): the overflow, division and bounds checks that the facts of
   the conditions leave open go to z3 too, in the functions that have such facts, with the facts about their operands:
   `q.z - q.x - 1` with `z > x`, `t / (q.z - q.x)` and the midpoint `a[w.lo + (w.hi - w.lo) / 2]` of two ordered

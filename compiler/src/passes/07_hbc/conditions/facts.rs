@@ -6,7 +6,7 @@
 //! | `Le { a, b, k }` | `a = b + k` / `a = b - k` (checked arithmetic: the result is exact), the edges of a branch on a comparison, the result of `max`, `min` or `clamp` of integers ([`super::super::known_results`]) | the same |
 //! | `Ne(a, b)` | the edges of a branch on `a != b` / `a == b`, `saturating_pow` of a nonzero base | the same |
 //! | `Op(d, op, a, b)` | `d = a op b` of integers, `op` one of `+ - * / %` (not a sum or difference with a constant, which `Le` describes): checked arithmetic panics instead of wrapping, unchecked arithmetic is proven exact, so `d` holds the exact result | the same, for `d`, `a`, `b` |
-//! | `Cmp(c, op, a, b)` | `c = a op b`; `c = !d` of a `d` with a comparison (negated); `c = d` of a `u1` local `d` with one (`ok := x != 0` copies the temporary of the comparison) | the same, for `c`, `a`, `b` |
+//! | `Cmp(c, op, a, b)` | `c = a op b`; `c = !d` of a `d` with a comparison (negated), and of every `u1` local `d` as `d < 1` (`if !p.ordered() { return }` leaves `p.ordered()`); `c = d` of a `u1` local `d` with one (`ok := x != 0` copies the temporary of the comparison) | the same, for `c`, `a`, `b` |
 //! | `Points(l, P)` | `l = &P`; `l = q` of a link `q` (`P` is `*q`) (`*l` is `P`: places through `*l` are read as places of `P`) | an assignment to `l`; any action that may change a link or owner that `P` is reached through (a write to a link `q` with `P` = `*q..` first restates the facts about `P` through `*l`) |
 //!
 //! A value may change by an assignment to (or a move out of, or `StorageLive` of) a place it overlaps, and — if it is
@@ -931,6 +931,12 @@ impl<'r> Facts<'r> {
             }
             _ => None,
         };
+        // `c = !q` holds whether `q` is 0, also where nothing is known about `q` (the result of a `@pure` call: after
+        // `if !p.ordered() { return }`, `p.ordered()` holds); as a comparison `q < 1` the branch on `c` gives an order,
+        // which bounds `q` to one value with the range of `u1`
+        let complement = (negate && c != q && self.is_bool(q)).then(|| {
+            Fact::Cmp { c, op: CmpOp::Lt, a: Val::At(Place::local(q)), b: Val::Int(1), float: false }
+        });
         s.iter()
             .filter(|f| !f.mentions(dest))
             .filter_map(|f| match f {
@@ -940,6 +946,7 @@ impl<'r> Facts<'r> {
                 }
                 f => restated(f),
             })
+            .chain(complement)
             .collect()
     }
 
