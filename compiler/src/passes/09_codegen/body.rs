@@ -118,9 +118,14 @@ impl Cx<'_> {
         let proto = self.body_prototype(body);
         let mut out = String::new();
         let _ = writeln!(out, "/* {} */", items::item_path(self.program, body.owner));
-        // a function that checks the stack keeps a frame of its own: the bounds are computed per function
+        // a function that checks the stack keeps a frame of its own: the bounds are computed per function (also one
+        // that checks before calls that enter a recursion bounded by the input: the check measures from its frame)
         let stack_check = self.stack_checks.get(&body.owner).copied();
-        let attribute = if stack_check.is_some() { "__attribute__((noinline)) " } else { "" };
+        let attribute = if stack_check.is_some() || self.checks_stack_before_calls(body.owner) {
+            "__attribute__((noinline)) "
+        } else {
+            ""
+        };
         let _ = writeln!(out, "{attribute}{proto} {{");
         for (i, decl) in body.locals.iter().enumerate() {
             if self.is_zst(decl.ty) {

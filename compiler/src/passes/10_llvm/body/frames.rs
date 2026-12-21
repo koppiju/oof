@@ -2,7 +2,10 @@
 //! storage starts and ends, and the stack check of a function.
 
 use super::FnLl;
-use crate::datastructures::ir::mir::Local;
+use crate::datastructures::ir::mir::{Local, Operand};
+use crate::passes::codegen::{Cx, stack_usage};
+use crate::passes::llvm::Gen;
+use crate::passes::llvm::body::arith::convert;
 use crate::datastructures::layout::Metadata;
 use crate::passes::llvm::Ll;
 use crate::passes::llvm::ir::{Scalar, Value};
@@ -100,6 +103,26 @@ impl Ll<'_, '_> {
         self.rt(&mut f.b, "oofrt_stack_slow", &[frame, site]);
         f.b.br(&ok);
         f.b.label(&ok);
+    }
+
+    /// The stack check before the call of the current block if it enters a recursion bounded by the input
+    /// (`oofrt_stack_need`, `hbc::stack`): the length of the sequence and the position behind the link argument.
+    pub(crate) fn stack_need(&mut self, f: &mut FnLl, args: &[Operand]) -> Gen<()> {
+        let Some((k, _, check)) = self.cx.stack_needs.get(&(f.body.owner, f.block as u32)).cloned() else {
+            return Ok(());
+        };
+        let Some(link) = args.get(check.arg).and_then(Operand::place) else { return Ok(()) };
+        let seq = self.place(f, &check.seq_place(link))?;
+        let len = self.len(f, seq)?;
+        let pos = self.operand(f, &Operand::Copy(check.pos_place(link)), None)?.scalar()?;
+        let pos = convert(&mut f.b, &pos, false, Scalar::I64);
+        let site = Cx::stack_need_site(&check);
+        let site = Value::ptr(self.module.data(&site, false));
+        let budget = Value::ptr(self.module.data(&stack_usage::need_budget_symbol(k), false));
+        let frame = f.b.value(Scalar::Ptr, "call ptr @llvm.frameaddress.p0(i32 0)");
+        let frame = f.b.value(Scalar::I64, format!("ptrtoint ptr {} to i64", frame.text));
+        self.rt(&mut f.b, "oofrt_stack_need", &[frame, len, pos, budget, site]);
+        Ok(())
     }
 
 }

@@ -146,8 +146,11 @@ pub fn build(
         items.entry(item).or_default().push(((position, stack::CODE as u8, 0), entry));
     }
     // a function's stack check is a runtime operation like the others: a recursion proven bounded eliminates it
-    let proven: usize = stack_plan.bounded.iter().map(|b| b.funcs.len()).sum();
-    summary.instrumented += stack_plan.checks.len() + proven;
+    // (a recursion bounded by the input replaces the checks of its functions by those before the calls entering it)
+    let bounded = stack_plan.bounded.iter().map(|b| &b.funcs).chain(stack_plan.measured.iter().map(|m| &m.funcs));
+    let proven: usize = bounded.map(Vec::len).sum();
+    let needs = stack_plan.need_checks().count();
+    summary.instrumented += stack_plan.checks.len() + needs + proven;
     summary.eliminated += proven;
     // the checks of integer operations are no instrumentation sites: they are counted among the checks only
     if contents.arithmetic {

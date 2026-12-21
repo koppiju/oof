@@ -130,7 +130,8 @@ impl Ll<'_, '_> {
             f.b.label(&format!("bb{i}"));
             self.block(&mut f, block)?;
         }
-        let mut attrs = if stack_check.is_some() { " noinline nounwind" } else { " nounwind" }.to_string();
+        let checks = stack_check.is_some() || self.cx.checks_stack_before_calls(body.owner);
+        let mut attrs = if checks { " noinline nounwind" } else { " nounwind" }.to_string();
         if let Some(scope) = &f.scope {
             attrs += &format!(" !dbg {}", scope.subprogram);
         }

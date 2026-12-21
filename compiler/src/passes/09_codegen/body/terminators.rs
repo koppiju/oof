@@ -7,7 +7,7 @@ use crate::datastructures::ir::mir::{
     BasicBlock, BlockId, Callee, Const, Lent, Operand, Origin, Place, RETURN_PLACE, TerminatorKind,
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::codegen::{Cx, c_str};
+use crate::passes::codegen::{Cx, c_str, stack_usage};
 
 impl Cx<'_> {
     /// The C statement of a block's terminator.
@@ -42,9 +42,10 @@ impl Cx<'_> {
                 s
             }
             TerminatorKind::Call { callee, args, destination, target, lent } => {
+                let need = self.stack_need(f, args);
                 let call = self.call(f, callee, args, lent, destination, origin);
                 let (begin, end) = self.pinned_window(f);
-                format!("{begin}{call}{end} goto bb{};", target.0)
+                format!("{need}{begin}{call}{end} goto bb{};", target.0)
             }
             TerminatorKind::Return => {
                 let mut s = self.end_frame(f);
@@ -164,5 +165,23 @@ impl Cx<'_> {
             return None;
         }
         self.operand_ty(f, error).filter(|t| self.typed.types.error_word(*t).is_none())
+    }
+
+    /// The stack check before the call of the current block if it enters a recursion bounded by the input
+    /// (`oofrt_stack_need`, `hbc::stack`): the length of the sequence and the position behind the link argument.
+    fn stack_need(&mut self, f: &FnCx, args: &[Operand]) -> String {
+        let Some((k, _, check)) = self.stack_needs.get(&(f.body.owner, f.at.0 as u32)).cloned() else {
+            return String::new();
+        };
+        let Some(link) = args.get(check.arg).and_then(Operand::place) else { return String::new() };
+        let seq = self.place(f, &check.seq_place(link));
+        let len = self.len_expr(f, seq);
+        let pos = self.operand(f, &Operand::Copy(check.pos_place(link)), None);
+        let site = Cx::stack_need_site(&check);
+        let budget = stack_usage::need_budget_symbol(k);
+        format!(
+            "oofrt_stack_need((uintptr_t)__builtin_frame_address(0), (uint64_t)({len}), (uint64_t)({pos}), {budget}, \
+             &{site}); "
+        )
     }
 }

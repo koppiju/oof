@@ -112,14 +112,38 @@ u32 term(&mut Stream s: s.toks.len <= 1000) {
 }
 ```
 
-Neither function checks the stack: the depth is at most 1001 rounds of `expr` and `term`. Without the
-preconditions the recursion still has a depth bounded by the input, `s.toks.len - s.at`, but no bound known when the
-program is built, and the functions keep their stack checks. Calls through function pointers, trait objects and
-closures that the compiler cannot resolve to a function are not followed: a recursion through them keeps its check.
+Neither function checks the stack: the depth is at most 1001 rounds of `expr` and `term`. Calls through function
+pointers, trait objects and closures that the compiler cannot resolve to a function are not followed: a recursion
+through them keeps its check.
+
+### Recursion bounded by the input
+
+*Since 0.2.3, preview.* Without the preconditions, the measure still bounds the depth, but by the input: at most
+`s.toks.len - s.at + 1` rounds. The functions of the recursion then check nothing; instead, every call that enters
+the recursion from outside checks **once** that the stack holds that many rounds — the frames of all the recursion's
+functions per round, plus the frame of the caller and what the recursion calls besides itself, plus the reserve. A
+parser of a stream of a million tokens checks once whether it fits, before it starts, instead of at every activation.
+Recursions that call each other with the same link (a parser's `parse_sub_add` calls `parse_mul_div`, each recursive
+on its own) count as one recursion with one check.
+
+```text
+main (parser.oof:83)
+  P0001  check           stack           parser.oof:84:12
+         the call of `parse_sub_add` enters a recursion as deep as `ts.tokens.len - ts.pointer`, which has no bound known when the program is built
+         What is checked: before the call, the program checks once that the stack holds the deepest recursion the measure allows: one round of the recursion's functions per element of the sequence after the position, and one more. The functions of the recursion check nothing themselves. If the stack is too small, the program panics instead of overflowing it.
+         Why it can't be proven: `parse_sub_add` and `parse_mul_div` pass on a link to a cursor and consume it on every cycle of calls, so the depth is at most `ts.tokens.len - ts.pointer + 1` rounds of the recursion; but nothing bounds the length of the sequence when the program is built.
+         How to remove it: bound the sequence by a precondition of `parse_sub_add` (`ts.tokens.len <= 4096`): the depth is then proven and the check disappears; or replace the recursion by a loop with an explicit work list.
+```
+
+The bytes per round are computed after code generation, like the reserve; where the C compiler reports no frames, a
+default of 1 KiB per function and round holds (an assumption, like the default reserve). A recursion that is entered
+otherwise than by calls — `main` itself, a task, a function pointer, a destructor — keeps the stack checks of its
+functions.
 
 ## Stack checks
 
-Every other cycle of calls keeps one **stack check** (`P`): the function through which the cycle is entered
+Every other cycle of calls (except a [recursion bounded by the input](#recursion-bounded-by-the-input), which is
+checked before it is entered) keeps one **stack check** (`P`): the function through which the cycle is entered
 compares the stack pointer with the limit of its thread when it is entered, and panics if less than the *reserve*
 remains:
 
@@ -130,7 +154,8 @@ panic: runtime check P0001 in down failed: the stack is exhausted
 
 The reserve is the largest need of any code that runs between two checks. It has a bound because every cycle
 contains a check, and the compiler computes it together with the other bounds. A check costs one comparison with a
-thread-local value; a function has at most one (`P0001`). Nothing runs before `main` or when a thread starts: the
+thread-local value; a function has at most one such check (`P0001`), and its checks before calls that enter
+recursions bounded by the input follow it (`P0002`, ..). Nothing runs before `main` or when a thread starts: the
 first stack check of a thread asks the [SAL port](../stdlib/sal.md#the-port-posix) where the thread's stack lies
 and sets the limit. The proven bound of `main` is printed but not checked against the stack the system gives the
 main thread. The report lists a stack check like every check:

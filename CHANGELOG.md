@@ -14,7 +14,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   within the recursion passes the link on, `pos` only grows (`pos += c`) and nothing resizes `seq` (checked through
   the link, in the functions it is passed to and, by type, through every other link), and every cycle of calls has a
   call made after consuming, where `pos <= seq.len` is known. A precondition `s.toks.len <= n` bounds the depth by
-  `n + 1` rounds of the recursion's functions, so they need no stack check `P`.
+  `n + 1` rounds of the recursion's functions, so they need no stack check `P`. Without such a precondition the
+  depth is bounded by the input: the recursion's functions check nothing, and every call that enters the recursion
+  checks once that the stack holds `seq.len - pos + 1` rounds (`P`, reported at the call, an error under
+  `--static=stack`); recursions that call each other with the same link share one check. The bytes per round come
+  from the frame sizes after code generation, like the reserve.
 - The solver tier of conditions (D216, 0.2.6 preview): an obligation that the compiler's facts neither prove nor
   refute goes to the SMT solver z3, with the facts at its point. It reasons about the machine integers exactly
   (every value in the range of its type, arithmetic defined only where the checked operation does not panic), so

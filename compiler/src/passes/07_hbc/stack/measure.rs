@@ -17,7 +17,9 @@
 //! `seq.len - pos0 <= seq.len` consuming calls (`pos0`: the position when the component is entered), and between two
 //! of them the calls follow distinct functions (the other calls form no cycle). The activations split into at most
 //! `seq.len + 1` *rounds* in which every function of the component runs at most once. A precondition `seq.len <= n`
-//! of every function through which the component is entered bounds the rounds by `n + 1` ([`Measured::bound`]).
+//! of every function through which the component is entered bounds the rounds by `n + 1` ([`Measured::bound`]);
+//! without one, the input bounds them, and a check before every call that enters the component asks the stack for
+//! `seq.len - pos + 1` rounds (`super::recursions`).
 //!
 //! *Soundness of the fixpoint.* The summaries describe the calls that return; a summary assumed for the functions
 //! being analysed holds for a call whose nested calls satisfy theirs, by induction on the height of the calls.
@@ -45,9 +47,9 @@ pub(crate) struct Cursor {
     /// the struct
     target: TyId,
     /// the fields from the struct to the position
-    pos: Vec<u32>,
+    pub pos: Vec<u32>,
     /// the fields from the struct to the sequence
-    seq: Vec<u32>,
+    pub seq: Vec<u32>,
 }
 
 impl Cursor {
@@ -235,8 +237,8 @@ struct Analysis<'a> {
     summaries: BTreeMap<Key, Option<Summary>>,
 }
 
-/// Proves that the recursion of `component` (the functions of a strongly connected component of the call graph, by
-/// definition order) is bounded by a cursor measure; `entered` are the functions through which the component is
+/// Proves that the recursion of `component` (the functions of a strongly connected component of the call graph, or
+/// of components that call each other, by definition order) is bounded by a cursor measure; `entered` are the functions through which the component is
 /// entered from outside. `None` if no measure is found.
 pub(crate) fn prove(
     rel: &TypeRel,
@@ -245,11 +247,15 @@ pub(crate) fn prove(
     component: &[DefId],
     entered: &[DefId],
 ) -> Option<Measured> {
-    let first = bodies.get(component.first()?)?;
     for cursor in candidates(rel, bodies, component) {
-        for param in first.args().filter(|a| links_to(rel, first, *a, cursor.target)) {
-            let index = param.0 as usize - 1;
-            let Some(params) = measured_params(rel, bodies, &cursor, component, (first.owner, index)) else {
+        // (in a strongly connected component every function reaches the others; in a union of components only the
+        // functions of the first one may)
+        let starts = component.iter().filter_map(|f| bodies.get(f)).flat_map(|body| {
+            let params = body.args().filter(|a| links_to(rel, body, *a, cursor.target));
+            params.map(|p| (body.owner, p.0 as usize - 1)).collect::<Vec<Key>>()
+        });
+        for start in starts {
+            let Some(params) = measured_params(rel, bodies, &cursor, component, start) else {
                 continue;
             };
             let mut analysis = Analysis { rel, bodies, foreign, cursor: &cursor, summaries: BTreeMap::new() };

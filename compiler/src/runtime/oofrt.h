@@ -403,6 +403,13 @@ extern const size_t oofrt_stack_reserve;
  * thread at its first check, else (or if the check fails then as well) panics */
 void oofrt_stack_slow(uintptr_t frame, const oofrt_site *site);
 
+/* P before a call that enters a recursion whose depth a cursor measure bounds by the input (book: `hbc/stack.md`,
+ * "Measures over fields"): below `frame`, the frame of the calling function, the stack holds `len - pos + 1` rounds of
+ * the recursion (one round if `pos > len`) of `budget[0]` bytes each, `budget[1]` bytes for the caller and what the
+ * recursion calls, and the reserve; otherwise panics. The budget is computed after code generation like the reserve
+ * (read through the pointer: the build replaces a weak default). */
+void oofrt_stack_need(uintptr_t frame, uint64_t len, uint64_t pos, const size_t *budget, const oofrt_site *site);
+
 /* P: at least the reserve remains below the frame of the function that contains the check. A macro: the frame
  * must be that of the function, never the one of an inlined helper's caller's caller. */
 #define OOFRT_STACK_CHECK(site) \

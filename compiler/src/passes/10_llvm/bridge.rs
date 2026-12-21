@@ -22,6 +22,7 @@ const RUNTIME: &[(&str, &str, &[&str])] = &[
     ("oofrt_panic", "void", &["const char *", "const char *", "uint32_t", "uint32_t"]),
     ("oofrt_fail", "void", &["const oofrt_site *", "const char *"]),
     ("oofrt_stack_slow", "void", &["uintptr_t", "const oofrt_site *"]),
+    ("oofrt_stack_need", "void", &["uintptr_t", "uint64_t", "uint64_t", "const size_t *", "const oofrt_site *"]),
     ("oofrt_out", "void", &["void *", "const void *", "size_t"]),
     ("oofrt_fmt_i64", "void", &["void *", "int64_t", "const oofrt_spec *"]),
     ("oofrt_fmt_u64", "void", &["void *", "uint64_t", "const oofrt_spec *"]),

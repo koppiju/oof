@@ -3,7 +3,9 @@
 //! [`missing_bound`]) and the line about the bounds of a built program ([`summary_line`]).
 
 use crate::datastructures::instrumentation::{EntryKind, ReportEntry, StaticCategory};
-use crate::datastructures::stack::{CycleCall, EntryStack, STACK_CHECK_ID as CHECK_ID, StackCheck, StackPlan, StackUse};
+use crate::datastructures::stack::{
+    CycleCall, EntryStack, MeasuredRecursion, NeedCheck, STACK_CHECK_ID as CHECK_ID, StackCheck, StackPlan, StackUse,
+};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::passes::resolver::Program;
@@ -28,6 +30,12 @@ const HINT: &str = "bound the depth with a parameter: an unsigned integer with a
 const DESTRUCTION_HINT: &str = "destroy the value outside of the destructor (for example, move it out to the \
                                  code that destroys the receiver), so that destroying one value runs the destructor \
                                  only once.";
+
+const NEED_CHECKED: &str = "What is checked: before the call, the program checks once that the stack holds the \
+                            deepest recursion the measure allows: one round of the recursion's functions per element \
+                            of the sequence after the position, and one more. The functions of the recursion check \
+                            nothing themselves. If the stack is too small, the program panics instead of overflowing \
+                            it.";
 
 /// "`f`" for the function or type `def`.
 fn name(program: &Program, def: DefId) -> String {
@@ -113,6 +121,72 @@ fn message(program: &Program, check: &StackCheck) -> String {
     format!("{}, and the compiler cannot bound how deep the recursion goes", cycle_text(program, check))
 }
 
+/// "`f`" or "`f`, `g` and `h`": the functions of a recursion.
+fn functions(program: &Program, funcs: &[DefId]) -> String {
+    let names: Vec<String> = funcs.iter().map(|f| name(program, *f)).collect();
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => names.concat(),
+    }
+}
+
+/// The headline of the check `check` before a call that enters the measured recursion `m`.
+fn need_message(program: &Program, m: &MeasuredRecursion, check: &NeedCheck) -> String {
+    format!(
+        "the call of {} enters a recursion as deep as `{}`, which has no bound known when the program is built",
+        name(program, check.callee),
+        m.measure
+    )
+}
+
+/// Why the depth of the measured recursion `m` is not proven.
+fn need_why(program: &Program, m: &MeasuredRecursion) -> String {
+    format!(
+        "Why it can't be proven: {} pass on a link to a cursor and consume it on every cycle of calls, so the depth \
+         is at most `{} + 1` rounds of the recursion; but nothing bounds the length of the sequence when the program \
+         is built.",
+        functions(program, &m.funcs),
+        m.measure
+    )
+}
+
+/// How to remove the check before a call that enters the measured recursion `m`.
+fn need_hint(program: &Program, m: &MeasuredRecursion, check: &NeedCheck) -> String {
+    let len = m.measure.split(" - ").next().unwrap_or(&m.measure);
+    format!(
+        "bound the sequence by a precondition of {} (`{len} <= 4096`): the depth is then proven and the check \
+         disappears; or replace the recursion by a loop with an explicit work list.",
+        name(program, check.callee)
+    )
+}
+
+/// The report entry of the check `check` before a call that enters the measured recursion `m`.
+fn need_entry(program: &Program, m: &MeasuredRecursion, check: &NeedCheck) -> ReportEntry {
+    let module = def_module(program, check.caller);
+    let (file, line, col) = short_location(program, module, check.span.lo);
+    ReportEntry {
+        id: check.id.clone(),
+        kind: EntryKind::Check,
+        category: "stack".to_string(),
+        location: format!("{file}:{line}:{col}"),
+        operation: format!("calling `{}`", item_path(program, check.callee)),
+        message: need_message(program, m, check),
+        explanation: vec![NEED_CHECKED.to_string(), need_why(program, m)],
+        checks: Some(format!("that the stack holds `{} + 1` rounds of the recursion", m.measure)),
+        reasons: vec![format!("{} recurse as deep as `{}` allows", functions(program, &m.funcs), m.measure)],
+        unproven: vec![format!("a bound of `{}`", m.measure)],
+        hints: vec![need_hint(program, m, check)],
+        observed_by: Vec::new(),
+        rt: None,
+        site: (module, check.span),
+        related: Vec::new(),
+        fixes: Vec::new(),
+        inside: None,
+        called_at: Vec::new(),
+        links_from: Vec::new(),
+    }
+}
+
 /// The report entries of the stack checks of `plan`, each with its function and source position.
 pub(super) fn entries(program: &Program, plan: &StackPlan) -> Vec<(DefId, usize, ReportEntry)> {
     let entry = |check: &StackCheck| {
@@ -145,7 +219,8 @@ pub(super) fn entries(program: &Program, plan: &StackPlan) -> Vec<(DefId, usize,
         };
         (check.func, check.span.lo, entry)
     };
-    plan.checks.iter().map(entry).collect()
+    let needs = plan.need_checks().map(|(k, c)| (c.caller, c.span.lo, need_entry(program, &plan.measured[k], c)));
+    plan.checks.iter().map(entry).chain(needs).collect()
 }
 
 /// One error per stack check of `plan` in a function that requires a proven stack bound (static mode for stack
@@ -172,7 +247,26 @@ pub fn violations(requirements: &Requirements, program: &Program, plan: &StackPl
             .hint(hint(check));
         Some(requested_at(diag, Request::Category(StaticCategory::Stack), origin))
     };
-    plan.checks.iter().filter_map(violation).collect()
+    let need_violation = |(k, check): (usize, &NeedCheck)| {
+        let m = &plan.measured[k];
+        let decl = if m.funcs.iter().chain([&check.caller]).all(|f| requirements.in_library(*f)) {
+            requirements.of(check.caller)
+        } else {
+            requirements.without_library_rule(check.caller)
+        };
+        let origin = decl.category(StaticCategory::Stack)?;
+        let item = item_path(program, check.caller);
+        let message = need_message(program, m, check);
+        let msg = format!("a proven stack bound forbids the runtime stack check {} in `{item}`: {message}", check.id);
+        let module = def_module(program, check.caller);
+        let diag = Diag::new(Severity::Error, module, check.span, msg)
+            .label(module, check.span, "the stack would be checked here, before the call".to_string())
+            .note(NEED_CHECKED)
+            .note(need_why(program, m))
+            .hint(need_hint(program, m, check));
+        Some(requested_at(diag, Request::Category(StaticCategory::Stack), origin))
+    };
+    plan.checks.iter().filter_map(violation).chain(plan.need_checks().filter_map(need_violation)).collect()
 }
 
 /// Replaces the C names of the functions of the program (`oof_f_N`) in the reasons why an entry point of `stack`
@@ -274,6 +368,7 @@ mod tests {
             entries: vec![entry("main", Some(500), false, None), entry("worker", Some(900), false, None)],
             reserve: None,
             external: 100,
+            budgets: Vec::new(),
         };
         let line = summary_line(&stack);
         assert!(line.starts_with("stack: proven, main needs at most 500 bytes, a task at most 900 bytes"), "{line}");
@@ -281,26 +376,26 @@ mod tests {
 
     #[test]
     fn the_summary_names_the_reserve_of_the_checks() {
-        let stack = StackUse { entries: vec![entry("main", Some(64), true, None)], reserve: Some(312), external: 100 };
+        let stack = StackUse { entries: vec![entry("main", Some(64), true, None)], reserve: Some(312), external: 100, budgets: Vec::new() };
         assert!(summary_line(&stack).contains("the stack checks keep 312 bytes in reserve"));
     }
 
     #[test]
     fn a_missing_bound_explains_itself() {
         let why = "recursion without a stack check: oof_check_1 -> oofrt_work_run -> oof_check_1";
-        let stack = StackUse { entries: vec![entry("main", None, false, Some(why))], reserve: None, external: 100 };
+        let stack = StackUse { entries: vec![entry("main", None, false, Some(why))], reserve: None, external: 100, budgets: Vec::new() };
         let error = missing_bound(Some(&stack)).expect("no bound");
         assert!(error.contains(&format!("the generated code of `main` has none: {why}")), "{error}");
         assert!(error.contains("\n  note: ") && error.contains("\n  hint: "), "{error}");
         assert!(missing_bound(None).expect("no frames").contains("hint: build with GCC"));
-        let proven = StackUse { entries: vec![entry("main", Some(64), false, None)], reserve: None, external: 100 };
+        let proven = StackUse { entries: vec![entry("main", Some(64), false, None)], reserve: None, external: 100, budgets: Vec::new() };
         assert_eq!(missing_bound(Some(&proven)), None);
     }
 
     #[test]
     fn the_summary_says_why_there_is_no_bound() {
         let why = "recursion without a stack check: a -> a";
-        let stack = StackUse { entries: vec![entry("main", None, false, Some(why))], reserve: None, external: 100 };
+        let stack = StackUse { entries: vec![entry("main", None, false, Some(why))], reserve: None, external: 100, budgets: Vec::new() };
         assert_eq!(summary_line(&stack), format!("stack: no bound for main: {why}"));
     }
 }

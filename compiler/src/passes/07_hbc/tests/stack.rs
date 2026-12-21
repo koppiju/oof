@@ -1,6 +1,7 @@
 //! Stack obligations: the cycles of the call graph, the recursions with a proven depth and the stack checks.
 
 use super::*;
+use crate::datastructures::stack::MeasuredRecursion;
 
 /// The names of the functions of `o` that check the stack, with the names of the functions of their cycles.
 fn checks(o: &Out) -> Vec<(String, Vec<String>)> {
@@ -332,8 +333,51 @@ fn a_recursive_call_with_another_stream_keeps_the_check() {
     assert_checked(&o, "the call does not pass the measured link");
 }
 
+/// The checks before the calls that enter a recursion: caller and id.
+type Entries = Vec<(String, String)>;
+
+/// The recursions of `o` bounded by the input: the names of their functions (joined by `+`), the measure, and the
+/// callers of the checks before the calls that enter them, with the ids of the checks.
+fn measured(o: &Out) -> Vec<(String, String, Entries)> {
+    let name = |f: &DefId| o.program.defs.get(*f).name.clone();
+    let names = |fs: &[DefId]| fs.iter().map(name).collect::<Vec<_>>().join("+");
+    let entries = |m: &MeasuredRecursion| m.entries.iter().map(|e| (name(&e.caller), e.id.clone())).collect();
+    o.hbc.stack.measured.iter().map(|m| (names(&m.funcs), m.measure.clone(), entries(m))).collect()
+}
+
 #[test]
-fn a_cursor_without_a_bounded_sequence_keeps_the_check() {
+fn a_cursor_without_a_bounded_sequence_is_checked_once_before_the_recursion() {
     let o = run(&items("s.at += 1").replace(": s.toks.len <= 100", ""));
-    assert_checked(&o, "no precondition bounds the length");
+    assert!(checks(&o).is_empty() && bounded(&o).is_empty(), "{:?}", checks(&o));
+    let entries = vec![("main".to_string(), "P0001".to_string())];
+    assert_eq!(measured(&o), vec![("items".to_string(), "s.toks.len - s.at".to_string(), entries)]);
+}
+
+#[test]
+fn recursions_bounded_by_one_cursor_are_checked_together() {
+    // `sums` calls `nums` (both recurse on their own): one check before `main` calls `sums` covers both
+    let o = run(&stream_program(
+        "u32 nums(&mut Stream s) {\n if s.at >= s.toks.len { return 0 }\n\
+         if Tok::Num(n) = s.toks[s.at] { s.at += 1\n return n + nums(s) }\n 0 }\n\
+         u32 sums(&mut Stream s) { t := nums(s)\n if s.at >= s.toks.len { return t }\n\
+         if Tok::Plus = s.toks[s.at] { s.at += 1\n return t + sums(s) }\n t }\n\
+         u32 items(&mut Stream s) { sums(s) + sums(s) }\n",
+    ));
+    assert!(checks(&o).is_empty(), "{:?}", checks(&o));
+    let entries = vec![("items".to_string(), "P0001".to_string()), ("items".to_string(), "P0002".to_string())];
+    assert_eq!(measured(&o), vec![("nums+sums".to_string(), "s.toks.len - s.at".to_string(), entries)]);
+}
+
+#[test]
+fn a_recursion_entered_through_a_function_pointer_keeps_its_check() {
+    // the call through `f` cannot be preceded by a check that knows the stream
+    let o = run_in_mode(
+        &items("s.at += 1")
+            .replace(": s.toks.len <= 100", "")
+            .replace("u8 main() {", "u32 call(fn u32 (&mut Stream) f, &mut Stream s) { f(s) }\nu8 main() {")
+            .replace("items(&mut s) as u8", "call(items, &mut s) as u8"),
+        HbcMode::Full,
+    );
+    assert!(o.hbc.stack.measured.is_empty(), "{:?}", measured(&o));
+    assert_eq!(checks(&o).len(), 1, "{:?}", checks(&o));
 }

@@ -93,7 +93,7 @@ use std::fmt::Write as _;
 use crate::datastructures::ir::mir::{self, InstrId};
 use crate::datastructures::layout::{DescentScope, MirrorPlan, OwnershipPlan, RootHeaders};
 use crate::datastructures::span::Span;
-use crate::datastructures::stack::StackPlan;
+use crate::datastructures::stack::{NeedCheck, StackPlan};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::TyId;
@@ -231,6 +231,9 @@ pub(crate) struct Cx<'a> {
     uses_mklink: bool,
     /// the functions that check the stack when they are entered, with where the check is reported (`hbc::stack`)
     pub(crate) stack_checks: HashMap<DefId, Span>,
+    /// the calls that check the stack before they enter a recursion bounded by the input, by caller and block, each
+    /// with the index of its recursion and the number of the recursion's functions (`hbc::stack`)
+    pub(crate) stack_needs: HashMap<(DefId, u32), (usize, usize, NeedCheck)>,
     /// the sites of error traces (`traces.rs`)
     pub(crate) traces: traces::TraceSites,
     /// the mutable globals a view may be held on, rooted (`globals.rs`, [`viewed_globals`])
@@ -319,6 +322,13 @@ impl<'a> Cx<'a> {
         let mut cx = Cx::new(program, typed, bodies, ownership, headers, mirrors);
         cx.link_repr = link_repr;
         cx.stack_checks = diagnostics.stack.checks.iter().map(|c| (c.func, c.span)).collect();
+        let plan = diagnostics.stack;
+        let need = |(k, c): (usize, &NeedCheck)| ((c.caller, c.block), (k, plan.measured[k].funcs.len(), c.clone()));
+        cx.stack_needs = plan.need_checks().map(need).collect();
+        for (k, m) in plan.measured.iter().enumerate() {
+            cx.define_data(stack_usage::default_need_budget(k, m.funcs.len()));
+            m.entries.iter().for_each(|check| cx.define_stack_need_site(check));
+        }
         cx.traces.enabled = diagnostics.error_traces;
         cx
     }
@@ -381,6 +391,7 @@ impl<'a> Cx<'a> {
             data: Vec::new(),
             sites: HashMap::new(),
             stack_sites: HashSet::new(),
+            stack_needs: HashMap::new(),
             strings: HashMap::new(),
             error_names_done: [false; 2],
             line_cache: HashMap::new(),
@@ -463,6 +474,11 @@ impl<'a> Cx<'a> {
     /// Adds the definition of a glue function (or another function the generated code needs) to the program.
     pub(crate) fn define_glue(&mut self, definition: String) {
         self.glue_defs.push(definition + "\n");
+    }
+
+    /// Whether `func` checks the stack before a call that enters a recursion bounded by the input.
+    pub(crate) fn checks_stack_before_calls(&self, func: DefId) -> bool {
+        self.stack_needs.keys().any(|(caller, _)| *caller == func)
     }
 
     /// Adds the definition of a global object to the program.

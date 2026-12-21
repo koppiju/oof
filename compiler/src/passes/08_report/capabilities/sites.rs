@@ -130,6 +130,8 @@ pub(crate) struct Sites<'a> {
     entries: FxHashMap<InstrId, &'a Classified>,
     /// the functions that check the stack when they are entered (heads of unbounded recursions)
     stack_checks: FxHashSet<DefId>,
+    /// the calls that check the stack before they enter a recursion bounded by the input, by caller
+    stack_needs: FxHashMap<DefId, Vec<Span>>,
     /// whether destroying a value of a type may use the runtime's work list (cache of [`Sites::uses_work_list`])
     work_list: RefCell<FxHashMap<TyId, bool>>,
     /// the bodies of the program, for the search of missing preconditions (D242)
@@ -147,6 +149,10 @@ impl<'a> Sites<'a> {
             rel,
             entries: hbc.table.entries.iter().map(|e| (e.info.id, e)).collect(),
             stack_checks: hbc.stack.checks.iter().map(|c| c.func).collect(),
+            stack_needs: hbc.stack.need_checks().fold(FxHashMap::default(), |mut m, (_, c)| {
+                m.entry(c.caller).or_insert_with(Vec::new).push(c.span);
+                m
+            }),
             work_list: RefCell::new(FxHashMap::default()),
             bodies,
             overflow: hbc.overflow.as_ref(),
@@ -190,6 +196,10 @@ impl<'a> Sites<'a> {
         if self.stack_checks.contains(&body.owner) {
             let what = "checks the stack when it is entered: it is part of a recursion whose depth is not proven bounded";
             add(NoPanic, body.span, SiteKind::StackCheck, what.into());
+        }
+        for span in self.stack_needs.get(&body.owner).into_iter().flatten() {
+            let what = "checks the stack before the call: it enters a recursion whose depth is bounded by the input";
+            add(NoPanic, *span, SiteKind::StackCheck, what.into());
         }
         for (b, bb) in body.blocks.iter().enumerate() {
             for (i, st) in bb.statements.iter().enumerate() {

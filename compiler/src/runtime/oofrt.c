@@ -224,17 +224,42 @@ _Noreturn static void oofrt_stack_fail(const oofrt_site *site) {
                     site->item, site->file, site->line, site->column);
 }
 
+/* Sets the stack limit of the thread at its first check: from the extent of its stack the port reports, 0 if the
+ * port does not know it. Whether it was not set before. */
+static bool oofrt_stack_first_check(void) {
+    if (oofrt_stack_limit != UINTPTR_MAX) {
+        return false;
+    }
+    uintptr_t low;
+    size_t size;
+    oofrt_stack_limit = oofport_stack_extent(&low, &size) ? low + oofrt_stack_reserve : 0;
+    return true;
+}
+
 void oofrt_stack_slow(uintptr_t frame, const oofrt_site *site) {
-    if (oofrt_stack_limit == UINTPTR_MAX) {
-        /* the first check of the thread: the limit from the extent of its stack the port reports */
-        uintptr_t low;
-        size_t size;
-        oofrt_stack_limit = oofport_stack_extent(&low, &size) ? low + oofrt_stack_reserve : 0;
-        if (frame >= oofrt_stack_limit) {
-            return;
-        }
+    if (oofrt_stack_first_check() && frame >= oofrt_stack_limit) {
+        return;
     }
     oofrt_stack_fail(site);
+}
+
+void oofrt_stack_need(uintptr_t frame, uint64_t len, uint64_t pos, const size_t *budget, const oofrt_site *site) {
+    oofrt_stack_first_check();
+    uintptr_t limit = oofrt_stack_limit;
+    if (limit == 0) {
+        return;
+    }
+    /* `rounds * unit + base` must fit between the frame and the limit, without computing the product */
+    uint64_t rounds = pos <= len ? len - pos : 0;
+    size_t unit = budget[0], base = budget[1];
+    if (frame < limit || frame - limit < base) {
+        oofrt_stack_fail(site);
+    }
+    uint64_t room = (uint64_t)(frame - limit - base);
+    /* (`rounds + 1` rounds fit if `rounds < room / unit`; `rounds + 1` itself may not be representable) */
+    if (unit != 0 && rounds >= room / unit) {
+        oofrt_stack_fail(site);
+    }
 }
 
 void *oofrt_check_oom(void *block) {

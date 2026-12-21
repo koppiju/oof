@@ -1,0 +1,25 @@
+//@ panic: runtime check P0002 in main failed: the stack is exhausted
+//@ report: P0002  check           stack
+//@ report: the call of `sum` enters a recursion as deep as `s.toks.len - s.at`
+// A recursion whose depth the input bounds, deeper than the stack: the check before the call that enters it stops
+// the program before the recursion starts (book: hbc/stack.md, "Measures over fields").
+use std.io
+
+struct Stream(usize at, [u32] toks)
+
+u64 sum(&mut Stream s) {
+    if s.at >= s.toks.len { return 0 }
+    n := s.toks[s.at]
+    s.at += 1
+    n as u64 + sum(s)
+}
+
+u8 main() {
+    mut small := Stream(0, new [1 as u32, 2, 3])
+    io::println(f"{sum(&mut small)}")
+    mut toks := new [u32]
+    for _ in 0..1000000 { toks.push(1) }
+    mut big := Stream(0, toks)
+    io::println(f"{sum(&mut big)}")
+    0
+}

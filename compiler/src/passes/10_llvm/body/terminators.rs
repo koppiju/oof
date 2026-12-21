@@ -26,6 +26,7 @@ impl Ll<'_, '_> {
             }
             TerminatorKind::Switch { value, targets, otherwise } => self.switch(f, value, targets, otherwise.0)?,
             TerminatorKind::Call { callee, args, destination, target, lent } => {
+                self.stack_need(f, args)?;
                 self.pin_begin(f)?;
                 self.call(f, callee, args, lent, destination, origin)?;
                 self.pin_end(f);

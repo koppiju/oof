@@ -439,6 +439,12 @@ fn static_stack_forbids_stack_checks() {
     assert!(stderr.contains("error: a proven stack bound forbids the runtime stack check P0001 in `even`"), "{stderr}");
     assert!(stderr.contains("note: `even` would check the stack here, when it is entered"), "{stderr}");
     assert!(stderr.contains("hint: bound the depth with a parameter"), "{stderr}");
+    // the check before a call that enters a recursion bounded by the input is a stack check too
+    let (code, _, stderr) = build_program("stack_measure_parser", &["--static-stack", "--diagnostics=plain"]);
+    assert_eq!(code, Some(1));
+    let error = "error: a proven stack bound forbids the runtime stack check P0001 in `main`: the call of `parse_sub_add`";
+    assert!(stderr.contains(error), "{stderr}");
+    assert!(stderr.contains("hint: bound the sequence by a precondition of `parse_sub_add`"), "{stderr}");
     // a depth bounded by a parameter, and one bounded by a cursor measure over fields
     for program in ["stack_bounded_recursion", "stack_measure_bounded"] {
         let (code, _, stderr) = build_program(program, &["--static-stack"]);

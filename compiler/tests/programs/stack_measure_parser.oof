@@ -1,0 +1,95 @@
+//@ run
+//@ report: P0001  check           stack
+//@ report: the call of `parse_sub_add` enters a recursion as deep as `ts.tokens.len - ts.pointer`
+// A trimmed recursive descent parser: `parse_sub_add` and `parse_mul_div` pass on the link to the token stream and
+// consume a token before every recursive call, so `ts.tokens.len - ts.pointer` bounds the depth of both. Nothing
+// bounds the length of the stream, so the call in `main` that enters the recursion checks once that the stack holds
+// that many rounds; the recursive functions check nothing (book: hbc/stack.md, "Measures over fields"). `eval` walks
+// the tree and keeps its own check.
+use std.io
+
+@copy
+enum Operator(ADD, SUB, MUL, DIV)
+
+@copy
+enum Token(Number(usize), Operator(Operator))
+
+struct TokenStream(usize pointer, [Token] tokens)
+
+enum Ast(Number(usize), Operation(*Ast lhs, Operator op, *Ast rhs))
+
+enum ParserErr(UNEXPECTED_TOKEN, UNEXPECTED_EOTS)
+
+*Ast parse_sub_add(&mut TokenStream ts) !ParserErr {
+    lhs := parse_mul_div(ts)!
+    if ts.pointer >= ts.tokens.len {
+        return lhs
+    }
+    Operator op
+    if Token::Operator(Operator::ADD) = ts.tokens[ts.pointer] {
+        op = Operator::ADD
+        ts.pointer += 1
+    } else if Token::Operator(Operator::SUB) = ts.tokens[ts.pointer] {
+        op = Operator::SUB
+        ts.pointer += 1
+    } else {
+        return lhs
+    }
+    rhs := parse_sub_add(ts)!
+    new Ast::Operation(lhs, op, rhs)
+}
+
+*Ast parse_mul_div(&mut TokenStream ts) !ParserErr {
+    lhs := parse_num(ts)!
+    if ts.pointer >= ts.tokens.len {
+        return lhs
+    }
+    Operator op
+    if Token::Operator(Operator::MUL) = ts.tokens[ts.pointer] {
+        op = Operator::MUL
+        ts.pointer += 1
+    } else if Token::Operator(Operator::DIV) = ts.tokens[ts.pointer] {
+        op = Operator::DIV
+        ts.pointer += 1
+    } else {
+        return lhs
+    }
+    rhs := parse_mul_div(ts)!
+    new Ast::Operation(lhs, op, rhs)
+}
+
+*Ast parse_num(&mut TokenStream ts) !ParserErr {
+    if ts.pointer >= ts.tokens.len {
+        oof::UNEXPECTED_EOTS
+    }
+    if Token::Number(num) = ts.tokens[ts.pointer] {
+        ts.pointer += 1
+        new Ast::Number(num)
+    } else {
+        oof::UNEXPECTED_TOKEN
+    }
+}
+
+u64 eval(&Ast a) {
+    match a {
+        Ast::Number(n) => n as u64,
+        Ast::Operation(l, op, r) => {
+            x := eval(l)
+            y := eval(r)
+            match op {
+                Operator::ADD => x + y,
+                Operator::SUB => x - y,
+                Operator::MUL => x * y,
+                Operator::DIV => x / y,
+            }
+        }
+    }
+}
+
+u8 main() {
+    mut ts := TokenStream(0, new [Token::Number(2), Token::Operator(Operator::MUL), Token::Number(3),
+        Token::Operator(Operator::ADD), Token::Number(4)])
+    ast := parse_sub_add(&mut ts) catch { return 1 }
+    io::println(f"{eval(ast)}")
+    0
+}

@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use super::units::{DataDef, INTERNAL};
 use super::{Cx, stack_usage};
 use crate::datastructures::ir::mir::{self, InstrId};
-use crate::datastructures::stack::STACK_CHECK_ID;
+use crate::datastructures::stack::{NeedCheck, STACK_CHECK_ID};
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::ty::TyId;
 use crate::utils::items;
@@ -178,6 +178,19 @@ impl Cx<'_> {
             self.define_site(&name, STACK_CHECK_ID, &item, module, span_lo);
         }
         name
+    }
+
+    /// Name of the static `oofrt_site` of the stack check `check` before a call that enters a measured recursion
+    /// (defined by [`Self::define_stack_need_site`]).
+    pub(crate) fn stack_need_site(check: &NeedCheck) -> String {
+        format!("oof_stack_site_{}_{}", check.caller.0, check.block)
+    }
+
+    /// Defines the `oofrt_site` of the stack check `check` ([`Self::stack_need_site`]).
+    pub(crate) fn define_stack_need_site(&mut self, check: &NeedCheck) {
+        let item = items::item_path(self.program, check.caller);
+        let module = items::def_module(self.program, check.caller);
+        self.define_site(&Self::stack_need_site(check), &check.id, &item, module, check.span.lo);
     }
 
     /// Defines the `oofrt_site` `name` of the instrumentation `code` in the item `item`, at `span_lo` in `module`.

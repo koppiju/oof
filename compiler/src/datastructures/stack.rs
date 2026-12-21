@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 
 use serde::Serialize;
 
+use crate::datastructures::ir::mir::{Place, Projection};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 
@@ -19,6 +20,8 @@ pub struct StackPlan {
     pub checks: Vec<StackCheck>,
     /// the recursive functions whose depth is proven bounded
     pub bounded: Vec<BoundedRecursion>,
+    /// the recursions whose depth a measure bounds by the input: checked once, at the calls that enter them
+    pub measured: Vec<MeasuredRecursion>,
     /// the functions a call through a function pointer that stayed in the program may reach
     pub pointer_targets: BTreeSet<DefId>,
     /// the functions started as contexts (each runs on a stack of its own)
@@ -64,6 +67,71 @@ pub struct BoundedRecursion {
     pub depth: u64,
 }
 
+/// A recursion whose depth a cursor measure bounds, with no bound known when the program is built
+/// (`passes::hbc::stack::measure`): its functions check nothing; every call that enters it from outside checks once
+/// that the stack holds as many rounds of its functions as the measure allows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MeasuredRecursion {
+    /// the functions of the recursion, by definition order
+    pub funcs: Vec<DefId>,
+    /// the measure as written in the source (`ts.tokens.len - ts.pointer`)
+    pub measure: String,
+    /// the calls that enter the recursion, by caller and block
+    pub entries: Vec<NeedCheck>,
+}
+
+/// The stack check before a call that enters a [`MeasuredRecursion`]: at most `seq.len - pos + 1` rounds of the
+/// recursion's functions run (one round if `pos > seq.len`), for the position and the sequence behind the link
+/// argument `arg`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NeedCheck {
+    pub caller: DefId,
+    /// the block whose terminator is the call
+    pub block: u32,
+    /// the called function
+    pub callee: DefId,
+    /// the call in the source
+    pub span: Span,
+    /// the argument holding the link to the struct of the cursor
+    pub arg: usize,
+    /// the fields from the struct to the position
+    pub pos: Vec<u32>,
+    /// the fields from the struct to the sequence
+    pub seq: Vec<u32>,
+    /// the report id of the check in its caller (`P0002` if the caller also checks the stack when it is entered)
+    pub id: String,
+}
+
+impl NeedCheck {
+    /// The position behind the link argument `link` of the call.
+    pub fn pos_place(&self, link: &Place) -> Place {
+        fields_behind(link, &self.pos)
+    }
+
+    /// The sequence behind the link argument `link` of the call.
+    pub fn seq_place(&self, link: &Place) -> Place {
+        fields_behind(link, &self.seq)
+    }
+}
+
+/// `(*link).f.g..` for the field path `fields`.
+fn fields_behind(link: &Place, fields: &[u32]) -> Place {
+    link.project(Projection::Deref).project_all(&fields.iter().map(|f| Projection::Field(*f)).collect::<Vec<_>>())
+}
+
+/// The report id of the stack check number `n` (from 1) of a function: its own check (if it has one) comes first,
+/// then those before calls that enter measured recursions.
+pub fn stack_check_id(n: usize) -> String {
+    format!("P{n:04}")
+}
+
+impl StackPlan {
+    /// The checks before calls that enter measured recursions, each with the index of its recursion.
+    pub fn need_checks(&self) -> impl Iterator<Item = (usize, &NeedCheck)> {
+        self.measured.iter().enumerate().flat_map(|(k, m)| m.entries.iter().map(move |e| (k, e)))
+    }
+}
+
 /// The stack bounds of a built program, in bytes of the target the program was built for.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct StackUse {
@@ -75,6 +143,9 @@ pub struct StackUse {
     /// the allowance for each call of a function whose frames the compiler does not know (the C library, `extern`
     /// functions); part of the bounds
     pub external: u64,
+    /// the budget of the checks before the calls that enter each recursion bounded by the input (by its index in the
+    /// stack plan): bytes per round of the recursion, bytes once (`None`: no budget is known, the default holds)
+    pub budgets: Vec<Option<[u64; 2]>>,
 }
 
 /// The stack bound of one entry point.

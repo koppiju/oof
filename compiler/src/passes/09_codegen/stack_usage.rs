@@ -10,6 +10,10 @@
 //!   function ([`analyze`]);
 //! - a recursion whose depth is proven ([`Symbols::recursions`]) needs the frames of all its functions once per
 //!   round (in a round every function of the recursion has at most one activation);
+//! - a recursion bounded by the input ([`Symbols::measured`]) is entered only by calls that check the stack before:
+//!   such a call needs nothing (like the call of a checking function, which needs its frame only); the check asks for
+//!   a budget ([`analyze`]): per round, the frames of all the recursion's functions; once, the largest frame of a
+//!   caller and the largest need of what the recursion calls;
 //! - a function the C compiler did not compile (the C library, `extern` functions) needs the allowance
 //!   [`EXTERNAL_FRAMES`];
 //! - every other cycle, a frame of unbounded size and a call through a pointer with unknown targets have no bound
@@ -26,6 +30,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
+use super::units::{DataDef, DataLinkage};
 use super::work_list;
 use crate::datastructures::stack::{EntryStack, StackPlan, StackUse};
 use crate::datastructures::types::def::DefId;
@@ -33,6 +38,10 @@ use crate::datastructures::types::def::DefId;
 /// The stack allowed for a call of a function the C compiler did not compile, in bytes. Formatted output of the C
 /// library is the deepest such call of the runtime.
 pub const EXTERNAL_FRAMES: u64 = 16 * 1024;
+
+/// The stack a function of a recursion bounded by the input is assumed to need per activation where the C compiler
+/// reports no frames (the counterpart of the default reserve of the stack checks, `OOFRT_STACK_DEFAULT_RESERVE`).
+pub const DEFAULT_ACTIVATION: u64 = 1024;
 
 /// The node of the C compiler's call graph that stands for the unknown target of a call through a pointer.
 pub const POINTER_CALL: &str = "__indirect_call";
@@ -65,6 +74,22 @@ pub(crate) fn context_entry(func: DefId) -> String {
     format!("oof_ctx_run_{}", func.0)
 }
 
+/// The C name of the budget (`size_t[2]`: bytes per round, bytes once) of the checks before the calls that enter the
+/// measured recursion number `k` of the stack plan.
+pub(crate) fn need_budget_symbol(k: usize) -> String {
+    format!("oof_stack_need_{k}")
+}
+
+/// The weak definition of the budget of the measured recursion number `k` (of `funcs` functions) that holds where the
+/// build computes none: [`DEFAULT_ACTIVATION`] per function and round, the default reserve once.
+pub(crate) fn default_need_budget(k: usize, funcs: usize) -> DataDef {
+    DataDef {
+        decl: format!("const size_t {}[2]", need_budget_symbol(k)),
+        init: Some(format!("{{{}, OOFRT_STACK_DEFAULT_RESERVE}}", DEFAULT_ACTIVATION * funcs as u64)),
+        linkage: DataLinkage::Weak,
+    }
+}
+
 /// The C name of the constant that holds the stack bound of the context lifted into `func`.
 pub(crate) fn context_symbol(func: DefId) -> String {
     format!("oof_stack_ctx_{}", func.0)
@@ -79,8 +104,18 @@ pub struct Symbols {
     pub recursions: Vec<(BTreeSet<String>, u64)>,
     /// the functions a call through a pointer in the program may reach
     pub pointer_targets: BTreeSet<String>,
+    /// the recursions bounded by the input, by their index in the stack plan
+    pub measured: Vec<Measured>,
     /// the contexts: entry function, bound constant and the name shown in reports
     pub contexts: Vec<Context>,
+}
+
+/// A recursion bounded by the input: entered only by calls that check the stack before.
+#[derive(Debug, Clone, Default)]
+pub struct Measured {
+    pub functions: BTreeSet<String>,
+    /// the functions with a check before a call of one of `functions`
+    pub callers: BTreeSet<String>,
 }
 
 /// A context of the program.
@@ -98,6 +133,14 @@ impl Symbols {
             checked: plan.checks.iter().map(|c| body_symbol(c.func)).collect(),
             recursions: plan.bounded.iter().map(|b| (b.funcs.iter().map(|f| body_symbol(*f)).collect(), b.depth)).collect(),
             pointer_targets: plan.pointer_targets.iter().map(|f| body_symbol(*f)).collect(),
+            measured: plan
+                .measured
+                .iter()
+                .map(|m| Measured {
+                    functions: m.funcs.iter().map(|f| body_symbol(*f)).collect(),
+                    callers: m.entries.iter().map(|e| body_symbol(e.caller)).collect(),
+                })
+                .collect(),
             contexts: plan
                 .contexts
                 .iter()
@@ -118,6 +161,8 @@ pub enum Unbounded {
     UnknownCall(String),
     /// the function is not part of the generated code the C compiler reported
     Missing(String),
+    /// the function belongs to a recursion bounded by the input, and is called without a check before the call
+    ByInput(String),
 }
 
 impl std::fmt::Display for Unbounded {
@@ -127,6 +172,7 @@ impl std::fmt::Display for Unbounded {
             Unbounded::DynamicFrame(name) => write!(f, "the frame of {name} has no constant size"),
             Unbounded::UnknownCall(name) => write!(f, "{name} calls through a pointer with unknown targets"),
             Unbounded::Missing(name) => write!(f, "the C compiler reported no frame for {name}"),
+            Unbounded::ByInput(name) => write!(f, "{name} recurses as deep as its input, but no check precedes this call"),
         }
     }
 }
@@ -238,6 +284,54 @@ impl Needs<'_> {
         self.symbols.checked.contains(function_name(node))
     }
 
+    /// The recursion bounded by the input that `node` belongs to.
+    fn measured(&self, node: &str) -> Option<&Measured> {
+        self.symbols.measured.iter().find(|m| m.functions.contains(function_name(node)))
+    }
+
+    /// Whether the call of `callee` in `caller` enters a recursion bounded by the input after a check: the check
+    /// covers what the recursion needs.
+    fn covered(&self, caller: &str, callee: &str) -> bool {
+        self.measured(callee).is_some_and(|m| m.callers.contains(function_name(caller)))
+    }
+
+    /// The budget of the checks before the calls that enter the recursion `m`: per round the frames of all its
+    /// functions (and their copies), once the largest frame of a checking caller and the largest need of a function
+    /// the recursion calls.
+    fn budget(&mut self, m: &Measured) -> Result<[u64; 2], Unbounded> {
+        let frames = self.frames;
+        let group: Vec<&String> = m.functions.iter().flat_map(|f| frames.named(f)).collect();
+        let mut unit: u64 = 0;
+        let mut below = 0;
+        for node in &group {
+            let frame = &frames.frames[*node];
+            if frame.dynamic {
+                return Err(Unbounded::DynamicFrame(function_name(node).to_string()));
+            }
+            unit = unit.saturating_add(frame.bytes.unwrap_or(0));
+            let outside: Vec<&String> = frame.callees.iter().filter(|c| !group.contains(c) && !self.covered(node, c)).collect();
+            for callee in outside {
+                below = below.max(self.callee_need(node, callee)?);
+            }
+        }
+        let callers = m.callers.iter().flat_map(|c| frames.named(c));
+        let caller = callers.filter_map(|c| frames.frames[c].bytes).max().unwrap_or(0);
+        Ok([unit, caller.saturating_add(below)])
+    }
+
+    /// The stack the call of `callee` in `node` needs ([`POINTER_CALL`]: the largest of the targets).
+    fn callee_need(&mut self, node: &str, callee: &str) -> Result<u64, Unbounded> {
+        if callee != POINTER_CALL {
+            return self.call(callee);
+        }
+        let unknown = || Unbounded::UnknownCall(function_name(node).to_string());
+        let mut most = 0;
+        for target in self.frames.pointer_callees(node, self.symbols).ok_or_else(unknown)? {
+            most = most.max(self.call(&target)?);
+        }
+        Ok(most)
+    }
+
     /// The stack the call of `node` needs until it returns or its stack check runs: only its frame if it checks
     /// the stack (the reserve covers what follows), else its [`Needs::need`].
     fn call(&mut self, node: &str) -> Result<u64, Unbounded> {
@@ -273,6 +367,9 @@ impl Needs<'_> {
         if frame.dynamic {
             return Err(Unbounded::DynamicFrame(function_name(node).to_string()));
         }
+        if self.measured(node).is_some() {
+            return Err(Unbounded::ByInput(function_name(node).to_string()));
+        }
         // the copies of the functions of a recursion with a proven depth: together they hold one round
         let recursion = self.symbols.recursions.iter().find(|(funcs, _)| funcs.contains(function_name(node)));
         let depth = recursion.map(|(_, depth)| *depth);
@@ -288,15 +385,9 @@ impl Needs<'_> {
             }
         }
         let mut below = 0;
-        for callee in callees {
-            if callee == POINTER_CALL {
-                let unknown = || Unbounded::UnknownCall(function_name(node).to_string());
-                for target in frames.pointer_callees(node, self.symbols).ok_or_else(unknown)? {
-                    below = below.max(self.call(&target)?);
-                }
-            } else {
-                below = below.max(self.call(callee)?);
-            }
+        let uncovered: Vec<&String> = callees.into_iter().filter(|c| !self.covered(node, c)).collect();
+        for callee in uncovered {
+            below = below.max(self.callee_need(node, callee)?);
         }
         Ok(own.saturating_add(below))
     }
@@ -309,7 +400,7 @@ impl Needs<'_> {
             if !seen.insert(n) {
                 continue;
             }
-            if self.checked(n) {
+            if self.checked(n) || self.symbols.measured.iter().any(|m| m.callers.contains(function_name(n))) {
                 return true;
             }
             let Some(frame) = self.frames.frames.get(n) else { continue };
@@ -395,7 +486,8 @@ pub fn analyze(frames: &Frames, symbols: &Symbols) -> StackUse {
     }
     let checking: Vec<&String> = frames.frames.keys().filter(|n| needs.checked(n)).collect();
     let reserve = checking.iter().try_fold(0u64, |most, node| Ok::<_, Unbounded>(most.max(needs.need(node)?)));
-    StackUse { entries, reserve: reserve.ok().filter(|_| !checking.is_empty()), external: EXTERNAL_FRAMES }
+    let budgets = symbols.measured.iter().map(|m| needs.budget(m).ok()).collect();
+    StackUse { entries, reserve: reserve.ok().filter(|_| !checking.is_empty()), external: EXTERNAL_FRAMES, budgets }
 }
 
 /// The C definitions of the constants of the runtime and of the generated code that hold the bounds of `stack`
@@ -410,6 +502,11 @@ pub fn definitions(stack: Option<&StackUse>, symbols: &Symbols) -> String {
     let Some(stack) = stack else {
         return out;
     };
+    for (k, budget) in stack.budgets.iter().enumerate() {
+        if let Some([unit, base]) = budget {
+            let _ = writeln!(out, "const size_t {}[2] = {{{unit}, {base}}};", need_budget_symbol(k));
+        }
+    }
     // the first entry is `main`, whose stack the system sizes
     for (context, entry) in symbols.contexts.iter().zip(stack.entries.iter().skip(1)) {
         if let Some(bytes) = entry.bytes.filter(|_| !entry.checked) {
@@ -533,6 +630,22 @@ mod tests {
         let stack = analyze(&frames, &symbols(&[], &[(&["oof_f_1", "oof_f_2"], 4)]));
         assert_eq!(stack.entries[0].bytes, Some(16 + 4 * (48 + 32) + 100));
         assert!(stack.proven());
+    }
+
+    #[test]
+    fn a_recursion_bounded_by_the_input_is_budgeted_by_the_checks_before_its_calls() {
+        // main -> f_1 (checks before calling f_2) -> f_2 -> f_2, f_2 -> leaf; main -> f_3 -> f_2 without a check
+        let nodes = [("main", 16), ("oof_f_1", 40), ("oof_f_2", 48), ("leaf", 100), ("oof_f_3", 8)];
+        let calls = [("main", "oof_f_1"), ("oof_f_1", "oof_f_2"), ("oof_f_2", "oof_f_2"), ("oof_f_2", "leaf")];
+        let measured = Measured { functions: ["oof_f_2".to_string()].into(), callers: ["oof_f_1".to_string()].into() };
+        let known = Symbols { measured: vec![measured], ..Symbols::default() };
+        let stack = analyze(&call_graph(&nodes, &calls), &known);
+        assert_eq!(stack.entries[0].bytes, Some(16 + 40));
+        assert!(stack.entries[0].checked && !stack.proven());
+        assert_eq!(stack.budgets, vec![Some([48, 40 + 100])]);
+        assert!(definitions(Some(&stack), &known).contains("const size_t oof_stack_need_0[2] = {48, 140};"));
+        let unchecked = analyze(&call_graph(&nodes, &[("main", "oof_f_3"), ("oof_f_3", "oof_f_2")]), &known);
+        assert_eq!(unchecked.entries[0].unbounded.as_deref(), Some("oof_f_2 recurses as deep as its input, but no check precedes this call"));
     }
 
     #[test]
