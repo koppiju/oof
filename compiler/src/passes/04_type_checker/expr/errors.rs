@@ -15,7 +15,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Binding;
 use crate::passes::type_checker::{Checker, path_str};
-use crate::utils::diag::{Diag, Fix};
+use crate::utils::diag::{Diag, Edit, Fix};
 
 /// A checked call of a fallible function.
 struct FallibleCall {
@@ -120,15 +120,7 @@ impl<'p> Checker<'p> {
         let name = self.program.def(f).name.clone();
         let try_name = format!("try_{name}");
         let Some(sibling) = self.try_sibling(f, &try_name) else { return Err(d) };
-        let name_span = match &unparen(e).kind {
-            ast::ExprKind::MethodCall { name, .. } => Some(name.span),
-            ast::ExprKind::Call { callee, .. } => match &callee.kind {
-                ast::ExprKind::Path { path, .. } => path.segments.last().map(|s| s.span),
-                _ => None,
-            },
-            _ => None,
-        };
-        let Some(name_span) = name_span else { return Err(d) };
+        let Some(name_span) = callee_name_span(e) else { return Err(d) };
         let label = format!("`{try_name}` is declared here: it returns the error instead");
         Ok(
             d.with_label(self.def_label(sibling, label))
@@ -137,6 +129,48 @@ impl<'p> Checker<'p> {
                      it, and `{try_name}` returns it"
                 ))
                 .fix(Fix::replace(format!("call `{try_name}` to handle the error"), name_span, try_name)),
+        )
+    }
+
+    /// The error for the optional pattern `pat` tested against `e` (checked as `s`, of the non-optional type `ty`)
+    /// when `e` calls a function `f` whose sibling `try_f` returns an optional (`io::readln()` returns empty text at
+    /// the end of the input, `io::try_readln()` returns `none`): it names the sibling, and the fix calls
+    /// `try_f(..)!!`. `None` for other patterns and expressions.
+    pub(super) fn optional_pattern_on_plain_form(
+        &mut self,
+        pat: &ast::Pat,
+        e: &ast::Expr,
+        s: ExprId,
+        ty: TyId,
+    ) -> Option<Diag> {
+        if !matches!(pat.kind, ast::PatKind::Some(_) | ast::PatKind::None)
+            || matches!(self.kind_of(ty), TyKind::Optional(_) | TyKind::Error)
+        {
+            return None;
+        }
+        let f = hir::called_fn(&self.b.exprs, s)?;
+        let name = self.program.def(f).name.clone();
+        let try_name = format!("try_{name}");
+        let sibling = self.try_sibling(f, &try_name)?;
+        let ret = self.fns.get(&sibling)?.ret;
+        if !matches!(self.kind_of(ret), TyKind::Optional(_)) {
+            return None;
+        }
+        let name_span = callee_name_span(e)?;
+        let (ts, rs) = (self.ty_str(ty), self.ty_str(ret));
+        let edits = vec![
+            Edit { span: name_span, text: try_name.clone() },
+            Edit { span: Span::new(e.span.hi, e.span.hi), text: "!!".into() },
+        ];
+        let title = format!("call `{try_name}` with `!!` and test its optional result");
+        Some(
+            self.err(pat.span, format!("mismatched types: expected `{ts}`, found an optional pattern"))
+                .with_label(self.def_label(sibling, format!("`{try_name}` is declared here: it returns `{rs}`")))
+                .note(format!(
+                    "`{name}` returns `{ts}`, not an optional: it cannot tell the caller that there is no value, \
+                     while `{try_name}` returns `none` then (and an error instead of panicking)"
+                ))
+                .fix(Fix { title, edits }),
         )
     }
 
@@ -416,5 +450,17 @@ impl<'p> Checker<'p> {
                 None
             }
         }
+    }
+}
+
+/// The span of the function or method name that the call `e` names, if it is a call.
+fn callee_name_span(e: &ast::Expr) -> Option<Span> {
+    match &unparen(e).kind {
+        ast::ExprKind::MethodCall { name, .. } => Some(name.span),
+        ast::ExprKind::Call { callee, .. } => match &callee.kind {
+            ast::ExprKind::Path { path, .. } => path.segments.last().map(|s| s.span),
+            _ => None,
+        },
+        _ => None,
     }
 }

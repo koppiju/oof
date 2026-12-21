@@ -34,6 +34,13 @@ impl<'p> Checker<'p> {
             ast::Cond::Pattern { pat, expr } => {
                 let (s, cx, ty) = self.check_scrutinee(expr);
                 let mut bound = Vec::new();
+                let ty = match self.optional_pattern_on_plain_form(pat, expr, s, ty) {
+                    Some(d) => {
+                        self.emit(d);
+                        self.common.error
+                    }
+                    None => ty,
+                };
                 let p = self.check_pat(pat, ty, &cx, &mut bound);
                 self.reject_string_patterns_in_conditions();
                 Cond::Pattern { pat: p, expr: s }
