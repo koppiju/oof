@@ -585,7 +585,7 @@ fn test_runs_each_test_function() {
 }
 
 /// The tests of `PARAMETERIZED`: unit tests, parameterized tests in every mode, a global made an input with
-/// `test::any()` (0.2.7).
+/// `test::any()`, and `ensure` in tests: proven by the facts, by the solver, or not proven (0.2.7).
 const PARAMETERIZED: &str = "use std.test
 
 @tls mut u32 limit: limit <= 100 = 10
@@ -615,6 +615,21 @@ u0 limited(u1 k) {
     limit = test::any()
     assume limit + k as u32 <= 101
 }
+
+@test
+u0 proven(u8 k: k < 10) {
+    ensure k < 10
+}
+
+@test
+u0 unproven(u8 k: k < 10) {
+    ensure k < 5
+}
+
+@test
+u0 solver_proven(u32 w: w <= 100, u32 h: h <= 100) {
+    ensure w * h <= 10000
+}
 ";
 
 /// Runs `oofc test` on the program `PARAMETERIZED` (written into `dir`) with the arguments `args` after the file;
@@ -631,8 +646,8 @@ fn test_parameterized(dir: &str, args: &[&str]) -> (Option<i32>, String) {
 }
 
 /// Parameterized tests run their cases: every input of a small space, a seeded sample of a large one; a failing
-/// case is shrunk to the boundary and reported with the command that reruns it; a test without inputs runs once,
-/// as before.
+/// case is shrunk to the boundary and reported with the command that reruns it; an `ensure` that is not proven
+/// fails its test; a test without inputs runs once, as before.
 #[test]
 fn parameterized_tests_run_their_cases() {
     let (code, text) = test_parameterized("cli-param-tests", &[]);
@@ -644,14 +659,20 @@ fn parameterized_tests_run_their_cases() {
         "test below_limit ... FAILED\n",
         // the condition of `limit` restricts its values: 101 values of `limit`, two of `k`
         "test limited ... ok (202 cases, every input)\n",
+        "test proven ... ok (10 cases, every input)\n",
+        "test unproven ... FAILED\n",
         "---- below_limit ----\ncounterexample: n = 1000, flag = true (shrunk from n = ",
         "rerun it: oofc test ",
         "tests.oof below_limit --case n=1000,flag=true\npanic: runtime check S",
         "the assumed condition `n < 1000` does not hold",
-        "test result: FAILED. 4 passed; 1 failed\n",
+        "`ensure k < 5` (tests.oof:38:5) is not proven",
+        // the product of the bounds needs the solver tier
+        "test solver_proven ... ok (1024 cases)\n",
+        "test result: FAILED. 6 passed; 2 failed\n",
     ] {
         assert!(text.contains(line), "{line:?} in\n{text}");
     }
+    assert!(!text.contains("ensure k < 10"), "{text}");
 }
 
 /// `--case` reruns exactly one case of one test, which the counterexample names; the cases and their shrinking

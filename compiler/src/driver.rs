@@ -885,7 +885,7 @@ pub fn run_tests(job: &Job, selection: &testing::Selection) -> i32 {
     }
     // a bare file name would be looked up in `PATH`
     let exe = std::path::absolute(&exe).unwrap_or(exe);
-    testing::run_tests(&exe, &checked.program, &checked.typed, selection)
+    testing::run_tests(&exe, &checked.program, &checked.typed, &checked.hbc.unproven_claims, selection)
 }
 
 /// Prints `diags` (each once) to stderr in the style of `job`.

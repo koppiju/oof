@@ -41,6 +41,9 @@
 //! precondition that calls one is not evaluated at the start of the function: its facts are added to the entry state
 //! directly ([`precondition_call_facts`]), as every call established them.
 //!
+//! *Tests.* An `ensure` in a test that is not proven is no compile error: the test fails instead
+//! ([`Checked::unproven_claims`]), so the other tests still run.
+//!
 //! *The solver* (D216). An obligation that the facts neither prove nor refute, even with the result ranges, goes to
 //! z3 with the facts at its point ([`solver`]): nonlinear arithmetic, disjunctions and the exact widths of the
 //! types are its domain. It runs only on the obligations that are not proven otherwise, and the report lists the
@@ -62,7 +65,7 @@ use super::dataflow::{forward_at, loop_heads, on_all_edges};
 use super::ranges::{self, ResultRanges};
 use super::summaries::runs_destructors;
 use super::types::TypeRel;
-use crate::datastructures::instrumentation::{SolverProof, SolverSettings, StaticMode};
+use crate::datastructures::instrumentation::{SolverProof, SolverSettings, StaticMode, UnprovenClaim};
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{
     Body, Callee, CondObligation, Const, InvariantSite, Local, ObligationReason, Operand, Place, Rvalue, Statement,
@@ -77,12 +80,13 @@ use crate::utils::diag::{Diag, Edit, Fix};
 use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::def_module;
 
-/// The outcome of [`check`]: the errors of the unproven and refuted obligations, and the obligations that only the
-/// solver proved.
+/// The outcome of [`check`]: the errors of the unproven and refuted obligations, the obligations that only the
+/// solver proved, and the `ensure` statements of tests that are not proven.
 #[derive(Default)]
 pub(crate) struct Checked {
     pub diags: Vec<Diag>,
     pub solver_proofs: Vec<SolverProof>,
+    pub unproven_claims: Vec<UnprovenClaim>,
 }
 
 /// The diagnostics of the unproven and refuted condition obligations of all bodies.
@@ -112,6 +116,9 @@ pub(crate) fn check(
             let results = results.get_or_init(|| ranges::result_ranges(rel, bodies));
             decided = decide_body(&Facts::new(rel, body).with_result_ranges(results), entry(), Some(solver));
         }
+        if rel.tcx.typed.tests.contains(&d) {
+            checked.unproven_claims.extend(take_test_claims(d, &mut decided.failed));
+        }
         let destructors = !decided.failed.is_empty() && runs_any_destructor(rel, body);
         let diag = |(span, o, truth)| diagnostic(rel, program, d, span, o, truth, destructors);
         checked.diags.extend(decided.failed.into_iter().map(diag));
@@ -119,6 +126,19 @@ pub(crate) fn check(
         checked.solver_proofs.extend(decided.by_solver.into_iter().map(proof));
     }
     checked
+}
+
+/// The `ensure` statements among the `failed` obligations of the test `test`, removed from them.
+fn take_test_claims(test: DefId, failed: &mut Vec<(Span, &CondObligation, Truth)>) -> Vec<UnprovenClaim> {
+    let (claims, rest) = std::mem::take(failed).into_iter().partition(|(_, o, _)| matches!(o.reason, ObligationReason::Ensure));
+    *failed = rest;
+    let claim = |(span, o, truth): (Span, &CondObligation, Truth)| UnprovenClaim {
+        test,
+        span,
+        text: o.text.clone(),
+        refuted: matches!(truth, Truth::Fails),
+    };
+    claims.into_iter().map(claim).collect()
 }
 
 /// The obligations of a body that are not proven, with their spans and whether they are refuted, and those that

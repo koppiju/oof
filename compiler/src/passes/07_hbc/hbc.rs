@@ -127,8 +127,8 @@ pub(crate) mod versioning;
 use std::collections::{HashMap, HashSet};
 
 use crate::datastructures::instrumentation::{
-    Classified, HbcMode, InstrTable, OwnershipRepr, Reason, ReasonKind, SolverProof, SolverSettings, Verdict,
-    needed_by,
+    Classified, HbcMode, InstrTable, OwnershipRepr, Reason, ReasonKind, SolverProof, SolverSettings, UnprovenClaim,
+    Verdict, needed_by,
 };
 use crate::datastructures::ir::mir::{Body, Callee, InstrId, RtKind, RtOpKind, Statement, StatementKind, TerminatorKind};
 use crate::datastructures::layout::{Metadata, MirrorPlan, MirrorTier, OwnershipPlan, RootHeaders};
@@ -164,6 +164,8 @@ pub struct HbcOutput {
     pub mirrors: MirrorPlan,
     /// the conditions only the solver proved (D216), which the report lists as their own class
     pub solver_proofs: Vec<SolverProof>,
+    /// the `ensure` statements of tests that are not proven, which fail their tests instead of the build
+    pub unproven_claims: Vec<UnprovenClaim>,
     /// the range summaries the overflow checks were proven with (optimized mode only), for the search of missing
     /// preconditions of the arithmetic checks that remain (D242), which would otherwise compute them again
     pub(crate) overflow: Option<ranges::OverflowProver>,
@@ -386,6 +388,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         },
         diags,
         solver_proofs: conditions.solver_proofs,
+        unproven_claims: conditions.unproven_claims,
         headers: root_headers.stored(settings.metadata),
         ownership: plan,
         stack,

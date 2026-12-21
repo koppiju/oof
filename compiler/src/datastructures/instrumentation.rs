@@ -197,6 +197,19 @@ pub struct SolverProof {
     pub subject: String,
 }
 
+/// An `ensure` in a test that the compiler did not prove (book: `items/functions.md`, "Parameterized tests"): in a
+/// test it is no compile error but makes the test fail, since a test passes only if its `ensure` holds for every
+/// input the preconditions admit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnprovenClaim {
+    pub test: DefId,
+    pub span: Span,
+    /// the condition as written
+    pub text: String,
+    /// whether it is false whenever the statement is reached (otherwise just not proven)
+    pub refuted: bool,
+}
+
 /// A category of runtime checks besides memory safety that static mode forbids only where it is requested, as an
 /// argument of `@static` or `--static=` (D-2026-12-17e). `all` requests every category, also those added later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

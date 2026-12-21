@@ -4,7 +4,7 @@
 //! with status 0. A parameterized test runs its cases ([`Space::cases`]) in the runner of the program (each case in
 //! a process of its own, within the time budget of the test); it passes if every case passes. The smallest failing
 //! case is shrunk ([`shrink`]) and run once more on its own (`OOF_TEST_ARGS`), which shows its output, and the report
-//! names the command that reruns it (`--case`).
+//! names the command that reruns it (`--case`). Every test also fails if an `ensure` in it is not proven.
 
 use std::path::Path;
 use std::process::Command;
@@ -14,11 +14,12 @@ use super::case::{case_arg, parse_case, shown};
 use super::runner::{Executable, Outcome};
 use super::shrink::shrink;
 use super::space::Space;
+use crate::datastructures::instrumentation::UnprovenClaim;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::test_plans::TestMode;
 use crate::passes::resolver::Program;
-use crate::utils::items::item_path;
+use crate::utils::items::{def_module, item_path, short_location};
 
 /// The time the cases of one test may take together unless `--budget` says otherwise.
 pub const DEFAULT_BUDGET: Duration = Duration::from_secs(10);
@@ -90,10 +91,11 @@ impl TestResult {
     }
 }
 
-/// Runs the tests of `typed` (of `program`) that `selection` selects in the program built for testing at `exe`.
-/// Prints a line per test, the reasons of the failures and a summary to stdout. Returns 0 if every test passed, 1 if one failed, 2 if the selection names no
+/// Runs the tests of `typed` (of `program`) that `selection` selects in the program built for testing at `exe`;
+/// `claims` are the `ensure` statements of tests that are not proven. Prints a line per test, the reasons of the
+/// failures and a summary to stdout. Returns 0 if every test passed, 1 if one failed, 2 if the selection names no
 /// test (or `--case` no single one).
-pub fn run_tests(exe: &Path, program: &Program, typed: &Typed, selection: &Selection) -> i32 {
+pub fn run_tests(exe: &Path, program: &Program, typed: &Typed, claims: &[UnprovenClaim], selection: &Selection) -> i32 {
     let tests: Vec<(usize, DefId)> =
         typed.tests.iter().copied().enumerate().filter(|(_, t)| selection.selects(program, *t)).collect();
     if let Some(name) = &selection.test
@@ -110,7 +112,13 @@ pub fn run_tests(exe: &Path, program: &Program, typed: &Typed, selection: &Selec
     let mut failures = Vec::new();
     for (index, t) in tests.iter().copied() {
         let name = item_path(program, t);
-        let result = run_test(exe, program, typed, (index, t), selection);
+        let mut result = run_test(exe, program, typed, (index, t), selection);
+        let unproven: Vec<String> = claims.iter().filter(|c| c.test == t).map(|c| claim_line(program, c)).collect();
+        if !unproven.is_empty() {
+            let mut why = result.failure.take().unwrap_or_default();
+            why.extend(unproven.iter().map(|l| format!("{l}\n")));
+            result.failure = Some(why);
+        }
         match result.failure {
             None if result.note.is_empty() => println!("test {name} ... ok"),
             None => println!("test {name} ... ok ({})", result.note),
@@ -244,6 +252,19 @@ fn run_case(exe: &Path, index: usize, case: Option<&[i128]>) -> Result<(), Strin
         Ok(o) if o.status.success() => Ok(()),
         Ok(o) => Err(format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))),
         Err(e) => Err(format!("cannot run `{}`: {e}\n", exe.display())),
+    }
+}
+
+/// The line of a failure that reports the `ensure` `claim` as not proven.
+fn claim_line(program: &Program, claim: &UnprovenClaim) -> String {
+    let (file, line, col) = short_location(program, def_module(program, claim.test), claim.span.lo);
+    match claim.refuted {
+        true => format!("`ensure {}` ({file}:{line}:{col}) is false whenever it is reached", claim.text),
+        false => format!(
+            "`ensure {}` ({file}:{line}:{col}) is not proven: a test passes only if its `ensure` holds for every input \
+             its preconditions admit",
+            claim.text
+        ),
     }
 }
 
