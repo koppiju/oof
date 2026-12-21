@@ -74,53 +74,59 @@ pub enum Keyword {
     While,
 }
 
+/// Every keyword with its spelling (`docs/language-reference/src/lexical/keywords.md`), in alphabetical order.
+pub const KEYWORDS: &[(&str, Keyword)] = &[
+    ("as", Keyword::As),
+    ("assume", Keyword::Assume),
+    ("break", Keyword::Break),
+    ("catch", Keyword::Catch),
+    ("class", Keyword::Class),
+    ("context", Keyword::Context),
+    ("continue", Keyword::Continue),
+    ("discard", Keyword::Discard),
+    ("else", Keyword::Else),
+    ("enum", Keyword::Enum),
+    ("errset", Keyword::Errset),
+    ("ext", Keyword::Ext),
+    ("extern", Keyword::Extern),
+    ("false", Keyword::False),
+    ("fn", Keyword::Fn),
+    ("for", Keyword::For),
+    ("if", Keyword::If),
+    ("impl", Keyword::Impl),
+    ("in", Keyword::In),
+    ("lock", Keyword::Lock),
+    ("loop", Keyword::Loop),
+    ("match", Keyword::Match),
+    ("mut", Keyword::Mut),
+    ("new", Keyword::New),
+    ("none", Keyword::None),
+    ("oof", Keyword::Oof),
+    ("override", Keyword::Override),
+    ("pub", Keyword::Pub),
+    ("return", Keyword::Return),
+    ("Self", Keyword::SelfType),
+    ("sizeof", Keyword::Sizeof),
+    ("some", Keyword::Some),
+    ("static", Keyword::Static),
+    ("struct", Keyword::Struct),
+    ("this", Keyword::This),
+    ("trait", Keyword::Trait),
+    ("true", Keyword::True),
+    ("typeof", Keyword::Typeof),
+    ("unsafe", Keyword::Unsafe),
+    ("use", Keyword::Use),
+    ("while", Keyword::While),
+];
+
+/// The contextual keywords: identifiers that are keywords only in certain positions (`smu` as a modifier and type
+/// qualifier, `own` right after `#`, `empty` and `all` as error sets) and ordinary identifiers elsewhere.
+pub const CONTEXTUAL_KEYWORDS: &[&str] = &["smu", "own", "empty", "all"];
+
 impl Keyword {
+    /// The keyword spelled `s`, if `s` is one (contextual keywords are identifiers).
     pub fn from_word(s: &str) -> Option<Keyword> {
-        use Keyword::*;
-        Option::Some(match s {
-            "as" => As,
-            "assume" => Assume,
-            "break" => Break,
-            "catch" => Catch,
-            "class" => Class,
-            "context" => Context,
-            "continue" => Continue,
-            "discard" => Discard,
-            "else" => Else,
-            "enum" => Enum,
-            "errset" => Errset,
-            "ext" => Ext,
-            "extern" => Extern,
-            "false" => False,
-            "fn" => Fn,
-            "for" => For,
-            "if" => If,
-            "impl" => Impl,
-            "in" => In,
-            "lock" => Lock,
-            "loop" => Loop,
-            "match" => Match,
-            "mut" => Mut,
-            "new" => New,
-            "none" => None,
-            "oof" => Oof,
-            "override" => Override,
-            "pub" => Pub,
-            "return" => Return,
-            "Self" => SelfType,
-            "sizeof" => Sizeof,
-            "some" => Some,
-            "static" => Static,
-            "struct" => Struct,
-            "this" => This,
-            "trait" => Trait,
-            "true" => True,
-            "typeof" => Typeof,
-            "unsafe" => Unsafe,
-            "use" => Use,
-            "while" => While,
-            _ => return Option::None,
-        })
+        KEYWORDS.iter().find(|(word, _)| *word == s).map(|(_, k)| *k)
     }
 }
 

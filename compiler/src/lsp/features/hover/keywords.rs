@@ -1,0 +1,802 @@
+//! What hover shows on the syntax of the language that names nothing: the keywords (also the contextual ones), the
+//! attributes and the sigils and operators with a meaning of their own (`#own T`, `??`, `:=`, ...). Each entry is a
+//! short explanation in the words of the language reference, an optional example and the reference section it comes
+//! from (a path below `docs/`, checked by the tests to exist), so that the table follows the book. Features that the
+//! book marks with a version carry it (`since 0.0.9`).
+//!
+//! What an attribute does is taken from the compiler's attribute table (`datastructures::attributes`, which the type
+//! checker validates against and completion offers); this module adds its example and its reference section.
+
+/// The documentation of a keyword, sigil or operator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyntaxDoc {
+    /// what the hover classification looks the entry up by: the keyword (`lock`), or the sigil with a suffix that
+    /// tells its uses apart (`!` forwards an error, `!E` declares an error set)
+    pub key: &'static str,
+    /// how the construct is written, the heading of the hover: `lock x as [mut] v { .. }`
+    pub form: &'static str,
+    /// what it does, in one or two sentences (Markdown)
+    pub text: &'static str,
+    /// a short example in oof (empty: none)
+    pub example: &'static str,
+    /// the section of the reference, relative to `docs/`: `language-reference/src/concurrency.md#lock-blocks`
+    pub book: &'static str,
+    /// the version since which the feature exists, as the book marks it (empty: since the first version)
+    pub since: &'static str,
+}
+
+/// The reference section and example of an attribute; what it does comes from [`AttrSpec::doc`].
+///
+/// [`AttrSpec::doc`]: crate::datastructures::attributes::AttrSpec::doc
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttrDoc {
+    pub name: &'static str,
+    pub example: &'static str,
+    pub book: &'static str,
+    pub since: &'static str,
+}
+
+/// The entry of the keyword or sigil `key`.
+pub fn syntax_doc(key: &str) -> Option<&'static SyntaxDoc> {
+    SYNTAX.iter().find(|d| d.key == key)
+}
+
+/// The entry of the attribute `name`.
+pub fn attr_doc(name: &str) -> Option<&'static AttrDoc> {
+    ATTRIBUTE_DOCS.iter().find(|d| d.name == name)
+}
+
+/// Shorthand for the entries of [`SYNTAX`].
+const fn doc(
+    key: &'static str,
+    form: &'static str,
+    text: &'static str,
+    example: &'static str,
+    book: &'static str,
+    since: &'static str,
+) -> SyntaxDoc {
+    SyntaxDoc { key, form, text, example, book, since }
+}
+
+const fn attr(name: &'static str, example: &'static str, book: &'static str, since: &'static str) -> AttrDoc {
+    AttrDoc { name, example, book, since }
+}
+
+const LEX: &str = "language-reference/src/lexical/keywords.md#keywords";
+
+/// The keywords, the contextual keywords and the sigils and operators.
+pub const SYNTAX: &[SyntaxDoc] = &[
+    // keywords
+    doc(
+        "as",
+        "e as T",
+        "Converts `e` to the type `T` (only the conversions the reference lists). Also names a binding: \
+         `use std.time as clock`, `ext u64 as Meters`, `lock x as mut v`.",
+        "u64 wide = small as u64",
+        "language-reference/src/expr/operators.md#as",
+        "",
+    ),
+    doc(
+        "assume",
+        "assume condition",
+        "States a condition the compiler cannot prove: it is checked at run time (a panic if it fails) and is a fact \
+         for the compiler afterwards. The only runtime checks allowed in `@strict` code.",
+        "drain(&mut workers)\nassume workers.len == 0",
+        "language-reference/src/hbc/assume.md",
+        "since 0.0.6",
+    ),
+    doc(
+        "break",
+        "break [value]",
+        "Leaves the innermost loop; a `loop` takes the value of the `break` that ends it. oof has no loop labels.",
+        "",
+        "language-reference/src/expr/control-flow.md#break-and-continue",
+        "",
+    ),
+    doc(
+        "catch",
+        "call catch [e] { .. }",
+        "Handles the failure of a fallible call: if the call fails, the block is evaluated instead (with the error \
+         bound to `e` if named) and gives the value or diverges.",
+        "u32 r = div(x, y) catch { 0 }",
+        "language-reference/src/errors.md#catch",
+        "",
+    ),
+    doc(
+        "class",
+        "class",
+        "Reserved: it has no meaning since 0.0.5 (a class is now a `struct`) and stays a keyword so that old code \
+         gets a clear error.",
+        "",
+        LEX,
+        "",
+    ),
+    doc(
+        "context",
+        "context { .. }",
+        "Runs the block concurrently with the code after it and evaluates to a linear `Promise[T]`, which must be \
+         consumed by `p->join()` (wait and take the value) or `p->cancel()`.",
+        "Promise[i64] sum = context { total(&left) }\ni64 all = sum->join() + total(&right)",
+        "language-reference/src/concurrency.md#context-blocks",
+        "preview since 0.0.1",
+    ),
+    doc(
+        "continue",
+        "continue",
+        "Skips the rest of the body of the innermost loop and starts its next iteration.",
+        "",
+        "language-reference/src/expr/control-flow.md#break-and-continue",
+        "",
+    ),
+    doc(
+        "discard",
+        "discard e",
+        "Evaluates `e` and destroys its value at once: the way to ignore a result that must be used. It does not \
+         handle errors (`discard f()!`).",
+        "discard compute(1, 2)",
+        "language-reference/src/items/functions.md#discarding-results",
+        "",
+    ),
+    doc(
+        "else",
+        "if c { .. } else { .. }",
+        "The branch taken when the condition of the `if` is false; `if` with `else` is an expression.",
+        "",
+        "language-reference/src/expr/control-flow.md#conditions",
+        "",
+    ),
+    doc(
+        "enum",
+        "enum Name(A, B(T), C(T x, U y))",
+        "Declares an enum: a C-like enumeration or a sum type whose variants carry tuple or record payloads. \
+         Affine unless declared `@copy` or `@linear`.",
+        "enum Shape(Circle(f32 r), Rect(f32 w, f32 h))",
+        "language-reference/src/items/enums.md",
+        "",
+    ),
+    doc(
+        "errset",
+        "errset Name(A, B) | errset Name = S | T",
+        "Declares an error set: a named, finite set of error ids, or the union of other sets. A function lists the \
+         errors it may fail with in its clause `!Name`.",
+        "errset MathErr(DIV_ZERO, OVERFLOW)",
+        "language-reference/src/items/errsets.md",
+        "",
+    ),
+    doc(
+        "ext",
+        "ext T as Name",
+        "Creates a new type with the representation of an existing one: it inherits its functions and trait impls \
+         and can be given more (the way to add an impl to a type declared elsewhere).",
+        "@explicit ext u64 as Meters",
+        "language-reference/src/items/ext.md",
+        "",
+    ),
+    doc(
+        "extern",
+        "extern \"C\" { .. }",
+        "Declares functions implemented outside of oof (usually in C), called with the platform's C calling \
+         convention.",
+        "extern \"C\" {\n    pub usize strlen(#char s)\n}",
+        "language-reference/src/items/extern.md",
+        "",
+    ),
+    doc("false", "false", "The `u1` (boolean) value false.", "", "language-reference/src/types/primitive.md", ""),
+    doc(
+        "fn",
+        "fn R (A, B) [!E]",
+        "A function type: a pointer to a function taking `A`, `B` and returning `R` (a copy type). Functions are \
+         declared without a keyword; lambdas are written `(a, b) => ..`.",
+        "fn u32 (u32, u32) add = (a, b) => a + b",
+        "language-reference/src/types/functions.md",
+        "",
+    ),
+    doc(
+        "for",
+        "for [&|&mut] x in e { .. }",
+        "Runs the body once for every element of a range, array, slice or growable array; the binder says whether \
+         `x` holds the element or links to it.",
+        "for &p in points { total += p.x }",
+        "language-reference/src/expr/control-flow.md#for",
+        "",
+    ),
+    doc(
+        "if",
+        "if c { .. } [else { .. }]",
+        "Evaluates the block if the condition holds; with `else` it is an expression. `if some(x) = opt { .. }` \
+         binds the payload of an optional.",
+        "",
+        "language-reference/src/expr/control-flow.md#conditions",
+        "",
+    ),
+    doc(
+        "impl",
+        "impl [Trait for] Type { .. }",
+        "Declares the associated functions and methods of a type (`R .m()` reads, `R mut.m()` mutates), or \
+         implements a trait for it.",
+        "impl Counter {\n    u0 mut.inc() { this.n += 1 }\n}",
+        "language-reference/src/items/traits.md#impl-blocks",
+        "",
+    ),
+    doc(
+        "in",
+        "for x in e | x in c",
+        "Separates the loop variable from the iterand in `for`. As an operator, `x in c` is whether `c` (a range, \
+         an array or a type with `.contains`) holds `x`; `x !in c` is its negation.",
+        "if c in 'a'..='z' { .. }",
+        "language-reference/src/expr/operators.md#membership",
+        "since 0.0.7 (as an operator)",
+    ),
+    doc(
+        "lock",
+        "lock x as [mut] v, .. { .. }",
+        "Gives the block shared (`as v`) or exclusive (`as mut v`) access to a place. On `smu` storage it takes the \
+         reader-writer lock and may wait; all locks of one block are taken together, and safe code never waits \
+         while holding a lock, so it cannot deadlock.",
+        "lock counter as mut c { c += 1 }",
+        "language-reference/src/concurrency.md#lock-blocks",
+        "preview since 0.0.1",
+    ),
+    doc(
+        "loop",
+        "loop { .. }",
+        "Repeats its body until `break`, `return`, an error or a panic leaves it; its value is the value of the \
+         `break`.",
+        "",
+        "language-reference/src/expr/control-flow.md#loop",
+        "",
+    ),
+    doc(
+        "match",
+        "match e { pattern [if guard] => .., }",
+        "Evaluates `e` once and takes the first arm whose pattern matches (and whose guard holds); the arms must \
+         cover every value.",
+        "match shape {\n    Circle(r) => 3.14 * r * r,\n    Rect(w, h) => w * h,\n}",
+        "language-reference/src/expr/match.md#match",
+        "",
+    ),
+    doc(
+        "mut",
+        "mut x := e | &mut T | *mut T | R mut.m()",
+        "Makes a variable or field reassignable and mutable in place. In types it gives write access to the target \
+         (`&mut T`, `*mut T`, `#mut T`, `[]mut T`); `mut.m` declares a method that mutates `this`.",
+        "mut i := 0\ni += 1",
+        "language-reference/src/expr/blocks.md#variable-declarations",
+        "",
+    ),
+    doc(
+        "new",
+        "new e",
+        "Moves the value into a new heap allocation and returns its unique owner `*mut T` (which converts to the \
+         read-only `*T`); the allocation is freed with its owner. `new [T]` creates an empty growable array.",
+        "p := new Point(1, 2)        // *mut Point",
+        "language-reference/src/expr/operators.md#prefix-operators",
+        "",
+    ),
+    doc(
+        "none",
+        "none",
+        "The empty value of an optional type `?T` (the null pointer for optional owners and links).",
+        "?u32 a = none",
+        "language-reference/src/types/optionals.md",
+        "",
+    ),
+    doc(
+        "oof",
+        "oof::E | oof e | oof::E!!",
+        "Throws an error: the function fails with the error id `E` of its error set (or the error held by `e`), like \
+         a `return`. `oof::E!!` panics with it instead.",
+        "if b == 0 { oof::DIV_ZERO }",
+        "language-reference/src/errors.md#throwing-errors",
+        "",
+    ),
+    doc(
+        "override",
+        "override R .m(..)",
+        "Marks a member of a trait impl that intentionally replaces a provided function of the trait; replacing one \
+         without it is an error.",
+        "override u1 .larger_than(&Self other) { this.side > other.side }",
+        "language-reference/src/items/traits.md#override",
+        "",
+    ),
+    doc(
+        "pub",
+        "pub",
+        "Makes an item, field or member public: usable by every module that can name it. Everything is private to \
+         its module by default.",
+        "pub struct Point(pub i32 x, pub i32 y)",
+        "language-reference/src/items/visibility.md",
+        "",
+    ),
+    doc(
+        "return",
+        "return [e]",
+        "Leaves the function with the value `e`, destroying its live locals. The last expression of a body is its \
+         value without `return`.",
+        "",
+        "language-reference/src/expr/control-flow.md#return",
+        "",
+    ),
+    doc(
+        "Self",
+        "Self",
+        "The type an `impl` block or trait is about; in a trait, the implementing type.",
+        "",
+        "language-reference/src/items/traits.md#impl-blocks",
+        "",
+    ),
+    doc(
+        "sizeof",
+        "sizeof(T)",
+        "The size of a value of type `T` in bytes (a `usize`), padding included: exactly C's `sizeof` of the type \
+         the compiler emits.",
+        "#own Node n = unsafe malloc(sizeof(Node)) as #own Node",
+        "language-reference/src/expr/operators.md#typeof-and-sizeof",
+        "",
+    ),
+    doc(
+        "some",
+        "some(v)",
+        "The optional value holding `v`; as a pattern (`if some(x) = opt`) it binds the payload. A `T` converts to \
+         `?T` implicitly.",
+        "?u32 b = some(5)",
+        "language-reference/src/types/optionals.md",
+        "",
+    ),
+    doc(
+        "static",
+        "static",
+        "Reserved: it has no meaning since 0.0.2 (globals need no keyword) and stays a keyword so that old code gets \
+         a clear error. The attribute `@static` turns on static mode.",
+        "",
+        LEX,
+        "",
+    ),
+    doc(
+        "struct",
+        "struct Name(T a, U b)",
+        "Declares a struct: a named product type with its fields in parentheses. Affine (moved, destroyed \
+         implicitly) unless declared `@copy` (duplicated) or `@linear` (consumed explicitly).",
+        "struct Buffer([u8] data)",
+        "language-reference/src/items/structs.md",
+        "",
+    ),
+    doc(
+        "this",
+        "this",
+        "The value a method was called on: a link `&Self` in `R .m()`, `&mut Self` in `R mut.m()`.",
+        "f64 .area() { this.w * this.h }",
+        "language-reference/src/items/traits.md#methods",
+        "",
+    ),
+    doc(
+        "trait",
+        "trait Name { .. }",
+        "Declares a trait: functions a type provides by implementing it (`impl Name for T`); members with a body \
+         are defaults.",
+        "trait Shape {\n    f64 .area()\n}",
+        "language-reference/src/items/traits.md#traits",
+        "",
+    ),
+    doc("true", "true", "The `u1` (boolean) value true.", "", "language-reference/src/types/primitive.md", ""),
+    doc(
+        "typeof",
+        "typeof(e)",
+        "The name of the static type of `e` as a string literal (`\"u32\"`); `e` is not evaluated.",
+        "[]char t = typeof(1u8 + 2)       // \"u8\"",
+        "language-reference/src/expr/operators.md#typeof-and-sizeof",
+        "",
+    ),
+    doc(
+        "unsafe",
+        "unsafe { .. } | unsafe e | unsafe R f(..)",
+        "An unsafe context, where the compiler trusts the code: dereferencing raw pointers, calling unsafe and \
+         foreign functions. `unsafe e` extends to the end of the expression; an `unsafe` function may only be \
+         called in one.",
+        "i32 v = unsafe *p",
+        "language-reference/src/unsafe.md#unsafe-contexts",
+        "",
+    ),
+    doc(
+        "use",
+        "use path [as name] | use path::{a, b}",
+        "Imports a module (`use std.io`, then `io::println`) or items of it; `use T as Name` declares a type \
+         alias.",
+        "use std.time as clock",
+        "language-reference/src/items/modules.md#use-declarations",
+        "",
+    ),
+    doc(
+        "while",
+        "while c { .. }",
+        "Repeats the body as long as the condition holds; `while some(x) = next() { .. }` binds a payload.",
+        "",
+        "language-reference/src/expr/control-flow.md#while",
+        "",
+    ),
+    // contextual keywords
+    doc(
+        "smu",
+        "smu x := e | &smu T | *smu T",
+        "Shared-mutable storage: carries a reader-writer lock, may be used by several contexts and is only accessed \
+         inside a `lock` block. Elsewhere `smu` is an ordinary identifier.",
+        "smu i64 counter = 0\nlock counter as mut c { c += 1 }",
+        "language-reference/src/concurrency.md#shared-mutable-variables",
+        "preview since 0.0.1",
+    ),
+    doc(
+        "empty",
+        "!empty",
+        "The built-in error set without error ids: a function declared `!empty` cannot fail. Elsewhere `empty` is \
+         an ordinary identifier.",
+        "",
+        "language-reference/src/items/errsets.md#built-in-error-sets",
+        "",
+    ),
+    doc(
+        "all",
+        "!all",
+        "The built-in error set of every error id of the program, for functions that forward errors they do not \
+         know statically. Elsewhere `all` is an ordinary identifier.",
+        "u0 run(fn u0 () !all f) !all { f()! }",
+        "language-reference/src/items/errsets.md#built-in-error-sets",
+        "",
+    ),
+    // sigils of types and pointer operators
+    doc(
+        "?",
+        "?T",
+        "An optional: either `none` or `some(v)`. Copy if `T` is; `?*T` and `?&T` are a single pointer.",
+        "?u32 port = parse_port(s)",
+        "language-reference/src/types/optionals.md",
+        "",
+    ),
+    doc(
+        "*",
+        "*T | *e",
+        "In a type, `*T` is an owner: the unique handle to a heap allocation (from `new`) whose target is read-only; \
+         it frees the allocation when it is destroyed. As a prefix operator, `*e` dereferences an owner, link or raw \
+         pointer.",
+        "*Point q = new Point(1, 2)",
+        "language-reference/src/types/indirection.md#owners",
+        "",
+    ),
+    doc(
+        "*mut",
+        "*mut T",
+        "An owner of a mutable target: the unique handle to a heap allocation whose fields can be changed through \
+         it (what `new` returns); it converts to the read-only `*T`.",
+        "p := new Point(1, 2)        // *mut Point\np.x = 3",
+        "language-reference/src/types/indirection.md#owners",
+        "since 0.0.7",
+    ),
+    doc(
+        "&",
+        "&T | &e",
+        "In a type, `&T` is a link: a copyable reference with read access that never dangles (destroying its \
+         target while it exists is rejected, or checked at run time and reported). As a prefix operator, `&e` \
+         links to the place `e`.",
+        "&Point r = &a",
+        "language-reference/src/types/indirection.md#links",
+        "",
+    ),
+    doc(
+        "&mut",
+        "&mut T | &mut e",
+        "A link with read and write access; any number of `&mut` links may point to the same place. `&mut e` links \
+         to a mutable place.",
+        "&mut Point w = &mut a\nw.x = 10",
+        "language-reference/src/types/indirection.md#links",
+        "",
+    ),
+    doc(
+        "#",
+        "#T",
+        "A raw pointer: an address without any guarantee, for C interop and low-level code. Created from links in \
+         safe code (`&a as #Point`), dereferenced only in `unsafe`.",
+        "#Point p = &a as #Point",
+        "language-reference/src/types/indirection.md#raw-pointers",
+        "",
+    ),
+    doc(
+        "#mut",
+        "#mut T",
+        "A raw pointer through which the target may be written (in `unsafe` code).",
+        "pub #mut u8 malloc(usize size)",
+        "language-reference/src/types/indirection.md#raw-pointers",
+        "",
+    ),
+    doc(
+        "#own",
+        "#own T",
+        "An owning raw pointer: responsible for memory the compiler does not check (from `malloc`, say). It is \
+         linear, so it must be consumed once: passed on, stored, freed or given up with `ignore(p)`.",
+        "#own u8 buf = unsafe malloc(64) as #own u8\nfree(buf)",
+        "language-reference/src/types/indirection.md#owning-raw-pointers",
+        "since 0.0.7",
+    ),
+    doc(
+        "[]",
+        "[]T | []mut T",
+        "A slice: a link to a sequence of elements (of an array or growable array), read-only or mutable. Made by \
+         indexing with a range: `a[..]`, `v[1..]`.",
+        "u32 sum([]u32 values) { .. }",
+        "language-reference/src/types/arrays.md#slices",
+        "",
+    ),
+    doc(
+        "[",
+        "[T] | [T; N] | [a, b]",
+        "In a type, `[T]` is a growable array (owns its heap buffer) and `[T; N]` an array of `N` elements stored \
+         inline. In an expression, a list literal `[a, b]` or `[e; n]` (`new [..]` makes it growable).",
+        "mut v := new [u32]\n[u8; 4] magic = [0x7f, 0x45, 0x4c, 0x46]",
+        "language-reference/src/types/arrays.md",
+        "",
+    ),
+    doc(
+        "[index",
+        "e[i] | e[a..b] | Name[T]",
+        "Indexes an array, slice or growable array (bounds-checked unless the compiler proves the index in range); \
+         with a range it takes a slice. After a generic name it gives type arguments.",
+        "first := a[0]\ntail := v[1..]",
+        "language-reference/src/expr/operators.md#postfix-operators",
+        "",
+    ),
+    // operators
+    doc(
+        "?!",
+        "e?!",
+        "Unwraps an optional: its payload, or a panic naming the location if it is `none`. Moving out of it leaves \
+         `none` behind.",
+        "u32 w = b?!",
+        "language-reference/src/types/optionals.md#inspecting-optionals",
+        "since 0.0.2",
+    ),
+    doc(
+        "!!",
+        "call!!",
+        "Calls a fallible function and panics if it fails (the message names the error and the location). For \
+         errors that would be bugs, and in `main`.",
+        "c := load_config(\"app.conf\")!!",
+        "language-reference/src/errors.md#aborting-on-errors",
+        "",
+    ),
+    doc(
+        "??",
+        "a ?? b",
+        "The payload of the optional `a` if it is `some`, otherwise `b` (evaluated only then; it may diverge).",
+        "u32 port = parse_port(s) ?? 8080",
+        "language-reference/src/types/optionals.md#inspecting-optionals",
+        "",
+    ),
+    doc(
+        "!",
+        "call!",
+        "Forwards the error of a failed call: the function fails with the same error id (which its own error set \
+         must contain); on success it gives the call's value.",
+        "[char] text = read_file(path)!",
+        "language-reference/src/errors.md#forwarding-errors",
+        "",
+    ),
+    doc(
+        "!E",
+        "R f(..) !E",
+        "The error set clause: the function is fallible and may fail with the ids of `E`; every call must handle \
+         that with `catch`, `!` or `!!`.",
+        "u32 div(u32 a, u32 b) !MathErr { .. }",
+        "language-reference/src/items/functions.md#error-set-clause",
+        "",
+    ),
+    doc(
+        "!in",
+        "x !in c",
+        "Whether `c` does not hold `x`: `!(x in c)`.",
+        "if c !in seen { .. }",
+        "language-reference/src/expr/operators.md#membership",
+        "since 0.0.7",
+    ),
+    doc(
+        "->",
+        "e->f(args)",
+        "A move call: calls the associated function `f` of the type of `e` that takes `Self` by value, moving `e` \
+         into it (`S::f(e, args)`). The form for consuming functions: `p->join()`, `f->close()`.",
+        "i64 v = worker->join()",
+        "language-reference/src/expr/calls.md#move-calls",
+        "since 0.0.6",
+    ),
+    doc(
+        ":=",
+        "[mut|smu] x := e",
+        "Declares a variable with the type of `e` (untyped literals take their default type: `n := 7` is an \
+         `i32`); also unpacks: `a, b := pair`.",
+        "p := Point(1, 2)\nmut i := 0usize",
+        "language-reference/src/expr/blocks.md#variable-declarations",
+        "",
+    ),
+    doc(
+        "..",
+        "a..b | a..=b",
+        "A range of integers or chars: `a..b` excludes `b`, `a..=b` includes it. Used in `for`, as an index (a \
+         slice, bounds optional) and in patterns.",
+        "for i in 0..n { .. }",
+        "language-reference/src/expr/operators.md#ranges",
+        "",
+    ),
+    doc(
+        "+%",
+        "a +% b | a -% b | a *% b",
+        "Wrapping arithmetic: the result modulo 2^width, never a panic.",
+        "255u8 +% 1        // 0",
+        "language-reference/src/expr/operators.md#wrapping-and-saturating-arithmetic",
+        "since 0.0.8",
+    ),
+    doc(
+        "+|",
+        "a +| b | a -| b",
+        "Saturating arithmetic: the result clamped to the range of the type, never a panic.",
+        "127i8 +| 1        // 127",
+        "language-reference/src/expr/operators.md#wrapping-and-saturating-arithmetic",
+        "since 0.0.8",
+    ),
+    doc(
+        "=>",
+        "(a, b) => e | pattern => e",
+        "Separates the parameters of a lambda from its body, and the pattern of a `match` arm from its expression.",
+        "sort(&mut items, (a, b) => a.key < b.key)",
+        "language-reference/src/expr/lambdas.md",
+        "",
+    ),
+];
+
+/// The reference sections and examples of the attributes, one for each of `datastructures::attributes::ATTRIBUTES`.
+pub const ATTRIBUTE_DOCS: &[AttrDoc] = &[
+    attr("copy", "@copy struct Point(i32 x, i32 y)", "language-reference/src/items/structs.md", "since 0.0.7"),
+    attr(
+        "linear",
+        "@linear struct File(i32 fd)\n@linear(R) struct BufReader[R: Read](R inner, [u8] buf)",
+        "language-reference/src/items/structs.md#linear-structs",
+        "since 0.0.7; `@linear(R)` since 0.0.9",
+    ),
+    attr(
+        "impl",
+        "@impl(Clone, Fmt, Eq)\nstruct Point(i32 x, i32 y)",
+        "language-reference/src/items/structs.md#impl",
+        "since 0.0.7",
+    ),
+    attr(
+        "implicit",
+        "@implicit pub u0 drop(Self self) { .. }           // at every scope end\n\
+         @implicit(on_error) pub u0 drop(Self self) { .. } // only at error exits",
+        "language-reference/src/ownership/lifecycle.md#destructors",
+        "since 0.0.5; `@implicit(on_error)` since 0.0.9",
+    ),
+    attr(
+        "implicit_discardable",
+        "@implicit_discardable\npub u32 resize(&mut Image img, u32 width) { .. }",
+        "language-reference/src/items/functions.md#discarding-results",
+        "",
+    ),
+    attr("explicit", "@explicit ext u64 as Meters", "language-reference/src/items/ext.md#conversions", ""),
+    attr("entry_hook", "", "language-reference/src/stdlib/index.md#entry-hooks", "since 0.0.8"),
+    attr(
+        "noescape",
+        "extern \"C\" {\n    @noescape usize strlen(#char s)\n}",
+        "language-reference/src/items/extern.md#noescape",
+        "since 0.0.8",
+    ),
+    attr("tls", "@tls\nmut u64 request_count = 0", "language-reference/src/items/globals.md#tls", ""),
+    attr("intrinsic", "", "language-reference/src/stdlib/cix.md#declarations", "since 0.0.8"),
+    attr(
+        "static",
+        "@static\nu0 sum([]u32 values, &mut u64 total) { .. }",
+        "language-reference/src/hbc/static-mode.md",
+        "",
+    ),
+    attr(
+        "strict",
+        "@!strict    // the whole module",
+        "language-reference/src/hbc/static-mode.md#strict-mode",
+        "since 0.0.6",
+    ),
+    attr(
+        "nowait",
+        "@nowait @nopanic @noalloc\nu32 mix(u32 h, u32 x) { (h ^ x) *% 16777619 }",
+        "language-reference/src/items/capabilities.md",
+        "since 0.0.9",
+    ),
+    attr(
+        "nopanic",
+        "@nowait @nopanic @noalloc\nu32 mix(u32 h, u32 x) { (h ^ x) *% 16777619 }",
+        "language-reference/src/items/capabilities.md",
+        "since 0.0.9",
+    ),
+    attr(
+        "noalloc",
+        "@nowait @nopanic @noalloc\nu32 mix(u32 h, u32 x) { (h ^ x) *% 16777619 }",
+        "language-reference/src/items/capabilities.md",
+        "since 0.0.9",
+    ),
+    attr(
+        "test",
+        "@test\nu0 parses_numbers() { .. }",
+        "language-reference/src/items/functions.md#test-functions",
+        "since 0.0.9",
+    ),
+    attr(
+        "allow",
+        "@allow(unused_variable)\nu0 f() { .. }",
+        "compiler-reference/src/warnings.md",
+        "since 0.0.9",
+    ),
+];
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::datastructures::attributes::ATTRIBUTES;
+    use crate::passes::lexer::{CONTEXTUAL_KEYWORDS, KEYWORDS};
+
+    /// Every keyword and contextual keyword of the lexer has an entry (`own` as part of `#own`), so that a new
+    /// keyword cannot be forgotten.
+    #[test]
+    fn every_keyword_has_an_entry() {
+        let missing: Vec<&str> = KEYWORDS
+            .iter()
+            .map(|(word, _)| *word)
+            .chain(CONTEXTUAL_KEYWORDS.iter().map(|w| if *w == "own" { "#own" } else { w }))
+            .filter(|word| syntax_doc(word).is_none())
+            .collect();
+        assert!(missing.is_empty(), "keywords without a hover entry: {missing:?}");
+    }
+
+    /// Every attribute of the compiler's table has an entry, and every entry is an attribute of the table.
+    #[test]
+    fn every_attribute_has_an_entry() {
+        let missing: Vec<&str> = ATTRIBUTES.iter().map(|a| a.name).filter(|n| attr_doc(n).is_none()).collect();
+        assert!(missing.is_empty(), "attributes without a hover entry: {missing:?}");
+        let unknown: Vec<&str> =
+            ATTRIBUTE_DOCS.iter().map(|d| d.name).filter(|n| ATTRIBUTES.iter().all(|a| a.name != *n)).collect();
+        assert!(unknown.is_empty(), "hover entries of attributes that do not exist: {unknown:?}");
+    }
+
+    #[test]
+    fn keys_are_unique() {
+        for (i, d) in SYNTAX.iter().enumerate() {
+            assert!(SYNTAX[..i].iter().all(|e| e.key != d.key), "`{}` twice", d.key);
+        }
+        for (i, d) in ATTRIBUTE_DOCS.iter().enumerate() {
+            assert!(ATTRIBUTE_DOCS[..i].iter().all(|e| e.name != d.name), "`@{}` twice", d.name);
+        }
+    }
+
+    /// Every reference section exists: the file below `docs/`, and the heading the anchor names (with the ids mdBook
+    /// gives headings: lower case, spaces as `-`, other punctuation dropped).
+    #[test]
+    fn every_reference_section_exists() {
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+        let books = SYNTAX.iter().map(|d| d.book).chain(ATTRIBUTE_DOCS.iter().map(|d| d.book));
+        for book in books {
+            let (file, anchor) = book.split_once('#').unwrap_or((book, ""));
+            let text = std::fs::read_to_string(docs.join(file)).unwrap_or_else(|e| panic!("{book}: {e}"));
+            if anchor.is_empty() {
+                continue;
+            }
+            let ids: Vec<String> = text.lines().filter_map(|l| l.strip_prefix('#')).map(heading_id).collect();
+            assert!(ids.iter().any(|id| id == anchor), "{book}: no such heading (ids: {ids:?})");
+        }
+    }
+
+    /// The id mdBook gives the heading `text` (the rest of the line after its first `#`).
+    fn heading_id(text: &str) -> String {
+        let text = text.trim_start_matches('#').trim();
+        text.chars()
+            .filter_map(|c| match c {
+                c if c.is_alphanumeric() || c == '_' || c == '-' => Some(c.to_ascii_lowercase()),
+                c if c.is_whitespace() => Some('-'),
+                _ => None,
+            })
+            .collect()
+    }
+}

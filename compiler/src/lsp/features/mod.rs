@@ -1,7 +1,8 @@
 //! The answers to the requests about a file. They are read from the front end output of the program that owns the
 //! file (`analysis`: the symbol table, the typed bodies) and from its diagnostics; no pass runs for a request.
 //!
-//! - [`navigation`]: hover, go to definition, find references and document symbols
+//! - [`hover`]: the declarations of symbols and what keywords, attributes and sigils mean
+//! - [`navigation`]: go to definition, find references and document symbols
 //! - [`completion`]: names in scope, members after `.` and path items after `::` ([`context`]: what surrounds the
 //!   position in half-written code)
 //! - [`signature_help`]: the parameters of the call at the position
@@ -14,6 +15,7 @@ mod code_actions;
 mod completion;
 mod context;
 mod error_releases;
+mod hover;
 mod navigation;
 mod rename;
 mod semantic_tokens;

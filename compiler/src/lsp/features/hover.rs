@@ -1,0 +1,116 @@
+//! Hover: the declaration of the symbol at the position, or what the keyword, attribute or sigil there means
+//! ([`syntax`], from the table in [`keywords`]), with the runtime operations that remain there and what an error exit
+//! there gives up.
+
+mod keywords;
+mod syntax;
+
+use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind, Position};
+
+use crate::datastructures::ir::hir::ExprKind;
+use crate::datastructures::span::Span;
+use crate::datastructures::symbols::{SymbolId, SymbolKind};
+use crate::utils::diag::Diag;
+
+use super::FileView;
+
+impl FileView<'_> {
+    /// The declaration of the symbol named at `position` (the type, signature or inferred type and the doc comment)
+    /// or what the keyword, attribute or sigil there means, the runtime operations that remain at the position and
+    /// what an error exit there gives up.
+    pub fn hover(&self, position: Position) -> Option<Hover> {
+        let offset = self.offset(position)?;
+        let symbol = self.table().at(self.module, offset);
+        let residual: Vec<&Diag> = self.analysis.residual.iter().filter(|d| self.covers(d, offset)).collect();
+        let element = if symbol.is_none() { self.tuple_element_at(offset) } else { None };
+        let syntax = self.syntax_at(offset, symbol.map(|(_, span)| span));
+        let release = self.error_release_at(offset);
+        let mut sections: Vec<String> = syntax.iter().map(|(text, _)| text.clone()).collect();
+        sections.extend(symbol.iter().map(|(id, _)| self.symbol_text(*id)));
+        sections.extend(element.iter().map(|(text, _)| text.clone()));
+        sections.extend(residual.iter().map(|d| residual_text(d)));
+        sections.extend(release.iter().map(|(text, _)| text.clone()));
+        if sections.is_empty() {
+            return None;
+        }
+        let span = syntax.map(|(_, span)| span).or(symbol.map(|(_, span)| span)).or(element.map(|(_, span)| span));
+        let span = span.or_else(|| residual.first().map(|d| d.span)).or(release.map(|(_, span)| span))?;
+        let contents = MarkupContent { kind: MarkupKind::Markdown, value: sections.join("\n\n---\n\n") };
+        Some(Hover { contents: HoverContents::Markup(contents), range: self.range(span) })
+    }
+
+    /// The explanation of the keyword, attribute or sigil at `offset` (see [`syntax::syntax_at`]), with its span;
+    /// none on a name (`name`: the span of the symbol named at `offset`), except on the keyword `impl`, where the
+    /// symbol of the impl block is located.
+    fn syntax_at(&self, offset: usize, name: Option<Span>) -> Option<(String, Span)> {
+        let source = &self.analysis.program.module(self.module).source;
+        let (doc, span) = syntax::syntax_at(source, offset)?;
+        let on_name = name.is_some_and(|name| name != span || !doc.is_keyword());
+        (!on_name).then(|| (doc.markdown(), span))
+    }
+
+    /// The hover text of the tuple element whose index (`0` in `t.0`, D153) is at `offset`, with the span of the
+    /// index: tuple elements have no declarations, so they are found in the typed body.
+    fn tuple_element_at(&self, offset: usize) -> Option<(String, Span)> {
+        let body = self.body_at(offset)?;
+        let source = &self.analysis.program.module(self.module).source;
+        body.body.exprs.iter().find_map(|e| {
+            let ExprKind::Field { base, field: None, index } = e.kind else { return None };
+            let digits = source.get(..e.span.hi)?.len() - source[..e.span.hi].trim_end_matches(|c: char| c.is_ascii_digit()).len();
+            let span = Span::new(e.span.hi - digits, e.span.hi);
+            if digits == 0 || offset < span.lo || offset > span.hi {
+                return None;
+            }
+            let tuple = self.ty_text(body.body.expr(base).ty);
+            Some((format!("```oof\n{} {index}\n```\n\n*element* of `{tuple}`", self.ty_text(e.ty)), span))
+        })
+    }
+
+    /// The hover text of the symbol `id`: its declaration as code, what it is and where it is declared, its doc
+    /// comment.
+    fn symbol_text(&self, id: SymbolId) -> String {
+        let symbol = self.table().symbol(id);
+        let mut text = format!("```oof\n{}\n```\n\n*{}*", self.signature(id), kind_name(symbol.kind));
+        if let Some(parent) = symbol.parent {
+            text.push_str(&format!(" in `{}`", self.table().symbol(parent).name));
+        }
+        if let Some(docs) = self.docs(id) {
+            text.push_str("\n\n");
+            text.push_str(&docs);
+        }
+        text
+    }
+
+    /// Whether the diagnostic `d` is located in this file at `offset`.
+    fn covers(&self, d: &Diag, offset: usize) -> bool {
+        d.module == self.module && d.span.lo <= offset && offset <= d.span.hi
+    }
+}
+
+/// The hover text of a runtime operation that remains: the report entry with its reasons and hints.
+fn residual_text(d: &Diag) -> String {
+    let notes = d.notes.iter().map(|n| format!("\n- {n}")).collect::<String>();
+    format!("**{}**{notes}", d.msg)
+}
+
+fn kind_name(kind: SymbolKind) -> &'static str {
+    match kind {
+        SymbolKind::Module => "module",
+        SymbolKind::Struct => "struct",
+        SymbolKind::Enum => "enum",
+        SymbolKind::Variant => "variant",
+        SymbolKind::Field => "field",
+        SymbolKind::Errset => "error set",
+        SymbolKind::ErrorId => "error id",
+        SymbolKind::Function => "function",
+        SymbolKind::Method => "method",
+        SymbolKind::AssocFn => "associated function",
+        SymbolKind::Global => "global variable",
+        SymbolKind::Trait => "trait",
+        SymbolKind::Impl => "impl",
+        SymbolKind::Extension => "extension type",
+        SymbolKind::TypeAlias => "type alias",
+        SymbolKind::Param => "parameter",
+        SymbolKind::Local => "local variable",
+    }
+}
