@@ -18,7 +18,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   depth is bounded by the input: the recursion's functions check nothing, and every call that enters the recursion
   checks once that the stack holds `seq.len - pos + 1` rounds (`P`, reported at the call, an error under
   `--static=stack`); recursions that call each other with the same link share one check. The bytes per round come
-  from the frame sizes after code generation, like the reserve.
+  from the frame sizes after code generation, like the reserve. Where the C compiler reports no frame sizes (clang),
+  every recursion with a bounded depth keeps the checks of its functions instead.
 - The solver tier of conditions (D216, 0.2.6 preview): an obligation that the compiler's facts neither prove nor
   refute goes to the SMT solver z3, with the facts at its point. It reasons about the machine integers exactly
   (every value in the range of its type, arithmetic defined only where the checked operation does not panic), so

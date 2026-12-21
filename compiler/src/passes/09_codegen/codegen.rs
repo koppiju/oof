@@ -104,7 +104,7 @@ use crate::utils::fx_hash::FxHashMap;
 
 pub use self::c_compiler::{
     Foreign, ForeignBuild, OOFRT_C, OOFRT_H, build_executable, build_executable_with, build_with_foreign,
-    build_with_stack_bounds,
+    build_with_stack_bounds, reports_frame_sizes,
 };
 pub(crate) use self::body::c_spec;
 pub(crate) use self::destruction::{Phase, avail_bit};

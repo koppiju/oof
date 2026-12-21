@@ -1,0 +1,27 @@
+//@ panic: runtime check P0001 in main failed: the stack is exhausted
+//@ report: the call of `sum` enters a recursion as deep as `s.toks.len - s.at`
+// A recursion bounded by the input whose frames are large (2 KiB each): the check before the call that enters it
+// counts the frame sizes the C compiler reports and stops the program before the recursion starts. Where the C
+// compiler reports no frame sizes (clang), `sum` keeps its own check instead (tests/cli.rs; book: hbc/stack.md,
+// "Recursion bounded by the input").
+use std.io
+
+struct Stream(usize at, [u32] toks)
+
+u64 sum(&mut Stream s) {
+    if s.at >= s.toks.len { return 0 }
+    mut [u8; 2048] buf = [0; 2048]
+    buf[s.at % 2048] = 1
+    n := s.toks[s.at]
+    s.at += 1
+    r := n as u64 + sum(s)
+    r + buf[(r as usize) % 2048] as u64
+}
+
+u8 main() {
+    mut toks := new [u32]
+    for _ in 0..6000 { toks.push(1) }
+    mut big := Stream(0, toks)
+    io::println(f"{sum(&mut big)}")
+    0
+}

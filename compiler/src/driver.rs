@@ -344,6 +344,9 @@ pub fn back_end(
         solver: options.solver,
     };
     let mut hbc = timing::time("hbc", || hbc::run(program, &typed, &mut mir, settings));
+    if !codegen::reports_frame_sizes() {
+        hbc.stack.forget_depths();
+    }
     diags.list.append(&mut hbc.diags);
     return_on_errors!(diags);
     let whole_program = (options.static_mode, options.static_categories);

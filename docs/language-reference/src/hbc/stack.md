@@ -135,8 +135,11 @@ main (parser.oof:83)
          How to remove it: bound the sequence by a precondition of `parse_sub_add` (`ts.tokens.len <= 4096`): the depth is then proven and the check disappears; or replace the recursion by a loop with an explicit work list.
 ```
 
-The bytes per round are computed after code generation, like the reserve; where the C compiler reports no frames, a
-default of 1 KiB per function and round holds (an assumption, like the default reserve). A recursion that is entered
+The bytes per round are computed after code generation, like the reserve. Where the C compiler reports no frame sizes
+(see [what the bound covers](#what-the-bound-covers)), a depth says nothing about the stack: every recursion — bounded by a parameter, a
+cursor or the input — then keeps the stack checks of its functions, and the report says why ("the frame sizes are
+unknown for this C compiler"). A precondition that bounds the sequence, but to more rounds than a proven depth may have,
+keeps the check before the call; the report names the bound. A recursion that is entered
 otherwise than by calls — `main` itself, a task, a function pointer, a destructor — keeps the stack checks of its
 functions.
 
@@ -208,7 +211,7 @@ The error labels every call of the cycle.
 The bounds need a C compiler that reports frame sizes and calls: GCC 10 or later, recognised by the macros it
 predefines. With another compiler (clang, also the default `cc` of macOS) the build compiles without that report, no
 bound is printed, the threads of tasks keep the default size of the system, and the stack checks still run, with a
-default reserve of 64 KiB. `--static=stack` then fails, since nothing can be proven. The limit of a thread comes from the
+default reserve of 64 KiB; recursions with a bounded depth check the stack like any other recursion. `--static=stack` then fails, since nothing can be proven. The limit of a thread comes from the
 [SAL port](../stdlib/sal.md#the-port-posix), which knows the stack of a thread on Linux and macOS; elsewhere the
 checks pass and the guard page of the system is the only protection.
 

@@ -381,3 +381,34 @@ fn a_recursion_entered_through_a_function_pointer_keeps_its_check() {
     assert!(o.hbc.stack.measured.is_empty(), "{:?}", measured(&o));
     assert_eq!(checks(&o).len(), 1, "{:?}", checks(&o));
 }
+
+#[test]
+fn a_bound_over_the_proven_depth_is_kept_for_the_report() {
+    // the precondition allows 100000 tokens: more than a proven depth, so the recursion is checked by the input
+    let o = run(&items("s.at += 1").replace("<= 100)", "<= 100000)"));
+    assert!(bounded(&o).is_empty(), "{:?}", bounded(&o));
+    assert_eq!(o.hbc.stack.measured.iter().map(|m| m.bound).collect::<Vec<_>>(), vec![Some(100001)]);
+}
+
+/// The checks of `o`'s stack plan without frame sizes: the name of each function and the measure that bounds it.
+fn checks_without_frames(o: &Out) -> Vec<(String, Option<String>)> {
+    let mut plan = o.hbc.stack.clone();
+    plan.forget_depths();
+    assert!(plan.bounded.is_empty() && plan.measured.is_empty());
+    let name = |f: &DefId| o.program.defs.get(*f).name.clone();
+    plan.checks.iter().map(|c| (name(&c.func), c.depth_without_frames.clone())).collect()
+}
+
+#[test]
+fn without_frame_sizes_every_recursion_checks_the_stack() {
+    let measure = |m: &str| Some(m.to_string());
+    let by_input = run(&items("s.at += 1").replace(": s.toks.len <= 100", ""));
+    assert_eq!(checks_without_frames(&by_input), vec![("items".to_string(), measure("s.toks.len - s.at"))]);
+    let by_cursor = run(&items("s.at += 1"));
+    assert_eq!(checks_without_frames(&by_cursor), vec![("items".to_string(), measure("s.toks.len - s.at"))]);
+    let by_parameter =
+        run("u32 down(u32 fuel: fuel <= 64) { if fuel == 0 { 0 } else { 1 + down(fuel - 1) } }\nu8 main() { down(64) as u8 }");
+    assert_eq!(checks_without_frames(&by_parameter), vec![("down".to_string(), measure("fuel"))]);
+    let unbounded = run("u64 down(u64 n) { if n == 0 { 0 } else { 1 + down(n - 1) } }\nu8 main() { down(3) as u8 }");
+    assert_eq!(checks_without_frames(&unbounded), vec![("down".to_string(), None)]);
+}

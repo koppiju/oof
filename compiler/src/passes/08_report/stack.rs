@@ -8,6 +8,7 @@ use crate::datastructures::stack::{
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::passes::hbc::stack::MAX_PROVEN_DEPTH;
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Severity};
 use crate::utils::items::{def_module, item_path, short_location};
@@ -26,6 +27,9 @@ const HINT: &str = "bound the depth with a parameter: an unsigned integer with a
                     link and consume before every recursive call (`s.at += 1` after testing `s.at < s.toks.len`), with \
                     a precondition that bounds the sequence (`s.toks.len <= 4096`); or replace the recursion by a loop \
                     with an explicit work list.";
+
+const FRAMES_HINT: &str = "build with a C compiler that reports frame sizes, GCC 10 or later (`CC=gcc`): the depth \
+                           of the recursion then bounds its stack and the check disappears.";
 
 const DESTRUCTION_HINT: &str = "destroy the value outside of the destructor (for example, move it out to the \
                                  code that destroys the receiver), so that destroying one value runs the destructor \
@@ -88,6 +92,11 @@ fn call_labels(program: &Program, check: &StackCheck) -> Vec<(ModuleId, Span, St
 
 /// Why the depth of the cycle of `check` is not proven.
 fn why_unproven(check: &StackCheck) -> &'static str {
+    if check.depth_without_frames.is_some() {
+        return "Why it can't be proven: the depth of the recursion has a bound, but the stack it needs also depends \
+                on the size of each frame, and the C compiler of this build reports no frame sizes (only GCC 10 or \
+                later does).";
+    }
     match (check.through_pointer, through_destruction(check), check.cycle.len()) {
         (true, _, _) => {
             "Why it can't be proven: the compiler does not know which function the function pointer holds, so the \
@@ -113,12 +122,22 @@ fn why_unproven(check: &StackCheck) -> &'static str {
 
 /// How to remove the stack check of `check`.
 fn hint(check: &StackCheck) -> &'static str {
-    if through_destruction(check) { DESTRUCTION_HINT } else { HINT }
+    match check.depth_without_frames {
+        Some(_) => FRAMES_HINT,
+        None if through_destruction(check) => DESTRUCTION_HINT,
+        None => HINT,
+    }
 }
 
 /// The headline of the stack check `check`.
 fn message(program: &Program, check: &StackCheck) -> String {
-    format!("{}, and the compiler cannot bound how deep the recursion goes", cycle_text(program, check))
+    match &check.depth_without_frames {
+        Some(measure) => format!(
+            "{}; `{measure}` bounds how deep the recursion goes, but the frame sizes are unknown for this C compiler",
+            cycle_text(program, check)
+        ),
+        None => format!("{}, and the compiler cannot bound how deep the recursion goes", cycle_text(program, check)),
+    }
 }
 
 /// "`f`" or "`f`, `g` and `h`": the functions of a recursion.
@@ -130,22 +149,42 @@ fn functions(program: &Program, funcs: &[DefId]) -> String {
     }
 }
 
+/// "`f` passes" or "`f` and `g` pass": the functions of a recursion as the subject of `verb` (in the plural).
+fn functions_doing(program: &Program, funcs: &[DefId], verb: &str) -> String {
+    let ending = if funcs.len() == 1 { if verb.ends_with('s') { "es" } else { "s" } } else { "" };
+    format!("{} {verb}{ending}", functions(program, funcs))
+}
+
 /// The headline of the check `check` before a call that enters the measured recursion `m`.
 fn need_message(program: &Program, m: &MeasuredRecursion, check: &NeedCheck) -> String {
-    format!(
-        "the call of {} enters a recursion as deep as `{}`, which has no bound known when the program is built",
-        name(program, check.callee),
-        m.measure
-    )
+    let callee = name(program, check.callee);
+    match m.bound {
+        Some(rounds) => format!(
+            "the call of {callee} enters a recursion as deep as `{}`, which preconditions bound to {rounds} rounds: \
+             more than the {MAX_PROVEN_DEPTH} nested calls a proven depth may have",
+            m.measure
+        ),
+        None => format!(
+            "the call of {callee} enters a recursion as deep as `{}`, which has no bound known when the program is \
+             built",
+            m.measure
+        ),
+    }
 }
 
 /// Why the depth of the measured recursion `m` is not proven.
 fn need_why(program: &Program, m: &MeasuredRecursion) -> String {
+    let unproven = match m.bound {
+        Some(rounds) => format!(
+            "but the preconditions bound the length of the sequence only to {rounds} rounds, and a proven depth has \
+             at most {MAX_PROVEN_DEPTH} nested calls"
+        ),
+        None => "but nothing bounds the length of the sequence when the program is built".to_string(),
+    };
     format!(
-        "Why it can't be proven: {} pass on a link to a cursor and consume it on every cycle of calls, so the depth \
-         is at most `{} + 1` rounds of the recursion; but nothing bounds the length of the sequence when the program \
-         is built.",
-        functions(program, &m.funcs),
+        "Why it can't be proven: {} on a link to a cursor that every cycle of calls consumes, so the depth is at \
+         most `{} + 1` rounds of the recursion; {unproven}.",
+        functions_doing(program, &m.funcs, "pass"),
         m.measure
     )
 }
@@ -153,9 +192,10 @@ fn need_why(program: &Program, m: &MeasuredRecursion) -> String {
 /// How to remove the check before a call that enters the measured recursion `m`.
 fn need_hint(program: &Program, m: &MeasuredRecursion, check: &NeedCheck) -> String {
     let len = m.measure.split(" - ").next().unwrap_or(&m.measure);
+    let how = if m.bound.is_some() { "bound the sequence more tightly" } else { "bound the sequence" };
     format!(
-        "bound the sequence by a precondition of {} (`{len} <= 4096`): the depth is then proven and the check \
-         disappears; or replace the recursion by a loop with an explicit work list.",
+        "{how} by a precondition of {} (`{len} <= 4096`): the depth is then proven and the check disappears; or \
+         replace the recursion by a loop with an explicit work list.",
         name(program, check.callee)
     )
 }
@@ -173,7 +213,7 @@ fn need_entry(program: &Program, m: &MeasuredRecursion, check: &NeedCheck) -> Re
         message: need_message(program, m, check),
         explanation: vec![NEED_CHECKED.to_string(), need_why(program, m)],
         checks: Some(format!("that the stack holds `{} + 1` rounds of the recursion", m.measure)),
-        reasons: vec![format!("{} recurse as deep as `{}` allows", functions(program, &m.funcs), m.measure)],
+        reasons: vec![format!("{} as deep as `{}` allows", functions_doing(program, &m.funcs, "recurse"), m.measure)],
         unproven: vec![format!("a bound of `{}`", m.measure)],
         hints: vec![need_hint(program, m, check)],
         observed_by: Vec::new(),
@@ -202,7 +242,10 @@ pub(super) fn entries(program: &Program, plan: &StackPlan) -> Vec<(DefId, usize,
             explanation: vec![CHECKED.to_string(), why_unproven(check).to_string()],
             checks: Some("that enough stack remains for everything that runs before the next stack check".to_string()),
             reasons: vec![cycle_text(program, check)],
-            unproven: vec!["how deep the recursion goes".to_string()],
+            unproven: vec![match check.depth_without_frames {
+                Some(_) => "the size of the frames of the recursion".to_string(),
+                None => "how deep the recursion goes".to_string(),
+            }],
             hints: vec![hint(check).to_string()],
             observed_by: Vec::new(),
             rt: None,

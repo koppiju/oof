@@ -64,7 +64,7 @@ pub(super) fn bound(
         match constant_depth(&m, funcs.len()) {
             Some(depth) => bounded.push(BoundedRecursion { measure: m.describe(rel, bodies), funcs, depth }),
             None => measured.extend(entered_by_calls(bodies, graph, roots, &funcs, &m).map(|entries| {
-                MeasuredRecursion { measure: m.describe(rel, bodies), funcs: funcs.clone(), entries }
+                MeasuredRecursion { measure: m.describe(rel, bodies), funcs: funcs.clone(), bound: m.bound.map(|b| b.saturating_add(1)), entries }
             })),
         }
     }

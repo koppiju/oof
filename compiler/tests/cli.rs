@@ -389,15 +389,27 @@ fn the_descent_removes_the_ownership_bookkeeping_from_the_report() {
 
 /// Builds the test program `name` with `flags`; returns the exit code, stdout and stderr of the compiler.
 fn build_program(name: &str, flags: &[&str]) -> (Option<i32>, String, String) {
+    build_program_with(name, flags, None)
+}
+
+/// Like [`build_program`], with the C compiler `cc` (`$CC`) if given; the executable is
+/// [`program_executable`]`(name, flags, cc)`.
+fn build_program_with(name: &str, flags: &[&str], cc: Option<&str>) -> (Option<i32>, String, String) {
+    let mut build = Command::new(env!("CARGO_BIN_EXE_oofc"));
+    build.args(["build", &format!("tests/programs/{name}.oof"), "-o"]);
+    build.arg(program_executable(name, flags, cc)).args(flags);
+    if let Some(cc) = cc {
+        build.env("CC", cc);
+    }
+    let out = build.output().expect("failed to run the compiler");
+    (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+/// Where [`build_program_with`] puts the executable of the program `name` built with `flags` and the C compiler `cc`.
+fn program_executable(name: &str, flags: &[&str], cc: Option<&str>) -> std::path::PathBuf {
     let out_dir = common::target_tmp().join("cli-stack");
     std::fs::create_dir_all(&out_dir).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
-        .args(["build", &format!("tests/programs/{name}.oof"), "-o"])
-        .arg(out_dir.join(format!("{name}{}", flags.concat())))
-        .args(flags)
-        .output()
-        .expect("failed to run the compiler");
-    (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    out_dir.join(format!("{name}{}{}", flags.concat(), cc.map(|c| format!("-{c}")).unwrap_or_default()))
 }
 
 /// Whether the C compiler reports frame sizes and calls, so that builds compute stack bounds. Asked once per test
@@ -439,12 +451,16 @@ fn static_stack_forbids_stack_checks() {
     assert!(stderr.contains("error: a proven stack bound forbids the runtime stack check P0001 in `even`"), "{stderr}");
     assert!(stderr.contains("note: `even` would check the stack here, when it is entered"), "{stderr}");
     assert!(stderr.contains("hint: bound the depth with a parameter"), "{stderr}");
-    // the check before a call that enters a recursion bounded by the input is a stack check too
+    // the check before a call that enters a recursion bounded by the input is a stack check too (it needs the frame
+    // sizes: without them the functions of the recursion check the stack themselves)
     let (code, _, stderr) = build_program("stack_measure_parser", &["--static-stack", "--diagnostics=plain"]);
     assert_eq!(code, Some(1));
-    let error = "error: a proven stack bound forbids the runtime stack check P0001 in `main`: the call of `parse_sub_add`";
-    assert!(stderr.contains(error), "{stderr}");
-    assert!(stderr.contains("hint: bound the sequence by a precondition of `parse_sub_add`"), "{stderr}");
+    if stack_bounds_available() {
+        let error =
+            "error: a proven stack bound forbids the runtime stack check P0001 in `main`: the call of `parse_sub_add`";
+        assert!(stderr.contains(error), "{stderr}");
+        assert!(stderr.contains("hint: bound the sequence by a precondition of `parse_sub_add`"), "{stderr}");
+    }
     // a depth bounded by a parameter, and one bounded by a cursor measure over fields
     for program in ["stack_bounded_recursion", "stack_measure_bounded"] {
         let (code, _, stderr) = build_program(program, &["--static-stack"]);
@@ -454,6 +470,24 @@ fn static_stack_forbids_stack_checks() {
             assert!(stderr.contains("hint: build with GCC"), "{program}: {stderr}");
         }
     }
+}
+
+/// Where the C compiler reports no frame sizes (clang), a depth bounds no stack: a recursion bounded by the input
+/// keeps the checks of its functions, so that one with large frames panics instead of overflowing the stack.
+#[test]
+fn without_frame_sizes_recursions_keep_their_checks() {
+    if Command::new("clang").arg("--version").output().is_err() {
+        return;
+    }
+    let (name, flags, cc) = ("stack_measure_large_frames", ["--report", "--diagnostics=plain"], Some("clang"));
+    let (code, report, stderr) = build_program_with(name, &flags, cc);
+    assert_eq!(code, Some(0), "{stderr}");
+    let entry = "`sum` calls itself; `s.toks.len - s.at` bounds how deep the recursion goes, but the frame sizes are \
+                 unknown for this C compiler";
+    assert!(report.contains(entry), "{report}");
+    let run = Command::new(program_executable(name, &flags, cc)).output().expect("the program runs");
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(stderr.contains("runtime check P0001 in sum failed: the stack is exhausted"), "{:?}: {stderr}", run.status);
 }
 
 /// The recursion of a destructor that destroys a value of its own type is planned like a call: under

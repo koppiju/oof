@@ -26,6 +26,9 @@ pub struct StackPlan {
     pub pointer_targets: BTreeSet<DefId>,
     /// the functions started as contexts (each runs on a stack of its own)
     pub contexts: BTreeSet<DefId>,
+    /// the checks if no recursion counts as bounded: one at the head of every cycle of calls
+    /// ([`StackPlan::forget_depths`])
+    pub checks_of_all_cycles: Vec<StackCheck>,
 }
 
 /// A residual stack check: `func` is the head of a cycle of the call graph.
@@ -40,6 +43,9 @@ pub struct StackCheck {
     pub calls: Vec<CycleCall>,
     /// whether a call of the cycle goes through a function pointer with unknown targets
     pub through_pointer: bool,
+    /// the measure that bounds the depth of the recursion, if the check stays only because the build knows no frame
+    /// sizes to turn the depth into bytes ([`StackPlan::forget_depths`])
+    pub depth_without_frames: Option<String>,
 }
 
 /// A call of a cycle of the call graph.
@@ -76,6 +82,8 @@ pub struct MeasuredRecursion {
     pub funcs: Vec<DefId>,
     /// the measure as written in the source (`ts.tokens.len - ts.pointer`)
     pub measure: String,
+    /// the rounds that preconditions bound the depth to, if they do: more than a proven depth may have
+    pub bound: Option<u64>,
     /// the calls that enter the recursion, by caller and block
     pub entries: Vec<NeedCheck>,
 }
@@ -129,6 +137,20 @@ impl StackPlan {
     /// The checks before calls that enter measured recursions, each with the index of its recursion.
     pub fn need_checks(&self) -> impl Iterator<Item = (usize, &NeedCheck)> {
         self.measured.iter().enumerate().flat_map(|(k, m)| m.entries.iter().map(move |e| (k, e)))
+    }
+
+    /// Drops the depths of the bounded and measured recursions, for a build whose C compiler reports no frame sizes:
+    /// a depth bounds the stack of a recursion only together with the sizes of its frames, so every cycle of calls
+    /// checks the stack again at its head, like a recursion without a bound. Each such check names the measure.
+    pub fn forget_depths(&mut self) {
+        let bounded = std::mem::take(&mut self.bounded).into_iter().map(|b| (b.funcs, b.measure));
+        let measured = std::mem::take(&mut self.measured).into_iter().map(|m| (m.funcs, m.measure));
+        let depths: Vec<(Vec<DefId>, String)> = bounded.chain(measured).collect();
+        self.checks = std::mem::take(&mut self.checks_of_all_cycles);
+        for check in &mut self.checks {
+            let recursion = depths.iter().find(|(funcs, _)| funcs.contains(&check.func));
+            check.depth_without_frames = recursion.map(|(_, measure)| measure.clone());
+        }
     }
 }
 

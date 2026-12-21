@@ -111,7 +111,7 @@ pub fn build_with_foreign(
     }
     drop(writing);
 
-    let program = std::env::var("CC").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "cc".to_string());
+    let program = c_compiler_program();
     let cc = CCompiler { family: Family::of(&program), program, flags: extra_flags };
     let mut units: Vec<Unit> = program_units.into_iter().map(|source| Unit::beside(source, &dir)).collect();
     let mut runtime = Runtime::new(&cc, rt_cache::root_from_env().as_deref());
@@ -143,6 +143,17 @@ pub fn build_with_foreign(
     timing::time("link", || link_with(&cc.program, link.output(), native))?;
     runtime.keep_compiled();
     Ok(stack)
+}
+
+/// The C compiler of the builds: `$CC`, by default `cc`.
+fn c_compiler_program() -> String {
+    std::env::var("CC").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "cc".to_string())
+}
+
+/// Whether the C compiler of the builds reports frame sizes ([`Family::reports_frames`]): without them a build
+/// knows the depth of a recursion but not the stack it needs (`StackPlan::forget_depths`).
+pub fn reports_frame_sizes() -> bool {
+    Family::of(&c_compiler_program()).reports_frames()
 }
 
 /// The result of the link step that ran with `output`: a library of `native` that the linker did not find is an
