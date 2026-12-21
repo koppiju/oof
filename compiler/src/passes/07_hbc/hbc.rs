@@ -162,7 +162,7 @@ pub struct HbcOutput {
     pub stack: StackPlan,
     /// the back links that are found through their mirrors
     pub mirrors: MirrorPlan,
-    /// the conditions only the solver proved (D216): their proofs rely on z3
+    /// the conditions only the solver proved (D216), which the report lists as their own class
     pub solver_proofs: Vec<SolverProof>,
     /// the range summaries the overflow checks were proven with (optimized mode only), for the search of missing
     /// preconditions of the arithmetic checks that remain (D242), which would otherwise compute them again

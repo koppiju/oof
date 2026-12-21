@@ -12,8 +12,8 @@
 //! on the load of the machine. Verdicts are cached by the query's text (within the process: the language server
 //! checks the same bodies again and again).
 //!
-//! *Trust.* A proof by the solver relies on z3 and on this translation; every obligation proven this way is
-//! recorded ([`crate::datastructures::instrumentation::SolverProof`]).
+//! *Trust.* A proof by the solver relies on z3 and on this translation; the report lists every obligation proven
+//! this way as its own class ([`crate::datastructures::instrumentation::SolverProof`]).
 
 mod backend;
 mod smt;

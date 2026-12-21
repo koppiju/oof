@@ -27,8 +27,8 @@ use self::held_views::Registrations;
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::instrumentation::{
     CheckRef, Classified, EntryFix, EntryKind, HbcMode, InstrTable, Insertion, ItemReport, LibrarySite, LockBlock, Reason,
-    ReasonKind, Report, ReportEntry, ReportErrorRelease, ReportLock, ReportLockTarget, ReportSummary, SiteRole,
-    SubsumedCheck, Verdict, needed_by,
+    ReasonKind, Report, ReportEntry, ReportErrorRelease, ReportLock, ReportLockTarget, ReportSolverProof, ReportSummary,
+    SiteRole, SolverProof, SubsumedCheck, Verdict, needed_by,
 };
 use crate::datastructures::ir::hir::{self, ExprKind};
 use crate::datastructures::ir::mir::{Body, ErrorRelease, InstrId, RtKind};
@@ -170,10 +170,13 @@ pub fn build(
     summary.functions = items.len();
     let subsumed = subsumed_checks(program, table);
     summary.subsumed = subsumed.len();
+    let solver_proven = solver_proofs(program, &hbc.solver_proofs);
+    summary.solver_proven = solver_proven.len();
     let locks = lock_blocks(program, table);
     // the full list of the arithmetic checks comes with the full report
     let group_arithmetic = !explicit;
-    Report { items, summary, group_arithmetic, stack: None, locks, subsumed, error_releases: Vec::new() }
+    let error_releases = Vec::new();
+    Report { items, summary, group_arithmetic, stack: None, locks, subsumed, solver_proven, error_releases }
 }
 
 /// The report entry of the operation `e` of the instrumentation table that the report lists; `readers` are the
@@ -343,6 +346,21 @@ fn subsumed_checks(program: &Program, table: &InstrTable) -> Vec<SubsumedCheck> 
             by_location: location(by),
         })
         .collect()
+}
+
+/// The conditions proven by the solver, in the order of their functions and positions.
+fn solver_proofs(program: &Program, proofs: &[SolverProof]) -> Vec<ReportSolverProof> {
+    let mut proofs: Vec<&SolverProof> = proofs.iter().collect();
+    proofs.sort_by_key(|p| (p.item, p.span.lo));
+    let entry = |p: &SolverProof| {
+        let (file, line, col) = short_location(program, def_module(program, p.item), p.span.lo);
+        ReportSolverProof {
+            item: item_path(program, p.item),
+            location: format!("{file}:{line}:{col}"),
+            condition: p.subject.clone(),
+        }
+    };
+    proofs.into_iter().map(entry).collect()
 }
 
 /// The `lock` blocks on shared-mutable storage with their lowering, in the order of their acquisitions.

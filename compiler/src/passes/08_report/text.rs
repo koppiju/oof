@@ -20,6 +20,13 @@
 //!   A0004  erased          add             a.oof:4:5: subsumed by the check A0002 at a.oof:3:5
 //! ```
 //!
+//! The conditions that only the solver proved (D216) follow, one line each with the function that must satisfy them:
+//!
+//! ```text
+//! proven by the solver (z3)
+//!   area            a.oof:7:12: the precondition `w * h <= 10000` of `fill`
+//! ```
+//!
 //! The checks of `assume` statements are written by the program (D157), so they are listed only with `--report=all`,
 //! as checks of kind `check (assumed)`; the summary then counts them among the checks (`3 checks (1 assumed, with ..)`):
 //!
@@ -48,7 +55,7 @@
 use std::fmt::Write as _;
 
 use super::{ARITHMETIC_DETAILS, entry_ref, groups, wording};
-use crate::datastructures::instrumentation::{Report, ReportEntry, ReportSummary, SubsumedCheck};
+use crate::datastructures::instrumentation::{Report, ReportEntry, ReportSolverProof, ReportSummary, SubsumedCheck};
 
 /// The text form of `report`: the groups (D133) by item — each check with its headline sentence, what it checks,
 /// why it is not proven, hints, and the bookkeeping it needs — followed by the [`summary`].
@@ -77,6 +84,7 @@ pub fn render(report: &Report) -> String {
         s.push('\n');
     }
     subsumed(&mut s, &report.subsumed);
+    solver_proven(&mut s, &report.solver_proven);
     s.push_str(&summary(&report.summary));
     s
 }
@@ -93,6 +101,19 @@ fn subsumed(s: &mut String, checks: &[SubsumedCheck]) {
             "  {:<6} erased          {:<15} {}: subsumed by the check {} at {}",
             c.id, c.item, c.location, c.by, c.by_location
         );
+    }
+    s.push('\n');
+}
+
+/// The conditions proven by the solver, one line each (nothing if there are none): they are no runtime operations,
+/// but their proofs rely on the solver (D216).
+pub(super) fn solver_proven(s: &mut String, proofs: &[ReportSolverProof]) {
+    if proofs.is_empty() {
+        return;
+    }
+    s.push_str("proven by the solver (z3)\n");
+    for p in proofs {
+        let _ = writeln!(s, "  {:<15} {}: {}", p.item, p.location, p.condition);
     }
     s.push('\n');
 }
@@ -138,8 +159,16 @@ pub fn summary(sum: &ReportSummary) -> String {
         plural(sum.functions, "function", "functions"),
         sum.eliminated,
         sum.instrumented,
-        disabled_note(sum) + &locks_note(sum),
+        disabled_note(sum) + &locks_note(sum) + &solver_note(sum),
     )
+}
+
+/// `; 2 conditions proven by the solver` if the solver proved any, else empty.
+fn solver_note(sum: &ReportSummary) -> String {
+    match sum.solver_proven {
+        0 => String::new(),
+        n => format!("; {} proven by the solver", plural(n, "condition", "conditions")),
+    }
 }
 
 /// ` (+5 for explicit operations, see --report=all)`: the bookkeeping of the operations the program writes itself

@@ -1,0 +1,17 @@
+//@ run
+//@ report: proven by the solver (z3)
+// D216: the precondition multiplies two values; the tests bound the factors, and the solver multiplies the bounds
+// (the facts of the compiler relate no products of other values).
+use std.io
+
+u32 area(u32 w, u32 h: w * h <= 10000) { w * h }
+
+u32 tile(u32 w, u32 h) {
+    if w <= 100 && h <= 100 { return area(w, h) }
+    0
+}
+
+u8 main() {
+    io::println(f"{tile(20, 30)} {tile(100, 100)} {tile(101, 1)}")
+    0
+}

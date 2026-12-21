@@ -220,6 +220,25 @@ fn json_report() {
     assert!(check["unproven"].as_array().is_some_and(|u| !u.is_empty()), "{check}");
 }
 
+/// D216: the conditions only the solver proved are listed in the JSON report and counted in its summary; without
+/// the solver they are errors.
+#[test]
+fn json_lists_the_conditions_proven_by_the_solver() {
+    let (stdout, _) = check_output("solver_bounded_product.oof", &["--report=json"]);
+    let json: serde_json::Value = serde_json::from_str(&stdout[stdout.find('{').expect("JSON")..]).expect("JSON");
+    assert_eq!(json["summary"]["solver_proven"], 1);
+    assert_eq!(
+        json["solver_proven"],
+        serde_json::json!([{
+            "item": "tile",
+            "location": "solver_bounded_product.oof:10:38",
+            "condition": "the precondition `w * h <= 10000` of `area`",
+        }])
+    );
+    let (_, stderr) = check_output("solver_bounded_product.oof", &["--solver=none", "--diagnostics=plain"]);
+    assert!(stderr.contains("the precondition `w * h <= 10000` of `area` is not known to hold"), "{stderr}");
+}
+
 /// Every check erased by subsumption is listed in the JSON report with the check that subsumes it, and counted.
 #[test]
 fn json_lists_subsumed_checks_with_their_reason() {

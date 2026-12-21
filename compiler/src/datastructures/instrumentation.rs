@@ -186,8 +186,8 @@ impl Default for SolverSettings {
     }
 }
 
-/// A condition that the solver tier proved (D216): the obligation's subject and where it is. The proof relies on the
-/// solver.
+/// A condition that the solver tier proved (D216): the obligation's subject and where it is. Listed by the report as
+/// its own class, since the proof relies on the solver.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SolverProof {
     /// the function whose body holds the obligation
@@ -865,6 +865,9 @@ pub struct ReportSummary {
     pub disabled_cycle_checks: usize,
     /// stack checks (`P`), counted among the checks
     pub stack_checks: usize,
+    /// conditions proven by the solver (D216; [`Report::solver_proven`]): no runtime operations, counted apart
+    #[serde(skip_serializing_if = "is_zero")]
+    pub solver_proven: usize,
     /// the checks by category (`lifetime`, `relocation`, `bounds`, `stack`, `arithmetic`, ...), adding up to `checks`
     pub by_category: BTreeMap<String, usize>,
     /// the lowering of the `lock` blocks on shared-mutable storage (only with the operations the program writes
@@ -892,6 +895,10 @@ pub struct Report {
     /// the checks erased because an earlier check subsumes them, by item and position
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub subsumed: Vec<SubsumedCheck>,
+    /// the conditions proven by the solver (D216), by item and position: a class of their own, since their proofs
+    /// rely on z3
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub solver_proven: Vec<ReportSolverProof>,
     /// the values given up by error-path destructors where error exits leave their functions (only in the JSON form:
     /// they are no runtime checks; the language server shows them at the exits)
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -928,6 +935,17 @@ pub struct SubsumedCheck {
     pub by: String,
     /// `file:line:col` of the subsuming check
     pub by_location: String,
+}
+
+/// A condition proven by the solver (D216) in the report.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReportSolverProof {
+    /// item path of the function whose code must satisfy the condition
+    pub item: String,
+    /// `file:line:col` of the obligation (the call, the assignment, the construction or the return)
+    pub location: String,
+    /// what was proven: `the precondition `x * y <= 100` of `f``
+    pub condition: String,
 }
 
 /// A `lock` block on shared-mutable storage in the JSON report: what it costs at run time (D186).

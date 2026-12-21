@@ -43,8 +43,8 @@
 //!
 //! *The solver* (D216). An obligation that the facts neither prove nor refute, even with the result ranges, goes to
 //! z3 with the facts at its point ([`solver`]): nonlinear arithmetic, disjunctions and the exact widths of the
-//! types are its domain. It runs only on the obligations that are not proven otherwise, and the ones it proves are
-//! recorded.
+//! types are its domain. It runs only on the obligations that are not proven otherwise, and the report lists the
+//! ones it proves.
 
 mod computed;
 mod entail;

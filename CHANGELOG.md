@@ -13,8 +13,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   (every value in the range of its type, arithmetic defined only where the checked operation does not panic), so
   `w * h <= 10000` follows from `w <= 100 && h <= 100`, while `x * 2 >= x` for an unbounded `u8 x` does not. Calls
   of `@pure` functions are unknown functions of their arguments. The limit is z3's deterministic resource limit
-  (`--solver-rlimit=N`), never a time limit; `--solver=none` turns the tier off. **Building the compiler now needs
-  libz3** (`pacman -S z3`, `apt install libz3-dev`, `brew install z3`), or `--features bundled-z3`.
+  (`--solver-rlimit=N`), never a time limit; `--solver=none` turns the tier off. The report lists the conditions
+  the solver proved as a class of their own (`solver_proven` in JSON). **Building the compiler now needs libz3**
+  (`pacman -S z3`, `apt install libz3-dev`, `brew install z3`), or `--features bundled-z3`.
 - Test runs of preconditions (D212, 0.2.2 preview): `--report=panics` runs the pure functions whose preconditions
   bound their integer parameters for inputs the preconditions admit (every input up to 1024 combinations, otherwise
   the boundary values and then a sequence of a fixed seed, at most 256; one parameter's sampled witness is narrowed by

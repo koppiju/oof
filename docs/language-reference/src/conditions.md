@@ -475,7 +475,8 @@ second for the hardest queries); `--solver-rlimit=<n>` changes it and `--solver=
 reference: options). Each query runs on its own, and its verdict is cached.
 
 **Trust.** A proof by the solver relies on z3 (and on the translation of the facts into its language), not only
-on the compiler's own reasoning.
+on the compiler's own reasoning. The [instrumentation report](hbc/report.md#proven-by-the-solver) therefore lists
+every condition the solver proved, as a class of its own; what the first tier proves is not listed.
 
 **Cost.** The solver only runs for obligations the first tier does not decide, which a compiling program rarely
 has; a program whose conditions are all proven by the facts pays nothing for it.

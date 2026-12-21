@@ -42,6 +42,7 @@ pub fn render(report: &Report, renderer: &mut Renderer) -> String {
         s.push_str(&renderer.render(&note));
         s.push('\n');
     }
+    text::solver_proven(&mut s, &report.solver_proven);
     s.push_str(&text::summary(&report.summary));
     s
 }

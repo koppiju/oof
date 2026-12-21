@@ -425,7 +425,9 @@ and `lowering`. The text report only counts the blocks, with `--report=all`; the
 then has `locks` too, with the numbers `blocks`, `erased`, `atomic`, `kept`, `targets` and `kept_targets`.
 
 *Preview.* The field `subsumed` lists the [subsumed checks](runtime-checks.md#subsumed-checks), and the `summary`
-counts them in `subsumed` (they are among the `eliminated` operations).
+counts them in `subsumed` (they are among the `eliminated` operations). *Since 0.2.6 (preview)* the field
+`solver_proven` lists the [conditions proven by the solver](#proven-by-the-solver), counted in
+`summary.solver_proven` (both are left out when there are none).
 
 The compiler also prints a one-line summary of the report after every build. The full report is not shown by
 default, so that prototypes with many checks remain usable.
@@ -542,6 +544,23 @@ another `Particle` is held.
 
 So every site of the full instrumentation is accounted for: listed with its reasons, listed as subsumed, or proven
 and counted among the eliminated operations.
+
+## Proven by the solver
+
+*Since 0.2.6, preview* (D216). A [condition](../conditions.md) that only the [solver](../conditions.md#the-solver)
+proved costs nothing at run time either, but its proof relies on z3 rather than on the compiler's own facts. The
+report therefore lists every such condition as a class of its own, after the entries, one line each with the
+function that must satisfy it, where, and what was proven:
+
+```text
+proven by the solver (z3)
+  tile            area.oof:4:31: the precondition `w * h <= 10000` of `area`
+```
+
+The summary ends with their number (`; 1 condition proven by the solver`), the JSON report lists them in
+`solver_proven` (`item`, `location`, `condition`) and counts them in `summary.solver_proven`. They are no runtime
+operations, so they are not among the instrumented or eliminated ones. With `--solver=none` the list is empty and
+the obligations are errors instead.
 
 ## Summary
 
