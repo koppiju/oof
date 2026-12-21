@@ -602,24 +602,27 @@ impl Parser {
         self.global_item_rest(modifier, ty)
     }
 
-    /// The part of a global variable after its type: `name [: cond] = value`.
+    /// The part of a global variable after its type: `name [: cond] = value` or `name := value`.
     fn global_item_rest(&mut self, modifier: DeclModifier, ty: Type) -> PResult<StaticItem> {
         let name = self.expect_ident()?;
         let cond = self.condition()?;
-        self.expect(Punct::Eq)?;
+        if !self.eat_typed_init(cond.as_deref()) {
+            self.expect(Punct::Eq)?;
+        }
         let value = self.expr()?;
         self.end_stmt()?;
         Ok(StaticItem { modifier, ty, name, cond, value })
     }
 
-    /// An item starting with a type: a function `T name(..)` or a global variable `T name = value`. The two differ
+    /// An item starting with a type: a function `T name(..)` or a global variable `T name = value` (or
+    /// `T name := value`). The two differ
     /// in the token after the name.
     fn fn_or_global_item(&mut self) -> PResult<ItemKind> {
         let lo = self.span().lo;
         let is_override = self.eat_kw(Keyword::Override);
         let is_unsafe = self.eat_kw(Keyword::Unsafe);
         let ret = self.ty()?;
-        let global_follows = self.nth_is(1, Punct::Eq) || self.nth_is(1, Punct::Colon);
+        let global_follows = self.nth_is(1, Punct::Eq) || self.nth_is(1, Punct::ColonEq) || self.nth_is(1, Punct::Colon);
         if !is_override && !is_unsafe && matches!(self.peek(), TokenKind::Ident(_)) && global_follows {
             return Ok(ItemKind::Static(self.global_item_rest(DeclModifier::None, ret)?));
         }
